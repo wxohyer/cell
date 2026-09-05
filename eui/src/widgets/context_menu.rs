@@ -48,7 +48,9 @@ pub struct ContextMenu {
     visible: bool,
     highlighted: Option<usize>,
     theme_managed: bool,
+    declarative_managed: bool,
     dirty: bool,
+    layout_dirty: bool,
 }
 
 impl ContextMenu {
@@ -70,7 +72,9 @@ impl ContextMenu {
             visible: false,
             highlighted: None,
             theme_managed,
+            declarative_managed: false,
             dirty: true,
+            layout_dirty: true,
         }
     }
 
@@ -80,6 +84,7 @@ impl ContextMenu {
         self.item_bounds
             .resize(self.items.len(), Rect::from_min_max(Vec2::ZERO, Vec2::ZERO));
         self.dirty = true;
+        self.layout_dirty = true;
         id
     }
 
@@ -87,6 +92,7 @@ impl ContextMenu {
         self.items.clear();
         self.item_bounds.clear();
         self.dirty = true;
+        self.layout_dirty = true;
     }
 
     pub fn items(&self) -> &[MenuItem] {
@@ -103,7 +109,9 @@ impl ContextMenu {
 
     pub fn style_mut(&mut self) -> &mut ContextMenuStyle {
         self.theme_managed = false;
+        self.declarative_managed = false;
         self.dirty = true;
+        self.layout_dirty = true;
         &mut self.style
     }
 
@@ -114,6 +122,7 @@ impl ContextMenu {
         if self.visible != visible {
             self.visible = visible;
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -131,6 +140,7 @@ impl ContextMenu {
             if self.highlighted.is_some() {
                 self.highlighted = None;
                 self.dirty = true;
+                self.layout_dirty = true;
             }
             return event;
         }
@@ -144,6 +154,7 @@ impl ContextMenu {
                 if self.highlighted != new_highlight {
                     self.highlighted = new_highlight;
                     self.dirty = true;
+                    self.layout_dirty = true;
                 }
 
                 if pointer.released
@@ -157,6 +168,7 @@ impl ContextMenu {
                 if self.highlighted.is_some() {
                     self.highlighted = None;
                     self.dirty = true;
+                    self.layout_dirty = true;
                 }
                 if pointer.pressed {
                     event.dismissed = true;
@@ -165,6 +177,7 @@ impl ContextMenu {
         } else if self.highlighted.is_some() {
             self.highlighted = None;
             self.dirty = true;
+            self.layout_dirty = true;
         }
 
         if let Some(index) = self.highlighted
@@ -197,6 +210,7 @@ impl ContextMenu {
             cursor.y = item_rect.max.y + self.style.item_spacing;
         }
         self.dirty = true;
+        self.layout_dirty = true;
     }
 
     fn preferred_width(&self) -> f32 {
@@ -219,6 +233,16 @@ impl ContextMenu {
 }
 
 impl Widget for ContextMenu {
+    fn invalidation(&self) -> crate::WidgetInvalidation {
+        if self.layout_dirty {
+            crate::WidgetInvalidation::Layout
+        } else if self.dirty {
+            crate::WidgetInvalidation::Paint
+        } else {
+            crate::WidgetInvalidation::Clean
+        }
+    }
+
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -287,6 +311,7 @@ impl Widget for ContextMenu {
         if self.bounds.min != new_bounds.min || self.bounds.max != new_bounds.max {
             self.bounds = new_bounds;
             self.dirty = true;
+            self.layout_dirty = true;
         }
         self.recompute_item_bounds();
     }
@@ -373,6 +398,7 @@ impl Widget for ContextMenu {
 
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.layout_dirty = false;
     }
 
     fn hit_test_visible(&self) -> bool {
@@ -381,8 +407,7 @@ impl Widget for ContextMenu {
 
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
-            self.style = ContextMenuStyle::from_theme(theme);
-            self.dirty = true;
+            self.apply_resolved_style(ContextMenuStyle::from_theme(theme));
         }
     }
 }
@@ -394,7 +419,7 @@ impl Default for ContextMenu {
 }
 
 /// 右键菜单的外观配置，包括配色、尺寸与间距等参数。
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ContextMenuStyle {
     pub background: Color32,
     pub border_color: Option<Color32>,
@@ -446,6 +471,40 @@ pub struct ContextMenuEvent {
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+impl ContextMenu {
+    fn apply_resolved_style(&mut self, style: ContextMenuStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= !self.style.same_layout(&style);
+        self.style = style;
+        self.dirty = true;
+    }
+    pub(crate) fn set_declarative_style(&mut self, style: ContextMenuStyle) {
+        self.theme_managed = false;
+        self.declarative_managed = true;
+        self.apply_resolved_style(style);
+    }
+}
+
+impl ContextMenuStyle {
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.border_width == other.border_width
+            && self.font_size == other.font_size
+            && self.item_height == other.item_height
+            && self.item_spacing == other.item_spacing
+            && self.outer_padding == other.outer_padding
+            && self.item_padding == other.item_padding
+            && self.min_width == other.min_width
+    }
+}
+
+impl ContextMenu {
+    pub(crate) fn declarative_style_owned(&self) -> bool {
+        !self.declarative_managed
+    }
 }
 
 #[cfg(test)]

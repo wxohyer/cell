@@ -7,8 +7,10 @@ edition = "2024"
 animation = { path = "../animation", default-features = false }
 chrono = { workspace = true }
 math = { path = "../math" }
-uuid = { workspace = true, features = ["v4", "js"] }
+uuid = { workspace = true, features = ["v4", "v5", "js"] }
 fontdue = { workspace = true }
+unicode-segmentation = { workspace = true }
+lru = { workspace = true }
 image = { workspace = true, features = ["png"] }
 input = { path = "../input", default-features = false }
 quick-xml = { workspace = true }
@@ -28,4 +30,8 @@ harness = false
 
 [[bench]]
 name = "frame_render"
+harness = false
+
+[[bench]]
+name = "text_edit"
 harness = false

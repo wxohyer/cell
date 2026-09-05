@@ -47,6 +47,16 @@ impl Default for InputManager {
 }
 
 impl InputManager {
+    /// Number of ordered UI events collected since the previous frame.
+    pub fn pending_ui_event_count(&self) -> usize {
+        self.ui.pending_event_count()
+    }
+
+    /// Supplies a native clipboard command before collecting later window events.
+    pub fn clipboard_command(&mut self, command: crate::UiInputCommand, text: Option<String>) {
+        self.ui.clipboard_command(command, text);
+    }
+
     pub fn new() -> Self {
         Self::default()
     }

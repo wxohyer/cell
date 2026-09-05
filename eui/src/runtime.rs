@@ -1,12 +1,17 @@
-use input::{UiFocusNavigation, UiInputFrame, UiModifiers};
+use crate::widgets::scene::{UiFocusRequest, UiInputTransaction};
+use crate::{UiCommand, UiCommandEvent, UiEventKind, UiImeEvent, UiKey, UiKeyEvent, UiTextEvent};
+use input::{
+    UiInputCommand, UiInputEvent, UiInputEventKind, UiInputFrame, UiInputKey, UiModifiers,
+    UiPointerButton,
+};
 use math::Vec2;
 
 use crate::{
     style::Theme,
-    widgets::{PointerState, TextEditState, UiFrame, UiInput, UiScene},
+    widgets::{PointerState, UiFrame, UiInput, UiScene},
 };
 
-/// 控制 UI 场景运行时状态的封装，负责聚合输入并驱动保留模式控件树。
+/// 控制 UI 场景运行时状态的封装，负责保序输入并驱动保留模式控件树。
 ///
 /// 调用者可以逐步喂入指针与键盘事件，最后在每帧调用 [`UiRuntime::update`] 来
 /// 生成 [`UiFrame`]。如果在处理输出事件时修改了控件树，可再调用 [`UiRuntime::render`]
@@ -15,13 +20,9 @@ pub struct UiRuntime {
     scene: UiScene,
     pointer_position: Option<Vec2>,
     pointer_down: bool,
-    pointer_pressed_event: bool,
-    pointer_released_event: bool,
-    activate_requested: bool,
-    text_edit_state: TextEditState,
-    text_edit_pending: bool,
-    scroll_delta: Vec2,
+    events: Vec<UiInputTransaction>,
     delta_seconds: f32,
+    platform_actions: Vec<(usize, crate::SemanticsActionRequest)>,
 }
 
 impl UiRuntime {
@@ -31,14 +32,28 @@ impl UiRuntime {
             scene,
             pointer_position: None,
             pointer_down: false,
-            pointer_pressed_event: false,
-            pointer_released_event: false,
-            activate_requested: false,
-            text_edit_state: TextEditState::default(),
-            text_edit_pending: false,
-            scroll_delta: Vec2::ZERO,
+            events: Vec::new(),
             delta_seconds: 0.0,
+            platform_actions: Vec::new(),
         }
+    }
+
+    /// Queues an assistive-technology action in the same ordered transaction stream.
+    pub fn perform_semantics_action(&mut self, request: crate::SemanticsActionRequest) {
+        let mut transaction = self.idle_transaction();
+        transaction.accessibility = Some(request);
+        self.events.push(transaction);
+    }
+
+    /// Inserts a host action after `event_count` events of the next canonical
+    /// input frame. Hosts sample this count when receiving the action, before
+    /// collecting later window events. Equal positions retain arrival order.
+    pub fn perform_semantics_action_after_input(
+        &mut self,
+        request: crate::SemanticsActionRequest,
+        event_count: usize,
+    ) {
+        self.platform_actions.push((event_count, request));
     }
 
     /// 访问场景以读取布局或层级信息。
@@ -87,29 +102,37 @@ impl UiRuntime {
     /// 更新指针位置。
     pub fn pointer_moved(&mut self, position: Vec2) {
         self.pointer_position = Some(position);
+        self.push_event(UiInputEventKind::PointerMove);
     }
 
     /// 指针离开画布时调用，清除当前位置。
     pub fn pointer_left(&mut self) {
         self.pointer_position = None;
+        self.push_event(UiInputEventKind::PointerLeave);
     }
 
     /// 指针按下，记录当前帧的按下事件。
     pub fn pointer_pressed(&mut self) {
         self.pointer_down = true;
-        self.pointer_pressed_event = true;
+        self.push_event(UiInputEventKind::PointerButton {
+            button: UiPointerButton::Primary,
+            pressed: true,
+        });
     }
 
     /// 指针抬起，记录当前帧的抬起事件。
     pub fn pointer_released(&mut self) {
         self.pointer_down = false;
-        self.pointer_released_event = true;
+        self.push_event(UiInputEventKind::PointerButton {
+            button: UiPointerButton::Primary,
+            pressed: false,
+        });
     }
 
     /// 累积下一帧要消费的逻辑像素滚动量。
     pub fn scroll(&mut self, delta: Vec2) {
         if delta.x.is_finite() && delta.y.is_finite() {
-            self.scroll_delta += delta;
+            self.push_event(UiInputEventKind::Wheel(delta));
         }
     }
 
@@ -129,28 +152,27 @@ impl UiRuntime {
 
     /// 请求触发激活事件（通常对应 Space/Enter）。
     pub fn activate(&mut self) {
-        self.activate_requested = true;
+        self.push_key(UiInputKey::Space);
     }
 
     /// Moves visible keyboard focus to the next focusable widget on the next update.
     pub fn focus_next(&mut self) {
-        self.scene.request_focus_next();
+        self.push_focus(UiFocusRequest::Next);
     }
 
     /// Moves visible keyboard focus to the previous focusable widget on the next update.
     pub fn focus_previous(&mut self) {
-        self.scene.request_focus_previous();
+        self.push_focus(UiFocusRequest::Previous);
     }
 
     /// Focuses one stable widget on the next update.
     pub fn focus_widget(&mut self, widget: crate::WidgetId) {
-        self.scene.request_focus(widget);
+        self.push_focus(UiFocusRequest::Widget(widget));
     }
 
     /// 提交当前文本输入内容。
     pub fn submit_text(&mut self) {
-        self.text_edit_state.submit = true;
-        self.text_edit_pending = true;
+        self.push_key(UiInputKey::Enter);
     }
 
     /// 向文本输入缓冲追加内容。
@@ -159,51 +181,45 @@ impl UiRuntime {
         if filtered.is_empty() {
             return;
         }
-        let insert = self.text_edit_state.insert.get_or_insert_with(String::new);
-        insert.push_str(&filtered);
-        self.text_edit_pending = true;
+        self.push_event(UiInputEventKind::Text(filtered));
     }
 
     /// 执行退格操作。
     pub fn backspace(&mut self) {
-        self.text_edit_state.backspace += 1;
-        self.text_edit_pending = true;
+        self.push_key(UiInputKey::Backspace);
     }
 
     /// 执行删除操作。
     pub fn delete(&mut self) {
-        self.text_edit_state.delete += 1;
-        self.text_edit_pending = true;
+        self.push_key(UiInputKey::Delete);
     }
 
     /// 将光标向左移动一步。
     pub fn move_left(&mut self) {
-        self.text_edit_state.move_left += 1;
-        self.text_edit_pending = true;
+        self.push_key(UiInputKey::ArrowLeft);
     }
 
     /// 将光标向右移动一步。
     pub fn move_right(&mut self) {
-        self.text_edit_state.move_right += 1;
-        self.text_edit_pending = true;
+        self.push_key(UiInputKey::ArrowRight);
     }
 
     /// 将光标移动到文本起始位置。
     pub fn move_to_start(&mut self) {
-        self.text_edit_state.move_to_start = true;
-        self.text_edit_pending = true;
+        self.push_key(UiInputKey::Home);
     }
 
     /// 将光标移动到文本末尾。
     pub fn move_to_end(&mut self) {
-        self.text_edit_state.move_to_end = true;
-        self.text_edit_pending = true;
+        self.push_key(UiInputKey::End);
     }
 
     /// 选中当前获得焦点的文本输入框中的全部文字。
     pub fn select_all(&mut self) {
-        self.text_edit_state.select_all = true;
-        self.text_edit_pending = true;
+        self.push_event(UiInputEventKind::Command {
+            command: UiInputCommand::SelectAll,
+            text: None,
+        });
     }
 
     /// Drives one frame from the canonical, platform-independent input snapshot.
@@ -212,79 +228,95 @@ impl UiRuntime {
     /// single [`UiInputFrame`], and EUI converts it directly into scene input
     /// without replaying the frame through imperative runtime methods.
     pub fn update_with_input(&mut self, size: Vec2, input: &UiInputFrame) -> UiFrame {
-        for navigation in input.focus_navigation() {
-            match navigation {
-                UiFocusNavigation::Next => self.scene.request_focus_next(),
-                UiFocusNavigation::Previous => self.scene.request_focus_previous(),
+        // Application focus requests queued before this call settle before the
+        // platform stream. The stream itself is consumed exactly once, in order.
+        let mut transactions = std::mem::take(&mut self.events);
+        let mut actions = std::mem::take(&mut self.platform_actions);
+        actions.sort_by_key(|(position, _)| *position);
+        let mut actions = actions.into_iter().peekable();
+        for position in 0..=input.events().len() {
+            while actions
+                .peek()
+                .is_some_and(|(at, _)| (*at).min(input.events().len()) <= position)
+            {
+                let (_, request) = actions.next().unwrap();
+                let mut transaction = self.idle_transaction();
+                transaction.accessibility = Some(request);
+                transactions.push(transaction);
+            }
+            if let Some(event) = input
+                .events()
+                .get(position)
+                .and_then(transaction_from_event)
+            {
+                transactions.push(event);
             }
         }
-
-        let pointer = input.pointer_position().map(|position| PointerState {
-            position,
-            pressed: input.pointer_down(),
-            released: input.pointer_released(),
-        });
-        let text_edit = text_edit_from_input(input);
-
-        self.scene.update(
-            size,
-            UiInput {
-                pointer,
-                pointer_pressed: input.pointer_pressed(),
-                secondary_pointer_pressed: input.secondary_pointer_pressed(),
-                secondary_pointer_released: input.secondary_pointer_released(),
-                activate: input.activate_requested(),
-                cancel: input.cancel_requested(),
-                text_edit,
-                scroll_delta: input.scroll_delta(),
-                delta_seconds: input.delta_seconds(),
-                modifiers: input.modifiers(),
-                window_focused: input.window_focused(),
-            },
-        )
+        self.pointer_position = input.pointer_position();
+        self.pointer_down = input.pointer_down();
+        if transactions.is_empty() {
+            transactions.push(self.idle_transaction());
+        }
+        self.delta_seconds = 0.0;
+        self.scene
+            .update_transactions(size, transactions, input.delta_seconds())
     }
 
-    /// 推进一帧，根据累积的输入驱动场景并返回渲染结果与控件事件。
+    /// Consumes imperative events in call order, then advances and renders once.
     pub fn update(&mut self, size: Vec2) -> UiFrame {
-        // 输入在这里集中消费一次，之后由场景统一命中测试和分发事件。
-        let pointer = self.pointer_position.map(|position| PointerState {
-            position,
-            pressed: self.pointer_down,
-            released: self.pointer_released_event,
-        });
+        for (_, request) in std::mem::take(&mut self.platform_actions) {
+            self.perform_semantics_action(request);
+        }
+        let mut transactions = std::mem::take(&mut self.events);
+        if transactions.is_empty() {
+            transactions.push(self.idle_transaction());
+        }
+        let delta_seconds = std::mem::take(&mut self.delta_seconds);
+        self.scene
+            .update_transactions(size, transactions, delta_seconds)
+    }
 
-        let text_edit = if self.text_edit_pending {
-            Some(self.text_edit_state.clone())
-        } else {
-            None
-        };
-
-        let frame = self.scene.update(
-            size,
-            UiInput {
-                pointer,
-                pointer_pressed: self.pointer_pressed_event,
-                secondary_pointer_pressed: false,
-                secondary_pointer_released: false,
-                activate: self.activate_requested,
-                cancel: false,
-                text_edit,
-                scroll_delta: self.scroll_delta,
-                delta_seconds: self.delta_seconds,
-                modifiers: UiModifiers::default(),
-                window_focused: None,
+    fn idle_transaction(&self) -> UiInputTransaction {
+        UiInputTransaction {
+            input: UiInput {
+                pointer: self.pointer_position.map(|position| PointerState {
+                    position,
+                    pressed: self.pointer_down,
+                    released: false,
+                }),
+                ..UiInput::default()
             },
-        );
+            focus: None,
+            accessibility: None,
+            semantic: Some(Vec::new()),
+        }
+    }
 
-        self.pointer_pressed_event = false;
-        self.pointer_released_event = false;
-        self.activate_requested = false;
-        self.text_edit_state = TextEditState::default();
-        self.text_edit_pending = false;
-        self.scroll_delta = Vec2::ZERO;
-        self.delta_seconds = 0.0;
+    fn push_event(&mut self, kind: UiInputEventKind) {
+        let event = UiInputEvent {
+            kind,
+            pointer_position: self.pointer_position,
+            pointer_down: self.pointer_down,
+            secondary_pointer_down: false,
+            modifiers: UiModifiers::default(),
+        };
+        if let Some(transaction) = transaction_from_event(&event) {
+            self.events.push(transaction);
+        }
+    }
 
-        frame
+    fn push_key(&mut self, key: UiInputKey) {
+        self.push_event(UiInputEventKind::Key {
+            key,
+            pressed: true,
+            repeat: false,
+        });
+    }
+
+    fn push_focus(&mut self, focus: UiFocusRequest) {
+        let mut transaction = self.idle_transaction();
+        transaction.focus = Some(focus);
+        self.events.push(transaction);
     }
 
     /// 仅执行布局与绘制，用于在外部修改控件后刷新网格数据。
@@ -294,47 +326,98 @@ impl UiRuntime {
     }
 }
 
-fn text_edit_from_input(input: &UiInputFrame) -> Option<TextEditState> {
-    let mut inserted = input.inserted_text().to_owned();
-    if let Some(paste) = input.paste_text() {
-        inserted.push_str(paste);
-    }
-    let state = TextEditState {
-        insert: (!inserted.is_empty()).then_some(inserted),
-        backspace: input.backspace_count() as usize,
-        delete: input.delete_count() as usize,
-        move_left: input.move_left_count() as usize,
-        move_right: input.move_right_count() as usize,
-        move_up: input.move_up_count() as usize,
-        move_down: input.move_down_count() as usize,
-        move_to_start: input.move_to_start_requested(),
-        move_to_end: input.move_to_end_requested(),
-        select_all: input.select_all_requested(),
-        submit: input.text_submitted(),
-        preedit: input.ime_preedit().map(|preedit| preedit.text.clone()),
-        preedit_cursor: input.ime_preedit().and_then(|preedit| preedit.cursor),
-        copy: input.copy_requested(),
-        cut: input.cut_requested(),
-        paste: input
-            .paste_requested()
-            .then(|| input.paste_text().unwrap_or_default().to_owned()),
+fn transaction_from_event(event: &UiInputEvent) -> Option<UiInputTransaction> {
+    let mut input = UiInput {
+        pointer: event.pointer_position.map(|position| PointerState {
+            position,
+            pressed: event.pointer_down,
+            released: false,
+        }),
+        modifiers: event.modifiers,
+        ..UiInput::default()
     };
-    (state.insert.is_some()
-        || state.backspace != 0
-        || state.delete != 0
-        || state.move_left != 0
-        || state.move_right != 0
-        || state.move_up != 0
-        || state.move_down != 0
-        || state.move_to_start
-        || state.move_to_end
-        || state.select_all
-        || state.submit
-        || state.preedit.is_some()
-        || state.copy
-        || state.cut
-        || state.paste.is_some())
-    .then_some(state)
+    let mut focus = None;
+    let mut semantic = Vec::new();
+    match &event.kind {
+        UiInputEventKind::PointerMove => {}
+        UiInputEventKind::PointerLeave => input.pointer = None,
+        UiInputEventKind::PointerButton { button, pressed } => match (button, pressed) {
+            (UiPointerButton::Primary, true) => input.pointer_pressed = true,
+            (UiPointerButton::Primary, false) => {
+                if let Some(pointer) = &mut input.pointer {
+                    pointer.released = true;
+                }
+            }
+            (UiPointerButton::Secondary, true) => input.secondary_pointer_pressed = true,
+            (UiPointerButton::Secondary, false) => input.secondary_pointer_released = true,
+        },
+        UiInputEventKind::Wheel(delta) => input.scroll_delta = *delta,
+        UiInputEventKind::WindowFocus(focused) => input.window_focused = Some(*focused),
+        UiInputEventKind::Text(text) => {
+            semantic.push(UiEventKind::Text(UiTextEvent { text: text.clone() }))
+        }
+        UiInputEventKind::Ime(preedit) => semantic.push(UiEventKind::Ime(UiImeEvent {
+            preedit: preedit.text.clone(),
+            cursor: preedit.cursor,
+        })),
+        UiInputEventKind::Key {
+            key, pressed: true, ..
+        } => {
+            let key = match key {
+                UiInputKey::Tab => {
+                    focus = Some(if event.modifiers.shift {
+                        UiFocusRequest::Previous
+                    } else {
+                        UiFocusRequest::Next
+                    });
+                    None
+                }
+                UiInputKey::Escape => {
+                    input.cancel = true;
+                    Some(UiKey::Escape)
+                }
+                UiInputKey::Enter => Some(UiKey::Enter),
+                UiInputKey::Space => Some(UiKey::Space),
+                UiInputKey::Backspace => Some(UiKey::Backspace),
+                UiInputKey::Delete => Some(UiKey::Delete),
+                UiInputKey::ArrowLeft => Some(UiKey::ArrowLeft),
+                UiInputKey::ArrowRight => Some(UiKey::ArrowRight),
+                UiInputKey::ArrowUp => Some(UiKey::ArrowUp),
+                UiInputKey::ArrowDown => Some(UiKey::ArrowDown),
+                UiInputKey::Home => Some(UiKey::Home),
+                UiInputKey::End => Some(UiKey::End),
+                UiInputKey::F2 | UiInputKey::Character(_) => return None,
+            };
+            if let Some(key) = key {
+                semantic.push(UiEventKind::Key(UiKeyEvent {
+                    key,
+                    repeat_count: 1,
+                    modifiers: event.modifiers,
+                }));
+            }
+        }
+        UiInputEventKind::Command { command, text } => {
+            let command = match command {
+                UiInputCommand::SelectAll => UiCommand::SelectAll,
+                UiInputCommand::Copy => UiCommand::Copy,
+                UiInputCommand::Cut => UiCommand::Cut,
+                UiInputCommand::Paste => UiCommand::Paste,
+                // Application commands remain on InputFrame, never dispatched twice.
+                _ => return None,
+            };
+            semantic.push(UiEventKind::Command(UiCommandEvent {
+                command,
+                text: text.clone(),
+            }));
+        }
+        UiInputEventKind::Key { pressed: false, .. } | UiInputEventKind::Modifiers => return None,
+    }
+    Some(UiInputTransaction {
+        accessibility: None,
+        input,
+        focus,
+        semantic: Some(semantic),
+    })
 }
 
 #[cfg(test)]
@@ -364,18 +447,7 @@ mod tests {
         let frame = runtime.update(Vec2::new(200.0, 100.0));
         assert!(!frame.mesh.vertices.is_empty() || !frame.mesh.glyphs.is_empty());
 
-        assert!(!runtime.pointer_pressed_event);
-        assert!(!runtime.pointer_released_event);
-        assert!(!runtime.activate_requested);
-        assert!(runtime.text_edit_state.insert.is_none());
-        assert_eq!(runtime.text_edit_state.backspace, 0);
-        assert_eq!(runtime.text_edit_state.delete, 0);
-        assert_eq!(runtime.text_edit_state.move_left, 0);
-        assert_eq!(runtime.text_edit_state.move_right, 0);
-        assert!(!runtime.text_edit_state.move_to_start);
-        assert!(!runtime.text_edit_state.move_to_end);
-        assert!(!runtime.text_edit_state.submit);
-        assert!(!runtime.text_edit_pending);
+        assert!(runtime.events.is_empty());
         assert_eq!(runtime.delta_seconds, 0.0);
         assert_eq!(runtime.pointer_position, Some(Vec2::new(10.0, 20.0)));
         assert!(!runtime.pointer_down);

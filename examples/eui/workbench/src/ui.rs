@@ -241,13 +241,19 @@ impl WorkbenchDemo {
         }
         if command == "reset-view-layout" {
             let state = self.initial_view_grid.clone();
-            let reset = self.with_view_grid(|grid| {
-                grid.restore(&state);
-            });
-            if reset {
-                self.set_status("Editor View groups reset");
-            }
-            return reset;
+            let mut result = None;
+            self.with_view_grid(|grid| result = Some(grid.try_restore(&state)));
+            return match result {
+                Some(Ok(())) => {
+                    self.set_status("Editor View groups reset");
+                    true
+                }
+                Some(Err(error)) => {
+                    self.set_status(format!("Cannot reset Editor View groups: {error}"));
+                    true
+                }
+                None => false,
+            };
         }
         let mut message = None;
         let changed = self.with_workbench(|workbench| match command {

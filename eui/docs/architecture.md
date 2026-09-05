@@ -33,7 +33,8 @@ Scene 为活动树和全部拥有节点分别维护稳定 ID 路径索引；焦�
 `with_widget/with_widget_mut`，生产构建不把树内引用逃逸到调用方。
 `UiScene::semantics_tree` 从同一状态生成平台无关的 `SemanticsNode` 层级，隐藏/折叠节点不
 进入快照，enabled、focused、bounds 与角色/名称/值保持同帧一致。平台宿主只负责把该树
-映射到操作系统的 accessibility API，不重新推断控件类型。
+映射到操作系统的 accessibility API，不重新推断控件类型。虚拟条目和可执行请求见
+[无障碍语义与动作](accessibility.md)。
 场景根保存为通用 `WidgetRef`，普通 Rust 根可直接传给构造函数，声明式或插件生成的动态根
 使用 `from_boxed*` 构造函数；Scene 始终以视口紧约束安排根节点。声明式运行时不再要求根
 `SizeBox`、约定 ID 或按类型缩放，背景只通过零边距 `FrameContainer` 组合。
@@ -130,3 +131,9 @@ fallback、Cell 内置 fallback 的顺序解析。公开注册 API 返回 `FontL
 - `app/*`：拥有业务状态同步；特殊平台生命周期可继续由应用组合根负责。
 
 EUI 只负责 ui 开发，是 UI 界面库，为其他项目交互界面提供服务。
+
+文本命中、光标、选择和输入法位置的共享几何见 [文本编辑与排版几何](text-editing.md)。
+
+Scene 的私有模块按索引与查找、焦点、事件路由、图层合成和语义/剪贴板协议分离；
+`UiScene` 仍是统一入口。声明式 builder 内部分离 registry、builtin factories、bindings
+和 style adapters，原注册、构建和绑定 API 继续由同一入口导出。

@@ -20,7 +20,9 @@ pub struct Text {
     style: TextStyle,
     bounds: Rect,
     theme_managed: bool,
+    declarative_managed: bool,
     dirty: bool,
+    layout_dirty: bool,
 }
 
 impl Text {
@@ -43,7 +45,9 @@ impl Text {
             style,
             bounds: Rect::from_min_max(Vec2::new(0.0, 0.0), Vec2::new(0.0, 0.0)),
             theme_managed,
+            declarative_managed: false,
             dirty: true,
+            layout_dirty: true,
         }
     }
 
@@ -56,6 +60,7 @@ impl Text {
         if self.content != new_content {
             self.content = new_content;
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -65,12 +70,24 @@ impl Text {
 
     pub fn style_mut(&mut self) -> &mut TextStyle {
         self.theme_managed = false;
+        self.declarative_managed = false;
         self.dirty = true;
+        self.layout_dirty = true;
         &mut self.style
     }
 }
 
 impl Widget for Text {
+    fn invalidation(&self) -> crate::WidgetInvalidation {
+        if self.layout_dirty {
+            crate::WidgetInvalidation::Layout
+        } else if self.dirty {
+            crate::WidgetInvalidation::Paint
+        } else {
+            crate::WidgetInvalidation::Clean
+        }
+    }
+
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -101,6 +118,7 @@ impl Widget for Text {
         if self.bounds.min != new_bounds.min || self.bounds.max != new_bounds.max {
             self.bounds = new_bounds;
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -140,19 +158,19 @@ impl Widget for Text {
 
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.layout_dirty = false;
     }
 
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
-            self.style = TextStyle::from_theme(theme);
-            self.dirty = true;
+            self.apply_resolved_style(TextStyle::from_theme(theme));
         }
     }
 }
 
 /// 文本样式：目前仅包含颜色与字号
 /// 文本控件的外观配置。
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TextStyle {
     pub color: Color32,
     pub font_size: f32,
@@ -176,5 +194,36 @@ impl TextStyle {
             font_role: theme.typography.text.font_role,
             font_families: None,
         }
+    }
+}
+
+impl Text {
+    fn apply_resolved_style(&mut self, style: TextStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= !self.style.same_layout(&style);
+        self.style = style;
+        self.dirty = true;
+    }
+    pub(crate) fn set_declarative_style(&mut self, style: TextStyle) {
+        self.theme_managed = false;
+        self.declarative_managed = true;
+        self.apply_resolved_style(style);
+    }
+}
+
+impl TextStyle {
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.font_size == other.font_size
+            && self.line_height == other.line_height
+            && self.font_role == other.font_role
+            && self.font_families == other.font_families
+    }
+}
+
+impl Text {
+    pub(crate) fn declarative_style_owned(&self) -> bool {
+        !self.declarative_managed
     }
 }

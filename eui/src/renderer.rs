@@ -18,6 +18,10 @@ use crate::font::{
 };
 use crate::image::{ImageHandle, ImageInfo, NineSlice, UiTextureAtlas};
 
+mod sampling;
+pub use sampling::StaleMeshError;
+pub(crate) use sampling::{mesh_sampling_current, rebase_mesh, validate_mesh};
+
 const ROUNDED_RECT_SEGMENTS_PER_CORNER: usize = 12;
 const COVERAGE_AA_FEATHER_PHYSICAL_PIXELS: f32 = 1.0;
 const SDF_FILL_MODE: f32 = 6.0;
@@ -171,10 +175,15 @@ impl<'a> Renderer<'a> {
     }
 
     pub fn end_capture(&mut self, capture: RenderCapture) -> UiMesh {
-        self.builder.split_since(
+        let mesh = self.builder.split_since(
             capture.vertex_start,
             capture.index_start,
             capture.glyph_start,
+        );
+        sampling::finalize_mesh(
+            mesh,
+            self.font.texture_version(),
+            self.images.map(UiTextureAtlas::texture_version),
         )
     }
 
@@ -205,8 +214,28 @@ impl<'a> Renderer<'a> {
         self.clip_stack.pop();
     }
 
-    pub fn draw_mesh(&mut self, mesh: &UiMesh) {
-        self.builder.append_mesh(mesh);
+    pub fn mesh_is_reusable(&self, mesh: &UiMesh) -> bool {
+        validate_mesh(
+            mesh,
+            self.font.texture_version(),
+            self.images.map(UiTextureAtlas::texture_version),
+        )
+        .is_ok()
+    }
+
+    /// Appends normalized retained geometry. Reset/foreign atlas caches must be
+    /// rebuilt by their owner; growth alone is rebased without repainting.
+    pub fn draw_mesh(&mut self, mesh: &UiMesh) -> Result<(), StaleMeshError> {
+        let mut mesh = mesh.clone();
+        let font = self.font.texture_version();
+        rebase_mesh(
+            &mut mesh,
+            font,
+            self.images.map(UiTextureAtlas::texture_version),
+        )?;
+        sampling::into_build_coordinates(&mut mesh, font);
+        self.builder.append_mesh(&mesh);
+        Ok(())
     }
 
     /// 查询图片信息，供控件获取 UV 与尺寸。
@@ -539,19 +568,25 @@ impl<'a> Renderer<'a> {
     }
 
     /// 绘制文本：由 FontAtlas 布局，并将每个字形转为 Mesh 中的 glyph quad
-    pub fn draw_text_layout(&mut self, layout: &TextLayout, color: Color32) {
+    pub fn draw_text_layout(
+        &mut self,
+        layout: &TextLayout,
+        color: Color32,
+    ) -> Result<(), StaleMeshError> {
+        let uvs = self.font.layout_pixel_uvs(layout)?;
         let (clip_min, clip_max) = clip_bounds(self.current_clip());
-        for glyph in &layout.glyphs {
+        for (glyph, (uv_min, uv_max)) in layout.glyphs.iter().zip(uvs) {
             self.builder.add_glyph(GlyphQuad {
                 min: glyph.rect.min,
                 max: glyph.rect.max,
-                uv_min: glyph.uv_min,
-                uv_max: glyph.uv_max,
+                uv_min,
+                uv_max,
                 color,
                 clip_min,
                 clip_max,
             });
         }
+        Ok(())
     }
 
     pub fn draw_text(
@@ -562,16 +597,10 @@ impl<'a> Renderer<'a> {
         font_size: f32,
         max_width: Option<f32>,
     ) -> TextLayout {
-        if text.is_empty() {
-            return TextLayout {
-                bounds: Rect::from_min_max(origin, origin),
-                glyphs: Vec::new(),
-            };
-        }
-
         let layout =
             self.layout_text_with_font(text, font_size, origin, max_width, FontId::default());
-        self.draw_text_layout(&layout, color);
+        self.draw_text_layout(&layout, color)
+            .expect("layout created by this renderer");
         layout
     }
 
@@ -590,7 +619,8 @@ impl<'a> Renderer<'a> {
             }
             None => self.layout_text_with_role(text, font_size, origin, max_width, request.role),
         };
-        self.draw_text_layout(&layout, color);
+        self.draw_text_layout(&layout, color)
+            .expect("layout created by this renderer");
         layout
     }
 
@@ -606,7 +636,8 @@ impl<'a> Renderer<'a> {
         let layout = self
             .font
             .layout_text_with_request_and_options(text, font_size, origin, options, request);
-        self.draw_text_layout(&layout, color);
+        self.draw_text_layout(&layout, color)
+            .expect("layout created by this renderer");
         layout
     }
 
@@ -619,20 +650,18 @@ impl<'a> Renderer<'a> {
         max_width: Option<f32>,
         font: FontId,
     ) -> TextLayout {
-        if text.is_empty() {
-            return TextLayout {
-                bounds: Rect::from_min_max(origin, origin),
-                glyphs: Vec::new(),
-            };
-        }
-
         let layout = self.layout_text_with_font(text, font_size, origin, max_width, font);
-        self.draw_text_layout(&layout, color);
+        self.draw_text_layout(&layout, color)
+            .expect("layout created by this renderer");
         layout
     }
 
     pub fn into_mesh(self) -> UiMesh {
-        self.builder.finish()
+        sampling::finalize_mesh(
+            self.builder.finish(),
+            self.font.texture_version(),
+            self.images.map(UiTextureAtlas::texture_version),
+        )
     }
 
     pub(crate) fn into_mesh_and_widget_spans(self) -> (UiMesh, Vec<CapturedWidgetSpan>) {
@@ -651,7 +680,14 @@ impl<'a> Renderer<'a> {
                 glyph_end: span.glyph_end,
             })
             .collect();
-        (self.builder.finish(), spans)
+        (
+            sampling::finalize_mesh(
+                self.builder.finish(),
+                self.font.texture_version(),
+                self.images.map(UiTextureAtlas::texture_version),
+            ),
+            spans,
+        )
     }
 
     pub fn push_clip(&mut self, rect: Rect) {
@@ -1082,7 +1118,7 @@ mod tests {
         assert!(!captured.vertices.is_empty());
         assert!(!captured.indices.is_empty());
 
-        renderer.draw_mesh(&captured);
+        renderer.draw_mesh(&captured).unwrap();
         let mesh = renderer.into_mesh();
         assert_eq!(mesh.vertices.len(), captured.vertices.len());
         assert_eq!(mesh.indices.len(), captured.indices.len());

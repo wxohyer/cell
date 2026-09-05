@@ -1,0 +1,1030 @@
+use super::*;
+
+type Factory = dyn Fn(
+    &mut dyn WidgetBuildContext,
+    &UiElement,
+    &ResolvedStyle,
+) -> Result<WidgetRef, DeclarativeError>;
+type BuiltinFactory =
+    for<'a> fn(&mut Builder<'a>, &UiElement, &ResolvedStyle) -> Result<WidgetRef, DeclarativeError>;
+
+#[derive(Clone)]
+pub(super) enum RegisteredFactory {
+    Builtin(BuiltinFactory),
+    Custom(Arc<Factory>),
+}
+
+#[derive(Clone)]
+pub(super) struct FactoryRegistration {
+    pub(super) build: RegisteredFactory,
+    pub(super) descriptor: WidgetDescriptor,
+    pub(super) binding: Option<WidgetBindingAdapter>,
+    pub(super) style: Option<WidgetStyleAdapter>,
+}
+
+/// Declarative child topology accepted by a widget descriptor.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WidgetChildPolicy {
+    None,
+    Single,
+    OptionalSingle,
+    Multiple,
+    KeyedMultiple,
+}
+
+/// Restricted recursive build access supplied to registered composite widgets.
+///
+/// Child IDs, bindings and commands built through this context enter the same
+/// document indexes as EUI built-ins.
+pub trait WidgetBuildContext {
+    fn build_widget(&mut self, element: &UiElement) -> Result<WidgetRef, DeclarativeError>;
+}
+
+/// Queryable declarative contract used by editors, validators and documentation tools.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WidgetDescriptor {
+    pub tag: String,
+    pub default_binding: Option<BindingProperty>,
+    pub binding_properties: Vec<BindingProperty>,
+    pub properties: Vec<String>,
+    pub style_properties: Vec<String>,
+    pub actions: Vec<UiActionKind>,
+    pub child_policy: WidgetChildPolicy,
+    pub builtin: bool,
+}
+
+impl WidgetDescriptor {
+    pub fn custom(tag: impl Into<String>) -> Self {
+        Self {
+            tag: tag.into(),
+            default_binding: None,
+            binding_properties: Vec::new(),
+            properties: Vec::new(),
+            style_properties: Vec::new(),
+            actions: Vec::new(),
+            child_policy: WidgetChildPolicy::None,
+            builtin: false,
+        }
+    }
+}
+
+/// Type-erased binding operations registered together with a widget factory.
+///
+/// Keeping this adapter in the registry means the binding runtime never needs
+/// a central concrete-widget downcast chain. Custom widgets can participate in
+/// the same two-way binding path as built-ins.
+#[derive(Clone, Copy)]
+pub struct WidgetBindingAdapter {
+    apply: fn(&mut dyn Widget, BindingProperty, &UiValue) -> bool,
+    capture: fn(&dyn Widget, BindingProperty, &crate::widgets::UiAction) -> Option<UiValue>,
+}
+
+impl WidgetBindingAdapter {
+    pub fn new(
+        apply: fn(&mut dyn Widget, BindingProperty, &UiValue) -> bool,
+        capture: fn(&dyn Widget, BindingProperty, &crate::widgets::UiAction) -> Option<UiValue>,
+    ) -> Self {
+        Self { apply, capture }
+    }
+
+    pub(super) fn apply(
+        self,
+        widget: &mut dyn Widget,
+        property: BindingProperty,
+        value: &UiValue,
+    ) -> bool {
+        (self.apply)(widget, property, value)
+    }
+
+    pub(super) fn capture(
+        self,
+        widget: &dyn Widget,
+        property: BindingProperty,
+        action: &crate::widgets::UiAction,
+    ) -> Option<UiValue> {
+        (self.capture)(widget, property, action)
+    }
+}
+
+/// XML 标签到控件构造器的统一注册表。
+///
+/// 内置控件和应用自定义叶子控件共用同一个查询入口；内置描述还携带默认
+/// 绑定属性，避免构建器、绑定器分别维护重复的标签列表。
+pub struct WidgetFactoryRegistry {
+    pub(super) registrations: HashMap<String, FactoryRegistration>,
+    pub(super) images: HashMap<String, DeclarativeImageResource>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DeclarativeImageResource {
+    pub handle: ImageHandle,
+    pub size: Vec2,
+    pub sdf_distance_range: Option<f32>,
+}
+
+impl Default for WidgetFactoryRegistry {
+    fn default() -> Self {
+        let mut registry = Self {
+            registrations: HashMap::new(),
+            images: HashMap::new(),
+        };
+        registry.register_builtins();
+        registry
+    }
+}
+
+impl WidgetFactoryRegistry {
+    /// Creates a registry containing every EUI built-in descriptor.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn set_image_resource(
+        &mut self,
+        name: impl Into<String>,
+        resource: DeclarativeImageResource,
+    ) -> Option<DeclarativeImageResource> {
+        self.images.insert(name.into(), resource)
+    }
+
+    pub fn image_resource(&self, name: &str) -> Option<DeclarativeImageResource> {
+        self.images.get(name).copied()
+    }
+
+    pub fn register<F>(
+        &mut self,
+        tag: impl Into<String>,
+        factory: F,
+    ) -> Result<(), DeclarativeError>
+    where
+        F: Fn(&UiElement, &ResolvedStyle) -> Result<WidgetRef, DeclarativeError> + 'static,
+    {
+        let tag = tag.into();
+        self.register_descriptor(WidgetDescriptor::custom(tag), factory)
+    }
+
+    /// Registers a custom factory together with its editor/validation schema.
+    pub fn register_descriptor<F>(
+        &mut self,
+        mut descriptor: WidgetDescriptor,
+        factory: F,
+    ) -> Result<(), DeclarativeError>
+    where
+        F: Fn(&UiElement, &ResolvedStyle) -> Result<WidgetRef, DeclarativeError> + 'static,
+    {
+        let factory =
+            move |_: &mut dyn WidgetBuildContext, element: &UiElement, style: &ResolvedStyle| {
+                factory(element, style)
+            };
+        descriptor.builtin = false;
+        self.validate_custom_descriptor(&descriptor, false)?;
+        self.registrations.insert(
+            descriptor.tag.clone(),
+            FactoryRegistration {
+                style: None,
+                build: RegisteredFactory::Custom(Arc::new(factory)),
+                descriptor,
+                binding: None,
+            },
+        );
+        Ok(())
+    }
+
+    /// Registers a custom widget with a complete two-way binding adapter.
+    pub fn register_bindable_descriptor<F>(
+        &mut self,
+        mut descriptor: WidgetDescriptor,
+        binding: WidgetBindingAdapter,
+        factory: F,
+    ) -> Result<(), DeclarativeError>
+    where
+        F: Fn(&UiElement, &ResolvedStyle) -> Result<WidgetRef, DeclarativeError> + 'static,
+    {
+        let factory =
+            move |_: &mut dyn WidgetBuildContext, element: &UiElement, style: &ResolvedStyle| {
+                factory(element, style)
+            };
+        descriptor.builtin = false;
+        self.validate_custom_descriptor(&descriptor, true)?;
+        self.registrations.insert(
+            descriptor.tag.clone(),
+            FactoryRegistration {
+                style: None,
+                build: RegisteredFactory::Custom(Arc::new(factory)),
+                descriptor,
+                binding: Some(binding),
+            },
+        );
+        Ok(())
+    }
+
+    /// Registers a custom container whose factory can recursively build children.
+    pub fn register_composite_descriptor<F>(
+        &mut self,
+        descriptor: WidgetDescriptor,
+        factory: F,
+    ) -> Result<(), DeclarativeError>
+    where
+        F: Fn(
+                &mut dyn WidgetBuildContext,
+                &UiElement,
+                &ResolvedStyle,
+            ) -> Result<WidgetRef, DeclarativeError>
+            + 'static,
+    {
+        self.register_composite(descriptor, None, factory)
+    }
+
+    /// Registers a custom container with recursive children and two-way binding.
+    pub fn register_bindable_composite_descriptor<F>(
+        &mut self,
+        descriptor: WidgetDescriptor,
+        binding: WidgetBindingAdapter,
+        factory: F,
+    ) -> Result<(), DeclarativeError>
+    where
+        F: Fn(
+                &mut dyn WidgetBuildContext,
+                &UiElement,
+                &ResolvedStyle,
+            ) -> Result<WidgetRef, DeclarativeError>
+            + 'static,
+    {
+        self.register_composite(descriptor, Some(binding), factory)
+    }
+
+    fn register_composite<F>(
+        &mut self,
+        mut descriptor: WidgetDescriptor,
+        binding: Option<WidgetBindingAdapter>,
+        factory: F,
+    ) -> Result<(), DeclarativeError>
+    where
+        F: Fn(
+                &mut dyn WidgetBuildContext,
+                &UiElement,
+                &ResolvedStyle,
+            ) -> Result<WidgetRef, DeclarativeError>
+            + 'static,
+    {
+        descriptor.builtin = false;
+        self.validate_custom_descriptor(&descriptor, binding.is_some())?;
+        self.registrations.insert(
+            descriptor.tag.clone(),
+            FactoryRegistration {
+                style: None,
+                build: RegisteredFactory::Custom(Arc::new(factory)),
+                descriptor,
+                binding,
+            },
+        );
+        Ok(())
+    }
+
+    /// Registers in-place style preparation without invoking the factory again.
+    pub fn register_style_adapter(
+        &mut self,
+        tag: &str,
+        adapter: WidgetStyleAdapter,
+    ) -> Result<(), DeclarativeError> {
+        let registration = self
+            .registrations
+            .get_mut(tag)
+            .ok_or_else(|| DeclarativeError::UnknownWidget(tag.to_owned()))?;
+        registration.style = Some(adapter);
+        Ok(())
+    }
+
+    /// Returns whether a built-in or custom factory owns this tag.
+    pub fn contains(&self, tag: &str) -> bool {
+        self.registrations.contains_key(tag)
+    }
+
+    /// Returns the complete declarative contract for one registered tag.
+    pub fn descriptor(&self, tag: &str) -> Option<WidgetDescriptor> {
+        self.registrations
+            .get(tag)
+            .map(|entry| entry.descriptor.clone())
+    }
+
+    /// Returns every registered descriptor in deterministic tag order.
+    pub fn descriptors(&self) -> Vec<WidgetDescriptor> {
+        let mut descriptors = self
+            .registrations
+            .values()
+            .map(|entry| entry.descriptor.clone())
+            .collect::<Vec<_>>();
+        descriptors.sort_by(|left, right| left.tag.cmp(&right.tag));
+        descriptors
+    }
+
+    pub(super) fn registration(&self, tag: &str) -> Option<FactoryRegistration> {
+        self.registrations.get(tag).cloned()
+    }
+
+    fn validate_custom_descriptor(
+        &self,
+        descriptor: &WidgetDescriptor,
+        has_binding_adapter: bool,
+    ) -> Result<(), DeclarativeError> {
+        let invalid = |message: String| DeclarativeError::InvalidWidgetDescriptor {
+            tag: descriptor.tag.clone(),
+            message,
+        };
+        if descriptor.tag.trim().is_empty() {
+            return Err(invalid("tag must not be empty".into()));
+        }
+        if self.registrations.contains_key(&descriptor.tag) {
+            return Err(DeclarativeError::DuplicateWidgetDescriptor(
+                descriptor.tag.clone(),
+            ));
+        }
+        if let Some(default) = descriptor.default_binding
+            && !descriptor.binding_properties.contains(&default)
+        {
+            return Err(invalid(
+                "default_binding must be listed in binding_properties".into(),
+            ));
+        }
+        if descriptor.binding_properties.is_empty() == has_binding_adapter {
+            return Err(invalid(if has_binding_adapter {
+                "binding adapter requires at least one binding property".into()
+            } else {
+                "binding properties require register_bindable_descriptor".into()
+            }));
+        }
+        Ok(())
+    }
+
+    fn add_builtin(
+        &mut self,
+        descriptor: WidgetDescriptor,
+        binding: Option<WidgetBindingAdapter>,
+        build: BuiltinFactory,
+    ) {
+        self.registrations.insert(
+            descriptor.tag.clone(),
+            FactoryRegistration {
+                style: styles::adapter(&descriptor.tag),
+                build: RegisteredFactory::Builtin(build),
+                descriptor,
+                binding,
+            },
+        );
+    }
+
+    fn register_builtins(&mut self) {
+        use BindingProperty::{Checked, Selected, Text, Value};
+        use UiActionKind::{
+            Activated, Cancelled, Closed, Collapsed, Completed, Confirmed, ContextRequested,
+            Dismissed, Expanded, Highlighted, Moved, Opened, Resized, SelectionChanged, Submitted,
+            ValueChanged,
+        };
+        use WidgetChildPolicy::{
+            KeyedMultiple, Multiple, None as NoChildren, OptionalSingle, Single,
+        };
+
+        macro_rules! builtin {
+            ($tag:literal, $binding:expr, $adapter:expr, $method:ident, $properties:expr, $actions:expr, $children:expr) => {
+                self.add_builtin(
+                    builtin_descriptor($tag, $binding, $properties, $actions, $children),
+                    $adapter,
+                    |builder, element, style| Ok(Box::new(builder.$method(element, style)?)),
+                );
+            };
+        }
+
+        let flow_properties = &["padding", "spacing", "row", "column", "size"];
+        let single_child_properties = &["width", "height", "padding", "count", "status", "text"];
+        let picker_properties = &["value", "format", "min", "max", "disabled", "bind"];
+        let choice_properties = &[
+            "value",
+            "options",
+            "searchable",
+            "allow-clear",
+            "disabled",
+            "bind",
+        ];
+        let keyed_properties = &["items", "selected", "mode", "disabled", "bind"];
+
+        builtin!(
+            "ApplicationLayerHost",
+            None,
+            None,
+            build_application_layer_host,
+            &[],
+            &[],
+            Multiple
+        );
+
+        builtin!(
+            "Panel",
+            None,
+            None,
+            build_panel,
+            flow_properties,
+            &[],
+            Multiple
+        );
+        builtin!(
+            "DockPanel",
+            None,
+            None,
+            build_dock,
+            flow_properties,
+            &[],
+            Multiple
+        );
+        builtin!(
+            "VBox",
+            None,
+            None,
+            build_vbox,
+            flow_properties,
+            &[],
+            Multiple
+        );
+        builtin!(
+            "HBox",
+            None,
+            None,
+            build_hbox,
+            flow_properties,
+            &[],
+            Multiple
+        );
+        builtin!(
+            "WrapBox",
+            None,
+            None,
+            build_wrap_box,
+            flow_properties,
+            &[],
+            Multiple
+        );
+        builtin!(
+            "GridPanel",
+            None,
+            None,
+            build_grid,
+            flow_properties,
+            &[],
+            Multiple
+        );
+        builtin!(
+            "UniformGridPanel",
+            None,
+            None,
+            build_uniform_grid,
+            flow_properties,
+            &[],
+            Multiple
+        );
+        builtin!(
+            "SizeBox",
+            None,
+            None,
+            build_size_box,
+            single_child_properties,
+            &[],
+            OptionalSingle
+        );
+        builtin!(
+            "Frame",
+            None,
+            None,
+            build_frame,
+            single_child_properties,
+            &[],
+            Single
+        );
+        builtin!(
+            "FrameContainer",
+            None,
+            None,
+            build_frame,
+            single_child_properties,
+            &[],
+            Single
+        );
+        for tag in ["Retainer", "RetainerPanel"] {
+            self.add_builtin(
+                builtin_descriptor(tag, None, single_child_properties, &[], Single),
+                None,
+                |builder, element, _| Ok(Box::new(builder.build_retainer(element)?)),
+            );
+        }
+        builtin!(
+            "ScrollView",
+            None,
+            None,
+            build_scroll_view,
+            &["padding", "horizontal-scroll", "vertical-scroll"],
+            &[],
+            Single
+        );
+        builtin!(
+            "Canvas",
+            None,
+            None,
+            build_canvas,
+            single_child_properties,
+            &[],
+            OptionalSingle
+        );
+        builtin!(
+            "Button",
+            Some(Text),
+            Some(button_binding()),
+            build_button,
+            &["text", "enabled", "bind", "on-click"],
+            &[Activated],
+            NoChildren
+        );
+        builtin!(
+            "Checkbox",
+            Some(Checked),
+            Some(checkbox_binding()),
+            build_checkbox,
+            &["text", "checked", "disabled", "bind"],
+            &[ValueChanged],
+            NoChildren
+        );
+        builtin!(
+            "RadioButton",
+            Some(Checked),
+            Some(radio_button_binding()),
+            build_radio_button,
+            &["text", "checked", "disabled", "bind"],
+            &[SelectionChanged],
+            NoChildren
+        );
+        builtin!(
+            "Badge",
+            Some(Value),
+            Some(badge_binding()),
+            build_badge,
+            single_child_properties,
+            &[],
+            OptionalSingle
+        );
+        builtin!(
+            "BadgeRibbon",
+            None,
+            None,
+            build_badge_ribbon,
+            single_child_properties,
+            &[],
+            Single
+        );
+        builtin!(
+            "Label",
+            Some(Text),
+            Some(label_binding()),
+            build_label,
+            &["text"],
+            &[],
+            NoChildren
+        );
+        builtin!(
+            "Text",
+            Some(Text),
+            Some(text_binding()),
+            build_text,
+            &["text", "bind"],
+            &[],
+            NoChildren
+        );
+        let mut typography_descriptor = builtin_descriptor(
+            "Typography",
+            Some(Text),
+            &[
+                "text",
+                "variant",
+                "level",
+                "type",
+                "disabled",
+                "mark",
+                "code",
+                "keyboard",
+                "underline",
+                "delete",
+                "strong",
+                "italic",
+                "copyable",
+                "copy-text",
+                "editable",
+                "editing",
+                "edit-max-length",
+                "ellipsis",
+                "ellipsis-rows",
+                "expandable",
+                "collapsible",
+                "expanded",
+                "suffix",
+                "expand-symbol",
+                "collapse-symbol",
+                "bind",
+            ],
+            &[
+                Completed,
+                Opened,
+                ValueChanged,
+                Submitted,
+                Cancelled,
+                Expanded,
+                Collapsed,
+            ],
+            NoChildren,
+        );
+        typography_descriptor.style_properties.extend(
+            [
+                "color",
+                "line-height",
+                "margin-top",
+                "margin-bottom",
+                "mark-background",
+                "code-background",
+                "code-border-color",
+            ]
+            .into_iter()
+            .map(str::to_owned),
+        );
+        self.add_builtin(
+            typography_descriptor,
+            Some(typography_binding()),
+            |builder, element, style| Ok(Box::new(builder.build_typography(element, style)?)),
+        );
+        builtin!(
+            "Icon",
+            None,
+            None,
+            build_icon,
+            &["text", "svg-path", "view-box", "svg-mode"],
+            &[],
+            NoChildren
+        );
+        builtin!(
+            "Image",
+            None,
+            None,
+            build_image,
+            &["source"],
+            &[],
+            NoChildren
+        );
+        builtin!(
+            "Divider",
+            None,
+            None,
+            build_divider,
+            &["orientation"],
+            &[],
+            NoChildren
+        );
+        builtin!(
+            "ProgressBar",
+            Some(Value),
+            Some(progress_bar_binding()),
+            build_progress_bar,
+            &["value", "min", "max", "bind"],
+            &[],
+            NoChildren
+        );
+        builtin!(
+            "InputNumber",
+            Some(Value),
+            Some(input_number_binding()),
+            build_input_number,
+            &[
+                "value",
+                "min",
+                "max",
+                "step",
+                "disabled",
+                "read-only",
+                "bind"
+            ],
+            &[ValueChanged, Submitted],
+            NoChildren
+        );
+        builtin!(
+            "TextInput",
+            Some(Text),
+            Some(text_input_binding()),
+            build_text_input,
+            &["text", "placeholder", "disabled", "read-only", "bind"],
+            &[ValueChanged, Submitted],
+            NoChildren
+        );
+        builtin!(
+            "AutoComplete",
+            Some(Text),
+            Some(auto_complete_binding()),
+            build_auto_complete,
+            &[
+                "text",
+                "placeholder",
+                "disabled",
+                "open",
+                "loading",
+                "select-on-enter",
+                "bind"
+            ],
+            &[Opened, Closed, ValueChanged, SelectionChanged, Submitted],
+            KeyedMultiple
+        );
+        builtin!(
+            "TimePicker",
+            Some(Text),
+            Some(time_picker_binding()),
+            build_time_picker,
+            picker_properties,
+            &[Opened, Closed, ValueChanged],
+            NoChildren
+        );
+        builtin!(
+            "DatePicker",
+            Some(Text),
+            Some(date_picker_binding()),
+            build_date_picker,
+            picker_properties,
+            &[Opened, Closed, ValueChanged],
+            NoChildren
+        );
+        builtin!(
+            "Select",
+            Some(Text),
+            Some(select_binding()),
+            build_select,
+            choice_properties,
+            &[Opened, Closed, ValueChanged, SelectionChanged],
+            KeyedMultiple
+        );
+        builtin!(
+            "ColorPicker",
+            Some(Text),
+            Some(color_picker_binding()),
+            build_color_picker,
+            choice_properties,
+            &[Opened, Closed, ValueChanged, SelectionChanged],
+            NoChildren
+        );
+        builtin!(
+            "Message",
+            None,
+            None,
+            build_message,
+            &["kind", "text", "duration", "closable", "max-count"],
+            &[Opened, Closed],
+            NoChildren
+        );
+        builtin!(
+            "Popover",
+            None,
+            None,
+            build_popover,
+            &["text", "open"],
+            &[Closed],
+            NoChildren
+        );
+        builtin!(
+            "Popconfirm",
+            None,
+            None,
+            build_popconfirm,
+            &["text", "confirm-text", "cancel-text", "open"],
+            &[Confirmed, Cancelled, Closed],
+            NoChildren
+        );
+        builtin!(
+            "Drawer",
+            None,
+            None,
+            build_drawer,
+            &[
+                "title",
+                "placement",
+                "size",
+                "open",
+                "mask",
+                "mask-closable",
+                "keyboard",
+                "closable",
+                "mask-color",
+                "content-padding",
+                "header-height",
+                "close-color",
+                "close-hover-background"
+            ],
+            &[Closed],
+            Single
+        );
+        builtin!(
+            "Modal",
+            None,
+            None,
+            build_modal,
+            &["open", "dismiss-on-background", "dismiss-on-escape"],
+            &[Dismissed],
+            Single
+        );
+        builtin!(
+            "Window",
+            None,
+            None,
+            build_window,
+            &[
+                "title",
+                "open",
+                "position",
+                "size",
+                "closable",
+                "collapsible",
+                "resizable",
+                "horizontal-scroll",
+                "vertical-scroll"
+            ],
+            &[Moved, Resized, Expanded, Collapsed, Closed],
+            Multiple
+        );
+        builtin!(
+            "Collapse",
+            None,
+            None,
+            build_collapse,
+            &["accordion", "icon-position", "trigger", "size"],
+            &[Expanded, Collapsed],
+            KeyedMultiple
+        );
+        builtin!(
+            "Dropdown",
+            None,
+            None,
+            build_dropdown,
+            &["placement", "trigger", "open"],
+            &[Opened, Closed, SelectionChanged],
+            KeyedMultiple
+        );
+        builtin!(
+            "ContextMenu",
+            None,
+            None,
+            build_context_menu,
+            &["open"],
+            &[Highlighted, SelectionChanged, Dismissed],
+            KeyedMultiple
+        );
+        let keyed_actions = &[Activated, SelectionChanged, Expanded, Collapsed];
+        builtin!(
+            "Menu",
+            None,
+            None,
+            build_menu,
+            keyed_properties,
+            keyed_actions,
+            KeyedMultiple
+        );
+        builtin!(
+            "ListView",
+            None,
+            None,
+            build_list_view,
+            keyed_properties,
+            keyed_actions,
+            KeyedMultiple
+        );
+        builtin!(
+            "TreeView",
+            None,
+            None,
+            build_tree_view,
+            keyed_properties,
+            &[
+                Activated,
+                ContextRequested,
+                SelectionChanged,
+                Expanded,
+                Collapsed,
+            ],
+            KeyedMultiple
+        );
+        for tag in ["Inspector", "DetailsPanel"] {
+            let mut descriptor = builtin_descriptor(
+                tag,
+                None,
+                &[
+                    "title",
+                    "subtitle",
+                    "empty-message",
+                    "search",
+                    "filter",
+                    "show-advanced",
+                    "locked",
+                ],
+                &[ValueChanged, Submitted, Expanded, Collapsed],
+                KeyedMultiple,
+            );
+            descriptor.style_properties.extend(
+                [
+                    "min-size",
+                    "header-height",
+                    "category-height",
+                    "row-height",
+                    "row-spacing",
+                    "label-width",
+                    "description-height",
+                    "action-button-size",
+                    "header-background",
+                    "category-background",
+                    "row-background",
+                    "title-color",
+                    "label-color",
+                    "value-color",
+                    "muted-color",
+                    "accent-color",
+                ]
+                .into_iter()
+                .map(str::to_owned),
+            );
+            descriptor.style_properties.sort();
+            descriptor.style_properties.dedup();
+            self.add_builtin(descriptor, None, |builder, element, style| {
+                Ok(Box::new(builder.build_inspector(element, style)?))
+            });
+        }
+        builtin!(
+            "TabView",
+            None,
+            None,
+            build_tab_view,
+            keyed_properties,
+            keyed_actions,
+            KeyedMultiple
+        );
+        builtin!(
+            "SegmentedControl",
+            Some(Selected),
+            Some(segmented_binding()),
+            build_segmented,
+            keyed_properties,
+            keyed_actions,
+            KeyedMultiple
+        );
+        builtin!(
+            "Slider",
+            Some(Value),
+            Some(slider_binding()),
+            build_slider,
+            &["value", "min", "max", "step", "disabled", "bind"],
+            &[ValueChanged],
+            NoChildren
+        );
+        builtin!(
+            "Switch",
+            Some(Checked),
+            Some(switch_binding()),
+            build_switch,
+            &["checked", "disabled", "bind"],
+            &[ValueChanged],
+            NoChildren
+        );
+    }
+}
+
+fn builtin_descriptor(
+    tag: &str,
+    default_binding: Option<BindingProperty>,
+    properties: &[&str],
+    actions: &[UiActionKind],
+    child_policy: WidgetChildPolicy,
+) -> WidgetDescriptor {
+    const COMMON_STYLE: &[&str] = &[
+        "width",
+        "height",
+        "min-width",
+        "min-height",
+        "padding",
+        "spacing",
+        "background",
+        "foreground",
+        "border-color",
+        "border-width",
+        "corner-radius",
+        "font-size",
+        "font-family",
+    ];
+    WidgetDescriptor {
+        tag: tag.to_owned(),
+        default_binding,
+        binding_properties: default_binding.into_iter().collect(),
+        properties: properties.iter().map(|value| (*value).to_owned()).collect(),
+        style_properties: COMMON_STYLE
+            .iter()
+            .map(|value| (*value).to_owned())
+            .collect(),
+        actions: actions.to_vec(),
+        child_policy,
+        builtin: true,
+    }
+}

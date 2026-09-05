@@ -10,7 +10,7 @@ use eui::{
     InspectorResponse, InspectorValue, Message, MessageConfig, MessageKind, PointerState, Renderer,
     SharedFontAtlas, SharedImageAtlas, StrokeStyle, TextEditState, UiTextureAtlas, Widget,
 };
-use input::InputFrame;
+use input::{InputFrame, UiInputEventKind, UiInputKey, UiPointerButton};
 use math::{Color32, Rect, UiMesh, Vec2};
 use render::{UiGridState, UiGridStyle};
 
@@ -103,17 +103,42 @@ impl BlueprintUi {
     /// Platform events and DPI conversion remain owned by the `input` crate.
     pub fn apply_input(&mut self, input: &InputFrame, size: Vec2) {
         let ui = input.ui();
-        if ui.pointer_left() {
-            self.pointer_left();
-        } else if let Some(pointer) = ui.pointer_position() {
-            self.pointer_moved(pointer, size);
-        }
-
-        if ui.pointer_pressed() {
-            self.primary_pressed(size, input.bool(controls::DISCONNECT_MODIFIER));
-        }
-        if ui.pointer_released() {
-            self.primary_released(size);
+        for event in ui.events() {
+            match &event.kind {
+                UiInputEventKind::PointerLeave | UiInputEventKind::WindowFocus(false) => {
+                    self.pointer_left()
+                }
+                UiInputEventKind::PointerMove => {
+                    if let Some(position) = event.pointer_position {
+                        self.pointer_moved(position, size);
+                    }
+                }
+                UiInputEventKind::PointerButton {
+                    button: UiPointerButton::Primary,
+                    pressed,
+                } => {
+                    if let Some(position) = event.pointer_position {
+                        self.pointer_moved(position, size);
+                    }
+                    if *pressed {
+                        self.primary_pressed(size, input.bool(controls::DISCONNECT_MODIFIER));
+                    } else {
+                        self.primary_released(size);
+                    }
+                }
+                UiInputEventKind::Text(text) => self.insert_text(text),
+                UiInputEventKind::Key {
+                    key: UiInputKey::Backspace,
+                    pressed: true,
+                    ..
+                } => self.backspace(),
+                UiInputEventKind::Key {
+                    key: UiInputKey::Enter,
+                    pressed: true,
+                    ..
+                } => self.commit_title(),
+                _ => {}
+            }
         }
 
         let pan = input.axis2d(controls::PAN_POINTER)
@@ -140,14 +165,6 @@ impl BlueprintUi {
         }
         if input.just_triggered(controls::RESET_VIEW) && !self.is_title_editing() {
             self.reset_view();
-        }
-
-        self.insert_text(ui.inserted_text());
-        for _ in 0..ui.backspace_count() {
-            self.backspace();
-        }
-        if ui.text_submitted() {
-            self.commit_title();
         }
     }
 

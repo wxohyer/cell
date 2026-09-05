@@ -22,7 +22,9 @@ pub struct Divider {
     style: DividerStyle,
     orientation: DividerOrientation,
     dirty: bool,
+    layout_dirty: bool,
     theme_managed: bool,
+    declarative_managed: bool,
 }
 
 impl Divider {
@@ -39,7 +41,9 @@ impl Divider {
             style,
             orientation,
             dirty: true,
+            layout_dirty: true,
             theme_managed: false,
+            declarative_managed: false,
         }
     }
 
@@ -51,6 +55,7 @@ impl Divider {
         if self.orientation != orientation {
             self.orientation = orientation;
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -60,12 +65,24 @@ impl Divider {
 
     pub fn style_mut(&mut self) -> &mut DividerStyle {
         self.theme_managed = false;
+        self.declarative_managed = false;
         self.dirty = true;
+        self.layout_dirty = true;
         &mut self.style
     }
 }
 
 impl Widget for Divider {
+    fn invalidation(&self) -> crate::WidgetInvalidation {
+        if self.layout_dirty {
+            crate::WidgetInvalidation::Layout
+        } else if self.dirty {
+            crate::WidgetInvalidation::Paint
+        } else {
+            crate::WidgetInvalidation::Clean
+        }
+    }
+
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -96,6 +113,7 @@ impl Widget for Divider {
         if self.bounds != new_bounds {
             self.bounds = new_bounds;
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -140,17 +158,17 @@ impl Widget for Divider {
 
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.layout_dirty = false;
     }
 
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
-            self.style = DividerStyle::from_theme(theme);
-            self.dirty = true;
+            self.apply_resolved_style(DividerStyle::from_theme(theme));
         }
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DividerStyle {
     pub thickness: f32,
     pub length: f32,
@@ -183,5 +201,36 @@ impl DividerStyle {
             border_color: None,
             border_width: 1.0,
         }
+    }
+}
+
+impl Divider {
+    fn apply_resolved_style(&mut self, style: DividerStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= !self.style.same_layout(&style);
+        self.style = style;
+        self.dirty = true;
+    }
+    pub(crate) fn set_declarative_style(&mut self, style: DividerStyle) {
+        self.theme_managed = false;
+        self.declarative_managed = true;
+        self.apply_resolved_style(style);
+    }
+}
+
+impl DividerStyle {
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.thickness == other.thickness
+            && self.length == other.length
+            && self.padding == other.padding
+            && self.border_width == other.border_width
+    }
+}
+
+impl Divider {
+    pub(crate) fn declarative_style_owned(&self) -> bool {
+        !self.declarative_managed
     }
 }

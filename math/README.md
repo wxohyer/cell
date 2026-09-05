@@ -70,6 +70,7 @@ let mesh = builder.finish();
 
 ## 边界
 
+- `UiMesh` 可携带不依赖资源实现的 `TextureMapping`；拼接前由资源所有者将归一化采样坐标对齐到同一图集版本。
 - `math` 不依赖 wgpu、winit、EUI、render 或应用 crate。
 - 渲染和 UI 消费数学结果；数学层不感知 GPU 生命周期。
 - 所有浮点类型以 `f32` 为当前公共精度，退化输入和自交多边形的限制应由调用方处理。

@@ -21,6 +21,36 @@ Cell Bundled Fonts + Application Fonts + System Fonts + Cell Built-in Fallback
 fallback；`FontAtlas` 只负责布局结果的字形栅格化和纹理缓存。渲染后端仍只读取 atlas
 尺寸、灰度像素和 dirty 状态。
 
+## 必需资源校验
+
+`build_support/font_validation.rs` 的清单同时驱动构建校验和运行时字体嵌入，包含字体子目录。
+必需字体缺失、仍为 Git LFS pointer 或 SFNT/TTC 表目录无效时，构建会报告具体文件并停止。
+使用 `git lfs checkout 'eui/assets/fonts/**'` 展开本地已有字体资源；用户动态字体注册仍返回
+可恢复的 `FontLoadError`。构建校验不代替字体解析，内置字体解析由字体测试验证。
+
+## 图集版本与上传进度
+
+`FontAtlas` 与 `UiTextureAtlas` 提供 `texture_version()`：`identity` 区分资源实例，
+`generation` 标记归一化采样坐标失效，`content_epoch` 标记重置或重排，`revision`
+标记像素修改。追加内容只增加 revision；扩容增加 generation，重置还增加 content_epoch。
+
+共享图集的消费者分别保存成功上传时的版本，调用 `take_dirty_region_since(uploaded)`。
+首个消费者可获取局部脏矩形；落后且已失去局部记录的消费者获得全量区域。
+`take_dirty` / `take_dirty_region` 保留为单消费者兼容入口，不可用于判定其它消费者是否同步。
+
+## 保留网格和布局
+
+`UiMesh` 的可选 `font_mapping` / `image_mapping` 保存资源身份、像素位置 epoch 和归一化
+尺寸；基础 `math` 只保存中立数据。组合网格前由资源所有者对齐坐标。
+EUI Renderer 在构建期间保存字形像素坐标，输出或结束 capture 时按最终图集尺寸归一化，
+Scene 合成 Portal 时也会对齐已缓存的基础网格。尺寸增长可直接换算；重置使旧 Mesh
+不可复用，Retainer 即使处于间隔刷新模式也需重新绘制。
+
+`draw_mesh` 和 `draw_text_layout` 现在返回 `Result<(), StaleMeshError>`。外部缓存应处理
+资源不匹配并重建。TextLayout 保留字形来源，原图集扩容或重置后仍可绘制，用户对字形矩形
+做的平移会保留；跨图集使用会报错。请通过 FontAtlas / Renderer 构建 TextLayout，
+不再使用结构体字面量。手工 UiMesh 没有 mapping 时，调用者负责保证其 UV 对应当前图集。
+
 ## 默认优先级
 
 默认 UI 文本按以下顺序逐字符解析：

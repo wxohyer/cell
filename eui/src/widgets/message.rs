@@ -186,7 +186,9 @@ pub struct Message {
     spinner_phase: f32,
     pending_events: Vec<MessageEvent>,
     theme_managed: bool,
+    declarative_managed: bool,
     dirty: bool,
+    layout_dirty: bool,
 }
 
 impl Default for Message {
@@ -219,7 +221,9 @@ impl Message {
             spinner_phase: 0.0,
             pending_events: Vec::new(),
             theme_managed,
+            declarative_managed: false,
             dirty: true,
+            layout_dirty: true,
         }
     }
 
@@ -270,7 +274,9 @@ impl Message {
 
     pub fn style_mut(&mut self) -> &mut MessageStyle {
         self.theme_managed = false;
+        self.declarative_managed = false;
         self.dirty = true;
+        self.layout_dirty = true;
         &mut self.style
     }
 
@@ -291,6 +297,7 @@ impl Message {
             let id = item.id;
             item.apply_config(config);
             self.dirty = true;
+            self.layout_dirty = true;
             self.relayout_items();
             return id;
         }
@@ -386,6 +393,7 @@ impl Message {
         {
             self.spinner_phase = (self.spinner_phase + delta * 4.0) % std::f32::consts::TAU;
             self.dirty = true;
+            self.layout_dirty = true;
         }
         self.take_events()
     }
@@ -405,6 +413,7 @@ impl Message {
         if self.hovered != hit {
             self.hovered = hit;
             self.dirty = true;
+            self.layout_dirty = true;
         }
         if pointer.pressed && self.pointer_down.is_none() {
             self.pointer_down = hit;
@@ -535,6 +544,7 @@ impl Message {
             reason,
         });
         self.dirty = true;
+        self.layout_dirty = true;
     }
 
     fn take_events(&mut self) -> Vec<MessageEvent> {
@@ -581,6 +591,7 @@ impl Message {
             y += self.style.item_height + self.style.gap;
         }
         self.dirty = true;
+        self.layout_dirty = true;
     }
 
     fn kind_color(&self, kind: MessageKind) -> Color32 {
@@ -644,6 +655,16 @@ impl Message {
 }
 
 impl Widget for Message {
+    fn invalidation(&self) -> crate::WidgetInvalidation {
+        if self.layout_dirty {
+            crate::WidgetInvalidation::Layout
+        } else if self.dirty {
+            crate::WidgetInvalidation::Paint
+        } else {
+            crate::WidgetInvalidation::Clean
+        }
+    }
+
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -726,6 +747,7 @@ impl Widget for Message {
 
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.layout_dirty = false;
     }
 
     fn needs_frame(&self) -> bool {
@@ -739,6 +761,7 @@ impl Widget for Message {
             self.style = MessageStyle::from_theme(theme);
             self.relayout_items();
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -777,7 +800,7 @@ fn message_action(source: WidgetId, event: MessageEvent) -> Option<UiAction> {
     )
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MessageStyle {
     pub min_width: f32,
     pub max_width: f32,
@@ -848,6 +871,46 @@ impl Default for MessageStyle {
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+impl Message {
+    fn apply_resolved_style(&mut self, style: MessageStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= !self.style.same_layout(&style);
+        self.style = style;
+        self.dirty = true;
+    }
+    pub(crate) fn set_declarative_style(&mut self, style: MessageStyle) {
+        self.theme_managed = false;
+        self.declarative_managed = true;
+        self.apply_resolved_style(style);
+    }
+}
+
+impl MessageStyle {
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.min_width == other.min_width
+            && self.max_width == other.max_width
+            && self.item_height == other.item_height
+            && self.gap == other.gap
+            && self.horizontal_padding == other.horizontal_padding
+            && self.font_size == other.font_size
+            && self.border_width == other.border_width
+            && self.corner_radii == other.corner_radii
+            && self.icon_size == other.icon_size
+            && self.icon_font_size == other.icon_font_size
+            && self.icon_gap == other.icon_gap
+            && self.close_size == other.close_size
+            && self.close_gap == other.close_gap
+    }
+}
+
+impl Message {
+    pub(crate) fn declarative_style_owned(&self) -> bool {
+        !self.declarative_managed
+    }
 }
 
 #[cfg(test)]

@@ -120,6 +120,27 @@ pub trait Widget: Any {
     fn type_name(&self) -> &'static str {
         std::any::type_name::<Self>()
     }
+    /// Returns the editor state used to validate deferred clipboard edits.
+    fn clipboard_snapshot(&self) -> Option<crate::ClipboardSnapshot> {
+        None
+    }
+    /// Applies a confirmed write/read only while the captured edit revision is valid.
+    fn apply_clipboard_edit(&mut self, _edit: &crate::ClipboardEdit) -> Option<WidgetUpdate> {
+        None
+    }
+    /// Notifies composite ancestors after a deferred clipboard edit of a child.
+    /// This must not replay the original input event or apply the edit again.
+    fn descendant_clipboard_edited(&mut self, _source: WidgetId) -> WidgetUpdate {
+        WidgetUpdate::default()
+    }
+    /// Synchronizes a composite after an accessibility text edit of a child.
+    fn descendant_semantics_edited(&mut self, source: WidgetId) -> WidgetUpdate {
+        self.descendant_clipboard_edited(source)
+    }
+    /// Called only after the host confirms copying this captured text.
+    fn clipboard_copy_completed(&mut self, _text: &str) -> WidgetUpdate {
+        WidgetUpdate::default()
+    }
     /// 控件唯一标识。
     fn id(&self) -> WidgetId;
     /// 返回在理想情况下的尺寸，用于布局。
@@ -224,6 +245,20 @@ pub trait Widget: Any {
     /// Returns platform-neutral accessibility information for this widget.
     fn semantics(&self) -> WidgetSemantics {
         WidgetSemantics::default()
+    }
+    /// Stable virtual rows/tabs/items owned by this widget. Retained children are
+    /// added by the scene separately; do not duplicate them in this list.
+    fn semantics_children(&self) -> Vec<super::state::SemanticsNode> {
+        Vec::new()
+    }
+    /// Handles an advertised semantic command using the widget's normal action
+    /// helpers. None allows the scene's shared focus/activation routing fallback.
+    fn perform_semantics_action(
+        &mut self,
+        _target: WidgetId,
+        _action: &crate::SemanticsAction,
+    ) -> Option<WidgetUpdate> {
+        None
     }
     /// Returns the common state consumed by scene services without downcasting.
     fn widget_state(&self) -> WidgetState {

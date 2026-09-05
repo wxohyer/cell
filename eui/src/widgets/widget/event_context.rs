@@ -26,6 +26,7 @@ pub(crate) struct EventOutput {
     pub(crate) invalidation: WidgetInvalidation,
     pub(crate) cursor_icon: Option<CursorIcon>,
     pub(crate) clipboard_text: Option<String>,
+    pub(crate) clipboard_intents: Vec<crate::ClipboardIntent>,
 }
 
 /// 事件上下文，用于在事件回调中获取状态并控制传播。
@@ -173,7 +174,18 @@ impl<'a> EventContext<'a> {
 
     /// Supplies text that the platform host should write to its clipboard.
     pub fn set_clipboard_text(&mut self, text: impl Into<String>) {
-        self.output.clipboard_text = Some(text.into());
+        let text = text.into();
+        self.output.clipboard_intents.push(crate::ClipboardIntent {
+            source: self.current,
+            edit_revision: 0,
+            operation: crate::ClipboardOperation::Copy,
+            text: Some(text.clone()),
+        });
+        self.output.clipboard_text = Some(text);
+    }
+
+    pub fn request_clipboard(&mut self, intent: crate::ClipboardIntent) {
+        self.output.clipboard_intents.push(intent);
     }
 
     /// Merges a retained widget update into this routed event transaction.
@@ -189,8 +201,15 @@ impl<'a> EventContext<'a> {
             self.set_cursor_icon(cursor_icon);
         }
         if let Some(text) = update.clipboard_text {
-            self.set_clipboard_text(text);
+            if update.clipboard_intents.is_empty() {
+                self.set_clipboard_text(text);
+            } else {
+                self.output.clipboard_text = Some(text);
+            }
         }
+        self.output
+            .clipboard_intents
+            .extend(update.clipboard_intents);
     }
 
     pub(crate) fn finish(self) -> (bool, EventOutput) {

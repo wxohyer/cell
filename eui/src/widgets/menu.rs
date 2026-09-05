@@ -234,7 +234,9 @@ pub struct Menu {
     horizontal_popup: Option<Box<Menu>>,
     available_bounds: Rect,
     theme_managed: bool,
+    declarative_managed: bool,
     dirty: bool,
+    layout_dirty: bool,
 }
 
 impl Menu {
@@ -266,7 +268,9 @@ impl Menu {
                 Vec2::new(f32::INFINITY, f32::INFINITY),
             ),
             theme_managed,
+            declarative_managed: false,
             dirty: true,
+            layout_dirty: true,
         }
     }
 
@@ -320,6 +324,7 @@ impl Menu {
         self.selected_key = None;
         self.hovered_key = None;
         self.dirty = true;
+        self.layout_dirty = true;
     }
 
     /// 追加节点，同时校验整棵菜单树中的 key 唯一性。
@@ -334,6 +339,7 @@ impl Menu {
         }
         self.entries.push(entry);
         self.dirty = true;
+        self.layout_dirty = true;
         Ok(())
     }
 
@@ -346,6 +352,7 @@ impl Menu {
             self.mode = mode;
             self.close_horizontal_popup();
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -357,6 +364,7 @@ impl Menu {
         if self.selectable != selectable {
             self.selectable = selectable;
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -371,6 +379,7 @@ impl Menu {
         }
         self.selected_key = valid.map(str::to_owned);
         self.dirty = true;
+        self.layout_dirty = true;
         true
     }
 
@@ -384,6 +393,7 @@ impl Menu {
         submenu.open = open;
         self.sync_horizontal_popup();
         self.dirty = true;
+        self.layout_dirty = true;
         true
     }
 
@@ -398,7 +408,9 @@ impl Menu {
 
     pub fn style_mut(&mut self) -> &mut MenuStyle {
         self.theme_managed = false;
+        self.declarative_managed = false;
         self.dirty = true;
+        self.layout_dirty = true;
         &mut self.style
     }
 
@@ -440,6 +452,7 @@ impl Menu {
                     self.close_horizontal_popup();
                 }
                 self.dirty = true;
+                self.layout_dirty = true;
                 return event;
             }
         }
@@ -454,6 +467,7 @@ impl Menu {
         if self.hovered_key != pointer_key {
             self.hovered_key = pointer_key.clone();
             self.dirty = true;
+            self.layout_dirty = true;
         }
 
         if let Some(pointer) = interaction.pointer {
@@ -532,6 +546,7 @@ impl Menu {
             event.selected = Some(key.to_owned());
             event.selection_changed = true;
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -640,6 +655,7 @@ impl Menu {
             );
         }
         self.dirty = true;
+        self.layout_dirty = true;
     }
 
     fn close_horizontal_popup(&mut self) -> Option<String> {
@@ -653,6 +669,7 @@ impl Menu {
         if owner.is_some() {
             self.rebuild_rows();
             self.dirty = true;
+            self.layout_dirty = true;
         }
         owner
     }
@@ -724,6 +741,107 @@ impl Default for Menu {
 }
 
 impl Widget for Menu {
+    fn semantics_children(&self) -> Vec<crate::SemanticsNode> {
+        let flat = self
+            .rows
+            .iter()
+            .filter_map(|row| {
+                let key = row.key.as_deref()?;
+                let submenu = row.kind == RowKind::SubMenu;
+                let mut actions = vec![
+                    crate::SemanticsActionKind::Focus,
+                    crate::SemanticsActionKind::Activate,
+                ];
+                if submenu {
+                    actions.push(if row.open {
+                        crate::SemanticsActionKind::Collapse
+                    } else {
+                        crate::SemanticsActionKind::Expand
+                    });
+                }
+                Some((
+                    row.depth,
+                    crate::SemanticsNode {
+                        id: crate::virtual_semantics_id(self.id, key),
+                        owner: self.id,
+                        clips_children: false,
+                        bounds: row.bounds,
+                        enabled: row.enabled,
+                        focused: self.hovered_key.as_deref().or(self.selected_key.as_deref())
+                            == Some(key),
+                        semantics: WidgetSemantics {
+                            role: SemanticsRole::MenuItem,
+                            label: Some(row.label.clone()),
+                            selected: Some(self.selected_key.as_deref() == Some(key)),
+                            expanded: submenu.then_some(row.open),
+                            actions,
+                            ..Default::default()
+                        },
+                        children: Vec::new(),
+                    },
+                ))
+            })
+            .collect::<Vec<_>>();
+        fn nest(
+            rows: &mut std::iter::Peekable<std::vec::IntoIter<(usize, crate::SemanticsNode)>>,
+            depth: usize,
+        ) -> Vec<crate::SemanticsNode> {
+            let mut nodes = Vec::new();
+            while rows.peek().is_some_and(|(level, _)| *level >= depth) {
+                let (level, mut node) = rows.next().unwrap();
+                node.children = nest(rows, level + 1);
+                nodes.push(node);
+            }
+            nodes
+        }
+        nest(&mut flat.into_iter().peekable(), 0)
+    }
+    fn perform_semantics_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::SemanticsAction,
+    ) -> Option<WidgetUpdate> {
+        let row = self
+            .rows
+            .iter()
+            .find(|row| {
+                row.enabled
+                    && row
+                        .key
+                        .as_deref()
+                        .is_some_and(|key| crate::virtual_semantics_id(self.id, key) == target)
+            })?
+            .clone();
+        let key = row.key?;
+        let mut event = MenuEvent::default();
+        match action {
+            crate::SemanticsAction::Focus => {
+                self.hovered_key = Some(key);
+                self.dirty = true;
+            }
+            crate::SemanticsAction::Activate => self.activate_key(&key, &mut event),
+            crate::SemanticsAction::Expand | crate::SemanticsAction::Collapse
+                if row.kind == RowKind::SubMenu =>
+            {
+                if row.open != (*action == crate::SemanticsAction::Expand) {
+                    self.activate_key(&key, &mut event);
+                }
+            }
+            _ => return None,
+        }
+        Some(self.event_update(event))
+    }
+
+    fn invalidation(&self) -> crate::WidgetInvalidation {
+        if self.layout_dirty {
+            crate::WidgetInvalidation::Layout
+        } else if self.dirty {
+            crate::WidgetInvalidation::Paint
+        } else {
+            crate::WidgetInvalidation::Clean
+        }
+    }
+
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -743,38 +861,7 @@ impl Widget for Menu {
         _motion_theme: MotionTheme,
     ) -> WidgetUpdate {
         let event = Menu::update_interaction(self, interaction);
-        let mut output = WidgetUpdate {
-            layout_requested: event.open_changed.is_some(),
-            ..WidgetUpdate::default()
-        };
-        if let Some(key) = event.clicked {
-            output.actions.push(
-                UiAction::new(self.id, UiActionKind::Activated)
-                    .with_value(UiActionValue::Text(key)),
-            );
-        }
-        if event.selection_changed
-            && let Some(key) = event.selected
-        {
-            output.actions.push(
-                UiAction::new(self.id, UiActionKind::SelectionChanged)
-                    .with_value(UiActionValue::Text(key)),
-            );
-        }
-        if let Some((key, open)) = event.open_changed {
-            output.actions.push(
-                UiAction::new(
-                    self.id,
-                    if open {
-                        UiActionKind::Expanded
-                    } else {
-                        UiActionKind::Collapsed
-                    },
-                )
-                .with_value(UiActionValue::Text(key)),
-            );
-        }
-        output
+        self.event_update(event)
     }
 
     fn is_focusable(&self) -> bool {
@@ -799,6 +886,7 @@ impl Widget for Menu {
         if self.bounds != bounds {
             self.bounds = bounds;
             self.dirty = true;
+            self.layout_dirty = true;
         }
         self.rebuild_rows();
         self.sync_horizontal_popup();
@@ -962,6 +1050,7 @@ impl Widget for Menu {
 
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.layout_dirty = false;
         if let Some(popup) = &mut self.horizontal_popup {
             popup.mark_clean();
         }
@@ -972,6 +1061,7 @@ impl Widget for Menu {
             self.style = MenuStyle::from_theme(theme);
             self.sync_horizontal_popup();
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -985,7 +1075,7 @@ impl Widget for Menu {
 }
 
 /// 菜单视觉配置。默认值参考现代导航菜单的尺寸与交互层级。
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MenuStyle {
     pub background: Color32,
     pub border_color: Option<Color32>,
@@ -1329,6 +1419,85 @@ fn draw_active_bar(renderer: &mut Renderer, bounds: Rect, mode: MenuMode, style:
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+impl Menu {
+    fn apply_resolved_style(&mut self, style: MenuStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= !self.style.same_layout(&style);
+        self.style = style;
+        self.dirty = true;
+    }
+    pub(crate) fn set_declarative_style(&mut self, style: MenuStyle) {
+        self.theme_managed = false;
+        self.declarative_managed = true;
+        self.apply_resolved_style(style);
+    }
+}
+
+impl MenuStyle {
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.border_width == other.border_width
+            && self.popup_border_width == other.popup_border_width
+            && self.corner_radii == other.corner_radii
+            && self.item_corner_radii == other.item_corner_radii
+            && self.padding == other.padding
+            && self.item_padding == other.item_padding
+            && self.item_height == other.item_height
+            && self.item_spacing == other.item_spacing
+            && self.inline_indent == other.inline_indent
+            && self.min_width == other.min_width
+            && self.font_size == other.font_size
+            && self.extra_font_size == other.extra_font_size
+            && self.active_bar_size == other.active_bar_size
+            && self.icon_gap == other.icon_gap
+            && self.chevron_size == other.chevron_size
+    }
+}
+
+impl Menu {
+    pub(crate) fn declarative_style_owned(&self) -> bool {
+        !self.declarative_managed
+    }
+}
+
+impl Menu {
+    fn event_update(&self, event: MenuEvent) -> WidgetUpdate {
+        let mut output = WidgetUpdate {
+            layout_requested: event.open_changed.is_some(),
+            ..WidgetUpdate::default()
+        };
+        if let Some(key) = event.clicked {
+            output.actions.push(
+                UiAction::new(self.id, UiActionKind::Activated)
+                    .with_value(UiActionValue::Text(key)),
+            );
+        }
+        if event.selection_changed
+            && let Some(key) = event.selected
+        {
+            output.actions.push(
+                UiAction::new(self.id, UiActionKind::SelectionChanged)
+                    .with_value(UiActionValue::Text(key)),
+            );
+        }
+        if let Some((key, open)) = event.open_changed {
+            output.actions.push(
+                UiAction::new(
+                    self.id,
+                    if open {
+                        UiActionKind::Expanded
+                    } else {
+                        UiActionKind::Collapsed
+                    },
+                )
+                .with_value(UiActionValue::Text(key)),
+            );
+        }
+        output
+    }
 }
 
 #[cfg(test)]

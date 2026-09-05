@@ -1,3 +1,6 @@
+mod restore;
+pub use restore::ViewGridRestoreError;
+
 use eui::{
     CursorIcon, EventContext, OverlayDescriptor, OverlayDismissPolicy, OverlayKind,
     OverlayPointerPolicy, PointerButton, PointerEventKind, Renderer, StrokeStyle, TabId, TabPage,
@@ -1016,81 +1019,20 @@ impl WorkbenchViewGrid {
         }
     }
 
+    /// Restores a snapshot through the validated, atomic Result API.
     pub fn restore(&mut self, state: &WorkbenchViewGridState) -> bool {
-        let known_groups = self
-            .groups
-            .iter()
-            .map(|group| group.key.as_str())
-            .collect::<Vec<_>>();
-        let Some(layout) = state.layout.as_ref() else {
-            return false;
-        };
-        if !layout_groups(layout)
-            .iter()
-            .all(|key| known_groups.contains(&key.as_str()))
-        {
-            return false;
-        }
-        let mut next_split_id = self.next_split_id;
-        let root = internal_layout_from_state(layout, &mut next_split_id);
-        for group_state in &state.groups {
-            if self.group_index(&group_state.key).is_none() {
-                self.groups
-                    .push(ViewGroup::new(group_state.key.clone(), self.style.tabs));
-            }
-        }
-        for group_state in &state.groups {
-            for (index, view) in group_state.view_order.iter().enumerate() {
-                self.move_view_internal(view, &group_state.key, index, false);
-            }
-        }
-        for group_state in &state.groups {
-            let Some(index) = self.group_index(&group_state.key) else {
-                continue;
-            };
-            if let Some(active) = &group_state.active_view {
-                self.groups[index].tabs.set_active_key(active);
-            }
-            for page in self.groups[index].tabs.pages_mut() {
-                let key = page.key().unwrap_or_default().to_owned();
-                page.set_pinned(group_state.pinned_views.iter().any(|pinned| pinned == &key));
-                page.set_preview(group_state.preview_view.as_deref() == Some(key.as_str()));
-                if let Some(split_state) = group_state
-                    .split_views
-                    .iter()
-                    .find(|split| split.view == key)
-                    && let Some(split) = page
-                        .content_mut()
-                        .as_any_mut()
-                        .downcast_mut::<WorkbenchSplitView>()
-                {
-                    split.set_split_visible(split_state.visible);
-                    split.set_axis(split_state.axis);
-                    split.set_ratio(split_state.ratio);
-                }
-            }
-            self.groups[index].locked = group_state.locked;
-        }
-        self.root = Some(root);
-        self.next_split_id = next_split_id;
-        self.active_group = state
-            .active_group
-            .as_ref()
-            .filter(|key| self.group_index(key).is_some())
-            .cloned();
-        self.maximized_group = state
-            .maximized_group
-            .as_ref()
-            .filter(|key| self.group_index(key).is_some())
-            .cloned();
-        self.expanded_group = state
-            .expanded_group
-            .as_ref()
-            .filter(|key| self.group_index(key).is_some())
-            .cloned();
-        self.expanded_restore = state.expanded_restore.clone();
-        self.invalidate_layout();
-        true
+        self.try_restore(state).is_ok()
+    }
+
+    /// Validates the full snapshot before moving any existing view content.
+    /// Missing groups are created; unknown or omitted views are rejected.
+    pub fn try_restore(
+        &mut self,
+        state: &WorkbenchViewGridState,
+    ) -> Result<(), ViewGridRestoreError> {
+        let plan = restore::RestorePlan::validate(self, state)?;
+        plan.apply(self, state);
+        Ok(())
     }
 
     pub fn group_count(&self) -> usize {
@@ -2187,17 +2129,6 @@ fn internal_layout_from_state(state: &ViewLayoutState, next_id: &mut u64) -> Vie
                 first: Box::new(internal_layout_from_state(first, next_id)),
                 second: Box::new(internal_layout_from_state(second, next_id)),
             }
-        }
-    }
-}
-
-fn layout_groups(state: &ViewLayoutState) -> Vec<String> {
-    match state {
-        ViewLayoutState::Group { group } => vec![group.clone()],
-        ViewLayoutState::Split { first, second, .. } => {
-            let mut groups = layout_groups(first);
-            groups.extend(layout_groups(second));
-            groups
         }
     }
 }

@@ -10,7 +10,7 @@ use crate::{
 
 /// Shared styling options for layout containers that need to draw a
 /// background, border, or shadow behind their children.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ContainerStyle {
     pub background: Option<Color32>,
     pub border_color: Option<Color32>,

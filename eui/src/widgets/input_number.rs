@@ -55,12 +55,14 @@ pub struct InputNumber {
     focused: bool,
     focus_visible: bool,
     edit_buffer: String,
+    edit_revision: u64,
     cursor: usize,
     enabled: bool,
     read_only: bool,
     error: Option<String>,
     motion: InteractionMotion,
     theme_managed: bool,
+    declarative_managed: bool,
     dirty: bool,
     layout_dirty: bool,
 }
@@ -102,12 +104,14 @@ impl InputNumber {
             focused: false,
             focus_visible: false,
             edit_buffer: String::new(),
+            edit_revision: 0,
             cursor: 0,
             enabled: true,
             read_only: false,
             error: None,
             motion: InteractionMotion::default(),
             theme_managed,
+            declarative_managed: false,
             dirty: true,
             layout_dirty: true,
         };
@@ -161,6 +165,7 @@ impl InputNumber {
         if self.enabled == enabled {
             return;
         }
+        self.edit_revision = self.edit_revision.wrapping_add(1);
         self.enabled = enabled;
         if !enabled {
             self.hovered = None;
@@ -180,6 +185,7 @@ impl InputNumber {
 
     pub fn set_read_only(&mut self, read_only: bool) {
         if self.read_only != read_only {
+            self.edit_revision = self.edit_revision.wrapping_add(1);
             self.read_only = read_only;
             self.dirty = true;
         }
@@ -224,6 +230,7 @@ impl InputNumber {
 
     pub fn style_mut(&mut self) -> &mut InputNumberStyle {
         self.theme_managed = false;
+        self.declarative_managed = false;
         self.dirty = true;
         self.layout_dirty = true;
         &mut self.style
@@ -262,6 +269,7 @@ impl InputNumber {
     }
 
     fn sync_buffer_with_value(&mut self) {
+        self.edit_revision = self.edit_revision.wrapping_add(1);
         self.edit_buffer = self.format_value();
         self.cursor = self.edit_buffer.len();
         self.dirty = true;
@@ -372,6 +380,7 @@ impl InputNumber {
     }
 
     fn apply_text_edit(&mut self, edit: &TextEditState) -> bool {
+        self.edit_revision = self.edit_revision.wrapping_add(1);
         let mut changed = false;
         if let Some(insert) = &edit.insert {
             let sanitized = sanitize_insert(&self.edit_buffer, self.cursor, insert);
@@ -539,6 +548,34 @@ impl InputNumber {
 }
 
 impl Widget for InputNumber {
+    fn clipboard_snapshot(&self) -> Option<crate::ClipboardSnapshot> {
+        Some(crate::ClipboardSnapshot {
+            edit_revision: self.edit_revision,
+            selected_text: None,
+            can_cut: false,
+            can_paste: self.enabled && !self.read_only && !self.dragging,
+        })
+    }
+    fn apply_clipboard_edit(&mut self, edit: &crate::ClipboardEdit) -> Option<WidgetUpdate> {
+        if edit.target.widget != self.id
+            || edit.target.edit_revision != self.edit_revision
+            || !self.enabled
+            || self.read_only
+            || self.dragging
+            || edit.operation != crate::ClipboardOperation::Paste
+        {
+            return None;
+        }
+        let text = edit.text.clone()?;
+        if self.apply_text_edit(&TextEditState {
+            insert: Some(text),
+            ..Default::default()
+        }) {
+            self.dirty = true;
+        }
+        Some(WidgetUpdate::default())
+    }
+
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -572,7 +609,32 @@ impl Widget for InputNumber {
         delta_seconds: f32,
         motion_theme: MotionTheme,
     ) -> WidgetUpdate {
+        let mut interaction = interaction;
+        let paste = interaction
+            .text_edit
+            .as_ref()
+            .filter(|edit| edit.paste_requested || edit.paste.is_some())
+            .map(|edit| edit.paste.clone());
+        if paste.is_some() {
+            interaction.text_edit = None;
+        }
         let event = InputNumber::update_interaction(self, interaction);
+        if let Some(text) = paste
+            && self.enabled
+            && !self.read_only
+            && self.focused
+            && !self.dragging
+        {
+            return WidgetUpdate {
+                clipboard_intents: vec![crate::ClipboardIntent {
+                    source: self.id,
+                    edit_revision: self.edit_revision,
+                    operation: crate::ClipboardOperation::Paste,
+                    text,
+                }],
+                ..Default::default()
+            };
+        }
         self.advance_motion(delta_seconds, motion_theme);
         let (kind, value) = match event {
             InputNumberEvent::None => return WidgetUpdate::default(),
@@ -886,9 +948,7 @@ impl Widget for InputNumber {
 
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
-            self.style = InputNumberStyle::from_theme(theme);
-            self.dirty = true;
-            self.layout_dirty = true;
+            self.apply_resolved_style(InputNumberStyle::from_theme(theme));
         }
     }
 }
@@ -976,7 +1036,7 @@ fn sanitize_insert(buffer: &str, cursor: usize, insert: &str) -> String {
     result
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct InputNumberStyle {
     pub size: Vec2,
     pub corner_radii: CornerRadii,
@@ -1065,6 +1125,46 @@ impl Default for InputNumberStyle {
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+impl InputNumber {
+    fn apply_resolved_style(&mut self, style: InputNumberStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= !self.style.same_layout(&style);
+        self.style = style;
+        self.dirty = true;
+    }
+    pub(crate) fn set_declarative_style(&mut self, style: InputNumberStyle) {
+        self.theme_managed = false;
+        self.declarative_managed = true;
+        self.apply_resolved_style(style);
+    }
+}
+
+impl InputNumberStyle {
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.size == other.size
+            && self.corner_radii == other.corner_radii
+            && self.font_size == other.font_size
+            && self.padding == other.padding
+            && self.spinner_width == other.spinner_width
+            && self.border_width == other.border_width
+            && self.separator_width == other.separator_width
+            && self.caret_width == other.caret_width
+            && self.focus_ring_width == other.focus_ring_width
+            && self.focus_ring_gap == other.focus_ring_gap
+            && self.error_font_size == other.error_font_size
+            && self.error_gap == other.error_gap
+            && self.drag_sensitivity == other.drag_sensitivity
+    }
+}
+
+impl InputNumber {
+    pub(crate) fn declarative_style_owned(&self) -> bool {
+        !self.declarative_managed
+    }
 }
 
 #[cfg(test)]

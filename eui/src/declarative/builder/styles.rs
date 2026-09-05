@@ -1,0 +1,2517 @@
+//! Built-in style parsing reused by construction and in-place theme updates.
+use super::*;
+use crate::{ImageStyle, MenuStyle, TextInputStyle};
+
+fn element(tag: &str) -> UiElement {
+    UiElement {
+        tag: tag.into(),
+        attributes: BTreeMap::new(),
+        children: Vec::new(),
+        text: String::new(),
+    }
+}
+
+pub(super) fn adapter(tag: &str) -> Option<WidgetStyleAdapter> {
+    match tag {
+        "Image" => Some(WidgetStyleAdapter::typed_with_setter(
+            Image::style,
+            Image::set_declarative_style,
+            |_, theme| ImageStyle::from_theme(theme),
+            |style, target| apply_image_style(&element("Image"), style, target),
+            Image::declarative_style_owned,
+        )),
+        "Badge" => Some(WidgetStyleAdapter::typed_with_setter(
+            Badge::style,
+            Badge::set_declarative_style,
+            |_, theme| BadgeStyle::from_theme(theme),
+            |style, target| apply_badge_style(&element("Badge"), style, target),
+            Badge::declarative_style_owned,
+        )),
+        "BadgeRibbon" => Some(WidgetStyleAdapter::typed_with_setter(
+            BadgeRibbon::style,
+            BadgeRibbon::set_declarative_style,
+            |_, theme| BadgeRibbonStyle::from_theme(theme),
+            |style, target| apply_badge_ribbon_style(&element("BadgeRibbon"), style, target),
+            BadgeRibbon::declarative_style_owned,
+        )),
+        "Modal" => Some(WidgetStyleAdapter::typed_with_setter(
+            Modal::style,
+            Modal::set_declarative_style,
+            |_, theme| ModalStyle::from_theme(theme),
+            |style, target| {
+                let element = element("Modal");
+                if let Some(value) = color(&element, style, "mask-color")?.flatten() {
+                    target.overlay_color = value;
+                }
+                if let Some(value) = vector(&element, style, "padding")? {
+                    target.content_padding = value;
+                }
+                Ok(())
+            },
+            Modal::declarative_style_owned,
+        )),
+        "Frame" => Some(super::frame_style::adapter()),
+        "Label" => Some(WidgetStyleAdapter::typed_with_setter(
+            Label::style,
+            Label::set_declarative_style,
+            |_, theme| LabelStyle::from_theme(theme),
+            |style, target| apply_label_style(&element("Label"), style, target),
+            Label::declarative_style_owned,
+        )),
+        "Button" => Some(WidgetStyleAdapter::typed_with_setter(
+            Button::style,
+            Button::set_declarative_style,
+            |_, theme| ButtonStyle::from_theme(theme),
+            |style, target| apply_button_style(&element("Button"), style, target),
+            Button::declarative_style_owned,
+        )),
+        "TextInput" => Some(WidgetStyleAdapter::typed_with_setter(
+            TextInput::style,
+            TextInput::set_declarative_style,
+            |_, theme| crate::TextInputStyle::from_theme(theme),
+            |style, target| apply_text_input_style(&element("TextInput"), style, target),
+            TextInput::declarative_style_owned,
+        )),
+        "TimePicker" => Some(WidgetStyleAdapter::typed_with_setter(
+            TimePicker::style,
+            TimePicker::set_declarative_style,
+            |_, theme| crate::TimePickerStyle::from_theme(theme),
+            |style, target| apply_time_picker_style(&element("TimePicker"), style, target),
+            TimePicker::declarative_style_owned,
+        )),
+        "DatePicker" => Some(WidgetStyleAdapter::typed_with_setter(
+            DatePicker::style,
+            DatePicker::set_declarative_style,
+            |_, theme| crate::DatePickerStyle::from_theme(theme),
+            |style, target| apply_date_picker_style(&element("DatePicker"), style, target),
+            DatePicker::declarative_style_owned,
+        )),
+        "Select" => Some(WidgetStyleAdapter::typed_with_setter(
+            Select::style,
+            Select::set_declarative_style,
+            |_, theme| crate::SelectStyle::from_theme(theme),
+            |style, target| apply_select_style(&element("Select"), style, target),
+            Select::declarative_style_owned,
+        )),
+        "ColorPicker" => Some(WidgetStyleAdapter::typed_with_setter(
+            ColorPicker::style,
+            ColorPicker::set_declarative_style,
+            |_, theme| crate::ColorPickerStyle::from_theme(theme),
+            |style, target| apply_color_picker_style(&element("ColorPicker"), style, target),
+            ColorPicker::declarative_style_owned,
+        )),
+        "InputNumber" => Some(WidgetStyleAdapter::typed_with_setter(
+            InputNumber::style,
+            InputNumber::set_declarative_style,
+            |_, theme| crate::InputNumberStyle::from_theme(theme),
+            |style, target| apply_input_number_style(&element("InputNumber"), style, target),
+            InputNumber::declarative_style_owned,
+        )),
+        "Dropdown" => Some(
+            WidgetStyleAdapter::typed_with_setter(
+                Dropdown::style,
+                Dropdown::set_declarative_style,
+                |_, theme| crate::DropdownStyle::from_theme(theme),
+                |style, target| apply_dropdown_style(&element("Dropdown"), style, target),
+                Dropdown::declarative_style_owned,
+            )
+            .and(WidgetStyleAdapter::typed_with_setter(
+                |widget: &Dropdown| widget.menu().style(),
+                |widget, style| widget.menu_mut().set_declarative_style(style),
+                |_, theme| MenuStyle::from_theme(theme),
+                |style, target| apply_dropdown_menu_style(&element("Dropdown"), style, target),
+                |widget| widget.menu().declarative_style_owned(),
+            )),
+        ),
+        "Menu" => Some(WidgetStyleAdapter::typed_with_setter(
+            Menu::style,
+            Menu::set_declarative_style,
+            |_, theme| crate::MenuStyle::from_theme(theme),
+            |style, target| apply_menu_style(&element("Menu"), style, target),
+            Menu::declarative_style_owned,
+        )),
+        "ContextMenu" => Some(WidgetStyleAdapter::typed_with_setter(
+            ContextMenu::style,
+            ContextMenu::set_declarative_style,
+            |_, theme| crate::ContextMenuStyle::from_theme(theme),
+            |style, target| apply_context_menu_style(&element("ContextMenu"), style, target),
+            ContextMenu::declarative_style_owned,
+        )),
+        "Collapse" => Some(WidgetStyleAdapter::typed_with_setter(
+            Collapse::style,
+            Collapse::set_declarative_style,
+            |_, theme| crate::CollapseStyle::from_theme(theme),
+            |style, target| apply_collapse_style(&element("Collapse"), style, target),
+            Collapse::declarative_style_owned,
+        )),
+        "Drawer" => Some(WidgetStyleAdapter::typed_with_setter(
+            Drawer::style,
+            Drawer::set_declarative_style,
+            |_, theme| crate::DrawerStyle::from_theme(theme),
+            |style, target| apply_drawer_style(&element("Drawer"), style, target),
+            Drawer::declarative_style_owned,
+        )),
+        "TabView" => Some(WidgetStyleAdapter::typed_with_setter(
+            TabView::style,
+            TabView::set_declarative_style,
+            |_, theme| crate::TabStyle::from_theme(theme),
+            |style, target| apply_tab_view_style(&element("TabView"), style, target),
+            TabView::declarative_style_owned,
+        )),
+        "Icon" => Some(WidgetStyleAdapter::typed_with_setter(
+            Icon::style,
+            Icon::set_declarative_style,
+            |_, theme| crate::IconStyle::from_theme(theme),
+            |style, target| apply_icon_style(&element("Icon"), style, target),
+            Icon::declarative_style_owned,
+        )),
+        "Text" => Some(WidgetStyleAdapter::typed_with_setter(
+            Text::style,
+            Text::set_declarative_style,
+            |_, theme| crate::TextStyle::from_theme(theme),
+            |style, target| apply_text_style(&element("Text"), style, target),
+            Text::declarative_style_owned,
+        )),
+        "Typography" => Some(WidgetStyleAdapter::typed_with_setter(
+            Typography::style,
+            Typography::set_declarative_style,
+            |widget, theme| {
+                crate::TypographyStyle::from_theme(theme, widget.variant(), widget.tone())
+            },
+            |style, target| apply_typography_style(&element("Typography"), style, target),
+            Typography::declarative_style_owned,
+        )),
+        "Checkbox" => Some(WidgetStyleAdapter::typed_with_setter(
+            Checkbox::style,
+            Checkbox::set_declarative_style,
+            |_, theme| crate::CheckboxStyle::from_theme(theme),
+            |style, target| apply_checkbox_style(&element("Checkbox"), style, target),
+            Checkbox::declarative_style_owned,
+        )),
+        "RadioButton" => Some(WidgetStyleAdapter::typed_with_setter(
+            RadioButton::style,
+            RadioButton::set_declarative_style,
+            |_, theme| crate::RadioButtonStyle::from_theme(theme),
+            |style, target| apply_radio_button_style(&element("RadioButton"), style, target),
+            RadioButton::declarative_style_owned,
+        )),
+        "SegmentedControl" => Some(WidgetStyleAdapter::typed_with_setter(
+            SegmentedControl::style,
+            SegmentedControl::set_declarative_style,
+            |_, theme| crate::SegmentedStyle::from_theme(theme),
+            |style, target| apply_segmented_style(&element("SegmentedControl"), style, target),
+            SegmentedControl::declarative_style_owned,
+        )),
+        "Slider" => Some(WidgetStyleAdapter::typed_with_setter(
+            Slider::style,
+            Slider::set_declarative_style,
+            |_, theme| crate::SliderStyle::from_theme(theme),
+            |style, target| apply_slider_style(&element("Slider"), style, target),
+            Slider::declarative_style_owned,
+        )),
+        "Switch" => Some(WidgetStyleAdapter::typed_with_setter(
+            Switch::style,
+            Switch::set_declarative_style,
+            |_, theme| crate::SwitchStyle::from_theme(theme),
+            |style, target| apply_switch_style(&element("Switch"), style, target),
+            Switch::declarative_style_owned,
+        )),
+        "ProgressBar" => Some(WidgetStyleAdapter::typed_with_setter(
+            ProgressBar::style,
+            ProgressBar::set_declarative_style,
+            |_, theme| crate::ProgressBarStyle::from_theme(theme),
+            |style, target| apply_progress_bar_style(&element("ProgressBar"), style, target),
+            ProgressBar::declarative_style_owned,
+        )),
+        "Divider" => Some(WidgetStyleAdapter::typed_with_setter(
+            Divider::style,
+            Divider::set_declarative_style,
+            |_, theme| crate::DividerStyle::from_theme(theme),
+            |style, target| apply_divider_style(&element("Divider"), style, target),
+            Divider::declarative_style_owned,
+        )),
+        "Popover" => Some(WidgetStyleAdapter::typed_with_setter(
+            Popover::style,
+            Popover::set_declarative_style,
+            |_, theme| crate::PopoverStyle::from_theme(theme),
+            |style, target| apply_popover_style(&element("Popover"), style, target),
+            Popover::declarative_style_owned,
+        )),
+        "Popconfirm" => Some(WidgetStyleAdapter::typed_with_setter(
+            Popconfirm::style,
+            Popconfirm::set_declarative_style,
+            |_, theme| crate::PopconfirmStyle::from_theme(theme),
+            |style, target| apply_popconfirm_style(&element("Popconfirm"), style, target),
+            Popconfirm::declarative_style_owned,
+        )),
+        "Message" => Some(WidgetStyleAdapter::typed_with_setter(
+            Message::style,
+            Message::set_declarative_style,
+            |_, theme| crate::MessageStyle::from_theme(theme),
+            |style, target| apply_message_style(&element("Message"), style, target),
+            Message::declarative_style_owned,
+        )),
+        "DockPanel" => Some(WidgetStyleAdapter::typed_with_setter(
+            DockPanel::style,
+            DockPanel::set_declarative_style,
+            |_, theme| crate::DockPanelStyle::from_theme(theme),
+            |style, target| apply_dock_style(&element("DockPanel"), style, target),
+            DockPanel::declarative_style_owned,
+        )),
+        "Panel" => Some(WidgetStyleAdapter::typed_with_setter(
+            Panel::style,
+            Panel::set_declarative_style,
+            |_, theme| crate::widgets::PanelStyle::from_theme(theme),
+            |style, target| apply_panel_style(&element("Panel"), style, target),
+            Panel::declarative_style_owned,
+        )),
+        "AutoComplete" => Some(WidgetStyleAdapter::typed_with_setter(
+            AutoComplete::style,
+            AutoComplete::set_declarative_style,
+            |_, theme| crate::AutoCompleteStyle::from_theme(theme),
+            |style, target| apply_auto_complete_style(&element("AutoComplete"), style, target),
+            AutoComplete::declarative_style_owned,
+        )),
+        "TreeView" => Some(WidgetStyleAdapter::typed_with_setter(
+            TreeView::style,
+            TreeView::set_declarative_style,
+            |_, theme| TreeViewStyle::from_theme(theme),
+            |style, target| apply_tree_view_style(&element("TreeView"), style, target),
+            TreeView::declarative_style_owned,
+        )),
+        "ListView" => Some(WidgetStyleAdapter::typed_with_setter(
+            ListView::style,
+            ListView::set_declarative_style,
+            |_, theme| ListViewStyle::from_theme(theme),
+            |style, target| apply_list_view_style(&element("ListView"), style, target),
+            ListView::declarative_style_owned,
+        )),
+        "Inspector" => Some(WidgetStyleAdapter::typed_with_setter(
+            Inspector::style,
+            Inspector::set_declarative_style,
+            |_, theme| InspectorStyle::from_theme(theme),
+            |style, target| apply_inspector_style(&element("Inspector"), style, target),
+            Inspector::declarative_style_owned,
+        )),
+        _ => None,
+    }
+}
+
+pub(super) fn apply_label_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut LabelStyle,
+) -> Result<(), DeclarativeError> {
+    if let Some(Some(value)) = color(element, style, "color")? {
+        target.text_color = value;
+    }
+    if let Some(value) = color(element, style, "background")? {
+        target.background = value;
+    }
+    if let Some(value) = color(element, style, "border-color")? {
+        target.border_color = value;
+    }
+    if let Some(value) = number(element, style, "border-width")? {
+        target.border_width = value;
+    }
+    if let Some(value) = vector(element, style, "padding")? {
+        target.padding = value;
+    }
+    if let Some(value) = number(element, style, "font-size")? {
+        target.font_size = value;
+    }
+    if let Some(value) = property(element, style, "font-family") {
+        target.font_families = Some(FontFamilyList::parse_css(value).map_err(|error| {
+            build_error(element, format!("invalid font-family '{value}': {error}"))
+        })?);
+    }
+    let min_width = number(element, style, "min-width")?;
+    let min_height = number(element, style, "min-height")?;
+    if min_width.is_some() || min_height.is_some() {
+        target.min_size = Some(Vec2::new(
+            min_width.unwrap_or(0.0),
+            min_height.unwrap_or(0.0),
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn apply_text_input_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut TextInputStyle,
+) -> Result<(), DeclarativeError> {
+    if let Some(value) = size(element, style)? {
+        target.min_size = value;
+    }
+    if let Some(value) = color(element, style, "background")?.flatten() {
+        target.background = value;
+        target.background_hover = value;
+        target.background_focus = value;
+    }
+    if let Some(value) = color(element, style, "border-color")?.flatten() {
+        target.border_color = value;
+    }
+    if let Some(value) = color(element, style, "focus-border-color")?.flatten() {
+        target.border_focus = value;
+    }
+    if let Some(value) = color(element, style, "color")?.flatten() {
+        target.text_color = value;
+    }
+    if let Some(value) = color(element, style, "placeholder-color")?.flatten() {
+        target.placeholder_color = value;
+    }
+    if let Some(value) = color(element, style, "selection-color")?.flatten() {
+        target.selection_color = value;
+    }
+    if let Some(value) = color(element, style, "caret-color")?.flatten() {
+        target.caret_color = value;
+    }
+    if let Some(value) = color(element, style, "error-color")?.flatten() {
+        target.error_color = value;
+        target.border_error = value;
+    }
+    if let Some(value) = number(element, style, "font-size")? {
+        target.font_size = value;
+    }
+    if let Some(value) = vector(element, style, "padding")? {
+        target.padding = value;
+    }
+    if let Some(value) = number(element, style, "border-width")? {
+        target.border_width = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "corner-radius")? {
+        target.corner_radii = CornerRadii::same(value);
+    }
+    Ok(())
+}
+
+pub(super) fn apply_time_picker_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut crate::TimePickerStyle,
+) -> Result<(), DeclarativeError> {
+    if let Some(size) = size(element, style)? {
+        target.size = size;
+    }
+    if let Some(value) = color(element, style, "background")?.flatten() {
+        target.background = value;
+    }
+    if let Some(value) = color(element, style, "disabled-background")?.flatten() {
+        target.disabled_background = value;
+    }
+    if let Some(value) = color(element, style, "color")?.flatten() {
+        target.text_color = value;
+    }
+    if let Some(value) = color(element, style, "placeholder-color")?.flatten() {
+        target.placeholder_color = value;
+    }
+    if let Some(value) = color(element, style, "border-color")?.flatten() {
+        target.border_color = value;
+    }
+    if let Some(value) = color(element, style, "focus-border-color")?.flatten() {
+        target.focus_border_color = value;
+    }
+    if let Some(value) = number(element, style, "font-size")? {
+        target.font_size = value.max(0.0);
+    }
+    if let Some(value) = vector(element, style, "padding")? {
+        target.padding = value;
+    }
+    if let Some(value) = number(element, style, "corner-radius")? {
+        target.corner_radii = CornerRadii::same(value.max(0.0));
+    }
+    if let Some(value) = color(element, style, "popup-background")?.flatten() {
+        target.popup_background = value;
+    }
+    if let Some(value) = color(element, style, "popup-border-color")?.flatten() {
+        target.popup_border_color = value;
+    }
+    if let Some(value) = color(element, style, "selected-background")?.flatten() {
+        target.item_selected_background = value;
+    }
+    if let Some(value) = color(element, style, "hover-background")?.flatten() {
+        target.item_hover_background = value;
+    }
+    if let Some(value) = number(element, style, "column-width")? {
+        target.column_width = value.max(1.0);
+    }
+    if let Some(value) = number(element, style, "row-height")? {
+        target.row_height = value.max(1.0);
+    }
+    if let Some(value) = u64_property(element, style, "visible-rows")? {
+        target.visible_rows = value.clamp(3, 15) as usize;
+    }
+    if let Some(value) = color(element, style, "accent-color")?.flatten() {
+        target.accent_color = value;
+    }
+    if let Some(value) = color(element, style, "muted-color")?.flatten() {
+        target.icon_color = value;
+        target.clear_color = value;
+    }
+    Ok(())
+}
+
+pub(super) fn apply_date_picker_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut crate::DatePickerStyle,
+) -> Result<(), DeclarativeError> {
+    if let Some(size) = size(element, style)? {
+        target.size = size;
+    }
+    if let Some(value) = color(element, style, "background")?.flatten() {
+        target.background = value;
+    }
+    if let Some(value) = color(element, style, "disabled-background")?.flatten() {
+        target.disabled_background = value;
+    }
+    if let Some(value) = color(element, style, "color")?.flatten() {
+        target.text_color = value;
+    }
+    if let Some(value) = color(element, style, "placeholder-color")?.flatten() {
+        target.placeholder_color = value;
+    }
+    if let Some(value) = color(element, style, "muted-color")?.flatten() {
+        target.muted_text_color = value;
+    }
+    if let Some(value) = color(element, style, "disabled-color")?.flatten() {
+        target.disabled_text_color = value;
+    }
+    if let Some(value) = color(element, style, "border-color")?.flatten() {
+        target.border_color = value;
+    }
+    if let Some(value) = color(element, style, "focus-border-color")?.flatten() {
+        target.focus_border_color = value;
+    }
+    if let Some(value) = color(element, style, "popup-background")?.flatten() {
+        target.popup_background = value;
+    }
+    if let Some(value) = color(element, style, "popup-border-color")?.flatten() {
+        target.popup_border_color = value;
+    }
+    if let Some(value) = color(element, style, "selected-background")?.flatten() {
+        target.selected_background = value;
+    }
+    if let Some(value) = color(element, style, "hover-background")?.flatten() {
+        target.hover_background = value;
+    }
+    if let Some(value) = color(element, style, "accent-color")?.flatten() {
+        target.accent_color = value;
+    }
+    if let Some(value) = number(element, style, "font-size")? {
+        target.font_size = value.max(0.0);
+    }
+    if let Some(value) = vector(element, style, "padding")? {
+        target.padding = value;
+    }
+    if let Some(value) = number(element, style, "corner-radius")? {
+        target.corner_radii = CornerRadii::same(value.max(0.0));
+    }
+    if let Some(value) = number(element, style, "popup-width")? {
+        target.popup_width = value.max(196.0);
+    }
+    if let Some(value) = number(element, style, "cell-height")? {
+        target.cell_height = value.max(20.0);
+    }
+    Ok(())
+}
+
+pub(super) fn apply_select_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut crate::SelectStyle,
+) -> Result<(), DeclarativeError> {
+    if let Some(value) = number(element, style, "width")? {
+        target.size.x = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "height")? {
+        target.size.y = value.max(0.0);
+    }
+    if let Some(value) = color(element, style, "background")?.flatten() {
+        target.background = value;
+    }
+    if let Some(value) = color(element, style, "disabled-background")?.flatten() {
+        target.disabled_background = value;
+    }
+    if let Some(value) = color(element, style, "color")?.flatten() {
+        target.text_color = value;
+    }
+    if let Some(value) = property(element, style, "placeholder") {
+        target.placeholder = value.to_string();
+    }
+    if let Some(value) = color(element, style, "placeholder-color")?.flatten() {
+        target.placeholder_color = value;
+    }
+    if let Some(value) = color(element, style, "disabled-color")?.flatten() {
+        target.disabled_text_color = value;
+    }
+    if let Some(value) = color(element, style, "border-color")?.flatten() {
+        target.border = value;
+    }
+    if let Some(value) = color(element, style, "focus-border-color")?.flatten() {
+        target.focus_border = value;
+    }
+    if let Some(value) = color(element, style, "popup-background")?.flatten() {
+        target.popup_background = value;
+    }
+    if let Some(value) = color(element, style, "popup-border-color")?.flatten() {
+        target.popup_border = value;
+    }
+    if let Some(value) = color(element, style, "hover-background")?.flatten() {
+        target.hover_background = value;
+    }
+    if let Some(value) = color(element, style, "selected-background")?.flatten() {
+        target.selected_background = value;
+    }
+    if let Some(value) = color(element, style, "accent-color")?.flatten() {
+        target.accent_color = value;
+    }
+    if let Some(value) = number(element, style, "font-size")? {
+        target.font_size = value.max(1.0);
+    }
+    if let Some(value) = vector(element, style, "padding")? {
+        target.padding = value;
+    }
+    if let Some(value) = number(element, style, "corner-radius")? {
+        target.corner_radii = CornerRadii::same(value.max(0.0));
+    }
+    if let Some(value) = number(element, style, "popup-width")? {
+        target.popup_width = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "option-height")? {
+        target.option_height = value.max(1.0);
+    }
+    Ok(())
+}
+
+pub(super) fn apply_color_picker_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut crate::ColorPickerStyle,
+) -> Result<(), DeclarativeError> {
+    if let Some(value) = number(element, style, "width")? {
+        target.trigger_size.x = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "height")? {
+        target.trigger_size.y = value.max(0.0);
+    }
+    if let Some(value) = color(element, style, "background")?.flatten() {
+        target.trigger_background = value;
+    }
+    if let Some(value) = color(element, style, "disabled-background")?.flatten() {
+        target.disabled_background = value;
+    }
+    if let Some(value) = color(element, style, "color")?.flatten() {
+        target.text_color = value;
+    }
+    if let Some(value) = color(element, style, "disabled-color")?.flatten() {
+        target.disabled_text_color = value;
+    }
+    if let Some(value) = color(element, style, "border-color")?.flatten() {
+        target.border = value;
+    }
+    if let Some(value) = color(element, style, "focus-border-color")?.flatten() {
+        target.focus_border = value;
+    }
+    if let Some(value) = color(element, style, "popup-background")?.flatten() {
+        target.popup_background = value;
+    }
+    if let Some(value) = color(element, style, "popup-border-color")?.flatten() {
+        target.popup_border = value;
+    }
+    if let Some(value) = color(element, style, "accent-color")?.flatten() {
+        target.accent_color = value;
+    }
+    if let Some(value) = number(element, style, "font-size")? {
+        target.font_size = value.max(1.0);
+    }
+    if let Some(value) = number(element, style, "corner-radius")? {
+        target.trigger_corner_radii = CornerRadii::same(value.max(0.0));
+    }
+    if let Some(value) = number(element, style, "popup-width")? {
+        target.popup_width = value.max(120.0);
+    }
+    if let Some(value) = number(element, style, "palette-height")? {
+        target.palette_height = value.max(60.0);
+    }
+    Ok(())
+}
+
+pub(super) fn apply_input_number_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut crate::InputNumberStyle,
+) -> Result<(), DeclarativeError> {
+    if let Some(size) = size(element, style)? {
+        target.size = size;
+    }
+    if let Some(value) = color(element, style, "background")?.flatten() {
+        target.background_color = value;
+        target.background_hover = value;
+        target.background_focus = value;
+    }
+    if let Some(value) = color(element, style, "background-hover")?.flatten() {
+        target.background_hover = value;
+    }
+    if let Some(value) = color(element, style, "background-focus")?.flatten() {
+        target.background_focus = value;
+    }
+    if let Some(value) = color(element, style, "background-read-only")?.flatten() {
+        target.background_read_only = value;
+    }
+    if let Some(value) = color(element, style, "background-disabled")?.flatten() {
+        target.background_disabled = value;
+    }
+    if let Some(value) = color(element, style, "color")?.flatten() {
+        target.text_color = value;
+    }
+    if let Some(value) = color(element, style, "text-read-only")?.flatten() {
+        target.text_read_only = value;
+    }
+    if let Some(value) = color(element, style, "text-disabled")?.flatten() {
+        target.text_disabled = value;
+    }
+    if let Some(value) = color(element, style, "border-color")?.flatten() {
+        target.border_color = value;
+    }
+    if let Some(value) = color(element, style, "error-border")?.flatten() {
+        target.border_error = value;
+    }
+    if let Some(value) = color(element, style, "border-disabled")?.flatten() {
+        target.border_disabled = value;
+    }
+    if let Some(value) = color(element, style, "focus-ring-color")?.flatten() {
+        target.focus_ring_color = value;
+    }
+    if let Some(value) = color(element, style, "focus-border-color")?.flatten() {
+        target.focused_border_color = value;
+    }
+    if let Some(value) = number(element, style, "font-size")? {
+        target.font_size = value;
+    }
+    if let Some(value) = vector(element, style, "padding")? {
+        target.padding = value;
+    }
+    if let Some(value) = number(element, style, "corner-radius")? {
+        target.corner_radii = CornerRadii::same(value);
+    }
+    Ok(())
+}
+
+pub(super) fn apply_dropdown_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut crate::DropdownStyle,
+) -> Result<(), DeclarativeError> {
+    if let Some(value) = size(element, style)? {
+        target.size = value;
+    }
+    if let Some(value) = vector(element, style, "padding")? {
+        target.padding = value;
+    }
+    if let Some(value) = number(element, style, "font-size")? {
+        target.font_size = value.max(1.0);
+    }
+    if let Some(value) = color(element, style, "color")?.flatten() {
+        target.text_color = value;
+    }
+    if let Some(value) = color(element, style, "disabled-color")?.flatten() {
+        target.disabled_text_color = value;
+    }
+    if let Some(value) = color(element, style, "background")?.flatten() {
+        target.background = value;
+    }
+    if let Some(value) = color(element, style, "hover-background")?.flatten() {
+        target.hover_background = value;
+    }
+    if let Some(value) = color(element, style, "open-background")?.flatten() {
+        target.open_background = value;
+    }
+    if let Some(value) = color(element, style, "disabled-background")?.flatten() {
+        target.disabled_background = value;
+    }
+    if let Some(value) = color(element, style, "border-color")? {
+        target.border_color = value;
+    }
+    if let Some(value) = number(element, style, "border-width")? {
+        target.border_width = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "corner-radius")? {
+        target.corner_radii = CornerRadii::same(value);
+    }
+    if let Some(value) = number(element, style, "popup-min-width")? {
+        target.popup_min_width = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "popup-offset")? {
+        target.popup_offset = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "arrow-size")? {
+        target.arrow_size = value.max(0.0);
+    }
+    Ok(())
+}
+
+pub(super) fn apply_menu_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut crate::MenuStyle,
+) -> Result<(), DeclarativeError> {
+    if let Some(value) = color(element, style, "background")?.flatten() {
+        target.background = value;
+    }
+    if let Some(value) = color(element, style, "border-color")? {
+        target.border_color = value;
+    }
+    if let Some(value) = number(element, style, "border-width")? {
+        target.border_width = value.max(0.0);
+    }
+    if let Some(value) = color(element, style, "popup-background")?.flatten() {
+        target.popup_background = value;
+    }
+    if let Some(value) = color(element, style, "popup-border-color")? {
+        target.popup_border_color = value;
+    }
+    if let Some(value) = number(element, style, "popup-border-width")? {
+        target.popup_border_width = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "corner-radius")? {
+        target.corner_radii = CornerRadii::same(value);
+    }
+    if let Some(value) = number(element, style, "item-corner-radius")? {
+        target.item_corner_radii = CornerRadii::same(value);
+    }
+    if let Some(value) = vector(element, style, "padding")? {
+        target.padding = value;
+    }
+    if let Some(value) = vector(element, style, "item-padding")? {
+        target.item_padding = value;
+    }
+    if let Some(value) = number(element, style, "item-height")? {
+        target.item_height = value.max(1.0);
+    }
+    if let Some(value) = number(element, style, "item-spacing")? {
+        target.item_spacing = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "inline-indent")? {
+        target.inline_indent = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "min-width")? {
+        target.min_width = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "font-size")? {
+        target.font_size = value.max(1.0);
+    }
+    if let Some(value) = color(element, style, "color")?.flatten() {
+        target.text_color = value;
+    }
+    if let Some(value) = color(element, style, "disabled-color")?.flatten() {
+        target.disabled_text_color = value;
+    }
+    if let Some(value) = color(element, style, "group-color")?.flatten() {
+        target.group_text_color = value;
+    }
+    if let Some(value) = color(element, style, "hover-background")?.flatten() {
+        target.hover_background = value;
+    }
+    if let Some(value) = color(element, style, "hover-color")?.flatten() {
+        target.hover_text_color = value;
+    }
+    if let Some(value) = color(element, style, "selected-background")?.flatten() {
+        target.selected_background = value;
+    }
+    if let Some(value) = color(element, style, "selected-color")?.flatten() {
+        target.selected_text_color = value;
+    }
+    if let Some(value) = color(element, style, "danger-color")?.flatten() {
+        target.danger_text_color = value;
+    }
+    if let Some(value) = color(element, style, "danger-hover-color")?.flatten() {
+        target.danger_hover_color = value;
+    }
+    if let Some(value) = color(element, style, "divider-color")?.flatten() {
+        target.divider_color = value;
+    }
+    if let Some(value) = color(element, style, "active-bar-color")?.flatten() {
+        target.active_bar_color = value;
+    }
+    if let Some(value) = number(element, style, "active-bar-size")? {
+        target.active_bar_size = value.max(0.0);
+    }
+    Ok(())
+}
+
+pub(super) fn apply_context_menu_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut crate::ContextMenuStyle,
+) -> Result<(), DeclarativeError> {
+    if let Some(value) = color(element, style, "background")?.flatten() {
+        target.background = value;
+    }
+    if let Some(value) = color(element, style, "border-color")? {
+        target.border_color = value;
+    }
+    if let Some(value) = number(element, style, "border-width")? {
+        target.border_width = value.max(0.0);
+    }
+    if let Some(value) = color(element, style, "color")?.flatten() {
+        target.text_color = value;
+    }
+    if let Some(value) = color(element, style, "disabled-color")?.flatten() {
+        target.disabled_text_color = value;
+    }
+    if let Some(value) = color(element, style, "hover-background")?.flatten() {
+        target.highlight_color = value;
+    }
+    if let Some(value) = number(element, style, "font-size")? {
+        target.font_size = value.max(1.0);
+    }
+    if let Some(value) = number(element, style, "item-height")? {
+        target.item_height = value.max(1.0);
+    }
+    if let Some(value) = vector(element, style, "padding")? {
+        target.outer_padding = value;
+    }
+    if let Some(value) = number(element, style, "min-width")? {
+        target.min_width = value.max(1.0);
+    }
+    Ok(())
+}
+
+pub(super) fn apply_collapse_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut crate::CollapseStyle,
+) -> Result<(), DeclarativeError> {
+    if let Some(value) = number(element, style, "min-width")? {
+        target.min_width = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "header-height")? {
+        target.header_height = value.max(1.0);
+    }
+    if let Some(value) = vector(element, style, "header-padding")? {
+        target.header_padding = value;
+    }
+    if let Some(value) = vector(element, style, "body-padding")? {
+        target.body_padding = value;
+    }
+    if let Some(value) = number(element, style, "font-size")? {
+        target.font_size = value.max(1.0);
+    }
+    if let Some(value) = number(element, style, "extra-font-size")? {
+        target.extra_font_size = value.max(1.0);
+    }
+    if let Some(value) = number(element, style, "arrow-size")? {
+        target.arrow_size = value.max(1.0);
+    }
+    if let Some(value) = number(element, style, "arrow-gap")? {
+        target.arrow_gap = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "icon-size")? {
+        target.icon_size = value.max(1.0);
+    }
+    if let Some(value) = number(element, style, "icon-gap")? {
+        target.icon_gap = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "border-width")? {
+        target.border_width = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "corner-radius")? {
+        target.corner_radii = CornerRadii::same(value.max(0.0));
+    }
+    if let Some(value) = color(element, style, "background")?.flatten() {
+        target.background = value;
+    }
+    if let Some(value) = color(element, style, "header-background")?.flatten() {
+        target.header_background = value;
+    }
+    if let Some(value) = color(element, style, "header-hover-background")?.flatten() {
+        target.header_hover_background = value;
+    }
+    if let Some(value) = color(element, style, "body-background")?.flatten() {
+        target.body_background = value;
+    }
+    if let Some(value) = color(element, style, "border-color")?.flatten() {
+        target.border_color = value;
+    }
+    if let Some(value) = color(element, style, "color")?.flatten() {
+        target.text_color = value;
+    }
+    if let Some(value) = color(element, style, "disabled-color")?.flatten() {
+        target.disabled_text_color = value;
+    }
+    if let Some(value) = color(element, style, "extra-color")?.flatten() {
+        target.extra_text_color = value;
+    }
+    if let Some(value) = color(element, style, "arrow-color")?.flatten() {
+        target.arrow_color = value;
+    }
+    if let Some(value) = color(element, style, "icon-color")?.flatten() {
+        target.icon_color = value;
+    }
+    if let Some(value) = color(element, style, "focus-color")?.flatten() {
+        target.focus_color = value;
+    }
+    Ok(())
+}
+
+pub(super) fn apply_drawer_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut crate::DrawerStyle,
+) -> Result<(), DeclarativeError> {
+    if let Some(value) = property(element, style, "size") {
+        let size = match value.to_ascii_lowercase().as_str() {
+            "default" => Drawer::DEFAULT_SIZE,
+            "large" => Drawer::LARGE_SIZE,
+            _ => value
+                .parse::<f32>()
+                .map_err(|_| build_error(element, "invalid Drawer size"))?,
+        };
+        if !size.is_finite() || size <= 0.0 {
+            return Err(build_error(
+                element,
+                "Drawer size must be positive and finite",
+            ));
+        }
+        target.size = size.max(target.min_size.max(0.0));
+    }
+
+    if let Some(value) = color(element, style, "background")?.flatten() {
+        target.background = value;
+    }
+    if let Some(value) = color(element, style, "mask-color")?.flatten() {
+        target.mask_color = value;
+    }
+    if let Some(value) = color(element, style, "border-color")?.flatten() {
+        target.border_color = value;
+    }
+    if let Some(value) = number(element, style, "border-width")? {
+        target.border_width = value.max(0.0);
+    }
+    if let Some(value) = color(element, style, "color")?.flatten() {
+        target.title_color = value;
+    }
+    if let Some(value) = number(element, style, "font-size")? {
+        target.title_font_size = value.max(1.0);
+    }
+    if let Some(value) = vector(element, style, "content-padding")? {
+        target.content_padding = value;
+    } else if let Some(value) = vector(element, style, "padding")? {
+        target.content_padding = value;
+    }
+    if let Some(value) = number(element, style, "header-height")? {
+        target.header_height = value.max(0.0);
+    }
+    if let Some(value) = color(element, style, "close-color")?.flatten() {
+        target.close_color = value;
+    }
+    if let Some(value) = color(element, style, "close-hover-background")?.flatten() {
+        target.close_hover_background = value;
+    }
+    if let Some(value) = number(element, style, "corner-radius")? {
+        target.corner_radii = CornerRadii::same(value.max(0.0));
+    }
+    Ok(())
+}
+
+pub(super) fn apply_tab_view_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut crate::TabStyle,
+) -> Result<(), DeclarativeError> {
+    if let Some(value) = vector(element, style, "outer-padding")? {
+        target.outer_padding = value;
+    }
+    if let Some(value) = vector(element, style, "tab-padding")? {
+        target.tab_padding = value;
+    }
+    if let Some(value) = number(element, style, "tab-spacing")? {
+        target.tab_spacing = value;
+    }
+    if let Some(value) = color(element, style, "bar-background")?.flatten() {
+        target.bar_background = value;
+    }
+    if let Some(value) = number(element, style, "bar-content-gap")? {
+        target.bar_content_gap = value;
+    }
+    if let Some(value) = number(element, style, "font-size")? {
+        target.font_size = value;
+    }
+    if let Some(value) = number(element, style, "tab-min-width")? {
+        target.tab_min_width = value;
+    }
+    if let Some(value) = number(element, style, "tab-bar-height")? {
+        target.tab_bar_height = value;
+    }
+    if let Some(value) = number(element, style, "tab-vertical-inset")? {
+        target.tab_vertical_inset = value.max(0.0);
+    }
+    if let Some(value) = color(element, style, "active-tab-color")?.flatten() {
+        target.active_tab_color = value;
+    }
+    if let Some(value) = color(element, style, "inactive-tab-color")?.flatten() {
+        target.inactive_tab_color = value;
+    }
+    if let Some(value) = color(element, style, "hover-tab-color")?.flatten() {
+        target.hover_tab_color = value;
+    }
+    if let Some(value) = color(element, style, "active-text-color")?.flatten() {
+        target.active_text_color = value;
+    }
+    if let Some(value) = color(element, style, "inactive-text-color")?.flatten() {
+        target.inactive_text_color = value;
+    }
+    if let Some(value) = color(element, style, "hover-text-color")?.flatten() {
+        target.hover_text_color = value;
+    }
+    if let Some(value) = vector(element, style, "content-padding")? {
+        target.content_padding = value;
+    }
+    if let Some(value) = color(element, style, "background")? {
+        target.container.background = value;
+    }
+    if let Some(value) = color(element, style, "border-color")? {
+        target.container.border_color = value;
+    }
+    if let Some(value) = number(element, style, "border-width")? {
+        target.container.border_width = value;
+    }
+    Ok(())
+}
+
+pub(super) fn apply_icon_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut crate::IconStyle,
+) -> Result<(), DeclarativeError> {
+    if let Some(value) = number(element, style, "size")? {
+        target.size = value.max(1.0);
+    }
+    if let Some(value) = number(element, style, "font-size")? {
+        target.font_size = value.max(1.0);
+    }
+    if let Some(value) = color(element, style, "color")?.flatten() {
+        target.color = value;
+    }
+    if let Some(value) = color(element, style, "background")? {
+        target.background_color = value;
+    }
+    if let Some(value) = color(element, style, "border-color")? {
+        target.border_color = value;
+    }
+    if let Some(value) = number(element, style, "border-width")? {
+        target.border_width = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "corner-radius")? {
+        target.corner_radii = CornerRadii::same(value.max(0.0));
+    }
+    Ok(())
+}
+
+pub(super) fn apply_text_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut crate::TextStyle,
+) -> Result<(), DeclarativeError> {
+    if let Some(value) = color(element, style, "color")?.flatten() {
+        target.color = value;
+    }
+    if let Some(value) = number(element, style, "font-size")? {
+        target.font_size = value.max(1.0);
+    }
+    if let Some(value) = number(element, style, "line-height")? {
+        target.line_height = value.max(0.1);
+    }
+    if let Some(value) = property(element, style, "font-family") {
+        target.font_families = Some(FontFamilyList::parse_css(value).map_err(|error| {
+            build_error(element, format!("invalid font-family '{value}': {error}"))
+        })?);
+    }
+    Ok(())
+}
+
+pub(super) fn apply_typography_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut crate::TypographyStyle,
+) -> Result<(), DeclarativeError> {
+    if let Some(value) = color(element, style, "color")?.flatten() {
+        target.color = value;
+    }
+    if let Some(value) = number(element, style, "font-size")? {
+        target.font_size = value.max(1.0);
+    }
+    if let Some(value) = number(element, style, "line-height")? {
+        target.line_height = value.max(0.1);
+    }
+    if let Some(value) = property(element, style, "font-family") {
+        target.font_families = Some(FontFamilyList::parse_css(value).map_err(|error| {
+            build_error(element, format!("invalid font-family '{value}': {error}"))
+        })?);
+    }
+    if let Some(value) = number(element, style, "margin-top")? {
+        target.margin_top = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "margin-bottom")? {
+        target.margin_bottom = value.max(0.0);
+    }
+    if let Some(value) = vector(element, style, "padding")? {
+        target.inline_padding = value;
+    }
+    if let Some(value) = color(element, style, "mark-background")?.flatten() {
+        target.mark_background = value;
+    }
+    if let Some(value) = color(element, style, "code-background")?.flatten() {
+        target.code_background = value;
+    }
+    if let Some(value) = color(element, style, "code-border-color")?.flatten() {
+        target.code_border = value;
+    }
+    if let Some(value) = number(element, style, "corner-radius")? {
+        target.corner_radii = CornerRadii::same(value.max(0.0));
+    }
+    Ok(())
+}
+
+pub(super) fn apply_checkbox_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut crate::CheckboxStyle,
+) -> Result<(), DeclarativeError> {
+    if let Some(value) = size(element, style)? {
+        target.min_size = value;
+    }
+    if let Some(value) = vector(element, style, "padding")? {
+        target.padding = value;
+    }
+    if let Some(value) = number(element, style, "spacing")? {
+        target.spacing = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "font-size")? {
+        target.font_size = value.max(1.0);
+    }
+    if let Some(value) = color(element, style, "color")?.flatten() {
+        target.normal.label_color = value;
+    }
+    Ok(())
+}
+
+pub(super) fn apply_radio_button_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut crate::RadioButtonStyle,
+) -> Result<(), DeclarativeError> {
+    if let Some(value) = size(element, style)? {
+        target.min_size = value;
+    }
+    if let Some(value) = vector(element, style, "padding")? {
+        target.padding = value;
+    }
+    if let Some(value) = number(element, style, "spacing")? {
+        target.spacing = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "font-size")? {
+        target.font_size = value.max(1.0);
+    }
+    if let Some(value) = color(element, style, "color")?.flatten() {
+        target.normal.label_color = value;
+    }
+    Ok(())
+}
+
+pub(super) fn apply_segmented_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut crate::SegmentedStyle,
+) -> Result<(), DeclarativeError> {
+    if let Some(value) = size(element, style)? {
+        target.min_size = value;
+    }
+    if let Some(value) = vector(element, style, "segment-size")? {
+        target.min_segment_size = value;
+    }
+    if let Some(value) = color(element, style, "background")?.flatten() {
+        target.background = value;
+    }
+    if let Some(value) = color(element, style, "border-color")? {
+        target.border_color = value;
+    }
+    if let Some(value) = color(element, style, "color")?.flatten() {
+        target.visuals.normal.text = value;
+    }
+    if let Some(value) = color(element, style, "selected-background")?.flatten() {
+        target.visuals.selected.fill = value;
+    }
+    if let Some(value) = color(element, style, "selected-color")?.flatten() {
+        target.visuals.selected.text = value;
+    }
+    Ok(())
+}
+
+pub(super) fn apply_slider_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut crate::SliderStyle,
+) -> Result<(), DeclarativeError> {
+    if let Some(value) = size(element, style)? {
+        target.preferred_size = value;
+    }
+    if let Some(value) = color(element, style, "track-color")?.flatten() {
+        target.track_color = value;
+    }
+    if let Some(value) = color(element, style, "fill-color")?.flatten() {
+        target.fill_color = value;
+    }
+    if let Some(value) = color(element, style, "handle-color")?.flatten() {
+        target.handle_color = value;
+    }
+    Ok(())
+}
+
+pub(super) fn apply_switch_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut crate::SwitchStyle,
+) -> Result<(), DeclarativeError> {
+    if let Some(value) = size(element, style)? {
+        target.size = value;
+    }
+    if let Some(value) = color(element, style, "on-color")?.flatten() {
+        target.background_on = value;
+        target.background_on_hover = value;
+    }
+    if let Some(value) = color(element, style, "off-color")?.flatten() {
+        target.background_off = value;
+        target.background_off_hover = value;
+    }
+    if let Some(value) = color(element, style, "knob-color")?.flatten() {
+        target.knob_color = value;
+    }
+    if let Some(value) = color(element, style, "knob-on-color")?.flatten() {
+        target.knob_color_on = value;
+    }
+    if let Some(value) = number(element, style, "knob-size")? {
+        target.knob_size = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "knob-margin")? {
+        target.knob_margin = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "corner-radius")? {
+        target.corner_radii = CornerRadii::same(value);
+    }
+    if let Some(value) = color(element, style, "border-color")? {
+        target.border_color = value;
+    }
+    if let Some(value) = number(element, style, "border-width")? {
+        target.border_width = value;
+    }
+    Ok(())
+}
+
+pub(super) fn apply_progress_bar_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut crate::ProgressBarStyle,
+) -> Result<(), DeclarativeError> {
+    if let Some(value) = size(element, style)? {
+        target.preferred_size = value;
+    }
+    if let Some(value) = color(element, style, "background")?.flatten() {
+        target.background = value;
+    }
+    if let Some(value) = color(element, style, "color")?.flatten() {
+        target.fill_color = value;
+    }
+    if let Some(value) = color(element, style, "border-color")? {
+        target.border_color = value;
+    }
+    Ok(())
+}
+
+pub(super) fn apply_divider_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut crate::DividerStyle,
+) -> Result<(), DeclarativeError> {
+    if let Some(value) = color(element, style, "color")?.flatten() {
+        target.color = Some(value);
+    }
+    if let Some(value) = number(element, style, "width")? {
+        target.length = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "height")? {
+        target.thickness = value.max(0.0);
+    }
+    Ok(())
+}
+
+pub(super) fn apply_popover_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut crate::PopoverStyle,
+) -> Result<(), DeclarativeError> {
+    if let Some(value) = size(element, style)? {
+        target.size = value;
+    }
+    if let Some(value) = vector(element, style, "padding")? {
+        target.padding = value;
+    }
+    if let Some(value) = color(element, style, "background")?.flatten() {
+        target.background_color = value;
+    }
+    if let Some(value) = color(element, style, "color")?.flatten() {
+        target.text_color = value;
+    }
+    if let Some(value) = number(element, style, "font-size")? {
+        target.font_size = value.max(1.0);
+    }
+    if let Some(value) = color(element, style, "border-color")? {
+        target.border_color = value;
+    }
+    if let Some(value) = number(element, style, "border-width")? {
+        target.border_width = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "corner-radius")? {
+        target.corner_radii = CornerRadii::same(value.max(0.0));
+    }
+    Ok(())
+}
+
+pub(super) fn apply_popconfirm_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut crate::PopconfirmStyle,
+) -> Result<(), DeclarativeError> {
+    if let Some(value) = size(element, style)? {
+        target.size = value;
+    }
+    if let Some(value) = vector(element, style, "padding")? {
+        target.padding = value;
+    }
+    if let Some(value) = color(element, style, "background")?.flatten() {
+        target.background_color = value;
+    }
+    if let Some(value) = color(element, style, "color")?.flatten() {
+        target.text_color = value;
+    }
+    if let Some(value) = number(element, style, "font-size")? {
+        target.font_size = value.max(1.0);
+    }
+    if let Some(value) = color(element, style, "border-color")? {
+        target.border_color = value;
+    }
+    if let Some(value) = number(element, style, "border-width")? {
+        target.border_width = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "corner-radius")? {
+        target.corner_radii = CornerRadii::same(value.max(0.0));
+    }
+    Ok(())
+}
+
+pub(super) fn apply_message_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut crate::MessageStyle,
+) -> Result<(), DeclarativeError> {
+    if let Some(value) = number(element, style, "min-width")? {
+        target.min_width = value.max(1.0);
+    }
+    if let Some(value) = number(element, style, "max-width")? {
+        target.max_width = value.max(1.0);
+    }
+    if let Some(value) = number(element, style, "height")? {
+        target.item_height = value.max(20.0);
+    }
+    if let Some(value) = number(element, style, "gap")? {
+        target.gap = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "padding")? {
+        target.horizontal_padding = value.max(0.0);
+    }
+    if let Some(value) = color(element, style, "background")?.flatten() {
+        target.background = value;
+    }
+    if let Some(value) = color(element, style, "color")?.flatten() {
+        target.text_color = value;
+    }
+    if let Some(value) = number(element, style, "font-size")? {
+        target.font_size = value.max(1.0);
+    }
+    if let Some(value) = color(element, style, "border-color")?.flatten() {
+        target.border_color = value;
+    }
+    if let Some(value) = number(element, style, "border-width")? {
+        target.border_width = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "corner-radius")? {
+        target.corner_radii = CornerRadii::same(value.max(0.0));
+    }
+    if let Some(value) = color(element, style, "info-color")?.flatten() {
+        target.info_color = value;
+    }
+    if let Some(value) = color(element, style, "success-color")?.flatten() {
+        target.success_color = value;
+    }
+    if let Some(value) = color(element, style, "warning-color")?.flatten() {
+        target.warning_color = value;
+    }
+    if let Some(value) = color(element, style, "error-color")?.flatten() {
+        target.error_color = value;
+    }
+    Ok(())
+}
+
+pub(super) fn apply_dock_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut crate::DockPanelStyle,
+) -> Result<(), DeclarativeError> {
+    if let Some(value) = vector(element, style, "padding")? {
+        target.padding = value;
+    }
+    if let Some(value) = color(element, style, "background")? {
+        target.container.background = value;
+    }
+    if let Some(value) = color(element, style, "border-color")? {
+        target.container.border_color = value;
+    }
+    if let Some(value) = number(element, style, "border-width")? {
+        target.container.border_width = value;
+    }
+    if let Some(value) = number(element, style, "corner-radius")? {
+        target.container.corner_radii = CornerRadii::same(value);
+    }
+    if let Some(value) = number(element, style, "splitter-size")? {
+        target.splitter_size = value;
+    }
+    if let Some(value) = number(element, style, "splitter-highlight-size")? {
+        target.splitter_highlight_size = value;
+    }
+    if let Some(value) = number(element, style, "splitter-hit-extend")? {
+        target.splitter_hit_extend = value.max(0.0);
+    }
+    if let Some(Some(value)) = color(element, style, "splitter-color")? {
+        target.splitter_color = value;
+    }
+    if let Some(Some(value)) = color(element, style, "splitter-hover-color")? {
+        target.splitter_hover_color = value;
+    }
+    if let Some(Some(value)) = color(element, style, "splitter-active-color")? {
+        target.splitter_active_color = value;
+    }
+    Ok(())
+}
+
+pub(super) fn apply_panel_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut crate::widgets::PanelStyle,
+) -> Result<(), DeclarativeError> {
+    if let Some(value) = color(element, style, "background")? {
+        target.background = value;
+    }
+    if let Some(value) = color(element, style, "border-color")? {
+        target.border_color = value;
+    }
+    if let Some(value) = number(element, style, "border-width")? {
+        target.border_width = value;
+    }
+    if let Some(value) = number(element, style, "corner-radius")? {
+        target.corner_radii = CornerRadii::same(value);
+    }
+    Ok(())
+}
+
+pub(super) fn apply_auto_complete_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut crate::AutoCompleteStyle,
+) -> Result<(), DeclarativeError> {
+    if let Some(size) = size(element, style)? {
+        target.input.min_size = size;
+    }
+    if let Some(value) = color(element, style, "background")?.flatten() {
+        target.input.background = value;
+        target.input.background_hover = value;
+        target.input.background_focus = value;
+    }
+    if let Some(value) = color(element, style, "color")?.flatten() {
+        target.input.text_color = value;
+        target.text_color = value;
+    }
+    if let Some(value) = color(element, style, "placeholder-color")?.flatten() {
+        target.input.placeholder_color = value;
+    }
+    if let Some(value) = color(element, style, "border-color")?.flatten() {
+        target.input.border_color = value;
+    }
+    if let Some(value) = color(element, style, "focus-border-color")?.flatten() {
+        target.input.border_focus = value;
+    }
+    if let Some(value) = color(element, style, "caret-color")?.flatten() {
+        target.input.caret_color = value;
+    }
+    if let Some(value) = color(element, style, "selection-color")?.flatten() {
+        target.input.selection_color = value;
+    }
+    if let Some(value) = number(element, style, "font-size")? {
+        target.input.font_size = value.max(1.0);
+        target.font_size = value.max(1.0);
+    }
+    if let Some(value) = vector(element, style, "padding")? {
+        target.input.padding = value;
+    }
+    if let Some(value) = number(element, style, "corner-radius")? {
+        target.input.corner_radii = CornerRadii::same(value.max(0.0));
+    }
+    if let Some(value) = color(element, style, "popup-background")?.flatten() {
+        target.popup_background = value;
+    }
+    if let Some(value) = color(element, style, "popup-border-color")?.flatten() {
+        target.popup_border = value;
+    }
+    if let Some(value) = number(element, style, "option-height")? {
+        target.option_height = value.max(20.0);
+    }
+    if let Some(value) = color(element, style, "hover-background")?.flatten() {
+        target.hover_background = value;
+    }
+    if let Some(value) = u64_property(element, style, "max-visible-options")? {
+        target.max_visible_options = value.clamp(1, 32) as usize;
+    }
+    Ok(())
+}
+
+/// Recognized style fields; XML attributes use the same parsing path as CSS.
+pub(super) fn supported_fields(tag: &str) -> &'static [&'static str] {
+    match tag {
+        "Image" => &[
+            "background",
+            "color",
+            "min-height",
+            "min-width",
+            "width",
+            "height",
+        ],
+        "Badge" => &[
+            "border-color",
+            "border-width",
+            "default-color",
+            "dot-size",
+            "error-color",
+            "font-size",
+            "horizontal-padding",
+            "indicator-height",
+            "processing-color",
+            "processing-ring-width",
+            "small-font-size",
+            "small-indicator-height",
+            "status-font-size",
+            "status-size",
+            "status-text-color",
+            "status-text-gap",
+            "success-color",
+            "text-color",
+            "warning-color",
+        ],
+        "BadgeRibbon" => &[
+            "corner-radius",
+            "fold-darkening",
+            "fold-size",
+            "font-size",
+            "height",
+            "horizontal-padding",
+            "inset",
+            "min-width",
+            "overhang",
+            "text-color",
+        ],
+        "Modal" => &["mask-color", "padding"],
+        "Frame" => &[
+            "padding",
+            "outer-margin",
+            "background",
+            "border-color",
+            "border-width",
+            "corner-radius",
+            "shadow-color",
+            "shadow-offset",
+            "shadow-blur",
+            "shadow-spread",
+            "image-tint",
+            "sdf-fill",
+            "sdf-stroke-color",
+            "sdf-stroke-width",
+            "sdf-glow-color",
+            "sdf-glow-width",
+        ],
+        "Label" => &[
+            "background",
+            "border-color",
+            "border-width",
+            "color",
+            "font-family",
+            "font-size",
+            "min-height",
+            "min-width",
+            "padding",
+        ],
+        "Button" => &[
+            "background",
+            "border-color",
+            "border-width",
+            "color",
+            "corner-radius",
+            "focus-background",
+            "font-size",
+            "height",
+            "hover-background",
+            "hover-color",
+            "padding",
+            "pressed-background",
+            "width",
+        ],
+        "TextInput" => &[
+            "background",
+            "border-color",
+            "border-width",
+            "caret-color",
+            "color",
+            "corner-radius",
+            "error-color",
+            "focus-border-color",
+            "font-size",
+            "height",
+            "padding",
+            "placeholder-color",
+            "selection-color",
+            "width",
+        ],
+        "TimePicker" => &[
+            "accent-color",
+            "muted-color",
+            "background",
+            "border-color",
+            "color",
+            "column-width",
+            "corner-radius",
+            "disabled-background",
+            "focus-border-color",
+            "font-size",
+            "height",
+            "hover-background",
+            "padding",
+            "placeholder-color",
+            "popup-background",
+            "popup-border-color",
+            "row-height",
+            "selected-background",
+            "visible-rows",
+            "width",
+        ],
+        "DatePicker" => &[
+            "accent-color",
+            "background",
+            "border-color",
+            "cell-height",
+            "color",
+            "corner-radius",
+            "disabled-background",
+            "disabled-color",
+            "focus-border-color",
+            "font-size",
+            "height",
+            "hover-background",
+            "muted-color",
+            "padding",
+            "placeholder-color",
+            "popup-background",
+            "popup-border-color",
+            "popup-width",
+            "selected-background",
+            "width",
+        ],
+        "Select" => &[
+            "accent-color",
+            "background",
+            "border-color",
+            "color",
+            "corner-radius",
+            "disabled-background",
+            "disabled-color",
+            "focus-border-color",
+            "font-size",
+            "height",
+            "hover-background",
+            "option-height",
+            "padding",
+            "placeholder",
+            "placeholder-color",
+            "popup-background",
+            "popup-border-color",
+            "popup-width",
+            "selected-background",
+            "width",
+        ],
+        "ColorPicker" => &[
+            "accent-color",
+            "background",
+            "border-color",
+            "color",
+            "corner-radius",
+            "disabled-background",
+            "disabled-color",
+            "focus-border-color",
+            "font-size",
+            "height",
+            "palette-height",
+            "popup-background",
+            "popup-border-color",
+            "popup-width",
+            "width",
+        ],
+        "InputNumber" => &[
+            "background",
+            "background-disabled",
+            "background-focus",
+            "background-hover",
+            "background-read-only",
+            "border-color",
+            "border-disabled",
+            "color",
+            "corner-radius",
+            "error-border",
+            "focus-border-color",
+            "focus-ring-color",
+            "font-size",
+            "height",
+            "padding",
+            "text-disabled",
+            "text-read-only",
+            "width",
+        ],
+        "Dropdown" => &[
+            "popup-background",
+            "popup-border-color",
+            "popup-color",
+            "popup-corner-radius",
+            "popup-danger-color",
+            "popup-font-size",
+            "popup-hover-background",
+            "popup-hover-color",
+            "popup-item-corner-radius",
+            "popup-item-height",
+            "popup-item-padding",
+            "popup-padding",
+            "arrow-size",
+            "background",
+            "border-color",
+            "border-width",
+            "color",
+            "corner-radius",
+            "disabled-background",
+            "disabled-color",
+            "font-size",
+            "height",
+            "hover-background",
+            "open-background",
+            "padding",
+            "popup-min-width",
+            "popup-offset",
+            "width",
+        ],
+        "Menu" => &[
+            "active-bar-color",
+            "active-bar-size",
+            "background",
+            "border-color",
+            "border-width",
+            "color",
+            "corner-radius",
+            "danger-color",
+            "danger-hover-color",
+            "disabled-color",
+            "divider-color",
+            "font-size",
+            "group-color",
+            "hover-background",
+            "hover-color",
+            "inline-indent",
+            "item-corner-radius",
+            "item-height",
+            "item-padding",
+            "item-spacing",
+            "min-width",
+            "padding",
+            "popup-background",
+            "popup-border-color",
+            "popup-border-width",
+            "selected-background",
+            "selected-color",
+        ],
+        "ContextMenu" => &[
+            "background",
+            "border-color",
+            "border-width",
+            "color",
+            "disabled-color",
+            "font-size",
+            "hover-background",
+            "item-height",
+            "min-width",
+            "padding",
+        ],
+        "Collapse" => &[
+            "arrow-color",
+            "arrow-gap",
+            "arrow-size",
+            "background",
+            "body-background",
+            "body-padding",
+            "border-color",
+            "border-width",
+            "color",
+            "corner-radius",
+            "disabled-color",
+            "extra-color",
+            "extra-font-size",
+            "focus-color",
+            "font-size",
+            "header-background",
+            "header-height",
+            "header-hover-background",
+            "header-padding",
+            "icon-color",
+            "icon-gap",
+            "icon-size",
+            "min-width",
+        ],
+        "Drawer" => &[
+            "background",
+            "border-color",
+            "border-width",
+            "close-color",
+            "close-hover-background",
+            "color",
+            "content-padding",
+            "corner-radius",
+            "default",
+            "font-size",
+            "header-height",
+            "large",
+            "mask-color",
+            "padding",
+            "size",
+        ],
+        "TabView" => &[
+            "active-tab-color",
+            "active-text-color",
+            "background",
+            "bar-background",
+            "bar-content-gap",
+            "border-color",
+            "border-width",
+            "content-padding",
+            "font-size",
+            "hover-tab-color",
+            "hover-text-color",
+            "inactive-tab-color",
+            "inactive-text-color",
+            "outer-padding",
+            "tab-bar-height",
+            "tab-min-width",
+            "tab-padding",
+            "tab-spacing",
+            "tab-vertical-inset",
+        ],
+        "Icon" => &[
+            "background",
+            "border-color",
+            "border-width",
+            "color",
+            "corner-radius",
+            "font-size",
+            "size",
+        ],
+        "Text" => &["color", "font-family", "font-size", "line-height"],
+        "Typography" => &[
+            "code-background",
+            "code-border-color",
+            "color",
+            "corner-radius",
+            "font-family",
+            "font-size",
+            "line-height",
+            "margin-bottom",
+            "margin-top",
+            "mark-background",
+            "padding",
+        ],
+        "Checkbox" => &[
+            "color",
+            "font-size",
+            "height",
+            "padding",
+            "spacing",
+            "width",
+        ],
+        "RadioButton" => &[
+            "color",
+            "font-size",
+            "height",
+            "padding",
+            "spacing",
+            "width",
+        ],
+        "SegmentedControl" => &[
+            "background",
+            "border-color",
+            "color",
+            "height",
+            "segment-size",
+            "selected-background",
+            "selected-color",
+            "width",
+        ],
+        "Slider" => &[
+            "fill-color",
+            "handle-color",
+            "height",
+            "track-color",
+            "width",
+        ],
+        "Switch" => &[
+            "border-color",
+            "border-width",
+            "corner-radius",
+            "height",
+            "knob-color",
+            "knob-margin",
+            "knob-on-color",
+            "knob-size",
+            "off-color",
+            "on-color",
+            "width",
+        ],
+        "ProgressBar" => &["background", "border-color", "color", "height", "width"],
+        "Divider" => &["color", "height", "width"],
+        "Popover" => &[
+            "background",
+            "border-color",
+            "border-width",
+            "color",
+            "corner-radius",
+            "font-size",
+            "height",
+            "padding",
+            "width",
+        ],
+        "Popconfirm" => &[
+            "background",
+            "border-color",
+            "border-width",
+            "color",
+            "corner-radius",
+            "font-size",
+            "height",
+            "padding",
+            "width",
+        ],
+        "Message" => &[
+            "background",
+            "border-color",
+            "border-width",
+            "color",
+            "corner-radius",
+            "error-color",
+            "font-size",
+            "gap",
+            "height",
+            "info-color",
+            "max-width",
+            "min-width",
+            "padding",
+            "success-color",
+            "warning-color",
+        ],
+        "DockPanel" => &[
+            "background",
+            "border-color",
+            "border-width",
+            "corner-radius",
+            "padding",
+            "splitter-active-color",
+            "splitter-color",
+            "splitter-highlight-size",
+            "splitter-hit-extend",
+            "splitter-hover-color",
+            "splitter-size",
+        ],
+        "Panel" => &[
+            "background",
+            "border-color",
+            "border-width",
+            "corner-radius",
+        ],
+        "AutoComplete" => &[
+            "caret-color",
+            "selection-color",
+            "background",
+            "border-color",
+            "color",
+            "corner-radius",
+            "focus-border-color",
+            "font-size",
+            "height",
+            "hover-background",
+            "max-visible-options",
+            "option-height",
+            "padding",
+            "placeholder-color",
+            "popup-background",
+            "popup-border-color",
+            "width",
+        ],
+        "TreeView" => &[
+            "background",
+            "badge-background",
+            "badge-color",
+            "badge-font-size",
+            "badge-padding",
+            "border-color",
+            "border-width",
+            "color",
+            "corner-radius",
+            "font-size",
+            "hover-background",
+            "icon-gap",
+            "icon-size",
+            "indent",
+            "indent-guide-color",
+            "indent-guide-width",
+            "padding",
+            "pressed-background",
+            "row-height",
+            "row-spacing",
+            "secondary-color",
+            "secondary-font-size",
+            "selected-background",
+            "toggle-color",
+            "toggle-size",
+            "toggle-stroke-width",
+            "trailing-gap",
+        ],
+        "ListView" => &[
+            "background",
+            "border-color",
+            "border-width",
+            "color",
+            "corner-radius",
+            "font-size",
+            "hover-background",
+            "padding",
+            "pressed-background",
+            "row-height",
+            "row-spacing",
+            "secondary-color",
+            "secondary-font-size",
+            "selected",
+            "selected-background",
+            "selection-indicator-color",
+        ],
+        "Inspector" => &[
+            "accent-color",
+            "action-button-size",
+            "background",
+            "border-color",
+            "category-background",
+            "category-height",
+            "description-height",
+            "header-background",
+            "header-height",
+            "label-color",
+            "label-width",
+            "min-size",
+            "muted-color",
+            "padding",
+            "row-background",
+            "row-height",
+            "row-spacing",
+            "title-color",
+            "value-color",
+        ],
+        _ => &[],
+    }
+}
+
+pub(super) fn apply_tree_view_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut TreeViewStyle,
+) -> Result<(), DeclarativeError> {
+    if let Some(value) = color(element, style, "background")? {
+        target.background = value;
+    }
+    if let Some(value) = color(element, style, "border-color")? {
+        target.border_color = value;
+    }
+    if let Some(value) = number(element, style, "border-width")? {
+        target.border_width = value;
+    }
+    if let Some(value) = number(element, style, "corner-radius")? {
+        target.corner_radii = CornerRadii::same(value);
+    }
+    if let Some(value) = vector(element, style, "padding")? {
+        target.padding = value;
+    }
+    if let Some(value) = number(element, style, "row-height")? {
+        target.row_height = value;
+    }
+    if let Some(value) = number(element, style, "row-spacing")? {
+        target.row_spacing = value;
+    }
+    if let Some(value) = number(element, style, "font-size")? {
+        target.font_size = value;
+    }
+    if let Some(value) = number(element, style, "indent")? {
+        target.indent = value.max(0.0);
+    }
+    if let Some(Some(value)) = color(element, style, "indent-guide-color")? {
+        target.indent_guide_color = value;
+    }
+    if let Some(value) = number(element, style, "indent-guide-width")? {
+        target.indent_guide_stroke_width = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "toggle-size")? {
+        target.toggle_size = value.max(1.0);
+    }
+    if let Some(Some(value)) = color(element, style, "toggle-color")? {
+        target.toggle_icon_color = value;
+    }
+    if let Some(value) = number(element, style, "toggle-stroke-width")? {
+        target.toggle_stroke_width = value.max(0.1);
+    }
+    if let Some(value) = number(element, style, "secondary-font-size")? {
+        target.secondary_font_size = value;
+    }
+    if let Some(value) = number(element, style, "icon-size")? {
+        target.icon_size = value.max(1.0);
+    }
+    if let Some(value) = number(element, style, "icon-gap")? {
+        target.icon_gap = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "trailing-gap")? {
+        target.trailing_gap = value.max(0.0);
+    }
+    if let Some(Some(value)) = color(element, style, "color")? {
+        target.text_color = value;
+    }
+    if let Some(Some(value)) = color(element, style, "secondary-color")? {
+        target.secondary_text_color = value;
+    }
+    if let Some(Some(value)) = color(element, style, "badge-background")? {
+        target.badge_background = value;
+    }
+    if let Some(Some(value)) = color(element, style, "badge-color")? {
+        target.badge_text_color = value;
+    }
+    if let Some(value) = number(element, style, "badge-font-size")? {
+        target.badge_font_size = value.max(1.0);
+    }
+    if let Some(value) = number(element, style, "badge-padding")? {
+        target.badge_padding = value.max(0.0);
+    }
+    if let Some(value) = color(element, style, "hover-background")?.flatten() {
+        target.hover_color = value;
+    }
+    if let Some(value) = color(element, style, "selected-background")?.flatten() {
+        target.selected_color = value;
+    }
+    if let Some(value) = color(element, style, "pressed-background")?.flatten() {
+        target.pressed_color = value;
+    }
+    Ok(())
+}
+
+pub(super) fn apply_list_view_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut ListViewStyle,
+) -> Result<(), DeclarativeError> {
+    if let Some(value) = color(element, style, "background")? {
+        target.background = value;
+    }
+    if let Some(value) = color(element, style, "border-color")? {
+        target.border_color = value;
+    }
+    if let Some(value) = number(element, style, "border-width")? {
+        target.border_width = value;
+    }
+    if let Some(value) = number(element, style, "corner-radius")? {
+        target.corner_radii = CornerRadii::same(value);
+    }
+    if let Some(value) = vector(element, style, "padding")? {
+        target.padding = value;
+    }
+    if let Some(value) = number(element, style, "row-height")? {
+        target.row_height = value;
+    }
+    if let Some(value) = number(element, style, "row-spacing")? {
+        target.row_spacing = value;
+    }
+    if let Some(value) = number(element, style, "font-size")? {
+        target.font_size = value;
+    }
+    if let Some(value) = number(element, style, "secondary-font-size")? {
+        target.secondary_font_size = value;
+    }
+    if let Some(Some(value)) = color(element, style, "color")? {
+        target.text_color = value;
+    }
+    if let Some(value) = color(element, style, "secondary-color")?.flatten() {
+        target.secondary_text_color = value;
+    }
+    if let Some(value) = color(element, style, "hover-background")?.flatten() {
+        target.hover_color = value;
+    }
+    if let Some(value) = color(element, style, "selected-background")?.flatten() {
+        target.selected_color = value;
+    }
+    if let Some(value) = color(element, style, "pressed-background")?.flatten() {
+        target.pressed_color = value;
+    }
+    if let Some(value) = color(element, style, "selection-indicator-color")?.flatten() {
+        target.selection_indicator_color = value;
+    }
+
+    Ok(())
+}
+
+pub(super) fn apply_inspector_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut InspectorStyle,
+) -> Result<(), DeclarativeError> {
+    if let Some(value) = vector(element, style, "min-size")? {
+        target.min_size = value;
+    }
+    if let Some(value) = vector(element, style, "padding")? {
+        target.padding = value;
+    }
+    if let Some(value) = number(element, style, "header-height")? {
+        target.header_height = value;
+    }
+    if let Some(value) = number(element, style, "category-height")? {
+        target.category_height = value;
+    }
+    if let Some(value) = number(element, style, "row-height")? {
+        target.row_height = value;
+    }
+    if let Some(value) = number(element, style, "row-spacing")? {
+        target.row_spacing = value;
+    }
+    if let Some(value) = number(element, style, "label-width")? {
+        target.label_width = value;
+    }
+    if let Some(value) = number(element, style, "description-height")? {
+        target.description_height = value;
+    }
+    if let Some(value) = vector(element, style, "action-button-size")? {
+        target.action_button_size = value;
+    }
+    for (name, slot) in [
+        ("background", &mut target.background),
+        ("header-background", &mut target.header_background),
+        ("category-background", &mut target.category_background),
+        ("row-background", &mut target.row_background),
+        ("border-color", &mut target.border_color),
+        ("title-color", &mut target.title_color),
+        ("label-color", &mut target.label_color),
+        ("value-color", &mut target.value_color),
+        ("muted-color", &mut target.muted_color),
+        ("accent-color", &mut target.accent_color),
+    ] {
+        if let Some(Some(value)) = color(element, style, name)? {
+            *slot = value;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn apply_image_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut ImageStyle,
+) -> Result<(), DeclarativeError> {
+    if let Some(value) = size(element, style)? {
+        target.desired_size = Some(value);
+    }
+    let min_width = number(element, style, "min-width")?;
+    let min_height = number(element, style, "min-height")?;
+    if min_width.is_some() || min_height.is_some() {
+        target.min_size = Some(Vec2::new(
+            min_width.unwrap_or(0.0),
+            min_height.unwrap_or(0.0),
+        ));
+    }
+    if let Some(value) = color(element, style, "background")? {
+        target.background = value;
+    }
+    if let Some(value) = color(element, style, "color")?.flatten() {
+        target.tint = value;
+    }
+    Ok(())
+}
+
+pub(super) fn apply_badge_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut BadgeStyle,
+) -> Result<(), DeclarativeError> {
+    if let Some(Some(value)) = color(element, style, "text-color")? {
+        target.text_color = value;
+    }
+    if let Some(value) = color(element, style, "border-color")? {
+        target.border_color = value;
+    }
+    if let Some(value) = number(element, style, "border-width")? {
+        target.border_width = value.max(0.0);
+    }
+    if let Some(Some(value)) = color(element, style, "success-color")? {
+        target.success_color = value;
+    }
+    if let Some(Some(value)) = color(element, style, "processing-color")? {
+        target.processing_color = value;
+    }
+    if let Some(Some(value)) = color(element, style, "default-color")? {
+        target.default_color = value;
+    }
+    if let Some(Some(value)) = color(element, style, "error-color")? {
+        target.error_color = value;
+    }
+    if let Some(Some(value)) = color(element, style, "warning-color")? {
+        target.warning_color = value;
+    }
+    if let Some(Some(value)) = color(element, style, "status-text-color")? {
+        target.status_text_color = value;
+    }
+    if let Some(value) = number(element, style, "indicator-height")? {
+        target.indicator_height = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "small-indicator-height")? {
+        target.small_indicator_height = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "horizontal-padding")? {
+        target.horizontal_padding = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "dot-size")? {
+        target.dot_size = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "status-size")? {
+        target.status_size = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "status-text-gap")? {
+        target.status_text_gap = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "font-size")? {
+        target.font_size = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "small-font-size")? {
+        target.small_font_size = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "status-font-size")? {
+        target.status_font_size = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "processing-ring-width")? {
+        target.processing_ring_width = value.max(0.0);
+    }
+
+    Ok(())
+}
+
+pub(super) fn apply_badge_ribbon_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut BadgeRibbonStyle,
+) -> Result<(), DeclarativeError> {
+    if let Some(Some(value)) = color(element, style, "text-color")? {
+        target.text_color = value;
+    }
+    if let Some(value) = number(element, style, "height")? {
+        target.height = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "min-width")? {
+        target.min_width = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "horizontal-padding")? {
+        target.horizontal_padding = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "font-size")? {
+        target.font_size = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "inset")? {
+        target.inset = value;
+    }
+    if let Some(value) = number(element, style, "overhang")? {
+        target.overhang = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "fold-size")? {
+        target.fold_size = value.max(0.0);
+    }
+    if let Some(value) = number(element, style, "fold-darkening")? {
+        target.fold_darkening = value.clamp(0.0, 1.0);
+    }
+    if let Some(value) = number(element, style, "corner-radius")? {
+        target.corner_radius = value.max(0.0);
+    }
+
+    Ok(())
+}
+
+pub(super) fn apply_dropdown_menu_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut MenuStyle,
+) -> Result<(), DeclarativeError> {
+    if let Some(value) = color(element, style, "popup-background")?.flatten() {
+        target.background = value;
+    }
+    if let Some(value) = color(element, style, "popup-border-color")? {
+        target.border_color = value;
+    }
+    if let Some(value) = color(element, style, "popup-color")?.flatten() {
+        target.text_color = value;
+    }
+    if let Some(value) = color(element, style, "popup-hover-background")?.flatten() {
+        target.hover_background = value;
+    }
+    if let Some(value) = color(element, style, "popup-hover-color")?.flatten() {
+        target.hover_text_color = value;
+    }
+    if let Some(value) = color(element, style, "popup-danger-color")?.flatten() {
+        target.danger_text_color = value;
+        target.danger_hover_color = value;
+    }
+    if let Some(value) = vector(element, style, "popup-padding")? {
+        target.padding = value;
+    }
+    if let Some(value) = vector(element, style, "popup-item-padding")? {
+        target.item_padding = value;
+    }
+    if let Some(value) = number(element, style, "popup-item-height")? {
+        target.item_height = value.max(1.0);
+    }
+    if let Some(value) = number(element, style, "popup-item-corner-radius")? {
+        target.item_corner_radii = CornerRadii::same(value);
+    }
+    if let Some(value) = number(element, style, "popup-corner-radius")? {
+        target.corner_radii = CornerRadii::same(value);
+    }
+    if let Some(value) = number(element, style, "popup-font-size")? {
+        target.font_size = value.max(1.0);
+    }
+    Ok(())
+}

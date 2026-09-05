@@ -58,6 +58,16 @@ Widget 在 pointer down 后可以捕获指针，直到 pointer up 或取消。Sl
 Pointer Cancel，再清空路径，让控件结束 pressed/dragging 状态。尚未重写状态机的控件由
 Widget 默认事件适配器在 Target 阶段发出相同请求；Scene 不再自动捕获命中路径。
 
+## 祖先状态与异常结束
+
+Scene 的焦点索引使用沿祖先继承后的可见性和 enabled 状态：Hidden 保留布局，但后代
+不进入焦点链；禁用祖先的后代同样不接收输入。程序化焦点与 Tab 使用相同条件，语义树也
+传播禁用状态。`with_widget_mut_preserving_structure` 会检测被编辑子树的交互状态变化，
+必要时刷新索引，纯值与颜色变化仍保留路径索引。
+捕获目标隐藏、禁用或退出活动路径时，Scene 发送 Cancel；FocusOut/Cancel 可沿全部拥有
+节点到达非活动页签内容。已经移除的节点不再可访问时只清除 Scene 的对应状态。
+TextInput 在 Cancel 和失焦时终止拖选，下一次 Down 重新建立选择锚点；普通 Leave 不取消捕获拖选。
+
 ## 焦点与文本
 
 - `input::UiInputFrame` 把 Tab / Shift+Tab 转换为向前/向后的焦点导航，不把原始
@@ -69,10 +79,36 @@ Widget 默认事件适配器在 Target 阶段发出相同请求；Scene 不再�
 - 焦点有效性、TabIndex 顺序和 scope 包含关系读取 Scene 的稳定 Widget 索引，不再为每次
   验证递归扫描或按具体控件类型判断 enabled/visible。
 - 文本输入由当前逻辑焦点控件消费，焦点描边只读取 `focus_visible`。
+- TextInput 的 readonly 允许左右键、Home/End、选择与复制；插入、删除、剪切删除和提交不会修改或提交文本。
 - 光标位置依据实际字体测量结果计算，不使用固定字符宽度。
 - IME preedit 只进入组合文字视觉状态，Commit 才写入值；Copy/Cut/Paste 通过平台宿主
 读写剪贴板，EUI 本身不依赖桌面剪贴板 API。
 - 窗口失焦由输入快照表达，并清理按键、指针捕获和 IME 组合状态。
+
+## 剪贴板事务
+
+`UiFrame::clipboard_requests` 是宿主执行队列。每项包含 request id、窗口 session、
+Copy/Cut/Paste、目标 WidgetId、编辑 revision 和焦点 generation。宿主使用
+`request.completion(result)` 构造结果，再通过 `UiScene::complete_clipboard` 送回。
+写入成功返回 `Ok(None)`，读取成功返回 `Ok(Some(text))`；不可用、权限拒绝和平台错误
+分别表达。每项只接受一次结果，`UiFrame::clipboard_reports` 记录成功、失败或拒绝原因。
+
+Copy 捕获当时的选中文本；Typography 的成功提示和 Completed action 等到平台确认。
+Cut 在成功写入前保留文本和选区，回执生效后只发出一次 ValueChanged。Paste 与 Cut 都在
+应用前重新检查可见/可交互状态、原窗口、焦点和编辑 revision。修改文本、选区、光标、
+组合输入、切换焦点后再切回，或窗口失焦，都会使旧编辑请求失效。场景转移窗口时宿主
+必须调用 `reset_clipboard_session`。未完成请求最多保留 64 项；超限最旧项报告 Superseded。
+
+已有 payload 的原生 Paste 在命令所在输入事务中完成，保持与后续输入的顺序。
+异步回执在当前帧已经排队的输入之后校验；因此用户的新编辑优先，回执不会覆盖新输入。
+TextInput、AutoComplete/CommandInput 的内部编辑器、Typography 和 InputNumber 共用该
+协议；数值输入继续沿用原来的过滤与提交规则。组合祖先通过
+`descendant_clipboard_edited` 同步值变化，不重放按键或重复编辑。
+
+自定义编辑器实现 `clipboard_snapshot` 和 `apply_clipboard_edit`，并从 EventContext 或
+WidgetUpdate 发出 ClipboardIntent。普通复制动作仍可调用 `set_clipboard_text`。
+`clipboard_text` 字段仅是旧的输出投影；迁移后的宿主只执行 `clipboard_requests`，不能
+同时执行两者。应用自有复制入口使用 `request_clipboard_copy`。
 
 ## 滚动
 
@@ -87,3 +123,17 @@ Widget 默认事件适配器在 Target 阶段发出相同请求；Scene 不再�
 ContextMenu、Dock splitter、Tab bar、Panel/Canvas/ScrollView 裁剪都由控件实现协议，
 `UiScene` 不枚举具体控件类型。浮层 owner 通过 `prepare_overlay` 接收场景 viewport，文本
 编辑器通过 `ime_cursor_rect` 提供候选窗口位置；自定义控件可使用相同能力，无需修改 Scene。
+
+## 有序宿主输入
+
+`UiRuntime::update_with_input` 按 `UiInputFrame::events()` 的顺序路由输入，计数和布尔
+getter 只供宿主查询，不再生成第二份事件。imperative Runtime 方法按调用顺序进入同一
+路由内核。应用在调用前排队的程序化焦点请求先于传入的平台事件流生效。
+
+每次交互后先提交焦点、捕获、浮层和必要布局，下一事件使用更新后的目标。动画时钟、
+Widget 帧更新和 Mesh 生成仍每帧执行一次。Paste 的 payload 在命令原位置插入一次；
+IME 清空组合状态后提交文本。应用 Undo/Redo 等命令继续由 InputFrame 查询处理，不会
+额外作为控件编辑命令派发。
+
+`UiScene::update(size, UiInput)` 保留旧聚合格式的兼容入口，使用同一路由内核。
+该格式本身没有到达顺序；需要保序的生产输入应使用 Runtime 的事件流入口。

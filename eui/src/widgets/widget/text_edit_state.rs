@@ -1,6 +1,8 @@
 /// 描述文本输入控件在一帧内的编辑指令。
 #[derive(Clone, Debug, Default)]
 pub struct TextEditState {
+    /// Extend the current selection while navigating.
+    pub extend_selection: bool,
     /// 新插入的文本（处理连续输入）。
     pub insert: Option<String>,
     /// 需要执行的退格次数。
@@ -32,4 +34,6 @@ pub struct TextEditState {
     pub cut: bool,
     /// Host-supplied clipboard text for a Paste command.
     pub paste: Option<String>,
+    /// Requests a host read when no native paste payload has arrived.
+    pub paste_requested: bool,
 }

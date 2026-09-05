@@ -235,7 +235,7 @@ impl CollapseItem {
 }
 
 /// Collapse 的视觉参数。
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CollapseStyle {
     pub min_width: f32,
     pub header_height: f32,
@@ -313,6 +313,7 @@ pub struct Collapse {
     pressed: Option<usize>,
     focus_visible: bool,
     theme_managed: bool,
+    declarative_managed: bool,
     dirty: bool,
     layout_dirty: bool,
 }
@@ -346,6 +347,7 @@ impl Collapse {
             pressed: None,
             focus_visible: false,
             theme_managed,
+            declarative_managed: false,
             dirty: true,
             layout_dirty: true,
         }
@@ -486,6 +488,7 @@ impl Collapse {
 
     pub fn style_mut(&mut self) -> &mut CollapseStyle {
         self.theme_managed = false;
+        self.declarative_managed = false;
         self.layout_dirty = true;
         self.dirty = true;
         &mut self.style
@@ -1055,6 +1058,45 @@ fn collapse_body_radii(outer: CornerRadii, index: usize, item_count: usize) -> C
         if last { outer.bottom_right } else { 0.0 },
         if last { outer.bottom_left } else { 0.0 },
     )
+}
+
+impl Collapse {
+    fn apply_resolved_style(&mut self, style: CollapseStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= !self.style.same_layout(&style);
+        self.style = style;
+        self.dirty = true;
+    }
+    pub(crate) fn set_declarative_style(&mut self, style: CollapseStyle) {
+        self.theme_managed = false;
+        self.declarative_managed = true;
+        self.apply_resolved_style(style);
+    }
+}
+
+impl CollapseStyle {
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.min_width == other.min_width
+            && self.header_height == other.header_height
+            && self.header_padding == other.header_padding
+            && self.body_padding == other.body_padding
+            && self.font_size == other.font_size
+            && self.extra_font_size == other.extra_font_size
+            && self.arrow_size == other.arrow_size
+            && self.arrow_gap == other.arrow_gap
+            && self.icon_size == other.icon_size
+            && self.icon_gap == other.icon_gap
+            && self.border_width == other.border_width
+            && self.corner_radii == other.corner_radii
+    }
+}
+
+impl Collapse {
+    pub(crate) fn declarative_style_owned(&self) -> bool {
+        !self.declarative_managed
+    }
 }
 
 #[cfg(test)]

@@ -8,7 +8,8 @@
 
 - `LogView`：虚拟化日志、类型样式、过滤、进度、跨行选择与复制文本提取；
 - `CommandInput`：基于 EUI `AutoComplete` 的命令输入，提供应用受控候选、Tab 接受补全和
-  有界本地历史导航；不拥有命令注册表或执行服务；
+  有界本地历史导航；不拥有命令注册表或执行服务。它作为 AutoComplete 的透明包装，
+  对 Scene 只注册一个外层 ID，子节点从内部文本编辑器开始，避免重复路由；
 - `StatOverlay`：FPS、CPU 帧耗时和 EUI Draw Call/Mesh 快照展示；
 - `ConsoleDrawer`：从状态栏向上展开的 Console portal，包含日志搜索、虚拟化输出和命令
   输入；只接收展示模型，不执行命令；
@@ -215,8 +216,10 @@ Codex/Lucide 风格的圆角窗口轮廓：区域展开时显示完整分隔线�
 ```
 
 声明式 CSS 可覆盖标题栏、Activity Bar、状态栏和最小尺寸，以及所有工作台表面、文本、
-边界、splitter 和布局控制样式；`token(color.*)` / `token(metric.*)` 会在构建时解析为当前
-Theme，并生成字段级 Patch，不会因为一条 CSS 属性冻结整份默认样式。
+边界、splitter 和布局控制样式；`token(color.*)` / `token(metric.*)` 保留为动态来源，
+`DeclarativeUi::set_theme` 验证后原地应用字段 Patch。LogView、ActivityBar、ProjectExplorer、
+ProjectBrowser 和 SideBarHost 也注册了样式适配器；换肤保留内容与运行时显式覆盖。
+详见 [EUI 主题契约](../eui/docs/theme.md)。
 
 Workbench 外层 Primary/Secondary Side Bar 和 Panel 使用 4 px 结构 sash：相邻区域各自由
 1 px 边框勾勒，sash 保留背景色缝隙，并在中点绘制沿拖动轴排列的三点手柄；悬停或拖动时
@@ -334,3 +337,20 @@ cargo test -p cell_eui_console
 
 编译和单元测试不等于视觉验收。修改工作区布局、日志选择或浮层后，还需要运行使用它的
 桌面应用检查实际绘制、拖动、滚动和焦点行为。
+
+## ViewGrid 快照恢复
+
+`WorkbenchViewGrid::try_restore(&state)` 返回 `Result<(), ViewGridRestoreError>`。
+恢复前验证布局叶子、分组、View 唯一归属、活动项、固定/预览项、Split in Group 与比例。
+快照必须包含当前全部 View 且各出现一次；应用应先准备缺失资源的占位 View。
+缺失分组按快照创建，已有 TabPage 和内容 Widget 原地移动，保留 ID 与未提交编辑状态。
+所有失败发生在移动内容之前，原布局不变。空快照可用于没有 View 的宿主。
+
+旧 `restore` 是同一实现的 bool 适配器。分割比例必须为有限的 0.1—0.9，恢复不会
+静默修正非法值；展开前布局同样验证。已有分组容器尽量复用，已删除分组会获得新的容器 ID。
+
+`LogView::apply_style_patch(LogViewStylePatch)` 只覆盖指定字段，未覆盖的颜色继续跟随主题。
+声明式 LogView 的尺寸属性使用同一字段覆盖路径；`style_mut` 仍表示显式接管完整样式。
+
+Workbench 的私有实现按布局与 splitter、工具视图拖放、chrome 同步及测试分离，
+`Workbench` 的公共 API 和应用业务边界保持统一。

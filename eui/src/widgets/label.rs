@@ -21,7 +21,9 @@ pub struct Label {
     bounds: Rect,
     text_origin: Vec2,
     dirty: bool,
+    layout_dirty: bool,
     theme_managed: bool,
+    declarative_managed: bool,
 }
 
 impl Label {
@@ -39,7 +41,9 @@ impl Label {
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             text_origin: Vec2::ZERO,
             dirty: true,
+            layout_dirty: true,
             theme_managed: false,
+            declarative_managed: false,
         };
         label.update_text_origin();
         label
@@ -55,6 +59,7 @@ impl Label {
             self.text = new_text;
             self.update_text_origin();
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -64,7 +69,9 @@ impl Label {
 
     pub fn style_mut(&mut self) -> &mut LabelStyle {
         self.theme_managed = false;
+        self.declarative_managed = false;
         self.dirty = true;
+        self.layout_dirty = true;
         &mut self.style
     }
 
@@ -74,11 +81,22 @@ impl Label {
         if self.text_origin != new_origin {
             self.text_origin = new_origin;
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 }
 
 impl Widget for Label {
+    fn invalidation(&self) -> crate::WidgetInvalidation {
+        if self.layout_dirty {
+            crate::WidgetInvalidation::Layout
+        } else if self.dirty {
+            crate::WidgetInvalidation::Paint
+        } else {
+            crate::WidgetInvalidation::Clean
+        }
+    }
+
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -121,6 +139,7 @@ impl Widget for Label {
         if self.bounds.min != new_bounds.min || self.bounds.max != new_bounds.max {
             self.bounds = new_bounds;
             self.dirty = true;
+            self.layout_dirty = true;
         }
         self.update_text_origin();
     }
@@ -175,18 +194,18 @@ impl Widget for Label {
 
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.layout_dirty = false;
     }
 
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
-            self.style = LabelStyle::from_theme(theme);
-            self.dirty = true;
+            self.apply_resolved_style(LabelStyle::from_theme(theme));
         }
     }
 }
 
 /// 标签控件的外观配置，包括字体、颜色与边距。
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct LabelStyle {
     pub text_color: Color32,
     pub background: Option<Color32>,
@@ -231,6 +250,40 @@ impl LabelStyle {
             font_families: None,
             min_size: None,
         }
+    }
+}
+
+impl Label {
+    fn apply_resolved_style(&mut self, style: LabelStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= !self.style.same_layout(&style);
+        self.style = style;
+        self.dirty = true;
+    }
+    pub(crate) fn set_declarative_style(&mut self, style: LabelStyle) {
+        self.theme_managed = false;
+        self.declarative_managed = true;
+        self.apply_resolved_style(style);
+    }
+}
+
+impl LabelStyle {
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.border_width == other.border_width
+            && self.padding == other.padding
+            && self.font_size == other.font_size
+            && self.line_height == other.line_height
+            && self.font_role == other.font_role
+            && self.font_families == other.font_families
+            && self.min_size == other.min_size
+    }
+}
+
+impl Label {
+    pub(crate) fn declarative_style_owned(&self) -> bool {
+        !self.declarative_managed
     }
 }
 

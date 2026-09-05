@@ -20,10 +20,14 @@ winit = { workspace = true }
 console_log = "1.1.0"
 getrandom = { workspace = true, features = ["wasm_js"] }
 wasm-bindgen-futures = "0.4"
-web-sys = { workspace = true }
+web-sys = { workspace = true, features = ["ClipboardEvent", "DataTransfer", "HtmlCanvasElement", "EventTarget"] }
+wasm-bindgen = { workspace = true }
+js-sys = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 arboard = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 muda = { workspace = true }
+accesskit = { workspace = true }
+accesskit_macos = { workspace = true }

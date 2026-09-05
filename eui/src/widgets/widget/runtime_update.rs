@@ -8,6 +8,7 @@ pub struct WidgetUpdate {
     pub actions: Vec<UiAction>,
     pub focus_requested: bool,
     pub clipboard_text: Option<String>,
+    pub clipboard_intents: Vec<crate::ClipboardIntent>,
     /// Requests a second layout pass after interaction changed preferred sizes.
     pub layout_requested: bool,
     /// Platform cursor requested by the widget under the current pointer.

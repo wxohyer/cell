@@ -35,6 +35,9 @@ winit / browser event
     -> UI 消息与运行状态
 ```
 
+`BlueprintUi::apply_input` 按 `UiInputFrame::events()` 顺序消费指针与标题编辑，
+业务 Action 查询仍用于画布手势及运行命令。
+
 不得在执行按钮中绕过 `BlueprintEditor` 运行固定 sample graph。
 
 ## 编辑器与 Shape

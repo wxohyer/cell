@@ -13,7 +13,7 @@ use super::{
 use crate::{renderer::Renderer, style::Theme};
 
 /// 模态层的样式配置，控制遮罩颜色与内边距。
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ModalStyle {
     pub overlay_color: Color32,
     pub content_padding: Vec2,
@@ -47,7 +47,9 @@ pub struct Modal {
     content_bounds: Rect,
     visible: bool,
     theme_managed: bool,
+    declarative_managed: bool,
     dirty: bool,
+    layout_dirty: bool,
     background_pressed: bool,
 }
 
@@ -69,7 +71,9 @@ impl Modal {
             content_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             visible: true,
             theme_managed,
+            declarative_managed: false,
             dirty: true,
+            layout_dirty: true,
             background_pressed: false,
         }
     }
@@ -77,6 +81,7 @@ impl Modal {
     pub fn set_content(&mut self, content: WidgetRef) {
         self.content = content;
         self.dirty = true;
+        self.layout_dirty = true;
     }
 
     pub fn content(&self) -> &WidgetRef {
@@ -101,7 +106,9 @@ impl Modal {
 
     pub fn style_mut(&mut self) -> &mut ModalStyle {
         self.theme_managed = false;
+        self.declarative_managed = false;
         self.dirty = true;
+        self.layout_dirty = true;
         &mut self.style
     }
 
@@ -113,6 +120,7 @@ impl Modal {
         if self.visible != visible {
             self.visible = visible;
             self.dirty = true;
+            self.layout_dirty = true;
             self.background_pressed = false;
         }
     }
@@ -127,12 +135,32 @@ impl Modal {
 }
 
 impl Widget for Modal {
+    fn perform_semantics_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::SemanticsAction,
+    ) -> Option<WidgetUpdate> {
+        if target == self.id && *action == crate::SemanticsAction::Dismiss {
+            self.dismiss_overlay(super::overlay::OverlayDismissReason::Escape)
+        } else {
+            None
+        }
+    }
+
     fn id(&self) -> WidgetId {
         self.id
     }
 
     fn semantics(&self) -> WidgetSemantics {
-        WidgetSemantics::with_role(SemanticsRole::Dialog)
+        WidgetSemantics {
+            role: SemanticsRole::Dialog,
+            actions: if self.style.dismiss_on_escape {
+                vec![crate::SemanticsActionKind::Dismiss]
+            } else {
+                Vec::new()
+            },
+            ..Default::default()
+        }
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -160,6 +188,7 @@ impl Widget for Modal {
             self.bounds = Rect::from_min_max(origin, origin);
             self.content_bounds = Rect::from_min_max(origin, origin);
             self.dirty = false;
+            self.layout_dirty = false;
             return;
         }
 
@@ -184,6 +213,7 @@ impl Widget for Modal {
         ));
         self.content_bounds = self.content.bounds();
         self.dirty = false;
+        self.layout_dirty = false;
     }
 
     fn bounds(&self) -> Rect {
@@ -258,6 +288,7 @@ impl Widget for Modal {
 
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.layout_dirty = false;
         if self.visible {
             self.content.mark_clean();
         }
@@ -293,8 +324,7 @@ impl Widget for Modal {
 
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
-            self.style = ModalStyle::from_theme(theme);
-            self.dirty = true;
+            self.apply_resolved_style(ModalStyle::from_theme(theme));
         }
     }
 
@@ -355,4 +385,34 @@ impl Widget for Modal {
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+impl Modal {
+    fn apply_resolved_style(&mut self, style: ModalStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= !self.style.same_layout(&style);
+        self.style = style;
+        self.dirty = true;
+    }
+    pub(crate) fn set_declarative_style(&mut self, style: ModalStyle) {
+        self.theme_managed = false;
+        self.declarative_managed = true;
+        self.apply_resolved_style(style);
+    }
+}
+
+impl ModalStyle {
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.content_padding == other.content_padding
+            && self.dismiss_on_background == other.dismiss_on_background
+            && self.dismiss_on_escape == other.dismiss_on_escape
+    }
+}
+
+impl Modal {
+    pub(crate) fn declarative_style_owned(&self) -> bool {
+        !self.declarative_managed
+    }
 }

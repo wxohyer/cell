@@ -178,6 +178,15 @@ pub struct UiDrawRange {
     pub count: u32,
 }
 
+/// Sampling coordinates used by a retained texture-backed mesh. The identity
+/// is opaque to math; the owner defines when pixel locations cease to be valid.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TextureMapping {
+    pub identity: u128,
+    pub content_epoch: u64,
+    pub dimensions: (u32, u32),
+}
+
 #[derive(Clone, Debug, Default)]
 /// UI 组合出来的网格数据集合。
 pub struct UiMesh {
@@ -191,6 +200,10 @@ pub struct UiMesh {
     pub primitives: Vec<UiPrimitiveRange>,
     /// Preserves the original interleaving of geometry, images, and text.
     pub draw_ranges: Vec<UiDrawRange>,
+    /// Font/image coordinates are normalized to these resource dimensions.
+    /// None denotes manually authored, unversioned sampling coordinates.
+    pub font_mapping: Option<TextureMapping>,
+    pub image_mapping: Option<TextureMapping>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -246,6 +259,19 @@ impl UiMesh {
             return;
         }
 
+        // Resource owners must align normalized coordinates before composing.
+        debug_assert!(
+            self.font_mapping
+                .zip(mesh.font_mapping)
+                .is_none_or(|(a, b)| a == b)
+        );
+        debug_assert!(
+            self.image_mapping
+                .zip(mesh.image_mapping)
+                .is_none_or(|(a, b)| a == b)
+        );
+        self.font_mapping = self.font_mapping.or(mesh.font_mapping);
+        self.image_mapping = self.image_mapping.or(mesh.image_mapping);
         let base = self.vertices.len() as u32;
         self.vertices.extend_from_slice(&mesh.vertices);
         let index_offset = self.indices.len() as u32;
@@ -705,6 +731,8 @@ impl UiMeshBuilder {
             glyphs,
             primitives,
             draw_ranges: split_draw_ranges,
+            font_mapping: self.mesh.font_mapping,
+            image_mapping: self.mesh.image_mapping,
         }
     }
 

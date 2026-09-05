@@ -102,6 +102,7 @@ pub struct ColorPicker {
     focused: bool,
     focus_visible: bool,
     theme_managed: bool,
+    declarative_managed: bool,
     dirty: bool,
     layout_dirty: bool,
 }
@@ -156,6 +157,7 @@ impl ColorPicker {
             focused: false,
             focus_visible: false,
             theme_managed,
+            declarative_managed: false,
             dirty: true,
             layout_dirty: true,
         }
@@ -310,6 +312,7 @@ impl ColorPicker {
 
     pub fn style_mut(&mut self) -> &mut ColorPickerStyle {
         self.theme_managed = false;
+        self.declarative_managed = false;
         self.dirty = true;
         self.layout_dirty = true;
         &mut self.style
@@ -948,7 +951,7 @@ pub(crate) fn render_color_picker_popup(picker: &ColorPicker, renderer: &mut Ren
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ColorPickerStyle {
     pub trigger_size: Vec2,
     pub trigger_padding: Vec2,
@@ -1190,6 +1193,62 @@ fn color32_to_hsva(color: Color32) -> (f32, f32, f32, f32) {
         delta / max
     };
     (hue, saturation, max, a as f32 / 255.0)
+}
+
+impl ColorPicker {
+    fn apply_resolved_style(&mut self, style: ColorPickerStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= !self.style.same_layout(&style);
+        self.style = style;
+        self.dirty = true;
+    }
+    pub(crate) fn set_declarative_style(&mut self, style: ColorPickerStyle) {
+        self.theme_managed = false;
+        self.declarative_managed = true;
+        self.apply_resolved_style(style);
+    }
+}
+
+impl ColorPickerStyle {
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.trigger_size == other.trigger_size
+            && self.trigger_padding == other.trigger_padding
+            && self.trigger_gap == other.trigger_gap
+            && self.action_width == other.action_width
+            && self.swatch_size == other.swatch_size
+            && self.swatch_corner_radii == other.swatch_corner_radii
+            && self.trigger_corner_radii == other.trigger_corner_radii
+            && self.border_width == other.border_width
+            && self.font_size == other.font_size
+            && self.popup_width == other.popup_width
+            && self.popup_gap == other.popup_gap
+            && self.popup_padding == other.popup_padding
+            && self.popup_corner_radii == other.popup_corner_radii
+            && self.palette_height == other.palette_height
+            && self.section_gap == other.section_gap
+            && self.bar_gap == other.bar_gap
+            && self.bar_height == other.bar_height
+            && self.value_row_height == other.value_row_height
+            && self.value_padding == other.value_padding
+            && self.value_corner_radii == other.value_corner_radii
+            && self.format_width == other.format_width
+            && self.clear_width == other.clear_width
+            && self.preset_columns == other.preset_columns
+            && self.preset_size == other.preset_size
+            && self.preset_gap == other.preset_gap
+            && self.preset_corner_radii == other.preset_corner_radii
+            && self.selector_radius == other.selector_radius
+            && self.handle_radius == other.handle_radius
+            && self.checker_size == other.checker_size
+    }
+}
+
+impl ColorPicker {
+    pub(crate) fn declarative_style_owned(&self) -> bool {
+        !self.declarative_managed
+    }
 }
 
 #[cfg(test)]

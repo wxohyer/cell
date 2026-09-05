@@ -135,6 +135,12 @@ impl FrameContainer {
         self.layout_dirty |= layout_changed;
     }
 
+    pub(crate) fn frame_for_theme(&self, theme: &Theme) -> Frame {
+        self.role.map_or(self.frame, |role| {
+            self.overrides.apply(Frame::from_role(role, theme))
+        })
+    }
+
     pub fn role(&self) -> Option<FrameRole> {
         self.role
     }

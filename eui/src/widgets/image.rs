@@ -135,7 +135,7 @@ impl Default for ImageDrawType {
 }
 
 /// 图片控件的样式配置。
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ImageStyle {
     pub tint: Color32,
     pub background: Option<Color32>,
@@ -202,7 +202,9 @@ pub struct Image {
     style: ImageStyle,
     bounds: Rect,
     theme_managed: bool,
+    declarative_managed: bool,
     dirty: bool,
+    layout_dirty: bool,
 }
 
 impl Image {
@@ -213,7 +215,9 @@ impl Image {
             style: ImageStyle::from_theme(&Theme::default()),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             theme_managed: true,
+            declarative_managed: false,
             dirty: true,
+            layout_dirty: true,
         }
     }
 
@@ -228,6 +232,7 @@ impl Image {
         if self.source != source {
             self.source = source;
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -237,7 +242,9 @@ impl Image {
 
     pub fn style_mut(&mut self) -> &mut ImageStyle {
         self.theme_managed = false;
+        self.declarative_managed = false;
         self.dirty = true;
+        self.layout_dirty = true;
         &mut self.style
     }
 
@@ -509,6 +516,16 @@ impl Image {
 }
 
 impl Widget for Image {
+    fn invalidation(&self) -> crate::WidgetInvalidation {
+        if self.layout_dirty {
+            crate::WidgetInvalidation::Layout
+        } else if self.dirty {
+            crate::WidgetInvalidation::Paint
+        } else {
+            crate::WidgetInvalidation::Clean
+        }
+    }
+
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -530,6 +547,7 @@ impl Widget for Image {
         if new_bounds.min != self.bounds.min || new_bounds.max != self.bounds.max {
             self.bounds = new_bounds;
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -571,13 +589,44 @@ impl Widget for Image {
 
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.layout_dirty = false;
     }
 
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
-            self.style = ImageStyle::from_theme(theme);
-            self.dirty = true;
+            self.apply_resolved_style(ImageStyle::from_theme(theme));
         }
+    }
+}
+
+impl Image {
+    fn apply_resolved_style(&mut self, style: ImageStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= !self.style.same_layout(&style);
+        self.style = style;
+        self.dirty = true;
+    }
+    pub(crate) fn set_declarative_style(&mut self, style: ImageStyle) {
+        self.theme_managed = false;
+        self.declarative_managed = true;
+        self.apply_resolved_style(style);
+    }
+}
+
+impl ImageStyle {
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.desired_size == other.desired_size
+            && self.min_size == other.min_size
+            && self.alignment == other.alignment
+            && self.draw == other.draw
+    }
+}
+
+impl Image {
+    pub(crate) fn declarative_style_owned(&self) -> bool {
+        !self.declarative_managed
     }
 }
 

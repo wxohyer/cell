@@ -43,6 +43,7 @@ pub struct Checkbox {
     interaction_motion: InteractionMotion,
     selection_motion: SelectionMotion,
     theme_managed: bool,
+    declarative_managed: bool,
     dirty: bool,
     layout_dirty: bool,
 }
@@ -74,6 +75,7 @@ impl Checkbox {
             interaction_motion: InteractionMotion::default(),
             selection_motion: SelectionMotion::default(),
             theme_managed,
+            declarative_managed: false,
             dirty: true,
             layout_dirty: true,
         }
@@ -125,6 +127,7 @@ impl Checkbox {
 
     pub fn style_mut(&mut self) -> &mut CheckboxStyle {
         self.theme_managed = false;
+        self.declarative_managed = false;
         self.dirty = true;
         self.layout_dirty = true;
         &mut self.style
@@ -399,9 +402,7 @@ impl Widget for Checkbox {
 
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
-            self.style = CheckboxStyle::from_theme(theme);
-            self.dirty = true;
-            self.layout_dirty = true;
+            self.apply_resolved_style(CheckboxStyle::from_theme(theme));
         }
     }
 
@@ -415,7 +416,7 @@ impl Widget for Checkbox {
 }
 
 /// 不同状态下的复选框视觉样式
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CheckboxVisual {
     pub background: Color32,
     pub border_color: Color32,
@@ -449,7 +450,7 @@ impl CheckboxVisual {
 }
 
 /// 复选框样式配置
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CheckboxStyle {
     pub normal: CheckboxVisual,
     pub hover: CheckboxVisual,
@@ -519,6 +520,44 @@ impl CheckboxStyle {
 impl Default for CheckboxStyle {
     fn default() -> Self {
         Self::from_theme(&Theme::default())
+    }
+}
+
+impl Checkbox {
+    fn apply_resolved_style(&mut self, style: CheckboxStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= !self.style.same_layout(&style);
+        self.style = style;
+        self.dirty = true;
+    }
+    pub(crate) fn set_declarative_style(&mut self, style: CheckboxStyle) {
+        self.theme_managed = false;
+        self.declarative_managed = true;
+        self.apply_resolved_style(style);
+    }
+}
+
+impl CheckboxStyle {
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.border_width == other.border_width
+            && self.padding == other.padding
+            && self.spacing == other.spacing
+            && self.font_size == other.font_size
+            && self.box_size == other.box_size
+            && self.check_inset == other.check_inset
+            && self.min_size == other.min_size
+            && self.corner_radii == other.corner_radii
+            && self.draw_check_fill == other.draw_check_fill
+            && self.draw_checkmark == other.draw_checkmark
+            && self.check_stroke_width == other.check_stroke_width
+    }
+}
+
+impl Checkbox {
+    pub(crate) fn declarative_style_owned(&self) -> bool {
+        !self.declarative_managed
     }
 }
 

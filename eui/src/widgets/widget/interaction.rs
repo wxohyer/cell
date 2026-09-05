@@ -76,36 +76,42 @@ impl EventState {
                 }
                 UiKey::ArrowLeft => {
                     interaction.text_edit = Some(TextEditState {
+                        extend_selection: key.modifiers.shift,
                         move_left: key.repeat_count as usize,
                         ..TextEditState::default()
                     });
                 }
                 UiKey::ArrowRight => {
                     interaction.text_edit = Some(TextEditState {
+                        extend_selection: key.modifiers.shift,
                         move_right: key.repeat_count as usize,
                         ..TextEditState::default()
                     });
                 }
                 UiKey::ArrowUp => {
                     interaction.text_edit = Some(TextEditState {
+                        extend_selection: key.modifiers.shift,
                         move_up: key.repeat_count as usize,
                         ..TextEditState::default()
                     });
                 }
                 UiKey::ArrowDown => {
                     interaction.text_edit = Some(TextEditState {
+                        extend_selection: key.modifiers.shift,
                         move_down: key.repeat_count as usize,
                         ..TextEditState::default()
                     });
                 }
                 UiKey::Home => {
                     interaction.text_edit = Some(TextEditState {
+                        extend_selection: key.modifiers.shift,
                         move_to_start: true,
                         ..TextEditState::default()
                     });
                 }
                 UiKey::End => {
                     interaction.text_edit = Some(TextEditState {
+                        extend_selection: key.modifiers.shift,
                         move_to_end: true,
                         ..TextEditState::default()
                     });
@@ -139,6 +145,8 @@ impl EventState {
                         ..TextEditState::default()
                     },
                     UiCommand::Paste => TextEditState {
+                        paste_requested: true,
+                        insert: command.text.clone(),
                         paste: command.text.clone(),
                         ..TextEditState::default()
                     },

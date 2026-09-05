@@ -28,6 +28,6 @@ pub use path::{Path, PathBuilder, PathCommand};
 pub use shape2d::{Circle, CornerRadii, Ellipse, Rect, RoundedRect};
 pub use stroke::{LineCap, Stroke};
 pub use uimesh::{
-    GlyphQuad, SvgIconOptions, UiDrawKind, UiDrawRange, UiMesh, UiMeshBuilder, UiMeshCheckpoint,
-    UiPrimitiveKind, UiPrimitiveRange, Vertex,
+    GlyphQuad, SvgIconOptions, TextureMapping, UiDrawKind, UiDrawRange, UiMesh, UiMeshBuilder,
+    UiMeshCheckpoint, UiPrimitiveKind, UiPrimitiveRange, Vertex,
 };

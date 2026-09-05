@@ -1,0 +1,1280 @@
+use super::*;
+use crate::{FontAtlas, Theme, UiRuntime};
+
+fn build(source: &str) -> BuildOutput {
+    UiDocument::parse(source)
+        .unwrap()
+        .build(&StyleSheet::default(), &WidgetFactoryRegistry::new())
+        .unwrap()
+}
+
+fn scene_from(output: &mut BuildOutput) -> UiScene {
+    let mut root = Panel::new();
+    root.set_padding(0.0);
+    let mut size_box = SizeBox::new();
+    size_box.set_child(output.take_root());
+    root.push(size_box);
+    UiScene::with_font(root, FontAtlas::default())
+}
+
+#[test]
+fn registry_owns_builtin_and_custom_widget_descriptors() {
+    let mut registry = WidgetFactoryRegistry::new();
+    assert!(registry.contains("Panel"));
+    assert!(registry.contains("Button"));
+    assert!(registry.contains("DetailsPanel"));
+    assert!(!registry.contains("ProductCard"));
+
+    registry
+        .register("ProductCard", |_, _| Ok(Box::new(Label::new("Product"))))
+        .unwrap();
+    assert!(registry.contains("ProductCard"));
+
+    let output = UiDocument::parse("<ProductCard id=\"card\"/>")
+        .unwrap()
+        .build(&StyleSheet::default(), &registry)
+        .unwrap();
+    assert!(output.id("card").is_some());
+}
+
+#[test]
+fn application_layer_host_builds_one_content_tree_and_global_overlays() {
+    let mut output = build(
+        r#"
+            <ApplicationLayerHost id="root-layers">
+              <Content><Panel id="content"/></Content>
+              <GlobalOverlays>
+                <Modal id="project-modal" open="false"><Button text="Confirm"/></Modal>
+              </GlobalOverlays>
+            </ApplicationLayerHost>
+            "#,
+    );
+    assert!(output.id("content").is_some());
+    assert!(output.id("project-modal").is_some());
+    let root = output.take_root();
+    let host = root
+        .as_any()
+        .downcast_ref::<ApplicationLayerHost>()
+        .unwrap();
+    assert_eq!(host.global_overlays().len(), 1);
+}
+
+#[test]
+fn application_layer_host_rejects_flow_widgets_in_global_overlays() {
+    let document = UiDocument::parse(
+        r#"
+            <ApplicationLayerHost>
+              <Content><Panel/></Content>
+              <GlobalOverlays><Button text="Wrong"/></GlobalOverlays>
+            </ApplicationLayerHost>
+            "#,
+    )
+    .unwrap();
+    let error = document
+        .build(&StyleSheet::default(), &WidgetFactoryRegistry::new())
+        .err()
+        .expect("flow widget must be rejected from GlobalOverlays");
+    assert!(error.to_string().contains("LayoutParticipation::Overlay"));
+}
+
+#[test]
+fn label_accepts_css_font_family_fallback_stack() {
+    let document = UiDocument::parse(r#"<Label id="localized">中文 Text</Label>"#).unwrap();
+    let style = StyleSheet::parse(
+        r#"Label { font-family: "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif; }"#,
+    )
+    .unwrap();
+    let mut output = document
+        .build(&style, &WidgetFactoryRegistry::new())
+        .unwrap();
+    let root = output.take_root();
+    let label = root.as_any().downcast_ref::<Label>().unwrap();
+    let families = label.style().font_families.as_ref().unwrap();
+    assert_eq!(families.families().len(), 4);
+    assert_eq!(
+        families.families()[0],
+        crate::FontFamily::named("PingFang SC")
+    );
+}
+
+#[test]
+fn registry_exposes_complete_deterministic_builtin_schema() {
+    let registry = WidgetFactoryRegistry::new();
+    let descriptors = registry.descriptors();
+    assert_eq!(descriptors.len(), 52);
+    assert!(descriptors.windows(2).all(|pair| pair[0].tag < pair[1].tag));
+    assert!(descriptors.iter().all(|descriptor| descriptor.builtin));
+    assert!(
+        descriptors
+            .iter()
+            .all(|descriptor| !descriptor.style_properties.is_empty())
+    );
+
+    let button = registry.descriptor("Button").unwrap();
+    assert_eq!(button.default_binding, Some(BindingProperty::Text));
+    assert_eq!(button.binding_properties, vec![BindingProperty::Text]);
+    assert!(
+        button
+            .properties
+            .iter()
+            .any(|property| property == "on-click")
+    );
+    let typography = registry.descriptor("Typography").unwrap();
+    assert_eq!(typography.default_binding, Some(BindingProperty::Text));
+    assert!(
+        typography
+            .style_properties
+            .iter()
+            .any(|property| property == "line-height")
+    );
+    assert_eq!(button.actions, vec![UiActionKind::Activated]);
+    let auto_complete = registry.descriptor("AutoComplete").unwrap();
+    assert_eq!(auto_complete.default_binding, Some(BindingProperty::Text));
+    assert!(
+        auto_complete
+            .actions
+            .contains(&UiActionKind::SelectionChanged)
+    );
+    assert_eq!(button.child_policy, WidgetChildPolicy::None);
+
+    assert_eq!(
+        registry.descriptor("Panel").unwrap().child_policy,
+        WidgetChildPolicy::Multiple
+    );
+    assert_eq!(
+        registry.descriptor("Frame").unwrap().child_policy,
+        WidgetChildPolicy::Single
+    );
+    assert_eq!(
+        registry.descriptor("Collapse").unwrap().child_policy,
+        WidgetChildPolicy::KeyedMultiple
+    );
+    let drawer = registry.descriptor("Drawer").unwrap();
+    assert_eq!(drawer.child_policy, WidgetChildPolicy::Single);
+    assert_eq!(drawer.actions, vec![UiActionKind::Closed]);
+}
+
+#[test]
+fn custom_descriptor_preserves_editor_contract() {
+    let mut registry = WidgetFactoryRegistry::new();
+    let descriptor = WidgetDescriptor {
+        tag: "ProductCard".into(),
+        default_binding: Some(BindingProperty::Text),
+        binding_properties: vec![BindingProperty::Text],
+        properties: vec!["title".into(), "price".into()],
+        style_properties: vec!["background".into()],
+        actions: vec![UiActionKind::Activated],
+        child_policy: WidgetChildPolicy::OptionalSingle,
+        builtin: true,
+    };
+    registry
+        .register_bindable_descriptor(descriptor, label_binding(), |_, _| {
+            Ok(Box::new(Label::new("Product")))
+        })
+        .unwrap();
+
+    let descriptor = registry.descriptor("ProductCard").unwrap();
+    assert!(!descriptor.builtin);
+    assert_eq!(descriptor.default_binding, Some(BindingProperty::Text));
+    assert_eq!(descriptor.properties, vec!["title", "price"]);
+    assert_eq!(descriptor.actions, vec![UiActionKind::Activated]);
+    assert_eq!(descriptor.child_policy, WidgetChildPolicy::OptionalSingle);
+}
+
+#[test]
+fn custom_binding_uses_the_registered_adapter_without_builder_type_branches() {
+    let mut registry = WidgetFactoryRegistry::new();
+    let mut descriptor = WidgetDescriptor::custom("ProductTitle");
+    descriptor.default_binding = Some(BindingProperty::Text);
+    descriptor.binding_properties = vec![BindingProperty::Text];
+    registry
+        .register_bindable_descriptor(descriptor, label_binding(), |_, _| {
+            Ok(Box::new(Label::new("initial")))
+        })
+        .unwrap();
+
+    let document = UiDocument::parse(r#"<ProductTitle id="title" bind="product.title"/>"#).unwrap();
+    let mut output = document.build(&StyleSheet::default(), &registry).unwrap();
+    let title = output.id("title").unwrap();
+    let mut scene = scene_from(&mut output);
+    assert!(output.apply_bindings(
+        &mut scene,
+        &BTreeMap::from([("product.title".into(), UiValue::Text("Updated".into()))])
+    ));
+    assert_eq!(
+        scene
+            .with_widget(title, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<Label>()
+                    .map(|label| label.text().to_owned())
+            })
+            .flatten(),
+        Some("Updated".into())
+    );
+}
+
+#[test]
+fn custom_composite_builds_children_through_the_shared_context() {
+    let mut registry = WidgetFactoryRegistry::new();
+    let mut descriptor = WidgetDescriptor::custom("ProductStack");
+    descriptor.child_policy = WidgetChildPolicy::Multiple;
+    registry
+        .register_composite_descriptor(descriptor, |context, element, _| {
+            let mut panel = Panel::new();
+            panel.set_padding(0.0);
+            for child in &element.children {
+                panel.add_child(context.build_widget(child)?);
+            }
+            Ok(Box::new(panel))
+        })
+        .unwrap();
+
+    let document = UiDocument::parse(
+        r#"<ProductStack id="stack"><Label id="first"/><Label id="second"/></ProductStack>"#,
+    )
+    .unwrap();
+    let output = document.build(&StyleSheet::default(), &registry).unwrap();
+    assert!(output.id("stack").is_some());
+    assert!(output.id("first").is_some());
+    assert!(output.id("second").is_some());
+}
+
+#[test]
+fn registry_rejects_duplicate_tags_and_binding_metadata_without_adapter() {
+    let mut registry = WidgetFactoryRegistry::new();
+    assert!(
+        registry
+            .register("Button", |_, _| Ok(Box::new(Label::new("x"))))
+            .is_err()
+    );
+
+    let mut descriptor = WidgetDescriptor::custom("BrokenBinding");
+    descriptor.default_binding = Some(BindingProperty::Text);
+    descriptor.binding_properties = vec![BindingProperty::Text];
+    assert!(
+        registry
+            .register_descriptor(descriptor, |_, _| Ok(Box::new(Label::new("x"))))
+            .is_err()
+    );
+}
+
+#[test]
+fn descriptor_child_policy_is_enforced_before_factory_execution() {
+    let registry = WidgetFactoryRegistry::new();
+    let error = UiDocument::parse("<Button><Label/></Button>")
+        .unwrap()
+        .build(&StyleSheet::default(), &registry)
+        .err()
+        .expect("button child must be rejected");
+    assert!(error.to_string().contains("accepts no children"));
+
+    let error = UiDocument::parse("<Frame/>")
+        .unwrap()
+        .build(&StyleSheet::default(), &registry)
+        .err()
+        .expect("frame content is required");
+    assert!(error.to_string().contains("exactly one child"));
+}
+
+#[test]
+fn builds_managed_frame_with_margins_shadow_and_clip() {
+    let mut output = build(
+        r##"
+            <Frame frame-role="surface" padding="4 8 6 10" outer-margin="3 5"
+                   background="#112233" border-color="#445566" border-width="2"
+                   corner-radius="7" shadow-color="#00000080" shadow-offset="2 4"
+                   shadow-blur="12" shadow-spread="1" clip-content="true">
+              <Label text="Content"/>
+            </Frame>
+            "##,
+    );
+    let root = output.take_root();
+    let frame = root
+        .as_any()
+        .downcast_ref::<FrameContainer>()
+        .expect("frame root");
+
+    assert_eq!(frame.role(), Some(FrameRole::Surface));
+    assert_eq!(frame.clip(), FrameClip::FillRect);
+    assert_eq!(
+        frame.frame().inner_margin(),
+        Margin::new(10.0, 8.0, 4.0, 6.0)
+    );
+    assert_eq!(frame.frame().outer_margin(), Margin::symmetric(5.0, 3.0));
+    assert_eq!(frame.frame().shadow().blur, 12.0);
+    assert_eq!(frame.frame().shadow().offset, Vec2::new(2.0, 4.0));
+}
+
+#[test]
+fn builds_named_nine_slice_frame_brush() {
+    let mut atlas = crate::UiTextureAtlas::new(32, 32);
+    let handle = atlas.insert_rgba8(16, 16, &[255; 16 * 16 * 4]);
+    let mut registry = WidgetFactoryRegistry::new();
+    registry.set_image_resource(
+        "panel-skin",
+        DeclarativeImageResource {
+            handle,
+            size: Vec2::new(16.0, 16.0),
+            sdf_distance_range: None,
+        },
+    );
+    let document = UiDocument::parse(
+        r##"
+            <Frame background-image="panel-skin" nine-slice="4" image-tint="#ccddee"
+                   fill-center="false"><Label text="Content"/></Frame>
+            "##,
+    )
+    .unwrap();
+    let mut output = document.build(&StyleSheet::default(), &registry).unwrap();
+    let root = output.take_root();
+    let frame = root
+        .as_any()
+        .downcast_ref::<FrameContainer>()
+        .expect("frame root");
+    let FrameBrush::NineSlice(brush) = frame.frame().brush() else {
+        panic!("nine-slice brush expected");
+    };
+    assert_eq!(brush.image, handle);
+    assert_eq!(brush.slice.left, 4.0);
+    assert!(!brush.slice.fill_center);
+}
+
+#[test]
+fn builds_sdf_frame_brush_from_resource_metadata() {
+    let mut atlas = crate::UiTextureAtlas::new(32, 32);
+    let handle = atlas.insert_sdf_rgba8(16, 16, &[128; 16 * 16 * 4], 10.0);
+    let mut registry = WidgetFactoryRegistry::new();
+    registry.set_image_resource(
+        "sdf-panel",
+        DeclarativeImageResource {
+            handle,
+            size: Vec2::new(16.0, 16.0),
+            sdf_distance_range: Some(10.0),
+        },
+    );
+    let document = UiDocument::parse(
+        r##"
+            <Frame background-image="sdf-panel" nine-slice="4" sdf-fill="#112233"
+                   sdf-stroke-color="#abcdef" sdf-stroke-width="2"
+                   sdf-glow-color="#33669980" sdf-glow-width="6">
+              <Label text="Content"/>
+            </Frame>
+            "##,
+    )
+    .unwrap();
+    let mut output = document.build(&StyleSheet::default(), &registry).unwrap();
+    let root = output.take_root();
+    let frame = root
+        .as_any()
+        .downcast_ref::<FrameContainer>()
+        .expect("frame root");
+    let FrameBrush::SdfNineSlice(brush) = frame.frame().brush() else {
+        panic!("SDF brush expected");
+    };
+    assert_eq!(brush.distance_range, 10.0);
+    assert_eq!(brush.stroke.unwrap().width, 2.0);
+    assert_eq!(brush.glow.unwrap().width, 6.0);
+}
+
+#[test]
+fn builds_mvp_layout_and_indexes_ids() {
+    let mut output = build(
+        r#"
+            <DockPanel id="shell" padding="0">
+              <Top size="40"><HBox><Button id="save" text="Save" on-click="save"/></HBox></Top>
+              <Left size="180"><VBox><Label text="Assets"/></VBox></Left>
+              <Center><GridPanel><InputNumber id="height" row="0" column="1"/></GridPanel></Center>
+            </DockPanel>
+            "#,
+    );
+    assert!(output.id("shell").is_some());
+    let save = output.id("save").unwrap();
+    assert_eq!(output.commands().command_for(save), Some("save"));
+    let scene = scene_from(&mut output);
+    let mut runtime = UiRuntime::new(scene);
+    let mesh = runtime.render(Vec2::new(800.0, 600.0));
+    assert!(!mesh.vertices.is_empty() || !mesh.glyphs.is_empty());
+}
+
+#[test]
+fn builds_dock_splitter_visual_and_hit_width_independently() {
+    let mut output = build(
+        r#"
+            <DockPanel splitter-size="1" splitter-highlight-size="4" splitter-hit-extend="5">
+              <Left size="180" resizable="true"><Label text="Side"/></Left>
+              <Center><Label text="Content"/></Center>
+            </DockPanel>
+            "#,
+    );
+    let root = output.take_root();
+    let dock = root
+        .as_any()
+        .downcast_ref::<DockPanel>()
+        .expect("dock root");
+    assert_eq!(dock.style().splitter_size, 1.0);
+    assert_eq!(dock.style().splitter_highlight_size, 4.0);
+    assert_eq!(dock.style().splitter_hit_extend, 5.0);
+}
+
+#[test]
+fn builds_hidden_tab_view_with_stable_selected_key() {
+    let mut output = build(
+        r#"
+            <TabView tab-bar="hidden" selected-key="search">
+              <Tab key="explorer" title="Explorer"><Label text="Files"/></Tab>
+              <Tab key="search" title="Search"><Label text="Results"/></Tab>
+            </TabView>
+            "#,
+    );
+    let root = output.take_root();
+    let tabs = root
+        .as_any()
+        .downcast_ref::<TabView>()
+        .expect("tab view root");
+    assert_eq!(tabs.tab_bar_visibility(), TabBarVisibility::Hidden);
+    assert_eq!(tabs.active_key(), Some("search"));
+}
+
+#[test]
+fn rejects_duplicate_declarative_tab_keys() {
+    let source = r#"
+            <TabView>
+              <Tab key="same" title="One"><Label text="One"/></Tab>
+              <Tab key="same" title="Two"><Label text="Two"/></Tab>
+            </TabView>
+            "#;
+    let error = match UiDocument::parse(source)
+        .unwrap()
+        .build(&StyleSheet::default(), &WidgetFactoryRegistry::new())
+    {
+        Ok(_) => panic!("duplicate keys must fail"),
+        Err(error) => error,
+    };
+    assert!(error.to_string().contains("duplicate Tab key 'same'"));
+}
+
+#[test]
+fn builds_retainer_with_indexed_content() {
+    let mut output = build(
+        r#"
+            <Retainer id="preview-cache" clip-content="true">
+              <Label id="preview-label" text="Cached preview"/>
+            </Retainer>
+            "#,
+    );
+    assert!(output.id("preview-cache").is_some());
+    assert!(output.id("preview-label").is_some());
+    let scene = scene_from(&mut output);
+    let retainer = scene
+        .widget(output.id("preview-cache").unwrap())
+        .and_then(|widget| widget.as_any().downcast_ref::<RetainerPanel>())
+        .expect("retainer exists");
+    assert!(retainer.clip_content());
+}
+
+#[test]
+fn builds_badge_count_status_and_wrapped_content() {
+    let styles =
+        StyleSheet::parse(".inbox-badge { color: #eb5d64; text-color: #ffffff; dot-size: 8; }")
+            .unwrap();
+    let mut output = UiDocument::parse(
+        r#"
+            <HBox>
+              <Badge id="inbox" class="inbox-badge" count="128" overflow-count="99"
+                     size="small" offset="4 -2">
+                <Button id="inbox-button" text="Inbox"/>
+              </Badge>
+              <Badge id="health" status="success" text="Ready"/>
+              <BadgeRibbon id="promo" text="NEW" placement="start">
+                <Button id="promo-content" text="Feature"/>
+              </BadgeRibbon>
+            </HBox>
+            "#,
+    )
+    .unwrap()
+    .build(&styles, &WidgetFactoryRegistry::new())
+    .unwrap();
+
+    let inbox_id = output.id("inbox").unwrap();
+    let health_id = output.id("health").unwrap();
+    let promo_id = output.id("promo").unwrap();
+    assert!(output.id("inbox-button").is_some());
+    assert!(output.id("promo-content").is_some());
+    let scene = scene_from(&mut output);
+    let inbox = scene
+        .widget(inbox_id)
+        .and_then(|widget| widget.as_any().downcast_ref::<Badge>())
+        .expect("count Badge exists");
+    assert_eq!(inbox.display_text().as_deref(), Some("99+"));
+    assert_eq!(inbox.size(), BadgeSize::Small);
+    assert_eq!(inbox.offset(), Vec2::new(4.0, -2.0));
+    assert!(inbox.content().is_some());
+
+    let health = scene
+        .widget(health_id)
+        .and_then(|widget| widget.as_any().downcast_ref::<Badge>())
+        .expect("status Badge exists");
+    assert_eq!(
+        health.indicator(),
+        crate::widgets::BadgeIndicator::Status(BadgeStatus::Success)
+    );
+    assert_eq!(health.status_text(), "Ready");
+
+    let promo = scene
+        .widget(promo_id)
+        .and_then(|widget| widget.as_any().downcast_ref::<BadgeRibbon>())
+        .expect("BadgeRibbon exists");
+    assert_eq!(promo.text(), "NEW");
+    assert_eq!(promo.placement(), BadgeRibbonPlacement::Start);
+}
+
+#[test]
+fn badge_default_binding_updates_count() {
+    let mut output = build(r#"<Badge id="count" count="1" bind="inbox.unread"/>"#);
+    let badge_id = output.id("count").unwrap();
+    let mut scene = scene_from(&mut output);
+    let values = BTreeMap::from([("inbox.unread".into(), UiValue::Number(23.0))]);
+
+    assert!(output.apply_bindings(&mut scene, &values));
+    let badge = scene
+        .widget(badge_id)
+        .and_then(|widget| widget.as_any().downcast_ref::<Badge>())
+        .unwrap();
+    assert_eq!(badge.count(), Some(23));
+    assert_eq!(badge.display_text().as_deref(), Some("23"));
+}
+
+#[test]
+fn builds_navigation_menu_from_xml() {
+    let styles = StyleSheet::parse(
+        ".main-menu { background: #001529; color: #ffffff; selected-background: #1677ff; }",
+    )
+    .unwrap();
+    let mut output = UiDocument::parse(
+        r#"
+            <Menu id="navigation" class="main-menu" mode="inline" selected-key="home">
+              <MenuItem key="home" label="首页" icon="⌂"/>
+              <SubMenu key="assets" label="素材" open="true">
+                <MenuItem key="models" label="模型" extra="⌘M"/>
+                <MenuItem key="delete" label="删除" danger="true"/>
+              </SubMenu>
+              <MenuDivider/>
+              <MenuGroup label="系统">
+                <MenuItem key="settings" label="设置" disabled="true"/>
+              </MenuGroup>
+            </Menu>
+            "#,
+    )
+    .unwrap()
+    .build(&styles, &WidgetFactoryRegistry::new())
+    .unwrap();
+
+    assert!(output.id("navigation").is_some());
+    let root = output.take_root();
+    let menu = root
+        .as_any()
+        .downcast_ref::<Menu>()
+        .expect("Menu XML should build a Menu widget");
+    assert_eq!(menu.mode(), MenuMode::Inline);
+    assert_eq!(menu.selected_key(), Some("home"));
+    assert_eq!(menu.entries().len(), 4);
+    assert_eq!(menu.style().background, Color32::from_rgb(0, 21, 41));
+}
+
+#[test]
+fn builds_list_view_with_secondary_text_selection_and_disabled_item() {
+    let mut output = build(
+        r#"
+            <ListView id="events" selected="print">
+              <ListItem key="begin" label="BeginPlay" secondary="事件"/>
+              <ListItem key="print" label="Print String" secondary="工具"/>
+              <ListItem key="disabled" label="Unavailable" disabled="true"/>
+            </ListView>
+            "#,
+    );
+    let root = output.take_root();
+    let list = root
+        .as_any()
+        .downcast_ref::<ListView>()
+        .expect("ListView XML should build a ListView widget");
+    assert_eq!(list.items().len(), 3);
+    assert_eq!(list.items()[0].secondary.as_deref(), Some("事件"));
+    assert_eq!(list.selected(), Some(list.items()[1].id));
+    assert!(!list.items()[2].enabled);
+}
+
+#[test]
+fn rejects_duplicate_list_item_keys() {
+    let document = UiDocument::parse(
+        r#"
+            <ListView>
+              <ListItem key="same" label="One"/>
+              <ListItem key="same" label="Two"/>
+            </ListView>
+            "#,
+    )
+    .unwrap();
+    let error = document
+        .build(&StyleSheet::default(), &WidgetFactoryRegistry::new())
+        .err()
+        .expect("duplicate ListItem keys must fail");
+    assert!(error.to_string().contains("duplicate ListItem key 'same'"));
+}
+
+#[test]
+fn unstyled_declarative_widgets_remain_theme_managed() {
+    let mut switch_output = build(r#"<Switch/>"#);
+    let mut switch = switch_output.take_root();
+    switch.apply_theme(&Theme::light());
+    assert_eq!(
+        switch
+            .as_any()
+            .downcast_ref::<Switch>()
+            .unwrap()
+            .style()
+            .background_on,
+        Theme::light().palette.accent
+    );
+
+    let mut list_output = build(r#"<ListView><ListItem key="one" label="One"/></ListView>"#);
+    let mut list = list_output.take_root();
+    list.apply_theme(&Theme::light());
+    assert_eq!(
+        list.as_any()
+            .downcast_ref::<ListView>()
+            .unwrap()
+            .style()
+            .background,
+        Some(Theme::light().palette.field)
+    );
+
+    let mut segmented_output =
+        build(r#"<SegmentedControl><Item text="One"/><Item text="Two"/></SegmentedControl>"#);
+    let mut segmented = segmented_output.take_root();
+    segmented.apply_theme(&Theme::light());
+    assert_eq!(
+        segmented
+            .as_any()
+            .downcast_ref::<SegmentedControl>()
+            .unwrap()
+            .style()
+            .background,
+        Theme::light().palette.field
+    );
+
+    let mut tabs_output =
+        build(r#"<TabView><Tab key="one" title="One"><Label>Body</Label></Tab></TabView>"#);
+    let mut tabs = tabs_output.take_root();
+    tabs.apply_theme(&Theme::light());
+    assert_eq!(
+        tabs.as_any()
+            .downcast_ref::<TabView>()
+            .unwrap()
+            .style()
+            .active_tab_color,
+        Theme::light().palette.elevated
+    );
+}
+
+#[test]
+fn builds_antd_normalized_typography_from_xml_and_css() {
+    let styles =
+        StyleSheet::parse(".lead { line-height: 1.8; color: #52c41a; margin-bottom: 12; }")
+            .unwrap();
+    let mut output = UiDocument::parse(
+        r#"<Typography id="lead" class="lead" variant="title" level="2"
+                            type="success" underline="true" strong="true" copyable="true"
+                            ellipsis="true" ellipsis-rows="2" expandable="true">
+                 EUI Typography
+               </Typography>"#,
+    )
+    .unwrap()
+    .build(&styles, &WidgetFactoryRegistry::new())
+    .unwrap();
+    let root = output.take_root();
+    let typography = root
+        .as_any()
+        .downcast_ref::<Typography>()
+        .expect("Typography XML should build Typography");
+    assert_eq!(typography.variant(), TypographyVariant::Title(2));
+    assert_eq!(typography.tone(), TypographyTone::Success);
+    assert!(typography.decorations().underline);
+    assert!(typography.decorations().strong);
+    assert!(typography.copyable().is_some());
+    assert_eq!(typography.ellipsis().unwrap().rows, 2);
+    assert!(typography.ellipsis().unwrap().expandable);
+    assert_eq!(typography.style().font_size, 30.0);
+    assert_eq!(typography.style().line_height, 1.8);
+    assert_eq!(typography.style().margin_bottom, 12.0);
+    assert_eq!(
+        typography.style().color,
+        crate::color_from_srgb(0x52, 0xc4, 0x1a)
+    );
+}
+
+#[test]
+fn builds_dropdown_from_xml() {
+    let styles = StyleSheet::parse(
+            ".command-dropdown { popup-background: #001529; popup-color: #ffffff; popup-min-width: 188; }",
+        )
+        .unwrap();
+    let mut output = UiDocument::parse(
+        r#"
+            <Dropdown id="export-menu" class="command-dropdown" label="导出"
+                      trigger="click" placement="bottom-right" arrow="true">
+              <MenuItem key="export.image" label="导出图片" extra="⌘E"/>
+              <MenuItem key="export.pdf" label="导出 PDF"/>
+              <MenuDivider/>
+              <MenuItem key="export.clear" label="清除记录" danger="true"/>
+            </Dropdown>
+            "#,
+    )
+    .unwrap()
+    .build(&styles, &WidgetFactoryRegistry::new())
+    .unwrap();
+
+    assert!(output.id("export-menu").is_some());
+    let root = output.take_root();
+    let dropdown = root
+        .as_any()
+        .downcast_ref::<Dropdown>()
+        .expect("Dropdown XML should build a Dropdown widget");
+    assert_eq!(dropdown.label(), "导出");
+    assert_eq!(dropdown.trigger(), DropdownTrigger::Click);
+    assert_eq!(dropdown.placement(), DropdownPlacement::BottomRight);
+    assert_eq!(dropdown.menu().entries().len(), 4);
+    assert_eq!(
+        dropdown.menu().style().background,
+        Color32::from_rgb(0, 21, 41)
+    );
+    assert_eq!(dropdown.style().popup_min_width, 188.0);
+}
+
+#[test]
+fn builds_context_menu_with_disabled_items_and_theme_ownership() {
+    let mut output = build(
+        r#"<ContextMenu id="menu" open="true"><MenuItem label="Open"/><MenuItem label="Disabled" disabled="true"/></ContextMenu>"#,
+    );
+    let id = output.id("menu").unwrap();
+    let mut scene = scene_from(&mut output);
+    let menu = scene
+        .widget(id)
+        .and_then(|widget| widget.as_any().downcast_ref::<ContextMenu>())
+        .unwrap();
+    assert!(menu.is_visible());
+    assert_eq!(menu.items().len(), 2);
+    assert!(!menu.items()[1].enabled);
+
+    scene.set_theme(Theme::light()).unwrap();
+    let menu = scene
+        .widget(id)
+        .and_then(|widget| widget.as_any().downcast_ref::<ContextMenu>())
+        .unwrap();
+    assert_eq!(menu.style().background, Theme::light().palette.elevated);
+}
+
+#[test]
+fn builds_drawer_with_content_placement_and_style() {
+    let styles = StyleSheet::parse(
+        ".details { background: #1a2028; mask-color: #00000073; content-padding: 18 20; }",
+    )
+    .unwrap();
+    let mut output = UiDocument::parse(
+        r#"
+            <Drawer id="details" class="details" title="Details" placement="left"
+                    size="large" open="true" mask="true" keyboard="true">
+              <VBox><TextInput id="drawer-input"/></VBox>
+            </Drawer>
+            "#,
+    )
+    .unwrap()
+    .build(&styles, &WidgetFactoryRegistry::new())
+    .unwrap();
+
+    assert!(output.id("details").is_some());
+    assert!(output.id("drawer-input").is_some());
+    let root = output.take_root();
+    let drawer = root
+        .as_any()
+        .downcast_ref::<Drawer>()
+        .expect("Drawer XML should build a Drawer widget");
+    assert_eq!(drawer.title(), "Details");
+    assert_eq!(drawer.placement(), DrawerPlacement::Left);
+    assert_eq!(drawer.size(), Drawer::LARGE_SIZE);
+    assert!(drawer.is_open());
+    assert!(drawer.is_masked());
+    assert_eq!(drawer.style().background, Color32::from_rgb(26, 32, 40));
+    assert_eq!(drawer.style().content_padding, Vec2::new(20.0, 18.0));
+}
+
+#[test]
+fn builds_text_input_state_attributes() {
+    let mut output =
+        build(r#"<TextInput id="name" text="Cell" readonly="true" error="名称已存在"/>"#);
+    let root = output.take_root();
+    let input = root
+        .as_any()
+        .downcast_ref::<TextInput>()
+        .expect("TextInput XML should build a TextInput widget");
+    assert!(input.is_read_only());
+    assert!(input.is_enabled());
+    assert_eq!(input.error(), Some("名称已存在"));
+}
+
+#[test]
+fn builds_auto_complete_with_free_text_and_options() {
+    let mut output = build(
+        r#"
+            <AutoComplete id="command" text="render." placeholder="输入命令"
+                          select-on-enter="false" bind="console.command">
+              <Option value="render.fov" label="render.fov" secondary="Number"/>
+              <Option value="render.vsync" label="render.vsync" secondary="Boolean"/>
+            </AutoComplete>
+            "#,
+    );
+    let id = output.id("command").unwrap();
+    let mut scene = scene_from(&mut output);
+    let input = scene
+        .widget(id)
+        .and_then(|widget| widget.as_any().downcast_ref::<AutoComplete>())
+        .unwrap();
+    assert_eq!(input.text(), "render.");
+    assert_eq!(input.options().len(), 2);
+    assert!(!input.select_on_enter());
+
+    let values = BTreeMap::from([("console.command".into(), UiValue::Text("ui.frame".into()))]);
+    assert!(output.apply_bindings(&mut scene, &values));
+    let input = scene
+        .widget(id)
+        .and_then(|widget| widget.as_any().downcast_ref::<AutoComplete>())
+        .unwrap();
+    assert_eq!(input.text(), "ui.frame");
+}
+
+#[test]
+fn builds_tree_view_and_inspector_from_xml() {
+    let mut output = build(
+        r##"
+            <DockPanel>
+              <Left size="220">
+                <TreeView id="hierarchy" indent="18" indent-guide-color="#334455"
+                          indent-guide-width="1.5" toggle-size="15"
+                          toggle-color="#778899" toggle-stroke-width="1.25">
+                  <TreeNode key="canvas" label="Canvas" icon="◇" secondary="Root"
+                            badge="1" tooltip="Canvas root" expanded="true">
+                    <TreeNode label="Button"/>
+                  </TreeNode>
+                </TreeView>
+              </Left>
+              <Center>
+                <Inspector id="details" title="Inspector" subtitle="Selected widget"
+                           search="layout" filter="favorites"
+                           show-advanced="true" locked="true">
+                  <InspectorCategory key="layout" label="布局">
+                    <InspectorProperty key="layout.position" label="位置"
+                      type="vector2" value="12 24" default="0 0" favorite="true"/>
+                  </InspectorCategory>
+                </Inspector>
+              </Center>
+            </DockPanel>
+            "##,
+    );
+    let hierarchy = output.id("hierarchy").unwrap();
+    let details = output.id("details").unwrap();
+    let scene = scene_from(&mut output);
+    let tree = scene
+        .widget(hierarchy)
+        .unwrap()
+        .as_any()
+        .downcast_ref::<TreeView>()
+        .unwrap();
+    assert_eq!(tree.roots().len(), 1);
+    assert_eq!(tree.roots()[0].children.len(), 1);
+    assert_eq!(tree.roots()[0].key, "canvas");
+    assert_eq!(tree.roots()[0].secondary.as_deref(), Some("Root"));
+    assert_eq!(tree.roots()[0].badge.as_deref(), Some("1"));
+    assert_eq!(tree.roots()[0].tooltip.as_deref(), Some("Canvas root"));
+    assert_eq!(tree.style().indent, 18.0);
+    assert_eq!(
+        tree.style().indent_guide_color,
+        Color32::from_rgb(51, 68, 85)
+    );
+    assert_eq!(tree.style().indent_guide_stroke_width, 1.5);
+    assert_eq!(tree.style().toggle_size, 15.0);
+    assert_eq!(
+        tree.style().toggle_icon_color,
+        Color32::from_rgb(119, 136, 153)
+    );
+    assert_eq!(tree.style().toggle_stroke_width, 1.25);
+    assert!(matches!(
+        tree.roots()[0].icon,
+        Some(crate::widgets::TreeNodeIcon::Glyph(ref icon)) if icon == "◇"
+    ));
+    let inspector = scene
+        .widget(details)
+        .unwrap()
+        .as_any()
+        .downcast_ref::<Inspector>()
+        .unwrap();
+    assert_eq!(inspector.search_query(), "layout");
+    assert_eq!(
+        inspector.filter(),
+        crate::widgets::InspectorFilter::Favorites
+    );
+    assert!(inspector.show_advanced());
+    assert!(inspector.is_locked());
+    assert_eq!(inspector.categories_len(), 1);
+    assert_eq!(inspector.visible_property_count(), 1);
+}
+
+#[test]
+fn applies_and_captures_number_binding() {
+    let mut output =
+        build(r#"<Panel><InputNumber id="height" bind="floor.height" value="120"/></Panel>"#);
+    let input_id = output.id("height").unwrap();
+    let mut scene = scene_from(&mut output);
+    let mut values = BTreeMap::from([("floor.height".into(), UiValue::Number(2800.0))]);
+    assert!(output.apply_bindings(&mut scene, &values));
+    let input = scene
+        .widget(input_id)
+        .unwrap()
+        .as_any()
+        .downcast_ref::<InputNumber>()
+        .unwrap();
+    assert_eq!(input.value(), 2800.0);
+
+    let mut frame = UiFrame::default();
+    frame.actions.push(
+        crate::widgets::UiAction::new(input_id, UiActionKind::ValueChanged)
+            .with_value(crate::widgets::UiActionValue::Number(3000.0)),
+    );
+    assert!(output.capture_bindings(&scene, &frame, &mut values));
+    assert_eq!(values["floor.height"], UiValue::Number(3000.0));
+}
+
+#[test]
+fn declarative_slider_applies_its_declared_step_disabled_and_theme_contract() {
+    let mut output =
+        build(r#"<Slider id="gain" min="0" max="10" value="3" step="2" disabled="true"/>"#);
+    let id = output.id("gain").unwrap();
+    let mut scene = scene_from(&mut output);
+    let slider = scene
+        .widget(id)
+        .and_then(|widget| widget.as_any().downcast_ref::<Slider>())
+        .unwrap();
+    assert_eq!(slider.value(), 4.0);
+    assert!(!Widget::is_enabled(slider));
+
+    scene.set_theme(Theme::light()).unwrap();
+    let slider = scene
+        .widget(id)
+        .and_then(|widget| widget.as_any().downcast_ref::<Slider>())
+        .unwrap();
+    assert_eq!(slider.style().fill_color, Theme::light().palette.accent);
+}
+
+#[test]
+fn declarative_checkbox_and_radio_share_checked_binding_contract() {
+    let mut output = build(
+        r#"<VBox><Checkbox id="check" text="Check" bind="demo.check"/><RadioButton id="radio" text="Radio" bind="demo.radio"/></VBox>"#,
+    );
+    let check = output.id("check").unwrap();
+    let radio = output.id("radio").unwrap();
+    let mut scene = scene_from(&mut output);
+    let values = BTreeMap::from([
+        ("demo.check".into(), UiValue::Bool(true)),
+        ("demo.radio".into(), UiValue::Bool(true)),
+    ]);
+    assert!(output.apply_bindings(&mut scene, &values));
+    assert!(
+        scene
+            .widget(check)
+            .and_then(|widget| widget.as_any().downcast_ref::<Checkbox>())
+            .unwrap()
+            .is_checked()
+    );
+    assert!(
+        scene
+            .widget(radio)
+            .and_then(|widget| widget.as_any().downcast_ref::<RadioButton>())
+            .unwrap()
+            .is_selected()
+    );
+}
+
+#[test]
+fn builds_and_binds_time_picker() {
+    let mut output = build(
+        r#"<TimePicker id="start" bind="schedule.start" value="13:30:00"
+                format="HH:mm:ss" minute-step="5" show-now="true"/>"#,
+    );
+    let picker_id = output.id("start").unwrap();
+    let mut scene = scene_from(&mut output);
+    let picker = scene
+        .widget(picker_id)
+        .and_then(|widget| widget.as_any().downcast_ref::<crate::widgets::TimePicker>())
+        .unwrap();
+    assert_eq!(picker.value(), crate::widgets::TimeValue::parse("13:30:00"));
+    assert_eq!(picker.minute_step(), 5);
+    assert!(picker.show_now());
+
+    let mut values = BTreeMap::from([("schedule.start".into(), UiValue::Text("08:05:00".into()))]);
+    assert!(output.apply_bindings(&mut scene, &values));
+    let picker = scene
+        .widget(picker_id)
+        .and_then(|widget| widget.as_any().downcast_ref::<crate::widgets::TimePicker>())
+        .unwrap();
+    assert_eq!(picker.value(), crate::widgets::TimeValue::parse("08:05:00"));
+
+    let mut frame = UiFrame::default();
+    frame.actions.push(
+        crate::widgets::UiAction::new(picker_id, UiActionKind::ValueChanged).with_value(
+            crate::widgets::UiActionValue::Time {
+                hour: 9,
+                minute: 10,
+                second: 0,
+            },
+        ),
+    );
+    assert!(output.capture_bindings(&scene, &frame, &mut values));
+    assert_eq!(values["schedule.start"], UiValue::Text("09:10:00".into()));
+}
+
+#[test]
+fn builds_and_binds_date_picker() {
+    let mut output = build(
+        r#"<DatePicker id="birthday" bind="profile.birthday" value="2026-08-15"
+                format="YYYY/MM/DD" min-date="2000-01-01" max-date="2030-12-31"
+                show-today="false"/>"#,
+    );
+    let picker_id = output.id("birthday").unwrap();
+    let mut scene = scene_from(&mut output);
+    let picker = scene
+        .widget(picker_id)
+        .and_then(|widget| widget.as_any().downcast_ref::<crate::widgets::DatePicker>())
+        .unwrap();
+    assert_eq!(
+        picker.value(),
+        crate::widgets::DateValue::parse("2026-08-15")
+    );
+    assert_eq!(
+        picker.min_date(),
+        crate::widgets::DateValue::parse("2000-01-01")
+    );
+    assert_eq!(
+        picker.max_date(),
+        crate::widgets::DateValue::parse("2030-12-31")
+    );
+    assert!(!picker.show_today());
+
+    let mut values = BTreeMap::from([(
+        "profile.birthday".into(),
+        UiValue::Text("2025/07/04".into()),
+    )]);
+    assert!(output.apply_bindings(&mut scene, &values));
+    let picker = scene
+        .widget(picker_id)
+        .and_then(|widget| widget.as_any().downcast_ref::<crate::widgets::DatePicker>())
+        .unwrap();
+    assert_eq!(
+        picker.value(),
+        crate::widgets::DateValue::parse("2025-07-04")
+    );
+
+    let mut frame = UiFrame::default();
+    frame.actions.push(
+        crate::widgets::UiAction::new(picker_id, UiActionKind::ValueChanged).with_value(
+            crate::widgets::UiActionValue::Date {
+                year: 2024,
+                month: 2,
+                day: 29,
+            },
+        ),
+    );
+    assert!(output.capture_bindings(&scene, &frame, &mut values));
+    assert_eq!(
+        values["profile.birthday"],
+        UiValue::Text("2024/02/29".into())
+    );
+}
+
+#[test]
+fn rejects_reversed_date_picker_range() {
+    let document =
+        UiDocument::parse(r#"<DatePicker min-date="2026-12-31" max-date="2026-01-01"/>"#).unwrap();
+    let error = document
+        .build(&StyleSheet::default(), &WidgetFactoryRegistry::new())
+        .err()
+        .expect("reversed DatePicker range must fail");
+    assert!(
+        error
+            .to_string()
+            .contains("min-date must not be after max-date")
+    );
+}
+
+#[test]
+fn builds_message_host_with_initial_keyed_item() {
+    let mut output = build(
+        r#"<Message id="messages" content="Compiling" kind="loading" duration="0"
+                key="compile" max-count="3" top="32"/>"#,
+    );
+    let id = output.id("messages").unwrap();
+    let scene = scene_from(&mut output);
+    let message = scene
+        .widget(id)
+        .and_then(|widget| widget.as_any().downcast_ref::<crate::widgets::Message>())
+        .unwrap();
+    assert_eq!(message.max_count(), 3);
+    assert_eq!(message.top(), 32.0);
+    assert_eq!(message.items().len(), 1);
+    assert_eq!(
+        message.items()[0].kind(),
+        crate::widgets::MessageKind::Loading
+    );
+    assert_eq!(message.items()[0].key(), Some("compile"));
+    assert_eq!(message.items()[0].remaining(), None);
+}
+
+#[test]
+fn rejects_zero_message_max_count() {
+    let document = UiDocument::parse(r#"<Message max-count="0"/>"#).unwrap();
+    let error = document
+        .build(&StyleSheet::default(), &WidgetFactoryRegistry::new())
+        .err()
+        .expect("zero Message max-count must fail");
+    assert!(error.to_string().contains("max-count must be at least 1"));
+}
+
+#[test]
+fn builds_collapse_with_arbitrary_widget_content() {
+    let mut output = build(
+        r#"
+            <Collapse id="sections" accordion="true" size="large" active-keys="general">
+              <CollapseItem key="general" label="General" extra="Ready"
+                  icon-path="M12 2 L22 12 L12 22 L2 12 Z">
+                <VBox><Label id="inside-collapse" text="Body"/></VBox>
+              </CollapseItem>
+              <CollapseItem key="advanced" label="Advanced" collapsible="icon">
+                <Button text="Action"/>
+              </CollapseItem>
+            </Collapse>
+            "#,
+    );
+    assert!(output.id("inside-collapse").is_some());
+    let id = output.id("sections").unwrap();
+    let scene = scene_from(&mut output);
+    let collapse = scene
+        .widget(id)
+        .and_then(|widget| widget.as_any().downcast_ref::<Collapse>())
+        .unwrap();
+    assert!(collapse.accordion());
+    assert_eq!(collapse.size(), CollapseSize::Large);
+    assert_eq!(collapse.active_keys(), vec!["general"]);
+    assert!(collapse.item("general").unwrap().svg_icon().is_some());
+    assert_eq!(
+        collapse.item("advanced").unwrap().trigger(),
+        CollapseTrigger::Icon
+    );
+}
+
+#[test]
+fn rejects_duplicate_collapse_item_keys() {
+    let document = UiDocument::parse(
+        r#"
+            <Collapse>
+              <CollapseItem key="same" label="One"><Label text="1"/></CollapseItem>
+              <CollapseItem key="same" label="Two"><Label text="2"/></CollapseItem>
+            </Collapse>
+            "#,
+    )
+    .unwrap();
+    let error = document
+        .build(&StyleSheet::default(), &WidgetFactoryRegistry::new())
+        .err()
+        .expect("duplicate CollapseItem keys must fail");
+    assert!(
+        error
+            .to_string()
+            .contains("duplicate CollapseItem key 'same'")
+    );
+}
+
+#[test]
+fn builds_simple_svg_icon_from_path_data() {
+    let mut output = build(
+        r##"<Icon id="save-icon" svg-path="M4 3 H18 L21 6 V21 H3 V3 Z"
+                view-box="0 0 24 24" svg-mode="stroke" stroke-width="1.5"
+                size="24" color="#58d88b" background="none"/>"##,
+    );
+    let id = output.id("save-icon").unwrap();
+    let mut scene = scene_from(&mut output);
+    let icon = scene
+        .widget(id)
+        .and_then(|widget| widget.as_any().downcast_ref::<Icon>())
+        .unwrap();
+    assert!(icon.svg_icon().is_some());
+    assert_eq!(icon.style().size, 24.0);
+    let mesh = scene.render(Vec2::new(80.0, 80.0));
+    assert!(!mesh.vertices.is_empty());
+}
+
+#[test]
+fn builds_select_with_stable_values_search_and_disabled_option() {
+    let mut output = build(
+        r#"
+            <Select id="target" value="web" allow-clear="true" show-search="true"
+                    bind="build.target">
+              <Option value="desktop" label="桌面端"/>
+              <Option value="web" label="浏览器"/>
+              <Option value="soon" label="即将支持" disabled="true"/>
+            </Select>
+            "#,
+    );
+    let id = output.id("target").unwrap();
+    let mut scene = scene_from(&mut output);
+    let select = scene
+        .widget(id)
+        .and_then(|widget| widget.as_any().downcast_ref::<Select>())
+        .unwrap();
+    assert_eq!(select.value(), Some("web"));
+    assert!(select.show_search());
+    assert!(select.allow_clear());
+    assert!(select.options()[2].is_disabled());
+
+    let values = BTreeMap::from([("build.target".into(), UiValue::Text("desktop".into()))]);
+    assert!(output.apply_bindings(&mut scene, &values));
+    let select = scene
+        .widget(id)
+        .and_then(|widget| widget.as_any().downcast_ref::<Select>())
+        .unwrap();
+    assert_eq!(select.value(), Some("desktop"));
+}
+
+#[test]
+fn builds_color_picker_with_compact_public_options() {
+    let mut output = build(
+        r##"<ColorPicker id="accent" value="#1677FF80" format="rgb"
+                 allow-clear="true" disabled-alpha="false" show-text="true"
+                 presets="#1677FF,#58D88B,#F2B84B" bind="theme.accent"/>"##,
+    );
+    let id = output.id("accent").unwrap();
+    let mut scene = scene_from(&mut output);
+    let picker = scene
+        .widget(id)
+        .and_then(|widget| widget.as_any().downcast_ref::<ColorPicker>())
+        .unwrap();
+    assert_eq!(picker.format(), ColorFormat::Rgb);
+    assert_eq!(picker.presets().len(), 3);
+    assert!(picker.allow_clear());
+    assert_eq!(picker.color().to_rgba()[3], 0x80);
+
+    let values = BTreeMap::from([("theme.accent".into(), UiValue::Text("#EB5D64".into()))]);
+    assert!(output.apply_bindings(&mut scene, &values));
+    let picker = scene
+        .widget(id)
+        .and_then(|widget| widget.as_any().downcast_ref::<ColorPicker>())
+        .unwrap();
+    assert_eq!(picker.color(), crate::color_from_srgb(0xeb, 0x5d, 0x64));
+}

@@ -21,7 +21,9 @@ pub struct Popover {
     text_origin: Vec2,
     visible: bool,
     theme_managed: bool,
+    declarative_managed: bool,
     dirty: bool,
+    layout_dirty: bool,
 }
 
 impl Popover {
@@ -46,7 +48,9 @@ impl Popover {
             text_origin: Vec2::ZERO,
             visible: false,
             theme_managed,
+            declarative_managed: false,
             dirty: true,
+            layout_dirty: true,
         }
     }
 
@@ -56,6 +60,7 @@ impl Popover {
         }
         self.visible = visible;
         self.dirty = true;
+        self.layout_dirty = true;
         true
     }
 
@@ -69,6 +74,7 @@ impl Popover {
             self.content = content;
             self.update_text_origin();
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -78,7 +84,9 @@ impl Popover {
 
     pub fn style_mut(&mut self) -> &mut PopoverStyle {
         self.theme_managed = false;
+        self.declarative_managed = false;
         self.dirty = true;
+        self.layout_dirty = true;
         &mut self.style
     }
 
@@ -91,6 +99,7 @@ impl Popover {
         if (self.text_origin - origin).length_squared() > f32::EPSILON {
             self.text_origin = origin;
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -151,6 +160,16 @@ impl Popover {
 }
 
 impl Widget for Popover {
+    fn invalidation(&self) -> crate::WidgetInvalidation {
+        if self.layout_dirty {
+            crate::WidgetInvalidation::Layout
+        } else if self.dirty {
+            crate::WidgetInvalidation::Paint
+        } else {
+            crate::WidgetInvalidation::Clean
+        }
+    }
+
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -180,6 +199,7 @@ impl Widget for Popover {
         if self.bounds != new_bounds {
             self.bounds = new_bounds;
             self.dirty = true;
+            self.layout_dirty = true;
         }
         self.update_text_origin();
     }
@@ -271,17 +291,17 @@ impl Widget for Popover {
 
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.layout_dirty = false;
     }
 
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
-            self.style = PopoverStyle::from_theme(theme);
-            self.dirty = true;
+            self.apply_resolved_style(PopoverStyle::from_theme(theme));
         }
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PopoverStyle {
     pub size: Vec2,
     pub padding: Vec2,
@@ -325,6 +345,39 @@ impl Default for PopoverStyle {
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+impl Popover {
+    fn apply_resolved_style(&mut self, style: PopoverStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= !self.style.same_layout(&style);
+        self.style = style;
+        self.dirty = true;
+    }
+    pub(crate) fn set_declarative_style(&mut self, style: PopoverStyle) {
+        self.theme_managed = false;
+        self.declarative_managed = true;
+        self.apply_resolved_style(style);
+    }
+}
+
+impl PopoverStyle {
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.size == other.size
+            && self.padding == other.padding
+            && self.font_size == other.font_size
+            && self.border_width == other.border_width
+            && self.corner_radii == other.corner_radii
+            && self.arrow_size == other.arrow_size
+    }
+}
+
+impl Popover {
+    pub(crate) fn declarative_style_owned(&self) -> bool {
+        !self.declarative_managed
+    }
 }
 
 #[cfg(test)]

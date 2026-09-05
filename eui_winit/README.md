@@ -17,9 +17,40 @@ Dirty 模式在输入、Widget 失效或动画期间继续绘制，树恢复干�
 节流。应用可以通过 `eui_control::UiFrameControl` 将这些策略注册成统一的 `ui.frame`
 Control 命令。
 
+GPU 暂时报告 surface 遮挡时，Host 以 10 fps 重试获取首帧，成功后恢复应用帧策略。
+只有真实窗口的遮挡/挂起事件会持续暂停绘制，避免启动时缺少可见性事件导致白屏。
+
 每次 surface 成功提交后，Host 通过 `EuiApplication::observe_host_frame` 提供
 `HostFrameStats`。其中包含相邻重绘间隔、CPU 侧本帧耗时和 EUI Renderer 的真实提交
 计数；它不包含 GPU timestamp，也不代表 GPU 实际执行耗时。
+
+## 剪贴板
+
+Desktop 与 Web 共用 [EUI 剪贴板事务](../eui/docs/event-system.md#剪贴板事务)。
+桌面使用 arboard，失败同样返回回执，不能先删除剪切选区。Web 优先接收 canvas 上的
+原生 paste payload；copy/cut 只在宿主保存的选区快照尚未被新输入失效时，同步写入
+ClipboardEvent.clipboardData。否则使用浏览器异步 readText/writeText，并分别报告
+权限拒绝、API 缺失和其它平台错误。原生事件与键盘命令合并，不重复插入。
+
+`PlatformCapabilities::text_clipboard` 表示宿主实现该协议；它不代表当前网页权限、
+安全上下文或系统剪贴板可用。异步回调仅持有窗口和回执队列的弱引用，关闭窗口后不再
+投递；页面销毁时移除原生事件监听。应用可读取 `UiFrame::clipboard_reports` 显示操作结果。
+
+## 无障碍
+
+macOS 使用 AccessKit 的 NSAccessibility 适配器，在窗口首次显示前绑定 NSView。
+辅助技术首次查询触发完整语义树，后续帧按节点差异提交更新，树内焦点与窗口激活
+分别同步。EUI 逻辑坐标在窗口根节点乘 DPI；平台转换到系统坐标。
+请求进入 [EUI 语义动作事务](../eui/docs/accessibility.md)，按收集时的输入位置保序，
+不直接调用应用业务服务。每个窗口持有独立桥、节点映射和动作队列。
+AX 请求通过事件循环代理独立唤醒，窗口被遮挡时仍提交语义状态；surface 绘制继续遵守
+窗口生命周期暂停策略，不能依靠可能被系统抑制的重绘事件处理辅助技术动作。
+
+`PlatformCapabilities::accessibility` 的 macOS 值为 `MacOsAx`；当前 Windows/Web/
+其它桌面为 `Unavailable`，只保留平台中立语义树与适配入口。不能把原生桥结果视为
+浏览器或 UI Automation 支持。Dialog 的 Dismiss 在核心协议中可调用，当前 macOS
+桥通过 Escape 或对话框内按钮退出，不映射不存在的 AccessKit Cancel 动作。
+TextRun 当前描述 UTF-8 字符单元，复杂脚本 shaping 与完整原生文本排版另有边界。
 
 ## 标题栏融合
 

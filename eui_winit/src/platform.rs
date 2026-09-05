@@ -40,6 +40,13 @@ pub enum AuxiliaryWindowSupport {
     Unavailable,
 }
 
+/// Implemented native accessibility bridge; a semantic snapshot alone is not a bridge.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AccessibilitySupport {
+    MacOsAx,
+    Unavailable,
+}
+
 /// Stable capability snapshot used by applications to select platform UX.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PlatformCapabilities {
@@ -47,6 +54,10 @@ pub struct PlatformCapabilities {
     pub menus: MenuPresentation,
     pub title_bar: TitleBarPresentation,
     pub auxiliary_windows: AuxiliaryWindowSupport,
+    /// Text clipboard protocol is implemented; availability and permission are
+    /// reported per request through ClipboardReport, never inferred from this flag.
+    pub text_clipboard: bool,
+    pub accessibility: AccessibilitySupport,
 }
 
 impl PlatformCapabilities {
@@ -60,24 +71,32 @@ impl PlatformCapabilities {
         match kind {
             PlatformKind::MacOs => Self {
                 kind,
+                text_clipboard: true,
+                accessibility: AccessibilitySupport::MacOsAx,
                 menus: MenuPresentation::NativeGlobal,
                 title_bar: TitleBarPresentation::NativeOverlay,
                 auxiliary_windows: AuxiliaryWindowSupport::Native,
             },
             PlatformKind::Windows => Self {
                 kind,
+                text_clipboard: true,
+                accessibility: AccessibilitySupport::Unavailable,
                 menus: MenuPresentation::CommandPalette,
                 title_bar: TitleBarPresentation::System,
                 auxiliary_windows: AuxiliaryWindowSupport::Native,
             },
             PlatformKind::Linux | PlatformKind::OtherDesktop => Self {
                 kind,
+                text_clipboard: true,
+                accessibility: AccessibilitySupport::Unavailable,
                 menus: MenuPresentation::CommandPalette,
                 title_bar: TitleBarPresentation::System,
                 auxiliary_windows: AuxiliaryWindowSupport::Native,
             },
             PlatformKind::Web => Self {
                 kind,
+                text_clipboard: true,
+                accessibility: AccessibilitySupport::Unavailable,
                 menus: MenuPresentation::CommandPalette,
                 title_bar: TitleBarPresentation::Browser,
                 auxiliary_windows: AuxiliaryWindowSupport::Unavailable,

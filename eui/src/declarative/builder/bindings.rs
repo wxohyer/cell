@@ -1,0 +1,559 @@
+use super::*;
+
+pub(super) fn standard_binding_value_from_action(
+    _widget: &dyn Widget,
+    property: BindingProperty,
+    action: &crate::widgets::UiAction,
+) -> Option<UiValue> {
+    use crate::widgets::{UiActionKind, UiActionValue, UiSelectionKey};
+
+    if action.kind == UiActionKind::Cleared && property == BindingProperty::Text {
+        return Some(UiValue::Text(String::new()));
+    }
+    match (property, action.kind, &action.value) {
+        (
+            BindingProperty::Value,
+            UiActionKind::ValueChanged | UiActionKind::Incremented | UiActionKind::Decremented,
+            UiActionValue::Number(value),
+        ) => Some(UiValue::Number(*value)),
+        (BindingProperty::Checked, UiActionKind::ValueChanged, UiActionValue::Bool(value)) => {
+            Some(UiValue::Bool(*value))
+        }
+        (
+            BindingProperty::Selected,
+            UiActionKind::SelectionChanged,
+            UiActionValue::Index(index) | UiActionValue::Selection { index, .. },
+        ) => Some(UiValue::Number(*index as f64)),
+        (
+            BindingProperty::Text,
+            UiActionKind::ValueChanged | UiActionKind::Submitted,
+            UiActionValue::Text(text),
+        ) => Some(UiValue::Text(text.clone())),
+        (
+            BindingProperty::Text,
+            UiActionKind::SelectionChanged,
+            UiActionValue::Selection {
+                key: Some(UiSelectionKey::Text(value)),
+                ..
+            },
+        ) => Some(UiValue::Text(value.clone())),
+        (BindingProperty::Text, UiActionKind::ValueChanged, UiActionValue::Color { rgba, .. }) => {
+            Some(UiValue::Text(format_bound_color(
+                Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3]),
+            )))
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn time_picker_binding_value_from_action(
+    widget: &dyn Widget,
+    property: BindingProperty,
+    action: &crate::widgets::UiAction,
+) -> Option<UiValue> {
+    if let (
+        BindingProperty::Text,
+        crate::widgets::UiActionKind::ValueChanged,
+        crate::widgets::UiActionValue::Time {
+            hour,
+            minute,
+            second,
+        },
+    ) = (property, action.kind, &action.value)
+    {
+        let value = TimeValue::from_hms(*hour, *minute, *second)?;
+        let picker = widget.as_any().downcast_ref::<TimePicker>()?;
+        return Some(UiValue::Text(picker.format_value_for_binding(value)));
+    }
+    standard_binding_value_from_action(widget, property, action)
+}
+
+pub(super) fn date_picker_binding_value_from_action(
+    widget: &dyn Widget,
+    property: BindingProperty,
+    action: &crate::widgets::UiAction,
+) -> Option<UiValue> {
+    if let (
+        BindingProperty::Text,
+        crate::widgets::UiActionKind::ValueChanged,
+        crate::widgets::UiActionValue::Date { year, month, day },
+    ) = (property, action.kind, &action.value)
+    {
+        let value = DateValue::from_ymd(*year, *month, *day)?;
+        let picker = widget.as_any().downcast_ref::<DatePicker>()?;
+        return Some(UiValue::Text(picker.format_value_for_binding(value)));
+    }
+    standard_binding_value_from_action(widget, property, action)
+}
+
+pub(super) fn apply_label_binding(
+    widget: &mut dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if property != BindingProperty::Text {
+        return false;
+    }
+    let Some(widget) = widget.as_any_mut().downcast_mut::<Label>() else {
+        return false;
+    };
+    let value = value.display_text();
+    if widget.text() == value {
+        return false;
+    }
+    widget.set_text(value);
+    true
+}
+
+pub(super) fn apply_text_binding(
+    widget: &mut dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if property != BindingProperty::Text {
+        return false;
+    }
+    let Some(widget) = widget.as_any_mut().downcast_mut::<Text>() else {
+        return false;
+    };
+    let value = value.display_text();
+    if widget.content() == value {
+        return false;
+    }
+    widget.set_content(value);
+    true
+}
+
+pub(super) fn apply_typography_binding(
+    widget: &mut dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if property != BindingProperty::Text {
+        return false;
+    }
+    let Some(widget) = widget.as_any_mut().downcast_mut::<Typography>() else {
+        return false;
+    };
+    let value = value.display_text();
+    if widget.text_content() == value {
+        return false;
+    }
+    widget.set_text(value);
+    true
+}
+
+pub(super) fn apply_button_binding(
+    widget: &mut dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if property != BindingProperty::Text {
+        return false;
+    }
+    let Some(widget) = widget.as_any_mut().downcast_mut::<Button>() else {
+        return false;
+    };
+    let value = value.display_text();
+    if widget.label() == value {
+        return false;
+    }
+    widget.set_label(value);
+    true
+}
+
+pub(super) fn apply_text_input_binding(
+    widget: &mut dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if property != BindingProperty::Text {
+        return false;
+    }
+    let Some(widget) = widget.as_any_mut().downcast_mut::<TextInput>() else {
+        return false;
+    };
+    let value = value.display_text();
+    if widget.text() == value {
+        return false;
+    }
+    widget.set_text(value);
+    true
+}
+
+pub(super) fn apply_auto_complete_binding(
+    widget: &mut dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if property != BindingProperty::Text {
+        return false;
+    }
+    let Some(widget) = widget.as_any_mut().downcast_mut::<AutoComplete>() else {
+        return false;
+    };
+    let value = value.display_text();
+    if widget.text() == value {
+        return false;
+    }
+    widget.set_text(value);
+    true
+}
+
+pub(super) fn apply_time_picker_binding(
+    widget: &mut dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if property != BindingProperty::Text {
+        return false;
+    }
+    let Some(widget) = widget.as_any_mut().downcast_mut::<TimePicker>() else {
+        return false;
+    };
+    let value = TimeValue::parse(&value.display_text());
+    if widget.value() == value {
+        return false;
+    }
+    widget.set_value(value);
+    true
+}
+
+pub(super) fn apply_date_picker_binding(
+    widget: &mut dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if property != BindingProperty::Text {
+        return false;
+    }
+    let Some(widget) = widget.as_any_mut().downcast_mut::<DatePicker>() else {
+        return false;
+    };
+    let value = DateValue::parse(&value.display_text());
+    if widget.value() == value {
+        return false;
+    }
+    widget.set_value(value);
+    true
+}
+
+pub(super) fn apply_select_binding(
+    widget: &mut dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if property != BindingProperty::Text {
+        return false;
+    }
+    let Some(widget) = widget.as_any_mut().downcast_mut::<Select>() else {
+        return false;
+    };
+    let text = value.display_text();
+    let value = (!text.is_empty()).then_some(text.as_str());
+    if widget.value() == value {
+        return false;
+    }
+    widget.set_value(value);
+    true
+}
+
+pub(super) fn apply_color_picker_binding(
+    widget: &mut dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if property != BindingProperty::Text {
+        return false;
+    }
+    let Some(widget) = widget.as_any_mut().downcast_mut::<ColorPicker>() else {
+        return false;
+    };
+    let value = parse_bound_color(&value.display_text());
+    if widget.value() == value {
+        return false;
+    }
+    widget.set_value(value);
+    true
+}
+
+pub(super) fn apply_input_number_binding(
+    widget: &mut dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if property != BindingProperty::Value {
+        return false;
+    }
+    let Some(value) = value.as_number() else {
+        return false;
+    };
+    let Some(widget) = widget.as_any_mut().downcast_mut::<InputNumber>() else {
+        return false;
+    };
+    if (widget.value() - value).abs() <= f64::EPSILON {
+        return false;
+    }
+    widget.set_value(value);
+    true
+}
+
+pub(super) fn apply_slider_binding(
+    widget: &mut dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if property != BindingProperty::Value {
+        return false;
+    }
+    let Some(value) = value.as_number().map(|value| value as f32) else {
+        return false;
+    };
+    let Some(widget) = widget.as_any_mut().downcast_mut::<Slider>() else {
+        return false;
+    };
+    if (widget.value() - value).abs() <= f32::EPSILON {
+        return false;
+    }
+    widget.set_value(value);
+    true
+}
+
+pub(super) fn apply_badge_binding(
+    widget: &mut dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if property != BindingProperty::Value {
+        return false;
+    }
+    let Some(value) = value.as_number() else {
+        return false;
+    };
+    let Some(widget) = widget.as_any_mut().downcast_mut::<Badge>() else {
+        return false;
+    };
+    let value = value.max(0.0).round() as u64;
+    if widget.count() == Some(value) {
+        return false;
+    }
+    widget.set_count(value);
+    true
+}
+
+pub(super) fn apply_progress_bar_binding(
+    widget: &mut dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if property != BindingProperty::Value {
+        return false;
+    }
+    let Some(value) = value.as_number() else {
+        return false;
+    };
+    let Some(widget) = widget.as_any_mut().downcast_mut::<ProgressBar>() else {
+        return false;
+    };
+    if (f64::from(widget.value()) - value).abs() <= f64::EPSILON {
+        return false;
+    }
+    widget.set_value(value as f32);
+    true
+}
+
+pub(super) fn apply_switch_binding(
+    widget: &mut dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if property != BindingProperty::Checked {
+        return false;
+    }
+    let Some(value) = value.as_bool() else {
+        return false;
+    };
+    let Some(widget) = widget.as_any_mut().downcast_mut::<Switch>() else {
+        return false;
+    };
+    if widget.checked() == value {
+        return false;
+    }
+    widget.set_checked(value);
+    true
+}
+
+pub(super) fn apply_checkbox_binding(
+    widget: &mut dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if property != BindingProperty::Checked {
+        return false;
+    }
+    let Some(value) = value.as_bool() else {
+        return false;
+    };
+    let Some(widget) = widget.as_any_mut().downcast_mut::<Checkbox>() else {
+        return false;
+    };
+    if widget.is_checked() == value {
+        return false;
+    }
+    widget.set_checked(value);
+    true
+}
+
+pub(super) fn apply_radio_button_binding(
+    widget: &mut dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if property != BindingProperty::Checked {
+        return false;
+    }
+    let Some(value) = value.as_bool() else {
+        return false;
+    };
+    let Some(widget) = widget.as_any_mut().downcast_mut::<RadioButton>() else {
+        return false;
+    };
+    if widget.is_selected() == value {
+        return false;
+    }
+    widget.set_selected(value);
+    true
+}
+
+pub(super) fn apply_segmented_binding(
+    widget: &mut dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if property != BindingProperty::Selected {
+        return false;
+    }
+    let Some(index) = value.as_number().map(|value| value.max(0.0) as usize) else {
+        return false;
+    };
+    let Some(widget) = widget.as_any_mut().downcast_mut::<SegmentedControl>() else {
+        return false;
+    };
+    let Some(segment) = widget.segments().get(index) else {
+        return false;
+    };
+    let id = segment.id;
+    if widget.selected() == Some(id) {
+        return false;
+    }
+    widget.set_selected(id);
+    true
+}
+
+pub(super) fn label_binding() -> WidgetBindingAdapter {
+    WidgetBindingAdapter::new(apply_label_binding, standard_binding_value_from_action)
+}
+
+pub(super) fn text_binding() -> WidgetBindingAdapter {
+    WidgetBindingAdapter::new(apply_text_binding, standard_binding_value_from_action)
+}
+
+pub(super) fn typography_binding() -> WidgetBindingAdapter {
+    WidgetBindingAdapter::new(apply_typography_binding, standard_binding_value_from_action)
+}
+
+pub(super) fn button_binding() -> WidgetBindingAdapter {
+    WidgetBindingAdapter::new(apply_button_binding, standard_binding_value_from_action)
+}
+
+pub(super) fn text_input_binding() -> WidgetBindingAdapter {
+    WidgetBindingAdapter::new(apply_text_input_binding, standard_binding_value_from_action)
+}
+
+pub(super) fn auto_complete_binding() -> WidgetBindingAdapter {
+    WidgetBindingAdapter::new(
+        apply_auto_complete_binding,
+        standard_binding_value_from_action,
+    )
+}
+
+pub(super) fn time_picker_binding() -> WidgetBindingAdapter {
+    WidgetBindingAdapter::new(
+        apply_time_picker_binding,
+        time_picker_binding_value_from_action,
+    )
+}
+
+pub(super) fn date_picker_binding() -> WidgetBindingAdapter {
+    WidgetBindingAdapter::new(
+        apply_date_picker_binding,
+        date_picker_binding_value_from_action,
+    )
+}
+
+pub(super) fn select_binding() -> WidgetBindingAdapter {
+    WidgetBindingAdapter::new(apply_select_binding, standard_binding_value_from_action)
+}
+
+pub(super) fn color_picker_binding() -> WidgetBindingAdapter {
+    WidgetBindingAdapter::new(
+        apply_color_picker_binding,
+        standard_binding_value_from_action,
+    )
+}
+
+pub(super) fn input_number_binding() -> WidgetBindingAdapter {
+    WidgetBindingAdapter::new(
+        apply_input_number_binding,
+        standard_binding_value_from_action,
+    )
+}
+
+pub(super) fn slider_binding() -> WidgetBindingAdapter {
+    WidgetBindingAdapter::new(apply_slider_binding, standard_binding_value_from_action)
+}
+
+pub(super) fn badge_binding() -> WidgetBindingAdapter {
+    WidgetBindingAdapter::new(apply_badge_binding, standard_binding_value_from_action)
+}
+
+pub(super) fn progress_bar_binding() -> WidgetBindingAdapter {
+    WidgetBindingAdapter::new(
+        apply_progress_bar_binding,
+        standard_binding_value_from_action,
+    )
+}
+
+pub(super) fn switch_binding() -> WidgetBindingAdapter {
+    WidgetBindingAdapter::new(apply_switch_binding, standard_binding_value_from_action)
+}
+
+pub(super) fn checkbox_binding() -> WidgetBindingAdapter {
+    WidgetBindingAdapter::new(apply_checkbox_binding, standard_binding_value_from_action)
+}
+
+pub(super) fn radio_button_binding_value_from_action(
+    _widget: &dyn Widget,
+    property: BindingProperty,
+    action: &crate::widgets::UiAction,
+) -> Option<UiValue> {
+    match (property, action.kind, &action.value) {
+        (
+            BindingProperty::Checked,
+            UiActionKind::SelectionChanged,
+            crate::widgets::UiActionValue::Bool(value),
+        ) => Some(UiValue::Bool(*value)),
+        _ => None,
+    }
+}
+
+pub(super) fn radio_button_binding() -> WidgetBindingAdapter {
+    WidgetBindingAdapter::new(
+        apply_radio_button_binding,
+        radio_button_binding_value_from_action,
+    )
+}
+
+pub(super) fn segmented_binding() -> WidgetBindingAdapter {
+    WidgetBindingAdapter::new(apply_segmented_binding, standard_binding_value_from_action)
+}

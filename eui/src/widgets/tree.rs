@@ -58,7 +58,9 @@ impl TreeNodeIcon {
                 }
                 layout.bounds =
                     Rect::from_min_max(layout.bounds.min + offset, layout.bounds.max + offset);
-                renderer.draw_text_layout(&layout, color);
+                renderer
+                    .draw_text_layout(&layout, color)
+                    .expect("layout created by this renderer");
             }
             Self::Svg(icon) => {
                 let _ = renderer.draw_svg_icon(
@@ -203,6 +205,7 @@ pub struct TreeView {
     focus_visible: bool,
     motion: InteractionMotion,
     theme_managed: bool,
+    declarative_managed: bool,
     cached_preferred_size: Cell<Option<Vec2>>,
     layout_dirty: bool,
     dirty: bool,
@@ -258,6 +261,7 @@ impl TreeView {
             focus_visible: false,
             motion: InteractionMotion::default(),
             theme_managed,
+            declarative_managed: false,
             cached_preferred_size: Cell::new(None),
             layout_dirty: true,
             dirty: true,
@@ -270,6 +274,7 @@ impl TreeView {
 
     pub fn style_mut(&mut self) -> &mut TreeViewStyle {
         self.theme_managed = false;
+        self.declarative_managed = false;
         self.cached_preferred_size.set(None);
         self.layout_dirty = true;
         self.dirty = true;
@@ -800,6 +805,95 @@ fn tree_selection_value(rows: &[RowInfo], id: Option<TreeNodeId>) -> UiActionVal
 }
 
 impl Widget for TreeView {
+    fn semantics_children(&self) -> Vec<crate::SemanticsNode> {
+        fn branch(
+            tree: &TreeView,
+            rows: &std::collections::HashMap<Option<TreeNodeId>, Vec<&RowInfo>>,
+            parent: Option<TreeNodeId>,
+            enabled: bool,
+        ) -> Vec<crate::SemanticsNode> {
+            rows.get(&parent)
+                .into_iter()
+                .flat_map(|rows| rows.iter())
+                .map(|row| {
+                    let enabled = enabled && row.enabled;
+                    let mut actions = vec![
+                        crate::SemanticsActionKind::Focus,
+                        crate::SemanticsActionKind::Activate,
+                    ];
+                    if row.has_children {
+                        actions.push(if row.expanded {
+                            crate::SemanticsActionKind::Collapse
+                        } else {
+                            crate::SemanticsActionKind::Expand
+                        });
+                    }
+                    crate::SemanticsNode {
+                        id: row.id,
+                        owner: tree.id,
+                        clips_children: false,
+                        bounds: row.bounds,
+                        enabled,
+                        focused: tree.selected == Some(row.id),
+                        semantics: WidgetSemantics {
+                            role: SemanticsRole::TreeItem,
+                            label: Some(row.label.clone()),
+                            description: row.tooltip.clone(),
+                            selected: Some(tree.selected == Some(row.id)),
+                            expanded: row.has_children.then_some(row.expanded),
+                            actions,
+                            ..Default::default()
+                        },
+                        children: if row.expanded {
+                            branch(tree, rows, Some(row.id), enabled)
+                        } else {
+                            Vec::new()
+                        },
+                    }
+                })
+                .collect()
+        }
+        let mut rows = std::collections::HashMap::<Option<TreeNodeId>, Vec<&RowInfo>>::new();
+        for row in &self.rows {
+            rows.entry(row.parent).or_default().push(row);
+        }
+        branch(self, &rows, None, true)
+    }
+    fn perform_semantics_action(
+        &mut self,
+        target: WidgetId,
+        action: &crate::SemanticsAction,
+    ) -> Option<WidgetUpdate> {
+        let row = self
+            .rows
+            .iter()
+            .find(|row| row.id == target && row.enabled)?
+            .clone();
+        let mut event = TreeViewEvent::default();
+        match action {
+            crate::SemanticsAction::Focus | crate::SemanticsAction::Activate => {
+                event.selection_changed = self.selected != Some(target);
+                self.set_selected(Some(target));
+                event.selected = Some(target);
+                if *action == crate::SemanticsAction::Activate {
+                    event.activated = Some(target);
+                }
+            }
+            crate::SemanticsAction::Expand | crate::SemanticsAction::Collapse
+                if row.has_children =>
+            {
+                let expanded = *action == crate::SemanticsAction::Expand;
+                if row.expanded != expanded {
+                    self.set_node_expanded(target, expanded);
+                    self.rebuild_rows();
+                    event.toggled = Some((target, expanded));
+                }
+            }
+            _ => return None,
+        }
+        Some(self.event_update(event))
+    }
+
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -821,42 +915,7 @@ impl Widget for TreeView {
     ) -> WidgetUpdate {
         let event = TreeView::update_interaction(self, interaction);
         self.advance_motion(delta_seconds, motion_theme);
-        let mut output = WidgetUpdate {
-            layout_requested: event.toggled.is_some(),
-            ..WidgetUpdate::default()
-        };
-        if event.hover_changed {
-            output.actions.push(
-                UiAction::new(self.id, UiActionKind::Highlighted)
-                    .with_value(tree_selection_value(&self.rows, event.hovered)),
-            );
-        }
-        if event.selection_changed {
-            output.actions.push(
-                UiAction::new(self.id, UiActionKind::SelectionChanged)
-                    .with_value(tree_selection_value(&self.rows, event.selected)),
-            );
-        }
-        if let Some((id, expanded)) = event.toggled {
-            output.actions.push(
-                UiAction::new(
-                    self.id,
-                    if expanded {
-                        UiActionKind::Expanded
-                    } else {
-                        UiActionKind::Collapsed
-                    },
-                )
-                .with_value(tree_selection_value(&self.rows, Some(id))),
-            );
-        }
-        if let Some(id) = event.activated {
-            output.actions.push(
-                UiAction::new(self.id, UiActionKind::Activated)
-                    .with_value(tree_selection_value(&self.rows, Some(id))),
-            );
-        }
-        output
+        self.event_update(event)
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
@@ -1167,7 +1226,7 @@ impl TreeViewStyle {
 }
 
 /// 树形控件的样式配置，包括缩进、间距与视觉元素。
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TreeViewStyle {
     pub background: Option<Color32>,
     pub border_color: Option<Color32>,
@@ -1294,6 +1353,95 @@ fn ellipsize_text(text: &str, font_size: f32, max_width: f32) -> String {
     }
     output.push('…');
     output
+}
+
+impl TreeView {
+    fn apply_resolved_style(&mut self, style: TreeViewStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= !self.style.same_layout(&style);
+        self.style = style;
+        self.dirty = true;
+    }
+    pub(crate) fn set_declarative_style(&mut self, style: TreeViewStyle) {
+        self.theme_managed = false;
+        self.declarative_managed = true;
+        self.apply_resolved_style(style);
+    }
+}
+
+impl TreeViewStyle {
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.border_width == other.border_width
+            && self.corner_radii == other.corner_radii
+            && self.padding == other.padding
+            && self.row_height == other.row_height
+            && self.row_spacing == other.row_spacing
+            && self.font_size == other.font_size
+            && self.secondary_font_size == other.secondary_font_size
+            && self.text_padding == other.text_padding
+            && self.indent == other.indent
+            && self.icon_size == other.icon_size
+            && self.icon_gap == other.icon_gap
+            && self.trailing_gap == other.trailing_gap
+            && self.toggle_size == other.toggle_size
+            && self.toggle_stroke_width == other.toggle_stroke_width
+            && self.indent_guide_stroke_width == other.indent_guide_stroke_width
+            && self.row_corner_radius == other.row_corner_radius
+            && self.badge_font_size == other.badge_font_size
+            && self.badge_padding == other.badge_padding
+            && self.focus_ring_width == other.focus_ring_width
+            && self.focus_ring_gap == other.focus_ring_gap
+            && self.min_width == other.min_width
+    }
+}
+
+impl TreeView {
+    pub(crate) fn declarative_style_owned(&self) -> bool {
+        !self.declarative_managed
+    }
+}
+
+impl TreeView {
+    fn event_update(&self, event: TreeViewEvent) -> WidgetUpdate {
+        let mut output = WidgetUpdate {
+            layout_requested: event.toggled.is_some(),
+            ..WidgetUpdate::default()
+        };
+        if event.hover_changed {
+            output.actions.push(
+                UiAction::new(self.id, UiActionKind::Highlighted)
+                    .with_value(tree_selection_value(&self.rows, event.hovered)),
+            );
+        }
+        if event.selection_changed {
+            output.actions.push(
+                UiAction::new(self.id, UiActionKind::SelectionChanged)
+                    .with_value(tree_selection_value(&self.rows, event.selected)),
+            );
+        }
+        if let Some((id, expanded)) = event.toggled {
+            output.actions.push(
+                UiAction::new(
+                    self.id,
+                    if expanded {
+                        UiActionKind::Expanded
+                    } else {
+                        UiActionKind::Collapsed
+                    },
+                )
+                .with_value(tree_selection_value(&self.rows, Some(id))),
+            );
+        }
+        if let Some(id) = event.activated {
+            output.actions.push(
+                UiAction::new(self.id, UiActionKind::Activated)
+                    .with_value(tree_selection_value(&self.rows, Some(id))),
+            );
+        }
+        output
+    }
 }
 
 #[cfg(test)]

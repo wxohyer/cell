@@ -1,5 +1,6 @@
 //! UI 图片图集：管理纹理句柄、图片元数据和共享纹理资源。
 
+use crate::texture_state::{TextureState, TextureVersion};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -118,8 +119,7 @@ pub struct UiTextureAtlas {
     cursor_y: u32,
     row_height: u32,
     entries: Vec<AtlasEntry>,
-    dirty: bool,
-    dirty_region: Option<TextureDirtyRegion>,
+    texture_state: TextureState,
 }
 
 impl Default for UiTextureAtlas {
@@ -141,8 +141,7 @@ impl UiTextureAtlas {
             cursor_y: 0,
             row_height: 0,
             entries: Vec::new(),
-            dirty: true,
-            dirty_region: Some(TextureDirtyRegion::full(width, height)),
+            texture_state: TextureState::new(width, height),
         }
     }
 
@@ -163,15 +162,25 @@ impl UiTextureAtlas {
 
     /// 是否存在未上传到 GPU 的修改，同时会清除脏标记。
     pub fn take_dirty(&mut self) -> bool {
-        let dirty = self.dirty;
-        self.dirty = false;
-        self.dirty_region = None;
-        dirty
+        self.texture_state.take_dirty().is_some()
     }
 
     pub fn take_dirty_region(&mut self) -> Option<TextureDirtyRegion> {
-        self.dirty = false;
-        self.dirty_region.take()
+        self.texture_state.take_dirty()
+    }
+
+    /// Current sampling and pixel version, independent of other consumers.
+    pub fn texture_version(&self) -> TextureVersion {
+        self.texture_state.version()
+    }
+
+    /// Upload region for this consumer's last successful upload. Save the
+    /// current version after uploading; a lagging consumer gets a full region.
+    pub fn take_dirty_region_since(
+        &mut self,
+        uploaded: Option<TextureVersion>,
+    ) -> Option<TextureDirtyRegion> {
+        self.texture_state.take_since(uploaded)
     }
 
     /// 向图集中插入一张 RGBA8 图像并返回句柄。
@@ -215,16 +224,12 @@ impl UiTextureAtlas {
             rect: (x, y, width, height),
             sdf_distance_range,
         });
-        self.dirty = true;
-        self.dirty_region = Some(self.dirty_region.map_or(
-            TextureDirtyRegion {
-                x,
-                y,
-                width,
-                height,
-            },
-            |dirty| dirty.include(x, y, width, height),
-        ));
+        self.texture_state.write(TextureDirtyRegion {
+            x,
+            y,
+            width,
+            height,
+        });
         handle
     }
 
@@ -310,8 +315,8 @@ impl UiTextureAtlas {
         self.width = width;
         self.height = height;
         self.data = resized;
-        self.dirty = true;
-        self.dirty_region = Some(TextureDirtyRegion::full(width, height));
+        self.texture_state
+            .invalidate_coordinates(width, height, false);
     }
 }
 

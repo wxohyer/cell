@@ -12,6 +12,18 @@
 //!
 //! 为便于业务方快速上手，可直接 `use eui::prelude::*;` 引入常用类型。
 
+/// Platform clipboard transactions and editor completion leases.
+pub mod clipboard;
+pub mod semantics;
+pub use clipboard::{
+    ClipboardCompletion, ClipboardEdit, ClipboardFailure, ClipboardIntent, ClipboardOperation,
+    ClipboardRejection, ClipboardReport, ClipboardRequest, ClipboardRequestId, ClipboardSessionId,
+    ClipboardSnapshot, ClipboardStatus, ClipboardTarget,
+};
+pub use semantics::{
+    SemanticsAction, SemanticsActionKind, SemanticsActionRequest, virtual_semantics_id,
+};
+
 /// XML/CSS 声明式 UI 文档、控件构建、绑定与命令元数据。
 pub mod declarative;
 /// UI mesh diagnostics and DCC export.
@@ -22,6 +34,8 @@ pub mod font;
 pub mod frame;
 /// UI 纹理图集与图片资源管理。
 pub mod image;
+mod texture_state;
+pub use texture_state::TextureVersion;
 /// 布局系统与节点测量逻辑。
 pub mod layout;
 /// 控件交互状态使用的统一缓动参数和进度通道。
@@ -65,7 +79,7 @@ pub use input::{UiInputFrame, UiModifiers};
 /// UI 交互缓动的公共类型。
 pub use motion::{InteractionMotion, MotionTheme, OverlayMotion, TransitionSpec};
 /// 渲染器与描边样式。
-pub use renderer::{Renderer, StrokeStyle};
+pub use renderer::{Renderer, StaleMeshError, StrokeStyle};
 /// UI 运行时入口。
 pub use runtime::UiRuntime;
 /// 样式系统中的常用别名。

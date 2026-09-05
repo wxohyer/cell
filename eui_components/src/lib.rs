@@ -29,7 +29,7 @@ pub use declarative::register_declarative_factories;
 pub use editor_workspace::{
     EditorWorkspaceShell, EditorWorkspaceShellStyle, WorkspaceChrome, WorkspacePane,
 };
-pub use log_view::{LogEntry, LogKind, LogView, LogViewStyle};
+pub use log_view::{LogEntry, LogKind, LogView, LogViewStyle, LogViewStylePatch};
 pub use project_browser::{
     ProjectBrowser, ProjectBrowserAction, ProjectBrowserEntryRef, ProjectBrowserLocation,
     ProjectBrowserModelError, ProjectBrowserSource, ProjectBrowserSourceCapabilities,
@@ -43,14 +43,15 @@ pub use project_explorer::{
     ProjectExplorerStylePatch,
 };
 pub use side_bar_host::{
-    SideBarHost, SideBarHostStyle, SideBarPage, SideBarPageInfo, SideBarView, SideBarViewAxis,
-    SideBarViewPlacement,
+    SideBarHost, SideBarHostStyle, SideBarHostStylePatch, SideBarPage, SideBarPageInfo,
+    SideBarView, SideBarViewAxis, SideBarViewPlacement,
 };
 pub use stat_overlay::{ActiveStatGroups, StatOverlay, StatOverlayStyle, StatSnapshot};
 pub use view_grid::{
-    ViewDropDirection, ViewGroupState, ViewLayoutState, ViewSplitAxis, ViewSplitState,
-    ViewTransferKind, ViewTransferRequest, WorkbenchSplitView, WorkbenchSplitViewStyle,
-    WorkbenchView, WorkbenchViewGrid, WorkbenchViewGridState, WorkbenchViewGridStyle,
+    ViewDropDirection, ViewGridRestoreError, ViewGroupState, ViewLayoutState, ViewSplitAxis,
+    ViewSplitState, ViewTransferKind, ViewTransferRequest, WorkbenchSplitView,
+    WorkbenchSplitViewStyle, WorkbenchView, WorkbenchViewGrid, WorkbenchViewGridState,
+    WorkbenchViewGridStyle,
 };
 pub use workbench::{
     Workbench, WorkbenchChrome, WorkbenchLayoutState, WorkbenchPanelPosition, WorkbenchRegion,

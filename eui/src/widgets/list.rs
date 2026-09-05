@@ -83,6 +83,7 @@ pub struct ListView {
     focus_visible: bool,
     motion: InteractionMotion,
     theme_managed: bool,
+    declarative_managed: bool,
     dirty: bool,
     layout_dirty: bool,
 }
@@ -117,6 +118,7 @@ impl ListView {
             focus_visible: false,
             motion: InteractionMotion::default(),
             theme_managed,
+            declarative_managed: false,
             dirty: true,
             layout_dirty: true,
         }
@@ -186,6 +188,7 @@ impl ListView {
 
     pub fn style_mut(&mut self) -> &mut ListViewStyle {
         self.theme_managed = false;
+        self.declarative_managed = false;
         self.layout_dirty = true;
         self.dirty = true;
         &mut self.style
@@ -569,9 +572,7 @@ impl Widget for ListView {
 
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
-            self.style = ListViewStyle::from_theme(theme);
-            self.dirty = true;
-            self.layout_dirty = true;
+            self.apply_resolved_style(ListViewStyle::from_theme(theme));
         }
     }
 
@@ -585,7 +586,7 @@ impl Widget for ListView {
 }
 
 /// 列表控件的外观配置，包括配色、尺寸与间距。
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ListViewStyle {
     pub background: Option<Color32>,
     pub border_color: Option<Color32>,
@@ -654,6 +655,47 @@ impl Default for ListViewStyle {
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+impl ListView {
+    fn apply_resolved_style(&mut self, style: ListViewStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= !self.style.same_layout(&style);
+        self.style = style;
+        self.dirty = true;
+    }
+    pub(crate) fn set_declarative_style(&mut self, style: ListViewStyle) {
+        self.theme_managed = false;
+        self.declarative_managed = true;
+        self.apply_resolved_style(style);
+    }
+}
+
+impl ListViewStyle {
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.border_width == other.border_width
+            && self.corner_radii == other.corner_radii
+            && self.padding == other.padding
+            && self.row_height == other.row_height
+            && self.row_spacing == other.row_spacing
+            && self.text_padding == other.text_padding
+            && self.font_size == other.font_size
+            && self.secondary_font_size == other.secondary_font_size
+            && self.secondary_gap == other.secondary_gap
+            && self.row_corner_radius == other.row_corner_radius
+            && self.selection_indicator_width == other.selection_indicator_width
+            && self.focus_ring_width == other.focus_ring_width
+            && self.focus_ring_gap == other.focus_ring_gap
+            && self.min_width == other.min_width
+    }
+}
+
+impl ListView {
+    pub(crate) fn declarative_style_owned(&self) -> bool {
+        !self.declarative_managed
+    }
 }
 
 #[cfg(test)]

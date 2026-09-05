@@ -1,0 +1,2085 @@
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+
+use super::*;
+use crate::layout::{DockItem, DockPanel, DockSize};
+use crate::renderer::Renderer;
+use crate::{
+    style::ThemeMode,
+    widgets::{
+        Button, ButtonStyle, Checkbox, ColorPicker, Drawer, Dropdown, DropdownTrigger, Label,
+        MenuEntry, Modal, Panel, Popover, RetainerPanel, ScrollView, Select, SizeBox, TabPage,
+        TabView, TextInput, UiActionKind, UiActionValue, VBox,
+        widget::{EventState, WidgetRef},
+    },
+};
+use math::{Color32, Rect, Vec2};
+use uuid::Uuid;
+
+#[test]
+fn overlay_composition_preserves_geometry_and_text_paint_order() {
+    use math::{GlyphQuad, UiDrawKind, UiMeshBuilder};
+
+    let glyph = |x| GlyphQuad {
+        min: Vec2::new(x, 12.0),
+        max: Vec2::new(x + 12.0, 24.0),
+        uv_min: Vec2::ZERO,
+        uv_max: Vec2::new(1.0, 1.0),
+        color: Color32::from_rgb(255, 255, 255),
+        clip_min: Vec2::new(f32::NEG_INFINITY, f32::NEG_INFINITY),
+        clip_max: Vec2::new(f32::INFINITY, f32::INFINITY),
+    };
+    let mut base_builder = UiMeshBuilder::new();
+    base_builder.add_text_quad(glyph(12.0));
+    let mut base = base_builder.finish();
+
+    let mut overlay_builder = UiMeshBuilder::new();
+    overlay_builder.add_rect(
+        Rect::from_min_max(Vec2::new(10.0, 10.0), Vec2::new(50.0, 50.0)),
+        Some(Color32::from_rgb(20, 20, 20)),
+        None,
+    );
+    overlay_builder.add_text_quad(glyph(18.0));
+    append_overlay_layer(&mut base, overlay_builder.finish(), &[]);
+
+    let kinds = base
+        .draw_ranges()
+        .iter()
+        .map(|range| range.kind)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        kinds,
+        vec![UiDrawKind::Glyph, UiDrawKind::Geometry, UiDrawKind::Glyph]
+    );
+    assert_eq!(base.glyphs.len(), 2);
+}
+
+#[test]
+fn checkbox_scene_emits_one_widget_independent_action() {
+    let mut root = Panel::new();
+    root.set_padding(0.0);
+    let checkbox_id = root.push(Checkbox::new("Protocol"));
+    let mut scene = UiScene::new(root);
+    scene.update(Vec2::new(200.0, 80.0), UiInput::default());
+    let position = Vec2::new(12.0, 12.0);
+
+    scene.update(
+        Vec2::new(200.0, 80.0),
+        UiInput {
+            pointer: Some(PointerState {
+                position,
+                pressed: true,
+                released: false,
+            }),
+            pointer_pressed: true,
+            ..UiInput::default()
+        },
+    );
+    let frame = scene.update(
+        Vec2::new(200.0, 80.0),
+        UiInput {
+            pointer: Some(PointerState {
+                position,
+                pressed: false,
+                released: true,
+            }),
+            ..UiInput::default()
+        },
+    );
+
+    assert_eq!(
+        frame.actions,
+        vec![
+            UiAction::new(checkbox_id, UiActionKind::ValueChanged)
+                .with_value(UiActionValue::Bool(true))
+        ]
+    );
+}
+
+#[test]
+fn visible_transient_overlay_owns_outside_click_path() {
+    let mut root = Panel::new();
+    let button_id = root.push(Button::new("Underlying action"));
+    let mut popover = Popover::new("Temporary overlay");
+    let popover_id = popover.id();
+    popover.set_visible(true);
+    root.push(popover);
+    root.layout(Vec2::ZERO, Vec2::new(320.0, 220.0));
+
+    let button_bounds = find_widget(&root, button_id).unwrap().bounds();
+    let point = Vec2::new(button_bounds.min.x + 4.0, button_bounds.min.y + 4.0);
+    let path = blocking_overlay_path(&root, point).unwrap();
+
+    assert!(path.contains(&popover_id));
+    assert!(!path.contains(&button_id));
+}
+
+#[test]
+fn escape_dismisses_the_topmost_popup_through_overlay_manager() {
+    let mut root = Panel::new();
+    let mut popover = Popover::new("Temporary overlay");
+    let popover_id = popover.id();
+    popover.set_visible(true);
+    root.push(popover);
+    let mut scene = UiScene::new(root);
+    scene.update(Vec2::new(320.0, 220.0), UiInput::default());
+
+    let frame = scene.update(
+        Vec2::new(320.0, 220.0),
+        UiInput {
+            cancel: true,
+            ..UiInput::default()
+        },
+    );
+
+    assert_eq!(
+        frame.actions,
+        vec![UiAction::new(popover_id, UiActionKind::Closed)]
+    );
+    assert_eq!(
+        scene
+            .widget(popover_id)
+            .and_then(|widget| widget.as_any().downcast_ref::<Popover>())
+            .map(Popover::is_visible),
+        Some(false)
+    );
+}
+
+#[test]
+fn outside_pointer_dismisses_popup_without_clicking_through() {
+    let mut root = Panel::new();
+    root.set_padding(0.0);
+    let button_id = root.push(Button::new("Underlying action"));
+    let mut popover = Popover::new("Temporary overlay");
+    let popover_id = popover.id();
+    popover.set_visible(true);
+    root.push(popover);
+    let mut scene = UiScene::new(root);
+    scene.update(Vec2::new(400.0, 300.0), UiInput::default());
+    let button_bounds = scene.widget(button_id).expect("button exists").bounds();
+    let position = button_bounds.min + Vec2::splat(4.0);
+
+    let frame = scene.update(
+        Vec2::new(400.0, 300.0),
+        UiInput {
+            pointer: Some(PointerState {
+                position,
+                pressed: true,
+                released: false,
+            }),
+            pointer_pressed: true,
+            ..UiInput::default()
+        },
+    );
+
+    assert_eq!(
+        frame.actions,
+        vec![UiAction::new(popover_id, UiActionKind::Closed)]
+    );
+    assert!(
+        !frame
+            .actions
+            .iter()
+            .any(|action| action.source == button_id)
+    );
+}
+
+#[test]
+fn tab_navigation_wraps_and_pointer_focus_stays_invisible() {
+    let mut root = Panel::new();
+    let first = root.push(Button::new("First"));
+    let second = root.push(Button::new("Second"));
+    let mut scene = UiScene::new(root);
+    scene.update(Vec2::new(240.0, 160.0), UiInput::default());
+
+    scene.request_focus_next();
+    scene.update(Vec2::new(240.0, 160.0), UiInput::default());
+    assert_eq!(scene.focused_widget(), Some(first));
+    assert!(scene.is_focus_visible());
+    let first_button = scene
+        .widget(first)
+        .and_then(|widget| widget.as_any().downcast_ref::<Button>())
+        .unwrap();
+    assert!(first_button.is_focused());
+    assert!(first_button.is_focus_visible());
+
+    scene.request_focus_previous();
+    scene.update(Vec2::new(240.0, 160.0), UiInput::default());
+    assert_eq!(scene.focused_widget(), Some(second));
+
+    let first_bounds = scene.widget(first).unwrap().bounds();
+    let pointer_position = Vec2::new(
+        (first_bounds.min.x + first_bounds.max.x) * 0.5,
+        (first_bounds.min.y + first_bounds.max.y) * 0.5,
+    );
+    scene.update(
+        Vec2::new(240.0, 160.0),
+        UiInput {
+            pointer: Some(PointerState {
+                position: pointer_position,
+                pressed: true,
+                released: false,
+            }),
+            pointer_pressed: true,
+            ..UiInput::default()
+        },
+    );
+    assert_eq!(scene.focused_widget(), Some(first));
+    assert!(!scene.is_focus_visible());
+    let first_button = scene
+        .widget(first)
+        .and_then(|widget| widget.as_any().downcast_ref::<Button>())
+        .unwrap();
+    assert!(first_button.is_focused());
+    assert!(!first_button.is_focus_visible());
+}
+
+#[test]
+fn modal_focus_scope_traps_navigation_and_restores_previous_focus() {
+    let mut root = Panel::new();
+    let outside = root.push(Button::new("Outside"));
+
+    let mut modal_content = VBox::new();
+    modal_content.set_spacing(8.0);
+    let first_inside = modal_content.push(Button::new("First inside"));
+    let second_inside = modal_content.push(Button::new("Second inside"));
+    let mut modal = Modal::new(Box::new(modal_content));
+    modal.set_visible(false);
+    let modal_id = root.push(modal);
+
+    let mut scene = UiScene::new(root);
+    scene.update(Vec2::new(320.0, 240.0), UiInput::default());
+    scene.request_focus(outside);
+    scene.update(Vec2::new(320.0, 240.0), UiInput::default());
+    assert_eq!(scene.focused_widget(), Some(outside));
+
+    scene
+        .widget_mut(modal_id)
+        .and_then(|widget| widget.as_any_mut().downcast_mut::<Modal>())
+        .unwrap()
+        .set_visible(true);
+    scene.update(Vec2::new(320.0, 240.0), UiInput::default());
+    assert_eq!(scene.focused_widget(), Some(first_inside));
+
+    scene.request_focus_next();
+    scene.update(Vec2::new(320.0, 240.0), UiInput::default());
+    assert_eq!(scene.focused_widget(), Some(second_inside));
+
+    scene.request_focus_previous();
+    scene.update(Vec2::new(320.0, 240.0), UiInput::default());
+    assert_eq!(scene.focused_widget(), Some(first_inside));
+
+    scene.request_focus(outside);
+    scene.update(Vec2::new(320.0, 240.0), UiInput::default());
+    assert_eq!(scene.focused_widget(), Some(first_inside));
+
+    let dismissed = scene.update(
+        Vec2::new(320.0, 240.0),
+        UiInput {
+            cancel: true,
+            ..UiInput::default()
+        },
+    );
+    assert_eq!(
+        dismissed.actions,
+        vec![UiAction::new(modal_id, UiActionKind::Dismissed)]
+    );
+    assert_eq!(scene.focused_widget(), Some(outside));
+    assert!(!scene.is_focus_visible());
+}
+
+#[test]
+fn pointer_focused_text_input_edits_without_showing_keyboard_focus() {
+    let mut root = Panel::new();
+    let input_id = root.push(TextInput::new());
+    let mut scene = UiScene::new(root);
+    scene.update(Vec2::new(240.0, 100.0), UiInput::default());
+    let bounds = scene.widget(input_id).unwrap().bounds();
+    let position = Vec2::new(
+        (bounds.min.x + bounds.max.x) * 0.5,
+        (bounds.min.y + bounds.max.y) * 0.5,
+    );
+
+    scene.update(
+        Vec2::new(240.0, 100.0),
+        UiInput {
+            pointer: Some(PointerState {
+                position,
+                pressed: true,
+                released: false,
+            }),
+            pointer_pressed: true,
+            ..UiInput::default()
+        },
+    );
+    scene.update(
+        Vec2::new(240.0, 100.0),
+        UiInput {
+            text_edit: Some(TextEditState {
+                insert: Some("abc".into()),
+                ..TextEditState::default()
+            }),
+            ..UiInput::default()
+        },
+    );
+
+    let input = scene
+        .widget(input_id)
+        .and_then(|widget| widget.as_any().downcast_ref::<TextInput>())
+        .unwrap();
+    assert_eq!(input.text(), "abc");
+    assert!(input.is_focused());
+    assert!(!input.is_focus_visible());
+}
+
+#[test]
+fn pointer_down_event_captures_target_and_bubbles() {
+    let mut root = Panel::new();
+    let leaf = TestLeaf::default();
+    let leaf_id = leaf.id();
+    root.add_child(Box::new(leaf));
+    let root_id = root.id();
+
+    let mut scene = UiScene::new(root);
+    let frame = scene.update(
+        Vec2::new(200.0, 200.0),
+        UiInput {
+            pointer: Some(PointerState {
+                position: Vec2::new(20.0, 20.0),
+                pressed: true,
+                released: false,
+            }),
+            pointer_pressed: true,
+            secondary_pointer_pressed: false,
+            secondary_pointer_released: false,
+            activate: false,
+            cancel: false,
+            text_edit: None,
+            scroll_delta: Vec2::ZERO,
+            delta_seconds: 0.0,
+            modifiers: UiModifiers::default(),
+            window_focused: None,
+        },
+    );
+
+    let phases = frame
+        .ui_events
+        .iter()
+        .filter(|record| {
+            matches!(
+                record.event.kind,
+                UiEventKind::Pointer(PointerEvent {
+                    kind: PointerEventKind::Down,
+                    ..
+                })
+            )
+        })
+        .map(|record| (record.phase, record.widget))
+        .collect::<Vec<_>>();
+
+    assert_eq!(phases.len(), 3);
+    assert_eq!(phases[0], (UiEventPhase::Capture, root_id));
+    assert_eq!(phases[1], (UiEventPhase::Target, leaf_id));
+    assert_eq!(phases[2], (UiEventPhase::Bubble, root_id));
+}
+
+#[test]
+fn capture_stop_prevents_target_and_bubble() {
+    let mut root = Panel::new();
+    let root_id = root.id();
+    let mut interceptor = Interceptor::new(Some(UiEventPhase::Capture));
+    let leaf_id = interceptor.push_child(Box::new(TestLeaf::default()));
+    let interceptor_id = interceptor.id();
+    root.add_child(Box::new(interceptor));
+
+    let mut scene = UiScene::new(root);
+    let frame = scene.update(
+        Vec2::new(200.0, 200.0),
+        UiInput {
+            pointer: Some(PointerState {
+                position: Vec2::new(20.0, 20.0),
+                pressed: true,
+                released: false,
+            }),
+            pointer_pressed: true,
+            secondary_pointer_pressed: false,
+            secondary_pointer_released: false,
+            activate: false,
+            cancel: false,
+            text_edit: None,
+            scroll_delta: Vec2::ZERO,
+            delta_seconds: 0.0,
+            modifiers: UiModifiers::default(),
+            window_focused: None,
+        },
+    );
+
+    let down_events: Vec<_> = frame
+        .ui_events
+        .iter()
+        .filter(|record| {
+            matches!(
+                record.event.kind,
+                UiEventKind::Pointer(PointerEvent {
+                    kind: PointerEventKind::Down,
+                    ..
+                })
+            )
+        })
+        .collect();
+    assert_eq!(down_events.len(), 2);
+    assert_eq!(down_events[0].phase, UiEventPhase::Capture);
+    assert_eq!(down_events[0].widget, root_id);
+    assert_eq!(down_events[1].phase, UiEventPhase::Capture);
+    assert_eq!(down_events[1].widget, interceptor_id);
+    assert!(down_events[1].propagation_stopped);
+    assert_eq!(down_events[1].event.target, leaf_id);
+}
+
+#[test]
+fn bubble_stop_prevents_ancestors_from_receiving_event() {
+    let mut root = Panel::new();
+    let root_id = root.id();
+    let mut interceptor = Interceptor::new(Some(UiEventPhase::Bubble));
+    let leaf_id = interceptor.push_child(Box::new(TestLeaf::default()));
+    let interceptor_id = interceptor.id();
+    root.add_child(Box::new(interceptor));
+
+    let mut scene = UiScene::new(root);
+    let frame = scene.update(
+        Vec2::new(200.0, 200.0),
+        UiInput {
+            pointer: Some(PointerState {
+                position: Vec2::new(20.0, 20.0),
+                pressed: true,
+                released: false,
+            }),
+            pointer_pressed: true,
+            secondary_pointer_pressed: false,
+            secondary_pointer_released: false,
+            activate: false,
+            cancel: false,
+            text_edit: None,
+            scroll_delta: Vec2::ZERO,
+            delta_seconds: 0.0,
+            modifiers: UiModifiers::default(),
+            window_focused: None,
+        },
+    );
+
+    let down_events = frame
+        .ui_events
+        .iter()
+        .filter(|record| {
+            matches!(
+                record.event.kind,
+                UiEventKind::Pointer(PointerEvent {
+                    kind: PointerEventKind::Down,
+                    ..
+                })
+            )
+        })
+        .collect::<Vec<_>>();
+    // Expect capture at root, target at leaf, bubble at interceptor only
+    assert_eq!(down_events.len(), 4);
+    assert_eq!(down_events[0].phase, UiEventPhase::Capture);
+    assert_eq!(down_events[0].widget, root_id);
+    assert_eq!(down_events[1].phase, UiEventPhase::Capture);
+    assert_eq!(down_events[1].widget, interceptor_id);
+    assert_eq!(down_events[2].phase, UiEventPhase::Target);
+    assert_eq!(down_events[2].widget, leaf_id);
+    assert_eq!(down_events[3].phase, UiEventPhase::Bubble);
+    assert_eq!(down_events[3].widget, interceptor_id);
+    assert!(down_events[3].propagation_stopped);
+}
+
+#[test]
+fn pointer_capture_keeps_drag_target_until_release() {
+    let mut root = Panel::new();
+    let leaf = TestLeaf::default();
+    let leaf_id = leaf.id();
+    root.add_child(Box::new(leaf));
+    let mut scene = UiScene::new(root);
+
+    scene.update(
+        Vec2::new(200.0, 200.0),
+        UiInput {
+            pointer: Some(PointerState {
+                position: Vec2::new(20.0, 20.0),
+                pressed: true,
+                released: false,
+            }),
+            pointer_pressed: true,
+            ..Default::default()
+        },
+    );
+    let moved = scene.update(
+        Vec2::new(200.0, 200.0),
+        UiInput {
+            pointer: Some(PointerState {
+                position: Vec2::new(180.0, 180.0),
+                pressed: true,
+                released: false,
+            }),
+            ..Default::default()
+        },
+    );
+    assert!(moved.ui_events.iter().any(|record| {
+        record.event.target == leaf_id
+            && matches!(
+                record.event.kind,
+                UiEventKind::Pointer(PointerEvent {
+                    kind: PointerEventKind::Move,
+                    ..
+                })
+            )
+    }));
+
+    let released = scene.update(
+        Vec2::new(200.0, 200.0),
+        UiInput {
+            pointer: Some(PointerState {
+                position: Vec2::new(180.0, 180.0),
+                pressed: false,
+                released: true,
+            }),
+            ..Default::default()
+        },
+    );
+    assert!(released.ui_events.iter().any(|record| {
+        record.event.target == leaf_id
+            && matches!(
+                record.event.kind,
+                UiEventKind::Pointer(PointerEvent {
+                    kind: PointerEventKind::Up,
+                    ..
+                })
+            )
+    }));
+}
+
+#[test]
+fn wheel_scrolls_the_panel_below_the_pointer() {
+    let mut root = Panel::new();
+    for index in 0..20 {
+        root.push(crate::widgets::Label::new(format!("row {index}")));
+    }
+    let mut scene = UiScene::new(root);
+    scene.update(Vec2::new(160.0, 100.0), UiInput::default());
+    assert_eq!(
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<Panel>()
+            .unwrap()
+            .vertical_scroll_offset(),
+        0.0
+    );
+
+    scene.update(
+        Vec2::new(160.0, 100.0),
+        UiInput {
+            pointer: Some(PointerState {
+                position: Vec2::new(20.0, 20.0),
+                pressed: false,
+                released: false,
+            }),
+            scroll_delta: Vec2::new(0.0, 48.0),
+            ..Default::default()
+        },
+    );
+    assert!(
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<Panel>()
+            .unwrap()
+            .vertical_scroll_offset()
+            > 0.0
+    );
+}
+
+#[test]
+fn wheel_scrolls_a_scroll_view_inside_a_custom_container() {
+    let mut content = SizeBox::new().with_child(crate::widgets::Label::new("tall content"));
+    content.set_height(Some(640.0));
+    let scroll = ScrollView::with_content(Box::new(content));
+    let scroll_id = scroll.id();
+    let custom = CountingContainer::new(Box::new(scroll), Rc::new(Cell::new(0)));
+    let mut viewport = SizeBox::new().with_child(custom);
+    viewport.set_width(Some(160.0));
+    viewport.set_height(Some(100.0));
+    let mut root = Panel::new();
+    root.push(viewport);
+    let mut scene = UiScene::new(root);
+
+    scene.update(Vec2::new(160.0, 100.0), UiInput::default());
+    let scroll = scene
+        .widget(scroll_id)
+        .and_then(|widget| widget.as_any().downcast_ref::<ScrollView>())
+        .unwrap();
+    assert!(scroll.vertical_scroll_range() > 0.0);
+    assert_eq!(scroll.scroll_offset().y, 0.0);
+
+    scene.update(
+        Vec2::new(160.0, 100.0),
+        UiInput {
+            pointer: Some(PointerState {
+                position: Vec2::new(20.0, 20.0),
+                pressed: false,
+                released: false,
+            }),
+            scroll_delta: Vec2::new(0.0, 48.0),
+            ..Default::default()
+        },
+    );
+
+    let scroll = scene
+        .widget(scroll_id)
+        .and_then(|widget| widget.as_any().downcast_ref::<ScrollView>())
+        .unwrap();
+    assert!(scroll.scroll_offset().y > 0.0);
+}
+
+#[test]
+fn button_hover_motion_requests_frames_until_it_finishes() {
+    let mut root = Panel::new();
+    root.push(Button::new("Hover"));
+    let mut scene = UiScene::new(root);
+    scene.update(Vec2::new(200.0, 100.0), UiInput::default());
+
+    let hovering = |delta_seconds| UiInput {
+        pointer: Some(PointerState {
+            position: Vec2::new(20.0, 20.0),
+            ..Default::default()
+        }),
+        delta_seconds,
+        ..Default::default()
+    };
+
+    let entered = scene.update(Vec2::new(200.0, 100.0), hovering(0.016));
+    assert!(entered.animations_active);
+    assert!(entered.mesh_changed);
+
+    let settled = scene.update(Vec2::new(200.0, 100.0), hovering(0.2));
+    assert!(!settled.animations_active);
+    assert!(settled.mesh_changed);
+    assert!(settled.timings.tree_nodes_visited < entered.timings.tree_nodes_visited);
+    assert_eq!(settled.timings.widgets_advanced, 1);
+
+    let idle = scene.update(Vec2::new(200.0, 100.0), hovering(0.016));
+    assert!(!idle.animations_active);
+    assert!(!idle.mesh_changed);
+}
+
+#[test]
+fn paint_only_hover_motion_does_not_repeat_layout() {
+    let layout_count = Rc::new(Cell::new(0));
+    let mut root = Panel::new();
+    root.add_child(Box::new(CountingContainer::new(
+        Box::new(Button::new("Hover")),
+        Rc::clone(&layout_count),
+    )));
+    let mut scene = UiScene::new(root);
+
+    scene.update(Vec2::new(200.0, 100.0), UiInput::default());
+    assert_eq!(layout_count.get(), 1);
+
+    let frame = scene.update(
+        Vec2::new(200.0, 100.0),
+        UiInput {
+            pointer: Some(PointerState {
+                position: Vec2::new(20.0, 20.0),
+                ..Default::default()
+            }),
+            delta_seconds: 0.016,
+            ..Default::default()
+        },
+    );
+
+    assert!(frame.animations_active);
+    assert!(frame.mesh_changed);
+    assert_eq!(layout_count.get(), 1);
+}
+
+#[test]
+fn portal_animation_reuses_the_static_scene_mesh() {
+    let mut root = Panel::new();
+    root.push(Button::new("Static background"));
+    let drawer = Drawer::new(Box::new(Button::new("Animated portal")));
+    let drawer_id = drawer.id();
+    root.push(drawer);
+    let mut scene = UiScene::new(root);
+    let size = Vec2::new(640.0, 360.0);
+    scene.update(size, UiInput::default());
+
+    scene
+        .widget_mut(drawer_id)
+        .and_then(|widget| widget.as_any_mut().downcast_mut::<Drawer>())
+        .expect("drawer")
+        .set_open(true);
+    let first = scene.update(
+        size,
+        UiInput {
+            delta_seconds: 1.0 / 60.0,
+            ..UiInput::default()
+        },
+    );
+    assert!(first.mesh_changed);
+    assert!(!first.timings.base_mesh_reused);
+
+    let next = scene.update(
+        size,
+        UiInput {
+            delta_seconds: 1.0 / 60.0,
+            ..UiInput::default()
+        },
+    );
+    assert!(next.mesh_changed);
+    assert!(next.timings.base_mesh_reused);
+}
+
+#[test]
+fn composite_protocol_reaches_retainer_and_scroll_children() {
+    let button = Button::new("Nested");
+    let button_id = button.id();
+    let scroll = ScrollView::with_content(Box::new(button));
+    let retainer = RetainerPanel::new(Box::new(scroll));
+    let mut root = Panel::new();
+    root.add_child(Box::new(retainer));
+    let mut scene = UiScene::new(root);
+
+    scene.update(Vec2::new(240.0, 140.0), UiInput::default());
+    assert!(scene.widget(button_id).is_some());
+
+    let frame = scene.update(
+        Vec2::new(240.0, 140.0),
+        UiInput {
+            pointer: Some(PointerState {
+                position: Vec2::new(24.0, 24.0),
+                pressed: true,
+                released: false,
+            }),
+            pointer_pressed: true,
+            ..Default::default()
+        },
+    );
+
+    assert_eq!(
+        frame
+            .actions
+            .iter()
+            .filter(|action| action.source == button_id)
+            .collect::<Vec<_>>(),
+        vec![&UiAction::new(button_id, UiActionKind::Pressed)]
+    );
+    assert!(
+        frame
+            .ui_events
+            .iter()
+            .any(|record| { record.widget == button_id && record.phase == UiEventPhase::Target })
+    );
+}
+
+#[test]
+fn widget_index_rejects_duplicate_ids_instead_of_routing_ambiguously() {
+    let first = TestLeaf::new();
+    let duplicate_id = first.id;
+    let mut second = TestLeaf::new();
+    second.id = duplicate_id;
+    let mut root = Panel::new();
+    root.add_child(Box::new(first));
+    root.add_child(Box::new(second));
+    let mut scene = UiScene::new(root);
+
+    scene.render(Vec2::new(240.0, 140.0));
+
+    assert!(scene.duplicate_widget_ids().any(|id| id == duplicate_id));
+    assert_eq!(scene.with_widget(duplicate_id, Widget::id), None);
+}
+
+#[test]
+fn structure_preserving_widget_mutation_reuses_the_widget_index() {
+    let label = Label::new("before");
+    let label_id = label.id();
+    let mut root = Panel::new();
+    root.add_child(Box::new(label));
+    let mut scene = UiScene::new(root);
+    scene.render(Vec2::new(240.0, 140.0));
+
+    assert!(!scene.widget_index_dirty);
+    scene.with_widget_mut_preserving_structure(label_id, |widget| {
+        widget
+            .as_any_mut()
+            .downcast_mut::<Label>()
+            .expect("label ID must still resolve")
+            .set_text("after");
+    });
+
+    assert!(!scene.widget_index_dirty);
+    scene.render(Vec2::new(240.0, 140.0));
+    assert_eq!(
+        scene.with_widget(label_id, |widget| {
+            widget
+                .as_any()
+                .downcast_ref::<Label>()
+                .expect("label type must remain stable")
+                .text()
+                .to_owned()
+        }),
+        Some("after".to_owned())
+    );
+}
+
+#[test]
+fn retainer_continuous_modes_keep_the_frame_scheduler_awake() {
+    let mut retainer = RetainerPanel::new(Box::new(TestLeaf::default()));
+    retainer.set_update_mode(crate::widgets::RetainerUpdateMode::Always);
+    let mut root = Panel::new();
+    root.add_child(Box::new(retainer));
+    let mut scene = UiScene::new(root);
+
+    scene.update(Vec2::new(160.0, 100.0), UiInput::default());
+    let next = scene.update(Vec2::new(160.0, 100.0), UiInput::default());
+
+    assert!(next.animations_active);
+    assert!(next.mesh_changed);
+}
+
+#[test]
+fn runtime_theme_switch_updates_managed_widgets_only() {
+    let managed = Button::new("Managed");
+    let managed_id = managed.id();
+    let mut custom_style = ButtonStyle::default();
+    custom_style.normal.background = Color32::from_rgb(255, 0, 255);
+    let custom = Button::new("Custom").with_style(custom_style);
+    let custom_id = custom.id();
+    let mut root = Panel::new();
+    root.add_child(Box::new(managed));
+    root.add_child(Box::new(custom));
+    let mut scene = UiScene::new(root);
+
+    let light = Theme::light().with_reduced_motion(true);
+    scene.set_theme(light).unwrap();
+
+    let managed = scene
+        .widget(managed_id)
+        .unwrap()
+        .as_any()
+        .downcast_ref::<Button>()
+        .unwrap();
+    let custom = scene
+        .widget(custom_id)
+        .unwrap()
+        .as_any()
+        .downcast_ref::<Button>()
+        .unwrap();
+    assert_eq!(managed.style().normal.background, light.palette.surface);
+    assert_eq!(
+        custom.style().normal.background,
+        Color32::from_rgb(255, 0, 255)
+    );
+    assert_eq!(scene.theme().mode, ThemeMode::Light);
+    assert!(scene.motion_theme().reduced_motion);
+}
+
+#[test]
+fn runtime_theme_switch_reaches_hidden_and_inactive_descendants_once() {
+    let hidden_button = Button::new("Hidden");
+    let hidden_button_id = hidden_button.id();
+    let mut modal = Modal::new(Box::new(hidden_button));
+    modal.set_visible(false);
+
+    let active_button = Button::new("Active");
+    let inactive_button = Button::new("Inactive");
+    let inactive_button_id = inactive_button.id();
+    let mut tabs = TabView::new();
+    tabs.push_page(TabPage::with_widget("Active", Box::new(active_button)));
+    tabs.push_page(TabPage::with_widget("Inactive", Box::new(inactive_button)));
+
+    let mut root = Panel::new();
+    root.add_child(Box::new(modal));
+    root.add_child(Box::new(tabs));
+    let mut scene = UiScene::new(root);
+    let light = Theme::light();
+    scene.set_theme(light).unwrap();
+
+    for id in [hidden_button_id, inactive_button_id] {
+        let button = scene
+            .widget(id)
+            .and_then(|widget| widget.as_any().downcast_ref::<Button>())
+            .expect("all retained descendants stay indexed and themed");
+        assert_eq!(button.style().normal.background, light.palette.surface);
+    }
+}
+
+#[test]
+fn semantics_tree_uses_scene_visibility_enabled_and_focus_state() {
+    let button = Button::new("Run");
+    let button_id = button.id();
+    let mut hidden_modal = Modal::new(Box::new(Button::new("Hidden action")));
+    let hidden_modal_id = hidden_modal.id();
+    hidden_modal.set_visible(false);
+    let mut root = Panel::new();
+    root.add_child(Box::new(button));
+    root.add_child(Box::new(hidden_modal));
+    let mut scene = UiScene::new(root);
+    scene.render(Vec2::new(320.0, 180.0));
+    scene.request_focus(button_id);
+    scene.update(Vec2::new(320.0, 180.0), UiInput::default());
+
+    let tree = scene.semantics_tree().expect("visible root semantics");
+    let button = tree.find(button_id).expect("button semantics");
+    assert_eq!(button.semantics.role, crate::widgets::SemanticsRole::Button);
+    assert_eq!(button.semantics.label.as_deref(), Some("Run"));
+    assert!(button.enabled);
+    assert!(button.focused);
+    assert!(tree.find(hidden_modal_id).is_none());
+}
+
+#[test]
+fn modal_overlay_is_arranged_against_the_scene_viewport_not_its_parent_stage() {
+    let modal = Modal::new(Box::new(Button::new("Confirm")));
+    let modal_id = modal.id();
+    let mut local_stage = SizeBox::new().with_child(modal);
+    local_stage.set_width(Some(180.0));
+    local_stage.set_height(Some(90.0));
+    let mut root = Panel::new();
+    root.add_child(Box::new(local_stage));
+    let mut scene = UiScene::new(root);
+    let viewport = Vec2::new(640.0, 360.0);
+
+    scene.render(viewport);
+
+    let bounds = scene
+        .with_widget(modal_id, Widget::bounds)
+        .expect("visible modal remains in the scene index");
+    assert_eq!(bounds, Rect::from_min_max(Vec2::ZERO, viewport));
+    assert_eq!(scene.overlay_manager().entries().len(), 1);
+    assert_eq!(scene.overlay_manager().entries()[0].bounds, bounds);
+}
+
+#[test]
+fn window_focus_suspends_visual_semantic_and_ime_focus_without_losing_target() {
+    let input = TextInput::new();
+    let input_id = input.id();
+    let mut root = Panel::new();
+    root.add_child(Box::new(input));
+    let mut scene = UiScene::new(root);
+    scene.request_focus_next();
+    let active = scene.update(Vec2::new(320.0, 180.0), UiInput::default());
+
+    assert_eq!(scene.focused_widget(), Some(input_id));
+    assert!(scene.is_focus_visible());
+    assert!(active.ime_position.is_some());
+
+    let inactive = scene.update(
+        Vec2::new(320.0, 180.0),
+        UiInput {
+            window_focused: Some(false),
+            ..UiInput::default()
+        },
+    );
+    assert_eq!(scene.focused_widget(), Some(input_id));
+    assert!(!scene.is_window_focused());
+    assert!(!scene.is_focus_visible());
+    assert!(inactive.ime_position.is_none());
+    assert!(
+        !scene
+            .semantics_tree()
+            .unwrap()
+            .find(input_id)
+            .unwrap()
+            .focused
+    );
+
+    let restored = scene.update(
+        Vec2::new(320.0, 180.0),
+        UiInput {
+            window_focused: Some(true),
+            ..UiInput::default()
+        },
+    );
+    assert!(scene.is_focus_visible());
+    assert!(restored.ime_position.is_some());
+}
+
+#[test]
+fn open_dropdown_overlay_blocks_hover_dropdown_below_it() {
+    let mut first = Dropdown::new("一级菜单");
+    first.push(MenuEntry::item("one", "菜单项一")).unwrap();
+    first.push(MenuEntry::item("two", "菜单项二")).unwrap();
+    first.set_open(true);
+    let first_id = first.id();
+
+    let mut below = Dropdown::new("下方菜单");
+    below.set_trigger(DropdownTrigger::Hover);
+    below.style_mut().text_color = Color32::from_rgb(255, 0, 0);
+    let below_id = below.id();
+
+    let mut root = Panel::new();
+    root.set_padding(0.0);
+    root.set_spacing(0.0);
+    root.add_child(Box::new(first));
+    root.add_child(Box::new(below));
+    let mut scene = UiScene::new(root);
+    let initial = scene.render(Vec2::new(320.0, 240.0));
+    let popup = scene
+        .widget(first_id)
+        .and_then(|widget| widget.as_any().downcast_ref::<Dropdown>())
+        .and_then(Dropdown::popup_bounds)
+        .unwrap();
+    let below_bounds = scene.widget(below_id).unwrap().bounds();
+    let overlap = Vec2::new(
+        popup.min.x + 12.0,
+        (popup.min.y.max(below_bounds.min.y) + popup.max.y.min(below_bounds.max.y)) * 0.5,
+    );
+    assert!(rect_contains(popup, overlap));
+    assert!(rect_contains(below_bounds, overlap));
+    let red_glyph = initial
+        .glyphs
+        .iter()
+        .position(|glyph| glyph.color == Color32::from_rgb(255, 0, 0))
+        .expect("lower dropdown label is retained");
+    let red_paint = initial
+        .draw_ranges()
+        .iter()
+        .position(|range| {
+            range.kind == math::UiDrawKind::Glyph
+                && (red_glyph as u32) >= range.start
+                && (red_glyph as u32) < range.start + range.count
+        })
+        .expect("lower label participates in ordered painting");
+    assert!(
+        initial.draw_ranges()[red_paint + 1..]
+            .iter()
+            .any(|range| range.kind == math::UiDrawKind::Geometry),
+        "popup geometry must paint after the lower label"
+    );
+
+    scene.update(
+        Vec2::new(320.0, 240.0),
+        UiInput {
+            pointer: Some(PointerState {
+                position: overlap,
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    );
+
+    let below = scene
+        .widget(below_id)
+        .and_then(|widget| widget.as_any().downcast_ref::<Dropdown>())
+        .unwrap();
+    assert!(!below.is_open());
+}
+
+#[test]
+fn dropdown_popup_selects_an_item_without_reflowing_later_siblings() {
+    let mut dropdown = Dropdown::new("Actions");
+    dropdown.push(MenuEntry::item("copy", "Copy")).unwrap();
+    dropdown.push(MenuEntry::item("delete", "Delete")).unwrap();
+    let dropdown_id = dropdown.id();
+
+    let mut root = Panel::new();
+    root.set_padding(0.0);
+    root.set_spacing(8.0);
+    root.add_child(Box::new(dropdown));
+    let sibling_id = root.push(Button::new("Later sibling"));
+    let mut scene = UiScene::new(root);
+    let size = Vec2::new(320.0, 240.0);
+    scene.update(size, UiInput::default());
+    let sibling_before = scene.widget(sibling_id).unwrap().bounds();
+
+    let trigger = scene.widget(dropdown_id).unwrap().bounds();
+    let trigger_position = (trigger.min + trigger.max) * 0.5;
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: trigger_position,
+                pressed: true,
+                released: false,
+            }),
+            pointer_pressed: true,
+            ..UiInput::default()
+        },
+    );
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: trigger_position,
+                pressed: false,
+                released: true,
+            }),
+            ..UiInput::default()
+        },
+    );
+
+    let popup = scene
+        .widget(dropdown_id)
+        .and_then(|widget| widget.as_any().downcast_ref::<Dropdown>())
+        .and_then(Dropdown::popup_bounds)
+        .expect("dropdown opens into an overlay");
+    assert_eq!(scene.widget(sibling_id).unwrap().bounds(), sibling_before);
+
+    let item_position = Vec2::new(popup.min.x + 16.0, popup.min.y + 16.0);
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: item_position,
+                pressed: true,
+                released: false,
+            }),
+            pointer_pressed: true,
+            ..UiInput::default()
+        },
+    );
+    let selected = scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: item_position,
+                pressed: false,
+                released: true,
+            }),
+            ..UiInput::default()
+        },
+    );
+
+    assert!(selected.actions.iter().any(|action| {
+        action.source == dropdown_id
+            && action.kind == UiActionKind::Activated
+            && action.value == UiActionValue::Text("copy".to_owned())
+    }));
+    assert!(
+        scene
+            .widget(dropdown_id)
+            .and_then(|widget| widget.as_any().downcast_ref::<Dropdown>())
+            .is_some_and(|dropdown| !dropdown.is_open())
+    );
+}
+
+#[test]
+fn stationary_pointer_frame_retains_the_splitter_cursor() {
+    let mut dock = DockPanel::new();
+    dock.style_mut().padding = Vec2::ZERO;
+    dock.set_left(DockItem::new(Label::new("Explorer"), DockSize::Pixels(100.0)).resizable(true));
+    dock.set_center(Label::new("Editor"));
+    let mut scene = UiScene::new(dock);
+    let size = Vec2::new(400.0, 240.0);
+    scene.update(size, UiInput::default());
+    let position = Vec2::new(101.0, 120.0);
+
+    let entered = scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position,
+                ..Default::default()
+            }),
+            ..UiInput::default()
+        },
+    );
+    assert_eq!(entered.cursor_icon, Some(CursorIcon::EwResize));
+
+    let stationary = scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position,
+                ..Default::default()
+            }),
+            delta_seconds: 1.0 / 60.0,
+            ..UiInput::default()
+        },
+    );
+    assert_eq!(stationary.cursor_icon, None);
+
+    let left = scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: Vec2::new(40.0, 120.0),
+                ..Default::default()
+            }),
+            ..UiInput::default()
+        },
+    );
+    assert_eq!(left.cursor_icon, Some(CursorIcon::Default));
+}
+
+struct TestLeaf {
+    id: WidgetId,
+    bounds: Rect,
+}
+
+impl TestLeaf {
+    fn new() -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+        }
+    }
+}
+
+impl Widget for TestLeaf {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    fn preferred_size(&self) -> Vec2 {
+        Vec2::new(40.0, 40.0)
+    }
+
+    fn layout(&mut self, origin: Vec2, _max_size: Vec2) {
+        self.bounds = Rect::from_min_max(origin, Vec2::new(origin.x + 40.0, origin.y + 40.0));
+    }
+
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+
+    fn render(&self, _renderer: &mut Renderer) {}
+
+    fn is_dirty(&self) -> bool {
+        false
+    }
+
+    fn mark_clean(&mut self) {}
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+impl Default for TestLeaf {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+struct ProtocolLeaf(TestLeaf);
+
+impl Widget for ProtocolLeaf {
+    fn id(&self) -> WidgetId {
+        self.0.id()
+    }
+
+    fn preferred_size(&self) -> Vec2 {
+        self.0.preferred_size()
+    }
+
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        self.0.layout(origin, max_size);
+    }
+
+    fn bounds(&self) -> Rect {
+        self.0.bounds()
+    }
+
+    fn render(&self, renderer: &mut Renderer) {
+        self.0.render(renderer);
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.0.is_dirty()
+    }
+
+    fn mark_clean(&mut self) {
+        self.0.mark_clean();
+    }
+
+    fn apply_event_state(
+        &mut self,
+        interaction: EventState,
+        _delta_seconds: f32,
+        _motion_theme: MotionTheme,
+    ) -> super::super::widget::WidgetUpdate {
+        if interaction.pointer.is_some_and(|pointer| pointer.pressed) {
+            super::super::widget::WidgetUpdate::default()
+                .with_action(UiAction::new(self.id(), UiActionKind::Custom))
+        } else {
+            super::super::widget::WidgetUpdate::default()
+        }
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+#[test]
+fn custom_widget_emits_actions_without_scene_type_registration() {
+    let leaf = ProtocolLeaf(TestLeaf::new());
+    let leaf_id = leaf.id();
+    let mut root = Panel::new();
+    root.push(leaf);
+    let mut scene = UiScene::new(root);
+    scene.update(Vec2::new(120.0, 80.0), UiInput::default());
+
+    let frame = scene.update(
+        Vec2::new(120.0, 80.0),
+        UiInput {
+            pointer: Some(PointerState {
+                position: Vec2::new(20.0, 20.0),
+                pressed: true,
+                released: false,
+            }),
+            pointer_pressed: true,
+            ..UiInput::default()
+        },
+    );
+
+    assert_eq!(
+        frame.actions,
+        vec![UiAction::new(leaf_id, UiActionKind::Custom)]
+    );
+}
+
+struct EventOutputProbe {
+    leaf: TestLeaf,
+    pointer_events: Rc<RefCell<Vec<PointerEventKind>>>,
+    layout_count: Rc<Cell<usize>>,
+}
+
+impl Widget for EventOutputProbe {
+    fn id(&self) -> WidgetId {
+        self.leaf.id()
+    }
+
+    fn preferred_size(&self) -> Vec2 {
+        self.leaf.preferred_size()
+    }
+
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        self.layout_count.set(self.layout_count.get() + 1);
+        self.leaf.layout(origin, max_size);
+    }
+
+    fn bounds(&self) -> Rect {
+        self.leaf.bounds()
+    }
+
+    fn render(&self, renderer: &mut Renderer) {
+        self.leaf.render(renderer);
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.leaf.is_dirty()
+    }
+
+    fn mark_clean(&mut self) {
+        self.leaf.mark_clean();
+    }
+
+    fn is_focusable(&self) -> bool {
+        true
+    }
+
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if ctx.phase() != UiEventPhase::Target {
+            return;
+        }
+        let UiEventKind::Pointer(pointer) = &event.kind else {
+            return;
+        };
+        self.pointer_events.borrow_mut().push(pointer.kind);
+        match pointer.kind {
+            PointerEventKind::Enter | PointerEventKind::Leave => ctx.request_paint(),
+            PointerEventKind::Down => {
+                ctx.emit_action_value(
+                    UiActionKind::Custom,
+                    UiActionValue::Text("pointer-down".into()),
+                );
+                ctx.request_focus();
+                ctx.capture_pointer();
+                ctx.request_layout();
+                ctx.set_cursor_icon(CursorIcon::Default);
+                ctx.set_clipboard_text("copied");
+            }
+            PointerEventKind::Move => ctx.request_paint(),
+            PointerEventKind::Up => ctx.release_pointer(),
+            PointerEventKind::Cancel => ctx.release_pointer(),
+        }
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+#[test]
+fn routed_event_outputs_drive_scene_services_and_pointer_capture() {
+    let pointer_events = Rc::new(RefCell::new(Vec::new()));
+    let layout_count = Rc::new(Cell::new(0));
+    let probe = EventOutputProbe {
+        leaf: TestLeaf::new(),
+        pointer_events: pointer_events.clone(),
+        layout_count: layout_count.clone(),
+    };
+    let probe_id = probe.id();
+    let mut root = Panel::new();
+    root.set_padding(0.0);
+    root.push(probe);
+    let mut scene = UiScene::new(root);
+    scene.update(Vec2::new(120.0, 80.0), UiInput::default());
+    assert_eq!(layout_count.get(), 1);
+
+    let down = scene.update(
+        Vec2::new(120.0, 80.0),
+        UiInput {
+            pointer: Some(PointerState {
+                position: Vec2::new(20.0, 20.0),
+                pressed: true,
+                released: false,
+            }),
+            pointer_pressed: true,
+            ..UiInput::default()
+        },
+    );
+    assert_eq!(scene.focused_widget(), Some(probe_id));
+    assert_eq!(down.cursor_icon, Some(CursorIcon::Default));
+    assert_eq!(down.clipboard_text.as_deref(), Some("copied"));
+    assert_eq!(layout_count.get(), 2);
+    assert_eq!(
+        down.actions,
+        vec![
+            UiAction::new(probe_id, UiActionKind::Custom)
+                .with_value(UiActionValue::Text("pointer-down".into()))
+        ]
+    );
+
+    let moved = scene.update(
+        Vec2::new(120.0, 80.0),
+        UiInput {
+            pointer: Some(PointerState {
+                position: Vec2::new(100.0, 70.0),
+                pressed: true,
+                released: false,
+            }),
+            ..UiInput::default()
+        },
+    );
+    assert!(moved.mesh_changed);
+
+    scene.update(
+        Vec2::new(120.0, 80.0),
+        UiInput {
+            pointer: Some(PointerState {
+                position: Vec2::new(100.0, 70.0),
+                pressed: false,
+                released: true,
+            }),
+            ..UiInput::default()
+        },
+    );
+    assert_eq!(
+        *pointer_events.borrow(),
+        vec![
+            PointerEventKind::Enter,
+            PointerEventKind::Down,
+            PointerEventKind::Leave,
+            PointerEventKind::Move,
+            PointerEventKind::Up,
+        ]
+    );
+    assert!(scene.pointer_capture.is_none());
+}
+
+#[test]
+fn missing_pointer_cancels_capture_before_clearing_the_path() {
+    let pointer_events = Rc::new(RefCell::new(Vec::new()));
+    let probe = EventOutputProbe {
+        leaf: TestLeaf::new(),
+        pointer_events: pointer_events.clone(),
+        layout_count: Rc::new(Cell::new(0)),
+    };
+    let mut root = Panel::new();
+    root.set_padding(0.0);
+    root.push(probe);
+    let mut scene = UiScene::new(root);
+    scene.update(Vec2::new(120.0, 80.0), UiInput::default());
+
+    scene.update(
+        Vec2::new(120.0, 80.0),
+        UiInput {
+            pointer: Some(PointerState {
+                position: Vec2::new(20.0, 20.0),
+                pressed: true,
+                released: false,
+            }),
+            pointer_pressed: true,
+            ..UiInput::default()
+        },
+    );
+    scene.update(Vec2::new(120.0, 80.0), UiInput::default());
+
+    assert!(pointer_events.borrow().contains(&PointerEventKind::Cancel));
+    assert!(scene.pointer_capture.is_none());
+}
+
+struct CountingContainer {
+    id: WidgetId,
+    child: WidgetRef,
+    bounds: Rect,
+    layout_count: Rc<Cell<usize>>,
+    dirty: bool,
+}
+
+impl CountingContainer {
+    fn new(child: WidgetRef, layout_count: Rc<Cell<usize>>) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            child,
+            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            layout_count,
+            dirty: true,
+        }
+    }
+}
+
+impl Widget for CountingContainer {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    fn preferred_size(&self) -> Vec2 {
+        self.child.preferred_size()
+    }
+
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        self.layout_count.set(self.layout_count.get() + 1);
+        self.bounds = Rect::from_min_max(origin, origin + max_size);
+        self.child.layout(origin, max_size);
+        self.dirty = false;
+    }
+
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+
+    fn render(&self, renderer: &mut Renderer) {
+        self.child.render(renderer);
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.dirty || self.child.is_dirty()
+    }
+
+    fn invalidation(&self) -> WidgetInvalidation {
+        if self.dirty {
+            WidgetInvalidation::Layout
+        } else {
+            WidgetInvalidation::Clean
+        }
+    }
+
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        self.child.mark_clean();
+    }
+
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        visitor(self.child.as_ref());
+    }
+
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        visitor(self.child.as_mut());
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+#[test]
+fn select_popup_uses_scene_overlay_hit_path() {
+    let mut select = Select::new(vec!["Desktop".into(), "Web".into()]);
+    select.set_open(true);
+    let id = select.id();
+    let mut root = Panel::new();
+    root.push(select);
+    let mut scene = UiScene::new(root);
+    scene.render(Vec2::new(320.0, 240.0));
+    let popup = scene
+        .widget(id)
+        .and_then(|widget| widget.as_any().downcast_ref::<Select>())
+        .and_then(Select::popup_bounds)
+        .unwrap();
+    let point = (popup.min + popup.max) * 0.5;
+    let path = blocking_overlay_path(scene.root(), point).unwrap();
+    assert!(path.contains(&id));
+    let outside_path = blocking_overlay_path(scene.root(), Vec2::new(300.0, 20.0)).unwrap();
+    assert!(outside_path.contains(&id));
+}
+
+#[test]
+fn color_picker_popup_uses_scene_overlay_hit_path() {
+    let mut picker = ColorPicker::new();
+    picker.set_open(true);
+    let id = picker.id();
+    let mut root = Panel::new();
+    root.push(picker);
+    let mut scene = UiScene::new(root);
+    scene.render(Vec2::new(420.0, 420.0));
+    let popup = scene
+        .widget(id)
+        .and_then(|widget| widget.as_any().downcast_ref::<ColorPicker>())
+        .and_then(ColorPicker::popup_bounds)
+        .unwrap();
+    let point = (popup.min + popup.max) * 0.5;
+    let path = blocking_overlay_path(scene.root(), point).unwrap();
+    assert!(path.contains(&id));
+    let outside_path = blocking_overlay_path(scene.root(), Vec2::new(400.0, 20.0)).unwrap();
+    assert!(outside_path.contains(&id));
+}
+
+#[test]
+fn portal_modal_retargets_pointer_to_child_over_a_later_flow_sibling() {
+    let confirm = Button::new("Confirm");
+    let confirm_id = confirm.id();
+    let modal = Modal::new(Box::new(confirm));
+    let modal_id = modal.id();
+    let mut cover = SizeBox::new();
+    cover.set_width(Some(320.0));
+    cover.set_height(Some(240.0));
+    let cover_id = cover.id();
+    let mut root = Panel::new();
+    root.set_padding(0.0);
+    root.set_spacing(0.0);
+    root.add_child(Box::new(modal));
+    root.add_child(Box::new(cover));
+    let mut scene = UiScene::new(root);
+    let size = Vec2::new(320.0, 240.0);
+    scene.render(size);
+    let confirm_bounds = scene.widget(confirm_id).unwrap().bounds();
+    let point = (confirm_bounds.min + confirm_bounds.max) * 0.5;
+
+    let normal_path = pointer_event_path(scene.root(), point);
+    assert_eq!(normal_path.last(), Some(&cover_id));
+    assert!(!normal_path.contains(&modal_id));
+    let overlay_path = blocking_overlay_path(scene.root(), point).unwrap();
+    assert!(overlay_path.contains(&modal_id));
+    assert_eq!(overlay_path.last(), Some(&confirm_id));
+
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: point,
+                pressed: true,
+                released: false,
+            }),
+            pointer_pressed: true,
+            ..UiInput::default()
+        },
+    );
+    let clicked = scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: point,
+                pressed: false,
+                released: true,
+            }),
+            ..UiInput::default()
+        },
+    );
+    assert!(
+        clicked.actions.iter().any(|action| {
+            action.source == confirm_id && action.kind == UiActionKind::Activated
+        })
+    );
+}
+
+#[test]
+fn semantic_input_events_follow_focus_path_with_lossless_payloads() {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let prepared_viewport = Rc::new(RefCell::new(None));
+    let probe = EventProbe::new(events.clone(), prepared_viewport.clone());
+    let probe_id = probe.id();
+    let mut root = Panel::new();
+    root.push(probe);
+    let mut scene = UiScene::new(root);
+    scene.request_focus(probe_id);
+
+    scene.update(
+        Vec2::new(320.0, 180.0),
+        UiInput {
+            activate: true,
+            text_edit: Some(TextEditState {
+                insert: Some("文".to_owned()),
+                backspace: 2,
+                select_all: true,
+                submit: true,
+                preedit: Some("拼".to_owned()),
+                preedit_cursor: Some((0, 1)),
+                paste: Some("贴".to_owned()),
+                ..TextEditState::default()
+            }),
+            modifiers: UiModifiers {
+                command: true,
+                ..UiModifiers::default()
+            },
+            ..UiInput::default()
+        },
+    );
+
+    let events = events.borrow();
+    assert!(events.iter().any(|event| matches!(
+        &event.kind,
+        UiEventKind::Focus(UiFocusEvent {
+            kind: UiFocusEventKind::In,
+            origin: FocusOrigin::Programmatic,
+        })
+    )));
+    assert!(events.iter().any(|event| matches!(
+        &event.kind,
+        UiEventKind::Key(UiKeyEvent {
+            key: UiKey::Enter,
+            repeat_count: 1,
+            modifiers: UiModifiers { command: true, .. },
+        })
+    )));
+    assert!(events.iter().any(|event| matches!(
+        &event.kind,
+        UiEventKind::Key(UiKeyEvent {
+            key: UiKey::Backspace,
+            repeat_count: 2,
+            ..
+        })
+    )));
+    assert!(events.iter().any(|event| matches!(
+        &event.kind,
+        UiEventKind::Command(UiCommandEvent {
+            command: UiCommand::Paste,
+            text: Some(text),
+        }) if text == "贴"
+    )));
+    assert!(events.iter().any(|event| matches!(
+        &event.kind,
+        UiEventKind::Text(UiTextEvent { text }) if text == "文"
+    )));
+    assert!(events.iter().any(|event| matches!(
+        &event.kind,
+        UiEventKind::Ime(UiImeEvent {
+            preedit,
+            cursor: Some((0, 1)),
+        }) if preedit == "拼"
+    )));
+    assert_eq!(
+        *prepared_viewport.borrow(),
+        Some(Rect::from_min_max(
+            Vec2::new(12.0, 12.0),
+            Vec2::new(308.0, 168.0),
+        ))
+    );
+}
+
+#[test]
+fn clipped_container_scopes_descendant_overlay_viewport() {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let prepared_viewport = Rc::new(RefCell::new(None));
+    let probe = EventProbe::new(events, prepared_viewport.clone());
+    let mut scroll = ScrollView::with_content(Box::new(probe));
+    scroll.set_padding(Vec2::splat(12.0));
+    let scroll_id = scroll.id();
+    let mut root = Panel::new();
+    root.set_padding(0.0);
+    root.push(scroll);
+    let mut scene = UiScene::new(root);
+
+    scene.update(Vec2::new(320.0, 180.0), UiInput::default());
+
+    let expected = scene
+        .widget(scroll_id)
+        .and_then(|widget| widget.as_any().downcast_ref::<ScrollView>())
+        .map(ScrollView::viewport_rect)
+        .unwrap();
+    assert_eq!(*prepared_viewport.borrow(), Some(expected));
+    assert_ne!(
+        expected,
+        Rect::from_min_max(Vec2::ZERO, Vec2::new(320.0, 180.0))
+    );
+}
+
+#[test]
+fn scene_lookup_reaches_inactive_tab_pages_without_exposing_them_to_focus() {
+    let visible = TestLeaf::new();
+    let hidden = TestLeaf::new();
+    let hidden_id = hidden.id();
+    let mut tabs = TabView::new();
+    tabs.push_page(TabPage::new("Visible", visible));
+    tabs.push_page(TabPage::new("Hidden", hidden));
+    let mut root = Panel::new();
+    root.push(tabs);
+    let mut scene = UiScene::new(root);
+
+    assert_eq!(scene.widget(hidden_id).map(Widget::id), Some(hidden_id));
+    assert_eq!(
+        scene.widget_mut(hidden_id).map(|widget| widget.id()),
+        Some(hidden_id)
+    );
+    scene.request_focus(hidden_id);
+    scene.update(Vec2::new(320.0, 180.0), UiInput::default());
+    assert_ne!(scene.focused_widget(), Some(hidden_id));
+}
+
+#[test]
+fn stopped_wheel_event_prevents_widget_scroll_fallback() {
+    let scroll_calls = Rc::new(Cell::new(0));
+    let blocker = WheelBlocker {
+        leaf: TestLeaf::new(),
+        scroll_calls: scroll_calls.clone(),
+    };
+    let blocker_id = blocker.id();
+    let mut root = Panel::new();
+    root.set_padding(0.0);
+    root.push(blocker);
+    let mut scene = UiScene::new(root);
+
+    let frame = scene.update(
+        Vec2::new(160.0, 100.0),
+        UiInput {
+            pointer: Some(PointerState {
+                position: Vec2::new(20.0, 20.0),
+                ..PointerState::default()
+            }),
+            scroll_delta: Vec2::new(0.0, 24.0),
+            ..UiInput::default()
+        },
+    );
+
+    assert_eq!(scroll_calls.get(), 0);
+    assert!(frame.ui_events.iter().any(|record| {
+        record.widget == blocker_id
+            && record.phase == UiEventPhase::Target
+            && record.propagation_stopped
+            && matches!(&record.event.kind, UiEventKind::Wheel(_))
+    }));
+}
+
+struct EventProbe {
+    leaf: TestLeaf,
+    events: Rc<RefCell<Vec<UiEvent>>>,
+    prepared_viewport: Rc<RefCell<Option<Rect>>>,
+}
+
+impl EventProbe {
+    fn new(
+        events: Rc<RefCell<Vec<UiEvent>>>,
+        prepared_viewport: Rc<RefCell<Option<Rect>>>,
+    ) -> Self {
+        Self {
+            leaf: TestLeaf::new(),
+            events,
+            prepared_viewport,
+        }
+    }
+}
+
+impl Widget for EventProbe {
+    fn id(&self) -> WidgetId {
+        self.leaf.id()
+    }
+
+    fn preferred_size(&self) -> Vec2 {
+        self.leaf.preferred_size()
+    }
+
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        self.leaf.layout(origin, max_size);
+    }
+
+    fn bounds(&self) -> Rect {
+        self.leaf.bounds()
+    }
+
+    fn render(&self, renderer: &mut Renderer) {
+        self.leaf.render(renderer);
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.leaf.is_dirty()
+    }
+
+    fn mark_clean(&mut self) {
+        self.leaf.mark_clean();
+    }
+
+    fn is_focusable(&self) -> bool {
+        true
+    }
+
+    fn prepare_overlay(&mut self, viewport: Rect) {
+        *self.prepared_viewport.borrow_mut() = Some(viewport);
+    }
+
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if ctx.phase() == UiEventPhase::Target {
+            self.events.borrow_mut().push(event.clone());
+        }
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+struct WheelBlocker {
+    leaf: TestLeaf,
+    scroll_calls: Rc<Cell<usize>>,
+}
+
+impl Widget for WheelBlocker {
+    fn id(&self) -> WidgetId {
+        self.leaf.id()
+    }
+
+    fn preferred_size(&self) -> Vec2 {
+        self.leaf.preferred_size()
+    }
+
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        self.leaf.layout(origin, max_size);
+    }
+
+    fn bounds(&self) -> Rect {
+        self.leaf.bounds()
+    }
+
+    fn render(&self, renderer: &mut Renderer) {
+        self.leaf.render(renderer);
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.leaf.is_dirty()
+    }
+
+    fn mark_clean(&mut self) {
+        self.leaf.mark_clean();
+    }
+
+    fn handle_scroll(&mut self, _delta: Vec2) -> bool {
+        self.scroll_calls.set(self.scroll_calls.get() + 1);
+        true
+    }
+
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if ctx.phase() == UiEventPhase::Target && matches!(&event.kind, UiEventKind::Wheel(_)) {
+            ctx.stop_propagation();
+        }
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+struct Interceptor {
+    panel: Panel,
+    stop_phase: Option<UiEventPhase>,
+}
+
+impl Interceptor {
+    fn new(stop_phase: Option<UiEventPhase>) -> Self {
+        let mut panel = Panel::new();
+        panel.set_padding(0.0);
+        panel.set_spacing(0.0);
+        Self { panel, stop_phase }
+    }
+
+    fn id(&self) -> WidgetId {
+        self.panel.id()
+    }
+
+    fn push_child(&mut self, child: WidgetRef) -> WidgetId {
+        self.panel.add_child(child)
+    }
+}
+
+impl Widget for Interceptor {
+    fn id(&self) -> WidgetId {
+        self.panel.id()
+    }
+
+    fn preferred_size(&self) -> Vec2 {
+        self.panel.preferred_size()
+    }
+
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        self.panel.layout(origin, max_size);
+    }
+
+    fn bounds(&self) -> Rect {
+        self.panel.bounds()
+    }
+
+    fn render(&self, renderer: &mut Renderer) {
+        self.panel.render(renderer);
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.panel.is_dirty()
+    }
+
+    fn mark_clean(&mut self) {
+        self.panel.mark_clean();
+    }
+
+    fn invalidation(&self) -> WidgetInvalidation {
+        self.panel.invalidation()
+    }
+
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        self.panel.visit_children(visitor);
+    }
+
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        self.panel.visit_children_mut(visitor);
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self.panel.as_any()
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self.panel.as_any_mut()
+    }
+
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, _event: &UiEvent) {
+        if Some(ctx.phase()) == self.stop_phase {
+            ctx.stop_propagation();
+        }
+    }
+}

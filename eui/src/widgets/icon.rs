@@ -19,11 +19,14 @@ pub struct Icon {
     image: Option<ImageHandle>,
     svg: Option<Arc<SvgIcon>>,
     svg_options: SvgIconOptions,
+    svg_uses_style_color: bool,
     content: IconContent,
     style: IconStyle,
     bounds: Rect,
     theme_managed: bool,
+    declarative_managed: bool,
     dirty: bool,
+    layout_dirty: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,11 +50,14 @@ impl Icon {
             image: None,
             svg: None,
             svg_options: SvgIconOptions::default(),
+            svg_uses_style_color: false,
             content: IconContent::Glyph,
             style,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             theme_managed: false,
+            declarative_managed: false,
             dirty: true,
+            layout_dirty: true,
         }
     }
 
@@ -68,11 +74,14 @@ impl Icon {
             image: Some(handle),
             svg: None,
             svg_options: SvgIconOptions::default(),
+            svg_uses_style_color: false,
             content: IconContent::Image,
             style,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             theme_managed: false,
+            declarative_managed: false,
             dirty: true,
+            layout_dirty: true,
         }
     }
 
@@ -89,11 +98,14 @@ impl Icon {
             image: None,
             svg: Some(icon),
             svg_options: SvgIconOptions::default(),
+            svg_uses_style_color: false,
             content: IconContent::Svg,
             style,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             theme_managed: false,
+            declarative_managed: false,
             dirty: true,
+            layout_dirty: true,
         }
     }
 
@@ -110,6 +122,7 @@ impl Icon {
         if self.symbol != symbol {
             self.symbol = symbol;
             self.dirty = true;
+            self.layout_dirty = true;
         }
         if !self.symbol.is_empty() {
             self.content = IconContent::Glyph;
@@ -126,6 +139,7 @@ impl Icon {
         if self.image != handle {
             self.image = handle;
             self.dirty = true;
+            self.layout_dirty = true;
         }
         self.content = if handle.is_some() {
             IconContent::Image
@@ -164,6 +178,13 @@ impl Icon {
             }
         }
         self.dirty = true;
+        self.layout_dirty = true;
+    }
+
+    pub(crate) fn use_style_color_for_svg(&mut self) {
+        self.svg_uses_style_color = true;
+        self.dirty = true;
+        self.layout_dirty = true;
     }
 
     pub fn svg_options(&self) -> SvgIconOptions {
@@ -172,7 +193,9 @@ impl Icon {
 
     pub fn set_svg_options(&mut self, options: SvgIconOptions) {
         self.svg_options = options;
+        self.svg_uses_style_color = false;
         self.dirty = true;
+        self.layout_dirty = true;
     }
 
     pub fn style(&self) -> &IconStyle {
@@ -181,12 +204,24 @@ impl Icon {
 
     pub fn style_mut(&mut self) -> &mut IconStyle {
         self.theme_managed = false;
+        self.declarative_managed = false;
         self.dirty = true;
+        self.layout_dirty = true;
         &mut self.style
     }
 }
 
 impl Widget for Icon {
+    fn invalidation(&self) -> crate::WidgetInvalidation {
+        if self.layout_dirty {
+            crate::WidgetInvalidation::Layout
+        } else if self.dirty {
+            crate::WidgetInvalidation::Paint
+        } else {
+            crate::WidgetInvalidation::Clean
+        }
+    }
+
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -201,6 +236,7 @@ impl Widget for Icon {
         if self.bounds != new_bounds {
             self.bounds = new_bounds;
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -251,7 +287,9 @@ impl Widget for Icon {
                 }
                 layout.bounds =
                     Rect::from_min_max(layout.bounds.min + offset, layout.bounds.max + offset);
-                renderer.draw_text_layout(&layout, self.style.color);
+                renderer
+                    .draw_text_layout(&layout, self.style.color)
+                    .expect("layout created by this renderer");
             }
             IconContent::Image => {
                 let Some(handle) = self.image else {
@@ -288,7 +326,13 @@ impl Widget for Icon {
                     return;
                 };
                 let mut options = self.svg_options;
-                if options.fill.is_none() && options.stroke_color.is_none() {
+                if self.svg_uses_style_color {
+                    if options.stroke_color.is_some() {
+                        options.stroke_color = Some(self.style.color);
+                    } else {
+                        options.fill = Some(self.style.color);
+                    }
+                } else if options.fill.is_none() && options.stroke_color.is_none() {
                     options.fill = Some(self.style.color);
                 }
                 let _ = renderer.draw_svg_icon(svg, self.bounds, options);
@@ -310,17 +354,17 @@ impl Widget for Icon {
 
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.layout_dirty = false;
     }
 
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
-            self.style = IconStyle::from_theme(theme);
-            self.dirty = true;
+            self.apply_resolved_style(IconStyle::from_theme(theme));
         }
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct IconStyle {
     pub size: f32,
     pub font_size: f32,
@@ -354,5 +398,38 @@ impl IconStyle {
             image_tint: Color32::white(),
             stretch_image: false,
         }
+    }
+}
+
+impl Icon {
+    fn apply_resolved_style(&mut self, style: IconStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= !self.style.same_layout(&style);
+        self.style = style;
+        self.dirty = true;
+    }
+    pub(crate) fn set_declarative_style(&mut self, style: IconStyle) {
+        self.theme_managed = false;
+        self.declarative_managed = true;
+        self.apply_resolved_style(style);
+    }
+}
+
+impl IconStyle {
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.size == other.size
+            && self.font_size == other.font_size
+            && self.font == other.font
+            && self.border_width == other.border_width
+            && self.corner_radii == other.corner_radii
+            && self.stretch_image == other.stretch_image
+    }
+}
+
+impl Icon {
+    pub(crate) fn declarative_style_owned(&self) -> bool {
+        !self.declarative_managed
     }
 }

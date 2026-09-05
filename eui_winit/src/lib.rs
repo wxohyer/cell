@@ -4,11 +4,13 @@
 //! production, surface lifecycle, DPI conversion, IME placement, cursor state,
 //! and UI atlas synchronization. Applications never receive raw window input.
 
+mod accessibility;
+mod clipboard;
 mod platform;
 
 pub use platform::{
-    AuxiliaryWindowSupport, MenuPresentation, PlatformCapabilities, PlatformKind,
-    TitleBarPresentation,
+    AccessibilitySupport, AuxiliaryWindowSupport, MenuPresentation, PlatformCapabilities,
+    PlatformKind, TitleBarPresentation,
 };
 
 use std::sync::Arc;
@@ -88,6 +90,7 @@ impl NativeMenuGroup {
 #[derive(Clone, Debug)]
 enum HostUserEvent {
     NativeMenu(String),
+    Accessibility(winit::window::WindowId),
 }
 
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "macos")))]
@@ -339,6 +342,11 @@ fn desktop_window_attributes(spec: &WindowSpec) -> WindowAttributes {
         .with_title(&spec.title)
         .with_inner_size(LogicalSize::new(spec.initial_size.0, spec.initial_size.1))
         .with_min_inner_size(LogicalSize::new(spec.min_size.0, spec.min_size.1));
+    // AccessKit must attach to the NSView before its first visibility/focus.
+    #[cfg(target_os = "macos")]
+    {
+        attributes = attributes.with_visible(false);
+    }
     if let Some((x, y)) = spec.position {
         attributes = attributes.with_position(LogicalPosition::new(x, y));
     }
@@ -352,12 +360,22 @@ fn desktop_window_attributes(spec: &WindowSpec) -> WindowAttributes {
     attributes
 }
 
+// A GPU surface may be temporarily occluded before Cocoa has delivered any
+// visibility event (notably LaunchServices startup). Only real window events
+// may set persistent occlusion; retry at a bounded rate until presentation works.
+fn retry_occluded_surface(scheduler: &mut FrameScheduler) {
+    scheduler.set_frame_policy(FramePolicy::fixed(10));
+    scheduler.set_continuous_redraw(true);
+}
+
 /// Launch an EUI application in the shared native winit/wgpu host.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
     let _ = env_logger::try_init();
     let event_loop = EventLoop::<HostUserEvent>::with_user_event().build()?;
     install_native_menu_event_handler(&event_loop);
+    #[cfg(target_os = "macos")]
+    let accessibility_proxy = event_loop.create_proxy();
     let attributes = desktop_window_attributes(&spec);
     #[allow(deprecated)]
     let window = Arc::new(event_loop.create_window(attributes)?);
@@ -368,6 +386,10 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
         spec.clear_color,
         spec.effective_title_bar_style(),
     ))?;
+    #[cfg(target_os = "macos")]
+    state
+        .accessibility
+        .set_event_loop_proxy(accessibility_proxy.clone());
     #[cfg(target_os = "macos")]
     let mut native_menu_groups = state.app.native_menu_groups();
     #[cfg(target_os = "macos")]
@@ -406,7 +428,7 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
                                 SurfaceErrorAction::Reconfigure => state.reconfigure_surface(),
                                 SurfaceErrorAction::SkipFrame => {}
                                 SurfaceErrorAction::PauseUntilVisible => {
-                                    scheduler.set_occluded(true);
+                                    retry_occluded_surface(&mut scheduler)
                                 }
                                 SurfaceErrorAction::Report => {
                                     log::error!("render error: {error:?}");
@@ -436,6 +458,14 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
         #[cfg(target_os = "macos")]
         Event::UserEvent(HostUserEvent::NativeMenu(command)) => {
             if state.app.handle_native_menu_command(&command) {
+                window.request_redraw();
+            }
+        }
+        #[cfg(target_os = "macos")]
+        Event::UserEvent(HostUserEvent::Accessibility(window_id)) => {
+            if window_id == window.id() {
+                // AX requests must commit even when the OS suppresses redraws.
+                state.advance_frame();
                 window.request_redraw();
             }
         }
@@ -481,6 +511,8 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
     let _ = env_logger::try_init();
     let event_loop = EventLoop::<HostUserEvent>::with_user_event().build()?;
     install_native_menu_event_handler(&event_loop);
+    #[cfg(target_os = "macos")]
+    let accessibility_proxy = event_loop.create_proxy();
     #[allow(deprecated)]
     let window = Arc::new(event_loop.create_window(desktop_window_attributes(&spec))?);
     window.set_ime_allowed(true);
@@ -490,6 +522,10 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
         spec.clear_color,
         spec.effective_title_bar_style(),
     ))?;
+    #[cfg(target_os = "macos")]
+    state
+        .accessibility
+        .set_event_loop_proxy(accessibility_proxy.clone());
     let mut windows = HashMap::from([(
         primary_window,
         DesktopWindowHost {
@@ -562,7 +598,7 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
                                     }
                                     SurfaceErrorAction::SkipFrame => {}
                                     SurfaceErrorAction::PauseUntilVisible => {
-                                        host.scheduler.set_occluded(true);
+                                        retry_occluded_surface(&mut host.scheduler)
                                     }
                                     SurfaceErrorAction::Report => {
                                         log::error!("render error: {error:?}");
@@ -616,6 +652,10 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
                     app,
                 )) {
                     Ok(state) => {
+                        #[cfg(target_os = "macos")]
+                        state
+                            .accessibility
+                            .set_event_loop_proxy(accessibility_proxy.clone());
                         window.request_redraw();
                         windows.insert(
                             window_id,
@@ -660,6 +700,13 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
                 && primary.state.app.handle_native_menu_command(&command)
             {
                 primary.state.window.request_redraw();
+            }
+        }
+        #[cfg(target_os = "macos")]
+        Event::UserEvent(HostUserEvent::Accessibility(window_id)) => {
+            if let Some(host) = windows.get_mut(&window_id) {
+                host.state.advance_frame();
+                host.state.window.request_redraw();
             }
         }
         #[cfg(not(target_os = "macos"))]
@@ -972,7 +1019,7 @@ mod web {
                                 SurfaceErrorAction::Reconfigure => state.reconfigure_surface(),
                                 SurfaceErrorAction::SkipFrame => {}
                                 SurfaceErrorAction::PauseUntilVisible => {
-                                    self.scheduler.set_occluded(true);
+                                    retry_occluded_surface(&mut self.scheduler)
                                 }
                                 SurfaceErrorAction::Report => {
                                     log::error!("render error: {error:?}");
@@ -1253,8 +1300,8 @@ struct HostState<'a, U: EuiApplication> {
     animations_active: bool,
     #[cfg(not(target_arch = "wasm32"))]
     overlay_title_bar: OverlayTitleBarInteraction,
-    #[cfg(not(target_arch = "wasm32"))]
-    clipboard: Option<arboard::Clipboard>,
+    clipboard: clipboard::HostClipboard,
+    accessibility: accessibility::HostAccessibility,
 }
 
 impl<'a, U: EuiApplication> HostState<'a, U> {
@@ -1302,6 +1349,9 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             return Err((error.into(), app));
         }
         input.set_pointer_scale_factor(scale);
+        app.runtime_mut().scene_mut().reset_clipboard_session();
+        let clipboard = clipboard::HostClipboard::new(&window);
+        let accessibility = accessibility::HostAccessibility::new(&window);
         let mut state = Self {
             window,
             bootstrap,
@@ -1318,10 +1368,12 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             animations_active: false,
             #[cfg(not(target_arch = "wasm32"))]
             overlay_title_bar: OverlayTitleBarInteraction::new(title_bar_style),
-            #[cfg(not(target_arch = "wasm32"))]
-            clipboard: arboard::Clipboard::new().ok(),
+            clipboard,
+            accessibility,
         };
         state.update_ui(&InputFrame::default());
+        #[cfg(target_os = "macos")]
+        state.window.set_visible(true);
         Ok(state)
     }
 
@@ -1331,6 +1383,11 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
     }
 
     fn collect_input(&mut self, event: &WindowEvent) {
+        self.accessibility
+            .collect_actions(self.app.runtime_mut(), self.input.pending_ui_event_count());
+        self.clipboard.collect_commands(&mut self.input);
+        self.clipboard.observe_input(event);
+        self.accessibility.observe_input(event);
         #[cfg(not(target_arch = "wasm32"))]
         if self.handle_overlay_title_bar_event(event) {
             return;
@@ -1404,34 +1461,61 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         let delta = (now - self.last_frame_seconds).max(0.0) as f32;
         self.last_frame_seconds = now;
         self.current_frame_interval_ms = f64::from(delta) * 1_000.0;
-        let mut input = self.input.next_frame_with_delta(delta);
-        if input.ui().paste_requested()
-            && let Some(text) = self.read_clipboard()
-        {
-            input.ui_mut().supply_paste_text(text);
-        }
+        self.accessibility
+            .collect_actions(self.app.runtime_mut(), self.input.pending_ui_event_count());
+        self.clipboard.collect_commands(&mut self.input);
+        let input = self.input.next_frame_with_delta(delta);
         self.update_ui(&input);
     }
 
     fn update_ui(&mut self, input: &InputFrame) {
+        for completion in self.clipboard.take_completions() {
+            self.app
+                .runtime_mut()
+                .scene_mut()
+                .complete_clipboard(completion);
+        }
         self.app.process_input(input, self.logical_size);
         if let Some(text) = self.app.take_clipboard_text() {
-            self.write_clipboard(text);
+            let request = self
+                .app
+                .runtime_mut()
+                .scene_mut()
+                .request_clipboard_copy(text);
+            self.clipboard.execute(request, &self.window);
         }
 
         let frame = self.app.update(input.ui(), self.logical_size);
+        for report in &frame.clipboard_reports {
+            if matches!(
+                report.status,
+                eui::ClipboardStatus::Failed(_) | eui::ClipboardStatus::Rejected(_)
+            ) {
+                log::warn!(
+                    "clipboard {:?} {:?}: {:?}",
+                    report.id,
+                    report.operation,
+                    report.status
+                );
+            }
+        }
         let cursor = frame.cursor_icon;
         let ime = frame.ime_position;
-        let clipboard_text = frame.clipboard_text.clone();
+        let requests = frame.clipboard_requests.clone();
         let animations_active = frame.animations_active;
-        if let Some(text) = clipboard_text {
-            self.write_clipboard(text);
+        for request in requests {
+            self.clipboard.execute(request, &self.window);
         }
         let output = self.app.process_frame(frame, self.logical_size);
+        self.clipboard.publish(self.app.runtime().scene());
+        self.accessibility
+            .publish(self.app.runtime().scene(), output.mesh_changed);
         // `process_frame` may mutate widgets after `frame.animations_active`
         // was sampled (for example, a command opening a Drawer). Re-read the
         // retained scene before putting a dirty-only host to sleep.
         self.animations_active = animations_active
+            || self.clipboard.has_completions()
+            || self.accessibility.needs_frame()
             || self.app.runtime().needs_frame()
             || self.app.needs_continuous_redraw();
         self.renderer.set_debug_mode(self.app.ui_debug_mode());
@@ -1453,32 +1537,6 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             self.apply_cursor(cursor);
         }
         self.apply_ime(ime);
-    }
-
-    fn write_clipboard(&mut self, text: String) {
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some(clipboard) = &mut self.clipboard
-            && let Err(error) = clipboard.set_text(text)
-        {
-            log::warn!("failed to write clipboard text: {error}");
-        }
-
-        #[cfg(target_arch = "wasm32")]
-        let _ = text;
-    }
-
-    fn read_clipboard(&mut self) -> Option<String> {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.clipboard
-                .as_mut()
-                .and_then(|clipboard| clipboard.get_text().ok())
-        }
-
-        #[cfg(target_arch = "wasm32")]
-        {
-            None
-        }
     }
 
     fn apply_cursor(&mut self, cursor: CursorIcon) {
@@ -1566,6 +1624,28 @@ fn map_cursor(icon: CursorIcon) -> WinitCursorIcon {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_surface_occlusion_retries_without_fabricating_window_occlusion() {
+        let mut scheduler = FrameScheduler::default();
+        scheduler.set_frame_policy(FramePolicy::Dirty);
+        scheduler.set_continuous_redraw(false);
+        retry_occluded_surface(&mut scheduler);
+        assert!(scheduler.is_active());
+        assert_eq!(scheduler.frame_policy(), FramePolicy::fixed(10));
+        assert!(matches!(
+            scheduler.control_flow(),
+            ControlFlow::WaitUntil(_)
+        ));
+        scheduler.set_occluded(true);
+        retry_occluded_surface(&mut scheduler);
+        assert!(!scheduler.is_active());
+        assert_eq!(scheduler.control_flow(), ControlFlow::Wait);
+        scheduler.set_occluded(false);
+        scheduler.set_frame_policy(FramePolicy::Dirty);
+        scheduler.set_continuous_redraw(false);
+        assert_eq!(scheduler.control_flow(), ControlFlow::Wait);
+    }
 
     #[test]
     fn multi_window_control_flow_uses_the_most_eager_window() {

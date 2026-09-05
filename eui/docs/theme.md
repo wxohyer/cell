@@ -55,7 +55,7 @@ Rust 主题实现应使用 `SrgbColor`、`color_from_srgb` 或 `color_from_srgb_
 自定义。Scrollbar 使用 `muted` 的透明度层级和 `accent` 的按压态；Dock splitter 使用同一
 accent，因此基础布局不会再残留独立硬编码的深色配色。
 
-## 声明式 Token 与初始主题
+## 声明式 Token 与运行时主题
 
 CSS 值可使用 `token(...)` 引用语义角色，例如：
 
@@ -76,6 +76,27 @@ CSS 值可使用 `token(...)` 引用语义角色，例如：
 构建组件并设置 Canvas；首帧不再依赖一份分离的背景色参数。旧构造器保留给需要显式背景
 色的嵌入场景。
 
+`BuildOutput::style_source(widget_id, field)` 保留 `Inherited`、`Literal` 或
+`ThemeToken` 来源。XML 属性覆盖 CSS 的同名字段；literal 保持固定，token 在
+`DeclarativeUi::set_theme` 时重新解析。直接 `style_mut` 接管完整样式；组合控件的
+`apply_style_patch` 接管变更字段，后续主题更新保留这些运行时覆盖。
+
+样式适配器与工厂一起注册。`WidgetFactoryRegistry::register_style_adapter` 接受
+`WidgetStyleAdapter`：prepare 阶段读取现有控件并验证全部新值，返回不会失败的
+`PreparedWidgetStyle`，commit 阶段原地更新。所有目标准备成功后才改变运行时主题，
+工厂不会再次调用；失败保留旧主题和控件状态。适配器必须保持 ID、子节点和编辑状态，
+禁止在 prepare 中修改外部状态。`typed_with_setter` 允许控件所有者提供准确的
+Paint/Layout setter 和整份样式所有权判定；`stateful` 的状态只在成功应用后保存。
+
+自定义控件使用 token 时必须在 descriptor 的 `style_properties` 中声明字段并注册
+适配器，否则构建失败。共用 CSS 类可能含有仅对其它内置标签有效的字段；这些字段通过
+`BuildOutput::style_diagnostics()` 明确报告，不作为该控件的动态绑定。比如 VBox/HBox
+只负责布局，其 background/border-color 不绘制表面，需用 Frame 表达装饰。
+
+基础控件的动态样式使用字段度量比较：颜色更新请求 Paint；字体、尺寸和布局参数更新
+请求 Layout。未声明字段以当前主题为基线，不再因只写一个字号而冻结默认深色样式。
+SVG Icon 的声明式 color 同样在绘制时读取最新值，显式 `SvgIconOptions` 仍拥有其颜色。
+
 `on-accent` 是 Accent 表面上的语义前景色，并与 Accent 一起接受 4.5:1 对比度校验；按钮、
 Badge 和工作台主要操作不应再各自硬编码白色。
 
@@ -85,8 +106,8 @@ Density 是 Theme 的正交轴：`ThemeDensity::Compact` 使用 28/32/40 px 控�
 “紧凑模式”布尔值。
 
 主题切换保留 Widget 树、焦点和控件值，只使受主题管理的控件失效并重新布局或绘制。
-默认构造的控件受主题管理；调用 `with_style`、`style_mut` 或声明式 CSS 后，显式样式拥有
-更高优先级，运行时切换不会覆盖调用方选择。当前 `Button`、`Checkbox`、`RadioButton`、
+默认构造的控件受主题管理；`with_style`、`style_mut` 表示调用方接管完整样式。
+声明式 CSS/XML 仅拥有出现的字段，其余字段继续从新主题派生。当前 `Button`、`Checkbox`、`RadioButton`、
 `SegmentedControl`、`Slider`、`Switch`、`TextInput`、`AutoComplete`、`InputNumber`、`Label`、`Divider`、
 `ProgressBar`、`Badge`、`Collapse`、`ColorPicker`、`Select`、`TimePicker`、`DatePicker`、
 `Menu`、`ContextMenu`、`Dropdown`、`TabView`、`Popover`、`Popconfirm`、`Modal`、`Drawer`、

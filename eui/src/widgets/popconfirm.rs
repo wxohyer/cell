@@ -28,7 +28,9 @@ pub struct Popconfirm {
     cancel_bounds: Rect,
     visible: bool,
     theme_managed: bool,
+    declarative_managed: bool,
     dirty: bool,
+    layout_dirty: bool,
 }
 
 impl Popconfirm {
@@ -57,7 +59,9 @@ impl Popconfirm {
             cancel_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             visible: false,
             theme_managed,
+            declarative_managed: false,
             dirty: true,
+            layout_dirty: true,
         }
     }
 
@@ -67,6 +71,7 @@ impl Popconfirm {
         }
         self.visible = visible;
         self.dirty = true;
+        self.layout_dirty = true;
         true
     }
 
@@ -80,6 +85,7 @@ impl Popconfirm {
             self.message = message;
             self.update_message_origin();
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -89,10 +95,12 @@ impl Popconfirm {
         if self.confirm_text != confirm {
             self.confirm_text = confirm;
             self.dirty = true;
+            self.layout_dirty = true;
         }
         if self.cancel_text != cancel {
             self.cancel_text = cancel;
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -102,7 +110,9 @@ impl Popconfirm {
 
     pub fn style_mut(&mut self) -> &mut PopconfirmStyle {
         self.theme_managed = false;
+        self.declarative_managed = false;
         self.dirty = true;
+        self.layout_dirty = true;
         &mut self.style
     }
 
@@ -114,6 +124,7 @@ impl Popconfirm {
         if (self.message_origin - origin).length_squared() > f32::EPSILON {
             self.message_origin = origin;
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 
@@ -130,15 +141,27 @@ impl Popconfirm {
         if self.confirm_bounds != confirm_rect {
             self.confirm_bounds = confirm_rect;
             self.dirty = true;
+            self.layout_dirty = true;
         }
         if self.cancel_bounds != cancel_rect {
             self.cancel_bounds = cancel_rect;
             self.dirty = true;
+            self.layout_dirty = true;
         }
     }
 }
 
 impl Widget for Popconfirm {
+    fn invalidation(&self) -> crate::WidgetInvalidation {
+        if self.layout_dirty {
+            crate::WidgetInvalidation::Layout
+        } else if self.dirty {
+            crate::WidgetInvalidation::Paint
+        } else {
+            crate::WidgetInvalidation::Clean
+        }
+    }
+
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -213,6 +236,7 @@ impl Widget for Popconfirm {
         if self.bounds != new_bounds {
             self.bounds = new_bounds;
             self.dirty = true;
+            self.layout_dirty = true;
         }
         self.update_message_origin();
         self.update_button_rects();
@@ -284,12 +308,12 @@ impl Widget for Popconfirm {
 
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.layout_dirty = false;
     }
 
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
-            self.style = PopconfirmStyle::from_theme(theme);
-            self.dirty = true;
+            self.apply_resolved_style(PopconfirmStyle::from_theme(theme));
         }
     }
 }
@@ -329,7 +353,7 @@ impl Popconfirm {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PopconfirmStyle {
     pub size: Vec2,
     pub padding: Vec2,
@@ -392,6 +416,43 @@ impl Default for PopconfirmStyle {
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+impl Popconfirm {
+    fn apply_resolved_style(&mut self, style: PopconfirmStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= !self.style.same_layout(&style);
+        self.style = style;
+        self.dirty = true;
+    }
+    pub(crate) fn set_declarative_style(&mut self, style: PopconfirmStyle) {
+        self.theme_managed = false;
+        self.declarative_managed = true;
+        self.apply_resolved_style(style);
+    }
+}
+
+impl PopconfirmStyle {
+    pub(crate) fn same_layout(&self, other: &Self) -> bool {
+        self.size == other.size
+            && self.padding == other.padding
+            && self.font_size == other.font_size
+            && self.border_width == other.border_width
+            && self.corner_radii == other.corner_radii
+            && self.button_width == other.button_width
+            && self.button_height == other.button_height
+            && self.button_spacing == other.button_spacing
+            && self.button_font_size == other.button_font_size
+            && self.button_border_width == other.button_border_width
+    }
+}
+
+impl Popconfirm {
+    pub(crate) fn declarative_style_owned(&self) -> bool {
+        !self.declarative_managed
+    }
 }
 
 #[cfg(test)]

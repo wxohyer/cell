@@ -59,7 +59,9 @@ impl ActivityIcon {
                 }
                 layout.bounds =
                     Rect::from_min_max(layout.bounds.min + offset, layout.bounds.max + offset);
-                renderer.draw_text_layout(&layout, color);
+                renderer
+                    .draw_text_layout(&layout, color)
+                    .expect("layout created by this renderer");
             }
             Self::Svg(svg) => {
                 let _ = renderer.draw_svg_icon(
@@ -160,7 +162,7 @@ pub struct ActivityBarState {
     pub pinned_items: Vec<String>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ActivityBarStyle {
     pub width: f32,
     pub item_height: f32,
@@ -307,6 +309,22 @@ pub struct ActivityBar {
 }
 
 impl ActivityBar {
+    fn apply_resolved_style(&mut self, style: ActivityBarStyle) {
+        if self.style == style {
+            return;
+        }
+        self.layout_dirty |= !(self.style.width == style.width
+            && self.style.item_height == style.item_height
+            && self.style.icon_size == style.icon_size
+            && self.style.indicator_width == style.indicator_width);
+        self.style = style;
+        self.dirty = true;
+    }
+
+    pub(crate) fn declarative_patch_state(&self) -> (ActivityBarStylePatch, bool) {
+        (self.style_patch, !self.theme_managed)
+    }
+
     pub fn new() -> Self {
         Self::themed(ActivityBarStyle::default(), true)
     }
@@ -364,9 +382,9 @@ impl ActivityBar {
 
     pub fn apply_style_patch(&mut self, patch: ActivityBarStylePatch) {
         self.style_patch.merge(patch);
-        patch.apply_to(&mut self.style);
-        self.layout_dirty = true;
-        self.dirty = true;
+        let mut style = self.style;
+        patch.apply_to(&mut style);
+        self.apply_resolved_style(style);
     }
 
     pub fn add_item(&mut self, item: ActivityItem) -> bool {
@@ -1459,9 +1477,7 @@ impl Widget for ActivityBar {
         if self.theme_managed {
             let mut style = ActivityBarStyle::from_theme(theme);
             self.style_patch.apply_to(&mut style);
-            self.style = style;
-            self.layout_dirty = true;
-            self.dirty = true;
+            self.apply_resolved_style(style);
         }
     }
 

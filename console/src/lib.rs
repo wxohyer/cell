@@ -1,8 +1,9 @@
 use std::collections::VecDeque;
 
 use cell_core::control::{
-    CommandState, ControlEvent, ControlEventKind, ControlOperation, ControlPayload,
-    ControlResponse, ControlService, ControlStatus, EntrySnapshot, Principal, RequestId,
+    CommandState, ControlEntryView as EntrySnapshot, ControlEvent, ControlEventKind,
+    ControlOperation, ControlPayload, ControlResponse, ControlService, ControlStatus, Principal,
+    RequestId,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

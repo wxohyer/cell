@@ -1,6 +1,6 @@
 use super::{
-    CommandOutput, ControlError, EntrySnapshot, Principal, ValueSource, VariableChange,
-    VariableSnapshot,
+    CommandOutput, ControlEntryView, ControlError, ControlVariableView, Principal, ValueSource,
+    VariableChange,
 };
 use cell_permission::PrincipalId;
 
@@ -55,9 +55,9 @@ pub enum ControlStatus {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ControlPayload {
     None,
-    Variable(VariableSnapshot),
-    Entry(EntrySnapshot),
-    Entries(Vec<EntrySnapshot>),
+    Variable(ControlVariableView),
+    Entry(ControlEntryView),
+    Entries(Vec<ControlEntryView>),
     Command(CommandOutput),
 }
 

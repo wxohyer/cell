@@ -61,6 +61,10 @@ assert_eq!(saved.message, "render.vsync committed to User layer");
 远程请求默认关闭。即使宿主启用远程请求，每个变量或命令仍需显式设置
 `EntryFlags::allow_remote()`，并继续接受调用者权限检查。
 
+对外 `ControlPayload` 使用 `ControlVariableView` / `ControlEntryView`，敏感变量的当前值、
+默认值、来源层和约束值均不可从响应 DTO 取出；相关错误、历史与变量变更事件也脱敏。
+`registry()` 和设置导入/导出仍是可信宿主接口，不应直接序列化到 Console 或网络。
+
 ## 权限演进
 
 当前 `Permission` 和 `Principal` 仍属于 `cell_core::control`，以上示例是兼容 API。

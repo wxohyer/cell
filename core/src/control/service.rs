@@ -193,7 +193,9 @@ impl ControlService {
     ) -> Result<SettingsImportReport, ControlError> {
         let report = self.registry.import_settings(snapshot)?;
         for change in &report.changes {
-            self.push_event(ControlEventKind::VariableChanged(change.clone()));
+            if !self.registry.is_sensitive(&change.name) {
+                self.push_event(ControlEventKind::VariableChanged(change.clone()));
+            }
         }
         Ok(report)
     }
@@ -238,7 +240,14 @@ impl ControlService {
                     ControlResponse::success(request.id, message, payload)
                 }
             }
-            Err(error) => ControlResponse::failure(request.id, error),
+            Err(error) => ControlResponse::failure(
+                request.id,
+                if self.sensitive_operation(&request.operation) {
+                    ControlError::Redacted
+                } else {
+                    error
+                },
+            ),
         };
 
         if let Some(line) = history_line {
@@ -317,12 +326,14 @@ impl ControlService {
                     snapshot.spec.flags,
                 )?;
                 let (change, snapshot) = self.registry.save_variable(&name)?;
-                self.push_event(ControlEventKind::VariableChanged(change));
+                if !snapshot.spec.flags.sensitive {
+                    self.push_event(ControlEventKind::VariableChanged(change));
+                }
                 let message = format!(
                     "{} committed to {:?} layer",
                     name, snapshot.spec.persistence
                 );
-                Ok((ControlPayload::Variable(snapshot), message, false))
+                Ok((ControlPayload::Variable(snapshot.into()), message, false))
             }
             ControlOperation::Describe { name } => {
                 let entry = self
@@ -332,7 +343,7 @@ impl ControlService {
                     .ok_or_else(|| ControlError::NotFound(name.clone()))?;
                 self.check_entry(&request.principal, &entry, policy)?;
                 let message = describe_entry(&entry);
-                Ok((ControlPayload::Entry(entry), message, false))
+                Ok((ControlPayload::Entry(entry.into()), message, false))
             }
             ControlOperation::List { prefix } => {
                 let mut entries =
@@ -359,7 +370,11 @@ impl ControlService {
                 } else {
                     format!("{variable_count} variables, {command_count} commands\n{catalog}")
                 };
-                Ok((ControlPayload::Entries(entries), message, false))
+                Ok((
+                    ControlPayload::Entries(entries.into_iter().map(Into::into).collect()),
+                    message,
+                    false,
+                ))
             }
             ControlOperation::Invoke { name, arguments } => {
                 let entry = self
@@ -471,6 +486,28 @@ impl ControlService {
             format!("{name} <redacted>")
         } else {
             line.to_owned()
+        }
+    }
+
+    fn sensitive_operation(&self, operation: &ControlOperation) -> bool {
+        match operation {
+            ControlOperation::ExecuteLine(line) => {
+                let tokens = split_args(line)
+                    .unwrap_or_else(|_| line.split_whitespace().map(str::to_owned).collect());
+                let index = usize::from(tokens.first().is_some_and(|name| {
+                    matches!(name.as_str(), "get" | "set" | "reset" | "save" | "describe")
+                }));
+                tokens
+                    .get(index)
+                    .is_some_and(|name| self.registry.is_sensitive(name))
+            }
+            ControlOperation::Get { name }
+            | ControlOperation::Set { name, .. }
+            | ControlOperation::Reset { name, .. }
+            | ControlOperation::Save { name }
+            | ControlOperation::Describe { name }
+            | ControlOperation::Invoke { name, .. } => self.registry.is_sensitive(name),
+            ControlOperation::List { .. } => false,
         }
     }
 
@@ -628,7 +665,7 @@ fn variable_response(name: String, snapshot: VariableSnapshot) -> (ControlPayloa
             snapshot.value.display_text(),
             snapshot.source
         );
-        (ControlPayload::Variable(snapshot), message, false)
+        (ControlPayload::Variable(snapshot.into()), message, false)
     }
 }
 
@@ -779,7 +816,10 @@ mod tests {
             panic!("list must return entries");
         };
         assert_eq!(
-            entries.iter().map(EntrySnapshot::name).collect::<Vec<_>>(),
+            entries
+                .iter()
+                .map(super::super::ControlEntryView::name)
+                .collect::<Vec<_>>(),
             ["save", "set"]
         );
     }
@@ -860,6 +900,73 @@ mod tests {
         assert!(service.drain_events().all(|event| {
             !matches!(event.kind, ControlEventKind::VariableChanged(change) if change.name == "remote.token")
         }));
+    }
+
+    #[test]
+    fn sensitive_data_never_enters_public_payloads_errors_or_events() {
+        use super::super::{ControlEntryView, ControlValueView};
+        let mut service = ControlService::default();
+        service
+            .registry_mut()
+            .register_variable(
+                VariableSpec::new("auth.token", "sentinel-default")
+                    .with_constraints(ValueConstraints::choices([
+                        "sentinel-default",
+                        "sentinel-session",
+                    ]))
+                    .with_flags(EntryFlags::default().sensitive()),
+            )
+            .unwrap();
+        service
+            .set_layer("auth.token", "sentinel-session", ValueSource::Session)
+            .unwrap();
+        let described = service.execute_line(developer(), "local", "describe auth.token");
+        let ControlPayload::Entry(ControlEntryView::Variable(view)) = &described.payload else {
+            panic!("expected variable view")
+        };
+        assert_eq!(view.spec.default, ControlValueView::Redacted);
+        assert_eq!(view.value, ControlValueView::Redacted);
+        assert!(view.spec.constraints.is_none());
+        assert!(
+            view.layers
+                .iter()
+                .all(|(_, value)| *value == ControlValueView::Redacted)
+        );
+        let saved = service.execute_line(developer(), "local", "save auth.token");
+        assert_eq!(saved.status, ControlStatus::Failed);
+        assert_eq!(saved.error, Some(ControlError::Redacted));
+        let failed = service.execute_line(developer(), "local", "set auth.token sentinel-invalid");
+        assert_eq!(failed.error, Some(ControlError::Redacted));
+        let malformed =
+            service.execute_line(developer(), "local", "auth.token \"sentinel-unterminated");
+        assert_eq!(malformed.error, Some(ControlError::Redacted));
+        service
+            .registry_mut()
+            .register_command(
+                CommandSpec::new("auth.fail").with_flags(EntryFlags::default().sensitive()),
+                |_| Err(ControlError::InvalidSyntax("sentinel-handler-error".into())),
+            )
+            .unwrap();
+        let command = service.execute_line(developer(), "local", "auth.fail");
+        assert_eq!(command.error, Some(ControlError::Redacted));
+        let events: Vec<_> = service.drain_events().collect();
+        let history: Vec<_> = service.history().collect();
+        let public = format!(
+            "{described:?}{saved:?}{failed:?}{malformed:?}{command:?}{events:?}{history:?}"
+        );
+        assert!(
+            !public.contains("sentinel-"),
+            "sensitive value leaked: {public}"
+        );
+        assert!(
+            events
+                .iter()
+                .all(|event| !matches!(event.kind, ControlEventKind::VariableChanged(_)))
+        );
+        assert_eq!(
+            service.registry().variable("auth.token").unwrap().value,
+            ControlValue::Text("sentinel-session".into())
+        );
     }
 
     #[test]

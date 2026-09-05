@@ -32,3 +32,7 @@
   semantics/editor/ui_editor/scene_editor 共 45 项测试通过，相关 wasm32 检查通过。
   包含超过 4,096 个语义节点、错误文档/Owner 引用、材质替换、属性名碰撞及双向 Diff 回归。
   协议升级为 schema 2，新增 NodeUpdated，见 ADR 0021；远端协议协商仍待 A3。
+
+- R4a：Control 对外 DTO 不再携带原始 VariableSnapshot；敏感默认值、层值、约束、错误、
+  历史与事件的合成泄漏回归通过。core/console/cell_eui_console 共 44 项测试通过，
+  三者 wasm32 检查通过；队列限额仍待 R4b。

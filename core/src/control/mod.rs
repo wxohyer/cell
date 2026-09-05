@@ -14,6 +14,7 @@ mod request;
 mod service;
 mod value;
 mod variable;
+mod view;
 
 pub use command::{ArgumentSpec, CommandInvocation, CommandOutput, CommandSpec, CommandState};
 pub use id::{CommandId, SessionId, SettingId};
@@ -32,6 +33,7 @@ pub use request::{
 pub use service::{ControlConfig, ControlHandle, ControlService};
 pub use value::{ControlValue, ValueConstraints, ValueKind};
 pub use variable::{VariableChange, VariableSnapshot, VariableSpec};
+pub use view::{ControlEntryView, ControlValueView, ControlVariableSpecView, ControlVariableView};
 
 /// Preferred setting terminology; variable names remain as compatibility aliases.
 pub type SettingSpec = VariableSpec;
@@ -57,6 +59,7 @@ pub enum ControlError {
     ReadOnly(String),
     Handler(String),
     Disconnected,
+    Redacted,
 }
 
 impl std::fmt::Display for ControlError {
@@ -80,6 +83,7 @@ impl std::fmt::Display for ControlError {
             | Self::ReadOnly(message)
             | Self::Handler(message) => f.write_str(message),
             Self::Disconnected => f.write_str("control service is no longer available"),
+            Self::Redacted => f.write_str("sensitive operation failed: <redacted>"),
             Self::UnsupportedSchema { expected, actual } => write!(
                 f,
                 "unsupported settings schema {actual}; expected {expected}"

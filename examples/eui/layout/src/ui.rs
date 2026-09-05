@@ -35,6 +35,12 @@ pub struct LayoutDemo {
     ids: LayoutIds,
 }
 
+impl Default for LayoutDemo {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl LayoutDemo {
     pub fn new() -> Self {
         Self::new_with_size(INITIAL_SIZE)
@@ -179,32 +185,29 @@ mod tests {
         let demo = LayoutDemo::new_with_size(INITIAL_SIZE);
         let scene = demo.declarative.runtime().scene();
 
-        assert!(has_widget_type::<eui::SizeBox>(&scene, demo.ids.root));
+        assert!(has_widget_type::<eui::SizeBox>(scene, demo.ids.root));
         assert!(has_widget_type::<eui::DockPanel>(
-            &scene,
+            scene,
             demo.ids.shell_dock
         ));
-        assert!(has_widget_type::<eui::VBox>(&scene, demo.ids.sidebar_vbox));
-        assert!(has_widget_type::<eui::HBox>(&scene, demo.ids.linear_hbox));
-        assert!(has_widget_type::<eui::VBox>(&scene, demo.ids.linear_vbox));
+        assert!(has_widget_type::<eui::VBox>(scene, demo.ids.sidebar_vbox));
+        assert!(has_widget_type::<eui::HBox>(scene, demo.ids.linear_hbox));
+        assert!(has_widget_type::<eui::VBox>(scene, demo.ids.linear_vbox));
         assert!(has_widget_type::<eui::GridPanel>(
-            &scene,
+            scene,
             demo.ids.grid_panel
         ));
         assert!(has_widget_type::<eui::UniformGridPanel>(
-            &scene,
+            scene,
             demo.ids.uniform_grid
         ));
         assert!(has_widget_type::<eui::SizeBox>(
-            &scene,
+            scene,
             demo.ids.size_box_demo
         ));
-        assert!(has_widget_type::<eui::Panel>(&scene, demo.ids.scroll_panel));
-        assert!(has_widget_type::<eui::Canvas>(&scene, demo.ids.canvas_demo));
-        assert!(has_widget_type::<eui::TabView>(
-            &scene,
-            demo.ids.layout_tabs
-        ));
+        assert!(has_widget_type::<eui::Panel>(scene, demo.ids.scroll_panel));
+        assert!(has_widget_type::<eui::Canvas>(scene, demo.ids.canvas_demo));
+        assert!(has_widget_type::<eui::TabView>(scene, demo.ids.layout_tabs));
     }
 
     #[test]

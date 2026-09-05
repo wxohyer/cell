@@ -749,11 +749,11 @@ impl<'a> Executor<'a> {
     ) -> Result<Value, String> {
         let expected = node.input_type(pin);
         let value = if let Some((from_node, from_pin)) = node.inputs.get(pin) {
-            if !self
+            if self
                 .graph
                 .nodes
                 .get(from_node)
-                .is_some_and(|source| source.outputs.first() == Some(from_pin))
+                .is_none_or(|source| source.outputs.first() != Some(from_pin))
             {
                 return Err(format!("unsupported value output {from_node}.{from_pin}"));
             }

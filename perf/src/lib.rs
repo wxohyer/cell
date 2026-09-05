@@ -369,9 +369,11 @@ mod tests {
                 frame_interval_ms: None,
                 frame_ms,
                 stages_ms: BTreeMap::from([("ui.update".into(), frame_ms / 2.0)]),
-                counters: (sequence == 2)
-                    .then(|| BTreeMap::from([("scenario.action".into(), 1)]))
-                    .unwrap_or_default(),
+                counters: if sequence == 2 {
+                    BTreeMap::from([("scenario.action".into(), 1)])
+                } else {
+                    BTreeMap::new()
+                },
             })
             .collect();
         let report =

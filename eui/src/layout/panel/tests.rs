@@ -418,8 +418,10 @@ fn managed_panel_follows_theme_while_complete_custom_style_is_preserved() {
     );
 
     let custom_background = Color32::from_rgb(1, 2, 3);
-    let mut style = super::PanelStyle::default();
-    style.background = Some(custom_background);
+    let style = super::PanelStyle {
+        background: Some(custom_background),
+        ..Default::default()
+    };
     let mut custom = Panel::with_style(style);
     custom.apply_theme(&light);
     assert_eq!(custom.style().background, Some(custom_background));

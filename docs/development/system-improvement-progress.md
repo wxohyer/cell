@@ -60,3 +60,8 @@
 - B2 依赖安全：移除 render 只为颜色类型引入的 GLDF 网络依赖链，锁文件包数 571→547；
   RustSec 重跑漏洞项为 0，保留的维护/测试 oracle 提示及实际可达性见 dependency-security.md。
   浏览器 runner 已在独立临时工具目录安装 0.2.128，系统原有 0.2.104 不被覆盖。
+
+- B2 严格门禁：清理实际全库 Clippy 报告中的借用、测试初始化、默认构造和字体查询参数问题；
+  `cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings` 通过。
+  该基线 `cargo test --locked --workspace --all-targets` 完成，1,129 项测试通过，含实际离屏 GPU 测试；
+  这不是 GUI/Windows 验收。R6 后续新增回归单独记录，不并入此计数。

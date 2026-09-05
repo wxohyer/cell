@@ -71,10 +71,12 @@ pub(crate) fn register_system_fonts(manager: &mut FontManager) -> FontRegistrati
             families: &[Family::SansSerif],
             ..Query::default()
         },
-        "system-ui",
-        FontClass::SystemUi,
-        FontWeight::REGULAR,
-        FontStyle::Normal,
+        FontRequest {
+            alias: "system-ui",
+            class: FontClass::SystemUi,
+            weight: FontWeight::REGULAR,
+            style: FontStyle::Normal,
+        },
         &mut report,
     );
     for (weight, style) in [
@@ -95,10 +97,12 @@ pub(crate) fn register_system_fonts(manager: &mut FontManager) -> FontRegistrati
                 },
                 ..Query::default()
             },
-            "system-ui",
-            FontClass::SystemUi,
-            weight,
-            style,
+            FontRequest {
+                alias: "system-ui",
+                class: FontClass::SystemUi,
+                weight,
+                style,
+            },
             &mut report,
         );
     }
@@ -120,10 +124,12 @@ pub(crate) fn register_system_fonts(manager: &mut FontManager) -> FontRegistrati
             families: &[Family::Monospace],
             ..Query::default()
         },
-        "monospace",
-        FontClass::Monospace,
-        FontWeight::REGULAR,
-        FontStyle::Normal,
+        FontRequest {
+            alias: "monospace",
+            class: FontClass::Monospace,
+            weight: FontWeight::REGULAR,
+            style: FontStyle::Normal,
+        },
         &mut report,
     );
     for (weight, style) in [
@@ -144,10 +150,12 @@ pub(crate) fn register_system_fonts(manager: &mut FontManager) -> FontRegistrati
                 },
                 ..Query::default()
             },
-            "monospace",
-            FontClass::Monospace,
-            weight,
-            style,
+            FontRequest {
+                alias: "monospace",
+                class: FontClass::Monospace,
+                weight,
+                style,
+            },
             &mut report,
         );
     }
@@ -191,10 +199,12 @@ fn register_named(
             families: &[Family::Name(family)],
             ..Query::default()
         },
-        family,
-        class,
-        FontWeight::REGULAR,
-        FontStyle::Normal,
+        FontRequest {
+            alias: family,
+            class,
+            weight: FontWeight::REGULAR,
+            style: FontStyle::Normal,
+        },
         report,
     );
 }
@@ -225,12 +235,22 @@ fn register_named_variant(
             },
             ..Query::default()
         },
-        family,
-        class,
-        weight,
-        style,
+        FontRequest {
+            alias: family,
+            class,
+            weight,
+            style,
+        },
         report,
     );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct FontRequest<'a> {
+    alias: &'a str,
+    class: FontClass,
+    weight: FontWeight,
+    style: FontStyle,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -239,12 +259,15 @@ fn register_query(
     database: &fontdb::Database,
     registered: &mut std::collections::HashMap<fontdb::ID, FontId>,
     query: fontdb::Query<'_>,
-    alias: &str,
-    class: FontClass,
-    weight: FontWeight,
-    style: FontStyle,
+    request: FontRequest<'_>,
     report: &mut FontRegistrationReport,
 ) {
+    let FontRequest {
+        alias,
+        class,
+        weight,
+        style,
+    } = request;
     let Some(database_id) = database.query(&query) else {
         report.skipped += 1;
         return;

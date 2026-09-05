@@ -47,6 +47,9 @@ pub struct PlatformCapabilities {
     pub menus: MenuPresentation,
     pub title_bar: TitleBarPresentation,
     pub auxiliary_windows: AuxiliaryWindowSupport,
+    /// Text clipboard protocol is implemented; availability and permission are
+    /// reported per request through ClipboardReport, never inferred from this flag.
+    pub text_clipboard: bool,
 }
 
 impl PlatformCapabilities {
@@ -60,24 +63,28 @@ impl PlatformCapabilities {
         match kind {
             PlatformKind::MacOs => Self {
                 kind,
+                text_clipboard: true,
                 menus: MenuPresentation::NativeGlobal,
                 title_bar: TitleBarPresentation::NativeOverlay,
                 auxiliary_windows: AuxiliaryWindowSupport::Native,
             },
             PlatformKind::Windows => Self {
                 kind,
+                text_clipboard: true,
                 menus: MenuPresentation::CommandPalette,
                 title_bar: TitleBarPresentation::System,
                 auxiliary_windows: AuxiliaryWindowSupport::Native,
             },
             PlatformKind::Linux | PlatformKind::OtherDesktop => Self {
                 kind,
+                text_clipboard: true,
                 menus: MenuPresentation::CommandPalette,
                 title_bar: TitleBarPresentation::System,
                 auxiliary_windows: AuxiliaryWindowSupport::Native,
             },
             PlatformKind::Web => Self {
                 kind,
+                text_clipboard: false,
                 menus: MenuPresentation::CommandPalette,
                 title_bar: TitleBarPresentation::Browser,
                 auxiliary_windows: AuxiliaryWindowSupport::Unavailable,

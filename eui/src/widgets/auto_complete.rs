@@ -489,6 +489,21 @@ impl AutoComplete {
 }
 
 impl Widget for AutoComplete {
+    fn descendant_clipboard_edited(&mut self, source: WidgetId) -> WidgetUpdate {
+        if source != self.input.id() || self.last_text == self.input.text() {
+            return WidgetUpdate::default();
+        }
+        self.last_text = self.input.text().to_owned();
+        if !self.options.is_empty() || self.loading {
+            self.set_open(true);
+        }
+        self.dirty = true;
+        WidgetUpdate::default().with_action(
+            super::UiAction::new(self.id, UiActionKind::ValueChanged)
+                .with_value(UiActionValue::Text(self.last_text.clone())),
+        )
+    }
+
     fn id(&self) -> WidgetId {
         self.id
     }

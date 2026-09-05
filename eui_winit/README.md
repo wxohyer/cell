@@ -21,6 +21,13 @@ Control 命令。
 `HostFrameStats`。其中包含相邻重绘间隔、CPU 侧本帧耗时和 EUI Renderer 的真实提交
 计数；它不包含 GPU timestamp，也不代表 GPU 实际执行耗时。
 
+## 剪贴板
+
+Desktop 使用 arboard 和 [EUI 剪贴板事务](../eui/docs/event-system.md#剪贴板事务)。
+成功读写和平台失败都返回回执；剪切选区只在成功写入且目标版本仍有效时删除。
+应用读取 `UiFrame::clipboard_reports` 处理结果。此阶段的 Web 宿主返回 Unavailable，
+浏览器适配在后续提交接入；`PlatformCapabilities::text_clipboard` 区分已实现的宿主。
+
 ## 标题栏融合
 
 桌面窗口默认使用系统标题栏。需要 VS Code/Codex 风格的工作台窗口可在 `WindowSpec` 上调用

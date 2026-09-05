@@ -580,6 +580,34 @@ impl UiInputCollector {
         self.push_text(text);
     }
 
+    /// Delivers browser/OS clipboard data in event order, coalescing only the
+    /// matching keyboard command with no intervening semantic input.
+    pub fn clipboard_command(&mut self, command: UiInputCommand, text: Option<String>) {
+        let last = self.events.iter_mut().rev().find(|event| {
+            !matches!(
+                event.kind,
+                UiInputEventKind::Modifiers | UiInputEventKind::Key { pressed: false, .. }
+            )
+        });
+        if let Some(event) = last
+            && let UiInputEventKind::Command {
+                command: pending,
+                text: payload,
+            } = &mut event.kind
+            && *pending == command
+            && payload.is_none()
+        {
+            *payload = text;
+            return;
+        }
+        self.command(command);
+        if let Some(event) = self.events.last_mut()
+            && let UiInputEventKind::Command { text: payload, .. } = &mut event.kind
+        {
+            *payload = text;
+        }
+    }
+
     pub fn command(&mut self, command: UiInputCommand) {
         match command {
             UiInputCommand::Redo => self.redo = true,
@@ -784,6 +812,29 @@ mod tests {
         );
         assert!(frame.events()[6].modifiers.shift);
         assert!(collector.next_frame(None).events().is_empty());
+    }
+
+    #[test]
+    fn native_clipboard_coalesces_only_the_adjacent_keyboard_command() {
+        let mut collector = UiInputCollector::default();
+        collector.command(UiInputCommand::Paste);
+        collector.clipboard_command(UiInputCommand::Paste, Some("first".into()));
+        collector.insert_text("middle");
+        collector.clipboard_command(UiInputCommand::Paste, Some("second".into()));
+        let frame = collector.next_frame(None);
+        assert_eq!(frame.events().len(), 3);
+        assert!(
+            matches!(&frame.events()[0].kind, UiInputEventKind::Command { text: Some(text), .. } if text == "first")
+        );
+        assert!(
+            matches!(&frame.events()[1].kind, UiInputEventKind::Text(text) if text == "middle")
+        );
+        assert!(
+            matches!(&frame.events()[2].kind, UiInputEventKind::Command { text: Some(text), .. } if text == "second")
+        );
+        collector.command(UiInputCommand::Cut);
+        collector.clipboard_command(UiInputCommand::Cut, None);
+        assert_eq!(collector.next_frame(None).events().len(), 1);
     }
 
     #[test]

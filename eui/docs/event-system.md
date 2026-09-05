@@ -85,6 +85,31 @@ TextInput 在 Cancel 和失焦时终止拖选，下一次 Down 重新建立选�
 读写剪贴板，EUI 本身不依赖桌面剪贴板 API。
 - 窗口失焦由输入快照表达，并清理按键、指针捕获和 IME 组合状态。
 
+## 剪贴板事务
+
+`UiFrame::clipboard_requests` 是宿主执行队列。每项包含 request id、窗口 session、
+Copy/Cut/Paste、目标 WidgetId、编辑 revision 和焦点 generation。宿主使用
+`request.completion(result)` 构造结果，再通过 `UiScene::complete_clipboard` 送回。
+写入成功返回 `Ok(None)`，读取成功返回 `Ok(Some(text))`；不可用、权限拒绝和平台错误
+分别表达。每项只接受一次结果，`UiFrame::clipboard_reports` 记录成功、失败或拒绝原因。
+
+Copy 捕获当时的选中文本；Typography 的成功提示和 Completed action 等到平台确认。
+Cut 在成功写入前保留文本和选区，回执生效后只发出一次 ValueChanged。Paste 与 Cut 都在
+应用前重新检查可见/可交互状态、原窗口、焦点和编辑 revision。修改文本、选区、光标、
+组合输入、切换焦点后再切回，或窗口失焦，都会使旧编辑请求失效。场景转移窗口时宿主
+必须调用 `reset_clipboard_session`。未完成请求最多保留 64 项；超限最旧项报告 Superseded。
+
+已有 payload 的原生 Paste 在命令所在输入事务中完成，保持与后续输入的顺序。
+异步回执在当前帧已经排队的输入之后校验；因此用户的新编辑优先，回执不会覆盖新输入。
+TextInput、AutoComplete/CommandInput 的内部编辑器、Typography 和 InputNumber 共用该
+协议；数值输入继续沿用原来的过滤与提交规则。组合祖先通过
+`descendant_clipboard_edited` 同步值变化，不重放按键或重复编辑。
+
+自定义编辑器实现 `clipboard_snapshot` 和 `apply_clipboard_edit`，并从 EventContext 或
+WidgetUpdate 发出 ClipboardIntent。普通复制动作仍可调用 `set_clipboard_text`。
+`clipboard_text` 字段仅是旧的输出投影；迁移后的宿主只执行 `clipboard_requests`，不能
+同时执行两者。应用自有复制入口使用 `request_clipboard_copy`。
+
 ## 滚动
 
 `UiRuntime::scroll` 接收逻辑像素滚动量，沿命中路径从内向外调用

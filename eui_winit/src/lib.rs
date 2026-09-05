@@ -4,6 +4,7 @@
 //! production, surface lifecycle, DPI conversion, IME placement, cursor state,
 //! and UI atlas synchronization. Applications never receive raw window input.
 
+mod clipboard;
 mod platform;
 
 pub use platform::{
@@ -1253,8 +1254,7 @@ struct HostState<'a, U: EuiApplication> {
     animations_active: bool,
     #[cfg(not(target_arch = "wasm32"))]
     overlay_title_bar: OverlayTitleBarInteraction,
-    #[cfg(not(target_arch = "wasm32"))]
-    clipboard: Option<arboard::Clipboard>,
+    clipboard: clipboard::HostClipboard,
 }
 
 impl<'a, U: EuiApplication> HostState<'a, U> {
@@ -1302,6 +1302,8 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             return Err((error.into(), app));
         }
         input.set_pointer_scale_factor(scale);
+        app.runtime_mut().scene_mut().reset_clipboard_session();
+        let clipboard = clipboard::HostClipboard::new(&window);
         let mut state = Self {
             window,
             bootstrap,
@@ -1318,8 +1320,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             animations_active: false,
             #[cfg(not(target_arch = "wasm32"))]
             overlay_title_bar: OverlayTitleBarInteraction::new(title_bar_style),
-            #[cfg(not(target_arch = "wasm32"))]
-            clipboard: arboard::Clipboard::new().ok(),
+            clipboard,
         };
         state.update_ui(&InputFrame::default());
         Ok(state)
@@ -1331,6 +1332,8 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
     }
 
     fn collect_input(&mut self, event: &WindowEvent) {
+        self.clipboard.collect_commands(&mut self.input);
+        self.clipboard.observe_input(event);
         #[cfg(not(target_arch = "wasm32"))]
         if self.handle_overlay_title_bar_event(event) {
             return;
@@ -1404,34 +1407,56 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         let delta = (now - self.last_frame_seconds).max(0.0) as f32;
         self.last_frame_seconds = now;
         self.current_frame_interval_ms = f64::from(delta) * 1_000.0;
-        let mut input = self.input.next_frame_with_delta(delta);
-        if input.ui().paste_requested()
-            && let Some(text) = self.read_clipboard()
-        {
-            input.ui_mut().supply_paste_text(text);
-        }
+        self.clipboard.collect_commands(&mut self.input);
+        let input = self.input.next_frame_with_delta(delta);
         self.update_ui(&input);
     }
 
     fn update_ui(&mut self, input: &InputFrame) {
+        for completion in self.clipboard.take_completions() {
+            self.app
+                .runtime_mut()
+                .scene_mut()
+                .complete_clipboard(completion);
+        }
         self.app.process_input(input, self.logical_size);
         if let Some(text) = self.app.take_clipboard_text() {
-            self.write_clipboard(text);
+            let request = self
+                .app
+                .runtime_mut()
+                .scene_mut()
+                .request_clipboard_copy(text);
+            self.clipboard.execute(request, &self.window);
         }
 
         let frame = self.app.update(input.ui(), self.logical_size);
+        for report in &frame.clipboard_reports {
+            if matches!(
+                report.status,
+                eui::ClipboardStatus::Failed(_) | eui::ClipboardStatus::Rejected(_)
+            ) {
+                log::warn!(
+                    "clipboard {:?} {:?}: {:?}",
+                    report.id,
+                    report.operation,
+                    report.status
+                );
+            }
+        }
         let cursor = frame.cursor_icon;
         let ime = frame.ime_position;
-        let clipboard_text = frame.clipboard_text.clone();
+        let requests = frame.clipboard_requests.clone();
         let animations_active = frame.animations_active;
-        if let Some(text) = clipboard_text {
-            self.write_clipboard(text);
+        for request in requests {
+            self.clipboard.execute(request, &self.window);
         }
         let output = self.app.process_frame(frame, self.logical_size);
+        self.clipboard.publish(self.app.runtime().scene());
         // `process_frame` may mutate widgets after `frame.animations_active`
         // was sampled (for example, a command opening a Drawer). Re-read the
         // retained scene before putting a dirty-only host to sleep.
         self.animations_active = animations_active
+            || self.clipboard.has_completions()
             || self.app.runtime().needs_frame()
             || self.app.needs_continuous_redraw();
         self.renderer.set_debug_mode(self.app.ui_debug_mode());
@@ -1453,32 +1478,6 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             self.apply_cursor(cursor);
         }
         self.apply_ime(ime);
-    }
-
-    fn write_clipboard(&mut self, text: String) {
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some(clipboard) = &mut self.clipboard
-            && let Err(error) = clipboard.set_text(text)
-        {
-            log::warn!("failed to write clipboard text: {error}");
-        }
-
-        #[cfg(target_arch = "wasm32")]
-        let _ = text;
-    }
-
-    fn read_clipboard(&mut self) -> Option<String> {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.clipboard
-                .as_mut()
-                .and_then(|clipboard| clipboard.get_text().ok())
-        }
-
-        #[cfg(target_arch = "wasm32")]
-        {
-            None
-        }
     }
 
     fn apply_cursor(&mut self, cursor: CursorIcon) {

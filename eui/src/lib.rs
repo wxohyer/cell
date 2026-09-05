@@ -12,6 +12,14 @@
 //!
 //! 为便于业务方快速上手，可直接 `use eui::prelude::*;` 引入常用类型。
 
+/// Platform clipboard transactions and editor completion leases.
+pub mod clipboard;
+pub use clipboard::{
+    ClipboardCompletion, ClipboardEdit, ClipboardFailure, ClipboardIntent, ClipboardOperation,
+    ClipboardRejection, ClipboardReport, ClipboardRequest, ClipboardRequestId, ClipboardSessionId,
+    ClipboardSnapshot, ClipboardStatus, ClipboardTarget,
+};
+
 /// XML/CSS 声明式 UI 文档、控件构建、绑定与命令元数据。
 pub mod declarative;
 /// UI mesh diagnostics and DCC export.

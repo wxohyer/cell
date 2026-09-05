@@ -25,6 +25,7 @@ use crate::{
 pub struct TextInput {
     id: WidgetId,
     text: String,
+    edit_revision: u64,
     placeholder: Option<String>,
     style: TextInputStyle,
     bounds: Rect,
@@ -67,6 +68,7 @@ impl TextInput {
         Self {
             id: Uuid::new_v4(),
             text: String::new(),
+            edit_revision: 0,
             placeholder: None,
             style,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
@@ -104,6 +106,7 @@ impl TextInput {
     }
 
     pub fn set_text(&mut self, text: impl Into<String>) {
+        self.edit_revision = self.edit_revision.wrapping_add(1);
         let new_text = text.into();
         if self.text != new_text {
             self.text = new_text;
@@ -140,6 +143,7 @@ impl TextInput {
         if self.enabled == enabled {
             return;
         }
+        self.edit_revision = self.edit_revision.wrapping_add(1);
         self.enabled = enabled;
         if !enabled {
             self.hovered = false;
@@ -158,6 +162,7 @@ impl TextInput {
 
     pub fn set_read_only(&mut self, read_only: bool) {
         if self.read_only != read_only {
+            self.edit_revision = self.edit_revision.wrapping_add(1);
             self.read_only = read_only;
             if read_only {
                 self.pointer_selecting = false;
@@ -187,6 +192,7 @@ impl TextInput {
     }
 
     pub fn set_cursor(&mut self, cursor: usize) {
+        self.edit_revision = self.edit_revision.wrapping_add(1);
         self.set_cursor_internal(cursor);
         self.selection_anchor = None;
     }
@@ -202,6 +208,7 @@ impl TextInput {
 
     /// 选中输入框中的全部文字。
     pub fn select_all(&mut self) {
+        self.edit_revision = self.edit_revision.wrapping_add(1);
         self.selection_anchor = Some(0);
         self.cursor = self.text.len();
         self.dirty = true;
@@ -213,6 +220,7 @@ impl TextInput {
 
     pub fn set_multiline(&mut self, multiline: bool) {
         if self.multiline != multiline {
+            self.edit_revision = self.edit_revision.wrapping_add(1);
             self.multiline = multiline;
             self.dirty = true;
             self.layout_dirty = true;
@@ -256,6 +264,31 @@ impl TextInput {
     }
 
     pub fn update_interaction(&mut self, interaction: EventState) -> TextInputEvent {
+        let before = (
+            self.cursor,
+            self.selection_anchor,
+            self.preedit.clone(),
+            self.focused,
+        );
+        let mut event = self.update_interaction_inner(interaction);
+        if event.changed
+            || before
+                != (
+                    self.cursor,
+                    self.selection_anchor,
+                    self.preedit.clone(),
+                    self.focused,
+                )
+        {
+            self.edit_revision = self.edit_revision.wrapping_add(1);
+        }
+        for intent in &mut event.clipboard_intents {
+            intent.edit_revision = self.edit_revision;
+        }
+        event
+    }
+
+    fn update_interaction_inner(&mut self, interaction: EventState) -> TextInputEvent {
         let mut event = TextInputEvent::default();
 
         if !self.enabled {
@@ -333,13 +366,30 @@ impl TextInput {
                     .selection_range()
                     .map(|selection| self.text[selection].to_owned());
             }
+            if let Some(text) = event.clipboard_text.clone() {
+                event.clipboard_intents.push(crate::ClipboardIntent {
+                    source: self.id,
+                    edit_revision: self.edit_revision,
+                    operation: if edit.cut && !self.read_only {
+                        crate::ClipboardOperation::Cut
+                    } else {
+                        crate::ClipboardOperation::Copy
+                    },
+                    text: Some(text),
+                });
+            }
             if self.read_only {
                 self.apply_navigation(&edit);
                 return event;
             }
-            if edit.cut && self.delete_selection() {
-                event.changed = true;
-                self.dirty = true;
+            if edit.paste_requested || edit.paste.is_some() {
+                event.clipboard_intents.push(crate::ClipboardIntent {
+                    source: self.id,
+                    edit_revision: self.edit_revision,
+                    operation: crate::ClipboardOperation::Paste,
+                    text: edit.paste.take(),
+                });
+                edit.insert = None;
             }
             if let Some(mut insert) = edit.insert.take() {
                 self.preedit.clear();
@@ -563,6 +613,57 @@ impl TextInput {
 }
 
 impl Widget for TextInput {
+    fn clipboard_snapshot(&self) -> Option<crate::ClipboardSnapshot> {
+        Some(crate::ClipboardSnapshot {
+            edit_revision: self.edit_revision,
+            selected_text: self
+                .selection_range()
+                .map(|range| self.text[range].to_owned()),
+            can_cut: self.enabled && !self.read_only && self.selection_range().is_some(),
+            can_paste: self.enabled && !self.read_only,
+        })
+    }
+    fn apply_clipboard_edit(&mut self, edit: &crate::ClipboardEdit) -> Option<WidgetUpdate> {
+        if edit.target.widget != self.id
+            || edit.target.edit_revision != self.edit_revision
+            || !self.enabled
+            || self.read_only
+        {
+            return None;
+        }
+        let changed = match edit.operation {
+            crate::ClipboardOperation::Cut => {
+                self.preedit.clear();
+                self.delete_selection()
+            }
+            crate::ClipboardOperation::Paste => {
+                let text = edit.text.clone()?;
+                self.update_interaction(EventState {
+                    focus: true,
+                    text_edit: Some(TextEditState {
+                        insert: Some(text),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                })
+                .changed
+            }
+            crate::ClipboardOperation::Copy => return None,
+        };
+        if changed {
+            self.edit_revision = self.edit_revision.wrapping_add(1);
+            self.dirty = true;
+            Some(
+                WidgetUpdate::default().with_action(
+                    UiAction::new(self.id, UiActionKind::ValueChanged)
+                        .with_value(UiActionValue::Text(self.text.clone())),
+                ),
+            )
+        } else {
+            Some(WidgetUpdate::default())
+        }
+    }
+
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -627,6 +728,7 @@ impl Widget for TextInput {
         let mut output = WidgetUpdate {
             focus_requested: event.focus_requested,
             clipboard_text: event.clipboard_text,
+            clipboard_intents: event.clipboard_intents,
             ..WidgetUpdate::default()
         };
         if event.changed {
@@ -1003,6 +1105,7 @@ pub struct TextInputEvent {
     pub submitted: bool,
     pub focus_requested: bool,
     pub clipboard_text: Option<String>,
+    pub clipboard_intents: Vec<crate::ClipboardIntent>,
 }
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
@@ -1125,7 +1228,22 @@ mod tests {
             ..EventState::default()
         });
         assert_eq!(cut.clipboard_text.as_deref(), Some("hello"));
-        assert!(cut.changed);
+        assert!(!cut.changed);
+        assert_eq!(input.text(), "hello");
+        assert_eq!(
+            cut.clipboard_intents[0].operation,
+            crate::ClipboardOperation::Cut
+        );
+        let edit = crate::ClipboardEdit {
+            target: crate::ClipboardTarget {
+                widget: input.id(),
+                edit_revision: input.edit_revision,
+                focus_generation: 0,
+            },
+            operation: crate::ClipboardOperation::Cut,
+            text: None,
+        };
+        assert!(input.apply_clipboard_edit(&edit).is_some());
         assert_eq!(input.text(), "");
     }
 

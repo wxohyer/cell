@@ -185,6 +185,14 @@ impl CommandInput {
 }
 
 impl Widget for CommandInput {
+    fn descendant_clipboard_edited(&mut self, source: WidgetId) -> WidgetUpdate {
+        let output = self.auto_complete.descendant_clipboard_edited(source);
+        if !output.actions.is_empty() {
+            self.history_cursor = None;
+        }
+        output
+    }
+
     fn id(&self) -> WidgetId {
         self.auto_complete.id()
     }

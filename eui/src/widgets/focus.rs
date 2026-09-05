@@ -20,6 +20,7 @@ struct FocusScope {
 #[derive(Debug, Default)]
 pub struct FocusManager {
     current: Option<WidgetId>,
+    generation: u64,
     visible: bool,
     origin: FocusOrigin,
     pending_traversal: i8,
@@ -28,6 +29,14 @@ pub struct FocusManager {
 }
 
 impl FocusManager {
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    pub(crate) fn invalidate_lease(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+    }
+
     pub fn current(&self) -> Option<WidgetId> {
         self.current
     }
@@ -122,6 +131,9 @@ impl FocusManager {
     fn set(&mut self, widget: Option<WidgetId>, visible: bool, origin: FocusOrigin) -> bool {
         if self.current == widget && self.visible == visible && self.origin == origin {
             return false;
+        }
+        if self.current != widget {
+            self.invalidate_lease();
         }
         self.current = widget;
         self.visible = visible && widget.is_some();

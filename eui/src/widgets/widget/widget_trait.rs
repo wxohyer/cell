@@ -120,6 +120,23 @@ pub trait Widget: Any {
     fn type_name(&self) -> &'static str {
         std::any::type_name::<Self>()
     }
+    /// Returns the editor state used to validate deferred clipboard edits.
+    fn clipboard_snapshot(&self) -> Option<crate::ClipboardSnapshot> {
+        None
+    }
+    /// Applies a confirmed write/read only while the captured edit revision is valid.
+    fn apply_clipboard_edit(&mut self, _edit: &crate::ClipboardEdit) -> Option<WidgetUpdate> {
+        None
+    }
+    /// Notifies composite ancestors after a deferred clipboard edit of a child.
+    /// This must not replay the original input event or apply the edit again.
+    fn descendant_clipboard_edited(&mut self, _source: WidgetId) -> WidgetUpdate {
+        WidgetUpdate::default()
+    }
+    /// Called only after the host confirms copying this captured text.
+    fn clipboard_copy_completed(&mut self, _text: &str) -> WidgetUpdate {
+        WidgetUpdate::default()
+    }
     /// 控件唯一标识。
     fn id(&self) -> WidgetId;
     /// 返回在理想情况下的尺寸，用于布局。

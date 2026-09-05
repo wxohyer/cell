@@ -47,6 +47,11 @@ impl Default for InputManager {
 }
 
 impl InputManager {
+    /// Supplies a native clipboard command before collecting later window events.
+    pub fn clipboard_command(&mut self, command: crate::UiInputCommand, text: Option<String>) {
+        self.ui.clipboard_command(command, text);
+    }
+
     pub fn new() -> Self {
         Self::default()
     }

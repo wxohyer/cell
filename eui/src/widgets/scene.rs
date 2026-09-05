@@ -32,6 +32,8 @@ use crate::motion::MotionTheme;
 use crate::renderer::Renderer;
 use crate::style::{Theme, ThemeValidationError};
 
+mod clipboard;
+
 /// UI 场景：保存根节点和共享字体图集，负责驱动布局与绘制
 pub struct UiScene {
     root: WidgetRef,
@@ -54,6 +56,8 @@ pub struct UiScene {
     pointer_hover_path: Vec<WidgetId>,
     theme: Theme,
     window_focused: bool,
+    clipboard: crate::clipboard::ClipboardTransactions,
+    clipboard_completions: Vec<crate::ClipboardCompletion>,
 }
 
 #[derive(Clone, Debug)]
@@ -211,6 +215,10 @@ pub struct UiFrame {
     pub ime_position: Option<Vec2>,
     /// Text produced by the focused editor for the platform clipboard.
     pub clipboard_text: Option<String>,
+    /// Requests the host must execute exactly once. Clipboard text is only a legacy projection.
+    pub clipboard_requests: Vec<crate::ClipboardRequest>,
+    pub clipboard_reports: Vec<crate::ClipboardReport>,
+    clipboard_intents: Vec<crate::ClipboardIntent>,
     motion_delta_seconds: f32,
     motion_theme: MotionTheme,
     focused_widget: Option<WidgetId>,
@@ -337,6 +345,8 @@ impl UiScene {
             pointer_hover_path: Vec::new(),
             theme,
             window_focused: true,
+            clipboard: Default::default(),
+            clipboard_completions: Vec::new(),
         };
         apply_theme_to_tree(scene.root.as_mut(), &theme);
         scene.rebuild_widget_index();
@@ -398,7 +408,9 @@ impl UiScene {
     /// Returns whether a widget transition is active or has an externally
     /// changed target that the next scene update still needs to observe.
     pub fn needs_frame(&self) -> bool {
-        self.animations_active || summarize_tree(self.root()).needs_frame
+        !self.clipboard_completions.is_empty()
+            || self.animations_active
+            || summarize_tree(self.root()).needs_frame
     }
 
     /// Returns the authoritative back-to-front overlay stack for the last frame.
@@ -768,6 +780,7 @@ impl UiScene {
             if let Some(window_focused) = input.window_focused
                 && self.window_focused != window_focused
             {
+                self.focus.invalidate_lease();
                 self.window_focused = window_focused;
                 window_focus_changed = Some(window_focused);
                 self.dirty = true;
@@ -1200,6 +1213,8 @@ impl UiScene {
                 &mut frame,
             );
 
+            self.resolve_clipboard_intents(&mut frame);
+
             // Commit interaction geometry and scope before the next event, without
             // advancing animation clocks or generating intermediate meshes.
             let transaction_layout_started = Instant::now();
@@ -1246,6 +1261,9 @@ impl UiScene {
             frame.post_interaction_layout = false;
             layout_elapsed += transaction_layout_started.elapsed();
         }
+
+        self.resolve_clipboard_intents(&mut frame);
+        self.apply_clipboard_completions(&mut frame);
 
         let advanced_tree = if animation_only {
             advance_active_widget_frames(
@@ -2354,6 +2372,7 @@ fn event_with_translation(event: &UiEvent, translation: Vec2) -> UiEvent {
 }
 
 fn merge_event_output(frame: &mut UiFrame, output: EventOutput) {
+    frame.clipboard_intents.extend(output.clipboard_intents);
     frame.actions.extend(output.actions);
     if let Some(requested) = output.focus_request {
         frame.event_focus_request = Some(requested);
@@ -2397,6 +2416,17 @@ fn dismiss_overlay_entry(
 }
 
 fn merge_widget_update(frame: &mut UiFrame, output: WidgetUpdate, widget_id: WidgetId) {
+    if output.clipboard_intents.is_empty()
+        && let Some(text) = &output.clipboard_text
+    {
+        frame.clipboard_intents.push(crate::ClipboardIntent {
+            source: widget_id,
+            edit_revision: 0,
+            operation: crate::ClipboardOperation::Copy,
+            text: Some(text.clone()),
+        });
+    }
+    frame.clipboard_intents.extend(output.clipboard_intents);
     frame.post_interaction_layout |= output.layout_requested;
     if let Some(icon) = output.cursor_icon {
         frame.cursor_icon = Some(icon);

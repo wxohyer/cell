@@ -32,4 +32,6 @@ pub struct TextEditState {
     pub cut: bool,
     /// Host-supplied clipboard text for a Paste command.
     pub paste: Option<String>,
+    /// Requests a host read when no native paste payload has arrived.
+    pub paste_requested: bool,
 }

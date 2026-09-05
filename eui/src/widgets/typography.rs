@@ -177,6 +177,7 @@ pub struct Typography {
     expanded: bool,
     editing: bool,
     edit_buffer: String,
+    edit_revision: u64,
     edit_original: String,
     preedit: String,
     cursor: usize,
@@ -224,6 +225,7 @@ impl Typography {
             expanded: false,
             editing: false,
             edit_buffer: String::new(),
+            edit_revision: 0,
             edit_original: String::new(),
             preedit: String::new(),
             cursor: 0,
@@ -249,6 +251,7 @@ impl Typography {
     }
 
     pub fn set_text(&mut self, text: impl Into<String>) {
+        self.edit_revision = self.edit_revision.wrapping_add(1);
         let text = text.into();
         if self.text != text {
             self.text = text;
@@ -292,6 +295,7 @@ impl Typography {
     }
 
     pub fn set_disabled(&mut self, disabled: bool) {
+        self.edit_revision = self.edit_revision.wrapping_add(1);
         if self.disabled != disabled {
             self.disabled = disabled;
             self.dirty = true;
@@ -314,6 +318,7 @@ impl Typography {
     }
 
     pub fn set_editable(&mut self, editable: Option<TypographyEditable>) {
+        self.edit_revision = self.edit_revision.wrapping_add(1);
         if self.editable != editable {
             self.editable = editable;
             if self.editable.is_none() {
@@ -334,6 +339,7 @@ impl Typography {
     }
 
     pub fn set_editing(&mut self, editing: bool) {
+        self.edit_revision = self.edit_revision.wrapping_add(1);
         if editing == self.editing || (editing && self.editable.is_none()) {
             return;
         }
@@ -696,6 +702,52 @@ fn next_char_boundary(text: &str, cursor: usize) -> usize {
 }
 
 impl Widget for Typography {
+    fn clipboard_snapshot(&self) -> Option<crate::ClipboardSnapshot> {
+        self.editing.then(|| crate::ClipboardSnapshot {
+            edit_revision: self.edit_revision,
+            selected_text: Some(self.edit_buffer.clone()),
+            can_cut: false,
+            can_paste: !self.disabled,
+        })
+    }
+    fn apply_clipboard_edit(&mut self, edit: &crate::ClipboardEdit) -> Option<WidgetUpdate> {
+        if edit.target.widget != self.id
+            || edit.target.edit_revision != self.edit_revision
+            || !self.editing
+            || self.disabled
+            || edit.operation != crate::ClipboardOperation::Paste
+        {
+            return None;
+        }
+        let text = edit.text.as_deref()?;
+        let mut update = WidgetUpdate::default();
+        if self.append_edit_text(text) {
+            self.edit_revision = self.edit_revision.wrapping_add(1);
+            update.layout_requested = true;
+            update.actions.push(
+                super::UiAction::new(self.id, UiActionKind::ValueChanged)
+                    .with_value(UiActionValue::Text(self.edit_buffer.clone())),
+            );
+        }
+        Some(update)
+    }
+    fn clipboard_copy_completed(&mut self, text: &str) -> WidgetUpdate {
+        let expected = self
+            .copyable
+            .as_ref()
+            .and_then(|copyable| copyable.text.as_deref())
+            .unwrap_or(&self.text);
+        if self.disabled || expected != text {
+            return WidgetUpdate::default();
+        }
+        self.copy_feedback_remaining = COPY_FEEDBACK_SECONDS;
+        self.dirty = true;
+        WidgetUpdate::default().with_action(
+            super::UiAction::new(self.id, UiActionKind::Completed)
+                .with_value(UiActionValue::Text(text.to_owned())),
+        )
+    }
+
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -983,6 +1035,16 @@ impl Widget for Typography {
         if ctx.current_target() != self.id || ctx.phase() != UiEventPhase::Target {
             return;
         }
+        if matches!(
+            &event.kind,
+            UiEventKind::Text(_)
+                | UiEventKind::Ime(_)
+                | UiEventKind::Key(_)
+                | UiEventKind::Focus(_)
+        ) || matches!(&event.kind, UiEventKind::Pointer(pointer) if pointer.kind == PointerEventKind::Down)
+        {
+            self.edit_revision = self.edit_revision.wrapping_add(1);
+        }
         match &event.kind {
             UiEventKind::Pointer(pointer) => match pointer.kind {
                 PointerEventKind::Down => {
@@ -1018,11 +1080,6 @@ impl Widget for Typography {
                                 .and_then(|copyable| copyable.text.clone())
                                 .unwrap_or_else(|| self.text.clone());
                             ctx.set_clipboard_text(text.clone());
-                            ctx.emit_action_value(
-                                UiActionKind::Completed,
-                                UiActionValue::Text(text),
-                            );
-                            self.copy_feedback_remaining = COPY_FEEDBACK_SECONDS;
                         }
                         Some(TypographyAction::Edit) => {
                             self.set_editing(true);
@@ -1145,15 +1202,12 @@ impl Widget for Typography {
             },
             UiEventKind::Command(command) if self.editing => match command.command {
                 UiCommand::Paste => {
-                    if let Some(text) = &command.text
-                        && self.append_edit_text(text)
-                    {
-                        ctx.emit_action_value(
-                            UiActionKind::ValueChanged,
-                            UiActionValue::Text(self.edit_buffer.clone()),
-                        );
-                        ctx.request_layout();
-                    }
+                    ctx.request_clipboard(crate::ClipboardIntent {
+                        source: self.id,
+                        edit_revision: self.edit_revision,
+                        operation: crate::ClipboardOperation::Paste,
+                        text: command.text.clone(),
+                    });
                 }
                 UiCommand::Copy => ctx.set_clipboard_text(self.edit_buffer.clone()),
                 UiCommand::Cut | UiCommand::SelectAll => {}
@@ -1311,7 +1365,15 @@ mod tests {
 
         assert_eq!(output.clipboard_text.as_deref(), Some("copy source"));
         assert!(
-            output
+            !output
+                .actions
+                .iter()
+                .any(|action| action.kind == UiActionKind::Completed)
+        );
+        assert_eq!(text.copy_feedback_remaining, 0.0);
+        let confirmed = text.clipboard_copy_completed("copy source");
+        assert!(
+            confirmed
                 .actions
                 .iter()
                 .any(|action| action.kind == UiActionKind::Completed)

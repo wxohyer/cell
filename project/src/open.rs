@@ -3,7 +3,7 @@ use std::sync::Mutex;
 
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use cell_permission::PrincipalContext;
-use cell_storage::{DesktopFsStorage, StorageError, StorageScheme};
+use cell_storage::{DesktopFsStorage, StorageScheme};
 use db::{ProjectManifest, ProjectWorkspace, ResourceCatalog, ResourceRepository};
 
 use crate::host::{bootstrap_local_permissions, local_principal};
@@ -12,8 +12,8 @@ use crate::{
     DesktopProjectWatcher, ProjectAccessMode, ProjectBrowserQueryError, ProjectCommand,
     ProjectCommandId, ProjectCommandRequest, ProjectCommandResult, ProjectEntryRef,
     ProjectExplorerSnapshot, ProjectExternalChangeError, ProjectExternalChangeState,
-    ProjectHistoryState, ProjectResourceSession, ProjectResourceSessionError, ProjectResourceState,
-    ProjectRevision, ProjectSessionAdapterPort, ProjectSessionCommandPort, ProjectSessionCore,
+    ProjectHistoryState, ProjectResourceSession, ProjectResourceSessionError, ProjectRevision,
+    ProjectSessionAdapterPort, ProjectSessionCommandPort, ProjectSessionCore,
     ProjectSessionErrorCode, ProjectSessionExternalPort, ProjectSessionExternalState,
     ProjectSessionFuture, ProjectSessionPortError, ProjectSessionQueryPort, ProjectSnapshot,
     ProjectWriteLease, project_browser_snapshot, project_browser_snapshot_from_resource_state,
@@ -194,9 +194,30 @@ impl DesktopProjectSession {
         root: impl AsRef<Path>,
         access_mode: ProjectAccessMode,
     ) -> Result<Self, DesktopProjectOpenError> {
-        let workspace = ProjectWorkspace::open(root.as_ref())?;
+        let mut workspace = ProjectWorkspace::open_for_migration(root.as_ref())?;
+        let lease = match access_mode {
+            ProjectAccessMode::ReadOnly => None,
+            ProjectAccessMode::Writable => Some(ProjectWriteLease::acquire(
+                workspace.layout(),
+                workspace.manifest().project_id,
+            )?),
+        };
+        let root_storage = match access_mode {
+            ProjectAccessMode::Writable => DesktopFsStorage::builder()
+                .mount(StorageScheme::Project, workspace.layout().root())
+                .build()?,
+            ProjectAccessMode::ReadOnly => DesktopFsStorage::builder()
+                .mount_read_only(StorageScheme::Project, workspace.layout().root())
+                .build()?,
+        };
+        if access_mode == ProjectAccessMode::Writable {
+            crate::managed::open_or_migrate(&root_storage)
+                .await
+                .map_err(ProjectResourceSessionError::from)?;
+            workspace = ProjectWorkspace::open(root.as_ref())?;
+        }
         let storage = DesktopFsStorage::builder()
-            .mount(
+            .mount_read_only(
                 StorageScheme::Project,
                 workspace.layout().resource_storage_root(),
             )
@@ -209,49 +230,24 @@ impl DesktopProjectSession {
                 catalog: catalog.project_id,
             });
         }
-        let lease = match access_mode {
-            ProjectAccessMode::ReadOnly => None,
-            ProjectAccessMode::Writable => Some(ProjectWriteLease::acquire(
-                workspace.layout(),
-                workspace.manifest().project_id,
-            )?),
-        };
         let principal = local_principal(workspace.manifest().project_id, "desktop");
-        let resource = if access_mode == ProjectAccessMode::Writable {
-            let root_storage = DesktopFsStorage::builder()
-                .mount(StorageScheme::Project, workspace.layout().root())
-                .build()?;
-            let mut session = match ProjectResourceSession::open_with_system_ids(
-                root_storage,
-                ProjectAccessMode::Writable,
-            )
-            .await
-            {
-                Ok(session) => session,
-                Err(ProjectResourceSessionError::Storage(StorageError::NotFound(_))) => {
-                    let root_storage = DesktopFsStorage::builder()
-                        .mount(StorageScheme::Project, workspace.layout().root())
-                        .build()?;
-                    let mut writable_catalog = catalog.clone();
-                    bootstrap_local_permissions(&mut writable_catalog, &principal, "desktop")?;
-                    let state = ProjectResourceState::new(
-                        writable_catalog,
-                        workspace.manifest().entrypoints.clone(),
-                    )?;
-                    ProjectResourceSession::create_with_system_ids(
-                        root_storage,
-                        state,
-                        ProjectAccessMode::Writable,
-                    )
-                    .await?
-                }
-                Err(error) => return Err(error.into()),
-            };
-            let mut authorized_catalog = session.state().catalog.clone();
-            bootstrap_local_permissions(&mut authorized_catalog, &principal, "desktop")?;
-            session
-                .replace_policies_from_trusted_host(authorized_catalog.policies)
-                .await?;
+        let managed = crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(
+            &root_storage,
+        ))
+        .head()
+        .await
+        .map_err(ProjectResourceSessionError::from)?
+        .is_some();
+        let resource = if managed {
+            let mut session =
+                ProjectResourceSession::open_with_system_ids(root_storage, access_mode).await?;
+            if access_mode == ProjectAccessMode::Writable {
+                let mut authorized_catalog = session.state().catalog.clone();
+                bootstrap_local_permissions(&mut authorized_catalog, &principal, "desktop")?;
+                session
+                    .replace_policies_from_trusted_host(authorized_catalog.policies)
+                    .await?;
+            }
             Some(Mutex::new(session))
         } else {
             None
@@ -279,7 +275,7 @@ impl DesktopProjectSession {
                     workspace.manifest(),
                     resource.state(),
                     resource.revision(),
-                    false,
+                    access_mode == ProjectAccessMode::ReadOnly,
                 )
             },
         );
@@ -334,7 +330,7 @@ impl DesktopProjectSession {
                     &self.manifest,
                     resource.state(),
                     resource.revision(),
-                    false,
+                    self.access_mode == ProjectAccessMode::ReadOnly,
                 )
             },
         )
@@ -360,7 +356,7 @@ impl DesktopProjectSession {
                     &self.manifest,
                     resource.state(),
                     resource.revision(),
-                    false,
+                    self.access_mode == ProjectAccessMode::ReadOnly,
                     location,
                 )
             },
@@ -429,6 +425,9 @@ impl DesktopProjectSession {
         label: impl Into<String>,
         merge_key: Option<String>,
     ) -> Result<ProjectCommandResult, DesktopProjectCommandError> {
+        if self.access_mode == ProjectAccessMode::ReadOnly {
+            return Err(DesktopProjectCommandError::ReadOnly);
+        }
         if let Some(message) = self
             ._lease
             .as_ref()

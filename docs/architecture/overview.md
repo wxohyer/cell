@@ -253,14 +253,16 @@ MyProject.cell/
 │   ├── Scenes/
 │   └── Assets/
 └── .cell/
-    ├── catalog.json
+    ├── HEAD.json
+    ├── catalog.json          # 受管格式版本屏障
+    ├── publication/
     ├── objects/
     ├── refs/
     ├── journal/
     └── migrations/
 ```
 
-核心身份和生命周期如下：
+受管发布与旧格式迁移见[状态格式 v2](project-state-format.md)。核心身份和生命周期如下：
 
 | 对象 | 含义 |
 | --- | --- |

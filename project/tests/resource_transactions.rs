@@ -726,7 +726,20 @@ async fn roundtrip(fixture: &mut Fixture, command: ProjectCommand) {
     let after = fixture.session.state().clone();
     assert_ne!(before, after);
     fixture.execute(ProjectCommand::Undo).await;
-    assert_eq!(fixture.session.state(), &before);
+    let mut expected_undo = before.clone();
+    for (id, record) in &after.catalog.assets {
+        if !before.catalog.assets.contains_key(id) {
+            expected_undo
+                .catalog
+                .retired_assets
+                .insert(*id, record.clone());
+        }
+    }
+    expected_undo
+        .catalog
+        .revisions
+        .extend(after.catalog.revisions.clone());
+    assert_eq!(fixture.session.state(), &expected_undo);
     fixture.execute(ProjectCommand::Redo).await;
     assert_eq!(fixture.session.state(), &after);
 }

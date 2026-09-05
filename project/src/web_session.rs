@@ -327,8 +327,14 @@ impl WebProjectSession {
         let bytes = storage
             .read_async(&manifest_path()?, &OperationContext::default())
             .await?;
-        let manifest: ProjectManifest = serde_json::from_slice(&bytes)?;
-        manifest.validate()?;
+        let mut manifest: ProjectManifest = serde_json::from_slice(&bytes)?;
+        if manifest.format_version == 1 && access_mode == ProjectAccessMode::Writable {
+            let mut validation = manifest.clone();
+            validation.format_version = db::PROJECT_FORMAT_VERSION;
+            validation.validate()?;
+        } else {
+            manifest.validate()?;
+        }
         if manifest.project_id != project {
             return Err(WebProjectError::ProjectIdentityMismatch {
                 requested: project,
@@ -338,6 +344,13 @@ impl WebProjectSession {
         let principal = local_principal(project, "web");
         let mut resource =
             ProjectResourceSession::open_with_system_ids(storage, access_mode).await?;
+        manifest = serde_json::from_slice(
+            &resource
+                .storage()
+                .read_async(&manifest_path()?, &OperationContext::default())
+                .await?,
+        )?;
+        manifest.validate()?;
         if access_mode == ProjectAccessMode::Writable {
             let mut catalog = resource.state().catalog.clone();
             bootstrap_local_permissions(&mut catalog, &principal, "web")?;

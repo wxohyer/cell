@@ -393,10 +393,39 @@ pub(crate) fn prepare_resource_change_set<G: IdGenerator>(
                     .get(id)
                     .cloned()
                     .ok_or_else(|| not_found(format!("asset {id}")))?;
+                if after
+                    .working_copies
+                    .get(id)
+                    .is_some_and(|copy| copy.domain != "cell.import")
+                {
+                    return Err(ProjectCommandError::new(
+                        ProjectErrorCode::Unsupported,
+                        "domain copy requires persistent identity remapping",
+                    ));
+                }
                 let path = next_copy_path(&after, destination_path.as_deref(), &source.path)?;
                 let new_id = ids.generate::<AssetId>();
                 let now = Utc::now();
                 let mut duplicate = source;
+                if let Some(revision_id) = duplicate.current_revision {
+                    let mut revision = after
+                        .catalog
+                        .revisions
+                        .get(&revision_id)
+                        .cloned()
+                        .ok_or_else(|| not_found(format!("revision {revision_id}")))?;
+                    revision.id = ids.generate();
+                    revision.asset_id = new_id;
+                    revision.parent = None;
+                    revision.author = principal;
+                    revision.created_at = now;
+                    revision.message = format!("Copy of asset {id}");
+                    duplicate.current_revision = Some(revision.id);
+                    after.catalog.revisions.insert(revision.id, revision);
+                }
+                if let Some(copy) = after.working_copies.get(id).cloned() {
+                    after.working_copies.insert(new_id, copy);
+                }
                 duplicate.id = new_id;
                 duplicate.path = path;
                 duplicate.display_name = leaf_name(duplicate.path.as_str()).to_owned();
@@ -428,7 +457,7 @@ pub(crate) fn prepare_resource_change_set<G: IdGenerator>(
                 if tombstone
                     .assets
                     .iter()
-                    .any(|asset| !selected_assets.insert(asset.id))
+                    .any(|asset| !selected_assets.insert(*asset))
                     || tombstone
                         .folders
                         .iter()
@@ -441,7 +470,7 @@ pub(crate) fn prepare_resource_change_set<G: IdGenerator>(
             }
             let deleted_ids = tombstones
                 .iter()
-                .flat_map(|tombstone| tombstone.assets.iter().map(|asset| asset.id))
+                .flat_map(|tombstone| tombstone.assets.iter().copied())
                 .collect::<BTreeSet<_>>();
             for dependency in &after.catalog.dependencies {
                 if deleted_ids.contains(&dependency.target)
@@ -460,10 +489,19 @@ pub(crate) fn prepare_resource_change_set<G: IdGenerator>(
                     ),
                 ));
             }
+            after
+                .catalog
+                .dependencies
+                .retain(|edge| !deleted_ids.contains(&edge.source));
             affected.extend(deleted_ids);
             for tombstone in tombstones {
                 for asset in &tombstone.assets {
-                    after.catalog.assets.remove(&asset.id);
+                    let record = after
+                        .catalog
+                        .assets
+                        .remove(asset)
+                        .ok_or_else(|| not_found(format!("asset {asset}")))?;
+                    after.catalog.retired_assets.insert(*asset, record);
                 }
                 for folder in &tombstone.folders {
                     after.folders.remove(folder);
@@ -481,7 +519,7 @@ pub(crate) fn prepare_resource_change_set<G: IdGenerator>(
                 forward.push(ProjectChange::EntryRemoved {
                     target: tombstone.target.clone(),
                 });
-                for entry in tombstone_entries(after.catalog.project_id, &tombstone) {
+                for entry in tombstone_entries(&after.catalog, &tombstone)? {
                     reverse.push(ProjectChange::EntryCreated {
                         entry: Box::new(entry),
                     });
@@ -501,7 +539,12 @@ pub(crate) fn prepare_resource_change_set<G: IdGenerator>(
                         return Err(path_conflict(folder));
                     }
                 }
-                for asset in &tombstone.assets {
+                for id in &tombstone.assets {
+                    let asset = after
+                        .catalog
+                        .retired_assets
+                        .get(id)
+                        .ok_or_else(|| not_found(format!("retired asset {id}")))?;
                     if !after.path_is_available(&asset.path)
                         || after.catalog.assets.contains_key(&asset.id)
                     {
@@ -522,14 +565,23 @@ pub(crate) fn prepare_resource_change_set<G: IdGenerator>(
                 for folder in &tombstone.folders {
                     after.folders.insert(folder.clone());
                 }
-                for asset in &tombstone.assets {
-                    after.catalog.assets.insert(asset.id, asset.clone());
-                    affected.insert(asset.id);
+                for id in &tombstone.assets {
+                    let asset = after
+                        .catalog
+                        .retired_assets
+                        .remove(id)
+                        .ok_or_else(|| not_found(format!("retired asset {id}")))?;
+                    after.catalog.assets.insert(*id, asset);
+                    affected.insert(*id);
                 }
+                after
+                    .catalog
+                    .dependencies
+                    .extend(tombstone.dependencies.iter().cloned());
                 after
                     .tombstones
                     .retain(|candidate| &candidate.target != target);
-                for entry in tombstone_entries(after.catalog.project_id, &tombstone) {
+                for entry in tombstone_entries(&after.catalog, &tombstone)? {
                     forward.push(ProjectChange::EntryCreated {
                         entry: Box::new(entry),
                     });
@@ -731,7 +783,14 @@ fn collect_tombstone(
     Ok(ProjectResourceTombstone {
         target: target.clone(),
         folders,
-        assets,
+        dependencies: state
+            .catalog
+            .dependencies
+            .iter()
+            .filter(|edge| ids.contains(&edge.source))
+            .cloned()
+            .collect(),
+        assets: assets.iter().map(|asset| asset.id).collect(),
         entrypoints,
         working_copies,
     })
@@ -933,22 +992,25 @@ fn imported_kind(name: &str) -> db::AssetKind {
 }
 
 fn tombstone_entries(
-    project_id: db::ProjectId,
+    catalog: &db::ResourceCatalog,
     tombstone: &ProjectResourceTombstone,
-) -> Vec<ProjectEntrySnapshot> {
+) -> Result<Vec<ProjectEntrySnapshot>, ProjectCommandError> {
+    let project_id = catalog.project_id;
     let mut entries = tombstone
         .folders
         .iter()
         .cloned()
         .map(|path| folder_snapshot(project_id, path))
         .collect::<Vec<_>>();
-    entries.extend(
-        tombstone
+    for id in &tombstone.assets {
+        let record = catalog
             .assets
-            .iter()
-            .map(|asset| asset_snapshot(project_id, asset)),
-    );
-    entries
+            .get(id)
+            .or_else(|| catalog.retired_assets.get(id))
+            .ok_or_else(|| not_found(format!("asset identity {id}")))?;
+        entries.push(asset_snapshot(project_id, record));
+    }
+    Ok(entries)
 }
 
 fn folder_snapshot(project_id: db::ProjectId, path: AssetPath) -> ProjectEntrySnapshot {

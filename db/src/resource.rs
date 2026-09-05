@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{AssetId, AssetRevisionId, BlobId, ProjectCheckpointId, ProjectId, ResourceError};
 
-pub const CATALOG_SCHEMA_VERSION: u32 = 1;
+pub const CATALOG_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -38,8 +38,14 @@ pub struct AssetImport {
     pub bytes: Vec<u8>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct AssetPath(String);
+
+impl<'de> Deserialize<'de> for AssetPath {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Self::new(String::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+    }
+}
 
 impl AssetPath {
     pub fn new(value: impl Into<String>) -> Result<Self, ResourceError> {
@@ -48,6 +54,7 @@ impl AssetPath {
             || value.len() > 1_024
             || value.starts_with('/')
             || value.ends_with('/')
+            || value.contains(':')
             || value.contains(['\\', '\0'])
             || value
                 .split('/')
@@ -121,6 +128,8 @@ pub struct ResourceCatalog {
     #[serde(default)]
     pub assets: BTreeMap<AssetId, AssetRecord>,
     #[serde(default)]
+    pub retired_assets: BTreeMap<AssetId, AssetRecord>,
+    #[serde(default)]
     pub revisions: BTreeMap<AssetRevisionId, AssetRevision>,
     #[serde(default)]
     pub dependencies: Vec<DependencyEdge>,
@@ -140,6 +149,7 @@ impl ResourceCatalog {
             created_at: now,
             updated_at: now,
             assets: BTreeMap::new(),
+            retired_assets: BTreeMap::new(),
             revisions: BTreeMap::new(),
             dependencies: Vec::new(),
             checkpoints: BTreeMap::new(),

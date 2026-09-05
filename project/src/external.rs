@@ -53,6 +53,7 @@ fn scan(root: &Path) -> Result<BTreeMap<String, FileStamp>, ProjectExternalChang
     let mut files = BTreeMap::new();
     for relative in [
         "project.json",
+        ".cell/HEAD.json",
         ".cell/catalog.json",
         ".cell/session/resource-state.json",
     ] {

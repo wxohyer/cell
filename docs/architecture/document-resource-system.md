@@ -91,7 +91,9 @@ MyCourse.cell/
 ├── project.json
 ├── Content/
 └── .cell/
-    ├── catalog.json
+    ├── HEAD.json
+    ├── catalog.json          # 受管格式版本屏障
+    ├── publication/
     ├── objects/
     ├── refs/
     ├── journal/
@@ -101,17 +103,16 @@ MyCourse.cell/
 - `project.json` 保存工程身份、格式版本和入口资源；
 - `Content/` 保存作者可识别的可编辑源文件；
 - `.cell/` 挂载为 `project://`，其中 `objects/` 保存不可变内容块；
-- `refs/`、`journal/` 和 `migrations/` 当前只创建目录，相应行为仍待实现；
+- `publication/` 保存受管状态与发布日志，`migrations/` 保存迁移意图和原始输入备份；
 - 可重建缓存使用 `cache://`，不属于权威工程数据。
 
 SQLite 是桌面目录实现候选，不是公共 API。底层字节读写、虚拟路径和平台后端由
 [`cell_storage`](storage-system.md) 提供；`db` 负责目录事务、对象可达性和资源语义。
 同步文件 API 不能泄漏到领域层。
 
-当前第一步实现使用 `project://catalog.json` 作为可移植目录格式，正文使用
-`project://objects/<hash-prefix>/<sha256>` 布局。目录写入使用存储后端的原子替换；提交
-失败不会发布新的内存目录状态。该 JSON 目录是阶段性可移植格式，不排除桌面实现后续在
-保持公共 API 不变的前提下迁移到 SQLite。
+独立 ResourceRepository 使用 `project://catalog.json` 与 `project://objects/<hash-prefix>/<sha256>`。
+受管项目由 ProjectSession 通过 Head 发布，db 只读加载对应 Catalog 并拒绝旧写入口；
+生命周期、版本屏障与迁移见[受管项目状态格式 v2](project-state-format.md)。
 
 发布时生成只读 `.cellpack`：包含随机访问索引、内容校验和、按块压缩、签名策略和
 必要的运行时产物。发布包可以直接挂载，不要求整体解压；它不等同于普通 ZIP。

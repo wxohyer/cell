@@ -63,9 +63,48 @@ where
     }
 
     pub async fn open(storage: S, ids: G) -> Result<Self, ResourceError> {
-        let bytes = storage
-            .read_async(&catalog_path()?, &OperationContext::default())
-            .await?;
+        let bytes = match storage
+            .read_async(
+                &VirtualPath::new(StorageScheme::Project, "HEAD.json")?,
+                &OperationContext::default(),
+            )
+            .await
+        {
+            Ok(head_bytes) => {
+                #[derive(serde::Deserialize)]
+                struct Head {
+                    schema_version: u32,
+                    catalog_hash: BlobId,
+                }
+                let head: Head = serde_json::from_slice(&head_bytes)?;
+                if head.schema_version != 2 {
+                    return Err(ResourceError::InconsistentCatalog(
+                        "unsupported managed project Head".into(),
+                    ));
+                }
+                let bytes = storage
+                    .read_async(
+                        &VirtualPath::new(
+                            StorageScheme::Project,
+                            format!("publication/objects/{}", head.catalog_hash.hex()),
+                        )?,
+                        &OperationContext::default(),
+                    )
+                    .await?;
+                if BlobId::for_bytes(&bytes) != head.catalog_hash {
+                    return Err(ResourceError::InconsistentCatalog(
+                        "managed Catalog hash mismatch".into(),
+                    ));
+                }
+                bytes
+            }
+            Err(StorageError::NotFound(_)) => {
+                storage
+                    .read_async(&catalog_path()?, &OperationContext::default())
+                    .await?
+            }
+            Err(error) => return Err(error.into()),
+        };
         let catalog: ResourceCatalog = serde_json::from_slice(&bytes)?;
         validate_catalog(&catalog)?;
         Ok(Self {
@@ -93,6 +132,7 @@ where
         path: AssetPath,
         display_name: impl Into<String>,
     ) -> Result<AssetId, ResourceError> {
+        ensure_unmanaged(&self.storage).await?;
         if self.catalog.asset_by_path(&path).is_some() {
             return Err(ResourceError::DuplicateAssetPath(path.as_str().to_owned()));
         }
@@ -125,6 +165,7 @@ where
         message: impl Into<String>,
         context: &OperationContext,
     ) -> Result<AssetRevisionId, ResourceError> {
+        ensure_unmanaged(&self.storage).await?;
         context.check(bytes.len() as u64)?;
         let parent = self
             .catalog
@@ -191,11 +232,18 @@ where
         author: PrincipalId,
         context: &OperationContext,
     ) -> Result<Vec<(AssetId, AssetRevisionId)>, ResourceError> {
+        ensure_unmanaged(&self.storage).await?;
         if imports.is_empty() {
             return Ok(Vec::new());
         }
 
-        let mut asset_ids = self.catalog.assets.keys().copied().collect::<BTreeSet<_>>();
+        let mut asset_ids = self
+            .catalog
+            .assets
+            .keys()
+            .chain(self.catalog.retired_assets.keys())
+            .copied()
+            .collect::<BTreeSet<_>>();
         let mut paths = self
             .catalog
             .assets
@@ -331,6 +379,7 @@ where
         asset_id: AssetId,
         revision_id: AssetRevisionId,
     ) -> Result<(), ResourceError> {
+        ensure_unmanaged(&self.storage).await?;
         let revision = self
             .catalog
             .revisions
@@ -364,6 +413,7 @@ where
         author: PrincipalId,
         message: impl Into<String>,
     ) -> Result<ProjectCheckpointId, ResourceError> {
+        ensure_unmanaged(&self.storage).await?;
         let id = self.ids.generate::<ProjectCheckpointId>();
         let now = Utc::now();
         let revisions = self
@@ -390,6 +440,7 @@ where
     }
 
     pub async fn replace_policies(&mut self, policies: PolicySet) -> Result<(), ResourceError> {
+        ensure_unmanaged(&self.storage).await?;
         let mut next = self.catalog.clone();
         next.policies = policies;
         next.updated_at = Utc::now();
@@ -413,12 +464,47 @@ where
         catalog: &ResourceCatalog,
         context: &OperationContext,
     ) -> Result<(), ResourceError> {
+        ensure_unmanaged(&self.storage).await?;
         let bytes = serde_json::to_vec(catalog)?;
         self.storage
             .write_atomic_async(&catalog_path()?, &bytes, context)
             .await?;
         Ok(())
     }
+}
+
+async fn ensure_unmanaged<S: AsyncStorage>(storage: &S) -> Result<(), ResourceError> {
+    let head = VirtualPath::new(StorageScheme::Project, "HEAD.json")?;
+    match storage.metadata_async(&head).await {
+        Ok(_) => {
+            return Err(ResourceError::InconsistentCatalog(
+                "managed project writes require ProjectSession".into(),
+            ));
+        }
+        Err(StorageError::NotFound(_)) => {}
+        Err(error) => return Err(error.into()),
+    }
+    match storage
+        .read_async(&catalog_path()?, &OperationContext::default())
+        .await
+    {
+        Ok(bytes) => {
+            #[derive(serde::Deserialize)]
+            struct Version {
+                schema_version: u32,
+            }
+            let version: Version = serde_json::from_slice(&bytes)?;
+            if version.schema_version != CATALOG_SCHEMA_VERSION {
+                return Err(ResourceError::UnsupportedSchema {
+                    expected: CATALOG_SCHEMA_VERSION,
+                    actual: version.schema_version,
+                });
+            }
+        }
+        Err(StorageError::NotFound(_)) => {}
+        Err(error) => return Err(error.into()),
+    }
+    Ok(())
 }
 
 fn catalog_path() -> Result<VirtualPath, StorageError> {
@@ -443,62 +529,121 @@ pub fn validate_catalog(catalog: &ResourceCatalog) -> Result<(), ResourceError> 
         });
     }
 
+    let inconsistent = |message: String| ResourceError::InconsistentCatalog(message);
     let mut paths = BTreeSet::new();
-    for (asset_id, asset) in &catalog.assets {
+    for (asset_id, asset) in catalog.assets.iter().chain(&catalog.retired_assets) {
         if *asset_id != asset.id {
-            return Err(ResourceError::InconsistentCatalog(format!(
-                "asset map key {asset_id} differs from record id {}",
+            return Err(inconsistent(format!(
+                "asset key {asset_id} differs from identity {}",
                 asset.id
             )));
         }
-        if !paths.insert(asset.path.clone()) {
-            return Err(ResourceError::InconsistentCatalog(format!(
-                "duplicate asset path {}",
+        AssetPath::new(asset.path.as_str())?;
+        if catalog.assets.contains_key(asset_id) && catalog.retired_assets.contains_key(asset_id) {
+            return Err(inconsistent(format!(
+                "asset {asset_id} is both active and retired"
+            )));
+        }
+        if catalog.assets.contains_key(asset_id) && !paths.insert(asset.path.clone()) {
+            return Err(inconsistent(format!(
+                "duplicate active path {}",
                 asset.path.as_str()
             )));
         }
         if let Some(revision_id) = asset.current_revision {
-            let revision = catalog.revisions.get(&revision_id).ok_or_else(|| {
-                ResourceError::InconsistentCatalog(format!(
-                    "asset {asset_id} references missing revision {revision_id}"
-                ))
-            })?;
-            if revision.asset_id != *asset_id {
-                return Err(ResourceError::RevisionAssetMismatch {
-                    asset: *asset_id,
-                    revision: revision_id,
-                });
-            }
+            validate_revision_owner(catalog, *asset_id, revision_id)?;
         }
     }
-
     for (revision_id, revision) in &catalog.revisions {
         if *revision_id != revision.id {
-            return Err(ResourceError::InconsistentCatalog(format!(
-                "revision map key {revision_id} differs from record id {}",
+            return Err(inconsistent(format!(
+                "revision key {revision_id} differs from identity {}",
                 revision.id
             )));
         }
-        if !catalog.assets.contains_key(&revision.asset_id) {
-            return Err(ResourceError::InconsistentCatalog(format!(
+        if !catalog.assets.contains_key(&revision.asset_id)
+            && !catalog.retired_assets.contains_key(&revision.asset_id)
+        {
+            return Err(inconsistent(format!(
                 "revision {revision_id} references missing asset {}",
                 revision.asset_id
             )));
         }
         if let Some(parent) = revision.parent {
-            let parent_revision = catalog.revisions.get(&parent).ok_or_else(|| {
-                ResourceError::InconsistentCatalog(format!(
-                    "revision {revision_id} references missing parent {parent}"
-                ))
-            })?;
-            if parent_revision.asset_id != revision.asset_id {
-                return Err(ResourceError::InconsistentCatalog(format!(
-                    "revision {revision_id} and parent {parent} belong to different assets"
+            validate_revision_owner(catalog, revision.asset_id, parent)?;
+        }
+        let mut roles = BTreeSet::new();
+        if revision
+            .blobs
+            .iter()
+            .any(|blob| blob.role.is_empty() || !roles.insert(&blob.role))
+        {
+            return Err(inconsistent(format!(
+                "revision {revision_id} has empty or duplicate blob roles"
+            )));
+        }
+    }
+    // Each revision has at most one parent. Global coloring avoids rescanning completed chains.
+    let mut complete = BTreeSet::new();
+    for id in catalog.revisions.keys() {
+        let mut visiting = BTreeSet::new();
+        let mut next = Some(*id);
+        while let Some(current) = next {
+            if complete.contains(&current) {
+                break;
+            }
+            if !visiting.insert(current) {
+                return Err(inconsistent(format!(
+                    "cyclic revision ancestry at {current}"
                 )));
             }
+            next = catalog.revisions[&current].parent;
+        }
+        complete.extend(visiting);
+    }
+    for (id, checkpoint) in &catalog.checkpoints {
+        if id != &checkpoint.id {
+            return Err(inconsistent(format!(
+                "checkpoint key {id} differs from identity {}",
+                checkpoint.id
+            )));
+        }
+        for (asset, revision) in &checkpoint.revisions {
+            validate_revision_owner(catalog, *asset, *revision)?;
+        }
+    }
+    let mut edges = BTreeSet::new();
+    for edge in &catalog.dependencies {
+        if !catalog.assets.contains_key(&edge.source) || !catalog.assets.contains_key(&edge.target)
+        {
+            return Err(inconsistent(
+                "active dependency references a missing or retired asset".into(),
+            ));
+        }
+        if !edges.insert((edge.source, edge.target, edge.pinned_revision, &edge.role)) {
+            return Err(inconsistent("duplicate dependency".into()));
+        }
+        if let Some(revision) = edge.pinned_revision {
+            validate_revision_owner(catalog, edge.target, revision)?;
         }
     }
 
+    Ok(())
+}
+
+fn validate_revision_owner(
+    catalog: &ResourceCatalog,
+    asset: AssetId,
+    revision: AssetRevisionId,
+) -> Result<(), ResourceError> {
+    let record = catalog.revisions.get(&revision).ok_or_else(|| {
+        ResourceError::InconsistentCatalog(format!(
+            "asset {asset} references missing revision {revision}"
+        ))
+    })?;
+    if record.asset_id != asset {
+        return Err(ResourceError::RevisionAssetMismatch { asset, revision });
+    }
     Ok(())
 }
 
@@ -511,6 +656,165 @@ mod tests {
 
     fn principal(ids: &mut SequenceIdGenerator) -> PrincipalId {
         ids.generate()
+    }
+
+    #[test]
+    fn managed_head_blocks_cached_legacy_writers_before_writing_objects() {
+        pollster::block_on(async {
+            let mut ids = SequenceIdGenerator::new(99_000);
+            let author = ids.generate();
+            let mut repository = ResourceRepository::create(
+                MemoryStorage::default(),
+                SequenceIdGenerator::default(),
+                "Managed",
+            )
+            .await
+            .unwrap();
+            let asset = repository
+                .create_asset(
+                    AssetKind::Binary,
+                    AssetPath::new("test.bin").unwrap(),
+                    "test",
+                )
+                .await
+                .unwrap();
+            let bytes = serde_json::to_vec(repository.catalog()).unwrap();
+            let hash = BlobId::for_bytes(&bytes);
+            let head = serde_json::json!({"schema_version":2,"catalog_hash":hash});
+            repository
+                .storage()
+                .write_atomic(
+                    &VirtualPath::new(
+                        StorageScheme::Project,
+                        format!("publication/objects/{}", hash.hex()),
+                    )
+                    .unwrap(),
+                    &bytes,
+                    &OperationContext::default(),
+                )
+                .unwrap();
+            repository
+                .storage()
+                .write_atomic(
+                    &VirtualPath::new(StorageScheme::Project, "HEAD.json").unwrap(),
+                    &serde_json::to_vec(&head).unwrap(),
+                    &OperationContext::default(),
+                )
+                .unwrap();
+            assert!(
+                repository
+                    .commit_revision(
+                        asset,
+                        b"must not write",
+                        author,
+                        "blocked",
+                        &OperationContext::default()
+                    )
+                    .await
+                    .is_err()
+            );
+            assert!(
+                repository
+                    .storage()
+                    .metadata(&blob_path(BlobId::for_bytes(b"must not write")).unwrap())
+                    .is_err()
+            );
+            assert!(
+                repository
+                    .create_asset(
+                        AssetKind::Binary,
+                        AssetPath::new("other.bin").unwrap(),
+                        "other"
+                    )
+                    .await
+                    .is_err()
+            );
+            assert!(
+                repository
+                    .create_checkpoint(author, "blocked")
+                    .await
+                    .is_err()
+            );
+            assert!(
+                repository
+                    .replace_policies(Default::default())
+                    .await
+                    .is_err()
+            );
+            let storage = repository.into_storage();
+            let opened = ResourceRepository::open(storage, SequenceIdGenerator::default())
+                .await
+                .unwrap();
+            assert!(opened.catalog().assets.contains_key(&asset));
+            assert!(
+                ResourceRepository::create(
+                    opened.into_storage(),
+                    SequenceIdGenerator::default(),
+                    "overwrite"
+                )
+                .await
+                .is_err()
+            );
+        });
+    }
+
+    #[test]
+    fn catalog_validates_retirement_history_cycles_paths_and_checkpoint_ownership() {
+        pollster::block_on(async {
+            let mut ids = SequenceIdGenerator::new(20_000);
+            let author = ids.generate();
+            let mut repository = ResourceRepository::create(
+                MemoryStorage::default(),
+                SequenceIdGenerator::default(),
+                "Integrity",
+            )
+            .await
+            .unwrap();
+            let a = repository
+                .create_asset(AssetKind::Binary, AssetPath::new("a.bin").unwrap(), "a")
+                .await
+                .unwrap();
+            let b = repository
+                .create_asset(AssetKind::Binary, AssetPath::new("b.bin").unwrap(), "b")
+                .await
+                .unwrap();
+            let a_rev = repository
+                .commit_revision(a, b"a", author, "a", &OperationContext::default())
+                .await
+                .unwrap();
+            let b_rev = repository
+                .commit_revision(b, b"b", author, "b", &OperationContext::default())
+                .await
+                .unwrap();
+            let original = repository.catalog().clone();
+            let mut retired = original.clone();
+            retired
+                .retired_assets
+                .insert(a, retired.assets.remove(&a).unwrap());
+            validate_catalog(&retired).unwrap();
+            retired.assets.get_mut(&b).unwrap().path = retired.retired_assets[&a].path.clone();
+            validate_catalog(&retired).unwrap(); // Retired names are available to new resources.
+            retired.assets.insert(a, retired.retired_assets[&a].clone());
+            assert!(validate_catalog(&retired).is_err());
+            let mut cyclic = original.clone();
+            cyclic.revisions.get_mut(&a_rev).unwrap().parent = Some(a_rev);
+            assert!(validate_catalog(&cyclic).is_err());
+            let mut checkpoint = original.clone();
+            let checkpoint_id = ids.generate();
+            checkpoint.checkpoints.insert(
+                checkpoint_id,
+                ProjectCheckpoint {
+                    id: checkpoint_id,
+                    created_at: Utc::now(),
+                    author,
+                    message: "wrong owner".into(),
+                    revisions: [(a, b_rev)].into(),
+                },
+            );
+            assert!(validate_catalog(&checkpoint).is_err());
+            assert!(serde_json::from_str::<AssetPath>(r#""../outside""#).is_err());
+            assert!(serde_json::from_str::<AssetPath>(r#""C:outside""#).is_err());
+        });
     }
 
     #[test]

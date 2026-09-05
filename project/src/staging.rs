@@ -142,8 +142,7 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
     before_state: &ProjectResourceState,
     after_state: &ProjectResourceState,
 ) -> Result<ProjectCommitId, ProjectCommitError> {
-    let mut plan =
-        ProjectCommitPlan::for_resource_state(before_revision, after_revision, after_state)?;
+    let mut plan = ProjectCommitPlan::new(before_revision.value(), after_revision.value());
     let mut sources = std::collections::BTreeMap::<VirtualPath, Option<Vec<u8>>>::new();
     let assets = before_state
         .catalog
@@ -160,17 +159,53 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
         {
             sources.insert(content_path(&before_asset.path)?, None);
         }
-        if let (Some(after_asset), Some(copy)) =
-            (after_asset, after_state.working_copies.get(&asset))
-            && !copy.dirty
-        {
-            let changed = before_asset.is_none_or(|before| before.path != after_asset.path)
-                || before_state
-                    .working_copies
-                    .get(&asset)
-                    .is_none_or(|before| before.dirty || before.bytes != copy.bytes);
+        if let Some(after_asset) = after_asset {
+            let copy = after_state.working_copies.get(&asset);
+            let changed = before_asset.is_none_or(|before| {
+                before.path != after_asset.path
+                    || before.current_revision != after_asset.current_revision
+            }) || copy.is_some_and(|copy| {
+                !copy.dirty
+                    && before_state
+                        .working_copies
+                        .get(&asset)
+                        .is_none_or(|before| before.dirty || before.bytes != copy.bytes)
+            });
             if changed {
-                sources.insert(content_path(&after_asset.path)?, Some(copy.bytes.clone()));
+                // Content is the committed baseline, even when a dirty draft exists.
+                let bytes = if let Some(revision) = after_asset.current_revision {
+                    let revision = &after_state.catalog.revisions[&revision];
+                    let blob = revision
+                        .blobs
+                        .iter()
+                        .find(|blob| blob.role == "content")
+                        .ok_or_else(|| {
+                            ProjectCommitError::InvalidPlan(
+                                "revision has no primary content".into(),
+                            )
+                        })?;
+                    let bytes = if let Some(copy) =
+                        copy.filter(|copy| BlobId::for_bytes(&copy.bytes) == blob.blob)
+                    {
+                        copy.bytes.clone()
+                    } else {
+                        storage
+                            .read_async(&object_path(blob.blob)?, &OperationContext::default())
+                            .await?
+                    };
+                    if BlobId::for_bytes(&bytes) != blob.blob || bytes.len() as u64 != blob.len {
+                        return Err(ProjectCommitError::InvalidPlan(
+                            "primary content hash or length mismatch".into(),
+                        ));
+                    }
+                    Some(bytes)
+                } else {
+                    copy.filter(|copy| !copy.dirty)
+                        .map(|copy| copy.bytes.clone())
+                };
+                if let Some(bytes) = bytes {
+                    sources.insert(content_path(&after_asset.path)?, Some(bytes));
+                }
             }
         }
     }
@@ -193,18 +228,33 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
             None => plan.remove(path),
         };
     }
-    let mut staging = ProjectStaging::with_system_ids(BorrowedStorage(storage));
-    let prepared = staging.prepare(plan).await?;
-    // A durable manifest now exists. Even a read/validation failure must prevent
-    // later commits until recovery has classified this transaction.
-    staging
-        .publish(prepared)
-        .await
-        .map_err(|error| ProjectCommitError::PublishIncomplete {
-            id: prepared.id,
-            message: error.to_string(),
-        })?;
-    Ok(prepared.id)
+    let publisher = crate::publication::ProjectPublisher::new(BorrowedStorage(storage));
+    let (head, catalog, session) = publisher
+        .load_state()
+        .await?
+        .ok_or_else(|| ProjectCommitError::InvalidPlan("managed Head missing".into()))?;
+    if head.generation != before_revision.value()
+        || catalog != serde_json::to_vec(&before_state.catalog)?
+        || session != crate::managed::session_bytes(before_state, before_revision)?
+    {
+        return Err(ProjectCommitError::RecoveryRequired {
+            path: crate::publication::PROJECT_HEAD_PATH.into(),
+            message: "session differs from published Head".into(),
+        });
+    }
+    let id = SystemIdGenerator.generate();
+    let prepared = publisher
+        .prepare(
+            id,
+            Some(&head),
+            after_revision.value(),
+            &serde_json::to_vec(&after_state.catalog)?,
+            &crate::managed::session_bytes(after_state, after_revision)?,
+            &plan.mutations,
+        )
+        .await?;
+    publisher.publish(prepared).await?;
+    Ok(id)
 }
 
 fn content_path(path: &db::AssetPath) -> Result<VirtualPath, StorageError> {
@@ -224,52 +274,17 @@ pub(crate) async fn initialize_resource_state<S: AsyncStorage>(
     revision: ProjectRevision,
     state: &ProjectResourceState,
 ) -> Result<(), ProjectCommitError> {
-    let stored = StoredProjectResourceState {
-        schema_version: RESOURCE_STATE_SCHEMA_VERSION,
-        revision,
-        state: state.clone(),
-    };
-    let mutations = vec![
-        StorageMutation::Write {
-            path: VirtualPath::new(StorageScheme::Project, RESOURCE_STATE_PATH)?,
-            bytes: serde_json::to_vec(&stored)?,
-        },
-        StorageMutation::Write {
-            path: VirtualPath::new(StorageScheme::Project, ".cell/catalog.json")?,
-            bytes: serde_json::to_vec(&state.catalog)?,
-        },
-    ];
-    let capabilities = storage.capabilities_async(StorageScheme::Project).await?;
-    if capabilities.atomic_batch {
-        storage
-            .apply_batch_atomic_async(&mutations, &OperationContext::default())
-            .await?;
-    } else {
-        let plan = ProjectCommitPlan::new(0, 1)
-            .write(
-                VirtualPath::new(StorageScheme::Project, RESOURCE_STATE_PATH)?,
-                serde_json::to_vec(&stored)?,
-            )
-            .write(
-                VirtualPath::new(StorageScheme::Project, ".cell/catalog.json")?,
-                serde_json::to_vec(&state.catalog)?,
-            );
-        let mut staging = ProjectStaging::with_system_ids(BorrowedStorage(storage));
-        let prepared = staging.prepare(plan).await?;
-        staging.publish(prepared).await?;
-    }
-    Ok(())
+    crate::managed::initialize(storage, revision, state).await
 }
 
 pub(crate) async fn recover_resource_state<S: AsyncStorage>(
     storage: &S,
 ) -> Result<ProjectRecoveryReport, ProjectCommitError> {
-    ProjectStaging::with_system_ids(BorrowedStorage(storage))
-        .recover()
-        .await
+    crate::managed::open_or_migrate(storage).await?;
+    Ok(ProjectRecoveryReport::default())
 }
 
-struct BorrowedStorage<'a, S: ?Sized>(&'a S);
+pub(crate) struct BorrowedStorage<'a, S: ?Sized>(pub(crate) &'a S);
 
 impl<S: AsyncStorage + ?Sized> AsyncStorage for BorrowedStorage<'_, S> {
     fn capabilities_async(&self, scheme: StorageScheme) -> StorageFuture<'_, StorageCapabilities> {
@@ -378,6 +393,7 @@ where
         &mut self,
         plan: ProjectCommitPlan,
     ) -> Result<PreparedProjectCommit, ProjectCommitError> {
+        self.require_legacy().await?;
         plan.validate()?;
         let id = self.ids.generate::<ProjectCommitId>();
         let context = OperationContext::default();
@@ -421,6 +437,7 @@ where
     }
 
     pub async fn publish(&self, prepared: PreparedProjectCommit) -> Result<(), ProjectCommitError> {
+        self.require_legacy().await?;
         let manifest = self.load_manifest(prepared.id).await?;
         match manifest.phase {
             ProjectCommitPhase::Applied => return Ok(()),
@@ -437,6 +454,7 @@ where
     }
 
     pub async fn revert(&self, id: ProjectCommitId) -> Result<(), ProjectCommitError> {
+        self.require_legacy().await?;
         let manifest = self.load_manifest(id).await?;
         match manifest.phase {
             ProjectCommitPhase::Reverted => return Ok(()),
@@ -453,6 +471,7 @@ where
     }
 
     pub async fn reapply(&self, id: ProjectCommitId) -> Result<(), ProjectCommitError> {
+        self.require_legacy().await?;
         let manifest = self.load_manifest(id).await?;
         match manifest.phase {
             ProjectCommitPhase::Applied => return Ok(()),
@@ -469,6 +488,7 @@ where
     }
 
     pub async fn recover(&self) -> Result<ProjectRecoveryReport, ProjectCommitError> {
+        self.require_legacy().await?;
         let root = journal_root()?;
         let entries = match self.storage.list_async(&root).await {
             Ok(entries) => entries,
@@ -531,11 +551,163 @@ where
         Ok(report)
     }
 
+    /// Only called on an isolated legacy copy by the format migrator.
+    pub(crate) async fn recover_legacy_for_migration(&self) -> Result<(), ProjectCommitError> {
+        let entries = match self.storage.list_async(&journal_root()?).await {
+            Ok(entries) => entries,
+            Err(StorageError::NotFound(_)) => return Ok(()),
+            Err(error) => return Err(error.into()),
+        };
+        let mut manifests = Vec::new();
+        for entry in entries {
+            if !entry.is_directory {
+                continue;
+            }
+            let raw = entry.path.path().rsplit('/').next().unwrap_or_default();
+            let id = ProjectCommitId::from_raw(
+                raw.parse::<CellId>()
+                    .map_err(|error| ProjectCommitError::InvalidPlan(error.to_string()))?,
+            );
+            let manifest = match self.load_manifest(id).await {
+                Ok(manifest) => manifest,
+                Err(ProjectCommitError::Storage(StorageError::NotFound(_))) => continue,
+                Err(error) => return Err(error),
+            };
+            if matches!(
+                manifest.phase,
+                ProjectCommitPhase::Reverting | ProjectCommitPhase::Reverted
+            ) {
+                return Err(ProjectCommitError::InvalidPlan(
+                    "legacy reversal has ambiguous project generation; manual diagnosis required"
+                        .into(),
+                ));
+            }
+            let mut generation = manifest.after_generation;
+            for mutation in &manifest.mutations {
+                let target: VirtualPath = mutation.target.parse()?;
+                if target.scheme() != StorageScheme::Project
+                    || !(target.path().starts_with("Content/")
+                        || target.path().starts_with(".cell/objects/")
+                        || matches!(target.path(), ".cell/catalog.json" | RESOURCE_STATE_PATH))
+                {
+                    return Err(ProjectCommitError::InvalidPlan(
+                        "legacy journal has an unexpected project target".into(),
+                    ));
+                }
+                for value in [&mutation.before, &mutation.after].into_iter().flatten() {
+                    self.load_staged_value(value).await?;
+                }
+                if target.path() == RESOURCE_STATE_PATH {
+                    let value = mutation.after.as_ref().ok_or_else(|| {
+                        ProjectCommitError::InvalidPlan(
+                            "legacy journal removes session state".into(),
+                        )
+                    })?;
+                    let json: serde_json::Value =
+                        serde_json::from_slice(&self.load_staged_value(value).await?)?;
+                    let revision = json["revision"].as_u64().ok_or_else(|| {
+                        ProjectCommitError::InvalidPlan("legacy session generation missing".into())
+                    })?;
+                    // The old Desktop initializer used plan 0->1 with stored revision 0.
+                    if revision == 0
+                        && manifest.before_generation == 0
+                        && manifest.after_generation == 1
+                    {
+                        generation = 0;
+                    } else if revision != generation {
+                        return Err(ProjectCommitError::InvalidPlan(
+                            "legacy session and journal generations disagree".into(),
+                        ));
+                    }
+                }
+            }
+            manifests.push((generation, manifest));
+        }
+        manifests.sort_by_key(|(generation, _)| *generation);
+        let mut latest =
+            std::collections::BTreeMap::<String, (Option<StoredValue>, Option<StoredValue>)>::new();
+        let mut prior_generation = None;
+        for (generation, manifest) in &manifests {
+            if prior_generation
+                .is_some_and(|prior| prior >= *generation || manifest.before_generation != prior)
+            {
+                return Err(ProjectCommitError::InvalidPlan(
+                    "legacy journals fork or have an unprovable generation gap".into(),
+                ));
+            }
+            if *generation != 0 && manifest.before_generation.checked_add(1) != Some(*generation) {
+                return Err(ProjectCommitError::InvalidPlan(
+                    "legacy generation must advance once".into(),
+                ));
+            }
+            prior_generation = Some(*generation);
+            for mutation in &manifest.mutations {
+                if let Some((_, previous)) = latest.get(&mutation.target)
+                    && previous.as_ref().map(|v| v.blob) != mutation.before.as_ref().map(|v| v.blob)
+                {
+                    return Err(ProjectCommitError::InvalidPlan(
+                        "legacy target history is discontinuous".into(),
+                    ));
+                }
+                latest.insert(
+                    mutation.target.clone(),
+                    (mutation.before.clone(), mutation.after.clone()),
+                );
+            }
+        }
+        // Validate all author files before reconstructing; never silently accept unknown bytes.
+        for (target, (before, after)) in &latest {
+            let target: VirtualPath = target.parse()?;
+            let actual = match self
+                .storage
+                .read_async(&target, &OperationContext::default())
+                .await
+            {
+                Ok(bytes) => Some(BlobId::for_bytes(&bytes)),
+                Err(StorageError::NotFound(_)) => None,
+                Err(error) => return Err(error.into()),
+            };
+            if actual != before.as_ref().map(|v| v.blob) && actual != after.as_ref().map(|v| v.blob)
+            {
+                return Err(ProjectCommitError::RecoveryRequired {
+                    path: target.to_string(),
+                    message: "legacy target has unknown external content".into(),
+                });
+            }
+        }
+        for (_, manifest) in manifests {
+            self.apply_manifest(manifest, false).await?;
+        }
+        Ok(())
+    }
+
     pub async fn phase(
         &self,
         id: ProjectCommitId,
     ) -> Result<ProjectCommitPhase, ProjectCommitError> {
         Ok(self.load_manifest(id).await?.phase)
+    }
+
+    async fn require_legacy(&self) -> Result<(), ProjectCommitError> {
+        for reserved in [
+            crate::publication::PROJECT_HEAD_PATH,
+            ".cell/migrations/v2/intent.json",
+        ] {
+            match self
+                .storage
+                .metadata_async(&VirtualPath::new(StorageScheme::Project, reserved)?)
+                .await
+            {
+                Ok(_) => {
+                    return Err(ProjectCommitError::InvalidPlan(
+                        "legacy staging cannot mutate a managed project".into(),
+                    ));
+                }
+                Err(StorageError::NotFound(_)) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(())
     }
 
     async fn stage_value(

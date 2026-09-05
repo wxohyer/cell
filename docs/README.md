@@ -32,6 +32,7 @@
 - [跨平台存储系统](architecture/storage-system.md)
 - [文档与资源管理系统](architecture/document-resource-system.md)
 - [工程容器格式](architecture/project-container-format.md)
+- [受管项目状态格式 v2](architecture/project-state-format.md)
 - [项目会话、单一 Explorer 与统一事务系统](architecture/project-session-explorer.md)
 - [轻量 Scene、Prefab 与 3D 资源文档系统](architecture/scene-document-system.md)
 - [Cell Console 系统](architecture/console-system.md)

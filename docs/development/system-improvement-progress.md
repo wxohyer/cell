@@ -7,7 +7,7 @@
 
 - I0/B1–B2：本地锁定构建、严格 Clippy、全 workspace 测试与 Chrome 门禁通过；远程 CI/Windows 执行仍待独立验收。
 - I1：已完成 S1/S2a/S3a/S4a、E1/E2、R1/R3/R4a；E5a 待完成。
-- I2：实施中，发布内核已验证，生产会话与迁移尚未切换；C01/C02 仍未关闭。
+- I2：实施中，生产会话已接入 Head，生命周期与 v1 迁移通过原生/浏览器回归；领域复制、外部接收和授权矩阵仍待完成，C01/C02 的完整退出条件尚未关闭。
 - I3–I7：部分独立工作提前完成（R2/R5/A1/A2/R4b/R6/P3），其余待完成，详见下方证据。
 
 ## 环境准备
@@ -87,3 +87,24 @@
   1 项通过。命令：`cargo test --locked -p cell_project --lib publication::tests`、
   `cargo test --locked -p cell_project --test publication` 及相同测试的 wasm32 浏览器运行。
 - cell_project 严格 Clippy 通过；发布内核持有写租约为调用方前提，尚不声称完整会话迁移闭合。
+
+## I2 受管格式与生命周期接入
+
+- `ProjectResourceSession` 的命令、保存、Checkpoint、策略更新和 Undo/Redo 统一发布 Head；
+  Session 与 Catalog 不再重复嵌套。Catalog schema 2 增加退休身份，tombstone 改为 ID，
+  删除/恢复迁移身份及依赖，Undo/Redo 保留已发布 Revision。已保存普通副本有自己的 Revision
+  并从不可变基线发布 Content；dirty 和领域 ID 重映射的复制仍在后续工作包。
+- Desktop 先租约/恢复迁移，再严格加载 Catalog；受管只读会话读取真实 generation 与草稿，
+  不恢复写入。db 的全部旧写入口在写对象前拒绝受管项目，旧 ProjectStaging 写入口也拒绝。
+  `project.json` 升为 v2，旧 Catalog/Session 固定文件为 schema 0 屏障。
+- v1 先在 MemoryStorage 隔离副本中验证/恢复日志，检查连续代次及每个目标的前后摘要，
+  再保存原输入、写入可恢复安装记录、设置屏障并发布。歧义和外改保留原文件并返回诊断；
+  当前迁移预算 256 MiB、100,000 文件/目录，超限不强行迁移。版本屏障的旧源码二进制补验
+  仍在 I7，不把新代码的拒绝测试等同于已运行旧程序。
+- 原生 db/project 共 115 项测试通过，包括每个迁移写入边界故障重试、旧 Applying 重排/
+  分叉拒绝、旧 tombstone 与 Checkpoint 身份、真实 Desktop v1 打开及只读重开、缓存的旧
+  Repository 写入拒绝、保存副本/删除/Undo/Redo/重开/Restore。Chrome 中真实项目生命周期
+  与 v1 迁移后只读重开 2 项通过。
+- `cargo test --locked --workspace --all-targets` 完整退出成功，1,145 项测试通过，含离屏
+  GPU 测试和 benchmark smoke；`cargo clippy --locked --workspace --all-targets --no-deps
+  -- -D warnings` 通过。文档检查 173 个 Markdown 通过。真实窗口交互、Windows 执行仍待 I7。

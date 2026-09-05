@@ -17,7 +17,7 @@ Cell 将“正在编辑的工程”“用于交换的归档”“发布运行包
 `.cellarchive` 不是日常工作目录，编辑器不在压缩文件内部直接修改内容；`.cellpack` 只包含
 运行时需要的数据，未来可以加入随机访问索引、压缩、校验和与签名。
 
-## `.cell/` 第一版布局
+## `.cell/` 布局
 
 ```text
 MyProject.cell/
@@ -34,7 +34,9 @@ MyProject.cell/
 │       ├── Materials/
 │       └── Audio/
 └── .cell/
-    ├── catalog.json          # ResourceRepository 首次创建后生成
+    ├── HEAD.json             # 受管项目唯一发布指针
+    ├── catalog.json          # 独立仓库 Catalog；受管项目版本屏障
+    ├── publication/
     ├── objects/
     ├── refs/
     ├── journal/
@@ -44,10 +46,9 @@ MyProject.cell/
 - `project.json` 是轻量工程清单，保存格式版本、`ProjectId`、显示名称、时间和入口资源；
 - `Content/` 保存作者可识别、可直接组织的声明式 UI、Blueprint、工程文档和源资源；
 - `.cell/` 是 `db` 管理的内部数据根，不作为用户手工编辑入口；
-- 应用将 `.cell/` 挂载为 `project://` 后，现有 `ResourceRepository` 仍使用
-  `project://catalog.json` 和 `project://objects/...`，不需要改变公共资源 API；
-- `refs/`、`journal/` 和 `migrations/` 在第一阶段只预留目录，引用切换、崩溃恢复和通用
-  迁移框架尚未实现。
+- 独立 ResourceRepository 将 `.cell/` 挂载为 `project://`；受管项目的 ProjectSession
+  挂载整个工程，以 `.cell/HEAD.json` 发布 Catalog/Session，详见[状态格式 v2](project-state-format.md)；
+- `publication/` 存放状态对象和提交日志，`migrations/` 存放迁移记录与备份。
 
 `Content/` 中的路径用于展示和工程组织，不是资源身份。被资源系统管理的对象仍使用
 `AssetId`，版本正文仍进入内容寻址的 `objects/`。应用或领域适配器负责把可编辑源文件
@@ -127,5 +128,5 @@ exports/
 会检查清单、格式版本和必要目录，但不会自动创建 `catalog.json`；资源目录仍由
 `ResourceRepository::create` 初始化。
 
-旧 RON `ProjectRepository` 和旧工程导入接口继续保留。本阶段没有自动把旧工程移动到
-`.cell/`，迁移必须通过明确的导入流程完成。
+旧 RON `ProjectRepository` 的导入接口继续保留。已有 v1 `.cell` 工程由可写 ProjectSession
+在租约内执行带备份的状态格式迁移；`ProjectWorkspace::open_for_migration` 只做元数据探测。

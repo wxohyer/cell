@@ -213,6 +213,7 @@ fn writable_session_routes_explorer_commands_through_one_history_and_reopens() {
         ProjectCommandStatus::Applied
     );
     assert!(session.history_state().can_undo);
+    let published_revision = session.revision();
     drop(session);
 
     let reopened = pollster::block_on(DesktopProjectSession::open(
@@ -236,7 +237,7 @@ fn writable_session_routes_explorer_commands_through_one_history_and_reopens() {
             .iter()
             .any(|entry| matches!(entry.key, ProjectEntryRef::Asset { id } if id == asset))
     );
-    assert_eq!(reopened.revision(), session_revision_after_reopen(&root));
+    assert_eq!(reopened.revision(), published_revision);
     assert!(!reopened.history_state().can_undo);
 }
 
@@ -290,10 +291,4 @@ fn external_content_stays_pending_until_resolved_and_conflicts_with_local_histor
             )
         )
     ));
-}
-
-fn session_revision_after_reopen(_root: &std::path::Path) -> cell_project::ProjectRevision {
-    // The persisted revision is read by the reopened session; this helper keeps the assertion
-    // focused on the public value without duplicating the private state-file schema.
-    cell_project::ProjectRevision::new(6)
 }

@@ -16,6 +16,7 @@ mod host;
 mod identity;
 #[cfg(not(target_arch = "wasm32"))]
 mod lease;
+mod managed;
 #[cfg(not(target_arch = "wasm32"))]
 mod open;
 pub mod publication;
@@ -123,3 +124,6 @@ pub use web_session::{
 
 /// Serialized protocol version for project command/snapshot/diff contracts.
 pub const PROJECT_SESSION_SCHEMA_VERSION: u32 = 1;
+
+#[cfg(test)]
+mod test_support;

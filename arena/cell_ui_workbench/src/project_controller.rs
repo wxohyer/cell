@@ -900,11 +900,12 @@ mod tests {
             semantic_ids: SystemIdGenerator,
         };
 
+        let initial_generation = controller.model.generation;
         let created = controller.handle(ProjectExplorerAction::CreateFolder {
             parent_key: root_key,
         });
         assert!(created.model_changed);
-        assert_eq!(controller.model.generation, 1);
+        assert_eq!(controller.model.generation, initial_generation + 1);
         let folder = controller
             .model
             .items

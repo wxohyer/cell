@@ -93,3 +93,67 @@ async fn web_project_create_checkpoint_and_reopen_use_one_hybrid_session_contrac
             .any(|checkpoint| checkpoint.message == "Browser save")
     );
 }
+
+#[wasm_bindgen_test(async)]
+async fn browser_v1_state_migrates_and_reopens_read_only_with_a_published_head() {
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+    use cell_project::{ProjectResourceSession, ProjectResourceState};
+    use cell_storage::{AsyncStorage, OperationContext, StorageScheme, VirtualPath, WebStorage};
+    let name = format!("cell-v1-migration-{}", js_sys::Date::now());
+    let storage = WebStorage::open(&name).await.unwrap();
+    let mut ids = SequenceIdGenerator::default();
+    let state = ProjectResourceState::new(
+        db::ResourceCatalog::new(ids.generate(), "Legacy"),
+        Default::default(),
+    )
+    .unwrap();
+    let mut value = serde_json::to_value(&state).unwrap();
+    value["catalog"]["schema_version"] = 1.into();
+    value["catalog"]
+        .as_object_mut()
+        .unwrap()
+        .remove("retired_assets");
+    for (path, bytes) in [
+        (
+            ".cell/catalog.json",
+            serde_json::to_vec(&value["catalog"]).unwrap(),
+        ),
+        (
+            ".cell/session/resource-state.json",
+            serde_json::to_vec(&serde_json::json!({"schema_version":1,"revision":3,"state":value}))
+                .unwrap(),
+        ),
+    ] {
+        storage
+            .write_atomic_async(
+                &VirtualPath::new(StorageScheme::Project, path).unwrap(),
+                &bytes,
+                &OperationContext::default(),
+            )
+            .await
+            .unwrap();
+    }
+    let session =
+        ProjectResourceSession::open_with_system_ids(storage, ProjectAccessMode::Writable)
+            .await
+            .unwrap();
+    assert_eq!(session.revision().value(), 3);
+    assert_eq!(session.state(), &state);
+    drop(session);
+    let reopened = ProjectResourceSession::open_with_system_ids(
+        WebStorage::open(&name).await.unwrap(),
+        ProjectAccessMode::ReadOnly,
+    )
+    .await
+    .unwrap();
+    assert_eq!(reopened.revision().value(), 3);
+    assert_eq!(reopened.state(), &state);
+    let head = VirtualPath::new(StorageScheme::Project, ".cell/HEAD.json").unwrap();
+    assert!(
+        reopened
+            .storage()
+            .read_async(&head, &OperationContext::default())
+            .await
+            .is_ok()
+    );
+}

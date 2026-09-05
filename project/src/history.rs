@@ -1,8 +1,6 @@
 use cell_id::{IdGenerator, SystemIdGenerator};
 use cell_permission::{AuthorizationRequest, CapabilityId, PrincipalContext, ScopePath};
-use cell_storage::{
-    AsyncStorage, OperationContext, StorageCapabilities, StorageScheme, VirtualPath,
-};
+use cell_storage::{AsyncStorage, StorageCapabilities, StorageScheme};
 use db::{HistoryLimits, OperationHistory, OperationHistoryError};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -81,6 +79,14 @@ where
         ids: G,
         limits: HistoryLimits,
     ) -> Result<Self, ProjectResourceSessionError> {
+        if access_mode != ProjectAccessMode::Writable {
+            return Err(ProjectResourceSessionError::Command(
+                ProjectCommandError::new(
+                    ProjectErrorCode::PermissionDenied,
+                    "creating persistent state requires writable access",
+                ),
+            ));
+        }
         state.validate()?;
         require_atomic_replace(storage.capabilities_async(StorageScheme::Project).await?)?;
         let session = Self {
@@ -103,19 +109,13 @@ where
         ids: G,
         limits: HistoryLimits,
     ) -> Result<Self, ProjectResourceSessionError> {
-        require_atomic_replace(storage.capabilities_async(StorageScheme::Project).await?)?;
-        recover_resource_state(&storage).await?;
-        let path = resource_state_path()?;
-        let bytes = storage
-            .read_async(&path, &OperationContext::default())
-            .await?;
-        let stored: StoredProjectResourceState = serde_json::from_slice(&bytes)?;
-        if stored.schema_version != RESOURCE_STATE_SCHEMA_VERSION {
-            return Err(ProjectResourceSessionError::UnsupportedSchema {
-                expected: RESOURCE_STATE_SCHEMA_VERSION,
-                actual: stored.schema_version,
-            });
+        if access_mode == ProjectAccessMode::Writable {
+            require_atomic_replace(storage.capabilities_async(StorageScheme::Project).await?)?;
         }
+        if access_mode == ProjectAccessMode::Writable {
+            recover_resource_state(&storage).await?;
+        }
+        let stored = crate::managed::load(&storage).await?;
         stored.state.validate()?;
         Ok(Self {
             storage,
@@ -215,18 +215,10 @@ where
         if self.has_uncommitted_changes() {
             return Err(ProjectResourceSessionError::DirtyExternalReload);
         }
-        recover_resource_state(&self.storage).await?;
-        let bytes = self
-            .storage
-            .read_async(&resource_state_path()?, &OperationContext::default())
-            .await?;
-        let stored: StoredProjectResourceState = serde_json::from_slice(&bytes)?;
-        if stored.schema_version != RESOURCE_STATE_SCHEMA_VERSION {
-            return Err(ProjectResourceSessionError::UnsupportedSchema {
-                expected: RESOURCE_STATE_SCHEMA_VERSION,
-                actual: stored.schema_version,
-            });
+        if self.access_mode == ProjectAccessMode::Writable {
+            recover_resource_state(&self.storage).await?;
         }
+        let stored = crate::managed::load(&self.storage).await?;
         stored.state.validate()?;
         self.state = stored.state;
         self.revision = stored.revision;
@@ -499,6 +491,9 @@ where
         candidate_history
             .execute(&mut candidate_state, change_set)
             .map_err(history_error)?;
+        candidate_state
+            .retain_published_history(&self.state)
+            .map_err(operation_error)?;
         candidate_state.validate().map_err(operation_error)?;
         self.persist_candidate(next_revision, &candidate_state)
             .await
@@ -535,6 +530,9 @@ where
                 },
             ));
         }
+        candidate_state
+            .retain_published_history(&self.state)
+            .map_err(operation_error)?;
         candidate_state.validate().map_err(operation_error)?;
         self.persist_candidate(next_revision, &candidate_state)
             .await
@@ -699,10 +697,6 @@ fn require_atomic_replace(
     } else {
         Ok(())
     }
-}
-
-fn resource_state_path() -> Result<VirtualPath, cell_storage::StorageError> {
-    VirtualPath::new(StorageScheme::Project, RESOURCE_STATE_PATH)
 }
 
 fn project_scope(project: db::ProjectId) -> Result<ScopePath, ProjectCommandError> {

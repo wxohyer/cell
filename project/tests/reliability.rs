@@ -248,38 +248,95 @@ mod desktop {
     }
 
     #[test]
-    fn invalid_catalog_changes_are_rejected_before_publication() {
+    fn saved_copy_delete_checkpoint_undo_redo_and_reopen_preserve_history() {
         let (_tmp, root) = desktop_fixture();
         let (session, asset) = imported(&root);
-        let revision = session.revision();
-        for command in [
-            ProjectCommand::DuplicateAssets {
-                assets: vec![asset],
-                destination: ProjectEntryRef::Project {
-                    id: session.manifest().project_id,
-                },
-            },
-            ProjectCommand::DeleteEntries {
-                targets: vec![ProjectEntryRef::Asset { id: asset }],
-            },
-        ] {
-            let result = session
-                .execute_command(command, "invalid candidate")
-                .unwrap();
-            assert_ne!(result.status, ProjectCommandStatus::Applied);
-            assert_eq!(session.revision(), revision);
+        let original = session.current_catalog().assets[&asset]
+            .current_revision
+            .unwrap();
+        let execute = |command| {
+            let result = session.execute_command(command, "lifecycle").unwrap();
             assert_eq!(
-                std::fs::read(root.join("Content/source.txt")).unwrap(),
-                b"original"
+                result.status,
+                ProjectCommandStatus::Applied,
+                "{:?}",
+                result.diagnostics
             );
-        }
+        };
+        execute(ProjectCommand::DuplicateAssets {
+            assets: vec![asset],
+            destination: ProjectEntryRef::Project {
+                id: session.manifest().project_id,
+            },
+        });
+        let catalog = session.current_catalog();
+        let copy = catalog
+            .asset_by_path(&AssetPath::new("source Copy.txt").unwrap())
+            .unwrap();
+        let copy_id = copy.id;
+        let copy_revision = copy.current_revision.unwrap();
+        assert_ne!(copy_revision, original);
+        assert_eq!(catalog.revisions[&copy_revision].asset_id, copy_id);
+        assert_eq!(
+            std::fs::read(root.join("Content/source Copy.txt")).unwrap(),
+            b"original"
+        );
+        execute(ProjectCommand::CreateCheckpoint {
+            message: "before delete".into(),
+        });
+        execute(ProjectCommand::DeleteEntries {
+            targets: vec![ProjectEntryRef::Asset { id: asset }],
+        });
+        assert!(!root.join("Content/source.txt").exists());
+        let catalog = session.current_catalog();
+        assert!(catalog.retired_assets.contains_key(&asset));
+        assert_eq!(catalog.revisions[&original].asset_id, asset);
+        assert!(
+            catalog
+                .checkpoints
+                .values()
+                .any(|checkpoint| checkpoint.revisions.get(&asset) == Some(&original))
+        );
+        execute(ProjectCommand::Undo);
+        assert_eq!(
+            std::fs::read(root.join("Content/source.txt")).unwrap(),
+            b"original"
+        );
+        execute(ProjectCommand::Redo);
+        assert!(
+            session
+                .current_catalog()
+                .retired_assets
+                .contains_key(&asset)
+        );
         drop(session);
         let reopened = pollster::block_on(DesktopProjectSession::open(
             &root,
             ProjectAccessMode::Writable,
         ))
         .unwrap();
-        assert!(reopened.current_catalog().assets.contains_key(&asset));
+        let catalog = reopened.current_catalog();
+        db::validate_catalog(&catalog).unwrap();
+        assert!(catalog.retired_assets.contains_key(&asset));
+        assert!(catalog.assets.contains_key(&copy_id));
+        let restore = reopened
+            .execute_command(
+                ProjectCommand::RestoreEntries {
+                    targets: vec![ProjectEntryRef::Asset { id: asset }],
+                },
+                "restore",
+            )
+            .unwrap();
+        assert_eq!(
+            restore.status,
+            ProjectCommandStatus::Applied,
+            "{:?}",
+            restore.diagnostics
+        );
+        assert_eq!(
+            std::fs::read(root.join("Content/source.txt")).unwrap(),
+            b"original"
+        );
     }
     #[test]
     fn unsupported_external_reload_preserves_warning_and_author_bytes() {

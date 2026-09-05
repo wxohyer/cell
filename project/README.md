@@ -27,7 +27,7 @@ Session State / Content 联合发布和恢复，以及可注入的 HTTP Remote G
 - `HttpRemoteProjectGateway` / `RemoteProjectStoreProvider`：Desktop `ureq`、Web Fetch 的 REST v1
   客户端；支持 Bearer Token、列表、创建、打开、删除、命令、刷新和用户状态，并允许测试注入
   `RemoteHttpTransport`；未配置生产 Gateway 时不虚构联网能力；
-- `DesktopProjectSession::open`：校验 ProjectWorkspace 并只读取 Manifest/Catalog；
+- `DesktopProjectSession::open`：取得写租约后恢复/迁移，受管读取验证 Head、Catalog 与 Session；只读打开不进行恢复写入；
 - `DesktopProjectSessionRegistry`：同一进程中一个规范化工程路径只返回一个 Session Handle；
 - `WebProjectSessionRegistry`：使用独立的 `user://` IndexedDB 项目索引按逻辑 `ProjectId`
   创建、列举和重新打开浏览器项目，并在同一页面复用 Session Handle；项目 Session 使用
@@ -44,9 +44,8 @@ Session State / Content 联合发布和恢复，以及可注入的 HTTP Remote G
   校验 expected Revision 与权限，并统一管理有预算的 Undo/Redo。
 - `ProjectResourceState`：M4A 的隔离资源工作状态，保存显式目录、可恢复 tombstone 和入口映射；
   `project_explorer_snapshot_from_resource_state` 可投影包括空目录在内的树。
-- `ProjectCommitPlan` / `ProjectStaging`：把 `.cell/catalog.json`、Session State 和 Content
-  组成一次提交；Memory/Web 使用原子批量变更，Desktop 使用带 generation、before/after 与完成
-  标记的可恢复 journal。
+- `ProjectPublisher`：通过唯一 Head 发布不可变 Catalog/Session；Prepared 与 Applying 分离，
+  恢复验证父 Head 链，避免旧日志倒写新内容。`ProjectStaging` 保留为旧格式工具。
 - `ProjectDomainAdapter` / `ProjectWorkingCopy`：领域编辑器提供编码、Action 和提交校验，
   ProjectSession 统一提供权限、Revision、Diff、Undo/Redo 和保存发布；领域适配器不拥有第二套历史。
 - `DesktopProjectWatcher` / `WebProjectGenerationChannel`：Desktop 检测外部文件变化并区分 clean
@@ -59,9 +58,9 @@ Session State / Content 联合发布和恢复，以及可注入的 HTTP Remote G
 Desktop 第二个写入者会得到显式 Lease Busy；同进程只读 Session 不会被静默升级。
 Desktop 创建在隐藏 staging 内初始化 Workspace、Catalog 并验证 reopen，然后一次发布到最终路径。
 macOS/Linux 使用不覆盖目标的原子 rename；发布前失败清理 staging，发布后打开失败仍保留有效项目。
-`ProjectResourceSession` 的状态位于 `project://.cell/session/resource-state.json`，提交时与
-`project://.cell/catalog.json` 进入同一 M4B 计划；调用方可在同一计划追加 Content 写入或删除。
-发布中断后 `recover` 幂等完成 Applying/Reverting，stage 损坏则显式返回 RecoveryRequired。
+`ProjectResourceSession` 使用[受管状态格式 v2](../docs/architecture/project-state-format.md)。
+旧固定 Catalog/Session 路径为版本屏障；删除保留退休身份与永久历史，Undo/Redo 发布新代次。
+旧格式迁移保留原始输入备份；超出迁移预算、数据歧义或未知外改时拒绝猜测覆盖。
 Web 使用浏览器 Web Locks API 持有 `ProjectId` 级非抢占写租约；另一个 Tab 默认得到显式 Busy，
 不静默覆盖。Web Locks 不可用时拒绝可写打开，不把 generation 通知冒充写租约。
 

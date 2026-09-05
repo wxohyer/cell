@@ -80,6 +80,31 @@ impl ProjectChangeSet {
             }
         }
 
+        for id in before
+            .catalog
+            .retired_assets
+            .keys()
+            .chain(after.catalog.retired_assets.keys())
+            .copied()
+            .collect::<BTreeSet<_>>()
+        {
+            let old = before.catalog.retired_assets.get(&id);
+            let new = after.catalog.retired_assets.get(&id);
+            if old != new {
+                operations.push(ProjectResourceOperation::SetRetiredAsset {
+                    id,
+                    before: old.cloned().map(Box::new),
+                    after: new.cloned().map(Box::new),
+                });
+            }
+        }
+        if before.catalog.dependencies != after.catalog.dependencies {
+            operations.push(ProjectResourceOperation::SetDependencies {
+                before: before.catalog.dependencies.clone(),
+                after: after.catalog.dependencies.clone(),
+            });
+        }
+
         let tombstone_targets = before
             .tombstones
             .iter()

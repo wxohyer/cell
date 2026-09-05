@@ -60,6 +60,8 @@ pub(crate) struct ProjectTaskHost<E> {
     pending: Arc<AtomicBool>,
     #[cfg(not(target_arch = "wasm32"))]
     spawner: NativeProjectTaskSpawner,
+    #[cfg(not(target_arch = "wasm32"))]
+    worker: Mutex<Option<std::sync::mpsc::Sender<NativeProjectTask>>>,
     #[cfg(target_arch = "wasm32")]
     events: Rc<RefCell<VecDeque<Result<E, ProjectTaskHostError>>>>,
     #[cfg(target_arch = "wasm32")]
@@ -83,6 +85,8 @@ impl<E: 'static> ProjectTaskHost<E> {
             pending: Arc::new(AtomicBool::new(false)),
             #[cfg(not(target_arch = "wasm32"))]
             spawner,
+            #[cfg(not(target_arch = "wasm32"))]
+            worker: Mutex::new(None),
             #[cfg(target_arch = "wasm32")]
             events: Rc::new(RefCell::new(VecDeque::new())),
             #[cfg(target_arch = "wasm32")]
@@ -97,6 +101,7 @@ impl<E: 'static> ProjectTaskHost<E> {
             events: Arc::new(Mutex::new(VecDeque::new())),
             pending: Arc::new(AtomicBool::new(false)),
             spawner,
+            worker: Mutex::new(None),
             marker: PhantomData,
         }
     }
@@ -158,24 +163,43 @@ impl<E: Send + 'static> ProjectTaskHost<E> {
             queue.push_back(event);
             pending.retain_until_poll();
         });
-        if let Err(error) = (self.spawner)("cell-project-task", task) {
+        if let Err(error) = self.send_to_worker(task) {
             self.pending.store(false, Ordering::Release);
             return Err(ProjectTaskHostError::SpawnFailed(error.to_string()));
         }
         Ok(ProjectTaskDispatch::Pending)
     }
 
-    pub(crate) fn dispatch_detached<Factory, F>(
-        &self,
-        factory: Factory,
-    ) -> Result<(), ProjectTaskHostError>
-    where
-        Factory: FnOnce() -> F + Send + 'static,
-        F: Future<Output = ()> + 'static,
-    {
-        let task: NativeProjectTask = Box::new(move || pollster::block_on(factory()));
-        (self.spawner)("cell-project-detached", task)
-            .map_err(|error| ProjectTaskHostError::SpawnFailed(error.to_string()))
+    fn send_to_worker(&self, task: NativeProjectTask) -> std::io::Result<()> {
+        let mut worker = self
+            .worker
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if worker.is_none() {
+            let (sender, receiver) = std::sync::mpsc::channel::<NativeProjectTask>();
+            (self.spawner)(
+                "cell-project-worker",
+                Box::new(move || {
+                    while let Ok(task) = receiver.recv() {
+                        task();
+                    }
+                }),
+            )?;
+            *worker = Some(sender);
+        }
+        if worker
+            .as_ref()
+            .expect("worker initialized")
+            .send(task)
+            .is_err()
+        {
+            *worker = None;
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::BrokenPipe,
+                "project worker stopped",
+            ));
+        }
+        Ok(())
     }
 
     pub(crate) fn poll(&self) -> Option<Result<E, ProjectTaskHostError>> {
@@ -212,18 +236,6 @@ impl<E: 'static> ProjectTaskHost<E> {
             events.borrow_mut().push_back(Ok(event));
         });
         Ok(ProjectTaskDispatch::Pending)
-    }
-
-    pub(crate) fn dispatch_detached<Factory, F>(
-        &self,
-        factory: Factory,
-    ) -> Result<(), ProjectTaskHostError>
-    where
-        Factory: FnOnce() -> F + 'static,
-        F: Future<Output = ()> + 'static,
-    {
-        wasm_bindgen_futures::spawn_local(async move { factory().await });
-        Ok(())
     }
 
     pub(crate) fn poll(&self) -> Option<Result<E, ProjectTaskHostError>> {
@@ -285,6 +297,28 @@ mod tests {
     }
 
     #[test]
+    fn successive_tasks_reuse_the_same_worker() {
+        let host = ProjectTaskHost::new();
+        let mut threads = Vec::new();
+        for _ in 0..3 {
+            assert!(matches!(
+                host.dispatch(|| async { std::thread::current().id() }),
+                Ok(ProjectTaskDispatch::Pending)
+            ));
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                if let Some(event) = host.poll() {
+                    threads.push(event.unwrap());
+                    break;
+                }
+                assert!(Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+        }
+        assert!(threads.iter().all(|id| *id == threads[0]));
+    }
+
+    #[test]
     fn panicking_task_emits_failure_and_releases_pending_gate() {
         let host = ProjectTaskHost::<u32>::new();
         assert!(matches!(
@@ -335,11 +369,6 @@ mod tests {
                 if message == "injected spawn failure"
         ));
         assert!(!host.is_pending());
-        assert!(matches!(
-            host.dispatch_detached(|| async {}),
-            Err(ProjectTaskHostError::SpawnFailed(message))
-                if message == "injected spawn failure"
-        ));
     }
 
     #[test]

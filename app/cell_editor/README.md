@@ -34,8 +34,14 @@ Selection、NavigationHistory 和 History。它不是操作系统窗口全屏。
 应用只保证同一运行态还原原几何，尚未持久化跨启动的完整 `WorkbenchLayoutState` 或 Panel 高度。
 
 当前 Asset View 使用由 CSS 固定的中等 Tile，也可切换 List；尚无搜索、面向用户的缩略图尺寸调节、
-真实资源缩略图或可见项虚拟化。当前 source 数据仍来自完整 `ProjectExplorerModel`，不是目录级分页
-查询。
+真实资源缩略图。Asset View 按可见范围绘制并支持键盘滚动定位；两列模式通过 Session 查询当前
+目录资源和目录骨架，隐藏 Asset View 的全文件树模式使用完整投影。目录查询还不是分页协议。
+
+Browser 用户状态按项目与 state key 串行合并，150ms debounce，写失败显示非阻断提示；Native
+析构最多等待两秒 flush。Web 写入保持串行，但浏览器强制终止页面不能保证最后一笔异步写入完成。
+项目任务 Busy 门禁保持到完成事件被消费，因此打开新 Session 不会越过旧命令；剪切完成还会
+检查剪贴板 generation。只读 Session 跳过写 Adapter 注册，并禁用 Browser 和应用菜单的修改能力。
+Rejected / Unsupported 保留项目健康状态，只有明确的 Conflict 才显示项目冲突。
 
 Primary Side Bar 回归当前编辑器的 Scene Hierarchy、UI Hierarchy 或 Blueprint Members/Palette，
 Secondary Side Bar 用于 Inspector。三个 `SideBarHost` 仍组成统一的 Tool View 拖放域；Editor Area

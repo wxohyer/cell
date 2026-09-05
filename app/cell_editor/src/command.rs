@@ -300,12 +300,13 @@ impl CellEditorCommandRegistry {
             CellEditorCommand::SaveProject
             | CellEditorCommand::NewBlueprint
             | CellEditorCommand::NewUi
-            | CellEditorCommand::NewScene => project.has_open_project(),
+            | CellEditorCommand::NewScene => project.can_modify_project(),
             CellEditorCommand::Undo => project.can_undo(),
             CellEditorCommand::Redo => project.can_redo(),
-            CellEditorCommand::Cut | CellEditorCommand::Copy => {
-                !context.selected_entries.is_empty()
+            CellEditorCommand::Cut => {
+                project.can_modify_project() && !context.selected_entries.is_empty()
             }
+            CellEditorCommand::Copy => !context.selected_entries.is_empty(),
             CellEditorCommand::Paste => project.can_paste(),
         }
     }

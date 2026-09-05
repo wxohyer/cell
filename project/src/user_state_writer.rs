@@ -198,7 +198,9 @@ mod platform {
 
     impl Drop for ProjectUserStateWriter {
         fn drop(&mut self) {
-            let _ = self.flush_blocking(Duration::from_secs(2));
+            if !self.flush_blocking(Duration::from_secs(2)) {
+                eprintln!("user-state shutdown flush timed out; queued writes are still running");
+            }
         }
     }
 
@@ -235,12 +237,21 @@ mod platform {
             };
 
             let retry = pending.clone();
-            let result = pollster::block_on(pending.provider.write_user_state(
-                key.project_id,
-                &key.state_key,
-                pending.bytes,
-            ));
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                pollster::block_on(pending.provider.write_user_state(
+                    key.project_id,
+                    &key.state_key,
+                    pending.bytes,
+                ))
+            }))
+            .unwrap_or_else(|_| Err(writer_error("write user state", "provider panicked")));
             let failed = result.is_err();
+            if let Err(error) = &result {
+                eprintln!(
+                    "user-state write failed: project={} key={} generation={} error={error}",
+                    key.project_id, key.state_key, pending.generation
+                );
+            }
             let mut state = lock_state(&shared);
             state
                 .completions
@@ -293,6 +304,7 @@ mod platform {
             first_started: bool,
             release_first: bool,
             fail_next: bool,
+            panic_next: bool,
         }
 
         #[derive(Default)]
@@ -362,6 +374,11 @@ mod platform {
                 Box::pin(async move {
                     let (lock, ready) = &*self.state;
                     let mut state = lock.lock().unwrap();
+                    if state.panic_next {
+                        state.panic_next = false;
+                        drop(state);
+                        panic!("injected provider panic");
+                    }
                     if !state.first_started {
                         state.first_started = true;
                         ready.notify_all();
@@ -382,6 +399,27 @@ mod platform {
         fn project() -> ProjectId {
             let mut ids = SequenceIdGenerator::default();
             ids.generate()
+        }
+
+        #[test]
+        fn panicking_provider_is_observable_and_writer_can_be_reused() {
+            let provider = Arc::new(ProbeProvider::default());
+            {
+                let mut state = provider.state.0.lock().unwrap();
+                state.panic_next = true;
+                state.first_started = true;
+                state.release_first = true;
+            }
+            let writer = ProjectUserStateWriter::new(Duration::ZERO);
+            let key = ProjectUserStateKey::new(project(), "browser");
+            writer
+                .queue(provider.clone(), key.clone(), b"old".to_vec())
+                .unwrap();
+            assert!(writer.flush_blocking(Duration::from_secs(2)));
+            assert!(writer.poll_completed().unwrap().result.is_err());
+            writer.queue(provider, key, b"new".to_vec()).unwrap();
+            assert!(writer.flush_blocking(Duration::from_secs(2)));
+            assert!(writer.poll_completed().unwrap().result.is_ok());
         }
 
         #[test]
@@ -539,6 +577,32 @@ mod platform {
                 .keys
                 .values()
                 .all(|entry| !entry.worker_running && entry.latest.is_none())
+        }
+
+        /// Drain queued writes before changing projects while the page is alive.
+        pub fn flush(
+            &self,
+            timeout: Duration,
+        ) -> impl std::future::Future<Output = bool> + 'static {
+            self.request_flush();
+            let state = Rc::clone(&self.state);
+            async move {
+                let deadline = js_sys::Date::now() + timeout.as_millis() as f64;
+                loop {
+                    if state
+                        .borrow()
+                        .keys
+                        .values()
+                        .all(|entry| !entry.worker_running && entry.latest.is_none())
+                    {
+                        return true;
+                    }
+                    if js_sys::Date::now() >= deadline {
+                        return false;
+                    }
+                    wait(Duration::from_millis(5)).await;
+                }
+            }
         }
     }
 

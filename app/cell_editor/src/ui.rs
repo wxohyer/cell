@@ -358,6 +358,9 @@ impl CellEditor {
         self.sync_primary_structure();
         self.refresh_inspector_binding();
         self.sync_command_states();
+        if outcome.restore_browser_state {
+            self.persist_browser_state();
+        }
     }
 
     fn sync_primary_structure(&mut self) {
@@ -509,7 +512,7 @@ impl CellEditor {
         }
         let scene = self.declarative.runtime().scene();
         let focused = scene.focused_widget();
-        let browser_focused = scene
+        scene
             .with_widget(self.ids.project_browser, |widget| {
                 let browser = widget
                     .as_any()
@@ -523,8 +526,7 @@ impl CellEditor {
                 .into_iter()
                 .any(|id| focused == Some(id))
             })
-            .unwrap_or(false);
-        browser_focused
+            .unwrap_or(false)
     }
 
     fn project_browser_shortcut_action(
@@ -903,7 +905,7 @@ impl CellEditor {
         );
     }
 
-    fn persist_browser_state(&self) {
+    fn persist_browser_state(&mut self) {
         if let Some(state) =
             self.declarative
                 .runtime()
@@ -916,7 +918,23 @@ impl CellEditor {
                         .snapshot()
                 })
         {
-            self.project_controller.save_browser_state(&state);
+            if self.project_controller.update_browser_projection(&state) {
+                let model = self.project_controller.model().clone();
+                self.declarative.runtime_mut().scene_mut().with_widget_mut(
+                    self.ids.project_browser,
+                    |widget| {
+                        widget
+                            .as_any_mut()
+                            .downcast_mut::<ProjectBrowser>()
+                            .expect("project-browser id must reference ProjectBrowser")
+                            .set_model(model)
+                            .expect("directory query must form a valid browser model");
+                    },
+                );
+            }
+            if let Some(warning) = self.project_controller.save_browser_state(&state) {
+                self.apply_project_outcome(warning);
+            }
         }
     }
 }
@@ -971,7 +989,7 @@ impl EuiApplication for CellEditor {
     }
 
     fn needs_continuous_redraw(&self) -> bool {
-        self.project_controller.has_pending_operation()
+        self.project_controller.needs_background_poll()
     }
 
     fn native_menu_groups(&self) -> Vec<NativeMenuGroup> {
@@ -1732,6 +1750,8 @@ mod tests {
             PlatformCapabilities::for_platform(PlatformKind::Windows),
             Box::new(picker),
         );
+        app.project_controller
+            .set_user_state_root_for_test(temporary.path().join("user-state"));
 
         assert!(app.execute_command_id("file.new-project"));
         assert!(root.join("project.json").is_file());
@@ -1852,6 +1872,29 @@ mod tests {
                 copy: false,
             },
         });
+        assert!(
+            !app.project_controller
+                .model()
+                .items
+                .iter()
+                .any(|item| item.key == blueprint_key)
+        );
+        app.declarative.runtime_mut().scene_mut().with_widget_mut(
+            app.ids.project_browser,
+            |widget| {
+                assert!(
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<ProjectBrowser>()
+                        .unwrap()
+                        .navigate_to(eui_components::ProjectBrowserLocation {
+                            source_id: "project".into(),
+                            entry_key: ui_folder.clone(),
+                        })
+                );
+            },
+        );
+        app.persist_browser_state();
         assert_eq!(
             app.project_controller
                 .model()
@@ -1871,6 +1914,9 @@ mod tests {
             PlatformCapabilities::for_platform(PlatformKind::Windows),
             Box::new(picker),
         );
+        reopened
+            .project_controller
+            .set_user_state_root_for_test(temporary.path().join("user-state"));
         assert!(reopened.execute_command_id("file.open-project"));
         assert_eq!(
             reopened

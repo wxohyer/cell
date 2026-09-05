@@ -12,13 +12,13 @@ use cell_project::{
     ProjectExplorerSnapshot, ProjectHistoryState, ProjectImportFile, ProjectLocator,
     ProjectSessionErrorCode, ProjectSessionExternalState, ProjectSessionHandle, ProjectSessionPort,
     ProjectSessionPortError, ProjectStoreError, ProjectStoreErrorCode, ProjectStoreProviderHandle,
-    ProjectStoreRecord,
+    ProjectStoreRecord, ProjectUserStateKey, ProjectUserStateWriter,
 };
 #[cfg(target_arch = "wasm32")]
 use cell_project::{WebProjectStoreProvider, web_provider_handle};
 use db::AssetKind;
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use std::{collections::VecDeque, sync::Arc, time::Duration};
 
 use crate::command::ProjectSelection;
 use crate::editor_registry::{EditorKind, EditorRegistry};
@@ -27,13 +27,25 @@ use crate::project_task_host::{ProjectTaskDispatch, ProjectTaskHost};
 const PROJECT_BROWSER_VIEW_STATE_KEY: &str = "project-browser-view-v2";
 const PROJECT_BROWSER_VIEW_STATE_SCHEMA_VERSION: u32 = 1;
 const PROJECT_BROWSER_SOURCE_ID: &str = "project";
+const PROJECT_BROWSER_STATE_DEBOUNCE: Duration = Duration::from_millis(150);
+
+#[derive(Clone, Default, Eq, PartialEq)]
+enum BrowserProjection {
+    #[default]
+    Full,
+    Directory(Option<ProjectEntryRef>),
+}
 
 pub struct ProjectController {
     model: ProjectExplorerModel,
     session: Option<ProjectSessionHandle>,
     provider: Option<ProjectStoreProviderHandle>,
     tasks: ProjectTaskHost<ProjectTaskEvent>,
+    browser_state_writer: ProjectUserStateWriter,
+    browser_state_warnings: VecDeque<ProjectControllerOutcome>,
+    browser_state_poll_pending: bool,
     restored_browser_state: Option<ProjectBrowserState>,
+    browser_projection: BrowserProjection,
     #[cfg(target_arch = "wasm32")]
     web: WebProjectRuntime,
     editor_registry: EditorRegistry,
@@ -144,7 +156,11 @@ impl ProjectController {
                 session: None,
                 provider: Some(provider),
                 tasks: ProjectTaskHost::new(),
+                browser_state_writer: ProjectUserStateWriter::new(PROJECT_BROWSER_STATE_DEBOUNCE),
+                browser_state_warnings: VecDeque::new(),
+                browser_state_poll_pending: false,
                 restored_browser_state: None,
+                browser_projection: BrowserProjection::Full,
                 editor_registry: EditorRegistry::new(),
                 active_editor: EditorKind::Scene,
                 clipboard: None,
@@ -162,7 +178,11 @@ impl ProjectController {
                 session: None,
                 provider: None,
                 tasks: ProjectTaskHost::new(),
+                browser_state_writer: ProjectUserStateWriter::new(PROJECT_BROWSER_STATE_DEBOUNCE),
+                browser_state_warnings: VecDeque::new(),
+                browser_state_poll_pending: false,
                 restored_browser_state: None,
+                browser_projection: BrowserProjection::Full,
                 web: WebProjectRuntime::new(),
                 editor_registry: EditorRegistry::new(),
                 active_editor: EditorKind::Scene,
@@ -178,8 +198,53 @@ impl ProjectController {
         &self.model
     }
 
+    pub fn update_browser_projection(&mut self, state: &ProjectBrowserState) -> bool {
+        let Some(session) = &self.session else {
+            return false;
+        };
+        let next = if !state.asset_view_visible {
+            BrowserProjection::Full
+        } else {
+            let location = match &state.current_location {
+                Some(location) if location.source_id != PROJECT_BROWSER_SOURCE_ID => return false,
+                Some(location)
+                    if location.entry_key == session.manifest().project_id.to_string() =>
+                {
+                    None
+                }
+                Some(location) => {
+                    let Some(path) = location.entry_key.strip_prefix("folder:") else {
+                        return false;
+                    };
+                    let Ok(path) = db::AssetPath::new(path) else {
+                        return false;
+                    };
+                    Some(ProjectEntryRef::Folder { path })
+                }
+                None => None,
+            };
+            BrowserProjection::Directory(location)
+        };
+        if next == self.browser_projection {
+            return false;
+        }
+        self.browser_projection = next;
+        self.refresh();
+        true
+    }
+
     pub fn has_open_project(&self) -> bool {
         self.session.is_some()
+    }
+
+    pub fn can_modify_project(&self) -> bool {
+        self.has_open_project()
+            && !self.has_pending_operation()
+            && self.session.as_ref().is_some_and(|session| {
+                session
+                    .access_mode()
+                    .is_ok_and(|mode| mode == ProjectAccessMode::Writable)
+            })
     }
 
     pub fn can_select_project(&self) -> bool {
@@ -205,6 +270,13 @@ impl ProjectController {
         self.tasks.is_pending()
     }
 
+    pub fn needs_background_poll(&self) -> bool {
+        self.tasks.is_pending()
+            || !self.browser_state_writer.is_idle()
+            || !self.browser_state_warnings.is_empty()
+            || self.browser_state_poll_pending
+    }
+
     #[cfg(target_arch = "wasm32")]
     pub fn web_projects(&self) -> &[ProjectStoreRecord] {
         &self.web.projects
@@ -220,6 +292,11 @@ impl ProjectController {
 
     pub fn can_paste(&self) -> bool {
         self.clipboard.is_some()
+            && self.session.as_ref().is_some_and(|session| {
+                session
+                    .access_mode()
+                    .is_ok_and(|mode| mode == ProjectAccessMode::Writable)
+            })
     }
 
     pub fn active_editor_status(&self) -> String {
@@ -306,6 +383,25 @@ impl ProjectController {
         path: &std::path::Path,
         label: &str,
     ) -> ProjectControllerOutcome {
+        self.open_project_path_with_access(path, label, ProjectAccessMode::Writable)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn open_project_path_with_access(
+        &mut self,
+        path: &std::path::Path,
+        label: &str,
+        access_mode: ProjectAccessMode,
+    ) -> ProjectControllerOutcome {
+        if !self
+            .browser_state_writer
+            .flush_blocking(Duration::from_secs(2))
+        {
+            return controller_error(
+                ProjectControllerErrorCode::Internal,
+                "浏览器状态仍在保存，暂未切换项目，请稍后重试",
+            );
+        }
         let Some(provider) = self.provider.clone() else {
             return outcome("项目存储服务未就绪");
         };
@@ -314,10 +410,7 @@ impl ProjectController {
         let pending_status = format!("{label}…");
         self.dispatch_task(
             move || async move {
-                match provider
-                    .open_project(locator, ProjectAccessMode::Writable)
-                    .await
-                {
+                match provider.open_project(locator, access_mode).await {
                     Ok(session) => {
                         let project = session.manifest().project_id;
                         let browser_state = provider
@@ -477,18 +570,32 @@ impl ProjectController {
         self.restored_browser_state.clone()
     }
 
-    pub fn save_browser_state(&self, state: &ProjectBrowserState) {
-        if let (Some(provider), Some(session), Ok(bytes)) = (
-            self.provider.clone(),
-            self.session.as_ref(),
-            encode_browser_state(state),
-        ) {
-            let project = session.manifest().project_id;
-            let _ = self.tasks.dispatch_detached(move || async move {
-                let _ = provider
-                    .write_user_state(project, PROJECT_BROWSER_VIEW_STATE_KEY, bytes)
-                    .await;
-            });
+    pub fn save_browser_state(
+        &mut self,
+        state: &ProjectBrowserState,
+    ) -> Option<ProjectControllerOutcome> {
+        let (Some(provider), Some(session)) = (self.provider.clone(), self.session.as_ref()) else {
+            return None;
+        };
+        let bytes = match encode_browser_state(state) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                return Some(controller_error(
+                    ProjectControllerErrorCode::Internal,
+                    format!("项目浏览器状态无法编码：{error}"),
+                ));
+            }
+        };
+        let key = ProjectUserStateKey::new(
+            session.manifest().project_id,
+            PROJECT_BROWSER_VIEW_STATE_KEY,
+        );
+        match self.browser_state_writer.queue(provider, key, bytes) {
+            Ok(_) => {
+                self.browser_state_poll_pending = true;
+                None
+            }
+            Err(error) => Some(browser_state_write_warning(None, error)),
         }
     }
 
@@ -770,7 +877,16 @@ impl ProjectController {
 
     fn refresh(&mut self) {
         if let Some(session) = &self.session {
-            match model_from_session(session.as_ref()) {
+            if let BrowserProjection::Directory(Some(location)) = &self.browser_projection
+                && session
+                    .current_browser_snapshot(Some(location))
+                    .is_err_and(|error| error.code() == ProjectSessionErrorCode::NotFound)
+            {
+                // Repair the view after its directory was deleted. Mutation
+                // destinations continue to use the strict resolver.
+                self.browser_projection = BrowserProjection::Directory(None);
+            }
+            match model_from_session_projection(session.as_ref(), &self.browser_projection) {
                 Ok(model) => self.model = model,
                 Err(error) => {
                     self.model.state = ProjectExplorerState::Error;
@@ -978,6 +1094,13 @@ impl ProjectController {
         self.current_catalog()
     }
 
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn set_user_state_root_for_test(&mut self, root: std::path::PathBuf) {
+        self.provider = Some(Arc::new(DesktopProjectStoreProvider::with_user_state_root(
+            root,
+        )));
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     fn dispatch_task<Factory, F>(
         &mut self,
@@ -1037,6 +1160,9 @@ impl ProjectController {
                 let already_open = self.session.as_ref().is_some_and(|current| {
                     current.manifest().project_id == session.manifest().project_id
                 });
+                if self.session.is_some() {
+                    self.browser_state_writer.request_flush();
+                }
                 if let Err(message) = register_session_adapters(session.as_ref()) {
                     return self.apply_task_failure(ProjectTaskFailure::Internal(message));
                 }
@@ -1050,6 +1176,7 @@ impl ProjectController {
                     let _ = projects;
                 }
                 self.restored_browser_state = browser_state;
+                self.browser_projection = BrowserProjection::Full;
                 self.clear_clipboard();
                 self.refresh();
                 ProjectControllerOutcome {
@@ -1084,11 +1211,14 @@ impl ProjectController {
                     let diagnostic = result.diagnostics.first();
                     let message = diagnostic
                         .map_or_else(|| format!("{label}失败"), |value| value.message.clone());
-                    self.model.state = ProjectExplorerState::Conflict;
-                    self.model.message = message.clone();
+                    let conflict = result.status == ProjectCommandStatus::Conflict;
+                    if conflict {
+                        self.model.state = ProjectExplorerState::Conflict;
+                        self.model.message = message.clone();
+                    }
                     ProjectControllerOutcome {
                         status: message,
-                        model_changed: true,
+                        model_changed: conflict,
                         error_code: diagnostic
                             .map(|value| ProjectControllerErrorCode::Command(value.code)),
                         ..ProjectControllerOutcome::default()
@@ -1121,25 +1251,62 @@ impl ProjectController {
                 (message, ProjectControllerErrorCode::Internal)
             }
         };
-        self.model.state = if self.session.is_some() {
-            ProjectExplorerState::Conflict
-        } else {
-            ProjectExplorerState::Error
-        };
-        self.model.message.clone_from(&message);
+        let conflict = matches!(
+            error_code,
+            ProjectControllerErrorCode::Session(
+                ProjectSessionErrorCode::RevisionConflict
+                    | ProjectSessionErrorCode::ExternalConflict
+            )
+        );
+        let faulted = matches!(
+            error_code,
+            ProjectControllerErrorCode::Session(
+                ProjectSessionErrorCode::FaultedSession | ProjectSessionErrorCode::RecoveryRequired
+            )
+        );
+        let model_changed = self.session.is_none() || conflict || faulted;
+        if model_changed {
+            self.model.state = if conflict {
+                ProjectExplorerState::Conflict
+            } else {
+                ProjectExplorerState::Error
+            };
+            self.model.message.clone_from(&message);
+        }
         ProjectControllerOutcome {
             status: message,
-            model_changed: true,
+            model_changed,
             error_code: Some(error_code),
             ..ProjectControllerOutcome::default()
         }
     }
 
     pub fn poll_async(&mut self) -> Option<ProjectControllerOutcome> {
-        self.tasks.poll().map(|event| match event {
-            Ok(event) => self.apply_task_event(event),
-            Err(error) => self.apply_task_failure(ProjectTaskFailure::Internal(error.to_string())),
-        })
+        self.collect_browser_state_completions();
+        if let Some(event) = self.tasks.poll() {
+            return Some(match event {
+                Ok(event) => self.apply_task_event(event),
+                Err(error) => {
+                    self.apply_task_failure(ProjectTaskFailure::Internal(error.to_string()))
+                }
+            });
+        }
+        self.browser_state_warnings.pop_front()
+    }
+
+    fn collect_browser_state_completions(&mut self) {
+        while let Some(completion) = self.browser_state_writer.poll_completed() {
+            if let Err(error) = completion.result {
+                self.browser_state_warnings
+                    .push_back(browser_state_write_warning(
+                        Some(completion.generation),
+                        error,
+                    ));
+            }
+        }
+        if self.browser_state_writer.is_idle() {
+            self.browser_state_poll_pending = false;
+        }
     }
 
     #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -1220,8 +1387,14 @@ impl ProjectController {
         let Some(provider) = self.provider.clone() else {
             return outcome("Web 项目服务仍在初始化");
         };
+        let flush = self.browser_state_writer.flush(Duration::from_secs(2));
         self.dispatch_task(
             move || async move {
+                if !flush.await {
+                    return ProjectTaskEvent::Failed(ProjectTaskFailure::Internal(
+                        "浏览器状态仍在保存，暂未切换项目，请稍后重试".into(),
+                    ));
+                }
                 let event = match provider
                     .open_project(
                         ProjectLocator::BrowserProject(project),
@@ -1289,6 +1462,19 @@ fn controller_error(
     }
 }
 
+fn browser_state_write_warning(
+    generation: Option<u64>,
+    error: ProjectStoreError,
+) -> ProjectControllerOutcome {
+    let generation = generation
+        .map(|generation| format!("（generation {generation}）"))
+        .unwrap_or_default();
+    controller_error(
+        ProjectControllerErrorCode::Store(error.code()),
+        format!("项目浏览器状态保存失败{generation}：{error}"),
+    )
+}
+
 fn stale_source(source_id: &str) -> ProjectControllerOutcome {
     controller_error(
         ProjectControllerErrorCode::StaleSource,
@@ -1304,6 +1490,9 @@ fn browser_entry(source_id: &str, entry_key: impl Into<String>) -> ProjectBrowse
 }
 
 fn register_session_adapters(session: &dyn ProjectSessionPort) -> Result<(), String> {
+    if session.access_mode().map_err(|error| error.to_string())? == ProjectAccessMode::ReadOnly {
+        return Ok(());
+    }
     if session
         .registered_domain_adapter_count()
         .map_err(|error| error.to_string())?
@@ -1321,13 +1510,38 @@ fn register_session_adapters(session: &dyn ProjectSessionPort) -> Result<(), Str
     Ok(())
 }
 
+#[cfg(test)]
 fn model_from_session(session: &dyn ProjectSessionPort) -> Result<ProjectExplorerModel, String> {
-    Ok(explorer_model(
-        &session
-            .current_explorer_snapshot()
-            .map_err(|error| error.to_string())?,
+    model_from_session_projection(session, &BrowserProjection::Full)
+}
+
+fn model_from_session_projection(
+    session: &dyn ProjectSessionPort,
+    projection: &BrowserProjection,
+) -> Result<ProjectExplorerModel, String> {
+    let snapshot = match projection {
+        BrowserProjection::Full => session.current_explorer_snapshot(),
+        BrowserProjection::Directory(location) => {
+            session.current_browser_snapshot(location.as_ref())
+        }
+    }
+    .map_err(|error| error.to_string())?;
+    let mut model = explorer_model(
+        &snapshot,
         session.history_state().map_err(|error| error.to_string())?,
-    ))
+    );
+    if session.access_mode().map_err(|error| error.to_string())? == ProjectAccessMode::ReadOnly {
+        model.state = ProjectExplorerState::ReadOnly;
+        model.can_undo = false;
+        model.can_redo = false;
+        for item in &mut model.items {
+            item.capabilities.create = false;
+            item.capabilities.rename = false;
+            item.capabilities.duplicate = false;
+            item.capabilities.delete = false;
+        }
+    }
+    Ok(model)
 }
 
 fn explorer_model(
@@ -1348,6 +1562,7 @@ fn explorer_model(
                 let root = matches!(entry.kind, ProjectEntryKind::ProjectRoot);
                 let folder = matches!(entry.kind, ProjectEntryKind::Folder);
                 let asset = matches!(entry.kind, ProjectEntryKind::Asset { .. });
+                let writable = entry.state != ProjectEntryState::ReadOnly;
                 ProjectExplorerItem {
                     key: entry_key(&entry.key),
                     parent_key: entry.parent.as_ref().map(entry_key),
@@ -1363,10 +1578,10 @@ fn explorer_model(
                         select: true,
                         open: asset,
                         context_menu: true,
-                        create: root || folder,
-                        rename: folder || asset,
-                        duplicate: asset,
-                        delete: folder || asset,
+                        create: writable && (root || folder),
+                        rename: writable && (folder || asset),
+                        duplicate: writable && asset,
+                        delete: writable && (folder || asset),
                     },
                 }
             })
@@ -1465,6 +1680,68 @@ fn decode_browser_state(bytes: &[u8]) -> Option<ProjectBrowserState> {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+    use cell_project::{ProjectStoreCapabilities, ProjectStoreFuture, ProjectStoreProvider};
+
+    struct FailingUserStateProvider;
+
+    impl ProjectStoreProvider for FailingUserStateProvider {
+        fn capabilities(&self) -> ProjectStoreCapabilities {
+            ProjectStoreCapabilities {
+                persistent_user_state: true,
+                ..ProjectStoreCapabilities::default()
+            }
+        }
+
+        fn list_projects(&self) -> ProjectStoreFuture<'_, Vec<ProjectStoreRecord>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+
+        fn create_project(
+            &self,
+            _request: ProjectCreateRequest,
+        ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
+            Box::pin(async {
+                Err(ProjectStoreError::Unsupported {
+                    operation: "create test project",
+                })
+            })
+        }
+
+        fn open_project(
+            &self,
+            _locator: ProjectLocator,
+            _access_mode: ProjectAccessMode,
+        ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
+            Box::pin(async {
+                Err(ProjectStoreError::Unsupported {
+                    operation: "open test project",
+                })
+            })
+        }
+
+        fn read_user_state(
+            &self,
+            _project: db::ProjectId,
+            _key: &str,
+        ) -> ProjectStoreFuture<'_, Option<Vec<u8>>> {
+            Box::pin(async { Ok(None) })
+        }
+
+        fn write_user_state(
+            &self,
+            _project: db::ProjectId,
+            _key: &str,
+            _bytes: Vec<u8>,
+        ) -> ProjectStoreFuture<'_, ()> {
+            Box::pin(async {
+                Err(ProjectStoreError::provider_with_code(
+                    ProjectStoreErrorCode::StorageUnavailable,
+                    "write browser state",
+                    "injected user-state failure",
+                ))
+            })
+        }
+    }
 
     fn complete_task(
         controller: &mut ProjectController,
@@ -1496,6 +1773,211 @@ mod tests {
         let opened = complete_task(&mut controller, initial);
         assert!(opened.model_changed, "{}", opened.status);
         (temporary, controller)
+    }
+
+    fn browser_state_controller(
+        name: &str,
+        debounce: Duration,
+    ) -> (
+        tempfile::TempDir,
+        db::ProjectId,
+        ProjectStoreProviderHandle,
+        ProjectController,
+    ) {
+        let temporary = tempfile::tempdir().unwrap();
+        let user_state_root = temporary.path().join("user-state");
+        std::fs::create_dir_all(&user_state_root).unwrap();
+        let provider: ProjectStoreProviderHandle = Arc::new(
+            DesktopProjectStoreProvider::with_user_state_root(user_state_root),
+        );
+        let session = pollster::block_on(provider.create_project(ProjectCreateRequest {
+            name: name.into(),
+            locator: Some(ProjectLocator::DesktopPath(
+                temporary.path().join(format!("{name}.cell")),
+            )),
+        }))
+        .unwrap();
+        register_session_adapters(session.as_ref()).unwrap();
+        let project = session.manifest().project_id;
+        let controller = ProjectController {
+            model: model_from_session(session.as_ref()).unwrap(),
+            session: Some(session),
+            provider: Some(provider.clone()),
+            tasks: ProjectTaskHost::new(),
+            browser_state_writer: ProjectUserStateWriter::new(debounce),
+            browser_state_warnings: VecDeque::new(),
+            browser_state_poll_pending: false,
+            restored_browser_state: None,
+            browser_projection: BrowserProjection::Full,
+            editor_registry: EditorRegistry::new(),
+            active_editor: EditorKind::Scene,
+            clipboard: None,
+            clipboard_generation: 0,
+        };
+        (temporary, project, provider, controller)
+    }
+
+    fn browser_state(marker: f32) -> ProjectBrowserState {
+        ProjectBrowserState {
+            source_scroll_offset: [marker, marker + 1.0],
+            asset_scroll_offset: [marker + 2.0, marker + 3.0],
+            ..ProjectBrowserState::default()
+        }
+    }
+
+    #[test]
+    fn browser_state_latest_generation_is_flushed_on_drop() {
+        let (_temporary, project, provider, mut controller) =
+            browser_state_controller("FlushState", Duration::from_secs(60));
+        assert!(controller.save_browser_state(&browser_state(1.0)).is_none());
+        assert!(controller.save_browser_state(&browser_state(9.0)).is_none());
+        drop(controller);
+        let bytes =
+            pollster::block_on(provider.read_user_state(project, PROJECT_BROWSER_VIEW_STATE_KEY))
+                .unwrap()
+                .unwrap();
+        assert_eq!(
+            decode_browser_state(&bytes).unwrap().source_scroll_offset,
+            [9.0, 10.0]
+        );
+    }
+
+    #[test]
+    fn directory_projection_tracks_navigation_and_full_tree_mode() {
+        let (_temporary, mut controller) = controller_fixture("DirectoryQuery");
+        let root = item_key(&controller, |item| {
+            item.kind == ProjectExplorerItemKind::ProjectRoot
+        });
+        let folder = item_key(&controller, |item| item.label == "UI");
+        let root_ref = browser_entry("project", root);
+        let folder_ref = browser_entry("project", folder.clone());
+        let root_asset = create_asset_for_test(
+            &mut controller,
+            Some(&root_ref),
+            ProjectAssetTemplate::Blueprint,
+        );
+        let folder_asset =
+            create_asset_for_test(&mut controller, Some(&folder_ref), ProjectAssetTemplate::Ui);
+        let mut state = ProjectBrowserState {
+            current_location: Some(eui_components::ProjectBrowserLocation {
+                source_id: "project".into(),
+                entry_key: folder,
+            }),
+            ..ProjectBrowserState::default()
+        };
+        assert!(controller.update_browser_projection(&state));
+        assert!(
+            controller
+                .model
+                .items
+                .iter()
+                .any(|item| item.key == folder_asset)
+        );
+        assert!(
+            !controller
+                .model
+                .items
+                .iter()
+                .any(|item| item.key == root_asset)
+        );
+        assert!(!controller.update_browser_projection(&state));
+        state.asset_view_visible = false;
+        assert!(controller.update_browser_projection(&state));
+        assert!(
+            controller
+                .model
+                .items
+                .iter()
+                .any(|item| item.key == root_asset)
+        );
+    }
+
+    #[test]
+    fn only_conflict_command_status_changes_project_health() {
+        let (_temporary, mut controller) = controller_fixture("CommandHealth");
+        let root = ProjectEntryRef::Project {
+            id: controller.session.as_ref().unwrap().manifest().project_id,
+        };
+        let result = pollster::block_on(controller.session.as_ref().unwrap().execute_command(
+            ProjectCommand::CreateFolder {
+                parent: root,
+                name: "../invalid".into(),
+            },
+            "invalid".into(),
+        ))
+        .unwrap();
+        for status in [
+            ProjectCommandStatus::Rejected,
+            ProjectCommandStatus::Unsupported,
+            ProjectCommandStatus::Validated,
+            ProjectCommandStatus::Conflict,
+        ] {
+            let mut result = result.clone();
+            result.status = status;
+            controller.model.state = ProjectExplorerState::Ready;
+            let outcome = controller.apply_task_event(ProjectTaskEvent::CommandCompleted {
+                result,
+                label: "test".into(),
+                effects: CommandCompletionEffects::default(),
+            });
+            let conflict = status == ProjectCommandStatus::Conflict;
+            assert_eq!(outcome.model_changed, conflict);
+            assert_eq!(
+                controller.model.state,
+                if conflict {
+                    ProjectExplorerState::Conflict
+                } else {
+                    ProjectExplorerState::Ready
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn browser_state_failure_is_visible_without_project_conflict() {
+        let (_temporary, _, _, mut controller) =
+            browser_state_controller("FailedState", Duration::ZERO);
+        controller.provider = Some(Arc::new(FailingUserStateProvider));
+        assert!(controller.save_browser_state(&browser_state(1.0)).is_none());
+        assert!(
+            controller
+                .browser_state_writer
+                .flush_blocking(Duration::from_secs(2))
+        );
+        let warning = controller.poll_async().unwrap();
+        assert!(warning.status.contains("状态保存失败"));
+        assert!(!warning.model_changed);
+        assert_eq!(controller.model.state, ProjectExplorerState::Ready);
+        assert!(!controller.needs_background_poll());
+    }
+
+    #[test]
+    fn read_only_session_opens_without_writable_adapter_registration() {
+        let (temporary, owner) = controller_fixture("ReadOnly");
+        let mut reader = ProjectController::new();
+        let initial = reader.open_project_path_with_access(
+            &temporary.path().join("ReadOnly.cell"),
+            "只读打开",
+            ProjectAccessMode::ReadOnly,
+        );
+        let completed = complete_task(&mut reader, initial);
+        assert!(completed.error_code.is_none(), "{}", completed.status);
+        assert_eq!(reader.model.state, ProjectExplorerState::ReadOnly);
+        assert!(!reader.model.can_undo && !reader.model.can_redo);
+        for item in &reader.model.items {
+            let caps = &item.capabilities;
+            assert!(!caps.create && !caps.rename && !caps.duplicate && !caps.delete);
+        }
+        let result = pollster::block_on(
+            reader
+                .session
+                .as_ref()
+                .unwrap()
+                .execute_command(ProjectCommand::Undo, "denied".into()),
+        )
+        .unwrap_err();
+        assert_eq!(result.code(), ProjectSessionErrorCode::ReadOnly);
+        drop(owner);
     }
 
     fn item_key(
@@ -1562,7 +2044,11 @@ mod tests {
             session: Some(session),
             provider: Some(provider),
             tasks: ProjectTaskHost::new(),
+            browser_state_writer: ProjectUserStateWriter::new(PROJECT_BROWSER_STATE_DEBOUNCE),
+            browser_state_warnings: VecDeque::new(),
+            browser_state_poll_pending: false,
             restored_browser_state: None,
+            browser_projection: BrowserProjection::Full,
             editor_registry: EditorRegistry::new(),
             active_editor: EditorKind::Scene,
             clipboard: None,
@@ -1695,6 +2181,8 @@ mod tests {
             ))
         );
         assert!(controller.can_paste());
+        assert_eq!(controller.model.state, ProjectExplorerState::Ready);
+        assert!(!completed.model_changed);
         assert!(
             controller
                 .clipboard

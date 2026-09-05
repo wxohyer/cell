@@ -49,3 +49,5 @@ ADR 用于记录影响多个模块、难以从代码直接看出原因的长期�
 - [ADR-0019：拆分项目会话端口并统一远程 Gateway 边界](0019-project-session-ports-and-remote-gateway.md)
 - [ADR-0020：EUI 有序事务与资源版本](0020-eui-ordered-transactions-and-resource-versions.md)
 - [ADR-0021：完整语义投影与可逆 Diff](0021-complete-semantic-diffs.md)
+
+- [0022：项目发布指针与资源生命周期](0022-project-publication-and-resource-lifecycle.md)

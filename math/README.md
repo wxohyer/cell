@@ -46,7 +46,7 @@ let path = math::PathBuilder::new()
     .close()
     .build();
 
-builder.add_path(&path, Some(Color32::from_rgb(250, 220, 60)), None);
+builder.add_path(&path, Some(Color32::from_rgb(250, 220, 60)), None).unwrap();
 
 let mesh = builder.finish();
 // mesh.vertices / mesh.indices / mesh.glyphs 即可提交给渲染层。
@@ -65,7 +65,8 @@ let mesh = builder.finish();
 ## 实现细节
 - 所有浮点运算采用 `f32`，与渲染端的 MVP 变换保持一致。
 - 填充针对凸图形执行扇形三角化，后续可替换为更通用的 Earcut/Monotone 分割算法。
-- 贝塞尔细分采用基于曲线长度的自适应步数；`UiMeshBuilder::with_tolerance` 可调节离散化误差。
+- Path 展平返回 `Result`：坐标绝对值不超过 1,000,000、总点数不超过 65,536、细分深度不超过 24；拒绝非有限数值和不收敛输入。SVG 输入限制 1 MiB，单个 SVG 网格超过点数预算或失败会回滚该图形，不移除已绘制图形。
+- 贝塞尔细分采用基于误差的自适应步数；`UiMeshBuilder::with_tolerance` 可调节离散化误差。
 - Round 线帽与椭圆细分使用 12 段采样，如需更平滑可考虑在外部调节。
 
 ## 边界

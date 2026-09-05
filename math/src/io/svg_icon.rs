@@ -18,6 +18,11 @@ pub struct SvgIcon {
 
 impl SvgIcon {
     pub fn parse(source: &str) -> Result<Self, SvgIconError> {
+        if source.len() > 1_048_576 {
+            return Err(SvgIconError::Geometry(
+                crate::path::PathError::BudgetExceeded,
+            ));
+        }
         let mut reader = Reader::from_str(source);
         reader.config_mut().trim_text(true);
         let mut buf = Vec::new();
@@ -70,7 +75,9 @@ impl SvgIcon {
             }
         };
 
-        if !view_box.size.x.is_finite()
+        if !view_box.min.x.is_finite()
+            || !view_box.min.y.is_finite()
+            || !view_box.size.x.is_finite()
             || !view_box.size.y.is_finite()
             || view_box.size.x <= 0.0
             || view_box.size.y <= 0.0
@@ -140,11 +147,13 @@ pub enum SvgIconError {
     Path(svgtypes::Error),
     MissingViewBox,
     InvalidViewBox,
+    Geometry(crate::path::PathError),
 }
 
 impl fmt::Display for SvgIconError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            SvgIconError::Geometry(err) => write!(f, "{err}"),
             SvgIconError::Xml(err) => write!(f, "XML parse error: {err}"),
             SvgIconError::ParseFloat(err) => write!(f, "Float parse error: {err}"),
             SvgIconError::Hex(err) => write!(f, "Color parse error: {err}"),
@@ -436,6 +445,14 @@ fn parse_svg_path(data: &str) -> Result<Path, SvgIconError> {
                 } else {
                     current + Vec2::new(x as f32, y as f32)
                 };
+                if [rx, ry, x_axis_rotation, x, y]
+                    .iter()
+                    .any(|v| !v.is_finite() || v.abs() > crate::path::MAX_PATH_COORDINATE as f64)
+                {
+                    return Err(SvgIconError::Geometry(
+                        crate::path::PathError::InvalidCoordinate,
+                    ));
+                }
                 let arcs = arc_to_cubic_beziers(
                     current,
                     Vec2::new(rx as f32, ry as f32),
@@ -466,7 +483,9 @@ fn parse_svg_path(data: &str) -> Result<Path, SvgIconError> {
         }
     }
 
-    Ok(builder.build())
+    let path = builder.build();
+    path.validate().map_err(SvgIconError::Geometry)?;
+    Ok(path)
 }
 
 fn parse_view_box(value: &str) -> Result<SvgViewBox, SvgIconError> {

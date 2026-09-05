@@ -36,3 +36,7 @@
 - R4a：Control 对外 DTO 不再携带原始 VariableSnapshot；敏感默认值、层值、约束、错误、
   历史与事件的合成泄漏回归通过。core/console/cell_eui_console 共 44 项测试通过，
   三者 wasm32 检查通过；队列限额仍待 R4b。
+
+- R3：Path/UiMesh 的路径入口返回可诊断错误，细分具有坐标、点数和深度限额；SVG 失败回滚
+  当前图形。math 共 115 项测试通过（含 6 项文档测试），覆盖异常数值、共享预算和回滚；
+  math/EUI 的 wasm32 依赖检查通过，实际异常 SVG 界面展示仍待 I7。

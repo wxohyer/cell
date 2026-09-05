@@ -257,9 +257,10 @@ impl ProjectBrowserStylePatch {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Eq, PartialEq)]
 pub(super) struct SourceData {
     pub(super) source: ProjectBrowserSource,
+    pub(super) generation: u64,
     pub(super) explorer_state: ProjectExplorerState,
     pub(super) message: String,
     pub(super) items: BTreeMap<String, ProjectExplorerItem>,

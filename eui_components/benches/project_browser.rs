@@ -82,7 +82,7 @@ fn benchmark_model_updates(criterion: &mut Criterion) {
                 |model| {
                     let mut browser = ProjectBrowser::new();
                     browser.set_model(model).unwrap();
-                    criterion::black_box(browser.visible_item_count());
+                    std::hint::black_box(browser.visible_item_count());
                 },
                 BatchSize::LargeInput,
             );
@@ -105,7 +105,7 @@ fn benchmark_navigation_and_stable_update(criterion: &mut Criterion) {
                     source_id: "project".into(),
                     entry_key: "folder-500".into(),
                 });
-                criterion::black_box(browser.visible_item_count());
+                std::hint::black_box(browser.visible_item_count());
             },
             BatchSize::LargeInput,
         );
@@ -122,7 +122,7 @@ fn benchmark_navigation_and_stable_update(criterion: &mut Criterion) {
                 next.generation += 1;
                 next.items.last_mut().unwrap().label = "Renamed Asset".into();
                 browser.set_model(next).unwrap();
-                criterion::black_box(browser.visible_item_count());
+                std::hint::black_box(browser.visible_item_count());
             },
             BatchSize::LargeInput,
         );

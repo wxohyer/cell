@@ -23,7 +23,7 @@
   图标、Badge、Tooltip、键盘导航、Overflow、右键固定/隐藏和状态快照；
 - `ProjectBrowser`：Unity 风格的两列表现组件；组合可独立显隐的 Source Tree 与 Asset View，提供
   CurrentLocation、面包屑、前进/后退/向上、Tiles/List、选择和纯语义 Action，不依赖项目服务或
-  存储；当前 Tile 尺寸由样式配置，没有搜索、运行时缩放或可见项虚拟化；
+  存储；Tiles/List 按可见范围绘制，Tile 尺寸由样式配置，没有搜索或运行时缩放；
 - `ProjectExplorer`：现有 v1 项目树组件，作为 Project Browser 的迁移与兼容基础；它不能在应用中
   与 Project Browser 并列成为第二份项目状态所有者；
 - `SideBarHost`：由稳定 key 驱动的可折叠页面宿主，默认隐藏 `TabView` 并保留页面状态；
@@ -145,8 +145,10 @@ F2/菜单聚焦、取消与成功收起、两阶段删除确认和实际右键�
 接入。资源操作只输出稳定 source/entry key 和意图，真正的事务、权限、引用检查、领域 Drop 和 Undo
 由应用交给 `ProjectSession`。
 
-Asset View 当前为当前目录所有直接子项建立布局并逐项绘制；搜索、真实缩略图、用户缩放与可见项
-虚拟化属于后续能力。Source Tree 可复用现有条目状态 Badge，但 Browser 专用的完整路径/类型 Tooltip
+Asset View 用索引计算条目几何，只绘制 viewport 与 overscan 内的条目；键盘选择会滚动到目标。
+Source 更新比较目录骨架和当前目录子项，避免无关变化重建可见视图。实现拆分为 model、projection、
+navigation、commands 和 asset_view；10k/100k 基准位于 `benches/project_browser.rs`。
+搜索、真实缩略图、用户缩放属于后续能力。Source Tree 可复用现有条目状态 Badge，但 Browser 专用的完整路径/类型 Tooltip
 与 Asset View 状态表现尚未完成。
 
 组件模型已经支持多个 source、Library/Package origin 和只读 capabilities；测试模型可以浏览和打开

@@ -364,6 +364,11 @@ impl Widget for ProjectAssetView {
             };
             if next != self.focused_index {
                 self.focused_index = next;
+                if let Some(index) = next {
+                    self.toggle_selection = false;
+                    self.range_selection = false;
+                    self.emit_selection(index, &mut output);
+                }
                 self.dirty = true;
             }
             if edit.submit

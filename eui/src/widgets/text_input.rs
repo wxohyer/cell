@@ -9,8 +9,8 @@ use super::{
     UiAction, UiActionKind, UiActionValue,
     visual::{expand_radii, expand_rect, lerp_color, multiply_alpha},
     widget::{
-        EventState, SemanticsRole, Widget, WidgetId, WidgetInvalidation, WidgetSemantics,
-        WidgetUpdate,
+        EventContext, EventState, PointerEventKind, SemanticsRole, UiEvent, UiEventKind,
+        UiEventPhase, Widget, WidgetId, WidgetInvalidation, WidgetSemantics, WidgetUpdate,
     },
 };
 use crate::{
@@ -303,6 +303,7 @@ impl TextInput {
             self.focused = interaction.focus;
             if !self.focused {
                 self.preedit.clear();
+                self.pointer_selecting = false;
             }
             self.dirty = true;
         }
@@ -579,6 +580,31 @@ impl Widget for TextInput {
     fn update_frame(&mut self, delta_seconds: f32, motion_theme: MotionTheme) -> WidgetUpdate {
         self.advance_motion(delta_seconds, motion_theme);
         WidgetUpdate::default()
+    }
+
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if ctx.phase() != UiEventPhase::Target {
+            return;
+        }
+        if let UiEventKind::Pointer(pointer) = &event.kind {
+            match pointer.kind {
+                PointerEventKind::Down => ctx.capture_pointer(),
+                PointerEventKind::Up => ctx.release_pointer(),
+                PointerEventKind::Cancel => {
+                    self.pointer_selecting = false;
+                    self.hovered = false;
+                    self.dirty = true;
+                    ctx.release_pointer();
+                }
+                _ => {}
+            }
+        }
+        if let Some(interaction) =
+            EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
+        {
+            let output = self.apply_event_state(interaction, 0.0, ctx.motion_theme());
+            ctx.apply_widget_update(output);
+        }
     }
 
     fn apply_event_state(

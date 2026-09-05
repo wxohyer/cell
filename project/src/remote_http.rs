@@ -386,6 +386,18 @@ impl ProjectSessionQueryPort for HttpRemoteProjectSession {
 }
 
 impl ProjectSessionAdapterPort for HttpRemoteProjectSession {
+    fn registered_domain_names(&self) -> Result<Vec<String>, ProjectSessionPortError> {
+        Ok(self
+            .adapter_domains
+            .lock()
+            .map_err(|_| {
+                internal_session_error("list adapter domains", "adapter registry poisoned")
+            })?
+            .iter()
+            .cloned()
+            .collect())
+    }
+
     fn register_domain_adapter(
         &self,
         adapter: Arc<dyn ProjectDomainAdapter>,

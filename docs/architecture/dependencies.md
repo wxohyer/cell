@@ -31,6 +31,8 @@ python3 scripts/workspace_dependencies.py --check
 - 正式 crate 的 normal/dev/build 和平台条件依赖均不得指向 `app/*`、`arena/*`、`examples/*`。
 - `eui_components` 可以依赖 `eui` 和 `math`，不得依赖 `eui_winit`、领域服务、
   `app/*` 或 `arena/*`；领域数据由应用适配为组件 ViewModel。
+- `eui_project` 是项目到 UI 的适配层，允许依赖 `cell_project`、`cell_storage`、`db`、
+  `eui`、`eui_components`；以上被依赖模块不能反向依赖它，领域 Adapter 由组合根传入。
 - `eui_control` 是可选的 Control/宿主策略适配层；允许依赖 `cell_core` 和 `render`，
   但 `render`、`eui` 和 `eui_winit` 不得反向依赖它。
 - 应用层负责选择 feature 和具体适配器。

@@ -251,6 +251,16 @@ where
         Ok(())
     }
 
+    pub fn domain_adapter_names(&self) -> Vec<String> {
+        let mut names = self
+            .domain_adapters
+            .iter()
+            .map(|adapter| adapter.domain().as_str().to_owned())
+            .collect::<Vec<_>>();
+        names.sort();
+        names
+    }
+
     pub fn domain_adapter_count(&self) -> usize {
         self.domain_adapters.len()
     }

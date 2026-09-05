@@ -6,6 +6,9 @@
 组件、Prefab 实例、AssetId 引用和保存与 Explorer 共用同一历史；完整 Viewport 投影仍在后续产品
 阶段组合。
 
+项目树投影、会话打开、Explorer 操作和视图状态存储由
+[`eui_project`](../../eui_project/README.md) 统一适配；领域演示仍由本入口维护。
+
 ## 当前布局
 
 - Activity Bar 顶部只有“项目管理”；

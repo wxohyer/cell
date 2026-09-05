@@ -102,6 +102,13 @@ impl ProjectSessionQueryPort for WebProjectSession {
 }
 
 impl ProjectSessionAdapterPort for WebProjectSession {
+    fn registered_domain_names(&self) -> Result<Vec<String>, ProjectSessionPortError> {
+        self.resource
+            .try_borrow()
+            .map(|resource| resource.domain_adapter_names())
+            .map_err(|_| web_port_error("list adapter domains", WebProjectError::SessionBusy))
+    }
+
     fn register_domain_adapter(
         &self,
         adapter: std::sync::Arc<dyn ProjectDomainAdapter>,

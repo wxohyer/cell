@@ -12,6 +12,7 @@ name = "cell_editor_desktop"
 path = "src/main.rs"
 
 [dependencies]
+eui_project = { workspace = true }
 anyhow = { workspace = true }
 cell_project = { workspace = true }
 cell_id = { workspace = true }

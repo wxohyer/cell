@@ -10,8 +10,12 @@
 平台项目发现、创建/打开和 Browser 用户状态统一通过 `ProjectStoreProvider`；生产代码不直接
 依赖 `DesktopFsStorage`、`WebStorage`、`ProjectWorkspace` 或 `ResourceRepository`。
 项目 Future 统一交给 `ProjectTaskHost`：Native 在后台线程执行，Web 使用 `spawn_local`，两端通过
-同一 pending/queue/poll 契约返回；Controller 不再直接选择执行器。失败通过
+同一 pending/queue/poll 契约返回，实现在 `cell_project::task_host`；Controller 不再直接选择执行器。失败通过
 `ProjectControllerErrorCode` 向 UI 暴露稳定类型。
+
+Explorer 投影复用 [`eui_project`](../../eui_project/README.md)。Adapter 按领域名补齐注册，
+支持部分注册后的幂等重试；受管只读会话也注册查询 Adapter。旧格式只读 Inspector 不伪装为
+可查询的领域会话。
 
 EditorRegistry 按 AssetKind 路由：
 

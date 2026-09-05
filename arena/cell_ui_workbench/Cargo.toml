@@ -8,6 +8,7 @@ default-run = "cell_ui_workbench"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+eui_project = { workspace = true }
 anyhow = { workspace = true }
 cell_project = { workspace = true }
 cell_id = { workspace = true }

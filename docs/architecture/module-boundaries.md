@@ -17,6 +17,7 @@
 | `input` | 输入采集、Context、Action、Trigger 和帧快照 | 业务命令和窗口布局 |
 | `eui` | Widget、布局、事件传播、样式和 UI 绘制描述 | 应用业务状态和 Blueprint 执行 |
 | `eui_components` | 应用级复合 Widget、展示 ViewModel 和共享工作区结构 | 领域服务、命令执行、平台生命周期和 GPU 提交 |
+| `eui_project` | 项目快照到 EUI 展示模型、Explorer 集成适配 | 领域语义、三编辑器页面布局、独立事务历史 |
 | `eui_control` | Control 命令到 EUI 宿主帧策略的适配与原子状态交接 | Widget、窗口循环、GPU 提交和任意 Shell |
 | `eui_winit` | EUI 桌面窗口、InputFrame、帧调度、IME 和 GPU 提交装配 | Widget 语义和应用业务状态 |
 | `render` | GPU 上下文、场景、资源和绘制流程 | 工程持久化和编辑器业务规则 |

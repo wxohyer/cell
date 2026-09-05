@@ -112,6 +112,27 @@ impl ProjectSessionQueryPort for DesktopProjectSession {
 }
 
 impl ProjectSessionAdapterPort for DesktopProjectSession {
+    fn registered_domain_names(&self) -> Result<Vec<String>, ProjectSessionPortError> {
+        self.resource
+            .as_ref()
+            .ok_or_else(|| {
+                ProjectSessionPortError::new(
+                    crate::ProjectSessionErrorCode::Unsupported,
+                    "list adapter domains",
+                    "legacy read-only projects have no domain session",
+                )
+            })?
+            .lock()
+            .map(|resource| resource.domain_adapter_names())
+            .map_err(|_| {
+                ProjectSessionPortError::new(
+                    crate::ProjectSessionErrorCode::FaultedSession,
+                    "list adapter domains",
+                    "resource session poisoned",
+                )
+            })
+    }
+
     fn register_domain_adapter(
         &self,
         adapter: std::sync::Arc<dyn crate::ProjectDomainAdapter>,

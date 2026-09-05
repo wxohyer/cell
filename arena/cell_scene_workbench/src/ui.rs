@@ -209,7 +209,7 @@ impl CellSceneWorkbench {
         self.apply_project_outcome(outcome);
     }
 
-    fn persist_explorer_state(&self) {
+    fn persist_explorer_state(&mut self) {
         if let Some(state) =
             self.declarative
                 .runtime()
@@ -221,8 +221,12 @@ impl CellSceneWorkbench {
                         .expect("project-explorer id must reference ProjectExplorer")
                         .tree_state()
                 })
+            && let Err(message) = self.project_controller.save_tree_state(&state)
         {
-            self.project_controller.save_tree_state(&state);
+            self.apply_project_outcome(crate::project_controller::ProjectControllerOutcome {
+                status: format!("项目树视图状态保存失败：{message}"),
+                ..Default::default()
+            });
         }
     }
 }

@@ -540,6 +540,7 @@ dependencies = [
  "editor",
  "eui",
  "eui_components",
+ "eui_project",
  "eui_winit",
  "math",
  "pollster",
@@ -580,6 +581,7 @@ dependencies = [
  "editor",
  "eui",
  "eui_components",
+ "eui_project",
  "eui_winit",
  "input",
  "math",
@@ -680,6 +682,7 @@ dependencies = [
  "db",
  "eui",
  "eui_components",
+ "eui_project",
  "eui_winit",
  "math",
  "pollster",
@@ -726,6 +729,7 @@ dependencies = [
  "db",
  "eui",
  "eui_components",
+ "eui_project",
  "eui_winit",
  "math",
  "pollster",
@@ -1408,6 +1412,22 @@ version = "0.1.0"
 dependencies = [
  "cell_core",
  "render",
+]
+
+[[package]]
+name = "eui_project"
+version = "0.1.0"
+dependencies = [
+ "cell_id",
+ "cell_project",
+ "cell_storage",
+ "db",
+ "eui",
+ "eui_components",
+ "pollster",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

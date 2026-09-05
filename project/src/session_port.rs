@@ -153,6 +153,8 @@ pub trait ProjectSessionAdapterPort {
     ) -> Result<(), ProjectSessionPortError>;
 
     fn registered_domain_adapter_count(&self) -> Result<usize, ProjectSessionPortError>;
+    /// Local composition registrations; remote server capabilities are discovered via domain query.
+    fn registered_domain_names(&self) -> Result<Vec<String>, ProjectSessionPortError>;
 }
 
 /// Revisioned project command execution.

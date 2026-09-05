@@ -1,0 +1,22 @@
+   Compiling eui_project v0.1.0 (/private/tmp/cell-astra-parallel-20260906/checkout/eui_project)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.97s
+     Running tests/readonly_browsing.rs (target/debug/deps/readonly_browsing-3bad18882270af4d)
+
+running 1 test
+test readonly_reopen_keeps_real_assets_browsable_without_mutation_actions ... FAILED
+
+failures:
+
+---- readonly_reopen_keeps_real_assets_browsable_without_mutation_actions stdout ----
+
+thread 'readonly_reopen_keeps_real_assets_browsable_without_mutation_actions' panicked at eui_project/tests/readonly_browsing.rs:85:9:
+project:01a073f1-5a44-7df3-b41c-218eb99e7592 must remain selectable
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    readonly_reopen_keeps_real_assets_browsable_without_mutation_actions
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.49s
+
+error: test failed, to rerun pass `-p eui_project --test readonly_browsing`

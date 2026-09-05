@@ -62,3 +62,19 @@ Cargo 使用锁文件；整套共用该独立 checkout 的编译缓存，编译�
 
 本轮公开输入、同一实施者和此前仓库上下文带来的偏差必须披露。
 真正独立的模型比较应由另一位评审按同一输入运行，并保留人工复核结果。
+
+## T6 实际并行补验
+
+在另一份 `d1610d8` checkout 注入同一 T6 缺陷，两个新子代理同时承担互不重叠的文件：
+一个修复投影，另一个使用真实 Desktop 创建/只读重开资产并经公开 Explorer 输入编写回归。
+主代理在首项指派后另行补充目录/资产打开要求，整合两份结果，再检查范围、测试、Clippy 和格式。
+
+[补验协议与结论](evidence/astra/parallel-2026-09-06/protocol.json)、
+[指派时间记录](evidence/astra/parallel-2026-09-06/coordination.json)、
+[修复补丁](evidence/astra/parallel-2026-09-06/projection-repair.patch)、
+[整合日志](evidence/astra/parallel-2026-09-06/test.txt)均保留。
+独立回归在原缺陷上失败，修复后 3 项通过；新回归已提升到主仓库并再次验证。
+44 个 LFS 文件在隔离 checkout 的 status 显示 M，但内容 diff 为空，逐个 SHA-256 与 HEAD 的 LFS OID 一致；未用 reset 掩盖状态。
+
+这证明本次明确文件所有权的并行分工和整合完成，不证明同文件冲突处理、隐藏任务表现或相对其他模型的提升。
+宿主对子代理消息做加密存储，归档仅保留可核实的指派时间与目标，协议文本为任务范围摘要；不伪装成可解密的原始消息。

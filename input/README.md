@@ -101,27 +101,16 @@ fn update(input: &mut InputManager, delta_seconds: f32) {
 
 ## Cargo features
 
-默认启用 `eui` 和 `ecs`：
+默认启用 `ecs`，导出 `UiInputPlugin` 并在启动时确保 `InputFrame` 和
+`UiInputFrame` ECS 资源存在。关闭默认 feature 可只使用输入核心；`UiInputFrame`
+仍然可用。该 crate 不依赖 EUI，宿主负责采集事件并更新每帧资源。
 
-| Feature | 作用 |
-| --- | --- |
-| `eui` | 启用 `UiInputFrame::apply(&mut eui::UiRuntime)` |
-| `ecs` | 导出 `UiInputPlugin`，在启动时确保 `InputFrame` 和 `UiInputFrame` ECS 资源存在 |
+`UiInputFrame::events()` 保留事件的到达顺序。每个 `UiInputEvent` 包含当时的指针位置、
+按键状态与修饰键；事件不引用 WidgetId。文本、IME、键盘、编辑命令、指针、滚动与窗口
+焦点变化具有独立条目。帧取出后清空瞬时序列，保留按住状态。
 
-只使用 Action 映射核心时可以关闭默认 feature：
-
-```toml
-[dependencies]
-input = { path = "../input", default-features = false }
-```
-
-即使关闭 `eui`，`UiInputFrame` 及其只读查询仍然可用；只是没有依赖 EUI 的
-`apply` 方法。`UiInputPlugin` 只负责创建默认资源，不会替宿主采集事件或自动写入每帧
-快照。
-
-EUI 应用应把 `UiInputFrame` 作为唯一输入边界。平台适配器可以在 `input` 内部消费
-Winit 事件，但 Widget 和应用业务层不应接收原始 `WindowEvent`。Tab 与 Shift+Tab 会被
-归一化为 `UiFocusNavigation::Next / Previous`，并在 `apply` 时驱动 EUI 的顺序焦点。
+现有计数与布尔 getter 是供宿主查询的聚合信息，不具备顺序信息。
+`supply_paste_text` 把同步宿主读取到的文字附加到原位置的 Paste 事件。
 
 ## 重构后的接口边界
 

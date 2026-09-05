@@ -1,0 +1,15 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.24s
+     Running tests/web_storage.rs (target/wasm32-unknown-unknown/debug/deps/web_storage-5a8852ebab921d46.wasm)
+Running headless tests in Chrome on `http://127.0.0.1:62342/`
+Try find `webdriver.json` for configure browser's capabilities:
+Not found
+Loading Wasm module...
+
+running 4 tests
+test indexed_db_batch_writes_and_removes_in_one_transaction ... ok
+test indexed_db_backend_honors_cancellation_and_budget ... ok
+test indexed_db_backend_persists_and_matches_core_contract ... ok
+test hybrid_backend_keeps_indexeddb_authoritative_and_uses_opfs_for_content ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 filtered out; finished in 0.07s
+

@@ -1,0 +1,14 @@
+   Compiling cell_project v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/project)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.59s
+     Running tests/web_remote_http.rs (target/wasm32-unknown-unknown/debug/deps/web_remote_http-88f7b53c9e5f44e4.wasm)
+Running headless tests in Chrome on `http://127.0.0.1:62400/`
+Try find `webdriver.json` for configure browser's capabilities:
+Not found
+Loading Wasm module...
+
+running 2 tests
+test dropping_pending_remote_future_aborts_fetch ... ok
+test browser_fetch_deadline_covers_body_and_body_budget_is_enforced ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 filtered out; finished in 0.22s
+

@@ -1,13 +1,13 @@
 # Cell 系统改进计划与实施方案
 
-日期：2026-09-06。状态：**用户已批准，实施中**。进度与证据见[实施记录](system-improvement-progress.md)。
+日期：2026-09-06。状态：**生产整改已交付，平台与用户验收待完成**。结果见[验收页](system-improvement-acceptance.md)，过程见[实施记录](system-improvement-progress.md)。
 审计源码基线为 `10f5d5f660eb93b3e5c38ec2871ddfe109b3795b`；编制计划时
 HEAD 为 `0488391`，其新增内容是审计材料。实施前必须重新检查基线及用户改动。
 
 依据：[系统审计与问题证据](../history/system-audit-2026-09-06.md)、
 [Agent 指令改进草案](../history/astra-repository-guidance-proposal-2026-09-06.md)、
 [验证摘录](../history/system-audit-2026-09-06-evidence.txt)。
-本文的 C、Q、D、G 编号沿用审计；所有新增接口、格式和命令均为拟议内容。
+本文的 C、Q、D、G 编号沿用审计；下文保留批准时的实施方案措辞，实际接口、格式和命令以当前源码、架构及验收页为准。
 本文是实施里程碑，不替代当前架构文档，也不替代现行 AGENTS.md。
 
 ## 1. 目标、优先级与范围

@@ -1,0 +1,44 @@
+[
+  {
+    "title": "验收截图：重命名后属性面板立即同步",
+    "timestamp": "2026-09-05T23:22:45.529Z",
+    "file": "rename-inspector.jpg",
+    "sha256": "456a48a2d1a7b1fe2f1e4229606d1eaa79bb2ab4d8d56615d12d7a64ae9d5d70",
+    "source": "unaltered CUA screenshot captured in this task"
+  },
+  {
+    "title": "验收截图：临时资源删除已发布",
+    "timestamp": "2026-09-05T23:25:37.367Z",
+    "file": "delete.jpg",
+    "sha256": "788942a120c5861556a906d2aca91690787bd616dba1853dd5f564eb00b604c6",
+    "source": "unaltered CUA screenshot captured in this task"
+  },
+  {
+    "title": "验收截图：撤销恢复资源",
+    "timestamp": "2026-09-05T23:28:10.147Z",
+    "file": "undo.jpg",
+    "sha256": "18ae7ef339e56682090be49d1f8217969e8c0397cde63864e496d3f2fa20597e",
+    "source": "unaltered CUA screenshot captured in this task"
+  },
+  {
+    "title": "验收截图：重做删除已发布",
+    "timestamp": "2026-09-05T23:30:29.341Z",
+    "file": "redo.jpg",
+    "sha256": "e64ede2361e85bc7a3b18ba81acb01578e38c7181cb980f86aa01434d80a1ac4",
+    "source": "unaltered CUA screenshot captured in this task"
+  },
+  {
+    "title": "验收截图：保存后的项目状态",
+    "timestamp": "2026-09-05T23:38:45.659Z",
+    "file": "save.jpg",
+    "sha256": "cdab1c26ded407fe9d9aa1998e9d6803bb48fa1ed0aa84cdc591471302e2556d",
+    "source": "unaltered CUA screenshot captured in this task"
+  },
+  {
+    "title": "验收截图：重开后 UI 资源路由与属性正确",
+    "timestamp": "2026-09-05T23:41:06.549Z",
+    "file": "reopen.jpg",
+    "sha256": "1f0f3a9f844e2aeb3115d29cfc7641ae68b08b854b02db3a16ab48c154fc01b7",
+    "source": "unaltered CUA screenshot captured in this task"
+  }
+]

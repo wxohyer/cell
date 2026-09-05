@@ -28,3 +28,5 @@ GPU 和真实浏览器可用性仍需单独运行证明。缺失资源时先检�
 `cargo test --locked -p cell_project --target wasm32-unknown-unknown --test web_remote_http`，
 并通过 CHROMEDRIVER/目标 runner 环境变量指定匹配的工具。fixture 仅监听 127.0.0.1:18093。
 测试结束停止 fixture 进程；它不是产品远程服务。
+
+本轮综合通过项、原始日志与仍未关闭的平台门禁见[系统改进验收](system-improvement-acceptance.md)。

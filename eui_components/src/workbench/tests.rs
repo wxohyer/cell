@@ -1,0 +1,2480 @@
+use eui::{
+    FontAtlas, Label, Menu, MenuEntry, MenuMode, NavigationSubMenu, PointerState, UiInput, UiScene,
+};
+
+use super::*;
+use crate::workbench_bar::{WorkbenchBarEdge, layout_control_icon_geometry};
+use crate::{ActivityIcon, ActivityItem};
+
+fn workbench() -> Workbench {
+    Workbench::new(
+        Box::new(Label::new("primary")),
+        Box::new(Label::new("editor")),
+        Box::new(Label::new("secondary")),
+        Box::new(Label::new("panel")),
+    )
+}
+
+#[test]
+fn default_layout_places_activity_primary_editor_secondary_and_bottom_panel() {
+    let mut workbench = workbench();
+    workbench.set_activity_bar(Some(Box::new(ActivityBar::new())));
+    workbench.layout(Vec2::ZERO, Vec2::new(1440.0, 900.0));
+
+    assert_eq!(
+        workbench.region_bounds(WorkbenchRegion::TitleBar).height(),
+        35.0
+    );
+    assert_eq!(
+        workbench
+            .region_bounds(WorkbenchRegion::ActivityBar)
+            .width(),
+        48.0
+    );
+    assert_eq!(
+        workbench
+            .region_bounds(WorkbenchRegion::PrimarySideBar)
+            .width(),
+        260.0
+    );
+    assert_eq!(
+        workbench
+            .region_bounds(WorkbenchRegion::SecondarySideBar)
+            .width(),
+        300.0
+    );
+    assert_eq!(
+        workbench.region_bounds(WorkbenchRegion::Panel).height(),
+        220.0
+    );
+    assert!(workbench.region_bounds(WorkbenchRegion::Editor).width() >= 320.0);
+}
+
+#[test]
+fn side_bar_pages_move_between_primary_and_secondary_hosts() {
+    let mut primary = SideBarHost::new();
+    primary.add_page("explorer", "EXPLORER", Box::new(Label::new("files")));
+    primary.add_page("search", "SEARCH", Box::new(Label::new("results")));
+    let mut secondary = SideBarHost::new();
+    secondary.add_page("outline", "OUTLINE", Box::new(Label::new("symbols")));
+    let mut workbench = Workbench::new(
+        Box::new(primary),
+        Box::new(Label::new("editor")),
+        Box::new(secondary),
+        Box::new(Label::new("panel")),
+    );
+
+    assert!(workbench.move_side_bar_page(
+        SideBarSlot::Primary,
+        SideBarSlot::Secondary,
+        "explorer",
+        1,
+    ));
+    let primary = workbench
+        .primary_side_bar()
+        .as_any()
+        .downcast_ref::<SideBarHost>()
+        .unwrap();
+    let secondary = workbench
+        .secondary_side_bar()
+        .as_any()
+        .downcast_ref::<SideBarHost>()
+        .unwrap();
+    assert_eq!(
+        primary
+            .pages()
+            .iter()
+            .map(|page| page.key.as_str())
+            .collect::<Vec<_>>(),
+        vec!["search"]
+    );
+    assert_eq!(
+        secondary
+            .pages()
+            .iter()
+            .map(|page| page.key.as_str())
+            .collect::<Vec<_>>(),
+        vec!["outline", "explorer"]
+    );
+    assert_eq!(secondary.active_key(), Some("explorer"));
+}
+
+#[test]
+fn non_movable_panel_page_rejects_move_merge_and_tab_drag_start() {
+    let mut primary = SideBarHost::new();
+    primary.add_page("search", "SEARCH", Box::new(Label::new("results")));
+    let mut panel = SideBarHost::new();
+    panel.insert_page(
+        0,
+        SideBarPage::new("project", "PROJECT", Box::new(Label::new("assets"))).with_movable(false),
+    );
+    let mut workbench = Workbench::new(
+        Box::new(primary),
+        Box::new(Label::new("editor")),
+        Box::new(Label::new("secondary")),
+        Box::new(panel),
+    );
+    workbench.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
+
+    assert!(!workbench.move_side_bar_page(SideBarSlot::Panel, SideBarSlot::Primary, "project", 0,));
+    assert!(!workbench.merge_side_bar_page(
+        SideBarSlot::Panel,
+        SideBarSlot::Primary,
+        "project",
+        "search",
+        SideBarViewPlacement::Bottom,
+    ));
+    assert!(!workbench.merge_side_bar_page(
+        SideBarSlot::Primary,
+        SideBarSlot::Panel,
+        "search",
+        "project",
+        SideBarViewPlacement::Bottom,
+    ));
+
+    let panel = workbench
+        .panel()
+        .as_any()
+        .downcast_ref::<SideBarHost>()
+        .unwrap();
+    assert_eq!(panel.pages().len(), 1);
+    assert_eq!(panel.pages()[0].key, "project");
+    let tab = panel.page_tab_bounds("project").unwrap();
+    assert!(panel.page_tab_at((tab.min + tab.max) * 0.5).is_none());
+}
+
+#[test]
+fn workbench_uses_activity_icons_for_primary_and_text_tabs_for_secondary() {
+    let mut primary = SideBarHost::new();
+    primary.add_page("explorer", "EXPLORER", Box::new(Label::new("files")));
+    let mut secondary = SideBarHost::new();
+    secondary.insert_page(
+        0,
+        crate::SideBarPage::new("outline", "OUTLINE", Box::new(Label::new("symbols")))
+            .with_icon(ActivityIcon::glyph("O")),
+    );
+    let mut activity = ActivityBar::new();
+    activity.add_item(ActivityItem::new(
+        "explorer",
+        "Explorer",
+        ActivityIcon::glyph("E"),
+    ));
+    let mut workbench = Workbench::new(
+        Box::new(primary),
+        Box::new(Label::new("editor")),
+        Box::new(secondary),
+        Box::new(Label::new("panel")),
+    );
+    workbench.set_activity_bar(Some(Box::new(activity)));
+    assert_eq!(
+        workbench
+            .side_bar_host(SideBarSlot::Primary)
+            .unwrap()
+            .tabs()
+            .tab_bar_visibility(),
+        eui::TabBarVisibility::Hidden
+    );
+    assert_eq!(
+        workbench
+            .side_bar_host(SideBarSlot::Secondary)
+            .unwrap()
+            .tabs()
+            .tab_bar_visibility(),
+        eui::TabBarVisibility::Visible
+    );
+    assert!(workbench.move_side_bar_page(
+        SideBarSlot::Secondary,
+        SideBarSlot::Primary,
+        "outline",
+        1,
+    ));
+    let activity = workbench
+        .activity_bar()
+        .unwrap()
+        .as_any()
+        .downcast_ref::<ActivityBar>()
+        .unwrap();
+    let outline = activity
+        .items()
+        .iter()
+        .find(|item| item.key == "outline")
+        .unwrap();
+    assert!(outline.visible);
+    assert!(matches!(outline.icon, ActivityIcon::Glyph(ref icon) if icon == "O"));
+    assert_eq!(activity.active_key(), Some("outline"));
+}
+
+#[test]
+fn activity_icon_can_move_its_primary_page_to_the_secondary_tab_host() {
+    let mut primary = SideBarHost::new();
+    primary.add_page("explorer", "EXPLORER", Box::new(Label::new("files")));
+    primary.add_page("search", "SEARCH", Box::new(Label::new("results")));
+    let mut secondary = SideBarHost::new();
+    secondary.add_page("outline", "OUTLINE", Box::new(Label::new("symbols")));
+    let mut activity = ActivityBar::new();
+    activity.add_item(ActivityItem::new(
+        "explorer",
+        "Explorer",
+        ActivityIcon::glyph("E"),
+    ));
+    activity.add_item(ActivityItem::new(
+        "search",
+        "Search",
+        ActivityIcon::glyph("S"),
+    ));
+    activity.set_active_key(Some("explorer"));
+    let mut workbench = Workbench::new(
+        Box::new(primary),
+        Box::new(Label::new("editor")),
+        Box::new(secondary),
+        Box::new(Label::new("panel")),
+    );
+    workbench.set_activity_bar(Some(Box::new(activity)));
+    let id = workbench.id();
+    let size = Vec2::new(1200.0, 800.0);
+    let mut scene = UiScene::new(workbench);
+    scene.update(size, UiInput::default());
+    let (start, destination) = scene
+        .with_widget(id, |widget| {
+            let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+            let activity = workbench
+                .activity_bar()
+                .unwrap()
+                .as_any()
+                .downcast_ref::<ActivityBar>()
+                .unwrap();
+            let item = activity.item_bounds_for_key("explorer").unwrap();
+            let secondary = workbench
+                .side_bar_host(SideBarSlot::Secondary)
+                .unwrap()
+                .tab_bar_bounds();
+            (
+                (item.min + item.max) * 0.5,
+                (secondary.min + secondary.max) * 0.5,
+            )
+        })
+        .unwrap();
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: start,
+                pressed: true,
+                released: false,
+            }),
+            pointer_pressed: true,
+            ..UiInput::default()
+        },
+    );
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: destination - Vec2::new(12.0, 0.0),
+                pressed: true,
+                released: false,
+            }),
+            ..UiInput::default()
+        },
+    );
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: destination,
+                pressed: true,
+                released: false,
+            }),
+            ..UiInput::default()
+        },
+    );
+    let released = scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: destination,
+                pressed: false,
+                released: true,
+            }),
+            ..UiInput::default()
+        },
+    );
+    assert!(
+        released
+            .actions
+            .iter()
+            .any(|action| { action.source == id && action.kind == UiActionKind::Moved })
+    );
+    let (secondary_keys, primary_active, activity_active, explorer_visible) = scene
+        .with_widget(id, |widget| {
+            let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+            let activity = workbench
+                .activity_bar()
+                .unwrap()
+                .as_any()
+                .downcast_ref::<ActivityBar>()
+                .unwrap();
+            (
+                workbench
+                    .side_bar_host(SideBarSlot::Secondary)
+                    .unwrap()
+                    .pages()
+                    .iter()
+                    .map(|page| page.key.clone())
+                    .collect::<Vec<_>>(),
+                workbench
+                    .side_bar_host(SideBarSlot::Primary)
+                    .unwrap()
+                    .active_key()
+                    .map(str::to_owned),
+                activity.active_key().map(str::to_owned),
+                activity
+                    .items()
+                    .iter()
+                    .find(|item| item.key == "explorer")
+                    .unwrap()
+                    .visible,
+            )
+        })
+        .unwrap();
+    assert!(secondary_keys.iter().any(|key| key == "explorer"));
+    assert_eq!(primary_active.as_deref(), Some("search"));
+    assert_eq!(activity_active.as_deref(), Some("search"));
+    assert!(!explorer_visible);
+}
+
+#[test]
+fn workbench_does_not_steal_activity_bar_internal_reordering() {
+    let mut primary = SideBarHost::new();
+    for key in ["explorer", "search", "source"] {
+        primary.add_page(key, key.to_uppercase(), Box::new(Label::new(key)));
+    }
+    let mut activity = ActivityBar::new();
+    for key in ["explorer", "search", "source"] {
+        activity.add_item(ActivityItem::new(
+            key,
+            key,
+            ActivityIcon::glyph(key.chars().next().unwrap().to_string()),
+        ));
+    }
+    let mut workbench = Workbench::new(
+        Box::new(primary),
+        Box::new(Label::new("editor")),
+        Box::new(SideBarHost::new()),
+        Box::new(SideBarHost::new()),
+    );
+    workbench.set_activity_bar(Some(Box::new(activity)));
+    let id = workbench.id();
+    let size = Vec2::new(1200.0, 800.0);
+    let mut scene = UiScene::new(workbench);
+    scene.update(size, UiInput::default());
+    let (start, target) = scene
+        .with_widget(id, |widget| {
+            let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+            let activity = workbench
+                .activity_bar()
+                .unwrap()
+                .as_any()
+                .downcast_ref::<ActivityBar>()
+                .unwrap();
+            let first = activity.item_bounds_for_key("explorer").unwrap();
+            let third = activity.item_bounds_for_key("source").unwrap();
+            ((first.min + first.max) * 0.5, (third.min + third.max) * 0.5)
+        })
+        .unwrap();
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: start,
+                pressed: true,
+                released: false,
+            }),
+            pointer_pressed: true,
+            ..UiInput::default()
+        },
+    );
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: target,
+                pressed: true,
+                released: false,
+            }),
+            ..UiInput::default()
+        },
+    );
+    let released = scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: target,
+                pressed: false,
+                released: true,
+            }),
+            ..UiInput::default()
+        },
+    );
+
+    assert!(released.actions.iter().any(|action| {
+        action.kind == UiActionKind::Moved
+            && action.source
+                == scene
+                    .with_widget(id, |widget| {
+                        widget
+                            .as_any()
+                            .downcast_ref::<Workbench>()
+                            .unwrap()
+                            .activity_bar()
+                            .unwrap()
+                            .id()
+                    })
+                    .unwrap()
+    }));
+    let order = scene
+        .with_widget(id, |widget| {
+            widget
+                .as_any()
+                .downcast_ref::<Workbench>()
+                .unwrap()
+                .activity_bar()
+                .unwrap()
+                .as_any()
+                .downcast_ref::<ActivityBar>()
+                .unwrap()
+                .state()
+                .item_order
+        })
+        .unwrap();
+    assert_eq!(order, vec!["search", "source", "explorer"]);
+}
+
+#[test]
+fn left_right_and_bottom_hosts_move_pages_pairwise() {
+    let mut primary = SideBarHost::new();
+    primary.add_page("primary", "PRIMARY", Box::new(Label::new("primary")));
+    let mut secondary = SideBarHost::new();
+    secondary.add_page("secondary", "SECONDARY", Box::new(Label::new("secondary")));
+    let mut panel = SideBarHost::new();
+    panel.add_page("bottom", "BOTTOM", Box::new(Label::new("bottom")));
+    let mut workbench = Workbench::new(
+        Box::new(primary),
+        Box::new(Label::new("editor")),
+        Box::new(secondary),
+        Box::new(panel),
+    );
+
+    assert!(workbench.move_side_bar_page(
+        SideBarSlot::Secondary,
+        SideBarSlot::Panel,
+        "secondary",
+        1,
+    ));
+    assert!(workbench.move_side_bar_page(SideBarSlot::Panel, SideBarSlot::Primary, "bottom", 1,));
+    assert!(workbench.move_side_bar_page(
+        SideBarSlot::Primary,
+        SideBarSlot::Secondary,
+        "primary",
+        0,
+    ));
+    assert_eq!(
+        workbench
+            .side_bar_host(SideBarSlot::Primary)
+            .unwrap()
+            .pages()
+            .iter()
+            .map(|page| page.key.as_str())
+            .collect::<Vec<_>>(),
+        vec!["bottom"]
+    );
+    assert_eq!(
+        workbench
+            .side_bar_host(SideBarSlot::Secondary)
+            .unwrap()
+            .pages()
+            .iter()
+            .map(|page| page.key.as_str())
+            .collect::<Vec<_>>(),
+        vec!["primary"]
+    );
+    assert_eq!(
+        workbench
+            .side_bar_host(SideBarSlot::Panel)
+            .unwrap()
+            .pages()
+            .iter()
+            .map(|page| page.key.as_str())
+            .collect::<Vec<_>>(),
+        vec!["secondary"]
+    );
+}
+
+#[test]
+fn tool_view_hosts_accept_pointer_drag_in_all_six_directions() {
+    fn build(source: SideBarSlot, key: &str) -> Workbench {
+        let mut primary = SideBarHost::new();
+        let mut secondary = SideBarHost::new();
+        let mut panel = SideBarHost::new();
+        match source {
+            SideBarSlot::Primary => {
+                primary.add_page(key, key.to_uppercase(), Box::new(Label::new(key)));
+            }
+            SideBarSlot::Secondary => {
+                secondary.add_page(key, key.to_uppercase(), Box::new(Label::new(key)));
+            }
+            SideBarSlot::Panel => {
+                panel.add_page(key, key.to_uppercase(), Box::new(Label::new(key)));
+            }
+        }
+        let mut activity = ActivityBar::new();
+        if source == SideBarSlot::Primary {
+            activity.add_item(ActivityItem::new(
+                key,
+                key.to_uppercase(),
+                ActivityIcon::glyph("P"),
+            ));
+        }
+        let mut workbench = Workbench::new(
+            Box::new(primary),
+            Box::new(Label::new("editor")),
+            Box::new(secondary),
+            Box::new(panel),
+        );
+        workbench.set_activity_bar(Some(Box::new(activity)));
+        workbench
+    }
+
+    fn drag_point(workbench: &Workbench, slot: SideBarSlot, key: &str) -> Vec2 {
+        let bounds = match slot {
+            SideBarSlot::Primary => workbench
+                .activity_bar()
+                .unwrap()
+                .as_any()
+                .downcast_ref::<ActivityBar>()
+                .unwrap()
+                .item_bounds_for_key(key)
+                .unwrap(),
+            SideBarSlot::Secondary | SideBarSlot::Panel => workbench
+                .side_bar_host(slot)
+                .unwrap()
+                .page_tab_bounds(key)
+                .unwrap(),
+        };
+        (bounds.min + bounds.max) * 0.5
+    }
+
+    fn drop_point(workbench: &Workbench, slot: SideBarSlot) -> Vec2 {
+        let bounds = match slot {
+            SideBarSlot::Primary => workbench.region_bounds(WorkbenchRegion::ActivityBar),
+            SideBarSlot::Secondary => workbench.region_bounds(WorkbenchRegion::SecondarySideBar),
+            SideBarSlot::Panel => workbench.region_bounds(WorkbenchRegion::Panel),
+        };
+        (bounds.min + bounds.max) * 0.5
+    }
+
+    for (source, target, key) in [
+        (SideBarSlot::Primary, SideBarSlot::Secondary, "primary"),
+        (SideBarSlot::Primary, SideBarSlot::Panel, "primary"),
+        (SideBarSlot::Secondary, SideBarSlot::Primary, "secondary"),
+        (SideBarSlot::Secondary, SideBarSlot::Panel, "secondary"),
+        (SideBarSlot::Panel, SideBarSlot::Primary, "panel"),
+        (SideBarSlot::Panel, SideBarSlot::Secondary, "panel"),
+    ] {
+        let mut scene = UiScene::new(build(source, key));
+        let id = scene.root().id();
+        let size = Vec2::new(1200.0, 800.0);
+        scene.update(size, UiInput::default());
+        let (start, destination) = scene
+            .with_widget(id, |widget| {
+                let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+                (
+                    drag_point(workbench, source, key),
+                    drop_point(workbench, target),
+                )
+            })
+            .unwrap();
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: start,
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                ..UiInput::default()
+            },
+        );
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: start + Vec2::new(8.0, 0.0),
+                    pressed: true,
+                    released: false,
+                }),
+                ..UiInput::default()
+            },
+        );
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: destination,
+                    pressed: true,
+                    released: false,
+                }),
+                ..UiInput::default()
+            },
+        );
+        let released = scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: destination,
+                    pressed: false,
+                    released: true,
+                }),
+                ..UiInput::default()
+            },
+        );
+
+        assert!(
+            released
+                .actions
+                .iter()
+                .any(|action| action.source == id && action.kind == UiActionKind::Moved),
+            "{source:?} -> {target:?} should emit a Workbench move"
+        );
+        let (source_contains, target_contains) = scene
+            .with_widget(id, |widget| {
+                let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+                (
+                    workbench
+                        .side_bar_host(source)
+                        .unwrap()
+                        .pages()
+                        .iter()
+                        .any(|page| page.key == key),
+                    workbench
+                        .side_bar_host(target)
+                        .unwrap()
+                        .pages()
+                        .iter()
+                        .any(|page| page.key == key),
+                )
+            })
+            .unwrap();
+        assert!(!source_contains, "{source:?} should release {key}");
+        assert!(target_contains, "{target:?} should receive {key}");
+    }
+}
+
+#[test]
+fn editor_tabs_do_not_join_the_tool_view_drag_domain() {
+    let mut primary = SideBarHost::new();
+    primary.add_page("primary", "PRIMARY", Box::new(Label::new("primary")));
+    let mut editor = SideBarHost::new();
+    editor.set_tab_bar_visibility(eui::TabBarVisibility::Visible);
+    editor.add_page("document", "DOCUMENT", Box::new(Label::new("document")));
+    let mut secondary = SideBarHost::new();
+    secondary.add_page("secondary", "SECONDARY", Box::new(Label::new("secondary")));
+    let mut panel = SideBarHost::new();
+    panel.add_page("panel", "PANEL", Box::new(Label::new("panel")));
+    let workbench = Workbench::new(
+        Box::new(primary),
+        Box::new(editor),
+        Box::new(secondary),
+        Box::new(panel),
+    );
+    let id = workbench.id();
+    let mut scene = UiScene::new(workbench);
+    let size = Vec2::new(1200.0, 800.0);
+    scene.update(size, UiInput::default());
+    let (start, destination) = scene
+        .with_widget(id, |widget| {
+            let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+            let editor = workbench
+                .editor()
+                .as_any()
+                .downcast_ref::<SideBarHost>()
+                .unwrap();
+            let document = editor.page_tab_bounds("document").unwrap();
+            let panel = workbench.side_bar_host(SideBarSlot::Panel).unwrap();
+            (
+                (document.min + document.max) * 0.5,
+                (panel.tab_bar_bounds().min + panel.tab_bar_bounds().max) * 0.5,
+            )
+        })
+        .unwrap();
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: start,
+                pressed: true,
+                released: false,
+            }),
+            pointer_pressed: true,
+            ..UiInput::default()
+        },
+    );
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: destination,
+                pressed: true,
+                released: false,
+            }),
+            ..UiInput::default()
+        },
+    );
+    let released = scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: destination,
+                pressed: false,
+                released: true,
+            }),
+            ..UiInput::default()
+        },
+    );
+
+    assert!(
+        !released
+            .actions
+            .iter()
+            .any(|action| action.source == id && action.kind == UiActionKind::Moved)
+    );
+    let (editor_contains, panel_keys) = scene
+        .with_widget(id, |widget| {
+            let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+            let editor = workbench
+                .editor()
+                .as_any()
+                .downcast_ref::<SideBarHost>()
+                .unwrap();
+            (
+                editor.pages().iter().any(|page| page.key == "document"),
+                workbench
+                    .side_bar_host(SideBarSlot::Panel)
+                    .unwrap()
+                    .pages()
+                    .iter()
+                    .map(|page| page.key.clone())
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .unwrap();
+    assert!(editor_contains);
+    assert_eq!(panel_keys, vec!["panel"]);
+}
+
+#[test]
+fn a_page_can_merge_above_or_below_the_active_view_container() {
+    let mut primary = SideBarHost::new();
+    primary.add_page("explorer", "EXPLORER", Box::new(Label::new("files")));
+    let mut secondary = SideBarHost::new();
+    secondary.add_page(
+        "properties",
+        "PROPERTIES",
+        Box::new(Label::new("properties")),
+    );
+    let mut panel = SideBarHost::new();
+    panel.add_page("terminal", "TERMINAL", Box::new(Label::new("terminal")));
+    panel.add_page("output", "OUTPUT", Box::new(Label::new("output")));
+    let mut workbench = Workbench::new(
+        Box::new(primary),
+        Box::new(Label::new("editor")),
+        Box::new(secondary),
+        Box::new(panel),
+    );
+
+    assert!(workbench.merge_side_bar_page(
+        SideBarSlot::Panel,
+        SideBarSlot::Secondary,
+        "terminal",
+        "properties",
+        SideBarViewPlacement::Top,
+    ));
+    assert!(workbench.merge_side_bar_page(
+        SideBarSlot::Panel,
+        SideBarSlot::Secondary,
+        "output",
+        "properties",
+        SideBarViewPlacement::Bottom,
+    ));
+    let secondary = workbench.side_bar_host(SideBarSlot::Secondary).unwrap();
+    assert_eq!(secondary.pages().len(), 1);
+    assert_eq!(secondary.view_count("properties"), Some(3));
+    assert_eq!(
+        secondary.view_keys("properties"),
+        Some(vec!["terminal", "properties", "output"])
+    );
+    assert!(workbench.layout_state.panel_visible);
+    assert!(
+        workbench
+            .side_bar_host(SideBarSlot::Panel)
+            .unwrap()
+            .pages()
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_merged_view_header_can_move_out_as_an_independent_primary_container() {
+    let mut primary = SideBarHost::new();
+    primary.add_page("explorer", "EXPLORER", Box::new(Label::new("files")));
+    let mut secondary = SideBarHost::new();
+    secondary.add_page(
+        "properties",
+        "PROPERTIES",
+        Box::new(Label::new("properties")),
+    );
+    secondary.add_page("outline", "OUTLINE", Box::new(Label::new("outline")));
+    let outline = secondary.take_page("outline").unwrap();
+    assert!(secondary.merge_page_into("properties", outline, SideBarViewPlacement::Bottom,));
+    let mut activity = ActivityBar::new();
+    activity.add_item(ActivityItem::new(
+        "explorer",
+        "Explorer",
+        ActivityIcon::glyph("E"),
+    ));
+    let mut workbench = Workbench::new(
+        Box::new(primary),
+        Box::new(Label::new("editor")),
+        Box::new(secondary),
+        Box::new(SideBarHost::new()),
+    );
+    workbench.set_activity_bar(Some(Box::new(activity)));
+    let id = workbench.id();
+    let size = Vec2::new(1200.0, 800.0);
+    let mut scene = UiScene::new(workbench);
+    scene.update(size, UiInput::default());
+    let (start, destination) = scene
+        .with_widget(id, |widget| {
+            let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+            let header = workbench
+                .side_bar_host(SideBarSlot::Secondary)
+                .unwrap()
+                .view_header_bounds("properties", "outline")
+                .unwrap();
+            let activity = workbench.region_bounds(WorkbenchRegion::ActivityBar);
+            (
+                (header.min + header.max) * 0.5,
+                (activity.min + activity.max) * 0.5,
+            )
+        })
+        .unwrap();
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: start,
+                pressed: true,
+                released: false,
+            }),
+            pointer_pressed: true,
+            ..UiInput::default()
+        },
+    );
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: destination,
+                pressed: true,
+                released: false,
+            }),
+            ..UiInput::default()
+        },
+    );
+    let released = scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: destination,
+                pressed: false,
+                released: true,
+            }),
+            ..UiInput::default()
+        },
+    );
+
+    assert!(
+        released
+            .actions
+            .iter()
+            .any(|action| { action.source == id && action.kind == UiActionKind::Moved })
+    );
+    let (primary_pages, remaining_views) = scene
+        .with_widget(id, |widget| {
+            let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+            (
+                workbench
+                    .side_bar_host(SideBarSlot::Primary)
+                    .unwrap()
+                    .pages()
+                    .iter()
+                    .map(|page| page.key.clone())
+                    .collect::<Vec<_>>(),
+                workbench
+                    .side_bar_host(SideBarSlot::Secondary)
+                    .unwrap()
+                    .view_count("properties"),
+            )
+        })
+        .unwrap();
+    assert!(primary_pages.iter().any(|page| page == "outline"));
+    assert_eq!(remaining_views, Some(1));
+}
+
+#[test]
+fn primary_activity_presentation_tracks_top_view_and_container_remains_draggable() {
+    let mut primary = SideBarHost::new();
+    primary.insert_page(
+        0,
+        SideBarPage::new("explorer", "EXPLORER", Box::new(Label::new("files")))
+            .with_icon(ActivityIcon::glyph("E")),
+    );
+    let mut secondary = SideBarHost::new();
+    secondary.insert_page(
+        0,
+        SideBarPage::new("outline", "OUTLINE", Box::new(Label::new("symbols")))
+            .with_icon(ActivityIcon::glyph("O")),
+    );
+    let mut activity = ActivityBar::new();
+    activity.add_item(ActivityItem::new(
+        "explorer",
+        "EXPLORER",
+        ActivityIcon::glyph("E"),
+    ));
+    let mut workbench = Workbench::new(
+        Box::new(primary),
+        Box::new(Label::new("editor")),
+        Box::new(secondary),
+        Box::new(SideBarHost::new()),
+    );
+    workbench.set_activity_bar(Some(Box::new(activity)));
+
+    assert!(workbench.merge_side_bar_page(
+        SideBarSlot::Secondary,
+        SideBarSlot::Primary,
+        "outline",
+        "explorer",
+        SideBarViewPlacement::Top,
+    ));
+    let primary_page = &workbench
+        .side_bar_host(SideBarSlot::Primary)
+        .unwrap()
+        .pages()[0];
+    assert_eq!(primary_page.key, "explorer");
+    assert_eq!(primary_page.title, "OUTLINE");
+    let activity = workbench
+        .activity_bar()
+        .unwrap()
+        .as_any()
+        .downcast_ref::<ActivityBar>()
+        .unwrap();
+    let item = activity
+        .items()
+        .iter()
+        .find(|item| item.key == "explorer")
+        .unwrap();
+    assert_eq!(item.label, "OUTLINE");
+    assert!(matches!(item.icon, ActivityIcon::Glyph(ref icon) if icon == "O"));
+
+    assert!(workbench.move_side_bar_view(
+        SideBarSlot::Primary,
+        "explorer",
+        "outline",
+        SideBarPageDropTarget {
+            target: SideBarSlot::Secondary,
+            mode: SideBarPageDropMode::Insert { index: 0 },
+            bounds: zero_rect(),
+        },
+    ));
+    let primary_page = &workbench
+        .side_bar_host(SideBarSlot::Primary)
+        .unwrap()
+        .pages()[0];
+    assert_eq!(primary_page.key, "explorer");
+    assert_eq!(primary_page.title, "EXPLORER");
+    let activity = workbench
+        .activity_bar()
+        .unwrap()
+        .as_any()
+        .downcast_ref::<ActivityBar>()
+        .unwrap();
+    let item = activity
+        .items()
+        .iter()
+        .find(|item| item.key == "explorer")
+        .unwrap();
+    assert_eq!(item.label, "EXPLORER");
+    assert!(matches!(item.icon, ActivityIcon::Glyph(ref icon) if icon == "E"));
+    assert!(workbench.move_side_bar_page(SideBarSlot::Primary, SideBarSlot::Panel, "explorer", 0,));
+}
+
+#[test]
+fn tab_drop_uses_left_and_right_halves_for_precise_ordering() {
+    let mut primary = SideBarHost::new();
+    primary.add_page("explorer", "EXPLORER", Box::new(Label::new("files")));
+    let mut secondary = SideBarHost::new();
+    secondary.add_page("outline", "OUTLINE", Box::new(Label::new("outline")));
+    secondary.add_page(
+        "properties",
+        "PROPERTIES",
+        Box::new(Label::new("properties")),
+    );
+    let mut panel = SideBarHost::new();
+    panel.add_page("terminal", "TERMINAL", Box::new(Label::new("terminal")));
+    let mut workbench = Workbench::new(
+        Box::new(primary),
+        Box::new(Label::new("editor")),
+        Box::new(secondary),
+        Box::new(panel),
+    );
+    workbench.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
+    let tab = workbench
+        .side_bar_host(SideBarSlot::Secondary)
+        .unwrap()
+        .page_tab_bounds("properties")
+        .unwrap();
+    let left = workbench
+        .side_bar_drop_target_at(Vec2::new(tab.min.x + 1.0, (tab.min.y + tab.max.y) * 0.5))
+        .unwrap();
+    let right = workbench
+        .side_bar_drop_target_at(Vec2::new(tab.max.x - 1.0, (tab.min.y + tab.max.y) * 0.5))
+        .unwrap();
+    let content = workbench
+        .side_bar_host(SideBarSlot::Secondary)
+        .unwrap()
+        .content_bounds();
+    let active_key = workbench
+        .side_bar_host(SideBarSlot::Secondary)
+        .unwrap()
+        .active_key()
+        .unwrap()
+        .to_owned();
+    let merge_top = workbench
+        .side_bar_drop_target_at(content.min + Vec2::new(8.0, 8.0))
+        .unwrap();
+
+    assert!(matches!(
+        left.mode,
+        SideBarPageDropMode::Insert { index: 1 }
+    ));
+    assert!(matches!(
+        right.mode,
+        SideBarPageDropMode::Insert { index: 2 }
+    ));
+    assert!(matches!(
+        merge_top.mode,
+        SideBarPageDropMode::Merge {
+            ref target_key,
+            placement: SideBarViewPlacement::Top,
+        } if target_key == &active_key
+    ));
+    assert!(workbench.perform_side_bar_drop(SideBarSlot::Panel, "terminal", left));
+    assert_eq!(
+        workbench
+            .side_bar_host(SideBarSlot::Secondary)
+            .unwrap()
+            .pages()
+            .iter()
+            .map(|page| page.key.as_str())
+            .collect::<Vec<_>>(),
+        vec!["outline", "terminal", "properties"]
+    );
+}
+
+#[test]
+fn panel_content_drop_axis_follows_its_workbench_position() {
+    let mut primary = SideBarHost::new();
+    primary.add_page("explorer", "EXPLORER", Box::new(Label::new("files")));
+    let mut secondary = SideBarHost::new();
+    secondary.add_page(
+        "properties",
+        "PROPERTIES",
+        Box::new(Label::new("properties")),
+    );
+    let mut panel = SideBarHost::new();
+    panel.add_page("terminal", "TERMINAL", Box::new(Label::new("terminal")));
+    let mut workbench = Workbench::new(
+        Box::new(primary),
+        Box::new(Label::new("editor")),
+        Box::new(secondary),
+        Box::new(panel),
+    );
+    let size = Vec2::new(1200.0, 800.0);
+    workbench.layout(Vec2::ZERO, size);
+    let content = workbench
+        .side_bar_host(SideBarSlot::Panel)
+        .unwrap()
+        .content_bounds();
+    let left = workbench
+        .side_bar_drop_target_at(Vec2::new(
+            content.min.x + 8.0,
+            (content.min.y + content.max.y) * 0.5,
+        ))
+        .unwrap();
+    let right = workbench
+        .side_bar_drop_target_at(Vec2::new(
+            content.max.x - 8.0,
+            (content.min.y + content.max.y) * 0.5,
+        ))
+        .unwrap();
+    assert!(matches!(
+        left.mode,
+        SideBarPageDropMode::Merge {
+            placement: SideBarViewPlacement::Left,
+            ..
+        }
+    ));
+    assert!(matches!(
+        right.mode,
+        SideBarPageDropMode::Merge {
+            placement: SideBarViewPlacement::Right,
+            ..
+        }
+    ));
+    assert_eq!(
+        workbench
+            .side_bar_host(SideBarSlot::Panel)
+            .unwrap()
+            .view_axis(),
+        SideBarViewAxis::Horizontal
+    );
+    assert!(workbench.perform_side_bar_drop(SideBarSlot::Secondary, "properties", left));
+    workbench.layout(Vec2::ZERO, size);
+    let panel = workbench.side_bar_host(SideBarSlot::Panel).unwrap();
+    let properties = panel.view_content_bounds("terminal", "properties").unwrap();
+    let terminal = panel.view_content_bounds("terminal", "terminal").unwrap();
+    assert_eq!(properties.max.x, terminal.min.x);
+    assert_eq!(properties.min.y, terminal.min.y);
+
+    workbench.set_panel_position(WorkbenchPanelPosition::Left);
+    workbench.layout(Vec2::ZERO, size);
+    let content = workbench
+        .side_bar_host(SideBarSlot::Panel)
+        .unwrap()
+        .content_bounds();
+    let top = workbench
+        .side_bar_drop_target_at(Vec2::new(
+            (content.min.x + content.max.x) * 0.5,
+            content.min.y + 8.0,
+        ))
+        .unwrap();
+    let bottom = workbench
+        .side_bar_drop_target_at(Vec2::new(
+            (content.min.x + content.max.x) * 0.5,
+            content.max.y - 8.0,
+        ))
+        .unwrap();
+    assert!(matches!(
+        top.mode,
+        SideBarPageDropMode::Merge {
+            placement: SideBarViewPlacement::Top,
+            ..
+        }
+    ));
+    assert!(matches!(
+        bottom.mode,
+        SideBarPageDropMode::Merge {
+            placement: SideBarViewPlacement::Bottom,
+            ..
+        }
+    ));
+    assert_eq!(
+        workbench
+            .side_bar_host(SideBarSlot::Panel)
+            .unwrap()
+            .view_axis(),
+        SideBarViewAxis::Vertical
+    );
+    let panel = workbench.side_bar_host(SideBarSlot::Panel).unwrap();
+    let properties = panel.view_content_bounds("terminal", "properties").unwrap();
+    let terminal = panel.view_content_bounds("terminal", "terminal").unwrap();
+    assert_eq!(properties.min.x, terminal.min.x);
+    assert!(properties.max.y < terminal.min.y);
+}
+
+#[test]
+fn bottom_panel_tab_drag_moves_into_the_secondary_host() {
+    let mut primary = SideBarHost::new();
+    primary.add_page("primary", "PRIMARY", Box::new(Label::new("primary")));
+    let mut secondary = SideBarHost::new();
+    secondary.add_page("secondary", "SECONDARY", Box::new(Label::new("secondary")));
+    let mut panel = SideBarHost::new();
+    panel.add_page("terminal", "TERMINAL", Box::new(Label::new("terminal")));
+    let workbench = Workbench::new(
+        Box::new(primary),
+        Box::new(Label::new("editor")),
+        Box::new(secondary),
+        Box::new(panel),
+    );
+    let id = workbench.id();
+    let size = Vec2::new(1200.0, 800.0);
+    let mut scene = UiScene::new(workbench);
+    scene.update(size, UiInput::default());
+    let (start, target) = scene
+        .with_widget(id, |widget| {
+            let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+            let panel = workbench.side_bar_host(SideBarSlot::Panel).unwrap();
+            let tab = panel.page_tab_bounds("terminal").unwrap();
+            let secondary = workbench
+                .side_bar_host(SideBarSlot::Secondary)
+                .unwrap()
+                .tab_bar_bounds();
+            (
+                (tab.min + tab.max) * 0.5,
+                (secondary.min + secondary.max) * 0.5,
+            )
+        })
+        .unwrap();
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: start,
+                pressed: true,
+                released: false,
+            }),
+            pointer_pressed: true,
+            ..UiInput::default()
+        },
+    );
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: target,
+                pressed: true,
+                released: false,
+            }),
+            ..UiInput::default()
+        },
+    );
+    let released = scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: target,
+                pressed: false,
+                released: true,
+            }),
+            ..UiInput::default()
+        },
+    );
+    assert!(
+        released
+            .actions
+            .iter()
+            .any(|action| { action.source == id && action.kind == UiActionKind::Moved })
+    );
+    assert!(
+        scene
+            .with_widget(id, |widget| widget
+                .as_any()
+                .downcast_ref::<Workbench>()
+                .unwrap()
+                .side_bar_host(SideBarSlot::Secondary)
+                .unwrap()
+                .pages()
+                .iter()
+                .any(|page| page.key == "terminal"))
+            .unwrap()
+    );
+    assert!(
+        scene
+            .with_widget(id, |widget| widget
+                .as_any()
+                .downcast_ref::<Workbench>()
+                .unwrap()
+                .layout_state()
+                .panel_visible)
+            .unwrap()
+    );
+}
+
+#[test]
+fn scene_drag_moves_a_side_bar_tab_and_emits_a_moved_action() {
+    let mut primary = SideBarHost::new();
+    primary.add_page("explorer", "EXPLORER", Box::new(Label::new("files")));
+    primary.add_page("search", "SEARCH", Box::new(Label::new("results")));
+    let mut secondary = SideBarHost::new();
+    secondary.add_page("outline", "OUTLINE", Box::new(Label::new("symbols")));
+    let workbench = Workbench::new(
+        Box::new(primary),
+        Box::new(Label::new("editor")),
+        Box::new(secondary),
+        Box::new(Label::new("panel")),
+    );
+    let id = workbench.id();
+    let size = Vec2::new(1200.0, 800.0);
+    let mut scene = UiScene::new(workbench);
+    scene.update(size, UiInput::default());
+    let (start, target) = scene
+        .with_widget(id, |widget| {
+            let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+            let secondary = workbench.side_bar_host(SideBarSlot::Secondary).unwrap();
+            let source = secondary.page_tab_bounds("outline").unwrap();
+            let destination = workbench.region_bounds(WorkbenchRegion::PrimarySideBar);
+            (
+                (source.min + source.max) * 0.5,
+                Vec2::new(
+                    (destination.min.x + destination.max.x) * 0.5,
+                    destination.min.y + 12.0,
+                ),
+            )
+        })
+        .unwrap();
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: start,
+                pressed: true,
+                released: false,
+            }),
+            pointer_pressed: true,
+            ..UiInput::default()
+        },
+    );
+    assert!(
+        scene
+            .with_widget(id, |widget| widget
+                .as_any()
+                .downcast_ref::<Workbench>()
+                .unwrap()
+                .side_bar_drag_candidate
+                .is_some())
+            .unwrap(),
+        "pointer down should create a side bar drag candidate"
+    );
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: target,
+                pressed: true,
+                released: false,
+            }),
+            ..UiInput::default()
+        },
+    );
+    assert!(
+        scene
+            .with_widget(id, |widget| widget
+                .as_any()
+                .downcast_ref::<Workbench>()
+                .unwrap()
+                .side_bar_drag
+                .is_some())
+            .unwrap(),
+        "pointer move should promote the candidate to a drag"
+    );
+    assert!(
+        scene
+            .with_widget(id, |widget| widget
+                .as_any()
+                .downcast_ref::<Workbench>()
+                .unwrap()
+                .side_bar_drop_target
+                .is_some())
+            .unwrap(),
+        "pointer move should expose a side bar drop target"
+    );
+    let frame = scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: target,
+                pressed: false,
+                released: true,
+            }),
+            ..UiInput::default()
+        },
+    );
+
+    assert!(
+        frame
+            .actions
+            .iter()
+            .any(|action| action.source == id && action.kind == UiActionKind::Moved)
+    );
+    let primary_pages = scene
+        .with_widget(id, |widget| {
+            widget
+                .as_any()
+                .downcast_ref::<Workbench>()
+                .unwrap()
+                .side_bar_host(SideBarSlot::Primary)
+                .unwrap()
+                .pages()
+                .iter()
+                .map(|page| page.key.clone())
+                .collect::<Vec<_>>()
+        })
+        .unwrap();
+    assert!(primary_pages.iter().any(|page| page == "outline"));
+}
+
+#[test]
+fn side_bar_tab_drag_owns_pointer_before_splitter_hit_testing() {
+    let mut primary = SideBarHost::new();
+    primary.add_page("explorer", "EXPLORER", Box::new(Label::new("files")));
+    let mut secondary = SideBarHost::new();
+    secondary.add_page("outline", "OUTLINE", Box::new(Label::new("symbols")));
+    secondary.add_page(
+        "properties",
+        "PROPERTIES",
+        Box::new(Label::new("properties")),
+    );
+    let workbench = Workbench::new(
+        Box::new(primary),
+        Box::new(Label::new("editor")),
+        Box::new(secondary),
+        Box::new(Label::new("panel")),
+    );
+    let id = workbench.id();
+    let size = Vec2::new(1200.0, 800.0);
+    let mut scene = UiScene::new(workbench);
+    scene.update(size, UiInput::default());
+    let (start, splitter, secondary_size) = scene
+        .with_widget(id, |widget| {
+            let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+            let secondary = workbench.side_bar_host(SideBarSlot::Secondary).unwrap();
+            let tab = secondary.page_tab_bounds("properties").unwrap();
+            let splitter = workbench
+                .splitters
+                .iter()
+                .find(|splitter| splitter.kind == SplitterKind::Secondary)
+                .unwrap();
+            (
+                (tab.min + tab.max) * 0.5,
+                (splitter.hit.min + splitter.hit.max) * 0.5,
+                workbench.layout_state.secondary_side_bar_size,
+            )
+        })
+        .unwrap();
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: start,
+                pressed: true,
+                released: false,
+            }),
+            pointer_pressed: true,
+            ..UiInput::default()
+        },
+    );
+    scene.with_widget_mut(id, |widget| {
+        widget
+            .as_any_mut()
+            .downcast_mut::<Workbench>()
+            .unwrap()
+            .hovered_splitter = Some(SplitterKind::Secondary);
+    });
+    let moved = scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: splitter,
+                pressed: true,
+                released: false,
+            }),
+            ..UiInput::default()
+        },
+    );
+    assert!(
+        !moved
+            .actions
+            .iter()
+            .any(|action| { action.source == id && action.kind == UiActionKind::Resized })
+    );
+    let (view_dragging, splitter_dragging, splitter_hovered, current_size) = scene
+        .with_widget(id, |widget| {
+            let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+            (
+                workbench.side_bar_drag.is_some(),
+                workbench.dragging_splitter.is_some(),
+                workbench.hovered_splitter.is_some(),
+                workbench.layout_state.secondary_side_bar_size,
+            )
+        })
+        .unwrap();
+    assert!(view_dragging);
+    assert!(!splitter_dragging);
+    assert!(!splitter_hovered);
+    assert_eq!(current_size, secondary_size);
+
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: splitter,
+                pressed: false,
+                released: true,
+            }),
+            ..UiInput::default()
+        },
+    );
+    let property_still_secondary = scene
+        .with_widget(id, |widget| {
+            widget
+                .as_any()
+                .downcast_ref::<Workbench>()
+                .unwrap()
+                .side_bar_host(SideBarSlot::Secondary)
+                .unwrap()
+                .pages()
+                .iter()
+                .any(|page| page.key == "properties")
+        })
+        .unwrap();
+    assert!(property_still_secondary);
+}
+
+#[test]
+fn side_bar_drag_ghost_is_painted_after_splitter_chrome() {
+    let mut primary = SideBarHost::new();
+    primary.add_page("explorer", "EXPLORER", Box::new(Label::new("files")));
+    let mut secondary = SideBarHost::new();
+    secondary.add_page(
+        "properties",
+        "PROPERTIES",
+        Box::new(Label::new("properties")),
+    );
+    let mut workbench = Workbench::new(
+        Box::new(primary),
+        Box::new(Label::new("editor")),
+        Box::new(secondary),
+        Box::new(Label::new("panel")),
+    );
+    workbench.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
+    let splitter = workbench
+        .splitters
+        .iter()
+        .find(|splitter| splitter.kind == SplitterKind::Secondary)
+        .unwrap()
+        .visual;
+    let center = (splitter.min + splitter.max) * 0.5;
+    workbench.hovered_splitter = Some(SplitterKind::Secondary);
+    workbench.side_bar_drag = Some(SideBarPageDrag {
+        source: SideBarSlot::Secondary,
+        source_container: None,
+        key: "properties".to_owned(),
+        title: "PROPERTIES".to_owned(),
+        icon: None,
+        position: center - Vec2::new(14.0, 29.0),
+    });
+    let ghost = rect_xywh(center.x, center.y - 15.0, 120.0, 30.0);
+    let splitter_color = workbench.style.splitter_hover;
+    let mut font = FontAtlas::default();
+    let mut renderer = Renderer::new(&mut font, None);
+    workbench.render(&mut renderer);
+    workbench.render_overlay(&mut renderer);
+    let mesh = renderer.into_mesh();
+    let splitter_last = mesh
+        .vertices
+        .iter()
+        .enumerate()
+        .filter(|(_, vertex)| vertex.color == splitter_color && rect_contains(splitter, vertex.pos))
+        .map(|(index, _)| index)
+        .max()
+        .unwrap();
+    let ghost_first = mesh
+        .vertices
+        .iter()
+        .enumerate()
+        .skip(splitter_last + 1)
+        .find(|(_, vertex)| rect_contains(ghost, vertex.pos))
+        .map(|(index, _)| index)
+        .unwrap();
+    assert!(ghost_first > splitter_last);
+}
+
+#[test]
+fn moving_primary_right_moves_activity_to_outer_right_and_secondary_left() {
+    let mut workbench = workbench();
+    workbench.set_activity_bar(Some(Box::new(ActivityBar::new())));
+    workbench.set_primary_side(WorkbenchSide::Right);
+    workbench.layout(Vec2::ZERO, Vec2::new(1440.0, 900.0));
+
+    let activity = workbench.region_bounds(WorkbenchRegion::ActivityBar);
+    let primary = workbench.region_bounds(WorkbenchRegion::PrimarySideBar);
+    let secondary = workbench.region_bounds(WorkbenchRegion::SecondarySideBar);
+    let editor = workbench.region_bounds(WorkbenchRegion::Editor);
+    assert_eq!(activity.max.x, 1440.0);
+    assert_eq!(primary.max.x, activity.min.x);
+    assert!(secondary.max.x < editor.min.x);
+}
+
+#[test]
+fn hidden_right_side_regions_do_not_collapse_editor_to_window_origin() {
+    let size = Vec2::new(1200.0, 800.0);
+    let mut workbench = workbench();
+    workbench.layout(Vec2::ZERO, size);
+    let initial = workbench.region_bounds(WorkbenchRegion::Editor);
+
+    workbench.set_region_visible(WorkbenchRegion::SecondarySideBar, false);
+    workbench.layout(Vec2::ZERO, size);
+    let without_secondary = workbench.region_bounds(WorkbenchRegion::Editor);
+    assert!(without_secondary.width() > initial.width());
+    assert_eq!(without_secondary.max.x, size.x);
+
+    workbench.set_primary_side(WorkbenchSide::Right);
+    workbench.set_region_visible(WorkbenchRegion::SecondarySideBar, true);
+    workbench.set_region_visible(WorkbenchRegion::PrimarySideBar, false);
+    workbench.layout(Vec2::ZERO, size);
+    let without_right_primary = workbench.region_bounds(WorkbenchRegion::Editor);
+    assert!(without_right_primary.width() >= workbench.style.editor_min_width);
+    assert_eq!(
+        without_right_primary.max.x,
+        workbench.region_bounds(WorkbenchRegion::ActivityBar).min.x
+    );
+}
+
+#[test]
+fn outer_region_splitters_use_wide_gutters_and_axis_aligned_handles() {
+    let mut workbench = workbench();
+    workbench.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
+
+    assert_eq!(workbench.style().splitter_size, 4.0);
+    assert_eq!(workbench.style().splitter_hit_extend, 3.0);
+    assert_eq!(workbench.splitters.len(), 3);
+    for splitter in &workbench.splitters {
+        let centers = splitter_handle_centers(splitter.visual, splitter.cursor);
+        match splitter.cursor {
+            CursorIcon::EwResize => {
+                assert_eq!(splitter.visual.width(), 4.0);
+                assert_eq!(centers[0].x, centers[1].x);
+                assert_eq!(centers[2].x, centers[1].x);
+            }
+            CursorIcon::NsResize => {
+                assert_eq!(splitter.visual.height(), 4.0);
+                assert_eq!(centers[0].y, centers[1].y);
+                assert_eq!(centers[2].y, centers[1].y);
+            }
+            _ => unreachable!("workbench splitters only resize on one axis"),
+        }
+    }
+
+    let handle_color = workbench.style().text;
+    let expected_centers: Vec<_> = workbench
+        .splitters
+        .iter()
+        .flat_map(|splitter| splitter_handle_centers(splitter.visual, splitter.cursor))
+        .collect();
+    let mut font = FontAtlas::default();
+    let mut renderer = Renderer::new(&mut font, None);
+    workbench.render(&mut renderer);
+    let mesh = renderer.into_mesh();
+    assert!(expected_centers.iter().all(|center| {
+        mesh.vertices.iter().any(|vertex| {
+            vertex.color == handle_color
+                && (vertex.pos.x - center.x).abs() <= 1.0
+                && (vertex.pos.y - center.y).abs() <= 1.0
+                && vertex.clip_min.x <= center.x
+                && vertex.clip_min.y <= center.y
+                && vertex.clip_max.x >= center.x
+                && vertex.clip_max.y >= center.y
+        })
+    }));
+}
+
+#[test]
+fn panel_can_move_to_each_editor_edge_and_maximize() {
+    let mut workbench = workbench();
+    workbench.set_activity_bar(Some(Box::new(ActivityBar::new())));
+    let origin = Vec2::new(17.0, 23.0);
+    let size = Vec2::new(1200.0, 800.0);
+    workbench.layout(origin, size);
+    let bottom = workbench.region_bounds(WorkbenchRegion::Panel);
+    assert!(bottom.width() > bottom.height());
+
+    workbench.set_panel_position(WorkbenchPanelPosition::Left);
+    workbench.layout(origin, size);
+    let left = workbench.region_bounds(WorkbenchRegion::Panel);
+    assert!(left.height() > left.width());
+    assert!(left.max.x < workbench.region_bounds(WorkbenchRegion::Editor).min.x);
+
+    let panel_id = workbench.panel().id();
+    let layout_before_maximize = workbench.snapshot();
+    let mut expected_maximized_layout = layout_before_maximize.clone();
+    expected_maximized_layout.panel_maximized = true;
+    let regions_before_maximize = [
+        workbench.region_bounds(WorkbenchRegion::ActivityBar),
+        workbench.region_bounds(WorkbenchRegion::PrimarySideBar),
+        workbench.region_bounds(WorkbenchRegion::Editor),
+        workbench.region_bounds(WorkbenchRegion::SecondarySideBar),
+        workbench.region_bounds(WorkbenchRegion::Panel),
+    ];
+    let expected_content = Rect::from_min_max(origin, origin + size);
+
+    workbench.set_panel_maximized(true);
+    workbench.layout(origin, size);
+
+    assert_eq!(
+        workbench.region_bounds(WorkbenchRegion::Panel),
+        expected_content
+    );
+    for region in [
+        WorkbenchRegion::ActivityBar,
+        WorkbenchRegion::PrimarySideBar,
+        WorkbenchRegion::Editor,
+        WorkbenchRegion::SecondarySideBar,
+        WorkbenchRegion::TitleBar,
+        WorkbenchRegion::StatusBar,
+    ] {
+        assert_eq!(workbench.region_bounds(region).size(), Vec2::ZERO);
+    }
+    assert!(workbench.splitters.is_empty());
+    assert_eq!(workbench.panel().id(), panel_id);
+    assert_eq!(workbench.layout_state(), &expected_maximized_layout);
+
+    workbench.set_region_visible(WorkbenchRegion::Panel, false);
+    workbench.layout(origin, size);
+    assert_eq!(
+        workbench.region_bounds(WorkbenchRegion::Panel).size(),
+        Vec2::ZERO
+    );
+    assert!(workbench.region_bounds(WorkbenchRegion::Editor).width() > 0.0);
+    assert!(workbench.layout_state().panel_maximized);
+
+    workbench.set_region_visible(WorkbenchRegion::Panel, true);
+    workbench.layout(origin, size);
+    assert_eq!(
+        workbench.region_bounds(WorkbenchRegion::Panel),
+        expected_content
+    );
+
+    workbench.set_panel_maximized(false);
+    workbench.layout(origin, size);
+
+    assert_eq!(workbench.layout_state(), &layout_before_maximize);
+    assert_eq!(workbench.panel().id(), panel_id);
+    assert_eq!(
+        [
+            workbench.region_bounds(WorkbenchRegion::ActivityBar),
+            workbench.region_bounds(WorkbenchRegion::PrimarySideBar),
+            workbench.region_bounds(WorkbenchRegion::Editor),
+            workbench.region_bounds(WorkbenchRegion::SecondarySideBar),
+            workbench.region_bounds(WorkbenchRegion::Panel),
+        ],
+        regions_before_maximize
+    );
+}
+
+#[test]
+fn snapshot_restore_round_trips_layout_without_touching_children() {
+    let mut workbench = workbench();
+    let primary_id = workbench.primary_side_bar().id();
+    workbench.set_primary_side(WorkbenchSide::Right);
+    workbench.set_panel_position(WorkbenchPanelPosition::Right);
+    workbench.set_region_visible(WorkbenchRegion::SecondarySideBar, false);
+    workbench.set_centered_layout(true);
+    let snapshot = workbench.snapshot();
+
+    workbench.reset_layout();
+    assert_ne!(workbench.layout_state(), &snapshot);
+    workbench.restore(&snapshot);
+    assert_eq!(workbench.layout_state(), &snapshot);
+    assert_eq!(workbench.primary_side_bar().id(), primary_id);
+}
+
+#[test]
+fn layout_snapshot_round_trips_through_application_owned_json() {
+    let mut workbench = workbench();
+    workbench.set_primary_side(WorkbenchSide::Right);
+    workbench.set_panel_position(WorkbenchPanelPosition::Left);
+    workbench.set_region_visible(WorkbenchRegion::SecondarySideBar, false);
+    let snapshot = workbench.snapshot();
+
+    let json = serde_json::to_string(&snapshot).unwrap();
+    let restored: WorkbenchLayoutState = serde_json::from_str(&json).unwrap();
+    assert_eq!(restored, snapshot);
+}
+
+#[test]
+fn theme_managed_style_tracks_light_theme_without_dark_chrome_residue() {
+    let light = Theme::light();
+    let mut workbench = workbench();
+    workbench.apply_theme(&light);
+
+    assert_eq!(workbench.style().background, light.palette.canvas);
+    assert_eq!(workbench.style().title_background, light.palette.surface);
+    assert_eq!(workbench.style().activity_background, light.palette.surface);
+    assert_eq!(workbench.style().status_background, light.palette.surface);
+    assert_eq!(
+        workbench.style().layout_control_hover_background,
+        light.palette.elevated
+    );
+}
+
+#[test]
+fn style_patch_survives_theme_changes_while_unspecified_fields_inherit() {
+    let custom_title = Color32::from_rgb(12, 34, 56);
+    let mut workbench = workbench();
+    workbench.apply_style_patch(WorkbenchStylePatch {
+        title_background: Some(custom_title),
+        splitter_size: Some(3.0),
+        ..WorkbenchStylePatch::default()
+    });
+    let light = Theme::light();
+    workbench.apply_theme(&light);
+
+    assert_eq!(workbench.style().title_background, custom_title);
+    assert_eq!(workbench.style().splitter_size, 3.0);
+    assert_eq!(workbench.style().background, light.palette.canvas);
+    assert_eq!(workbench.style().muted_text, light.palette.muted);
+}
+
+#[test]
+fn activity_selection_drives_primary_sidebar_without_domain_services() {
+    let mut sidebar = SideBarHost::new();
+    sidebar.add_page("explorer", "EXPLORER", Box::new(Label::new("files")));
+    sidebar.add_page("search", "SEARCH", Box::new(Label::new("results")));
+    let mut activity = ActivityBar::new();
+    activity.add_item(ActivityItem::new(
+        "explorer",
+        "Explorer",
+        ActivityIcon::glyph("E"),
+    ));
+    activity.add_item(ActivityItem::new(
+        "search",
+        "Search",
+        ActivityIcon::glyph("S"),
+    ));
+    activity.set_active_key(Some("search"));
+    activity.set_sidebar_visible(false);
+    let mut workbench = Workbench::new(
+        Box::new(sidebar),
+        Box::new(Label::new("editor")),
+        Box::new(Label::new("secondary")),
+        Box::new(Label::new("panel")),
+    );
+    workbench.set_activity_bar(Some(Box::new(activity)));
+    workbench
+        .activity_bar_mut()
+        .unwrap()
+        .as_any_mut()
+        .downcast_mut::<ActivityBar>()
+        .unwrap()
+        .set_sidebar_visible(false);
+
+    assert!(workbench.sync_layout_from_activity());
+    assert!(!workbench.layout_state.primary_side_bar_visible);
+    let sidebar = workbench
+        .primary_side_bar()
+        .as_any()
+        .downcast_ref::<SideBarHost>()
+        .unwrap();
+    assert_eq!(sidebar.active_key(), Some("search"));
+}
+
+#[test]
+fn panel_target_activity_controls_panel_without_changing_primary_sidebar() {
+    let mut primary = SideBarHost::new();
+    primary.add_page("structure", "STRUCTURE", Box::new(Label::new("structure")));
+    let mut panel = SideBarHost::new();
+    panel.add_page("project", "PROJECT", Box::new(Label::new("assets")));
+    let mut activity = ActivityBar::new();
+    activity.add_item(ActivityItem::new(
+        "structure",
+        "Structure",
+        ActivityIcon::glyph("S"),
+    ));
+    activity.add_item(
+        ActivityItem::new("project", "Project", ActivityIcon::glyph("P"))
+            .with_target(ActivityTarget::Panel),
+    );
+    activity.set_active_key(Some("project"));
+    activity.set_sidebar_visible(false);
+    let mut workbench = Workbench::new(
+        Box::new(primary),
+        Box::new(Label::new("editor")),
+        Box::new(Label::new("secondary")),
+        Box::new(panel),
+    );
+    workbench.set_activity_bar(Some(Box::new(activity)));
+    workbench
+        .activity_bar_mut()
+        .unwrap()
+        .as_any_mut()
+        .downcast_mut::<ActivityBar>()
+        .unwrap()
+        .set_sidebar_visible(false);
+
+    assert!(workbench.sync_layout_from_activity());
+    assert!(!workbench.layout_state.panel_visible);
+    assert!(workbench.layout_state.primary_side_bar_visible);
+    let panel = workbench
+        .panel()
+        .as_any()
+        .downcast_ref::<SideBarHost>()
+        .unwrap();
+    assert_eq!(panel.active_key(), Some("project"));
+
+    workbench
+        .activity_bar_mut()
+        .unwrap()
+        .as_any_mut()
+        .downcast_mut::<ActivityBar>()
+        .unwrap()
+        .set_sidebar_visible(true);
+    assert!(workbench.sync_layout_from_activity());
+    assert!(workbench.layout_state.panel_visible);
+    assert!(workbench.layout_state.primary_side_bar_visible);
+}
+
+#[test]
+fn maximizing_panel_reveals_its_host_and_selects_its_activity_item() {
+    let mut primary = SideBarHost::new();
+    primary.add_page("structure", "STRUCTURE", Box::new(Label::new("structure")));
+    let mut panel = SideBarHost::new();
+    panel.add_page("project", "PROJECT", Box::new(Label::new("assets")));
+    let mut activity = ActivityBar::new();
+    activity.add_item(ActivityItem::new(
+        "structure",
+        "Structure",
+        ActivityIcon::glyph("S"),
+    ));
+    activity.add_item(
+        ActivityItem::new("project", "Project", ActivityIcon::glyph("P"))
+            .with_target(ActivityTarget::Panel),
+    );
+    activity.set_active_key(Some("structure"));
+    let mut workbench = Workbench::new(
+        Box::new(primary),
+        Box::new(Label::new("editor")),
+        Box::new(Label::new("secondary")),
+        Box::new(panel),
+    );
+    workbench.set_activity_bar(Some(Box::new(activity)));
+    workbench.set_region_visible(WorkbenchRegion::Panel, false);
+
+    workbench.set_panel_maximized(true);
+
+    assert!(workbench.layout_state().panel_visible);
+    assert!(workbench.layout_state().panel_maximized);
+    assert!(
+        workbench
+            .panel()
+            .as_any()
+            .downcast_ref::<SideBarHost>()
+            .unwrap()
+            .is_visible()
+    );
+    let activity = workbench
+        .activity_bar()
+        .unwrap()
+        .as_any()
+        .downcast_ref::<ActivityBar>()
+        .unwrap();
+    assert_eq!(activity.active_key(), Some("project"));
+    assert!(activity.sidebar_visible());
+}
+
+#[test]
+fn dragging_primary_splitter_changes_state_and_emits_resize_action() {
+    let mut workbench = workbench();
+    workbench.layout(Vec2::ZERO, Vec2::new(1400.0, 900.0));
+    let splitter = workbench
+        .splitters
+        .iter()
+        .find(|splitter| splitter.kind == SplitterKind::Primary)
+        .unwrap()
+        .visual;
+    let start = (splitter.min + splitter.max) * 0.5;
+    workbench.update_splitters(EventState {
+        pointer: Some(PointerState {
+            position: start,
+            pressed: true,
+            released: false,
+        }),
+        ..EventState::default()
+    });
+    let output = workbench.update_splitters(EventState {
+        pointer: Some(PointerState {
+            position: start + Vec2::new(80.0, 0.0),
+            pressed: true,
+            released: false,
+        }),
+        ..EventState::default()
+    });
+
+    assert_eq!(workbench.layout_state.primary_side_bar_size, 340.0);
+    assert_eq!(output.actions[0].kind, UiActionKind::Resized);
+    assert_eq!(output.cursor_icon, Some(CursorIcon::EwResize));
+}
+
+#[test]
+fn dragging_a_splitter_past_the_snap_threshold_hides_its_region() {
+    let mut workbench = workbench();
+    workbench.layout(Vec2::ZERO, Vec2::new(1400.0, 900.0));
+    let splitter = workbench
+        .splitters
+        .iter()
+        .find(|splitter| splitter.kind == SplitterKind::Primary)
+        .unwrap()
+        .visual;
+    let start = (splitter.min + splitter.max) * 0.5;
+    workbench.update_splitters(EventState {
+        pointer: Some(PointerState {
+            position: start,
+            pressed: true,
+            released: false,
+        }),
+        ..EventState::default()
+    });
+    let output = workbench.update_splitters(EventState {
+        pointer: Some(PointerState {
+            position: start - Vec2::new(220.0, 0.0),
+            pressed: true,
+            released: false,
+        }),
+        ..EventState::default()
+    });
+
+    assert!(!workbench.layout_state.primary_side_bar_visible);
+    assert!(workbench.dragging_splitter.is_none());
+    assert!(output.layout_requested);
+    assert!(output.actions.iter().any(|action| {
+        action.kind == UiActionKind::Resized
+            && matches!(
+                &action.value,
+                UiActionValue::DockSize { size, .. } if *size == 0.0
+            )
+    }));
+}
+
+#[test]
+fn collapsed_primary_splitter_can_be_dragged_back_out_from_the_activity_edge() {
+    let mut workbench = workbench();
+    workbench.set_activity_bar(Some(Box::new(ActivityBar::new())));
+    workbench.set_region_visible(WorkbenchRegion::PrimarySideBar, false);
+    workbench.layout(Vec2::ZERO, Vec2::new(1400.0, 900.0));
+    let splitter = workbench
+        .splitters
+        .iter()
+        .find(|splitter| splitter.kind == SplitterKind::Primary)
+        .copied()
+        .unwrap();
+    assert!(splitter.collapsed);
+    let start = (splitter.hit.min + splitter.hit.max) * 0.5;
+    workbench.update_splitters(EventState {
+        pointer: Some(PointerState {
+            position: start,
+            pressed: true,
+            released: false,
+        }),
+        ..EventState::default()
+    });
+    let moved = workbench.update_splitters(EventState {
+        pointer: Some(PointerState {
+            position: start + Vec2::new(120.0, 0.0),
+            pressed: true,
+            released: false,
+        }),
+        ..EventState::default()
+    });
+    workbench.update_splitters(EventState {
+        pointer: Some(PointerState {
+            position: start + Vec2::new(120.0, 0.0),
+            pressed: false,
+            released: true,
+        }),
+        ..EventState::default()
+    });
+
+    assert!(workbench.layout_state.primary_side_bar_visible);
+    assert_eq!(
+        workbench.layout_state.primary_side_bar_size,
+        workbench.style.primary_min_size
+    );
+    assert!(moved.actions.iter().any(|action| {
+        action.kind == UiActionKind::ViewChanged
+            && action.value == UiActionValue::Text("primary-side-bar:true".to_owned())
+    }));
+}
+
+#[test]
+fn reopening_primary_rebuilds_its_content_in_the_same_pointer_frame() {
+    let content = Label::new("primary content");
+    let content_id = content.id();
+    let mut primary = SideBarHost::new();
+    primary.add_page("primary", "PRIMARY", Box::new(content));
+    let mut workbench = Workbench::new(
+        Box::new(primary),
+        Box::new(Label::new("editor")),
+        Box::new(SideBarHost::new()),
+        Box::new(SideBarHost::new()),
+    );
+    workbench.set_activity_bar(Some(Box::new(ActivityBar::new())));
+    workbench.set_region_visible(WorkbenchRegion::PrimarySideBar, false);
+    let id = workbench.id();
+    let size = Vec2::new(1200.0, 800.0);
+    let mut scene = UiScene::new(workbench);
+    let collapsed = scene.update(size, UiInput::default());
+    let start = scene
+        .with_widget(id, |widget| {
+            let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+            let splitter = workbench
+                .splitters
+                .iter()
+                .find(|splitter| splitter.kind == SplitterKind::Primary)
+                .unwrap();
+            (splitter.hit.min + splitter.hit.max) * 0.5
+        })
+        .unwrap();
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: start,
+                pressed: true,
+                released: false,
+            }),
+            pointer_pressed: true,
+            ..UiInput::default()
+        },
+    );
+    let opened = scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: start + Vec2::new(140.0, 0.0),
+                pressed: true,
+                released: false,
+            }),
+            ..UiInput::default()
+        },
+    );
+
+    let (host_visible, content_bounds) = scene
+        .with_widget(id, |widget| {
+            let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+            (
+                workbench
+                    .side_bar_host(SideBarSlot::Primary)
+                    .unwrap()
+                    .is_visible(),
+                scene
+                    .with_widget(content_id, |content| content.bounds())
+                    .unwrap(),
+            )
+        })
+        .unwrap();
+    assert!(host_visible);
+    assert!(content_bounds.width() > 0.0);
+    assert!(content_bounds.height() > 0.0);
+    assert!(opened.mesh_changed);
+    assert!(opened.mesh.vertices.len() > collapsed.mesh.vertices.len());
+}
+
+#[test]
+fn primary_secondary_and_panel_remain_drop_targets_when_empty() {
+    fn build() -> Workbench {
+        let mut primary = SideBarHost::new();
+        primary.add_page("primary", "PRIMARY", Box::new(Label::new("primary")));
+        let mut secondary = SideBarHost::new();
+        secondary.add_page("secondary", "SECONDARY", Box::new(Label::new("secondary")));
+        let mut panel = SideBarHost::new();
+        panel.add_page("panel", "PANEL", Box::new(Label::new("panel")));
+        Workbench::new(
+            Box::new(primary),
+            Box::new(Label::new("editor")),
+            Box::new(secondary),
+            Box::new(panel),
+        )
+    }
+
+    for (source, target, key, region) in [
+        (
+            SideBarSlot::Primary,
+            SideBarSlot::Secondary,
+            "primary",
+            WorkbenchRegion::PrimarySideBar,
+        ),
+        (
+            SideBarSlot::Secondary,
+            SideBarSlot::Panel,
+            "secondary",
+            WorkbenchRegion::SecondarySideBar,
+        ),
+        (
+            SideBarSlot::Panel,
+            SideBarSlot::Secondary,
+            "panel",
+            WorkbenchRegion::Panel,
+        ),
+    ] {
+        let mut workbench = build();
+        assert!(workbench.move_side_bar_page(source, target, key, usize::MAX));
+        workbench.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
+        let host = workbench.side_bar_host(source).unwrap();
+        assert!(host.pages().is_empty());
+        assert!(host.is_visible());
+        let bounds = workbench.region_bounds(region);
+        assert!(bounds.width() > 0.0 && bounds.height() > 0.0);
+        let drop = workbench
+            .side_bar_drop_target_at((bounds.min + bounds.max) * 0.5)
+            .unwrap();
+        assert_eq!(drop.target, source);
+        assert!(matches!(
+            drop.mode,
+            SideBarPageDropMode::Insert { index: 0 }
+        ));
+        assert!(workbench.move_side_bar_page(target, source, key, 0));
+        assert!(
+            workbench
+                .side_bar_host(source)
+                .unwrap()
+                .pages()
+                .iter()
+                .any(|page| page.key == key)
+        );
+    }
+}
+
+#[test]
+fn splitter_hover_clears_when_pointer_moves_into_child_content() {
+    let size = Vec2::new(1200.0, 800.0);
+    let mut scene = UiScene::new(workbench());
+    scene.update(size, UiInput::default());
+    let splitter_center = {
+        let workbench = scene.root().as_any().downcast_ref::<Workbench>().unwrap();
+        let splitter = workbench
+            .splitters
+            .iter()
+            .find(|splitter| splitter.kind == SplitterKind::Primary)
+            .unwrap();
+        (splitter.hit.min + splitter.hit.max) * 0.5
+    };
+
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: splitter_center,
+                pressed: false,
+                released: false,
+            }),
+            ..UiInput::default()
+        },
+    );
+    assert!(
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<Workbench>()
+            .unwrap()
+            .hovered_splitter
+            .is_some()
+    );
+
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: Vec2::new(size.x * 0.5, size.y * 0.5),
+                pressed: false,
+                released: false,
+            }),
+            ..UiInput::default()
+        },
+    );
+    assert!(
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<Workbench>()
+            .unwrap()
+            .hovered_splitter
+            .is_none()
+    );
+}
+
+#[test]
+fn title_layout_controls_toggle_primary_panel_and_secondary_regions() {
+    let mut workbench = workbench();
+    workbench.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
+    let center = (workbench.title_bar.control_bounds()[0].min
+        + workbench.title_bar.control_bounds()[0].max)
+        * 0.5;
+    workbench.update_layout_controls(EventState {
+        pointer: Some(PointerState {
+            position: center,
+            pressed: true,
+            released: false,
+        }),
+        ..EventState::default()
+    });
+    let output = workbench.update_layout_controls(EventState {
+        pointer: Some(PointerState {
+            position: center,
+            pressed: false,
+            released: true,
+        }),
+        ..EventState::default()
+    });
+
+    assert!(!workbench.layout_state.primary_side_bar_visible);
+    assert_eq!(output.actions[0].kind, UiActionKind::ViewChanged);
+    assert!(output.layout_requested);
+}
+
+#[test]
+fn expanded_layout_control_uses_a_solid_codex_style_divider() {
+    let bounds = rect_xywh(0.0, 0.0, 18.0, 18.0);
+
+    for edge in [
+        WorkbenchBarEdge::Left,
+        WorkbenchBarEdge::Bottom,
+        WorkbenchBarEdge::Right,
+    ] {
+        let geometry = layout_control_icon_geometry(bounds, edge, true);
+        assert!(geometry.collapsed_indicator.is_none());
+        let segment = geometry.divider;
+        match edge {
+            WorkbenchBarEdge::Left => {
+                assert_eq!(segment, [Vec2::new(6.0, 0.0), Vec2::new(6.0, 18.0)]);
+            }
+            WorkbenchBarEdge::Bottom => {
+                assert_eq!(segment, [Vec2::new(0.0, 12.0), Vec2::new(18.0, 12.0)]);
+            }
+            WorkbenchBarEdge::Right => {
+                assert_eq!(segment, [Vec2::new(12.0, 0.0), Vec2::new(12.0, 18.0)]);
+            }
+        }
+    }
+}
+
+#[test]
+fn collapsed_layout_control_uses_a_short_solid_edge_indicator() {
+    let bounds = rect_xywh(0.0, 0.0, 18.0, 18.0);
+
+    let bottom = layout_control_icon_geometry(bounds, WorkbenchBarEdge::Bottom, false)
+        .collapsed_indicator
+        .expect("collapsed bottom panel should have an indicator");
+    assert_eq!((bottom.min + bottom.max) * 0.5, Vec2::new(9.0, 12.0));
+    assert_eq!(bottom.width(), 9.0);
+    assert_eq!(bottom.height(), 2.0);
+
+    let right = layout_control_icon_geometry(bounds, WorkbenchBarEdge::Right, false)
+        .collapsed_indicator
+        .expect("collapsed right side bar should have an indicator");
+    assert_eq!((right.min + right.max) * 0.5, Vec2::new(12.0, 9.0));
+    assert_eq!(right.width(), 2.0);
+    assert_eq!(right.height(), 9.0);
+}
+
+#[test]
+fn title_bar_drag_region_excludes_command_center_and_layout_controls() {
+    let mut workbench = workbench();
+    workbench.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
+
+    assert!(workbench.is_title_bar_drag_region(Vec2::new(120.0, 17.0)));
+    assert!(!workbench.is_title_bar_drag_region(
+        (workbench.title_bar.command_bounds().min + workbench.title_bar.command_bounds().max) * 0.5
+    ));
+    assert!(!workbench.is_title_bar_drag_region(
+        (workbench.title_bar.control_bounds()[0].min + workbench.title_bar.control_bounds()[0].max)
+            * 0.5
+    ));
+}
+
+#[test]
+fn title_bar_menu_is_left_aligned_and_excluded_from_window_dragging() {
+    let mut menu = Menu::new();
+    menu.set_mode(MenuMode::Horizontal);
+    menu.set_selectable(false);
+    menu.push(MenuEntry::SubMenu(
+        NavigationSubMenu::new("file", "文件")
+            .with_children([MenuEntry::item("file.open", "打开")]),
+    ))
+    .unwrap();
+    let mut workbench = workbench();
+    workbench.set_title_bar_menu(Some(Box::new(menu)));
+    workbench.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
+
+    let bounds = workbench.title_bar_menu().unwrap().bounds();
+    assert!(bounds.min.x < workbench.title_bar.command_bounds().min.x);
+    assert!(bounds.max.x <= workbench.title_bar.control_bounds()[0].min.x);
+    assert!(!workbench.is_title_bar_drag_region((bounds.min + bounds.max) * 0.5));
+}
+
+#[test]
+fn scene_routes_title_layout_control_click_to_workbench_action() {
+    let workbench = workbench();
+    let id = workbench.id();
+    let size = Vec2::new(1200.0, 800.0);
+    let mut scene = UiScene::new(workbench);
+    scene.update(size, UiInput::default());
+    let position = scene
+        .with_widget(id, |widget| {
+            let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+            (workbench.title_bar.control_bounds()[0].min
+                + workbench.title_bar.control_bounds()[0].max)
+                * 0.5
+        })
+        .unwrap();
+
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position,
+                pressed: true,
+                released: false,
+            }),
+            pointer_pressed: true,
+            ..UiInput::default()
+        },
+    );
+    let frame = scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position,
+                pressed: false,
+                released: true,
+            }),
+            ..UiInput::default()
+        },
+    );
+
+    assert!(frame.actions.iter().any(|action| {
+        action.source == id
+            && action.kind == UiActionKind::ViewChanged
+            && action.value == UiActionValue::Text("primary-side-bar:false".to_owned())
+    }));
+    assert_eq!(
+        scene.with_widget(id, |widget| {
+            widget
+                .as_any()
+                .downcast_ref::<Workbench>()
+                .unwrap()
+                .layout_state()
+                .primary_side_bar_visible
+        }),
+        Some(false)
+    );
+}
+
+#[test]
+fn narrow_windows_preserve_editor_before_requested_side_sizes() {
+    let mut workbench = workbench();
+    workbench.set_activity_bar(Some(Box::new(ActivityBar::new())));
+    workbench.set_region_visible(WorkbenchRegion::Panel, false);
+    workbench.layout(Vec2::ZERO, Vec2::new(760.0, 600.0));
+
+    assert!(workbench.region_bounds(WorkbenchRegion::Editor).width() >= 320.0);
+}

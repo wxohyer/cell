@@ -1,0 +1,2244 @@
+use super::*;
+
+impl Builder<'_> {
+    pub(super) fn build_application_layer_host(
+        &mut self,
+        element: &UiElement,
+        _style: &ResolvedStyle,
+    ) -> Result<ApplicationLayerHost, DeclarativeError> {
+        let mut content = None;
+        let mut global_overlays = None;
+        for region in &element.children {
+            match region.tag.as_str() {
+                "Content" if content.is_none() => content = Some(region),
+                "GlobalOverlays" if global_overlays.is_none() => global_overlays = Some(region),
+                "Content" | "GlobalOverlays" => {
+                    return Err(build_error(
+                        region,
+                        format!("ApplicationLayerHost has duplicate {} region", region.tag),
+                    ));
+                }
+                other => {
+                    return Err(build_error(
+                        region,
+                        format!(
+                            "ApplicationLayerHost child must be Content or GlobalOverlays, got '{other}'"
+                        ),
+                    ));
+                }
+            }
+        }
+        let content = content.ok_or_else(|| {
+            build_error(element, "ApplicationLayerHost requires one Content region")
+        })?;
+        let mut host = ApplicationLayerHost::new(self.build_element(only_child(content)?)?);
+        if let Some(overlays) = global_overlays {
+            for child in &overlays.children {
+                let overlay = self.build_element(child)?;
+                if overlay.layout_participation() != LayoutParticipation::Overlay {
+                    return Err(build_error(
+                        child,
+                        "GlobalOverlays children must use LayoutParticipation::Overlay",
+                    ));
+                }
+                host.add_global_overlay(overlay)
+                    .map_err(|error| build_error(child, error))?;
+            }
+        }
+        Ok(host)
+    }
+
+    pub(super) fn build_panel(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Panel, DeclarativeError> {
+        let mut panel = Panel::new();
+        panel.set_padding(number(element, style, "padding")?.unwrap_or(12.0));
+        panel.set_spacing(number(element, style, "spacing")?.unwrap_or(8.0));
+        if has_any_property(
+            element,
+            style,
+            &[
+                "background",
+                "border-color",
+                "border-width",
+                "corner-radius",
+            ],
+        ) {
+            styles::apply_panel_style(element, style, panel.style_mut())?;
+        }
+        for child in &element.children {
+            panel.add_child(self.build_element(child)?);
+        }
+        Ok(panel)
+    }
+
+    pub(super) fn build_retainer(
+        &mut self,
+        element: &UiElement,
+    ) -> Result<RetainerPanel, DeclarativeError> {
+        let content = self.build_element(only_child(element)?)?;
+        let mut retainer = RetainerPanel::new(content);
+        if let Some(clip) = bool_attribute(element, "clip-content")? {
+            retainer.set_clip_content(clip);
+        }
+        Ok(retainer)
+    }
+
+    pub(super) fn build_scroll_view(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<ScrollView, DeclarativeError> {
+        let content = self.build_element(only_child(element)?)?;
+        let mut scroll = ScrollView::with_content(content);
+        scroll.set_padding(vector(element, style, "padding")?.unwrap_or(Vec2::splat(8.0)));
+        scroll.set_allow_horizontal_scroll(
+            bool_property(element, style, "horizontal-scroll")?.unwrap_or(true),
+        );
+        scroll.set_allow_vertical_scroll(
+            bool_property(element, style, "vertical-scroll")?.unwrap_or(true),
+        );
+        Ok(scroll)
+    }
+
+    pub(super) fn build_dock(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<DockPanel, DeclarativeError> {
+        let mut dock = DockPanel::new();
+        if has_any_property(
+            element,
+            style,
+            &[
+                "padding",
+                "background",
+                "border-color",
+                "border-width",
+                "corner-radius",
+                "splitter-size",
+                "splitter-highlight-size",
+                "splitter-hit-extend",
+                "splitter-color",
+                "splitter-hover-color",
+                "splitter-active-color",
+            ],
+        ) {
+            styles::apply_dock_style(element, style, dock.style_mut())?;
+        }
+
+        for region in &element.children {
+            let child = only_child(region)?;
+            let widget = self.build_element(child)?;
+            match region.tag.as_str() {
+                "Top" => {
+                    dock.set_top(build_dock_item(region, widget)?);
+                }
+                "Bottom" => {
+                    dock.set_bottom(build_dock_item(region, widget)?);
+                }
+                "Left" => {
+                    dock.set_left(build_dock_item(region, widget)?);
+                }
+                "Right" => {
+                    dock.set_right(build_dock_item(region, widget)?);
+                }
+                "Center" => {
+                    dock.set_center_widget(widget);
+                }
+                tag => {
+                    return Err(build_error(
+                        element,
+                        format!("DockPanel child must be Top/Bottom/Left/Right/Center, got {tag}"),
+                    ));
+                }
+            }
+        }
+        Ok(dock)
+    }
+
+    pub(super) fn build_vbox(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<VBox, DeclarativeError> {
+        let mut box_layout = VBox::new();
+        box_layout.set_padding(vector(element, style, "padding")?.unwrap_or(Vec2::splat(12.0)));
+        box_layout.set_spacing(number(element, style, "spacing")?.unwrap_or(8.0));
+        for child in &element.children {
+            box_layout.add_child(self.build_element(child)?);
+        }
+        Ok(box_layout)
+    }
+
+    pub(super) fn build_hbox(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<HBox, DeclarativeError> {
+        let mut box_layout = HBox::new();
+        box_layout.set_padding(vector(element, style, "padding")?.unwrap_or(Vec2::splat(12.0)));
+        box_layout.set_spacing(number(element, style, "spacing")?.unwrap_or(8.0));
+        for child in &element.children {
+            box_layout.add_child(self.build_element(child)?);
+        }
+        Ok(box_layout)
+    }
+
+    pub(super) fn build_wrap_box(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<WrapBox, DeclarativeError> {
+        let mut wrap = WrapBox::new();
+        wrap.set_padding(vector(element, style, "padding")?.unwrap_or(Vec2::splat(12.0)));
+        let spacing = vector(element, style, "spacing")?.unwrap_or(Vec2::splat(8.0));
+        wrap.set_spacing(spacing);
+        for child in &element.children {
+            wrap.add_child(self.build_element(child)?);
+        }
+        Ok(wrap)
+    }
+
+    pub(super) fn build_grid(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<GridPanel, DeclarativeError> {
+        let mut grid = GridPanel::new();
+        grid.set_padding(vector(element, style, "padding")?.unwrap_or(Vec2::splat(12.0)));
+        grid.set_spacing(vector(element, style, "spacing")?.unwrap_or(Vec2::splat(12.0)));
+        for child in &element.children {
+            let row = usize_attribute(child, "row")?.unwrap_or(0);
+            let column = usize_attribute(child, "column")?.unwrap_or(0);
+            grid.add_child_box(self.build_element(child)?, row, column);
+        }
+        Ok(grid)
+    }
+
+    pub(super) fn build_uniform_grid(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<UniformGridPanel, DeclarativeError> {
+        let mut grid = UniformGridPanel::new();
+        grid.set_padding(vector(element, style, "padding")?.unwrap_or(Vec2::splat(12.0)));
+        grid.set_spacing(vector(element, style, "spacing")?.unwrap_or(Vec2::splat(12.0)));
+        let columns = usize_attribute(element, "columns")?.unwrap_or(1).max(1);
+        for (index, child) in element.children.iter().enumerate() {
+            let row = usize_attribute(child, "row")?.unwrap_or(index / columns);
+            let column = usize_attribute(child, "column")?.unwrap_or(index % columns);
+            grid.add_child_box(self.build_element(child)?, row, column);
+        }
+        Ok(grid)
+    }
+
+    pub(super) fn build_size_box(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<SizeBox, DeclarativeError> {
+        let mut size_box = SizeBox::new();
+        size_box.set_padding(vector(element, style, "padding")?.unwrap_or(Vec2::splat(8.0)));
+        size_box.set_width(number(element, style, "width")?);
+        size_box.set_height(number(element, style, "height")?);
+        size_box.set_min_width(number(element, style, "min-width")?);
+        size_box.set_min_height(number(element, style, "min-height")?);
+        size_box.set_max_width(number(element, style, "max-width")?);
+        size_box.set_max_height(number(element, style, "max-height")?);
+        if !element.children.is_empty() {
+            size_box.set_child(self.build_element(only_child(element)?)?);
+        }
+        Ok(size_box)
+    }
+
+    pub(super) fn build_frame(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<FrameContainer, DeclarativeError> {
+        let child = self.build_element(only_child(element)?)?;
+        let role = property(element, style, "frame-role")
+            .map(|value| parse_frame_role(value, element))
+            .transpose()?;
+        let mut container = match role {
+            Some(role) => FrameContainer::themed(role, child),
+            None => FrameContainer::new(Frame::none(), child),
+        };
+        if let Some(value) = margin(element, style, "padding")? {
+            container.set_inner_margin(value);
+        }
+        if let Some(value) = margin(element, style, "outer-margin")? {
+            container.set_outer_margin(value);
+        }
+        if let Some(value) = color(element, style, "background")? {
+            container.set_fill(value);
+        }
+        if let Some(name) = property(element, style, "background-image") {
+            let resource = self.factories.image_resource(name).ok_or_else(|| {
+                build_error(
+                    element,
+                    format!("background-image '{name}' is not registered"),
+                )
+            })?;
+            let mut slice = property(element, style, "nine-slice")
+                .map(|value| parse_nine_slice(value, element, "nine-slice"))
+                .transpose()?
+                .unwrap_or_default();
+            slice.fill_center = bool_property(element, style, "fill-center")?.unwrap_or(true);
+            let tint = color(element, style, "image-tint")?
+                .flatten()
+                .unwrap_or(Color32::white());
+            let sdf_range = number(element, style, "sdf-range")?
+                .or(resource.sdf_distance_range)
+                .filter(|range| range.is_finite() && *range > 0.0);
+            if let Some(distance_range) = sdf_range {
+                let fill = color(element, style, "sdf-fill")?.flatten().unwrap_or(tint);
+                let stroke_color = color(element, style, "sdf-stroke-color")?.flatten();
+                let stroke_width = number(element, style, "sdf-stroke-width")?.unwrap_or(0.0);
+                let glow_color = color(element, style, "sdf-glow-color")?.flatten();
+                let glow_width = number(element, style, "sdf-glow-width")?.unwrap_or(0.0);
+                container.set_brush(FrameBrush::SdfNineSlice(SdfBrush {
+                    image: resource.handle,
+                    slice,
+                    distance_range,
+                    fill,
+                    stroke: stroke_color
+                        .filter(|_| stroke_width > 0.0)
+                        .map(|color| Stroke::new(stroke_width, color)),
+                    glow: glow_color
+                        .filter(|_| glow_width > 0.0)
+                        .map(|color| SdfGlow {
+                            color,
+                            width: glow_width,
+                        }),
+                }));
+            } else {
+                container.set_brush(FrameBrush::NineSlice(NineSliceBrush {
+                    image: resource.handle,
+                    slice,
+                    tint,
+                }));
+            }
+        }
+        let border_color = color(element, style, "border-color")?;
+        let border_width = number(element, style, "border-width")?;
+        if border_color.is_some() || border_width.is_some() {
+            let current = container.frame().stroke();
+            let resolved_color = match border_color {
+                Some(color) => color,
+                None => current.map(|stroke| stroke.color),
+            };
+            container.set_stroke(resolved_color.map(|color| {
+                Stroke::new(
+                    border_width
+                        .or_else(|| current.map(|stroke| stroke.width))
+                        .unwrap_or(1.0),
+                    color,
+                )
+            }));
+        }
+        if let Some(value) = number(element, style, "corner-radius")? {
+            container.set_rounding(CornerRadii::same(value));
+        }
+        if has_any_property(
+            element,
+            style,
+            &[
+                "shadow-color",
+                "shadow-offset",
+                "shadow-blur",
+                "shadow-spread",
+            ],
+        ) {
+            let current = container.frame().shadow();
+            let offset =
+                optional_vector(element, style, "shadow-offset")?.unwrap_or(current.offset);
+            let color = color(element, style, "shadow-color")?
+                .unwrap_or(Some(current.color))
+                .unwrap_or(Color32::transparent());
+            container.set_shadow(Shadow {
+                offset,
+                blur: number(element, style, "shadow-blur")?.unwrap_or(current.blur),
+                spread: number(element, style, "shadow-spread")?.unwrap_or(current.spread),
+                color,
+            });
+        }
+        if bool_property(element, style, "clip-content")?.unwrap_or(false) {
+            container.set_clip(FrameClip::FillRect);
+        }
+        Ok(container)
+    }
+
+    pub(super) fn build_canvas(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Canvas, DeclarativeError> {
+        let mut canvas = if element.children.is_empty() {
+            Canvas::new()
+        } else {
+            Canvas::with_content(self.build_element(only_child(element)?)?)
+        };
+        canvas.set_padding(vector(element, style, "padding")?.unwrap_or(Vec2::splat(12.0)));
+        if let Some(size) = optional_vector(element, style, "content-size")? {
+            canvas.set_content_size(size);
+        }
+        if let Some(origin) = optional_vector(element, style, "view-origin")? {
+            canvas.set_view_origin(origin);
+        }
+        if let Some(zoom) = number(element, style, "zoom")? {
+            canvas.set_view_zoom(zoom);
+        }
+        let min_zoom = number(element, style, "min-zoom")?.unwrap_or(0.25);
+        let max_zoom = number(element, style, "max-zoom")?.unwrap_or(4.0);
+        canvas.set_zoom_limits(min_zoom, max_zoom);
+        Ok(canvas)
+    }
+
+    pub(super) fn build_button(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Button, DeclarativeError> {
+        let visual_properties = [
+            "background",
+            "color",
+            "border-color",
+            "hover-background",
+            "hover-color",
+            "focus-background",
+            "pressed-background",
+            "padding",
+            "width",
+            "height",
+            "font-size",
+            "corner-radius",
+            "border-width",
+        ];
+        let mut button = if has_any_property(element, style, &visual_properties) {
+            let mut target = ButtonStyle::default();
+            apply_button_style(element, style, &mut target)?;
+            Button::new(element_text(element)).with_style(target)
+        } else {
+            Button::new(element_text(element))
+        };
+        button.set_enabled(bool_property(element, style, "enabled")?.unwrap_or(true));
+        Ok(button)
+    }
+
+    pub(super) fn build_checkbox(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Checkbox, DeclarativeError> {
+        let mut control = Checkbox::new(element_text(element));
+        control.set_checked(bool_property(element, style, "checked")?.unwrap_or(false));
+        control.set_enabled(!bool_property(element, style, "disabled")?.unwrap_or(false));
+        if has_any_property(
+            element,
+            style,
+            &[
+                "width",
+                "height",
+                "padding",
+                "spacing",
+                "font-size",
+                "secondary-font-size",
+                "icon-size",
+                "icon-gap",
+                "trailing-gap",
+                "color",
+                "secondary-color",
+                "badge-background",
+                "badge-color",
+                "badge-font-size",
+                "badge-padding",
+            ],
+        ) {
+            styles::apply_checkbox_style(element, style, control.style_mut())?;
+        }
+        Ok(control)
+    }
+
+    pub(super) fn build_radio_button(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<RadioButton, DeclarativeError> {
+        let mut control = RadioButton::new(element_text(element));
+        control.set_selected(bool_property(element, style, "checked")?.unwrap_or(false));
+        control.set_enabled(!bool_property(element, style, "disabled")?.unwrap_or(false));
+        if has_any_property(
+            element,
+            style,
+            &[
+                "width",
+                "height",
+                "padding",
+                "spacing",
+                "font-size",
+                "color",
+            ],
+        ) {
+            styles::apply_radio_button_style(element, style, control.style_mut())?;
+        }
+        Ok(control)
+    }
+
+    pub(super) fn build_label(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Label, DeclarativeError> {
+        let visual_override = has_any_property(
+            element,
+            style,
+            &[
+                "color",
+                "background",
+                "border-color",
+                "border-width",
+                "padding",
+                "font-size",
+                "font-family",
+                "min-width",
+                "min-height",
+            ],
+        );
+        let mut target = LabelStyle::default();
+        styles::apply_label_style(element, style, &mut target)?;
+        Ok(if visual_override {
+            Label::with_style(element_text(element), target)
+        } else {
+            Label::new(element_text(element))
+        })
+    }
+
+    pub(super) fn build_text(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Text, DeclarativeError> {
+        let mut text = Text::themed(element_text(element));
+        if has_any_property(
+            element,
+            style,
+            &["color", "font-size", "font-family", "line-height"],
+        ) {
+            styles::apply_text_style(element, style, text.style_mut())?;
+        }
+        Ok(text)
+    }
+
+    pub(super) fn build_typography(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Typography, DeclarativeError> {
+        let variant = match property(element, style, "variant").unwrap_or("text") {
+            "text" => TypographyVariant::Text,
+            "paragraph" => TypographyVariant::Paragraph,
+            "title" => {
+                TypographyVariant::title(u64_property(element, style, "level")?.unwrap_or(1) as u8)
+            }
+            value => {
+                return Err(build_error(
+                    element,
+                    format!("Typography variant must be text, paragraph, or title, got '{value}'"),
+                ));
+            }
+        };
+        let mut typography = Typography::new(element_text(element), variant);
+        typography.set_tone(match property(element, style, "type").unwrap_or("default") {
+            "default" => TypographyTone::Default,
+            "secondary" => TypographyTone::Secondary,
+            "success" => TypographyTone::Success,
+            "warning" => TypographyTone::Warning,
+            "danger" => TypographyTone::Danger,
+            value => {
+                return Err(build_error(
+                    element,
+                    format!(
+                        "Typography type must be default, secondary, success, warning, or danger, got '{value}'"
+                    ),
+                ));
+            }
+        });
+        typography.set_disabled(bool_property(element, style, "disabled")?.unwrap_or(false));
+        typography.set_decorations(TypographyDecorations {
+            mark: bool_property(element, style, "mark")?.unwrap_or(false),
+            code: bool_property(element, style, "code")?.unwrap_or(false),
+            keyboard: bool_property(element, style, "keyboard")?.unwrap_or(false),
+            underline: bool_property(element, style, "underline")?.unwrap_or(false),
+            delete: bool_property(element, style, "delete")?.unwrap_or(false),
+            strong: bool_property(element, style, "strong")?.unwrap_or(false),
+            italic: bool_property(element, style, "italic")?.unwrap_or(false),
+        });
+        if bool_property(element, style, "copyable")?.unwrap_or(false) {
+            typography.set_copyable(Some(TypographyCopyable {
+                text: property(element, style, "copy-text").map(str::to_owned),
+            }));
+        }
+        if bool_property(element, style, "editable")?.unwrap_or(false) {
+            typography.set_editable(Some(TypographyEditable {
+                max_length: u64_property(element, style, "edit-max-length")?
+                    .map(|value| value as usize),
+            }));
+            typography.set_editing(bool_property(element, style, "editing")?.unwrap_or(false));
+        }
+        if bool_property(element, style, "ellipsis")?.unwrap_or(false)
+            || property(element, style, "ellipsis-rows").is_some()
+        {
+            typography.set_ellipsis(Some(TypographyEllipsis {
+                rows: u64_property(element, style, "ellipsis-rows")?.unwrap_or(1) as u16,
+                expandable: bool_property(element, style, "expandable")?.unwrap_or(false),
+                collapsible: bool_property(element, style, "collapsible")?.unwrap_or(false),
+                suffix: property(element, style, "suffix")
+                    .unwrap_or_default()
+                    .to_owned(),
+                expand_symbol: property(element, style, "expand-symbol")
+                    .unwrap_or("展开")
+                    .to_owned(),
+                collapse_symbol: property(element, style, "collapse-symbol")
+                    .unwrap_or("收起")
+                    .to_owned(),
+            }));
+            typography.set_expanded(bool_property(element, style, "expanded")?.unwrap_or(false));
+        }
+
+        if has_any_property(
+            element,
+            style,
+            &[
+                "color",
+                "font-size",
+                "line-height",
+                "font-family",
+                "margin-top",
+                "margin-bottom",
+                "padding",
+                "mark-background",
+                "code-background",
+                "code-border-color",
+                "corner-radius",
+            ],
+        ) {
+            styles::apply_typography_style(element, style, typography.style_mut())?;
+        }
+        Ok(typography)
+    }
+
+    pub(super) fn build_icon(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Icon, DeclarativeError> {
+        let svg_path = property(element, style, "svg-path");
+        let mut icon = if let Some(path) = svg_path {
+            Icon::from_svg(parse_simple_svg_icon(
+                element,
+                path,
+                property(element, style, "view-box").unwrap_or("0 0 24 24"),
+                property(element, style, "svg-mode").unwrap_or("fill"),
+                number(element, style, "stroke-width")?.unwrap_or(1.5),
+            )?)
+        } else {
+            Icon::new(
+                property(element, style, "symbol")
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| element_text(element)),
+            )
+        };
+        if has_any_property(
+            element,
+            style,
+            &[
+                "size",
+                "font-size",
+                "color",
+                "background",
+                "border-color",
+                "border-width",
+                "corner-radius",
+            ],
+        ) {
+            styles::apply_icon_style(element, style, icon.style_mut())?;
+        }
+        if svg_path.is_some() {
+            let mut options = SvgIconOptions::default();
+            match property(element, style, "svg-mode").unwrap_or("fill") {
+                "fill" => options.fill = Some(icon.style().color),
+                "stroke" => {
+                    options.stroke_color = Some(icon.style().color);
+                    options.stroke_width = Some(
+                        number(element, style, "stroke-width")?
+                            .unwrap_or(1.5)
+                            .max(0.1),
+                    );
+                }
+                value => {
+                    return Err(build_error(
+                        element,
+                        format!("Icon 'svg-mode' must be fill or stroke, got '{value}'"),
+                    ));
+                }
+            }
+            icon.set_svg_options(options);
+            icon.use_style_color_for_svg();
+        }
+        Ok(icon)
+    }
+
+    pub(super) fn build_image(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Image, DeclarativeError> {
+        let source = property(element, style, "source")
+            .map(|name| {
+                self.factories
+                    .image_resource(name)
+                    .map(|resource| ImageSource::new(resource.handle, resource.size))
+                    .ok_or_else(|| build_error(element, format!("unknown image resource '{name}'")))
+            })
+            .transpose()?;
+        let mut image = Image::new(source);
+        if has_any_property(
+            element,
+            style,
+            &[
+                "width",
+                "height",
+                "min-width",
+                "min-height",
+                "background",
+                "color",
+            ],
+        ) {
+            styles::apply_image_style(element, style, image.style_mut())?;
+        }
+        Ok(image)
+    }
+
+    pub(super) fn build_divider(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Divider, DeclarativeError> {
+        let orientation = match property(element, style, "orientation").unwrap_or("horizontal") {
+            "horizontal" => DividerOrientation::Horizontal,
+            "vertical" => DividerOrientation::Vertical,
+            value => {
+                return Err(build_error(
+                    element,
+                    format!("Divider orientation must be horizontal or vertical, got '{value}'"),
+                ));
+            }
+        };
+        let mut divider = Divider::new(orientation);
+        if has_any_property(element, style, &["color", "width", "height"]) {
+            styles::apply_divider_style(element, style, divider.style_mut())?;
+        }
+        Ok(divider)
+    }
+
+    pub(super) fn build_progress_bar(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<ProgressBar, DeclarativeError> {
+        let min = number(element, style, "min")?.unwrap_or(0.0);
+        let max = number(element, style, "max")?.unwrap_or(100.0);
+        let mut progress = ProgressBar::new(min, max);
+        progress.set_value(number(element, style, "value")?.unwrap_or(min));
+        if has_any_property(
+            element,
+            style,
+            &["width", "height", "background", "color", "border-color"],
+        ) {
+            styles::apply_progress_bar_style(element, style, progress.style_mut())?;
+        }
+        Ok(progress)
+    }
+
+    pub(super) fn build_badge(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Badge, DeclarativeError> {
+        let status = property(element, style, "status")
+            .map(|value| parse_badge_status(value, element))
+            .transpose()?;
+        let dot = bool_property(element, style, "dot")?.unwrap_or(false);
+        let count = u64_property(element, style, "count")?;
+        if status.is_some() && (dot || count.is_some()) {
+            return Err(build_error(
+                element,
+                "status cannot be combined with count or dot",
+            ));
+        }
+
+        let text = element_text(element);
+        let mut badge = if let Some(status) = status {
+            Badge::status(status, text)
+        } else if dot {
+            Badge::dot()
+        } else if count.is_none() && !text.trim().is_empty() {
+            Badge::status(BadgeStatus::Default, text)
+        } else {
+            Badge::new(count.unwrap_or(0))
+        };
+
+        if matches!(badge.indicator(), crate::widgets::BadgeIndicator::Status(_))
+            && !element.children.is_empty()
+        {
+            return Err(build_error(
+                element,
+                "status Badge cannot contain a child widget",
+            ));
+        }
+        if element.children.len() > 1 {
+            return Err(build_error(
+                element,
+                format!(
+                    "Badge accepts at most one child, got {}",
+                    element.children.len()
+                ),
+            ));
+        }
+        if let Some(child) = element.children.first() {
+            badge.set_content(self.build_element(child)?);
+        }
+
+        badge.set_show_zero(bool_property(element, style, "show-zero")?.unwrap_or(false));
+        if let Some(value) = u64_property(element, style, "overflow-count")? {
+            badge.set_overflow_count(value);
+        }
+        if let Some(value) = property(element, style, "size") {
+            badge.set_size(parse_badge_size(value, element)?);
+        }
+        if let Some(value) = optional_vector(element, style, "offset")? {
+            badge.set_offset(value);
+        }
+        if let Some(value) = color(element, style, "color")? {
+            badge.set_color(value);
+        } else if let Some(value) = color(element, style, "background")? {
+            badge.set_color(value);
+        }
+
+        let visual_properties = [
+            "text-color",
+            "border-color",
+            "border-width",
+            "success-color",
+            "processing-color",
+            "default-color",
+            "error-color",
+            "warning-color",
+            "status-text-color",
+            "indicator-height",
+            "small-indicator-height",
+            "horizontal-padding",
+            "dot-size",
+            "status-size",
+            "status-text-gap",
+            "font-size",
+            "small-font-size",
+            "status-font-size",
+            "processing-ring-width",
+        ];
+        if has_any_property(element, style, &visual_properties) {
+            styles::apply_badge_style(element, style, badge.style_mut())?;
+        }
+
+        Ok(badge)
+    }
+
+    pub(super) fn build_badge_ribbon(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<BadgeRibbon, DeclarativeError> {
+        let content = self.build_element(only_child(element)?)?;
+        let mut ribbon = BadgeRibbon::new(element_text(element), content);
+        if let Some(value) = property(element, style, "placement") {
+            ribbon.set_placement(parse_badge_ribbon_placement(value, element)?);
+        }
+        if let Some(value) = color(element, style, "color")? {
+            ribbon.set_color(value);
+        } else if let Some(value) = color(element, style, "background")? {
+            ribbon.set_color(value);
+        }
+
+        let visual_properties = [
+            "text-color",
+            "height",
+            "min-width",
+            "horizontal-padding",
+            "font-size",
+            "inset",
+            "overhang",
+            "fold-size",
+            "fold-darkening",
+            "corner-radius",
+        ];
+        if has_any_property(element, style, &visual_properties) {
+            styles::apply_badge_ribbon_style(element, style, ribbon.style_mut())?;
+        }
+        Ok(ribbon)
+    }
+
+    pub(super) fn build_tree_view(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<TreeView, DeclarativeError> {
+        let visual_override = has_any_property(
+            element,
+            style,
+            &[
+                "background",
+                "border-color",
+                "border-width",
+                "corner-radius",
+                "padding",
+                "row-height",
+                "row-spacing",
+                "font-size",
+                "indent",
+                "indent-guide-color",
+                "indent-guide-width",
+                "toggle-size",
+                "toggle-color",
+                "toggle-stroke-width",
+                "color",
+                "hover-background",
+                "selected-background",
+                "pressed-background",
+            ],
+        );
+        let mut target = TreeViewStyle::default();
+        styles::apply_tree_view_style(element, style, &mut target)?;
+        let mut tree = if visual_override {
+            TreeView::with_style(target)
+        } else {
+            TreeView::new()
+        };
+        for child in &element.children {
+            tree.add_root(build_tree_node(child)?);
+        }
+        Ok(tree)
+    }
+
+    pub(super) fn build_list_view(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<ListView, DeclarativeError> {
+        let visual_override = has_any_property(
+            element,
+            style,
+            &[
+                "background",
+                "border-color",
+                "border-width",
+                "corner-radius",
+                "padding",
+                "row-height",
+                "row-spacing",
+                "font-size",
+                "secondary-font-size",
+                "color",
+                "secondary-color",
+                "hover-background",
+                "selected-background",
+                "pressed-background",
+                "selection-indicator-color",
+            ],
+        );
+        let mut target = ListViewStyle::default();
+        styles::apply_list_view_style(element, style, &mut target)?;
+        let selected_key = element.attribute("selected");
+        let mut selected_id = None;
+        let mut keys = HashSet::new();
+        let mut list = if visual_override {
+            ListView::with_style(target)
+        } else {
+            ListView::new()
+        };
+        for child in &element.children {
+            let item = build_list_item(child)?;
+            if !keys.insert(item.key.clone()) {
+                return Err(build_error(
+                    child,
+                    format!("duplicate ListItem key '{}'", item.key),
+                ));
+            }
+            if selected_key == Some(item.key.as_str()) {
+                selected_id = Some(item.id);
+            }
+            list.add_item(item);
+        }
+        if let Some(selected_key) = selected_key
+            && selected_id.is_none()
+        {
+            return Err(build_error(
+                element,
+                format!("selected ListItem key '{selected_key}' does not exist"),
+            ));
+        }
+        list.set_selected(selected_id);
+        Ok(list)
+    }
+
+    pub(super) fn build_inspector(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Inspector, DeclarativeError> {
+        let visual_properties = [
+            "min-size",
+            "padding",
+            "header-height",
+            "category-height",
+            "row-height",
+            "row-spacing",
+            "label-width",
+            "description-height",
+            "action-button-size",
+            "background",
+            "header-background",
+            "category-background",
+            "row-background",
+            "border-color",
+            "title-color",
+            "label-color",
+            "value-color",
+            "muted-color",
+            "accent-color",
+        ];
+        let mut target = InspectorStyle::default();
+        styles::apply_inspector_style(element, style, &mut target)?;
+        let mut inspector = if has_any_property(element, style, &visual_properties) {
+            Inspector::with_style(element.attribute("title").unwrap_or("Inspector"), target)
+        } else {
+            Inspector::new(element.attribute("title").unwrap_or("Inspector"))
+        };
+        if let Some(subtitle) = element.attribute("subtitle") {
+            inspector.set_subtitle(subtitle);
+        }
+        if let Some(message) = element.attribute("empty-message") {
+            inspector.set_empty_message(message);
+        }
+        if let Some(search) = element.attribute("search") {
+            inspector.set_search_query(search);
+        }
+        if let Some(filter) = element.attribute("filter") {
+            inspector.set_filter(match filter {
+                "all" => crate::widgets::InspectorFilter::All,
+                "modified" => crate::widgets::InspectorFilter::Modified,
+                "favorites" => crate::widgets::InspectorFilter::Favorites,
+                value => {
+                    return Err(build_error(
+                        element,
+                        format!(
+                            "Inspector filter must be all, modified or favorites, got '{value}'"
+                        ),
+                    ));
+                }
+            });
+        }
+        if let Some(show) = bool_attribute(element, "show-advanced")? {
+            inspector.set_show_advanced(show);
+        }
+        let locked = bool_attribute(element, "locked")?;
+        let mut category_keys = HashSet::new();
+        let mut property_keys = HashSet::new();
+        let mut categories = Vec::new();
+        for child in &element.children {
+            if child.tag != "InspectorCategory" && child.tag != "Category" {
+                return Err(build_error(
+                    child,
+                    "Inspector only accepts InspectorCategory children",
+                ));
+            }
+            let category = build_inspector_category(child, &mut property_keys)?;
+            if !category_keys.insert(category.key.clone()) {
+                return Err(build_error(
+                    child,
+                    format!("duplicate Inspector category key '{}'", category.key),
+                ));
+            }
+            categories.push(category);
+        }
+        if !categories.is_empty() {
+            inspector.set_categories(categories);
+        }
+        if let Some(locked) = locked {
+            inspector.set_locked(locked);
+        }
+        Ok(inspector)
+    }
+
+    pub(super) fn build_input_number(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<InputNumber, DeclarativeError> {
+        let mut input = InputNumber::new();
+        input.set_bounds(
+            number(element, style, "min")?.map(f64::from),
+            number(element, style, "max")?.map(f64::from),
+        );
+        if bool_attribute(element, "disabled")?.unwrap_or(false) {
+            input.set_enabled(false);
+        }
+        if bool_attribute(element, "readonly")?.unwrap_or(false) {
+            input.set_read_only(true);
+        }
+        if let Some(error) = element.attribute("error") {
+            input.set_error(error);
+        }
+        if let Some(value) = number(element, style, "step")? {
+            input.set_step(f64::from(value));
+        }
+        if let Some(value) = number(element, style, "value")? {
+            input.set_value(f64::from(value));
+        }
+        if has_any_property(
+            element,
+            style,
+            &[
+                "width",
+                "height",
+                "background",
+                "background-hover",
+                "background-focus",
+                "background-read-only",
+                "background-disabled",
+                "color",
+                "text-read-only",
+                "text-disabled",
+                "border-color",
+                "error-border",
+                "border-disabled",
+                "focus-ring-color",
+                "focus-border-color",
+                "font-size",
+                "padding",
+                "corner-radius",
+            ],
+        ) {
+            styles::apply_input_number_style(element, style, input.style_mut())?;
+        }
+        Ok(input)
+    }
+
+    pub(super) fn build_text_input(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<TextInput, DeclarativeError> {
+        let mut input = TextInput::new();
+        input.set_text(element.attribute("text").unwrap_or_default());
+        if let Some(placeholder) = element.attribute("placeholder") {
+            input.set_placeholder(placeholder);
+        }
+        if bool_attribute(element, "disabled")?.unwrap_or(false) {
+            input.set_enabled(false);
+        }
+        if bool_attribute(element, "readonly")?.unwrap_or(false) {
+            input.set_read_only(true);
+        }
+        if let Some(error) = element.attribute("error") {
+            input.set_error(error);
+        }
+        styles::apply_text_input_style(element, style, input.style_mut())?;
+        Ok(input)
+    }
+
+    pub(super) fn build_auto_complete(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<AutoComplete, DeclarativeError> {
+        let mut values = HashSet::new();
+        let mut options = Vec::with_capacity(element.children.len());
+        for child in &element.children {
+            if child.tag != "Option" {
+                return Err(build_error(
+                    child,
+                    "AutoComplete children must use <Option>",
+                ));
+            }
+            let value = child
+                .attribute("value")
+                .ok_or_else(|| build_error(child, "Option requires a value"))?;
+            if !values.insert(value.to_owned()) {
+                return Err(build_error(
+                    child,
+                    format!("duplicate AutoComplete option value '{value}'"),
+                ));
+            }
+            let label = child
+                .attribute("label")
+                .or_else(|| (!child.text.trim().is_empty()).then_some(child.text.trim()))
+                .unwrap_or(value);
+            let mut option = AutoCompleteOption::new(value, label)
+                .with_disabled(bool_attribute(child, "disabled")?.unwrap_or(false));
+            if let Some(secondary) = child.attribute("secondary") {
+                option = option.with_secondary(secondary);
+            }
+            options.push(option);
+        }
+
+        let mut input = AutoComplete::new();
+        input.set_text(element.attribute("text").unwrap_or_default());
+        if let Some(placeholder) = property(element, style, "placeholder") {
+            input.set_placeholder(placeholder);
+        }
+        input
+            .set_select_on_enter(bool_property(element, style, "select-on-enter")?.unwrap_or(true));
+        input.set_loading(bool_property(element, style, "loading")?.unwrap_or(false));
+        input.set_options(options);
+        if bool_property(element, style, "disabled")?.unwrap_or(false) {
+            input.set_enabled(false);
+        }
+        input.set_open(bool_property(element, style, "open")?.unwrap_or(false));
+
+        if has_any_property(
+            element,
+            style,
+            &[
+                "width",
+                "height",
+                "background",
+                "color",
+                "placeholder-color",
+                "border-color",
+                "focus-border-color",
+                "font-size",
+                "padding",
+                "corner-radius",
+                "popup-background",
+                "popup-border-color",
+                "option-height",
+                "hover-background",
+                "max-visible-options",
+            ],
+        ) {
+            styles::apply_auto_complete_style(element, style, input.style_mut())?;
+        }
+        Ok(input)
+    }
+
+    pub(super) fn build_time_picker(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<TimePicker, DeclarativeError> {
+        let mut picker = TimePicker::new();
+        if let Some(value) = element.attribute("value") {
+            picker.set_value(Some(TimeValue::parse(value).ok_or_else(|| {
+                build_error(element, format!("invalid TimePicker value '{value}'"))
+            })?));
+        }
+        let explicit_format = property(element, style, "format");
+        if let Some(value) = explicit_format {
+            picker.set_format(value);
+        }
+        if let Some(value) = property(element, style, "placeholder") {
+            picker.set_placeholder(value);
+        }
+        if let Some(value) = u64_property(element, style, "hour-step")? {
+            if !(1..=24).contains(&value) {
+                return Err(build_error(element, "hour-step must be between 1 and 24"));
+            }
+            picker.set_hour_step(value as u8);
+        }
+        if let Some(value) = u64_property(element, style, "minute-step")? {
+            if !(1..=60).contains(&value) {
+                return Err(build_error(element, "minute-step must be between 1 and 60"));
+            }
+            picker.set_minute_step(value as u8);
+        }
+        if let Some(value) = u64_property(element, style, "second-step")? {
+            if !(1..=60).contains(&value) {
+                return Err(build_error(element, "second-step must be between 1 and 60"));
+            }
+            picker.set_second_step(value as u8);
+        }
+        let use12_hours = bool_property(element, style, "use-12-hours")?.unwrap_or(false);
+        if use12_hours && explicit_format.is_none() {
+            picker.set_format("h:mm:ss a");
+        }
+        picker.set_use12_hours(use12_hours);
+        picker.set_allow_clear(bool_property(element, style, "allow-clear")?.unwrap_or(true));
+        picker.set_show_now(bool_property(element, style, "show-now")?.unwrap_or(false));
+        picker.set_need_confirm(bool_property(element, style, "need-confirm")?.unwrap_or(false));
+        picker.set_open(bool_property(element, style, "open")?.unwrap_or(false));
+        if bool_attribute(element, "disabled")?.unwrap_or(false) {
+            picker.set_enabled(false);
+        }
+        if has_any_property(
+            element,
+            style,
+            &[
+                "width",
+                "height",
+                "background",
+                "disabled-background",
+                "color",
+                "placeholder-color",
+                "border-color",
+                "focus-border-color",
+                "font-size",
+                "padding",
+                "corner-radius",
+                "popup-background",
+                "popup-border-color",
+                "selected-background",
+                "hover-background",
+                "column-width",
+                "row-height",
+                "visible-rows",
+            ],
+        ) {
+            styles::apply_time_picker_style(element, style, picker.style_mut())?;
+        }
+        Ok(picker)
+    }
+
+    pub(super) fn build_date_picker(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<DatePicker, DeclarativeError> {
+        let mut picker = DatePicker::new();
+        if let Some(value) = element.attribute("value") {
+            picker.set_value(Some(DateValue::parse(value).ok_or_else(|| {
+                build_error(element, format!("invalid DatePicker value '{value}'"))
+            })?));
+        }
+        if let Some(value) = property(element, style, "format") {
+            picker.set_format(value);
+        }
+        if let Some(value) = property(element, style, "placeholder") {
+            picker.set_placeholder(value);
+        }
+        picker.set_allow_clear(bool_property(element, style, "allow-clear")?.unwrap_or(true));
+        picker.set_show_today(bool_property(element, style, "show-today")?.unwrap_or(true));
+        if let Some(value) = property(element, style, "min-date") {
+            picker.set_min_date(Some(DateValue::parse(value).ok_or_else(|| {
+                build_error(element, format!("invalid DatePicker min-date '{value}'"))
+            })?));
+        }
+        if let Some(value) = property(element, style, "max-date") {
+            picker.set_max_date(Some(DateValue::parse(value).ok_or_else(|| {
+                build_error(element, format!("invalid DatePicker max-date '{value}'"))
+            })?));
+        }
+        if picker
+            .min_date()
+            .zip(picker.max_date())
+            .is_some_and(|(min, max)| min > max)
+        {
+            return Err(build_error(element, "min-date must not be after max-date"));
+        }
+        picker.set_open(bool_property(element, style, "open")?.unwrap_or(false));
+        if bool_attribute(element, "disabled")?.unwrap_or(false) {
+            picker.set_enabled(false);
+        }
+        if has_any_property(
+            element,
+            style,
+            &[
+                "width",
+                "height",
+                "background",
+                "disabled-background",
+                "color",
+                "placeholder-color",
+                "muted-color",
+                "disabled-color",
+                "border-color",
+                "focus-border-color",
+                "font-size",
+                "padding",
+                "corner-radius",
+                "popup-background",
+                "popup-border-color",
+                "popup-width",
+                "selected-background",
+                "hover-background",
+                "accent-color",
+                "cell-height",
+            ],
+        ) {
+            styles::apply_date_picker_style(element, style, picker.style_mut())?;
+        }
+        Ok(picker)
+    }
+
+    pub(super) fn build_select(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Select, DeclarativeError> {
+        let mut values = HashSet::new();
+        let mut options = Vec::with_capacity(element.children.len());
+        for child in &element.children {
+            if child.tag != "Option" {
+                return Err(build_error(child, "Select children must use <Option>"));
+            }
+            let value = child
+                .attribute("value")
+                .ok_or_else(|| build_error(child, "Option requires a value"))?;
+            if !values.insert(value.to_string()) {
+                return Err(build_error(
+                    child,
+                    format!("duplicate Select option value '{value}'"),
+                ));
+            }
+            let label = child
+                .attribute("label")
+                .or_else(|| (!child.text.trim().is_empty()).then_some(child.text.trim()))
+                .unwrap_or(value);
+            options.push(
+                SelectOption::new(value, label)
+                    .with_disabled(bool_attribute(child, "disabled")?.unwrap_or(false)),
+            );
+        }
+        let mut select = Select::from_options(options);
+        if let Some(value) = property(element, style, "value") {
+            select.set_value(Some(value));
+            if select.value().is_none() {
+                return Err(build_error(
+                    element,
+                    format!("Select value '{value}' does not match an enabled option"),
+                ));
+            }
+        }
+        select.set_allow_clear(bool_property(element, style, "allow-clear")?.unwrap_or(false));
+        select.set_show_search(bool_property(element, style, "show-search")?.unwrap_or(false));
+        select.set_open(bool_property(element, style, "open")?.unwrap_or(false));
+        if bool_property(element, style, "disabled")?.unwrap_or(false) {
+            select.set_enabled(false);
+        }
+        if has_any_property(
+            element,
+            style,
+            &[
+                "width",
+                "height",
+                "background",
+                "disabled-background",
+                "color",
+                "placeholder",
+                "placeholder-color",
+                "disabled-color",
+                "border-color",
+                "focus-border-color",
+                "font-size",
+                "padding",
+                "corner-radius",
+                "popup-width",
+                "popup-background",
+                "popup-border-color",
+                "option-height",
+                "hover-background",
+                "selected-background",
+                "accent-color",
+            ],
+        ) {
+            styles::apply_select_style(element, style, select.style_mut())?;
+        }
+        Ok(select)
+    }
+
+    pub(super) fn build_color_picker(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<ColorPicker, DeclarativeError> {
+        if !element.children.is_empty() {
+            return Err(build_error(
+                element,
+                "ColorPicker does not accept child elements",
+            ));
+        }
+        let mut picker = ColorPicker::new();
+        if let Some(value) = property(element, style, "value") {
+            let color = parse_color(value, element, "value")?.ok_or_else(|| {
+                build_error(element, "ColorPicker value must be a concrete color")
+            })?;
+            picker.set_color(color);
+        }
+        if let Some(value) = property(element, style, "format") {
+            picker.set_format(match value.to_ascii_lowercase().as_str() {
+                "hex" => ColorFormat::Hex,
+                "rgb" => ColorFormat::Rgb,
+                "hsb" => ColorFormat::Hsb,
+                _ => {
+                    return Err(build_error(
+                        element,
+                        format!("ColorPicker format must be hex, rgb, or hsb, got '{value}'"),
+                    ));
+                }
+            });
+        }
+        if let Some(value) = property(element, style, "presets") {
+            let presets = value
+                .split(',')
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(|value| {
+                    parse_color(value, element, "presets")?.ok_or_else(|| {
+                        build_error(element, "ColorPicker presets must be concrete colors")
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            picker.set_presets(presets);
+        }
+        picker.set_allow_clear(bool_property(element, style, "allow-clear")?.unwrap_or(false));
+        picker.set_show_alpha(!bool_property(element, style, "disabled-alpha")?.unwrap_or(false));
+        picker.set_show_text(bool_property(element, style, "show-text")?.unwrap_or(true));
+        picker.set_open(bool_property(element, style, "open")?.unwrap_or(false));
+        if bool_property(element, style, "disabled")?.unwrap_or(false) {
+            picker.set_enabled(false);
+        }
+        if has_any_property(
+            element,
+            style,
+            &[
+                "width",
+                "height",
+                "background",
+                "disabled-background",
+                "color",
+                "disabled-color",
+                "border-color",
+                "focus-border-color",
+                "font-size",
+                "corner-radius",
+                "popup-width",
+                "popup-background",
+                "popup-border-color",
+                "accent-color",
+                "palette-height",
+            ],
+        ) {
+            styles::apply_color_picker_style(element, style, picker.style_mut())?;
+        }
+        Ok(picker)
+    }
+
+    pub(super) fn build_message(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Message, DeclarativeError> {
+        let mut message = Message::new();
+        if let Some(value) = number(element, style, "duration")? {
+            message.set_default_duration(value.max(0.0));
+        }
+        if let Some(value) = u64_property(element, style, "max-count")? {
+            if value == 0 {
+                return Err(build_error(element, "max-count must be at least 1"));
+            }
+            message.set_max_count(value as usize);
+        }
+        if let Some(value) = number(element, style, "top")? {
+            message.set_top(value.max(0.0));
+        }
+        {
+            styles::apply_message_style(element, style, message.style_mut())?;
+        }
+
+        let content = property(element, style, "content")
+            .or_else(|| (!element.text.trim().is_empty()).then_some(element.text.trim()));
+        if let Some(content) = content {
+            let kind = match property(element, style, "kind").unwrap_or("info") {
+                "info" => MessageKind::Info,
+                "success" => MessageKind::Success,
+                "warning" => MessageKind::Warning,
+                "error" => MessageKind::Error,
+                "loading" => MessageKind::Loading,
+                value => {
+                    return Err(build_error(
+                        element,
+                        format!("unknown Message kind '{value}'"),
+                    ));
+                }
+            };
+            let mut config = MessageConfig::new(content, kind);
+            let duration = message.default_duration();
+            config.duration = (duration > 0.0).then_some(duration);
+            config.key = property(element, style, "key").map(str::to_owned);
+            config.closable = bool_property(element, style, "closable")?.unwrap_or(false);
+            config.pause_on_hover =
+                bool_property(element, style, "pause-on-hover")?.unwrap_or(true);
+            message.open(config);
+        }
+        Ok(message)
+    }
+
+    pub(super) fn build_popover(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Popover, DeclarativeError> {
+        let mut popover = Popover::new(element_text(element));
+        if has_any_property(
+            element,
+            style,
+            &[
+                "width",
+                "height",
+                "padding",
+                "background",
+                "color",
+                "font-size",
+                "border-color",
+                "border-width",
+                "corner-radius",
+            ],
+        ) {
+            styles::apply_popover_style(element, style, popover.style_mut())?;
+        }
+        popover.set_visible(bool_property(element, style, "open")?.unwrap_or(false));
+        Ok(popover)
+    }
+
+    pub(super) fn build_popconfirm(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Popconfirm, DeclarativeError> {
+        let mut popconfirm = Popconfirm::new(element_text(element));
+        popconfirm.set_button_labels(
+            property(element, style, "confirm-text").unwrap_or("确定"),
+            property(element, style, "cancel-text").unwrap_or("取消"),
+        );
+        if has_any_property(
+            element,
+            style,
+            &[
+                "width",
+                "height",
+                "padding",
+                "background",
+                "color",
+                "font-size",
+                "border-color",
+                "border-width",
+                "corner-radius",
+            ],
+        ) {
+            styles::apply_popconfirm_style(element, style, popconfirm.style_mut())?;
+        }
+        popconfirm.set_visible(bool_property(element, style, "open")?.unwrap_or(false));
+        Ok(popconfirm)
+    }
+
+    pub(super) fn build_modal(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Modal, DeclarativeError> {
+        let content = self.build_element(only_child(element)?)?;
+        let mut modal = if has_any_property(element, style, &["mask-color", "padding"]) {
+            let mut target = ModalStyle::from_theme(&crate::Theme::default());
+            if let Some(value) = color(element, style, "mask-color")?.flatten() {
+                target.overlay_color = value;
+            }
+            if let Some(value) = vector(element, style, "padding")? {
+                target.content_padding = value;
+            }
+            Modal::with_style(content, target)
+        } else {
+            Modal::new(content)
+        };
+        modal.set_dismiss_on_background(
+            bool_property(element, style, "dismiss-on-background")?.unwrap_or(true),
+        );
+        modal.set_dismiss_on_escape(
+            bool_property(element, style, "dismiss-on-escape")?.unwrap_or(true),
+        );
+        modal.set_visible(bool_property(element, style, "open")?.unwrap_or(false));
+        Ok(modal)
+    }
+
+    pub(super) fn build_window(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Window, DeclarativeError> {
+        let mut window = Window::new(property(element, style, "title").unwrap_or("Window"));
+        if let Some(value) = vector(element, style, "position")? {
+            window.set_position(value);
+        }
+        if let Some(value) = vector(element, style, "size")? {
+            window.set_size(value);
+        }
+        window.set_open(bool_property(element, style, "open")?.unwrap_or(true));
+        window.set_closable(bool_property(element, style, "closable")?.unwrap_or(true));
+        window.set_collapsible(bool_property(element, style, "collapsible")?.unwrap_or(true));
+        window.set_resizable(bool_property(element, style, "resizable")?.unwrap_or(true));
+        window.set_horizontal_scroll(
+            bool_property(element, style, "horizontal-scroll")?.unwrap_or(false),
+        );
+        window
+            .set_vertical_scroll(bool_property(element, style, "vertical-scroll")?.unwrap_or(true));
+        for child in &element.children {
+            window.content_mut().add_child(self.build_element(child)?);
+        }
+        Ok(window)
+    }
+
+    pub(super) fn build_drawer(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Drawer, DeclarativeError> {
+        let content = self.build_element(only_child(element)?)?;
+        let mut drawer = Drawer::new(content);
+        if let Some(value) = property(element, style, "title") {
+            drawer.set_title(value);
+        }
+        if let Some(value) = property(element, style, "placement") {
+            drawer.set_placement(match value.to_ascii_lowercase().as_str() {
+                "left" => DrawerPlacement::Left,
+                "right" => DrawerPlacement::Right,
+                "top" => DrawerPlacement::Top,
+                "bottom" => DrawerPlacement::Bottom,
+                _ => {
+                    return Err(build_error(
+                        element,
+                        format!(
+                            "Drawer placement must be left, right, top, or bottom, got '{value}'"
+                        ),
+                    ));
+                }
+            });
+        }
+        if let Some(value) = property(element, style, "size") {
+            let size = match value.to_ascii_lowercase().as_str() {
+                "default" => Drawer::DEFAULT_SIZE,
+                "large" => Drawer::LARGE_SIZE,
+                _ => value.parse::<f32>().map_err(|_| {
+                    build_error(
+                        element,
+                        format!("Drawer size must be default, large, or a number, got '{value}'"),
+                    )
+                })?,
+            };
+            if !size.is_finite() || size <= 0.0 {
+                return Err(build_error(
+                    element,
+                    "Drawer size must be positive and finite",
+                ));
+            }
+            drawer.set_size(size);
+        }
+        let _ = drawer.set_open(bool_property(element, style, "open")?.unwrap_or(false));
+        drawer.set_mask(bool_property(element, style, "mask")?.unwrap_or(true));
+        drawer.set_mask_closable(bool_property(element, style, "mask-closable")?.unwrap_or(true));
+        drawer.set_dismiss_on_escape(bool_property(element, style, "keyboard")?.unwrap_or(true));
+        drawer.set_closable(bool_property(element, style, "closable")?.unwrap_or(true));
+
+        if has_any_property(
+            element,
+            style,
+            &[
+                "background",
+                "mask-color",
+                "border-color",
+                "border-width",
+                "color",
+                "font-size",
+                "content-padding",
+                "padding",
+                "header-height",
+                "close-color",
+                "close-hover-background",
+                "corner-radius",
+            ],
+        ) {
+            styles::apply_drawer_style(element, style, drawer.style_mut())?;
+        }
+        Ok(drawer)
+    }
+
+    pub(super) fn build_tab_view(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<TabView, DeclarativeError> {
+        let mut tabs = TabView::new();
+        if has_any_property(
+            element,
+            style,
+            &[
+                "outer-padding",
+                "tab-padding",
+                "tab-spacing",
+                "bar-background",
+                "bar-content-gap",
+                "font-size",
+                "tab-min-width",
+                "tab-bar-height",
+                "tab-vertical-inset",
+                "active-tab-color",
+                "inactive-tab-color",
+                "hover-tab-color",
+                "active-text-color",
+                "inactive-text-color",
+                "hover-text-color",
+                "content-padding",
+                "background",
+                "border-color",
+                "border-width",
+            ],
+        ) {
+            styles::apply_tab_view_style(element, style, tabs.style_mut())?;
+        }
+        let tab_bar = property(element, style, "tab-bar").unwrap_or("visible");
+        tabs.set_tab_bar_visibility(match tab_bar {
+            "visible" => TabBarVisibility::Visible,
+            "hidden" => TabBarVisibility::Hidden,
+            value => {
+                return Err(build_error(
+                    element,
+                    format!("TabView 'tab-bar' must be visible or hidden, got '{value}'"),
+                ));
+            }
+        });
+
+        for page in &element.children {
+            if page.tag != "Tab" {
+                return Err(build_error(element, "TabView only accepts Tab children"));
+            }
+            let title = page.attribute("title").or_else(|| page.attribute("text"));
+            let title = title.ok_or_else(|| build_error(page, "Tab requires a title"))?;
+            let content = only_child(page)?;
+            let mut tab = TabPage::with_widget(title, self.build_element(content)?);
+            if let Some(key) = page.attribute("key") {
+                if tabs.pages().iter().any(|page| page.key() == Some(key)) {
+                    return Err(build_error(page, format!("duplicate Tab key '{key}'")));
+                }
+                tab.set_key(Some(key.to_owned()));
+            }
+            tabs.push_page(tab);
+        }
+        if let Some(selected_key) = property(element, style, "selected-key") {
+            if !tabs.set_active_key(selected_key) {
+                return Err(build_error(
+                    element,
+                    format!("selected-key '{selected_key}' does not name a Tab"),
+                ));
+            }
+        } else if let Some(selected) = usize_attribute(element, "selected")?
+            && let Some(page) = tabs.pages().get(selected)
+        {
+            tabs.set_active(page.id());
+        }
+        Ok(tabs)
+    }
+
+    pub(super) fn build_collapse(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Collapse, DeclarativeError> {
+        let mut collapse = Collapse::new();
+        collapse.set_accordion(bool_property(element, style, "accordion")?.unwrap_or(false));
+        collapse.set_bordered(bool_property(element, style, "bordered")?.unwrap_or(true));
+        collapse.set_ghost(bool_property(element, style, "ghost")?.unwrap_or(false));
+        collapse.set_size(match property(element, style, "size").unwrap_or("medium") {
+            "small" => CollapseSize::Small,
+            "medium" => CollapseSize::Medium,
+            "large" => CollapseSize::Large,
+            value => {
+                return Err(build_error(
+                    element,
+                    format!("Collapse 'size' must be small, medium, or large, got '{value}'"),
+                ));
+            }
+        });
+
+        {
+            styles::apply_collapse_style(element, style, collapse.style_mut())?;
+        }
+
+        for child in &element.children {
+            if child.tag != "CollapseItem" {
+                return Err(build_error(
+                    child,
+                    "Collapse children must be CollapseItem elements",
+                ));
+            }
+            let key = child
+                .attribute("key")
+                .ok_or_else(|| build_error(child, "CollapseItem requires a key"))?;
+            let label = child
+                .attribute("label")
+                .or_else(|| child.attribute("title"))
+                .ok_or_else(|| build_error(child, "CollapseItem requires a label"))?;
+            let content = self.build_element(only_child(child)?)?;
+            let mut item = CollapseItem::with_widget(key, label, content)
+                .with_expanded(bool_attribute(child, "expanded")?.unwrap_or(false));
+            if let Some(extra) = child.attribute("extra") {
+                item.set_extra(extra);
+            }
+            if let Some(path) = child.attribute("icon-path") {
+                let mode = match child.attribute("icon-mode").unwrap_or("fill") {
+                    "fill" => CollapseIconMode::Fill,
+                    "stroke" => CollapseIconMode::Stroke {
+                        width: child
+                            .attribute("icon-stroke-width")
+                            .map(|value| parse_number(value, child, "icon-stroke-width"))
+                            .transpose()?
+                            .unwrap_or(1.5),
+                    },
+                    value => {
+                        return Err(build_error(
+                            child,
+                            format!(
+                                "CollapseItem 'icon-mode' must be fill or stroke, got '{value}'"
+                            ),
+                        ));
+                    }
+                };
+                item.set_svg_icon(Some(parse_simple_svg_icon(
+                    child,
+                    path,
+                    child.attribute("icon-view-box").unwrap_or("0 0 24 24"),
+                    child.attribute("icon-mode").unwrap_or("fill"),
+                    match mode {
+                        CollapseIconMode::Fill => 1.5,
+                        CollapseIconMode::Stroke { width } => width,
+                    },
+                )?));
+                item.set_icon_mode(mode);
+            }
+            let show_arrow = bool_attribute(child, "show-arrow")?.unwrap_or(true);
+            let trigger = if bool_attribute(child, "disabled")?.unwrap_or(false) {
+                CollapseTrigger::Disabled
+            } else {
+                match child.attribute("collapsible").unwrap_or("header") {
+                    "header" => CollapseTrigger::Header,
+                    "icon" => CollapseTrigger::Icon,
+                    "disabled" => CollapseTrigger::Disabled,
+                    value => {
+                        return Err(build_error(
+                            child,
+                            format!(
+                                "CollapseItem 'collapsible' must be header, icon, or disabled, got '{value}'"
+                            ),
+                        ));
+                    }
+                }
+            };
+            if !show_arrow && trigger == CollapseTrigger::Icon {
+                return Err(build_error(
+                    child,
+                    "CollapseItem cannot use collapsible='icon' when show-arrow='false'",
+                ));
+            }
+            item.set_trigger(trigger);
+            item.set_show_arrow(show_arrow);
+            collapse
+                .add_item(item)
+                .map_err(|error| build_error(child, error.to_string()))?;
+        }
+
+        if let Some(keys) = element
+            .attribute("active-keys")
+            .or_else(|| element.attribute("default-active-key"))
+        {
+            collapse.set_active_keys(keys.split(',').map(str::trim).filter(|key| !key.is_empty()));
+        }
+        Ok(collapse)
+    }
+
+    pub(super) fn build_menu(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Menu, DeclarativeError> {
+        let mut menu = Menu::new();
+        let mode = element.attribute("mode").unwrap_or("vertical");
+        menu.set_mode(match mode {
+            "horizontal" => MenuMode::Horizontal,
+            "vertical" => MenuMode::Vertical,
+            "inline" => MenuMode::Inline,
+            _ => {
+                return Err(build_error(
+                    element,
+                    "Menu 'mode' must be horizontal, vertical, or inline",
+                ));
+            }
+        });
+        if let Some(selectable) = bool_attribute(element, "selectable")? {
+            menu.set_selectable(selectable);
+        }
+
+        {
+            styles::apply_menu_style(element, style, menu.style_mut())?;
+        }
+
+        for child in &element.children {
+            let entry = parse_menu_entry(child)?;
+            menu.push(entry)
+                .map_err(|error| build_error(child, error.to_string()))?;
+        }
+        if let Some(selected) = element.attribute("selected-key") {
+            menu.set_selected_key(Some(selected));
+            if menu.selected_key() != Some(selected) {
+                return Err(build_error(
+                    element,
+                    format!("selected-key '{selected}' does not name a selectable MenuItem"),
+                ));
+            }
+        }
+        Ok(menu)
+    }
+
+    pub(super) fn build_dropdown(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Dropdown, DeclarativeError> {
+        let label = element
+            .attribute("label")
+            .ok_or_else(|| build_error(element, "Dropdown requires a label"))?;
+        let mut dropdown = Dropdown::new(label);
+        dropdown.set_trigger(match element.attribute("trigger").unwrap_or("click") {
+            "click" => DropdownTrigger::Click,
+            "hover" => DropdownTrigger::Hover,
+            "manual" => DropdownTrigger::Manual,
+            _ => {
+                return Err(build_error(
+                    element,
+                    "Dropdown 'trigger' must be click, hover, or manual",
+                ));
+            }
+        });
+        dropdown.set_placement(parse_dropdown_placement(
+            element.attribute("placement").unwrap_or("bottom-left"),
+            element,
+        )?);
+        dropdown.set_disabled(bool_attribute(element, "disabled")?.unwrap_or(false));
+        dropdown.set_close_on_select(bool_attribute(element, "close-on-select")?.unwrap_or(true));
+        dropdown.set_auto_adjust_overflow(
+            bool_attribute(element, "auto-adjust-overflow")?.unwrap_or(true),
+        );
+        dropdown.set_arrow(bool_attribute(element, "arrow")?.unwrap_or(false));
+
+        if has_any_property(
+            element,
+            style,
+            &[
+                "width",
+                "height",
+                "padding",
+                "font-size",
+                "color",
+                "disabled-color",
+                "background",
+                "hover-background",
+                "open-background",
+                "disabled-background",
+                "border-color",
+                "border-width",
+                "corner-radius",
+                "popup-min-width",
+                "popup-offset",
+                "arrow-size",
+            ],
+        ) {
+            styles::apply_dropdown_style(element, style, dropdown.style_mut())?;
+        }
+
+        if has_any_property(
+            element,
+            style,
+            &[
+                "popup-background",
+                "popup-border-color",
+                "popup-color",
+                "popup-hover-background",
+                "popup-hover-color",
+                "popup-danger-color",
+                "popup-padding",
+                "popup-item-padding",
+                "popup-item-height",
+                "popup-item-corner-radius",
+                "popup-corner-radius",
+                "popup-font-size",
+            ],
+        ) {
+            styles::apply_dropdown_menu_style(element, style, dropdown.menu_mut().style_mut())?;
+        }
+
+        for child in &element.children {
+            let entry = parse_menu_entry(child)?;
+            dropdown
+                .push(entry)
+                .map_err(|error| build_error(child, error.to_string()))?;
+        }
+        if bool_attribute(element, "open")?.unwrap_or(false) {
+            dropdown.set_open(true);
+        }
+        Ok(dropdown)
+    }
+
+    pub(super) fn build_context_menu(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<ContextMenu, DeclarativeError> {
+        let mut menu = ContextMenu::themed();
+        if has_any_property(
+            element,
+            style,
+            &[
+                "background",
+                "border-color",
+                "border-width",
+                "color",
+                "disabled-color",
+                "hover-background",
+                "font-size",
+                "item-height",
+                "padding",
+                "min-width",
+            ],
+        ) {
+            styles::apply_context_menu_style(element, style, menu.style_mut())?;
+        }
+        for child in &element.children {
+            if child.tag != "MenuItem" {
+                return Err(build_error(child, "ContextMenu children must use MenuItem"));
+            }
+            let label = child
+                .attribute("label")
+                .filter(|value| !value.is_empty())
+                .unwrap_or(child.text.as_str());
+            let mut item = ContextMenuItem::new(label);
+            item.enabled = !bool_attribute(child, "disabled")?.unwrap_or(false);
+            menu.add_item(item);
+        }
+        menu.set_visible(bool_property(element, style, "open")?.unwrap_or(false));
+        Ok(menu)
+    }
+
+    pub(super) fn build_segmented(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<SegmentedControl, DeclarativeError> {
+        let labels = element
+            .children
+            .iter()
+            .map(|item| {
+                if item.tag != "Item" {
+                    Err(build_error(
+                        element,
+                        "SegmentedControl only accepts Item children",
+                    ))
+                } else {
+                    Ok(element_text(item))
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut control = SegmentedControl::new(labels);
+        if has_any_property(
+            element,
+            style,
+            &[
+                "width",
+                "height",
+                "segment-size",
+                "background",
+                "border-color",
+                "color",
+                "selected-background",
+                "selected-color",
+            ],
+        ) {
+            styles::apply_segmented_style(element, style, control.style_mut())?;
+        }
+        if let Some(selected) = usize_attribute(element, "selected")?
+            && let Some(segment) = control.segments().get(selected)
+        {
+            control.set_selected(segment.id);
+        }
+        Ok(control)
+    }
+
+    pub(super) fn build_slider(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Slider, DeclarativeError> {
+        let min = number(element, style, "min")?.unwrap_or(0.0);
+        let max = number(element, style, "max")?.unwrap_or(1.0);
+        let mut slider = Slider::new(min, max);
+        if let Some(value) = number(element, style, "value")? {
+            slider.set_value(value);
+        }
+        if let Some(step) = number(element, style, "step")? {
+            slider.set_step(Some(step));
+        }
+        slider.set_enabled(!bool_attribute(element, "disabled")?.unwrap_or(false));
+        if has_any_property(
+            element,
+            style,
+            &[
+                "width",
+                "height",
+                "track-color",
+                "fill-color",
+                "handle-color",
+            ],
+        ) {
+            styles::apply_slider_style(element, style, slider.style_mut())?;
+        }
+        Ok(slider)
+    }
+
+    pub(super) fn build_switch(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<Switch, DeclarativeError> {
+        let mut control = Switch::new();
+        control.set_checked(bool_property(element, style, "checked")?.unwrap_or(false));
+        control.set_enabled(!bool_attribute(element, "disabled")?.unwrap_or(false));
+        if has_any_property(
+            element,
+            style,
+            &[
+                "width",
+                "height",
+                "on-color",
+                "off-color",
+                "knob-color",
+                "knob-on-color",
+                "knob-size",
+                "knob-margin",
+                "corner-radius",
+                "border-color",
+                "border-width",
+            ],
+        ) {
+            styles::apply_switch_style(element, style, control.style_mut())?;
+        }
+        Ok(control)
+    }
+}

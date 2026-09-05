@@ -1,0 +1,617 @@
+use super::*;
+
+pub(super) fn rect_contains(rect: Rect, point: Vec2) -> bool {
+    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}
+
+pub(super) fn pointer_event_path(root: &dyn Widget, position: Vec2) -> Vec<WidgetId> {
+    let mut path = hit_test_path(root, position).unwrap_or_else(|| vec![root.id()]);
+    if path.is_empty() {
+        path.push(root.id());
+    }
+    path
+}
+
+pub(super) fn dispatch_pointer_event_on_path(
+    root: &mut dyn Widget,
+    pointer: PointerState,
+    button: PointerButton,
+    kind: PointerEventKind,
+    path: &[WidgetId],
+    modifiers: UiModifiers,
+    frame: &mut UiFrame,
+) {
+    let event = UiEvent {
+        kind: UiEventKind::Pointer(PointerEvent {
+            kind,
+            button,
+            position: pointer.position,
+            pressed: pointer.pressed,
+            modifiers,
+        }),
+        target: *path.last().expect("pointer path always contains the root"),
+    };
+
+    dispatch_event_along_path(root, path, &event, frame);
+}
+
+pub(super) fn dispatch_pointer_boundary_events(
+    root: &mut dyn Widget,
+    previous: &[WidgetId],
+    current: &[WidgetId],
+    pointer: PointerState,
+    modifiers: UiModifiers,
+    frame: &mut UiFrame,
+) {
+    let shared = previous
+        .iter()
+        .zip(current)
+        .take_while(|(left, right)| left == right)
+        .count();
+
+    for depth in (shared..previous.len()).rev() {
+        dispatch_pointer_event_on_path(
+            root,
+            pointer,
+            PointerButton::Primary,
+            PointerEventKind::Leave,
+            &previous[..=depth],
+            modifiers,
+            frame,
+        );
+    }
+    for depth in shared..current.len() {
+        dispatch_pointer_event_on_path(
+            root,
+            pointer,
+            PointerButton::Primary,
+            PointerEventKind::Enter,
+            &current[..=depth],
+            modifiers,
+            frame,
+        );
+    }
+}
+
+pub(super) fn scroll_along_path(root: &mut dyn Widget, path: &[WidgetId], delta: Vec2) -> bool {
+    for id in path.iter().rev().copied() {
+        if visit_widget_mut(root, id, |widget| widget.handle_scroll(delta)) == Some(true) {
+            return true;
+        }
+    }
+    false
+}
+
+pub(super) fn dispatch_focus_transition(
+    root: &mut dyn Widget,
+    index: &WidgetTreeIndex,
+    previous: Option<WidgetId>,
+    current: Option<WidgetId>,
+    origin: FocusOrigin,
+    frame: &mut UiFrame,
+) {
+    if previous == current {
+        return;
+    }
+    if let Some(previous) = previous
+        && let Some(path) = index.all_path(previous)
+    {
+        let event = UiEvent {
+            kind: UiEventKind::Focus(UiFocusEvent {
+                kind: UiFocusEventKind::Out,
+                origin,
+            }),
+            target: previous,
+        };
+        dispatch_event_along_path(root, path, &event, frame);
+    }
+    if let Some(current) = current
+        && let Some(path) = index.active_path(current)
+    {
+        let event = UiEvent {
+            kind: UiEventKind::Focus(UiFocusEvent {
+                kind: UiFocusEventKind::In,
+                origin,
+            }),
+            target: current,
+        };
+        dispatch_event_along_path(root, path, &event, frame);
+    }
+}
+
+pub(super) fn dispatch_semantic_input_events(
+    root: &mut dyn Widget,
+    index: &WidgetTreeIndex,
+    focused: Option<WidgetId>,
+    input: &UiInput,
+    cancel: bool,
+    frame: &mut UiFrame,
+) {
+    let target = focused.unwrap_or_else(|| root.id());
+    let path = index
+        .active_path(target)
+        .map(<[_]>::to_vec)
+        .unwrap_or_else(|| vec![root.id()]);
+    for kind in semantic_input_events(
+        input.activate,
+        cancel,
+        input.text_edit.as_ref(),
+        input.modifiers,
+    ) {
+        let event = UiEvent { kind, target };
+        dispatch_event_along_path(root, &path, &event, frame);
+    }
+}
+
+pub(super) fn semantic_input_events(
+    activate: bool,
+    cancel: bool,
+    text_edit: Option<&TextEditState>,
+    modifiers: UiModifiers,
+) -> Vec<UiEventKind> {
+    let mut events = Vec::new();
+    let submit = text_edit.is_some_and(|edit| edit.submit);
+    if submit {
+        events.push(key_event(UiKey::Enter, 1, modifiers));
+    } else if activate {
+        events.push(key_event(UiKey::Space, 1, modifiers));
+    }
+    if cancel {
+        events.push(key_event(UiKey::Escape, 1, modifiers));
+    }
+    let Some(edit) = text_edit else {
+        return events;
+    };
+    for (key, repeat_count) in [
+        (UiKey::Backspace, edit.backspace as u32),
+        (UiKey::Delete, edit.delete as u32),
+        (UiKey::ArrowLeft, edit.move_left as u32),
+        (UiKey::ArrowRight, edit.move_right as u32),
+        (UiKey::ArrowUp, edit.move_up as u32),
+        (UiKey::ArrowDown, edit.move_down as u32),
+        (UiKey::Home, u32::from(edit.move_to_start)),
+        (UiKey::End, u32::from(edit.move_to_end)),
+    ] {
+        if repeat_count != 0 {
+            events.push(key_event(key, repeat_count, modifiers));
+        }
+    }
+    for (requested, command, text) in [
+        (edit.select_all, UiCommand::SelectAll, None),
+        (edit.copy, UiCommand::Copy, None),
+        (edit.cut, UiCommand::Cut, None),
+        (edit.paste.is_some(), UiCommand::Paste, edit.paste.clone()),
+    ] {
+        if requested {
+            events.push(UiEventKind::Command(UiCommandEvent { command, text }));
+        }
+    }
+    if let Some(text) = &edit.insert {
+        events.push(UiEventKind::Text(UiTextEvent { text: text.clone() }));
+    }
+    if let Some(preedit) = &edit.preedit {
+        events.push(UiEventKind::Ime(UiImeEvent {
+            preedit: preedit.clone(),
+            cursor: edit.preedit_cursor,
+        }));
+    }
+    events
+}
+
+pub(super) fn key_event(key: UiKey, repeat_count: u32, modifiers: UiModifiers) -> UiEventKind {
+    UiEventKind::Key(UiKeyEvent {
+        key,
+        repeat_count,
+        modifiers,
+    })
+}
+
+pub(super) fn dispatch_event_along_path(
+    root: &mut dyn Widget,
+    path: &[WidgetId],
+    event: &UiEvent,
+    frame: &mut UiFrame,
+) -> bool {
+    if path.is_empty() {
+        return false;
+    }
+    // 事件顺序固定为 Capture -> Target -> Bubble，与 Web UI 的传播模型一致。
+    if dispatch_capture_phase(root, path, 0, event, frame, Vec2::ZERO) {
+        return true;
+    }
+    if dispatch_target_phase(root, path, 0, event, frame, Vec2::ZERO) {
+        return true;
+    }
+    dispatch_bubble_phase(root, path, 0, event, frame, Vec2::ZERO)
+}
+
+pub(super) fn accepts_routed_event(widget: &dyn Widget, event: &UiEvent) -> bool {
+    (widget.visibility().is_visible() && widget.is_enabled())
+        || matches!(&event.kind, UiEventKind::Pointer(pointer) if matches!(pointer.kind, PointerEventKind::Cancel | PointerEventKind::Leave))
+        || matches!(&event.kind, UiEventKind::Focus(focus) if focus.kind == UiFocusEventKind::Out)
+}
+
+pub(super) fn dispatch_capture_phase(
+    widget: &mut dyn Widget,
+    path: &[WidgetId],
+    depth: usize,
+    event: &UiEvent,
+    frame: &mut UiFrame,
+    translation: Vec2,
+) -> bool {
+    if depth + 1 >= path.len() {
+        return false;
+    }
+
+    if widget.id() != path[depth] {
+        return false;
+    }
+
+    if !accepts_routed_event(widget, event) {
+        return true;
+    }
+    let local_event = event_with_translation(event, translation);
+    let mut ctx = EventContext::new_for_scene(
+        UiEventPhase::Capture,
+        event.target,
+        widget.id(),
+        path,
+        frame.focused_widget,
+        frame.focus_visible,
+        frame.motion_theme,
+    );
+    widget.handle_event(&mut ctx, &local_event);
+    let (propagation_stopped, output) = ctx.finish();
+    merge_event_output(frame, output);
+    frame.ui_events.push(UiEventRecord {
+        widget: widget.id(),
+        phase: UiEventPhase::Capture,
+        event: local_event,
+        propagation_stopped,
+    });
+    if propagation_stopped {
+        return true;
+    }
+
+    let child_translation = translation + widget.children_translation();
+    if let Some(stopped) = with_event_child_mut(widget, path[depth + 1], event, |child| {
+        dispatch_capture_phase(child, path, depth + 1, event, frame, child_translation)
+    }) {
+        return stopped;
+    }
+
+    false
+}
+
+pub(super) fn dispatch_target_phase(
+    widget: &mut dyn Widget,
+    path: &[WidgetId],
+    depth: usize,
+    event: &UiEvent,
+    frame: &mut UiFrame,
+    translation: Vec2,
+) -> bool {
+    if widget.id() != path[depth] {
+        return false;
+    }
+
+    if depth + 1 < path.len() {
+        let child_translation = translation + widget.children_translation();
+        if let Some(halted) = with_event_child_mut(widget, path[depth + 1], event, |child| {
+            dispatch_target_phase(child, path, depth + 1, event, frame, child_translation)
+        }) && halted
+        {
+            return true;
+        }
+        return false;
+    }
+
+    if !accepts_routed_event(widget, event) {
+        return true;
+    }
+    let local_event = event_with_translation(event, translation);
+    let mut ctx = EventContext::new_for_scene(
+        UiEventPhase::Target,
+        event.target,
+        widget.id(),
+        path,
+        frame.focused_widget,
+        frame.focus_visible,
+        frame.motion_theme,
+    );
+    widget.handle_event(&mut ctx, &local_event);
+    let (propagation_stopped, output) = ctx.finish();
+    merge_event_output(frame, output);
+    frame.ui_events.push(UiEventRecord {
+        widget: widget.id(),
+        phase: UiEventPhase::Target,
+        event: local_event,
+        propagation_stopped,
+    });
+    propagation_stopped
+}
+
+pub(super) fn dispatch_bubble_phase(
+    widget: &mut dyn Widget,
+    path: &[WidgetId],
+    depth: usize,
+    event: &UiEvent,
+    frame: &mut UiFrame,
+    translation: Vec2,
+) -> bool {
+    if widget.id() != path[depth] {
+        return false;
+    }
+
+    let mut halted = false;
+    if depth + 1 < path.len() {
+        let child_translation = translation + widget.children_translation();
+        halted = with_event_child_mut(widget, path[depth + 1], event, |child| {
+            dispatch_bubble_phase(child, path, depth + 1, event, frame, child_translation)
+        })
+        .unwrap_or(false);
+    }
+
+    if halted || depth + 1 == path.len() {
+        return halted;
+    }
+
+    let local_event = event_with_translation(event, translation);
+    let mut ctx = EventContext::new_for_scene(
+        UiEventPhase::Bubble,
+        event.target,
+        widget.id(),
+        path,
+        frame.focused_widget,
+        frame.focus_visible,
+        frame.motion_theme,
+    );
+    widget.handle_event(&mut ctx, &local_event);
+    let (propagation_stopped, output) = ctx.finish();
+    merge_event_output(frame, output);
+    frame.ui_events.push(UiEventRecord {
+        widget: widget.id(),
+        phase: UiEventPhase::Bubble,
+        event: local_event,
+        propagation_stopped,
+    });
+    propagation_stopped
+}
+
+pub(super) fn event_with_translation(event: &UiEvent, translation: Vec2) -> UiEvent {
+    if translation.length_squared() <= f32::EPSILON {
+        return event.clone();
+    }
+    let mut local = event.clone();
+    match &mut local.kind {
+        UiEventKind::Pointer(pointer) => pointer.position -= translation,
+        UiEventKind::Wheel(wheel) => wheel.position -= translation,
+        UiEventKind::Key(_)
+        | UiEventKind::Text(_)
+        | UiEventKind::Ime(_)
+        | UiEventKind::Focus(_)
+        | UiEventKind::Command(_) => {}
+    }
+    local
+}
+
+pub(super) fn merge_event_output(frame: &mut UiFrame, output: EventOutput) {
+    frame.clipboard_intents.extend(output.clipboard_intents);
+    frame.actions.extend(output.actions);
+    if let Some(requested) = output.focus_request {
+        frame.event_focus_request = Some(requested);
+    }
+    if let Some(request) = output.pointer_capture {
+        frame.pointer_capture_request = Some(request);
+    }
+    match output.invalidation {
+        WidgetInvalidation::Clean => {}
+        WidgetInvalidation::Paint => frame.event_paint_requested = true,
+        WidgetInvalidation::Layout => frame.post_interaction_layout = true,
+    }
+    if let Some(cursor_icon) = output.cursor_icon {
+        frame.cursor_icon = Some(cursor_icon);
+    }
+    if let Some(text) = output.clipboard_text {
+        frame.clipboard_text = Some(text);
+    }
+}
+
+pub(super) fn dismiss_overlay_entry(
+    root: &mut dyn Widget,
+    index: &WidgetTreeIndex,
+    entry: &OverlayEntry,
+    reason: OverlayDismissReason,
+    frame: &mut UiFrame,
+) -> bool {
+    if !entry.dismiss_policy.dismisses(reason) {
+        return false;
+    }
+    let Some(path) = index.active_path(entry.owner) else {
+        return false;
+    };
+    let Some(update) =
+        visit_widget_mut_on_path(root, path, |widget| widget.dismiss_overlay(reason)).flatten()
+    else {
+        return false;
+    };
+    merge_widget_update(frame, update, entry.owner);
+    true
+}
+
+pub(super) fn merge_widget_update(frame: &mut UiFrame, output: WidgetUpdate, widget_id: WidgetId) {
+    if output.clipboard_intents.is_empty()
+        && let Some(text) = &output.clipboard_text
+    {
+        frame.clipboard_intents.push(crate::ClipboardIntent {
+            source: widget_id,
+            edit_revision: 0,
+            operation: crate::ClipboardOperation::Copy,
+            text: Some(text.clone()),
+        });
+    }
+    frame.clipboard_intents.extend(output.clipboard_intents);
+    frame.post_interaction_layout |= output.layout_requested;
+    if let Some(icon) = output.cursor_icon {
+        frame.cursor_icon = Some(icon);
+    }
+    if output.focus_requested {
+        frame.event_focus_request = Some(widget_id);
+    }
+    if let Some(text) = output.clipboard_text {
+        frame.clipboard_text = Some(text);
+    }
+    frame.actions.extend(output.actions);
+}
+
+pub(super) fn pointer_capture_path(
+    event_path: &[WidgetId],
+    request: PointerCaptureRequest,
+) -> Option<Vec<WidgetId>> {
+    match request {
+        PointerCaptureRequest::Capture(widget) => event_path
+            .iter()
+            .position(|candidate| *candidate == widget)
+            .map(|index| event_path[..=index].to_vec()),
+        PointerCaptureRequest::Release => None,
+    }
+}
+
+pub(super) fn with_event_child_mut<R>(
+    widget: &mut dyn Widget,
+    child_id: WidgetId,
+    event: &UiEvent,
+    f: impl FnOnce(&mut dyn Widget) -> R,
+) -> Option<R> {
+    if matches!(&event.kind, UiEventKind::Pointer(pointer) if pointer.kind == PointerEventKind::Cancel)
+        || matches!(&event.kind, UiEventKind::Focus(focus) if focus.kind == UiFocusEventKind::Out)
+    {
+        with_all_child_mut(widget, child_id, f)
+    } else {
+        with_child_mut(widget, child_id, f)
+    }
+}
+
+#[derive(PartialEq)]
+pub(super) struct InteractionState {
+    id: WidgetId,
+    visibility: crate::widgets::widget::WidgetVisibility,
+    enabled: bool,
+    hit_test_visible: bool,
+    focus_policy: crate::widgets::widget::FocusPolicy,
+    tab_index: i32,
+}
+
+/// Only the edited subtree is inspected; pure value/paint changes preserve its index.
+pub(super) fn interaction_signature(widget: &dyn Widget) -> Vec<InteractionState> {
+    fn collect(widget: &dyn Widget, states: &mut Vec<InteractionState>) {
+        states.push(InteractionState {
+            id: widget.id(),
+            visibility: widget.visibility(),
+            enabled: widget.is_enabled(),
+            hit_test_visible: widget.hit_test_visible(),
+            focus_policy: widget.focus_policy(),
+            tab_index: widget.tab_index(),
+        });
+        widget.visit_all_children(&mut |child| collect(child, states));
+    }
+    let mut states = Vec::new();
+    collect(widget, &mut states);
+    states
+}
+
+pub(super) fn with_child_mut<F, R>(widget: &mut dyn Widget, child_id: WidgetId, f: F) -> Option<R>
+where
+    F: FnOnce(&mut dyn Widget) -> R,
+{
+    let mut callback = Some(f);
+    let mut result = None;
+    widget.visit_children_mut(&mut |child| {
+        if result.is_none()
+            && child.id() == child_id
+            && let Some(callback) = callback.take()
+        {
+            result = Some(callback(child));
+        }
+    });
+    result
+}
+
+pub(super) fn with_all_child<F, R>(widget: &dyn Widget, child_id: WidgetId, f: F) -> Option<R>
+where
+    F: FnOnce(&dyn Widget) -> R,
+{
+    let mut callback = Some(f);
+    let mut result = None;
+    widget.visit_all_children(&mut |child| {
+        if result.is_none()
+            && child.id() == child_id
+            && let Some(callback) = callback.take()
+        {
+            result = Some(callback(child));
+        }
+    });
+    result
+}
+
+pub(super) fn with_all_child_mut<F, R>(
+    widget: &mut dyn Widget,
+    child_id: WidgetId,
+    f: F,
+) -> Option<R>
+where
+    F: FnOnce(&mut dyn Widget) -> R,
+{
+    let mut callback = Some(f);
+    let mut result = None;
+    widget.visit_all_children_mut(&mut |child| {
+        if result.is_none()
+            && child.id() == child_id
+            && let Some(callback) = callback.take()
+        {
+            result = Some(callback(child));
+        }
+    });
+    result
+}
+
+pub(super) fn hit_test_path(widget: &dyn Widget, position: Vec2) -> Option<Vec<WidgetId>> {
+    hit_test_path_with_translation(widget, position, Vec2::ZERO)
+}
+
+pub(super) fn hit_test_path_with_translation(
+    widget: &dyn Widget,
+    position: Vec2,
+    translation: Vec2,
+) -> Option<Vec<WidgetId>> {
+    let state = widget.widget_state();
+    let local_position = position - translation;
+    if !state.accepts_pointer() || !rect_contains(state.bounds, local_position) {
+        return None;
+    }
+    if widget.captures_pointer_before_children(local_position) {
+        return Some(vec![widget.id()]);
+    }
+
+    let mut child_path = None;
+    if widget
+        .hit_test_children_clip()
+        .is_none_or(|clip| rect_contains(clip, local_position))
+    {
+        let child_translation = translation + widget.children_translation();
+        widget.visit_children(&mut |child| {
+            if let Some(mut path) =
+                hit_test_path_with_translation(child, position, child_translation)
+            {
+                path.insert(0, widget.id());
+                // Children are visited in paint order, so the last hit is topmost.
+                child_path = Some(path);
+            }
+        });
+    }
+    if child_path.is_some() {
+        return child_path;
+    }
+
+    Some(vec![widget.id()])
+}

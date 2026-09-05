@@ -351,3 +351,6 @@ cargo test -p cell_eui_console
 
 `LogView::apply_style_patch(LogViewStylePatch)` 只覆盖指定字段，未覆盖的颜色继续跟随主题。
 声明式 LogView 的尺寸属性使用同一字段覆盖路径；`style_mut` 仍表示显式接管完整样式。
+
+Workbench 的私有实现按布局与 splitter、工具视图拖放、chrome 同步及测试分离，
+`Workbench` 的公共 API 和应用业务边界保持统一。

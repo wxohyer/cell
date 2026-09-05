@@ -133,3 +133,7 @@ fallback、Cell 内置 fallback 的顺序解析。公开注册 API 返回 `FontL
 EUI 只负责 ui 开发，是 UI 界面库，为其他项目交互界面提供服务。
 
 文本命中、光标、选择和输入法位置的共享几何见 [文本编辑与排版几何](text-editing.md)。
+
+Scene 的私有模块按索引与查找、焦点、事件路由、图层合成和语义/剪贴板协议分离；
+`UiScene` 仍是统一入口。声明式 builder 内部分离 registry、builtin factories、bindings
+和 style adapters，原注册、构建和绑定 API 继续由同一入口导出。

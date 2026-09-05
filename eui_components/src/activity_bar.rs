@@ -59,7 +59,9 @@ impl ActivityIcon {
                 }
                 layout.bounds =
                     Rect::from_min_max(layout.bounds.min + offset, layout.bounds.max + offset);
-                renderer.draw_text_layout(&layout, color);
+                renderer
+                    .draw_text_layout(&layout, color)
+                    .expect("layout created by this renderer");
             }
             Self::Svg(svg) => {
                 let _ = renderer.draw_svg_icon(

@@ -190,7 +190,7 @@ impl Widget for RetainerPanel {
             return;
         }
         let mut cache = self.cache.borrow_mut();
-        let needs_redraw = self.should_redraw(&cache);
+        let needs_redraw = self.should_redraw(&cache) || !renderer.mesh_is_reusable(&cache.mesh);
 
         if needs_redraw {
             let mesh = self.redraw_content(renderer);
@@ -202,7 +202,9 @@ impl Widget for RetainerPanel {
         }
 
         if !cache.mesh.is_empty() {
-            renderer.draw_mesh(&cache.mesh);
+            renderer
+                .draw_mesh(&cache.mesh)
+                .expect("retainer validated before reuse");
         }
     }
 

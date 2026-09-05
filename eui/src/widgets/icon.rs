@@ -251,7 +251,9 @@ impl Widget for Icon {
                 }
                 layout.bounds =
                     Rect::from_min_max(layout.bounds.min + offset, layout.bounds.max + offset);
-                renderer.draw_text_layout(&layout, self.style.color);
+                renderer
+                    .draw_text_layout(&layout, self.style.color)
+                    .expect("layout created by this renderer");
             }
             IconContent::Image => {
                 let Some(handle) = self.image else {

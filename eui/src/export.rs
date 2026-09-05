@@ -273,7 +273,11 @@ fn extract_owned_mesh(
     span: &CapturedWidgetSpan,
     children: &[&CapturedWidgetSpan],
 ) -> UiMesh {
-    let mut output = UiMesh::default();
+    let mut output = UiMesh {
+        font_mapping: mesh.font_mapping,
+        image_mapping: mesh.image_mapping,
+        ..UiMesh::default()
+    };
     let mut vertices = HashMap::<u32, u32>::new();
     for face_start in (span.index_start..span.index_end).step_by(3) {
         if children

@@ -563,6 +563,7 @@ impl UiScene {
 
     /// 运行一次布局，并返回最终合成好的 Mesh
     pub fn render(&mut self, size: Vec2) -> SharedUiMesh {
+        self.refresh_resource_dirtiness();
         // 先布局根节点，再根据脏标记决定是否重新遍历整棵树生成 Mesh。
         let size_changed = self
             .last_size
@@ -664,6 +665,7 @@ impl UiScene {
         inputs: Vec<UiInputTransaction>,
         delta_seconds: f32,
     ) -> UiFrame {
+        self.refresh_resource_dirtiness();
         let size_changed = self
             .last_size
             .map(|previous| previous.x != size.x || previous.y != size.y)
@@ -1343,14 +1345,29 @@ impl UiScene {
         frame
     }
 
+    fn refresh_resource_dirtiness(&mut self) {
+        self.dirty |= !crate::renderer::mesh_sampling_current(
+            &self.cached_mesh,
+            self.font.borrow().texture_version(),
+            Some(self.images.borrow().texture_version()),
+        );
+    }
+
     fn render_after_layout(&mut self) -> SharedUiMesh {
+        self.refresh_resource_dirtiness();
         if !self.dirty {
             self.last_base_mesh_reused = true;
             return Arc::clone(&self.cached_mesh);
         }
 
         let portal_owners = portal_owners(&self.overlays).collect::<HashSet<_>>();
-        let base_dirty = self.cached_base_checkpoint.is_none()
+        let base_dirty = crate::renderer::validate_mesh(
+            &self.cached_mesh,
+            self.font.borrow().texture_version(),
+            Some(self.images.borrow().texture_version()),
+        )
+        .is_err()
+            || self.cached_base_checkpoint.is_none()
             || portal_owners != self.cached_portal_owners
             || tree_invalidation_excluding(self.root.as_ref(), &portal_owners).needs_paint();
         self.last_base_mesh_reused = !base_dirty;
@@ -1381,9 +1398,21 @@ impl UiScene {
                 render_overlay_entry(self.root.as_ref(), entry, &mut renderer);
             }
             let overlay_mesh = renderer.into_mesh();
+            crate::renderer::rebase_mesh(
+                Arc::make_mut(&mut self.cached_mesh),
+                font.texture_version(),
+                Some(images.texture_version()),
+            )
+            .expect("base mesh was validated before composition");
             Arc::make_mut(&mut self.cached_mesh).append(&overlay_mesh);
         }
 
+        crate::renderer::rebase_mesh(
+            Arc::make_mut(&mut self.cached_mesh),
+            font.texture_version(),
+            Some(images.texture_version()),
+        )
+        .expect("base mesh was validated before composition");
         self.root.mark_clean();
         self.cached_portal_owners = portal_owners;
         self.dirty = false;

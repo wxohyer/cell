@@ -16,6 +16,16 @@ pub struct TextureVersion {
     pub dimensions: (u32, u32),
 }
 
+impl TextureVersion {
+    pub fn mapping(self) -> math::TextureMapping {
+        math::TextureMapping {
+            identity: self.identity.as_u128(),
+            content_epoch: self.content_epoch,
+            dimensions: self.dimensions,
+        }
+    }
+}
+
 pub(crate) struct TextureState {
     version: TextureVersion,
     dirty: Option<TextureDirtyRegion>,

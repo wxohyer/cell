@@ -67,7 +67,7 @@ pub use input::{UiInputFrame, UiModifiers};
 /// UI 交互缓动的公共类型。
 pub use motion::{InteractionMotion, MotionTheme, OverlayMotion, TransitionSpec};
 /// 渲染器与描边样式。
-pub use renderer::{Renderer, StrokeStyle};
+pub use renderer::{Renderer, StaleMeshError, StrokeStyle};
 /// UI 运行时入口。
 pub use runtime::UiRuntime;
 /// 样式系统中的常用别名。

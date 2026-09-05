@@ -778,7 +778,9 @@ impl Widget for TextInput {
         if visual_text.is_empty() {
             if let Some(placeholder) = self.placeholder.as_deref() {
                 let layout = self.layout_text_at_field(renderer, placeholder, available_width);
-                renderer.draw_text_layout(&layout, placeholder_color);
+                renderer
+                    .draw_text_layout(&layout, placeholder_color)
+                    .expect("layout created by this renderer");
             }
         } else {
             let layout = self.layout_text_at_field(renderer, visual_text, available_width);
@@ -806,7 +808,9 @@ impl Widget for TextInput {
                     None,
                 );
             }
-            renderer.draw_text_layout(&layout, text_color);
+            renderer
+                .draw_text_layout(&layout, text_color)
+                .expect("layout created by this renderer");
             if !self.preedit.is_empty() {
                 let before =
                     self.layout_text_at_field(renderer, &self.text[..self.cursor], available_width);

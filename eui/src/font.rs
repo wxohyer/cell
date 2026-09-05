@@ -34,6 +34,8 @@ pub struct TextGlyph {
     pub rect: Rect,
     pub uv_min: Vec2,
     pub uv_max: Vec2,
+    key: GlyphKey,
+    logical_px: f32,
 }
 
 /// 一整段文本的布局结果，用于一次性提交到 MeshBuilder
@@ -41,6 +43,7 @@ pub struct TextGlyph {
 pub struct TextLayout {
     pub bounds: Rect,
     pub glyphs: Vec<TextGlyph>,
+    version: TextureVersion,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -329,6 +332,7 @@ impl FontAtlas {
             return TextLayout {
                 bounds: Rect::from_min_max(origin, origin),
                 glyphs: Vec::new(),
+                version: self.texture_version(),
             };
         }
 
@@ -405,6 +409,8 @@ impl FontAtlas {
                 rect,
                 uv_min: info.uv_min,
                 uv_max: info.uv_max,
+                key,
+                logical_px: glyph.key.px / scale_factor,
             });
         }
 
@@ -412,6 +418,7 @@ impl FontAtlas {
             return TextLayout {
                 bounds: Rect::from_min_max(origin, origin),
                 glyphs: glyph_quads,
+                version: self.texture_version(),
             };
         }
 
@@ -424,12 +431,74 @@ impl FontAtlas {
         let cached = TextLayout {
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::new(logical_width, logical_height)),
             glyphs: glyph_quads,
+            version: self.texture_version(),
         };
         if self.text_layouts.len() >= TEXT_LAYOUT_CACHE_CAPACITY {
             self.text_layouts.clear();
         }
         self.text_layouts.insert(key, cached.clone());
         translate_text_layout(&cached, origin)
+    }
+
+    /// Resolve retained layouts into pixel sampling coordinates. Geometry can
+    /// be translated by callers without losing raster provenance. After a reset
+    /// regenerate the referenced glyphs at the current device scale.
+    pub(crate) fn layout_pixel_uvs(
+        &mut self,
+        layout: &TextLayout,
+    ) -> Result<Vec<(Vec2, Vec2)>, crate::renderer::StaleMeshError> {
+        if layout.version.identity != self.texture_version().identity {
+            return Err(crate::renderer::StaleMeshError::FontAtlas);
+        }
+        if layout.version.content_epoch == self.texture_version().content_epoch {
+            let (w, h) = layout.version.dimensions;
+            let size = Vec2::new(w as f32, h as f32);
+            return Ok(layout
+                .glyphs
+                .iter()
+                .map(|glyph| {
+                    (
+                        Vec2::new(glyph.uv_min.x * size.x, glyph.uv_min.y * size.y),
+                        Vec2::new(glyph.uv_max.x * size.x, glyph.uv_max.y * size.y),
+                    )
+                })
+                .collect());
+        }
+        let keys: Vec<_> = layout
+            .glyphs
+            .iter()
+            .map(|glyph| {
+                let px = glyph.logical_px * self.scale_factor;
+                (
+                    GlyphKey {
+                        px_key: (px * 64.0).round() as u16,
+                        ..glyph.key
+                    },
+                    px,
+                )
+            })
+            .collect();
+        for (key, px) in &keys {
+            if !self.glyphs.contains_key(key) {
+                let font = self
+                    .manager
+                    .font(FontId(key.font_id))
+                    .ok_or(crate::renderer::StaleMeshError::FontAtlas)?;
+                let (metrics, bitmap) = font.rasterize_indexed(key.glyph_index as u16, *px);
+                self.insert_glyph(*key, &metrics, &bitmap);
+            }
+        }
+        let size = Vec2::new(self.width as f32, self.height as f32);
+        Ok(keys
+            .iter()
+            .map(|(key, _)| {
+                let glyph = &self.glyphs[key];
+                (
+                    Vec2::new(glyph.uv_min.x * size.x, glyph.uv_min.y * size.y),
+                    Vec2::new(glyph.uv_max.x * size.x, glyph.uv_max.y * size.y),
+                )
+            })
+            .collect())
     }
 
     /// 返回贴图尺寸，供渲染管线创建/resize 纹理使用
@@ -626,6 +695,7 @@ fn translate_text_layout(layout: &TextLayout, origin: Vec2) -> TextLayout {
         return layout.clone();
     }
     TextLayout {
+        version: layout.version,
         bounds: Rect::from_min_max(layout.bounds.min + origin, layout.bounds.max + origin),
         glyphs: layout
             .glyphs
@@ -634,6 +704,8 @@ fn translate_text_layout(layout: &TextLayout, origin: Vec2) -> TextLayout {
                 rect: Rect::from_min_max(glyph.rect.min + origin, glyph.rect.max + origin),
                 uv_min: glyph.uv_min,
                 uv_max: glyph.uv_max,
+                key: glyph.key,
+                logical_px: glyph.logical_px,
             })
             .collect(),
     }

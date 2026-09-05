@@ -77,6 +77,8 @@ impl ProjectResourceState {
     }
 
     pub fn validate(&self) -> Result<(), ProjectResourceOperationError> {
+        db::validate_catalog(&self.catalog)
+            .map_err(|error| ProjectResourceOperationError::Invariant(error.to_string()))?;
         let mut paths = BTreeSet::new();
         for asset in self.catalog.assets.values() {
             if !paths.insert(asset.path.clone()) {

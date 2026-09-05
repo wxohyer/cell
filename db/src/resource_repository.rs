@@ -433,7 +433,9 @@ fn blob_path(blob: BlobId) -> Result<VirtualPath, StorageError> {
     )
 }
 
-fn validate_catalog(catalog: &ResourceCatalog) -> Result<(), ResourceError> {
+/// Checks the same catalog invariants used when reopening a repository.
+/// Callers preparing a transaction must validate its candidate before publishing.
+pub fn validate_catalog(catalog: &ResourceCatalog) -> Result<(), ResourceError> {
     if catalog.schema_version != CATALOG_SCHEMA_VERSION {
         return Err(ResourceError::UnsupportedSchema {
             expected: CATALOG_SCHEMA_VERSION,

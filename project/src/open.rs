@@ -163,6 +163,13 @@ fn desktop_port_error(
         ),
         DesktopProjectCommandError::ResourceSession(error) => {
             let code = match &error {
+                ProjectResourceSessionError::Command(error) => {
+                    return ProjectSessionPortError::from_command(
+                        operation,
+                        error.code,
+                        error.message.clone(),
+                    );
+                }
                 ProjectResourceSessionError::Storage(_) => {
                     ProjectSessionErrorCode::StorageUnavailable
                 }
@@ -510,6 +517,17 @@ impl DesktopProjectSession {
     }
 
     pub fn reload_external_changes(&self) -> Result<(), DesktopProjectCommandError> {
+        let pending = self.poll_external_changes()?;
+        let paths = match &pending {
+            ProjectExternalChangeState::Unchanged => &[][..],
+            ProjectExternalChangeState::ReloadAvailable { paths }
+            | ProjectExternalChangeState::Conflict { paths } => paths.as_slice(),
+        };
+        // Reloading session metadata does not import external author bytes.
+        // Keep the watcher/write gate armed until those bytes are reconciled.
+        if paths.iter().any(|path| path.starts_with("Content/")) {
+            return Err(DesktopProjectCommandError::ExternalChangesPending(pending));
+        }
         let resource = self
             .resource
             .as_ref()

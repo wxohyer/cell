@@ -195,7 +195,15 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
     }
     let mut staging = ProjectStaging::with_system_ids(BorrowedStorage(storage));
     let prepared = staging.prepare(plan).await?;
-    staging.publish(prepared).await?;
+    // A durable manifest now exists. Even a read/validation failure must prevent
+    // later commits until recovery has classified this transaction.
+    staging
+        .publish(prepared)
+        .await
+        .map_err(|error| ProjectCommitError::PublishIncomplete {
+            id: prepared.id,
+            message: error.to_string(),
+        })?;
     Ok(prepared.id)
 }
 
@@ -401,7 +409,14 @@ where
             phase: ProjectCommitPhase::Prepared,
             mutations,
         };
-        self.write_manifest(&manifest).await?;
+        // Atomic replacement can report a flush error after the manifest became
+        // visible. Treat that uncertainty as requiring recovery, not a clean abort.
+        self.write_manifest(&manifest).await.map_err(|error| {
+            ProjectCommitError::PublishIncomplete {
+                id,
+                message: error.to_string(),
+            }
+        })?;
         Ok(PreparedProjectCommit { id })
     }
 

@@ -126,6 +126,13 @@ fn web_port_error(operation: &'static str, error: WebProjectError) -> ProjectSes
         | WebProjectError::ResourceOperation(_)
         | WebProjectError::Permission(_) => ProjectSessionErrorCode::Internal,
         WebProjectError::ResourceSession(error) => match error {
+            ProjectResourceSessionError::Command(error) => {
+                return ProjectSessionPortError::from_command(
+                    operation,
+                    error.code,
+                    error.message.clone(),
+                );
+            }
             ProjectResourceSessionError::Storage(_) => ProjectSessionErrorCode::StorageUnavailable,
             ProjectResourceSessionError::DirtyExternalReload => {
                 ProjectSessionErrorCode::ExternalConflict

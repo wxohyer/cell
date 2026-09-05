@@ -187,13 +187,27 @@ where
         &mut self,
         policies: cell_permission::PolicySet,
     ) -> Result<(), ProjectResourceSessionError> {
+        if self.recovery_required || self.access_mode != ProjectAccessMode::Writable {
+            return Err(ProjectResourceSessionError::Command(
+                ProjectCommandError::new(
+                    if self.recovery_required {
+                        ProjectErrorCode::RecoveryRequired
+                    } else {
+                        ProjectErrorCode::PermissionDenied
+                    },
+                    "policy update requires a healthy writable session",
+                ),
+            ));
+        }
         if self.state.catalog.policies == policies {
             return Ok(());
         }
         let mut candidate = self.state.clone();
         candidate.catalog.policies = policies;
-        initialize_resource_state(&self.storage, self.revision, &candidate).await?;
+        let next_revision = self.next_revision()?;
+        self.persist_candidate(next_revision, &candidate).await?;
         self.state = candidate;
+        self.revision = next_revision;
         Ok(())
     }
 
@@ -457,16 +471,8 @@ where
             },
         );
         candidate.catalog.updated_at = chrono::Utc::now();
-        if let Err(error) = commit_resource_state(
-            &self.storage,
-            self.revision,
-            next_revision,
-            &self.state,
-            &candidate,
-        )
-        .await
-        {
-            return self.failure(request, persistence_error(error.into()));
+        if let Err(error) = self.persist_candidate(next_revision, &candidate).await {
+            return self.failure(request, persistence_error(error));
         }
         self.state = candidate;
         self.ids = ids;
@@ -494,22 +500,9 @@ where
             .execute(&mut candidate_state, change_set)
             .map_err(history_error)?;
         candidate_state.validate().map_err(operation_error)?;
-        if let Err(error) = commit_resource_state(
-            &self.storage,
-            self.revision,
-            next_revision,
-            &self.state,
-            &candidate_state,
-        )
-        .await
-        {
-            self.recovery_required |= matches!(
-                error,
-                crate::ProjectCommitError::PublishIncomplete { .. }
-                    | crate::ProjectCommitError::RecoveryRequired { .. }
-            );
-            return Err(persistence_error(error.into()));
-        }
+        self.persist_candidate(next_revision, &candidate_state)
+            .await
+            .map_err(persistence_error)?;
         self.state = candidate_state;
         self.history = candidate_history;
         self.ids = next_ids;
@@ -543,26 +536,40 @@ where
             ));
         }
         candidate_state.validate().map_err(operation_error)?;
-        if let Err(error) = commit_resource_state(
-            &self.storage,
-            self.revision,
-            next_revision,
-            &self.state,
-            &candidate_state,
-        )
-        .await
-        {
-            self.recovery_required |= matches!(
-                error,
-                crate::ProjectCommitError::PublishIncomplete { .. }
-                    | crate::ProjectCommitError::RecoveryRequired { .. }
-            );
-            return Err(persistence_error(error.into()));
-        }
+        self.persist_candidate(next_revision, &candidate_state)
+            .await
+            .map_err(persistence_error)?;
         self.state = candidate_state;
         self.history = candidate_history;
         self.revision = next_revision;
         Ok((next_revision, changes, self.history_state()))
+    }
+
+    async fn persist_candidate(
+        &mut self,
+        next_revision: ProjectRevision,
+        candidate: &ProjectResourceState,
+    ) -> Result<(), ProjectResourceSessionError> {
+        candidate.validate()?;
+        match commit_resource_state(
+            &self.storage,
+            self.revision,
+            next_revision,
+            &self.state,
+            candidate,
+        )
+        .await
+        {
+            Ok(_) => Ok(()),
+            Err(error) => {
+                self.recovery_required |= matches!(
+                    error,
+                    crate::ProjectCommitError::PublishIncomplete { .. }
+                        | crate::ProjectCommitError::RecoveryRequired { .. }
+                );
+                Err(error.into())
+            }
+        }
     }
 
     fn validate_request(&self, request: &ProjectCommandRequest) -> Result<(), ProjectCommandError> {
@@ -729,6 +736,8 @@ fn persistence_error(error: ProjectResourceSessionError) -> ProjectCommandError 
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProjectResourceSessionError {
+    #[error(transparent)]
+    Command(#[from] ProjectCommandError),
     #[error(transparent)]
     Storage(#[from] cell_storage::StorageError),
     #[error(transparent)]

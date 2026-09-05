@@ -52,6 +52,8 @@ Session State / Content 联合发布和恢复，以及可注入的 HTTP Remote G
 - `DesktopProjectWatcher` / `WebProjectGenerationChannel`：Desktop 检测外部文件变化并区分 clean
   reload 与 dirty conflict；Web Session 使用 BroadcastChannel 传播最新 ProjectRevision，并在提交前拒绝
   已观察到新 generation 的陈旧写入。
+- Checkpoint、策略更新、普通命令及 Undo/Redo 共享发布失败隔离；有持久日志的未知结果阻止新写入。
+  提交候选调用 db 的重开不变量校验。外部 Content 尚未导入时保留告警和写入门禁，不将元数据重载报告为接收成功。
 - 多文件 Import、Explorer 批量 Move/Copy 与 Checkpoint 均保持单一 ChangeSet/独立生命周期。
 
 Desktop 第二个写入者会得到显式 Lease Busy；同进程只读 Session 不会被静默升级。

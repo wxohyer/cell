@@ -241,7 +241,7 @@ fn writable_session_routes_explorer_commands_through_one_history_and_reopens() {
 }
 
 #[test]
-fn external_changes_reload_when_clean_and_conflict_when_local_history_exists() {
+fn external_content_stays_pending_until_resolved_and_conflicts_with_local_history() {
     let (_temporary, root) = project_fixture();
     let session = pollster::block_on(DesktopProjectSession::open(
         &root,
@@ -253,7 +253,14 @@ fn external_changes_reload_when_clean_and_conflict_when_local_history_exists() {
         session.poll_external_changes().unwrap(),
         ProjectExternalChangeState::ReloadAvailable { .. }
     ));
-    session.reload_external_changes().unwrap();
+    assert!(session.reload_external_changes().is_err());
+    assert!(matches!(
+        session.poll_external_changes().unwrap(),
+        ProjectExternalChangeState::ReloadAvailable { .. }
+    ));
+    // An unsupported import cannot be silently acknowledged. Resolve this
+    // synthetic addition externally before exercising the independent dirty gate.
+    std::fs::remove_file(root.join("Content/Documents/external.txt")).unwrap();
     assert_eq!(
         session.poll_external_changes().unwrap(),
         ProjectExternalChangeState::Unchanged

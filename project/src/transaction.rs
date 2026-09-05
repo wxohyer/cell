@@ -378,6 +378,12 @@ pub(crate) fn prepare_resource_change_set<G: IdGenerator>(
             let destination_path = destination_folder(&after, destination)?;
             let mut unique = BTreeSet::new();
             for id in assets {
+                if after.working_copies.get(id).is_some_and(|copy| copy.dirty) {
+                    return Err(ProjectCommandError::new(
+                        ProjectErrorCode::Unsupported,
+                        "copying unsaved content requires the resource lifecycle migration",
+                    ));
+                }
                 if !unique.insert(*id) {
                     return Err(invalid("duplicate asset selection"));
                 }

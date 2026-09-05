@@ -295,8 +295,7 @@ impl Storage for DesktopFsStorage {
             }
             fs::rename(&temporary, &destination)
                 .map_err(|error| StorageError::io("atomic replace", error))?;
-            File::open(parent)
-                .and_then(|directory| directory.sync_all())
+            sync_directory(parent)
                 .map_err(|error| StorageError::io("flush parent directory", error))?;
             Ok(())
         })();
@@ -377,10 +376,20 @@ impl Storage for DesktopFsStorage {
             .mounts
             .get(&scheme)
             .ok_or_else(|| StorageError::Unmounted(scheme.to_string()))?;
-        File::open(&mount.root)
-            .and_then(|directory| directory.sync_all())
-            .map_err(|error| StorageError::io("flush mount", error))
+        sync_directory(&mount.root).map_err(|error| StorageError::io("flush mount", error))
     }
+}
+
+#[cfg(unix)]
+fn sync_directory(path: &Path) -> std::io::Result<()> {
+    File::open(path)?.sync_all()
+}
+
+#[cfg(not(unix))]
+fn sync_directory(_path: &Path) -> std::io::Result<()> {
+    // File data is flushed before replacement. std does not provide a portable
+    // directory flush on Windows; opening a directory as a file fails there.
+    Ok(())
 }
 
 fn process_nonce() -> Result<u64, StorageError> {

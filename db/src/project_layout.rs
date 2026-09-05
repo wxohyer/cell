@@ -303,7 +303,7 @@ impl StagedProjectWorkspace {
             ));
         }
         sync_workspace(&self.staged_layout)?;
-        if let Err(error) = fs::rename(self.directory.path(), self.destination.root()) {
+        if let Err(error) = publish_directory(self.directory.path(), self.destination.root()) {
             if self.destination.root().exists() {
                 return Err(ProjectLayoutError::AlreadyExists(
                     self.destination.root().to_owned(),
@@ -317,6 +317,51 @@ impl StagedProjectWorkspace {
             manifest: self.manifest,
         })
     }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn publish_directory(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+    let from = CString::new(from.as_os_str().as_bytes())?;
+    let to = CString::new(to.as_os_str().as_bytes())?;
+    // Both APIs atomically refuse an existing destination, including an empty
+    // directory created after validation by a concurrent creator.
+    #[cfg(target_os = "macos")]
+    let result = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
+    #[cfg(target_os = "linux")]
+    let result = unsafe {
+        libc::renameat2(
+            libc::AT_FDCWD,
+            from.as_ptr(),
+            libc::AT_FDCWD,
+            to.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+#[cfg(windows)]
+fn publish_directory(from: &Path, to: &Path) -> std::io::Result<()> {
+    // Windows directory rename refuses an existing destination.
+    fs::rename(from, to)
+}
+
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "linux",
+    windows,
+    target_arch = "wasm32"
+)))]
+fn publish_directory(_from: &Path, _to: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "atomic directory publication is unavailable on this platform",
+    ))
 }
 
 #[derive(Debug, Error)]

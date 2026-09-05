@@ -19,6 +19,10 @@
 同时实现该异步契约，仍保留同步 `Storage` 便捷 API。纯 `WebStorage` 的范围读取仍会先读取完整
 IndexedDB 值；项目会话使用 `WebHybridStorage`，在 OPFS 镜像通过 stamp 校验时执行真实范围读取。
 
+Desktop 临时文件使用进程随机 nonce 和全局序号，`create_new` 碰撞有限重试，多 Storage 实例
+不会共享临时文件。文件内容在替换前刷盘；Unix 还刷新父目录，Windows 不声称具有同等目录刷盘
+保证，因为标准库未提供可移植的目录 flush。
+
 ```rust
 use cell_storage::{MemoryStorage, OperationContext, Storage, VirtualPath};
 

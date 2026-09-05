@@ -497,23 +497,66 @@ fn convert_legacy(
     }
     value["catalog"]["retired_assets"] = retired.into();
     let mut state: ProjectResourceState = serde_json::from_value(value)?;
-    // Old duplicate assets could point to a revision owned by the source. Preserve the
-    // original history and create a new owned baseline, without changing the source.
-    for asset in state.catalog.assets.values_mut() {
-        if let Some(revision) = asset.current_revision {
-            let source = state
+    // Every explicit (owner, revision) reference must have an owned baseline, including
+    // retired identities and historical checkpoints. Keep the original source history intact.
+    let mut references: BTreeSet<_> = state
+        .catalog
+        .assets
+        .values()
+        .chain(state.catalog.retired_assets.values())
+        .filter_map(|asset| asset.current_revision.map(|revision| (asset.id, revision)))
+        .collect();
+    references.extend(state.catalog.checkpoints.values().flat_map(|checkpoint| {
+        checkpoint
+            .revisions
+            .iter()
+            .map(|(asset, revision)| (*asset, *revision))
+    }));
+    let mut mapping = BTreeMap::new();
+    for (asset, revision) in references {
+        if !state.catalog.assets.contains_key(&asset)
+            && !state.catalog.retired_assets.contains_key(&asset)
+        {
+            return Err(conflict(
+                "legacy revision reference has no preserved asset identity",
+            ));
+        }
+        let source = state
+            .catalog
+            .revisions
+            .get(&revision)
+            .ok_or_else(|| conflict("legacy referenced revision missing"))?;
+        if source.asset_id != asset {
+            let mut owned = source.clone();
+            owned.id = cell_id::NamespacedIdGenerator::new(*asset.as_raw())
+                .derive(format!("legacy/v2/owned-revision/{revision}"));
+            owned.asset_id = asset;
+            owned.parent = None;
+            if state
                 .catalog
                 .revisions
-                .get(&revision)
-                .ok_or_else(|| conflict("legacy current revision missing"))?;
-            if source.asset_id != asset.id {
-                let mut clone = source.clone();
-                clone.id = SystemIdGenerator.generate();
-                clone.asset_id = asset.id;
-                clone.parent = None;
-                asset.current_revision = Some(clone.id);
-                state.catalog.revisions.insert(clone.id, clone);
+                .get(&owned.id)
+                .is_some_and(|existing| existing != &owned)
+            {
+                return Err(conflict("legacy owned revision identity collision"));
             }
+            mapping.insert((asset, revision), owned.id);
+            state.catalog.revisions.insert(owned.id, owned);
+        }
+    }
+    for asset in state
+        .catalog
+        .assets
+        .values_mut()
+        .chain(state.catalog.retired_assets.values_mut())
+    {
+        if let Some(revision) = asset.current_revision {
+            asset.current_revision = Some(*mapping.get(&(asset.id, revision)).unwrap_or(&revision));
+        }
+    }
+    for checkpoint in state.catalog.checkpoints.values_mut() {
+        for (asset, revision) in &mut checkpoint.revisions {
+            *revision = *mapping.get(&(*asset, *revision)).unwrap_or(revision);
         }
     }
     let removed: Vec<_> = state
@@ -963,6 +1006,87 @@ mod tests {
         assert!(upgraded.catalog.retired_assets.contains_key(&asset));
         assert!(upgraded.catalog.revisions.contains_key(&revision));
         assert!(upgraded.catalog.checkpoints.contains_key(&checkpoint));
+    }
+    #[test]
+    fn legacy_foreign_checkpoint_and_retired_baselines_share_stable_owned_mapping() {
+        let mut ids = SequenceIdGenerator::new(40_000);
+        let mut state = legacy_state();
+        let source = ids.generate::<AssetId>();
+        let copy = ids.generate::<AssetId>();
+        let revision = ids.generate::<db::AssetRevisionId>();
+        let checkpoint = ids.generate::<db::ProjectCheckpointId>();
+        let author = ids.generate();
+        let now = chrono::Utc::now();
+        let original = db::AssetRecord {
+            id: source,
+            kind: db::AssetKind::Binary,
+            path: AssetPath::new("source.bin").unwrap(),
+            display_name: "source".into(),
+            tags: Default::default(),
+            current_revision: Some(revision),
+            created_at: now,
+            updated_at: now,
+        };
+        state.catalog.assets.insert(source, original.clone());
+        let mut duplicate = original;
+        duplicate.id = copy;
+        duplicate.path = AssetPath::new("copy.bin").unwrap();
+        state.catalog.retired_assets.insert(copy, duplicate);
+        state.catalog.revisions.insert(
+            revision,
+            db::AssetRevision {
+                id: revision,
+                asset_id: source,
+                parent: None,
+                author,
+                created_at: now,
+                message: "preserved".into(),
+                blobs: vec![],
+            },
+        );
+        state.catalog.checkpoints.insert(
+            checkpoint,
+            db::ProjectCheckpoint {
+                id: checkpoint,
+                author,
+                created_at: now,
+                message: "copies".into(),
+                revisions: [(source, revision), (copy, revision)].into(),
+            },
+        );
+        let mut value = serde_json::to_value(state).unwrap();
+        value["catalog"]["schema_version"] = 1.into();
+        let files = BTreeMap::from([
+            (
+                CATALOG.into(),
+                serde_json::to_vec(&value["catalog"]).unwrap(),
+            ),
+            (
+                RESOURCE_STATE_PATH.into(),
+                serde_json::to_vec(
+                    &serde_json::json!({"schema_version":1,"revision":5,"state":value}),
+                )
+                .unwrap(),
+            ),
+        ]);
+        let (_, first) = convert_legacy(&files).unwrap();
+        let (_, second) = convert_legacy(&files).unwrap();
+        first.validate().unwrap();
+        assert_eq!(first, second);
+        let owned = first.catalog.retired_assets[&copy]
+            .current_revision
+            .unwrap();
+        assert_ne!(owned, revision);
+        assert_eq!(first.catalog.revisions[&owned].asset_id, copy);
+        assert_eq!(
+            first.catalog.checkpoints[&checkpoint].revisions[&copy],
+            owned
+        );
+        assert_eq!(
+            first.catalog.checkpoints[&checkpoint].revisions[&source],
+            revision
+        );
+        assert_eq!(first.catalog.revisions[&revision].asset_id, source);
     }
     #[test]
     fn legacy_staging_rejects_all_mutating_entrypoints_on_managed_project() {

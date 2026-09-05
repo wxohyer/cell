@@ -122,3 +122,14 @@
   这些测试也发现 Checkpoint 时间戳阻止资源 Undo，已移除其并发令牌作用，历史发布刷新时间。
 - `cargo test --locked -p cell_project -p scene_editor` 96 项通过；两包严格 Clippy、wasm32
   检查通过。此批没有重复宣称整库或浏览器运行已验证新复制入口；相关综合验证归 I7。
+
+## I2 资产授权（S5）
+
+- Q01 已通过公开 ProjectResourceSession 入口复现：项目 rename Allow 加资产 rename Deny，
+  修复前仍 Applied。ChangeSet 现携带作用域要求，prepare/execute/Undo/Redo 按当前策略检查；
+  复制在读取源正文前检查 asset.view，Checkpoint 检查全部已保存资产可见性。
+- 项目布局操作与资产权限均检查；领域编辑/保存允许仅获得特定资产授权的主体工作。
+  撤销创建按 delete，重做退休身份按 restore；拒绝路径不改变 Head、内存状态或历史游标。
+- 新增 5 项公开入口回归覆盖项目 Allow/资产 Deny、批量预览与执行、策略变更后的历史操作、
+  复制读取和资产级编辑/保存与 Checkpoint。对外查询权限仍在 A3，未将可信宿主快照标为公共授权 API。
+- project/UI/Blueprint/Scene 共 134 项测试通过，四包严格 Clippy 与 wasm32 检查通过。

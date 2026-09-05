@@ -25,6 +25,8 @@ pub struct ProjectChangeSet {
     reverse_changes: Vec<ProjectChange>,
     capability: String,
     new_objects: Arc<BTreeMap<db::BlobId, Vec<u8>>>,
+    forward_requirements: Vec<crate::AuthorizationRequirement>,
+    reverse_requirements: Vec<crate::AuthorizationRequirement>,
 }
 
 impl ProjectChangeSet {
@@ -187,6 +189,19 @@ impl ProjectChangeSet {
             }
         }
 
+        let capability: String = capability.into();
+        let forward_requirements = crate::authorization::requirements(
+            &before.catalog,
+            operations.operations(),
+            &capability,
+            false,
+        );
+        let reverse_requirements = crate::authorization::requirements(
+            &after.catalog,
+            operations.operations(),
+            &capability,
+            true,
+        );
         let affected_assets = dependency_impact.affected_assets.clone();
         Self {
             id,
@@ -197,9 +212,56 @@ impl ProjectChangeSet {
             operations,
             forward_changes,
             reverse_changes,
-            capability: capability.into(),
+            capability,
+            forward_requirements,
+            reverse_requirements,
             new_objects: Arc::new(BTreeMap::new()),
         }
+    }
+
+    pub fn authorization_requirements(&self, reverse: bool) -> &[crate::AuthorizationRequirement] {
+        if reverse {
+            &self.reverse_requirements
+        } else {
+            &self.forward_requirements
+        }
+    }
+    pub(crate) fn requirements_for_history(
+        &self,
+        catalog: &db::ResourceCatalog,
+        reverse: bool,
+    ) -> Vec<crate::AuthorizationRequirement> {
+        let capability = if !reverse
+            && matches!(
+                self.capability.as_str(),
+                "project.resource.create"
+                    | "project.resource.import"
+                    | "project.resource.duplicate"
+            ) {
+            "project.resource.restore"
+        } else {
+            &self.capability
+        };
+        crate::authorization::requirements(
+            catalog,
+            self.operations.operations(),
+            capability,
+            reverse,
+        )
+    }
+    pub(crate) fn with_source_reads(
+        mut self,
+        catalog: &db::ResourceCatalog,
+        sources: impl IntoIterator<Item = AssetId>,
+    ) -> Self {
+        self.forward_requirements.extend(
+            sources
+                .into_iter()
+                .map(|asset| crate::AuthorizationRequirement::asset(catalog, "asset.view", asset)),
+        );
+        self.forward_requirements.sort();
+        self.forward_requirements.dedup();
+        self
     }
 
     pub(crate) fn with_new_objects(mut self, objects: BTreeMap<db::BlobId, Vec<u8>>) -> Self {
@@ -267,6 +329,16 @@ impl ReversibleOperation<ProjectResourceState> for ProjectChangeSet {
             + self.new_objects.values().map(Vec::len).sum::<usize>()
             + self.affected_assets.len() * std::mem::size_of::<AssetId>()
             + self.capability.len()
+            + self
+                .forward_requirements
+                .iter()
+                .chain(&self.reverse_requirements)
+                .map(|requirement| {
+                    requirement.capability.as_str().len()
+                        + requirement.scope.to_string().len()
+                        + std::mem::size_of::<crate::AuthorizationRequirement>()
+                })
+                .sum::<usize>()
     }
 
     fn merge_key(&self) -> Option<&str> {

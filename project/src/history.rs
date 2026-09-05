@@ -240,7 +240,7 @@ where
         }
         let mut ids = self.ids.clone();
         let prepared = self.prepare_change_set(request, &mut ids).await?;
-        self.authorize(&request.principal, prepared.capability())?;
+        self.authorize_change_set(&request.principal, &prepared, false)?;
         Ok(prepared)
     }
 
@@ -260,7 +260,9 @@ where
                     Ok(change_set) => change_set,
                     Err(error) => return self.failure(request, error),
                 };
-                if let Err(error) = self.authorize(&request.principal, change_set.capability()) {
+                if let Err(error) =
+                    self.authorize_change_set(&request.principal, &change_set, false)
+                {
                     return self.failure(request, error);
                 }
                 if request.dry_run {
@@ -286,8 +288,19 @@ where
         ids: &mut G,
     ) -> Result<ProjectChangeSet, ProjectCommandError> {
         match &request.command {
-            ProjectCommand::DuplicateAssets { .. } => {
+            ProjectCommand::DuplicateAssets { assets, .. } => {
                 self.authorize(&request.principal, "project.resource.duplicate")?;
+                self.authorize(&request.principal, "project.resource.create")?;
+                for asset in assets {
+                    self.authorize_requirement(
+                        &request.principal,
+                        &crate::AuthorizationRequirement::asset(
+                            &self.state.catalog,
+                            "asset.view",
+                            *asset,
+                        ),
+                    )?;
+                }
                 crate::copy::prepare_copy(
                     &self.storage,
                     &self.state,
@@ -301,6 +314,14 @@ where
                 asset,
                 request: action,
             } => {
+                self.authorize_requirement(
+                    &request.principal,
+                    &crate::AuthorizationRequirement::asset(
+                        &self.state.catalog,
+                        "project.domain.edit",
+                        *asset,
+                    ),
+                )?;
                 let adapter = self.adapter_for(*asset)?;
                 prepare_domain_change_set(
                     &self.state,
@@ -383,7 +404,7 @@ where
             Ok(change_set) => change_set,
             Err(error) => return self.failure(request, error),
         };
-        if let Err(error) = self.authorize(&request.principal, change_set.capability()) {
+        if let Err(error) = self.authorize_change_set(&request.principal, &change_set, false) {
             return self.failure(request, error);
         }
         if request.dry_run {
@@ -407,7 +428,8 @@ where
                 ProjectCommandError::new(ProjectErrorCode::InvalidRequest, "nothing to undo"),
             );
         };
-        if let Err(error) = self.authorize(&request.principal, change_set.capability()) {
+        if let Err(error) = self.authorize_history_change_set(&request.principal, change_set, true)
+        {
             return self.failure(request, error);
         }
         if request.dry_run {
@@ -427,7 +449,8 @@ where
                 ProjectCommandError::new(ProjectErrorCode::InvalidRequest, "nothing to redo"),
             );
         };
-        if let Err(error) = self.authorize(&request.principal, change_set.capability()) {
+        if let Err(error) = self.authorize_history_change_set(&request.principal, change_set, false)
+        {
             return self.failure(request, error);
         }
         if request.dry_run {
@@ -447,6 +470,20 @@ where
     ) -> ProjectCommandResult {
         if let Err(error) = self.authorize(&request.principal, "project.checkpoint") {
             return self.failure(request, error);
+        }
+        for (asset, record) in &self.state.catalog.assets {
+            if record.current_revision.is_some()
+                && let Err(error) = self.authorize_requirement(
+                    &request.principal,
+                    &crate::AuthorizationRequirement::asset(
+                        &self.state.catalog,
+                        "asset.view",
+                        *asset,
+                    ),
+                )
+            {
+                return self.failure(request, error);
+            }
         }
         if request.dry_run {
             return self.validated(request);
@@ -621,6 +658,56 @@ where
             ));
         }
         Ok(())
+    }
+
+    fn authorize_history_change_set(
+        &self,
+        principal: &PrincipalContext,
+        change_set: &ProjectChangeSet,
+        reverse: bool,
+    ) -> Result<(), ProjectCommandError> {
+        for requirement in change_set.requirements_for_history(&self.state.catalog, reverse) {
+            self.authorize_requirement(principal, &requirement)?;
+        }
+        Ok(())
+    }
+
+    fn authorize_change_set(
+        &self,
+        principal: &PrincipalContext,
+        change_set: &ProjectChangeSet,
+        reverse: bool,
+    ) -> Result<(), ProjectCommandError> {
+        for requirement in change_set.authorization_requirements(reverse) {
+            self.authorize_requirement(principal, requirement)?;
+        }
+        Ok(())
+    }
+    fn authorize_requirement(
+        &self,
+        principal: &PrincipalContext,
+        requirement: &crate::AuthorizationRequirement,
+    ) -> Result<(), ProjectCommandError> {
+        let decision = self
+            .state
+            .catalog
+            .policies
+            .authorize(AuthorizationRequest::new(
+                principal,
+                &requirement.capability,
+                &requirement.scope,
+            ));
+        if decision.is_allowed() {
+            Ok(())
+        } else {
+            Err(ProjectCommandError::new(
+                ProjectErrorCode::PermissionDenied,
+                format!(
+                    "permission denied for {} on {}",
+                    requirement.capability, requirement.scope
+                ),
+            ))
+        }
     }
 
     fn authorize(

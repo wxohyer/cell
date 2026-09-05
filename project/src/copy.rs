@@ -255,6 +255,7 @@ pub(crate) async fn prepare_copy<S: AsyncStorage>(
             blocking_dependents: Vec::new(),
         },
     )
+    .with_source_reads(&state.catalog, selected)
     .with_new_objects(new_objects))
 }
 fn adapter_for<'a>(

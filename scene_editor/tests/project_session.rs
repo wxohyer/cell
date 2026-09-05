@@ -72,6 +72,10 @@ impl Fixture {
             "project.domain.commit",
             "project.resource.rename",
             "project.resource.duplicate",
+            "project.resource.create",
+            "project.resource.delete",
+            "project.resource.restore",
+            "asset.view",
             "project.checkpoint",
         ] {
             catalog

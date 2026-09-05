@@ -9,6 +9,7 @@ use cell_storage::{MemoryStorage, Storage};
 use db::{AssetKind, AssetPath, DependencyEdge, HistoryLimits, ProjectId, ResourceCatalog};
 
 const CAPABILITIES: &[&str] = &[
+    "asset.view",
     "project.resource.create",
     "project.resource.rename",
     "project.resource.move",

@@ -129,3 +129,6 @@ pub const PROJECT_SESSION_SCHEMA_VERSION: u32 = 1;
 mod test_support;
 
 mod copy;
+
+mod authorization;
+pub use authorization::AuthorizationRequirement;

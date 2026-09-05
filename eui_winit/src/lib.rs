@@ -359,6 +359,14 @@ fn desktop_window_attributes(spec: &WindowSpec) -> WindowAttributes {
     attributes
 }
 
+// A GPU surface may be temporarily occluded before Cocoa has delivered any
+// visibility event (notably LaunchServices startup). Only real window events
+// may set persistent occlusion; retry at a bounded rate until presentation works.
+fn retry_occluded_surface(scheduler: &mut FrameScheduler) {
+    scheduler.set_frame_policy(FramePolicy::fixed(10));
+    scheduler.set_continuous_redraw(true);
+}
+
 /// Launch an EUI application in the shared native winit/wgpu host.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
@@ -413,7 +421,7 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
                                 SurfaceErrorAction::Reconfigure => state.reconfigure_surface(),
                                 SurfaceErrorAction::SkipFrame => {}
                                 SurfaceErrorAction::PauseUntilVisible => {
-                                    scheduler.set_occluded(true);
+                                    retry_occluded_surface(&mut scheduler)
                                 }
                                 SurfaceErrorAction::Report => {
                                     log::error!("render error: {error:?}");
@@ -569,7 +577,7 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
                                     }
                                     SurfaceErrorAction::SkipFrame => {}
                                     SurfaceErrorAction::PauseUntilVisible => {
-                                        host.scheduler.set_occluded(true);
+                                        retry_occluded_surface(&mut host.scheduler)
                                     }
                                     SurfaceErrorAction::Report => {
                                         log::error!("render error: {error:?}");
@@ -979,7 +987,7 @@ mod web {
                                 SurfaceErrorAction::Reconfigure => state.reconfigure_surface(),
                                 SurfaceErrorAction::SkipFrame => {}
                                 SurfaceErrorAction::PauseUntilVisible => {
-                                    self.scheduler.set_occluded(true);
+                                    retry_occluded_surface(&mut self.scheduler)
                                 }
                                 SurfaceErrorAction::Report => {
                                     log::error!("render error: {error:?}");
@@ -1584,6 +1592,28 @@ fn map_cursor(icon: CursorIcon) -> WinitCursorIcon {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_surface_occlusion_retries_without_fabricating_window_occlusion() {
+        let mut scheduler = FrameScheduler::default();
+        scheduler.set_frame_policy(FramePolicy::Dirty);
+        scheduler.set_continuous_redraw(false);
+        retry_occluded_surface(&mut scheduler);
+        assert!(scheduler.is_active());
+        assert_eq!(scheduler.frame_policy(), FramePolicy::fixed(10));
+        assert!(matches!(
+            scheduler.control_flow(),
+            ControlFlow::WaitUntil(_)
+        ));
+        scheduler.set_occluded(true);
+        retry_occluded_surface(&mut scheduler);
+        assert!(!scheduler.is_active());
+        assert_eq!(scheduler.control_flow(), ControlFlow::Wait);
+        scheduler.set_occluded(false);
+        scheduler.set_frame_policy(FramePolicy::Dirty);
+        scheduler.set_continuous_redraw(false);
+        assert_eq!(scheduler.control_flow(), ControlFlow::Wait);
+    }
 
     #[test]
     fn multi_window_control_flow_uses_the_most_eager_window() {

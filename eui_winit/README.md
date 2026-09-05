@@ -17,6 +17,9 @@ Dirty 模式在输入、Widget 失效或动画期间继续绘制，树恢复干�
 节流。应用可以通过 `eui_control::UiFrameControl` 将这些策略注册成统一的 `ui.frame`
 Control 命令。
 
+GPU 暂时报告 surface 遮挡时，Host 以 10 fps 重试获取首帧，成功后恢复应用帧策略。
+只有真实窗口的遮挡/挂起事件会持续暂停绘制，避免启动时缺少可见性事件导致白屏。
+
 每次 surface 成功提交后，Host 通过 `EuiApplication::observe_host_frame` 提供
 `HostFrameStats`。其中包含相邻重绘间隔、CPU 侧本帧耗时和 EUI Renderer 的真实提交
 计数；它不包含 GPU timestamp，也不代表 GPU 实际执行耗时。

@@ -33,6 +33,20 @@ ClipboardEvent.clipboardData。否则使用浏览器异步 readText/writeText，
 安全上下文或系统剪贴板可用。异步回调仅持有窗口和回执队列的弱引用，关闭窗口后不再
 投递；页面销毁时移除原生事件监听。应用可读取 `UiFrame::clipboard_reports` 显示操作结果。
 
+## 无障碍
+
+macOS 使用 AccessKit 的 NSAccessibility 适配器，在窗口首次显示前绑定 NSView。
+辅助技术首次查询触发完整语义树，后续帧按节点差异提交更新，树内焦点与窗口激活
+分别同步。EUI 逻辑坐标在窗口根节点乘 DPI；平台转换到系统坐标。
+请求进入 [EUI 语义动作事务](../eui/docs/accessibility.md)，按收集时的输入位置保序，
+不直接调用应用业务服务。每个窗口持有独立桥、节点映射和动作队列。
+
+`PlatformCapabilities::accessibility` 的 macOS 值为 `MacOsAx`；当前 Windows/Web/
+其它桌面为 `Unavailable`，只保留平台中立语义树与适配入口。不能把原生桥结果视为
+浏览器或 UI Automation 支持。Dialog 的 Dismiss 在核心协议中可调用，当前 macOS
+桥通过 Escape 或对话框内按钮退出，不映射不存在的 AccessKit Cancel 动作。
+TextRun 当前描述 UTF-8 字符单元，复杂脚本 shaping 与完整原生文本排版另有边界。
+
 ## 标题栏融合
 
 桌面窗口默认使用系统标题栏。需要 VS Code/Codex 风格的工作台窗口可在 `WindowSpec` 上调用

@@ -4,12 +4,13 @@
 //! production, surface lifecycle, DPI conversion, IME placement, cursor state,
 //! and UI atlas synchronization. Applications never receive raw window input.
 
+mod accessibility;
 mod clipboard;
 mod platform;
 
 pub use platform::{
-    AuxiliaryWindowSupport, MenuPresentation, PlatformCapabilities, PlatformKind,
-    TitleBarPresentation,
+    AccessibilitySupport, AuxiliaryWindowSupport, MenuPresentation, PlatformCapabilities,
+    PlatformKind, TitleBarPresentation,
 };
 
 use std::sync::Arc;
@@ -340,6 +341,11 @@ fn desktop_window_attributes(spec: &WindowSpec) -> WindowAttributes {
         .with_title(&spec.title)
         .with_inner_size(LogicalSize::new(spec.initial_size.0, spec.initial_size.1))
         .with_min_inner_size(LogicalSize::new(spec.min_size.0, spec.min_size.1));
+    // AccessKit must attach to the NSView before its first visibility/focus.
+    #[cfg(target_os = "macos")]
+    {
+        attributes = attributes.with_visible(false);
+    }
     if let Some((x, y)) = spec.position {
         attributes = attributes.with_position(LogicalPosition::new(x, y));
     }
@@ -1255,6 +1261,7 @@ struct HostState<'a, U: EuiApplication> {
     #[cfg(not(target_arch = "wasm32"))]
     overlay_title_bar: OverlayTitleBarInteraction,
     clipboard: clipboard::HostClipboard,
+    accessibility: accessibility::HostAccessibility,
 }
 
 impl<'a, U: EuiApplication> HostState<'a, U> {
@@ -1304,6 +1311,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         input.set_pointer_scale_factor(scale);
         app.runtime_mut().scene_mut().reset_clipboard_session();
         let clipboard = clipboard::HostClipboard::new(&window);
+        let accessibility = accessibility::HostAccessibility::new(&window);
         let mut state = Self {
             window,
             bootstrap,
@@ -1321,8 +1329,11 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             #[cfg(not(target_arch = "wasm32"))]
             overlay_title_bar: OverlayTitleBarInteraction::new(title_bar_style),
             clipboard,
+            accessibility,
         };
         state.update_ui(&InputFrame::default());
+        #[cfg(target_os = "macos")]
+        state.window.set_visible(true);
         Ok(state)
     }
 
@@ -1332,8 +1343,11 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
     }
 
     fn collect_input(&mut self, event: &WindowEvent) {
+        self.accessibility
+            .collect_actions(self.app.runtime_mut(), self.input.pending_ui_event_count());
         self.clipboard.collect_commands(&mut self.input);
         self.clipboard.observe_input(event);
+        self.accessibility.observe_input(event);
         #[cfg(not(target_arch = "wasm32"))]
         if self.handle_overlay_title_bar_event(event) {
             return;
@@ -1407,6 +1421,8 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         let delta = (now - self.last_frame_seconds).max(0.0) as f32;
         self.last_frame_seconds = now;
         self.current_frame_interval_ms = f64::from(delta) * 1_000.0;
+        self.accessibility
+            .collect_actions(self.app.runtime_mut(), self.input.pending_ui_event_count());
         self.clipboard.collect_commands(&mut self.input);
         let input = self.input.next_frame_with_delta(delta);
         self.update_ui(&input);
@@ -1452,11 +1468,14 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         }
         let output = self.app.process_frame(frame, self.logical_size);
         self.clipboard.publish(self.app.runtime().scene());
+        self.accessibility
+            .publish(self.app.runtime().scene(), output.mesh_changed);
         // `process_frame` may mutate widgets after `frame.animations_active`
         // was sampled (for example, a command opening a Drawer). Re-read the
         // retained scene before putting a dirty-only host to sleep.
         self.animations_active = animations_active
             || self.clipboard.has_completions()
+            || self.accessibility.needs_frame()
             || self.app.runtime().needs_frame()
             || self.app.needs_continuous_redraw();
         self.renderer.set_debug_mode(self.app.ui_debug_mode());

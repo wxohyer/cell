@@ -1,0 +1,448 @@
+use accesskit::{
+    Action, ActionData, ActionHandler, ActionRequest, ActivationHandler, Node, NodeId, Role,
+    TreeId, TreeInfo, TreeUpdate,
+};
+use accesskit_macos::SubclassingAdapter;
+use eui::{
+    CheckedState, SemanticsAction, SemanticsActionKind, SemanticsActionRequest, SemanticsNode,
+    SemanticsRole, WidgetId,
+};
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc, Mutex, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+use winit::{
+    event::WindowEvent,
+    raw_window_handle::{HasWindowHandle, RawWindowHandle},
+    window::Window,
+};
+
+const ROOT: NodeId = NodeId(0);
+type ActionQueue = Arc<Mutex<Vec<ActionRequest>>>;
+struct Activation {
+    requested: Arc<AtomicBool>,
+    window: Weak<Window>,
+}
+impl ActivationHandler for Activation {
+    fn request_initial_tree(&mut self) -> Option<TreeUpdate> {
+        self.requested.store(true, Ordering::Release);
+        if let Some(window) = self.window.upgrade() {
+            window.request_redraw();
+        }
+        None
+    }
+}
+struct Actions {
+    queue: ActionQueue,
+    window: Weak<Window>,
+}
+impl ActionHandler for Actions {
+    fn do_action(&mut self, request: ActionRequest) {
+        self.queue.lock().unwrap().push(request);
+        if let Some(window) = self.window.upgrade() {
+            window.request_redraw();
+        }
+    }
+}
+
+pub(super) struct MacAccessibility {
+    adapter: SubclassingAdapter,
+    requested: Arc<AtomicBool>,
+    actions: ActionQueue,
+    mapping: NodeMapping,
+    active: bool,
+    previous: HashMap<NodeId, Node>,
+    // The raw NSView passed to AccessKit belongs to this retained window.
+    window: Arc<Window>,
+}
+impl MacAccessibility {
+    pub fn new(window: &Arc<Window>) -> anyhow::Result<Self> {
+        let RawWindowHandle::AppKit(handle) = window.window_handle()?.as_raw() else {
+            anyhow::bail!("expected an AppKit window handle");
+        };
+        let requested = Arc::new(AtomicBool::new(false));
+        let actions = ActionQueue::default();
+        let activation = Activation {
+            requested: Arc::clone(&requested),
+            window: Arc::downgrade(window),
+        };
+        let handler = Actions {
+            queue: Arc::clone(&actions),
+            window: Arc::downgrade(window),
+        };
+        // SAFETY: winit supplies a valid NSView on the main thread. It is still
+        // hidden, and this adapter retains its owning Window for its lifetime.
+        let adapter =
+            unsafe { SubclassingAdapter::new(handle.ns_view.as_ptr(), activation, handler) };
+        Ok(Self {
+            adapter,
+            requested,
+            actions,
+            mapping: Default::default(),
+            active: false,
+            previous: HashMap::new(),
+            window: Arc::clone(window),
+        })
+    }
+    pub fn needs_frame(&self) -> bool {
+        self.requested.load(Ordering::Acquire) || !self.actions.lock().unwrap().is_empty()
+    }
+    pub fn observe_input(&mut self, event: &WindowEvent) {
+        if let WindowEvent::Focused(focused) = event
+            && let Some(events) = self.adapter.update_view_focus_state(*focused)
+        {
+            events.raise();
+        }
+    }
+    pub fn collect_actions(&mut self, runtime: &mut eui::UiRuntime, event_count: usize) {
+        for request in std::mem::take(&mut *self.actions.lock().unwrap()) {
+            if let Some(request) = self.mapping.action(request) {
+                runtime.perform_semantics_action_after_input(request, event_count);
+            }
+        }
+    }
+    pub fn publish(&mut self, scene: &eui::UiScene, changed: bool) {
+        let full = self.requested.swap(false, Ordering::AcqRel);
+        self.active |= full;
+        if !self.active || (!full && !changed) {
+            return;
+        }
+        let Some(tree) = scene.semantics_tree() else {
+            return;
+        };
+        let (nodes, focus) =
+            self.mapping
+                .convert(&tree, &self.window.title(), self.window.scale_factor());
+        let updates = nodes
+            .iter()
+            .filter(|(id, node)| full || self.previous.get(id) != Some(node))
+            .map(|(id, node)| (*id, node.clone()))
+            .collect();
+        self.previous = nodes;
+        let mut info = TreeInfo::new(ROOT);
+        info.toolkit_name = Some("Cell EUI".into());
+        info.toolkit_version = Some(env!("CARGO_PKG_VERSION").into());
+        let update = TreeUpdate {
+            nodes: updates,
+            tree: Some(info),
+            tree_id: TreeId::ROOT,
+            focus,
+        };
+        if let Some(events) = self.adapter.update_if_active(|| update) {
+            events.raise();
+        }
+    }
+}
+
+#[derive(Default)]
+struct NodeMapping {
+    ids: HashMap<WidgetId, NodeId>,
+    reverse: HashMap<NodeId, WidgetId>,
+    text_offsets: HashMap<WidgetId, Vec<usize>>,
+    text_runs: HashMap<NodeId, WidgetId>,
+    next: u64,
+}
+impl NodeMapping {
+    fn id(&mut self, widget: WidgetId) -> NodeId {
+        *self.ids.entry(widget).or_insert_with(|| {
+            self.next += 1;
+            let id = NodeId(self.next);
+            self.reverse.insert(id, widget);
+            id
+        })
+    }
+    fn convert(
+        &mut self,
+        tree: &SemanticsNode,
+        title: &str,
+        scale: f64,
+    ) -> (HashMap<NodeId, Node>, NodeId) {
+        self.text_offsets.clear();
+        self.text_runs.clear();
+        let mut nodes = HashMap::new();
+        let mut focus = ROOT;
+        let child = self.node(tree, &mut nodes, &mut focus);
+        let mut root = Node::new(Role::Window);
+        root.set_label(title);
+        root.set_transform(accesskit::Affine::scale(scale));
+        root.set_children(vec![child]);
+        nodes.insert(ROOT, root);
+        (nodes, focus)
+    }
+    fn node(
+        &mut self,
+        source: &SemanticsNode,
+        nodes: &mut HashMap<NodeId, Node>,
+        focus: &mut NodeId,
+    ) -> NodeId {
+        let id = self.id(source.id);
+        let mut node = Node::new(role(source.semantics.role));
+        if let Some(label) = &source.semantics.label {
+            node.set_label(label.clone());
+        }
+        if let Some(description) = &source.semantics.description {
+            node.set_description(description.clone());
+        }
+        if let Some(value) = &source.semantics.value {
+            node.set_value(value.clone());
+        }
+        if !source.enabled {
+            node.set_disabled();
+        }
+        if source.clips_children {
+            node.set_clips_children();
+        }
+        if source.semantics.read_only {
+            node.set_read_only();
+        }
+        if source.semantics.required {
+            node.set_required();
+        }
+        if let Some(value) = source.semantics.expanded {
+            node.set_expanded(value);
+        }
+        if let Some(value) = source.semantics.selected {
+            node.set_selected(value);
+        }
+        if let Some(value) = source.semantics.checked {
+            node.set_toggled(match value {
+                CheckedState::False => accesskit::Toggled::False,
+                CheckedState::True => accesskit::Toggled::True,
+                CheckedState::Mixed => accesskit::Toggled::Mixed,
+            });
+        }
+        node.set_bounds(bounds(source.bounds));
+        for action in &source.semantics.actions {
+            if source.enabled
+                && let Some(action) = platform_action(*action)
+            {
+                node.add_action(action);
+            }
+        }
+        let mut children = source
+            .children
+            .iter()
+            .map(|child| self.node(child, nodes, focus))
+            .collect::<Vec<_>>();
+        if source.semantics.role == SemanticsRole::TextInput
+            && let Some(text) = &source.semantics.value
+        {
+            let run_id = self.id(eui::virtual_semantics_id(source.id, "eui:text-run"));
+            let mut run = Node::new(Role::TextRun);
+            run.set_value(text.clone());
+            run.set_bounds(bounds(source.bounds));
+            run.set_character_lengths(
+                text.chars()
+                    .map(|ch| ch.len_utf8() as u8)
+                    .collect::<Vec<_>>(),
+            );
+            run.set_text_direction(accesskit::TextDirection::LeftToRight);
+            let offsets = text
+                .char_indices()
+                .map(|(index, _)| index)
+                .chain(std::iter::once(text.len()))
+                .collect::<Vec<_>>();
+            if let Some((anchor, caret)) = source.semantics.text_selection {
+                let position = |offset| accesskit::TextPosition {
+                    node: run_id,
+                    character_index: offsets.partition_point(|index| *index < offset),
+                };
+                node.set_text_selection(accesskit::TextSelection {
+                    anchor: position(anchor),
+                    focus: position(caret),
+                });
+            }
+            self.text_offsets.insert(source.id, offsets);
+            self.text_runs.insert(run_id, source.id);
+            nodes.insert(run_id, run);
+            children.push(run_id);
+        }
+        node.set_children(children);
+        if source.focused {
+            *focus = id;
+        }
+        nodes.insert(id, node);
+        id
+    }
+    fn action(&self, request: ActionRequest) -> Option<SemanticsActionRequest> {
+        if request.target_tree != TreeId::ROOT {
+            return None;
+        }
+        let target = *self.reverse.get(&request.target_node)?;
+        let action = match request.action {
+            Action::Focus => SemanticsAction::Focus,
+            Action::Click => SemanticsAction::Activate,
+            Action::Expand => SemanticsAction::Expand,
+            Action::Collapse => SemanticsAction::Collapse,
+            Action::ScrollIntoView => SemanticsAction::ScrollIntoView,
+            Action::SetValue => match request.data? {
+                ActionData::Value(value) => SemanticsAction::SetValue(value.into()),
+                _ => return None,
+            },
+            Action::SetTextSelection => match request.data? {
+                ActionData::SetTextSelection(selection) => {
+                    if self.text_runs.get(&selection.anchor.node) != Some(&target)
+                        || self.text_runs.get(&selection.focus.node) != Some(&target)
+                    {
+                        return None;
+                    }
+                    let offsets = self.text_offsets.get(&target)?;
+                    SemanticsAction::SetTextSelection {
+                        anchor: *offsets.get(selection.anchor.character_index)?,
+                        focus: *offsets.get(selection.focus.character_index)?,
+                    }
+                }
+                _ => return None,
+            },
+            _ => return None,
+        };
+        Some(SemanticsActionRequest { target, action })
+    }
+}
+fn bounds(rect: math::Rect) -> accesskit::Rect {
+    accesskit::Rect {
+        x0: f64::from(rect.min.x),
+        y0: f64::from(rect.min.y),
+        x1: f64::from(rect.max.x),
+        y1: f64::from(rect.max.y),
+    }
+}
+fn platform_action(action: SemanticsActionKind) -> Option<Action> {
+    Some(match action {
+        SemanticsActionKind::Focus => Action::Focus,
+        SemanticsActionKind::Activate => Action::Click,
+        SemanticsActionKind::SetValue => Action::SetValue,
+        SemanticsActionKind::SetTextSelection => Action::SetTextSelection,
+        SemanticsActionKind::Expand => Action::Expand,
+        SemanticsActionKind::Collapse => Action::Collapse,
+        SemanticsActionKind::ScrollIntoView => Action::ScrollIntoView,
+        SemanticsActionKind::Dismiss => return None,
+    })
+}
+fn role(role: SemanticsRole) -> Role {
+    match role {
+        SemanticsRole::Generic => Role::GenericContainer,
+        SemanticsRole::Group => Role::Group,
+        SemanticsRole::Button => Role::Button,
+        SemanticsRole::CheckBox => Role::CheckBox,
+        SemanticsRole::RadioButton => Role::RadioButton,
+        SemanticsRole::Switch => Role::Switch,
+        SemanticsRole::Slider => Role::Slider,
+        SemanticsRole::SpinButton => Role::SpinButton,
+        SemanticsRole::Text => Role::Label,
+        SemanticsRole::TextInput => Role::TextInput,
+        SemanticsRole::ComboBox => Role::ComboBox,
+        SemanticsRole::List => Role::List,
+        SemanticsRole::ListItem => Role::ListItem,
+        SemanticsRole::Tree => Role::Tree,
+        SemanticsRole::TreeItem => Role::TreeItem,
+        SemanticsRole::TabList => Role::TabList,
+        SemanticsRole::Tab => Role::Tab,
+        SemanticsRole::Menu => Role::Menu,
+        SemanticsRole::MenuItem => Role::MenuItem,
+        SemanticsRole::Dialog => Role::Dialog,
+        SemanticsRole::Alert => Role::Alert,
+        SemanticsRole::ProgressIndicator => Role::ProgressIndicator,
+        SemanticsRole::Separator => Role::Splitter,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eui::{Widget, WidgetSemantics};
+    use math::{Rect, Vec2};
+    fn source(id: WidgetId) -> SemanticsNode {
+        SemanticsNode {
+            id,
+            owner: id,
+            enabled: true,
+            focused: true,
+            clips_children: false,
+            bounds: Rect::from_min_max(Vec2::new(10.0, 20.0), Vec2::new(110.0, 60.0)),
+            semantics: WidgetSemantics {
+                role: SemanticsRole::TextInput,
+                value: Some("a中文".into()),
+                text_selection: Some((1, 7)),
+                actions: vec![
+                    SemanticsActionKind::Focus,
+                    SemanticsActionKind::SetValue,
+                    SemanticsActionKind::SetTextSelection,
+                ],
+                ..Default::default()
+            },
+            children: vec![],
+        }
+    }
+    #[test]
+    fn converts_logical_bounds_retina_transform_focus_and_utf8_selection() {
+        let id = eui::TextInput::new().id();
+        let mut mapping = NodeMapping::default();
+        let (nodes, focus) = mapping.convert(&source(id), "Test", 2.0);
+        assert_eq!(focus, mapping.id(id));
+        assert_eq!(
+            nodes[&ROOT].transform(),
+            Some(&accesskit::Affine::scale(2.0))
+        );
+        assert_eq!(
+            nodes[&focus].bounds(),
+            Some(accesskit::Rect::new(10.0, 20.0, 110.0, 60.0))
+        );
+        let selection = *nodes[&focus].text_selection().unwrap();
+        assert_eq!(selection.anchor.character_index, 1);
+        assert_eq!(selection.focus.character_index, 3);
+        let request = mapping
+            .action(ActionRequest {
+                action: Action::SetTextSelection,
+                target_tree: TreeId::ROOT,
+                target_node: focus,
+                data: Some(ActionData::SetTextSelection(selection)),
+            })
+            .unwrap();
+        assert_eq!(
+            request.action,
+            SemanticsAction::SetTextSelection {
+                anchor: 1,
+                focus: 7
+            }
+        );
+        let (same, same_focus) = mapping.convert(&source(id), "Test", 2.0);
+        assert_eq!(same_focus, focus);
+        assert_eq!(same, nodes);
+    }
+    #[test]
+    fn foreign_text_runs_and_unknown_targets_cannot_redirect_selection() {
+        let id = eui::TextInput::new().id();
+        let mut mapping = NodeMapping::default();
+        let (_, target) = mapping.convert(&source(id), "Test", 1.0);
+        let request = ActionRequest {
+            action: Action::SetTextSelection,
+            target_tree: TreeId::ROOT,
+            target_node: target,
+            data: Some(ActionData::SetTextSelection(accesskit::TextSelection {
+                anchor: accesskit::TextPosition {
+                    node: ROOT,
+                    character_index: 0,
+                },
+                focus: accesskit::TextPosition {
+                    node: ROOT,
+                    character_index: 0,
+                },
+            })),
+        };
+        assert!(mapping.action(request).is_none());
+        assert!(
+            mapping
+                .action(ActionRequest {
+                    action: Action::Click,
+                    target_tree: TreeId::ROOT,
+                    target_node: NodeId(99999),
+                    data: None
+                })
+                .is_none()
+        );
+    }
+}

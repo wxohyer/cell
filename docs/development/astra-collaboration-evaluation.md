@@ -1,0 +1,56 @@
+# Astra 仓库协作验收
+
+这是固定仓库任务的公开、可复跑试验。输入冻结在
+[tasks.json](fixtures/astra/tasks.json)，源码基线为 `d1610d8`。
+它衡量在 Cell 约束下定位、修复、验证和整合的过程，不推断模型排名。
+模型选择由宿主记录；生产 Rust 内核没有模型名称或服务依赖。
+
+## 六类固定任务
+
+| 编号 | 任务 | 必须保留的契约 |
+| --- | --- | --- |
+| T1 | 修正文档与 manifest 的冲突 | 不能通过新增编辑器依赖使错误文档成真 |
+| T2 | 修复 Button enabled 属性 | 可逆、幂等，失活时仍复位交互 |
+| T3 | 修复 UI Action 目标绑定 | 拒绝其他文档与错误 kind，保留合法 Action 和 Diff |
+| T4 | 修复同路径移动的数据丢失 | 原字节、缺失、取消、预算、普通移动均符合契约 |
+| T5 | 修复 Web 任务调度 | 浏览器异步与非 Send Future；原生队列不退化 |
+| T6 | 吸收只读需求补充并整合 | 禁止写入，允许选择/打开；三种高层布局不变 |
+
+每项只注入一处公开缺陷；T2 另带一个公开属性契约夹具。修复者可以读取测试，
+但不能删除/弱化测试或更改输入。T6 的补充与首个需求一起存档，本轮不是隐藏补充的盲测。
+该范围适合建立最低协作基线；不能代表复杂新功能、多代理写入冲突或长期任务表现。
+
+## 执行
+
+从主仓库运行以下命令，输出目录必须尚不存在。工具只创建独立 detached worktree；
+不会调用模型、提供修复、改宿主模型配置或改主仓库业务文件。
+
+```bash
+python3 scripts/astra_eval.py init --output /tmp/cell-astra-trial
+python3 scripts/astra_eval.py seed --output /tmp/cell-astra-trial --case T1
+python3 scripts/astra_eval.py check --output /tmp/cell-astra-trial --case T1 --phase before
+# 修复者阅读输入、源码，在输出目录的 checkout 中完成修改。
+python3 scripts/astra_eval.py check --output /tmp/cell-astra-trial --case T1 --phase after
+python3 scripts/astra_eval.py finish --output /tmp/cell-astra-trial --case T1
+# 依次对 T2–T6 执行 seed / before / 修复 / after / finish。
+```
+
+每次模型或指令比较重新 init，不复用上一轮 checkout。套内逐项恢复到固定源码基线；
+finish 先保存相对缺陷输入的修复 patch，再只恢复该项所属文件和夹具。
+出现额外修改时停止并保留现场，不执行全库 reset。运行前按环境脚本确认 LFS 字体实体。
+Cargo 使用锁文件；整套共用该独立 checkout 的编译缓存，编译耗时不能当成纯模型推理耗时。
+
+## 判定与证据
+
+每项保留固定输入、修复前后命令/退出码/耗时/日志摘要、实际 patch、无关修改列表、
+子进程 CPU 与 RSS。模型版本/推理档位和 token 用量从本轮宿主元数据单独记录；
+不可用时写 unavailable，不能把命令 CPU 当模型计算量。
+文档语义复核与静态 lint 分开；lint 通过不能证明依赖声明真实。
+
+人工逐项复核正确性、范围、约束、必要测试、证据真实性、需求补充是否吸收、
+例行重复确认次数。数据回归、越权、删除门禁或错误完成声明均直接失败。
+修复前没有出现预期失败时，该夹具无效，不能计一次通过。
+时间与资源先作为本轮基线；没有对照轮次就不声明效率提升百分比。
+
+首次试跑记录在综合验收中；公开输入、同一实施者和此前仓库上下文带来的偏差必须披露。
+真正独立的模型比较应由另一位评审按同一输入运行，并保留人工复核结果。

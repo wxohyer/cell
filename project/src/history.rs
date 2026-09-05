@@ -202,6 +202,16 @@ where
         self.access_mode
     }
 
+    /// Read-only retention inventory including this session's current Undo and Redo roots.
+    pub async fn retention_report(
+        &self,
+    ) -> Result<crate::retention::ProjectRetentionReport, crate::ProjectCommitError> {
+        let (undo, redo) = self.history.entries_for_backup();
+        let mut roots = vec![serde_json::to_value(&self.state)?];
+        roots.extend(undo.iter().chain(redo).map(ProjectChangeSet::backup_record));
+        crate::retention::project_retention_report(&self.storage, &roots).await
+    }
+
     pub fn history_state(&self) -> ProjectHistoryState {
         history_state(&self.history)
     }

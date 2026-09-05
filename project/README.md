@@ -94,3 +94,7 @@ CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
 ```bash
 cargo run -p cell_project --example create_project_fixture -- /tmp/ExplorerDemo.cell
 ```
+
+草稿引用、可恢复格式升级、完成日志归档和只读对象保留报告见
+[状态格式](../docs/architecture/project-state-format.md)。`retention_report` 示例只生成诊断，
+不会删除对象；会话方法额外包含当前内存 Undo/Redo 根。

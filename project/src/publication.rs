@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 
 pub const PROJECT_HEAD_PATH: &str = ".cell/HEAD.json";
 const JOURNAL: &str = ".cell/publication/journal";
+const ARCHIVE: &str = ".cell/publication/archive";
 const OBJECTS: &str = ".cell/publication/objects";
 const SCHEMA: u32 = 2;
 
@@ -125,7 +126,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         if expected.is_some_and(|head| head.generation.checked_add(1) != Some(generation)) {
             return Err(conflict("generation must advance exactly once"));
         }
-        if self.optional(&journal_path(id)?).await?.is_some() {
+        if self.has_journal(id).await? {
             return Err(conflict("commit ID already exists"));
         }
         let parent_hash = if let Some(head) = expected {
@@ -192,7 +193,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         catalog: &[u8],
         session: &[u8],
     ) -> Result<PreparedPublication, ProjectCommitError> {
-        if self.optional(&journal_path(id)?).await?.is_none() {
+        if !self.has_journal(id).await? {
             return self
                 .prepare(id, Some(expected), generation, catalog, session, &[])
                 .await;
@@ -225,7 +226,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         if !(3..=4).contains(&epoch) {
             return Err(conflict("unsupported format barrier epoch"));
         }
-        let ready = if self.optional(&journal_path(id)?).await?.is_some() {
+        let ready = if self.has_journal(id).await? {
             PreparedPublication(id)
         } else {
             self.prepare(id, Some(expected), generation, catalog, session, &[])
@@ -270,6 +271,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
                 journal.phase = Phase::Applied;
                 self.write_journal(&journal).await?;
             }
+            self.archive(&journal).await?;
             return Ok(journal.after);
         }
         if journal.phase == Phase::Applied {
@@ -343,6 +345,9 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
     }
 
     pub async fn recover(&self) -> Result<(), ProjectCommitError> {
+        if let Some(head) = self.head().await? {
+            self.verify_state_objects(&head).await?;
+        }
         let mut journals = self.journals().await?;
         // Detect ambiguous intent before applying any target. Prepared alternatives have
         // no durable intent and may be safely abandoned, but two Applying children may not.
@@ -359,6 +364,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         journals.sort_by_key(|j| j.after.generation);
         for mut journal in journals {
             if journal.phase == Phase::Aborted {
+                self.archive(&journal).await?;
                 continue;
             }
             if self.includes(&journal.after).await? {
@@ -367,12 +373,14 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
                     journal.phase = Phase::Applied;
                     self.write_journal(&journal).await?;
                 }
+                self.archive(&journal).await?;
                 continue;
             }
             if journal.phase == Phase::Prepared {
                 // Prepared never mutates targets. Abandon even when another commit won.
                 journal.phase = Phase::Aborted;
                 self.write_journal(&journal).await?;
+                self.archive(&journal).await?;
                 continue;
             }
             if self.head().await? != journal.before {
@@ -400,6 +408,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
             self.verify_state_objects(&journal.after).await?;
             journal.phase = Phase::Applied;
             self.write_journal(&journal).await?;
+            self.archive(&journal).await?;
             return Ok(journal.after);
         }
         if self.head().await? != journal.before {
@@ -465,6 +474,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
             journal.phase = Phase::Applied;
             self.write_journal(&journal).await?;
         }
+        self.archive(&journal).await?;
         Ok(journal.after)
     }
 
@@ -551,16 +561,58 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         Ok(())
     }
     async fn journal(&self, id: ProjectCommitId) -> Result<Journal, ProjectCommitError> {
-        let bytes = self
-            .storage
-            .read_async(&journal_path(id)?, &OperationContext::default())
-            .await?;
+        let bytes = match self.optional(&journal_path(id)?).await? {
+            Some(bytes) => bytes,
+            None => {
+                self.storage
+                    .read_async(&archive_path(id)?, &OperationContext::default())
+                    .await?
+            }
+        };
         let journal: Journal = serde_json::from_slice(&bytes)?;
         self.validate_journal(&journal)?;
         if journal.after.commit_id != id {
             return Err(conflict("journal commit ID mismatch"));
         }
         Ok(journal)
+    }
+    async fn has_journal(&self, id: ProjectCommitId) -> Result<bool, ProjectCommitError> {
+        Ok(self.optional(&journal_path(id)?).await?.is_some()
+            || self.optional(&archive_path(id)?).await?.is_some())
+    }
+    // Head/terminal phase must be durable before removing the recovery record. Copy, flush,
+    // remove, flush is restartable even on backends without atomic rename/batches.
+    async fn archive(&self, journal: &Journal) -> Result<(), ProjectCommitError> {
+        if !matches!(journal.phase, Phase::Applied | Phase::Aborted) {
+            return Err(conflict("cannot archive pending publication"));
+        }
+        if self
+            .optional(&journal_path(journal.after.commit_id)?)
+            .await?
+            .is_none()
+        {
+            return Ok(());
+        }
+        self.storage.flush_async(StorageScheme::Project).await?;
+        let destination = archive_path(journal.after.commit_id)?;
+        let bytes = serde_json::to_vec(journal)?;
+        match self.optional(&destination).await? {
+            Some(existing) if existing != bytes => {
+                return Err(conflict("archived journal differs"));
+            }
+            Some(_) => {}
+            None => {
+                self.storage
+                    .write_atomic_async(&destination, &bytes, &OperationContext::default())
+                    .await?
+            }
+        }
+        self.storage.flush_async(StorageScheme::Project).await?;
+        self.storage
+            .remove_async(&journal_path(journal.after.commit_id)?)
+            .await?;
+        self.storage.flush_async(StorageScheme::Project).await?;
+        Ok(())
     }
     async fn write_journal(&self, journal: &Journal) -> Result<(), ProjectCommitError> {
         self.storage
@@ -627,6 +679,9 @@ fn path(value: &str) -> Result<VirtualPath, StorageError> {
 }
 fn object_path(hash: BlobId) -> Result<VirtualPath, StorageError> {
     path(&format!("{OBJECTS}/{}", hash.hex()))
+}
+fn archive_path(id: ProjectCommitId) -> Result<VirtualPath, StorageError> {
+    path(&format!("{ARCHIVE}/{}.json", id.as_raw()))
 }
 fn journal_path(id: ProjectCommitId) -> Result<VirtualPath, StorageError> {
     path(&format!("{JOURNAL}/{}.json", id.as_raw()))

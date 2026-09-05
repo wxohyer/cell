@@ -386,7 +386,7 @@ mod tests {
         // Exact previous Head 3 / Session 2 shape, including its matching journal.
         head.schema_version = 3;
         let journal_path = path(&format!(
-            ".cell/publication/journal/{}.json",
+            ".cell/publication/archive/{}.json",
             head.commit_id.as_raw()
         ))
         .unwrap();

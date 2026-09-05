@@ -131,9 +131,10 @@ mod native {
             })
         }
     }
-    fn disk_metrics(root: &std::path::Path) -> (u64, u64, u64, u64) {
+    fn disk_metrics(root: &std::path::Path) -> (u64, u64, u64, u64, u64, u64) {
         let mut stack = vec![root.to_owned()];
         let (mut total, mut journals, mut journal_bytes, mut files) = (0, 0, 0, 0);
+        let (mut archives, mut archive_bytes) = (0, 0);
         while let Some(path) = stack.pop() {
             for entry in std::fs::read_dir(path).unwrap() {
                 let entry = entry.unwrap();
@@ -147,10 +148,21 @@ mod native {
                         journals += 1;
                         journal_bytes += metadata.len();
                     }
+                    if entry.path().to_string_lossy().contains("/archive/") {
+                        archives += 1;
+                        archive_bytes += metadata.len();
+                    }
                 }
             }
         }
-        (total, journals, journal_bytes, files)
+        (
+            total,
+            journals,
+            journal_bytes,
+            files,
+            archives,
+            archive_bytes,
+        )
     }
     fn peak_rss_bytes() -> Option<u64> {
         #[cfg(unix)]
@@ -300,10 +312,11 @@ mod native {
             .unwrap();
             let reopen_ms = reopen.elapsed().as_secs_f64() * 1000.0;
             assert_eq!(reopened.state().working_copies[&asset].revision, completed);
-            let (disk_bytes, journal_files, journal_bytes, files) = disk_metrics(directory.path());
+            let (disk_bytes, journal_files, journal_bytes, files, archive_files, archive_bytes) =
+                disk_metrics(directory.path());
             println!(
                 "{}",
-                serde_json::json!({"schema":1,"os":std::env::consts::OS,"arch":std::env::consts::ARCH,"document_bytes":size,"requested_edits":edits,"completed_edits":completed,"deadline_seconds":deadline,"budget_exhausted":completed<edits,"edit_ms":elapsed_ms,"reopen_ms":reopen_ms,"peak_rss_bytes":peak_rss_bytes(),"initial_write_bytes":initial_write_bytes,"write_bytes":written,"edit_write_bytes":written-initial_write_bytes,"writes":writes,"reads":reads,"read_bytes":read_bytes,"journal_write_bytes":journal_written,"journal_files":journal_files,"journal_disk_bytes":journal_bytes,"total_disk_bytes":disk_bytes,"files":files,"retained_undo":retained_history})
+                serde_json::json!({"schema":1,"os":std::env::consts::OS,"arch":std::env::consts::ARCH,"document_bytes":size,"requested_edits":edits,"completed_edits":completed,"deadline_seconds":deadline,"budget_exhausted":completed<edits,"edit_ms":elapsed_ms,"reopen_ms":reopen_ms,"peak_rss_bytes":peak_rss_bytes(),"initial_write_bytes":initial_write_bytes,"write_bytes":written,"edit_write_bytes":written-initial_write_bytes,"writes":writes,"reads":reads,"read_bytes":read_bytes,"journal_write_bytes":journal_written,"journal_files":journal_files,"journal_disk_bytes":journal_bytes,"archive_files":archive_files,"archive_disk_bytes":archive_bytes,"total_disk_bytes":disk_bytes,"files":files,"retained_undo":retained_history})
             );
         });
     }

@@ -69,3 +69,22 @@ Head 版本独立于 Catalog schema 2、Session schema 2/3 和 manifest format_v
 Session 3 的草稿对象引用与 Head 4 迁移见 [ADR 0024](../adr/0024-draft-object-references.md)。
 
 外部作者文件的观察、接收和并发边界见[外改接收协议](project-external-changes.md)。
+
+## 完成日志归档与对象保留报告
+
+Applied/Aborted 完成日志在验证后迁往 `.cell/publication/archive/<commit-id>.json`。
+顺序为确保持久化、写归档、flush、移除活动日志、flush；重复记录必须字节一致。归档失败
+仍保留可恢复状态，重开继续整理。旧准备句柄按 ID 查询归档，不能复用已经存在的提交 ID。
+正常提交只扫描活动目录；历史 Head 与归档对象全部保留，归档不等于删除历史。
+
+`ProjectResourceSession::retention_report` 合并当前状态、Undo/Redo、所有持久元数据与迁移
+备份根，保守遍历 Blob 引用，报告可达对象、未引用候选和缺失摘要。512 MiB/100,000 条目
+预算超限返回错误；读取前后 Head 必须一致。未知格式和正文中的 Blob 字符串可能多保留对象。
+报告始终 `deletion_authorized=false`，没有清理 API；未变 Head 不代表外部文件树快照。
+稳定诊断应在宿主持有写租约时运行，并加入额外准备对象根。
+
+磁盘只读报告（不含另一个进程的内存 Undo/Redo）：
+
+```bash
+cargo run -p cell_project --example retention_report -- /path/to/existing-project.cell
+```

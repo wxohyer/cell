@@ -783,7 +783,7 @@ mod tests {
             .await
             .unwrap();
         let journal_path = path(&format!(
-            ".cell/publication/journal/{}.json",
+            ".cell/publication/archive/{}.json",
             head.commit_id.as_raw()
         ))
         .unwrap();

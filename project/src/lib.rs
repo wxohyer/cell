@@ -28,6 +28,7 @@ pub mod publication;
 mod registry;
 mod remote_http;
 mod resource_operation;
+pub mod retention;
 mod revision;
 mod session;
 mod session_port;

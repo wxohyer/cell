@@ -84,7 +84,7 @@ impl PlatformCapabilities {
             },
             PlatformKind::Web => Self {
                 kind,
-                text_clipboard: false,
+                text_clipboard: true,
                 menus: MenuPresentation::CommandPalette,
                 title_bar: TitleBarPresentation::Browser,
                 auxiliary_windows: AuxiliaryWindowSupport::Unavailable,

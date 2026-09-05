@@ -23,10 +23,15 @@ Control 命令。
 
 ## 剪贴板
 
-Desktop 使用 arboard 和 [EUI 剪贴板事务](../eui/docs/event-system.md#剪贴板事务)。
-成功读写和平台失败都返回回执；剪切选区只在成功写入且目标版本仍有效时删除。
-应用读取 `UiFrame::clipboard_reports` 处理结果。此阶段的 Web 宿主返回 Unavailable，
-浏览器适配在后续提交接入；`PlatformCapabilities::text_clipboard` 区分已实现的宿主。
+Desktop 与 Web 共用 [EUI 剪贴板事务](../eui/docs/event-system.md#剪贴板事务)。
+桌面使用 arboard，失败同样返回回执，不能先删除剪切选区。Web 优先接收 canvas 上的
+原生 paste payload；copy/cut 只在宿主保存的选区快照尚未被新输入失效时，同步写入
+ClipboardEvent.clipboardData。否则使用浏览器异步 readText/writeText，并分别报告
+权限拒绝、API 缺失和其它平台错误。原生事件与键盘命令合并，不重复插入。
+
+`PlatformCapabilities::text_clipboard` 表示宿主实现该协议；它不代表当前网页权限、
+安全上下文或系统剪贴板可用。异步回调仅持有窗口和回执队列的弱引用，关闭窗口后不再
+投递；页面销毁时移除原生事件监听。应用可读取 `UiFrame::clipboard_reports` 显示操作结果。
 
 ## 标题栏融合
 

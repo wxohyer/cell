@@ -16,35 +16,49 @@ use std::{
 };
 use winit::{
     event::WindowEvent,
+    event_loop::EventLoopProxy,
     raw_window_handle::{HasWindowHandle, RawWindowHandle},
     window::Window,
 };
 
 const ROOT: NodeId = NodeId(0);
 type ActionQueue = Arc<Mutex<Vec<ActionRequest>>>;
+#[derive(Default)]
+struct HostWake {
+    proxy: Mutex<Option<EventLoopProxy<crate::HostUserEvent>>>,
+}
+impl HostWake {
+    fn request(&self, window: &Weak<Window>) {
+        if let Some(window) = window.upgrade() {
+            if let Some(proxy) = self.proxy.lock().unwrap().as_ref() {
+                let _ = proxy.send_event(crate::HostUserEvent::Accessibility(window.id()));
+            } else {
+                window.request_redraw();
+            }
+        }
+    }
+}
 struct Activation {
     requested: Arc<AtomicBool>,
     window: Weak<Window>,
+    wake: Arc<HostWake>,
 }
 impl ActivationHandler for Activation {
     fn request_initial_tree(&mut self) -> Option<TreeUpdate> {
         self.requested.store(true, Ordering::Release);
-        if let Some(window) = self.window.upgrade() {
-            window.request_redraw();
-        }
+        self.wake.request(&self.window);
         None
     }
 }
 struct Actions {
     queue: ActionQueue,
     window: Weak<Window>,
+    wake: Arc<HostWake>,
 }
 impl ActionHandler for Actions {
     fn do_action(&mut self, request: ActionRequest) {
         self.queue.lock().unwrap().push(request);
-        if let Some(window) = self.window.upgrade() {
-            window.request_redraw();
-        }
+        self.wake.request(&self.window);
     }
 }
 
@@ -53,6 +67,7 @@ pub(super) struct MacAccessibility {
     requested: Arc<AtomicBool>,
     actions: ActionQueue,
     mapping: NodeMapping,
+    wake: Arc<HostWake>,
     active: bool,
     previous: HashMap<NodeId, Node>,
     // The raw NSView passed to AccessKit belongs to this retained window.
@@ -65,13 +80,16 @@ impl MacAccessibility {
         };
         let requested = Arc::new(AtomicBool::new(false));
         let actions = ActionQueue::default();
+        let wake = Arc::new(HostWake::default());
         let activation = Activation {
             requested: Arc::clone(&requested),
             window: Arc::downgrade(window),
+            wake: Arc::clone(&wake),
         };
         let handler = Actions {
             queue: Arc::clone(&actions),
             window: Arc::downgrade(window),
+            wake: Arc::clone(&wake),
         };
         // SAFETY: winit supplies a valid NSView on the main thread. It is still
         // hidden, and this adapter retains its owning Window for its lifetime.
@@ -82,10 +100,14 @@ impl MacAccessibility {
             requested,
             actions,
             mapping: Default::default(),
+            wake,
             active: false,
             previous: HashMap::new(),
             window: Arc::clone(window),
         })
+    }
+    pub fn set_event_loop_proxy(&self, proxy: EventLoopProxy<crate::HostUserEvent>) {
+        *self.wake.proxy.lock().unwrap() = Some(proxy);
     }
     pub fn needs_frame(&self) -> bool {
         self.requested.load(Ordering::Acquire) || !self.actions.lock().unwrap().is_empty()

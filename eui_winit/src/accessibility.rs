@@ -22,6 +22,15 @@ impl HostAccessibility {
             },
         }
     }
+    #[cfg(target_os = "macos")]
+    pub fn set_event_loop_proxy(
+        &self,
+        proxy: winit::event_loop::EventLoopProxy<crate::HostUserEvent>,
+    ) {
+        if let Some(adapter) = &self.adapter {
+            adapter.set_event_loop_proxy(proxy);
+        }
+    }
     pub fn observe_input(&mut self, event: &WindowEvent) {
         let _ = event;
         #[cfg(target_os = "macos")]

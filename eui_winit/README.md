@@ -43,6 +43,8 @@ macOS 使用 AccessKit 的 NSAccessibility 适配器，在窗口首次显示前�
 分别同步。EUI 逻辑坐标在窗口根节点乘 DPI；平台转换到系统坐标。
 请求进入 [EUI 语义动作事务](../eui/docs/accessibility.md)，按收集时的输入位置保序，
 不直接调用应用业务服务。每个窗口持有独立桥、节点映射和动作队列。
+AX 请求通过事件循环代理独立唤醒，窗口被遮挡时仍提交语义状态；surface 绘制继续遵守
+窗口生命周期暂停策略，不能依靠可能被系统抑制的重绘事件处理辅助技术动作。
 
 `PlatformCapabilities::accessibility` 的 macOS 值为 `MacOsAx`；当前 Windows/Web/
 其它桌面为 `Unavailable`，只保留平台中立语义树与适配入口。不能把原生桥结果视为

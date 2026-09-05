@@ -90,6 +90,7 @@ impl NativeMenuGroup {
 #[derive(Clone, Debug)]
 enum HostUserEvent {
     NativeMenu(String),
+    Accessibility(winit::window::WindowId),
 }
 
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "macos")))]
@@ -373,6 +374,8 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
     let _ = env_logger::try_init();
     let event_loop = EventLoop::<HostUserEvent>::with_user_event().build()?;
     install_native_menu_event_handler(&event_loop);
+    #[cfg(target_os = "macos")]
+    let accessibility_proxy = event_loop.create_proxy();
     let attributes = desktop_window_attributes(&spec);
     #[allow(deprecated)]
     let window = Arc::new(event_loop.create_window(attributes)?);
@@ -383,6 +386,10 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
         spec.clear_color,
         spec.effective_title_bar_style(),
     ))?;
+    #[cfg(target_os = "macos")]
+    state
+        .accessibility
+        .set_event_loop_proxy(accessibility_proxy.clone());
     #[cfg(target_os = "macos")]
     let mut native_menu_groups = state.app.native_menu_groups();
     #[cfg(target_os = "macos")]
@@ -454,6 +461,14 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
                 window.request_redraw();
             }
         }
+        #[cfg(target_os = "macos")]
+        Event::UserEvent(HostUserEvent::Accessibility(window_id)) => {
+            if window_id == window.id() {
+                // AX requests must commit even when the OS suppresses redraws.
+                state.advance_frame();
+                window.request_redraw();
+            }
+        }
         #[cfg(not(target_os = "macos"))]
         Event::UserEvent(event) => match event {},
         Event::AboutToWait => {
@@ -496,6 +511,8 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
     let _ = env_logger::try_init();
     let event_loop = EventLoop::<HostUserEvent>::with_user_event().build()?;
     install_native_menu_event_handler(&event_loop);
+    #[cfg(target_os = "macos")]
+    let accessibility_proxy = event_loop.create_proxy();
     #[allow(deprecated)]
     let window = Arc::new(event_loop.create_window(desktop_window_attributes(&spec))?);
     window.set_ime_allowed(true);
@@ -505,6 +522,10 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
         spec.clear_color,
         spec.effective_title_bar_style(),
     ))?;
+    #[cfg(target_os = "macos")]
+    state
+        .accessibility
+        .set_event_loop_proxy(accessibility_proxy.clone());
     let mut windows = HashMap::from([(
         primary_window,
         DesktopWindowHost {
@@ -631,6 +652,10 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
                     app,
                 )) {
                     Ok(state) => {
+                        #[cfg(target_os = "macos")]
+                        state
+                            .accessibility
+                            .set_event_loop_proxy(accessibility_proxy.clone());
                         window.request_redraw();
                         windows.insert(
                             window_id,
@@ -675,6 +700,13 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
                 && primary.state.app.handle_native_menu_command(&command)
             {
                 primary.state.window.request_redraw();
+            }
+        }
+        #[cfg(target_os = "macos")]
+        Event::UserEvent(HostUserEvent::Accessibility(window_id)) => {
+            if let Some(host) = windows.get_mut(&window_id) {
+                host.state.advance_frame();
+                host.state.window.request_redraw();
             }
         }
         #[cfg(not(target_os = "macos"))]

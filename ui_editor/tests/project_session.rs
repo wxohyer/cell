@@ -418,32 +418,29 @@ fn unsaved_legacy_ui_migrates_through_project_barrier_and_old_write_refs_are_rej
         legacy["root"] = 1.into();
         legacy["nodes"][0]["id"] = 1.into();
         let old = serde_json::to_vec(&legacy).unwrap();
-        let publisher = cell_project::publication::ProjectPublisher::new(f.session.into_storage());
-        let (head, catalog, session) = publisher.load_state().await.unwrap().unwrap();
-        let mut session: serde_json::Value = serde_json::from_slice(&session).unwrap();
-        session["working_copies"][f.asset.to_string()] =
-            serde_json::to_value(cell_project::ProjectWorkingCopy {
+        let mut state = f.session.state().clone();
+        state.working_copies.insert(
+            f.asset,
+            cell_project::ProjectWorkingCopy {
                 domain: "cell.ui".into(),
                 revision: 9,
                 bytes: old.clone(),
                 dirty: true,
-            })
-            .unwrap();
-        session["revision"] = (head.generation + 1).into();
-        let ready = publisher
-            .prepare(
-                f.ids.generate(),
-                Some(&head),
-                head.generation + 1,
-                &catalog,
-                &serde_json::to_vec(&session).unwrap(),
-                &[],
-            )
-            .await
-            .unwrap();
-        publisher.publish(ready).await.unwrap();
+            },
+        );
+        // The author format is legacy, but the enclosing session uses the current
+        // persistence contract. Do not inject inline bytes into a Session 3 ref.
+        let stored = ProjectResourceSession::create(
+            MemoryStorage::default(),
+            state,
+            ProjectAccessMode::Writable,
+            SequenceIdGenerator::new(40_000),
+            Default::default(),
+        )
+        .await
+        .unwrap();
         f.session = ProjectResourceSession::open(
-            publisher.into_storage(),
+            stored.into_storage(),
             ProjectAccessMode::Writable,
             SequenceIdGenerator::new(50_000),
             Default::default(),

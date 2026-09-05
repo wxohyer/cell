@@ -358,6 +358,9 @@ impl CellEditor {
         self.sync_primary_structure();
         self.refresh_inspector_binding();
         self.sync_command_states();
+        // Completion may arrive during update with no UI actions in the frame.
+        // Publish its bindings now instead of waiting for another user input.
+        self.declarative.apply_bindings();
         if outcome.restore_browser_state {
             self.persist_browser_state();
         }
@@ -1736,6 +1739,67 @@ mod tests {
         assert!(!app.execute_command_id("file.save-project"));
         assert!(!app.execute_command_id("edit.undo"));
         assert!(!app.execute_command_id("unknown.command"));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn completed_rename_updates_inspector_without_another_input_action() {
+        fn contains_label(node: &eui::SemanticsNode, text: &str) -> bool {
+            node.semantics
+                .label
+                .as_deref()
+                .is_some_and(|label| label.contains(text))
+                || node
+                    .children
+                    .iter()
+                    .any(|child| contains_label(child, text))
+        }
+        let temporary = tempfile::tempdir().unwrap();
+        let picker = FixedProjectPicker::new([ProjectSelectionResult::Selected(
+            ProjectSelection::NativePath(
+                temporary
+                    .path()
+                    .join("Rename.cell")
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+        )]);
+        let mut app = CellEditor::new_with_platform_and_picker(
+            PlatformCapabilities::for_platform(PlatformKind::Windows),
+            Box::new(picker),
+        );
+        app.project_controller
+            .set_user_state_root_for_test(temporary.path().join("user"));
+        assert!(app.execute_command_id("file.new-project"));
+        assert!(app.execute_command_id("file.new-ui"));
+        let key = app
+            .project_controller
+            .model()
+            .items
+            .iter()
+            .find(|item| item.kind == eui_components::ProjectExplorerItemKind::UiDocument)
+            .unwrap()
+            .key
+            .clone();
+        app.handle_browser_action(ProjectBrowserAction::Explorer {
+            source_id: "project".into(),
+            action: ProjectExplorerAction::Select { key: key.clone() },
+        });
+        app.declarative.apply_bindings(); // Original selection input has been displayed.
+        app.handle_explorer_action(
+            "project",
+            ProjectExplorerAction::CommitRename {
+                key,
+                name: "Acceptance.eui".into(),
+            },
+        );
+        let size = Vec2::new(1200.0, 800.0);
+        let frame = app.update(&eui::UiInputFrame::default(), size);
+        assert!(frame.actions.is_empty());
+        app.process_frame(frame, size);
+        let tree = app.declarative.runtime().scene().semantics_tree().unwrap();
+        assert!(contains_label(&tree, "Acceptance.eui · Custom"));
+        assert!(!contains_label(&tree, "New UI.eui · Custom"));
     }
 
     #[cfg(not(target_arch = "wasm32"))]

@@ -32,6 +32,7 @@ pub struct ProjectResourceSession<S, G = SystemIdGenerator> {
     access_mode: ProjectAccessMode,
     recovery_required: bool,
     domain_adapters: Vec<Arc<dyn ProjectDomainAdapter>>,
+    last_publication: Option<crate::ProjectPublicationReceipt>,
 }
 
 impl<S> ProjectResourceSession<S, SystemIdGenerator>
@@ -98,6 +99,7 @@ where
             access_mode,
             recovery_required: false,
             domain_adapters: Vec::new(),
+            last_publication: None,
         };
         initialize_resource_state(&session.storage, session.revision, &session.state).await?;
         Ok(session)
@@ -126,7 +128,12 @@ where
             access_mode,
             recovery_required: false,
             domain_adapters: Vec::new(),
+            last_publication: None,
         })
+    }
+
+    pub fn last_publication(&self) -> Option<&crate::ProjectPublicationReceipt> {
+        self.last_publication.as_ref()
     }
 
     pub fn state(&self) -> &ProjectResourceState {
@@ -622,7 +629,10 @@ where
         )
         .await
         {
-            Ok(_) => Ok(()),
+            Ok(receipt) => {
+                self.last_publication = Some(receipt);
+                Ok(())
+            }
             Err(error) => {
                 self.recovery_required |= matches!(
                     error,

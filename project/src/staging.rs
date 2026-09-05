@@ -135,6 +135,12 @@ pub struct ProjectStaging<S, G = SystemIdGenerator> {
     ids: G,
 }
 
+/// Exact images published by this session, used to acknowledge only our own writes.
+#[derive(Clone, Debug, Default)]
+pub struct ProjectPublicationReceipt {
+    pub paths: std::collections::BTreeMap<String, Option<BlobId>>,
+}
+
 pub(crate) async fn commit_resource_state<S: AsyncStorage>(
     storage: &S,
     before_revision: ProjectRevision,
@@ -142,7 +148,7 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
     before_state: &ProjectResourceState,
     after_state: &ProjectResourceState,
     new_objects: &std::collections::BTreeMap<BlobId, Vec<u8>>,
-) -> Result<ProjectCommitId, ProjectCommitError> {
+) -> Result<ProjectPublicationReceipt, ProjectCommitError> {
     let mut plan = ProjectCommitPlan::new(before_revision.value(), after_revision.value());
     let mut sources = std::collections::BTreeMap::<VirtualPath, Option<Vec<u8>>>::new();
     let assets = before_state
@@ -270,8 +276,23 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
             &plan.mutations,
         )
         .await?;
-    publisher.publish(prepared).await?;
-    Ok(id)
+    let head = publisher.publish(prepared).await?;
+    let mut paths = plan
+        .mutations
+        .iter()
+        .map(|mutation| {
+            let hash = match mutation {
+                StorageMutation::Write { bytes, .. } => Some(BlobId::for_bytes(bytes)),
+                StorageMutation::Remove { .. } => None,
+            };
+            (mutation.path().path().to_owned(), hash)
+        })
+        .collect::<std::collections::BTreeMap<_, _>>();
+    paths.insert(
+        crate::publication::PROJECT_HEAD_PATH.into(),
+        Some(BlobId::for_bytes(&serde_json::to_vec(&head)?)),
+    );
+    Ok(ProjectPublicationReceipt { paths })
 }
 
 fn content_path(path: &db::AssetPath) -> Result<VirtualPath, StorageError> {

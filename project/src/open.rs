@@ -472,7 +472,11 @@ impl DesktopProjectSession {
             self.external
                 .lock()
                 .map_err(|_| DesktopProjectCommandError::Poisoned)?
-                .refresh()?;
+                .acknowledge(
+                    resource
+                        .last_publication()
+                        .expect("applied command published images"),
+                );
         }
         Ok(result)
     }

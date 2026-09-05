@@ -132,3 +132,5 @@ mod copy;
 
 mod authorization;
 pub use authorization::AuthorizationRequirement;
+
+pub use staging::ProjectPublicationReceipt;

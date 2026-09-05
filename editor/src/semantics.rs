@@ -1011,6 +1011,28 @@ impl IntoSemanticValue for &str {
     }
 }
 
+pub(crate) fn project_operation_schema() -> cell_project::ProjectDomainSchema {
+    let operations = [(create_node_action(), "blueprint.graph"), (move_node_action(), "blueprint.node"),
+        (set_property_action(), "blueprint.node"), (delete_node_action(), "blueprint.node"), (connect_port_action(), "blueprint.pin")]
+        .into_iter().map(|(mut action, kind)| {
+            for parameter in &mut action.parameters {
+                if parameter.name.as_str() == "blueprint.node_kind" {
+                    parameter.schema.allowed = BlueprintNodeRegistry::new().definitions().iter().map(|definition| SemanticValue::Text(definition.kind.to_string())).collect();
+                } else if parameter.name.as_str() == "blueprint.property_name" {
+                    parameter.schema.allowed = ["blueprint.title", "blueprint.enabled", "blueprint.value"].into_iter().map(|name| SemanticValue::Text(name.into())).collect();
+                }
+            }
+            action.permission = Some(semantic_name("project.domain.edit"));
+            action.description = Some("Current document references are required; node/port existence, template property types and graph validity are checked during preparation.".into());
+            cell_project::ProjectDomainOperation { target_kinds: [semantic_name(kind)].into(), action }
+        }).collect();
+    cell_project::ProjectDomainSchema {
+        schema_version: cell_semantics::SEMANTIC_SCHEMA_VERSION,
+        domain: semantic_name("cell.blueprint"),
+        operations,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use cell_id::{IdGenerator, SequenceIdGenerator};

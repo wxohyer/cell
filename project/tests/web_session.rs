@@ -401,3 +401,88 @@ async fn indexeddb_domain_migration_preserves_dirty_draft_and_reopens() {
     );
     assert!(!reopened.history_state().can_undo);
 }
+
+#[wasm_bindgen_test(async)]
+async fn browser_prepared_port_preserves_preview_and_returns_busy_without_refcell_panics() {
+    use cell_project::{ProjectSessionCommandPort, ProjectSessionQueryPort};
+    use std::{
+        future::Future,
+        pin::Pin,
+        task::{Context, Poll, Waker},
+    };
+    let registry = WebProjectSessionRegistry::open().await.unwrap();
+    let session = registry
+        .create_project(&format!("Prepared {}", js_sys::Date::now()))
+        .await
+        .unwrap();
+    let command = ProjectCommand::CreateFolder {
+        parent: ProjectEntryRef::Project {
+            id: session.manifest().project_id,
+        },
+        name: "Reviewed".into(),
+    };
+    let mut preparing = ProjectSessionCommandPort::prepare_command(
+        session.as_ref(),
+        command,
+        "Reviewed".into(),
+        session.revision().unwrap(),
+    );
+    let waker = Waker::noop();
+    let mut context = Context::from_waker(waker);
+    let plan = match Pin::new(&mut preparing).poll(&mut context) {
+        Poll::Pending => {
+            assert!(ProjectSessionQueryPort::current_catalog(session.as_ref()).is_err());
+            preparing.await.unwrap()
+        }
+        Poll::Ready(plan) => plan.unwrap(),
+    };
+    let preview = plan.preview().clone();
+    let result = ProjectSessionCommandPort::apply_prepared(session.as_ref(), plan)
+        .await
+        .unwrap();
+    assert_eq!(result.status, ProjectCommandStatus::Applied);
+    assert_eq!(result.diff.changes, preview.changes);
+    assert!(ProjectSessionQueryPort::current_catalog(session.as_ref()).is_ok());
+}
+
+#[wasm_bindgen_test(async)]
+async fn dropping_browser_write_future_requires_recovery_and_releases_the_session() {
+    use std::{
+        future::Future,
+        pin::Pin,
+        task::{Context, Poll, Waker},
+    };
+    let registry = WebProjectSessionRegistry::open().await.unwrap();
+    let session = registry
+        .create_project(&format!("Cancelled {}", js_sys::Date::now()))
+        .await
+        .unwrap();
+    let project = session.manifest().project_id;
+    let command = ProjectCommand::CreateFolder {
+        parent: ProjectEntryRef::Project { id: project },
+        name: "Interrupted".into(),
+    };
+    let mut pending = Box::pin(session.execute_command(command.clone(), "Interrupted"));
+    let mut context = Context::from_waker(Waker::noop());
+    assert!(matches!(
+        Pin::new(&mut pending).poll(&mut context),
+        Poll::Pending
+    ));
+    drop(pending);
+    let rejected = session
+        .execute_command(command.clone(), "Requires recovery")
+        .await
+        .unwrap();
+    assert!(
+        rejected
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == cell_project::ProjectErrorCode::RecoveryRequired)
+    );
+    session.reload_external_changes().await.unwrap();
+    let result = session
+        .execute_command(command, "After recovery")
+        .await
+        .unwrap();
+    assert_eq!(result.status, ProjectCommandStatus::Applied);
+}

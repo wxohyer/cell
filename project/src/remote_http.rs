@@ -312,6 +312,7 @@ impl RemoteProjectGateway for HttpRemoteProjectGateway {
 }
 
 struct HttpRemoteProjectSession {
+    handle_id: cell_id::CellId,
     transport: RemoteHttpTransportHandle,
     session_id: String,
     manifest: ProjectManifest,
@@ -321,6 +322,41 @@ struct HttpRemoteProjectSession {
 }
 
 impl ProjectSessionQueryPort for HttpRemoteProjectSession {
+    fn query_domain(
+        &self,
+        request: crate::ProjectDomainQuery,
+    ) -> ProjectSessionFuture<'_, crate::ProjectDomainView> {
+        Box::pin(async move {
+            let asset = request.asset;
+            let response: crate::ProjectDomainView = request_session_json(
+                self.transport.as_ref(),
+                RemoteHttpMethod::Post,
+                format!(
+                    "v1/sessions/{}/domain-query",
+                    encode_segment(&self.session_id)
+                ),
+                Some(&request),
+            )
+            .await?;
+            if response.project != self.manifest.project_id
+                || response.asset != asset
+                || response.snapshot.schema_version != cell_semantics::SEMANTIC_SCHEMA_VERSION
+                || response.schema.schema_version != cell_semantics::SEMANTIC_SCHEMA_VERSION
+                || serde_json::to_vec(&response)
+                    .map_err(|e| internal_session_error("query domain", e.to_string()))?
+                    .len()
+                    > crate::DOMAIN_QUERY_MAX_BYTES
+            {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Unsupported,
+                    "query domain",
+                    "remote domain identity, protocol or response budget mismatch",
+                ));
+            }
+            Ok(response)
+        })
+    }
+
     fn manifest(&self) -> &ProjectManifest {
         &self.manifest
     }
@@ -371,6 +407,111 @@ impl ProjectSessionAdapterPort for HttpRemoteProjectSession {
 }
 
 impl ProjectSessionCommandPort for HttpRemoteProjectSession {
+    fn prepare_command(
+        &self,
+        command: ProjectCommand,
+        label: String,
+        expected_revision: crate::ProjectRevision,
+    ) -> ProjectSessionFuture<'_, crate::ProjectPreparedCommand> {
+        Box::pin(async move {
+            let request = RemotePrepareCommandRequest {
+                schema_version: cell_semantics::SEMANTIC_SCHEMA_VERSION,
+                command_id: SystemIdGenerator.generate(),
+                expected_revision,
+                command,
+                label,
+            };
+            let response: RemotePrepareCommandResponse = request_session_json(
+                self.transport.as_ref(),
+                RemoteHttpMethod::Post,
+                format!(
+                    "v1/sessions/{}/prepared-commands",
+                    encode_segment(&self.session_id)
+                ),
+                Some(&request),
+            )
+            .await?;
+            let binding = db::BlobId::for_bytes(
+                &serde_json::to_vec(&(&request, &response.preview))
+                    .map_err(|e| internal_session_error("prepare command", e.to_string()))?,
+            );
+            if response.schema_version != cell_semantics::SEMANTIC_SCHEMA_VERSION
+                || response.preview.command_id != request.command_id
+                || response.preview.expected_revision != expected_revision
+                || response.binding != binding
+                || response.token.is_empty()
+                || response.token.len() > 1024
+            {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::InvalidRequest,
+                    "prepare command",
+                    "remote prepared response does not bind the reviewed request",
+                ));
+            }
+            Ok(crate::ProjectPreparedCommand {
+                preview: response.preview,
+                body: crate::prepared::PreparedCommandBody::Remote {
+                    session: self.handle_id.to_string(),
+                    token: response.token,
+                    binding,
+                },
+            })
+        })
+    }
+    fn apply_prepared(
+        &self,
+        plan: crate::ProjectPreparedCommand,
+    ) -> ProjectSessionFuture<'_, ProjectCommandResult> {
+        Box::pin(async move {
+            let crate::prepared::PreparedCommandBody::Remote {
+                session,
+                token,
+                binding,
+            } = plan.body
+            else {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::InvalidRequest,
+                    "apply prepared command",
+                    "plan belongs to another provider",
+                ));
+            };
+            if session != self.handle_id.to_string() {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::InvalidRequest,
+                    "apply prepared command",
+                    "plan belongs to another session handle",
+                ));
+            }
+            let request = RemoteApplyPreparedRequest {
+                schema_version: cell_semantics::SEMANTIC_SCHEMA_VERSION,
+                token,
+                binding,
+            };
+            let response: RemoteCommandResponse = request_session_json(
+                self.transport.as_ref(),
+                RemoteHttpMethod::Post,
+                format!(
+                    "v1/sessions/{}/prepared-commands/apply",
+                    encode_segment(&self.session_id)
+                ),
+                Some(&request),
+            )
+            .await?;
+            require_session_protocol(response.schema_version, "apply prepared command")?;
+            if response.result.command_id != plan.preview.command_id
+                || (response.result.status == crate::ProjectCommandStatus::Applied
+                    && response.result.diff.changes != plan.preview.changes)
+            {
+                return Err(internal_session_error(
+                    "apply prepared command",
+                    "remote command identity mismatch",
+                ));
+            }
+            self.replace_state("apply prepared command", response.state)?;
+            Ok(response.result)
+        })
+    }
+
     fn execute_command<'a>(
         &'a self,
         command: ProjectCommand,
@@ -692,6 +833,8 @@ fn store_wire_code(code: &str) -> ProjectStoreErrorCode {
 
 fn session_wire_code(code: &str) -> ProjectSessionErrorCode {
     match code {
+        "invalid_target" => ProjectSessionErrorCode::InvalidTarget,
+        "budget_exceeded" => ProjectSessionErrorCode::BudgetExceeded,
         "invalid_request" => ProjectSessionErrorCode::InvalidRequest,
         "read_only" => ProjectSessionErrorCode::ReadOnly,
         "busy" => ProjectSessionErrorCode::Busy,
@@ -813,6 +956,7 @@ fn remote_session_handle(
 ) -> Result<ProjectSessionHandle, ProjectStoreError> {
     require_protocol(opened.schema_version)?;
     let session: ProjectSessionHandle = Arc::new(HttpRemoteProjectSession {
+        handle_id: cell_id::IdGenerator::next_raw(&mut SystemIdGenerator),
         transport,
         session_id: opened.session_id,
         manifest: opened.manifest,
@@ -830,6 +974,7 @@ fn remote_session_handle(
 ) -> Result<ProjectSessionHandle, ProjectStoreError> {
     require_protocol(opened.schema_version)?;
     let session: ProjectSessionHandle = std::rc::Rc::new(HttpRemoteProjectSession {
+        handle_id: cell_id::IdGenerator::next_raw(&mut SystemIdGenerator),
         transport,
         session_id: opened.session_id,
         manifest: opened.manifest,
@@ -1101,6 +1246,28 @@ fn default_transport(
     Ok(std::rc::Rc::new(WebRemoteHttpTransport { config }))
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RemotePrepareCommandRequest {
+    pub schema_version: u32,
+    pub command_id: crate::ProjectCommandId,
+    pub expected_revision: crate::ProjectRevision,
+    pub command: ProjectCommand,
+    pub label: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RemotePrepareCommandResponse {
+    pub schema_version: u32,
+    pub token: String,
+    pub binding: db::BlobId,
+    pub preview: crate::ProjectCommandPreview,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RemoteApplyPreparedRequest {
+    pub schema_version: u32,
+    pub token: String,
+    pub binding: db::BlobId,
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
@@ -1188,6 +1355,116 @@ mod tests {
             );
             server.join().unwrap();
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn prepared_remote_contract_binds_request_preview_and_session_without_retry() {
+        struct Transport {
+            bad_binding: bool,
+            requests: Mutex<Vec<RemoteHttpRequest>>,
+        }
+        impl RemoteHttpTransport for Transport {
+            fn execute(
+                &self,
+                request: RemoteHttpRequest,
+            ) -> ProjectStoreFuture<'_, RemoteHttpResponse> {
+                Box::pin(async move {
+                    self.requests.lock().unwrap().push(request.clone());
+                    let request: RemotePrepareCommandRequest =
+                        serde_json::from_slice(&request.body).unwrap();
+                    let preview = crate::ProjectCommandPreview {
+                        command_id: request.command_id,
+                        expected_revision: request.expected_revision,
+                        changes: vec![],
+                        affected_assets: vec![],
+                    };
+                    let binding =
+                        db::BlobId::for_bytes(&serde_json::to_vec(&(&request, &preview)).unwrap());
+                    Ok(RemoteHttpResponse {
+                        status: 200,
+                        body: serde_json::to_vec(&RemotePrepareCommandResponse {
+                            schema_version: cell_semantics::SEMANTIC_SCHEMA_VERSION,
+                            token: "one-use-server-plan".into(),
+                            binding: if self.bad_binding {
+                                db::BlobId::for_bytes(b"replaced request")
+                            } else {
+                                binding
+                            },
+                            preview,
+                        })
+                        .unwrap(),
+                    })
+                })
+            }
+        }
+        fn session(transport: Arc<Transport>) -> HttpRemoteProjectSession {
+            let mut ids = SequenceIdGenerator::new(90_000);
+            let project = ids.generate();
+            let manifest = ProjectManifest::new(project, "Remote prepared");
+            let catalog = ResourceCatalog::new(project, "Remote prepared");
+            HttpRemoteProjectSession {
+                handle_id: cell_id::IdGenerator::next_raw(&mut SystemIdGenerator),
+                transport,
+                session_id: "same-server-session".into(),
+                state: RwLock::new(RemoteSessionState {
+                    explorer: crate::project_explorer_snapshot(
+                        &manifest,
+                        &catalog,
+                        crate::ProjectRevision::INITIAL,
+                        false,
+                    ),
+                    catalog,
+                    history: Default::default(),
+                    external_changes: Default::default(),
+                }),
+                manifest,
+                adapter_domains: Default::default(),
+                command_ids: Default::default(),
+            }
+        }
+        pollster::block_on(async {
+            let transport = Arc::new(Transport {
+                bad_binding: false,
+                requests: Default::default(),
+            });
+            let source = session(transport.clone());
+            let other = session(transport.clone());
+            let command = ProjectCommand::CreateFolder {
+                parent: crate::ProjectEntryRef::Project {
+                    id: source.manifest.project_id,
+                },
+                name: "Reviewed".into(),
+            };
+            let plan = source
+                .prepare_command(
+                    command.clone(),
+                    "Reviewed".into(),
+                    crate::ProjectRevision::INITIAL,
+                )
+                .await
+                .unwrap();
+            assert_eq!(transport.requests.lock().unwrap().len(), 1);
+            assert_eq!(
+                other.apply_prepared(plan).await.unwrap_err().code(),
+                ProjectSessionErrorCode::InvalidRequest
+            );
+            assert_eq!(transport.requests.lock().unwrap().len(), 1);
+            let bad = Arc::new(Transport {
+                bad_binding: true,
+                requests: Default::default(),
+            });
+            assert_eq!(
+                session(bad.clone())
+                    .prepare_command(command, "Reviewed".into(), crate::ProjectRevision::INITIAL)
+                    .await
+                    .err()
+                    .unwrap()
+                    .code(),
+                ProjectSessionErrorCode::InvalidRequest
+            );
+            assert_eq!(bad.requests.lock().unwrap().len(), 1);
+        });
     }
 
     #[test]

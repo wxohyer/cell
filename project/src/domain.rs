@@ -20,6 +20,29 @@ pub struct ProjectDomainMigration {
 }
 
 pub trait ProjectDomainAdapter: Send + Sync {
+    fn operation_schema(&self) -> Result<crate::ProjectDomainSchema, ProjectCommandError> {
+        Err(ProjectCommandError::new(
+            crate::ProjectErrorCode::Unsupported,
+            "domain discovery is not implemented",
+        ))
+    }
+    fn query_snapshot(
+        &self,
+        _asset: AssetId,
+        _bytes: &[u8],
+        _revision: u64,
+    ) -> Result<cell_semantics::SemanticSnapshot, ProjectCommandError> {
+        Err(ProjectCommandError::new(
+            crate::ProjectErrorCode::Unsupported,
+            "domain projection is not implemented",
+        ))
+    }
+    fn referenced_assets(
+        &self,
+        _bytes: &[u8],
+    ) -> Result<std::collections::BTreeSet<AssetId>, ProjectCommandError> {
+        Ok(Default::default())
+    }
     fn minimum_project_epoch(&self) -> u32 {
         2
     }

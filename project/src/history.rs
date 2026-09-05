@@ -210,6 +210,11 @@ where
         self.history.can_undo() || self.state.working_copies.values().any(|copy| copy.dirty)
     }
 
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn mark_interrupted_publication(&mut self) {
+        self.recovery_required = true;
+    }
+
     pub const fn recovery_required(&self) -> bool {
         self.recovery_required
     }
@@ -301,6 +306,32 @@ where
         self.history.clear();
         self.recovery_required = false;
         Ok(())
+    }
+
+    pub async fn query_domain(
+        &self,
+        principal: &PrincipalContext,
+        request: &crate::ProjectDomainQuery,
+    ) -> Result<crate::ProjectDomainView, ProjectCommandError> {
+        if self.recovery_required {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RecoveryRequired,
+                "recover before domain query",
+            ));
+        }
+        self.authoritative_receipt().await.map_err(|error| {
+            ProjectCommandError::new(ProjectErrorCode::RevisionConflict, error.to_string())
+        })?;
+        crate::domain_query::query(
+            &self.storage,
+            &self.state,
+            self.revision,
+            self.access_mode,
+            principal,
+            &self.domain_adapters,
+            request,
+        )
+        .await
     }
 
     pub async fn prepare_domain_migration(

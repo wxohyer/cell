@@ -575,3 +575,101 @@ fn dirty_blueprint_copy_remaps_nodes_and_ports_in_both_images_and_history() {
         assert!(f.session.state().working_copies[&f.asset].dirty);
     });
 }
+
+#[test]
+fn blueprint_discovery_exposes_only_dispatchable_actions_and_current_preview() {
+    use cell_project::ProjectDomainQuery;
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let query = ProjectDomainQuery::new(f.asset);
+        let before = f.session.query_domain(&f.principal, &query).await.unwrap();
+        assert_eq!(before.schema.operations.len(), 5);
+        assert!(
+            !before
+                .schema
+                .operations
+                .iter()
+                .any(|op| op.action.operation.as_str() == "blueprint.node_explain")
+        );
+        assert!(f.session.state().working_copies.is_empty());
+        let graph = before
+            .snapshot
+            .nodes
+            .iter()
+            .find(|node| node.reference.kind.as_str() == "blueprint.graph")
+            .unwrap();
+        let command = f.semantic_request(
+            graph.reference.clone(),
+            "blueprint.node_create",
+            BTreeMap::from([
+                (
+                    name("blueprint.node_kind"),
+                    SemanticValue::Text("blueprint.event.begin_play".into()),
+                ),
+                (name("blueprint.position_x"), SemanticValue::Number(1.0)),
+                (name("blueprint.position_y"), SemanticValue::Number(2.0)),
+            ]),
+            0,
+        );
+        let request = f.project_request(command);
+        let plan = f.session.prepare_command(&request).await.unwrap();
+        let diff = plan.changes().to_vec();
+        let result = f.session.apply_prepared(plan).await;
+        assert_eq!(result.status, ProjectCommandStatus::Applied);
+        assert_eq!(result.diff.changes, diff);
+        let after = f.session.query_domain(&f.principal, &query).await.unwrap();
+        assert!(after.dirty);
+        assert!(
+            after
+                .snapshot
+                .nodes
+                .iter()
+                .any(|node| node.reference.kind.as_str() == "blueprint.pin")
+        );
+        assert!(
+            after
+                .snapshot
+                .nodes
+                .iter()
+                .flat_map(|node| &node.affordances)
+                .all(|action| after
+                    .schema
+                    .operations
+                    .iter()
+                    .any(|op| op.action.operation == action.operation))
+        );
+        f.execute(ProjectCommand::Undo).await;
+        assert_eq!(
+            f.session
+                .query_domain(&f.principal, &query)
+                .await
+                .unwrap()
+                .snapshot
+                .nodes
+                .len(),
+            before.snapshot.nodes.len()
+        );
+        f.execute(ProjectCommand::Redo).await;
+        let mut reopened = ProjectResourceSession::open(
+            f.session.into_storage(),
+            ProjectAccessMode::ReadOnly,
+            SequenceIdGenerator::new(80_000),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        reopened
+            .register_domain_adapter(Arc::new(BlueprintProjectAdapter::new()))
+            .unwrap();
+        assert_eq!(
+            reopened
+                .query_domain(&f.principal, &query)
+                .await
+                .unwrap()
+                .snapshot
+                .nodes
+                .len(),
+            after.snapshot.nodes.len()
+        );
+    });
+}

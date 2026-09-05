@@ -698,3 +698,75 @@ fn prepared_action_applies_reviewed_identity_and_rejects_stale_or_other_sessions
         assert_eq!(fixture.session.state(), &after);
     });
 }
+
+#[test]
+fn scene_discovery_affordances_and_prepared_diff_follow_current_document() {
+    use cell_project::ProjectDomainQuery;
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let query = ProjectDomainQuery::new(f.scene);
+        let before = f.session.query_domain(&f.principal, &query).await.unwrap();
+        assert_eq!(before.schema.operations.len(), 10);
+        assert!(f.session.state().working_copies.is_empty());
+        let command = f.action(
+            before.snapshot.nodes[0].reference.clone(),
+            "scene.entity_create",
+            [(name("scene.name"), SemanticValue::Text("Discovered".into()))].into(),
+            0,
+        );
+        let request = f.request(command, None);
+        let plan = f.session.prepare_command(&request).await.unwrap();
+        let diff = plan.changes().to_vec();
+        let result = f.session.apply_prepared(plan).await;
+        assert_eq!(result.status, ProjectCommandStatus::Applied);
+        assert_eq!(result.diff.changes, diff);
+        let after = f.session.query_domain(&f.principal, &query).await.unwrap();
+        assert!(after.dirty);
+        assert_eq!(after.snapshot.nodes.len(), 3);
+        let transform = after
+            .snapshot
+            .nodes
+            .iter()
+            .find(|node| node.kind.as_str() == "scene.component.transform")
+            .unwrap();
+        assert!(
+            !transform
+                .affordances
+                .iter()
+                .any(|action| action.operation.as_str() == "scene.component_remove")
+        );
+        f.execute(ProjectCommand::Undo, None).await;
+        assert_eq!(
+            f.session
+                .query_domain(&f.principal, &query)
+                .await
+                .unwrap()
+                .snapshot
+                .nodes
+                .len(),
+            1
+        );
+        f.execute(ProjectCommand::Redo, None).await;
+        let mut reopened = ProjectResourceSession::open(
+            f.session.into_storage(),
+            ProjectAccessMode::ReadOnly,
+            SequenceIdGenerator::new(80_000),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        reopened
+            .register_domain_adapter(Arc::new(SceneProjectAdapter::new()))
+            .unwrap();
+        assert_eq!(
+            reopened
+                .query_domain(&f.principal, &query)
+                .await
+                .unwrap()
+                .snapshot
+                .nodes
+                .len(),
+            3
+        );
+    });
+}

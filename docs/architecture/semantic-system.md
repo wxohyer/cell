@@ -45,7 +45,7 @@ EUI 现有 `WidgetSemantics` 负责无障碍快照，`WidgetDescriptor` 负责�
 Affordance；纯布局与装饰节点可以从机器语义树折叠，Dialog、Navigation、Toolbar 和输入
 控件等语义区域保留。
 
-### 程序语言
+### 程序语言（设计方向，尚未作为当前领域实现）
 
 程序语言按 lossless CST、结构 AST、完成名称/类型/Effect 分析的 HIR 和可执行 Program IR
 分层。结构化编辑使用 Symbol 或 Syntax Node 引用，重新解析和类型检查成功后才提交。CST
@@ -63,10 +63,11 @@ Blueprint-native、Code-native 和受限 dual-mode 文档分别保留自己的�
 大模型调用遵循：
 
 ```text
-observe -> affordances -> validate/dry-run -> apply(expected_revision) -> diff/undo/trace
+query_domain -> schema/affordances -> prepare_command -> review(preview) -> apply_prepared -> diff/undo
 ```
 
-快照在权限过滤后生成；非法或过期请求零副作用。Trace 保存 observation、选择的 Action、
+项目入口的当前契约见[领域发现与准备命令](project-domain-discovery.md)。低层 Provider 自身不授权。
+项目快照在权限检查后生成；非法或过期请求零副作用。Trace 保存 observation、选择的 Action、
 验证、Diff、结果和恢复步骤，用于回放、固定任务评测和审计。
 
 ## 模块边界

@@ -148,6 +148,33 @@ impl BlueprintProjectAdapter {
 }
 
 impl ProjectDomainAdapter for BlueprintProjectAdapter {
+    fn operation_schema(&self) -> Result<cell_project::ProjectDomainSchema, ProjectCommandError> {
+        Ok(crate::semantics::project_operation_schema())
+    }
+    fn query_snapshot(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+    ) -> Result<SemanticSnapshot, ProjectCommandError> {
+        let mut snapshot = self.snapshot(asset, revision, &self.decode(bytes)?)?;
+        let schema = crate::semantics::project_operation_schema();
+        for node in &mut snapshot.nodes {
+            node.affordances = node
+                .affordances
+                .iter()
+                .filter_map(|action| {
+                    schema
+                        .operations
+                        .iter()
+                        .find(|op| op.action.operation == action.operation)
+                        .map(|op| op.action.clone())
+                })
+                .collect();
+        }
+        Ok(snapshot)
+    }
+
     fn minimum_project_epoch(&self) -> u32 {
         3
     }
@@ -171,6 +198,10 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         revision: u64,
         request: &SemanticActionRequest,
     ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+        cell_project::validate_domain_request(
+            &crate::semantics::project_operation_schema(),
+            request,
+        )?;
         if request.dry_run {
             return Err(invalid_request(
                 "semantic dry-run must use ProjectCommandRequest.dry_run",

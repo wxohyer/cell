@@ -8,10 +8,14 @@ Session State / Content 联合发布和恢复，以及可注入的 HTTP Remote G
 
 - 依赖 `cell_id`、`cell_permission`、`cell_storage`、`cell_semantics` 和 `db`；
 - 不依赖 `eui`、`eui_components`、`eui_winit`、渲染、应用或具体领域实现；
-- 领域能力通过 `ProjectResourceAdapter` 和 `ProjectOperation` 注册；
+- 领域文档能力通过 `ProjectDomainAdapter` 注册；`ProjectResourceAdapter`/`ProjectOperation` 是更低层资源契约；
 - `db` 继续拥有 Catalog、Revision、Blob、Checkpoint 和可逆历史内核。
 
 ## 当前入口
+
+- [领域发现与准备命令](../docs/architecture/project-domain-discovery.md)：三个领域返回当前草稿、
+  参数 schema、Affordance 与绑定版本的分页；Desktop/Web/Remote 共用 query/prepare/apply 端口。
+
 
 - `ProjectSessionPort` / `ProjectSessionHandle`：编辑器业务层唯一持有的高层会话边界；内部拆分
   Query、Command、Adapter Registry、External Change 四个子接口，具体 Desktop/Web/Remote

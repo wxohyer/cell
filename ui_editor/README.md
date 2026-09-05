@@ -24,3 +24,6 @@ Workbench 布局和 GPU 预览仍属于应用层。
 cargo test -p ui_editor
 cargo check -p ui_editor --target wasm32-unknown-unknown
 ```
+
+授权查询和审阅后应用使用[项目领域发现端口](../docs/architecture/project-domain-discovery.md)，
+查询读取当前草稿，领域适配器不建立独立历史。

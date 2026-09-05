@@ -497,3 +497,286 @@ fn unsaved_legacy_ui_migrates_through_project_barrier_and_old_write_refs_are_rej
         assert!(!f.session.history_state().can_undo);
     });
 }
+
+#[test]
+fn authorized_query_preview_apply_paging_undo_and_reopen_use_current_draft() {
+    use cell_project::{ProjectDomainQuery, ProjectErrorCode};
+    pollster::block_on(async {
+        let mut fixture = Fixture::new().await;
+        let query = ProjectDomainQuery::new(fixture.asset);
+        let state = fixture.session.state().clone();
+        let history = fixture.session.history_state();
+        let first = fixture
+            .session
+            .query_domain(&fixture.principal, &query)
+            .await
+            .unwrap();
+        assert_eq!(
+            first,
+            fixture
+                .session
+                .query_domain(&fixture.principal, &query)
+                .await
+                .unwrap()
+        );
+        assert_eq!(fixture.session.state(), &state);
+        assert_eq!(fixture.session.history_state(), history);
+        assert!(!first.dirty);
+        assert!(!first.read_only);
+        assert_eq!(first.schema.operations.len(), 6);
+        let root = &first.snapshot.nodes[0];
+        assert!(
+            root.affordances
+                .iter()
+                .any(|op| op.operation.as_str() == "ui.widget_create")
+        );
+        assert!(
+            !root
+                .affordances
+                .iter()
+                .any(|op| op.operation.as_str() == "ui.widget_delete")
+        );
+        let command = ProjectCommand::ApplySemanticAction {
+            asset: fixture.asset,
+            request: SemanticActionRequest {
+                request_id: fixture.ids.generate(),
+                target: root.reference.clone(),
+                operation: name("ui.widget_create"),
+                arguments: [(name("ui.widget_kind"), SemanticValue::Text("button".into()))].into(),
+                expected_revision: Some(first.document_revision),
+                dry_run: false,
+            },
+        };
+        let request = fixture.request(command);
+        let plan = fixture.session.prepare_command(&request).await.unwrap();
+        assert_eq!(fixture.session.state(), &state);
+        let reviewed = plan.changes().to_vec();
+        let applied = fixture.session.apply_prepared(plan).await;
+        assert_eq!(applied.status, ProjectCommandStatus::Applied);
+        assert_eq!(applied.diff.changes, reviewed);
+        let dirty = fixture
+            .session
+            .query_domain(&fixture.principal, &query)
+            .await
+            .unwrap();
+        assert!(dirty.dirty);
+        assert_eq!(dirty.snapshot.nodes.len(), 2);
+        assert_eq!(dirty.document_revision, 1);
+        let mut page = query.clone();
+        page.query.limit = Some(1);
+        let first_page = fixture
+            .session
+            .query_domain(&fixture.principal, &page)
+            .await
+            .unwrap();
+        page.query.cursor = first_page.snapshot.next_cursor;
+        let second_page = fixture
+            .session
+            .query_domain(&fixture.principal, &page)
+            .await
+            .unwrap();
+        assert_ne!(
+            first_page.snapshot.nodes[0].reference,
+            second_page.snapshot.nodes[0].reference
+        );
+        assert!(second_page.snapshot.next_cursor.is_none());
+        let mut changed_filter = page.clone();
+        changed_filter.query.include_descendants = true;
+        assert_eq!(
+            fixture
+                .session
+                .query_domain(&fixture.principal, &changed_filter)
+                .await
+                .unwrap_err()
+                .code,
+            ProjectErrorCode::RevisionConflict
+        );
+        fixture.execute(ProjectCommand::Undo).await;
+        assert_eq!(
+            fixture
+                .session
+                .query_domain(&fixture.principal, &page)
+                .await
+                .unwrap_err()
+                .code,
+            ProjectErrorCode::RevisionConflict
+        );
+        assert_eq!(
+            fixture
+                .session
+                .query_domain(&fixture.principal, &query)
+                .await
+                .unwrap()
+                .snapshot
+                .nodes
+                .len(),
+            1
+        );
+        fixture.execute(ProjectCommand::Redo).await;
+        let mut policies = fixture.session.state().catalog.policies.clone();
+        policies
+            .insert(PolicyRule::new(
+                fixture.ids.generate(),
+                SubjectSelector::Principal(fixture.principal.principal()),
+                "project.domain.edit".parse().unwrap(),
+                db::asset_scope(&fixture.session.state().catalog, fixture.asset).unwrap(),
+                Effect::Deny,
+            ))
+            .unwrap();
+        fixture
+            .session
+            .replace_policies_from_trusted_host(policies)
+            .await
+            .unwrap();
+        assert!(
+            fixture
+                .session
+                .query_domain(&fixture.principal, &query)
+                .await
+                .unwrap()
+                .read_only
+        );
+        let stranger = PrincipalContext::new(fixture.ids.generate());
+        assert_eq!(
+            fixture
+                .session
+                .query_domain(&stranger, &query)
+                .await
+                .unwrap_err()
+                .code,
+            ProjectErrorCode::PermissionDenied
+        );
+        let mut reopened = ProjectResourceSession::open(
+            fixture.session.into_storage(),
+            ProjectAccessMode::ReadOnly,
+            SequenceIdGenerator::new(80_000),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        reopened
+            .register_domain_adapter(Arc::new(UiProjectAdapter::new()))
+            .unwrap();
+        let view = reopened
+            .query_domain(&fixture.principal, &query)
+            .await
+            .unwrap();
+        assert!(view.dirty && view.read_only);
+        assert_eq!(view.snapshot.nodes.len(), 2);
+    });
+}
+
+#[test]
+fn query_loads_saved_content_without_materializing_a_draft_and_enforces_protocol_budget() {
+    use cell_project::{ProjectDomainQuery, ProjectErrorCode, publication::ProjectPublisher};
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let command = f.action(
+            UiProjectAdapter::initial_root(f.asset),
+            "ui.widget_create",
+            [(name("ui.widget_kind"), SemanticValue::Text("label".into()))].into(),
+            0,
+        );
+        f.execute(command).await;
+        f.execute(ProjectCommand::CommitWorkingCopy {
+            asset: f.asset,
+            message: "saved".into(),
+        })
+        .await;
+        let publisher = ProjectPublisher::new(f.session.into_storage());
+        let (head, catalog, session) = publisher.load_state().await.unwrap().unwrap();
+        let mut session: serde_json::Value = serde_json::from_slice(&session).unwrap();
+        session["working_copies"] = serde_json::json!({});
+        session["revision"] = (head.generation + 1).into();
+        let ready = publisher
+            .prepare(
+                f.ids.generate(),
+                Some(&head),
+                head.generation + 1,
+                &catalog,
+                &serde_json::to_vec(&session).unwrap(),
+                &[],
+            )
+            .await
+            .unwrap();
+        publisher.publish(ready).await.unwrap();
+        let mut resource = ProjectResourceSession::open(
+            publisher.into_storage(),
+            ProjectAccessMode::Writable,
+            SequenceIdGenerator::new(80_000),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        resource
+            .register_domain_adapter(Arc::new(UiProjectAdapter::new()))
+            .unwrap();
+        let mut query = ProjectDomainQuery::new(f.asset);
+        let view = resource.query_domain(&f.principal, &query).await.unwrap();
+        assert!(!view.dirty);
+        assert_eq!(view.snapshot.nodes.len(), 2);
+        assert!(resource.state().working_copies.is_empty());
+        query.schema_version = 1;
+        assert_eq!(
+            resource
+                .query_domain(&f.principal, &query)
+                .await
+                .unwrap_err()
+                .code,
+            ProjectErrorCode::Unsupported
+        );
+        query.schema_version = 2;
+        query.query.limit = Some(4097);
+        assert_eq!(
+            resource
+                .query_domain(&f.principal, &query)
+                .await
+                .unwrap_err()
+                .code,
+            ProjectErrorCode::InvalidRequest
+        );
+        query.query.limit = None;
+        let root = view
+            .snapshot
+            .nodes
+            .iter()
+            .find(|node| {
+                node.affordances
+                    .iter()
+                    .any(|op| op.operation.as_str() == "ui.widget_create")
+            })
+            .unwrap();
+        let action = SemanticActionRequest {
+            request_id: f.ids.generate(),
+            target: root.reference.clone(),
+            operation: name("ui.property_set"),
+            arguments: [
+                (name("ui.property_name"), SemanticValue::Text("text".into())),
+                (
+                    name("ui.property_value"),
+                    SemanticValue::Text("x".repeat(cell_project::DOMAIN_QUERY_MAX_BYTES)),
+                ),
+            ]
+            .into(),
+            expected_revision: Some(0),
+            dry_run: false,
+        };
+        let request = ProjectCommandRequest {
+            command_id: f.ids.generate(),
+            expected_revision: resource.revision(),
+            principal: f.principal,
+            label: "oversized".into(),
+            merge_key: None,
+            dry_run: false,
+            command: ProjectCommand::ApplySemanticAction {
+                asset: f.asset,
+                request: action,
+            },
+        };
+        assert_eq!(
+            resource.prepare_command(&request).await.err().unwrap().code,
+            ProjectErrorCode::BudgetExceeded
+        );
+        assert!(resource.state().working_copies.is_empty());
+    });
+}

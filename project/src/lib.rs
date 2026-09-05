@@ -8,6 +8,7 @@ mod command;
 mod diff;
 mod domain;
 mod domain_migration;
+mod domain_query;
 mod error;
 mod explorer_projection;
 #[cfg(not(target_arch = "wasm32"))]
@@ -40,6 +41,8 @@ mod web_external;
 #[cfg(target_arch = "wasm32")]
 mod web_lease;
 #[cfg(target_arch = "wasm32")]
+mod web_resource_cell;
+#[cfg(target_arch = "wasm32")]
 mod web_session;
 
 pub use adapter::{
@@ -52,6 +55,10 @@ pub use command::{
 };
 pub use diff::{ProjectChange, ProjectDiff};
 pub use domain::{ProjectDomainAdapter, ProjectDomainApplyResult, ProjectDomainMigration};
+pub use domain_query::{
+    DOMAIN_QUERY_MAX_BYTES, ProjectDomainOperation, ProjectDomainQuery, ProjectDomainSchema,
+    ProjectDomainView, domain_operation, domain_parameter, validate_domain_request,
+};
 pub use error::{ProjectCommandError, ProjectDiagnostic, ProjectErrorCode};
 pub use explorer_projection::{
     ProjectBrowserQueryError, ProjectExplorerSnapshot, project_browser_snapshot,
@@ -70,11 +77,12 @@ pub use open::{DesktopProjectCommandError, DesktopProjectOpenError, DesktopProje
 pub use registry::DesktopProjectSessionRegistry;
 pub use remote_http::{
     HttpRemoteProjectConfig, HttpRemoteProjectGateway, REMOTE_PROJECT_API_VERSION,
-    RemoteCommandRequest, RemoteCommandResponse, RemoteCreateProjectRequest, RemoteEmptyRequest,
-    RemoteEmptyResponse, RemoteHttpMethod, RemoteHttpRequest, RemoteHttpResponse,
-    RemoteHttpTransport, RemoteHttpTransportHandle, RemoteOpenSessionRequest,
-    RemoteOpenSessionResponse, RemoteProjectListResponse, RemoteProjectSummary, RemoteSessionState,
-    RemoteStateResponse, RemoteUserStateRequest, RemoteUserStateResponse,
+    RemoteApplyPreparedRequest, RemoteCommandRequest, RemoteCommandResponse,
+    RemoteCreateProjectRequest, RemoteEmptyRequest, RemoteEmptyResponse, RemoteHttpMethod,
+    RemoteHttpRequest, RemoteHttpResponse, RemoteHttpTransport, RemoteHttpTransportHandle,
+    RemoteOpenSessionRequest, RemoteOpenSessionResponse, RemotePrepareCommandRequest,
+    RemotePrepareCommandResponse, RemoteProjectListResponse, RemoteProjectSummary,
+    RemoteSessionState, RemoteStateResponse, RemoteUserStateRequest, RemoteUserStateResponse,
     http_remote_gateway_handle,
 };
 pub use resource_operation::{
@@ -142,6 +150,6 @@ pub use external_plan::{
     ExternalChangeEntry, ExternalChangeKind, ExternalChangePlan, ExternalChangeResolution,
 };
 
-pub use prepared::PreparedProjectCommand;
+pub use prepared::{PreparedProjectCommand, ProjectCommandPreview, ProjectPreparedCommand};
 
 pub use domain_migration::{DomainMigrationEntry, ProjectDomainMigrationPlan};

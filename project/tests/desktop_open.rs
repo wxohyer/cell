@@ -292,3 +292,69 @@ fn external_content_stays_pending_until_resolved_and_conflicts_with_local_histor
         )
     ));
 }
+
+#[test]
+fn desktop_port_prepared_commands_keep_reviewed_diff_and_reject_stale_application() {
+    use cell_project::ProjectSessionCommandPort;
+    let (_temporary, root) = project_fixture();
+    let session = pollster::block_on(DesktopProjectSession::open(
+        &root,
+        ProjectAccessMode::Writable,
+    ))
+    .unwrap();
+    let project = session.manifest().project_id;
+    let revision =
+        cell_project::ProjectRevision::new(session.current_explorer_snapshot().generation);
+    let command = ProjectCommand::CreateFolder {
+        parent: ProjectEntryRef::Project { id: project },
+        name: "Reviewed".into(),
+    };
+    let plan = pollster::block_on(ProjectSessionCommandPort::prepare_command(
+        &session,
+        command.clone(),
+        "Reviewed".into(),
+        revision,
+    ))
+    .unwrap();
+    assert!(!root.join("Content/Reviewed").exists());
+    session
+        .execute_command(
+            ProjectCommand::CreateFolder {
+                parent: ProjectEntryRef::Project { id: project },
+                name: "Other".into(),
+            },
+            "Other",
+        )
+        .unwrap();
+    let result =
+        pollster::block_on(ProjectSessionCommandPort::apply_prepared(&session, plan)).unwrap();
+    assert_eq!(result.status, ProjectCommandStatus::Conflict);
+    let revision =
+        cell_project::ProjectRevision::new(session.current_explorer_snapshot().generation);
+    let plan = pollster::block_on(ProjectSessionCommandPort::prepare_command(
+        &session,
+        command,
+        "Reviewed".into(),
+        revision,
+    ))
+    .unwrap();
+    let preview = plan.preview().clone();
+    let result =
+        pollster::block_on(ProjectSessionCommandPort::apply_prepared(&session, plan)).unwrap();
+    assert_eq!(result.status, ProjectCommandStatus::Applied);
+    assert_eq!(result.command_id, preview.command_id);
+    assert_eq!(result.diff.changes, preview.changes);
+    drop(session);
+    let reopened = pollster::block_on(DesktopProjectSession::open(
+        &root,
+        ProjectAccessMode::ReadOnly,
+    ))
+    .unwrap();
+    assert!(
+        reopened
+            .current_explorer_snapshot()
+            .entries
+            .iter()
+            .any(|entry| entry.display_name == "Reviewed")
+    );
+}

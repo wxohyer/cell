@@ -187,3 +187,18 @@
 
 - S3 迁移补验：旧副本的活动/退休 current_revision 与 Checkpoint 统一按 (AssetId, RevisionId)
   派生归属版本，保留源历史，重复转换稳定；6 项迁移回归及项目严格 Clippy 通过。
+
+## I4 领域发现与审阅命令（A3）
+
+- UI/Blueprint/Scene 暴露领域 schema、完整目标种类和真实 affordance，Blueprint 节点枚举
+  来自 Registry。查询读取当前草稿、保存 Blob 或无副作用初始投影；验证读取权限和版本游标。
+- 页面 1..=4096 节点、正文 64 MiB、投影 100,000 节点、响应 2 MiB；Unknown operation、
+  InvalidTarget、Conflict、Denied 和预算错误明确区分。可信宿主全量快照仍不作为外部授权 API。
+- Desktop/Web 高层端口支持不可改写准备对象，应用消费原 Diff/身份；Remote 增加查询与
+  准备令牌协议，检查请求/预览摘要和 Handle 归属。没有部署生产远端服务。
+- 三领域合成客户端通过 query→preview→apply→diff→undo→reopen；UI 覆盖分页/过滤游标、
+  权限、只读和无副作用查询，桌面验证过期计划与审阅 Diff。Chrome 六项通过，包含取消写入恢复、实际准备
+  端口与异步 Busy。Web 会话移交操作所有权，跨 await 无 RefCell 借用，取消写入要求恢复。
+
+- A3 验证收尾：四包 159 项测试、全 workspace 严格 Clippy 与 project/三领域/cell_editor
+  wasm32 检查通过；查询保存正文不物化草稿，超预算请求在准备阶段拒绝。

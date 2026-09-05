@@ -118,6 +118,35 @@ impl UiProjectAdapter {
 }
 
 impl ProjectDomainAdapter for UiProjectAdapter {
+    fn operation_schema(&self) -> Result<cell_project::ProjectDomainSchema, ProjectCommandError> {
+        Ok(crate::discovery::schema())
+    }
+    fn query_snapshot(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+    ) -> Result<SemanticSnapshot, ProjectCommandError> {
+        let document = self.decode(bytes)?;
+        let mut snapshot = self.snapshot(asset, revision, &document);
+        for node in &mut snapshot.nodes {
+            let id = reference_widget(&node.reference)?;
+            node.affordances = crate::discovery::schema()
+                .operations
+                .into_iter()
+                .filter(|op| match op.action.operation.as_str() {
+                    "ui.widget_delete" | "ui.widget_reparent" | "ui.widget_reorder" => {
+                        id != document.root
+                    }
+                    "ui.widget_create" => document.nodes[&id].kind.is_container(),
+                    _ => true,
+                })
+                .map(|op| op.action)
+                .collect();
+        }
+        Ok(snapshot)
+    }
+
     fn minimum_project_epoch(&self) -> u32 {
         3
     }
@@ -142,6 +171,7 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         revision: u64,
         request: &SemanticActionRequest,
     ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+        cell_project::validate_domain_request(&crate::discovery::schema(), request)?;
         if request
             .expected_revision
             .is_some_and(|value| value != revision)

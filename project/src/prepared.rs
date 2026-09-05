@@ -33,3 +33,52 @@ impl<G> PreparedProjectCommand<G> {
         db::ReversibleOperation::<crate::ProjectResourceState>::estimated_bytes(&self.change)
     }
 }
+
+/// Review material is serializable; the applicable plan is opaque and consumed exactly once.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ProjectCommandPreview {
+    pub command_id: crate::ProjectCommandId,
+    pub expected_revision: ProjectRevision,
+    pub changes: Vec<ProjectChange>,
+    pub affected_assets: Vec<db::AssetId>,
+}
+pub struct ProjectPreparedCommand {
+    pub(crate) preview: ProjectCommandPreview,
+    pub(crate) body: PreparedCommandBody,
+}
+pub(crate) enum PreparedCommandBody {
+    Local(Box<PreparedProjectCommand>),
+    Remote {
+        session: String,
+        token: String,
+        binding: db::BlobId,
+    },
+}
+impl ProjectPreparedCommand {
+    pub fn preview(&self) -> &ProjectCommandPreview {
+        &self.preview
+    }
+    pub(crate) fn local(plan: PreparedProjectCommand) -> Self {
+        Self {
+            preview: ProjectCommandPreview {
+                command_id: plan.command_id(),
+                expected_revision: plan.expected_revision(),
+                changes: plan.changes().to_vec(),
+                affected_assets: plan.affected_assets().to_vec(),
+            },
+            body: PreparedCommandBody::Local(Box::new(plan)),
+        }
+    }
+    pub(crate) fn into_local(
+        self,
+    ) -> Result<PreparedProjectCommand, crate::ProjectSessionPortError> {
+        match self.body {
+            PreparedCommandBody::Local(plan) => Ok(*plan),
+            _ => Err(crate::ProjectSessionPortError::new(
+                crate::ProjectSessionErrorCode::InvalidRequest,
+                "apply prepared command",
+                "plan belongs to another provider",
+            )),
+        }
+    }
+}

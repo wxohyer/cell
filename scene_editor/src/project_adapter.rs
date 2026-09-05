@@ -73,6 +73,56 @@ impl SceneProjectAdapter {
 }
 
 impl ProjectDomainAdapter for SceneProjectAdapter {
+    fn operation_schema(&self) -> Result<cell_project::ProjectDomainSchema, ProjectCommandError> {
+        Ok(crate::discovery::schema())
+    }
+    fn referenced_assets(
+        &self,
+        bytes: &[u8],
+    ) -> Result<std::collections::BTreeSet<AssetId>, ProjectCommandError> {
+        Ok(crate::discovery::referenced_assets(&self.decode(bytes)?))
+    }
+    fn query_snapshot(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+    ) -> Result<SemanticSnapshot, ProjectCommandError> {
+        let scene = self.decode(bytes)?;
+        let mut snapshot = self.snapshot(asset, revision, &scene)?;
+        let schema = crate::discovery::schema();
+        for node in &mut snapshot.nodes {
+            node.affordances = schema
+                .operations
+                .iter()
+                .filter(|op| {
+                    op.target_kinds.contains(&node.reference.kind)
+                        && match op.action.operation.as_str() {
+                            "scene.component_remove" => {
+                                node.kind.as_str() != "scene.component.transform"
+                            }
+                            "scene.component_property_set" => matches!(
+                                node.kind.as_str(),
+                                "scene.component.animator"
+                                    | "scene.component.camera"
+                                    | "scene.component.light"
+                                    | "scene.component.custom"
+                            ),
+                            "scene.asset_reference_set" => matches!(
+                                node.kind.as_str(),
+                                "scene.component.mesh_renderer"
+                                    | "scene.component.skinned_mesh_renderer"
+                                    | "scene.component.animator"
+                            ),
+                            _ => true,
+                        }
+                })
+                .map(|op| op.action.clone())
+                .collect();
+        }
+        Ok(snapshot)
+    }
+
     fn domain(&self) -> SemanticName {
         name("cell.scene")
     }
@@ -92,6 +142,7 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
         revision: u64,
         request: &SemanticActionRequest,
     ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+        cell_project::validate_domain_request(&crate::discovery::schema(), request)?;
         if request
             .expected_revision
             .is_some_and(|value| value != revision)

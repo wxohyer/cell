@@ -10,6 +10,7 @@ math = { path = "../math" }
 uuid = { workspace = true, features = ["v4", "v5", "js"] }
 fontdue = { workspace = true }
 unicode-segmentation = { workspace = true }
+lru = { workspace = true }
 image = { workspace = true, features = ["png"] }
 input = { path = "../input", default-features = false }
 quick-xml = { workspace = true }

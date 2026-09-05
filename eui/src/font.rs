@@ -29,6 +29,13 @@ pub use manager::{
 /// 默认的字体图集尺寸（单通道 8bit 灰度图）
 const INITIAL_ATLAS_SIZE: u32 = 512;
 const TEXT_LAYOUT_CACHE_CAPACITY: usize = 4096;
+const TEXT_LAYOUT_CACHE_BYTES: usize = 32 * 1024 * 1024;
+const TEXT_LAYOUT_CACHE_GLYPHS: usize = 256 * 1024;
+struct CachedTextLayout {
+    layout: TextLayout,
+    bytes: usize,
+    glyphs: usize,
+}
 
 /// 单个字形的布局结果，包含其在画布坐标系的矩形与采样 UV
 #[derive(Clone, Debug)]
@@ -116,7 +123,11 @@ pub struct FontAtlas {
     cursor_y: u32,
     row_height: u32,
     glyphs: HashMap<GlyphKey, GlyphInfo>,
-    text_layouts: HashMap<TextLayoutKey, TextLayout>,
+    text_layouts: lru::LruCache<TextLayoutKey, CachedTextLayout>,
+    text_layout_bytes: usize,
+    text_layout_glyphs: usize,
+    #[cfg(test)]
+    legacy_clear_on_full: bool,
     text_layout_hits: u64,
     text_layout_misses: u64,
     /// 逻辑像素到设备像素的倍率。字形按设备像素栅格化，但布局仍使用逻辑像素。
@@ -162,7 +173,13 @@ impl FontAtlas {
             cursor_y: 0,
             row_height: 0,
             glyphs: HashMap::new(),
-            text_layouts: HashMap::new(),
+            text_layouts: lru::LruCache::new(
+                std::num::NonZeroUsize::new(TEXT_LAYOUT_CACHE_CAPACITY).unwrap(),
+            ),
+            text_layout_bytes: 0,
+            text_layout_glyphs: 0,
+            #[cfg(test)]
+            legacy_clear_on_full: false,
             text_layout_hits: 0,
             text_layout_misses: 0,
             scale_factor: 1.0,
@@ -293,6 +310,12 @@ impl FontAtlas {
         )
     }
 
+    /// Estimated retained layout bytes and glyph count, excluding atlas pixels,
+    /// font data, allocator bookkeeping and layouts held by external consumers.
+    pub fn text_layout_cache_memory(&self) -> (usize, usize) {
+        (self.text_layout_bytes, self.text_layout_glyphs)
+    }
+
     fn layout_text_with_request(
         &mut self,
         text: &str,
@@ -359,7 +382,7 @@ impl FontAtlas {
         };
         if let Some(layout) = self.text_layouts.get(&key) {
             self.text_layout_hits = self.text_layout_hits.saturating_add(1);
-            return translate_text_layout(layout, origin);
+            return translate_text_layout(&layout.layout, origin);
         }
         self.text_layout_misses = self.text_layout_misses.saturating_add(1);
 
@@ -453,10 +476,43 @@ impl FontAtlas {
             glyphs: glyph_quads,
             version: self.texture_version(),
         };
-        if self.text_layouts.len() >= TEXT_LAYOUT_CACHE_CAPACITY {
-            self.text_layouts.clear();
+        let glyphs = cached.glyphs.len();
+        let bytes = key.text.capacity()
+            + key.chain.len() * std::mem::size_of::<FontId>()
+            + cached.glyphs.capacity() * std::mem::size_of::<TextGlyph>()
+            + cached.geometry.heap_bytes()
+            + std::mem::size_of::<CachedTextLayout>()
+            + std::mem::size_of::<TextLayoutKey>()
+            + 64;
+        // An oversized one-off layout must not evict the entire useful working set.
+        if bytes <= TEXT_LAYOUT_CACHE_BYTES && glyphs <= TEXT_LAYOUT_CACHE_GLYPHS {
+            #[cfg(test)]
+            if self.legacy_clear_on_full && self.text_layouts.len() >= TEXT_LAYOUT_CACHE_CAPACITY {
+                self.text_layouts.clear();
+                self.text_layout_bytes = 0;
+                self.text_layout_glyphs = 0;
+            }
+            while self.text_layouts.len() >= TEXT_LAYOUT_CACHE_CAPACITY
+                || self.text_layout_bytes + bytes > TEXT_LAYOUT_CACHE_BYTES
+                || self.text_layout_glyphs + glyphs > TEXT_LAYOUT_CACHE_GLYPHS
+            {
+                let Some((_, old)) = self.text_layouts.pop_lru() else {
+                    break;
+                };
+                self.text_layout_bytes -= old.bytes;
+                self.text_layout_glyphs -= old.glyphs;
+            }
+            self.text_layout_bytes += bytes;
+            self.text_layout_glyphs += glyphs;
+            self.text_layouts.put(
+                key,
+                CachedTextLayout {
+                    layout: cached.clone(),
+                    bytes,
+                    glyphs,
+                },
+            );
         }
-        self.text_layouts.insert(key, cached.clone());
         translate_text_layout(&cached, origin)
     }
 
@@ -686,6 +742,8 @@ impl FontAtlas {
             glyph.uv_max.y *= uv_scale;
         }
         self.text_layouts.clear();
+        self.text_layout_bytes = 0;
+        self.text_layout_glyphs = 0;
         self.texture_state
             .invalidate_coordinates(self.width, self.height, false);
     }
@@ -697,6 +755,8 @@ impl FontAtlas {
         self.row_height = 0;
         self.glyphs.clear();
         self.text_layouts.clear();
+        self.text_layout_bytes = 0;
+        self.text_layout_glyphs = 0;
         self.texture_state
             .invalidate_coordinates(self.width, self.height, true);
     }
@@ -804,6 +864,85 @@ fn append_run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Exact old clear-at-capacity insertion policy, measured on the same M8
+    /// shaping/cache-hit path as the LRU candidate. No production policy switch.
+    #[test]
+    #[ignore = "release-only cache policy experiment"]
+    fn compare_layout_cache_policies() {
+        use std::{hint::black_box, time::Instant};
+        for repeat in 0..3 {
+            for (name, count, step) in [
+                ("stable", 64, 0),
+                ("near", 4000, 0),
+                ("over", 4200, 0),
+                ("sliding", 4000, 200),
+            ] {
+                for legacy in [true, false] {
+                    let mut atlas = FontAtlas::default();
+                    atlas.legacy_clear_on_full = legacy;
+                    let texts = (0..6000)
+                        .map(|i| format!("Cache row {i:05}: 中a"))
+                        .collect::<Vec<_>>();
+                    for value in &texts[..count] {
+                        atlas.layout_text(value, 14.0, Vec2::ZERO, None);
+                    }
+                    let before = atlas.text_layout_cache_stats();
+                    let mut times = Vec::new();
+                    let mut peak = 0;
+                    for pass in 1..=5 {
+                        for index in 0..count {
+                            let value = &texts[(index + pass * step) % texts.len()];
+                            let started = Instant::now();
+                            black_box(atlas.layout_text(value, 14.0, Vec2::ZERO, None));
+                            times.push(started.elapsed().as_nanos());
+                            peak = peak.max(atlas.text_layout_bytes);
+                        }
+                    }
+                    times.sort_unstable();
+                    let after = atlas.text_layout_cache_stats();
+                    println!(
+                        "repeat={repeat},case={name},policy={},hits={},misses={},p50_ns={},p95_ns={},mean_ns={},peak_estimated_bytes={peak}",
+                        if legacy { "clear" } else { "lru" },
+                        after.0 - before.0,
+                        after.1 - before.1,
+                        times[times.len() / 2],
+                        times[times.len() * 95 / 100],
+                        times.iter().sum::<u128>() / times.len() as u128
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn layout_lru_preserves_recent_entries_and_enforces_memory_budgets() {
+        let mut atlas = FontAtlas::default();
+        for i in 0..TEXT_LAYOUT_CACHE_CAPACITY {
+            atlas.layout_text(&format!("row{i}"), 14.0, Vec2::ZERO, None);
+        }
+        atlas.layout_text("row0", 14.0, Vec2::ZERO, None);
+        atlas.layout_text("overflow", 14.0, Vec2::ZERO, None);
+        let before = atlas.text_layout_cache_stats();
+        atlas.layout_text("row0", 14.0, Vec2::ZERO, None);
+        assert_eq!(atlas.text_layout_cache_stats().0, before.0 + 1);
+        atlas.layout_text("row1", 14.0, Vec2::ZERO, None);
+        assert_eq!(atlas.text_layout_cache_stats().1, before.1 + 1);
+        assert!(atlas.text_layout_bytes <= TEXT_LAYOUT_CACHE_BYTES);
+        assert!(atlas.text_layout_glyphs <= TEXT_LAYOUT_CACHE_GLYPHS);
+        for i in 0..40 {
+            atlas.layout_text(
+                &format!("{i}{}", "a".repeat(10_000)),
+                14.0,
+                Vec2::ZERO,
+                None,
+            );
+        }
+        assert!(atlas.text_layout_bytes <= TEXT_LAYOUT_CACHE_BYTES);
+        assert!(atlas.text_layout_glyphs <= TEXT_LAYOUT_CACHE_GLYPHS);
+        atlas.set_scale_factor(2.0);
+        assert_eq!(atlas.text_layout_cache_memory(), (0, 0));
+    }
 
     #[test]
     fn glyph_positions_use_fontdue_coordinates_without_double_bearing() {

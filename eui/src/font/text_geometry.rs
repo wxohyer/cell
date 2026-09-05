@@ -19,6 +19,15 @@ pub struct TextGeometry {
     pub lines: Vec<TextLine>,
 }
 impl TextGeometry {
+    pub(super) fn heap_bytes(&self) -> usize {
+        self.lines.capacity() * std::mem::size_of::<TextLine>()
+            + self
+                .lines
+                .iter()
+                .map(|line| line.boundaries.capacity() * std::mem::size_of::<TextBoundary>())
+                .sum::<usize>()
+    }
+
     pub(super) fn build(
         text: &str,
         layout: &Layout<usize>,

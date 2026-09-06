@@ -50,8 +50,9 @@ impl ProjectController {
             let Some((session, asset)) = self.blueprint_asset() else {
                 return "请选择或创建 Blueprint 资源".into();
             };
-            let Some(copy) = session.working_copy(asset) else {
-                return "Blueprint 工作副本尚未创建".into();
+            let copy = match session.read_domain_document(asset) {
+                Ok(copy) => copy,
+                Err(error) => return error.to_string(),
             };
             editor::BlueprintProjectAdapter::new()
                 .decode(&copy.bytes)
@@ -85,7 +86,10 @@ impl ProjectController {
             return outcome("项目中没有 Blueprint 资源");
         };
         let adapter = editor::BlueprintProjectAdapter::new();
-        let copy = session.working_copy(asset);
+        let copy = match session.read_domain_document(asset) {
+            Ok(copy) => Some(copy),
+            Err(error) => return outcome(error.to_string()),
+        };
         let revision = copy.as_ref().map_or(0, |copy| copy.revision);
         let document = copy
             .as_ref()
@@ -267,4 +271,142 @@ impl Default for ProjectController {
     fn default() -> Self {
         Self::new()
     }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn test_controller(saved: Option<&[u8]>) -> (std::path::PathBuf, ProjectController) {
+    use cell_id::SequenceIdGenerator;
+    use cell_project::ProjectAccessMode;
+    use cell_storage::{DesktopFsStorage, OperationContext, StorageScheme};
+    use db::{AssetPath, ProjectManifest, ProjectWorkspace, ResourceRepository};
+    let root = std::env::temp_dir().join(format!(
+        "cell-arena-test-{}.cell",
+        SystemIdGenerator.generate::<db::ProjectId>()
+    ));
+    let mut ids = SequenceIdGenerator::default();
+    let workspace =
+        ProjectWorkspace::create(&root, ProjectManifest::new(ids.generate(), "Arena Test"))
+            .unwrap();
+    let storage = DesktopFsStorage::builder()
+        .mount(
+            StorageScheme::Project,
+            workspace.layout().resource_storage_root(),
+        )
+        .build()
+        .unwrap();
+    let mut repository = pollster::block_on(ResourceRepository::create(
+        storage,
+        SequenceIdGenerator::default(),
+        "Arena Test",
+    ))
+    .unwrap();
+    let asset = pollster::block_on(repository.create_asset(
+        AssetKind::Blueprint,
+        AssetPath::new("Main.document").unwrap(),
+        "Main",
+    ))
+    .unwrap();
+    if let Some(bytes) = saved {
+        pollster::block_on(repository.commit_revision(
+            asset,
+            bytes,
+            ids.generate(),
+            "Saved fixture",
+            &OperationContext::default(),
+        ))
+        .unwrap();
+    }
+    let session = Arc::new(
+        pollster::block_on(DesktopProjectSession::open(
+            &root,
+            ProjectAccessMode::Writable,
+        ))
+        .unwrap(),
+    );
+    session
+        .register_domain_adapter(Arc::new(editor::BlueprintProjectAdapter::new()))
+        .unwrap();
+    (
+        root,
+        ProjectController {
+            explorer: ProjectExplorerHarness::from_session(session, None),
+            semantic_ids: SystemIdGenerator,
+        },
+    )
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn saved_only_document_reopens_and_supports_follow_up_edits() {
+    let (source_root, mut source) = test_controller(None);
+    assert!(
+        source
+            .execute_blueprint_demo("blueprint-add-node")
+            .model_changed
+    );
+    assert!(
+        source
+            .execute_blueprint_demo("blueprint-add-node")
+            .model_changed
+    );
+    let bytes = {
+        let (session, asset) = source.blueprint_asset().unwrap();
+        session.working_copy(asset).unwrap().bytes
+    };
+    let (root, mut controller) = test_controller(Some(&bytes));
+    let (session, asset) = controller.blueprint_asset().unwrap();
+    assert!(session.working_copy(asset).is_none());
+    let revision = session.revision();
+    let status = controller.blueprint_status();
+    assert!(status.contains("2 节点"), "{status}");
+    assert!(status.contains("已保存"), "{status}");
+    assert_eq!(session.revision(), revision);
+    assert!(
+        session.working_copy(asset).is_none(),
+        "summary must not create a draft"
+    );
+    drop(session);
+    drop(controller);
+
+    // A managed reader can inspect saved bytes without obtaining a writer lease or making a draft.
+    let reader = DesktopProjectSession::open(&root, cell_project::ProjectAccessMode::ReadOnly);
+    let reader = pollster::block_on(reader).unwrap();
+    reader
+        .register_domain_adapter(Arc::new(editor::BlueprintProjectAdapter::new()))
+        .unwrap();
+    assert_eq!(reader.read_domain_document(asset).unwrap().bytes, bytes);
+    assert!(reader.working_copy(asset).is_none());
+    assert_eq!(reader.revision(), revision);
+    drop(reader);
+
+    let session = Arc::new(
+        pollster::block_on(DesktopProjectSession::open(
+            &root,
+            cell_project::ProjectAccessMode::Writable,
+        ))
+        .unwrap(),
+    );
+    session
+        .register_domain_adapter(Arc::new(editor::BlueprintProjectAdapter::new()))
+        .unwrap();
+    controller = ProjectController {
+        explorer: ProjectExplorerHarness::from_session(session.clone(), None),
+        semantic_ids: SystemIdGenerator,
+    };
+    let result = controller.execute_blueprint_demo("blueprint-move-node");
+    assert!(result.model_changed, "{}", result.status);
+    let draft = session.read_domain_document(asset).unwrap();
+    assert!(draft.dirty);
+    assert_eq!(draft.revision, 1);
+    assert_ne!(draft.bytes, bytes);
+    assert!(controller.blueprint_status().contains("2 节点"));
+    assert!(controller.blueprint_status().contains("未保存"));
+    assert!(controller.handle(ProjectExplorerAction::Undo).model_changed);
+    assert_eq!(session.read_domain_document(asset).unwrap().bytes, bytes);
+    assert!(session.working_copy(asset).is_none());
+    drop(session);
+    drop(controller);
+    drop(source);
+    std::fs::remove_dir_all(root).unwrap();
+    std::fs::remove_dir_all(source_root).unwrap();
 }

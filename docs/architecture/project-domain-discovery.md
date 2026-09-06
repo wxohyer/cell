@@ -24,6 +24,12 @@ read_only 同时反映资源编辑权限、会话模式，以及宿主已观察�
 
 ## 审阅后应用
 
+本地可信编辑器可使用 `DesktopProjectSession::read_domain_document`（资源会话层显式传入
+PrincipalContext）获取同一读取路径的作者正文。该入口保留权限、恢复门禁、权威状态摘要、
+文档与外部引用校验及 64 MiB 预算，返回独立的 `ProjectWorkingCopy` 值，不创建工作副本或历史。
+已保存且无工作副本、以及初始文档的 revision 为 0，与首次语义修改的版本前提一致；现有草稿
+使用其 revision/dirty。此入口用于本地 typed Adapter，不扩展 Remote 协议或绕过外部查询分页。
+
 `ProjectSessionCommandPort::prepare_command(command, label, expected_revision)` 返回不可改写的
 ProjectPreparedCommand，其 `preview()` 可序列化查看 command_id、版本、影响资产和完整变化。
 `apply_prepared(plan)` 消费计划，重查当前权限、租约、Head/状态和 Adapter 注册；不重新执行领域

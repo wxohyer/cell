@@ -15,7 +15,8 @@ Session State / Content 联合发布和恢复，以及可注入的 HTTP Remote G
 
 - [领域发现与准备命令](../docs/architecture/project-domain-discovery.md)：三个领域返回当前草稿、
   参数 schema、Affordance 与绑定版本的分页；Desktop/Web/Remote 共用 query/prepare/apply 端口。
-
+  本地可信编辑器还可通过 `DesktopProjectSession::read_domain_document` 读取当前作者正文，
+  复用授权、恢复、Blob 完整性与预算检查；不会为了显示摘要创建工作副本。
 
 - `ProjectSessionPort` / `ProjectSessionHandle`：编辑器业务层唯一持有的高层会话边界；内部拆分
   Query、Command、Adapter Registry、External Change 四个子接口，具体 Desktop/Web/Remote

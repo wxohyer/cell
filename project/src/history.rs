@@ -328,6 +328,32 @@ where
         Ok(())
     }
 
+    /// Trusted local host document read; does not create a working copy or history entry.
+    /// Saved-only and initial documents have revision 0, matching semantic action expectations.
+    pub async fn read_domain_document(
+        &self,
+        principal: &PrincipalContext,
+        asset: db::AssetId,
+    ) -> Result<crate::ProjectWorkingCopy, ProjectCommandError> {
+        if self.recovery_required {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RecoveryRequired,
+                "recover before domain document read",
+            ));
+        }
+        self.authoritative_receipt().await.map_err(|error| {
+            ProjectCommandError::new(ProjectErrorCode::RevisionConflict, error.to_string())
+        })?;
+        crate::domain_query::read_document(
+            &self.storage,
+            &self.state,
+            principal,
+            &self.domain_adapters,
+            asset,
+        )
+        .await
+    }
+
     pub async fn query_domain(
         &self,
         principal: &PrincipalContext,

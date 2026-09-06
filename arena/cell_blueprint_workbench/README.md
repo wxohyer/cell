@@ -46,6 +46,9 @@ CELL_PROJECT_PATH=/tmp/ExplorerDemo.cell cargo run -p cell_blueprint_workbench
 进程写入。Explorer 展开/选择状态按 `ProjectId + app key` 写入 `user://`，可用
 `CELL_USER_DATA_PATH` 覆盖 Desktop 用户数据根。
 
+领域摘要与 Explorer 的 Undo/Redo、删除和刷新结果同步更新；文档读取优先使用当前工作副本，
+无工作副本时读取已保存正文，因此重开后可以继续执行领域工具栏操作。
+
 ## 验证
 
 ```bash

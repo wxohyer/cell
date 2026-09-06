@@ -37,6 +37,10 @@ pub struct CellSceneWorkbench {
 
 impl CellSceneWorkbench {
     pub fn new() -> Self {
+        Self::with_project_controller(ProjectController::new())
+    }
+
+    fn with_project_controller(project_controller: ProjectController) -> Self {
         let platform = PlatformCapabilities::current();
         let mut factories = WidgetFactoryRegistry::new();
         register_declarative_factories(&mut factories)
@@ -68,7 +72,6 @@ impl CellSceneWorkbench {
         .expect("failed to build Cell Scene Workbench layout");
         let ids = SceneWorkbenchIds::from_output(declarative.output())
             .expect("Cell Scene Workbench layout is missing required ids");
-        let project_controller = ProjectController::new();
         declarative.view_model_mut().insert(
             "scene.document-status".into(),
             UiValue::Text(project_controller.scene_status()),
@@ -191,13 +194,6 @@ impl CellSceneWorkbench {
                 },
             );
         }
-        self.with_workbench_mut(|workbench| {
-            workbench.chrome_mut().status_left = outcome.status;
-        });
-    }
-
-    fn handle_scene_command(&mut self, command: &str) {
-        let outcome = self.project_controller.execute_scene_demo(command);
         let status = self.project_controller.scene_status();
         self.declarative.view_model_mut().insert(
             "scene.document-status".into(),
@@ -206,6 +202,16 @@ impl CellSceneWorkbench {
         self.declarative
             .view_model_mut()
             .insert("scene.properties-empty".into(), UiValue::Text(status));
+        self.with_workbench_mut(|workbench| {
+            workbench.chrome_mut().status_left = outcome.status;
+        });
+        // Keyboard history runs before process_frame and may emit no UI action.
+        // Apply bindings now so the next runtime update sees the new Label text.
+        self.declarative.apply_bindings();
+    }
+
+    fn handle_scene_command(&mut self, command: &str) {
+        let outcome = self.project_controller.execute_scene_demo(command);
         self.apply_project_outcome(outcome);
     }
 
@@ -397,6 +403,66 @@ impl SceneWorkbenchIds {
 mod tests {
     use super::*;
     use eui_components::{ActivityGroup, SideBarHost};
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn explorer_history_refreshes_document_summary() {
+        let (root, controller) = crate::project_controller::test_controller(None);
+        let mut app = CellSceneWorkbench::with_project_controller(controller);
+        app.handle_scene_command("scene-create-entity");
+        app.handle_scene_command("scene-create-entity");
+        app.handle_scene_command("scene-save");
+        app.declarative.apply_bindings();
+        let saved = app.declarative.view_model()["scene.document-status"].clone();
+        app.handle_scene_command("scene-delete-entity");
+        assert!(matches!(&saved, UiValue::Text(text) if text.contains("已保存")));
+        let deleted = app.declarative.view_model()["scene.document-status"].clone();
+        app.declarative.apply_bindings();
+        assert_ne!(saved, deleted);
+        let label_id = app
+            .declarative
+            .output()
+            .bindings()
+            .iter()
+            .find(|binding| binding.path == "scene.document-status")
+            .unwrap()
+            .widget;
+        let label_text = |app: &CellSceneWorkbench| {
+            app.declarative
+                .runtime()
+                .scene()
+                .with_widget(label_id, |widget| {
+                    UiValue::Text(
+                        widget
+                            .as_any()
+                            .downcast_ref::<eui::Label>()
+                            .unwrap()
+                            .text()
+                            .to_owned(),
+                    )
+                })
+                .unwrap()
+        };
+        assert_eq!(label_text(&app), deleted);
+
+        app.handle_explorer_action(ProjectExplorerAction::Undo);
+        // Keyboard history runs before update/process_frame and emits no button action.
+        let size = Vec2::new(1440.0, 900.0);
+        let frame = app.update(&eui::UiInputFrame::default(), size);
+        app.process_frame(frame, size);
+        assert_eq!(label_text(&app), saved);
+        assert_eq!(app.declarative.view_model()["scene.document-status"], saved);
+        app.handle_explorer_action(ProjectExplorerAction::Redo);
+        let frame = app.update(&eui::UiInputFrame::default(), size);
+        app.process_frame(frame, size);
+        assert_eq!(label_text(&app), deleted);
+        assert_eq!(
+            app.declarative.view_model()["scene.document-status"],
+            deleted
+        );
+        drop(app);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn scene_layout_owns_the_requested_workbench_structure() {

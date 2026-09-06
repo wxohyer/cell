@@ -580,6 +580,32 @@ impl DesktopProjectSession {
         )
     }
 
+    /// Current typed-editor input: working copy first, then saved Blob, then initial document.
+    /// This read never creates a working copy. Saved-only/initial documents use revision 0.
+    /// Available to managed read-only sessions when their domain adapter is registered.
+    pub fn read_domain_document(
+        &self,
+        asset: db::AssetId,
+    ) -> Result<crate::ProjectWorkingCopy, ProjectSessionPortError> {
+        let resource = self
+            .resource
+            .as_ref()
+            .ok_or_else(|| {
+                ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Unsupported,
+                    "read domain document",
+                    "unmanaged project has no domain state",
+                )
+            })?
+            .lock()
+            .map_err(|_| {
+                desktop_port_error("read domain document", DesktopProjectCommandError::Poisoned)
+            })?;
+        pollster::block_on(resource.read_domain_document(&self.principal, asset)).map_err(|error| {
+            ProjectSessionPortError::from_command("read domain document", error.code, error.message)
+        })
+    }
+
     pub fn working_copy(&self, asset: db::AssetId) -> Option<crate::ProjectWorkingCopy> {
         self.resource.as_ref().and_then(|resource| {
             resource

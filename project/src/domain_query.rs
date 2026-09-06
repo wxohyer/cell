@@ -115,28 +115,20 @@ pub fn domain_parameter(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn query<S: AsyncStorage>(
+/// Read the current document without creating or updating a working copy.
+pub(crate) async fn read_document<S: AsyncStorage>(
     storage: &S,
     state: &ProjectResourceState,
-    revision: ProjectRevision,
-    mode: ProjectAccessMode,
     principal: &PrincipalContext,
     adapters: &[Arc<dyn ProjectDomainAdapter>],
-    request: &ProjectDomainQuery,
-) -> Result<ProjectDomainView, ProjectCommandError> {
-    if request.schema_version != SEMANTIC_SCHEMA_VERSION {
-        return Err(error(
-            ProjectErrorCode::Unsupported,
-            "unsupported semantic protocol version",
-        ));
-    }
+    asset_id: AssetId,
+) -> Result<ProjectWorkingCopy, ProjectCommandError> {
     // Apply the same denial before looking up names or returning existence metadata.
-    crate::external_plan::authorize(state, principal, "asset.view", Some(request.asset))?;
+    crate::external_plan::authorize(state, principal, "asset.view", Some(asset_id))?;
     let asset = state
         .catalog
         .assets
-        .get(&request.asset)
+        .get(&asset_id)
         .ok_or_else(|| error(ProjectErrorCode::TargetNotFound, "domain asset not found"))?;
     let adapter = adapters
         .iter()
@@ -190,7 +182,44 @@ pub(crate) async fn query<S: AsyncStorage>(
     if bytes.len() as u64 > MAX_DOCUMENT {
         return Err(budget());
     }
+    adapter.validate_document(&bytes)?;
     crate::transaction::validate_domain_references(state, principal, adapter.as_ref(), &bytes)?;
+    Ok(ProjectWorkingCopy {
+        domain: adapter.domain().to_string(),
+        revision: document_revision,
+        bytes,
+        dirty,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn query<S: AsyncStorage>(
+    storage: &S,
+    state: &ProjectResourceState,
+    revision: ProjectRevision,
+    mode: ProjectAccessMode,
+    principal: &PrincipalContext,
+    adapters: &[Arc<dyn ProjectDomainAdapter>],
+    request: &ProjectDomainQuery,
+) -> Result<ProjectDomainView, ProjectCommandError> {
+    if request.schema_version != SEMANTIC_SCHEMA_VERSION {
+        return Err(error(
+            ProjectErrorCode::Unsupported,
+            "unsupported semantic protocol version",
+        ));
+    }
+    let document = read_document(storage, state, principal, adapters, request.asset).await?;
+    let asset = &state.catalog.assets[&request.asset];
+    let adapter = adapters
+        .iter()
+        .find(|adapter| adapter.supports(&asset.kind))
+        .expect("read_document validated the registered adapter");
+    let ProjectWorkingCopy {
+        bytes,
+        revision: document_revision,
+        dirty,
+        ..
+    } = document;
     let read_only = mode != ProjectAccessMode::Writable
         || crate::external_plan::authorize(state, principal, "project.domain.edit", Some(asset.id))
             .is_err();
@@ -405,4 +434,169 @@ pub fn validate_domain_request(
         return Err(invalid("unknown domain parameter"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod document_read_tests {
+    use super::*;
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+    use cell_permission::{Effect, PolicyRule, SubjectSelector};
+    use cell_storage::{MemoryStorage, Storage};
+
+    struct Adapter;
+    impl ProjectDomainAdapter for Adapter {
+        fn domain(&self) -> SemanticName {
+            "test.document".parse().unwrap()
+        }
+        fn supports(&self, kind: &db::AssetKind) -> bool {
+            *kind == db::AssetKind::Binary
+        }
+        fn create_document(&self, _: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
+            Ok(b"initial".to_vec())
+        }
+        fn apply_action(
+            &self,
+            _: AssetId,
+            _: &[u8],
+            _: u64,
+            _: &SemanticActionRequest,
+        ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+            Err(invalid("unused action"))
+        }
+        fn validate_document(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
+            if bytes.is_empty() {
+                Err(invalid("empty document"))
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    #[test]
+    fn document_reads_preserve_source_priority_permissions_and_blob_budgets() {
+        pollster::block_on(async {
+            let mut ids = SequenceIdGenerator::new(91000);
+            let principal = PrincipalContext::new(ids.generate());
+            let storage = MemoryStorage::default();
+            let mut repository = db::ResourceRepository::create(
+                storage,
+                SequenceIdGenerator::default(),
+                "Read document",
+            )
+            .await
+            .unwrap();
+            let asset = repository
+                .create_asset(
+                    db::AssetKind::Binary,
+                    db::AssetPath::new("Main.bin").unwrap(),
+                    "Main",
+                )
+                .await
+                .unwrap();
+            let revision = repository
+                .commit_revision(
+                    asset,
+                    b"saved",
+                    principal.principal(),
+                    "Saved",
+                    &OperationContext::default(),
+                )
+                .await
+                .unwrap();
+            let mut catalog = repository.catalog().clone();
+            let storage = repository.into_storage();
+            catalog
+                .policies
+                .insert(PolicyRule::new(
+                    ids.generate(),
+                    SubjectSelector::Principal(principal.principal()),
+                    "asset.view".parse().unwrap(),
+                    db::project_scope(&catalog).unwrap(),
+                    Effect::Allow,
+                ))
+                .unwrap();
+            let mut state = ProjectResourceState::new(catalog, Default::default()).unwrap();
+            let adapters: Vec<Arc<dyn ProjectDomainAdapter>> = vec![Arc::new(Adapter)];
+            let blob = state.catalog.revisions[&revision].blobs[0].clone();
+            let hex = blob.blob.hex();
+            let path = VirtualPath::new(
+                StorageScheme::Project,
+                format!(".cell/objects/{}/{hex}", &hex[..2]),
+            )
+            .unwrap();
+            storage
+                .write_atomic(&path, b"saved", &OperationContext::default())
+                .unwrap();
+            let saved = read_document(&storage, &state, &principal, &adapters, asset)
+                .await
+                .unwrap();
+            assert_eq!(saved.bytes, b"saved");
+            assert_eq!(saved.revision, 0);
+            assert!(!saved.dirty);
+            assert!(state.working_copies.is_empty());
+            let denied = PrincipalContext::new(ids.generate());
+            assert_eq!(
+                read_document(&storage, &state, &denied, &adapters, asset)
+                    .await
+                    .unwrap_err()
+                    .code,
+                ProjectErrorCode::PermissionDenied
+            );
+
+            storage
+                .write_atomic(&path, b"wrong", &OperationContext::default())
+                .unwrap();
+            assert!(
+                read_document(&storage, &state, &principal, &adapters, asset)
+                    .await
+                    .unwrap_err()
+                    .message
+                    .contains("integrity")
+            );
+            state.working_copies.insert(
+                asset,
+                ProjectWorkingCopy {
+                    domain: "test.document".into(),
+                    bytes: b"draft".to_vec(),
+                    revision: 7,
+                    dirty: true,
+                },
+            );
+            let draft = read_document(&storage, &state, &principal, &adapters, asset)
+                .await
+                .unwrap();
+            assert_eq!(draft.bytes, b"draft");
+            assert_eq!(draft.revision, 7);
+            assert!(draft.dirty);
+            state.working_copies.clear();
+            storage.remove(&path).unwrap();
+            assert!(
+                read_document(&storage, &state, &principal, &adapters, asset)
+                    .await
+                    .is_err()
+            );
+            state.catalog.revisions.get_mut(&revision).unwrap().blobs[0].len = MAX_DOCUMENT + 1;
+            assert_eq!(
+                read_document(&storage, &state, &principal, &adapters, asset)
+                    .await
+                    .unwrap_err()
+                    .code,
+                ProjectErrorCode::BudgetExceeded
+            );
+            state
+                .catalog
+                .assets
+                .get_mut(&asset)
+                .unwrap()
+                .current_revision = None;
+            assert_eq!(
+                read_document(&storage, &state, &principal, &adapters, asset)
+                    .await
+                    .unwrap()
+                    .bytes,
+                b"initial"
+            );
+            assert!(state.working_copies.is_empty());
+        });
+    }
 }

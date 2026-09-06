@@ -101,7 +101,7 @@ fn label_accepts_css_font_family_fallback_stack() {
 fn registry_exposes_complete_deterministic_builtin_schema() {
     let registry = WidgetFactoryRegistry::new();
     let descriptors = registry.descriptors();
-    assert_eq!(descriptors.len(), 52);
+    assert_eq!(descriptors.len(), 53);
     assert!(descriptors.windows(2).all(|pair| pair[0].tag < pair[1].tag));
     assert!(descriptors.iter().all(|descriptor| descriptor.builtin));
     assert!(
@@ -1277,4 +1277,84 @@ fn builds_color_picker_with_compact_public_options() {
         .and_then(|widget| widget.as_any().downcast_ref::<ColorPicker>())
         .unwrap();
     assert_eq!(picker.color(), crate::color_from_srgb(0xeb, 0x5d, 0x64));
+}
+
+#[test]
+fn breadcrumb_declaration_preserves_stable_keys_and_command() {
+    let mut output = build(
+        r#"<Breadcrumb id="path" enabled="false" on-activate="navigate" padding="9"><BreadcrumbItem key="root" label="Root"/><BreadcrumbItem key="here" label="Here" enabled="false"/></Breadcrumb>"#,
+    );
+    let id = output.id("path").unwrap();
+    assert_eq!(output.commands().command_for(id), Some("navigate"));
+    let root = output.take_root();
+    let breadcrumb = root.as_any().downcast_ref::<Breadcrumb>().unwrap();
+    assert!(!breadcrumb.is_enabled());
+    assert_eq!(
+        breadcrumb.items()[0].key,
+        crate::UiSelectionKey::Text("root".into())
+    );
+    assert!(!breadcrumb.items()[1].enabled);
+    assert_eq!(breadcrumb.style().padding, 9.0);
+    let registry = WidgetFactoryRegistry::new();
+    let descriptor = registry.descriptor("Breadcrumb").unwrap();
+    assert_eq!(descriptor.actions, [UiActionKind::Activated]);
+    assert_eq!(descriptor.child_policy, WidgetChildPolicy::KeyedMultiple);
+    assert!(descriptor.binding_properties.is_empty());
+    assert!(
+        !descriptor
+            .style_properties
+            .iter()
+            .any(|name| name == "background")
+    );
+}
+
+#[test]
+fn breadcrumb_declaration_rejects_ambiguous_or_invalid_entries() {
+    for source in [
+        r#"<Breadcrumb><BreadcrumbItem label="Missing key"/></Breadcrumb>"#,
+        r#"<Breadcrumb><BreadcrumbItem key="" label="Empty key"/></Breadcrumb>"#,
+        r#"<Breadcrumb><BreadcrumbItem key="same" label="A"/><BreadcrumbItem key="same" label="B"/></Breadcrumb>"#,
+        r#"<Breadcrumb><Button text="Wrong child"/></Breadcrumb>"#,
+        r#"<Breadcrumb><BreadcrumbItem key="root" label="Root"><Label>Nested</Label></BreadcrumbItem></Breadcrumb>"#,
+        r#"<Breadcrumb on-click="a" on-activate="b"/>"#,
+        r#"<Breadcrumb enabled="invalid"/>"#,
+        r#"<Breadcrumb bind="path" bind-property="selected"/>"#,
+    ] {
+        let result = UiDocument::parse(source)
+            .unwrap()
+            .build(&StyleSheet::default(), &WidgetFactoryRegistry::new());
+        assert!(result.is_err(), "unexpectedly accepted {source}");
+    }
+    assert!(
+        build("<Breadcrumb/>")
+            .take_root()
+            .as_any()
+            .is::<Breadcrumb>()
+    );
+}
+
+#[test]
+fn breadcrumb_local_style_tracks_theme_without_freezing_inherited_fields() {
+    let mut ui = crate::declarative::DeclarativeUi::new_with_theme(
+        r#"<Breadcrumb id="path" padding="9"><BreadcrumbItem key="root" label="Root"/></Breadcrumb>"#,
+        "Breadcrumb { text-color: token(color.text); }",
+        &WidgetFactoryRegistry::new(), BTreeMap::new(), Theme::dark(), FontAtlas::default(),
+    ).unwrap();
+    let id = ui.output().id("path").unwrap();
+    for theme in [Theme::light(), Theme::dark()] {
+        ui.set_theme(theme).unwrap();
+        ui.runtime()
+            .scene()
+            .with_widget(id, |widget| {
+                let style = widget
+                    .as_any()
+                    .downcast_ref::<Breadcrumb>()
+                    .unwrap()
+                    .style();
+                assert_eq!(style.padding, 9.0);
+                assert_eq!(style.text, theme.palette.text);
+                assert_eq!(style.muted, BreadcrumbStyle::from_theme(&theme).muted);
+            })
+            .unwrap();
+    }
 }

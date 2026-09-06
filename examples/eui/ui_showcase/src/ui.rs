@@ -697,6 +697,25 @@ impl UiShowcase {
         self.set_model_text("layout.item-count", format!("{count} items"));
     }
 
+    fn show_breadcrumb_activation(&mut self, source: WidgetId, value: &UiActionValue) -> bool {
+        let is_breadcrumb = self
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(source, |widget| widget.as_any().is::<eui::Breadcrumb>())
+            .unwrap_or(false);
+        if !is_breadcrumb {
+            return false;
+        }
+        let UiActionValue::Selection { key: Some(key), .. } = value else {
+            return false;
+        };
+        let status = format!("Breadcrumb::Activated · key = {key:?}");
+        self.set_model_text("breadcrumb.status", status.clone());
+        self.set_status(status);
+        true
+    }
+
     fn execute(&mut self, command: &str) -> bool {
         match command {
             "toggle-console" => self.toggle_console(),
@@ -1130,6 +1149,9 @@ impl EuiApplication for UiShowcase {
         }
 
         for action in &frame.actions {
+            if action.kind == UiActionKind::Activated {
+                changed |= self.show_breadcrumb_activation(action.source, &action.value);
+            }
             if action.kind == UiActionKind::Activated
                 && let Some(command) = self
                     .declarative
@@ -1237,6 +1259,8 @@ fn search_route(query: &str) -> Option<(usize, &'static str)> {
                 "tab",
                 "segmented",
                 "contextmenu",
+                "breadcrumb",
+                "面包屑",
                 "导航",
             ],
         ),
@@ -1380,6 +1404,10 @@ fn default_view_model() -> BTreeMap<String, UiValue> {
             UiValue::Text(WEB_RUNTIME_CAPTION.into()),
         ),
         (
+            "breadcrumb.status".into(),
+            UiValue::Text("点击祖先项查看稳定 key；末项表示当前位置。".into()),
+        ),
+        (
             "status.text".into(),
             UiValue::Text(format!(
                 "Design implementation · {PLATFORM_LABEL} runtime ready"
@@ -1464,6 +1492,48 @@ mod tests {
             }
         });
         found
+    }
+
+    #[test]
+    fn breadcrumb_examples_and_stable_key_action_are_registered() {
+        let mut showcase = UiShowcase::build();
+        assert_eq!(search_route("breadcrumb"), Some((3, "Navigation")));
+        assert_eq!(search_route("面包屑"), Some((3, "Navigation")));
+        for (name, count, enabled) in [
+            ("breadcrumb-default", 1, true),
+            ("breadcrumb-interactive", 3, true),
+            ("breadcrumb-disabled", 3, false),
+            ("breadcrumb-empty", 0, true),
+            ("breadcrumb-long", 6, true),
+        ] {
+            let id = showcase.declarative.output().id(name).unwrap();
+            let actual = showcase
+                .declarative
+                .runtime()
+                .scene()
+                .with_widget(id, |widget| {
+                    let breadcrumb = widget.as_any().downcast_ref::<eui::Breadcrumb>().unwrap();
+                    (breadcrumb.items().len(), breadcrumb.is_enabled())
+                });
+            assert_eq!(actual, Some((count, enabled)), "{name}");
+        }
+        let id = showcase
+            .declarative
+            .output()
+            .id("breadcrumb-interactive")
+            .unwrap();
+        let value = UiActionValue::Selection {
+            index: 1,
+            key: Some(eui::UiSelectionKey::Text("assets".into())),
+        };
+        assert!(showcase.show_breadcrumb_activation(id, &value));
+        assert_eq!(
+            showcase.declarative.view_model().get("breadcrumb.status"),
+            Some(&UiValue::Text(
+                "Breadcrumb::Activated · key = Text(\"assets\")".into()
+            ))
+        );
+        assert!(!showcase.show_breadcrumb_activation(showcase.ids.theme_selector, &value));
     }
 
     #[test]

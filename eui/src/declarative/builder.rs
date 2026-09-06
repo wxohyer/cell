@@ -19,12 +19,12 @@ use crate::{
     },
     widgets::{
         ApplicationLayerHost, AutoComplete, AutoCompleteOption, Badge, BadgeRibbon,
-        BadgeRibbonPlacement, BadgeRibbonStyle, BadgeSize, BadgeStatus, BadgeStyle, Button,
-        ButtonStyle, ButtonVisual, Checkbox, Collapse, CollapseIconMode, CollapseItem,
-        CollapseSize, CollapseTrigger, ColorFormat, ColorPicker, ContextMenu, DatePicker,
-        DateValue, Divider, DividerOrientation, Drawer, DrawerPlacement, Dropdown,
-        DropdownPlacement, DropdownTrigger, FrameClip, FrameContainer, Icon, Image, ImageSource,
-        InputNumber, Inspector, InspectorCategory, InspectorProperty, InspectorStyle,
+        BadgeRibbonPlacement, BadgeRibbonStyle, BadgeSize, BadgeStatus, BadgeStyle, Breadcrumb,
+        BreadcrumbItem, BreadcrumbStyle, Button, ButtonStyle, ButtonVisual, Checkbox, Collapse,
+        CollapseIconMode, CollapseItem, CollapseSize, CollapseTrigger, ColorFormat, ColorPicker,
+        ContextMenu, DatePicker, DateValue, Divider, DividerOrientation, Drawer, DrawerPlacement,
+        Dropdown, DropdownPlacement, DropdownTrigger, FrameClip, FrameContainer, Icon, Image,
+        ImageSource, InputNumber, Inspector, InspectorCategory, InspectorProperty, InspectorStyle,
         InspectorValue, Label, LabelStyle, LayoutParticipation, ListItem, ListView, ListViewStyle,
         Menu, MenuEntry, MenuItem as ContextMenuItem, MenuMode, Message, MessageConfig,
         MessageKind, Modal, ModalStyle, NavigationMenuGroup, NavigationMenuItem, NavigationSubMenu,
@@ -468,7 +468,16 @@ impl Builder<'_> {
             });
             self.binding_adapters.insert(widget, adapter);
         }
-        if let Some(command) = element.attribute("on-click") {
+        if element.attribute("on-click").is_some() && element.attribute("on-activate").is_some() {
+            return Err(build_error(
+                element,
+                "use only one of on-click or on-activate",
+            ));
+        }
+        if let Some(command) = element
+            .attribute("on-click")
+            .or_else(|| element.attribute("on-activate"))
+        {
             self.commands.commands.insert(widget, command.to_string());
         }
         Ok(())

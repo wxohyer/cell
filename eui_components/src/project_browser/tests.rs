@@ -943,3 +943,105 @@ fn tile_hit_testing_rejects_spacing_between_virtual_items() {
         None
     );
 }
+
+#[test]
+fn breadcrumb_routes_through_scene_and_preserves_navigation_history() {
+    let mut browser = ProjectBrowser::new();
+    browser.set_model(model()).unwrap();
+    browser.navigate_to(ProjectBrowserLocation {
+        source_id: DEFAULT_SOURCE_ID.into(),
+        entry_key: "materials".into(),
+    });
+    browser.set_source_tree_visible(false);
+    let id = browser.id();
+    let breadcrumb_id = browser.breadcrumb.id();
+    let mut scene = UiScene::new(browser);
+    let size = Vec2::new(900.0, 320.0);
+    scene.update(size, UiInput::default());
+    let bounds = scene
+        .with_widget(id, |widget| {
+            let browser = widget.as_any().downcast_ref::<ProjectBrowser>().unwrap();
+            browser.breadcrumb.item_bounds(1).unwrap()
+        })
+        .unwrap();
+    let position = (bounds.min + bounds.max) * 0.5;
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position,
+                pressed: true,
+                released: false,
+            }),
+            pointer_pressed: true,
+            ..UiInput::default()
+        },
+    );
+    let frame = scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position,
+                pressed: false,
+                released: true,
+            }),
+            ..UiInput::default()
+        },
+    );
+    let actions: Vec<_> = frame
+        .actions
+        .iter()
+        .filter(|action| action.source == breadcrumb_id && action.kind == UiActionKind::Activated)
+        .collect();
+    assert_eq!(
+        actions.len(),
+        1,
+        "a breadcrumb is routed once as a child widget"
+    );
+    scene.with_widget_mut(id, |widget| {
+        let browser = widget.as_any_mut().downcast_mut::<ProjectBrowser>().unwrap();
+        let effects = browser.actions_from_ui(actions[0]);
+        assert!(matches!(&effects[..], [ProjectBrowserAction::Explorer { source_id, action: ProjectExplorerAction::Select { key } }, ProjectBrowserAction::StateChanged] if source_id == "project" && key == "assets"));
+        assert_eq!(browser.current_location().unwrap().entry_key, "assets");
+        assert!(browser.go_back());
+        assert_eq!(browser.current_location().unwrap().entry_key, "materials");
+        assert!(browser.go_forward());
+        assert_eq!(browser.current_location().unwrap().entry_key, "assets");
+    }).unwrap();
+}
+
+#[test]
+fn breadcrumb_rejects_stale_path_keys_and_ignores_action_index() {
+    let mut browser = ProjectBrowser::new();
+    let mut read_only = model();
+    read_only.state = ProjectExplorerState::ReadOnly;
+    browser.set_model(read_only).unwrap();
+    browser.navigate_to(ProjectBrowserLocation {
+        source_id: DEFAULT_SOURCE_ID.into(),
+        entry_key: "materials".into(),
+    });
+    browser.layout(Vec2::ZERO, Vec2::new(900.0, 320.0));
+    let action = |entry: &str| {
+        UiAction::new(browser.breadcrumb.id(), UiActionKind::Activated).with_value(
+            UiActionValue::Selection {
+                index: usize::MAX,
+                key: Some(UiSelectionKey::Text(tree_ui_key("project", entry))),
+            },
+        )
+    };
+    let parent = action("assets");
+    let stale = action("materials");
+    assert_eq!(browser.actions_from_ui(&parent).len(), 2);
+    assert_eq!(browser.current_location().unwrap().entry_key, "assets");
+    let before = browser.snapshot();
+    assert!(browser.actions_from_ui(&stale).is_empty());
+    assert_eq!(browser.snapshot(), before);
+    let foreign = UiAction::new(browser.breadcrumb.id(), UiActionKind::Activated).with_value(
+        UiActionValue::Selection {
+            index: 0,
+            key: Some(UiSelectionKey::Text(tree_ui_key("library", "root"))),
+        },
+    );
+    assert!(browser.actions_from_ui(&foreign).is_empty());
+    assert_eq!(browser.snapshot(), before);
+}

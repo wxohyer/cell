@@ -13,6 +13,13 @@ fn element(tag: &str) -> UiElement {
 
 pub(super) fn adapter(tag: &str) -> Option<WidgetStyleAdapter> {
     match tag {
+        "Breadcrumb" => Some(WidgetStyleAdapter::typed_with_setter(
+            Breadcrumb::style,
+            Breadcrumb::set_declarative_style,
+            |_, theme| BreadcrumbStyle::from_theme(theme),
+            |style, target| apply_breadcrumb_style(&element("Breadcrumb"), style, target),
+            Breadcrumb::declarative_style_owned,
+        )),
         "Image" => Some(WidgetStyleAdapter::typed_with_setter(
             Image::style,
             Image::set_declarative_style,
@@ -295,6 +302,50 @@ pub(super) fn adapter(tag: &str) -> Option<WidgetStyleAdapter> {
         )),
         _ => None,
     }
+}
+
+pub(super) fn apply_breadcrumb_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+    target: &mut BreadcrumbStyle,
+) -> Result<(), DeclarativeError> {
+    if let Some(value) = number(element, style, "font-size")? {
+        target.font_size = value;
+    }
+    if let Some(value) = number(element, style, "height")? {
+        target.height = value;
+    }
+    if let Some(value) = number(element, style, "spacing")? {
+        target.spacing = value;
+    }
+    if let Some(value) = number(element, style, "padding")? {
+        target.padding = value;
+    }
+    if let Some(value) = number(element, style, "min-item-width")? {
+        target.min_item_width = value;
+    }
+    if let Some(value) = number(element, style, "max-item-width")? {
+        target.max_item_width = value;
+    }
+    if let Some(value) = number(element, style, "corner-radius")? {
+        target.corner_radius = value;
+    }
+    if let Some(Some(value)) = color(element, style, "text-color")? {
+        target.text = value;
+    }
+    if let Some(Some(value)) = color(element, style, "muted-color")? {
+        target.muted = value;
+    }
+    if let Some(Some(value)) = color(element, style, "hover-color")? {
+        target.hover = value;
+    }
+    if let Some(Some(value)) = color(element, style, "pressed-color")? {
+        target.pressed = value;
+    }
+    if let Some(Some(value)) = color(element, style, "focus-color")? {
+        target.focus = value;
+    }
+    Ok(())
 }
 
 pub(super) fn apply_label_style(
@@ -1588,6 +1639,20 @@ pub(super) fn apply_auto_complete_style(
 /// Recognized style fields; XML attributes use the same parsing path as CSS.
 pub(super) fn supported_fields(tag: &str) -> &'static [&'static str] {
     match tag {
+        "Breadcrumb" => &[
+            "font-size",
+            "height",
+            "spacing",
+            "padding",
+            "min-item-width",
+            "max-item-width",
+            "corner-radius",
+            "text-color",
+            "muted-color",
+            "hover-color",
+            "pressed-color",
+            "focus-color",
+        ],
         "Image" => &[
             "background",
             "color",

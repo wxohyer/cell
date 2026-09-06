@@ -68,6 +68,14 @@ Theme 重新解析声明式 CSS Token，并让根 Canvas、基础容器、组合
 切换使用 `DeclarativeUi::set_theme` 原地更新，保留 Widget ID、未提交输入、当前页面与字体
 图集及其 Retina 缩放；不会重新构建组件实验室。
 
+展示计数按左侧六类 EUI 组件汇总：7 + 6 + 11 + 7 + 5 + 13 = 49，加 7 个组合控件，
+合计 56；这是展示清单数量，不是声明式工厂注册的标签数量。
+
+Navigation 页包含声明式 `Breadcrumb`：单级默认路径、祖先激活、整体禁用、空路径和
+230 px 窄容器中的长路径；长路径还包含重复标签与禁用祖先。点击可用祖先或使用键盘
+导航后，示例状态和底部状态栏显示 `UiSelectionKey`，区分显示名称与稳定身份。
+可用 `UI_SHOWCASE_PAGE=navigation cargo run --locked -p ui_showcase` 直接打开。
+
 Data Display 页的 Rust API 示例包含完整 Inspector：可搜索属性、Collapse 分类、收藏、
 已修改过滤、高级属性、默认值恢复，以及由标准 TextInput/Switch/Select/Number Widget
 组成的属性行。

@@ -2,11 +2,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use eui::widgets::{PanelStyle, ScrollView};
 use eui::{
-    ContextMenu, EventContext, EventState, LayoutConstraints, MenuItem as ContextMenuItem,
-    MenuItemId, PointerButton, PointerEventKind, Renderer, SemanticsRole, StrokeStyle, TextInput,
-    Theme, TreeNode, TreeNodeIcon, TreeView, TreeViewState, TreeViewStyle, UiAction, UiActionKind,
-    UiActionValue, UiEvent, UiEventKind, UiEventPhase, UiKey, UiSelectionKey, Widget, WidgetId,
-    WidgetInvalidation, WidgetSemantics, WidgetUpdate,
+    Breadcrumb, BreadcrumbItem, ContextMenu, EventContext, EventState, LayoutConstraints,
+    MenuItem as ContextMenuItem, MenuItemId, PointerButton, PointerEventKind, Renderer,
+    SemanticsRole, StrokeStyle, TextInput, Theme, TreeNode, TreeNodeIcon, TreeView, TreeViewState,
+    TreeViewStyle, UiAction, UiActionKind, UiActionValue, UiEvent, UiEventKind, UiEventPhase,
+    UiKey, UiSelectionKey, Widget, WidgetId, WidgetInvalidation, WidgetSemantics, WidgetUpdate,
 };
 use math::{Color32, CornerRadii, Rect, Vec2};
 use serde::{Deserialize, Serialize};
@@ -56,11 +56,9 @@ pub struct ProjectBrowser {
     source_bounds: Rect,
     asset_bounds: Rect,
     toolbar_bounds: [Rect; 9],
-    breadcrumb_hits: Vec<(Rect, ProjectBrowserLocation, String)>,
+    breadcrumb: Breadcrumb,
     hovered_toolbar: Option<usize>,
     pressed_toolbar: Option<usize>,
-    hovered_breadcrumb: Option<usize>,
-    pressed_breadcrumb: Option<usize>,
     rename_input: TextInput,
     rename_target: Option<ProjectBrowserEntryRef>,
     rename_was_focused: bool,
@@ -113,11 +111,9 @@ impl ProjectBrowser {
             source_bounds: zero_rect(),
             asset_bounds: zero_rect(),
             toolbar_bounds: [zero_rect(); 9],
-            breadcrumb_hits: Vec::new(),
+            breadcrumb: Breadcrumb::new(Vec::new()),
             hovered_toolbar: None,
             pressed_toolbar: None,
-            hovered_breadcrumb: None,
-            pressed_breadcrumb: None,
             rename_input: TextInput::new(),
             rename_target: None,
             rename_was_focused: false,
@@ -362,37 +358,21 @@ impl Widget for ProjectBrowser {
                 .toolbar_bounds
                 .iter()
                 .position(|bounds| rect_contains(*bounds, pointer.position));
-            let breadcrumb = self
-                .breadcrumb_hits
-                .iter()
-                .position(|(bounds, _, _)| rect_contains(*bounds, pointer.position));
-            if self.hovered_toolbar != toolbar || self.hovered_breadcrumb != breadcrumb {
+            if self.hovered_toolbar != toolbar {
                 self.hovered_toolbar = toolbar;
-                self.hovered_breadcrumb = breadcrumb;
                 self.dirty = true;
             }
             if pointer.pressed {
                 self.pressed_toolbar = toolbar;
-                self.pressed_breadcrumb = breadcrumb;
             }
             if pointer.released {
                 let pressed_toolbar = self.pressed_toolbar.take();
-                let pressed_breadcrumb = self.pressed_breadcrumb.take();
                 if pressed_toolbar == toolbar
                     && let Some(index) = toolbar
                     && let Some(action) = self.activate_toolbar(index)
                 {
                     output.layout_requested = true;
                     output.actions.push(action);
-                } else if pressed_breadcrumb == breadcrumb
-                    && let Some(index) = breadcrumb
-                    && let Some((_, location, _)) = self.breadcrumb_hits.get(index).cloned()
-                    && self.navigate_to(location)
-                {
-                    output.layout_requested = true;
-                    if let Some(action) = self.current_location_action() {
-                        output.actions.push(action);
-                    }
                 }
             }
         }
@@ -468,6 +448,7 @@ impl Widget for ProjectBrowser {
     }
 
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        visitor(&self.breadcrumb);
         if self.state.source_tree_visible {
             visitor(&self.source_tree_scroll);
         }
@@ -481,6 +462,7 @@ impl Widget for ProjectBrowser {
     }
 
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        visitor(&mut self.breadcrumb);
         if self.state.source_tree_visible {
             visitor(&mut self.source_tree_scroll);
         }

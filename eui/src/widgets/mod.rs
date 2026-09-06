@@ -6,6 +6,7 @@ pub mod action;
 pub mod application_layer_host;
 pub mod auto_complete;
 pub mod badge;
+pub mod breadcrumb;
 pub mod button;
 pub mod checkbox;
 pub mod collapse;
@@ -65,6 +66,7 @@ pub use badge::{
     Badge, BadgeIndicator, BadgeRibbon, BadgeRibbonPlacement, BadgeRibbonStyle, BadgeSize,
     BadgeStatus, BadgeStyle,
 };
+pub use breadcrumb::{Breadcrumb, BreadcrumbItem, BreadcrumbStyle};
 pub use button::{Button, ButtonEvent, ButtonStyle, ButtonVisual};
 pub use checkbox::{Checkbox, CheckboxEvent, CheckboxStyle, CheckboxVisual};
 pub use collapse::{

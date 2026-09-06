@@ -953,6 +953,20 @@ impl WidgetFactoryRegistry {
                 Ok(Box::new(builder.build_inspector(element, style)?))
             });
         }
+        let mut breadcrumb = builtin_descriptor(
+            "Breadcrumb",
+            None,
+            &["enabled", "on-activate"],
+            &[Activated],
+            KeyedMultiple,
+        );
+        breadcrumb.style_properties = styles::supported_fields("Breadcrumb")
+            .iter()
+            .map(|field| (*field).to_owned())
+            .collect();
+        self.add_builtin(breadcrumb, None, |builder, element, style| {
+            Ok(Box::new(builder.build_breadcrumb(element, style)?))
+        });
         builtin!(
             "TabView",
             None,

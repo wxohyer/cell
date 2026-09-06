@@ -49,6 +49,7 @@ pub(super) enum BrowserIntent {
         gesture: EntryGesture,
         selected: Vec<ProjectBrowserEntryRef>,
     },
+    NavigateBreadcrumb(ProjectBrowserLocation),
     LocationSelected(ProjectBrowserLocation),
     Maximize(bool),
     Refresh,
@@ -58,6 +59,17 @@ pub(super) enum BrowserIntent {
 impl ProjectBrowser {
     /// Decode widget IDs and values without changing browser state.
     pub(super) fn intent_from_ui(&self, action: &UiAction) -> Option<BrowserIntent> {
+        if action.source == self.breadcrumb.id() && action.kind == UiActionKind::Activated {
+            let key = selection_key(&action.value)?;
+            // Resolve only against the current path, never a stale positional index.
+            return self
+                .current_breadcrumbs()
+                .into_iter()
+                .find_map(|(location, _)| {
+                    (tree_ui_key(&location.source_id, &location.entry_key) == key)
+                        .then_some(BrowserIntent::NavigateBreadcrumb(location))
+                });
+        }
         if action.source == self.rename_input.id() {
             return match (&action.kind, &action.value) {
                 (UiActionKind::Cancelled, _) => Some(BrowserIntent::CancelRename),

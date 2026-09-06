@@ -64,6 +64,17 @@ impl ProjectBrowser {
                 gesture,
                 selected,
             } => self.reduce_asset_entry(entry, gesture, selected),
+            BrowserIntent::NavigateBreadcrumb(location) => {
+                if !self
+                    .current_breadcrumbs()
+                    .iter()
+                    .any(|(current, _)| current == &location)
+                    || !self.navigate_to(location.clone())
+                {
+                    return Vec::new();
+                }
+                self.reduce_intent(BrowserIntent::LocationSelected(location))
+            }
             BrowserIntent::LocationSelected(location) => {
                 if self.state.current_location.as_ref() != Some(&location) {
                     return Vec::new();

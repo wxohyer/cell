@@ -1,0 +1,44 @@
+[
+  {
+    "file": "showcase-click.jpg",
+    "title": "Breadcrumb 原生点击输出稳定路径 key",
+    "timestamp": "2026-09-06T03:20:57.349Z",
+    "sha256": "4268abbde43f808a53bf3ded9774732e7bf4cd524cf9ffba04921d2171bcfae7"
+  },
+  {
+    "file": "showcase-keyboard.jpg",
+    "title": "Breadcrumb 原生键盘导航与焦点",
+    "timestamp": "2026-09-06T03:21:10.407Z",
+    "sha256": "474ad2fc3a4921c824e74cfe3ca73dc5f51169d17de94c719e809372b224d876"
+  },
+  {
+    "file": "showcase-light.jpg",
+    "title": "Breadcrumb 浅色主题与禁用视觉",
+    "timestamp": "2026-09-06T03:21:27.555Z",
+    "sha256": "efc85388994afd80520f81e7296d146c8327868c65af8cea27a8d8a634ef90a1"
+  },
+  {
+    "file": "browser-ancestor.jpg",
+    "title": "Browser 点击通用面包屑返回祖先目录",
+    "timestamp": "2026-09-06T03:22:48.124Z",
+    "sha256": "780ae948d87844eab5ae99e1faff147c5e447cbd3a522c15b5f948c7c5e5c785"
+  },
+  {
+    "file": "browser-back.jpg",
+    "title": "Browser 后退保留面包屑导航历史",
+    "timestamp": "2026-09-06T03:22:55.243Z",
+    "sha256": "556a661ccc1a78f8b9130c39ac9c1a24f575845a6c5e564fb2d6748c77a82468"
+  },
+  {
+    "file": "browser-keyboard.jpg",
+    "title": "Browser 无目录树时面包屑键盘导航成功",
+    "timestamp": "2026-09-06T03:23:46.268Z",
+    "sha256": "1e93dcf175ffcf85014ed892751536adbb2d52bbff7cf78d55f7bbfb3ae6d1dd"
+  },
+  {
+    "file": "showcase-final-dark.jpg",
+    "title": "Breadcrumb 最终 Showcase 深色页面",
+    "timestamp": "2026-09-06T03:27:49.732Z",
+    "sha256": "0779146a05543a196145c0492d2433295592c211f48e18dfecfb7a7cf1f4eb51"
+  }
+]

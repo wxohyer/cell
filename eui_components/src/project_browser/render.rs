@@ -51,26 +51,7 @@ impl ProjectBrowser {
                 Some((bounds.width() - 8.0).max(0.0)),
             );
         }
-        for (index, (bounds, _, label)) in self.breadcrumb_hits.iter().enumerate() {
-            if index > 0 {
-                renderer.draw_text(
-                    Vec2::new(bounds.min.x - 8.0, bounds.min.y + 6.0),
-                    "›",
-                    self.style.muted,
-                    10.0,
-                    Some(8.0),
-                );
-            }
-            let fill = (self.hovered_breadcrumb == Some(index)).then_some(self.style.elevated);
-            renderer.draw_rounded_rect(*bounds, CornerRadii::same(3.0), fill, None);
-            renderer.draw_text(
-                bounds.min + Vec2::new(6.0, 7.0),
-                label,
-                self.style.text,
-                10.5,
-                Some((bounds.width() - 12.0).max(0.0)),
-            );
-        }
+        renderer.render_widget(&self.breadcrumb);
         let rename_height = if self.rename_target.is_some() {
             renderer.render_widget(&self.rename_input);
             30.0

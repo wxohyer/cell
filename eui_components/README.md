@@ -23,8 +23,8 @@
 - `ActivityBar`：VS Code 风格的 48 px 工作区导航栏，包含 Primary/Global 分组、SVG/Glyph
   图标、Badge、Tooltip、键盘导航、Overflow、右键固定/隐藏和状态快照；
 - `ProjectBrowser`：Unity 风格的两列表现组件；组合可独立显隐的 Source Tree 与 Asset View，提供
-  CurrentLocation、面包屑、前进/后退/向上、Tiles/List、选择和纯语义 Action，不依赖项目服务或
-  存储；Tiles/List 按可见范围绘制，Tile 尺寸由样式配置，没有搜索或运行时缩放；
+  CurrentLocation、通用 EUI `Breadcrumb` 面包屑、前进/后退/向上、Tiles/List、选择和纯语义 Action，不依赖项目服务或
+  存储；面包屑按稳定 source/entry key 输出导航，路径祖先计算与历史仍归 Browser；Tiles/List 按可见范围绘制，Tile 尺寸由样式配置，没有搜索或运行时缩放；
 - `ProjectExplorer`：现有 v1 项目树组件，作为 Project Browser 的迁移与兼容基础；它不能在应用中
   与 Project Browser 并列成为第二份项目状态所有者；
 - `SideBarHost`：由稳定 key 驱动的可折叠页面宿主，默认隐藏 `TabView` 并保留页面状态；

@@ -39,6 +39,30 @@ fallback 链回退，不通过重复描边伪造粗体。
 `Menu` 用于常驻导航，支持 horizontal、vertical 和 inline 模式。业务层通过稳定
 字符串 key 读取选择、展开和点击事件。临时右键菜单使用 `ContextMenu`。
 
+## Breadcrumb
+
+`Breadcrumb` 是无项目依赖的路径导航控件。宿主提供有序的 `BreadcrumbItem` 数据，
+每项包含稳定 `UiSelectionKey`、展示 label 与 enabled 状态。控件发出本体 ID 的
+`UiActionKind::Activated`，其 `UiActionValue::Selection` 携带 index 和稳定 key；
+宿主使用 key 决定导航目标，路径查询和项目服务仍由应用负责。程序化 `set_items` 静默更新。
+
+```xml
+<Breadcrumb id="location" on-activate="navigate" font-size="12">
+  <BreadcrumbItem key="root" label="工作区"/>
+  <BreadcrumbItem key="documents" label="文档"/>
+  <BreadcrumbItem key="current" label="当前目录" enabled="false"/>
+</Breadcrumb>
+```
+
+`BreadcrumbItem` 是父控件消费的数据条目，不是独立 Widget；key 必须非空且唯一。
+`on-activate` 映射到统一命令索引，Action 中的 key 保留导航身份。条目列表需要动态变化时，
+使用 Rust `set_items`；当前不提供列表 ViewModel 绑定，也不把路径字符串解析成项目语义。
+空列表呈现空导航区；父控件及条目均可禁用。控件无浮层。
+
+默认样式跟随 Theme；声明式支持 `font-size`、`height`、`spacing`、`padding`、
+`min-item-width`、`max-item-width`、`corner-radius`，以及 `text-color`、`muted-color`、
+`hover-color`、`pressed-color`、`focus-color`。局部覆盖在主题切换时保持，其余字段继续继承主题。
+
 ## Dropdown
 
 `Dropdown` 把命令收纳到临时浮层，支持 click、hover 和 manual 触发。它复用菜单

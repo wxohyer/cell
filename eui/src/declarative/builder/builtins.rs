@@ -1773,6 +1773,45 @@ impl Builder<'_> {
         Ok(drawer)
     }
 
+    pub(super) fn build_breadcrumb(
+        &mut self,
+        element: &UiElement,
+        _style: &ResolvedStyle,
+    ) -> Result<Breadcrumb, DeclarativeError> {
+        let mut keys = HashSet::new();
+        let mut items = Vec::new();
+        for child in &element.children {
+            if child.tag != "BreadcrumbItem" || !child.children.is_empty() {
+                return Err(build_error(
+                    child,
+                    "Breadcrumb accepts only leaf BreadcrumbItem entries",
+                ));
+            }
+            let key = child
+                .attribute("key")
+                .filter(|key| !key.trim().is_empty())
+                .ok_or_else(|| {
+                    build_error(child, "BreadcrumbItem requires a non-empty stable key")
+                })?;
+            if !keys.insert(key) {
+                return Err(build_error(
+                    child,
+                    format!("duplicate BreadcrumbItem key '{key}'"),
+                ));
+            }
+            let label = child
+                .attribute("label")
+                .ok_or_else(|| build_error(child, "BreadcrumbItem requires label"))?;
+            items.push(
+                BreadcrumbItem::new(crate::UiSelectionKey::Text(key.to_owned()), label)
+                    .with_enabled(bool_attribute(child, "enabled")?.unwrap_or(true)),
+            );
+        }
+        let mut breadcrumb = Breadcrumb::new(items);
+        breadcrumb.set_enabled(bool_attribute(element, "enabled")?.unwrap_or(true));
+        Ok(breadcrumb)
+    }
+
     pub(super) fn build_tab_view(
         &mut self,
         element: &UiElement,

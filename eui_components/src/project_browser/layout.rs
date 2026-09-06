@@ -16,28 +16,23 @@ impl ProjectBrowser {
             self.toolbar_bounds[index] = rect_xywh(x, y, button, button);
         }
 
-        self.breadcrumb_hits.clear();
         let left = self.toolbar_bounds[2].max.x + 8.0;
         let right = self.toolbar_bounds[3].min.x - 8.0;
-        let available = (right - left).max(0.0);
-        let crumbs = self.current_breadcrumbs();
-        let mut x = left;
-        for (index, (location, label)) in crumbs.iter().enumerate() {
-            if index > 0 {
-                x += 10.0;
-            }
-            let desired = (label.chars().count() as f32 * 6.5 + 12.0).clamp(42.0, 130.0);
-            let width = desired.min((left + available - x).max(0.0));
-            if width <= 4.0 {
-                break;
-            }
-            self.breadcrumb_hits.push((
-                rect_xywh(x, y, width, button),
-                location.clone(),
-                label.clone(),
-            ));
-            x += width;
-        }
+        self.breadcrumb.set_items(
+            self.current_breadcrumbs()
+                .into_iter()
+                .map(|(location, label)| {
+                    BreadcrumbItem::new(
+                        UiSelectionKey::Text(tree_ui_key(&location.source_id, &location.entry_key)),
+                        label,
+                    )
+                })
+                .collect(),
+        );
+        self.breadcrumb.layout(
+            Vec2::new(left, y),
+            Vec2::new((right - left).max(0.0), button),
+        );
 
         let rename_height = if self.rename_target.is_some() {
             30.0

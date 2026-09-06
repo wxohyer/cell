@@ -49,14 +49,14 @@
           <Collapse id="sidebar-navigation" class="sidebar-collapse" accordion="true" bordered="false" ghost="true" size="small" active-keys="library">
             <CollapseItem key="library" label="LIBRARY" extra="2">
               <VBox class="nav-group">
-                <Button class="nav-button" text="Overview · 55" on-click="nav-overview"/>
+                <Button class="nav-button" text="Overview · 56" on-click="nav-overview"/>
                 <Button class="nav-button" text="Foundations" on-click="nav-foundations"/>
               </VBox>
             </CollapseItem>
             <CollapseItem key="components" label="EUI COMPONENTS" extra="6">
               <VBox class="nav-group">
                 <Button class="nav-button" text="General · 7" on-click="nav-general"/>
-                <Button class="nav-button" text="Navigation · 5" on-click="nav-navigation"/>
+                <Button class="nav-button" text="Navigation · 6" on-click="nav-navigation"/>
                 <Button class="nav-button" text="Data Entry · 11" on-click="nav-data-entry"/>
                 <Button class="nav-button" text="Data Display · 7" on-click="nav-data-display"/>
                 <Button class="nav-button" text="Feedback &amp; Overlay · 5" on-click="nav-feedback"/>
@@ -81,9 +81,9 @@
           <Frame class="coverage-card">
             <VBox class="coverage-content">
               <Label class="rail-section">COVERAGE</Label>
-              <HBox class="coverage-row"><Label class="coverage-number">48 + 7</Label><Label class="muted">可视单元</Label></HBox>
-              <Slider class="coverage-progress" min="0" max="55" value="55"/>
-              <HBox class="coverage-row"><Label class="tiny">EUI 48</Label><Label class="tiny">Composites 7</Label></HBox>
+              <HBox class="coverage-row"><Label class="coverage-number">49 + 7</Label><Label class="muted">可视单元</Label></HBox>
+              <Slider class="coverage-progress" min="0" max="56" value="56"/>
+              <HBox class="coverage-row"><Label class="tiny">EUI 49</Label><Label class="tiny">Composites 7</Label></HBox>
             </VBox>
           </Frame>
         </VBox>
@@ -103,9 +103,9 @@
           </VBox></Frame>
           <Label class="rail-section group-gap">API CAPABILITY</Label>
           <Frame class="inspector-card"><VBox class="inspector-content">
-            <HBox class="chip-row"><Label class="value-accent">ALL 50</Label><Label class="value-chip">XML / CSS</Label></HBox>
+            <HBox class="chip-row"><Label class="value-accent">ALL 56</Label><Label class="value-chip">XML / CSS</Label></HBox>
             <HBox class="chip-row"><Label class="value-chip">RUST ONLY</Label><Label class="value-chip">COMPOSITES</Label></HBox>
-            <Label class="tiny">能力标签来自当前 API，不按设计稿虚构。</Label>
+            <Label class="tiny">ALL 计数为本库展示的 49 EUI + 7 组合控件。</Label>
           </VBox></Frame>
           <Label class="rail-section group-gap">CURRENT RUN</Label>
           <Frame class="inspector-card"><VBox class="inspector-content">
@@ -137,12 +137,12 @@
               <Label class="eyebrow">CELL DESIGN SYSTEM · MACOS / WEB</Label>
               <Label class="hero-title">EUI Components Showcase</Label>
               <Label class="hero-subtitle">一个可搜索、可交互、可验证的组件实验室，覆盖基础 Widget、布局容器与应用级组合控件。</Label>
-              <HBox class="hero-chips"><Label class="hero-chip accent">55 COMPONENTS</Label><Label class="hero-chip">7 CATEGORIES</Label><Label class="hero-chip">2 API MODES</Label></HBox>
+              <HBox class="hero-chips"><Label class="hero-chip accent">56 COMPONENTS</Label><Label class="hero-chip">7 CATEGORIES</Label><Label class="hero-chip">2 API MODES</Label></HBox>
             </VBox></Frame>
             <HBox class="section-row"><Label class="page-title">组件分类</Label><Button class="link-button" text="查看全部 →" on-click="nav-general"/></HBox>
             <UniformGridPanel class="category-grid" columns="3">
               <Frame class="category-card"><VBox class="category-content"><Label class="category-icon blue">▦</Label><Label class="card-title">General</Label><Label class="muted">Button · Icon · Text · Typography</Label><Label class="accent-caption">7 components · →</Label></VBox></Frame>
-              <Frame class="category-card"><VBox class="category-content"><Label class="category-icon purple">↗</Label><Label class="card-title">Navigation</Label><Label class="muted">Menu · Dropdown · Tabs</Label><Label class="accent-caption">5 components · →</Label></VBox></Frame>
+              <Frame class="category-card"><VBox class="category-content"><Label class="category-icon purple">↗</Label><Label class="card-title">Navigation</Label><Label class="muted">Menu · Tabs · Breadcrumb</Label><Label class="accent-caption">6 components · →</Label></VBox></Frame>
               <Frame class="category-card"><VBox class="category-content"><Label class="category-icon green">▤</Label><Label class="card-title">Data Entry</Label><Label class="muted">Input · Picker · Switch</Label><Label class="success-caption">11 components · →</Label></VBox></Frame>
               <Frame class="category-card"><VBox class="category-content"><Label class="category-icon amber">▥</Label><Label class="card-title">Data Display</Label><Label class="muted">Badge · Tree · Inspector</Label><Label class="warning-caption">7 components · →</Label></VBox></Frame>
               <Frame class="category-card"><VBox class="category-content"><Label class="card-title">Feedback &amp; Overlay</Label><Label class="muted">Message · Modal · Popover · Drawer</Label><Label class="danger-pill">5 OVERLAYS</Label></VBox></Frame>
@@ -206,7 +206,21 @@
           </VBox></Panel></Tab>
 
           <Tab title="Navigation"><Panel class="page-scroll"><VBox class="page">
-            <Label class="eyebrow">NAVIGATION · 5 COMPONENTS</Label><Label class="hero-title small-title">导航</Label>
+            <Label class="eyebrow">NAVIGATION · 6 COMPONENTS</Label><Label class="hero-title small-title">导航</Label>
+            <Frame class="preview-card"><VBox class="preview-content">
+              <Label class="page-title">Breadcrumb · 面包屑导航</Label>
+              <Label class="muted">Default · 单级路径</Label>
+              <Breadcrumb id="breadcrumb-default"><BreadcrumbItem key="workspace" label="工作区" enabled="false"/></Breadcrumb>
+              <Label class="muted">Interactive · 点击祖先，或聚焦后用方向键与 Enter 导航</Label>
+              <Breadcrumb id="breadcrumb-interactive"><BreadcrumbItem key="workspace" label="工作区"/><BreadcrumbItem key="assets" label="资源"/><BreadcrumbItem key="ui-library" label="界面组件" enabled="false"/></Breadcrumb>
+              <Label class="value" bind="breadcrumb.status"/>
+              <Label class="muted">Disabled · 整体禁用</Label>
+              <Breadcrumb id="breadcrumb-disabled" enabled="false"><BreadcrumbItem key="workspace" label="工作区"/><BreadcrumbItem key="archive" label="归档"/><BreadcrumbItem key="archive-ui" label="界面"/></Breadcrumb>
+              <Label class="muted">Empty · 无条目，保留行高</Label>
+              <Breadcrumb id="breadcrumb-empty"/>
+              <Label class="muted">Long path · 230 px 窄容器，禁用祖先与重复标签</Label>
+              <SizeBox width="230"><Breadcrumb id="breadcrumb-long"><BreadcrumbItem key="workspace" label="工作区"/><BreadcrumbItem key="assets" label="资源"/><BreadcrumbItem key="shared" label="共享" enabled="false"/><BreadcrumbItem key="components" label="组件"/><BreadcrumbItem key="components-nested" label="组件"/><BreadcrumbItem key="long-leaf" label="具有很长名称的最终界面组件" enabled="false"/></Breadcrumb></SizeBox>
+            </VBox></Frame>
             <Frame class="preview-card"><VBox class="preview-content"><Label class="page-title">Menu / Dropdown / TabView / SegmentedControl</Label><Menu class="horizontal-menu" mode="horizontal" selectable="false"><MenuItem key="components" label="组件"/><MenuItem key="patterns" label="模式"/><SubMenu key="more" label="更多"><MenuItem key="accessibility" label="可访问性"/><MenuItem key="performance" label="性能"/></SubMenu></Menu><HBox class="demo-row"><Dropdown class="demo-dropdown" label="选择主题"><MenuItem key="dark" label="Dark"/><MenuItem key="light" label="Light"/></Dropdown><SegmentedControl class="demo-segment" selected="0"><Item text="代码"/><Item text="预览"/><Item text="事件"/></SegmentedControl></HBox><TabView class="nested-tabs" selected="0"><Tab title="Usage"><Label class="value">导航组件保持稳定选中路径。</Label></Tab><Tab title="API"><Label class="value">事件通过 UiFrame 交给应用。</Label></Tab></TabView></VBox></Frame>
             <NavigationNative/>
           </VBox></Panel></Tab>
@@ -284,7 +298,7 @@
 
           <Tab title="Diagnostics"><Panel class="page-scroll"><VBox class="page">
             <Label class="eyebrow">DIAGNOSTICS</Label><Label class="hero-title small-title">诊断与验收证据</Label><Label class="hero-subtitle">编译、自动化、桌面运行、Web 运行和视觉检查分别记录。</Label>
-            <UniformGridPanel class="foundation-grid" columns="2"><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Source inventory</Label><Label class="success-caption">READY · 48 EUI + 7 composites</Label><Label class="muted">来源：widgets/mod.rs、layout/mod.rs、eui_components/lib.rs</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Desktop runtime</Label><Label class="warning-caption">RUNNING · waiting for visual review</Label><Label class="muted">指针、键盘、浮层、滚动与高 DPI</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Web runtime</Label><Label class="warning-caption" bind="runtime.web-runtime-caption"/><Label class="muted">wasm32 build + served browser interaction</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Visual acceptance</Label><Label class="warning-caption">TODO · human review</Label><Label class="muted">Dark / Light · 100 / 125 / 150 / 200%</Label></VBox></Frame></UniformGridPanel>
+            <UniformGridPanel class="foundation-grid" columns="2"><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Source inventory</Label><Label class="success-caption">READY · 49 EUI + 7 composites</Label><Label class="muted">来源：widgets/mod.rs、layout/mod.rs、eui_components/lib.rs</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Desktop runtime</Label><Label class="warning-caption">RUNNING · waiting for visual review</Label><Label class="muted">指针、键盘、浮层、滚动与高 DPI</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Web runtime</Label><Label class="warning-caption" bind="runtime.web-runtime-caption"/><Label class="muted">wasm32 build + served browser interaction</Label></VBox></Frame><Frame class="category-card"><VBox class="category-content"><Label class="card-title">Visual acceptance</Label><Label class="warning-caption">TODO · human review</Label><Label class="muted">Dark / Light · 100 / 125 / 150 / 200%</Label></VBox></Frame></UniformGridPanel>
             <Frame class="preview-card"><VBox class="preview-content"><Label class="page-title">Runtime metrics</Label><Label class="muted">实时数据仅更新 PassThrough StatOverlay，避免周期性重建基础场景。</Label><Label class="value">Dirty 模式显示 redraw cadence，不等同显示器刷新率。</Label></VBox></Frame>
           </VBox></Panel></Tab>
         </TabView>

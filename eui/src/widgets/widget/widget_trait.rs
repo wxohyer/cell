@@ -190,6 +190,8 @@ pub trait Widget: Any {
     /// The scene calls this after layout. Widgets without detached content can
     /// keep the default no-op implementation.
     fn prepare_overlay(&mut self, _viewport: Rect) {}
+    /// Declares this widget's visible icons before the renderer borrows the atlas.
+    fn collect_icon_requests(&self, _collector: &mut crate::IconRequestCollector) {}
     /// Returns the logical caret rectangle used by the platform IME candidate window.
     fn ime_cursor_rect(&self) -> Option<Rect> {
         None

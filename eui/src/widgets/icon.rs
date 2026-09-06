@@ -15,25 +15,26 @@ use crate::style::Theme;
 #[derive(Clone, Debug)]
 pub struct Icon {
     id: WidgetId,
-    symbol: String,
-    image: Option<ImageHandle>,
-    svg: Option<Arc<SvgIcon>>,
+    content: IconContent,
     svg_options: SvgIconOptions,
     svg_uses_style_color: bool,
-    content: IconContent,
     style: IconStyle,
     bounds: Rect,
     theme_managed: bool,
     declarative_managed: bool,
+    resource_style: bool,
+    explicit_size: Option<f32>,
     dirty: bool,
     layout_dirty: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 enum IconContent {
-    Glyph,
-    Image,
-    Svg,
+    Empty,
+    Glyph(String),
+    Image(ImageHandle),
+    Svg(Arc<SvgIcon>),
+    Ref(crate::IconRef),
 }
 
 impl Icon {
@@ -42,166 +43,153 @@ impl Icon {
         icon.theme_managed = true;
         icon
     }
-
     pub fn with_style(symbol: impl Into<String>, style: IconStyle) -> Self {
         Self {
             id: Uuid::new_v4(),
-            symbol: symbol.into(),
-            image: None,
-            svg: None,
+            content: IconContent::Glyph(symbol.into()),
             svg_options: SvgIconOptions::default(),
             svg_uses_style_color: false,
-            content: IconContent::Glyph,
             style,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             theme_managed: false,
             declarative_managed: false,
+            resource_style: false,
+            explicit_size: None,
             dirty: true,
             layout_dirty: true,
         }
     }
-
     pub fn from_image(handle: ImageHandle) -> Self {
         let mut icon = Self::image_with_style(handle, IconStyle::from_theme(&Theme::default()));
         icon.theme_managed = true;
         icon
     }
-
     pub fn image_with_style(handle: ImageHandle, style: IconStyle) -> Self {
-        Self {
-            id: Uuid::new_v4(),
-            symbol: String::new(),
-            image: Some(handle),
-            svg: None,
-            svg_options: SvgIconOptions::default(),
-            svg_uses_style_color: false,
-            content: IconContent::Image,
-            style,
-            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
-            theme_managed: false,
-            declarative_managed: false,
-            dirty: true,
-            layout_dirty: true,
+        let mut icon = Self::with_style("", style);
+        icon.content = IconContent::Image(handle);
+        icon
+    }
+    pub fn from_svg(svg: Arc<SvgIcon>) -> Self {
+        let mut icon = Self::svg_with_style(svg, IconStyle::from_theme(&Theme::default()));
+        icon.theme_managed = true;
+        icon
+    }
+    pub fn svg_with_style(svg: Arc<SvgIcon>, style: IconStyle) -> Self {
+        let mut icon = Self::with_style("", style);
+        icon.content = IconContent::Svg(svg);
+        icon
+    }
+    pub fn from_ref(reference: crate::IconRef) -> Self {
+        let mut icon = Self::empty_resource();
+        icon.content = IconContent::Ref(reference);
+        icon
+    }
+    pub fn empty_resource() -> Self {
+        let mut icon = Self::new("");
+        icon.content = IconContent::Empty;
+        icon.resource_style = true;
+        icon.style = icon.resolved_theme_style(&Theme::default());
+        icon
+    }
+    pub(crate) fn resolved_theme_style(&self, theme: &Theme) -> IconStyle {
+        let mut style = IconStyle::from_theme(theme);
+        if self.resource_style {
+            style.size = 16.0;
+            style.background_color = None;
+            style.border_color = None;
+        }
+        if let Some(size) = self.explicit_size {
+            style.size = size;
+        }
+        style
+    }
+    pub fn icon_ref(&self) -> Option<&crate::IconRef> {
+        if let IconContent::Ref(r) = &self.content {
+            Some(r)
+        } else {
+            None
         }
     }
-
-    pub fn from_svg(icon: Arc<SvgIcon>) -> Self {
-        let mut widget = Self::svg_with_style(icon, IconStyle::from_theme(&Theme::default()));
-        widget.theme_managed = true;
-        widget
-    }
-
-    pub fn svg_with_style(icon: Arc<SvgIcon>, style: IconStyle) -> Self {
-        Self {
-            id: Uuid::new_v4(),
-            symbol: String::new(),
-            image: None,
-            svg: Some(icon),
-            svg_options: SvgIconOptions::default(),
-            svg_uses_style_color: false,
-            content: IconContent::Svg,
-            style,
-            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
-            theme_managed: false,
-            declarative_managed: false,
-            dirty: true,
-            layout_dirty: true,
+    pub fn set_ref(&mut self, reference: Option<crate::IconRef>) {
+        if self.icon_ref() == reference.as_ref()
+            && (reference.is_some() || matches!(self.content, IconContent::Empty))
+        {
+            return;
         }
+        self.content = reference
+            .map(IconContent::Ref)
+            .unwrap_or(IconContent::Empty);
+        self.dirty = true;
     }
-
+    pub fn size(mut self, size: crate::IconSize) -> Self {
+        self.explicit_size = Some(size.pixels() as f32);
+        self.style.size = size.pixels() as f32;
+        self.layout_dirty = true;
+        self
+    }
     pub fn id(&self) -> WidgetId {
         self.id
     }
-
     pub fn symbol(&self) -> &str {
-        &self.symbol
+        if let IconContent::Glyph(s) = &self.content {
+            s
+        } else {
+            ""
+        }
     }
-
     pub fn set_symbol(&mut self, symbol: impl Into<String>) {
         let symbol = symbol.into();
-        if self.symbol != symbol {
-            self.symbol = symbol;
-            self.dirty = true;
-            self.layout_dirty = true;
+        if matches!(&self.content,IconContent::Glyph(s) if s==&symbol) {
+            return;
         }
-        if !self.symbol.is_empty() {
-            self.content = IconContent::Glyph;
-            self.image = None;
-            self.svg = None;
-        }
-    }
-
-    pub fn image(&self) -> Option<ImageHandle> {
-        self.image
-    }
-
-    pub fn set_image(&mut self, handle: Option<ImageHandle>) {
-        if self.image != handle {
-            self.image = handle;
-            self.dirty = true;
-            self.layout_dirty = true;
-        }
-        self.content = if handle.is_some() {
-            IconContent::Image
-        } else {
-            IconContent::Glyph
-        };
-        if self.content == IconContent::Image {
-            self.svg = None;
-            if !self.symbol.is_empty() {
-                self.symbol.clear();
-            }
-        }
-    }
-
-    pub fn svg_icon(&self) -> Option<&Arc<SvgIcon>> {
-        self.svg.as_ref()
-    }
-
-    pub fn set_svg_icon(&mut self, icon: Option<Arc<SvgIcon>>) {
-        match icon {
-            Some(svg) => {
-                self.svg = Some(svg);
-                self.image = None;
-                if !self.symbol.is_empty() {
-                    self.symbol.clear();
-                }
-                self.content = IconContent::Svg;
-            }
-            None => {
-                self.svg = None;
-                self.content = if self.image.is_some() {
-                    IconContent::Image
-                } else {
-                    IconContent::Glyph
-                };
-            }
-        }
+        self.content = IconContent::Glyph(symbol);
         self.dirty = true;
         self.layout_dirty = true;
     }
-
+    pub fn image(&self) -> Option<ImageHandle> {
+        if let IconContent::Image(i) = self.content {
+            Some(i)
+        } else {
+            None
+        }
+    }
+    pub fn set_image(&mut self, handle: Option<ImageHandle>) {
+        if self.image() == handle
+            && (handle.is_some() || matches!(self.content, IconContent::Empty))
+        {
+            return;
+        }
+        self.content = handle.map(IconContent::Image).unwrap_or(IconContent::Empty);
+        self.dirty = true;
+        self.layout_dirty = true;
+    }
+    pub fn svg_icon(&self) -> Option<&Arc<SvgIcon>> {
+        if let IconContent::Svg(s) = &self.content {
+            Some(s)
+        } else {
+            None
+        }
+    }
+    pub fn set_svg_icon(&mut self, icon: Option<Arc<SvgIcon>>) {
+        self.content = icon.map(IconContent::Svg).unwrap_or(IconContent::Empty);
+        self.dirty = true;
+        self.layout_dirty = true;
+    }
     pub(crate) fn use_style_color_for_svg(&mut self) {
         self.svg_uses_style_color = true;
         self.dirty = true;
-        self.layout_dirty = true;
     }
-
     pub fn svg_options(&self) -> SvgIconOptions {
         self.svg_options
     }
-
     pub fn set_svg_options(&mut self, options: SvgIconOptions) {
         self.svg_options = options;
         self.svg_uses_style_color = false;
         self.dirty = true;
-        self.layout_dirty = true;
     }
-
     pub fn style(&self) -> &IconStyle {
         &self.style
     }
-
     pub fn style_mut(&mut self) -> &mut IconStyle {
         self.theme_managed = false;
         self.declarative_managed = false;
@@ -263,13 +251,15 @@ impl Widget for Icon {
             );
         }
 
-        match self.content {
-            IconContent::Glyph => {
-                if self.symbol.is_empty() {
+        match &self.content {
+            IconContent::Empty => {}
+            IconContent::Ref(icon) => renderer.draw_icon(icon, self.bounds, self.style.color),
+            IconContent::Glyph(symbol) => {
+                if symbol.is_empty() {
                     return;
                 }
                 let mut layout = renderer.layout_text_with_font(
-                    &self.symbol,
+                    symbol,
                     self.style.font_size,
                     Vec2::ZERO,
                     None,
@@ -291,11 +281,8 @@ impl Widget for Icon {
                     .draw_text_layout(&layout, self.style.color)
                     .expect("layout created by this renderer");
             }
-            IconContent::Image => {
-                let Some(handle) = self.image else {
-                    return;
-                };
-                let Some(info) = renderer.image_info(handle) else {
+            IconContent::Image(handle) => {
+                let Some(info) = renderer.image_info(*handle) else {
                     return;
                 };
 
@@ -321,10 +308,7 @@ impl Widget for Icon {
                 let rect = Rect::from_min_max(min, min + draw_size);
                 renderer.draw_image_quad(rect, info.uv_min, info.uv_max, self.style.image_tint);
             }
-            IconContent::Svg => {
-                let Some(svg) = self.svg.as_ref() else {
-                    return;
-                };
+            IconContent::Svg(svg) => {
                 let mut options = self.svg_options;
                 if self.svg_uses_style_color {
                     if options.stroke_color.is_some() {
@@ -337,6 +321,12 @@ impl Widget for Icon {
                 }
                 let _ = renderer.draw_svg_icon(svg, self.bounds, options);
             }
+        }
+    }
+
+    fn collect_icon_requests(&self, collector: &mut crate::IconRequestCollector) {
+        if let Some(icon) = self.icon_ref() {
+            collector.request(icon, self.bounds);
         }
     }
 
@@ -359,7 +349,7 @@ impl Widget for Icon {
 
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
-            self.apply_resolved_style(IconStyle::from_theme(theme));
+            self.apply_resolved_style(self.resolved_theme_style(theme));
         }
     }
 }

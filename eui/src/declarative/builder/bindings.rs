@@ -105,6 +105,67 @@ pub(super) fn apply_label_binding(
     true
 }
 
+pub(super) fn apply_icon_binding(
+    widget: &mut dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if !icon_binding_needs_apply(widget, property, value) {
+        return false;
+    }
+    let (Some(widget), UiValue::Text(value)) = (widget.as_any_mut().downcast_mut::<Icon>(), value)
+    else {
+        return false;
+    };
+    let next = if value.is_empty() {
+        None
+    } else {
+        let Ok(reference) = IconRef::parse(value) else {
+            return false;
+        };
+        Some(reference)
+    };
+    // Clearing must also remove a legacy glyph/image/SVG source, whose icon_ref is None.
+    widget.set_ref(next);
+    true
+}
+
+fn icon_binding_needs_apply(
+    widget: &dyn Widget,
+    property: BindingProperty,
+    value: &UiValue,
+) -> bool {
+    if property != BindingProperty::IconRef {
+        return false;
+    }
+    let (Some(widget), UiValue::Text(value)) = (widget.as_any().downcast_ref::<Icon>(), value)
+    else {
+        return false;
+    };
+    if value.is_empty() {
+        return widget.icon_ref().is_some()
+            || !widget.symbol().is_empty()
+            || widget.image().is_some()
+            || widget.svg_icon().is_some();
+    }
+    widget.icon_ref().map(IconRef::as_str) != Some(value.as_str()) && IconRef::parse(value).is_ok()
+}
+
+fn validate_icon_binding(property: BindingProperty, value: &UiValue) -> Result<(), String> {
+    if property != BindingProperty::IconRef {
+        return Err("unsupported icon binding property".into());
+    }
+    let UiValue::Text(value) = value else {
+        return Err("icon-ref requires a text key; use an empty string to clear it".into());
+    };
+    if value.is_empty() {
+        return Ok(());
+    }
+    IconRef::parse(value).map(|_| ()).map_err(|_| {
+        "icon-ref requires a valid namespaced key of at most 160 ASCII characters".into()
+    })
+}
+
 pub(super) fn apply_text_binding(
     widget: &mut dyn Widget,
     property: BindingProperty,
@@ -452,6 +513,11 @@ pub(super) fn apply_segmented_binding(
 
 pub(super) fn label_binding() -> WidgetBindingAdapter {
     WidgetBindingAdapter::new(apply_label_binding, standard_binding_value_from_action)
+}
+
+pub(super) fn icon_binding() -> WidgetBindingAdapter {
+    WidgetBindingAdapter::new_in_place(apply_icon_binding, |_, _, _| None, icon_binding_needs_apply)
+        .with_validator(validate_icon_binding)
 }
 
 pub(super) fn text_binding() -> WidgetBindingAdapter {

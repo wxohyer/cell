@@ -24,6 +24,8 @@ python3 scripts/workspace_dependencies.py --check
 - `cell_project` 是 UI 无关的项目会话编排层；允许依赖 ID、权限、存储、语义协议和 `db`，
   不得依赖 EUI、渲染、应用或 Blueprint/UI/Scene 具体实现。
 - `cell_core` 只依赖 `cell_id` 和 `cell_permission`，不得依赖其它 Cell crate。
+- `cell_icons` 不依赖其它 Cell crate；`eui` 只依赖图标机制，应用选择 `builtin` feature
+  并显式注册内置包。图标源的文件或网络加载不进入图标注册表。
 - 只有使用 ECS/Control 的模块才依赖 `cell_core`；math/blueprint 不依赖 core，input 通过 ecs feature 可选依赖。
 - 数学及其它基础模块不得让 `cell_core` 反向引用其类型；需要扩展值类型时由上层适配。
 - `blueprint` 不依赖 `editor`；运行时语义不能引用画布表现类型。
@@ -59,3 +61,19 @@ python3 scripts/workspace_dependencies.py --check
 
 `input` 不依赖 `eui`。平台事件先在 `input` 中归一化为 `UiInputFrame`，再由 `eui` 或
 其它消费者读取；窗口循环、剪贴板和 GPU surface 仍由 `eui_winit` 等组合层拥有。
+
+## 图标依赖理由
+
+`eui → cell_icons` 用于共享稳定引用、注册校验和 CPU 光栅结果。EUI 的资源上下文负责
+设备像素倍率、图集身份和绘制前准备，图标包无需引用 Widget、`math` 或 wgpu。
+应用直接依赖 `cell_icons` 的 `builtin` feature，用于选择和注册 Cell 公共资源；
+`eui_components` 通过 EUI 公开的 `IconRef` 接入，不另建包管理层。
+
+SVG 解析与光栅化复用 resvg，关闭默认字体、系统字体和外部位图能力；PNG 解码只开启
+必要格式。第三方版本统一锁在 workspace manifest 与锁文件。相比把 SVG 字符串继续分散
+到 Widget 内部，此依赖将格式校验、复杂度预算、颜色模式与 CPU 缓存集中在一个可测试层。
+`render` 继续消费 EUI 图集，不新增对图标注册表的直接依赖。共享路径不调用平台字体发现、
+文件系统或网络，Desktop/Web 由相同字节入口装配，平台验证仍分别执行。
+
+当前图标依赖不承担 `math` 的通用 SVG、UI Mesh 或三维 Mesh 迁移。详见
+[图标资源 ADR](../adr/0025-icon-resources.md)。

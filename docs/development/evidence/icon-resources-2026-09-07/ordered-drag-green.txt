@@ -1,0 +1,25 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+   Compiling ui_showcase v0.1.0 (/Volumes/App/Cell/examples/eui/ui_showcase)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 12.88s
+     Running unittests src/lib.rs (target/debug/deps/ui_showcase_lib-0dc58d1be8129ecb)
+
+running 8 tests
+test icon_lab::tests::invalid_replacement_and_budget_errors_preserve_shared_registry ... ok
+test icon_lab::tests::all_three_workbench_destinations_keep_the_same_input_and_icon ... ok
+test icon_lab::tests::dpi_theme_and_copy_keep_draft_state_and_use_real_resource_keys ... ok
+test icon_lab::tests::catalog_search_preserves_widget_identity_and_separates_test_assets ... ok
+test icon_lab::tests::natural_height_contains_final_controls_at_target_width ... ok
+test icon_lab::tests::final_buttons_activate_through_scrolled_panel_and_vbox_at_dpr_two ... ok
+test icon_lab::tests::moved_panel_tab_preserves_primary_on_idle_hover_and_first_ordered_drag ... ok
+test icon_lab::tests::final_buttons_activate_in_full_showcase_at_reported_web_viewport ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 7.85s
+
+     Running unittests src/main.rs (target/debug/deps/ui_showcase-927cce6ed51cc243)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

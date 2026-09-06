@@ -3,11 +3,11 @@
 ## 元数据
 
 - 状态：`approved`
-- 最后更新：2026-08-13
+- 设计快照日期：2026-08-13
 - 格式：SVG
 - 标准画布：24 × 24
 - 默认描边：1.75 px
-- 运行时目标：`eui::Icon::from_svg`
+- 运行时入口：`eui::Icon::from_ref`，资源由 [`cell_icons`](../../../icons/README.md) 注册
 
 [![Cell 小图标系统总览](cell-icons-v1.svg)](cell-icons-v1.svg)
 
@@ -65,7 +65,8 @@
 - 16 px 显示时描边不低于 1.5 px；20/24 px 使用 1.75 px。
 - 状态色由控件决定：默认 Text、悬停亮化、Accent 表示当前操作、Danger 表示破坏性操作。
 - 带框图标的内外轮廓保持至少 2 px 间距，避免小尺寸糊成实心块。
-- EUI 加载线性图标时应通过 `SvgIconOptions.stroke_color` 着色，不向图标路径注入填充。
+- 正式包将单色图标声明为 `Symbolic`，EUI 用控件状态色着色；`Original` 资源保留原色。
+  不向路径注入填充或在 Widget 中改写 SVG。
 
 ## 清单（39）
 
@@ -91,6 +92,10 @@
 
 `info`、`success`、`warning`、`error`、`visibility`、`hidden`、`lock`、`unlock`
 
-独立设计 SVG 位于 [`icons/`](icons/)；已批准的运行时副本位于
-[`eui/assets/icons/`](../../../eui/assets/icons/README.md)。后续修改应同步两处，并加入
-`eui_test` 的 16/20/24 px、高 DPI 和状态着色验证页。
+独立设计 SVG 位于 [`icons/`](icons/)，是本版评审快照；运行时唯一正式源位于
+[`icons/packs/cell/`](../../../icons/packs/cell/manifest.json)。应用不读取本设计目录。
+新设计批准后进入正式包清单并生成稳定引用，随后以正式包为修改入口；设计快照只在
+归档新设计版本时更新，不要求与运行时源双写。
+
+运行 `ui_showcase` 的图标验证页，在 16/20/24/32 逻辑像素、深浅主题、真实高 DPI 和
+状态着色下检查效果。设计批准不等于运行时视觉或交互验收通过。

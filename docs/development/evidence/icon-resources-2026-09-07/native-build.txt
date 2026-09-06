@@ -1,0 +1,2 @@
+   Compiling ui_showcase v0.1.0 (/Volumes/App/Cell/examples/eui/ui_showcase)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 13.15s

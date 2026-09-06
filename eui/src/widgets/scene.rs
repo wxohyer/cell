@@ -52,6 +52,12 @@ pub struct UiScene {
     widget_index_dirty: bool,
     font: SharedFontAtlas,
     images: SharedImageAtlas,
+    icons: Option<crate::SharedIconResources>,
+    prepared_icons: crate::icon_resources::PreparedIconFrame,
+    cached_icon_stamp: crate::IconPaintStamp,
+    icon_pending: bool,
+    icon_dpr: f32,
+    observed_image_limits_revision: u64,
     focus: FocusManager,
     overlays: OverlayManager,
     cached_mesh: SharedUiMesh,
@@ -234,12 +240,19 @@ impl UiScene {
         images: SharedImageAtlas,
     ) -> Self {
         let theme = Theme::default();
+        let icon_dpr = font.borrow().scale_factor();
         let mut scene = Self {
             root,
             widget_index: WidgetTreeIndex::default(),
             widget_index_dirty: true,
             font,
             images,
+            icons: None,
+            prepared_icons: Default::default(),
+            cached_icon_stamp: Default::default(),
+            icon_pending: false,
+            icon_dpr,
+            observed_image_limits_revision: 0,
             focus: FocusManager::default(),
             overlays: OverlayManager::default(),
             cached_mesh: Arc::new(UiMesh::default()),
@@ -319,6 +332,12 @@ impl UiScene {
     /// changed target that the next scene update still needs to observe.
     pub fn needs_frame(&self) -> bool {
         !self.clipboard_completions.is_empty()
+            || self.images.borrow().limits_revision() != self.observed_image_limits_revision
+            || self.icon_pending
+            || self
+                .icons
+                .as_ref()
+                .is_some_and(|i| i.borrow().stamp(self.icon_dpr) != self.prepared_icons.stamp)
             || self.animations_active
             || summarize_tree(self.root()).needs_frame
     }
@@ -358,11 +377,29 @@ impl UiScene {
 
     /// 更新字体的设备像素倍率，并使场景缓存失效。
     pub fn set_scale_factor(&mut self, scale_factor: f32) -> bool {
-        if !self.font.borrow_mut().set_scale_factor(scale_factor) {
+        if !scale_factor.is_finite() || scale_factor <= 0.0 {
             return false;
         }
+        let changed = self.font.borrow_mut().set_scale_factor(scale_factor);
+        let icon_changed = self.icon_dpr != scale_factor;
+        if !changed && !icon_changed {
+            return false;
+        }
+        self.icon_dpr = scale_factor;
         self.dirty = true;
         true
+    }
+
+    pub fn scale_factor(&self) -> f32 {
+        self.icon_dpr
+    }
+    pub fn set_icon_resources(&mut self, icons: crate::SharedIconResources) {
+        self.icons = Some(icons);
+        self.dirty = true;
+        self.cached_base_checkpoint = None;
+    }
+    pub fn icon_resources(&self) -> Option<crate::SharedIconResources> {
+        self.icons.clone()
     }
 
     /// 返回共享的图片图集。
@@ -592,6 +629,10 @@ impl UiScene {
             self.rebuild_widget_index();
         }
         if needs_layout || initial_tree.invalidation.needs_paint() {
+            if !needs_layout {
+                let viewport = Rect::from_min_max(Vec2::ZERO, size);
+                prepare_overlays(self.root.as_mut(), viewport, viewport);
+            }
             self.overlays = collect_overlay_manager(self.root.as_ref());
         }
         let mut layout_elapsed = layout_started.elapsed();
@@ -1071,6 +1112,12 @@ impl UiScene {
                 || self.widget_index_dirty
                 || frame.event_paint_requested
             {
+                // Scrolling and popup state changes can be paint-only. Their
+                // source-space viewport must settle before the next input.
+                if !frame.post_interaction_layout {
+                    let viewport = Rect::from_min_max(Vec2::ZERO, size);
+                    prepare_overlays(self.root.as_mut(), viewport, viewport);
+                }
                 self.rebuild_widget_index();
                 self.overlays = collect_overlay_manager(self.root.as_ref());
             }
@@ -1154,6 +1201,10 @@ impl UiScene {
             || (advanced_tree.invalidation.needs_paint()
                 && (!animation_only || active_overlay_animation));
         if overlay_state_changed {
+            if !frame.post_interaction_layout {
+                let viewport = Rect::from_min_max(Vec2::ZERO, size);
+                prepare_overlays(self.root.as_mut(), viewport, viewport);
+            }
             self.overlays = collect_overlay_manager(self.root.as_ref());
         }
         let visible_modals_after_interaction = self
@@ -1184,6 +1235,7 @@ impl UiScene {
         frame.focused_widget = settled_focus;
         frame.focus_visible = self.is_focus_visible();
         self.dirty |= advanced_tree.invalidation.needs_paint();
+        self.prepare_icons_after_layout();
         frame.mesh_changed = self.dirty;
         frame.timings.layout_passes = u32::from(needs_layout)
             + transaction_layout_passes
@@ -1385,3 +1437,117 @@ fn advance_active_widget_frames(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod overlay_viewport_tests {
+    use super::*;
+    use crate::widgets::{Panel, ScrollView, Select, SizeBox, VBox};
+
+    fn spacer(height: f32) -> SizeBox {
+        let mut spacer = SizeBox::new();
+        spacer.set_padding(Vec2::ZERO);
+        spacer.set_height(Some(height));
+        spacer
+    }
+
+    #[test]
+    fn paint_only_scroll_and_popup_open_refresh_viewport_without_root_layout() {
+        let select = Select::new(vec!["Desktop".into(), "Web".into()]);
+        let select_id = select.id();
+        let mut content = VBox::new();
+        content.set_padding(Vec2::ZERO);
+        content.set_spacing(0.0);
+        content.push(spacer(300.0));
+        content.push(select);
+        content.push(spacer(300.0));
+        let mut scroll = ScrollView::with_content(Box::new(content));
+        scroll.set_padding(Vec2::ZERO);
+        let scroll_id = scroll.id();
+        let mut scene = UiScene::new(scroll);
+        let size = Vec2::new(300.0, 200.0);
+        scene.update(size, UiInput::default());
+        let before = scene.with_widget(select_id, Widget::bounds).unwrap();
+        scene
+            .with_widget_mut_preserving_structure(scroll_id, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<ScrollView>()
+                    .unwrap()
+                    .set_scroll_offset(Vec2::new(0.0, 300.0));
+            })
+            .unwrap();
+        scene
+            .with_widget_mut_preserving_structure(select_id, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<Select>()
+                    .unwrap()
+                    .set_open(true);
+            })
+            .unwrap();
+
+        let frame = scene.update(size, UiInput::default());
+        assert_eq!(frame.timings.layout_passes, 0);
+        assert_eq!(scene.with_widget(select_id, Widget::bounds), Some(before));
+        let popup = scene
+            .overlay_manager()
+            .entries()
+            .iter()
+            .find(|entry| entry.owner == select_id)
+            .unwrap()
+            .bounds;
+        assert!(popup.width() > 0.0 && popup.height() > 0.0);
+        assert!(popup.min.y >= before.max.y - 300.0);
+        assert!(popup.max.y <= size.y);
+        assert!(!scene.needs_frame());
+        assert!(!scene.update(size, UiInput::default()).mesh_changed);
+    }
+
+    #[test]
+    fn select_in_panel_opens_with_full_width_when_available_viewport_is_unchanged() {
+        let select = Select::new(vec!["Desktop".into(), "Web".into()]);
+        let select_id = select.id();
+        let mut panel = Panel::new();
+        panel.push(select);
+        let mut scene = UiScene::new(panel);
+        let size = Vec2::new(320.0, 240.0);
+        scene.update(size, UiInput::default());
+        let field = scene.with_widget(select_id, Widget::bounds).unwrap();
+        for _ in 0..2 {
+            scene
+                .with_widget_mut_preserving_structure(select_id, |widget| {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<Select>()
+                        .unwrap()
+                        .set_open(true);
+                })
+                .unwrap();
+            let frame = scene.update(size, UiInput::default());
+            assert_eq!(frame.timings.layout_passes, 0);
+            let popup = scene
+                .overlay_manager()
+                .entries()
+                .iter()
+                .find(|entry| entry.owner == select_id)
+                .unwrap()
+                .bounds;
+            assert_eq!(popup.min.x, field.min.x);
+            assert_eq!(popup.width(), field.width());
+            assert!(popup.min.y >= field.max.y && popup.height() > 32.0);
+            assert!(popup.max.x <= size.x && popup.max.y <= size.y);
+            assert!(!scene.needs_frame());
+            scene
+                .with_widget_mut_preserving_structure(select_id, |widget| {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<Select>()
+                        .unwrap()
+                        .set_open(false);
+                })
+                .unwrap();
+            scene.update(size, UiInput::default());
+            assert!(scene.overlay_manager().entries().is_empty());
+        }
+    }
+}

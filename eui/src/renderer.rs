@@ -43,6 +43,7 @@ impl StrokeStyle {
 
 /// 渲染器：收集所有 UI 几何并构建最终 Mesh。
 pub struct Renderer<'a> {
+    icons: Option<&'a crate::icon_resources::PreparedIconFrame>,
     builder: UiMeshBuilder,
     font: &'a mut FontAtlas,
     images: Option<&'a UiTextureAtlas>,
@@ -90,6 +91,7 @@ pub struct RenderCapture {
 impl<'a> Renderer<'a> {
     pub fn new(font: &'a mut FontAtlas, images: Option<&'a UiTextureAtlas>) -> Self {
         Self {
+            icons: None,
             builder: UiMeshBuilder::new(),
             font,
             images,
@@ -107,6 +109,30 @@ impl<'a> Renderer<'a> {
         let mut renderer = Self::new(font, images);
         renderer.widget_capture = Some(WidgetCapture::default());
         renderer
+    }
+
+    pub fn set_icons(&mut self, icons: &'a crate::icon_resources::PreparedIconFrame) {
+        self.icons = Some(icons);
+    }
+    pub fn icon_paint_stamp(&self) -> Option<crate::IconPaintStamp> {
+        self.icons.map(|i| i.stamp)
+    }
+
+    /// Read-only prepared lookup. Missing/over-budget icons use a geometry fallback.
+    pub fn draw_icon(&mut self, icon: &crate::IconRef, rect: Rect, tint: Color32) {
+        if let Some((handle, mode)) = self.icons.and_then(|i| i.lookup(icon, rect)) {
+            if let Some(info) = self.image_info(handle) {
+                let color = match mode {
+                    cell_icons::ColorMode::Symbolic => tint,
+                    cell_icons::ColorMode::Original => {
+                        Color32::from_rgba_unmultiplied(255, 255, 255, tint.a())
+                    }
+                };
+                self.draw_image_quad(rect, info.uv_min, info.uv_max, color);
+                return;
+            }
+        }
+        self.draw_rect(rect, None, Some(StrokeStyle::new(tint, 1.0)));
     }
 
     /// Paints one widget while recording which generated geometry belongs to it.

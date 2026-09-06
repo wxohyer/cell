@@ -268,7 +268,9 @@ impl Select {
                 self.search_query.clear();
                 self.highlighted = None;
             }
-            self.refresh_filtered_geometry();
+            // Closing clears popup bounds. Reopening must restore the anchor
+            // and extent even when the surrounding viewport has not changed.
+            self.update_popup_bounds();
             self.dirty = true;
         }
     }

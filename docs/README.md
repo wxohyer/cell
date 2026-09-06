@@ -35,6 +35,9 @@
 - [受管项目状态格式 v2](architecture/project-state-format.md)
 - [项目会话、单一 Explorer 与统一事务系统](architecture/project-session-explorer.md)
 - [轻量 Scene、Prefab 与 3D 资源文档系统](architecture/scene-document-system.md)
+- [图标资源注册与 EUI 准备边界（已采用）](adr/0025-icon-resources.md)
+- [图标管理与二维图形系统（提案）](architecture/icon-and-graphics-system.md)
+- [统一三维资源、场景与运行体系（后续提案）](architecture/three-d-asset-system.md)
 - [Cell Console 系统](architecture/console-system.md)
 - [核心数据流](architecture/data-flow.md)
 - [平台模型](architecture/platform-model.md)
@@ -49,6 +52,9 @@
 - [性能基准测试](development/performance-benchmarking.md)
 - [系统改进计划与实施方案（提案）](development/system-improvement-plan.md)
 - [项目会话与 Explorer 实施计划](development/project-session-explorer-implementation-plan.md)
+- [图标资源管理首期实施与验收方案](development/icon-resource-management-plan.md)
+- [图标资源管理实际验证记录](development/icon-resource-management-validation.md)
+- [图标、二维图形与三维资源总体路线（后续参考）](development/icon-and-graphics-implementation-plan.md)
 - [文档维护规则](development/documentation-guide.md)
 
 ## 决策
@@ -66,6 +72,7 @@
 - [Database](../db/README.md)
 - [Editor](../editor/README.md)
 - [Input](../input/README.md)
+- [Cell Icons](../icons/README.md)
 - [EUI](../eui/README.md)
 - [EUI Components](../eui_components/README.md)
 - [Math](../math/README.md)

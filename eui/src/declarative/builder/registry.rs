@@ -77,6 +77,8 @@ impl WidgetDescriptor {
 pub struct WidgetBindingAdapter {
     apply: fn(&mut dyn Widget, BindingProperty, &UiValue) -> bool,
     capture: fn(&dyn Widget, BindingProperty, &crate::widgets::UiAction) -> Option<UiValue>,
+    in_place_change_check: Option<fn(&dyn Widget, BindingProperty, &UiValue) -> bool>,
+    validate: Option<fn(BindingProperty, &UiValue) -> Result<(), String>>,
 }
 
 impl WidgetBindingAdapter {
@@ -84,7 +86,33 @@ impl WidgetBindingAdapter {
         apply: fn(&mut dyn Widget, BindingProperty, &UiValue) -> bool,
         capture: fn(&dyn Widget, BindingProperty, &crate::widgets::UiAction) -> Option<UiValue>,
     ) -> Self {
-        Self { apply, capture }
+        Self {
+            apply,
+            capture,
+            in_place_change_check: None,
+            validate: None,
+        }
+    }
+
+    /// An adapter whose setter never changes Widget IDs or child structure.
+    /// The read-only check prevents an unchanged value from dirtying the scene.
+    pub fn new_in_place(
+        apply: fn(&mut dyn Widget, BindingProperty, &UiValue) -> bool,
+        capture: fn(&dyn Widget, BindingProperty, &crate::widgets::UiAction) -> Option<UiValue>,
+        change_check: fn(&dyn Widget, BindingProperty, &UiValue) -> bool,
+    ) -> Self {
+        Self {
+            apply,
+            capture,
+            in_place_change_check: Some(change_check),
+            validate: None,
+        }
+    }
+
+    pub(super) fn in_place_change_check(
+        self,
+    ) -> Option<fn(&dyn Widget, BindingProperty, &UiValue) -> bool> {
+        self.in_place_change_check
     }
 
     pub(super) fn apply(
@@ -94,6 +122,20 @@ impl WidgetBindingAdapter {
         value: &UiValue,
     ) -> bool {
         (self.apply)(widget, property, value)
+    }
+
+    /// Adds a value validator. Invalid values keep the current widget state and
+    /// are reported through `BuildOutput::binding_diagnostics`.
+    pub fn with_validator(
+        mut self,
+        validate: fn(BindingProperty, &UiValue) -> Result<(), String>,
+    ) -> Self {
+        self.validate = Some(validate);
+        self
+    }
+
+    pub(super) fn validator(self) -> Option<fn(BindingProperty, &UiValue) -> Result<(), String>> {
+        self.validate
     }
 
     pub(super) fn capture(
@@ -657,13 +699,28 @@ impl WidgetFactoryRegistry {
         );
         builtin!(
             "Icon",
-            None,
-            None,
+            Some(BindingProperty::IconRef),
+            Some(icon_binding()),
             build_icon,
-            &["text", "svg-path", "view-box", "svg-mode"],
+            &[
+                "text",
+                "symbol",
+                "icon-ref",
+                "svg-path",
+                "view-box",
+                "svg-mode",
+                "bind",
+                "bind-property"
+            ],
             &[],
             NoChildren
         );
+        self.registrations
+            .get_mut("Icon")
+            .expect("Icon was just registered")
+            .descriptor
+            .style_properties
+            .extend(["size", "icon-size"].map(str::to_owned));
         builtin!(
             "Image",
             None,

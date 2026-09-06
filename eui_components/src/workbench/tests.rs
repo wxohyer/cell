@@ -16,6 +16,27 @@ fn workbench() -> Workbench {
 }
 
 #[test]
+fn detached_drag_preview_declares_its_registered_icon_before_paint() {
+    let mut workbench = workbench();
+    workbench.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
+    workbench.side_bar_drag = Some(SideBarPageDrag {
+        source: SideBarSlot::Secondary,
+        source_container: None,
+        key: "outline".to_owned(),
+        title: "Outline".to_owned(),
+        icon: Some(ActivityIcon::Ref(eui::IconRef::from_static("test/outline"))),
+        position: Vec2::new(600.0, 240.0),
+    });
+    let mut requests = IconRequestCollector::new(workbench.bounds(), 2.0);
+    workbench.collect_icon_requests(&mut requests);
+    assert_eq!(requests.len(), 1);
+    workbench.side_bar_drag = None;
+    let mut requests = IconRequestCollector::new(workbench.bounds(), 2.0);
+    workbench.collect_icon_requests(&mut requests);
+    assert!(requests.is_empty());
+}
+
+#[test]
 fn default_layout_places_activity_primary_editor_secondary_and_bottom_panel() {
     let mut workbench = workbench();
     workbench.set_activity_bar(Some(Box::new(ActivityBar::new())));
@@ -1298,6 +1319,259 @@ fn bottom_panel_tab_drag_moves_into_the_secondary_host() {
                 .layout_state()
                 .panel_visible)
             .unwrap()
+    );
+}
+
+#[test]
+fn scrolled_workbench_panel_drag_uses_layout_coordinates_and_screen_overlay_bounds() {
+    use eui::widgets::ScrollView;
+    use eui::{SizeBox, TextInput, VBox};
+
+    let mut primary = SideBarHost::new();
+    primary.add_page("tools", "Tools", Box::new(Label::new("primary")));
+    let mut secondary = SideBarHost::new();
+    secondary.add_page("inspector", "Inspector", Box::new(Label::new("secondary")));
+    let mut input = TextInput::new();
+    input.set_text("preserve after scrolling and dragging");
+    let input_id = input.id();
+    let icon = eui::IconRef::from_static("test/moving");
+    let mut panel = SideBarHost::new();
+    panel.insert_page(
+        0,
+        SideBarPage::new("moving", "Movable input", Box::new(input))
+            .with_icon(ActivityIcon::Ref(icon.clone())),
+    );
+    let mut activity = ActivityBar::new();
+    activity.add_item(ActivityItem::new(
+        "tools",
+        "Tools",
+        ActivityIcon::glyph("T"),
+    ));
+    activity.set_active_key(Some("tools"));
+    let mut workbench = Workbench::new(
+        Box::new(primary),
+        Box::new(Label::new("editor")),
+        Box::new(secondary),
+        Box::new(panel),
+    );
+    workbench.apply_style_patch(WorkbenchStylePatch {
+        preferred_size: Some(Vec2::new(1200.0, 280.0)),
+        primary_min_size: Some(150.0),
+        secondary_min_size: Some(150.0),
+        panel_min_size: Some(72.0),
+        editor_min_width: Some(160.0),
+        editor_min_height: Some(60.0),
+        ..WorkbenchStylePatch::default()
+    });
+    let mut layout = workbench.snapshot();
+    layout.primary_side_bar_size = 210.0;
+    layout.secondary_side_bar_size = 210.0;
+    layout.panel_size = 86.0;
+    layout.status_bar_visible = false;
+    layout.layout_controls_visible = false;
+    workbench.restore(&layout);
+    workbench.set_activity_bar(Some(Box::new(activity)));
+    let id = workbench.id();
+
+    let spacer = |height| {
+        let mut spacer = SizeBox::new();
+        spacer.set_padding(Vec2::ZERO);
+        spacer.set_height(Some(height));
+        spacer
+    };
+    let mut column = VBox::new();
+    column.set_padding(Vec2::ZERO);
+    column.set_spacing(0.0);
+    column.push(spacer(850.0));
+    column.push(workbench);
+    column.push(spacer(500.0));
+    let mut scroll = ScrollView::with_content(Box::new(column));
+    scroll.set_padding(Vec2::ZERO);
+    scroll.set_allow_horizontal_scroll(false);
+    let scroll_id = scroll.id();
+    let size = Vec2::new(1200.0, 800.0);
+    let offset = Vec2::new(0.0, 476.0);
+    let mut scene = UiScene::new(scroll);
+    let light = Theme::light();
+    scene.set_theme(light.clone()).unwrap();
+    scene.update(size, UiInput::default());
+    scene
+        .with_widget_mut_preserving_structure(scroll_id, |widget| {
+            let scroll = widget.as_any_mut().downcast_mut::<ScrollView>().unwrap();
+            assert!(scroll.vertical_scroll_range() >= offset.y);
+            scroll.set_scroll_offset(offset);
+        })
+        .unwrap();
+    scene.update(size, UiInput::default());
+
+    let (local_start, local_target) = scene
+        .with_widget(id, |widget| {
+            let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+            assert_eq!(workbench.bounds().min.y, 850.0);
+            assert!(workbench.layout_state.primary_side_bar_visible);
+            let source = workbench
+                .side_bar_host(SideBarSlot::Panel)
+                .unwrap()
+                .page_tab_bounds("moving")
+                .unwrap();
+            let destination = workbench
+                .side_bar_host(SideBarSlot::Secondary)
+                .unwrap()
+                .tab_bar_bounds();
+            (
+                (source.min + source.max) * 0.5,
+                (destination.min + destination.max) * 0.5,
+            )
+        })
+        .unwrap();
+    let start = local_start - offset;
+    let target = local_target - offset;
+    let viewport = Rect::from_min_max(Vec2::ZERO, size);
+    assert!(rect_contains(viewport, start));
+    assert!(rect_contains(viewport, target));
+
+    let down = scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: start,
+                pressed: true,
+                released: false,
+            }),
+            pointer_pressed: true,
+            ..UiInput::default()
+        },
+    );
+    assert!(
+        down.ui_events.iter().any(|record| {
+            record.widget == id
+                && matches!(&record.event.kind,
+            UiEventKind::Pointer(pointer) if pointer.kind == PointerEventKind::Down
+                && pointer.position == local_start)
+        }),
+        "Workbench must receive the translated pointer position"
+    );
+    scene
+        .with_widget(id, |widget| {
+            let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+            let candidate = workbench
+                .side_bar_drag_candidate
+                .as_ref()
+                .expect("scrolled tab Down should establish a drag candidate");
+            assert_eq!(candidate.source, SideBarSlot::Panel);
+            assert_eq!(candidate.key, "moving");
+            assert_eq!(candidate.origin, local_start);
+            assert!(workbench.layout_state.primary_side_bar_visible);
+        })
+        .unwrap();
+
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: target,
+                pressed: true,
+                released: false,
+            }),
+            ..UiInput::default()
+        },
+    );
+    scene
+        .with_widget(id, |widget| {
+            let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+            let drag = workbench
+                .side_bar_drag
+                .as_ref()
+                .expect("scrolled Move should start dragging");
+            assert_eq!(drag.position, local_target);
+            assert_eq!(
+                workbench.side_bar_drop_target.as_ref().unwrap().target,
+                SideBarSlot::Secondary
+            );
+            assert!(workbench.dragging_splitter.is_none());
+            assert!(workbench.layout_state.primary_side_bar_visible);
+        })
+        .unwrap();
+    let ghost = scene
+        .overlay_manager()
+        .entries()
+        .iter()
+        .find(|entry| entry.owner == id && entry.kind == OverlayKind::DragPreview)
+        .expect("drag must register a global preview")
+        .bounds;
+
+    let released = scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: target,
+                pressed: false,
+                released: true,
+            }),
+            ..UiInput::default()
+        },
+    );
+    assert!(
+        released
+            .actions
+            .iter()
+            .any(|action| action.source == id && action.kind == UiActionKind::Moved)
+    );
+    scene
+        .with_widget(id, |widget| {
+            let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+            assert!(
+                !workbench
+                    .side_bar_host(SideBarSlot::Panel)
+                    .unwrap()
+                    .pages()
+                    .iter()
+                    .any(|page| page.key == "moving")
+            );
+            let moved = workbench
+                .side_bar_host(SideBarSlot::Secondary)
+                .unwrap()
+                .pages()
+                .iter()
+                .find(|page| page.key == "moving")
+                .unwrap();
+            assert_eq!(
+                moved.icon.as_ref().and_then(ActivityIcon::icon_ref),
+                Some(&icon)
+            );
+            assert!(workbench.layout_state.primary_side_bar_visible);
+            assert!(workbench.side_bar_drag.is_none());
+            let page = workbench
+                .side_bar_host(SideBarSlot::Secondary)
+                .unwrap()
+                .tabs()
+                .pages()
+                .iter()
+                .find(|page| page.key() == Some("moving"))
+                .unwrap();
+            let mut font = FontAtlas::default();
+            let mut renderer = Renderer::new(&mut font, None);
+            page.content().render(&mut renderer);
+            assert_eq!(
+                renderer.into_mesh().vertices.first().unwrap().color,
+                light.palette.surface,
+                "the newly created destination stack must retain the scene's light background"
+            );
+        })
+        .unwrap();
+    assert_eq!(
+        scene.with_widget(input_id, |widget| widget
+            .as_any()
+            .downcast_ref::<TextInput>()
+            .unwrap()
+            .text()
+            .to_owned()),
+        Some("preserve after scrolling and dragging".to_owned())
+    );
+    assert_eq!(
+        ghost.min,
+        target + Vec2::splat(14.0),
+        "global drag preview must include ancestor scroll translation"
     );
 }
 

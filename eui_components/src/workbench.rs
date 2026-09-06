@@ -2,10 +2,10 @@ mod chrome;
 mod dragging;
 mod layout;
 use eui::{
-    CursorIcon, EventContext, EventState, OverlayDescriptor, OverlayDismissPolicy, OverlayKind,
-    OverlayPointerPolicy, PointerButton, PointerEventKind, Renderer, StrokeStyle, Theme, UiAction,
-    UiActionKind, UiActionValue, UiDockRegion, UiEvent, UiEventKind, UiEventPhase, Widget,
-    WidgetId, WidgetInvalidation, WidgetRef, WidgetUpdate,
+    CursorIcon, EventContext, EventState, IconRequestCollector, OverlayDescriptor,
+    OverlayDismissPolicy, OverlayKind, OverlayPointerPolicy, PointerButton, PointerEventKind,
+    Renderer, StrokeStyle, Theme, UiAction, UiActionKind, UiActionValue, UiDockRegion, UiEvent,
+    UiEventKind, UiEventPhase, Widget, WidgetId, WidgetInvalidation, WidgetRef, WidgetUpdate,
 };
 use math::{Color32, CornerRadii, Rect, Vec2};
 use serde::{Deserialize, Serialize};
@@ -967,6 +967,19 @@ impl Workbench {
 }
 
 impl Widget for Workbench {
+    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
+        if let (Some(drag), Some(descriptor)) = (&self.side_bar_drag, self.overlay_descriptor())
+            && let Some(icon) = &drag.icon
+        {
+            let ghost = descriptor.bounds;
+            icon.collect_icon_request(
+                collector,
+                rect_xywh(ghost.min.x + 7.0, ghost.min.y + 5.0, 20.0, 20.0),
+                16.0,
+            );
+        }
+    }
+
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -1214,7 +1227,7 @@ impl Widget for Workbench {
             && pointer.kind == PointerEventKind::Down
             && ctx.phase() == UiEventPhase::Capture
             && self.side_bar_drag_candidate.is_none()
-            && let Some((source, container, key, title)) =
+            && let Some((source, container, key, title, icon)) =
                 self.side_bar_view_header_at(ctx.target(), pointer.position)
         {
             self.side_bar_drag_candidate = Some(SideBarPageDragCandidate {
@@ -1222,7 +1235,7 @@ impl Widget for Workbench {
                 source_container: Some(container),
                 key,
                 title,
-                icon: None,
+                icon,
                 origin: pointer.position,
             });
         }

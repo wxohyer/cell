@@ -40,6 +40,19 @@ use winit::{
     event_loop::{ControlFlow, EventLoop},
 };
 
+#[cfg(any(target_arch = "wasm32", test))]
+fn physical_size_for_css_size(size: LogicalSize<f64>, scale: f64) -> PhysicalSize<u32> {
+    let scale = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
+    PhysicalSize::new(
+        (size.width * scale).round().max(1.0) as u32,
+        (size.height * scale).round().max(1.0) as u32,
+    )
+}
+
 /// One command in a platform application menu.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NativeMenuItem {
@@ -969,7 +982,7 @@ mod web {
                     .expect("create EUI browser canvas"),
             );
             window.set_ime_allowed(true);
-            if let Some(size) = browser_canvas_physical_size(&window) {
+            if let Some(size) = browser_canvas_physical_size(&window, window.scale_factor()) {
                 let _ = window.request_inner_size(size);
             }
 
@@ -985,7 +998,7 @@ mod web {
                 .await
                 {
                     Ok(mut state) => {
-                        let size = browser_canvas_physical_size(&window)
+                        let size = browser_canvas_physical_size(&window, window.scale_factor())
                             .unwrap_or_else(|| window.inner_size());
                         let _ = window.request_inner_size(size);
                         state.resize(size);
@@ -1040,9 +1053,30 @@ mod web {
             }
             match event {
                 WindowEvent::CloseRequested => event_loop.exit(),
-                WindowEvent::Resized(size) => state.resize(size),
-                WindowEvent::ScaleFactorChanged { .. } => {
-                    state.resize(state.window.inner_size());
+                WindowEvent::Resized(size) => {
+                    // CSS geometry owns the Web logical viewport. A trailing
+                    // device-pixel resize notification must not restore the
+                    // previous backing dimensions after a DPR-only change.
+                    let size = if size.width > 0 && size.height > 0 {
+                        browser_canvas_physical_size(&state.window, state.window.scale_factor())
+                            .unwrap_or(size)
+                    } else {
+                        size
+                    };
+                    state.resize(size);
+                }
+                WindowEvent::ScaleFactorChanged {
+                    scale_factor,
+                    mut inner_size_writer,
+                } => {
+                    let size = browser_canvas_physical_size(&state.window, scale_factor)
+                        .unwrap_or_else(|| state.window.inner_size());
+                    // winit applies this after the scale callback and emits a
+                    // Resized notification even when the CSS box is unchanged.
+                    if inner_size_writer.request_inner_size(size).is_err() {
+                        let _ = state.window.request_inner_size(size);
+                    }
+                    state.resize(size);
                 }
                 WindowEvent::RedrawRequested => {
                     if self.scheduler.is_active() {
@@ -1098,7 +1132,7 @@ mod web {
         }
     }
 
-    fn browser_canvas_physical_size(window: &Window) -> Option<PhysicalSize<u32>> {
+    fn browser_canvas_physical_size(window: &Window, scale: f64) -> Option<PhysicalSize<u32>> {
         let canvas = window.canvas()?;
         let browser = web_sys::window();
         let viewport_width = browser
@@ -1121,10 +1155,9 @@ mod web {
         } else {
             viewport_height
         };
-        let scale = window.scale_factor();
-        Some(PhysicalSize::new(
-            (logical_width * scale).round().max(1.0) as u32,
-            (logical_height * scale).round().max(1.0) as u32,
+        Some(physical_size_for_css_size(
+            LogicalSize::new(logical_width, logical_height),
+            scale,
         ))
     }
 
@@ -1388,6 +1421,19 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             logical_size.y.round() as u32,
         );
 
+        // Keep CPU atlas growth within the actual device limit before any upload.
+        let image_limits = {
+            let images = app.runtime().image_atlas();
+            let mut images = images.borrow_mut();
+            let mut limits = images.limits();
+            limits.max_dimension = limits
+                .max_dimension
+                .min(bootstrap.context.caps().max_texture_dimension_2d);
+            images.set_limits(limits)
+        };
+        if let Err(error) = image_limits {
+            return Err((error.into(), app));
+        }
         app.runtime_mut().set_scale_factor(scale);
         renderer.update_font_atlas(&bootstrap.context, &app.runtime().font_atlas());
         renderer.update_image_atlas(&bootstrap.context, &app.runtime().image_atlas());
@@ -1678,6 +1724,36 @@ fn map_cursor(icon: CursorIcon) -> WinitCursorIcon {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn web_dpr_changes_recompute_backing_from_css_without_resizing_logical_viewport() {
+        let css = LogicalSize::new(1710.0, 952.0);
+        for (scale, expected) in [
+            (2.0, PhysicalSize::new(3420, 1904)),
+            (1.25, PhysicalSize::new(2138, 1190)),
+            (1.5, PhysicalSize::new(2565, 1428)),
+            (1.0, PhysicalSize::new(1710, 952)),
+            (2.0, PhysicalSize::new(3420, 1904)),
+        ] {
+            let physical = physical_size_for_css_size(css, scale);
+            assert_eq!(physical, expected);
+            let logical = physical.to_logical::<f64>(scale);
+            assert!((logical.width - css.width).abs() <= 0.5 / scale + f64::EPSILON * css.width);
+            assert!((logical.height - css.height).abs() <= 0.5 / scale + f64::EPSILON * css.height);
+        }
+    }
+
+    #[test]
+    fn web_css_size_conversion_rounds_fractional_pixels_and_keeps_a_nonzero_surface() {
+        assert_eq!(
+            physical_size_for_css_size(LogicalSize::new(100.5, 70.5), 1.25),
+            PhysicalSize::new(126, 88)
+        );
+        assert_eq!(
+            physical_size_for_css_size(LogicalSize::new(0.0, 0.0), 2.0),
+            PhysicalSize::new(1, 1)
+        );
+    }
 
     #[test]
     fn idle_dirty_host_requests_one_frame_after_last_pause_reason_clears() {

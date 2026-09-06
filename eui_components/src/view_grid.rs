@@ -2,10 +2,11 @@ mod restore;
 pub use restore::ViewGridRestoreError;
 
 use eui::{
-    CursorIcon, EventContext, OverlayDescriptor, OverlayDismissPolicy, OverlayKind,
-    OverlayPointerPolicy, PointerButton, PointerEventKind, Renderer, StrokeStyle, TabId, TabPage,
-    TabStyle, TabView, Theme, UiActionKind, UiActionValue, UiDockRegion, UiEvent, UiEventKind,
-    UiEventPhase, UiFocusEventKind, UiKey, Widget, WidgetId, WidgetInvalidation, WidgetRef,
+    CursorIcon, EventContext, IconRef, IconRequestCollector, OverlayDescriptor,
+    OverlayDismissPolicy, OverlayKind, OverlayPointerPolicy, PointerButton, PointerEventKind,
+    Renderer, StrokeStyle, TabId, TabPage, TabStyle, TabView, Theme, UiActionKind, UiActionValue,
+    UiDockRegion, UiEvent, UiEventKind, UiEventPhase, UiFocusEventKind, UiKey, Widget, WidgetId,
+    WidgetInvalidation, WidgetRef,
 };
 use math::{Color32, CornerRadii, Rect, Vec2};
 use serde::{Deserialize, Serialize};
@@ -93,6 +94,7 @@ pub struct WorkbenchViewGridState {
 pub struct WorkbenchView {
     pub key: String,
     pub title: String,
+    pub icon: Option<IconRef>,
     pub closable: bool,
     pub pinned: bool,
     pub preview: bool,
@@ -106,6 +108,7 @@ impl WorkbenchView {
         Self {
             key: key.into(),
             title: title.into(),
+            icon: None,
             closable: false,
             pinned: false,
             preview: false,
@@ -117,6 +120,11 @@ impl WorkbenchView {
 
     pub fn closable(mut self, closable: bool) -> Self {
         self.closable = closable;
+        self
+    }
+
+    pub fn with_icon(mut self, icon: IconRef) -> Self {
+        self.icon = Some(icon);
         self
     }
 
@@ -150,6 +158,7 @@ impl WorkbenchView {
             self.content
         };
         let mut page = TabPage::with_widget(self.title, content).with_key(self.key);
+        page.set_icon(self.icon);
         page.set_closable(self.closable);
         page.set_pinned(self.pinned);
         page.set_preview(self.preview);
@@ -653,6 +662,7 @@ pub struct WorkbenchViewGrid {
     id: WidgetId,
     bounds: Rect,
     style: WorkbenchViewGridStyle,
+    theme: Theme,
     root: Option<ViewLayoutNode>,
     groups: Vec<ViewGroup>,
     active_group: Option<String>,
@@ -687,6 +697,7 @@ impl WorkbenchViewGrid {
             id: Uuid::new_v4(),
             bounds: zero_rect(),
             style,
+            theme: Theme::default(),
             root: None,
             groups: Vec::new(),
             active_group: None,
@@ -769,7 +780,10 @@ impl WorkbenchViewGrid {
         let Some(index) = self.group_index(group) else {
             return false;
         };
-        let page = view.into_page();
+        let mut page = view.into_page();
+        // A split wrapper may be created here after the scene's last theme
+        // pass, or content may arrive from a differently themed window.
+        apply_content_theme(page.content_mut(), &self.theme);
         if page.is_preview() {
             let existing = self.groups[index]
                 .tabs
@@ -1155,7 +1169,7 @@ impl WorkbenchViewGrid {
         let (group_index, tab_id) = self.view_location(view)?;
         let source_group = self.groups[group_index].key.clone();
         let page = self.groups[group_index].tabs.take_page(tab_id)?;
-        let (key, title, closable, pinned, preview, content) = page.into_parts();
+        let (key, title, icon, closable, pinned, preview, content) = page.into_parts_with_icon();
         if self.groups[group_index].tabs.is_empty() && self.groups.len() > 1 {
             self.remove_empty_group(&source_group);
         }
@@ -1163,6 +1177,7 @@ impl WorkbenchViewGrid {
         Some(WorkbenchView {
             key: key.unwrap_or_else(|| view.to_owned()),
             title,
+            icon,
             closable,
             pinned,
             preview,
@@ -1426,6 +1441,15 @@ impl WorkbenchViewGrid {
             .map(TabPage::title)
     }
 
+    fn view_icon_for_tab(&self, group: &str, tab: TabId) -> Option<&IconRef> {
+        self.groups[self.group_index(group)?]
+            .tabs
+            .pages()
+            .iter()
+            .find(|page| page.id() == tab)
+            .and_then(TabPage::icon)
+    }
+
     fn drop_target_at(&self, position: Vec2) -> Option<ViewDropTarget> {
         let group = self
             .groups
@@ -1559,6 +1583,20 @@ impl Default for WorkbenchViewGrid {
 }
 
 impl Widget for WorkbenchViewGrid {
+    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
+        if let (Some(drag), Some(descriptor)) = (&self.view_drag, self.overlay_descriptor())
+            && let Some(icon) = self.view_icon_for_tab(&drag.group, drag.tab)
+        {
+            collector.request(
+                icon,
+                Rect::from_min_max(
+                    descriptor.bounds.min + Vec2::new(7.0, 7.0),
+                    descriptor.bounds.min + Vec2::new(23.0, 23.0),
+                ),
+            );
+        }
+    }
+
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -1663,15 +1701,26 @@ impl Widget for WorkbenchViewGrid {
             Some(self.style.tabs.active_tab_color),
             Some(StrokeStyle::new(self.style.drop_border, 1.0)),
         );
-        let icon = Rect::from_min_max(
-            ghost.min + Vec2::new(9.0, 9.0),
-            ghost.min + Vec2::new(20.0, 20.0),
-        );
-        renderer.draw_rect(
-            icon,
-            None,
-            Some(StrokeStyle::new(self.style.tabs.active_text_color, 1.0)),
-        );
+        if let Some(icon) = self.view_icon_for_tab(&drag.group, drag.tab) {
+            renderer.draw_icon(
+                icon,
+                Rect::from_min_max(
+                    ghost.min + Vec2::new(7.0, 7.0),
+                    ghost.min + Vec2::new(23.0, 23.0),
+                ),
+                self.style.tabs.active_text_color,
+            );
+        } else {
+            let icon = Rect::from_min_max(
+                ghost.min + Vec2::new(9.0, 9.0),
+                ghost.min + Vec2::new(20.0, 20.0),
+            );
+            renderer.draw_rect(
+                icon,
+                None,
+                Some(StrokeStyle::new(self.style.tabs.active_text_color, 1.0)),
+            );
+        }
         renderer.draw_text(
             ghost.min + Vec2::new(27.0, 9.0),
             title,
@@ -1911,6 +1960,7 @@ impl Widget for WorkbenchViewGrid {
     }
 
     fn apply_theme(&mut self, theme: &Theme) {
+        self.theme = theme.clone();
         if self.theme_managed {
             self.style = WorkbenchViewGridStyle::from_theme(theme);
             for group in &mut self.groups {
@@ -1927,6 +1977,11 @@ impl Widget for WorkbenchViewGrid {
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
+}
+
+fn apply_content_theme(widget: &mut dyn Widget, theme: &Theme) {
+    widget.apply_theme(theme);
+    widget.visit_all_children_mut(&mut |child| apply_content_theme(child, theme));
 }
 
 fn compute_layout(
@@ -2190,6 +2245,178 @@ mod tests {
     use eui::{Label, PointerState, UiInput, UiScene};
 
     use super::*;
+
+    #[test]
+    fn split_views_added_and_transferred_after_theme_change_inherit_the_destination_theme() {
+        let light = Theme::light();
+        let dark = Theme::dark();
+        let custom = Color32::from_rgb(37, 73, 109);
+        let mut input = eui::TextInput::new();
+        input.set_text("unsaved split view");
+        let input_id = input.id();
+        let mut explicit = eui::TextInput::new();
+        explicit.style_mut().background = custom;
+        let explicit_id = explicit.id();
+        let mut grid = WorkbenchViewGrid::new();
+        grid.add_group("main");
+        let id = grid.id;
+        let mut scene = UiScene::new(grid);
+        scene.set_theme(light.clone()).unwrap();
+        scene
+            .with_widget_mut(id, |widget| {
+                let grid = widget
+                    .as_any_mut()
+                    .downcast_mut::<WorkbenchViewGrid>()
+                    .unwrap();
+                assert!(
+                    grid.add_view(
+                        "main",
+                        WorkbenchView::new("split", "Split", Box::new(input))
+                            .split_with(Box::new(explicit), ViewSplitAxis::Horizontal)
+                    )
+                );
+                assert!(grid.set_split_in_group("split", true));
+                assert!(grid.split_group("main", "right", ViewDropDirection::Right, 0.5));
+                assert!(grid.move_view("split", "right", 0));
+            })
+            .unwrap();
+        scene.update(Vec2::new(900.0, 600.0), UiInput::default());
+        let wrapper_id = scene
+            .with_widget(id, |widget| {
+                let grid = widget.as_any().downcast_ref::<WorkbenchViewGrid>().unwrap();
+                let group = &grid.groups[grid.group_index("right").unwrap()];
+                assert_eq!(
+                    group.tabs.style().container.background,
+                    Some(light.palette.canvas)
+                );
+                let split = group.tabs.pages()[0]
+                    .content()
+                    .as_any()
+                    .downcast_ref::<WorkbenchSplitView>()
+                    .unwrap();
+                assert_eq!(split.style.background, light.palette.canvas);
+                assert_eq!(split.primary.id(), input_id);
+                assert_eq!(split.secondary.id(), explicit_id);
+                split.id()
+            })
+            .unwrap();
+        assert_eq!(
+            scene.with_widget(input_id, |widget| {
+                let input = widget.as_any().downcast_ref::<eui::TextInput>().unwrap();
+                (input.text().to_owned(), input.style().background)
+            }),
+            Some(("unsaved split view".to_owned(), light.palette.field))
+        );
+
+        let detached = scene
+            .with_widget_mut(id, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<WorkbenchViewGrid>()
+                    .unwrap()
+                    .detach_view("split")
+                    .unwrap()
+            })
+            .unwrap();
+        let mut destination = WorkbenchViewGrid::new();
+        destination.add_group("destination");
+        let destination_id = destination.id();
+        let mut destination_scene = UiScene::new(destination);
+        destination_scene.set_theme(dark.clone()).unwrap();
+        destination_scene
+            .with_widget_mut(destination_id, |widget| {
+                let grid = widget
+                    .as_any_mut()
+                    .downcast_mut::<WorkbenchViewGrid>()
+                    .unwrap();
+                grid.style_mut().background = custom;
+                grid.apply_theme(&dark);
+                assert!(grid.add_view("destination", detached));
+            })
+            .unwrap();
+        destination_scene.update(Vec2::new(900.0, 600.0), UiInput::default());
+        destination_scene
+            .with_widget(wrapper_id, |widget| {
+                let split = widget
+                    .as_any()
+                    .downcast_ref::<WorkbenchSplitView>()
+                    .unwrap();
+                assert_eq!(split.style.background, dark.palette.canvas);
+                assert_eq!(split.primary.id(), input_id);
+                assert_eq!(split.secondary.id(), explicit_id);
+            })
+            .unwrap();
+        assert_eq!(
+            destination_scene.with_widget(input_id, |widget| {
+                let input = widget.as_any().downcast_ref::<eui::TextInput>().unwrap();
+                (input.text().to_owned(), input.style().background)
+            }),
+            Some(("unsaved split view".to_owned(), dark.palette.field))
+        );
+        assert_eq!(
+            destination_scene.with_widget(explicit_id, |widget| widget
+                .as_any()
+                .downcast_ref::<eui::TextInput>()
+                .unwrap()
+                .style()
+                .background),
+            Some(custom)
+        );
+        assert_eq!(
+            destination_scene.with_widget(destination_id, |widget| widget
+                .as_any()
+                .downcast_ref::<WorkbenchViewGrid>()
+                .unwrap()
+                .style
+                .background),
+            Some(custom)
+        );
+    }
+
+    #[test]
+    fn registered_view_icon_survives_move_detach_and_reattach_with_content() {
+        let icon = IconRef::from_static("test/document");
+        let content = Label::new("unsaved document");
+        let content_id = content.id();
+        let mut grid = WorkbenchViewGrid::new();
+        assert!(grid.add_group("main"));
+        assert!(
+            grid.add_view(
+                "main",
+                WorkbenchView::new("document", "Document", Box::new(content))
+                    .with_icon(icon.clone())
+                    .closable(true)
+                    .pinned(true)
+            )
+        );
+        assert!(grid.split_group("main", "right", ViewDropDirection::Right, 0.5));
+        assert!(grid.move_view("document", "right", 0));
+        let (index, tab) = grid.view_location("document").unwrap();
+        assert_eq!(
+            grid.view_icon_for_tab(&grid.groups[index].key, tab),
+            Some(&icon)
+        );
+        grid.view_drag = Some(ViewDrag {
+            group: grid.groups[index].key.clone(),
+            tab,
+            position: Vec2::new(400.0, 200.0),
+        });
+        let mut requests =
+            IconRequestCollector::new(Rect::from_min_max(Vec2::ZERO, Vec2::new(800.0, 600.0)), 2.0);
+        grid.collect_icon_requests(&mut requests);
+        assert_eq!(requests.len(), 1);
+        grid.view_drag = None;
+        let detached = grid.detach_view("document").unwrap();
+        assert_eq!(detached.icon, Some(icon.clone()));
+        assert_eq!(detached.content.id(), content_id);
+        assert!(detached.closable && detached.pinned && !detached.preview);
+        let mut other = WorkbenchViewGrid::new();
+        assert!(other.add_group("other"));
+        assert!(other.add_view("other", detached));
+        let page = &other.groups[0].tabs.pages()[0];
+        assert_eq!(page.icon(), Some(&icon));
+        assert_eq!(page.content().id(), content_id);
+    }
 
     fn view(key: &str) -> WorkbenchView {
         WorkbenchView::new(key, key, Box::new(Label::new(key)))

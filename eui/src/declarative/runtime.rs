@@ -27,11 +27,20 @@ pub struct DeclarativeUi {
 pub struct DeclarativeUiResources {
     pub font: SharedFontAtlas,
     pub images: SharedImageAtlas,
+    pub icons: Option<crate::SharedIconResources>,
 }
 
 impl DeclarativeUiResources {
     pub fn new(font: SharedFontAtlas, images: SharedImageAtlas) -> Self {
-        Self { font, images }
+        Self {
+            font,
+            images,
+            icons: None,
+        }
+    }
+    pub fn with_icons(mut self, icons: crate::SharedIconResources) -> Self {
+        self.icons = Some(icons);
+        self
     }
 }
 
@@ -156,6 +165,9 @@ impl DeclarativeUi {
     ) -> Result<Self, DeclarativeError> {
         let (root, output) = build_root_with_theme(xml, css, factories, theme)?;
         let mut scene = UiScene::with_shared_resources(root, resources.font, resources.images);
+        if let Some(icons) = resources.icons {
+            scene.set_icon_resources(icons);
+        }
         scene.set_theme(theme).map_err(theme_error)?;
         Ok(Self::finish_build(
             scene,
@@ -180,7 +192,14 @@ impl DeclarativeUi {
             factories,
             view_model,
             background,
-            move |root| UiScene::with_shared_resources(root, resources.font, resources.images),
+            move |root| {
+                let mut scene =
+                    UiScene::with_shared_resources(root, resources.font, resources.images);
+                if let Some(icons) = resources.icons {
+                    scene.set_icon_resources(icons);
+                }
+                scene
+            },
             observe,
         )
     }

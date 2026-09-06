@@ -637,7 +637,32 @@ impl Builder<'_> {
         style: &ResolvedStyle,
     ) -> Result<Icon, DeclarativeError> {
         let svg_path = property(element, style, "svg-path");
-        let mut icon = if let Some(path) = svg_path {
+        let reference = property(element, style, "icon-ref");
+        let glyph = property(element, style, "symbol").is_some()
+            || element.attribute("text").is_some()
+            || !element.text.trim().is_empty();
+        if usize::from(svg_path.is_some()) + usize::from(reference.is_some()) + usize::from(glyph)
+            > 1
+        {
+            return Err(build_error(
+                element,
+                "use only one Icon source: icon-ref, svg-path, or glyph text/symbol",
+            ));
+        }
+        if reference.is_some()
+            && has_any_property(element, style, &["view-box", "svg-mode", "stroke-width"])
+        {
+            return Err(build_error(
+                element,
+                "view-box, svg-mode, and stroke-width require the legacy svg-path source",
+            ));
+        }
+        let mut icon = if let Some(value) = reference {
+            match parse_icon_reference(value, element, "icon-ref")? {
+                Some(reference) => Icon::from_ref(reference),
+                None => Icon::empty_resource(),
+            }
+        } else if let Some(path) = svg_path {
             Icon::from_svg(parse_simple_svg_icon(
                 element,
                 path,
@@ -645,6 +670,13 @@ impl Builder<'_> {
                 property(element, style, "svg-mode").unwrap_or("fill"),
                 number(element, style, "stroke-width")?.unwrap_or(1.5),
             )?)
+        } else if !glyph
+            && element.attribute("bind").is_some()
+            && element
+                .attribute("bind-property")
+                .is_none_or(|value| value == "icon-ref")
+        {
+            Icon::empty_resource()
         } else {
             Icon::new(
                 property(element, style, "symbol")
@@ -657,6 +689,7 @@ impl Builder<'_> {
             style,
             &[
                 "size",
+                "icon-size",
                 "font-size",
                 "color",
                 "background",
@@ -1861,10 +1894,17 @@ impl Builder<'_> {
             if page.tag != "Tab" {
                 return Err(build_error(element, "TabView only accepts Tab children"));
             }
+            reject_item_binding(page)?;
             let title = page.attribute("title").or_else(|| page.attribute("text"));
             let title = title.ok_or_else(|| build_error(page, "Tab requires a title"))?;
             let content = only_child(page)?;
             let mut tab = TabPage::with_widget(title, self.build_element(content)?);
+            if let Some(value) = page.attribute("icon-ref") {
+                tab.set_icon_ref(parse_icon_reference(value, page, "icon-ref")?);
+            }
+            if let Some(closable) = bool_attribute(page, "closable")? {
+                tab.set_closable(closable);
+            }
             if let Some(key) = page.attribute("key") {
                 if tabs.pages().iter().any(|page| page.key() == Some(key)) {
                     return Err(build_error(page, format!("duplicate Tab key '{key}'")));

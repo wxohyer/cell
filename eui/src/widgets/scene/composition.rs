@@ -1,23 +1,68 @@
 use super::*;
 
+// These overlays are arranged against the scene viewport by prepare_overlay.
+// A portal alone only defers painting and does not change its coordinate space.
+fn overlay_uses_scene_viewport(kind: OverlayKind) -> bool {
+    matches!(
+        kind,
+        OverlayKind::Modal
+            | OverlayKind::Drawer
+            | OverlayKind::CustomModal
+            | OverlayKind::Message
+            | OverlayKind::CustomMessage
+    )
+}
+
+fn translated_rect(rect: Rect, translation: Vec2) -> Rect {
+    Rect::from_min_max(rect.min + translation, rect.max + translation)
+}
+
 pub(super) fn prepare_overlays(
     widget: &mut dyn Widget,
     scene_viewport: Rect,
     inherited_viewport: Rect,
 ) {
-    let owner_viewport = match widget.overlay_descriptor().map(|overlay| overlay.kind) {
-        Some(OverlayKind::Modal | OverlayKind::Drawer | OverlayKind::CustomModal)
-        | Some(OverlayKind::Message | OverlayKind::CustomMessage)
-        | Some(OverlayKind::DragPreview) => scene_viewport,
-        _ => inherited_viewport,
-    };
-    widget.prepare_overlay(owner_viewport);
+    fn prepare(
+        widget: &mut dyn Widget,
+        scene_viewport: Rect,
+        inherited_viewport: Rect,
+        translation: Vec2,
+    ) {
+        let kind = widget.overlay_descriptor().map(|overlay| overlay.kind);
+        let fixed = kind.is_some_and(overlay_uses_scene_viewport);
+        let translation = if fixed { Vec2::ZERO } else { translation };
+        let inherited_viewport = if fixed {
+            scene_viewport
+        } else {
+            inherited_viewport
+        };
+        let owner_viewport = if kind == Some(OverlayKind::DragPreview) {
+            translated_rect(scene_viewport, -translation)
+        } else {
+            inherited_viewport
+        };
+        widget.prepare_overlay(owner_viewport);
 
-    let child_viewport = widget
-        .hit_test_children_clip()
-        .map(|clip| intersect_rect(inherited_viewport, clip))
-        .unwrap_or(inherited_viewport);
-    widget.visit_children_mut(&mut |child| prepare_overlays(child, scene_viewport, child_viewport));
+        let children_translation = widget.children_translation();
+        let child_viewport = widget
+            .hit_test_children_clip()
+            .map(|clip| intersect_rect(inherited_viewport, clip))
+            .unwrap_or(inherited_viewport);
+        let child_viewport = translated_rect(child_viewport, -children_translation);
+        widget.visit_children_mut(&mut |child| {
+            if child.layout_participation() == crate::LayoutParticipation::Overlay {
+                prepare(child, scene_viewport, inherited_viewport, translation);
+            } else {
+                prepare(
+                    child,
+                    scene_viewport,
+                    child_viewport,
+                    translation + children_translation,
+                );
+            }
+        });
+    }
+    prepare(widget, scene_viewport, inherited_viewport, Vec2::ZERO);
 }
 
 pub(super) fn intersect_rect(left: Rect, right: Rect) -> Rect {
@@ -30,24 +75,42 @@ pub(super) fn intersect_rect(left: Rect, right: Rect) -> Rect {
 }
 
 pub(super) fn collect_overlay_manager(root: &dyn Widget) -> OverlayManager {
-    fn collect(widget: &dyn Widget, context: &[u32], overlays: &mut OverlayManager) {
+    fn collect(
+        widget: &dyn Widget,
+        context: &[u32],
+        translation: Vec2,
+        overlays: &mut OverlayManager,
+    ) {
         if !widget.visibility().is_visible() {
             return;
         }
         let mut child_context = context.to_vec();
-
-        if let Some(descriptor) = widget.overlay_descriptor() {
+        let mut translation = translation;
+        if let Some(mut descriptor) = widget.overlay_descriptor() {
+            if overlay_uses_scene_viewport(descriptor.kind) {
+                translation = Vec2::ZERO;
+            }
+            descriptor.bounds = translated_rect(descriptor.bounds, translation);
             let path = overlays.register_descriptor(widget.id(), descriptor, context);
             if descriptor.creates_stacking_context {
                 child_context = path;
             }
         }
 
-        widget.visit_children(&mut |child| collect(child, &child_context, overlays));
+        let child_translation = translation + widget.children_translation();
+        widget.visit_children(&mut |child| {
+            let translation = if child.layout_participation() == crate::LayoutParticipation::Overlay
+            {
+                translation
+            } else {
+                child_translation
+            };
+            collect(child, &child_context, translation, overlays)
+        });
     }
 
     let mut overlays = OverlayManager::default();
-    collect(root, &[], &mut overlays);
+    collect(root, &[], Vec2::ZERO, &mut overlays);
     overlays.finish();
     overlays
 }
@@ -58,10 +121,22 @@ pub(super) fn render_overlay_entry(
     renderer: &mut Renderer<'_>,
 ) {
     visit_widget(root, entry.owner, |widget| {
-        if entry.portal {
-            renderer.render_portal_widget(widget);
+        let paint = |renderer: &mut Renderer<'_>| {
+            if entry.portal {
+                renderer.render_portal_widget(widget);
+            } else {
+                widget.render_overlay(renderer);
+            }
+        };
+        let translation = widget
+            .overlay_descriptor()
+            .map(|descriptor| entry.bounds.min - descriptor.bounds.min)
+            .unwrap_or(Vec2::ZERO);
+        if translation == Vec2::ZERO {
+            paint(renderer);
         } else {
-            widget.render_overlay(renderer);
+            let viewport = renderer.clip_rect().unwrap_or(entry.bounds);
+            renderer.render_translated_clipped(viewport, translation, paint);
         }
     });
 }
@@ -80,12 +155,13 @@ pub(super) fn blocking_overlay_path_from_manager(
     overlays: &OverlayManager,
     position: Vec2,
 ) -> Option<Vec<WidgetId>> {
-    let owner = overlays.topmost_blocking(position)?.owner;
+    let entry = overlays.topmost_blocking(position)?;
+    let owner = entry.owner;
     let hit_path = pointer_event_path(root, position);
     if hit_path.contains(&owner) {
         Some(hit_path)
     } else {
-        overlay_owner_hit_path(root, index, owner, position)
+        overlay_owner_hit_path(root, index, entry, position)
             .or_else(|| index.active_path(owner).map(<[_]>::to_vec))
     }
 }
@@ -93,12 +169,17 @@ pub(super) fn blocking_overlay_path_from_manager(
 pub(super) fn overlay_owner_hit_path(
     root: &dyn Widget,
     index: &WidgetTreeIndex,
-    owner: WidgetId,
+    entry: &OverlayEntry,
     position: Vec2,
 ) -> Option<Vec<WidgetId>> {
-    let owner_path = index.active_path(owner)?;
-    let relative =
-        visit_widget_on_path(root, owner_path, |widget| hit_test_path(widget, position))??;
+    let owner_path = index.active_path(entry.owner)?;
+    let relative = visit_widget_on_path(root, owner_path, |widget| {
+        let translation = widget
+            .overlay_descriptor()
+            .map(|descriptor| entry.bounds.min - descriptor.bounds.min)
+            .unwrap_or(Vec2::ZERO);
+        hit_test_path_with_translation(widget, position, translation)
+    })??;
     let mut path = owner_path[..owner_path.len().saturating_sub(1)].to_vec();
     path.extend(relative);
     Some(path)
@@ -136,9 +217,12 @@ impl UiScene {
             self.rebuild_widget_index();
         }
         if needs_layout || tree.invalidation.needs_paint() {
+            let viewport = Rect::from_min_max(Vec2::ZERO, size);
+            prepare_overlays(self.root.as_mut(), viewport, viewport);
             self.overlays = collect_overlay_manager(self.root.as_ref());
         }
         self.dirty |= tree.invalidation.needs_paint();
+        self.prepare_icons_after_layout();
         self.render_after_layout()
     }
 
@@ -158,17 +242,22 @@ impl UiScene {
             prepare_overlays(self.root.as_mut(), viewport, viewport);
             self.last_size = Some(size);
         }
+        let viewport = Rect::from_min_max(Vec2::ZERO, size);
+        prepare_overlays(self.root.as_mut(), viewport, viewport);
         self.rebuild_widget_index();
         self.overlays = collect_overlay_manager(self.root.as_ref());
 
+        self.prepare_icons_after_layout();
         let mut font = self.font.borrow_mut();
         let images = self.images.borrow();
         let mut renderer = Renderer::new_with_widget_capture(&mut font, Some(&*images));
+        renderer.set_icons(&self.prepared_icons);
         renderer.set_portal_owners(portal_owners(&self.overlays));
         renderer.push_clip(Rect::from_min_max(Vec2::ZERO, size));
         renderer.render_widget(self.root.as_ref());
         renderer.pop_clip();
 
+        renderer.push_clip(Rect::from_min_max(Vec2::ZERO, size));
         for entry in self.overlays.entries() {
             visit_widget(self.root.as_ref(), entry.owner, |widget| {
                 renderer.render_widget_part(widget, |renderer| {
@@ -176,6 +265,7 @@ impl UiScene {
                 });
             });
         }
+        renderer.pop_clip();
 
         let (mesh, spans) = renderer.into_mesh_and_widget_spans();
         UiMeshSnapshot::from_capture(
@@ -190,11 +280,37 @@ impl UiScene {
     }
 
     pub(super) fn refresh_resource_dirtiness(&mut self) {
+        self.dirty |= self.images.borrow().limits_revision() != self.observed_image_limits_revision;
+        self.dirty |= self.icon_pending
+            || self.icons.as_ref().is_some_and(|icons| {
+                icons.borrow().stamp(self.icon_dpr) != self.prepared_icons.stamp
+            });
         self.dirty |= !crate::renderer::mesh_sampling_current(
             &self.cached_mesh,
             self.font.borrow().texture_version(),
             Some(self.images.borrow().texture_version()),
         );
+    }
+
+    pub(super) fn prepare_icons_after_layout(&mut self) {
+        self.observed_image_limits_revision = self.images.borrow().limits_revision();
+        let Some(icons) = self.icons.clone() else {
+            return;
+        };
+        let Some(size) = self.last_size else {
+            return;
+        };
+        let requests = crate::IconRequestCollector::collect(
+            self.root.as_ref(),
+            Rect::from_min_max(Vec2::ZERO, size),
+            self.icon_dpr,
+        );
+        let (prepared, pending) = icons
+            .borrow_mut()
+            .prepare(&requests, &mut self.images.borrow_mut());
+        self.dirty |= prepared.stamp != self.prepared_icons.stamp;
+        self.prepared_icons = prepared;
+        self.icon_pending = pending;
     }
 
     pub(super) fn render_after_layout(&mut self) -> SharedUiMesh {
@@ -212,6 +328,7 @@ impl UiScene {
         )
         .is_err()
             || self.cached_base_checkpoint.is_none()
+            || self.cached_icon_stamp != self.prepared_icons.stamp
             || portal_owners != self.cached_portal_owners
             || tree_invalidation_excluding(self.root.as_ref(), &portal_owners).needs_paint();
         self.last_base_mesh_reused = !base_dirty;
@@ -219,6 +336,7 @@ impl UiScene {
         let images = self.images.borrow();
         if base_dirty {
             let mut renderer = Renderer::new(&mut font, Some(&*images));
+            renderer.set_icons(&self.prepared_icons);
             renderer.set_portal_owners(portal_owners.iter().copied());
             let viewport_clipped = self.last_size.is_some();
             if let Some(size) = self.last_size {
@@ -237,9 +355,17 @@ impl UiScene {
 
         if !self.overlays.entries().is_empty() {
             let mut renderer = Renderer::new(&mut font, Some(&*images));
+            renderer.set_icons(&self.prepared_icons);
             renderer.set_portal_owners(portal_owners.iter().copied());
+            let viewport_clipped = self.last_size.is_some();
+            if let Some(size) = self.last_size {
+                renderer.push_clip(Rect::from_min_max(Vec2::ZERO, size));
+            }
             for entry in self.overlays.entries() {
                 render_overlay_entry(self.root.as_ref(), entry, &mut renderer);
+            }
+            if viewport_clipped {
+                renderer.pop_clip();
             }
             let overlay_mesh = renderer.into_mesh();
             crate::renderer::rebase_mesh(
@@ -259,6 +385,7 @@ impl UiScene {
         .expect("base mesh was validated before composition");
         self.root.mark_clean();
         self.cached_portal_owners = portal_owners;
+        self.cached_icon_stamp = self.prepared_icons.stamp;
         self.dirty = false;
         Arc::clone(&self.cached_mesh)
     }

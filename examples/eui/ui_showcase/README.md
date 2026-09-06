@@ -25,7 +25,7 @@ macOS 自动化或发布检查可把 `target/{profile}/ui_showcase` 放入标准
 窗口默认使用 1600 × 1000 逻辑像素，最小尺寸为 1180 × 720。
 视觉检查时可用 `UI_SHOWCASE_PAGE=composites cargo run -p ui_showcase` 直接打开指定分类；
 可选值与左侧路由一致，例如 `general`、`data-entry`、`feedback`、`layout` 和
-`diagnostics`。
+`diagnostics` 和 `icons`。
 
 ## Runtime Console
 
@@ -104,3 +104,20 @@ cargo bench -p ui_showcase --bench showcase
 不应再直接转化为 draw call。完整口径见
 [EUI 性能架构](../../../eui/docs/performance.md)和
 [性能基准测试](../../../docs/development/performance-benchmarking.md)。
+
+## 图标资源验证页
+
+```bash
+UI_SHOWCASE_PAGE=icons cargo run --locked -p ui_showcase
+```
+
+也可点击左侧“图标资源”。此页注册 40 个 Cell SVG 和 3 个测试资源，全部使用同一
+`IconResourceContext` 与图片图集。搜索/分类、16/20/24/32 px、来源详情和复制引用用于
+维护检查；Tree、Tab、ActivityBar 与 Workbench 使用正式控件。向 Workbench 输入文字后，
+移动页面到 Primary / Secondary / Panel，再切换主题，检查图标与输入内容保留。
+
+“错误与恢复”提供缺失引用、清空、重复注册、非法 SVG、同 key 替换和预算不足场景。
+重复/非法输入验证真实共享库的原子拒绝行为，预算场景使用隔离的小预算实例；成功替换
+只针对专用 live 包。状态区显示结果，统计按钮显示准备后的快照，不通过持续刷新制造绘制。
+该页不负责文件导入、磁盘持久化或画布三角化。新增图标流程见
+[`cell_icons` 维护说明](../../../icons/README.md)。

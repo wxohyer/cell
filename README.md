@@ -22,7 +22,7 @@ cargo run -p cell_scene_workbench
 运行 EUI 验证程序：
 
 ```bash
-cargo run -p widgets
+cargo run --locked -p ui_showcase
 ```
 
 运行工作区测试：
@@ -46,6 +46,7 @@ cargo test --workspace --all-targets
 | `core/` | 全工作区共享的 ECS、运行时变量、命令与控制事件 |
 | `console/` | 平台无关的 Console 会话、脱敏历史、输出与补全展示模型 |
 | `math/` | 数学、几何、算法和网格基础类型 |
+| `icons/` | 图标源包、分类、稳定引用、注册与 SVG/PNG CPU 光栅化 |
 | `blueprint/` | 运行时图、节点语义、执行与调试 |
 | `db/` | 统一资源目录、内容寻址版本、工程文档模型、事务、历史与持久化 |
 | `input/` | 平台事件到语义 Action 的转换 |
@@ -76,6 +77,7 @@ cargo test --workspace --all-targets
 - [系统架构](docs/architecture/overview.md)
 - [模块边界](docs/architecture/module-boundaries.md)
 - [依赖规则](docs/architecture/dependencies.md)
+- [图标资源与接入](icons/README.md)
 - [运行时控制系统](docs/architecture/runtime-control.md)
 - [统一 ID 系统](docs/architecture/id-system.md)
 - [统一权限系统](docs/architecture/permission-system.md)

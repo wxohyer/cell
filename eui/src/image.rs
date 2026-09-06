@@ -6,6 +6,28 @@ use std::rc::Rc;
 
 use math::{Rect, Vec2};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AtlasLimits {
+    pub max_dimension: u32,
+    pub max_bytes: usize,
+}
+impl Default for AtlasLimits {
+    fn default() -> Self {
+        Self {
+            max_dimension: 4096,
+            max_bytes: 64 * 1024 * 1024,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum AtlasInsertError {
+    #[error("invalid image dimensions or RGBA byte length")]
+    Dimensions,
+    #[error("image atlas capacity exceeded")]
+    Capacity,
+}
+
 /// Source-pixel borders preserved by a nine-slice image brush.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NineSlice {
@@ -63,12 +85,12 @@ impl TextureDirtyRegion {
 
 /// UI 纹理句柄。在 [`UiTextureAtlas`] 中成功插入一张图片后获得。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct ImageHandle(u32);
+pub struct ImageHandle(u32, uuid::Uuid);
 
 impl ImageHandle {
     /// 创建一个无效句柄，主要用于占位。
     pub const fn null() -> Self {
-        Self(u32::MAX)
+        Self(u32::MAX, uuid::Uuid::nil())
     }
 
     /// 是否指向一个有效的图像条目。
@@ -112,6 +134,9 @@ struct AtlasEntry {
 
 /// UI 纹理图集，负责将多张 RGBA 图片打包到同一张贴图中，并提供 UV 查询能力。
 pub struct UiTextureAtlas {
+    limits: AtlasLimits,
+    limits_revision: u64,
+    lifetime: Rc<()>,
     width: u32,
     height: u32,
     data: Vec<u8>,
@@ -134,6 +159,9 @@ impl UiTextureAtlas {
         let width = width.max(1);
         let height = height.max(1);
         Self {
+            limits: AtlasLimits::default(),
+            limits_revision: 0,
+            lifetime: Rc::new(()),
             width,
             height,
             data: vec![0; (width * height * 4) as usize],
@@ -209,17 +237,140 @@ impl UiTextureAtlas {
         pixels: &[u8],
         sdf_distance_range: Option<f32>,
     ) -> ImageHandle {
-        assert_eq!(
-            pixels.len() as u32,
-            width * height * 4,
-            "rgba data size mismatch"
-        );
-        assert!(width > 0 && height > 0, "image dimensions must be positive");
+        self.try_insert_with_range(width, height, pixels, sdf_distance_range)
+            .expect("invalid or oversized image atlas insertion")
+    }
+
+    pub fn limits(&self) -> AtlasLimits {
+        self.limits
+    }
+
+    pub(crate) fn lifetime(&self) -> std::rc::Weak<()> {
+        Rc::downgrade(&self.lifetime)
+    }
+
+    pub(crate) fn limits_revision(&self) -> u64 {
+        self.limits_revision
+    }
+
+    pub fn set_limits(&mut self, limits: AtlasLimits) -> Result<(), AtlasInsertError> {
+        if self.width > limits.max_dimension
+            || self.height > limits.max_dimension
+            || self.data.len() > limits.max_bytes
+        {
+            return Err(AtlasInsertError::Capacity);
+        }
+        if self.limits != limits {
+            self.limits = limits;
+            self.limits_revision += 1;
+        }
+        Ok(())
+    }
+
+    pub fn entry_count(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn try_insert_rgba8(
+        &mut self,
+        width: u32,
+        height: u32,
+        pixels: &[u8],
+    ) -> Result<ImageHandle, AtlasInsertError> {
+        self.try_insert_with_range(width, height, pixels, None)
+    }
+
+    /// An extruded one-texel gutter isolates icon samples from neighboring entries.
+    pub fn try_insert_icon_rgba8(
+        &mut self,
+        width: u32,
+        height: u32,
+        pixels: &[u8],
+    ) -> Result<ImageHandle, AtlasInsertError> {
+        self.validate_insertion(width, height, pixels.len())?;
+        let w = width.checked_add(2).ok_or(AtlasInsertError::Dimensions)?;
+        let h = height.checked_add(2).ok_or(AtlasInsertError::Dimensions)?;
+        let len = (w as usize)
+            .checked_mul(h as usize)
+            .and_then(|n| n.checked_mul(4))
+            .ok_or(AtlasInsertError::Dimensions)?;
+        self.validate_insertion(w, h, len)?;
+        let mut padded = vec![0; len];
+        for y in 0..h {
+            for x in 0..w {
+                let sx = x.saturating_sub(1).min(width - 1);
+                let sy = y.saturating_sub(1).min(height - 1);
+                let from = ((sy * width + sx) * 4) as usize;
+                let to = ((y * w + x) * 4) as usize;
+                padded[to..to + 4].copy_from_slice(&pixels[from..from + 4]);
+            }
+        }
+        let handle = self.try_insert_rgba8(w, h, &padded)?;
+        let rect = &mut self.entries[handle.0 as usize].rect;
+        *rect = (rect.0 + 1, rect.1 + 1, width, height);
+        Ok(handle)
+    }
+
+    fn validate_insertion(
+        &self,
+        width: u32,
+        height: u32,
+        len: usize,
+    ) -> Result<(), AtlasInsertError> {
+        let expected = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|n| n.checked_mul(4))
+            .ok_or(AtlasInsertError::Dimensions)?;
+        if width == 0 || height == 0 || expected != len {
+            return Err(AtlasInsertError::Dimensions);
+        }
+        let mut w = self.width;
+        if width > w {
+            w = width.max(w.checked_mul(2).ok_or(AtlasInsertError::Capacity)?);
+        }
+        let x_end = self
+            .cursor_x
+            .checked_add(width)
+            .ok_or(AtlasInsertError::Capacity)?;
+        let y = if x_end > w {
+            self.cursor_y
+                .checked_add(self.row_height)
+                .ok_or(AtlasInsertError::Capacity)?
+        } else {
+            self.cursor_y
+        };
+        let bottom = y.checked_add(height).ok_or(AtlasInsertError::Capacity)?;
+        let mut h = self.height;
+        while bottom > h {
+            h = h.checked_mul(2).ok_or(AtlasInsertError::Capacity)?;
+        }
+        let bytes = (w as usize)
+            .checked_mul(h as usize)
+            .and_then(|n| n.checked_mul(4))
+            .ok_or(AtlasInsertError::Capacity)?;
+        if w > self.limits.max_dimension
+            || h > self.limits.max_dimension
+            || bytes > self.limits.max_bytes
+            || self.entries.len() >= u32::MAX as usize
+        {
+            return Err(AtlasInsertError::Capacity);
+        }
+        Ok(())
+    }
+
+    fn try_insert_with_range(
+        &mut self,
+        width: u32,
+        height: u32,
+        pixels: &[u8],
+        sdf_distance_range: Option<f32>,
+    ) -> Result<ImageHandle, AtlasInsertError> {
+        self.validate_insertion(width, height, pixels.len())?;
 
         let (x, y) = self.allocate_region(width, height);
         self.blit_pixels(x, y, width, height, pixels);
 
-        let handle = ImageHandle(self.entries.len() as u32);
+        let handle = ImageHandle(self.entries.len() as u32, self.texture_version().identity);
         self.entries.push(AtlasEntry {
             rect: (x, y, width, height),
             sdf_distance_range,
@@ -230,11 +381,14 @@ impl UiTextureAtlas {
             width,
             height,
         });
-        handle
+        Ok(handle)
     }
 
     /// 查询句柄对应的图像信息。
     pub fn image_info(&self, handle: ImageHandle) -> Option<ImageInfo> {
+        if handle.1 != self.texture_version().identity {
+            return None;
+        }
         let entry = self.entries.get(handle.0 as usize)?;
         let rect = entry.rect;
         let uv_min = Vec2::new(

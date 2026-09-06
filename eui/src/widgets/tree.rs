@@ -15,6 +15,7 @@ use super::{
     },
 };
 use crate::{
+    IconRef, IconRequestCollector,
     motion::{InteractionMotion, MotionTheme},
     renderer::{Renderer, StrokeStyle},
     style::Theme,
@@ -25,12 +26,17 @@ pub type TreeNodeId = Uuid;
 
 #[derive(Clone, Debug)]
 pub enum TreeNodeIcon {
+    Ref(IconRef),
     Glyph(String),
     Svg(Arc<SvgIcon>),
     SvgStroke { icon: Arc<SvgIcon>, width: f32 },
 }
 
 impl TreeNodeIcon {
+    pub fn reference(icon: IconRef) -> Self {
+        Self::Ref(icon)
+    }
+
     pub fn glyph(value: impl Into<String>) -> Self {
         Self::Glyph(value.into())
     }
@@ -48,6 +54,7 @@ impl TreeNodeIcon {
 
     fn render(&self, renderer: &mut Renderer, rect: Rect, color: Color32) {
         match self {
+            Self::Ref(icon) => renderer.draw_icon(icon, rect, color),
             Self::Glyph(symbol) => {
                 let mut layout = renderer.layout_text(symbol, rect.height(), Vec2::ZERO, None);
                 let offset =
@@ -104,6 +111,8 @@ pub struct TreeNode {
     pub badge: Option<String>,
     pub tooltip: Option<String>,
     pub icon: Option<TreeNodeIcon>,
+    /// Optional type icon used while this node is expanded.
+    pub expanded_icon: Option<TreeNodeIcon>,
     pub children: Vec<TreeNode>,
     pub expanded: bool,
     pub enabled: bool,
@@ -120,6 +129,7 @@ impl TreeNode {
             badge: None,
             tooltip: None,
             icon: None,
+            expanded_icon: None,
             children: Vec::new(),
             expanded: true,
             enabled: true,
@@ -156,6 +166,11 @@ impl TreeNode {
 
     pub fn with_icon(mut self, icon: TreeNodeIcon) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    pub fn with_expanded_icon(mut self, icon: TreeNodeIcon) -> Self {
+        self.expanded_icon = Some(icon);
         self
     }
 
@@ -592,7 +607,7 @@ impl TreeView {
         fn visit(node: &TreeNode, depth: usize, metrics: &mut (f32, usize), style: &TreeViewStyle) {
             metrics.1 += 1;
             let indent = depth as f32 * style.indent;
-            let indicator_space = style.toggle_size.max(style.icon_size) + style.icon_gap;
+            let indicator_space = (style.toggle_size.max(style.icon_size) + style.icon_gap) * 2.0;
             let text_width = estimate_text_size(&node.label, style.font_size).x;
             let secondary_width = node
                 .secondary
@@ -673,7 +688,9 @@ impl TreeView {
                         ),
                     ))
                 };
-                let text_x = content_x + indicator_size + style.icon_gap;
+                // Disclosure and type icon have independent slots for both
+                // parent and leaf rows, so labels retain their alignment.
+                let text_x = content_x + (indicator_size + style.icon_gap) * 2.0;
                 let text_y = row_rect.min.y
                     + (style.row_height - style.font_size) * 0.5
                     + style.text_padding.y;
@@ -691,10 +708,10 @@ impl TreeView {
                     secondary: node.secondary.clone(),
                     badge: node.badge.clone(),
                     tooltip: node.tooltip.clone(),
-                    icon: if node.children.is_empty() {
-                        node.icon.clone()
+                    icon: if node.expanded && !node.children.is_empty() {
+                        node.expanded_icon.clone().or_else(|| node.icon.clone())
                     } else {
-                        None
+                        node.icon.clone()
                     },
                     depth,
                     content_x,
@@ -782,7 +799,7 @@ fn row_chevron(toggle: Rect, expanded: bool, toggle_size: f32) -> [Vec2; 3] {
 fn row_icon_bounds(row: &RowInfo, style: &TreeViewStyle) -> Rect {
     let indicator_size = style.toggle_size.max(style.icon_size);
     let icon_min = Vec2::new(
-        row.content_x + (indicator_size - style.icon_size) * 0.5,
+        row.content_x + indicator_size + style.icon_gap + (indicator_size - style.icon_size) * 0.5,
         row.bounds.min.y + (style.row_height - style.icon_size) * 0.5,
     );
     Rect::from_min_max(icon_min, icon_min + Vec2::splat(style.icon_size))
@@ -805,6 +822,22 @@ fn tree_selection_value(rows: &[RowInfo], id: Option<TreeNodeId>) -> UiActionVal
 }
 
 impl Widget for TreeView {
+    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
+        let clip = collector.clip();
+        for row in &self.rows {
+            if row.bounds.max.x <= clip.min.x
+                || row.bounds.min.x >= clip.max.x
+                || row.bounds.max.y <= clip.min.y
+                || row.bounds.min.y >= clip.max.y
+            {
+                continue;
+            }
+            if let Some(TreeNodeIcon::Ref(icon)) = &row.icon {
+                collector.request(icon, row_icon_bounds(row, &self.style));
+            }
+        }
+    }
+
     fn semantics_children(&self) -> Vec<crate::SemanticsNode> {
         fn branch(
             tree: &TreeView,
@@ -1516,7 +1549,7 @@ mod tests {
     }
 
     #[test]
-    fn expandable_rows_use_chevrons_while_leaf_rows_keep_type_icons() {
+    fn expandable_and_leaf_rows_keep_independent_disclosure_and_icon_slots() {
         let mut root = TreeNode::new("Root");
         let mut folder = TreeNode::new("Folder").with_icon(TreeNodeIcon::glyph("FOLDER"));
         folder.add_child(TreeNode::new("Nested").with_icon(TreeNodeIcon::glyph("NESTED")));
@@ -1531,7 +1564,7 @@ mod tests {
         let file = &tree.rows[3];
         let root = &tree.rows[0];
         assert!(folder.toggle.is_some());
-        assert!(folder.icon.is_none());
+        assert!(matches!(folder.icon, Some(TreeNodeIcon::Glyph(ref icon)) if icon == "FOLDER"));
         assert!(file.toggle.is_none());
         assert!(matches!(
             file.icon,
@@ -1544,16 +1577,69 @@ mod tests {
         let icon = row_icon_bounds(file, tree.style());
         let icon_center = (icon.min + icon.max) * 0.5;
         assert_eq!(folder.content_x, root_toggle_center.x);
-        assert_eq!(toggle_center.x, icon_center.x);
+        assert_eq!(
+            icon_center.x - toggle_center.x,
+            tree.style().toggle_size.max(tree.style().icon_size) + tree.style().icon_gap
+        );
+        assert!(row_icon_bounds(folder, tree.style()).min.x >= toggle.max.x);
         assert_eq!(folder.text_origin.x, file.text_origin.x);
         let nested_guide = row_indent_guides(nested, tree.style())[0];
         let nested_icon = row_icon_bounds(nested, tree.style());
         assert_eq!(
             (nested_icon.min.x + nested_icon.max.x) * 0.5 - nested_guide[0].x,
             tree.style().indent
+                + tree.style().toggle_size.max(tree.style().icon_size)
+                + tree.style().icon_gap
         );
         assert_eq!(tree.style().row_corner_radius, 4.0);
         assert_eq!(tree.style().icon_gap, 3.0);
+    }
+
+    #[test]
+    fn expanded_icon_tracks_the_disclosure_state_and_falls_back_to_the_type_icon() {
+        let closed = IconRef::from_static("test/folder");
+        let open = IconRef::from_static("test/folder-open");
+        let mut folder = TreeNode::new("Folder")
+            .with_icon(TreeNodeIcon::Ref(closed.clone()))
+            .with_expanded_icon(TreeNodeIcon::Ref(open.clone()));
+        folder.add_child(TreeNode::new("File"));
+        let mut tree = TreeView::new();
+        let folder_id = tree.add_root(folder);
+        tree.layout(Vec2::ZERO, Vec2::new(260.0, 140.0));
+        assert!(matches!(&tree.rows[0].icon, Some(TreeNodeIcon::Ref(icon)) if icon == &open));
+        tree.set_node_expanded(folder_id, false);
+        tree.layout(Vec2::ZERO, Vec2::new(260.0, 140.0));
+        assert_eq!(tree.rows.len(), 1);
+        assert!(matches!(&tree.rows[0].icon, Some(TreeNodeIcon::Ref(icon)) if icon == &closed));
+        tree.roots_mut()[0].expanded_icon = None;
+        tree.set_node_expanded(folder_id, true);
+        tree.layout(Vec2::ZERO, Vec2::new(260.0, 140.0));
+        assert!(matches!(&tree.rows[0].icon, Some(TreeNodeIcon::Ref(icon)) if icon == &closed));
+    }
+
+    #[test]
+    fn icon_collection_skips_clipped_rows_and_collapsed_descendants() {
+        let mut root =
+            TreeNode::new("Root").with_icon(TreeNodeIcon::Ref(IconRef::from_static("test/root")));
+        root.add_child(
+            TreeNode::new("First").with_icon(TreeNodeIcon::Ref(IconRef::from_static("test/first"))),
+        );
+        root.add_child(
+            TreeNode::new("Second")
+                .with_icon(TreeNodeIcon::Ref(IconRef::from_static("test/second"))),
+        );
+        let mut tree = TreeView::new();
+        let id = tree.add_root(root);
+        tree.layout(Vec2::ZERO, Vec2::new(260.0, 140.0));
+        let clip = tree.rows[1].bounds;
+        let mut requests = IconRequestCollector::new(clip, 2.0);
+        tree.collect_icon_requests(&mut requests);
+        assert_eq!(requests.len(), 1);
+        tree.set_node_expanded(id, false);
+        tree.layout(Vec2::ZERO, Vec2::new(260.0, 140.0));
+        let mut requests = IconRequestCollector::new(clip, 2.0);
+        tree.collect_icon_requests(&mut requests);
+        assert!(requests.is_empty());
     }
 
     #[test]

@@ -1,0 +1,18 @@
+    Blocking waiting for file lock on build directory
+   Compiling eui v0.1.0 (/Volumes/App/Cell/eui)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 06s
+     Running tests/icon_performance.rs (target/debug/deps/icon_performance-5b1fd9294a738c52)
+
+running 1 test
+test thousand_registered_icons_scroll_cpu_baseline ... EUI icon CPU baseline: os=macos arch=aarch64 debug_assertions=true icons=1000 unique_sources=1 viewport=240x360 dpr=2 scroll_range=19636.0 source_bytes=173 first_update_us=3321.875
+CPU only: update includes frame construction; render samples perform separate dirty scrolling. GPU uploads are not measured.
+Scroll offsets are set through ScrollView before each timer; this does not benchmark input routing.
+scroll_update_total_cpu: samples=240 median_us=1102.521 p95_us=1149.917
+scroll_update_mesh_phase_cpu: samples=240 median_us=853.521 p95_us=890.792
+scroll_render_total_cpu: samples=240 median_us=1006.833 p95_us=1051.792
+warm_idle_update_cpu: samples=1000 median_us=0.541 p95_us=0.583
+resources: parses=1 rasterizations=1 hot_parse_delta=0 hot_raster_delta=0 cpu_source_accounted_bytes=5536 cpu_raster_bytes=4096 bindings=1 icon_atlas_accounted_bytes=4624 atlas_entries=1 atlas_allocated_bytes=262144 hot_atlas_insert_delta=0 hot_atlas_version_changes=0 pending=0 failures=0 settle_frames=0 needs_frame=false
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.85s
+

@@ -43,6 +43,7 @@ const WEB_RUNTIME_CAPTION: &str = "RUNNING · served browser interaction";
 
 #[derive(Clone, Copy)]
 struct ShowcaseIds {
+    icon_lab: WidgetId,
     #[cfg_attr(not(test), allow(dead_code))]
     root: WidgetId,
     theme_selector: WidgetId,
@@ -60,6 +61,8 @@ struct ShowcaseIds {
 }
 
 pub struct UiShowcase {
+    icon_clipboard: Option<String>,
+    last_icon_dpr: f32,
     declarative: DeclarativeUi,
     ids: ShowcaseIds,
     metric_elapsed_ms: f64,
@@ -118,6 +121,22 @@ impl UiShowcase {
     fn build_with_appearance(theme_mode: ThemeMode, density: ThemeDensity) -> Self {
         let mut factories = WidgetFactoryRegistry::new();
         register_factories(&mut factories).expect("showcase factories must have unique valid tags");
+        let mut registry = cell_icons::IconRegistry::default();
+        registry
+            .register_pack(cell_icons::builtin::pack().expect("embedded Cell icon manifest"))
+            .expect("validated Cell icon package");
+        registry
+            .register_pack(cell_icons::fixtures::pack().expect("embedded test icon manifest"))
+            .expect("validated icon fixtures");
+        let icons = eui::IconResourceContext::shared(registry);
+        let factory_icons = icons.clone();
+        factories
+            .register("IconLab", move |_, _| {
+                Ok(Box::new(crate::icon_lab::IconLab::new(
+                    factory_icons.clone(),
+                )))
+            })
+            .expect("icon lab factory");
         let images = Rc::new(RefCell::new(UiTextureAtlas::default()));
         let frame_skin = images
             .borrow_mut()
@@ -142,7 +161,8 @@ impl UiShowcase {
             },
         );
         let resources =
-            DeclarativeUiResources::new(Rc::new(RefCell::new(FontAtlas::default())), images);
+            DeclarativeUiResources::new(Rc::new(RefCell::new(FontAtlas::default())), images)
+                .with_icons(icons);
         let theme = match theme_mode {
             ThemeMode::Dark => ThemeDefinition::dark(),
             ThemeMode::Light => ThemeDefinition::light(),
@@ -207,6 +227,8 @@ impl UiShowcase {
             .push_event("可用帧命令：ui.frame fixed <fps> · ui.frame max · ui.frame dirty");
         console_session.submit_local(&mut control, console_principal.clone(), "ui.frame status");
         let mut showcase = Self {
+            icon_clipboard: None,
+            last_icon_dpr: 0.0,
             declarative,
             ids,
             metric_elapsed_ms: 0.0,
@@ -729,6 +751,7 @@ impl UiShowcase {
             "nav-layout" => self.navigate(7, "Layout & Container"),
             "nav-composites" => self.navigate(8, "eui_components"),
             "nav-diagnostics" => self.navigate(9, "Diagnostics"),
+            "nav-icons" => self.navigate(10, "图标资源"),
             "button-primary" => {
                 self.set_status("Button::Clicked · General / Primary");
                 true
@@ -974,6 +997,7 @@ impl EuiApplication for UiShowcase {
                 "layout" => Some((7, "Layout & Container")),
                 "composites" => Some((8, "eui_components")),
                 "diagnostics" => Some((9, "Diagnostics")),
+                "icons" => Some((10, "图标资源")),
                 _ => None,
             };
             if let Some((index, label)) = route {
@@ -985,6 +1009,10 @@ impl EuiApplication for UiShowcase {
 
     fn runtime(&self) -> &UiRuntime {
         self.declarative.runtime()
+    }
+
+    fn take_clipboard_text(&mut self) -> Option<String> {
+        self.icon_clipboard.take()
     }
 
     fn runtime_mut(&mut self) -> &mut UiRuntime {
@@ -1118,8 +1146,33 @@ impl EuiApplication for UiShowcase {
             self.declarative.apply_bindings();
             return FrameOutput::new(self.declarative.runtime_mut().render(size), true);
         }
+        let dpr = self.declarative.runtime().scene().scale_factor();
+        let mut icon_changed = false;
+        if !frame.actions.is_empty() || self.last_icon_dpr != dpr {
+            let mut copied = None;
+            let dpr_changed = self.last_icon_dpr != dpr;
+            self.declarative.runtime_mut().scene_mut().with_widget_mut(
+                self.ids.icon_lab,
+                |widget| {
+                    let lab = widget
+                        .as_any_mut()
+                        .downcast_mut::<crate::icon_lab::IconLab>()
+                        .expect("icon lab");
+                    if dpr_changed {
+                        lab.set_dpr(dpr);
+                        icon_changed = true;
+                    }
+                    icon_changed |= lab.handle_actions(&frame.actions);
+                    copied = lab.take_copy_text();
+                },
+            );
+            self.last_icon_dpr = dpr;
+            if copied.is_some() {
+                self.icon_clipboard = copied;
+            }
+        }
         let bindings_changed = self.declarative.capture_bindings(&frame);
-        let mut changed = bindings_changed || self.pending_model_sync;
+        let mut changed = bindings_changed || self.pending_model_sync || icon_changed;
         self.pending_model_sync = false;
         if bindings_changed {
             changed |= self.sync_search_route();
@@ -1230,6 +1283,7 @@ impl EuiApplication for UiShowcase {
 
 fn search_route(query: &str) -> Option<(usize, &'static str)> {
     const ROUTES: &[(usize, &str, &[&str])] = &[
+        (10, "图标资源", &["icons", "图标", "图标资源"]),
         (
             1,
             "Foundations",
@@ -1425,6 +1479,7 @@ impl ShowcaseIds {
             })
         };
         Ok(Self {
+            icon_lab: id("icon-lab")?,
             root: id("showcase-root")?,
             theme_selector: id("theme-selector")?,
             density_dropdown: id("density-dropdown")?,
@@ -1554,7 +1609,7 @@ mod tests {
             })
             .flatten()
             .unwrap();
-        assert_eq!(page_count, 10);
+        assert_eq!(page_count, 11);
         let inspector_id = showcase
             .declarative
             .output()

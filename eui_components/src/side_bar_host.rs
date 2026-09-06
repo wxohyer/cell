@@ -920,6 +920,7 @@ pub struct SideBarHost {
     tabs: TabView,
     toolbar: Option<WidgetRef>,
     view_axis: SideBarViewAxis,
+    theme: eui::Theme,
     style: SideBarHostStyle,
     style_patch: SideBarHostStylePatch,
     bounds: Rect,
@@ -958,6 +959,7 @@ impl SideBarHost {
             tabs,
             toolbar: None,
             view_axis: SideBarViewAxis::Vertical,
+            theme: eui::Theme::default(),
             style: SideBarHostStyle::default(),
             style_patch: SideBarHostStylePatch::default(),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
@@ -1004,9 +1006,14 @@ impl SideBarHost {
             .map(|view| view.title.clone())
             .unwrap_or(title);
         let presentation_icon = views.first().and_then(|view| view.icon.clone()).or(icon);
-        let mut tab = TabPage::new(
-            presentation_title.clone(),
-            SideBarViewStack::new(views, self.view_axis),
+        let mut stack = SideBarViewStack::new(views, self.view_axis);
+        apply_content_theme(&mut stack, &self.theme);
+        let mut tab = TabPage::new(presentation_title.clone(), stack);
+        tab.set_icon(
+            presentation_icon
+                .as_ref()
+                .and_then(ActivityIcon::icon_ref)
+                .cloned(),
         );
         tab.set_key(Some(key.clone()));
         self.tabs.insert_page(index, tab);
@@ -1066,7 +1073,7 @@ impl SideBarHost {
     pub fn merge_page_into(
         &mut self,
         key: &str,
-        page: SideBarPage,
+        mut page: SideBarPage,
         placement: SideBarViewPlacement,
     ) -> bool {
         if !page.movable || !self.page_is_movable(key) {
@@ -1087,6 +1094,9 @@ impl SideBarHost {
         else {
             return false;
         };
+        for view in &mut page.views {
+            apply_content_theme(view.content.as_mut(), &self.theme);
+        }
         stack.insert_views(page.views, placement);
         self.sync_page_presentation(key);
         self.layout_dirty = true;
@@ -1121,7 +1131,7 @@ impl SideBarHost {
             return false;
         };
         self.pages[index].title = title.clone();
-        self.pages[index].icon = icon;
+        self.pages[index].icon = icon.clone();
         if let Some(page) = self
             .tabs
             .pages_mut()
@@ -1129,6 +1139,7 @@ impl SideBarHost {
             .find(|page| page.key() == Some(key))
         {
             page.set_title(title);
+            page.set_icon(icon.as_ref().and_then(ActivityIcon::icon_ref).cloned());
         }
         self.layout_dirty = true;
         self.dirty = true;
@@ -1203,7 +1214,7 @@ impl SideBarHost {
         &self,
         target: WidgetId,
         position: Vec2,
-    ) -> Option<(&str, &str, &str)> {
+    ) -> Option<(&str, &str, &str, Option<&ActivityIcon>)> {
         let page = self
             .tabs
             .pages()
@@ -1213,7 +1224,12 @@ impl SideBarHost {
         self.page_is_movable(container_key).then_some(())?;
         let stack = page.content().as_any().downcast_ref::<SideBarViewStack>()?;
         let (_, view) = stack.view_header_at(position)?;
-        Some((container_key, view.key.as_str(), view.title.as_str()))
+        Some((
+            container_key,
+            view.key.as_str(),
+            view.title.as_str(),
+            view.icon.as_ref(),
+        ))
     }
 
     pub(crate) fn cancel_view_interactions(&mut self) {
@@ -1252,11 +1268,12 @@ impl SideBarHost {
         &mut self,
         container_key: &str,
         index: usize,
-        view: SideBarView,
+        mut view: SideBarView,
     ) -> bool {
         if !self.page_is_movable(container_key) {
             return false;
         }
+        apply_content_theme(view.content.as_mut(), &self.theme);
         let inserted = self
             .tabs
             .pages_mut()
@@ -1575,6 +1592,9 @@ impl Widget for SideBarHost {
     }
 
     fn apply_theme(&mut self, theme: &eui::Theme) {
+        // Dynamic page wrappers must use the latest scene theme even when the
+        // host's own chrome has explicit style overrides.
+        self.theme = theme.clone();
         if self.theme_managed {
             let mut style = SideBarHostStyle::from_theme(theme);
             self.style_patch.apply_to(&mut style);
@@ -1590,6 +1610,11 @@ impl Widget for SideBarHost {
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
+}
+
+fn apply_content_theme(widget: &mut dyn Widget, theme: &eui::Theme) {
+    widget.apply_theme(theme);
+    widget.visit_all_children_mut(&mut |child| apply_content_theme(child, theme));
 }
 
 fn zero_rect() -> Rect {
@@ -1631,6 +1656,163 @@ mod tests {
     use eui::{Label, PointerState, UiInput, UiScene};
 
     use super::*;
+
+    #[test]
+    fn pages_inserted_after_light_theme_keep_themed_stacks_and_preserve_content_overrides() {
+        let light = eui::Theme::light();
+        let custom = Color32::from_rgb(37, 73, 109);
+        let mut input = eui::TextInput::new();
+        input.set_text("unsaved input");
+        let input_id = input.id();
+        let mut explicit = eui::TextInput::new();
+        explicit.style_mut().background = custom;
+        let explicit_id = explicit.id();
+        let mut source = SideBarHost::new();
+        source.insert_page(
+            0,
+            SideBarPage::new("moving", "Moving", Box::new(input)).with_view(SideBarView::new(
+                "explicit",
+                "Explicit",
+                Box::new(explicit),
+            )),
+        );
+        let page = source.take_page("moving").unwrap();
+
+        let mut destination = SideBarHost::new();
+        destination.add_page("target", "Target", Box::new(Label::new("target")));
+        let id = destination.id();
+        let mut scene = UiScene::new(destination);
+        scene.set_theme(light.clone()).unwrap();
+        scene
+            .with_widget_mut(id, |widget| {
+                let host = widget.as_any_mut().downcast_mut::<SideBarHost>().unwrap();
+                // An explicit host chrome does not own the child contents' theme.
+                host.style_mut().background = custom;
+                host.apply_theme(&light);
+                assert!(host.insert_page(1, page));
+                assert!(host.set_active_key("moving"));
+            })
+            .unwrap();
+        scene.update(Vec2::new(300.0, 500.0), UiInput::default());
+        scene
+            .with_widget(id, |widget| {
+                let host = widget.as_any().downcast_ref::<SideBarHost>().unwrap();
+                assert_eq!(host.style.background, custom);
+                let page = host
+                    .tabs
+                    .pages()
+                    .iter()
+                    .find(|page| page.key() == Some("moving"))
+                    .unwrap();
+                let stack = page
+                    .content()
+                    .as_any()
+                    .downcast_ref::<SideBarViewStack>()
+                    .unwrap();
+                assert_eq!(stack.background, light.palette.surface);
+                assert_eq!(stack.header_background, light.palette.surface);
+                assert_eq!(stack.title, light.palette.text);
+                assert_eq!(stack.views[0].content.id(), input_id);
+                assert_eq!(stack.views[1].content.id(), explicit_id);
+            })
+            .unwrap();
+        assert_eq!(
+            scene.with_widget(input_id, |widget| {
+                let input = widget.as_any().downcast_ref::<eui::TextInput>().unwrap();
+                (input.text().to_owned(), input.style().background)
+            }),
+            Some(("unsaved input".to_owned(), light.palette.field))
+        );
+        assert_eq!(
+            scene.with_widget(explicit_id, |widget| widget
+                .as_any()
+                .downcast_ref::<eui::TextInput>()
+                .unwrap()
+                .style()
+                .background),
+            Some(custom)
+        );
+
+        // Merging into an existing container and detaching one View use the
+        // same destination theme without reconstructing the input itself.
+        scene
+            .with_widget_mut(id, |widget| {
+                let host = widget.as_any_mut().downcast_mut::<SideBarHost>().unwrap();
+                let page = host.take_page("moving").unwrap();
+                assert!(host.merge_page_into("target", page, SideBarViewPlacement::Top));
+                let view = host.take_view("target", "moving").unwrap();
+                assert!(host.insert_page(1, SideBarPage::from_view(view)));
+                assert!(host.set_active_key("moving"));
+            })
+            .unwrap();
+        scene.update(Vec2::new(300.0, 500.0), UiInput::default());
+        scene
+            .with_widget(id, |widget| {
+                let host = widget.as_any().downcast_ref::<SideBarHost>().unwrap();
+                for page in host.tabs.pages() {
+                    let stack = page
+                        .content()
+                        .as_any()
+                        .downcast_ref::<SideBarViewStack>()
+                        .unwrap();
+                    assert_eq!(stack.background, light.palette.surface);
+                }
+            })
+            .unwrap();
+        assert_eq!(
+            scene.with_widget(input_id, |widget| widget
+                .as_any()
+                .downcast_ref::<eui::TextInput>()
+                .unwrap()
+                .text()
+                .to_owned()),
+            Some("unsaved input".to_owned())
+        );
+    }
+
+    #[test]
+    fn registered_icons_follow_the_top_view_and_survive_host_transfers() {
+        let explorer = eui::IconRef::from_static("test/explorer");
+        let outline = eui::IconRef::from_static("test/outline");
+        let content = Label::new("unsaved symbols");
+        let content_id = content.id();
+        let mut host = SideBarHost::new();
+        host.insert_page(
+            0,
+            SideBarPage::new("explorer", "Explorer", Box::new(Label::new("files")))
+                .with_icon(ActivityIcon::Ref(explorer.clone())),
+        );
+        host.insert_page(
+            1,
+            SideBarPage::new("outline", "Outline", Box::new(content))
+                .with_icon(ActivityIcon::Ref(outline.clone())),
+        );
+        let page = host.take_page("outline").unwrap();
+        assert!(host.merge_page_into("explorer", page, SideBarViewPlacement::Top));
+        assert_eq!(host.tabs().pages()[0].icon(), Some(&outline));
+        assert_eq!(host.tabs().pages()[0].key(), Some("explorer"));
+        host.layout(Vec2::ZERO, Vec2::new(280.0, 400.0));
+        let target = host.tabs().pages()[0].content().id();
+        let header = host.view_header_bounds("explorer", "outline").unwrap();
+        let (_, key, _, header_icon) = host
+            .view_header_at_target(target, (header.min + header.max) * 0.5)
+            .unwrap();
+        assert_eq!(key, "outline");
+        assert_eq!(header_icon.and_then(ActivityIcon::icon_ref), Some(&outline));
+        let view = host.take_view("explorer", "outline").unwrap();
+        assert_eq!(view.content.id(), content_id);
+        assert_eq!(host.tabs().pages()[0].icon(), Some(&explorer));
+        let mut other = SideBarHost::new();
+        assert!(other.insert_page(0, SideBarPage::from_view(view)));
+        assert_eq!(other.tabs().pages()[0].icon(), Some(&outline));
+        assert_eq!(
+            other.pages()[0]
+                .icon
+                .as_ref()
+                .and_then(ActivityIcon::icon_ref),
+            Some(&outline)
+        );
+    }
 
     #[test]
     fn pages_switch_by_stable_key_and_keep_the_default_tab_bar_hidden() {

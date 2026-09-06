@@ -22,6 +22,7 @@ pub enum RetainerUpdateMode {
 
 #[derive(Default)]
 struct RetainerCache {
+    icon_stamp: Option<crate::IconPaintStamp>,
     mesh: UiMesh,
     frames_since_redraw: u32,
 }
@@ -190,11 +191,14 @@ impl Widget for RetainerPanel {
             return;
         }
         let mut cache = self.cache.borrow_mut();
-        let needs_redraw = self.should_redraw(&cache) || !renderer.mesh_is_reusable(&cache.mesh);
+        let needs_redraw = self.should_redraw(&cache)
+            || !renderer.mesh_is_reusable(&cache.mesh)
+            || cache.icon_stamp != renderer.icon_paint_stamp();
 
         if needs_redraw {
             let mesh = self.redraw_content(renderer);
             cache.mesh = mesh;
+            cache.icon_stamp = renderer.icon_paint_stamp();
             cache.frames_since_redraw = 0;
             self.manual_invalidation.set(false);
         } else {

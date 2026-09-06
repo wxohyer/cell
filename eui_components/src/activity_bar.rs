@@ -1,10 +1,11 @@
 use std::sync::Arc;
 
 use eui::{
-    EventContext, EventState, OverlayDescriptor, OverlayDismissPolicy, OverlayDismissReason,
-    OverlayKind, OverlayPointerPolicy, PointerButton, PointerEventKind, Renderer, SemanticsRole,
-    StrokeStyle, UiAction, UiActionKind, UiActionValue, UiEvent, UiEventKind, UiEventPhase,
-    UiSelectionKey, Widget, WidgetId, WidgetInvalidation, WidgetSemantics, WidgetUpdate,
+    EventContext, EventState, IconRef, IconRequestCollector, OverlayDescriptor,
+    OverlayDismissPolicy, OverlayDismissReason, OverlayKind, OverlayPointerPolicy, PointerButton,
+    PointerEventKind, Renderer, SemanticsRole, StrokeStyle, UiAction, UiActionKind, UiActionValue,
+    UiEvent, UiEventKind, UiEventPhase, UiSelectionKey, Widget, WidgetId, WidgetInvalidation,
+    WidgetSemantics, WidgetUpdate,
 };
 use math::{Color32, CornerRadii, Rect, SvgIcon, SvgIconOptions, Vec2};
 use serde::{Deserialize, Serialize};
@@ -25,12 +26,38 @@ pub enum ActivityTarget {
 
 #[derive(Clone, Debug)]
 pub enum ActivityIcon {
+    Ref(IconRef),
     Glyph(String),
     Svg(Arc<SvgIcon>),
     SvgStroke { icon: Arc<SvgIcon>, width: f32 },
 }
 
 impl ActivityIcon {
+    pub fn reference(icon: IconRef) -> Self {
+        Self::Ref(icon)
+    }
+
+    pub fn icon_ref(&self) -> Option<&IconRef> {
+        match self {
+            Self::Ref(icon) => Some(icon),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn collect_icon_request(
+        &self,
+        collector: &mut IconRequestCollector,
+        rect: Rect,
+        size: f32,
+    ) {
+        if let Self::Ref(icon) = self {
+            collector.request(
+                icon,
+                Rect::from_center_size((rect.min + rect.max) * 0.5, Vec2::splat(size)),
+            );
+        }
+    }
+
     pub fn glyph(value: impl Into<String>) -> Self {
         Self::Glyph(value.into())
     }
@@ -49,6 +76,7 @@ impl ActivityIcon {
     pub(crate) fn render(&self, renderer: &mut Renderer, rect: Rect, size: f32, color: Color32) {
         let icon_rect = Rect::from_center_size((rect.min + rect.max) * 0.5, Vec2::splat(size));
         match self {
+            Self::Ref(icon) => renderer.draw_icon(icon, icon_rect, color),
             Self::Glyph(symbol) => {
                 let mut layout = renderer.layout_text(symbol, size, Vec2::ZERO, None);
                 let offset = (icon_rect.min + icon_rect.max) * 0.5
@@ -1054,6 +1082,24 @@ impl Default for ActivityBar {
 }
 
 impl Widget for ActivityBar {
+    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
+        for (item, bounds) in self.items.iter().zip(&self.item_bounds) {
+            if let Some(bounds) = bounds {
+                item.icon
+                    .collect_icon_request(collector, *bounds, self.style.icon_size);
+            }
+        }
+        if let (Some(drag), Some(ghost)) = (&self.drag, self.drag_ghost_bounds()) {
+            let slot = Rect::from_min_max(
+                ghost.min + Vec2::new(4.0, 3.0),
+                ghost.min + Vec2::new(34.0, 33.0),
+            );
+            self.items[drag.index]
+                .icon
+                .collect_icon_request(collector, slot, self.style.icon_size);
+        }
+    }
+
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -1502,6 +1548,27 @@ mod tests {
 
     fn item(key: &str, group: ActivityGroup) -> ActivityItem {
         ActivityItem::new(key, key, ActivityIcon::glyph("■")).with_group(group)
+    }
+
+    #[test]
+    fn icon_collection_prepares_visible_items_but_not_overflow_entries() {
+        let mut bar = ActivityBar::new();
+        for key in ["explorer", "search", "settings"] {
+            bar.add_item(ActivityItem::new(
+                key,
+                key,
+                ActivityIcon::Ref(IconRef::parse(format!("test/{key}")).unwrap()),
+            ));
+        }
+        bar.layout(Vec2::ZERO, Vec2::new(48.0, 96.0));
+        let mut requests = IconRequestCollector::new(bar.bounds(), 2.0);
+        bar.collect_icon_requests(&mut requests);
+        assert_eq!(requests.len(), 1);
+        assert_eq!(bar.overflow_keys.len(), 2);
+        bar.layout(Vec2::ZERO, Vec2::new(48.0, 192.0));
+        let mut requests = IconRequestCollector::new(bar.bounds(), 2.0);
+        bar.collect_icon_requests(&mut requests);
+        assert_eq!(requests.len(), 3);
     }
 
     #[test]

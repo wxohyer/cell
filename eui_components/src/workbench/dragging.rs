@@ -51,7 +51,7 @@ impl Workbench {
         &self,
         target: WidgetId,
         position: Vec2,
-    ) -> Option<(SideBarSlot, String, String, String)> {
+    ) -> Option<(SideBarSlot, String, String, String, Option<ActivityIcon>)> {
         [
             SideBarSlot::Primary,
             SideBarSlot::Secondary,
@@ -61,8 +61,14 @@ impl Workbench {
         .find_map(|slot| {
             self.side_bar_host(slot)
                 .and_then(|host| host.view_header_at_target(target, position))
-                .map(|(container, key, title)| {
-                    (slot, container.to_owned(), key.to_owned(), title.to_owned())
+                .map(|(container, key, title, icon)| {
+                    (
+                        slot,
+                        container.to_owned(),
+                        key.to_owned(),
+                        title.to_owned(),
+                        icon.cloned(),
+                    )
                 })
         })
     }

@@ -32,8 +32,14 @@ pub mod export;
 pub mod font;
 /// 框架元素（边距、阴影）与视觉容器。
 pub mod frame;
+pub mod icon_resources;
 /// UI 纹理图集与图片资源管理。
 pub mod image;
+pub use cell_icons::{IconKey, IconRef, IconSize};
+pub use icon_resources::{
+    IconPaintStamp, IconRequestCollector, IconResourceContext, IconResourceStats,
+    SharedIconRegistry, SharedIconResources,
+};
 mod texture_state;
 pub use texture_state::TextureVersion;
 /// 布局系统与节点测量逻辑。

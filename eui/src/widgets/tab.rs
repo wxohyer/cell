@@ -4,6 +4,7 @@ use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
 use crate::{
+    IconRef, IconRequestCollector,
     layout::container::{ContainerStyle, draw_container_background},
     motion::MotionTheme,
     renderer::{Renderer, StrokeStyle},
@@ -55,6 +56,7 @@ pub struct TabPage {
     id: TabId,
     key: Option<String>,
     title: String,
+    icon: Option<IconRef>,
     closable: bool,
     pinned: bool,
     preview: bool,
@@ -71,6 +73,7 @@ impl TabPage {
             id: TabId::new(),
             key: None,
             title: title.into(),
+            icon: None,
             closable: false,
             pinned: false,
             preview: false,
@@ -101,6 +104,23 @@ impl TabPage {
 
     pub fn set_title(&mut self, title: impl Into<String>) {
         self.title = title.into();
+    }
+
+    pub fn icon(&self) -> Option<&IconRef> {
+        self.icon.as_ref()
+    }
+
+    pub fn with_icon(mut self, icon: IconRef) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    pub fn set_icon(&mut self, icon: Option<IconRef>) {
+        self.icon = icon;
+    }
+
+    pub fn set_icon_ref(&mut self, icon: Option<IconRef>) {
+        self.set_icon(icon);
     }
 
     pub fn set_closable(&mut self, closable: bool) {
@@ -147,6 +167,40 @@ impl TabPage {
             self.preview,
             self.content,
         )
+    }
+
+    /// Detaches a page without dropping its registered icon or content state.
+    pub fn into_parts_with_icon(
+        self,
+    ) -> (
+        Option<String>,
+        String,
+        Option<IconRef>,
+        bool,
+        bool,
+        bool,
+        WidgetRef,
+    ) {
+        (
+            self.key,
+            self.title,
+            self.icon,
+            self.closable,
+            self.pinned,
+            self.preview,
+            self.content,
+        )
+    }
+}
+
+const TAB_ICON_SIZE: f32 = 16.0;
+const TAB_ICON_GAP: f32 = 6.0;
+
+fn tab_icon_space(page: &TabPage) -> f32 {
+    if page.icon.is_some() {
+        TAB_ICON_SIZE + TAB_ICON_GAP
+    } else {
+        0.0
     }
 }
 
@@ -201,7 +255,7 @@ impl TabStyle {
     pub fn from_theme(theme: &Theme) -> Self {
         let palette = theme.palette;
         Self {
-            container: ContainerStyle::default(),
+            container: ContainerStyle::from_theme(theme),
             outer_padding: Vec2::splat(12.0),
             tab_padding: Vec2::new(16.0, 8.0),
             tab_spacing: 8.0,
@@ -236,6 +290,7 @@ impl TabStyle {
 
 struct TabLayout {
     bounds: Rect,
+    icon_rect: Option<Rect>,
     text_origin: Vec2,
     text_clip: Rect,
     close_rect: Option<Rect>,
@@ -597,6 +652,23 @@ impl Default for TabView {
 }
 
 impl Widget for TabView {
+    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
+        if self.tab_bar_visibility == TabBarVisibility::Hidden {
+            return;
+        }
+        let clip = collector.clip();
+        for (page, layout) in self.pages.iter().zip(&self.layouts) {
+            if let (Some(icon), Some(rect)) = (page.icon(), layout.icon_rect)
+                && rect.max.x > clip.min.x.max(self.tab_bar_bounds.min.x)
+                && rect.min.x < clip.max.x.min(self.tab_bar_bounds.max.x)
+                && rect.max.y > clip.min.y.max(self.tab_bar_bounds.min.y)
+                && rect.min.y < clip.max.y.min(self.tab_bar_bounds.max.y)
+            {
+                collector.request(icon, rect);
+            }
+        }
+    }
+
     fn semantics_children(&self) -> Vec<crate::SemanticsNode> {
         if self.tab_bar_visibility == TabBarVisibility::Hidden {
             return Vec::new();
@@ -700,7 +772,10 @@ impl Widget for TabView {
                 } else {
                     0.0
                 };
-                let width_needed = (label_size.x + self.style.tab_padding.x * 2.0 + close_extra)
+                let width_needed = (label_size.x
+                    + tab_icon_space(page)
+                    + self.style.tab_padding.x * 2.0
+                    + close_extra)
                     .max(self.style.tab_min_width);
                 tab_width += width_needed;
                 if index + 1 < self.pages.len() {
@@ -780,7 +855,7 @@ impl Widget for TabView {
                 } else {
                     0.0
                 };
-                (label_size.x + self.style.tab_padding.x * 2.0 + close_extra)
+                (label_size.x + tab_icon_space(page) + self.style.tab_padding.x * 2.0 + close_extra)
                     .max(self.style.tab_min_width)
             })
             .collect::<Vec<_>>();
@@ -802,7 +877,7 @@ impl Widget for TabView {
                 Vec2::new(cursor_x, self.tab_bar_bounds.min.y + vertical_inset),
                 Vec2::new(tab_max_x, self.tab_bar_bounds.max.y - vertical_inset),
             );
-            let text_area_min = tab_bounds.min.x + self.style.tab_padding.x;
+            let mut text_area_min = tab_bounds.min.x + self.style.tab_padding.x;
             let mut text_area_max = tab_bounds.max.x - self.style.tab_padding.x;
             let close_visible = page.closable
                 && !page.pinned
@@ -813,6 +888,25 @@ impl Widget for TabView {
             if close_visible {
                 text_area_max -= self.style.close_button_size.x + self.style.close_button_padding;
             }
+            let icon_rect = if page.icon.is_some()
+                && text_area_max - text_area_min >= TAB_ICON_SIZE
+                && tab_bounds.height() >= TAB_ICON_SIZE
+            {
+                let rect = Rect::from_min_max(
+                    Vec2::new(
+                        text_area_min,
+                        tab_bounds.min.y + (tab_bounds.height() - TAB_ICON_SIZE) * 0.5,
+                    ),
+                    Vec2::new(
+                        text_area_min + TAB_ICON_SIZE,
+                        tab_bounds.min.y + (tab_bounds.height() + TAB_ICON_SIZE) * 0.5,
+                    ),
+                );
+                text_area_min += TAB_ICON_SIZE + TAB_ICON_GAP;
+                Some(rect)
+            } else {
+                None
+            };
             let available_width = (text_area_max - text_area_min).max(0.0);
             let text_origin = Vec2::new(
                 text_area_min + (available_width - label_size.x).max(0.0) * 0.5,
@@ -847,6 +941,7 @@ impl Widget for TabView {
 
             layouts.push(TabLayout {
                 bounds: tab_bounds,
+                icon_rect,
                 text_origin,
                 text_clip,
                 close_rect,
@@ -857,6 +952,7 @@ impl Widget for TabView {
         let layouts_changed = self.layouts.len() != layouts.len()
             || self.layouts.iter().zip(layouts.iter()).any(|(a, b)| {
                 a.bounds != b.bounds
+                    || a.icon_rect != b.icon_rect
                     || a.text_origin != b.text_origin
                     || a.text_clip != b.text_clip
                     || a.close_rect != b.close_rect
@@ -955,6 +1051,12 @@ impl Widget for TabView {
                     Some(self.style.preview_indicator_color),
                     None,
                 );
+            }
+
+            if let (Some(icon), Some(rect)) = (page.icon(), layout.icon_rect)
+                && renderer.is_rect_visible(rect)
+            {
+                renderer.draw_icon(icon, rect, text_color);
             }
 
             if layout.text_clip.width() > 0.0 {
@@ -1169,6 +1271,89 @@ mod tests {
     use crate::widgets::Label;
 
     use super::*;
+
+    #[test]
+    fn theme_switch_updates_tab_container_with_its_icon_header() {
+        let mut tabs = TabView::new();
+        tabs.push_page(
+            TabPage::new("Document", Label::new("draft"))
+                .with_icon(IconRef::from_static("test/document")),
+        );
+        let page_id = tabs.pages()[0].id();
+        let theme = Theme::light();
+        tabs.apply_theme(&theme);
+        assert_eq!(
+            tabs.style().container.background,
+            Some(theme.palette.surface)
+        );
+        assert_eq!(
+            tabs.style().container.border_color,
+            Some(theme.palette.border)
+        );
+        assert_eq!(tabs.pages()[0].id(), page_id);
+        assert_eq!(tabs.pages()[0].icon().unwrap().as_str(), "test/document");
+    }
+
+    #[test]
+    fn page_icon_survives_detachment_with_content_and_flags() {
+        let icon = IconRef::from_static("test/document");
+        let content = Label::new("unsaved content");
+        let content_id = content.id();
+        let mut page = TabPage::new("Document", content)
+            .with_key("document")
+            .with_icon(icon.clone());
+        page.set_closable(true);
+        page.set_preview(true);
+        let (key, title, detached_icon, closable, pinned, preview, content) =
+            page.into_parts_with_icon();
+        assert_eq!(key.as_deref(), Some("document"));
+        assert_eq!(title, "Document");
+        assert_eq!(detached_icon, Some(icon));
+        assert!(closable && preview && !pinned);
+        assert_eq!(content.id(), content_id);
+    }
+
+    #[test]
+    fn tab_icon_has_its_own_slot_before_the_label_and_close_button() {
+        let mut page = TabPage::new("Document", Label::new("content"))
+            .with_icon(IconRef::from_static("test/document"));
+        page.set_closable(true);
+        let mut tabs = TabView::new();
+        tabs.push_page(page);
+        tabs.layout(Vec2::ZERO, Vec2::new(260.0, 140.0));
+        let layout = &tabs.layouts[0];
+        let icon = layout.icon_rect.unwrap();
+        assert_eq!(icon.size(), Vec2::splat(TAB_ICON_SIZE));
+        assert!(layout.text_clip.min.x >= icon.max.x + TAB_ICON_GAP);
+        assert!(layout.text_clip.max.x <= layout.close_rect.unwrap().min.x);
+        let mut requests = IconRequestCollector::new(tabs.bounds(), 2.0);
+        tabs.collect_icon_requests(&mut requests);
+        assert_eq!(requests.len(), 1);
+        tabs.set_tab_bar_visibility(TabBarVisibility::Hidden);
+        tabs.layout(Vec2::ZERO, Vec2::new(260.0, 140.0));
+        assert!(tabs.layouts.is_empty());
+        let mut requests = IconRequestCollector::new(tabs.bounds(), 2.0);
+        tabs.collect_icon_requests(&mut requests);
+        assert!(requests.is_empty());
+    }
+
+    #[test]
+    fn icon_collection_uses_the_scrolled_tab_bar_viewport() {
+        let mut tabs = TabView::new();
+        for index in 0..6 {
+            let page = TabPage::new(format!("Document {index}"), Label::new("content"))
+                .with_icon(IconRef::parse(format!("test/document-{index}")).unwrap());
+            let id = tabs.push_page(page);
+            if index == 5 {
+                tabs.set_active(id);
+            }
+        }
+        tabs.layout(Vec2::ZERO, Vec2::new(180.0, 160.0));
+        let mut requests = IconRequestCollector::new(tabs.bounds(), 1.0);
+        tabs.collect_icon_requests(&mut requests);
+        assert_eq!(requests.len(), 1);
+        assert!(tabs.layouts[0].icon_rect.unwrap().max.x < tabs.tab_bar_bounds.min.x);
+    }
 
     #[test]
     fn hidden_tab_bar_gives_the_active_page_the_full_content_area() {

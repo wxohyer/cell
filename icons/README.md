@@ -1,0 +1,85 @@
+# cell_icons
+
+平台无关的图标包、分类、稳定引用、SVG/PNG 光栅化和有界 CPU 缓存。
+不依赖 EUI、math、GPU、存储或项目领域。SVG 使用
+[resvg](https://docs.rs/resvg/)，关闭字体、系统字体和外部位图支持；精确版本以
+[workspace manifest](../Cargo.toml) 和 [Cargo.lock](../Cargo.lock) 为准。
+
+共享源文件位于 [Cell 图标包](packs/cell/manifest.json)，由应用启用 `builtin` feature 并显式注册。
+EUI 只依赖机制；来源加载由 `IconPack::from_manifest` 的字节回调提供。
+
+原 `eui/assets/icons/` 的 40 个 SVG 已按类别迁入 `packs/cell/assets/`，包括 Cell 小图标
+系统 v1 的 39 个图标和公共项目身份缩略图。这里是运行时唯一正式源；
+[设计目录](../design/components/cell-icon-system/README.md)保存评审快照，应用不读取它。
+
+```rust,ignore
+let mut registry = cell_icons::IconRegistry::default();
+registry.register_pack(cell_icons::builtin::pack()?)?;
+let icon = cell_icons::builtin::actions::SAVE;
+let pixels = registry.prepare_raster(&icon, 32, 32, 16)?;
+```
+
+`IconRef` 是命名空间内的稳定身份，例如 `cell/actions/save`；`category`、标签和文件
+路径用于组织，不代替身份。`IconSize` 提供 16/20/24/32 逻辑像素规格；光栅请求独立给出
+实际像素宽高，按逻辑尺寸选择源变体。当前内置清单未提供尺寸变体，缩放不会自动改写
+描边宽度或完成小尺寸视觉校正，需通过实际效果决定是否补充专门变体。
+
+## EUI 接入
+
+将注册表交给 `eui::IconResourceContext::shared`，通过 `UiScene::set_icon_resources`
+或 `DeclarativeUiResources::with_icons` 装配。详细示例见 [EUI 注册图标](../eui/README.md#注册图标)。
+
+| 消费方 | 入口与行为 |
+| --- | --- |
+| Icon | `Icon::from_ref`；声明式 `icon-ref` 和动态绑定，空字符串清空 |
+| Tree | `TreeNodeIcon::Ref`；独立展开与类型槽位，可选 `expanded-icon-ref`；仅请求可见行 |
+| Tab | `TabPage::with_icon` / `set_icon_ref`；页签隐藏、滚动和转移保留内容及图标 |
+| ActivityBar | `ActivityIcon::Ref`；可见条目与拖动预览共享来源 |
+| SideBar / ViewGrid / Workbench | 将引用传递给实际绘制控件，保留页面和拖动浮层状态 |
+
+EUI 在 Renderer 借用图集前收集并准备资源，控件绘制只消费已准备的图像句柄。
+CPU 光栅缓存和 EUI 图集绑定分别计账；源修订、设备像素倍率和图集身份参与资源失效。
+图集预算与每帧准备数量可配置，默认每图集 16 MiB、每帧 64 次新准备；未完成请求继续
+触发绘制。当前图集不回收单个图标槽位，频繁替换包或 DPI/尺寸切换会累积绑定直到预算
+上限；CPU 缓存淘汰不会释放图集。图集销毁后，其派生绑定在下一次准备时按 Weak 生命周期
+清理，也可显式调用 `prune_retired_atlases()`。宿主以实际设备纹理上限约束图集；提升预算
+或图集容量后允许失败请求重试。缺失、超限或格式错误有诊断并显示后备图形。
+
+## 维护
+
+1. 在包 assets 的适当类别添加 SVG 或 PNG，记录来源及许可证。
+2. 修改 manifest 的 name/category/tags/description/source/color_mode/default_size。
+3. 执行 `python3 scripts/generate_icons.py`，提交清单、源文件和生成常量。
+4. 执行 `python3 scripts/generate_icons.py --check` 与 `cargo test --locked -p cell_icons --features builtin,test-fixtures`。
+5. 运行 `cargo run --locked -p ui_showcase`，在图标页检查 16/20/24/32、深浅主题、真实 DPI
+   与树展开、页签移动、Activity/Workbench 拖动；编译和测试不代替视觉验收。
+
+新设计经批准后进入本包；源修订只维护本目录和生成常量，不要求同步改写设计快照或
+`eui/assets/icons/`。设计版本归档与运行时资源维护是两种不同操作。
+
+key 发布后不随类别和文件位置变化。重名注册失败；replace_pack 使用包修订前置条件，
+先完整校验再原子替换，失败保留旧包。alias 仅包内且最多16层，无环并最终指向真实资源。
+缺失图标由 EUI 显示后备图形；空字符串绑定表示主动清空。源文件修改需生成后重启，
+显式运行时包替换不等同文件监听。
+
+## 能力与预算
+
+SVG 支持形状、路径、分组、变换、填充/描边、透明度、填充规则及原色渐变。
+暂拒绝 text、use、clipPath、mask、filter、样式表、inline style、外部引用和嵌入位图；
+不静默忽略这些特性。包加载阶段先校验并规范化，错误不会部分注册。
+Symbolic 来源必须单色，输出白 RGB 和 coverage；Original 保留颜色。
+PNG symbolic 需显式声明单色 mask。输出为 straight RGBA8，RGB 按 sRGB 使用。
+
+源文件上限1MiB；SVG深度64、节点4096、路径复杂度65536；PNG最长边2048且解码不超过16MiB。
+光栅最长边512。默认源/规范化记账和 CPU raster 各16MiB；规范化成本保守按源字节32倍计入，
+PNG另计解码像素。PNG缩放采用浮点预乘，源临时缓冲最多约64MiB，另有受尺寸上限约束的
+中间/目标缓冲；缓存容量不能当作导入瞬间峰值内存。清单先完整结构预检，再按路径去重加载；
+累计载入字节上限16MiB，宿主resolver自身也须遵守单次读取预算。缓存以内容摘要、像素尺寸和颜色模式去重，不包含运行时主题 tint。
+源资源及缓存没有 GPU 句柄；CPU淘汰不会释放 EUI 图集。
+
+本包首期输出小图标光栅，不提供可缩放画布的三角网格。旧 EUI 直接 SVG 入口仍走原有
+`math::SvgIcon`，其能力不因注册系统接入而改变。二维图形与三维资源后续迁移见
+[总体方案](../docs/architecture/icon-and-graphics-system.md)。
+
+决策见 [ADR-0025](../docs/adr/0025-icon-resources.md)，首期实施与验收见
+[实施方案](../docs/development/icon-resource-management-plan.md)。

@@ -1,6 +1,7 @@
 use eui::{
-    BindingProperty, DeclarativeError, UiAction, UiActionKind, UiActionValue, UiElement, UiValue,
-    Widget, WidgetBindingAdapter, WidgetChildPolicy, WidgetDescriptor, WidgetFactoryRegistry,
+    BindingProperty, DeclarativeError, IconRef, UiAction, UiActionKind, UiActionValue, UiElement,
+    UiValue, Widget, WidgetBindingAdapter, WidgetChildPolicy, WidgetDescriptor,
+    WidgetFactoryRegistry,
 };
 use math::{Color32, SvgIcon};
 use std::sync::Arc;
@@ -157,8 +158,13 @@ pub fn register_declarative_factories(
             }
             let key = required(child, "key")?;
             let label = required(child, "label")?;
-            let icon = optional_svg_activity_icon(child)?
-                .unwrap_or_else(|| ActivityIcon::glyph(child.attribute("icon").unwrap_or("■")));
+            let icon = optional_activity_icon(child)?.unwrap_or_else(|| {
+                ActivityIcon::glyph(if child.attribute("icon-ref").is_some() {
+                    ""
+                } else {
+                    "■"
+                })
+            });
             let mut item = ActivityItem::new(key, label, icon);
             item.group = match child.attribute("group").unwrap_or("primary") {
                 "primary" => ActivityGroup::Primary,
@@ -266,7 +272,7 @@ pub fn register_declarative_factories(
                 child,
                 "movable",
             )?);
-            if let Some(icon) = optional_svg_activity_icon(child)? {
+            if let Some(icon) = optional_activity_icon(child)? {
                 page = page.with_icon(icon);
             }
             let index = host.pages().len();
@@ -781,6 +787,8 @@ pub fn register_declarative_factories(
                     ));
                 }
                 let view_key = required(view, "key")?;
+                reject_item_binding(view)?;
+                let icon = optional_icon_ref(view)?;
                 let title = view.attribute("title").unwrap_or(view_key);
                 let content = context.build_widget(&view.children[0])?;
                 let split_content = view
@@ -819,6 +827,9 @@ pub fn register_declarative_factories(
                     view,
                     "preview",
                 )?);
+                if let Some(icon) = icon {
+                    built_view = built_view.with_icon(icon);
+                }
                 if let Some(split_content) = split_content {
                     built_view = built_view.split_with(split_content, split_axis);
                 }
@@ -907,9 +918,57 @@ pub fn register_declarative_factories(
     Ok(())
 }
 
-fn optional_svg_activity_icon(
-    element: &UiElement,
-) -> Result<Option<ActivityIcon>, DeclarativeError> {
+fn reject_item_binding(element: &UiElement) -> Result<(), DeclarativeError> {
+    if element.attribute("bind").is_some() || element.attribute("bind-property").is_some() {
+        return Err(build_error(
+            element,
+            format!(
+                "{} is a keyed item, not a bindable Widget; update it through its host",
+                element.tag
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn optional_icon_ref(element: &UiElement) -> Result<Option<IconRef>, DeclarativeError> {
+    let Some(value) = element.attribute("icon-ref") else {
+        return Ok(None);
+    };
+    if [
+        "icon",
+        "icon-path",
+        "icon-view-box",
+        "icon-mode",
+        "icon-stroke-width",
+    ]
+    .iter()
+    .any(|name| element.attribute(name).is_some())
+    {
+        return Err(build_error(
+            element,
+            "icon-ref cannot be combined with legacy icon or icon-path attributes",
+        ));
+    }
+    if value.is_empty() {
+        return Ok(None);
+    }
+    IconRef::parse(value)
+        .map(Some)
+        .map_err(|error| build_error(element, format!("invalid icon-ref: {error}")))
+}
+
+fn optional_activity_icon(element: &UiElement) -> Result<Option<ActivityIcon>, DeclarativeError> {
+    reject_item_binding(element)?;
+    if element.attribute("icon-ref").is_some() {
+        return optional_icon_ref(element).map(|reference| reference.map(ActivityIcon::Ref));
+    }
+    if element.attribute("icon").is_some() && element.attribute("icon-path").is_some() {
+        return Err(build_error(element, "use only one of icon and icon-path"));
+    }
+    if let Some(glyph) = element.attribute("icon") {
+        return Ok(Some(ActivityIcon::glyph(glyph)));
+    }
     let Some(path) = element.attribute("icon-path") else {
         return Ok(None);
     };
@@ -1409,6 +1468,108 @@ mod tests {
         let mut output = document.build(&StyleSheet::default(), &registry).unwrap();
         let root = output.take_root();
         assert!(root.as_any().downcast_ref::<eui::DockPanel>().is_some());
+    }
+
+    #[test]
+    fn activity_and_sidebar_icon_refs_preserve_legacy_glyph_sources() {
+        let mut registry = WidgetFactoryRegistry::new();
+        register_declarative_factories(&mut registry).unwrap();
+        let mut output = UiDocument::parse(
+            r#"<ActivityBar selected-key="resource">
+                 <ActivityItem key="resource" label="Resource" icon-ref="test/folder"/>
+                 <ActivityItem key="legacy" label="Legacy" icon="L"/>
+                 <ActivityItem key="empty" label="Empty" icon-ref=""/>
+               </ActivityBar>"#,
+        )
+        .unwrap()
+        .build(&StyleSheet::default(), &registry)
+        .unwrap();
+        let root = output.take_root();
+        let activity = root.as_any().downcast_ref::<ActivityBar>().unwrap();
+        assert!(
+            matches!(&activity.items()[0].icon, ActivityIcon::Ref(value) if value.as_str() == "test/folder")
+        );
+        assert!(matches!(&activity.items()[1].icon, ActivityIcon::Glyph(value) if value == "L"));
+        assert!(
+            matches!(&activity.items()[2].icon, ActivityIcon::Glyph(value) if value.is_empty())
+        );
+
+        let mut output = UiDocument::parse(
+            r#"<SideBarHost selected-key="resource">
+                 <SideBarPage key="resource" title="Resource" icon-ref="test/folder">
+                   <Label id="content" text="Stateful content"/>
+                 </SideBarPage>
+               </SideBarHost>"#,
+        )
+        .unwrap()
+        .build(&StyleSheet::default(), &registry)
+        .unwrap();
+        assert!(output.id("content").is_some());
+        assert!(output.bindings().is_empty());
+        let mut root = output.take_root();
+        let host = root.as_any_mut().downcast_mut::<SideBarHost>().unwrap();
+        assert!(
+            matches!(&host.pages()[0].icon, Some(ActivityIcon::Ref(value)) if value.as_str() == "test/folder")
+        );
+        let page = host.take_page("resource").unwrap();
+        assert!(
+            matches!(&page.icon, Some(ActivityIcon::Ref(value)) if value.as_str() == "test/folder")
+        );
+        assert_eq!(page.key, "resource");
+    }
+
+    #[test]
+    fn workbench_view_icon_ref_survives_detaching_the_built_view() {
+        let mut registry = WidgetFactoryRegistry::new();
+        register_declarative_factories(&mut registry).unwrap();
+        let mut output = UiDocument::parse(
+            r#"<WorkbenchViewGrid>
+                 <ViewGroup key="main" selected-key="resource">
+                   <View key="resource" title="Resource" icon-ref="test/file" closable="true">
+                     <Label id="content" text="Content"/>
+                   </View>
+                 </ViewGroup>
+               </WorkbenchViewGrid>"#,
+        )
+        .unwrap()
+        .build(&StyleSheet::default(), &registry)
+        .unwrap();
+        assert!(output.id("content").is_some());
+        assert!(output.bindings().is_empty());
+        let mut root = output.take_root();
+        let grid = root
+            .as_any_mut()
+            .downcast_mut::<WorkbenchViewGrid>()
+            .unwrap();
+        let view = grid.detach_view("resource").unwrap();
+        assert_eq!(view.key, "resource");
+        assert_eq!(view.icon.as_ref().map(IconRef::as_str), Some("test/file"));
+        assert!(view.closable);
+    }
+
+    #[test]
+    fn composite_icon_source_conflicts_and_invalid_refs_fail_building() {
+        let mut registry = WidgetFactoryRegistry::new();
+        register_declarative_factories(&mut registry).unwrap();
+        for source in [
+            r#"<ActivityBar><ActivityItem key="bad" label="Bad" icon="B" icon-ref="test/bad"/></ActivityBar>"#,
+            r#"<ActivityBar><ActivityItem key="bad" label="Bad" icon-path="M0 0H10" icon-ref="test/bad"/></ActivityBar>"#,
+            r#"<ActivityBar><ActivityItem key="bad" label="Bad" icon="B" icon-path="M0 0H10"/></ActivityBar>"#,
+            r#"<ActivityBar><ActivityItem key="bad" label="Bad" icon-ref="INVALID/key"/></ActivityBar>"#,
+            r#"<ActivityBar><ActivityItem key="bad" label="Bad" bind="icon" bind-property="icon-ref"/></ActivityBar>"#,
+            r#"<SideBarHost><SideBarPage key="bad" title="Bad" icon-ref="test/bad" icon-mode="stroke"><Label/></SideBarPage></SideBarHost>"#,
+            r#"<SideBarHost><SideBarPage key="bad" title="Bad" bind="icon" bind-property="icon-ref"><Label/></SideBarPage></SideBarHost>"#,
+            r#"<WorkbenchViewGrid><ViewGroup key="main"><View key="bad" title="Bad" icon-ref="INVALID/key"><Label/></View></ViewGroup></WorkbenchViewGrid>"#,
+            r#"<WorkbenchViewGrid><ViewGroup key="main"><View key="bad" title="Bad" bind="icon" bind-property="icon-ref"><Label/></View></ViewGroup></WorkbenchViewGrid>"#,
+        ] {
+            assert!(
+                UiDocument::parse(source)
+                    .unwrap()
+                    .build(&StyleSheet::default(), &registry)
+                    .is_err(),
+                "unexpectedly accepted {source}"
+            );
+        }
     }
 
     #[test]

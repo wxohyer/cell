@@ -1,0 +1,926 @@
+{
+  "schema_version": 1,
+  "namespace": "cell",
+  "icons": [
+    {
+      "name": "actions/compile",
+      "category": "actions",
+      "tags": [
+        "compile",
+        "compile"
+      ],
+      "description": "Compile",
+      "source": {
+        "kind": "svg",
+        "path": "assets/actions/compile.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "actions/copy",
+      "category": "actions",
+      "tags": [
+        "copy",
+        "copy"
+      ],
+      "description": "Copy",
+      "source": {
+        "kind": "svg",
+        "path": "assets/actions/copy.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "actions/file-new",
+      "category": "actions",
+      "tags": [
+        "file-new",
+        "file-new"
+      ],
+      "description": "File New",
+      "source": {
+        "kind": "svg",
+        "path": "assets/actions/file-new.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "actions/hidden",
+      "category": "actions",
+      "tags": [
+        "hidden",
+        "hidden"
+      ],
+      "description": "Hidden",
+      "source": {
+        "kind": "svg",
+        "path": "assets/actions/hidden.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "actions/lock",
+      "category": "actions",
+      "tags": [
+        "lock",
+        "lock"
+      ],
+      "description": "Lock",
+      "source": {
+        "kind": "svg",
+        "path": "assets/actions/lock.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "actions/paste",
+      "category": "actions",
+      "tags": [
+        "paste",
+        "paste"
+      ],
+      "description": "Paste",
+      "source": {
+        "kind": "svg",
+        "path": "assets/actions/paste.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "actions/pause",
+      "category": "actions",
+      "tags": [
+        "pause",
+        "pause"
+      ],
+      "description": "Pause",
+      "source": {
+        "kind": "svg",
+        "path": "assets/actions/pause.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "actions/play",
+      "category": "actions",
+      "tags": [
+        "play",
+        "play"
+      ],
+      "description": "Play",
+      "source": {
+        "kind": "svg",
+        "path": "assets/actions/play.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "actions/redo",
+      "category": "actions",
+      "tags": [
+        "redo",
+        "redo"
+      ],
+      "description": "Redo",
+      "source": {
+        "kind": "svg",
+        "path": "assets/actions/redo.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "actions/save",
+      "category": "actions",
+      "tags": [
+        "save",
+        "保存"
+      ],
+      "description": "保存",
+      "source": {
+        "kind": "svg",
+        "path": "assets/actions/save.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "actions/step-over",
+      "category": "actions",
+      "tags": [
+        "step-over",
+        "step-over"
+      ],
+      "description": "Step Over",
+      "source": {
+        "kind": "svg",
+        "path": "assets/actions/step-over.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "actions/stop",
+      "category": "actions",
+      "tags": [
+        "stop",
+        "停止"
+      ],
+      "description": "停止",
+      "source": {
+        "kind": "svg",
+        "path": "assets/actions/stop.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "actions/trash",
+      "category": "actions",
+      "tags": [
+        "trash",
+        "trash"
+      ],
+      "description": "Trash",
+      "source": {
+        "kind": "svg",
+        "path": "assets/actions/trash.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "actions/undo",
+      "category": "actions",
+      "tags": [
+        "undo",
+        "undo"
+      ],
+      "description": "Undo",
+      "source": {
+        "kind": "svg",
+        "path": "assets/actions/undo.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "actions/unlock",
+      "category": "actions",
+      "tags": [
+        "unlock",
+        "unlock"
+      ],
+      "description": "Unlock",
+      "source": {
+        "kind": "svg",
+        "path": "assets/actions/unlock.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "actions/visibility",
+      "category": "actions",
+      "tags": [
+        "visibility",
+        "visibility"
+      ],
+      "description": "Visibility",
+      "source": {
+        "kind": "svg",
+        "path": "assets/actions/visibility.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/auto-layout",
+      "category": "editor",
+      "tags": [
+        "auto-layout",
+        "auto-layout"
+      ],
+      "description": "Auto Layout",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/auto-layout.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/details",
+      "category": "editor",
+      "tags": [
+        "details",
+        "details"
+      ],
+      "description": "Details",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/details.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/node",
+      "category": "editor",
+      "tags": [
+        "node",
+        "node"
+      ],
+      "description": "Node",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/node.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/node-add",
+      "category": "editor",
+      "tags": [
+        "node-add",
+        "node-add"
+      ],
+      "description": "Node Add",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/node-add.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/pin-connect",
+      "category": "editor",
+      "tags": [
+        "pin-connect",
+        "pin-connect"
+      ],
+      "description": "Pin Connect",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/pin-connect.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/pin-disconnect",
+      "category": "editor",
+      "tags": [
+        "pin-disconnect",
+        "pin-disconnect"
+      ],
+      "description": "Pin Disconnect",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/pin-disconnect.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/settings",
+      "category": "editor",
+      "tags": [
+        "settings",
+        "settings"
+      ],
+      "description": "Settings",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/settings.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "navigation/fit-view",
+      "category": "navigation",
+      "tags": [
+        "fit-view",
+        "fit-view"
+      ],
+      "description": "Fit View",
+      "source": {
+        "kind": "svg",
+        "path": "assets/navigation/fit-view.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "navigation/folder-open",
+      "category": "navigation",
+      "tags": [
+        "folder-open",
+        "打开文件夹"
+      ],
+      "description": "打开文件夹",
+      "source": {
+        "kind": "svg",
+        "path": "assets/navigation/folder-open.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "navigation/fullscreen",
+      "category": "navigation",
+      "tags": [
+        "fullscreen",
+        "fullscreen"
+      ],
+      "description": "Fullscreen",
+      "source": {
+        "kind": "svg",
+        "path": "assets/navigation/fullscreen.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "navigation/layout-grid",
+      "category": "navigation",
+      "tags": [
+        "layout-grid",
+        "网格布局"
+      ],
+      "description": "网格布局",
+      "source": {
+        "kind": "svg",
+        "path": "assets/navigation/layout-grid.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "navigation/panel-bottom",
+      "category": "navigation",
+      "tags": [
+        "panel-bottom",
+        "panel-bottom"
+      ],
+      "description": "Panel Bottom",
+      "source": {
+        "kind": "svg",
+        "path": "assets/navigation/panel-bottom.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "navigation/search",
+      "category": "navigation",
+      "tags": [
+        "search",
+        "搜索"
+      ],
+      "description": "搜索",
+      "source": {
+        "kind": "svg",
+        "path": "assets/navigation/search.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "navigation/sidebar-left",
+      "category": "navigation",
+      "tags": [
+        "sidebar-left",
+        "sidebar-left"
+      ],
+      "description": "Sidebar Left",
+      "source": {
+        "kind": "svg",
+        "path": "assets/navigation/sidebar-left.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "navigation/sidebar-right",
+      "category": "navigation",
+      "tags": [
+        "sidebar-right",
+        "sidebar-right"
+      ],
+      "description": "Sidebar Right",
+      "source": {
+        "kind": "svg",
+        "path": "assets/navigation/sidebar-right.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "navigation/zoom-in",
+      "category": "navigation",
+      "tags": [
+        "zoom-in",
+        "zoom-in"
+      ],
+      "description": "Zoom In",
+      "source": {
+        "kind": "svg",
+        "path": "assets/navigation/zoom-in.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "navigation/zoom-out",
+      "category": "navigation",
+      "tags": [
+        "zoom-out",
+        "zoom-out"
+      ],
+      "description": "Zoom Out",
+      "source": {
+        "kind": "svg",
+        "path": "assets/navigation/zoom-out.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "resources/project-identity-thumbnail",
+      "category": "resources",
+      "tags": [
+        "project-identity-thumbnail",
+        "项目缩略图"
+      ],
+      "description": "项目缩略图",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/project-identity-thumbnail.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "status/breakpoint",
+      "category": "status",
+      "tags": [
+        "breakpoint",
+        "breakpoint"
+      ],
+      "description": "Breakpoint",
+      "source": {
+        "kind": "svg",
+        "path": "assets/status/breakpoint.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "status/bug",
+      "category": "status",
+      "tags": [
+        "bug",
+        "bug"
+      ],
+      "description": "Bug",
+      "source": {
+        "kind": "svg",
+        "path": "assets/status/bug.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "status/error",
+      "category": "status",
+      "tags": [
+        "error",
+        "error"
+      ],
+      "description": "Error",
+      "source": {
+        "kind": "svg",
+        "path": "assets/status/error.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "status/info",
+      "category": "status",
+      "tags": [
+        "info",
+        "信息"
+      ],
+      "description": "信息",
+      "source": {
+        "kind": "svg",
+        "path": "assets/status/info.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "status/success",
+      "category": "status",
+      "tags": [
+        "success",
+        "success"
+      ],
+      "description": "Success",
+      "source": {
+        "kind": "svg",
+        "path": "assets/status/success.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "status/warning",
+      "category": "status",
+      "tags": [
+        "warning",
+        "warning"
+      ],
+      "description": "Warning",
+      "source": {
+        "kind": "svg",
+        "path": "assets/status/warning.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    }
+  ]
+}

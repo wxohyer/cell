@@ -1,6 +1,6 @@
 # 系统架构概览
 
-> 更新日期：2026-09-03  
+> 更新日期：2026-09-07
 > 本文描述当前已经落入 Cargo Workspace 与源码的系统结构；
 > 尚未完成的能力会明确标记为“部分实现”或“规划中”。精确依赖、API 和平台支持范围以
 > `Cargo.toml`、各 crate 源码及测试为最终事实来源。
@@ -53,6 +53,7 @@ flowchart TD
     Render["render\nwgpu 渲染"]
     Input["input"]
     Animation["animation"]
+    Icons["cell_icons\n图标包与 CPU 光栅"]
 
     Math["math"]
     Perf["cell_perf"]
@@ -76,6 +77,7 @@ flowchart TD
     Arena --> EuiWinit
     Arena --> Render
     Arena --> Blueprint
+    Arena --> Icons
 
     BlueprintEditor --> Project
     BlueprintEditor --> Semantics
@@ -121,6 +123,7 @@ flowchart TD
     EUI --> Animation
     EUI --> Input
     EUI --> Math
+    EUI --> Icons
     Animation --> Math
     Input --> Core
     Input --> Math
@@ -143,6 +146,7 @@ flowchart TD
 | 语义协议 | `cell_semantics` | 跨领域 SemanticRef、Snapshot、Action、Diff、Diagnostic 与 Provider 契约 |
 | 通用运行时 | `cell_core` | ECS、运行时设置、观测量、注册命令、来源层、Control 请求/响应和权限交接 |
 | 基础算法 | `math`、`cell_perf` | 数学、几何、网格、算法，以及与应用无关的性能样本和报告格式 |
+| 图标资源 | `cell_icons` | 分类、稳定引用、图标包注册、SVG/PNG CPU 光栅化与有界缓存 |
 | 持久化资源内核 | `db` | Project/Asset 目录、内容寻址 Blob、不可变 Revision、依赖、ChangeSet、History、Checkpoint 和迁移基础 |
 | 项目会话编排 | `cell_project` | ProjectStoreProvider、ProjectSession 端口、单写者、项目命令、领域 Adapter、统一历史、Explorer 投影、外部变化和远程 Gateway 客户端 |
 | 领域运行时 | `blueprint`、`animation` | Blueprint 运行图、执行与调试；平台无关的曲线、补间、序列和调度 |
@@ -418,6 +422,7 @@ Transport 或 Host Adapter 内。具体能力矩阵见[平台模型](platform-mo
 | `app/cell_editor` 统一组合根 | 已实现基础 | 一个 Session、Browser、History 和 EditorRegistry 已接通 |
 | Project Browser v2 | 已实现核心 | 导航、多选、重命名、删除、上下文菜单和状态恢复已接入；真实 DnD、搜索、缩略图和虚拟化未完成 |
 | EUI retained runtime 与 wgpu 宿主 | 已实现基础 | 布局、事件、Overlay、焦点、Mesh 缓存和平台宿主持续优化 |
+| 图标包与 EUI 资源准备 | 已实现首期 | 共享源包、注册、光栅缓存及 Icon/Tree/Tab/Activity 接入；真实 DPI、视觉和交互需单独验收；通用 SVG 画布与三维迁移仍属后续方案 |
 | Runtime Control 与本地 Console | 已实现基础 | Core、ConsoleSession、终端和 EUI Drawer 已有；远程控制未实现 |
 | 语义协议与 Agent 接口基础 | 已实现协议 | 领域 Action 与 Diff 基础已建立；生产 Agent 编排和评测体系未完成 |
 | `.cellarchive` / `.cellpack`、Library 挂载 | 规划中 | 类型和目标边界已定义，完整发布与挂载协议尚未落地 |
@@ -430,6 +435,8 @@ Transport 或 Host Adapter 内。具体能力矩阵见[平台模型](platform-mo
 - `cell_storage` 不拥有 Asset、Revision、权限或领域格式。
 - `cell_semantics` 不执行领域操作，不依赖 UI、存储、权限或应用。
 - `cell_core` 只依赖 ID 与权限基础，不反向依赖数学、UI、渲染、Blueprint 或平台 API。
+- `cell_icons` 不依赖其它 Cell crate；共享图标源在 `icons/`，稳定 key 不等于文件路径；
+  EUI 拥有图集绑定，应用拥有包选择，设计快照不参与运行时加载。
 - `db` 可以持久化权限策略，但不拥有 ProjectSession、活动编辑器、Widget、网络或领域执行。
 - `cell_project` 不依赖 EUI、渲染、应用或 Blueprint/UI/Scene 具体实现；领域能力通过 Adapter 注入。
 - `blueprint` 不依赖 `editor`；运行时图不引用画布表现类型。
@@ -470,6 +477,8 @@ git diff --check
 
 - [模块边界](module-boundaries.md)
 - [依赖规则](dependencies.md)
+- [图标资源与 EUI 接入](../../icons/README.md)
+- [图标资源注册与准备 ADR](../adr/0025-icon-resources.md)
 - [平台模型](platform-model.md)
 - [统一 ID 系统](id-system.md)
 - [统一权限系统](permission-system.md)

@@ -10,6 +10,7 @@
 | `cell_storage` | 虚拟路径、字节读写、范围读取、原子替换和平台存储后端 | Asset、版本、权限和领域格式 |
 | `cell_project` | 项目会话契约、Desktop/Web 会话、资源事务与恢复、单写者租约、领域 Adapter 和 Explorer 投影 | UI、平台窗口、具体领域规则 |
 | `math` | 数学类型、几何、算法、网格数据与格式转换 | 窗口、GPU 生命周期、编辑器状态 |
+| `cell_icons` | 图标包、分类与稳定引用、注册校验、SVG/PNG CPU 光栅化与缓存预算 | Widget、GPU、文件或网络加载、项目资源事务 |
 | `cell_core` | ECS、系统设置、注册命令、来源层、设置快照交接、权限调用、请求/响应与控制事件 | UI、渲染、网络、文件 I/O 或领域命令 |
 | `cell_console` | Console 会话、脱敏输入历史、补全、输出、过滤和展示模型 | 设置/命令注册、权限、UI Widget 和网络传输 |
 | `blueprint` | 运行时图、节点语义、执行、调试接口 | 画布交互和节点绘制 |
@@ -47,6 +48,23 @@
 [跨平台存储系统](storage-system.md)、[文档与资源管理系统](document-resource-system.md)
 、[项目会话、单一 Explorer 与统一事务系统](project-session-explorer.md)和
 [Cell Console 系统](console-system.md)。
+
+## 图标资源边界
+
+`icons/` 是共享图标的正式运行时源目录。`cell_icons` 不依赖其它 Cell crate；清单记录
+稳定 key、分类、来源、许可证、颜色模式、默认尺寸与变体，应用通过字节回调装载图标包并
+显式注册。分类和源文件路径可以调整，已发布的 key 不随之改变。
+
+`eui` 依赖注册机制，在 Scene 绘制前收集当前控件与活动子树的图标请求，按逻辑尺寸和
+设备像素倍率准备光栅并绑定到该图集。Widget 只持有 `IconRef`，Renderer 只消费已准备的
+图像；解析器和注册表不进入 GPU 层。`Icon`、`TreeView`、`TabView` 及
+`eui_components::ActivityBar` 已接入；SideBar、ViewGrid 与 Workbench 负责在页面转移和
+拖动浮层中保留引用，不复制注册表。
+
+首期提供小图标光栅路径。旧 `math::SvgIcon` 和直接 SVG 控件入口保留兼容，通用 SVG
+画布、三角网格化和三维资源重组仍属于后续方案；不能从图标包接入推断这些迁移已经完成。
+设计目录保存评审与版本快照，不是第二份运行时源。具体 API 和限制见
+[Cell Icons](../../icons/README.md)与[图标资源 ADR](../adr/0025-icon-resources.md)。
 
 ## 组合与实验
 

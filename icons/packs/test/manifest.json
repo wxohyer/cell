@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "namespace": "test",
+  "icons": [
+    {
+      "name": "color/sample",
+      "category": "test",
+      "tags": [
+        "color",
+        "测试"
+      ],
+      "description": "多色 SVG",
+      "license": "Cell-owned",
+      "default_size": 24,
+      "color_mode": "original",
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "source": {
+        "kind": "svg",
+        "path": "assets/color.svg"
+      }
+    },
+    {
+      "name": "bitmap/sample",
+      "category": "test",
+      "tags": [
+        "bitmap",
+        "测试"
+      ],
+      "description": "透明 PNG",
+      "license": "Cell-owned",
+      "default_size": 24,
+      "color_mode": "original",
+      "expected_view_box": null,
+      "variants": [],
+      "source": {
+        "kind": "png",
+        "path": "assets/bitmap.png"
+      }
+    },
+    {
+      "name": "mask/sample",
+      "category": "test",
+      "tags": [
+        "mask",
+        "测试"
+      ],
+      "description": "单色 PNG 遮罩",
+      "license": "Cell-owned",
+      "default_size": 24,
+      "color_mode": "symbolic",
+      "expected_view_box": null,
+      "variants": [],
+      "source": {
+        "kind": "png",
+        "path": "assets/mask.png"
+      }
+    }
+  ]
+}

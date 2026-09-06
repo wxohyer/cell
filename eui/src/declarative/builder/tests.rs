@@ -1221,6 +1221,367 @@ fn builds_simple_svg_icon_from_path_data() {
 }
 
 #[test]
+fn icon_reference_descriptor_and_named_sizes_match_the_factory() {
+    let registry = WidgetFactoryRegistry::new();
+    let descriptor = registry.descriptor("Icon").unwrap();
+    assert_eq!(descriptor.default_binding, Some(BindingProperty::IconRef));
+    assert_eq!(
+        descriptor.binding_properties,
+        vec![BindingProperty::IconRef]
+    );
+    assert!(
+        descriptor
+            .properties
+            .iter()
+            .any(|property| property == "icon-ref")
+    );
+    assert!(
+        descriptor
+            .style_properties
+            .iter()
+            .any(|property| property == "icon-size")
+    );
+
+    for (name, pixels) in [("sm", 16.0), ("md", 20.0), ("lg", 24.0), ("xl", 32.0)] {
+        let mut output = build(&format!(
+            r#"<Icon icon-ref="test/actions/save" icon-size="{name}"/>"#
+        ));
+        let root = output.take_root();
+        let icon = root.as_any().downcast_ref::<Icon>().unwrap();
+        assert_eq!(
+            icon.icon_ref().map(IconRef::as_str),
+            Some("test/actions/save")
+        );
+        assert_eq!(icon.style().size, pixels);
+    }
+    let mut output = build(r#"<Icon icon-ref="test/actions/save" size="18"/>"#);
+    let root = output.take_root();
+    assert_eq!(
+        root.as_any().downcast_ref::<Icon>().unwrap().style().size,
+        18.0
+    );
+}
+
+#[test]
+fn icon_reference_binding_preserves_identity_clears_and_never_captures_actions() {
+    let mut output = build(
+        r#"<Icon id="icon" icon-ref="test/first" icon-size="lg"
+             bind="selected.icon" bind-property="icon-ref"/>"#,
+    );
+    let id = output.id("icon").unwrap();
+    let mut scene = scene_from(&mut output);
+    assert_eq!(output.bindings()[0].property, BindingProperty::IconRef);
+    assert!(!output.apply_bindings(&mut scene, &BTreeMap::new()));
+    let mut values =
+        BTreeMap::from([("selected.icon".into(), UiValue::Text("test/second".into()))]);
+    assert!(output.apply_bindings(&mut scene, &values));
+    assert!(!output.apply_bindings(&mut scene, &values));
+    let icon = scene
+        .widget(id)
+        .unwrap()
+        .as_any()
+        .downcast_ref::<Icon>()
+        .unwrap();
+    assert_eq!(icon.id(), id);
+    assert_eq!(icon.icon_ref().map(IconRef::as_str), Some("test/second"));
+    assert_eq!(icon.style().size, 24.0);
+
+    let mut frame = UiFrame::default();
+    frame.actions.push(
+        crate::UiAction::new(id, UiActionKind::ValueChanged)
+            .with_value(crate::UiActionValue::Text("test/unsolicited".into())),
+    );
+    assert!(!output.capture_bindings(&scene, &frame, &mut values));
+    assert_eq!(values["selected.icon"], UiValue::Text("test/second".into()));
+
+    for invalid in [UiValue::Text("../invalid".into()), UiValue::Bool(false)] {
+        values.insert("selected.icon".into(), invalid);
+        assert!(!output.apply_bindings(&mut scene, &values));
+        assert_eq!(output.binding_diagnostics().len(), 1);
+        assert!(output.binding_diagnostics()[&id].contains("selected.icon"));
+        assert_eq!(
+            scene
+                .widget(id)
+                .unwrap()
+                .as_any()
+                .downcast_ref::<Icon>()
+                .unwrap()
+                .icon_ref()
+                .map(IconRef::as_str),
+            Some("test/second")
+        );
+    }
+    values.insert("selected.icon".into(), UiValue::Text(String::new()));
+    assert!(output.apply_bindings(&mut scene, &values));
+    assert!(output.binding_diagnostics().is_empty());
+    assert!(!output.apply_bindings(&mut scene, &values));
+    let icon = scene
+        .widget(id)
+        .unwrap()
+        .as_any()
+        .downcast_ref::<Icon>()
+        .unwrap();
+    assert_eq!(icon.id(), id);
+    assert!(icon.icon_ref().is_none());
+    assert!(icon.symbol().is_empty());
+    assert!(icon.svg_icon().is_none());
+    assert!(icon.image().is_none());
+    assert_eq!(icon.style().size, 24.0);
+}
+
+#[test]
+fn empty_icon_binding_also_removes_a_legacy_glyph_or_svg_source() {
+    for source in [
+        r#"<Icon id="icon" symbol="save" bind="icon" size="24"/>"#,
+        r#"<Icon id="icon" svg-path="M2 2H14V14H2Z" bind="icon" size="24"/>"#,
+    ] {
+        let mut output = build(source);
+        let id = output.id("icon").unwrap();
+        let mut scene = scene_from(&mut output);
+        assert!(output.apply_bindings(
+            &mut scene,
+            &BTreeMap::from([("icon".into(), UiValue::Text(String::new()))]),
+        ));
+        let icon = scene
+            .widget(id)
+            .unwrap()
+            .as_any()
+            .downcast_ref::<Icon>()
+            .unwrap();
+        assert!(icon.symbol().is_empty());
+        assert!(icon.svg_icon().is_none());
+        assert!(icon.icon_ref().is_none());
+        assert_eq!(icon.style().size, 24.0);
+    }
+}
+
+#[test]
+fn icon_source_and_size_conflicts_fail_in_xml_and_css() {
+    for source in [
+        r#"<Icon icon-ref="INVALID/key"/>"#,
+        r#"<Icon icon-ref="test/save" symbol="S"/>"#,
+        r#"<Icon icon-ref="test/save" text="S"/>"#,
+        r#"<Icon icon-ref="test/save">S</Icon>"#,
+        r#"<Icon icon-ref="test/save" svg-path="M0 0H10"/>"#,
+        r#"<Icon icon-ref="test/save" svg-mode="stroke"/>"#,
+        r#"<Icon svg-path="M0 0H10" symbol="S"/>"#,
+        r#"<Icon icon-ref="test/save" icon-size="md" size="20"/>"#,
+        r#"<Icon icon-ref="test/save" icon-size="16"/>"#,
+        r#"<Icon icon-ref="test/save" size="NaN"/>"#,
+        r#"<Icon icon-ref="test/save" size="0"/>"#,
+        r#"<Icon icon-ref="test/save" size="513"/>"#,
+        r#"<Icon icon-ref="test/save" bind="value" bind-property="text"/>"#,
+    ] {
+        assert!(
+            UiDocument::parse(source)
+                .unwrap()
+                .build(&StyleSheet::default(), &WidgetFactoryRegistry::new())
+                .is_err(),
+            "unexpectedly accepted {source}"
+        );
+    }
+    let document = UiDocument::parse(r#"<Icon icon-ref="test/save" icon-size="md"/>"#).unwrap();
+    let css = StyleSheet::parse("Icon { size: 20; }").unwrap();
+    let error = document
+        .build(&css, &WidgetFactoryRegistry::new())
+        .err()
+        .unwrap();
+    assert!(error.to_string().contains("only one of icon-size"));
+}
+
+#[test]
+fn icon_named_size_and_theme_color_survive_theme_changes() {
+    let mut ui = crate::declarative::DeclarativeUi::new_with_theme(
+        r#"<Icon id="icon" icon-ref="test/save"/>"#,
+        "Icon { icon-size: lg; color: token(color.text); }",
+        &WidgetFactoryRegistry::new(),
+        BTreeMap::new(),
+        Theme::dark(),
+        FontAtlas::default(),
+    )
+    .unwrap();
+    let id = ui.output().id("icon").unwrap();
+    for theme in [Theme::light(), Theme::dark()] {
+        ui.set_theme(theme).unwrap();
+        ui.runtime()
+            .scene()
+            .with_widget(id, |widget| {
+                let icon = widget.as_any().downcast_ref::<Icon>().unwrap();
+                assert_eq!(icon.id(), id);
+                assert_eq!(icon.icon_ref().map(IconRef::as_str), Some("test/save"));
+                assert_eq!(icon.style().size, 24.0);
+                assert_eq!(icon.style().color, theme.palette.text);
+                assert!(icon.style().background_color.is_none());
+                assert!(icon.style().border_color.is_none());
+            })
+            .unwrap();
+    }
+}
+
+#[test]
+fn initially_empty_resource_binding_keeps_resource_defaults_and_clean_frames() {
+    let mut output = build(r#"<Icon id="icon" bind="selected.icon"/>"#);
+    let id = output.id("icon").unwrap();
+    let mut scene = scene_from(&mut output);
+    let icon = scene
+        .widget(id)
+        .unwrap()
+        .as_any()
+        .downcast_ref::<Icon>()
+        .unwrap();
+    assert_eq!(icon.style().size, 16.0);
+    assert!(icon.style().background_color.is_none());
+    assert!(icon.style().border_color.is_none());
+    let initial = scene.render(Vec2::new(80.0, 80.0));
+    let values = BTreeMap::from([("selected.icon".into(), UiValue::Text(String::new()))]);
+    assert!(!output.apply_bindings(&mut scene, &values));
+    let unchanged = scene.render(Vec2::new(80.0, 80.0));
+    assert!(
+        Arc::ptr_eq(&initial, &unchanged),
+        "unchanged binding must preserve the cached scene mesh"
+    );
+}
+
+#[test]
+fn icon_binding_validation_is_cached_bounded_and_recovers_without_missing_path_writes() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    fn validate(property: BindingProperty, value: &UiValue) -> Result<(), String> {
+        CALLS.fetch_add(1, Ordering::SeqCst);
+        assert_eq!(property, BindingProperty::IconRef);
+        let UiValue::Text(value) = value else {
+            return Err("icon-ref expects text".into());
+        };
+        if value.is_empty() {
+            return Ok(());
+        }
+        IconRef::parse(value)
+            .map(|_| ())
+            .map_err(|_| "invalid icon-ref".into())
+    }
+
+    CALLS.store(0, Ordering::SeqCst);
+    let mut registry = WidgetFactoryRegistry::new();
+    let registration = registry.registrations.get_mut("Icon").unwrap();
+    registration.binding = registration
+        .binding
+        .map(|adapter| adapter.with_validator(validate));
+    let mut output = UiDocument::parse(r#"<Icon id="icon" symbol="S" bind="selection"/>"#)
+        .unwrap()
+        .build(&StyleSheet::default(), &registry)
+        .unwrap();
+    let id = output.id("icon").unwrap();
+    let mut scene = scene_from(&mut output);
+    let mut values = BTreeMap::from([("selection".into(), UiValue::Text("INVALID/key".into()))]);
+    let initial = scene.render(Vec2::new(80.0, 80.0));
+    assert!(!output.apply_bindings(&mut scene, &values));
+    let diagnostics = output.binding_diagnostics();
+    assert_eq!(diagnostics.len(), 1);
+    assert!(diagnostics[&id].contains("selection"));
+    assert!(!output.apply_bindings(&mut scene, &values));
+    assert_eq!(CALLS.load(Ordering::SeqCst), 1);
+    assert_eq!(output.binding_diagnostics(), diagnostics);
+    assert!(!output.apply_bindings(&mut scene, &BTreeMap::new()));
+    assert_eq!(CALLS.load(Ordering::SeqCst), 1);
+    assert_eq!(output.binding_diagnostics(), diagnostics);
+    assert_eq!(
+        scene
+            .widget(id)
+            .unwrap()
+            .as_any()
+            .downcast_ref::<Icon>()
+            .unwrap()
+            .symbol(),
+        "S"
+    );
+    assert!(Arc::ptr_eq(&initial, &scene.render(Vec2::new(80.0, 80.0))));
+
+    values.insert("selection".into(), UiValue::Text("test/valid".into()));
+    assert!(output.apply_bindings(&mut scene, &values));
+    assert_eq!(CALLS.load(Ordering::SeqCst), 2);
+    assert!(output.binding_diagnostics().is_empty());
+    assert!(!output.apply_bindings(&mut scene, &values));
+    assert_eq!(CALLS.load(Ordering::SeqCst), 2);
+    values.insert("selection".into(), UiValue::Text("ANOTHER/invalid".into()));
+    assert!(!output.apply_bindings(&mut scene, &values));
+    assert_eq!(CALLS.load(Ordering::SeqCst), 3);
+    assert_eq!(output.binding_diagnostics().len(), 1);
+    values.insert("selection".into(), UiValue::Text(String::new()));
+    assert!(output.apply_bindings(&mut scene, &values));
+    assert_eq!(CALLS.load(Ordering::SeqCst), 4);
+    assert!(output.binding_diagnostics().is_empty());
+}
+
+#[test]
+fn tree_resource_refs_preserve_legacy_glyphs_and_expanded_variants() {
+    let mut output = build(
+        r#"<TreeView>
+             <TreeNode key="folder" label="Folder" icon-ref="test/folder" expanded-icon-ref="test/open">
+               <TreeNode key="file" label="File" icon-ref="test/file"/>
+               <TreeNode key="legacy" label="Legacy" icon="L"/>
+             </TreeNode>
+           </TreeView>"#,
+    );
+    let root = output.take_root();
+    let tree = root.as_any().downcast_ref::<TreeView>().unwrap();
+    let folder = &tree.roots()[0];
+    assert_eq!(folder.key, "folder");
+    assert!(
+        matches!(&folder.icon, Some(crate::TreeNodeIcon::Ref(value)) if value.as_str() == "test/folder")
+    );
+    assert!(
+        matches!(&folder.expanded_icon, Some(crate::TreeNodeIcon::Ref(value)) if value.as_str() == "test/open")
+    );
+    assert!(
+        matches!(&folder.children[0].icon, Some(crate::TreeNodeIcon::Ref(value)) if value.as_str() == "test/file")
+    );
+    assert!(
+        matches!(&folder.children[1].icon, Some(crate::TreeNodeIcon::Glyph(value)) if value == "L")
+    );
+}
+
+#[test]
+fn tab_resource_refs_preserve_keys_content_and_closable_metadata() {
+    let mut output = build(
+        r#"<TabView selected-key="second">
+             <Tab key="first" title="First" icon-ref="test/first" closable="true"><Label id="first-content" text="A"/></Tab>
+             <Tab key="second" title="Second" icon-ref="test/second"><Label id="second-content" text="B"/></Tab>
+           </TabView>"#,
+    );
+    let content_id = output.id("first-content").unwrap();
+    let root = output.take_root();
+    let tabs = root.as_any().downcast_ref::<TabView>().unwrap();
+    assert_eq!(tabs.active_key(), Some("second"));
+    assert_eq!(tabs.pages()[0].key(), Some("first"));
+    assert_eq!(
+        tabs.pages()[0].icon().map(IconRef::as_str),
+        Some("test/first")
+    );
+    assert!(tabs.pages()[0].is_closable());
+    assert_eq!(tabs.pages()[0].content().id(), content_id);
+}
+
+#[test]
+fn tree_and_tab_item_reference_errors_are_not_silently_ignored() {
+    for source in [
+        r#"<TreeView><TreeNode label="Bad" icon="B" icon-ref="test/bad"/></TreeView>"#,
+        r#"<TreeView><TreeNode label="Bad" expanded-icon-ref="INVALID/key"/></TreeView>"#,
+        r#"<TreeView><TreeNode label="Bad" bind="icon" bind-property="icon-ref"/></TreeView>"#,
+        r#"<TabView><Tab title="Bad" icon-ref="INVALID/key"><Label/></Tab></TabView>"#,
+        r#"<TabView><Tab title="Bad" bind="icon" bind-property="icon-ref"><Label/></Tab></TabView>"#,
+    ] {
+        assert!(
+            UiDocument::parse(source)
+                .unwrap()
+                .build(&StyleSheet::default(), &WidgetFactoryRegistry::new())
+                .is_err(),
+            "unexpectedly accepted {source}"
+        );
+    }
+}
+
+#[test]
 fn builds_select_with_stable_values_search_and_disabled_option() {
     let mut output = build(
         r#"

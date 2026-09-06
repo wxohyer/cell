@@ -20,6 +20,8 @@
 - 可运行时切换的深色/浅色 Theme、语义令牌和 reduced-motion 配置；
 - 通过 `FontManager`/`FontDatabase` 统一注册应用字体、Desktop 系统字体与 Cell 内置
   fallback，并按设备像素倍率生成 glyph atlas；应用字体加载与匹配使用可恢复错误；
+- 通过 `cell_icons` 的稳定 `IconRef` 统一小图标资源；Scene 在绘制前按逻辑尺寸和设备像素
+  倍率准备光栅图集，Icon、Tree 和 Tab 复用相同来源与缓存；
 - Badge、Button、Text、Icon、Panel、Menu、Dropdown、Select、AutoComplete、ColorPicker、Collapse、TimePicker、DatePicker、Message、Inspector、Modal、Drawer、Tree 等控件；水平 Menu 的 SubMenu 使用独立 Popup Overlay，支持命令激活、外部点击与 Escape 关闭；
 - `Breadcrumb` 提供通用路径导航，按稳定 key 报告激活，支持静态声明式条目、禁用状态和键盘导航；
 - Menu 支持按稳定 key 动态更新叶子项的 enabled/extra，供菜单灰态和快捷键提示与应用命令状态同步；
@@ -57,14 +59,48 @@ XML/CSS 构建与绑定同步；文档根可以是任意 Widget，`UiScene` 会�
 可通过 profiled 构造函数观察 `xml_parse`、`css_parse`、`widget_build`、`root_setup`、
 `resource_setup` 和 `scene_bindings` 阶段。
 
+## 注册图标
+
+应用选择图标包并设置资源上下文，EUI 不隐式加载整个内置包。启用 `cell_icons` 的
+`builtin` feature 后可这样接入：
+
+```rust,ignore
+let mut registry = cell_icons::IconRegistry::default();
+registry.register_pack(cell_icons::builtin::pack()?)?;
+let resources = eui::IconResourceContext::shared(registry);
+let icon = eui::Icon::from_ref(cell_icons::builtin::actions::SAVE);
+let mut scene = eui::UiScene::new(icon);
+scene.set_icon_resources(resources);
+```
+
+声明式应用通过 `DeclarativeUiResources::with_icons` 传入相同上下文。`Icon` 使用
+`icon-ref="cell/actions/save"` 与 `icon-size="sm|md|lg|xl"`（16/20/24/32 逻辑像素），
+也可使用明确的 `size`；两种尺寸配置不能同时出现。资源引用与旧字符/SVG path 属性互斥。
+动态 `Icon` 绑定使用 `bind-property="icon-ref"`；空字符串清空，非法 key 返回绑定错误并
+保留原值。TreeNode 支持 `icon-ref` 和 `expanded-icon-ref`，TabPage 支持 `icon-ref`。
+
+Tree 的展开指示器和节点类型图标使用独立槽位；没有展开图标时沿用普通图标。
+Tab 页签切换、隐藏与移动保留图标和内容状态。`eui_components` 的 ActivityBar、SideBar、
+ViewGrid 和 Workbench 在导航、页面转移与拖动浮层中传递相同引用。
+
+自定义 Widget 通过 `collect_icon_requests` 声明自身图标，Scene 统一遍历活动子树；
+绘制使用 `Renderer::draw_icon`。请求阶段考虑可见区域，解析与图集写入发生在 Renderer
+借用图集之前。资源上下文跟踪源修订、设备像素倍率和图集身份；缓存失效随资源准备结果传播。
+缺失或准备失败的图标显示后备图形，并可从资源上下文读取诊断。
+
+旧 `Icon::from_svg` 等直接入口仍兼容，使用原有 SVG 实现。新注册路径的 SVG 能力和预算见
+[Cell Icons](../icons/README.md)；通用 SVG 画布和三角网格化不属于本轮接入。
+
 ## 验证
 
 ```bash
-cargo test -p eui
-cargo run -p eui_test
+cargo test --locked -p eui
+cargo run --locked -p ui_showcase
 ```
 
-编译通过只能确认接口一致；视觉、字体、拖动和滚动行为仍需运行 `eui_test` 检查。
+构建前先按[验证矩阵](../docs/development/validation-matrix.md)检查 LFS 字体实体化。
+编译通过只能确认接口一致；视觉、字体、拖动和滚动行为仍需运行 `ui_showcase` 检查。
+图标还需在 16/20/24/32 逻辑像素、深浅主题和真实设备像素倍率下验收。
 
 ## 详细文档
 
@@ -75,6 +111,9 @@ cargo run -p eui_test
 - [内核验证基线](docs/verification.md)
 - [主题、样式优先级与运行时切换](docs/theme.md)
 - [字体注册、匹配与 fallback](docs/fonts.md)
+- [图标包、规格与资源维护](../icons/README.md)
+- [图标资源注册与准备 ADR](../docs/adr/0025-icon-resources.md)
 - [复合控件参考](docs/components.md)
 - [EUI Widgets 示例](../examples/eui/widgets/README.md)
+- [UI Showcase](../examples/eui/ui_showcase/README.md)
 - [统一输入、事件、图层与焦点内核 ADR](../docs/adr/0011-eui-runtime-foundations.md)

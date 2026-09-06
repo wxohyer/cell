@@ -4,6 +4,7 @@
 //! ViewModel 与控件之间的同步，而不需要把业务逻辑写进 XML。
 
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, HashMap, HashSet},
     sync::Arc,
 };
@@ -11,8 +12,8 @@ use std::{
 use math::{Color32, CornerRadii, Stroke, SvgIcon, SvgIconOptions, Vec2};
 
 use crate::{
-    FontFamilyList, Frame, FrameBrush, FrameRole, ImageHandle, Margin, NineSlice, NineSliceBrush,
-    SdfBrush, SdfGlow, Shadow, Theme,
+    FontFamilyList, Frame, FrameBrush, FrameRole, IconRef, IconSize, ImageHandle, Margin,
+    NineSlice, NineSliceBrush, SdfBrush, SdfGlow, Shadow, Theme,
     layout::{
         Canvas, DockItem, DockPanel, DockSize, GridPanel, HBox, Panel, SizeBox, UniformGridPanel,
         VBox, WrapBox,
@@ -59,6 +60,7 @@ pub enum BindingProperty {
     Value,
     Checked,
     Selected,
+    IconRef,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -128,6 +130,11 @@ struct ThemeStyleBinding {
     state: Option<Box<dyn std::any::Any>>,
 }
 
+struct BindingValidation {
+    value: UiValue,
+    error: Option<String>,
+}
+
 /// 一个 XML 文档转换成 EUI Widget 树后的结果，附带 id、绑定和命令索引。
 pub struct BuildOutput {
     root: Option<WidgetRef>,
@@ -136,6 +143,7 @@ pub struct BuildOutput {
     binding_adapters: HashMap<WidgetId, WidgetBindingAdapter>,
     style_bindings: HashMap<WidgetId, ThemeStyleBinding>,
     style_diagnostics: Vec<String>,
+    binding_validation: RefCell<BTreeMap<WidgetId, BindingValidation>>,
     commands: CommandMap,
 }
 
@@ -144,6 +152,19 @@ impl BuildOutput {
     /// retained as dynamic bindings or silently treated as theme constants.
     pub fn style_diagnostics(&self) -> &[String] {
         &self.style_diagnostics
+    }
+
+    /// Current invalid model values, bounded to one diagnostic per bound widget.
+    /// Repeating a value does not revalidate it; a valid value clears its error.
+    /// An absent model path leaves both the widget and its diagnostic unchanged.
+    pub fn binding_diagnostics(&self) -> BTreeMap<WidgetId, String> {
+        self.binding_validation
+            .borrow()
+            .iter()
+            .filter_map(|(widget, state)| {
+                state.error.as_ref().map(|error| (*widget, error.clone()))
+            })
+            .collect()
     }
 
     pub fn style_source(&self, widget: WidgetId, field: &str) -> StyleSource {
@@ -227,13 +248,56 @@ impl BuildOutput {
             let Some(value) = values.get(&binding.path) else {
                 continue;
             };
-            changed |= scene
-                .with_widget_mut(binding.widget, |widget| {
-                    self.binding_adapters
-                        .get(&binding.widget)
-                        .is_some_and(|adapter| adapter.apply(widget, binding.property, value))
-                })
-                .unwrap_or(false);
+            let Some(adapter) = self.binding_adapters.get(&binding.widget).copied() else {
+                continue;
+            };
+            if let Some(validate) = adapter.validator() {
+                let valid = {
+                    let mut validation = self.binding_validation.borrow_mut();
+                    if let Some(previous) = validation.get(&binding.widget)
+                        && previous.value == *value
+                    {
+                        previous.error.is_none()
+                    } else {
+                        let error = validate(binding.property, value)
+                            .err()
+                            .map(|error| format!("binding '{}': {error}", binding.path));
+                        let valid = error.is_none();
+                        validation.insert(
+                            binding.widget,
+                            BindingValidation {
+                                value: value.clone(),
+                                error,
+                            },
+                        );
+                        valid
+                    }
+                };
+                if !valid {
+                    continue;
+                }
+            }
+            if let Some(check) = adapter.in_place_change_check() {
+                if !scene
+                    .with_widget(binding.widget, |widget| {
+                        check(widget, binding.property, value)
+                    })
+                    .unwrap_or(false)
+                {
+                    continue;
+                }
+                changed |= scene
+                    .with_widget_mut_preserving_structure(binding.widget, |widget| {
+                        adapter.apply(widget, binding.property, value)
+                    })
+                    .unwrap_or(false);
+            } else {
+                changed |= scene
+                    .with_widget_mut(binding.widget, |widget| {
+                        adapter.apply(widget, binding.property, value)
+                    })
+                    .unwrap_or(false);
+            }
         }
         changed
     }
@@ -309,6 +373,7 @@ impl UiDocument {
             binding_adapters: builder.binding_adapters,
             style_bindings: builder.style_bindings,
             style_diagnostics: builder.style_diagnostics,
+            binding_validation: RefCell::new(BTreeMap::new()),
             commands: builder.commands,
         })
     }
@@ -433,6 +498,7 @@ impl Builder<'_> {
                 Some("value") => BindingProperty::Value,
                 Some("checked") => BindingProperty::Checked,
                 Some("selected") => BindingProperty::Selected,
+                Some("icon-ref") => BindingProperty::IconRef,
                 Some(value) => {
                     return Err(build_error(
                         element,
@@ -774,6 +840,7 @@ fn build_tree_node(element: &UiElement) -> Result<TreeNode, DeclarativeError> {
             "TreeView children must use <TreeNode>",
         ));
     }
+    reject_item_binding(element)?;
     let mut node = TreeNode::new(
         element
             .attribute("label")
@@ -786,9 +853,23 @@ fn build_tree_node(element: &UiElement) -> Result<TreeNode, DeclarativeError> {
     node.secondary = element.attribute("secondary").map(str::to_owned);
     node.badge = element.attribute("badge").map(str::to_owned);
     node.tooltip = element.attribute("tooltip").map(str::to_owned);
-    node.icon = element
-        .attribute("icon")
-        .map(|icon| crate::widgets::TreeNodeIcon::glyph(icon.to_owned()));
+    if element.attribute("icon").is_some() && element.attribute("icon-ref").is_some() {
+        return Err(build_error(element, "use only one of icon and icon-ref"));
+    }
+    node.icon = match element.attribute("icon-ref") {
+        Some(value) => {
+            parse_icon_reference(value, element, "icon-ref")?.map(crate::widgets::TreeNodeIcon::Ref)
+        }
+        None => element
+            .attribute("icon")
+            .map(|icon| crate::widgets::TreeNodeIcon::glyph(icon.to_owned())),
+    };
+    node.expanded_icon = element
+        .attribute("expanded-icon-ref")
+        .map(|value| parse_icon_reference(value, element, "expanded-icon-ref"))
+        .transpose()?
+        .flatten()
+        .map(crate::widgets::TreeNodeIcon::Ref);
     node.expanded = bool_attribute(element, "expanded")?.unwrap_or(true);
     node.enabled = !bool_attribute(element, "disabled")?.unwrap_or(false);
     for child in &element.children {
@@ -831,6 +912,45 @@ fn element_text(element: &UiElement) -> String {
         .attribute("text")
         .map(ToOwned::to_owned)
         .unwrap_or_else(|| element.text.clone())
+}
+
+fn reject_item_binding(element: &UiElement) -> Result<(), DeclarativeError> {
+    if element.attribute("bind").is_some() || element.attribute("bind-property").is_some() {
+        return Err(build_error(
+            element,
+            format!(
+                "{} is a keyed item, not a bindable Widget; update it through its host",
+                element.tag
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn parse_icon_reference(
+    value: &str,
+    element: &UiElement,
+    property: &str,
+) -> Result<Option<IconRef>, DeclarativeError> {
+    if value.is_empty() {
+        return Ok(None);
+    }
+    IconRef::parse(value)
+        .map(Some)
+        .map_err(|error| build_error(element, format!("invalid {property}: {error}")))
+}
+
+fn parse_icon_size(value: &str, element: &UiElement) -> Result<IconSize, DeclarativeError> {
+    match value {
+        "sm" => Ok(IconSize::Sm),
+        "md" => Ok(IconSize::Md),
+        "lg" => Ok(IconSize::Lg),
+        "xl" => Ok(IconSize::Xl),
+        _ => Err(build_error(
+            element,
+            format!("icon-size must be sm, md, lg, or xl, got '{value}'"),
+        )),
+    }
 }
 
 fn property<'a>(element: &'a UiElement, style: &'a ResolvedStyle, name: &str) -> Option<&'a str> {

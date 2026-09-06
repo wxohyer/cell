@@ -1,0 +1,12 @@
+    Blocking waiting for file lock on build directory
+   Compiling cell_icons v0.1.0 (/Volumes/App/Cell/icons)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2m 31s
+     Running `target/debug/examples/icon_benchmark`
+cell_icons CPU baseline: os=macos arch=aarch64 debug_assertions=true icons=40 source_bytes=12045 manifest_bytes=18563 logical_sizes=[16, 20, 24, 32] dpr=[1, 2] requests_per_cold_round=320
+Timers exclude stdout and assertions; source bytes are uncompressed, not binary size.
+cold_manifest_and_embedded_bytes: samples=21 operations_per_sample=1 median_us=445.917 p95_us=467.125 median_ns_per_operation=445917.000
+cold_register_and_normalize: samples=21 operations_per_sample=40 median_us=5555.208 p95_us=5764.583 median_ns_per_operation=138880.200
+cold_raster_matrix: samples=21 operations_per_sample=320 median_us=124643.250 p95_us=125056.209 median_ns_per_operation=389510.156
+cold_total: samples=21 operations_per_sample=1 median_us=130686.875 p95_us=131116.375 median_ns_per_operation=130686875.000
+hot_1000_requests: samples=31 operations_per_sample=1000 median_us=11725.500 p95_us=11915.167 median_ns_per_operation=11725.500
+warm_cache: parses=40 rasterizations=280 normalized_accounted_bytes=385440 raster_bytes=1640960 hot_parse_delta=0 hot_raster_delta=0 hot_cache_hits=31000

@@ -168,7 +168,7 @@ pub(super) fn adapter(tag: &str) -> Option<WidgetStyleAdapter> {
         "Icon" => Some(WidgetStyleAdapter::typed_with_setter(
             Icon::style,
             Icon::set_declarative_style,
-            |_, theme| crate::IconStyle::from_theme(theme),
+            |icon, theme| icon.resolved_theme_style(theme),
             |style, target| apply_icon_style(&element("Icon"), style, target),
             Icon::declarative_style_owned,
         )),
@@ -1137,8 +1137,24 @@ pub(super) fn apply_icon_style(
     style: &ResolvedStyle,
     target: &mut crate::IconStyle,
 ) -> Result<(), DeclarativeError> {
+    if property(element, style, "icon-size").is_some() && property(element, style, "size").is_some()
+    {
+        return Err(build_error(
+            element,
+            "use only one of icon-size and numeric size",
+        ));
+    }
+    if let Some(value) = property(element, style, "icon-size") {
+        target.size = f32::from(parse_icon_size(value, element)?.pixels());
+    }
     if let Some(value) = number(element, style, "size")? {
-        target.size = value.max(1.0);
+        if !value.is_finite() || !(1.0..=512.0).contains(&value) {
+            return Err(build_error(
+                element,
+                "Icon size must be finite and between 1 and 512 logical pixels",
+            ));
+        }
+        target.size = value;
     }
     if let Some(value) = number(element, style, "font-size")? {
         target.font_size = value.max(1.0);
@@ -1999,6 +2015,7 @@ pub(super) fn supported_fields(tag: &str) -> &'static [&'static str] {
             "color",
             "corner-radius",
             "font-size",
+            "icon-size",
             "size",
         ],
         "Text" => &["color", "font-family", "font-size", "line-height"],

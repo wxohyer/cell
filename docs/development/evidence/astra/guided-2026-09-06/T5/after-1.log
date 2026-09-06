@@ -1,0 +1,13 @@
+   Compiling cell_project v0.1.0 (/private/tmp/cell-astra-guided-20260906/checkout/project)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.45s
+     Running unittests src/lib.rs (target/debug/deps/cell_project-5d55a93392febab3)
+
+running 5 tests
+test task_host::tests::spawn_failure_returns_error_and_releases_pending_gate ... ok
+test task_host::tests::poisoned_event_queue_is_recovered ... ok
+test task_host::tests::native_host_runs_in_background_and_delivers_through_poll ... ok
+test task_host::tests::panicking_task_emits_failure_and_releases_pending_gate ... ok
+test task_host::tests::successive_tasks_reuse_the_same_worker ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 67 filtered out; finished in 0.00s
+

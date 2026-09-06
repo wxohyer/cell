@@ -1,0 +1,72 @@
+{
+  "source_commit": "d598259",
+  "workspace_command": "cargo test --locked --workspace --all-targets",
+  "workspace_exit": 0,
+  "workspace_test_groups": 97,
+  "workspace_passed": 1187,
+  "workspace_failed": 0,
+  "workspace_ignored": {
+    "count": 1,
+    "test": "font::tests::compare_layout_cache_policies",
+    "reason": "existing release-only cache policy experiment"
+  },
+  "clippy_command": "cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings",
+  "clippy_exit": 0,
+  "wasm_exit": 0,
+  "browser_tests": {
+    "web_storage": 4,
+    "web_session": 6,
+    "web_user_state_writer": 1,
+    "web_remote_http": 2
+  },
+  "browser_exits": [
+    0,
+    0,
+    0,
+    0
+  ],
+  "rustsec": {
+    "vulnerability_count": 0,
+    "database_commit": "5a0ebedfe8bdd2e295b171f4162f8c977bcad9a5",
+    "database_updated": "2026-09-02T11:13:32+02:00",
+    "warnings_retained": [
+      "cgmath unmaintained",
+      "cgmath swap_columns unsound (test oracle only; affected functions unused)",
+      "ttf-parser 0.20.0/0.25.1 unmaintained"
+    ]
+  },
+  "native_visual": {
+    "status": "blocked",
+    "observed_system_flag": "CGSSessionScreenIsLocked = true",
+    "renderer": "Apple M4 / Metal",
+    "surface_result": "Occluded",
+    "control": "Rounded Rect SDF also blank without EUI/AccessKit",
+    "temporary_instrumentation": "removed; no native occlusion bypass committed"
+  },
+  "windows_execution": "not available on this macOS host; CI configured but not executed here",
+  "production_remote_gateway": "not deployed; actual loopback transport tests passed",
+  "additional_regression": {
+    "package": "eui_project",
+    "passed": 3,
+    "new_tests": 1,
+    "clippy_exit": 0,
+    "not_included_in_historical_workspace_count": true
+  },
+  "web_gui": {
+    "project": "Astra 20260906",
+    "saved_revision": 9,
+    "asset": "UI/Verified.eui",
+    "passed": [
+      "create",
+      "route",
+      "rename-inspector-sync",
+      "confirmed-delete",
+      "undo",
+      "redo",
+      "save",
+      "reload-reopen"
+    ],
+    "screenshots": "gui/manifest.json"
+  },
+  "astra_parallel": "../astra/parallel-2026-09-06/protocol.json"
+}

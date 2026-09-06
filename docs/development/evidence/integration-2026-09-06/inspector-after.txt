@@ -1,0 +1,49 @@
+    Blocking waiting for file lock on build directory
+   Compiling cell_editor v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/app/cell_editor)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.63s
+     Running unittests src/lib.rs (target/debug/deps/cell_editor-881874ca1754a84f)
+
+running 40 tests
+test editor_registry::tests::routes_domain_assets_without_reopening_the_project ... ok
+test command::tests::commands_exist_without_any_menu_presentation ... ok
+test command::tests::registry_resolves_every_stable_command_id_once ... ok
+test command::tests::common_shortcuts_trigger_the_registered_commands ... ok
+test project_controller::tests::cut_paste_preserves_clipboard_after_failure ... ok
+test project_controller::tests::foreign_source_does_not_resolve_as_project_entry ... ok
+test project_controller::tests::browser_state_latest_generation_is_flushed_on_drop ... ok
+test project_controller::tests::browser_state_failure_is_visible_without_project_conflict ... ok
+test command::tests::parameterized_project_commands_create_and_open_real_workspaces ... ok
+test project_controller::tests::panicking_task_reaches_ui_and_releases_busy_gate ... ok
+test project_controller::tests::asset_destination_is_rejected_before_dispatch ... ok
+test project_controller::tests::provider_failures_reach_ui_with_stable_codes ... ok
+test project_controller::tests::duplicate_with_stale_model_parent_does_not_fallback_to_root ... ok
+test project_controller::tests::task_spawn_failure_reaches_ui_and_releases_busy_gate ... ok
+test project_controller::tests::directory_projection_tracks_navigation_and_full_tree_mode ... ok
+test project_picker::tests::create_selection_normalizes_cell_extension ... ok
+test project_controller::tests::copy_paste_preserves_clipboard_after_success ... ok
+test project_controller::tests::cut_paste_clears_clipboard_after_async_success ... ok
+test project_controller::tests::only_conflict_command_status_changes_project_health ... ok
+test project_controller::tests::managed_readonly_session_registers_query_adapters ... ok
+test project_controller::tests::read_only_session_opens_without_writable_adapter_registration ... ok
+test project_controller::tests::invalid_destination_does_not_fallback_to_project_root ... ok
+test project_controller::tests::none_destination_uses_project_root ... ok
+test project_controller::tests::stale_cut_paste_completion_does_not_clear_new_clipboard ... ok
+test project_controller::tests::unified_controller_fills_partial_registry_idempotently_on_one_session ... ok
+test ui::tests::title_bar_and_native_menus_use_the_same_command_ids ... ok
+test ui::tests::browser_maximize_preserves_identity_and_inspector_owner ... ok
+test ui::tests::editor_switches_use_one_registry_without_rebuilding_browser ... ok
+test ui::tests::web_entry_keeps_the_verified_splash_asset_and_stage_contract ... ok
+test ui::tests::unified_layout_owns_one_browser_in_the_bottom_panel ... ok
+test ui::tests::web_project_dialog_is_a_global_eui_overlay_with_name_and_project_list ... ok
+test ui::tests::macos_uses_native_file_edit_and_help_menus ... ok
+test ui::tests::menu_commands_share_one_dispatch_path ... ok
+test ui::tests::browser_write_shortcuts_require_project_owner_and_visible_panel ... ok
+test ui::tests::first_project_activity_click_from_editor_focuses_instead_of_collapsing ... ok
+test ui::tests::unified_layout_renders_a_visible_first_frame ... ok
+test ui::tests::editor_area_focus_blocks_resource_rename_duplicate_and_delete_shortcuts ... ok
+test ui::tests::windows_and_web_use_left_aligned_title_bar_menu_widget ... ok
+test ui::tests::completed_rename_updates_inspector_without_another_input_action ... ok
+test ui::tests::menu_create_picker_command_session_explorer_and_save_form_one_flow ... ok
+
+test result: ok. 40 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.34s
+

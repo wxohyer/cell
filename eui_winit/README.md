@@ -19,6 +19,11 @@ Control 命令。
 
 GPU 暂时报告 surface 遮挡时，Host 以 10 fps 重试获取首帧，成功后恢复应用帧策略。
 只有真实窗口的遮挡/挂起事件会持续暂停绘制，避免启动时缺少可见性事件导致白屏。
+当所有遮挡/挂起原因解除时，单窗口、多窗口与 Web 宿主显式请求一次重绘，使已进入
+Dirty 空闲状态的窗口及时处理排队输入并呈现最新状态；不会清除仍有效的遮挡原因。
+
+可用 `RUST_LOG=cell_host_trace=debug` 观察窗口事件类型、调度器状态、AX 唤醒、待处理输入数、
+网格变更和上传字节数以及 surface 提交结果。诊断不记录键盘文本或剪贴板正文，默认关闭。
 
 每次 surface 成功提交后，Host 通过 `EuiApplication::observe_host_frame` 提供
 `HostFrameStats`。其中包含相邻重绘间隔、CPU 侧本帧耗时和 EUI Renderer 的真实提交

@@ -1,8 +1,6 @@
 use cell_id::{IdGenerator, SystemIdGenerator};
 use cell_permission::{AuthorizationRequest, CapabilityId, PrincipalContext, ScopePath};
-use cell_storage::{
-    AsyncStorage, OperationContext, StorageCapabilities, StorageScheme, VirtualPath,
-};
+use cell_storage::{AsyncStorage, StorageCapabilities, StorageScheme};
 use db::{HistoryLimits, OperationHistory, OperationHistoryError};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -34,6 +32,7 @@ pub struct ProjectResourceSession<S, G = SystemIdGenerator> {
     access_mode: ProjectAccessMode,
     recovery_required: bool,
     domain_adapters: Vec<Arc<dyn ProjectDomainAdapter>>,
+    last_publication: Option<crate::ProjectPublicationReceipt>,
 }
 
 impl<S> ProjectResourceSession<S, SystemIdGenerator>
@@ -81,9 +80,17 @@ where
         ids: G,
         limits: HistoryLimits,
     ) -> Result<Self, ProjectResourceSessionError> {
+        if access_mode != ProjectAccessMode::Writable {
+            return Err(ProjectResourceSessionError::Command(
+                ProjectCommandError::new(
+                    ProjectErrorCode::PermissionDenied,
+                    "creating persistent state requires writable access",
+                ),
+            ));
+        }
         state.validate()?;
         require_atomic_replace(storage.capabilities_async(StorageScheme::Project).await?)?;
-        let session = Self {
+        let mut session = Self {
             storage,
             ids,
             state,
@@ -92,8 +99,10 @@ where
             access_mode,
             recovery_required: false,
             domain_adapters: Vec::new(),
+            last_publication: None,
         };
         initialize_resource_state(&session.storage, session.revision, &session.state).await?;
+        session.last_publication = Some(session.authoritative_receipt().await?);
         Ok(session)
     }
 
@@ -103,21 +112,15 @@ where
         ids: G,
         limits: HistoryLimits,
     ) -> Result<Self, ProjectResourceSessionError> {
-        require_atomic_replace(storage.capabilities_async(StorageScheme::Project).await?)?;
-        recover_resource_state(&storage).await?;
-        let path = resource_state_path()?;
-        let bytes = storage
-            .read_async(&path, &OperationContext::default())
-            .await?;
-        let stored: StoredProjectResourceState = serde_json::from_slice(&bytes)?;
-        if stored.schema_version != RESOURCE_STATE_SCHEMA_VERSION {
-            return Err(ProjectResourceSessionError::UnsupportedSchema {
-                expected: RESOURCE_STATE_SCHEMA_VERSION,
-                actual: stored.schema_version,
-            });
+        if access_mode == ProjectAccessMode::Writable {
+            require_atomic_replace(storage.capabilities_async(StorageScheme::Project).await?)?;
         }
+        if access_mode == ProjectAccessMode::Writable {
+            recover_resource_state(&storage).await?;
+        }
+        let stored = crate::managed::load(&storage).await?;
         stored.state.validate()?;
-        Ok(Self {
+        let mut session = Self {
             storage,
             ids,
             state: stored.state,
@@ -126,7 +129,61 @@ where
             access_mode,
             recovery_required: false,
             domain_adapters: Vec::new(),
-        })
+            last_publication: None,
+        };
+        session.last_publication = Some(session.authoritative_receipt().await?);
+        Ok(session)
+    }
+
+    async fn authoritative_receipt(
+        &self,
+    ) -> Result<crate::ProjectPublicationReceipt, ProjectResourceSessionError> {
+        let publisher = crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(
+            &self.storage,
+        ));
+        let (head, catalog, session) = publisher
+            .load_state()
+            .await?
+            .ok_or_else(|| crate::ProjectCommitError::InvalidPlan("managed Head missing".into()))?;
+        if head.generation != self.revision.value()
+            || serde_json::from_slice::<db::ResourceCatalog>(&catalog)? != self.state.catalog
+            || !crate::managed::session_matches(&session, &self.state, self.revision)?
+        {
+            return Err(crate::ProjectCommitError::RecoveryRequired {
+                path: crate::publication::PROJECT_HEAD_PATH.into(),
+                message: "Head changed while loading session".into(),
+            }
+            .into());
+        }
+        let mut receipt = crate::ProjectPublicationReceipt::default();
+        receipt.paths.insert(
+            crate::publication::PROJECT_HEAD_PATH.into(),
+            Some(db::BlobId::for_bytes(
+                &serde_json::to_vec(&head).map_err(crate::ProjectCommitError::from)?,
+            )),
+        );
+        for asset in self.state.catalog.assets.values() {
+            let hash = asset
+                .current_revision
+                .and_then(|revision| self.state.catalog.revisions.get(&revision))
+                .and_then(|revision| revision.blobs.iter().find(|blob| blob.role == "content"))
+                .map(|blob| blob.blob)
+                .or_else(|| {
+                    self.state
+                        .working_copies
+                        .get(&asset.id)
+                        .filter(|copy| !copy.dirty)
+                        .map(|copy| db::BlobId::for_bytes(&copy.bytes))
+                });
+            receipt
+                .paths
+                .insert(format!("Content/{}", asset.path.as_str()), hash);
+        }
+        Ok(receipt)
+    }
+
+    pub fn last_publication(&self) -> Option<&crate::ProjectPublicationReceipt> {
+        self.last_publication.as_ref()
     }
 
     pub fn state(&self) -> &ProjectResourceState {
@@ -145,12 +202,27 @@ where
         self.access_mode
     }
 
+    /// Read-only retention inventory including this session's current Undo and Redo roots.
+    pub async fn retention_report(
+        &self,
+    ) -> Result<crate::retention::ProjectRetentionReport, crate::ProjectCommitError> {
+        let (undo, redo) = self.history.entries_for_backup();
+        let mut roots = vec![serde_json::to_value(&self.state)?];
+        roots.extend(undo.iter().chain(redo).map(ProjectChangeSet::backup_record));
+        crate::retention::project_retention_report(&self.storage, &roots).await
+    }
+
     pub fn history_state(&self) -> ProjectHistoryState {
         history_state(&self.history)
     }
 
     pub fn has_uncommitted_changes(&self) -> bool {
         self.history.can_undo() || self.state.working_copies.values().any(|copy| copy.dirty)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn mark_interrupted_publication(&mut self) {
+        self.recovery_required = true;
     }
 
     pub const fn recovery_required(&self) -> bool {
@@ -179,6 +251,16 @@ where
         Ok(())
     }
 
+    pub fn domain_adapter_names(&self) -> Vec<String> {
+        let mut names = self
+            .domain_adapters
+            .iter()
+            .map(|adapter| adapter.domain().as_str().to_owned())
+            .collect::<Vec<_>>();
+        names.sort();
+        names
+    }
+
     pub fn domain_adapter_count(&self) -> usize {
         self.domain_adapters.len()
     }
@@ -187,13 +269,27 @@ where
         &mut self,
         policies: cell_permission::PolicySet,
     ) -> Result<(), ProjectResourceSessionError> {
+        if self.recovery_required || self.access_mode != ProjectAccessMode::Writable {
+            return Err(ProjectResourceSessionError::Command(
+                ProjectCommandError::new(
+                    if self.recovery_required {
+                        ProjectErrorCode::RecoveryRequired
+                    } else {
+                        ProjectErrorCode::PermissionDenied
+                    },
+                    "policy update requires a healthy writable session",
+                ),
+            ));
+        }
         if self.state.catalog.policies == policies {
             return Ok(());
         }
         let mut candidate = self.state.clone();
         candidate.catalog.policies = policies;
-        initialize_resource_state(&self.storage, self.revision, &candidate).await?;
+        let next_revision = self.next_revision()?;
+        self.persist_candidate(next_revision, &candidate).await?;
         self.state = candidate;
+        self.revision = next_revision;
         Ok(())
     }
 
@@ -201,27 +297,413 @@ where
         if self.has_uncommitted_changes() {
             return Err(ProjectResourceSessionError::DirtyExternalReload);
         }
-        recover_resource_state(&self.storage).await?;
-        let bytes = self
-            .storage
-            .read_async(&resource_state_path()?, &OperationContext::default())
-            .await?;
-        let stored: StoredProjectResourceState = serde_json::from_slice(&bytes)?;
-        if stored.schema_version != RESOURCE_STATE_SCHEMA_VERSION {
-            return Err(ProjectResourceSessionError::UnsupportedSchema {
-                expected: RESOURCE_STATE_SCHEMA_VERSION,
-                actual: stored.schema_version,
-            });
+        if self.access_mode == ProjectAccessMode::Writable {
+            recover_resource_state(&self.storage).await?;
         }
+        let stored = crate::managed::load(&self.storage).await?;
         stored.state.validate()?;
+        let before_state = self.state.clone();
+        let before_revision = self.revision;
         self.state = stored.state;
         self.revision = stored.revision;
+        let receipt = match self.authoritative_receipt().await {
+            Ok(mut receipt) => {
+                for asset in before_state.catalog.assets.values() {
+                    receipt
+                        .paths
+                        .entry(format!("Content/{}", asset.path.as_str()))
+                        .or_insert(None);
+                }
+                receipt
+            }
+            Err(error) => {
+                self.state = before_state;
+                self.revision = before_revision;
+                return Err(error);
+            }
+        };
+        self.last_publication = Some(receipt);
         self.history.clear();
         self.recovery_required = false;
         Ok(())
     }
 
-    pub fn prepare(
+    /// Trusted local host document read; does not create a working copy or history entry.
+    /// Saved-only and initial documents have revision 0, matching semantic action expectations.
+    pub async fn read_domain_document(
+        &self,
+        principal: &PrincipalContext,
+        asset: db::AssetId,
+    ) -> Result<crate::ProjectWorkingCopy, ProjectCommandError> {
+        if self.recovery_required {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RecoveryRequired,
+                "recover before domain document read",
+            ));
+        }
+        self.authoritative_receipt().await.map_err(|error| {
+            ProjectCommandError::new(ProjectErrorCode::RevisionConflict, error.to_string())
+        })?;
+        crate::domain_query::read_document(
+            &self.storage,
+            &self.state,
+            principal,
+            &self.domain_adapters,
+            asset,
+        )
+        .await
+    }
+
+    pub async fn query_domain(
+        &self,
+        principal: &PrincipalContext,
+        request: &crate::ProjectDomainQuery,
+    ) -> Result<crate::ProjectDomainView, ProjectCommandError> {
+        if self.recovery_required {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RecoveryRequired,
+                "recover before domain query",
+            ));
+        }
+        self.authoritative_receipt().await.map_err(|error| {
+            ProjectCommandError::new(ProjectErrorCode::RevisionConflict, error.to_string())
+        })?;
+        crate::domain_query::query(
+            &self.storage,
+            &self.state,
+            self.revision,
+            self.access_mode,
+            principal,
+            &self.domain_adapters,
+            request,
+        )
+        .await
+    }
+
+    pub async fn prepare_domain_migration(
+        &self,
+        principal: PrincipalContext,
+        assets: &[db::AssetId],
+    ) -> Result<crate::ProjectDomainMigrationPlan, ProjectCommandError> {
+        let (undo, redo) = self.history.entries_for_backup();
+        let history = serde_json::to_vec(&serde_json::json!({"schema": 1,
+            "undo": undo.iter().map(ProjectChangeSet::backup_record).collect::<Vec<_>>(),
+            "redo": redo.iter().map(ProjectChangeSet::backup_record).collect::<Vec<_>>()
+        }))
+        .map_err(|error| {
+            ProjectCommandError::new(ProjectErrorCode::InvalidRequest, error.to_string())
+        })?;
+        crate::domain_migration::prepare(
+            &self.storage,
+            &self.state,
+            self.revision,
+            principal,
+            assets,
+            &self.domain_adapters,
+            history,
+        )
+        .await
+    }
+
+    pub async fn apply_domain_migration(
+        &mut self,
+        plan: crate::ProjectDomainMigrationPlan,
+    ) -> ProjectCommandResult {
+        let assets = plan
+            .entries()
+            .iter()
+            .map(|entry| entry.asset)
+            .collect::<std::collections::BTreeSet<_>>();
+        let request = ProjectCommandRequest {
+            command_id: plan.id,
+            expected_revision: plan.expected_revision(),
+            principal: plan.principal.clone(),
+            label: "Migrate persistent author identities".into(),
+            merge_key: None,
+            dry_run: false,
+            command: ProjectCommand::MigrateDomains {
+                assets: assets.iter().copied().collect(),
+            },
+        };
+        if let Err(error) = self.validate_request(&request) {
+            return self.failure(&request, error);
+        }
+        if self.state != plan.before {
+            return self.failure(
+                &request,
+                ProjectCommandError::new(
+                    ProjectErrorCode::RevisionConflict,
+                    "migration state changed",
+                ),
+            );
+        }
+        for capability in ["project.migrate", "project.checkpoint"] {
+            if let Err(error) = self.authorize(&request.principal, capability) {
+                return self.failure(&request, error);
+            }
+        }
+        for asset in &assets {
+            for capability in ["asset.view", "project.domain.edit", "project.domain.commit"] {
+                if let Err(error) = crate::external_plan::authorize(
+                    &self.state,
+                    &request.principal,
+                    capability,
+                    Some(*asset),
+                ) {
+                    return self.failure(&request, error);
+                }
+            }
+        }
+        if !plan.needs_migration() {
+            return self.validated(&request);
+        }
+        let checkpoint = plan.checkpoint();
+        let before_head = plan.head.clone();
+        if let Err(error) = crate::domain_migration::install(&self.storage, plan).await {
+            let publisher = crate::publication::ProjectPublisher::new(
+                crate::staging::BorrowedStorage(&self.storage),
+            );
+            self.recovery_required = crate::domain_migration::pending(&self.storage)
+                .await
+                .unwrap_or(true)
+                || publisher.head().await.ok().flatten() != Some(before_head);
+            return self.failure(&request, persistence_error(error.into()));
+        }
+        let loaded = match crate::managed::load(&self.storage).await {
+            Ok(loaded) => loaded,
+            Err(error) => {
+                self.recovery_required = true;
+                return self.failure(&request, persistence_error(error.into()));
+            }
+        };
+        self.state = loaded.state;
+        self.revision = loaded.revision;
+        self.history.clear();
+        self.last_publication = match self.authoritative_receipt().await {
+            Ok(receipt) => Some(receipt),
+            Err(error) => {
+                self.recovery_required = true;
+                return self.failure(&request, persistence_error(error));
+            }
+        };
+        let mut changes = vec![ProjectChange::CheckpointCreated { checkpoint }];
+        changes.extend(assets.into_iter().map(|asset| {
+            ProjectChange::WorkingCopyChanged {
+                asset,
+                dirty: self
+                    .state
+                    .working_copies
+                    .get(&asset)
+                    .is_some_and(|copy| copy.dirty),
+            }
+        }));
+        self.applied(&request, self.revision, changes, self.history_state())
+    }
+
+    pub async fn prepare_external_changes(
+        &self,
+        principal: PrincipalContext,
+        paths: &[String],
+    ) -> Result<crate::ExternalChangePlan, ProjectCommandError> {
+        crate::external_plan::prepare(
+            &self.storage,
+            &self.state,
+            self.revision,
+            principal,
+            paths,
+            &self.domain_adapters,
+        )
+        .await
+    }
+
+    pub async fn apply_external_changes(
+        &mut self,
+        plan: crate::ExternalChangePlan,
+        resolutions: &std::collections::BTreeMap<String, crate::ExternalChangeResolution>,
+    ) -> ProjectCommandResult {
+        let request = ProjectCommandRequest {
+            command_id: plan.command,
+            expected_revision: plan.revision,
+            principal: plan.principal.clone(),
+            label: "Resolve external author content".into(),
+            merge_key: None,
+            dry_run: false,
+            command: ProjectCommand::ReloadExternalChanges,
+        };
+        if let Err(error) = self.validate_request(&request) {
+            return self.failure(&request, error);
+        }
+        let publisher = crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(
+            &self.storage,
+        ));
+        match publisher.head().await {
+            Ok(Some(head)) if head == plan.head => {}
+            _ => {
+                return self.failure(
+                    &request,
+                    ProjectCommandError::new(
+                        ProjectErrorCode::RevisionConflict,
+                        "external plan Head changed",
+                    ),
+                );
+            }
+        }
+        // Re-read every reviewed source before building the candidate. The publication kernel
+        // also compares these hashes when capturing before-images and again before each write.
+        for entry in plan.entries() {
+            match crate::external_plan::read_optional(&self.storage, &entry.path).await {
+                Ok(bytes)
+                    if bytes.as_ref().map(|bytes| db::BlobId::for_bytes(bytes)) == entry.hash => {}
+                Ok(_) => {
+                    return self.failure(
+                        &request,
+                        ProjectCommandError::new(
+                            ProjectErrorCode::RevisionConflict,
+                            "external content changed after planning",
+                        ),
+                    );
+                }
+                Err(error) => return self.failure(&request, error),
+            }
+        }
+        let mut ids = self.ids.clone();
+        let change = match crate::external_plan::build(
+            &self.storage,
+            &self.state,
+            &plan,
+            resolutions,
+            &self.domain_adapters,
+            &mut ids,
+        )
+        .await
+        {
+            Ok(change) => change,
+            Err(error) => return self.failure(&request, error),
+        };
+        let change = match self.complete_domain_dependencies(&request.principal, change) {
+            Ok(change) => change,
+            Err(error) => return self.failure(&request, error),
+        };
+        if let Err(error) = self.authorize_change_set(&request.principal, &change, false) {
+            return self.failure(&request, error);
+        }
+        if let Err(error) = self.check_deleted_domain_references(&change).await {
+            return self.failure(&request, error);
+        }
+        let forward = change.forward_changes().to_vec();
+        match self.commit_change_set(change, ids, forward, false).await {
+            Ok((revision, changes, history)) => self.applied(&request, revision, changes, history),
+            Err(error) => self.failure(&request, error),
+        }
+    }
+
+    /// Prepares a committable review object; it performs no persistent writes.
+    pub async fn prepare_command(
+        &self,
+        request: &ProjectCommandRequest,
+    ) -> Result<crate::PreparedProjectCommand<G>, ProjectCommandError> {
+        self.validate_request(request)?;
+        if request.dry_run
+            || matches!(
+                request.command,
+                ProjectCommand::Undo
+                    | ProjectCommand::Redo
+                    | ProjectCommand::CreateCheckpoint { .. }
+            )
+        {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::InvalidRequest,
+                "prepare_command needs a regular command with dry_run=false; preparing itself never commits",
+            ));
+        }
+        let publisher = crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(
+            &self.storage,
+        ));
+        let head = publisher
+            .head()
+            .await
+            .map_err(|error| persistence_error(error.into()))?
+            .ok_or_else(|| {
+                ProjectCommandError::new(ProjectErrorCode::RecoveryRequired, "managed Head missing")
+            })?;
+        if head.generation != self.revision.value() {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RevisionConflict,
+                "Head changed before preparation",
+            ));
+        }
+        let mut next_ids = self.ids.clone();
+        let change = self.prepare_change_set(request, &mut next_ids).await?;
+        let change = self.complete_domain_dependencies(&request.principal, change)?;
+        self.check_deleted_domain_references(&change).await?;
+        self.authorize_change_set(&request.principal, &change, false)?;
+        self.ensure_change_epoch(&change).await?;
+        if publisher
+            .head()
+            .await
+            .map_err(|error| persistence_error(error.into()))?
+            != Some(head.clone())
+        {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RevisionConflict,
+                "Head changed while preparing command",
+            ));
+        }
+        let state_hash =
+            db::BlobId::for_bytes(&serde_json::to_vec(&self.state).map_err(|error| {
+                ProjectCommandError::new(ProjectErrorCode::InvalidRequest, error.to_string())
+            })?);
+        Ok(crate::PreparedProjectCommand {
+            request: request.clone(),
+            change,
+            next_ids,
+            head,
+            state_hash,
+            adapter_count: self.domain_adapters.len(),
+        })
+    }
+
+    pub async fn apply_prepared(
+        &mut self,
+        prepared: crate::PreparedProjectCommand<G>,
+    ) -> ProjectCommandResult {
+        let request = &prepared.request;
+        if let Err(error) = self.validate_request(request) {
+            return self.failure(request, error);
+        }
+        let current_hash = match serde_json::to_vec(&self.state) {
+            Ok(bytes) => db::BlobId::for_bytes(&bytes),
+            Err(error) => {
+                return self.failure(
+                    request,
+                    ProjectCommandError::new(ProjectErrorCode::InvalidRequest, error.to_string()),
+                );
+            }
+        };
+        let publisher = crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(
+            &self.storage,
+        ));
+        if current_hash != prepared.state_hash
+            || self.domain_adapters.len() != prepared.adapter_count
+            || !matches!(publisher.head().await, Ok(Some(head)) if head == prepared.head)
+        {
+            return self.failure(request, ProjectCommandError::new(ProjectErrorCode::RevisionConflict,
+                "reviewed command no longer matches this project, Head, state, or adapter registry"));
+        }
+        if let Err(error) = self.authorize_change_set(&request.principal, &prepared.change, false) {
+            return self.failure(request, error);
+        }
+        let changes = prepared.change.forward_changes().to_vec();
+        match self
+            .commit_change_set(prepared.change, prepared.next_ids, changes, false)
+            .await
+        {
+            Ok((revision, changes, history)) => self.applied(request, revision, changes, history),
+            Err(error) => self.failure(request, error),
+        }
+    }
+
+    pub async fn prepare(
         &self,
         request: &ProjectCommandRequest,
     ) -> Result<ProjectChangeSet, ProjectCommandError> {
@@ -233,7 +715,12 @@ where
             ));
         }
         let mut ids = self.ids.clone();
-        self.prepare_change_set(request, &mut ids)
+        let prepared = self.prepare_change_set(request, &mut ids).await?;
+        let prepared = self.complete_domain_dependencies(&request.principal, prepared)?;
+        self.check_deleted_domain_references(&prepared).await?;
+        self.authorize_change_set(&request.principal, &prepared, false)?;
+        self.ensure_change_epoch(&prepared).await?;
+        Ok(prepared)
     }
 
     pub async fn execute(&mut self, request: &ProjectCommandRequest) -> ProjectCommandResult {
@@ -241,48 +728,120 @@ where
             return self.failure(request, error);
         }
         match request.command {
+            ProjectCommand::MigrateDomains { ref assets } => {
+                match self
+                    .prepare_domain_migration(request.principal.clone(), assets)
+                    .await
+                {
+                    Ok(_) if request.dry_run => self.validated(request),
+                    Ok(plan) => {
+                        let mut result = self.apply_domain_migration(plan).await;
+                        result.command_id = request.command_id;
+                        result
+                    }
+                    Err(error) => self.failure(request, error),
+                }
+            }
             ProjectCommand::Undo => self.undo(request).await,
             ProjectCommand::Redo => self.redo(request).await,
             ProjectCommand::CreateCheckpoint { ref message } => {
                 self.create_checkpoint(request, message).await
             }
             _ => {
-                let mut next_ids = self.ids.clone();
-                let change_set = match self.prepare_change_set(request, &mut next_ids) {
-                    Ok(change_set) => change_set,
-                    Err(error) => return self.failure(request, error),
-                };
-                if let Err(error) = self.authorize(&request.principal, change_set.capability()) {
-                    return self.failure(request, error);
-                }
                 if request.dry_run {
-                    return self.validated(request);
+                    return match self.prepare(request).await {
+                        Ok(_) => self.validated(request),
+                        Err(error) => self.failure(request, error),
+                    };
                 }
-                let forward = change_set.forward_changes().to_vec();
-                match self
-                    .commit_change_set(change_set, next_ids, forward, false)
-                    .await
-                {
-                    Ok((revision, changes, history)) => {
-                        self.applied(request, revision, changes, history)
-                    }
+                match self.prepare_command(request).await {
+                    Ok(prepared) => self.apply_prepared(prepared).await,
                     Err(error) => self.failure(request, error),
                 }
             }
         }
     }
 
-    fn prepare_change_set(
+    async fn prepare_change_set(
         &self,
         request: &ProjectCommandRequest,
         ids: &mut G,
     ) -> Result<ProjectChangeSet, ProjectCommandError> {
         match &request.command {
+            ProjectCommand::DuplicateAssets { assets, .. } => {
+                self.authorize(&request.principal, "project.resource.duplicate")?;
+                self.authorize(&request.principal, "project.resource.create")?;
+                for asset in assets {
+                    self.authorize_requirement(
+                        &request.principal,
+                        &crate::AuthorizationRequirement::asset(
+                            &self.state.catalog,
+                            "asset.view",
+                            *asset,
+                        ),
+                    )?;
+                }
+                crate::copy::prepare_copy(
+                    &self.storage,
+                    &self.state,
+                    request,
+                    &self.domain_adapters,
+                )
+                .await
+            }
+
             ProjectCommand::ApplySemanticAction {
                 asset,
                 request: action,
             } => {
+                self.authorize_requirement(
+                    &request.principal,
+                    &crate::AuthorizationRequirement::asset(
+                        &self.state.catalog,
+                        "project.domain.edit",
+                        *asset,
+                    ),
+                )?;
                 let adapter = self.adapter_for(*asset)?;
+                let baseline = if !self.state.working_copies.contains_key(asset) {
+                    if let Some(revision) = self.state.catalog.assets[asset].current_revision {
+                        let blob = self.state.catalog.revisions[&revision]
+                            .blobs
+                            .iter()
+                            .find(|blob| blob.role == "content")
+                            .ok_or_else(|| {
+                                ProjectCommandError::new(
+                                    ProjectErrorCode::InvalidRequest,
+                                    "saved document lacks content",
+                                )
+                            })?;
+                        let hex = blob.blob.hex();
+                        let bytes = crate::external_plan::read_optional(
+                            &self.storage,
+                            &format!(".cell/objects/{}/{hex}", &hex[..2]),
+                        )
+                        .await?
+                        .ok_or_else(|| {
+                            ProjectCommandError::new(
+                                ProjectErrorCode::InvalidRequest,
+                                "saved document object missing",
+                            )
+                        })?;
+                        if db::BlobId::for_bytes(&bytes) != blob.blob
+                            || bytes.len() as u64 != blob.len
+                        {
+                            return Err(ProjectCommandError::new(
+                                ProjectErrorCode::InvalidRequest,
+                                "saved document hash or size mismatch",
+                            ));
+                        }
+                        Some(bytes)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
                 prepare_domain_change_set(
                     &self.state,
                     *asset,
@@ -290,11 +849,25 @@ where
                     &request.label,
                     request.merge_key.clone(),
                     adapter.as_ref(),
+                    &request.principal,
+                    baseline,
                     ids,
                 )
             }
             ProjectCommand::CommitWorkingCopy { asset, .. } => {
                 let adapter = self.adapter_for(*asset)?;
+                let copy = self.state.working_copies.get(asset).ok_or_else(|| {
+                    ProjectCommandError::new(
+                        ProjectErrorCode::TargetNotFound,
+                        "working copy missing",
+                    )
+                })?;
+                let reads = crate::transaction::validate_domain_references(
+                    &self.state,
+                    &request.principal,
+                    adapter.as_ref(),
+                    &copy.bytes,
+                )?;
                 prepare_commit_working_copy(
                     &self.state,
                     *asset,
@@ -303,6 +876,7 @@ where
                     request.principal.principal(),
                     ids,
                 )
+                .map(|change| change.with_source_reads(&self.state.catalog, reads))
             }
             _ => prepare_resource_change_set(
                 &self.state,
@@ -364,7 +938,7 @@ where
             Ok(change_set) => change_set,
             Err(error) => return self.failure(request, error),
         };
-        if let Err(error) = self.authorize(&request.principal, change_set.capability()) {
+        if let Err(error) = self.authorize_change_set(&request.principal, &change_set, false) {
             return self.failure(request, error);
         }
         if request.dry_run {
@@ -388,7 +962,8 @@ where
                 ProjectCommandError::new(ProjectErrorCode::InvalidRequest, "nothing to undo"),
             );
         };
-        if let Err(error) = self.authorize(&request.principal, change_set.capability()) {
+        if let Err(error) = self.authorize_history_change_set(&request.principal, change_set, true)
+        {
             return self.failure(request, error);
         }
         if request.dry_run {
@@ -408,7 +983,8 @@ where
                 ProjectCommandError::new(ProjectErrorCode::InvalidRequest, "nothing to redo"),
             );
         };
-        if let Err(error) = self.authorize(&request.principal, change_set.capability()) {
+        if let Err(error) = self.authorize_history_change_set(&request.principal, change_set, false)
+        {
             return self.failure(request, error);
         }
         if request.dry_run {
@@ -428,6 +1004,20 @@ where
     ) -> ProjectCommandResult {
         if let Err(error) = self.authorize(&request.principal, "project.checkpoint") {
             return self.failure(request, error);
+        }
+        for (asset, record) in &self.state.catalog.assets {
+            if record.current_revision.is_some()
+                && let Err(error) = self.authorize_requirement(
+                    &request.principal,
+                    &crate::AuthorizationRequirement::asset(
+                        &self.state.catalog,
+                        "asset.view",
+                        *asset,
+                    ),
+                )
+            {
+                return self.failure(request, error);
+            }
         }
         if request.dry_run {
             return self.validated(request);
@@ -457,16 +1047,8 @@ where
             },
         );
         candidate.catalog.updated_at = chrono::Utc::now();
-        if let Err(error) = commit_resource_state(
-            &self.storage,
-            self.revision,
-            next_revision,
-            &self.state,
-            &candidate,
-        )
-        .await
-        {
-            return self.failure(request, persistence_error(error.into()));
+        if let Err(error) = self.persist_candidate(next_revision, &candidate).await {
+            return self.failure(request, persistence_error(error));
         }
         self.state = candidate;
         self.ids = ids;
@@ -487,29 +1069,28 @@ where
         _history_move: bool,
     ) -> Result<(ProjectRevision, Vec<ProjectChange>, ProjectHistoryState), ProjectCommandError>
     {
+        self.ensure_change_epoch(&change_set).await?;
+        let new_objects = change_set.new_objects();
+        let external = change_set.external_inputs.clone();
         let next_revision = self.next_revision()?;
         let mut candidate_state = self.state.clone();
         let mut candidate_history = self.history.clone();
         candidate_history
             .execute(&mut candidate_state, change_set)
             .map_err(history_error)?;
+        candidate_state
+            .retain_published_history(&self.state)
+            .map_err(operation_error)?;
+        candidate_state.catalog.updated_at = chrono::Utc::now().max(self.state.catalog.updated_at);
         candidate_state.validate().map_err(operation_error)?;
-        if let Err(error) = commit_resource_state(
-            &self.storage,
-            self.revision,
+        self.persist_candidate_objects(
             next_revision,
-            &self.state,
             &candidate_state,
+            &new_objects,
+            external.as_deref(),
         )
         .await
-        {
-            self.recovery_required |= matches!(
-                error,
-                crate::ProjectCommitError::PublishIncomplete { .. }
-                    | crate::ProjectCommitError::RecoveryRequired { .. }
-            );
-            return Err(persistence_error(error.into()));
-        }
+        .map_err(persistence_error)?;
         self.state = candidate_state;
         self.history = candidate_history;
         self.ids = next_ids;
@@ -542,27 +1123,120 @@ where
                 },
             ));
         }
+        candidate_state
+            .retain_published_history(&self.state)
+            .map_err(operation_error)?;
+        candidate_state.catalog.updated_at = chrono::Utc::now().max(self.state.catalog.updated_at);
         candidate_state.validate().map_err(operation_error)?;
-        if let Err(error) = commit_resource_state(
-            &self.storage,
-            self.revision,
-            next_revision,
-            &self.state,
-            &candidate_state,
-        )
-        .await
-        {
-            self.recovery_required |= matches!(
-                error,
-                crate::ProjectCommitError::PublishIncomplete { .. }
-                    | crate::ProjectCommitError::RecoveryRequired { .. }
-            );
-            return Err(persistence_error(error.into()));
-        }
+        self.persist_candidate(next_revision, &candidate_state)
+            .await
+            .map_err(persistence_error)?;
         self.state = candidate_state;
         self.history = candidate_history;
         self.revision = next_revision;
         Ok((next_revision, changes, self.history_state()))
+    }
+
+    async fn persist_candidate(
+        &mut self,
+        revision: ProjectRevision,
+        candidate: &ProjectResourceState,
+    ) -> Result<(), ProjectResourceSessionError> {
+        self.persist_candidate_objects(revision, candidate, &Default::default(), None)
+            .await
+    }
+
+    async fn persist_candidate_objects(
+        &mut self,
+        next_revision: ProjectRevision,
+        candidate: &ProjectResourceState,
+        new_objects: &std::collections::BTreeMap<db::BlobId, Vec<u8>>,
+        external: Option<&crate::staging::ExternalPublicationInputs>,
+    ) -> Result<(), ProjectResourceSessionError> {
+        candidate.validate()?;
+        match commit_resource_state(
+            &self.storage,
+            self.revision,
+            next_revision,
+            &self.state,
+            candidate,
+            new_objects,
+            external,
+        )
+        .await
+        {
+            Ok(receipt) => {
+                self.last_publication = Some(receipt);
+                Ok(())
+            }
+            Err(error) => {
+                self.recovery_required |= matches!(
+                    error,
+                    crate::ProjectCommitError::PublishIncomplete { .. }
+                        | crate::ProjectCommitError::RecoveryRequired { .. }
+                );
+                Err(error.into())
+            }
+        }
+    }
+
+    async fn ensure_change_epoch(
+        &self,
+        change: &ProjectChangeSet,
+    ) -> Result<(), ProjectCommandError> {
+        let mut minimum = 2;
+        for operation in change.operations() {
+            if let crate::ProjectResourceOperation::SetWorkingCopy {
+                asset,
+                after: Some(_),
+                ..
+            } = operation
+            {
+                let kind = self
+                    .state
+                    .catalog
+                    .assets
+                    .get(asset)
+                    .map(|record| &record.kind)
+                    .or_else(|| {
+                        change
+                            .operations()
+                            .iter()
+                            .find_map(|operation| match operation {
+                                crate::ProjectResourceOperation::SetAsset {
+                                    id,
+                                    after: Some(record),
+                                    ..
+                                } if id == asset => Some(&record.kind),
+                                _ => None,
+                            })
+                    });
+                if let Some(adapter) = kind.and_then(|kind| {
+                    self.domain_adapters
+                        .iter()
+                        .find(|adapter| adapter.supports(kind))
+                }) {
+                    minimum = minimum.max(adapter.minimum_project_epoch());
+                }
+            }
+        }
+        if minimum > 2 {
+            let publisher = crate::publication::ProjectPublisher::new(
+                crate::staging::BorrowedStorage(&self.storage),
+            );
+            if publisher
+                .head()
+                .await
+                .map_err(|error| persistence_error(error.into()))?
+                .is_none_or(|head| head.schema_version < minimum)
+            {
+                return Err(ProjectCommandError::new(
+                    ProjectErrorCode::Unsupported,
+                    "prepare and apply a project domain migration before writing this author format",
+                ));
+            }
+        }
+        Ok(())
     }
 
     fn validate_request(&self, request: &ProjectCommandRequest) -> Result<(), ProjectCommandError> {
@@ -589,6 +1263,261 @@ where
             ));
         }
         Ok(())
+    }
+
+    async fn check_deleted_domain_references(
+        &self,
+        change: &ProjectChangeSet,
+    ) -> Result<(), ProjectCommandError> {
+        let deleted: std::collections::BTreeSet<_> = change
+            .operations()
+            .iter()
+            .filter_map(|operation| match operation {
+                crate::ProjectResourceOperation::SetAsset {
+                    id, after: None, ..
+                } => Some(*id),
+                _ => None,
+            })
+            .collect();
+        if deleted.is_empty() {
+            return Ok(());
+        }
+        let mut remaining = 256usize * 1024 * 1024;
+        // A legacy catalog may not yet have a domain dependency index. Do not trust absence
+        // of an edge as proof that deletion is safe. This internal check returns no source data.
+        for record in self
+            .state
+            .catalog
+            .assets
+            .values()
+            .filter(|asset| !deleted.contains(&asset.id))
+        {
+            let Some(adapter) = self
+                .domain_adapters
+                .iter()
+                .find(|adapter| adapter.supports(&record.kind))
+            else {
+                continue;
+            };
+            let changed_copy =
+                change
+                    .operations()
+                    .iter()
+                    .find_map(|operation| match operation {
+                        crate::ProjectResourceOperation::SetWorkingCopy {
+                            asset, after, ..
+                        } if *asset == record.id => Some(after.as_deref()),
+                        _ => None,
+                    });
+            let cached = changed_copy.unwrap_or_else(|| self.state.working_copies.get(&record.id));
+            let bytes = if let Some(copy) = cached {
+                copy.bytes.clone()
+            } else if let Some(revision) = record.current_revision {
+                let blob = self.state.catalog.revisions[&revision]
+                    .blobs
+                    .iter()
+                    .find(|blob| blob.role == "content")
+                    .ok_or_else(|| {
+                        ProjectCommandError::new(
+                            ProjectErrorCode::InvalidTarget,
+                            "domain baseline has no content",
+                        )
+                    })?;
+                if blob.len > remaining as u64 {
+                    return Err(ProjectCommandError::new(
+                        ProjectErrorCode::BudgetExceeded,
+                        "deletion dependency scan exceeds 256 MiB",
+                    ));
+                }
+                let hex = blob.blob.hex();
+                let bytes = crate::external_plan::read_optional(
+                    &self.storage,
+                    &format!(".cell/objects/{}/{hex}", &hex[..2]),
+                )
+                .await?
+                .ok_or_else(|| {
+                    ProjectCommandError::new(
+                        ProjectErrorCode::InvalidTarget,
+                        "domain baseline missing",
+                    )
+                })?;
+                if bytes.len() as u64 != blob.len || db::BlobId::for_bytes(&bytes) != blob.blob {
+                    return Err(ProjectCommandError::new(
+                        ProjectErrorCode::InvalidTarget,
+                        "domain baseline integrity mismatch",
+                    ));
+                }
+                bytes
+            } else {
+                continue;
+            };
+            remaining = remaining.checked_sub(bytes.len()).ok_or_else(|| {
+                ProjectCommandError::new(
+                    ProjectErrorCode::BudgetExceeded,
+                    "deletion dependency scan exceeds 256 MiB",
+                )
+            })?;
+            if adapter
+                .referenced_assets(&bytes)?
+                .iter()
+                .any(|reference| deleted.contains(&reference.asset))
+            {
+                return Err(ProjectCommandError::new(
+                    ProjectErrorCode::InvalidTarget,
+                    "deletion is blocked by an active domain reference",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn referenced_state(&self, change: &ProjectChangeSet, reverse: bool) -> ProjectResourceState {
+        let mut state = self.state.clone();
+        for operation in change.operations() {
+            if let crate::ProjectResourceOperation::SetAsset { id, before, after } = operation {
+                match if reverse { before } else { after } {
+                    Some(record) => {
+                        state.catalog.assets.insert(*id, *record.clone());
+                    }
+                    None => {
+                        state.catalog.assets.remove(id);
+                    }
+                }
+            }
+        }
+        state
+    }
+
+    fn check_reference_changes(
+        &self,
+        principal: &PrincipalContext,
+        change: &ProjectChangeSet,
+        reverse: bool,
+    ) -> Result<
+        Vec<(db::AssetId, String, std::collections::BTreeSet<db::AssetId>)>,
+        ProjectCommandError,
+    > {
+        let state = self.referenced_state(change, reverse);
+        let mut records = Vec::new();
+        for operation in change.operations() {
+            if let crate::ProjectResourceOperation::SetWorkingCopy {
+                asset,
+                before,
+                after,
+            } = operation
+            {
+                let Some(copy) = (if reverse { before } else { after }) else {
+                    continue;
+                };
+                let Some(record) = state.catalog.assets.get(asset) else {
+                    continue;
+                };
+                if let Some(adapter) = self
+                    .domain_adapters
+                    .iter()
+                    .find(|adapter| adapter.supports(&record.kind))
+                {
+                    let reads = crate::transaction::validate_domain_references(
+                        &state,
+                        principal,
+                        adapter.as_ref(),
+                        &copy.bytes,
+                    )?;
+                    records.push((*asset, format!("domain:{}", adapter.domain()), reads));
+                }
+            }
+        }
+        Ok(records)
+    }
+
+    fn complete_domain_dependencies(
+        &self,
+        principal: &PrincipalContext,
+        mut change: ProjectChangeSet,
+    ) -> Result<ProjectChangeSet, ProjectCommandError> {
+        let references = self.check_reference_changes(principal, &change, false)?;
+        let before = change
+            .operations()
+            .iter()
+            .rev()
+            .find_map(|operation| match operation {
+                crate::ProjectResourceOperation::SetDependencies { after, .. } => {
+                    Some(after.clone())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| self.state.catalog.dependencies.clone());
+        let mut after = before.clone();
+        let mut reads = std::collections::BTreeSet::new();
+        for (source, role, targets) in references {
+            after.retain(|edge| !(edge.source == source && edge.role == role));
+            after.extend(targets.iter().map(|target| db::DependencyEdge {
+                source,
+                target: *target,
+                pinned_revision: None,
+                role: role.clone(),
+            }));
+            reads.extend(targets);
+        }
+        if before != after {
+            change.append_operation(crate::ProjectResourceOperation::SetDependencies {
+                before,
+                after,
+            });
+        }
+        Ok(change.with_source_reads(&self.state.catalog, reads))
+    }
+
+    fn authorize_history_change_set(
+        &self,
+        principal: &PrincipalContext,
+        change_set: &ProjectChangeSet,
+        reverse: bool,
+    ) -> Result<(), ProjectCommandError> {
+        self.check_reference_changes(principal, change_set, reverse)?;
+        for requirement in change_set.requirements_for_history(&self.state.catalog, reverse) {
+            self.authorize_requirement(principal, &requirement)?;
+        }
+        Ok(())
+    }
+
+    fn authorize_change_set(
+        &self,
+        principal: &PrincipalContext,
+        change_set: &ProjectChangeSet,
+        reverse: bool,
+    ) -> Result<(), ProjectCommandError> {
+        self.check_reference_changes(principal, change_set, reverse)?;
+        for requirement in change_set.authorization_requirements(reverse) {
+            self.authorize_requirement(principal, requirement)?;
+        }
+        Ok(())
+    }
+    fn authorize_requirement(
+        &self,
+        principal: &PrincipalContext,
+        requirement: &crate::AuthorizationRequirement,
+    ) -> Result<(), ProjectCommandError> {
+        let decision = self
+            .state
+            .catalog
+            .policies
+            .authorize(AuthorizationRequest::new(
+                principal,
+                &requirement.capability,
+                &requirement.scope,
+            ));
+        if decision.is_allowed() {
+            Ok(())
+        } else {
+            Err(ProjectCommandError::new(
+                ProjectErrorCode::PermissionDenied,
+                format!(
+                    "permission denied for {} on {}",
+                    requirement.capability, requirement.scope
+                ),
+            ))
+        }
     }
 
     fn authorize(
@@ -694,10 +1623,6 @@ fn require_atomic_replace(
     }
 }
 
-fn resource_state_path() -> Result<VirtualPath, cell_storage::StorageError> {
-    VirtualPath::new(StorageScheme::Project, RESOURCE_STATE_PATH)
-}
-
 fn project_scope(project: db::ProjectId) -> Result<ScopePath, ProjectCommandError> {
     "project"
         .parse::<ScopePath>()
@@ -724,11 +1649,23 @@ fn operation_error(error: impl std::fmt::Display) -> ProjectCommandError {
 }
 
 fn persistence_error(error: ProjectResourceSessionError) -> ProjectCommandError {
-    ProjectCommandError::new(ProjectErrorCode::OperationFailed, error.to_string())
+    let code = match &error {
+        ProjectResourceSessionError::Commit(crate::ProjectCommitError::PreconditionConflict {
+            ..
+        }) => ProjectErrorCode::RevisionConflict,
+        ProjectResourceSessionError::Commit(
+            crate::ProjectCommitError::PublishIncomplete { .. }
+            | crate::ProjectCommitError::RecoveryRequired { .. },
+        ) => ProjectErrorCode::RecoveryRequired,
+        _ => ProjectErrorCode::OperationFailed,
+    };
+    ProjectCommandError::new(code, error.to_string())
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProjectResourceSessionError {
+    #[error(transparent)]
+    Command(#[from] ProjectCommandError),
     #[error(transparent)]
     Storage(#[from] cell_storage::StorageError),
     #[error(transparent)]

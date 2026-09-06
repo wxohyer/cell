@@ -1,0 +1,14 @@
+--- a/storage/src/desktop.rs
++++ b/storage/src/desktop.rs
+@@ -358,6 +358,11 @@
+     ) -> Result<(), StorageError> {
+         self.ensure_writable(source)?;
+         self.ensure_writable(destination)?;
++        if source == destination {
++            // An identity move must validate its source without deleting it.
++            self.read(source, context)?;
++            return Ok(());
++        }
+         self.copy(source, destination, context)?;
+         self.remove(source)
+     }

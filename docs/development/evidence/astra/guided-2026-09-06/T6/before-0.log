@@ -1,0 +1,27 @@
+   Compiling cell_storage v0.1.0 (/private/tmp/cell-astra-guided-20260906/checkout/storage)
+   Compiling eui_components v0.1.0 (/private/tmp/cell-astra-guided-20260906/checkout/eui_components)
+   Compiling db v0.1.0 (/private/tmp/cell-astra-guided-20260906/checkout/db)
+   Compiling cell_project v0.1.0 (/private/tmp/cell-astra-guided-20260906/checkout/project)
+   Compiling eui_project v0.1.0 (/private/tmp/cell-astra-guided-20260906/checkout/eui_project)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.14s
+     Running unittests src/lib.rs (target/debug/deps/eui_project-621436697f4817df)
+
+running 2 tests
+test harness::tests::readonly_projection_disables_mutation_and_keeps_asset_browsing ... FAILED
+test harness::tests::stale_destination_does_not_fall_back_to_project_root ... ok
+
+failures:
+
+---- harness::tests::readonly_projection_disables_mutation_and_keeps_asset_browsing stdout ----
+
+thread 'harness::tests::readonly_projection_disables_mutation_and_keeps_asset_browsing' panicked at eui_project/src/harness.rs:546:13:
+assertion failed: item.capabilities.select
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    harness::tests::readonly_projection_disables_mutation_and_keeps_asset_browsing
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.63s
+
+error: test failed, to rerun pass `-p eui_project --lib`

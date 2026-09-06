@@ -1,0 +1,23 @@
+{
+  "commands": [
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "cell_storage",
+        "--test",
+        "storage_contract"
+      ],
+      "exit": 0,
+      "seconds": 0.883,
+      "log": "after-0.log",
+      "sha256": "939cba7503bf9eb4cbabcf0aaf0a72d180fc1eab4d3e730dd2649b8ffbe8d593"
+    }
+  ],
+  "semantic_doc_check": null,
+  "unrelated_paths": [],
+  "child_cpu_seconds": 0.653,
+  "child_peak_rss_bytes": 154009600
+}

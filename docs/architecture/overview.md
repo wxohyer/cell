@@ -1,7 +1,7 @@
 # 系统架构概览
 
 > 更新日期：2026-09-03  
-> 当前基线：`wx` 分支。本文描述当前已经落入 Cargo Workspace 与源码的系统结构；
+> 本文描述当前已经落入 Cargo Workspace 与源码的系统结构；
 > 尚未完成的能力会明确标记为“部分实现”或“规划中”。精确依赖、API 和平台支持范围以
 > `Cargo.toml`、各 crate 源码及测试为最终事实来源。
 
@@ -125,8 +125,6 @@ flowchart TD
     Input --> Core
     Input --> Math
 
-    Blueprint --> Core
-    Math --> Core
     Perf --> Core
     Console --> Core
     Core --> Id
@@ -255,14 +253,16 @@ MyProject.cell/
 │   ├── Scenes/
 │   └── Assets/
 └── .cell/
-    ├── catalog.json
+    ├── HEAD.json
+    ├── catalog.json          # 受管格式版本屏障
+    ├── publication/
     ├── objects/
     ├── refs/
     ├── journal/
     └── migrations/
 ```
 
-核心身份和生命周期如下：
+受管发布与旧格式迁移见[状态格式 v2](project-state-format.md)。核心身份和生命周期如下：
 
 | 对象 | 含义 |
 | --- | --- |

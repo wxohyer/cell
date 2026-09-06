@@ -6,6 +6,9 @@
 组件、Prefab 实例、AssetId 引用和保存与 Explorer 共用同一历史；完整 Viewport 投影仍在后续产品
 阶段组合。
 
+项目树投影、会话打开、Explorer 操作和视图状态存储由
+[`eui_project`](../../eui_project/README.md) 统一适配；领域演示仍由本入口维护。
+
 ## 当前布局
 
 - Activity Bar 顶部只有“项目管理”；
@@ -44,6 +47,9 @@ CELL_PROJECT_PATH=/tmp/ExplorerDemo.cell cargo run -p cell_scene_workbench
 文件夹/资源、内联重命名、复制、二次确认删除和项目级 Undo/Redo；同一项目不能同时由三个独立
 进程写入。Explorer 展开/选择状态按 `ProjectId + app key` 写入 `user://`，可用
 `CELL_USER_DATA_PATH` 覆盖 Desktop 用户数据根。
+
+领域摘要与 Explorer 的 Undo/Redo、删除和刷新结果同步更新；文档读取优先使用当前工作副本，
+无工作副本时读取已保存正文，因此重开后可以继续执行领域工具栏操作。
 
 ## 验证
 

@@ -358,6 +358,12 @@ impl Storage for DesktopFsStorage {
     ) -> Result<(), StorageError> {
         self.ensure_writable(source)?;
         self.ensure_writable(destination)?;
+        if source == destination {
+            // Preserve source validation (including cancellation and budget), but
+            // never copy then remove the only file for an identity move.
+            self.read(source, context)?;
+            return Ok(());
+        }
         self.copy(source, destination, context)?;
         self.remove(source)
     }

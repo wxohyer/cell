@@ -1,0 +1,9 @@
+Window: "Cell Editor", App: CellMacReadonly.
+1 文件, Secondary Actions: Cancel, Pick
+	2 menu Secondary Actions: Cancel
+		3 创建项目, ID: fireMenuItemAction:
+		4 打开项目, ID: fireMenuItemAction:
+		5 (disabled) 保存项目, ID: fireMenuItemAction:
+		6 (disabled) 创建蓝图, ID: fireMenuItemAction:
+		7 (disabled) 创建 UI, ID: fireMenuItemAction:
+		8 (disabled) 创建场景, ID: fireMenuItemAction:

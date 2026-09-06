@@ -8,10 +8,15 @@ Session State / Content 联合发布和恢复，以及可注入的 HTTP Remote G
 
 - 依赖 `cell_id`、`cell_permission`、`cell_storage`、`cell_semantics` 和 `db`；
 - 不依赖 `eui`、`eui_components`、`eui_winit`、渲染、应用或具体领域实现；
-- 领域能力通过 `ProjectResourceAdapter` 和 `ProjectOperation` 注册；
+- 领域文档能力通过 `ProjectDomainAdapter` 注册；`ProjectResourceAdapter`/`ProjectOperation` 是更低层资源契约；
 - `db` 继续拥有 Catalog、Revision、Blob、Checkpoint 和可逆历史内核。
 
 ## 当前入口
+
+- [领域发现与准备命令](../docs/architecture/project-domain-discovery.md)：三个领域返回当前草稿、
+  参数 schema、Affordance 与绑定版本的分页；Desktop/Web/Remote 共用 query/prepare/apply 端口。
+  本地可信编辑器还可通过 `DesktopProjectSession::read_domain_document` 读取当前作者正文，
+  复用授权、恢复、Blob 完整性与预算检查；不会为了显示摘要创建工作副本。
 
 - `ProjectSessionPort` / `ProjectSessionHandle`：编辑器业务层唯一持有的高层会话边界；内部拆分
   Query、Command、Adapter Registry、External Change 四个子接口，具体 Desktop/Web/Remote
@@ -27,7 +32,7 @@ Session State / Content 联合发布和恢复，以及可注入的 HTTP Remote G
 - `HttpRemoteProjectGateway` / `RemoteProjectStoreProvider`：Desktop `ureq`、Web Fetch 的 REST v1
   客户端；支持 Bearer Token、列表、创建、打开、删除、命令、刷新和用户状态，并允许测试注入
   `RemoteHttpTransport`；未配置生产 Gateway 时不虚构联网能力；
-- `DesktopProjectSession::open`：校验 ProjectWorkspace 并只读取 Manifest/Catalog；
+- `DesktopProjectSession::open`：取得写租约后恢复/迁移，受管读取验证 Head、Catalog 与 Session；只读打开不进行恢复写入；
 - `DesktopProjectSessionRegistry`：同一进程中一个规范化工程路径只返回一个 Session Handle；
 - `WebProjectSessionRegistry`：使用独立的 `user://` IndexedDB 项目索引按逻辑 `ProjectId`
   创建、列举和重新打开浏览器项目，并在同一页面复用 Session Handle；项目 Session 使用
@@ -41,25 +46,34 @@ Session State / Content 联合发布和恢复，以及可注入的 HTTP Remote G
   debounce 和 flush；不同 key 独立推进。Native Provider panic 转为错误，下一次更新可重试；
 - `project_explorer_snapshot`：从 Manifest/Catalog 生成确定性、Content 扁平的只读投影。
 - `ProjectResourceSession`：执行 Create/Rename/Move/Duplicate/Delete/Restore/SetEntrypoint，
-  校验 expected Revision 与权限，并统一管理有预算的 Undo/Redo。
+  校验 expected Revision 与权限，并统一管理有预算的 Undo/Redo。`prepare` 为异步且无持久化副作用；
+  复制可按需读取保存基线，Scene 基线/草稿共享身份重映射。`prepare_command` 返回不可改写的审阅对象，
+  `apply_prepared` 消费其已分配身份和候选操作，重新核对 Head、状态、Adapter 注册及当前授权。
+  `dry_run` 仍是仅校验入口，不是后续提交令牌；要提交审阅的精确 Diff 应保留 PreparedProjectCommand。
 - `ProjectResourceState`：M4A 的隔离资源工作状态，保存显式目录、可恢复 tombstone 和入口映射；
   `project_explorer_snapshot_from_resource_state` 可投影包括空目录在内的树。
-- `ProjectCommitPlan` / `ProjectStaging`：把 `.cell/catalog.json`、Session State 和 Content
-  组成一次提交；Memory/Web 使用原子批量变更，Desktop 使用带 generation、before/after 与完成
-  标记的可恢复 journal。
+- `ProjectPublisher`：通过唯一 Head 发布不可变 Catalog/Session；Prepared 与 Applying 分离，
+  恢复验证父 Head 链，避免旧日志倒写新内容。`ProjectStaging` 保留为旧格式工具。
 - `ProjectDomainAdapter` / `ProjectWorkingCopy`：领域编辑器提供编码、Action 和提交校验，
   ProjectSession 统一提供权限、Revision、Diff、Undo/Redo 和保存发布；领域适配器不拥有第二套历史。
 - `DesktopProjectWatcher` / `WebProjectGenerationChannel`：Desktop 检测外部文件变化并区分 clean
   reload 与 dirty conflict；Web Session 使用 BroadcastChannel 传播最新 ProjectRevision，并在提交前拒绝
   已观察到新 generation 的陈旧写入。
+- Checkpoint、策略更新、普通命令及 Undo/Redo 共享发布失败隔离；有持久日志的未知结果阻止新写入。
+  提交候选调用 db 的重开不变量校验。外部 Content 通过[摘要绑定的接收计划](../docs/architecture/project-external-changes.md)
+  处理更新、新增、删除与 dirty 冲突；成功只确认本事务发布的路径，其他外改保留告警。
 - 多文件 Import、Explorer 批量 Move/Copy 与 Checkpoint 均保持单一 ChangeSet/独立生命周期。
 
 Desktop 第二个写入者会得到显式 Lease Busy；同进程只读 Session 不会被静默升级。
+`DesktopProjectStartup` 为正式编辑器与 Arena 统一解析启动环境：`CELL_PROJECT_PATH` 指定工程，
+`CELL_PROJECT_ACCESS=writable|read-only` 指定此次启动打开的访问模式，缺省为 `writable`。
+非法值（包括空值）会报告错误并阻止启动打开，不会退回可写；只读启动不抢占已有写租约。
+该契约仅适用于 Desktop 启动打开，不改变 Web 或之后的菜单打开行为。
 Desktop 创建在隐藏 staging 内初始化 Workspace、Catalog 并验证 reopen，然后一次发布到最终路径。
 macOS/Linux 使用不覆盖目标的原子 rename；发布前失败清理 staging，发布后打开失败仍保留有效项目。
-`ProjectResourceSession` 的状态位于 `project://.cell/session/resource-state.json`，提交时与
-`project://.cell/catalog.json` 进入同一 M4B 计划；调用方可在同一计划追加 Content 写入或删除。
-发布中断后 `recover` 幂等完成 Applying/Reverting，stage 损坏则显式返回 RecoveryRequired。
+`ProjectResourceSession` 使用[受管状态格式 v2](../docs/architecture/project-state-format.md)。
+旧固定 Catalog/Session 路径为版本屏障；删除保留退休身份与永久历史，Undo/Redo 发布新代次。
+旧格式迁移保留原始输入备份；超出迁移预算、数据歧义或未知外改时拒绝猜测覆盖。
 Web 使用浏览器 Web Locks API 持有 `ProjectId` 级非抢占写租约；另一个 Tab 默认得到显式 Busy，
 不静默覆盖。Web Locks 不可用时拒绝可写打开，不把 generation 通知冒充写租约。
 
@@ -85,3 +99,7 @@ CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
 ```bash
 cargo run -p cell_project --example create_project_fixture -- /tmp/ExplorerDemo.cell
 ```
+
+草稿引用、可恢复格式升级、完成日志归档和只读对象保留报告见
+[状态格式](../docs/architecture/project-state-format.md)。`retention_report` 示例只生成诊断，
+不会删除对象；会话方法额外包含当前内存 Undo/Redo 根。

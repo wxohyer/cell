@@ -9,9 +9,10 @@ mod project_adapter;
 mod semantics;
 
 pub use model::{
-    BlueprintConnection, BlueprintEditor, BlueprintNode, CanvasView, CompileError,
-    CompiledBlueprint, ConnectionError, NodeCategory, NodeId, NodeProperty, NodeTemplate,
-    PinDefinition, PinDirection, PinType, PrintStringColor, PrintStringProperty, RunState,
+    BlueprintConnection, BlueprintEditor, BlueprintNode, BlueprintNodeId, BlueprintPinId,
+    CanvasView, CompileError, CompiledBlueprint, ConnectionError, NodeCategory, NodeId,
+    NodeProperty, NodeTemplate, PinDefinition, PinDirection, PinType, PrintStringColor,
+    PrintStringProperty, RunState,
 };
 pub use project_adapter::BlueprintProjectAdapter;
 pub use semantics::{

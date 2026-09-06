@@ -1,0 +1,13 @@
+{
+  "persistent_file_count": 147,
+  "unchanged": false,
+  "changed_paths": [
+    ".cell/journal/lease-heartbeats/01a0742d-319e-7e61-8d17-a9665cb223d9.json"
+  ],
+  "excluded": [
+    "session.lock heartbeat",
+    "session.reclaim-* lease ownership marker"
+  ],
+  "writer_pid": 35316,
+  "reader_pid": 35343
+}

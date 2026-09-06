@@ -31,7 +31,9 @@ cell_editor
 - 生产地址必须使用 HTTPS；仅 `localhost`、`127.0.0.1`、`::1` 允许 HTTP；
 - Bearer Token 只保存在 `HttpRemoteProjectConfig`/Transport，不进入 ProjectCommand、日志或
   Project Snapshot；
-- Native 使用全局请求超时，Web 使用 AbortController 执行同一超时配置；超时映射为 Offline；
+- Native 使用涵盖正文的全局请求超时；Web 的 AbortController 生命周期覆盖 Fetch 和正文流读取，Future 丢弃时取消并清理计时器；超时映射为 Offline；
+- 默认请求正文上限 2 MiB、响应 8 MiB，可通过 with_body_limits 设置；Web 逐块检查后再累积正文，Native 使用受限读取；
+- Native 当前为后台线程中的阻塞调用，丢弃 Future 不能中断已经开始的阻塞读取；依靠全局超时退出。未知结果的写请求不自动重试；
 - Web 服务端必须配置允许应用 Origin、`Authorization`/`Content-Type` Header 和所需方法的 CORS；
 - 路径参数按 UTF-8 百分号编码，远程 ID 不能直接拼接成文件路径；
 - 客户端请求携带 `schema_version`，不支持的版本必须显式返回 Unsupported；

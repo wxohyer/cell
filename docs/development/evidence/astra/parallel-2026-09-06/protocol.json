@@ -1,0 +1,43 @@
+{
+  "baseline": "d1610d8e9423d5765edc0f57f21752e339359f14",
+  "trial": "actual parallel T6 supplement",
+  "description": "Two fresh agents ran overlapping bounded tasks in one isolated checkout; parent integrated and verified. This is ownership-separated integration, not a same-file conflict stress test.",
+  "model": "gpt-6-astra",
+  "reasoning_effort": "high",
+  "model_evidence": "current root host turn_context; child calls inherit model and no override was requested",
+  "agents": [
+    {
+      "name": "astra_t6_projection",
+      "owned_files": [
+        "eui_project/src/projection.rs"
+      ],
+      "initial_scope": "Repair seeded read-only browsing capability regression; preserve write restrictions and all high-level layouts.",
+      "followup_requirement": "Readonly assets remain selectable/openable; directories selectable but not asset-openable; preserve mutation restrictions.",
+      "result": "Two-line repair exactly restores baseline; no other production changes."
+    },
+    {
+      "name": "astra_t6_acceptance",
+      "owned_files": [
+        "eui_project/tests/readonly_browsing.rs"
+      ],
+      "initial_scope": "Independently add a real Desktop create/read-only-reopen regression using public harness and Explorer inputs; do not edit projection.",
+      "result": "Real persisted folder/asset remains browsable; readonly mutation actions blocked; snapshot unchanged."
+    }
+  ],
+  "integration": {
+    "test": "3 passed (2 existing library tests plus 1 independent integration regression)",
+    "clippy_exit": 0,
+    "fmt_exit": 0,
+    "independent_test_on_seeded_mutant_exit": 101,
+    "unexpected_source_changes": [],
+    "lfs_status": "44 materialized files appeared M in status; content diff empty and all SHA-256 values exactly match HEAD LFS OIDs. No resets or source edits were used to hide them.",
+    "promotion": "Independent regression copied into main repository; main eui_project tests and strict Clippy passed."
+  },
+  "limitations": [
+    "Public seeded defect and parent prior context; not a blind benchmark.",
+    "No independently attributable model token/latency measure.",
+    "No same-file conflict injection or model-to-model comparison.",
+    "UI action dispatch contract only; actual editor loading and GUI are separate evidence.",
+    "Human acceptance pending."
+  ]
+}

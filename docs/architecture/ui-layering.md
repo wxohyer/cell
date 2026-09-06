@@ -9,6 +9,11 @@ flowchart LR
     Components["eui_components<br/>应用级组合控件"]
     Apps["app/* 与 arena/*<br/>业务状态与组合根"]
 
+    ProjectUi["eui_project<br/>项目到 UI 适配"]
+    Project["cell_project<br/>项目服务与任务调度"]
+    Apps --> ProjectUi
+    ProjectUi --> Components
+    ProjectUi --> Project
     Apps --> Components
     Components --> EUI
 ```
@@ -66,6 +71,13 @@ Drop Zone、树分割和 Group sash。
 View 复制和 Floating Window 是跨层操作：ViewGrid 生成带稳定 View/Group key 的
 `ViewTransferRequest`；应用负责提供复制内容，窗口宿主负责创建平台窗口。只有外部操作成功
 后才通过 `complete_copy` 或 `detach_view` 提交，避免组合控件依赖文档克隆或 winit 生命周期。
+
+## eui_project
+
+[eui_project](../../eui_project/README.md) 统一四个入口的 Explorer 投影，按只读状态生成能力，
+不把项目依赖引入基础 Widget。三个 Arena 共用 Desktop 集成宿主、用户目录提供器和视图状态
+编解码；各自保留领域工具栏和布局。正式应用继续采用异步 Controller，复用
+`cell_project::task_host::ProjectTaskHost`，不使用同步验证宿主作为生产调度器。
 
 ## app 与 arena
 

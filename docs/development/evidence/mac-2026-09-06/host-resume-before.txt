@@ -1,0 +1,39 @@
+   Compiling naga v29.0.4
+   Compiling ahash v0.8.12
+   Compiling winit v0.30.13
+   Compiling keyboard-types v0.7.0
+   Compiling hashbrown v0.14.5
+   Compiling muda v0.19.3
+   Compiling fontdue v0.8.0
+   Compiling input v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/input)
+   Compiling eui v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/eui)
+   Compiling wgpu-naga-bridge v29.0.4
+   Compiling wgpu-hal v29.0.4
+   Compiling wgpu-core-deps-apple v29.0.4
+   Compiling wgpu-core v29.0.4
+   Compiling wgpu v29.0.4
+   Compiling render v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/render)
+   Compiling eui_winit v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/eui_winit)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 12.75s
+     Running unittests src/lib.rs (target/debug/deps/eui_winit-21da230c221e3f50)
+
+running 1 test
+test tests::idle_dirty_host_requests_one_frame_after_last_pause_reason_clears ... FAILED
+
+failures:
+
+---- tests::idle_dirty_host_requests_one_frame_after_last_pause_reason_clears stdout ----
+
+thread 'tests::idle_dirty_host_requests_one_frame_after_last_pause_reason_clears' panicked at eui_winit/src/lib.rs:1671:13:
+assertion `left == right` failed: Dirty mode cannot rely on a timed wakeup
+  left: 0
+ right: 1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    tests::idle_dirty_host_requests_one_frame_after_last_pause_reason_clears
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p eui_winit --lib`

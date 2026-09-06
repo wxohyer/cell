@@ -28,6 +28,7 @@
 ## 公共入口
 
 - `ResourceRepository` / `ResourceCatalog`
+- `validate_catalog`：供加载与上层事务候选共同使用的只读不变量校验
 - `ProjectWorkspace` / `ProjectLayout` / `ProjectManifest` / `ProjectContainerKind`
 - `ProjectId` / `AssetId` / `AssetRevisionId` / `BlobId`
 - `AssetRecord` / `AssetRevision` / `ProjectCheckpoint`

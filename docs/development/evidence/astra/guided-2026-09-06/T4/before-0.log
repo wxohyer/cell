@@ -1,0 +1,34 @@
+   Compiling libc v0.2.189
+   Compiling bitflags v2.13.1
+   Compiling syn v3.0.5
+   Compiling thiserror-impl v2.0.20
+   Compiling errno v0.3.14
+   Compiling getrandom v0.4.3
+   Compiling getrandom v0.3.4
+   Compiling rustix v1.1.4
+   Compiling thiserror v2.0.20
+   Compiling tempfile v3.27.0
+   Compiling cell_storage v0.1.0 (/private/tmp/cell-astra-guided-20260906/checkout/storage)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.92s
+     Running tests/storage_contract.rs (target/debug/deps/storage_contract-a02e1de480009dbe)
+
+running 3 tests
+test memory_backend_matches_the_shared_contract ... ok
+test memory_backend_supports_concurrent_reads ... ok
+test desktop_backend_matches_the_shared_contract ... FAILED
+
+failures:
+
+---- desktop_backend_matches_the_shared_contract stdout ----
+
+thread 'desktop_backend_matches_the_shared_contract' panicked at storage/tests/storage_contract.rs:27:48:
+called `Result::unwrap()` on an `Err` value: NotFound(VirtualPath { scheme: Project, path: "contract/source.bin" })
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    desktop_backend_matches_the_shared_contract
+
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+error: test failed, to rerun pass `-p cell_storage --test storage_contract`

@@ -1,4 +1,3 @@
-use gldf_rs::gldf::ColorInformation;
 use gltf::json::Value as JsonValue;
 use gltf::texture::Info as TextureInfo;
 use math::{Vec3, Vec4};
@@ -73,6 +72,14 @@ impl Default for StandardMaterial {
             textures: StandardMaterialTextures::default(),
         }
     }
+}
+
+/// Lighting importers convert their format-specific fields at the application boundary.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LightColor {
+    Xyz([f32; 3]),
+    Chromaticity { x: f32, y: f32 },
+    Temperature(f32),
 }
 
 impl StandardMaterial {
@@ -155,24 +162,17 @@ impl StandardMaterial {
         result
     }
 
-    pub fn from_gldf_color(color: &ColorInformation) -> Self {
-        let mut material = Self::default();
-
-        if let Some(cie) = &color.cie1931_color_appearance {
-            if let (Some(x), Some(y), Some(z)) = (cie.x, cie.y, cie.z) {
-                let rgb = xyz_to_linear_rgb(x as f32, y as f32, z as f32);
-                material.base_color = Vec4::new(rgb.x, rgb.y, rgb.z, 1.0);
-                material.emissive = rgb;
-            }
-        } else if let Some(chroma) = &color.rated_chromacity_coordinate_values {
-            let rgb = xy_to_linear_rgb(chroma.x as f32, chroma.y as f32, 1.0);
-            material.base_color = Vec4::new(rgb.x, rgb.y, rgb.z, 1.0);
-            material.emissive = rgb;
-        } else if let Some(temp) = color.correlated_color_temperature {
-            let rgb = color_temperature_to_rgb(temp as f32);
-            material.base_color = Vec4::new(rgb.x, rgb.y, rgb.z, 1.0);
-            material.emissive = rgb;
-        }
+    pub fn from_light_color(color: LightColor) -> Self {
+        let rgb = match color {
+            LightColor::Xyz([x, y, z]) => xyz_to_linear_rgb(x, y, z),
+            LightColor::Chromaticity { x, y } => xy_to_linear_rgb(x, y, 1.0),
+            LightColor::Temperature(kelvin) => color_temperature_to_rgb(kelvin),
+        };
+        let mut material = Self {
+            base_color: Vec4::new(rgb.x, rgb.y, rgb.z, 1.0),
+            emissive: rgb,
+            ..Self::default()
+        };
 
         material.double_sided = true;
         material.transmission = 1.0;

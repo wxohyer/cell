@@ -15,7 +15,10 @@
 
 `ControlService` 是每个应用运行实例拥有的服务，不是全局单例。注册表和请求执行位于
 应用更新线程；其它线程或远程适配器通过 `ControlHandle` 提交请求，宿主在安全点调用
-`process_pending`。
+`process_pending`。队列默认最多 256 条/1 MiB，单请求最多 16 KiB；满载时 `submit`
+立即返回 `QueueFull`。`submit_cancellable` 支持执行前取消，每次安全点默认处理最多
+64 条/2 ms，也可使用 `process_pending_with_budget`。同步命令一旦开始不会被抢占，
+处理器仍须及时返回。
 
 ```rust
 use cell_core::control::{
@@ -60,6 +63,10 @@ assert_eq!(saved.message, "render.vsync committed to User layer");
 
 远程请求默认关闭。即使宿主启用远程请求，每个变量或命令仍需显式设置
 `EntryFlags::allow_remote()`，并继续接受调用者权限检查。
+
+对外 `ControlPayload` 使用 `ControlVariableView` / `ControlEntryView`，敏感变量的当前值、
+默认值、来源层和约束值均不可从响应 DTO 取出；相关错误、历史与变量变更事件也脱敏。
+`registry()` 和设置导入/导出仍是可信宿主接口，不应直接序列化到 Console 或网络。
 
 ## 权限演进
 

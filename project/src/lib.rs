@@ -1,30 +1,40 @@
 //! UI-neutral project session contracts.
 //!
-//! M1 intentionally contains no filesystem opening, write lease, EUI, or domain implementation.
+//! Desktop/Web adapters compose storage, leases, recovery and registered domain implementations.
 
 mod adapter;
 mod change_set;
 mod command;
+#[cfg(not(target_arch = "wasm32"))]
+mod desktop_startup;
 mod diff;
 mod domain;
+mod domain_migration;
+mod domain_query;
 mod error;
 mod explorer_projection;
 #[cfg(not(target_arch = "wasm32"))]
 mod external;
+mod external_plan;
 mod history;
 mod host;
 mod identity;
 #[cfg(not(target_arch = "wasm32"))]
 mod lease;
+mod managed;
 #[cfg(not(target_arch = "wasm32"))]
 mod open;
+mod prepared;
+pub mod publication;
 #[cfg(not(target_arch = "wasm32"))]
 mod registry;
 mod remote_http;
 mod resource_operation;
+pub mod retention;
 mod revision;
 mod session;
 mod session_port;
+mod session_refs;
 mod snapshot;
 mod staging;
 mod store;
@@ -34,6 +44,8 @@ mod user_state_writer;
 mod web_external;
 #[cfg(target_arch = "wasm32")]
 mod web_lease;
+#[cfg(target_arch = "wasm32")]
+mod web_resource_cell;
 #[cfg(target_arch = "wasm32")]
 mod web_session;
 
@@ -45,8 +57,17 @@ pub use command::{
     ProjectCommand, ProjectCommandId, ProjectCommandRequest, ProjectCommandResult,
     ProjectCommandStatus, ProjectImportFile,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use desktop_startup::{DesktopProjectStartup, DesktopProjectStartupError};
 pub use diff::{ProjectChange, ProjectDiff};
-pub use domain::{ProjectDomainAdapter, ProjectDomainApplyResult};
+pub use domain::{
+    ProjectDomainAdapter, ProjectDomainApplyResult, ProjectDomainAssetReference,
+    ProjectDomainMigration,
+};
+pub use domain_query::{
+    DOMAIN_QUERY_MAX_BYTES, ProjectDomainOperation, ProjectDomainQuery, ProjectDomainSchema,
+    ProjectDomainView, domain_operation, domain_parameter, validate_domain_request,
+};
 pub use error::{ProjectCommandError, ProjectDiagnostic, ProjectErrorCode};
 pub use explorer_projection::{
     ProjectBrowserQueryError, ProjectExplorerSnapshot, project_browser_snapshot,
@@ -65,11 +86,12 @@ pub use open::{DesktopProjectCommandError, DesktopProjectOpenError, DesktopProje
 pub use registry::DesktopProjectSessionRegistry;
 pub use remote_http::{
     HttpRemoteProjectConfig, HttpRemoteProjectGateway, REMOTE_PROJECT_API_VERSION,
-    RemoteCommandRequest, RemoteCommandResponse, RemoteCreateProjectRequest, RemoteEmptyRequest,
-    RemoteEmptyResponse, RemoteHttpMethod, RemoteHttpRequest, RemoteHttpResponse,
-    RemoteHttpTransport, RemoteHttpTransportHandle, RemoteOpenSessionRequest,
-    RemoteOpenSessionResponse, RemoteProjectListResponse, RemoteProjectSummary, RemoteSessionState,
-    RemoteStateResponse, RemoteUserStateRequest, RemoteUserStateResponse,
+    RemoteApplyPreparedRequest, RemoteCommandRequest, RemoteCommandResponse,
+    RemoteCreateProjectRequest, RemoteEmptyRequest, RemoteEmptyResponse, RemoteHttpMethod,
+    RemoteHttpRequest, RemoteHttpResponse, RemoteHttpTransport, RemoteHttpTransportHandle,
+    RemoteOpenSessionRequest, RemoteOpenSessionResponse, RemotePrepareCommandRequest,
+    RemotePrepareCommandResponse, RemoteProjectListResponse, RemoteProjectSummary,
+    RemoteSessionState, RemoteStateResponse, RemoteUserStateRequest, RemoteUserStateResponse,
     http_remote_gateway_handle,
 };
 pub use resource_operation::{
@@ -122,3 +144,23 @@ pub use web_session::{
 
 /// Serialized protocol version for project command/snapshot/diff contracts.
 pub const PROJECT_SESSION_SCHEMA_VERSION: u32 = 1;
+
+#[cfg(test)]
+mod test_support;
+
+mod copy;
+
+mod authorization;
+pub use authorization::AuthorizationRequirement;
+
+pub use staging::ProjectPublicationReceipt;
+
+pub use external_plan::{
+    ExternalChangeEntry, ExternalChangeKind, ExternalChangePlan, ExternalChangeResolution,
+};
+
+pub use prepared::{PreparedProjectCommand, ProjectCommandPreview, ProjectPreparedCommand};
+
+pub use domain_migration::{DomainMigrationEntry, ProjectDomainMigrationPlan};
+
+pub mod task_host;

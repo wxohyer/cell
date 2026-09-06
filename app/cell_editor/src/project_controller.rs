@@ -1,18 +1,18 @@
 use eui_components::{
-    ProjectBrowserEntryRef, ProjectBrowserState, ProjectExplorerAction,
-    ProjectExplorerCapabilities, ProjectExplorerItem, ProjectExplorerItemKind,
-    ProjectExplorerItemState, ProjectExplorerModel, ProjectExplorerState,
+    ProjectBrowserEntryRef, ProjectBrowserState, ProjectExplorerAction, ProjectExplorerModel,
+    ProjectExplorerState,
 };
+use eui_project::{entry_key, explorer_model};
 
 #[cfg(not(target_arch = "wasm32"))]
-use cell_project::DesktopProjectStoreProvider;
+use cell_project::{DesktopProjectStartup, DesktopProjectStoreProvider};
 use cell_project::{
     ProjectAccessMode, ProjectCommand, ProjectCommandStatus, ProjectCreateRequest,
-    ProjectEntryKind, ProjectEntryRef, ProjectEntrySnapshot, ProjectEntryState, ProjectErrorCode,
-    ProjectExplorerSnapshot, ProjectHistoryState, ProjectImportFile, ProjectLocator,
-    ProjectSessionErrorCode, ProjectSessionExternalState, ProjectSessionHandle, ProjectSessionPort,
-    ProjectSessionPortError, ProjectStoreError, ProjectStoreErrorCode, ProjectStoreProviderHandle,
-    ProjectStoreRecord, ProjectUserStateKey, ProjectUserStateWriter,
+    ProjectEntryKind, ProjectEntryRef, ProjectEntrySnapshot, ProjectErrorCode,
+    ProjectExplorerSnapshot, ProjectImportFile, ProjectLocator, ProjectSessionErrorCode,
+    ProjectSessionExternalState, ProjectSessionHandle, ProjectSessionPort, ProjectSessionPortError,
+    ProjectStoreError, ProjectStoreErrorCode, ProjectStoreProviderHandle, ProjectStoreRecord,
+    ProjectUserStateKey, ProjectUserStateWriter,
 };
 #[cfg(target_arch = "wasm32")]
 use cell_project::{WebProjectStoreProvider, web_provider_handle};
@@ -22,7 +22,7 @@ use std::{collections::VecDeque, sync::Arc, time::Duration};
 
 use crate::command::ProjectSelection;
 use crate::editor_registry::{EditorKind, EditorRegistry};
-use crate::project_task_host::{ProjectTaskDispatch, ProjectTaskHost};
+use cell_project::task_host::{ProjectTaskDispatch, ProjectTaskHost};
 
 const PROJECT_BROWSER_VIEW_STATE_KEY: &str = "project-browser-view-v2";
 const PROJECT_BROWSER_VIEW_STATE_SCHEMA_VERSION: u32 = 1;
@@ -166,9 +166,7 @@ impl ProjectController {
                 clipboard: None,
                 clipboard_generation: 0,
             };
-            if let Ok(path) = std::env::var("CELL_PROJECT_PATH") {
-                let _ = controller.open_project(ProjectSelection::NativePath(path));
-            }
+            let _ = controller.apply_startup(DesktopProjectStartup::from_environment());
             controller
         }
         #[cfg(target_arch = "wasm32")]
@@ -309,6 +307,7 @@ impl ProjectController {
             "editor-blueprint" => EditorKind::Blueprint,
             "editor-ui" => EditorKind::Ui,
             "editor-scene" => EditorKind::Scene,
+            "editor-prefab" => EditorKind::Prefab,
             _ => return outcome(format!("未知编辑器命令 {command}")),
         };
         outcome(self.active_editor_status())
@@ -374,6 +373,23 @@ impl ProjectController {
                 return outcome("Web 项目打开需要逻辑 ProjectId");
             };
             self.begin_web_open(project)
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_startup(
+        &mut self,
+        startup: Result<DesktopProjectStartup, cell_project::DesktopProjectStartupError>,
+    ) -> Option<ProjectControllerOutcome> {
+        match startup {
+            Ok(startup) => startup.path.map(|path| {
+                self.open_project_path_with_access(&path, "打开项目", startup.access_mode)
+            }),
+            Err(error) => {
+                self.model.state = ProjectExplorerState::Error;
+                self.model.message = error.to_string();
+                None
+            }
         }
     }
 
@@ -1499,22 +1515,32 @@ fn browser_entry(source_id: &str, entry_key: impl Into<String>) -> ProjectBrowse
 }
 
 fn register_session_adapters(session: &dyn ProjectSessionPort) -> Result<(), String> {
-    if session.access_mode().map_err(|error| error.to_string())? == ProjectAccessMode::ReadOnly {
-        return Ok(());
-    }
-    if session
-        .registered_domain_adapter_count()
-        .map_err(|error| error.to_string())?
-        == 3
-    {
-        return Ok(());
-    }
-    for result in [
-        session.register_domain_adapter(Arc::new(editor::BlueprintProjectAdapter::new())),
-        session.register_domain_adapter(Arc::new(ui_editor::UiProjectAdapter::new())),
-        session.register_domain_adapter(Arc::new(scene_editor::SceneProjectAdapter::new())),
-    ] {
-        result.map_err(|error| error.to_string())?;
+    let registered = match session.registered_domain_names() {
+        Ok(names) => names,
+        Err(error)
+            if error.code() == ProjectSessionErrorCode::Unsupported
+                && session.access_mode().map_err(|e| e.to_string())?
+                    == ProjectAccessMode::ReadOnly =>
+        {
+            return Ok(());
+        }
+        Err(error) => return Err(error.to_string()),
+    };
+    let adapters: Vec<Arc<dyn cell_project::ProjectDomainAdapter>> = vec![
+        Arc::new(editor::BlueprintProjectAdapter::new()),
+        Arc::new(ui_editor::UiProjectAdapter::new()),
+        Arc::new(scene_editor::SceneProjectAdapter::new()),
+        Arc::new(scene_editor::PrefabProjectAdapter::new()),
+    ];
+    for adapter in adapters {
+        if !registered
+            .iter()
+            .any(|name| name == adapter.domain().as_str())
+        {
+            session
+                .register_domain_adapter(adapter)
+                .map_err(|error| error.to_string())?;
+        }
     }
     Ok(())
 }
@@ -1568,121 +1594,6 @@ fn model_from_project_snapshot(
     Ok(model)
 }
 
-fn explorer_model(
-    snapshot: &ProjectExplorerSnapshot,
-    history: ProjectHistoryState,
-) -> ProjectExplorerModel {
-    ProjectExplorerModel {
-        generation: snapshot.generation,
-        state: ProjectExplorerState::Ready,
-        title: "EXPLORER".into(),
-        message: String::new(),
-        can_undo: history.can_undo,
-        can_redo: history.can_redo,
-        items: snapshot
-            .entries
-            .iter()
-            .map(|entry| {
-                let root = matches!(entry.kind, ProjectEntryKind::ProjectRoot);
-                let folder = matches!(entry.kind, ProjectEntryKind::Folder);
-                let asset = matches!(entry.kind, ProjectEntryKind::Asset { .. });
-                let writable = entry.state != ProjectEntryState::ReadOnly;
-                ProjectExplorerItem {
-                    key: entry_key(&entry.key),
-                    parent_key: entry.parent.as_ref().map(entry_key),
-                    label: entry.display_name.clone(),
-                    secondary: secondary_label(&entry.kind).map(str::to_owned),
-                    tooltip: entry
-                        .relative_path
-                        .as_ref()
-                        .map(|path| path.as_str().to_owned()),
-                    kind: item_kind(&entry.kind),
-                    state: item_state(entry.state),
-                    capabilities: ProjectExplorerCapabilities {
-                        select: true,
-                        open: asset,
-                        context_menu: true,
-                        create: writable && (root || folder),
-                        rename: writable && (folder || asset),
-                        duplicate: writable && asset,
-                        delete: writable && (folder || asset),
-                    },
-                }
-            })
-            .collect(),
-    }
-}
-
-fn entry_key(entry: &ProjectEntryRef) -> String {
-    match entry {
-        ProjectEntryRef::Project { id } => id.to_string(),
-        ProjectEntryRef::Folder { path } => format!("folder:{}", path.as_str()),
-        ProjectEntryRef::Asset { id } => id.to_string(),
-    }
-}
-
-fn item_kind(kind: &ProjectEntryKind) -> ProjectExplorerItemKind {
-    match kind {
-        ProjectEntryKind::ProjectRoot => ProjectExplorerItemKind::ProjectRoot,
-        ProjectEntryKind::Folder => ProjectExplorerItemKind::Folder,
-        ProjectEntryKind::Loading => ProjectExplorerItemKind::Loading,
-        ProjectEntryKind::Error => ProjectExplorerItemKind::Error,
-        ProjectEntryKind::Asset { asset_kind } => match asset_kind {
-            AssetKind::Document => ProjectExplorerItemKind::Document,
-            AssetKind::Blueprint => ProjectExplorerItemKind::Blueprint,
-            AssetKind::Scene => ProjectExplorerItemKind::Scene,
-            AssetKind::Prefab => ProjectExplorerItemKind::Prefab,
-            AssetKind::Model => ProjectExplorerItemKind::Model,
-            AssetKind::Material => ProjectExplorerItemKind::Material,
-            AssetKind::Texture => ProjectExplorerItemKind::Texture,
-            AssetKind::Animation => ProjectExplorerItemKind::Animation,
-            AssetKind::Audio => ProjectExplorerItemKind::Audio,
-            AssetKind::Font => ProjectExplorerItemKind::Font,
-            AssetKind::Image => ProjectExplorerItemKind::Image,
-            AssetKind::Presentation => ProjectExplorerItemKind::Document,
-            AssetKind::Binary => ProjectExplorerItemKind::Binary,
-            AssetKind::Custom(value) if value == "ui" => ProjectExplorerItemKind::UiDocument,
-            AssetKind::Custom(value) if value == "code" => ProjectExplorerItemKind::Code,
-            AssetKind::Custom(value) => ProjectExplorerItemKind::Custom(value.clone()),
-        },
-    }
-}
-
-fn secondary_label(kind: &ProjectEntryKind) -> Option<&'static str> {
-    match kind {
-        ProjectEntryKind::Asset { asset_kind } => Some(match asset_kind {
-            AssetKind::Document => "Document",
-            AssetKind::Blueprint => "Blueprint",
-            AssetKind::Scene => "Scene",
-            AssetKind::Prefab => "Prefab",
-            AssetKind::Model => "Model",
-            AssetKind::Material => "Material",
-            AssetKind::Texture => "Texture",
-            AssetKind::Animation => "Animation",
-            AssetKind::Audio => "Audio",
-            AssetKind::Font => "Font",
-            AssetKind::Image => "Image",
-            AssetKind::Presentation => "Presentation",
-            AssetKind::Binary => "Binary",
-            AssetKind::Custom(_) => "Custom",
-        }),
-        _ => None,
-    }
-}
-
-fn item_state(state: ProjectEntryState) -> ProjectExplorerItemState {
-    match state {
-        ProjectEntryState::Clean => ProjectExplorerItemState::Clean,
-        ProjectEntryState::Dirty => ProjectExplorerItemState::Dirty,
-        ProjectEntryState::ReadOnly => ProjectExplorerItemState::ReadOnly,
-        ProjectEntryState::Missing => ProjectExplorerItemState::Missing,
-        ProjectEntryState::Conflict => ProjectExplorerItemState::Conflict,
-        ProjectEntryState::Generated => ProjectExplorerItemState::Generated,
-        ProjectEntryState::Loading => ProjectExplorerItemState::Loading,
-        ProjectEntryState::Error => ProjectExplorerItemState::Error,
-    }
-}
-
 #[derive(Serialize, Deserialize)]
 struct StoredProjectBrowserViewState {
     schema_version: u32,
@@ -1705,6 +1616,7 @@ fn decode_browser_state(bytes: &[u8]) -> Option<ProjectBrowserState> {
 mod tests {
     use super::*;
     use cell_project::{ProjectStoreCapabilities, ProjectStoreFuture, ProjectStoreProvider};
+    use eui_components::{ProjectExplorerItem, ProjectExplorerItemKind};
 
     struct FailingUserStateProvider;
 
@@ -1976,14 +1888,15 @@ mod tests {
     }
 
     #[test]
-    fn read_only_session_opens_without_writable_adapter_registration() {
+    fn startup_read_only_session_opens_without_writable_adapter_registration() {
         let (temporary, owner) = controller_fixture("ReadOnly");
         let mut reader = ProjectController::new();
-        let initial = reader.open_project_path_with_access(
-            &temporary.path().join("ReadOnly.cell"),
-            "只读打开",
-            ProjectAccessMode::ReadOnly,
-        );
+        let initial = reader
+            .apply_startup(DesktopProjectStartup::parse(
+                Some(temporary.path().join("ReadOnly.cell").as_os_str()),
+                Some(std::ffi::OsStr::new("read-only")),
+            ))
+            .unwrap();
         let completed = complete_task(&mut reader, initial);
         assert!(completed.error_code.is_none(), "{}", completed.status);
         assert_eq!(reader.model.state, ProjectExplorerState::ReadOnly);
@@ -2002,6 +1915,24 @@ mod tests {
         .unwrap_err();
         assert_eq!(result.code(), ProjectSessionErrorCode::ReadOnly);
         drop(owner);
+    }
+
+    #[test]
+    fn startup_invalid_access_reports_error_without_opening_project() {
+        let (temporary, _owner) = controller_fixture("InvalidAccess");
+        let mut reader = ProjectController::new();
+        assert!(
+            reader
+                .apply_startup(DesktopProjectStartup::parse(
+                    Some(temporary.path().join("InvalidAccess.cell").as_os_str()),
+                    Some(std::ffi::OsStr::new("readonly")),
+                ))
+                .is_none()
+        );
+        assert!(reader.session.is_none());
+        assert!(!reader.needs_background_poll());
+        assert_eq!(reader.model.state, ProjectExplorerState::Error);
+        assert!(reader.model.message.contains("CELL_PROJECT_ACCESS"));
     }
 
     fn item_key(
@@ -2043,7 +1974,34 @@ mod tests {
     }
 
     #[test]
-    fn unified_controller_registers_three_domains_on_one_session() {
+    fn managed_readonly_session_registers_query_adapters() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("Readonly.cell");
+        let provider = DesktopProjectStoreProvider::with_user_state_root(temp.path().join("user"));
+        drop(
+            pollster::block_on(provider.create_project(ProjectCreateRequest {
+                name: "Readonly".into(),
+                locator: Some(ProjectLocator::DesktopPath(root.clone())),
+            }))
+            .unwrap(),
+        );
+        let session = pollster::block_on(cell_project::DesktopProjectSession::open(
+            root,
+            ProjectAccessMode::ReadOnly,
+        ))
+        .unwrap();
+        register_session_adapters(&session).unwrap();
+        register_session_adapters(&session).unwrap();
+        assert_eq!(
+            cell_project::ProjectSessionAdapterPort::registered_domain_names(&session)
+                .unwrap()
+                .len(),
+            4
+        );
+    }
+
+    #[test]
+    fn unified_controller_fills_partial_registry_idempotently_on_one_session() {
         let temporary = tempfile::tempdir().unwrap();
         let root = temporary.path().join("Unified.cell");
         let provider: ProjectStoreProviderHandle = Arc::new(DesktopProjectStoreProvider::new());
@@ -2055,13 +2013,9 @@ mod tests {
         session
             .register_domain_adapter(Arc::new(editor::BlueprintProjectAdapter::new()))
             .unwrap();
-        session
-            .register_domain_adapter(Arc::new(ui_editor::UiProjectAdapter::new()))
-            .unwrap();
-        session
-            .register_domain_adapter(Arc::new(scene_editor::SceneProjectAdapter::new()))
-            .unwrap();
-        assert_eq!(session.registered_domain_adapter_count().unwrap(), 3);
+        register_session_adapters(session.as_ref()).unwrap();
+        register_session_adapters(session.as_ref()).unwrap();
+        assert_eq!(session.registered_domain_adapter_count().unwrap(), 4);
 
         let mut controller = ProjectController {
             model: model_from_session(session.as_ref()).unwrap(),
@@ -2461,7 +2415,7 @@ mod tests {
 
     #[test]
     fn task_spawn_failure_reaches_ui_and_releases_busy_gate() {
-        let spawner: crate::project_task_host::NativeProjectTaskSpawner =
+        let spawner: cell_project::task_host::NativeProjectTaskSpawner =
             Arc::new(|_, _| Err(std::io::Error::other("injected controller spawn failure")));
         let mut controller = ProjectController::new();
         controller.tasks = ProjectTaskHost::with_spawner(spawner);

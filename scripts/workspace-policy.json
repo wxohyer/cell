@@ -1,0 +1,27 @@
+{
+  "normal": {
+    "cell_id": [], "cell_permission": ["cell_id"], "cell_semantics": ["cell_id"],
+    "cell_storage": [], "cell_core": ["cell_id", "cell_permission"],
+    "math": [], "blueprint": [], "animation": ["math"], "input": ["math", "cell_core"],
+    "cell_project": ["cell_id", "cell_permission", "cell_storage", "cell_semantics", "db"],
+    "db": ["cell_core", "cell_id", "cell_permission", "cell_storage"],
+    "cell_console": ["cell_core"], "cell_perf": ["cell_core"],
+    "eui": ["animation", "input", "math"], "eui_components": ["eui", "math"],
+    "eui_project": ["cell_project", "cell_storage", "eui", "eui_components", "db"],
+    "eui_control": ["cell_core", "render"], "eui_winit": ["cell_core", "eui", "input", "math", "render"],
+    "render": ["cell_core", "eui", "input", "math"],
+    "editor": ["cell_core", "cell_id", "cell_semantics", "cell_project", "blueprint", "db", "math"],
+    "ui_editor": ["cell_id", "cell_semantics", "cell_project", "db", "eui", "math"],
+    "scene_editor": ["cell_id", "cell_semantics", "cell_project", "db"]
+  },
+  "exceptions": [
+    {"source": "eui_project", "destination": "cell_id", "kind": "dev", "target": null, "reason": "Shared Explorer integration fixtures"},
+    {"source": "editor", "destination": "cell_permission", "kind": "dev", "target": null, "reason": "ProjectSession permission contract tests"},
+    {"source": "editor", "destination": "cell_storage", "kind": "dev", "target": null, "reason": "ProjectSession save and reopen integration tests"},
+    {"source": "ui_editor", "destination": "cell_permission", "kind": "dev", "target": null, "reason": "ProjectSession permission contract tests"},
+    {"source": "ui_editor", "destination": "cell_storage", "kind": "dev", "target": null, "reason": "ProjectSession save and reopen integration tests"},
+    {"source": "scene_editor", "destination": "cell_permission", "kind": "dev", "target": null, "reason": "ProjectSession permission contract tests"},
+    {"source": "scene_editor", "destination": "cell_storage", "kind": "dev", "target": null, "reason": "ProjectSession save and reopen integration tests"}
+  ],
+  "feature_edges": [{"source": "input", "destination": "cell_core", "feature": "ecs", "enables": "dep:cell_core"}]
+}

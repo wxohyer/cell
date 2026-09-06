@@ -7,17 +7,23 @@
 
 业务控制器只持有 `ProjectSessionHandle` 并调用 `ProjectSessionPort`；它不按
 `DesktopProjectSession` / `WebProjectSession` 分支读取 Snapshot、Catalog、History 或执行命令。
+
+项目异步操作完成时立即刷新工作台绑定；资源重命名后的属性面板无需等待下一次输入。
 平台项目发现、创建/打开和 Browser 用户状态统一通过 `ProjectStoreProvider`；生产代码不直接
 依赖 `DesktopFsStorage`、`WebStorage`、`ProjectWorkspace` 或 `ResourceRepository`。
 项目 Future 统一交给 `ProjectTaskHost`：Native 在后台线程执行，Web 使用 `spawn_local`，两端通过
-同一 pending/queue/poll 契约返回；Controller 不再直接选择执行器。失败通过
+同一 pending/queue/poll 契约返回，实现在 `cell_project::task_host`；Controller 不再直接选择执行器。失败通过
 `ProjectControllerErrorCode` 向 UI 暴露稳定类型。
+
+Explorer 投影复用 [`eui_project`](../../eui_project/README.md)。Adapter 按领域名补齐注册，
+支持部分注册后的幂等重试；受管只读会话也注册查询 Adapter。旧格式只读 Inspector 不伪装为
+可查询的领域会话。
 
 EditorRegistry 按 AssetKind 路由：
 
 - Blueprint → `BlueprintProjectAdapter`；
 - Custom(`ui`) → `UiProjectAdapter`；
-- Scene / Prefab → `SceneProjectAdapter`；
+- Scene → `SceneProjectAdapter`；Prefab Definition → 独立 `PrefabProjectAdapter`；
 - 其它资源 → 通用 Asset Inspector。
 
 切换编辑器不会重新打开项目、复制 Browser 状态或重建 Undo 历史。三个独立 Workbench 位于
@@ -110,7 +116,14 @@ Browser。将库资源拖入 Scene、UI 或 Blueprint 时只能提交目标项�
 
 ```bash
 CELL_PROJECT_PATH=/tmp/ExplorerDemo.cell cargo run -p cell_editor
+# 在已有写窗口之外启动一个只读窗口
+CELL_PROJECT_PATH=/tmp/ExplorerDemo.cell CELL_PROJECT_ACCESS=read-only cargo run --locked -p cell_editor
 cargo test -p cell_editor
 cargo check -p cell_editor --target wasm32-unknown-unknown
 cd app/cell_editor && trunk serve
 ```
+
+Desktop 启动打开共用 `cell_project::DesktopProjectStartup`；`CELL_PROJECT_ACCESS` 仅接受
+`writable`（缺省）或 `read-only`。非法值（包括空值）显示错误并阻止启动打开，不会静默变成可写。
+该设置仅作用于启动时的 `CELL_PROJECT_PATH`，不改变之后的菜单打开或 Web 行为；写租约冲突不会
+自动降级为只读。

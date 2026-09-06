@@ -1,0 +1,8 @@
+{
+  "unix": 1788650085.771999,
+  "manual_review_required": [
+    "使用浏览器异步调度",
+    "原生 Send 和 Busy 门禁不削弱"
+  ],
+  "repair_sha256": "fb10bfeb795a03015b55678b67ec3d81d4f41020a980c0f0c8499f8aaa68e0b0"
+}

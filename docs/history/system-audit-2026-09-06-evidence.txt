@@ -1,0 +1,273 @@
+Cell audit evidence excerpts — 2026-09-06
+Source HEAD: 10f5d5f660eb93b3e5c38ec2871ddfe109b3795b
+Original workspace: /Volumes/App/worktrees/bdb3/Cell
+Snapshot: /tmp/cell-system-audit-20260906
+Snapshot copies 1002 tracked files, hydrates 100 LFS objects from existing local cache with SHA-256 verification. Original source files were not modified.
+These are selected command outputs, not a claim that all validation passed.
+Regression harness assertions check the observed incorrect behavior; a passing harness means the defect was reproduced.
+
+=== Original foundation tests ===
+COMMAND: cargo test -p cell_id -p cell_semantics -p cell_permission -p cell_storage -p db -p cell_project -p cell_core -p cell_console -p math -p blueprint -p input -p animation -p cell_perf --offline
+RAW LOG (temporary): /tmp/cell-audit-foundation-tests.log
+Reported totals for this invocation: passed=350, failed=0, ignored=0
+Do not add totals across invocations: suites can overlap.
+
+=== Snapshot full targets, stopped at sandbox GPU test ===
+COMMAND: cargo test --workspace --all-targets --offline --target-dir /tmp/cell-audit-full-target
+RAW LOG (temporary): /tmp/cell-audit-full-tests.log
+Reported totals for this invocation: passed=1063, failed=1, ignored=1
+Do not add totals across invocations: suites can overlap.
+test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.63s
+
+     Running tests/shared_ui_atlas.rs (/tmp/cell-audit-full-target/debug/deps/shared_ui_atlas-6ba7f46f309265ac)
+
+running 1 test
+test two_gpu_renderers_receive_shared_font_and_image_updates ... FAILED
+
+failures:
+
+---- two_gpu_renderers_receive_shared_font_and_image_updates stdout ----
+
+thread 'two_gpu_renderers_receive_shared_font_and_image_updates' panicked at render/tests/shared_ui_atlas.rs:15:10:
+shared atlas GPU regression requires an offscreen adapter: NotFound { active_backends: Backends(METAL), requested_backends: Backends(NOOP | VULKAN | GL | METAL | DX12 | BROWSER_WEBGPU), supported_backends: Backends(METAL), no_fallback_backends: Backends(0x0), no_adapter_backends: Backends(METAL), incompatible_surface_backends: Backends(0x0) }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    two_gpu_renderers_receive_shared_font_and_image_updates
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+error: test failed, to rerun pass `-p render --test shared_ui_atlas`
+
+=== Snapshot GPU and remaining packages, non-sandbox permission approved ===
+COMMAND: cargo test -p render -p scene_editor -p sdf -p ui_editor -p ui_showcase -p widgets --all-targets --offline --target-dir /tmp/cell-audit-full-target
+RAW LOG (temporary): /tmp/cell-audit-native-tail-tests.log
+Reported totals for this invocation: passed=71, failed=0, ignored=0
+Do not add totals across invocations: suites can overlap.
+     Running tests/shared_ui_atlas.rs (/tmp/cell-audit-full-target/debug/deps/shared_ui_atlas-acd15c1974a6fd58)
+
+running 1 test
+test two_gpu_renderers_receive_shared_font_and_image_updates ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.33s
+
+     Running benches/ui_offscreen.rs (/tmp/cell-audit-full-target/debug/deps/ui_offscreen-b26ba5894de28338)
+Gnuplot not found, using plotters backend
+
+=== WASM check ===
+RAW LOG (temporary): /tmp/cell-audit-wasm.log
+COMMAND: cargo check -p cell_storage -p cell_project -p cell_editor -p cell_blueprint -p cell_app --target wasm32-unknown-unknown --offline --target-dir /tmp/cell-audit-wasm-target
+    Checking wgpu-naga-bridge v29.0.4
+    Checking input v0.1.0 (/private/tmp/cell-system-audit-20260906/input)
+    Checking wgpu-core-deps-wasm v29.0.4
+    Checking editor v0.1.0 (/private/tmp/cell-system-audit-20260906/editor)
+    Checking scene_editor v0.1.0 (/private/tmp/cell-system-audit-20260906/scene_editor)
+    Checking ui_editor v0.1.0 (/private/tmp/cell-system-audit-20260906/ui_editor)
+    Checking eui_components v0.1.0 (/private/tmp/cell-system-audit-20260906/eui_components)
+    Checking render v0.1.0 (/private/tmp/cell-system-audit-20260906/render)
+    Checking eui_winit v0.1.0 (/private/tmp/cell-system-audit-20260906/eui_winit)
+    Checking cell_blueprint v0.1.0 (/private/tmp/cell-system-audit-20260906/app/cell_blueprint)
+    Checking cell_editor v0.1.0 (/private/tmp/cell-system-audit-20260906/app/cell_editor)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 39.21s
+
+=== Strict Clippy ===
+RAW LOG (temporary): /tmp/cell-audit-clippy.log
+COMMAND: cargo clippy --workspace --all-targets --no-deps --offline --target-dir /tmp/cell-audit-full-target -- -D warnings
+error: this expression creates a reference which is immediately dereferenced by the compiler
+   --> blueprint/src/execution.rs:229:53
+    |
+229 |                     let condition = self.read_input(&node, "condition", ctx, &mut inputs)?;
+    |                                                     ^^^^^ help: change this to: `node`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#needless_borrow
+    = note: `-D clippy::needless-borrow` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::needless_borrow)]`
+
+error: this expression creates a reference which is immediately dereferenced by the compiler
+   --> blueprint/src/execution.rs:239:37
+    |
+239 |                         .read_input(&node, "duration", ctx, &mut inputs)?
+    |                                     ^^^^^ help: change this to: `node`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#needless_borrow
+
+error: could not compile `blueprint` (lib) due to 2 previous errors
+warning: build failed, waiting for other jobs to finish...
+error: this function has too many arguments (9/7)
+   --> eui/src/font/system.rs:237:1
+    |
+237 | / fn register_query(
+238 | |     manager: &mut FontManager,
+239 | |     database: &fontdb::Database,
+240 | |     registered: &mut std::collections::HashMap<fontdb::ID, FontId>,
+...   |
+246 | |     report: &mut FontRegistrationReport,
+247 | | ) {
+    | |_^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#too_many_arguments
+    = note: `-D clippy::too-many-arguments` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::too_many_arguments)]`
+
+error: could not compile `eui` (lib) due to 1 previous error
+
+=== Storage regression harness (five synthetic data tests) ===
+RAW LOG (temporary): /tmp/cell-audit-storage-repros.log
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.18s
+     Running unittests src/lib.rs (/tmp/cell-storage-audit-target/debug/deps/cell_storage_audit-4acfd649168e3994)
+
+running 5 tests
+CHECKPOINT RECOVERY: successfully created folder retained = false
+test failed_checkpoint_recovery_overwrites_later_success ... ok
+SAME PATH MOVE: returned Ok and deleted source
+test desktop_move_to_same_path_deletes_source ... ok
+DUPLICATE REOPEN: revision revision:01a07286-cd0e-75c3-9227-c2ca3fc0bda2 does not belong to asset asset:01a07286-ce03-7982-8004-86ab9b41a626
+DELETE REOPEN: resource catalog is inconsistent: revision revision:01a07286-cd05-7a80-9f33-b7a1b9665cea references missing asset asset:01a07286-cd05-7a80-9f33-b7861d231509
+test saved_asset_duplicate_breaks_desktop_reopen ... ok
+test saved_asset_delete_breaks_desktop_reopen ... ok
+EXTERNAL RELOAD THEN RENAME: original
+test clean_external_reload_then_rename_discards_external_bytes ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.77s
+
+   Doc-tests cell_storage_audit
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+=== Editor ordinary correctness harness ===
+RAW LOG (temporary): /tmp/cell-editor-audit-20260906/benign_repro.log
+CONFIRMED: UI deleted Button ID 2 is reused by next Label (same semantic identity)
+CONFIRMED: UI move A to index 2 turns [A,B,C] into [C,B,A]; forward/reverse semantic diff empty
+CONFIRMED: Scene sibling order changes while semantic diff is empty
+CONFIRMED: Scene MeshRenderer material changes while semantic diff is empty
+CONFIRMED: Blueprint 601 semantic nodes; edits beyond first 256 nodes produce empty diff
+CONFIRMED: SceneProjectAdapter rejects Prefab kind (EditorRegistry routes Prefab to Scene)
+
+=== Runtime isolated repros (watchdogs and subprocesses) ===
+RAW LOG (temporary): /tmp/cell-runtime-audit/results.txt
+CASE blueprint []
+EXIT 0
+STDOUT
+finite_duration_panics=true
+body executed
+loop_count=3 log_count=1 result=Ok(Str("body executed"))
+vector_to_vector=Err("type mismatch: v.out (Vector) -> o.in (Vector)")
+nonexistent_pin_connect=Ok(())
+nonexistent_pin_eval=Ok(Int(42))
+
+STDERR
+
+thread 'main' panicked at /Users/wcr/.rustup/toolchains/stable-aarch64-apple-darwin/lib/rustlib/src/rust/library/core/src/time.rs:930:23:
+cannot convert float seconds to Duration: value is either too big or NaN
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+CASE blueprint ['cycle']
+EXIT -6
+STDOUT
+Graph::connect accepted two-node data cycle; evaluating
+
+STDERR
+
+thread 'main' has overflowed its stack
+fatal runtime error: stack overflow, aborting
+
+
+CASE core_secret []
+EXIT 0
+STDOUT
+message=audit.token (text) = <redacted>
+
+payload_current=Text("synthetic-secret-only") payload_default=Text("synthetic-secret-only") payload_layers=[(Default, Text("synthetic-secret-only"))]
+event_debug_contains_synthetic_secret=true
+
+STDERR
+
+
+CASE path ['normal']
+EXIT 0
+STDOUT
+input=1.0 finite=true before_contours
+contours=[PathContour { closed: false, points: [Vec2 { x: 1.0, y: 0.0 }, Vec2 { x: 1.0, y: 1.0 }, Vec2 { x: 1.0, y: 2.0 }] }]
+
+STDERR
+
+
+CASE path ['nan']
+EXIT 80
+STDOUT
+input=NaN finite=false before_contours
+
+STDERR
+watchdog: contour call did not finish in 100ms
+
+
+CASE path ['finite']
+EXIT 80
+STDOUT
+input=3.4028235e38 finite=true before_contours
+
+STDERR
+watchdog: contour call did not finish in 100ms
+
+
+CASE svg []
+EXIT 80
+STDOUT
+parsed=1 path=[MoveTo(Vec2 { x: inf, y: 0.0 }), QuadraticTo { ctrl: Vec2 { x: inf, y: 1.0 }, to: Vec2 { x: inf, y: 2.0 } }]
+
+STDERR
+watchdog: SVG path tessellation did not finish in 100ms
+
+
+CASE skeleton []
+EXIT 0
+STDOUT
+child-before-parent expected_x=11 actual_x=1
+parent-before-child expected_x=11 actual_x=11
+
+STDERR
+
+
+=== Architecture guard synthetic metadata ===
+RAW LOG (temporary): /tmp/cell-audit-dependency-guard-results.txt
+cell_id -> cell_storage [normal] generator_failed=False, check_failed=False, diagnostics=''
+cell_permission -> cell_storage [normal] generator_failed=False, check_failed=False, diagnostics=''
+cell_semantics -> cell_permission [normal] generator_failed=False, check_failed=False, diagnostics=''
+cell_core -> cell_storage [normal] generator_failed=False, check_failed=False, diagnostics=''
+eui_components -> cell_project [normal] generator_failed=False, check_failed=False, diagnostics=''
+eui_components -> eui_winit [normal] generator_failed=False, check_failed=False, diagnostics=''
+math -> cell_editor [dev] generator_failed=False, check_failed=False, diagnostics=''
+
+=== Earlier partial editor harness ===
+This invocation did not finish successfully: its later Blueprint fixture was invalid. Only the already printed local assertions below are evidence. No further cross-document or malformed-document reproduction was performed after the tool safety interruption.
+CONFIRMED: UI applied foreign-document/wrong-kind target to selected asset
+CONFIRMED: UI deleted Button ID 2 is reused by next Label (same semantic identity)
+CONFIRMED: Scene applied foreign-document target to selected asset
+
+thread 'main' panicked at scene_editor/src/lib.rs:204:22:
+parent exists
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+CONFIRMED: Scene decode accepts dangling parent; subsequent reorder panics
+CONFIRMED: UI move A to index 2 turns [A,B,C] into [C,B,A]; forward/reverse semantic diff empty
+CONFIRMED: Scene sibling order changes while semantic diff is empty
+CONFIRMED: Scene MeshRenderer material changes while semantic diff is empty
+
+thread 'main' panicked at /tmp/cell-editor-audit-20260906/repro.rs:92:274:
+outside first page node
+
+=== Temporary reproduction sources ===
+These paths may be removed by OS temporary-directory cleanup. Key observations and source positions are retained in the audit report.
+/tmp/cell-storage-audit/src/lib.rs
+/tmp/cell-storage-audit/Cargo.toml
+/tmp/cell-editor-audit-20260906/benign_repro.rs
+/tmp/cell-editor-audit-20260906/repro.rs
+/tmp/cell-runtime-audit/blueprint_repro.rs
+/tmp/cell-runtime-audit/core_secret_repro.rs
+/tmp/cell-runtime-audit/path_repro.rs
+/tmp/cell-runtime-audit/svg_repro.rs
+/tmp/cell-runtime-audit/skeleton_repro.rs

@@ -1,0 +1,84 @@
+use crate::{
+    AuthorizationRequirement, ProjectChange, ProjectChangeSet, ProjectCommandRequest,
+    ProjectRevision,
+};
+
+/// A reviewed command with immutable inputs, allocated identities, and exact candidate operations.
+/// This value is consumed on apply; it cannot be deserialized or edited by a caller.
+pub struct PreparedProjectCommand<G = cell_id::SystemIdGenerator> {
+    pub(crate) request: ProjectCommandRequest,
+    pub(crate) change: ProjectChangeSet,
+    pub(crate) next_ids: G,
+    pub(crate) head: crate::publication::ProjectHead,
+    pub(crate) state_hash: db::BlobId,
+    pub(crate) adapter_count: usize,
+}
+impl<G> PreparedProjectCommand<G> {
+    pub fn command_id(&self) -> crate::ProjectCommandId {
+        self.request.command_id
+    }
+    pub fn expected_revision(&self) -> ProjectRevision {
+        self.request.expected_revision
+    }
+    pub fn changes(&self) -> &[ProjectChange] {
+        self.change.forward_changes()
+    }
+    pub fn authorization_requirements(&self) -> &[AuthorizationRequirement] {
+        self.change.authorization_requirements(false)
+    }
+    pub fn affected_assets(&self) -> &[db::AssetId] {
+        &self.change.affected_assets
+    }
+    pub fn estimated_size_bytes(&self) -> usize {
+        db::ReversibleOperation::<crate::ProjectResourceState>::estimated_bytes(&self.change)
+    }
+}
+
+/// Review material is serializable; the applicable plan is opaque and consumed exactly once.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ProjectCommandPreview {
+    pub command_id: crate::ProjectCommandId,
+    pub expected_revision: ProjectRevision,
+    pub changes: Vec<ProjectChange>,
+    pub affected_assets: Vec<db::AssetId>,
+}
+pub struct ProjectPreparedCommand {
+    pub(crate) preview: ProjectCommandPreview,
+    pub(crate) body: PreparedCommandBody,
+}
+pub(crate) enum PreparedCommandBody {
+    Local(Box<PreparedProjectCommand>),
+    Remote {
+        session: String,
+        token: String,
+        binding: db::BlobId,
+    },
+}
+impl ProjectPreparedCommand {
+    pub fn preview(&self) -> &ProjectCommandPreview {
+        &self.preview
+    }
+    pub(crate) fn local(plan: PreparedProjectCommand) -> Self {
+        Self {
+            preview: ProjectCommandPreview {
+                command_id: plan.command_id(),
+                expected_revision: plan.expected_revision(),
+                changes: plan.changes().to_vec(),
+                affected_assets: plan.affected_assets().to_vec(),
+            },
+            body: PreparedCommandBody::Local(Box::new(plan)),
+        }
+    }
+    pub(crate) fn into_local(
+        self,
+    ) -> Result<PreparedProjectCommand, crate::ProjectSessionPortError> {
+        match self.body {
+            PreparedCommandBody::Local(plan) => Ok(*plan),
+            _ => Err(crate::ProjectSessionPortError::new(
+                crate::ProjectSessionErrorCode::InvalidRequest,
+                "apply prepared command",
+                "plan belongs to another provider",
+            )),
+        }
+    }
+}

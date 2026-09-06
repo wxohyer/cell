@@ -4,7 +4,10 @@ use blueprint::{Graph, Node, NodeKind as RuntimeNodeKind, Value};
 use math::{Rect, Vec2};
 use serde::{Deserialize, Serialize};
 
-pub type NodeId = u64;
+cell_id::define_id!(pub struct BlueprintNodeId("bpnode"));
+cell_id::define_id!(pub struct BlueprintPinId("bppin"));
+pub type NodeId = BlueprintNodeId;
+use cell_id::{IdGeneratorExt, NamespacedIdGenerator, SystemIdGenerator};
 
 const BEGIN_PLAY_PINS: [PinDefinition; 1] = [PinDefinition::new(
     "then",
@@ -527,11 +530,12 @@ pub struct BlueprintNode {
     pub enabled: bool,
     pub property: NodeProperty,
     pub format_text_arguments: usize,
+    pub(crate) pin_ids: Vec<BlueprintPinId>,
 }
 
 impl BlueprintNode {
     pub fn new(id: NodeId, template: NodeTemplate, position: Vec2) -> Self {
-        Self {
+        let mut node = Self {
             id,
             template,
             title: template.title().to_string(),
@@ -540,7 +544,22 @@ impl BlueprintNode {
             enabled: true,
             property: NodeProperty::for_template(template),
             format_text_arguments: 1,
-        }
+            pin_ids: Vec::new(),
+        };
+        let ids = NamespacedIdGenerator::new(*id.as_raw());
+        node.pin_ids = node
+            .pins()
+            .iter()
+            .map(|pin| ids.derive(format!("pin/{}", pin.id)))
+            .collect();
+        node
+    }
+
+    pub fn pin_id(&self, index: usize) -> Option<BlueprintPinId> {
+        self.pin_ids.get(index).copied()
+    }
+    pub fn pin_index(&self, id: BlueprintPinId) -> Option<usize> {
+        self.pin_ids.iter().position(|candidate| *candidate == id)
     }
 
     pub fn rect(&self) -> Rect {
@@ -549,7 +568,7 @@ impl BlueprintNode {
 
     pub fn pin_count(&self) -> usize {
         if self.template == NodeTemplate::FormatText {
-            self.format_text_arguments + 2
+            self.format_text_arguments.min(8) + 2
         } else {
             self.template.pins().len()
         }
@@ -565,7 +584,7 @@ impl BlueprintNode {
             if pin_index == 0 {
                 Some(&FORMAT_TEXT_PINS[0])
             } else if pin_index <= self.format_text_arguments {
-                Some(&FORMAT_TEXT_PINS[pin_index])
+                FORMAT_TEXT_PINS.get(pin_index)
             } else if pin_index == self.format_text_arguments + 1 {
                 Some(&FORMAT_TEXT_PINS[9])
             } else {
@@ -693,7 +712,6 @@ pub struct BlueprintEditor {
     pub connections: Vec<BlueprintConnection>,
     pub selected_node: Option<NodeId>,
     pub run_state: RunState,
-    next_node_id: NodeId,
 }
 
 impl Default for BlueprintEditor {
@@ -723,7 +741,6 @@ impl BlueprintEditor {
             connections: Vec::new(),
             selected_node: None,
             run_state: RunState::Idle,
-            next_node_id: 1,
         }
     }
 
@@ -732,19 +749,12 @@ impl BlueprintEditor {
         nodes: Vec<BlueprintNode>,
         connections: Vec<BlueprintConnection>,
     ) -> Self {
-        let next_node_id = nodes
-            .iter()
-            .map(|node| node.id)
-            .max()
-            .unwrap_or(0)
-            .saturating_add(1);
         Self {
             view,
             nodes,
             connections,
             selected_node: None,
             run_state: RunState::Idle,
-            next_node_id,
         }
     }
 
@@ -760,8 +770,7 @@ impl BlueprintEditor {
     }
 
     pub fn add_node(&mut self, template: NodeTemplate, position: Vec2) -> NodeId {
-        let id = self.next_node_id;
-        self.next_node_id += 1;
+        let id = SystemIdGenerator.generate();
         self.nodes.push(BlueprintNode::new(id, template, position));
         self.selected_node = Some(id);
         id
@@ -773,8 +782,16 @@ impl BlueprintEditor {
         if node.template != NodeTemplate::FormatText || node.format_text_arguments >= 8 {
             return false;
         }
+        let output_index = node.format_text_arguments + 1;
+        node.pin_ids
+            .insert(output_index, SystemIdGenerator.generate());
         node.format_text_arguments += 1;
         node.size.y += 28.0;
+        for connection in &mut self.connections {
+            if connection.from_node == id && connection.from_pin == output_index {
+                connection.from_pin += 1;
+            }
+        }
         true
     }
 
@@ -967,7 +984,7 @@ impl BlueprintEditor {
                 NodeTemplate::Multiply => RuntimeNodeKind::Mul,
                 NodeTemplate::PrintString => match &node.property {
                     NodeProperty::PrintString(settings)
-                        if settings.duration.is_finite() && settings.duration >= 0.0 =>
+                        if blueprint::execution::checked_duration(settings.duration).is_ok() =>
                     {
                         RuntimeNodeKind::PrintString
                     }
@@ -997,7 +1014,7 @@ impl BlueprintEditor {
                     vec![("condition", Value::Bool(*value))]
                 }
                 (NodeTemplate::Delay, NodeProperty::Duration(value))
-                    if value.is_finite() && *value >= 0.0 =>
+                    if blueprint::execution::checked_duration(*value).is_ok() =>
                 {
                     vec![("duration", Value::Float(*value))]
                 }
@@ -1133,6 +1150,7 @@ impl BlueprintEditor {
                 .map_err(CompileError::InvalidControlFlow)?;
         }
 
+        graph.validate().map_err(CompileError::InvalidConnection)?;
         validate_control_flow(&graph, &entry)?;
         Ok(CompiledBlueprint { graph, entry })
     }
@@ -1358,7 +1376,7 @@ mod tests {
         assert_eq!(node.format_text_arguments, 2);
         assert_eq!(node.pin_count(), 4);
         assert_eq!(node.pin(3).unwrap().direction, PinDirection::Output);
-        assert!(!editor.add_format_text_argument(NodeId::MAX));
+        assert!(!editor.add_format_text_argument(NodeId::from_bytes([255; 16]).unwrap()));
     }
 
     #[test]

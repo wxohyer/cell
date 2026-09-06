@@ -5,35 +5,12 @@
 
 ## 当前内部依赖
 
-以下内容依据 `cargo metadata --no-deps --format-version 1` 整理：
-
-| crate | 直接内部依赖 |
-| --- | --- |
-| `cell_id` | 无 |
-| `cell_semantics` | `cell_id` |
-| `cell_permission` | `cell_id` |
-| `cell_storage` | 无 |
-| `cell_project` | `cell_id`、`cell_permission`、`cell_semantics`、`cell_storage`、`db` |
-| `cell_core` | `cell_id`、`cell_permission` |
-| `cell_console` | `cell_core` |
-| `math`、`blueprint`、`cell_perf` | `cell_core` |
-| `db` | `cell_core`、`cell_id`、`cell_permission`、`cell_storage` |
-| `eui` | `animation`、`input`、`math` |
-| `eui_components` | `eui`、`math` |
-| `eui_control` | `cell_core`、`render` |
-| `eui_winit` | `cell_core`、`eui`、`input`、`math`、`render` |
-| `editor` | `cell_core`、`cell_id`、`cell_semantics`、`cell_project`、`blueprint`、`db`、`math` |
-| `ui_editor` | `cell_id`、`cell_semantics`、`cell_project`、`db`、`eui`、`math` |
-| `scene_editor` | `cell_id`、`cell_semantics`、`cell_project`、`db` |
-| `input` | `cell_core`、`math` |
-| `render` | `cell_core`、`math`、`eui`、`input` |
-| `animation` | `math`；可选 glTF 资产导入不改变内部 crate 依赖 |
-| `app/*`、`arena/*`、`examples/*` | 直接依赖 `cell_core`，并按目标装配其它模块 |
-
-重新生成检查数据：
+完整声明边只在[生成依赖图](workspace-dependencies.md)维护。该图包含 normal/dev/build、
+可选 feature 与 target 条件；当前事实由 Cargo manifest 决定。允许的层间依赖由
+[`workspace-policy.json`](../../scripts/workspace-policy.json)独立约束，重新生成图不会批准违规边。
 
 ```bash
-cargo metadata --no-deps --format-version 1
+python3 scripts/workspace_dependencies.py --check
 ```
 
 ## 目标约束
@@ -45,20 +22,21 @@ cargo metadata --no-deps --format-version 1
 - `cell_permission` 只允许依赖 `cell_id`。
 - `cell_storage` 提供跨平台字节存储，不依赖 UI、渲染、`db` 或应用。
 - `cell_project` 是 UI 无关的项目会话编排层；允许依赖 ID、权限、存储、语义协议和 `db`，
-  不得依赖 EUI、渲染、应用或 Blueprint/UI/Scene 具体实现。M1 当前只实现契约和内存状态机。
+  不得依赖 EUI、渲染、应用或 Blueprint/UI/Scene 具体实现。
 - `cell_core` 只依赖 `cell_id` 和 `cell_permission`，不得依赖其它 Cell crate。
-- 除 `cell_id`、`cell_permission`、`cell_storage` 等独立基础节点外，运行时、领域、框架和
-  应用项目直接声明 `cell_core = { workspace = true }`。
+- 只有使用 ECS/Control 的模块才依赖 `cell_core`；math/blueprint 不依赖 core，input 通过 ecs feature 可选依赖。
 - 数学及其它基础模块不得让 `cell_core` 反向引用其类型；需要扩展值类型时由上层适配。
 - `blueprint` 不依赖 `editor`；运行时语义不能引用画布表现类型。
 - `editor` 不拥有窗口、surface 或平台主循环。
-- 正式 crate 不依赖 `app/*` 或 `arena/*`。
+- 正式 crate 的 normal/dev/build 和平台条件依赖均不得指向 `app/*`、`arena/*`、`examples/*`。
 - `eui_components` 可以依赖 `eui` 和 `math`，不得依赖 `eui_winit`、领域服务、
   `app/*` 或 `arena/*`；领域数据由应用适配为组件 ViewModel。
+- `eui_project` 是项目到 UI 的适配层，允许依赖 `cell_project`、`cell_storage`、`db`、
+  `eui`、`eui_components`；以上被依赖模块不能反向依赖它，领域 Adapter 由组合根传入。
 - `eui_control` 是可选的 Control/宿主策略适配层；允许依赖 `cell_core` 和 `render`，
   但 `render`、`eui` 和 `eui_winit` 不得反向依赖它。
 - 应用层负责选择 feature 和具体适配器。
-- 新增跨 crate 边时，必须在本页说明责任归属和替代方案。
+- 新增跨 crate 边须更新独立政策并说明责任归属；测试例外必须标注用途，build 边默认拒绝。
 - 需要权限判定的模块依赖 `cell_permission`；纯算法或纯数据模块不为满足形式统一而
   强制增加该依赖。
 - `db` 可以依赖 `cell_permission` 并持久化其策略类型，`cell_permission` 不得反向

@@ -1,0 +1,23 @@
+[
+  {
+    "timestamp": "2026-09-05T23:31:16.671Z",
+    "tool": "spawn_agent",
+    "target": "astra_t6_projection",
+    "fork_turns": "none",
+    "message_record": "host-encrypted; scope summarized in protocol.json"
+  },
+  {
+    "timestamp": "2026-09-05T23:31:29.746Z",
+    "tool": "spawn_agent",
+    "target": "astra_t6_acceptance",
+    "fork_turns": "none",
+    "message_record": "host-encrypted; scope summarized in protocol.json"
+  },
+  {
+    "timestamp": "2026-09-05T23:31:55.824Z",
+    "tool": "send_message",
+    "target": "astra_t6_projection",
+    "fork_turns": null,
+    "message_record": "host-encrypted; scope summarized in protocol.json"
+  }
+]

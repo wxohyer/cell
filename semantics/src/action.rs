@@ -75,6 +75,11 @@ pub struct SemanticDiff {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "change")]
 pub enum SemanticChange {
+    /// Replaces node metadata or property descriptors without changing identity.
+    NodeUpdated {
+        before: Box<SemanticNode>,
+        after: Box<SemanticNode>,
+    },
     NodeAdded {
         node: Box<SemanticNode>,
     },

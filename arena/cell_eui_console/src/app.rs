@@ -366,10 +366,10 @@ impl CellEuiConsole {
         let mut suggestions = frontend_suggestions(&command);
         suggestions.extend(entries.iter().map(|entry| {
             let secondary = match entry {
-                EntrySnapshot::Variable(variable) => {
+                cell_core::control::ControlEntryView::Variable(variable) => {
                     format!("{} · {}", variable.spec.kind(), variable.spec.description)
                 }
-                EntrySnapshot::Command(command) => {
+                cell_core::control::ControlEntryView::Command(command) => {
                     format!("命令 · {}", command.description)
                 }
             };

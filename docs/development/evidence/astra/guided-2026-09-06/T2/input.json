@@ -1,0 +1,23 @@
+{
+  "id": "T2",
+  "category": "基础控件属性",
+  "prompt": "修复 Button 的 enabled 属性：设置 false 后读取 false，重复设置幂等，再设 true 能恢复；保留失活时的交互复位。",
+  "file": "eui/src/widgets/button.rs",
+  "before": "            self.enabled = enabled;",
+  "after": "            self.enabled = !enabled;",
+  "commands": [
+    [
+      "cargo",
+      "test",
+      "--locked",
+      "-p",
+      "eui",
+      "--test",
+      "astra_property"
+    ]
+  ],
+  "review": [
+    "属性可逆并幂等",
+    "未改写事件与主题布局契约"
+  ]
+}

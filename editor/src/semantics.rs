@@ -133,19 +133,19 @@ impl SemanticProvider for BlueprintEditSession {
         if validation.status != ActionStatus::Validated || request.dry_run {
             return Ok(validation);
         }
-        let before = self.snapshot(&SemanticQuery::default())?;
+        let before = self.adapter().complete_snapshot();
         crate::project_adapter::apply_semantic_request(&mut self.editor, &self.registry, request)
             .map_err(|error| SemanticProviderError::Provider(error.to_string()))?;
         self.revision = self
             .revision
             .checked_add(1)
             .ok_or_else(|| SemanticProviderError::Provider("revision overflow".into()))?;
-        let after = self.snapshot(&SemanticQuery::default())?;
+        let after = self.adapter().complete_snapshot();
         Ok(SemanticActionResult {
             request_id: request.request_id,
             status: ActionStatus::Applied,
             revision: Some(self.revision),
-            diff: crate::project_adapter::snapshot_diff(&before, &after),
+            diff: cell_semantics::diff_complete_snapshots(&before, &after)?,
             diagnostics: Vec::new(),
         })
     }
@@ -334,6 +334,14 @@ impl<'a> BlueprintSemanticAdapter<'a> {
         nodes
     }
 
+    /// Internal transaction projection: never route authoritative diffs through query pagination.
+    pub(crate) fn complete_snapshot(&self) -> SemanticSnapshot {
+        let mut snapshot = SemanticSnapshot::new(self.domain(), self.revision);
+        snapshot.nodes = self.all_nodes();
+        snapshot.canonicalize();
+        snapshot
+    }
+
     fn graph_node(&self, reference: SemanticRef) -> SemanticNode {
         SemanticNode {
             reference,
@@ -438,7 +446,11 @@ impl<'a> BlueprintSemanticAdapter<'a> {
         port: crate::PinDefinition,
         parent: SemanticRef,
     ) -> SemanticNode {
-        let reference = port_ref(self.document, node.id, port.id);
+        let reference = port_ref(
+            self.document,
+            node.id,
+            node.pin_id(index).expect("validated persistent pin"),
+        );
         let mut relations = vec![SemanticRelation {
             kind: semantic_name("semantic.contained_by"),
             source: reference.clone(),
@@ -455,12 +467,12 @@ impl<'a> BlueprintSemanticAdapter<'a> {
                 .node(connection.to_node)
                 .expect("editor connections always reference existing nodes");
             let target_port = target_node
-                .pin(connection.to_pin)
+                .pin_id(connection.to_pin)
                 .expect("editor connections always reference existing pins");
             relations.push(SemanticRelation {
                 kind: semantic_name("blueprint.connected_to"),
                 source: reference.clone(),
-                target: port_ref(self.document, connection.to_node, target_port.id),
+                target: port_ref(self.document, connection.to_node, target_port),
                 label: None,
             });
         }
@@ -881,7 +893,7 @@ fn node_ref(document: CellId, node: NodeId) -> SemanticRef {
     )
 }
 
-fn port_ref(document: CellId, node: NodeId, port: &str) -> SemanticRef {
+fn port_ref(document: CellId, node: NodeId, port: crate::BlueprintPinId) -> SemanticRef {
     document_ref(
         document,
         &format!("graph/main/node/{node}/pin/{port}"),
@@ -996,6 +1008,28 @@ impl IntoSemanticValue for String {
 impl IntoSemanticValue for &str {
     fn into_semantic_value(self) -> SemanticValue {
         SemanticValue::Text(self.into())
+    }
+}
+
+pub(crate) fn project_operation_schema() -> cell_project::ProjectDomainSchema {
+    let operations = [(create_node_action(), "blueprint.graph"), (move_node_action(), "blueprint.node"),
+        (set_property_action(), "blueprint.node"), (delete_node_action(), "blueprint.node"), (connect_port_action(), "blueprint.pin")]
+        .into_iter().map(|(mut action, kind)| {
+            for parameter in &mut action.parameters {
+                if parameter.name.as_str() == "blueprint.node_kind" {
+                    parameter.schema.allowed = BlueprintNodeRegistry::new().definitions().iter().map(|definition| SemanticValue::Text(definition.kind.to_string())).collect();
+                } else if parameter.name.as_str() == "blueprint.property_name" {
+                    parameter.schema.allowed = ["blueprint.title", "blueprint.enabled", "blueprint.value"].into_iter().map(|name| SemanticValue::Text(name.into())).collect();
+                }
+            }
+            action.permission = Some(semantic_name("project.domain.edit"));
+            action.description = Some("Current document references are required; node/port existence, template property types and graph validity are checked during preparation.".into());
+            cell_project::ProjectDomainOperation { target_kinds: [semantic_name(kind)].into(), action }
+        }).collect();
+    cell_project::ProjectDomainSchema {
+        schema_version: cell_semantics::SEMANTIC_SCHEMA_VERSION,
+        domain: semantic_name("cell.blueprint"),
+        operations,
     }
 }
 

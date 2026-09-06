@@ -44,7 +44,7 @@ pub use resource_id::{
     AssetId, AssetRevisionId, BlobId, CanvasId, ChangeSetId, DocumentId, DocumentNodeId,
     ProjectCheckpointId, ProjectId,
 };
-pub use resource_repository::ResourceRepository;
+pub use resource_repository::{ResourceRepository, validate_catalog};
 pub use storage::{ProjectLoader, ProjectSaver};
 #[cfg(not(target_arch = "wasm32"))]
 pub use transaction::{ProjectRepository, ProjectTransaction};

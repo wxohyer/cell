@@ -218,8 +218,17 @@ impl Graph {
             .nodes
             .get(to_node)
             .ok_or_else(|| format!("to node {} not found", to_node))?;
-        let from_ty = from.output_type(from_pin);
-        let to_ty = to.input_type(to_pin);
+        let from_ty = *from
+            .output_types
+            .get(from_pin)
+            .ok_or_else(|| format!("output pin {from_node}.{from_pin} not found"))?;
+        let to_ty = *to
+            .input_types
+            .get(to_pin)
+            .ok_or_else(|| format!("input pin {to_node}.{to_pin} not found"))?;
+        if from.outputs.first().map(String::as_str) != Some(from_pin) {
+            return Err(format!("unsupported value output {from_node}.{from_pin}"));
+        }
         if !to_ty.can_cast_from(from_ty) {
             return Err(format!(
                 "type mismatch: {}.{} ({:?}) -> {}.{} ({:?})",
@@ -230,6 +239,72 @@ impl Graph {
         if let Some(n) = self.nodes.get_mut(to_node) {
             n.inputs
                 .insert(to_pin.into(), (from_node.into(), from_pin.into()));
+        }
+        Ok(())
+    }
+
+    /// Validates public graph data without recursive traversal. Query/editor
+    /// validation is not a prerequisite for safely executing a hand-built graph.
+    pub fn validate(&self) -> Result<(), String> {
+        let mut pending = HashMap::new();
+        let mut downstream: HashMap<&str, Vec<&str>> = HashMap::new();
+        for (id, node) in &self.nodes {
+            if id != &node.id {
+                return Err(format!("node map key differs from id {id}"));
+            }
+            pending.insert(id.as_str(), node.inputs.len());
+            for (pin, (source, output)) in &node.inputs {
+                let from = self
+                    .nodes
+                    .get(source)
+                    .ok_or_else(|| format!("node not found: {source}"))?;
+                let from_ty = from
+                    .output_types
+                    .get(output)
+                    .ok_or_else(|| format!("output pin {source}.{output} not found"))?;
+                let to_ty = node
+                    .input_types
+                    .get(pin)
+                    .ok_or_else(|| format!("input pin {id}.{pin} not found"))?;
+                if !to_ty.can_cast_from(*from_ty) || from.outputs.first() != Some(output) {
+                    return Err(format!(
+                        "invalid data connection {source}.{output} -> {id}.{pin}"
+                    ));
+                }
+                downstream.entry(source).or_default().push(id);
+            }
+            for (pin, target) in &node.execution_outputs {
+                if !node.kind.has_execution_output(pin)
+                    || !self
+                        .nodes
+                        .get(target)
+                        .is_some_and(|target| target.kind.has_execution_input())
+                {
+                    return Err(format!(
+                        "invalid execution connection {id}.{pin} -> {target}"
+                    ));
+                }
+            }
+        }
+        let mut ready: Vec<_> = pending
+            .iter()
+            .filter_map(|(id, count)| (*count == 0).then_some(*id))
+            .collect();
+        let mut visited = 0;
+        while let Some(id) = ready.pop() {
+            visited += 1;
+            if let Some(targets) = downstream.get(id) {
+                for target in targets {
+                    let count = pending.get_mut(target).expect("validated target");
+                    *count -= 1;
+                    if *count == 0 {
+                        ready.push(*target);
+                    }
+                }
+            }
+        }
+        if visited != self.nodes.len() {
+            return Err("data graph contains a cycle".into());
         }
         Ok(())
     }

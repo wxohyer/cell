@@ -17,4 +17,6 @@ pub use runtime::{
     AnimTarget, Animation, AnimationEvent, AnimationSequence, Animator, AnyAnim, AnyAnimNode,
     Marker, SequenceNode, Transition,
 };
-pub use skeletal::{Joint, JointPose, JointTrack, SkeletalAnimator, SkeletalClip, Skeleton};
+pub use skeletal::{
+    Joint, JointPose, JointTrack, SkeletalAnimator, SkeletalClip, Skeleton, SkeletonError,
+};

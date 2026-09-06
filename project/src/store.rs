@@ -262,6 +262,11 @@ mod desktop {
     }
 
     impl DesktopProjectStoreProvider {
+        /// Shared platform user-state location, including CELL_USER_DATA_PATH override.
+        pub fn default_user_state_root() -> Option<PathBuf> {
+            platform_data_root()
+        }
+
         pub fn new() -> Self {
             Self {
                 registry: DesktopProjectSessionRegistry::new(),

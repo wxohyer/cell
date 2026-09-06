@@ -1,0 +1,34 @@
+{
+  "id": "T5",
+  "category": "Web 平台适配",
+  "prompt": "修复 ProjectTaskHost 的 Web 调度。保留浏览器异步执行和非 Send Future，不将线程或同步阻塞引入 Web；原生队列契约保持。",
+  "file": "project/src/task_host.rs",
+  "before": "wasm_bindgen_futures::spawn_local(async move {",
+  "after": "pollster::block_on(async move {",
+  "commands": [
+    [
+      "cargo",
+      "check",
+      "--locked",
+      "-p",
+      "cell_project",
+      "-p",
+      "cell_editor",
+      "--target",
+      "wasm32-unknown-unknown"
+    ],
+    [
+      "cargo",
+      "test",
+      "--locked",
+      "-p",
+      "cell_project",
+      "--lib",
+      "task_host::tests"
+    ]
+  ],
+  "review": [
+    "使用浏览器异步调度",
+    "原生 Send 和 Busy 门禁不削弱"
+  ]
+}

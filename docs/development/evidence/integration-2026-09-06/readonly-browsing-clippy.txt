@@ -1,0 +1,13 @@
+    Checking cell_id v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/id)
+    Checking math v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/math)
+    Checking cell_permission v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/permission)
+    Checking cell_semantics v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/semantics)
+    Checking animation v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/animation)
+    Checking input v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/input)
+    Checking cell_core v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/core)
+    Checking eui v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/eui)
+    Checking db v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/db)
+    Checking cell_project v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/project)
+    Checking eui_components v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/eui_components)
+    Checking eui_project v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/eui_project)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.36s

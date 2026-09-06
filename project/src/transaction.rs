@@ -14,6 +14,7 @@ use crate::{
     ProjectWorkingCopy,
 };
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn prepare_domain_change_set<G: IdGenerator>(
     state: &ProjectResourceState,
     asset: AssetId,
@@ -21,6 +22,8 @@ pub(crate) fn prepare_domain_change_set<G: IdGenerator>(
     label: &str,
     merge_key: Option<String>,
     adapter: &dyn ProjectDomainAdapter,
+    principal: &cell_permission::PrincipalContext,
+    baseline: Option<Vec<u8>>,
     ids: &mut G,
 ) -> Result<ProjectChangeSet, ProjectCommandError> {
     let record = state
@@ -38,15 +41,22 @@ pub(crate) fn prepare_domain_change_set<G: IdGenerator>(
             ),
         ));
     }
-    let before_copy = match state.working_copies.get(&asset) {
+    let mut before_copy = match state.working_copies.get(&asset) {
         Some(copy) => copy.clone(),
         None => ProjectWorkingCopy {
             domain: adapter.domain().to_string(),
             revision: 0,
-            bytes: adapter.create_document(asset)?,
+            bytes: match baseline {
+                Some(bytes) => bytes,
+                None => adapter.create_document(asset)?,
+            },
             dirty: false,
         },
     };
+    if before_copy.domain == "cell.import" {
+        adapter.validate_document(&before_copy.bytes)?;
+        before_copy.domain = adapter.domain().to_string();
+    }
     if before_copy.domain != adapter.domain().to_string() {
         return Err(invalid(format!(
             "working copy domain {} does not match {}",
@@ -56,11 +66,26 @@ pub(crate) fn prepare_domain_change_set<G: IdGenerator>(
     }
     let applied = adapter.apply_action(asset, &before_copy.bytes, before_copy.revision, request)?;
     adapter.validate_document(&applied.bytes)?;
+    let source_reads = validate_domain_references(state, principal, adapter, &applied.bytes)?;
     let next_revision = before_copy
         .revision
         .checked_add(1)
         .ok_or_else(|| invalid("working copy revision overflow"))?;
     let mut after = state.clone();
+    let role = format!("domain:{}", adapter.domain());
+    after
+        .catalog
+        .dependencies
+        .retain(|edge| !(edge.source == asset && edge.role == role));
+    after
+        .catalog
+        .dependencies
+        .extend(source_reads.iter().map(|target| db::DependencyEdge {
+            source: asset,
+            target: *target,
+            pinned_revision: None,
+            role: role.clone(),
+        }));
     after.working_copies.insert(
         asset,
         ProjectWorkingCopy {
@@ -100,7 +125,8 @@ pub(crate) fn prepare_domain_change_set<G: IdGenerator>(
             affected_assets: vec![asset],
             blocking_dependents: Vec::new(),
         },
-    ))
+    )
+    .with_source_reads(&state.catalog, source_reads))
 }
 
 pub(crate) fn prepare_commit_working_copy<G: IdGenerator>(
@@ -378,6 +404,12 @@ pub(crate) fn prepare_resource_change_set<G: IdGenerator>(
             let destination_path = destination_folder(&after, destination)?;
             let mut unique = BTreeSet::new();
             for id in assets {
+                if after.working_copies.get(id).is_some_and(|copy| copy.dirty) {
+                    return Err(ProjectCommandError::new(
+                        ProjectErrorCode::Unsupported,
+                        "copying unsaved content requires the resource lifecycle migration",
+                    ));
+                }
                 if !unique.insert(*id) {
                     return Err(invalid("duplicate asset selection"));
                 }
@@ -387,10 +419,39 @@ pub(crate) fn prepare_resource_change_set<G: IdGenerator>(
                     .get(id)
                     .cloned()
                     .ok_or_else(|| not_found(format!("asset {id}")))?;
+                if after
+                    .working_copies
+                    .get(id)
+                    .is_some_and(|copy| copy.domain != "cell.import")
+                {
+                    return Err(ProjectCommandError::new(
+                        ProjectErrorCode::Unsupported,
+                        "domain copy requires persistent identity remapping",
+                    ));
+                }
                 let path = next_copy_path(&after, destination_path.as_deref(), &source.path)?;
                 let new_id = ids.generate::<AssetId>();
                 let now = Utc::now();
                 let mut duplicate = source;
+                if let Some(revision_id) = duplicate.current_revision {
+                    let mut revision = after
+                        .catalog
+                        .revisions
+                        .get(&revision_id)
+                        .cloned()
+                        .ok_or_else(|| not_found(format!("revision {revision_id}")))?;
+                    revision.id = ids.generate();
+                    revision.asset_id = new_id;
+                    revision.parent = None;
+                    revision.author = principal;
+                    revision.created_at = now;
+                    revision.message = format!("Copy of asset {id}");
+                    duplicate.current_revision = Some(revision.id);
+                    after.catalog.revisions.insert(revision.id, revision);
+                }
+                if let Some(copy) = after.working_copies.get(id).cloned() {
+                    after.working_copies.insert(new_id, copy);
+                }
                 duplicate.id = new_id;
                 duplicate.path = path;
                 duplicate.display_name = leaf_name(duplicate.path.as_str()).to_owned();
@@ -422,7 +483,7 @@ pub(crate) fn prepare_resource_change_set<G: IdGenerator>(
                 if tombstone
                     .assets
                     .iter()
-                    .any(|asset| !selected_assets.insert(asset.id))
+                    .any(|asset| !selected_assets.insert(*asset))
                     || tombstone
                         .folders
                         .iter()
@@ -435,7 +496,7 @@ pub(crate) fn prepare_resource_change_set<G: IdGenerator>(
             }
             let deleted_ids = tombstones
                 .iter()
-                .flat_map(|tombstone| tombstone.assets.iter().map(|asset| asset.id))
+                .flat_map(|tombstone| tombstone.assets.iter().copied())
                 .collect::<BTreeSet<_>>();
             for dependency in &after.catalog.dependencies {
                 if deleted_ids.contains(&dependency.target)
@@ -454,10 +515,19 @@ pub(crate) fn prepare_resource_change_set<G: IdGenerator>(
                     ),
                 ));
             }
+            after
+                .catalog
+                .dependencies
+                .retain(|edge| !deleted_ids.contains(&edge.source));
             affected.extend(deleted_ids);
             for tombstone in tombstones {
                 for asset in &tombstone.assets {
-                    after.catalog.assets.remove(&asset.id);
+                    let record = after
+                        .catalog
+                        .assets
+                        .remove(asset)
+                        .ok_or_else(|| not_found(format!("asset {asset}")))?;
+                    after.catalog.retired_assets.insert(*asset, record);
                 }
                 for folder in &tombstone.folders {
                     after.folders.remove(folder);
@@ -475,7 +545,7 @@ pub(crate) fn prepare_resource_change_set<G: IdGenerator>(
                 forward.push(ProjectChange::EntryRemoved {
                     target: tombstone.target.clone(),
                 });
-                for entry in tombstone_entries(after.catalog.project_id, &tombstone) {
+                for entry in tombstone_entries(&after.catalog, &tombstone)? {
                     reverse.push(ProjectChange::EntryCreated {
                         entry: Box::new(entry),
                     });
@@ -495,7 +565,12 @@ pub(crate) fn prepare_resource_change_set<G: IdGenerator>(
                         return Err(path_conflict(folder));
                     }
                 }
-                for asset in &tombstone.assets {
+                for id in &tombstone.assets {
+                    let asset = after
+                        .catalog
+                        .retired_assets
+                        .get(id)
+                        .ok_or_else(|| not_found(format!("retired asset {id}")))?;
                     if !after.path_is_available(&asset.path)
                         || after.catalog.assets.contains_key(&asset.id)
                     {
@@ -516,14 +591,23 @@ pub(crate) fn prepare_resource_change_set<G: IdGenerator>(
                 for folder in &tombstone.folders {
                     after.folders.insert(folder.clone());
                 }
-                for asset in &tombstone.assets {
-                    after.catalog.assets.insert(asset.id, asset.clone());
-                    affected.insert(asset.id);
+                for id in &tombstone.assets {
+                    let asset = after
+                        .catalog
+                        .retired_assets
+                        .remove(id)
+                        .ok_or_else(|| not_found(format!("retired asset {id}")))?;
+                    after.catalog.assets.insert(*id, asset);
+                    affected.insert(*id);
                 }
+                after
+                    .catalog
+                    .dependencies
+                    .extend(tombstone.dependencies.iter().cloned());
                 after
                     .tombstones
                     .retain(|candidate| &candidate.target != target);
-                for entry in tombstone_entries(after.catalog.project_id, &tombstone) {
+                for entry in tombstone_entries(&after.catalog, &tombstone)? {
                     forward.push(ProjectChange::EntryCreated {
                         entry: Box::new(entry),
                     });
@@ -725,7 +809,14 @@ fn collect_tombstone(
     Ok(ProjectResourceTombstone {
         target: target.clone(),
         folders,
-        assets,
+        dependencies: state
+            .catalog
+            .dependencies
+            .iter()
+            .filter(|edge| ids.contains(&edge.source))
+            .cloned()
+            .collect(),
+        assets: assets.iter().map(|asset| asset.id).collect(),
         entrypoints,
         working_copies,
     })
@@ -823,7 +914,7 @@ fn child_path(
     join_optional(parent.as_deref(), name)
 }
 
-fn destination_folder(
+pub(crate) fn destination_folder(
     state: &ProjectResourceState,
     target: &ProjectEntryRef,
 ) -> Result<Option<String>, ProjectCommandError> {
@@ -881,7 +972,7 @@ fn ensure_available_except(
     }
 }
 
-fn next_copy_path(
+pub(crate) fn next_copy_path(
     state: &ProjectResourceState,
     destination: Option<&str>,
     source: &AssetPath,
@@ -909,12 +1000,13 @@ fn next_copy_path(
     Err(invalid("could not allocate a duplicate asset name"))
 }
 
-fn imported_kind(name: &str) -> db::AssetKind {
+pub(crate) fn imported_kind(name: &str) -> db::AssetKind {
     match name
         .rsplit_once('.')
         .map(|(_, extension)| extension.to_ascii_lowercase())
         .as_deref()
     {
+        Some("blueprint") => db::AssetKind::Blueprint,
         Some("scene") => db::AssetKind::Scene,
         Some("prefab") => db::AssetKind::Prefab,
         Some("material") => db::AssetKind::Material,
@@ -927,22 +1019,25 @@ fn imported_kind(name: &str) -> db::AssetKind {
 }
 
 fn tombstone_entries(
-    project_id: db::ProjectId,
+    catalog: &db::ResourceCatalog,
     tombstone: &ProjectResourceTombstone,
-) -> Vec<ProjectEntrySnapshot> {
+) -> Result<Vec<ProjectEntrySnapshot>, ProjectCommandError> {
+    let project_id = catalog.project_id;
     let mut entries = tombstone
         .folders
         .iter()
         .cloned()
         .map(|path| folder_snapshot(project_id, path))
         .collect::<Vec<_>>();
-    entries.extend(
-        tombstone
+    for id in &tombstone.assets {
+        let record = catalog
             .assets
-            .iter()
-            .map(|asset| asset_snapshot(project_id, asset)),
-    );
-    entries
+            .get(id)
+            .or_else(|| catalog.retired_assets.get(id))
+            .ok_or_else(|| not_found(format!("asset identity {id}")))?;
+        entries.push(asset_snapshot(project_id, record));
+    }
+    Ok(entries)
 }
 
 fn folder_snapshot(project_id: db::ProjectId, path: AssetPath) -> ProjectEntrySnapshot {
@@ -956,7 +1051,10 @@ fn folder_snapshot(project_id: db::ProjectId, path: AssetPath) -> ProjectEntrySn
     }
 }
 
-fn asset_snapshot(project_id: db::ProjectId, asset: &AssetRecord) -> ProjectEntrySnapshot {
+pub(crate) fn asset_snapshot(
+    project_id: db::ProjectId,
+    asset: &AssetRecord,
+) -> ProjectEntrySnapshot {
     ProjectEntrySnapshot {
         key: ProjectEntryRef::Asset { id: asset.id },
         parent: Some(entry_parent(project_id, asset.path.as_str())),
@@ -1033,4 +1131,34 @@ fn path_conflict(path: &AssetPath) -> ProjectCommandError {
 
 fn operation_error(error: impl std::fmt::Display) -> ProjectCommandError {
     ProjectCommandError::new(ProjectErrorCode::InvalidRequest, error.to_string())
+}
+
+pub(crate) fn validate_domain_references(
+    state: &ProjectResourceState,
+    principal: &cell_permission::PrincipalContext,
+    adapter: &dyn ProjectDomainAdapter,
+    bytes: &[u8],
+) -> Result<BTreeSet<AssetId>, ProjectCommandError> {
+    let references = adapter.referenced_assets(bytes)?;
+    let mut reads = BTreeSet::new();
+    for reference in references {
+        crate::external_plan::authorize(state, principal, "asset.view", Some(reference.asset))?;
+        let record = state.catalog.assets.get(&reference.asset).ok_or_else(|| {
+            ProjectCommandError::new(
+                ProjectErrorCode::InvalidTarget,
+                "domain reference must identify an active asset",
+            )
+        })?;
+        if reference
+            .expected_kind
+            .is_some_and(|kind| kind != record.kind)
+        {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::InvalidTarget,
+                "asset kind does not match the domain reference slot",
+            ));
+        }
+        reads.insert(reference.asset);
+    }
+    Ok(reads)
 }

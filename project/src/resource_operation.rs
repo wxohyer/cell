@@ -29,7 +29,9 @@ const STANDARD_FOLDERS: &[&str] = &[
 pub struct ProjectResourceTombstone {
     pub target: ProjectEntryRef,
     pub folders: Vec<AssetPath>,
-    pub assets: Vec<AssetRecord>,
+    pub assets: Vec<AssetId>,
+    #[serde(default)]
+    pub dependencies: Vec<db::DependencyEdge>,
     pub entrypoints: BTreeMap<String, AssetId>,
     #[serde(default)]
     pub working_copies: BTreeMap<AssetId, ProjectWorkingCopy>,
@@ -77,6 +79,8 @@ impl ProjectResourceState {
     }
 
     pub fn validate(&self) -> Result<(), ProjectResourceOperationError> {
+        db::validate_catalog(&self.catalog)
+            .map_err(|error| ProjectResourceOperationError::Invariant(error.to_string()))?;
         let mut paths = BTreeSet::new();
         for asset in self.catalog.assets.values() {
             if !paths.insert(asset.path.clone()) {
@@ -126,15 +130,49 @@ impl ProjectResourceState {
                 )));
             }
         }
-        for asset in self.working_copies.keys() {
-            if !self.catalog.assets.contains_key(asset) {
-                return Err(ProjectResourceOperationError::Invariant(format!(
+        for (asset, copy) in &self.working_copies {
+            let record = self.catalog.assets.get(asset).ok_or_else(|| {
+                ProjectResourceOperationError::Invariant(format!(
                     "working copy refers to missing asset {asset}"
-                )));
+                ))
+            })?;
+            if !copy.dirty
+                && let Some(revision) = record.current_revision
+            {
+                let primary = self.catalog.revisions[&revision]
+                    .blobs
+                    .iter()
+                    .find(|blob| blob.role == "content");
+                if primary.is_none_or(|blob| {
+                    blob.blob != db::BlobId::for_bytes(&copy.bytes)
+                        || blob.len != copy.bytes.len() as u64
+                }) {
+                    return Err(ProjectResourceOperationError::Invariant(format!(
+                        "clean working copy differs from saved revision for {asset}"
+                    )));
+                }
             }
         }
         let mut tombstones = BTreeSet::new();
+        let mut retired = BTreeSet::new();
         for tombstone in &self.tombstones {
+            for id in &tombstone.assets {
+                if !self.catalog.retired_assets.contains_key(id) || !retired.insert(*id) {
+                    return Err(ProjectResourceOperationError::Invariant(format!(
+                        "invalid or repeated tombstone asset {id}"
+                    )));
+                }
+            }
+            if tombstone
+                .working_copies
+                .keys()
+                .chain(tombstone.entrypoints.values())
+                .any(|id| !tombstone.assets.contains(id))
+            {
+                return Err(ProjectResourceOperationError::Invariant(
+                    "tombstone data references another identity".into(),
+                ));
+            }
             if !tombstones.insert(tombstone.target.clone()) {
                 return Err(ProjectResourceOperationError::Invariant(format!(
                     "duplicate tombstone for {:?}",
@@ -142,6 +180,46 @@ impl ProjectResourceState {
                 )));
             }
         }
+        Ok(())
+    }
+
+    /// A successful history move changes current pointers, never erases published history.
+    pub(crate) fn retain_published_history(
+        &mut self,
+        published: &Self,
+    ) -> Result<(), ProjectResourceOperationError> {
+        for (id, revision) in &published.catalog.revisions {
+            if self
+                .catalog
+                .revisions
+                .get(id)
+                .is_some_and(|record| record != revision)
+            {
+                return Err(ProjectResourceOperationError::Invariant(format!(
+                    "immutable revision {id} was changed"
+                )));
+            }
+            self.catalog
+                .revisions
+                .entry(*id)
+                .or_insert_with(|| revision.clone());
+        }
+        for (id, record) in published
+            .catalog
+            .assets
+            .iter()
+            .chain(&published.catalog.retired_assets)
+        {
+            if !self.catalog.assets.contains_key(id) {
+                self.catalog
+                    .retired_assets
+                    .entry(*id)
+                    .or_insert_with(|| record.clone());
+            }
+        }
+        self.catalog
+            .retired_assets
+            .retain(|id, _| !self.catalog.assets.contains_key(id));
         Ok(())
     }
 
@@ -160,7 +238,7 @@ impl ProjectResourceState {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub enum ProjectResourceOperation {
     SetFolder {
         path: AssetPath,
@@ -171,6 +249,15 @@ pub enum ProjectResourceOperation {
         id: AssetId,
         before: Option<Box<AssetRecord>>,
         after: Option<Box<AssetRecord>>,
+    },
+    SetRetiredAsset {
+        id: AssetId,
+        before: Option<Box<AssetRecord>>,
+        after: Option<Box<AssetRecord>>,
+    },
+    SetDependencies {
+        before: Vec<db::DependencyEdge>,
+        after: Vec<db::DependencyEdge>,
     },
     SetTombstone {
         target: ProjectEntryRef,
@@ -216,9 +303,18 @@ impl ReversibleOperation<ProjectResourceState> for ProjectResourceOperation {
         std::mem::size_of::<Self>()
             + match self {
                 Self::SetFolder { path, .. } => path.as_str().len(),
-                Self::SetAsset { before, after, .. } => {
+                Self::SetAsset { before, after, .. }
+                | Self::SetRetiredAsset { before, after, .. } => {
                     before.as_deref().map_or(0, estimate_asset)
                         + after.as_deref().map_or(0, estimate_asset)
+                }
+                Self::SetDependencies { before, after } => {
+                    (before.len() + after.len()) * std::mem::size_of::<db::DependencyEdge>()
+                        + before
+                            .iter()
+                            .chain(after)
+                            .map(|edge| edge.role.len())
+                            .sum::<usize>()
                 }
                 Self::SetTombstone { before, after, .. } => {
                     before.as_deref().map_or(0, estimate_tombstone)
@@ -297,6 +393,44 @@ impl ProjectResourceOperation {
                 }
                 Ok(())
             }
+            Self::SetRetiredAsset { id, before, after } => {
+                let (expected, replacement) = if reverse {
+                    (after, before)
+                } else {
+                    (before, after)
+                };
+                if target.catalog.retired_assets.get(id) != expected.as_deref() {
+                    return Err(ProjectResourceOperationError::StateMismatch(format!(
+                        "retired asset {id} changed"
+                    )));
+                }
+                match replacement {
+                    Some(record) => {
+                        target
+                            .catalog
+                            .retired_assets
+                            .insert(*id, (**record).clone());
+                    }
+                    None => {
+                        target.catalog.retired_assets.remove(id);
+                    }
+                }
+                Ok(())
+            }
+            Self::SetDependencies { before, after } => {
+                let (expected, replacement) = if reverse {
+                    (after, before)
+                } else {
+                    (before, after)
+                };
+                if &target.catalog.dependencies != expected {
+                    return Err(ProjectResourceOperationError::StateMismatch(
+                        "dependencies changed".into(),
+                    ));
+                }
+                target.catalog.dependencies.clone_from(replacement);
+                Ok(())
+            }
             Self::SetTombstone {
                 target: entry,
                 before,
@@ -348,13 +482,9 @@ impl ProjectResourceOperation {
                 Ok(())
             }
             Self::SetCatalogUpdatedAt { before, after } => {
-                let expected = if reverse { after } else { before };
+                // Timestamps are metadata, not concurrency tokens. Checkpoints and trusted
+                // policy publications may advance them without invalidating resource Undo.
                 let replacement = if reverse { before } else { after };
-                if &target.catalog.updated_at != expected {
-                    return Err(ProjectResourceOperationError::StateMismatch(
-                        "catalog timestamp changed while applying a prepared transaction".into(),
-                    ));
-                }
                 target.catalog.updated_at = *replacement;
                 Ok(())
             }
@@ -383,6 +513,12 @@ impl ProjectResourceOperation {
             Self::SetRevisionRecord { id, before, after } => {
                 let expected = if reverse { after } else { before };
                 let replacement = if reverse { before } else { after };
+                // Permanent revisions retained after Undo can already exist on Redo.
+                if replacement.is_some()
+                    && target.catalog.revisions.get(id) == replacement.as_deref()
+                {
+                    return Ok(());
+                }
                 if target.catalog.revisions.get(id) != expected.as_deref() {
                     return Err(ProjectResourceOperationError::StateMismatch(format!(
                         "asset revision {id} changed while applying a prepared transaction"
@@ -463,7 +599,12 @@ fn estimate_tombstone(tombstone: &ProjectResourceTombstone) -> usize {
             .iter()
             .map(|path| path.as_str().len())
             .sum::<usize>()
-        + tombstone.assets.iter().map(estimate_asset).sum::<usize>()
+        + tombstone.assets.len() * std::mem::size_of::<AssetId>()
+        + tombstone
+            .dependencies
+            .iter()
+            .map(|edge| std::mem::size_of::<db::DependencyEdge>() + edge.role.len())
+            .sum::<usize>()
         + tombstone.entrypoints.keys().map(String::len).sum::<usize>()
         + tombstone
             .working_copies

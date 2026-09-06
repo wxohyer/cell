@@ -1,8 +1,8 @@
 # 统一 ID 系统
 
 > 状态：`cell_id` 基础 crate 已实现；权限身份、Core 的 Setting/Command 定义，以及
-> `db` 的工程、资源、版本、迁移后文档、画布和节点已接入。其它领域对象仍按阶段从
-> UUID、字符串、`u64` 和 `usize` 迁移。
+> `db` 的工程、资源、版本、迁移后文档、画布和节点，以及 Scene、UI 和 Blueprint
+> 作者节点/Pin 已接入。运行时索引仍保留紧凑表示。
 
 Cell 的持久化对象需要跨文档、版本、权限、复制和远程连接保持稳定身份。统一 ID
 系统由根目录 `id/` 中的基础 crate `cell_id` 提供。它不依赖其它 Cell crate，
@@ -14,7 +14,7 @@ Cell 的持久化对象需要跨文档、版本、权限、复制和远程连接
 
 | 分类 | 表示 | 使用范围 |
 | --- | --- | --- |
-| 持久对象 ID | UUID v7，128 位 | 工程、资源、文档、节点、主体、策略和版本 |
+| 持久对象 ID | UUID v7 或命名空间派生 v5，128 位 | 工程、资源、文档、节点、主体、策略和版本 |
 | 内容 ID | 内容哈希，目标为 256 位 | Blob、内容去重和完整性校验 |
 | 运行时句柄 | 紧凑整数或代际句柄 | ECS 槽位、GPU 资源、临时 Widget 和缓存 |
 | 语义名称 | 受验证的字符串 | `render.vsync`、`editor.save` 等稳定入口名称 |
@@ -27,16 +27,12 @@ Cell 的持久化对象需要跨文档、版本、权限、复制和远程连接
 ```rust
 pub struct CellId(uuid::Uuid);
 
-pub trait IdKind {
-    const PREFIX: &'static str;
-}
-
 pub trait IdGenerator {
     fn next_raw(&mut self) -> CellId;
 }
 ```
 
-`cell_id` 提供声明宏或等价 API，让领域模块拥有自己的公开类型：
+实际类型契约为 `TypedCellId`（包含 `PREFIX` 与原始 ID 转换）。`cell_id` 提供声明宏，让领域模块拥有自己的公开类型：
 
 ```rust
 cell_id::define_id! {
@@ -82,9 +78,9 @@ bpnode:0195d8a7-b28e-7441-a94b-f081127825f8
 | `cell_permission` | `PrincipalId`、`RoleId`、`GroupId`、`PolicyId` |
 | `cell_core` | `SettingId`、`CommandId`、`SessionId` |
 | `db` | `ProjectId`、`AssetId`、`DocumentId`、`RevisionId` |
-| `blueprint` | `GraphId`、`BlueprintNodeId`、`PinId`、`ConnectionId` |
+| `editor` | `BlueprintNodeId`、`BlueprintPinId`；运行图保留节点/Pin 索引 |
 | 场景文档 | AssetId（Scene Asset）、`SceneEntityId`、`SceneComponentId`、`PrefabInstanceId` |
-| UI 文档 | `UiDocumentId`、`UiNodeId`、`BindingId` |
+| `ui_editor` | AssetId（文档）、`UiNodeId`；绑定仍为文档中的作者字段 |
 
 `RequestId`、一次执行的 `RunId`、ECS 本地 Entity、渲染 Node Handle 和 Font Atlas
 槽位继续使用运行时句柄。持久化对象可以在加载时建立 `CellId -> RuntimeHandle` 映射。
@@ -96,9 +92,10 @@ bpnode:0195d8a7-b28e-7441-a94b-f081127825f8
 必须被拒绝或在导入时重映射。
 
 `db::LegacyProjectImporter` 以新工程 ID 为命名空间，把旧 Document、Canvas 和 Node UUID
-确定性派生为类型化 ID，并在映射结果中保留旧 UUID；导入只读访问旧目录。Editor 的
-`u64`、Blueprint 的字符串和 UI 文档的本地整数仍需由所属文档 ID 加旧值确定性迁移。
-迁移必须可重复、有 Fixture 测试，并保留原工程或采用不会改写源工程的只读导入。
+确定性派生为类型化 ID，并在映射结果中保留旧 UUID；导入只读访问旧目录。UI/Blueprint schema 1 的本地整数由 AssetId 命名空间确定性迁移；
+Blueprint 持久连线引用 `BlueprintPinId`，加载后再解析为编辑/运行时索引。
+转换仅由项目显式迁移入口发布，保留原字节、映射、Checkpoint 与只读历史备份，
+见[领域格式迁移](project-domain-migration.md)。
 
 ## 验证要求
 

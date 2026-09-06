@@ -125,6 +125,11 @@ impl<O> OperationHistory<O> {
         self.redo.last()
     }
 
+    /// Read-only export in stored order; restore requires an explicit versioned domain migration.
+    pub fn entries_for_backup(&self) -> (&[O], &[O]) {
+        (&self.undo, &self.redo)
+    }
+
     pub fn clear(&mut self) {
         self.undo.clear();
         self.redo.clear();

@@ -10,7 +10,49 @@ pub struct ProjectDomainApplyResult {
     pub reverse_diff: SemanticDiff,
 }
 
+/// A validated author-format conversion. The session owns publication, backup, and history barriers.
+#[derive(Clone, Debug)]
+pub struct ProjectDomainMigration {
+    pub from_schema: u32,
+    pub to_schema: u32,
+    pub bytes: Vec<u8>,
+    pub identity_map: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectDomainAssetReference {
+    pub asset: AssetId,
+    /// None means any active asset; typed built-in slots declare their required kind.
+    pub expected_kind: Option<AssetKind>,
+}
+
 pub trait ProjectDomainAdapter: Send + Sync {
+    fn operation_schema(&self) -> Result<crate::ProjectDomainSchema, ProjectCommandError> {
+        Err(ProjectCommandError::new(
+            crate::ProjectErrorCode::Unsupported,
+            "domain discovery is not implemented",
+        ))
+    }
+    fn query_snapshot(
+        &self,
+        _asset: AssetId,
+        _bytes: &[u8],
+        _revision: u64,
+    ) -> Result<cell_semantics::SemanticSnapshot, ProjectCommandError> {
+        Err(ProjectCommandError::new(
+            crate::ProjectErrorCode::Unsupported,
+            "domain projection is not implemented",
+        ))
+    }
+    fn referenced_assets(
+        &self,
+        _bytes: &[u8],
+    ) -> Result<Vec<ProjectDomainAssetReference>, ProjectCommandError> {
+        Ok(Default::default())
+    }
+    fn minimum_project_epoch(&self) -> u32 {
+        2
+    }
     fn domain(&self) -> SemanticName;
     fn supports(&self, kind: &AssetKind) -> bool;
     fn create_document(&self, asset: AssetId) -> Result<Vec<u8>, ProjectCommandError>;
@@ -21,6 +63,27 @@ pub trait ProjectDomainAdapter: Send + Sync {
         revision: u64,
         request: &SemanticActionRequest,
     ) -> Result<ProjectDomainApplyResult, ProjectCommandError>;
+    /// Copies one image using a deterministic mapping shared by saved and draft images.
+    /// References to assets outside `assets` must remain unchanged.
+    fn duplicate_document(
+        &self,
+        _source: AssetId,
+        _destination: AssetId,
+        _bytes: &[u8],
+        _assets: &std::collections::BTreeMap<AssetId, AssetId>,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        Err(ProjectCommandError::new(
+            crate::ProjectErrorCode::Unsupported,
+            "domain does not implement identity-preserving copy",
+        ))
+    }
+    fn migrate_document(
+        &self,
+        _asset: AssetId,
+        _bytes: &[u8],
+    ) -> Result<Option<ProjectDomainMigration>, ProjectCommandError> {
+        Ok(None)
+    }
     fn validate_document(&self, bytes: &[u8]) -> Result<(), ProjectCommandError>;
     fn validate_commit(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
         self.validate_document(bytes)

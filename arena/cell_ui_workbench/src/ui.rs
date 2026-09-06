@@ -37,6 +37,10 @@ pub struct CellUiWorkbench {
 
 impl CellUiWorkbench {
     pub fn new() -> Self {
+        Self::with_project_controller(ProjectController::new())
+    }
+
+    fn with_project_controller(project_controller: ProjectController) -> Self {
         let platform = PlatformCapabilities::current();
         let mut factories = WidgetFactoryRegistry::new();
         register_declarative_factories(&mut factories)
@@ -68,7 +72,6 @@ impl CellUiWorkbench {
         .expect("failed to build Cell UI Workbench layout");
         let ids = UiWorkbenchIds::from_output(declarative.output())
             .expect("Cell UI Workbench layout is missing required ids");
-        let project_controller = ProjectController::new();
         declarative.view_model_mut().insert(
             "ui.document-status".into(),
             UiValue::Text(project_controller.ui_document_status()),
@@ -191,21 +194,24 @@ impl CellUiWorkbench {
                 },
             );
         }
-        self.with_workbench_mut(|workbench| {
-            workbench.chrome_mut().status_left = outcome.status;
-        });
-    }
-
-    fn handle_ui_command(&mut self, command: &str) {
-        let outcome = self.project_controller.execute_ui_demo(command);
         self.declarative.view_model_mut().insert(
             "ui.document-status".into(),
             UiValue::Text(self.project_controller.ui_document_status()),
         );
+        self.with_workbench_mut(|workbench| {
+            workbench.chrome_mut().status_left = outcome.status;
+        });
+        // Keyboard history runs before process_frame and may emit no UI action.
+        // Apply bindings now so the next runtime update sees the new Label text.
+        self.declarative.apply_bindings();
+    }
+
+    fn handle_ui_command(&mut self, command: &str) {
+        let outcome = self.project_controller.execute_ui_demo(command);
         self.apply_project_outcome(outcome);
     }
 
-    fn persist_explorer_state(&self) {
+    fn persist_explorer_state(&mut self) {
         if let Some(state) =
             self.declarative
                 .runtime()
@@ -217,8 +223,12 @@ impl CellUiWorkbench {
                         .expect("project-explorer id must reference ProjectExplorer")
                         .tree_state()
                 })
+            && let Err(message) = self.project_controller.save_tree_state(&state)
         {
-            self.project_controller.save_tree_state(&state);
+            self.apply_project_outcome(crate::project_controller::ProjectControllerOutcome {
+                status: format!("项目树视图状态保存失败：{message}"),
+                ..Default::default()
+            });
         }
     }
 }
@@ -389,6 +399,63 @@ impl UiWorkbenchIds {
 mod tests {
     use super::*;
     use eui_components::{ActivityGroup, SideBarHost};
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn explorer_history_refreshes_document_summary() {
+        let (root, controller) = crate::project_controller::test_controller(None);
+        let mut app = CellUiWorkbench::with_project_controller(controller);
+        app.handle_ui_command("ui-add-widget");
+        app.handle_ui_command("ui-add-widget");
+        app.handle_ui_command("ui-save");
+        app.declarative.apply_bindings();
+        let saved = app.declarative.view_model()["ui.document-status"].clone();
+        app.handle_ui_command("ui-delete-widget");
+        assert!(matches!(&saved, UiValue::Text(text) if text.contains("已保存")));
+        let deleted = app.declarative.view_model()["ui.document-status"].clone();
+        app.declarative.apply_bindings();
+        assert_ne!(saved, deleted);
+        let label_id = app
+            .declarative
+            .output()
+            .bindings()
+            .iter()
+            .find(|binding| binding.path == "ui.document-status")
+            .unwrap()
+            .widget;
+        let label_text = |app: &CellUiWorkbench| {
+            app.declarative
+                .runtime()
+                .scene()
+                .with_widget(label_id, |widget| {
+                    UiValue::Text(
+                        widget
+                            .as_any()
+                            .downcast_ref::<eui::Label>()
+                            .unwrap()
+                            .text()
+                            .to_owned(),
+                    )
+                })
+                .unwrap()
+        };
+        assert_eq!(label_text(&app), deleted);
+
+        app.handle_explorer_action(ProjectExplorerAction::Undo);
+        // Keyboard history runs before update/process_frame and emits no button action.
+        let size = Vec2::new(1440.0, 900.0);
+        let frame = app.update(&eui::UiInputFrame::default(), size);
+        app.process_frame(frame, size);
+        assert_eq!(label_text(&app), saved);
+        assert_eq!(app.declarative.view_model()["ui.document-status"], saved);
+        app.handle_explorer_action(ProjectExplorerAction::Redo);
+        let frame = app.update(&eui::UiInputFrame::default(), size);
+        app.process_frame(frame, size);
+        assert_eq!(label_text(&app), deleted);
+        assert_eq!(app.declarative.view_model()["ui.document-status"], deleted);
+        drop(app);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn ui_layout_owns_the_requested_workbench_structure() {

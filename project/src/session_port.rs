@@ -34,6 +34,8 @@ pub enum ProjectSessionExternalState {
 #[serde(rename_all = "snake_case")]
 pub enum ProjectSessionErrorCode {
     InvalidRequest,
+    InvalidTarget,
+    BudgetExceeded,
     ReadOnly,
     Busy,
     LeaseBusy,
@@ -96,6 +98,20 @@ impl ProjectSessionPortError {
 
 /// Read-only project session queries.
 pub trait ProjectSessionQueryPort {
+    /// Authorized domain discovery; raw Catalog/snapshot methods below are trusted host views.
+    fn query_domain(
+        &self,
+        _request: crate::ProjectDomainQuery,
+    ) -> ProjectSessionFuture<'_, crate::ProjectDomainView> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "query domain",
+                "provider does not support domain discovery",
+            ))
+        })
+    }
+
     fn manifest(&self) -> &ProjectManifest;
 
     fn access_mode(&self) -> Result<crate::ProjectAccessMode, ProjectSessionPortError> {
@@ -137,10 +153,39 @@ pub trait ProjectSessionAdapterPort {
     ) -> Result<(), ProjectSessionPortError>;
 
     fn registered_domain_adapter_count(&self) -> Result<usize, ProjectSessionPortError>;
+    /// Local composition registrations; remote server capabilities are discovered via domain query.
+    fn registered_domain_names(&self) -> Result<Vec<String>, ProjectSessionPortError>;
 }
 
 /// Revisioned project command execution.
 pub trait ProjectSessionCommandPort {
+    fn prepare_command(
+        &self,
+        _command: ProjectCommand,
+        _label: String,
+        _expected_revision: crate::ProjectRevision,
+    ) -> ProjectSessionFuture<'_, crate::ProjectPreparedCommand> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "prepare command",
+                "provider does not support prepared commands",
+            ))
+        })
+    }
+    fn apply_prepared(
+        &self,
+        _plan: crate::ProjectPreparedCommand,
+    ) -> ProjectSessionFuture<'_, ProjectCommandResult> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "apply prepared command",
+                "provider does not support prepared commands",
+            ))
+        })
+    }
+
     fn execute_command<'a>(
         &'a self,
         command: ProjectCommand,
@@ -154,6 +199,30 @@ pub trait ProjectSessionExternalPort {
         &self,
     ) -> Result<ProjectSessionExternalState, ProjectSessionPortError> {
         Ok(ProjectSessionExternalState::Unchanged)
+    }
+
+    fn prepare_external_changes(&self) -> ProjectSessionFuture<'_, crate::ExternalChangePlan> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "prepare external changes",
+                "this backend does not expose external author files",
+            ))
+        })
+    }
+
+    fn apply_external_changes(
+        &self,
+        _plan: crate::ExternalChangePlan,
+        _resolutions: std::collections::BTreeMap<String, crate::ExternalChangeResolution>,
+    ) -> ProjectSessionFuture<'_, ProjectCommandResult> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "apply external changes",
+                "this backend does not expose external author files",
+            ))
+        })
     }
 
     fn reload_external_changes(&self) -> ProjectSessionFuture<'_, ()>;
@@ -192,6 +261,8 @@ pub(crate) fn project_browser_query_port_error(
 
 fn project_error_code(code: ProjectErrorCode) -> ProjectSessionErrorCode {
     match code {
+        ProjectErrorCode::InvalidTarget => ProjectSessionErrorCode::InvalidTarget,
+        ProjectErrorCode::BudgetExceeded => ProjectSessionErrorCode::BudgetExceeded,
         ProjectErrorCode::InvalidRequest => ProjectSessionErrorCode::InvalidRequest,
         ProjectErrorCode::RevisionConflict | ProjectErrorCode::RevisionOverflow => {
             ProjectSessionErrorCode::RevisionConflict

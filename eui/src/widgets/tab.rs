@@ -1188,12 +1188,14 @@ mod tests {
 
     #[test]
     fn narrow_tab_bar_clips_single_line_titles_and_skips_zero_width_tabs() {
-        let mut style = TabStyle::default();
-        style.outer_padding = Vec2::ZERO;
-        style.content_padding = Vec2::ZERO;
-        style.tab_padding = Vec2::new(8.0, 4.0);
-        style.tab_min_width = 0.0;
-        style.tab_bar_height = 32.0;
+        let style = TabStyle {
+            outer_padding: Vec2::ZERO,
+            content_padding: Vec2::ZERO,
+            tab_padding: Vec2::new(8.0, 4.0),
+            tab_min_width: 0.0,
+            tab_bar_height: 32.0,
+            ..Default::default()
+        };
         let mut tabs = TabView::with_style(style);
         tabs.push_with_widget("PROBLEMS", crate::Label::new(""));
         tabs.push_with_widget("OUTPUT", crate::Label::new(""));

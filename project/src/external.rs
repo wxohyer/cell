@@ -1,7 +1,8 @@
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ProjectExternalChangeState {
@@ -37,6 +38,39 @@ impl DesktopProjectWatcher {
         }
     }
 
+    /// Advances only paths whose exact images were published by our transaction.
+    /// A subsequent external edit (even back to the old bytes) remains detectable.
+    pub fn acknowledge(&mut self, receipt: &crate::ProjectPublicationReceipt) {
+        for (path, hash) in &receipt.paths {
+            if path != ".cell/HEAD.json" && !path.starts_with("Content/") {
+                continue;
+            }
+            match hash {
+                Some(hash) => {
+                    self.baseline.insert(
+                        path.clone(),
+                        FileStamp {
+                            hash: *hash.as_bytes(),
+                        },
+                    );
+                }
+                None => {
+                    self.baseline.remove(path);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn initialize_from_publication(
+        &mut self,
+        receipt: &crate::ProjectPublicationReceipt,
+    ) {
+        self.baseline
+            .retain(|path, _| !path.starts_with("Content/"));
+        self.acknowledge(receipt);
+    }
+
+    #[cfg(test)]
     pub fn refresh(&mut self) -> Result<(), ProjectExternalChangeError> {
         self.baseline = scan(&self.root)?;
         Ok(())
@@ -45,14 +79,14 @@ impl DesktopProjectWatcher {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct FileStamp {
-    len: u64,
-    modified_nanos: u128,
+    hash: [u8; 32],
 }
 
 fn scan(root: &Path) -> Result<BTreeMap<String, FileStamp>, ProjectExternalChangeError> {
     let mut files = BTreeMap::new();
     for relative in [
         "project.json",
+        ".cell/HEAD.json",
         ".cell/catalog.json",
         ".cell/session/resource-state.json",
     ] {
@@ -67,17 +101,31 @@ fn scan_directory(
     directory: &Path,
     files: &mut BTreeMap<String, FileStamp>,
 ) -> Result<(), ProjectExternalChangeError> {
-    if !directory.exists() {
-        return Ok(());
-    }
-    let mut entries = fs::read_dir(directory)?.collect::<Result<Vec<_>, _>>()?;
-    entries.sort_by_key(|entry| entry.file_name());
-    for entry in entries {
-        let path = entry.path();
-        if entry.file_type()?.is_dir() {
-            scan_directory(root, &path, files)?;
-        } else {
-            insert_file(root, &path, files)?;
+    let mut pending = vec![(directory.to_owned(), 0usize)];
+    let mut count = 0;
+    while let Some((directory, depth)) = pending.pop() {
+        let metadata = match fs::symlink_metadata(&directory) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
+        if metadata.file_type().is_symlink() {
+            return Err(ProjectExternalChangeError::PathEscape(directory));
+        }
+        if depth > 256 {
+            return Err(ProjectExternalChangeError::ScanLimit);
+        }
+        for entry in fs::read_dir(directory)? {
+            count += 1;
+            if count > 100_000 {
+                return Err(ProjectExternalChangeError::ScanLimit);
+            }
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                pending.push((entry.path(), depth + 1));
+            } else {
+                insert_file(root, &entry.path(), files)?;
+            }
         }
     }
     Ok(())
@@ -88,25 +136,33 @@ fn insert_file(
     path: &Path,
     files: &mut BTreeMap<String, FileStamp>,
 ) -> Result<(), ProjectExternalChangeError> {
-    if !path.exists() {
-        return Ok(());
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    if !metadata.is_file() || metadata.file_type().is_symlink() {
+        return Err(ProjectExternalChangeError::PathEscape(path.to_owned()));
     }
-    let metadata = fs::metadata(path)?;
     let relative = path
         .strip_prefix(root)
         .map_err(|_| ProjectExternalChangeError::PathEscape(path.to_owned()))?
         .to_string_lossy()
         .replace('\\', "/");
-    let modified_nanos = metadata
-        .modified()?
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| ProjectExternalChangeError::Clock)?
-        .as_nanos();
+    let mut file = fs::File::open(path)?;
+    let mut hash = Sha256::new();
+    let mut buffer = [0u8; 65536];
+    loop {
+        let len = file.read(&mut buffer)?;
+        if len == 0 {
+            break;
+        }
+        hash.update(&buffer[..len]);
+    }
     files.insert(
         relative,
         FileStamp {
-            len: metadata.len(),
-            modified_nanos,
+            hash: hash.finalize().into(),
         },
     );
     Ok(())
@@ -132,13 +188,53 @@ pub enum ProjectExternalChangeError {
     Io(#[from] std::io::Error),
     #[error("project watcher path escaped root: {0}")]
     PathEscape(PathBuf),
-    #[error("project file timestamp predates the Unix epoch")]
-    Clock,
+    #[error("project watcher exceeds 100000 entries or depth 256")]
+    ScanLimit,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn acknowledging_own_writes_preserves_concurrent_and_same_stamp_changes() {
+        let temporary = tempfile::tempdir().unwrap();
+        let content = temporary.path().join("Content");
+        fs::create_dir(&content).unwrap();
+        fs::write(content.join("a"), b"old").unwrap();
+        fs::write(content.join("b"), b"old").unwrap();
+        let mut watcher = DesktopProjectWatcher::new(temporary.path()).unwrap();
+        let stamp = fs::metadata(content.join("b")).unwrap().modified().unwrap();
+        fs::write(content.join("b"), b"new").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(content.join("b"))
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_modified(stamp))
+            .unwrap();
+        // a was committed to "new", then an external editor put the old bytes back.
+        watcher.acknowledge(&crate::ProjectPublicationReceipt {
+            paths: BTreeMap::from([("Content/a".into(), Some(db::BlobId::for_bytes(b"new")))]),
+        });
+        assert_eq!(
+            watcher.poll(false).unwrap(),
+            ProjectExternalChangeState::ReloadAvailable {
+                paths: vec!["Content/a".into(), "Content/b".into()],
+            }
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_symlinked_content_without_following_it() {
+        let temporary = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(outside.path(), temporary.path().join("Content")).unwrap();
+        assert!(matches!(
+            DesktopProjectWatcher::new(temporary.path()),
+            Err(ProjectExternalChangeError::PathEscape(_))
+        ));
+    }
 
     #[test]
     fn detects_clean_reload_and_dirty_conflict_without_watching_journal_noise() {

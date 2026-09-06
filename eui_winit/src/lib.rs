@@ -368,6 +368,38 @@ fn retry_occluded_surface(scheduler: &mut FrameScheduler) {
     scheduler.set_continuous_redraw(true);
 }
 
+/// A resumed dirty host needs one redraw even when no animation is active.
+/// Keep the scheduler's real occlusion/suspension state as the authority.
+fn request_redraw_on_resume(transition: ActivityTransition, request_redraw: impl FnOnce()) -> bool {
+    if transition != ActivityTransition::Resumed {
+        return false;
+    }
+    request_redraw();
+    log::debug!(target: "cell_host_trace", "activity resumed: requested one redraw");
+    true
+}
+
+fn trace_window_event(window: &Window, event: &WindowEvent, scheduler: &FrameScheduler) {
+    if !log::log_enabled!(target: "cell_host_trace", log::Level::Debug) {
+        return;
+    }
+    let kind = match event {
+        WindowEvent::Focused(value) => format!("Focused({value})"),
+        WindowEvent::Occluded(value) => format!("Occluded({value})"),
+        WindowEvent::RedrawRequested => "RedrawRequested".into(),
+        WindowEvent::Resized(size) => format!("Resized({}x{})", size.width, size.height),
+        WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+            format!("ScaleFactorChanged({scale_factor})")
+        }
+        WindowEvent::KeyboardInput { .. } => "KeyboardInput".into(),
+        WindowEvent::ModifiersChanged(_) => "ModifiersChanged".into(),
+        WindowEvent::MouseInput { .. } => "MouseInput".into(),
+        WindowEvent::CursorMoved { .. } => "CursorMoved".into(),
+        _ => return,
+    };
+    log::debug!(target: "cell_host_trace", "window={:?} event={} scheduler={:?}", window.id(), kind, scheduler);
+}
+
 /// Launch an EUI application in the shared native winit/wgpu host.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
@@ -403,9 +435,12 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
     #[allow(deprecated)]
     event_loop.run(move |event, target| match event {
         Event::WindowEvent { event, window_id } if window_id == window.id() => {
-            if scheduler.handle_window_event(&event) == ActivityTransition::Resumed {
+            if request_redraw_on_resume(scheduler.handle_window_event(&event), || {
+                window.request_redraw()
+            }) {
                 state.reset_frame_clock();
             }
+            trace_window_event(&window, &event, &scheduler);
             state.collect_input(&event);
             if window_event_needs_ui_frame(&event) {
                 window.request_redraw();
@@ -451,7 +486,8 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
                     Err(error) => log::error!("failed to install macOS application menu: {error}"),
                 }
             }
-            if scheduler.set_suspended(false) == ActivityTransition::Resumed {
+            if request_redraw_on_resume(scheduler.set_suspended(false), || window.request_redraw())
+            {
                 state.reset_frame_clock();
             }
         }
@@ -464,6 +500,7 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
         #[cfg(target_os = "macos")]
         Event::UserEvent(HostUserEvent::Accessibility(window_id)) => {
             if window_id == window.id() {
+                log::debug!(target: "cell_host_trace", "window={:?} AX user event scheduler={:?}", window.id(), scheduler);
                 // AX requests must commit even when the OS suppresses redraws.
                 state.advance_frame();
                 window.request_redraw();
@@ -568,9 +605,12 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
             let mut requests = Vec::new();
             let mut close_auxiliary = false;
             if let Some(host) = windows.get_mut(&window_id) {
-                if host.scheduler.handle_window_event(&event) == ActivityTransition::Resumed {
+                if request_redraw_on_resume(host.scheduler.handle_window_event(&event), || {
+                    host.state.window.request_redraw()
+                }) {
                     host.state.reset_frame_clock();
                 }
+                trace_window_event(&host.state.window, &event, &host.scheduler);
                 host.state.collect_input(&event);
                 if window_event_needs_ui_frame(&event) {
                     host.state.window.request_redraw();
@@ -689,7 +729,9 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
                 }
             }
             for host in windows.values_mut() {
-                if host.scheduler.set_suspended(false) == ActivityTransition::Resumed {
+                if request_redraw_on_resume(host.scheduler.set_suspended(false), || {
+                    host.state.window.request_redraw()
+                }) {
                     host.state.reset_frame_clock();
                 }
             }
@@ -705,6 +747,7 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
         #[cfg(target_os = "macos")]
         Event::UserEvent(HostUserEvent::Accessibility(window_id)) => {
             if let Some(host) = windows.get_mut(&window_id) {
+                log::debug!(target: "cell_host_trace", "window={:?} AX user event scheduler={:?}", window_id, host.scheduler);
                 host.state.advance_frame();
                 host.state.window.request_redraw();
             }
@@ -899,7 +942,9 @@ mod web {
     impl<U: EuiApplication> ApplicationHandler for WebHost<U> {
         fn resumed(&mut self, event_loop: &ActiveEventLoop) {
             if let Some(state) = self.state.borrow_mut().as_mut() {
-                if self.scheduler.set_suspended(false) == ActivityTransition::Resumed {
+                if request_redraw_on_resume(self.scheduler.set_suspended(false), || {
+                    state.window.request_redraw()
+                }) {
                     state.reset_frame_clock();
                 }
                 return;
@@ -983,9 +1028,12 @@ mod web {
                 return;
             }
 
-            if self.scheduler.handle_window_event(&event) == ActivityTransition::Resumed {
+            if request_redraw_on_resume(self.scheduler.handle_window_event(&event), || {
+                state.window.request_redraw()
+            }) {
                 state.reset_frame_clock();
             }
+            trace_window_event(&state.window, &event, &self.scheduler);
             state.collect_input(&event);
             if window_event_needs_ui_frame(&event) {
                 state.window.request_redraw();
@@ -1457,6 +1505,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
     }
 
     fn advance_frame(&mut self) {
+        log::debug!(target: "cell_host_trace", "window={:?} advance_frame pending_input={}", self.window.id(), self.input.pending_ui_event_count());
         let now = frame_time_seconds();
         let delta = (now - self.last_frame_seconds).max(0.0) as f32;
         self.last_frame_seconds = now;
@@ -1507,6 +1556,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             self.clipboard.execute(request, &self.window);
         }
         let output = self.app.process_frame(frame, self.logical_size);
+        log::debug!(target: "cell_host_trace", "window={:?} update_ui input_events={} mesh_changed={} vertices={} indices={} glyphs={}", self.window.id(), input.ui().events().len(), output.mesh_changed, output.mesh.vertices.len(), output.mesh.indices.len(), output.mesh.glyphs.len());
         self.clipboard.publish(self.app.runtime().scene());
         self.accessibility
             .publish(self.app.runtime().scene(), output.mesh_changed);
@@ -1530,6 +1580,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
                 .upload_mesh(&self.bootstrap.context, &output.mesh);
             self.has_uploaded_mesh = true;
         }
+        log::debug!(target: "cell_host_trace", "window={:?} uploaded mesh_bytes={} atlas_bytes={}", self.window.id(), self.renderer.current_frame_stats(false).mesh_upload_bytes, self.renderer.current_frame_stats(false).atlas_upload_bytes);
         // `None` means that this frame did not evaluate a pointer cursor (for
         // example an animation-only frame). Keep the last platform cursor in
         // that case instead of resetting it every redraw.
@@ -1580,8 +1631,11 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
     }
 
     fn render(&mut self) -> Result<HostFrameStats, CurrentSurfaceTexture> {
-        self.renderer
-            .render_to_surface(&self.bootstrap.context, self.clear_color)?;
+        let result = self
+            .renderer
+            .render_to_surface(&self.bootstrap.context, self.clear_color);
+        log::debug!(target: "cell_host_trace", "window={:?} present result={:?}", self.window.id(), result);
+        result?;
         let stats = HostFrameStats {
             frame_interval_ms: self.current_frame_interval_ms,
             cpu_frame_ms: (frame_time_seconds() - self.last_frame_seconds).max(0.0) * 1_000.0,
@@ -1624,6 +1678,59 @@ fn map_cursor(icon: CursorIcon) -> WinitCursorIcon {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idle_dirty_host_requests_one_frame_after_last_pause_reason_clears() {
+        for pause_with_occlusion in [false, true] {
+            let mut scheduler = FrameScheduler::default();
+            scheduler.set_frame_policy(FramePolicy::Dirty);
+            scheduler.set_continuous_redraw(false);
+            let mut requested = 0;
+            let transition = if pause_with_occlusion {
+                scheduler.set_occluded(true)
+            } else {
+                scheduler.set_suspended(true)
+            };
+            assert!(!request_redraw_on_resume(transition, || requested += 1));
+            assert!(!scheduler.is_active());
+            assert_eq!(requested, 0);
+            let transition = if pause_with_occlusion {
+                scheduler.set_occluded(false)
+            } else {
+                scheduler.set_suspended(false)
+            };
+            assert!(request_redraw_on_resume(transition, || requested += 1));
+            assert!(scheduler.is_active());
+            assert_eq!(scheduler.control_flow(), ControlFlow::Wait);
+            assert_eq!(requested, 1, "Dirty mode cannot rely on a timed wakeup");
+            assert!(!request_redraw_on_resume(ActivityTransition::None, || {
+                requested += 1
+            }));
+            assert_eq!(requested, 1);
+        }
+    }
+
+    #[test]
+    fn resume_keeps_real_occlusion_until_both_pause_reasons_clear() {
+        let mut scheduler = FrameScheduler::default();
+        scheduler.set_frame_policy(FramePolicy::Dirty);
+        scheduler.set_continuous_redraw(false);
+        scheduler.set_occluded(true);
+        scheduler.set_suspended(true);
+        let mut requested = 0;
+        assert!(!request_redraw_on_resume(
+            scheduler.set_suspended(false),
+            || requested += 1
+        ));
+        assert!(!scheduler.is_active());
+        assert_eq!(requested, 0);
+        assert!(request_redraw_on_resume(
+            scheduler.set_occluded(false),
+            || requested += 1
+        ));
+        assert!(scheduler.is_active());
+        assert_eq!(requested, 1);
+    }
 
     #[test]
     fn startup_surface_occlusion_retries_without_fabricating_window_occlusion() {

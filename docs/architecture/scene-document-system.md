@@ -1,6 +1,7 @@
 # 轻量 Scene、Prefab 与 3D 资源文档系统
 
-> 状态：已批准实施方向。日期：2026-08-31。本文定义新 Scene Editor 的权威文档；现有
+> 状态：Scene 内核与单根 Prefab Definition 已实现；完整 Viewport、定义自动传播、嵌套/variant
+> 和 Unpack 仍是后续方向。当前格式/能力见[Prefab Definition](prefab-definition.md)。现有
 > `render::Scene`、`SceneGraph` 和 `cell_core::World` 只作为运行期/渲染参考，不进入迁移路径。
 > 决策记录见 [ADR-0018](../adr/0018-lightweight-scene-document.md)。
 
@@ -85,12 +86,12 @@ SceneEntity
 | PrefabInstance | prefab AssetId、instance ID、override patch |
 | Custom | 稳定 type name 与可序列化属性 Map |
 
-组件必须有独立 `SceneComponentId`。自定义组件使用受验证的 `SemanticName` 与 `SceneValue`，避免
+组件必须有独立 `SceneComponentId`。自定义组件使用字符串 type_name 与类型化 `SceneValue`，避免
 `Any`、原始 Rust 类型名或不透明指针进入持久文档。
 
 ## Prefab Definition / Instance
 
-Prefab 是独立 Asset Definition。把 Prefab 拖入 Scene 时：
+Prefab 是独立 Asset Definition。当前支持以下第 1–2 项的实例根引用；第 3–6 项为后续产品方向：
 
 1. Scene 创建稳定实例根 Entity；
 2. `PrefabInstance` 保存 prefab `AssetId` 与 instance ID；

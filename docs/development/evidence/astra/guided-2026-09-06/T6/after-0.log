@@ -1,0 +1,16 @@
+   Compiling eui_project v0.1.0 (/private/tmp/cell-astra-guided-20260906/checkout/eui_project)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.01s
+     Running unittests src/lib.rs (target/debug/deps/eui_project-621436697f4817df)
+
+running 2 tests
+test harness::tests::readonly_projection_disables_mutation_and_keeps_asset_browsing ... ok
+test harness::tests::stale_destination_does_not_fall_back_to_project_root ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.60s
+
+   Doc-tests eui_project
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

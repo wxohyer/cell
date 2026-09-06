@@ -4,6 +4,9 @@ use cell_id::{IdGenerator, IdGeneratorExt};
 use db::AssetId;
 use serde::{Deserialize, Serialize};
 
+mod discovery;
+mod prefab;
+pub use prefab::{PrefabDocument, PrefabProjectAdapter};
 mod project_adapter;
 
 pub use project_adapter::{SceneProjectAdapter, component_ref, entity_ref, scene_root_ref};
@@ -147,6 +150,7 @@ impl SceneDocument {
         parent: Option<SceneEntityId>,
         index: usize,
     ) -> Result<(), SceneDocumentError> {
+        self.validate()?;
         if !self.entities.contains_key(&entity) {
             return Err(SceneDocumentError::EntityNotFound(entity));
         }
@@ -191,6 +195,7 @@ impl SceneDocument {
         entity: SceneEntityId,
         index: usize,
     ) -> Result<(), SceneDocumentError> {
+        self.validate()?;
         let parent = self
             .entities
             .get(&entity)
@@ -241,6 +246,9 @@ impl SceneDocument {
     }
 
     pub fn remove_component(&mut self, component: SceneComponentId) -> bool {
+        if self.validate().is_err() {
+            return false;
+        }
         let Some(stored) = self.components.get(&component) else {
             return false;
         };
@@ -298,8 +306,9 @@ impl SceneDocument {
             return Err(SceneDocumentError::UnsupportedSchema(self.schema_version));
         }
         let mut seen = BTreeSet::new();
-        let mut stack = self.roots.clone();
-        while let Some(entity) = stack.pop() {
+        let mut components_seen = BTreeSet::new();
+        let mut stack: Vec<_> = self.roots.iter().map(|id| (*id, None)).collect();
+        while let Some((entity, expected_parent)) = stack.pop() {
             if !seen.insert(entity) {
                 return Err(SceneDocumentError::HierarchyCycle);
             }
@@ -307,15 +316,28 @@ impl SceneDocument {
                 .entities
                 .get(&entity)
                 .ok_or(SceneDocumentError::EntityNotFound(entity))?;
-            stack.extend(stored.children.iter().copied());
-            for component in &stored.components {
+            if stored.id != entity || stored.parent != expected_parent {
+                return Err(SceneDocumentError::InvalidHierarchy);
+            }
+            stack.extend(stored.children.iter().map(|id| (*id, Some(entity))));
+            let mut transforms = 0;
+            for component_id in &stored.components {
                 let component = self
                     .components
-                    .get(component)
-                    .ok_or(SceneDocumentError::ComponentNotFound(*component))?;
-                if component.entity != entity {
+                    .get(component_id)
+                    .ok_or(SceneDocumentError::ComponentNotFound(*component_id))?;
+                if component.id != *component_id
+                    || component.entity != entity
+                    || !components_seen.insert(*component_id)
+                {
                     return Err(SceneDocumentError::InvalidComponentOwner(component.id));
                 }
+                if matches!(component.kind, SceneComponentKind::Transform(_)) {
+                    transforms += 1;
+                }
+            }
+            if transforms > 1 {
+                return Err(SceneDocumentError::DuplicateTransform(entity));
             }
             self.transform(entity)
                 .ok_or(SceneDocumentError::MissingTransform(entity))?
@@ -324,18 +346,12 @@ impl SceneDocument {
         if seen.len() != self.entities.len() {
             return Err(SceneDocumentError::InvalidHierarchy);
         }
-        if self
+        if let Some(id) = self
             .components
-            .values()
-            .any(|component| !self.entities.contains_key(&component.entity))
+            .keys()
+            .find(|id| !components_seen.contains(id))
         {
-            return Err(SceneDocumentError::InvalidComponentOwner(
-                self.components
-                    .values()
-                    .find(|component| !self.entities.contains_key(&component.entity))
-                    .expect("an invalid owner was detected")
-                    .id,
-            ));
+            return Err(SceneDocumentError::InvalidComponentOwner(*id));
         }
         Ok(())
     }
@@ -357,7 +373,11 @@ impl SceneDocument {
 
     fn is_descendant(&self, candidate: SceneEntityId, ancestor: SceneEntityId) -> bool {
         let mut current = Some(candidate);
+        let mut seen = BTreeSet::new();
         while let Some(entity) = current {
+            if !seen.insert(entity) {
+                return true;
+            }
             if entity == ancestor {
                 return true;
             }

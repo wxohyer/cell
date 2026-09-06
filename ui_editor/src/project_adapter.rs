@@ -4,9 +4,9 @@ use cell_project::{
     ProjectCommandError, ProjectDomainAdapter, ProjectDomainApplyResult, ProjectErrorCode,
 };
 use cell_semantics::{
-    SemanticActionRequest, SemanticChange, SemanticDiff, SemanticIdentity, SemanticName,
-    SemanticNode, SemanticOrigin, SemanticPath, SemanticProperty, SemanticRef, SemanticRelation,
-    SemanticSnapshot, SemanticState, SemanticValue,
+    SemanticActionRequest, SemanticIdentity, SemanticName, SemanticNode, SemanticOrigin,
+    SemanticPath, SemanticProperty, SemanticRef, SemanticRelation, SemanticSnapshot, SemanticState,
+    SemanticValue,
 };
 use db::{AssetId, AssetKind};
 use math::Vec2;
@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{EditorDocument, NodeId, UiNode, WidgetKind};
 
-const UI_DOCUMENT_SCHEMA_VERSION: u32 = 1;
+const UI_DOCUMENT_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Default)]
 pub struct UiProjectAdapter;
@@ -24,26 +24,30 @@ impl UiProjectAdapter {
         Self
     }
 
+    pub fn initial_root(asset: AssetId) -> NodeId {
+        cell_id::NamespacedIdGenerator::new(*asset.as_raw()).derive("ui/document/root")
+    }
+
     pub fn encode(&self, document: &EditorDocument) -> Result<Vec<u8>, ProjectCommandError> {
         let nodes = document
             .nodes
             .values()
             .map(|node| StoredUiNode {
-                id: node.id.0,
+                id: node.id,
                 kind: node.kind,
                 name: node.name.clone(),
                 text: node.text.clone(),
                 position: [node.position.x, node.position.y],
                 size: [node.size.x, node.size.y],
                 visible: node.visible,
-                children: node.children.iter().map(|child| child.0).collect(),
+                children: node.children.clone(),
                 attributes: node.attributes.clone(),
             })
             .collect();
         serde_json::to_vec(&StoredUiDocument {
             schema_version: UI_DOCUMENT_SCHEMA_VERSION,
             title: document.title.clone(),
-            root: document.root.0,
+            root: document.root,
             stylesheet: document.stylesheet.clone(),
             nodes,
         })
@@ -58,11 +62,12 @@ impl UiProjectAdapter {
                 stored.schema_version
             )));
         }
+        let count = stored.nodes.len();
         let nodes = stored
             .nodes
             .into_iter()
             .map(|node| {
-                let id = NodeId(node.id);
+                let id = node.id;
                 (
                     id,
                     UiNode {
@@ -73,18 +78,21 @@ impl UiProjectAdapter {
                         position: Vec2::new(node.position[0], node.position[1]),
                         size: Vec2::new(node.size[0], node.size[1]),
                         visible: node.visible,
-                        children: node.children.into_iter().map(NodeId).collect(),
+                        children: node.children,
                         attributes: node.attributes,
                     },
                 )
             })
             .collect::<BTreeMap<_, _>>();
-        if !nodes.contains_key(&NodeId(stored.root)) {
+        if nodes.len() != count {
+            return Err(adapter_failure("duplicate UI object ID"));
+        }
+        if !nodes.contains_key(&stored.root) {
             return Err(adapter_failure("UI document root is missing"));
         }
         let document = EditorDocument::from_document_parts(
             stored.title,
-            NodeId(stored.root),
+            stored.root,
             nodes,
             stored.stylesheet,
         );
@@ -110,6 +118,39 @@ impl UiProjectAdapter {
 }
 
 impl ProjectDomainAdapter for UiProjectAdapter {
+    fn operation_schema(&self) -> Result<cell_project::ProjectDomainSchema, ProjectCommandError> {
+        Ok(crate::discovery::schema())
+    }
+    fn query_snapshot(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+    ) -> Result<SemanticSnapshot, ProjectCommandError> {
+        let document = self.decode(bytes)?;
+        let mut snapshot = self.snapshot(asset, revision, &document);
+        for node in &mut snapshot.nodes {
+            let id = reference_widget(&node.reference)?;
+            node.affordances = crate::discovery::schema()
+                .operations
+                .into_iter()
+                .filter(|op| match op.action.operation.as_str() {
+                    "ui.widget_delete" | "ui.widget_reparent" | "ui.widget_reorder" => {
+                        id != document.root
+                    }
+                    "ui.widget_create" => document.nodes[&id].kind.is_container(),
+                    _ => true,
+                })
+                .map(|op| op.action)
+                .collect();
+        }
+        Ok(snapshot)
+    }
+
+    fn minimum_project_epoch(&self) -> u32 {
+        3
+    }
+
     fn domain(&self) -> SemanticName {
         name("cell.ui")
     }
@@ -118,8 +159,9 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         matches!(kind, AssetKind::Custom(value) if value == "ui")
     }
 
-    fn create_document(&self, _asset: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
-        self.encode(&EditorDocument::empty("UI Document"))
+    fn create_document(&self, asset: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
+        let root = Self::initial_root(asset);
+        self.encode(&EditorDocument::empty_with_root("UI Document", root))
     }
 
     fn apply_action(
@@ -129,6 +171,7 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         revision: u64,
         request: &SemanticActionRequest,
     ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+        cell_project::validate_domain_request(&crate::discovery::schema(), request)?;
         if request
             .expected_revision
             .is_some_and(|value| value != revision)
@@ -147,15 +190,126 @@ impl ProjectDomainAdapter for UiProjectAdapter {
             ));
         }
         let mut document = self.decode(bytes)?;
+        validate_reference(asset, &document, &request.target)?;
+        let mut values: Vec<_> = request.arguments.values().collect();
+        while let Some(value) = values.pop() {
+            match value {
+                SemanticValue::Reference(reference) => {
+                    validate_reference(asset, &document, reference)?
+                }
+                SemanticValue::List(items) => values.extend(items),
+                SemanticValue::Object(items) => values.extend(items.values()),
+                _ => {}
+            }
+        }
         let before = self.snapshot(asset, revision, &document);
         apply_request(&mut document, request)?;
         validate_hierarchy(&document)?;
         let after = self.snapshot(asset, revision + 1, &document);
         Ok(ProjectDomainApplyResult {
             bytes: self.encode(&document)?,
-            diff: snapshot_diff(&before, &after),
-            reverse_diff: snapshot_diff(&after, &before),
+            diff: cell_semantics::diff_complete_snapshots(&before, &after)
+                .map_err(adapter_error)?,
+            reverse_diff: cell_semantics::diff_complete_snapshots(&after, &before)
+                .map_err(adapter_error)?,
         })
+    }
+
+    fn duplicate_document(
+        &self,
+        _source: AssetId,
+        destination: AssetId,
+        bytes: &[u8],
+        _assets: &BTreeMap<AssetId, AssetId>,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        let document = self.decode(bytes)?;
+        let ids = cell_id::NamespacedIdGenerator::new(*destination.as_raw());
+        let mapping: BTreeMap<NodeId, NodeId> = document
+            .nodes
+            .keys()
+            .map(|id| (*id, ids.derive(format!("ui/copy/{id}"))))
+            .collect();
+        let root = mapping[&document.root];
+        let nodes = document
+            .nodes
+            .into_values()
+            .map(|mut node| {
+                node.id = mapping[&node.id];
+                node.children = node.children.iter().map(|id| mapping[id]).collect();
+                (node.id, node)
+            })
+            .collect();
+        self.encode(&EditorDocument::from_document_parts(
+            document.title,
+            root,
+            nodes,
+            document.stylesheet,
+        ))
+    }
+
+    fn migrate_document(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+    ) -> Result<Option<cell_project::ProjectDomainMigration>, ProjectCommandError> {
+        let mut value: serde_json::Value = serde_json::from_slice(bytes).map_err(adapter_error)?;
+        if value["schema_version"].as_u64() == Some(2) {
+            self.decode(bytes)?;
+            return Ok(None);
+        }
+        if value["schema_version"].as_u64() != Some(1) {
+            return Err(adapter_failure("unsupported UI migration source schema"));
+        }
+        let ids = cell_id::NamespacedIdGenerator::new(*asset.as_raw());
+        let mut mapping = BTreeMap::<u64, NodeId>::new();
+        for node in value["nodes"]
+            .as_array()
+            .ok_or_else(|| adapter_failure("legacy UI nodes must be an array"))?
+        {
+            let old = node["id"]
+                .as_u64()
+                .ok_or_else(|| adapter_failure("invalid legacy UI node ID"))?;
+            if mapping
+                .insert(old, ids.derive(format!("ui/migration/v1/node/{old}")))
+                .is_some()
+            {
+                return Err(adapter_failure("duplicate legacy UI node ID"));
+            }
+        }
+        let remap = |value: &serde_json::Value| -> Result<serde_json::Value, ProjectCommandError> {
+            let old = value
+                .as_u64()
+                .ok_or_else(|| adapter_failure("invalid legacy UI reference"))?;
+            serde_json::to_value(
+                mapping
+                    .get(&old)
+                    .ok_or_else(|| adapter_failure("missing legacy UI reference"))?,
+            )
+            .map_err(adapter_error)
+        };
+        value["root"] = remap(&value["root"])?;
+        for node in value["nodes"].as_array_mut().expect("checked nodes") {
+            node["id"] = remap(&node["id"])?;
+            for child in node["children"]
+                .as_array_mut()
+                .ok_or_else(|| adapter_failure("invalid legacy UI children"))?
+            {
+                *child = remap(child)?;
+            }
+        }
+        value["schema_version"] = 2.into();
+        let migrated = serde_json::to_vec(&value).map_err(adapter_error)?;
+        let document = self.decode(&migrated)?;
+        let identity_map = mapping
+            .iter()
+            .map(|(old, new)| (format!("ui/widget/{old}"), format!("ui/widget/{new}")))
+            .collect();
+        Ok(Some(cell_project::ProjectDomainMigration {
+            from_schema: 1,
+            to_schema: 2,
+            bytes: self.encode(&document)?,
+            identity_map,
+        }))
     }
 
     fn validate_document(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
@@ -280,16 +434,41 @@ fn semantic_node(asset: AssetId, document: &EditorDocument, node: &UiNode) -> Se
         property("ui.y", SemanticValue::Number(f64::from(node.position.y))),
         property("ui.width", SemanticValue::Number(f64::from(node.size.x))),
         property("ui.height", SemanticValue::Number(f64::from(node.size.y))),
+        property(
+            "ui.children",
+            SemanticValue::List(
+                node.children
+                    .iter()
+                    .map(|id| SemanticValue::Reference(Box::new(widget_ref(asset, *id))))
+                    .collect(),
+            ),
+        ),
+        property(
+            "ui.attributes",
+            SemanticValue::List(
+                node.attributes
+                    .iter()
+                    .map(|(key, value)| {
+                        SemanticValue::List(vec![
+                            SemanticValue::Text(key.clone()),
+                            SemanticValue::Text(value.clone()),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ),
     ]);
-    for (key, value) in &node.attributes {
-        properties.insert(
-            name(&format!("ui.attribute_{}", normalize_name(key))),
-            SemanticProperty {
-                value: SemanticValue::Text(value.clone()),
-                mutable: true,
-                sensitive: false,
-            },
-        );
+    if node.id == document.root {
+        properties.extend([
+            property(
+                "ui.document_title",
+                SemanticValue::Text(document.title.clone()),
+            ),
+            property(
+                "ui.stylesheet",
+                SemanticValue::Text(document.stylesheet.clone()),
+            ),
+        ]);
     }
     SemanticNode {
         reference,
@@ -306,78 +485,10 @@ fn semantic_node(asset: AssetId, document: &EditorDocument, node: &UiNode) -> Se
         origin: Some(SemanticOrigin {
             source_kind: name("ui.editor_widget"),
             document: Some(asset.into_raw()),
-            path: Some(format!("ui/widget/{}", node.id.0)),
+            path: Some(format!("ui/widget/{}", node.id)),
             span: None,
         }),
     }
-}
-
-fn snapshot_diff(before: &SemanticSnapshot, after: &SemanticSnapshot) -> SemanticDiff {
-    let before_nodes = before
-        .nodes
-        .iter()
-        .map(|node| (node.reference.clone(), node))
-        .collect::<BTreeMap<_, _>>();
-    let after_nodes = after
-        .nodes
-        .iter()
-        .map(|node| (node.reference.clone(), node))
-        .collect::<BTreeMap<_, _>>();
-    let mut changes = Vec::new();
-    for (reference, node) in &after_nodes {
-        let Some(old) = before_nodes.get(reference) else {
-            changes.push(SemanticChange::NodeAdded {
-                node: Box::new((*node).clone()),
-            });
-            continue;
-        };
-        let property_names = old
-            .properties
-            .keys()
-            .chain(node.properties.keys())
-            .cloned()
-            .collect::<BTreeSet<_>>();
-        for property in property_names {
-            let before = old
-                .properties
-                .get(&property)
-                .map(|value| value.value.clone());
-            let after = node
-                .properties
-                .get(&property)
-                .map(|value| value.value.clone());
-            if before != after {
-                changes.push(SemanticChange::PropertyChanged {
-                    target: reference.clone(),
-                    property,
-                    before,
-                    after,
-                });
-            }
-        }
-        for relation in &node.relations {
-            if !old.relations.contains(relation) {
-                changes.push(SemanticChange::RelationAdded {
-                    relation: relation.clone(),
-                });
-            }
-        }
-        for relation in &old.relations {
-            if !node.relations.contains(relation) {
-                changes.push(SemanticChange::RelationRemoved {
-                    relation: relation.clone(),
-                });
-            }
-        }
-    }
-    for reference in before_nodes.keys() {
-        if !after_nodes.contains_key(reference) {
-            changes.push(SemanticChange::NodeRemoved {
-                target: reference.clone(),
-            });
-        }
-    }
-    SemanticDiff { changes }
 }
 
 fn validate_hierarchy(document: &EditorDocument) -> Result<(), ProjectCommandError> {
@@ -404,6 +515,20 @@ fn target_widget(request: &SemanticActionRequest) -> Result<NodeId, ProjectComma
     reference_widget(&request.target)
 }
 
+fn validate_reference(
+    asset: AssetId,
+    document: &EditorDocument,
+    reference: &SemanticRef,
+) -> Result<(), ProjectCommandError> {
+    let id = reference_widget(reference)?;
+    if *reference != widget_ref(asset, id) || document.node(id).is_none() {
+        return Err(invalid(
+            "UI reference must identify an existing widget in the current document",
+        ));
+    }
+    Ok(())
+}
+
 fn reference_widget(reference: &SemanticRef) -> Result<NodeId, ProjectCommandError> {
     let SemanticIdentity::DocumentPath { path, .. } = &reference.identity else {
         return Err(invalid("UI target must use a document path"));
@@ -411,8 +536,7 @@ fn reference_widget(reference: &SemanticRef) -> Result<NodeId, ProjectCommandErr
     path.as_str()
         .strip_prefix("ui/widget/")
         .ok_or_else(|| invalid("target is not a UI widget"))?
-        .parse::<u64>()
-        .map(NodeId)
+        .parse::<NodeId>()
         .map_err(|_| invalid("invalid UI widget ID"))
 }
 
@@ -420,7 +544,7 @@ fn widget_ref(asset: AssetId, id: NodeId) -> SemanticRef {
     SemanticRef::document_path(
         name("ui.widget"),
         asset.into_raw(),
-        SemanticPath::new(format!("ui/widget/{}", id.0)).expect("UI widget path is valid"),
+        SemanticPath::new(format!("ui/widget/{}", id)).expect("UI widget path is valid"),
     )
 }
 
@@ -510,19 +634,6 @@ fn kind_name(kind: WidgetKind) -> &'static str {
     }
 }
 
-fn normalize_name(value: &str) -> String {
-    value
-        .chars()
-        .map(|value| {
-            if value.is_ascii_alphanumeric() || value == '_' {
-                value.to_ascii_lowercase()
-            } else {
-                '_'
-            }
-        })
-        .collect()
-}
-
 fn property(name_value: &str, value: SemanticValue) -> (SemanticName, SemanticProperty) {
     (
         name(name_value),
@@ -554,20 +665,129 @@ fn adapter_error(error: impl std::fmt::Display) -> ProjectCommandError {
 struct StoredUiDocument {
     schema_version: u32,
     title: String,
-    root: u64,
+    root: NodeId,
     stylesheet: String,
     nodes: Vec<StoredUiNode>,
 }
 
 #[derive(Serialize, Deserialize)]
 struct StoredUiNode {
-    id: u64,
+    id: NodeId,
     kind: WidgetKind,
     name: String,
     text: String,
     position: [f32; 2],
     size: [f32; 2],
     visible: bool,
-    children: Vec<u64>,
+    children: Vec<NodeId>,
     attributes: BTreeMap<String, String>,
+}
+
+#[cfg(test)]
+mod contract_tests {
+    use super::*;
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+    fn request(
+        ids: &mut SequenceIdGenerator,
+        target: SemanticRef,
+        operation: &str,
+        arguments: Vec<(&str, SemanticValue)>,
+    ) -> SemanticActionRequest {
+        SemanticActionRequest {
+            request_id: ids.generate(),
+            target,
+            operation: name(operation),
+            arguments: arguments.into_iter().map(|(k, v)| (name(k), v)).collect(),
+            expected_revision: Some(0),
+            dry_run: false,
+        }
+    }
+    #[test]
+    fn actions_reject_foreign_documents_and_wrong_kinds() {
+        let mut ids = SequenceIdGenerator::new(100);
+        let asset = ids.generate();
+        let foreign = ids.generate();
+        let adapter = UiProjectAdapter::new();
+        let document = EditorDocument::empty("test");
+        let bytes = adapter.encode(&document).unwrap();
+        let mut action = request(
+            &mut ids,
+            widget_ref(foreign, document.root),
+            "ui.property_set",
+            vec![
+                ("ui.property_name", SemanticValue::Text("text".into())),
+                ("ui.property_value", SemanticValue::Text("changed".into())),
+            ],
+        );
+        assert!(adapter.apply_action(asset, &bytes, 0, &action).is_err());
+        action.target = widget_ref(asset, document.root);
+        action.target.kind = name("scene.entity");
+        assert!(adapter.apply_action(asset, &bytes, 0, &action).is_err());
+        assert_eq!(adapter.encode(&document).unwrap(), bytes);
+    }
+    #[test]
+    fn absolute_reorder_and_arbitrary_attribute_keys_have_diffs() {
+        let mut ids = SequenceIdGenerator::new(100);
+        let asset = ids.generate();
+        let adapter = UiProjectAdapter::new();
+        let mut document = EditorDocument::empty("test");
+        let a = document
+            .add_node(document.root, WidgetKind::Button)
+            .unwrap();
+        let b = document
+            .add_node(document.root, WidgetKind::Button)
+            .unwrap();
+        let c = document
+            .add_node(document.root, WidgetKind::Button)
+            .unwrap();
+        document
+            .node_mut(a)
+            .unwrap()
+            .attributes
+            .insert("x-y".into(), "one".into());
+        document
+            .node_mut(a)
+            .unwrap()
+            .attributes
+            .insert("x_y".into(), "two".into());
+        let bytes = adapter.encode(&document).unwrap();
+        let action = request(
+            &mut ids,
+            widget_ref(asset, a),
+            "ui.widget_reorder",
+            vec![("ui.index", SemanticValue::Integer(2))],
+        );
+        let applied = adapter.apply_action(asset, &bytes, 0, &action).unwrap();
+        assert_eq!(
+            adapter
+                .decode(&applied.bytes)
+                .unwrap()
+                .node(document.root)
+                .unwrap()
+                .children,
+            vec![b, c, a]
+        );
+        assert!(!applied.diff.changes.is_empty());
+        assert!(!applied.reverse_diff.changes.is_empty());
+        let action = request(
+            &mut ids,
+            widget_ref(asset, a),
+            "ui.property_set",
+            vec![
+                (
+                    "ui.property_name",
+                    SemanticValue::Text("attribute.x-y".into()),
+                ),
+                ("ui.property_value", SemanticValue::Text("changed".into())),
+            ],
+        );
+        assert!(
+            !adapter
+                .apply_action(asset, &bytes, 0, &action)
+                .unwrap()
+                .diff
+                .changes
+                .is_empty()
+        );
+    }
 }

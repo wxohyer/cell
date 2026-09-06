@@ -22,7 +22,6 @@ gltf = { workspace = true, features = [
     "KHR_materials_ior",
     "KHR_materials_emissive_strength",
 ] }
-gldf-rs = "0.2.3"
 image = { workspace = true, features = [
     "png",
     "jpeg",

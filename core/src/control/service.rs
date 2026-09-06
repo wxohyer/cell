@@ -1,5 +1,5 @@
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 
 use super::policy::{ControlAuthorizer, ControlPolicy};
@@ -17,6 +17,11 @@ pub struct ControlConfig {
     pub remote_enabled: bool,
     pub max_history_entries: usize,
     pub max_events: usize,
+    pub max_queued_requests: usize,
+    pub max_queued_bytes: usize,
+    pub max_request_bytes: usize,
+    pub max_requests_per_tick: usize,
+    pub max_tick_duration: std::time::Duration,
 }
 
 impl Default for ControlConfig {
@@ -26,16 +31,69 @@ impl Default for ControlConfig {
             remote_enabled: false,
             max_history_entries: 256,
             max_events: 2_048,
+            max_queued_requests: 256,
+            max_queued_bytes: 1024 * 1024,
+            max_request_bytes: 16 * 1024,
+            max_requests_per_tick: 64,
+            max_tick_duration: std::time::Duration::from_millis(2),
         }
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct SubmittedRequest {
+    pub id: RequestId,
+    cancelled: Arc<AtomicBool>,
+}
+impl SubmittedRequest {
+    /// Cancels queued work. A synchronous handler that has started is not preempted.
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+}
+struct QueueReservation {
+    bytes: Arc<AtomicUsize>,
+    size: usize,
+}
+impl Drop for QueueReservation {
+    fn drop(&mut self) {
+        self.bytes.fetch_sub(self.size, Ordering::Relaxed);
+    }
+}
+struct QueuedRequest {
+    request: ControlRequest,
+    cancelled: Arc<AtomicBool>,
+    reservation: QueueReservation,
+}
+fn request_bytes(request: &ControlRequest) -> usize {
+    let base = std::mem::size_of::<ControlRequest>()
+        .saturating_add(request.target.len())
+        .saturating_add(request.principal.name.len());
+    let payload = match &request.operation {
+        ControlOperation::ExecuteLine(line) => line.len(),
+        ControlOperation::Get { name }
+        | ControlOperation::Reset { name, .. }
+        | ControlOperation::Save { name }
+        | ControlOperation::Describe { name } => name.len(),
+        ControlOperation::Set { name, value, .. } => name.len().saturating_add(value.len()),
+        ControlOperation::List { prefix } => prefix.len(),
+        ControlOperation::Invoke { name, arguments } => {
+            arguments.iter().fold(name.len(), |n, a| {
+                n.saturating_add(std::mem::size_of::<String>())
+                    .saturating_add(a.len())
+            })
+        }
+    };
+    base.saturating_add(payload)
+}
 #[derive(Clone)]
 pub struct ControlHandle {
-    sender: mpsc::Sender<ControlRequest>,
+    sender: mpsc::SyncSender<QueuedRequest>,
     next_request_id: Arc<AtomicU64>,
+    queued_bytes: Arc<AtomicUsize>,
+    max_queued_bytes: usize,
+    max_request_bytes: usize,
 }
-
 impl ControlHandle {
     pub fn submit(
         &self,
@@ -43,16 +101,47 @@ impl ControlHandle {
         target: impl Into<String>,
         operation: ControlOperation,
     ) -> Result<RequestId, ControlError> {
+        self.submit_cancellable(principal, target, operation)
+            .map(|submitted| submitted.id)
+    }
+    pub fn submit_cancellable(
+        &self,
+        principal: Principal,
+        target: impl Into<String>,
+        operation: ControlOperation,
+    ) -> Result<SubmittedRequest, ControlError> {
         let id = RequestId(self.next_request_id.fetch_add(1, Ordering::Relaxed));
-        self.sender
-            .send(ControlRequest {
-                id,
-                principal,
-                target: target.into(),
-                operation,
+        let request = ControlRequest {
+            id,
+            principal,
+            target: target.into(),
+            operation,
+        };
+        let size = request_bytes(&request);
+        if size > self.max_request_bytes {
+            return Err(ControlError::RequestTooLarge);
+        }
+        self.queued_bytes
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                n.checked_add(size)
+                    .filter(|total| *total <= self.max_queued_bytes)
             })
-            .map_err(|_| ControlError::Disconnected)?;
-        Ok(id)
+            .map_err(|_| ControlError::QueueFull)?;
+        let reservation = QueueReservation {
+            bytes: self.queued_bytes.clone(),
+            size,
+        };
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let queued = QueuedRequest {
+            request,
+            cancelled: cancelled.clone(),
+            reservation,
+        };
+        self.sender.try_send(queued).map_err(|error| match error {
+            mpsc::TrySendError::Full(_) => ControlError::QueueFull,
+            mpsc::TrySendError::Disconnected(_) => ControlError::Disconnected,
+        })?;
+        Ok(SubmittedRequest { id, cancelled })
     }
 }
 
@@ -60,7 +149,7 @@ pub struct ControlService {
     registry: ControlRegistry,
     authorizer: ControlAuthorizer,
     config: ControlConfig,
-    receiver: mpsc::Receiver<ControlRequest>,
+    receiver: mpsc::Receiver<QueuedRequest>,
     handle: ControlHandle,
     next_sequence: u64,
     events: VecDeque<ControlEvent>,
@@ -75,16 +164,19 @@ impl Default for ControlService {
 
 impl ControlService {
     pub fn new(config: ControlConfig) -> Self {
-        let (sender, receiver) = mpsc::channel();
+        let (sender, receiver) = mpsc::sync_channel(config.max_queued_requests);
         let next_request_id = Arc::new(AtomicU64::new(1));
         Self {
             registry: ControlRegistry::new(),
             authorizer: ControlAuthorizer::new(),
-            config,
+            config: config.clone(),
             receiver,
             handle: ControlHandle {
                 sender,
                 next_request_id,
+                queued_bytes: Arc::new(AtomicUsize::new(0)),
+                max_queued_bytes: config.max_queued_bytes,
+                max_request_bytes: config.max_request_bytes,
             },
             next_sequence: 1,
             events: VecDeque::new(),
@@ -133,11 +225,40 @@ impl ControlService {
     }
 
     pub fn process_pending(&mut self) -> Vec<ControlResponse> {
-        let requests: Vec<_> = self.receiver.try_iter().collect();
-        requests
-            .into_iter()
-            .map(|request| self.process_request(request))
-            .collect()
+        self.process_pending_with_budget(
+            self.config.max_requests_per_tick,
+            self.config.max_tick_duration,
+        )
+    }
+
+    /// Budgets apply between handlers; handlers themselves must return promptly.
+    pub fn process_pending_with_budget(
+        &mut self,
+        max_requests: usize,
+        max_duration: std::time::Duration,
+    ) -> Vec<ControlResponse> {
+        let start = web_time::Instant::now();
+        let mut responses = Vec::new();
+        while responses.len() < max_requests && start.elapsed() < max_duration {
+            let Ok(QueuedRequest {
+                request,
+                cancelled,
+                reservation,
+            }) = self.receiver.try_recv()
+            else {
+                break;
+            };
+            drop(reservation);
+            let response = if cancelled.load(Ordering::Relaxed) {
+                let response = ControlResponse::failure(request.id, ControlError::Cancelled);
+                self.push_event(ControlEventKind::Response(Box::new(response.clone())));
+                response
+            } else {
+                self.process_request(request)
+            };
+            responses.push(response);
+        }
+        responses
     }
 
     pub fn publish_observed(
@@ -193,7 +314,9 @@ impl ControlService {
     ) -> Result<SettingsImportReport, ControlError> {
         let report = self.registry.import_settings(snapshot)?;
         for change in &report.changes {
-            self.push_event(ControlEventKind::VariableChanged(change.clone()));
+            if !self.registry.is_sensitive(&change.name) {
+                self.push_event(ControlEventKind::VariableChanged(change.clone()));
+            }
         }
         Ok(report)
     }
@@ -224,6 +347,12 @@ impl ControlService {
     }
 
     fn process_request(&mut self, request: ControlRequest) -> ControlResponse {
+        if request_bytes(&request) > self.config.max_request_bytes {
+            let response = ControlResponse::failure(request.id, ControlError::RequestTooLarge);
+            self.push_event(ControlEventKind::Response(Box::new(response.clone())));
+            return response;
+        }
+
         let history_line = match &request.operation {
             ControlOperation::ExecuteLine(line) => Some(self.sanitize_history(line)),
             _ => None,
@@ -238,7 +367,14 @@ impl ControlService {
                     ControlResponse::success(request.id, message, payload)
                 }
             }
-            Err(error) => ControlResponse::failure(request.id, error),
+            Err(error) => ControlResponse::failure(
+                request.id,
+                if self.sensitive_operation(&request.operation) {
+                    ControlError::Redacted
+                } else {
+                    error
+                },
+            ),
         };
 
         if let Some(line) = history_line {
@@ -317,12 +453,14 @@ impl ControlService {
                     snapshot.spec.flags,
                 )?;
                 let (change, snapshot) = self.registry.save_variable(&name)?;
-                self.push_event(ControlEventKind::VariableChanged(change));
+                if !snapshot.spec.flags.sensitive {
+                    self.push_event(ControlEventKind::VariableChanged(change));
+                }
                 let message = format!(
                     "{} committed to {:?} layer",
                     name, snapshot.spec.persistence
                 );
-                Ok((ControlPayload::Variable(snapshot), message, false))
+                Ok((ControlPayload::Variable(snapshot.into()), message, false))
             }
             ControlOperation::Describe { name } => {
                 let entry = self
@@ -332,7 +470,7 @@ impl ControlService {
                     .ok_or_else(|| ControlError::NotFound(name.clone()))?;
                 self.check_entry(&request.principal, &entry, policy)?;
                 let message = describe_entry(&entry);
-                Ok((ControlPayload::Entry(entry), message, false))
+                Ok((ControlPayload::Entry(entry.into()), message, false))
             }
             ControlOperation::List { prefix } => {
                 let mut entries =
@@ -359,7 +497,11 @@ impl ControlService {
                 } else {
                     format!("{variable_count} variables, {command_count} commands\n{catalog}")
                 };
-                Ok((ControlPayload::Entries(entries), message, false))
+                Ok((
+                    ControlPayload::Entries(entries.into_iter().map(Into::into).collect()),
+                    message,
+                    false,
+                ))
             }
             ControlOperation::Invoke { name, arguments } => {
                 let entry = self
@@ -471,6 +613,28 @@ impl ControlService {
             format!("{name} <redacted>")
         } else {
             line.to_owned()
+        }
+    }
+
+    fn sensitive_operation(&self, operation: &ControlOperation) -> bool {
+        match operation {
+            ControlOperation::ExecuteLine(line) => {
+                let tokens = split_args(line)
+                    .unwrap_or_else(|_| line.split_whitespace().map(str::to_owned).collect());
+                let index = usize::from(tokens.first().is_some_and(|name| {
+                    matches!(name.as_str(), "get" | "set" | "reset" | "save" | "describe")
+                }));
+                tokens
+                    .get(index)
+                    .is_some_and(|name| self.registry.is_sensitive(name))
+            }
+            ControlOperation::Get { name }
+            | ControlOperation::Set { name, .. }
+            | ControlOperation::Reset { name, .. }
+            | ControlOperation::Save { name }
+            | ControlOperation::Describe { name }
+            | ControlOperation::Invoke { name, .. } => self.registry.is_sensitive(name),
+            ControlOperation::List { .. } => false,
         }
     }
 
@@ -628,7 +792,7 @@ fn variable_response(name: String, snapshot: VariableSnapshot) -> (ControlPayloa
             snapshot.value.display_text(),
             snapshot.source
         );
-        (ControlPayload::Variable(snapshot), message, false)
+        (ControlPayload::Variable(snapshot.into()), message, false)
     }
 }
 
@@ -779,7 +943,10 @@ mod tests {
             panic!("list must return entries");
         };
         assert_eq!(
-            entries.iter().map(EntrySnapshot::name).collect::<Vec<_>>(),
+            entries
+                .iter()
+                .map(super::super::ControlEntryView::name)
+                .collect::<Vec<_>>(),
             ["save", "set"]
         );
     }
@@ -837,6 +1004,121 @@ mod tests {
     }
 
     #[test]
+    fn queue_limits_cancellation_and_tick_budgets_preserve_pending_work() {
+        let mut service = ControlService::new(ControlConfig {
+            max_queued_requests: 2,
+            max_request_bytes: 1024,
+            ..ControlConfig::default()
+        });
+        service
+            .registry_mut()
+            .register_variable(VariableSpec::new("flag", false))
+            .unwrap();
+        let handle = service.handle();
+        let first = handle
+            .submit_cancellable(
+                developer(),
+                "local",
+                ControlOperation::ExecuteLine("flag true".into()),
+            )
+            .unwrap();
+        let second = handle
+            .submit(
+                developer(),
+                "local",
+                ControlOperation::Get {
+                    name: "flag".into(),
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            handle.submit(
+                developer(),
+                "local",
+                ControlOperation::List {
+                    prefix: String::new()
+                }
+            ),
+            Err(ControlError::QueueFull)
+        );
+        first.cancel();
+        assert!(
+            service
+                .process_pending_with_budget(2, std::time::Duration::ZERO)
+                .is_empty()
+        );
+        let response = service.process_pending_with_budget(1, std::time::Duration::from_secs(1));
+        assert_eq!(response[0].error, Some(ControlError::Cancelled));
+        assert_eq!(
+            service.registry().variable("flag").unwrap().value,
+            ControlValue::Bool(false)
+        );
+        assert_eq!(
+            service.process_pending_with_budget(1, std::time::Duration::from_secs(1))[0].request_id,
+            second
+        );
+        assert_eq!(handle.queued_bytes.load(Ordering::Relaxed), 0);
+        assert_eq!(
+            handle.submit(
+                developer(),
+                "local",
+                ControlOperation::ExecuteLine("x".repeat(2048))
+            ),
+            Err(ControlError::RequestTooLarge)
+        );
+        let response = service.execute_line(developer(), "local", "x".repeat(2048));
+        assert_eq!(response.error, Some(ControlError::RequestTooLarge));
+        assert_eq!(service.history().count(), 0);
+        drop(service);
+        assert_eq!(
+            handle.submit(
+                developer(),
+                "local",
+                ControlOperation::List {
+                    prefix: String::new()
+                }
+            ),
+            Err(ControlError::Disconnected)
+        );
+        assert_eq!(handle.queued_bytes.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn aggregate_queue_bytes_are_bounded_and_released() {
+        let request = ControlRequest {
+            id: RequestId(0),
+            principal: developer(),
+            target: "local".into(),
+            operation: ControlOperation::List {
+                prefix: String::new(),
+            },
+        };
+        let mut service = ControlService::new(ControlConfig {
+            max_queued_bytes: request_bytes(&request),
+            ..ControlConfig::default()
+        });
+        let handle = service.handle();
+        handle
+            .submit(developer(), "local", request.operation.clone())
+            .unwrap();
+        assert_eq!(
+            handle.submit(developer(), "local", request.operation.clone()),
+            Err(ControlError::QueueFull)
+        );
+        assert_eq!(
+            service
+                .process_pending_with_budget(1, std::time::Duration::from_secs(1))
+                .len(),
+            1
+        );
+        handle
+            .submit(developer(), "local", request.operation)
+            .unwrap();
+        drop(service);
+        assert_eq!(handle.queued_bytes.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
     fn sensitive_values_are_redacted_from_history() {
         let mut service = ControlService::default();
         service
@@ -860,6 +1142,73 @@ mod tests {
         assert!(service.drain_events().all(|event| {
             !matches!(event.kind, ControlEventKind::VariableChanged(change) if change.name == "remote.token")
         }));
+    }
+
+    #[test]
+    fn sensitive_data_never_enters_public_payloads_errors_or_events() {
+        use super::super::{ControlEntryView, ControlValueView};
+        let mut service = ControlService::default();
+        service
+            .registry_mut()
+            .register_variable(
+                VariableSpec::new("auth.token", "sentinel-default")
+                    .with_constraints(ValueConstraints::choices([
+                        "sentinel-default",
+                        "sentinel-session",
+                    ]))
+                    .with_flags(EntryFlags::default().sensitive()),
+            )
+            .unwrap();
+        service
+            .set_layer("auth.token", "sentinel-session", ValueSource::Session)
+            .unwrap();
+        let described = service.execute_line(developer(), "local", "describe auth.token");
+        let ControlPayload::Entry(ControlEntryView::Variable(view)) = &described.payload else {
+            panic!("expected variable view")
+        };
+        assert_eq!(view.spec.default, ControlValueView::Redacted);
+        assert_eq!(view.value, ControlValueView::Redacted);
+        assert!(view.spec.constraints.is_none());
+        assert!(
+            view.layers
+                .iter()
+                .all(|(_, value)| *value == ControlValueView::Redacted)
+        );
+        let saved = service.execute_line(developer(), "local", "save auth.token");
+        assert_eq!(saved.status, ControlStatus::Failed);
+        assert_eq!(saved.error, Some(ControlError::Redacted));
+        let failed = service.execute_line(developer(), "local", "set auth.token sentinel-invalid");
+        assert_eq!(failed.error, Some(ControlError::Redacted));
+        let malformed =
+            service.execute_line(developer(), "local", "auth.token \"sentinel-unterminated");
+        assert_eq!(malformed.error, Some(ControlError::Redacted));
+        service
+            .registry_mut()
+            .register_command(
+                CommandSpec::new("auth.fail").with_flags(EntryFlags::default().sensitive()),
+                |_| Err(ControlError::InvalidSyntax("sentinel-handler-error".into())),
+            )
+            .unwrap();
+        let command = service.execute_line(developer(), "local", "auth.fail");
+        assert_eq!(command.error, Some(ControlError::Redacted));
+        let events: Vec<_> = service.drain_events().collect();
+        let history: Vec<_> = service.history().collect();
+        let public = format!(
+            "{described:?}{saved:?}{failed:?}{malformed:?}{command:?}{events:?}{history:?}"
+        );
+        assert!(
+            !public.contains("sentinel-"),
+            "sensitive value leaked: {public}"
+        );
+        assert!(
+            events
+                .iter()
+                .all(|event| !matches!(event.kind, ControlEventKind::VariableChanged(_)))
+        );
+        assert_eq!(
+            service.registry().variable("auth.token").unwrap().value,
+            ControlValue::Text("sentinel-session".into())
+        );
     }
 
     #[test]

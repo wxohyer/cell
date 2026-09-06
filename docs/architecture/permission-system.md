@@ -195,3 +195,22 @@ project/01/asset/blueprint-42/graph/main/node/branch-7/property/condition
 当前 `db` 已覆盖资源创建、正文提交、读取、资源版本回退、批量导入、工程检查点和权限
 策略替换；策略随资源目录序列化，重新打开后继续生效。Blueprint 节点级复制、导出和
 领域撤销接入仍需在对应领域适配器落地后补充验证。
+
+## 项目资源命令的作用域
+
+`ProjectResourceSession` 的 ChangeSet 保存 `AuthorizationRequirement { capability, scope }`
+集合；prepare 与 execute 按当前 Catalog 策略检查全部要求。项目级 Allow 会继承到资产，
+但更具体的资产 Deny 仍拒绝操作。目录操作展开受影响资产，一项拒绝则整次不发布。
+
+| 操作 | 要求 |
+| --- | --- |
+| 创建、导入、移动、重命名、删除、恢复 | 项目操作能力，以及实际改变的资产对应能力 |
+| 领域编辑、保存 | 对应资产的 domain.edit；保存另需 domain.commit，不额外要求项目根授权 |
+| 复制 | 项目 duplicate/create、每个源资产 asset.view、目标创建权限；读取正文前检查源权限 |
+| Undo/Redo | 按当前资产状态和即将发生的效果重新生成要求；撤销创建需要 delete，重做退休身份需要 restore |
+| 外改接收 | 项目 reconcile，读取源 asset.view，已有正文 domain.edit/commit，新增/删除/副本按实际效果追加能力 |
+| Checkpoint | 项目 checkpoint，以及所有被记录的已保存资产 asset.view |
+| 策略更新 | 仅可信宿主入口，必须持有健康的可写会话，同样通过 Head 发布 |
+
+Redo 复制恢复已保存的副本状态，不重新读取源正文。读取快照的可信本地接口不接受任意外部
+Principal；面向不可信调用方的查询入口必须单独做可见性过滤，不能直接转发本地全量快照。

@@ -1,0 +1,12 @@
+   Compiling cell_project v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/project)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.63s
+     Running unittests src/lib.rs (target/debug/deps/cell_project-5d55a93392febab3)
+
+running 4 tests
+test desktop_startup::tests::non_unicode_access_is_rejected_without_losing_native_paths ... ok
+test desktop_startup::tests::read_only_environment_value_selects_read_only ... ok
+test desktop_startup::tests::default_and_explicit_writable_preserve_startup_path ... ok
+test desktop_startup::tests::invalid_access_never_falls_back_to_writable ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 72 filtered out; finished in 0.00s
+

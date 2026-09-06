@@ -39,6 +39,28 @@ pub struct WebProjectRecord {
 }
 
 impl ProjectSessionQueryPort for WebProjectSession {
+    fn query_domain(
+        &self,
+        request: crate::ProjectDomainQuery,
+    ) -> ProjectSessionFuture<'_, crate::ProjectDomainView> {
+        Box::pin(async move {
+            let resource = self
+                .resource
+                .take()
+                .map_err(|e| web_port_error("query domain", e))?;
+            let mut view = resource
+                .query_domain(&self.principal, &request)
+                .await
+                .map_err(|e| {
+                    ProjectSessionPortError::from_command("query domain", e.code, e.message)
+                })?;
+            if self.generation.has_external_generation(resource.revision()) {
+                view.mark_read_only();
+            }
+            Ok(view)
+        })
+    }
+
     fn access_mode(&self) -> Result<ProjectAccessMode, ProjectSessionPortError> {
         WebProjectSession::access_mode(self)
             .map_err(|error| web_port_error("read access mode", error))
@@ -80,6 +102,13 @@ impl ProjectSessionQueryPort for WebProjectSession {
 }
 
 impl ProjectSessionAdapterPort for WebProjectSession {
+    fn registered_domain_names(&self) -> Result<Vec<String>, ProjectSessionPortError> {
+        self.resource
+            .try_borrow()
+            .map(|resource| resource.domain_adapter_names())
+            .map_err(|_| web_port_error("list adapter domains", WebProjectError::SessionBusy))
+    }
+
     fn register_domain_adapter(
         &self,
         adapter: std::sync::Arc<dyn ProjectDomainAdapter>,
@@ -95,6 +124,81 @@ impl ProjectSessionAdapterPort for WebProjectSession {
 }
 
 impl ProjectSessionCommandPort for WebProjectSession {
+    fn prepare_command(
+        &self,
+        command: ProjectCommand,
+        label: String,
+        expected_revision: ProjectRevision,
+    ) -> ProjectSessionFuture<'_, crate::ProjectPreparedCommand> {
+        Box::pin(async move {
+            let resource = self
+                .resource
+                .take()
+                .map_err(|e| web_port_error("prepare command", e))?;
+            if self.generation.has_external_generation(resource.revision()) {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::ExternalConflict,
+                    "prepare command",
+                    "external generation changed",
+                ));
+            }
+            let request = ProjectCommandRequest {
+                command_id: SystemIdGenerator.generate(),
+                expected_revision,
+                principal: self.principal.clone(),
+                label,
+                merge_key: None,
+                dry_run: false,
+                command,
+            };
+            resource
+                .prepare_command(&request)
+                .await
+                .map(crate::ProjectPreparedCommand::local)
+                .map_err(|e| {
+                    ProjectSessionPortError::from_command("prepare command", e.code, e.message)
+                })
+        })
+    }
+    fn apply_prepared(
+        &self,
+        plan: crate::ProjectPreparedCommand,
+    ) -> ProjectSessionFuture<'_, ProjectCommandResult> {
+        Box::pin(async move {
+            let mut resource = self
+                .resource
+                .take()
+                .map_err(|e| web_port_error("apply prepared command", e))?;
+            if self.generation.has_external_generation(resource.revision()) {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::ExternalConflict,
+                    "apply prepared command",
+                    "external generation changed",
+                ));
+            }
+            let plan = plan.into_local()?;
+            if plan.request.principal != self.principal {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::PermissionDenied,
+                    "apply prepared command",
+                    "plan principal differs from this session",
+                ));
+            }
+            resource.begin_write();
+            let result = resource.apply_prepared(plan).await;
+            resource.finish();
+            if result.status == ProjectCommandStatus::Applied {
+                self.generation.publish(result.revision).map_err(|e| {
+                    web_port_error(
+                        "apply prepared command",
+                        WebProjectError::Browser(js_message(e)),
+                    )
+                })?;
+            }
+            Ok(result)
+        })
+    }
+
     fn execute_command<'a>(
         &'a self,
         command: ProjectCommand,
@@ -126,6 +230,13 @@ fn web_port_error(operation: &'static str, error: WebProjectError) -> ProjectSes
         | WebProjectError::ResourceOperation(_)
         | WebProjectError::Permission(_) => ProjectSessionErrorCode::Internal,
         WebProjectError::ResourceSession(error) => match error {
+            ProjectResourceSessionError::Command(error) => {
+                return ProjectSessionPortError::from_command(
+                    operation,
+                    error.code,
+                    error.message.clone(),
+                );
+            }
             ProjectResourceSessionError::Storage(_) => ProjectSessionErrorCode::StorageUnavailable,
             ProjectResourceSessionError::DirtyExternalReload => {
                 ProjectSessionErrorCode::ExternalConflict
@@ -262,7 +373,7 @@ impl WebProjectIndex {
 pub struct WebProjectSession {
     manifest: ProjectManifest,
     principal: PrincipalContext,
-    resource: RefCell<ProjectResourceSession<WebHybridStorage>>,
+    resource: crate::web_resource_cell::WebResourceCell,
     command_ids: RefCell<SystemIdGenerator>,
     generation: WebProjectGenerationChannel,
     _lease: Option<WebProjectWriteLease>,
@@ -301,7 +412,7 @@ impl WebProjectSession {
         Ok(Self {
             manifest,
             principal,
-            resource: RefCell::new(resource),
+            resource: crate::web_resource_cell::WebResourceCell::new(resource),
             command_ids: RefCell::new(SystemIdGenerator),
             generation,
             _lease: Some(lease),
@@ -320,8 +431,14 @@ impl WebProjectSession {
         let bytes = storage
             .read_async(&manifest_path()?, &OperationContext::default())
             .await?;
-        let manifest: ProjectManifest = serde_json::from_slice(&bytes)?;
-        manifest.validate()?;
+        let mut manifest: ProjectManifest = serde_json::from_slice(&bytes)?;
+        if manifest.format_version == 1 && access_mode == ProjectAccessMode::Writable {
+            let mut validation = manifest.clone();
+            validation.format_version = db::PROJECT_FORMAT_VERSION;
+            validation.validate()?;
+        } else {
+            manifest.validate()?;
+        }
         if manifest.project_id != project {
             return Err(WebProjectError::ProjectIdentityMismatch {
                 requested: project,
@@ -331,6 +448,13 @@ impl WebProjectSession {
         let principal = local_principal(project, "web");
         let mut resource =
             ProjectResourceSession::open_with_system_ids(storage, access_mode).await?;
+        manifest = serde_json::from_slice(
+            &resource
+                .storage()
+                .read_async(&manifest_path()?, &OperationContext::default())
+                .await?,
+        )?;
+        manifest.validate()?;
         if access_mode == ProjectAccessMode::Writable {
             let mut catalog = resource.state().catalog.clone();
             bootstrap_local_permissions(&mut catalog, &principal, "web")?;
@@ -343,7 +467,7 @@ impl WebProjectSession {
         Ok(Self {
             manifest,
             principal,
-            resource: RefCell::new(resource),
+            resource: crate::web_resource_cell::WebResourceCell::new(resource),
             command_ids: RefCell::new(SystemIdGenerator),
             generation,
             _lease: lease,
@@ -460,10 +584,7 @@ impl WebProjectSession {
         command: ProjectCommand,
         label: impl Into<String>,
     ) -> Result<ProjectCommandResult, WebProjectError> {
-        let mut resource = self
-            .resource
-            .try_borrow_mut()
-            .map_err(|_| WebProjectError::SessionBusy)?;
+        let mut resource = self.resource.take()?;
         let current = resource.revision();
         if self.generation.has_external_generation(current) {
             return Err(WebProjectError::ExternalGeneration {
@@ -486,7 +607,9 @@ impl WebProjectSession {
             dry_run: false,
             command,
         };
+        resource.begin_write();
         let result = resource.execute(&request).await;
+        resource.finish();
         if result.status == ProjectCommandStatus::Applied {
             self.generation
                 .publish(result.revision)
@@ -496,11 +619,11 @@ impl WebProjectSession {
     }
 
     pub async fn reload_external_changes(&self) -> Result<(), WebProjectError> {
-        self.resource
-            .try_borrow_mut()
-            .map_err(|_| WebProjectError::SessionBusy)?
-            .reload_from_storage()
-            .await?;
+        let mut resource = self.resource.take()?;
+        resource.begin_write();
+        let result = resource.reload_from_storage().await;
+        resource.finish();
+        result?;
         Ok(())
     }
 }

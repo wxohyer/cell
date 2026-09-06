@@ -1272,24 +1272,22 @@ impl PlaygroundUi {
             RenderMode::White => "渲染模式：白模",
         };
         let button_id = self.render_mode_button;
-        if let Some(panel) = self.root_panel() {
-            if let Some(widget) = panel.child_mut(button_id)
-                && let Some(button) = widget.as_any_mut().downcast_mut::<Button>()
-            {
-                button.set_label(text);
-            }
+        if let Some(panel) = self.root_panel()
+            && let Some(widget) = panel.child_mut(button_id)
+            && let Some(button) = widget.as_any_mut().downcast_mut::<Button>()
+        {
+            button.set_label(text);
         }
     }
 
     fn update_model_button(&mut self) {
         let text = format!("当前模型：{}", self.current_model.label());
         let button_id = self.model_button;
-        if let Some(panel) = self.root_panel() {
-            if let Some(widget) = panel.child_mut(button_id)
-                && let Some(button) = widget.as_any_mut().downcast_mut::<Button>()
-            {
-                button.set_label(text);
-            }
+        if let Some(panel) = self.root_panel()
+            && let Some(widget) = panel.child_mut(button_id)
+            && let Some(button) = widget.as_any_mut().downcast_mut::<Button>()
+        {
+            button.set_label(text);
         }
     }
 
@@ -1301,12 +1299,11 @@ impl PlaygroundUi {
         let skybox_label = self.current_skybox.label();
         let text = format!("天空盒：{skybox_label} ({source})");
         let button_id = self.skybox_button;
-        if let Some(panel) = self.root_panel() {
-            if let Some(widget) = panel.child_mut(button_id)
-                && let Some(button) = widget.as_any_mut().downcast_mut::<Button>()
-            {
-                button.set_label(text);
-            }
+        if let Some(panel) = self.root_panel()
+            && let Some(widget) = panel.child_mut(button_id)
+            && let Some(button) = widget.as_any_mut().downcast_mut::<Button>()
+        {
+            button.set_label(text);
         }
     }
 }

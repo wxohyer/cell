@@ -6,6 +6,7 @@ use crate::color::color32::Color32;
 use crate::core::Vec2;
 use crate::io::svg_icon::{SvgIcon, SvgIconError};
 use crate::path::Path;
+use crate::path::PathError;
 use crate::shape2d::{Circle, Ellipse, Rect, RoundedRect};
 use crate::stroke::{LineCap, Stroke, StrokeKind};
 
@@ -442,6 +443,7 @@ impl UiMeshBuilder {
             ((scale.x.abs() + scale.y.abs()) * 0.5).max(1.0e-6)
         };
 
+        let checkpoint = self.mesh.checkpoint();
         for svg_path in icon.paths() {
             let transformed = transform_svg_path(svg_path.path(), view_box.min, scale, offset);
 
@@ -470,7 +472,14 @@ impl UiMeshBuilder {
                 continue;
             }
 
-            self.add_path_with_clip(&transformed, fill_color, stroke, clip);
+            if let Err(error) = self.add_path_with_clip(&transformed, fill_color, stroke, clip) {
+                self.mesh.truncate(checkpoint);
+                return Err(SvgIconError::Geometry(error));
+            }
+            if self.mesh.vertices.len() - checkpoint.vertices > crate::path::MAX_PATH_POINTS {
+                self.mesh.truncate(checkpoint);
+                return Err(SvgIconError::Geometry(PathError::BudgetExceeded));
+            }
         }
 
         Ok(self)
@@ -1160,7 +1169,7 @@ impl UiMeshBuilder {
         path: &Path,
         fill: Option<Color32>,
         stroke: Option<Stroke>,
-    ) -> &mut Self {
+    ) -> Result<&mut Self, PathError> {
         self.add_path_with_clip(path, fill, stroke, None)
     }
 
@@ -1170,8 +1179,18 @@ impl UiMeshBuilder {
         fill: Option<Color32>,
         stroke: Option<Stroke>,
         clip: Option<Rect>,
-    ) -> &mut Self {
-        let contours = path.contours(self.tessellation_tolerance);
+    ) -> Result<&mut Self, PathError> {
+        if stroke.is_some_and(|s| {
+            !s.width.is_finite() || s.width.abs() > crate::path::MAX_PATH_COORDINATE
+        }) || clip.is_some_and(|r| {
+            !r.min.x.is_finite()
+                || !r.min.y.is_finite()
+                || !r.max.x.is_finite()
+                || !r.max.y.is_finite()
+        }) {
+            return Err(PathError::InvalidCoordinate);
+        }
+        let contours = path.contours(self.tessellation_tolerance)?;
         let fill_color = fill;
         let stroke = stroke.filter(|s| s.is_visible());
         for contour in contours {
@@ -1184,7 +1203,7 @@ impl UiMeshBuilder {
                 self.stroke_polyline(&contour.points, stroke, contour.closed, stroke.kind, clip);
             }
         }
-        self
+        Ok(self)
     }
 
     pub fn add_quadratic_bezier(
@@ -1193,9 +1212,9 @@ impl UiMeshBuilder {
         ctrl: Vec2,
         end: Vec2,
         stroke: Stroke,
-    ) -> &mut Self {
+    ) -> Result<&mut Self, PathError> {
         if !stroke.is_visible() {
-            return self;
+            return Ok(self);
         }
         let path = crate::path::PathBuilder::new()
             .move_to(start)
@@ -1211,9 +1230,9 @@ impl UiMeshBuilder {
         ctrl1: Vec2,
         end: Vec2,
         stroke: Stroke,
-    ) -> &mut Self {
+    ) -> Result<&mut Self, PathError> {
         if !stroke.is_visible() {
-            return self;
+            return Ok(self);
         }
         let path = crate::path::PathBuilder::new()
             .move_to(start)
@@ -1751,6 +1770,43 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn rejected_svg_rolls_back_only_its_own_mesh() {
+        let mut builder = UiMeshBuilder::new();
+        builder.add_rect(
+            Rect::from_min_max(Vec2::ZERO, Vec2::splat(8.0)),
+            Some(Color32::white()),
+            None,
+        );
+        let before = builder.mesh.clone();
+        let icon = SvgIcon::parse(r#"<svg viewBox="0 0 1 1"><path d="M0 0 L1 0 L1 1 Z" fill="ffffff"/><path fill="ffffff" d="M0 0 Q1000000 1 1 1"/></svg>"#).unwrap();
+        assert!(
+            builder
+                .add_svg_icon(
+                    &icon,
+                    Rect::from_min_max(Vec2::ZERO, Vec2::splat(100.0)),
+                    SvgIconOptions::default()
+                )
+                .is_err()
+        );
+        assert_eq!(builder.mesh.vertices.len(), before.vertices.len());
+        assert_eq!(builder.mesh.indices, before.indices);
+        assert_eq!(builder.mesh.draw_ranges, before.draw_ranges);
+        let invalid = crate::PathBuilder::new()
+            .move_to(Vec2::new(f32::NAN, 0.0))
+            .build();
+        assert!(
+            builder
+                .add_path(&invalid, Some(Color32::white()), None)
+                .is_err()
+        );
+        assert_eq!(builder.mesh.vertices.len(), before.vertices.len());
+        assert!(
+            SvgIcon::parse(r#"<svg viewBox="0 0 1 1"><path d="M0 0 Q1e300 1 1 1"/></svg>"#)
+                .is_err()
+        );
+    }
+
+    #[test]
     fn rectangle_fill_creates_two_triangles() {
         let mut builder = UiMeshBuilder::new();
         builder.add_rect(
@@ -2034,7 +2090,9 @@ mod tests {
             .close()
             .build();
         let mut builder = UiMeshBuilder::new();
-        builder.add_path(&path, Some(Color32::white()), None);
+        builder
+            .add_path(&path, Some(Color32::white()), None)
+            .unwrap();
         let mesh = builder.finish();
         assert!(mesh.vertices.len() >= 3);
     }
@@ -2185,7 +2243,9 @@ mod tests {
             .build();
 
         let mut fill_builder = UiMeshBuilder::new();
-        fill_builder.add_path(&path, Some(Color32::white()), None);
+        fill_builder
+            .add_path(&path, Some(Color32::white()), None)
+            .unwrap();
         let fill_mesh = fill_builder.finish();
         fill_mesh
             .write_obj(StdPath::new("assets/tests/bezier_path_fill.obj"))
@@ -2193,11 +2253,13 @@ mod tests {
         assert!(fill_mesh.indices.len() >= 6);
 
         let mut stroke_builder = UiMeshBuilder::new();
-        stroke_builder.add_path(
-            &path,
-            None,
-            Some(Stroke::new(4.0, Color32::white()).with_line_cap(LineCap::Round)),
-        );
+        stroke_builder
+            .add_path(
+                &path,
+                None,
+                Some(Stroke::new(4.0, Color32::white()).with_line_cap(LineCap::Round)),
+            )
+            .unwrap();
         let stroke_mesh = stroke_builder.finish();
         stroke_mesh
             .write_obj(StdPath::new("assets/tests/bezier_path_stroke.obj"))
@@ -2346,11 +2408,13 @@ mod tests {
 
         let path = builder.build();
         let mut mesh_builder = UiMeshBuilder::new();
-        mesh_builder.add_path(
-            &path,
-            None,
-            Some(Stroke::new(6.0, Color32::white()).with_line_cap(LineCap::Round)),
-        );
+        mesh_builder
+            .add_path(
+                &path,
+                None,
+                Some(Stroke::new(6.0, Color32::white()).with_line_cap(LineCap::Round)),
+            )
+            .unwrap();
         let mesh = mesh_builder.finish();
         mesh.write_obj(StdPath::new("assets/tests/composite_path_stroke.obj"))
             .expect("composite path stroke obj");

@@ -1,0 +1,23 @@
+{
+  "commands": [
+    {
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "eui",
+        "--test",
+        "astra_property"
+      ],
+      "exit": 101,
+      "seconds": 11.869,
+      "log": "before-0.log",
+      "sha256": "74a8dbfea7f539fc920f03770f0832a15ad51557cae237f84aad45816e58bd4b"
+    }
+  ],
+  "semantic_doc_check": null,
+  "unrelated_paths": [],
+  "child_cpu_seconds": 53.037,
+  "child_peak_rss_bytes": 420839424
+}

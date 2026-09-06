@@ -18,14 +18,14 @@ use std::{
     rc::Rc,
 };
 
-pub(crate) enum ProjectTaskDispatch {
+pub enum ProjectTaskDispatch {
     Pending,
     Busy,
 }
 
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 #[derive(Debug, Eq, PartialEq)]
-pub(crate) enum ProjectTaskHostError {
+pub enum ProjectTaskHostError {
     SpawnFailed(String),
     Panicked(String),
 }
@@ -42,10 +42,10 @@ impl fmt::Display for ProjectTaskHostError {
 impl std::error::Error for ProjectTaskHostError {}
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) type NativeProjectTask = Box<dyn FnOnce() + Send + 'static>;
+pub type NativeProjectTask = Box<dyn FnOnce() + Send + 'static>;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) type NativeProjectTaskSpawner =
+pub type NativeProjectTaskSpawner =
     Arc<dyn Fn(&str, NativeProjectTask) -> std::io::Result<()> + Send + Sync + 'static>;
 
 /// One asynchronous scheduling API for native and browser project work.
@@ -53,7 +53,7 @@ pub(crate) type NativeProjectTaskSpawner =
 /// The factory is moved first and creates its possibly non-`Send` future inside the owning
 /// executor. Native uses a background thread; Web uses `spawn_local`. Both publish completion
 /// through the same queue and clear the pending gate only when the controller consumes the event.
-pub(crate) struct ProjectTaskHost<E> {
+pub struct ProjectTaskHost<E> {
     #[cfg(not(target_arch = "wasm32"))]
     events: Arc<Mutex<VecDeque<Result<E, ProjectTaskHostError>>>>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -70,7 +70,7 @@ pub(crate) struct ProjectTaskHost<E> {
 }
 
 impl<E: 'static> ProjectTaskHost<E> {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         #[cfg(not(target_arch = "wasm32"))]
         let spawner: NativeProjectTaskSpawner = Arc::new(|name, task| {
             std::thread::Builder::new()
@@ -95,8 +95,8 @@ impl<E: 'static> ProjectTaskHost<E> {
         }
     }
 
-    #[cfg(all(test, not(target_arch = "wasm32")))]
-    pub(crate) fn with_spawner(spawner: NativeProjectTaskSpawner) -> Self {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn with_spawner(spawner: NativeProjectTaskSpawner) -> Self {
         Self {
             events: Arc::new(Mutex::new(VecDeque::new())),
             pending: Arc::new(AtomicBool::new(false)),
@@ -138,7 +138,7 @@ impl Drop for PendingGuard {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl<E: Send + 'static> ProjectTaskHost<E> {
-    pub(crate) fn dispatch<Factory, F>(
+    pub fn dispatch<Factory, F>(
         &self,
         factory: Factory,
     ) -> Result<ProjectTaskDispatch, ProjectTaskHostError>
@@ -202,7 +202,7 @@ impl<E: Send + 'static> ProjectTaskHost<E> {
         Ok(())
     }
 
-    pub(crate) fn poll(&self) -> Option<Result<E, ProjectTaskHostError>> {
+    pub fn poll(&self) -> Option<Result<E, ProjectTaskHostError>> {
         let event = self
             .events
             .lock()
@@ -212,14 +212,14 @@ impl<E: Send + 'static> ProjectTaskHost<E> {
         Some(event)
     }
 
-    pub(crate) fn is_pending(&self) -> bool {
+    pub fn is_pending(&self) -> bool {
         self.pending.load(Ordering::Acquire)
     }
 }
 
 #[cfg(target_arch = "wasm32")]
 impl<E: 'static> ProjectTaskHost<E> {
-    pub(crate) fn dispatch<Factory, F>(
+    pub fn dispatch<Factory, F>(
         &self,
         factory: Factory,
     ) -> Result<ProjectTaskDispatch, ProjectTaskHostError>
@@ -238,13 +238,13 @@ impl<E: 'static> ProjectTaskHost<E> {
         Ok(ProjectTaskDispatch::Pending)
     }
 
-    pub(crate) fn poll(&self) -> Option<Result<E, ProjectTaskHostError>> {
+    pub fn poll(&self) -> Option<Result<E, ProjectTaskHostError>> {
         let event = self.events.borrow_mut().pop_front()?;
         self.pending.set(false);
         Some(event)
     }
 
-    pub(crate) fn is_pending(&self) -> bool {
+    pub fn is_pending(&self) -> bool {
         self.pending.get()
     }
 }

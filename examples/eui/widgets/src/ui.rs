@@ -47,6 +47,12 @@ pub struct WidgetsDemo {
     ids: WidgetIds,
 }
 
+impl Default for WidgetsDemo {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl WidgetsDemo {
     pub fn new() -> Self {
         Self::new_with_size(INITIAL_SIZE)
@@ -103,13 +109,9 @@ impl WidgetsDemo {
 
     fn show_feedback_message(&mut self, message: impl Into<String>, kind: MessageKind) -> bool {
         let message_text = message.into();
-        if !self.with_feedback_message(|message_widget| {
+        self.with_feedback_message(|message_widget| {
             message_widget.open(MessageConfig::new(message_text.clone(), kind).closable(true));
-        }) {
-            false
-        } else {
-            true
-        }
+        })
     }
 
     fn execute(&mut self, command: &str) -> bool {
@@ -492,81 +494,72 @@ mod tests {
         let demo = WidgetsDemo::new_with_size(INITIAL_SIZE);
         let scene = demo.declarative.runtime().scene();
 
-        assert!(has_widget_type::<eui::SizeBox>(&scene, demo.ids.root));
+        assert!(has_widget_type::<eui::SizeBox>(scene, demo.ids.root));
         assert!(has_widget_type::<eui::Slider>(
-            &scene,
+            scene,
             demo.ids.volume_slider
         ));
-        assert!(has_widget_type::<eui::Switch>(&scene, demo.ids.dark_switch));
+        assert!(has_widget_type::<eui::Switch>(scene, demo.ids.dark_switch));
         assert!(has_widget_type::<eui::TextInput>(
-            &scene,
+            scene,
             demo.ids.name_input
         ));
         assert!(has_widget_type::<eui::InputNumber>(
-            &scene,
+            scene,
             demo.ids.count_input
         ));
         assert!(has_widget_type::<eui::TimePicker>(
-            &scene,
+            scene,
             demo.ids.time_picker
         ));
         assert!(has_widget_type::<eui::DatePicker>(
-            &scene,
+            scene,
             demo.ids.date_picker
         ));
         assert!(has_widget_type::<eui::Select>(
-            &scene,
+            scene,
             demo.ids.target_select
         ));
         assert!(has_widget_type::<eui::ColorPicker>(
-            &scene,
+            scene,
             demo.ids.accent_picker
         ));
         assert_eq!(
-            with_widget::<eui::Select, _>(&scene, demo.ids.target_select, |widget| {
+            with_widget::<eui::Select, _>(scene, demo.ids.target_select, |widget| {
                 widget.value().map(ToString::to_string)
             })
             .flatten(),
             Some("web".to_string())
         );
         assert_eq!(
-            with_widget::<eui::ColorPicker, _>(&scene, demo.ids.accent_picker, |widget| {
+            with_widget::<eui::ColorPicker, _>(scene, demo.ids.accent_picker, |widget| {
                 widget.value()
             })
             .flatten(),
             Some(Color32::from_rgb(0x3f, 0xb2, 0xff))
         );
         assert!(has_widget_type::<eui::SegmentedControl>(
-            &scene,
+            scene,
             demo.ids.mode_segmented
         ));
         assert!(has_widget_type::<eui::Dropdown>(
-            &scene,
+            scene,
             demo.ids.theme_dropdown
         ));
-        assert!(has_widget_type::<eui::TabView>(
-            &scene,
-            demo.ids.widget_tabs
-        ));
-        assert!(has_widget_type::<eui::Menu>(&scene, demo.ids.sidebar_menu));
+        assert!(has_widget_type::<eui::TabView>(scene, demo.ids.widget_tabs));
+        assert!(has_widget_type::<eui::Menu>(scene, demo.ids.sidebar_menu));
         assert!(has_widget_type::<eui::TreeView>(
-            &scene,
+            scene,
             demo.ids.project_tree
         ));
-        assert!(has_widget_type::<eui::ListView>(
-            &scene,
-            demo.ids.event_list
-        ));
-        assert!(has_widget_type::<eui::Badge>(
-            &scene,
-            demo.ids.dynamic_badge
-        ));
+        assert!(has_widget_type::<eui::ListView>(scene, demo.ids.event_list));
+        assert!(has_widget_type::<eui::Badge>(scene, demo.ids.dynamic_badge));
         assert!(has_widget_type::<eui::BadgeRibbon>(
-            &scene,
+            scene,
             demo.ids.promo_ribbon
         ));
         assert!(has_widget_type::<eui::Message>(
-            &scene,
+            scene,
             demo.ids.feedback_message
         ));
     }
@@ -586,7 +579,7 @@ mod tests {
         let mut demo = WidgetsDemo::new_with_size(INITIAL_SIZE);
         demo.declarative.runtime_mut().render(INITIAL_SIZE);
         let (width, height) = with_widget::<eui::TimePicker, _>(
-            &demo.declarative.runtime().scene(),
+            demo.declarative.runtime().scene(),
             demo.ids.time_picker,
             |widget| (widget.bounds().width(), widget.bounds().height()),
         )
@@ -600,7 +593,7 @@ mod tests {
         let mut demo = WidgetsDemo::new_with_size(INITIAL_SIZE);
         demo.declarative.runtime_mut().render(INITIAL_SIZE);
         let (width, height) = with_widget::<eui::DatePicker, _>(
-            &demo.declarative.runtime().scene(),
+            demo.declarative.runtime().scene(),
             demo.ids.date_picker,
             |widget| (widget.bounds().width(), widget.bounds().height()),
         )
@@ -614,7 +607,7 @@ mod tests {
         let mut demo = WidgetsDemo::new_with_size(INITIAL_SIZE);
         let badge_tab = {
             with_widget::<eui::TabView, _>(
-                &demo.declarative.runtime().scene(),
+                demo.declarative.runtime().scene(),
                 demo.ids.widget_tabs,
                 |tabs| tabs.pages()[3].id(),
             )
@@ -638,7 +631,7 @@ mod tests {
         let mut demo = WidgetsDemo::new_with_size(INITIAL_SIZE);
         let collapse_tab = {
             with_widget::<eui::TabView, _>(
-                &demo.declarative.runtime().scene(),
+                demo.declarative.runtime().scene(),
                 demo.ids.widget_tabs,
                 |tabs| tabs.pages()[4].id(),
             )
@@ -654,7 +647,7 @@ mod tests {
 
         let (item_count, general_has_icon, advanced_icon_mode, advanced_trigger, disabled_trigger) =
             with_widget::<eui::Collapse, _>(
-                &demo.declarative.runtime().scene(),
+                demo.declarative.runtime().scene(),
                 demo.ids.settings_collapse,
                 |collapse| {
                     (
@@ -668,15 +661,15 @@ mod tests {
             )
             .unwrap();
         let has_general_key = with_widget::<eui::Collapse, _>(
-            &demo.declarative.runtime().scene(),
+            demo.declarative.runtime().scene(),
             demo.ids.settings_collapse,
-            |collapse| collapse.active_keys().iter().any(|key| *key == "general"),
+            |collapse| collapse.active_keys().contains(&"general"),
         )
         .unwrap();
         let has_advanced_key = with_widget::<eui::Collapse, _>(
-            &demo.declarative.runtime().scene(),
+            demo.declarative.runtime().scene(),
             demo.ids.settings_collapse,
-            |collapse| collapse.active_keys().iter().any(|key| *key == "advanced"),
+            |collapse| collapse.active_keys().contains(&"advanced"),
         )
         .unwrap();
         assert_eq!(item_count, 3);
@@ -719,7 +712,7 @@ mod tests {
         assert!(demo.execute("message-loading"));
         assert!(demo.execute("message-update"));
         let (item_count, first_kind, content) = with_widget::<eui::Message, _>(
-            &demo.declarative.runtime().scene(),
+            demo.declarative.runtime().scene(),
             demo.ids.feedback_message,
             |message| {
                 (

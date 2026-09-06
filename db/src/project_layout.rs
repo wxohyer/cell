@@ -10,7 +10,7 @@ use thiserror::Error;
 use crate::{AssetId, ProjectId};
 
 pub const PROJECT_FORMAT: &str = "cell-project";
-pub const PROJECT_FORMAT_VERSION: u32 = 1;
+pub const PROJECT_FORMAT_VERSION: u32 = 2;
 pub const WORKSPACE_EXTENSION: &str = "cell";
 pub const ARCHIVE_EXTENSION: &str = "cellarchive";
 pub const PACKAGE_EXTENSION: &str = "cellpack";
@@ -254,6 +254,18 @@ impl ProjectWorkspace {
     }
 
     pub fn open(root: impl Into<PathBuf>) -> Result<Self, ProjectLayoutError> {
+        Self::open_versioned(root, false)
+    }
+
+    /// Metadata-only probe for a caller that will acquire a lease and migrate version 1.
+    pub fn open_for_migration(root: impl Into<PathBuf>) -> Result<Self, ProjectLayoutError> {
+        Self::open_versioned(root, true)
+    }
+
+    fn open_versioned(
+        root: impl Into<PathBuf>,
+        allow_legacy: bool,
+    ) -> Result<Self, ProjectLayoutError> {
         let layout = ProjectLayout::new(root)?;
         if !layout.root().is_dir() {
             return Err(ProjectLayoutError::MissingRequiredPath(
@@ -273,7 +285,13 @@ impl ProjectWorkspace {
 
         let manifest =
             serde_json::from_slice::<ProjectManifest>(&fs::read(layout.manifest_path())?)?;
-        manifest.validate()?;
+        if allow_legacy && manifest.format_version == 1 {
+            let mut validation = manifest.clone();
+            validation.format_version = PROJECT_FORMAT_VERSION;
+            validation.validate()?;
+        } else {
+            manifest.validate()?;
+        }
         Ok(Self { layout, manifest })
     }
 

@@ -1,0 +1,26 @@
+   Compiling cell_project v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/project)
+   Compiling eui_project v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/eui_project)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.65s
+     Running unittests src/lib.rs (target/debug/deps/eui_project-621436697f4817df)
+
+running 4 tests
+test harness::tests::readonly_projection_disables_mutation_and_keeps_asset_browsing ... ok
+test harness::tests::startup_invalid_access_reports_error_without_opening_project ... ok
+test harness::tests::startup_read_only_opens_alongside_writer_and_rejects_mutation ... ok
+test harness::tests::stale_destination_does_not_fall_back_to_project_root ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.93s
+
+     Running tests/readonly_browsing.rs (target/debug/deps/readonly_browsing-3bad18882270af4d)
+
+running 1 test
+test readonly_reopen_keeps_real_assets_browsable_without_mutation_actions ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.40s
+
+   Doc-tests eui_project
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

@@ -1,0 +1,10 @@
+    Blocking waiting for file lock on build directory
+    Checking cell_project v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/project)
+    Checking eui_project v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/eui_project)
+    Checking editor v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/editor)
+    Checking scene_editor v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/scene_editor)
+    Checking ui_editor v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/ui_editor)
+    Checking cell_blueprint_workbench v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/arena/cell_blueprint_workbench)
+    Checking cell_scene_workbench v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/arena/cell_scene_workbench)
+    Checking cell_ui_workbench v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/arena/cell_ui_workbench)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 6.66s

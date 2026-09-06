@@ -1,0 +1,4 @@
+    Checking cell_blueprint_workbench v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/arena/cell_blueprint_workbench)
+    Checking cell_ui_workbench v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/arena/cell_ui_workbench)
+    Checking cell_scene_workbench v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/arena/cell_scene_workbench)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.46s

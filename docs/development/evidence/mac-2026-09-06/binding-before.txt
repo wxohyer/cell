@@ -1,0 +1,92 @@
+   Compiling cell_ui_workbench v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/arena/cell_ui_workbench)
+   Compiling cell_blueprint_workbench v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/arena/cell_blueprint_workbench)
+   Compiling cell_scene_workbench v0.1.0 (/Volumes/App/worktrees/bdb3/Cell/arena/cell_scene_workbench)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.21s
+     Running unittests src/lib.rs (target/debug/deps/cell_blueprint_workbench-5e9e24f316932515)
+
+running 1 test
+test ui::tests::explorer_history_refreshes_document_summary ... FAILED
+
+failures:
+
+---- ui::tests::explorer_history_refreshes_document_summary stdout ----
+
+thread 'ui::tests::explorer_history_refreshes_document_summary' panicked at arena/cell_blueprint_workbench/src/ui.rs:447:9:
+assertion `left == right` failed
+  left: Text("Revision 4 · 1 节点 · 0 连线 · 未保存")
+ right: Text("Revision 3 · 2 节点 · 1 连线 · 已保存")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    ui::tests::explorer_history_refreshes_document_summary
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 8.10s
+
+error: test failed, to rerun pass `-p cell_blueprint_workbench --lib`
+     Running unittests src/main.rs (target/debug/deps/cell_blueprint_workbench-8c6737798f72e9ba)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/cell_scene_workbench-426f67999f129d9f)
+
+running 1 test
+test ui::tests::explorer_history_refreshes_document_summary ... FAILED
+
+failures:
+
+---- ui::tests::explorer_history_refreshes_document_summary stdout ----
+
+thread 'ui::tests::explorer_history_refreshes_document_summary' panicked at arena/cell_scene_workbench/src/ui.rs:450:9:
+assertion `left == right` failed
+  left: Text("Revision 3 · 1 实体 · 1 组件 · 0 Prefab 实例 · 未保存")
+ right: Text("Revision 2 · 2 实体 · 2 组件 · 0 Prefab 实例 · 已保存")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    ui::tests::explorer_history_refreshes_document_summary
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 7.69s
+
+error: test failed, to rerun pass `-p cell_scene_workbench --lib`
+     Running unittests src/main.rs (target/debug/deps/cell_scene_workbench-e5d5748c3c362a3f)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/cell_ui_workbench-5ceb1beee2e84bfb)
+
+running 1 test
+test ui::tests::explorer_history_refreshes_document_summary ... FAILED
+
+failures:
+
+---- ui::tests::explorer_history_refreshes_document_summary stdout ----
+
+thread 'ui::tests::explorer_history_refreshes_document_summary' panicked at arena/cell_ui_workbench/src/ui.rs:446:9:
+assertion `left == right` failed
+  left: Text("Revision 3 · 2 控件 · 未保存")
+ right: Text("Revision 2 · 3 控件 · 已保存")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    ui::tests::explorer_history_refreshes_document_summary
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 7.58s
+
+error: test failed, to rerun pass `-p cell_ui_workbench --lib`
+     Running unittests src/main.rs (target/debug/deps/cell_ui_workbench-d448428251b9eb35)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: 3 targets failed:
+    `-p cell_blueprint_workbench --lib`
+    `-p cell_scene_workbench --lib`
+    `-p cell_ui_workbench --lib`

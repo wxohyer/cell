@@ -432,25 +432,6 @@ impl fmt::Display for Mat4 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cgmath::{Matrix4 as CgMatrix4, Point3 as CgPoint3, Vector3 as CgVector3};
-
-    fn cgmath_to_mat4(mat: CgMatrix4<f32>) -> Mat4 {
-        Mat4::from_cols(
-            Vec4::new(mat.x.x, mat.x.y, mat.x.z, mat.x.w),
-            Vec4::new(mat.y.x, mat.y.y, mat.y.z, mat.y.w),
-            Vec4::new(mat.z.x, mat.z.y, mat.z.z, mat.z.w),
-            Vec4::new(mat.w.x, mat.w.y, mat.w.z, mat.w.w),
-        )
-    }
-
-    fn cgmath_view_matrix(eye: Point3, target: Point3, up: Vec3) -> Mat4 {
-        let eye_cg = CgPoint3::new(eye.x, eye.y, eye.z);
-        let target_cg = CgPoint3::new(target.x, target.y, target.z);
-        let up_cg = CgVector3::new(up.x, up.y, up.z);
-        let cg: CgMatrix4<f32> = CgMatrix4::look_at_rh(eye_cg, target_cg, up_cg);
-        cgmath_to_mat4(cg)
-    }
-
     #[test]
     fn mat4_identity_transforms_point() {
         let point = Point3::new(1.0, 2.0, 3.0);
@@ -480,7 +461,15 @@ mod tests {
         let target = Point3::new(0.0, 0.0, 0.0);
         let up = Vec3::new(0.0, 1.0, 0.0);
         let view = Mat4::look_at_rh(eye, target, up);
-        let expected = cgmath_view_matrix(eye, target, up);
+        // Analytic basis: right=(-1,0,0), up=(0,2,1)/sqrt(5),
+        // backward=(0,1,-2)/sqrt(5); eye is 5*sqrt(5) from target.
+        let r = 5.0_f32.sqrt();
+        let expected = Mat4::from_cols(
+            Vec4::new(-1.0, 0.0, 0.0, 0.0),
+            Vec4::new(0.0, 2.0 / r, 1.0 / r, 0.0),
+            Vec4::new(0.0, 1.0 / r, -2.0 / r, 0.0),
+            Vec4::new(0.0, 0.0, -5.0 * r, 1.0),
+        );
         let lhs = view.to_cols_array();
         let rhs = expected.to_cols_array();
         for (a, b) in lhs.iter().zip(rhs.iter()) {
@@ -525,32 +514,20 @@ mod tests {
     }
 
     #[test]
-    fn mat4_look_to_rh_matches_cgmath() {
+    fn mat4_look_to_rh_maps_camera_basis() {
         let eye = Point3::new(3.0, 4.0, 5.0);
-        let dir = Vec3::new(-0.5, -0.2, -0.8).normalize_or_zero();
-        let up = Vec3::new(0.1, 1.0, 0.05).normalize_or_zero();
-
-        let ours = Mat4::look_to_rh(eye, dir, up);
-        let cg = cgmath_to_mat4(CgMatrix4::look_to_rh(
-            CgPoint3::new(eye.x, eye.y, eye.z),
-            CgVector3::new(dir.x, dir.y, dir.z),
-            CgVector3::new(up.x, up.y, up.z),
-        ));
-        let lhs = ours.to_cols_array_2d();
-        let rhs = cg.to_cols_array_2d();
-        for (col, (lhs_col, rhs_col)) in lhs.iter().zip(rhs.iter()).enumerate() {
-            for row in 0..4 {
-                let a = lhs_col[row];
-                let b = rhs_col[row];
-                assert!(
-                    (a - b).abs() < 2.0e-3,
-                    "look_to mismatch at col {} row {}: ours={} cg={}",
-                    col,
-                    row,
-                    a,
-                    b
-                );
-            }
+        // Non-unit direction/up must still produce the canonical camera basis.
+        let view = Mat4::look_to_rh(eye, Vec3::new(0.0, 0.0, -2.0), Vec3::new(0.0, 3.0, 0.0));
+        for (world, expected) in [
+            (eye, Point3::new(0.0, 0.0, 0.0)),
+            (Point3::new(3.0, 4.0, 3.0), Point3::new(0.0, 0.0, -2.0)),
+            (Point3::new(4.0, 4.0, 5.0), Point3::new(1.0, 0.0, 0.0)),
+            (Point3::new(3.0, 5.0, 5.0), Point3::new(0.0, 1.0, 0.0)),
+        ] {
+            let actual = view.transform_point(world);
+            assert!((actual.x - expected.x).abs() < 1.0e-5);
+            assert!((actual.y - expected.y).abs() < 1.0e-5);
+            assert!((actual.z - expected.z).abs() < 1.0e-5);
         }
     }
 

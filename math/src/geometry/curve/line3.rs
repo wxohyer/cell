@@ -56,8 +56,6 @@ impl Line3 {
 mod tests {
     use super::Line3;
     use crate::core::Vec3;
-    use cgmath::{InnerSpace, vec3};
-
     fn approx_eq(lhs: Vec3, rhs: Vec3) {
         assert!((lhs.x - rhs.x).abs() < 1.0e-5);
         assert!((lhs.y - rhs.y).abs() < 1.0e-5);
@@ -65,31 +63,22 @@ mod tests {
     }
 
     #[test]
-    fn line3_direction_matches_cgmath() {
+    fn line3_direction_matches_known_result() {
         let line = Line3::new(Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 6.0, 3.0));
-        let cg_dir = (vec3(4.0f32, 6.0, 3.0) - vec3(1.0, 2.0, 3.0)).normalize();
-        approx_eq(line.direction(), Vec3::new(cg_dir.x, cg_dir.y, cg_dir.z));
+        approx_eq(line.direction(), Vec3::new(0.6, 0.8, 0.0));
     }
 
     #[test]
-    fn line3_length_matches_cgmath() {
+    fn line3_length_matches_known_result() {
         let line = Line3::new(Vec3::new(-2.0, 0.0, 1.0), Vec3::new(1.0, 4.0, 5.0));
-        let cg_len = (vec3(1.0f32, 4.0, 5.0) - vec3(-2.0, 0.0, 1.0)).magnitude();
-        assert!((line.length() - cg_len).abs() < 1.0e-5);
+        assert!((line.length() - 41.0_f32.sqrt()).abs() < 1.0e-5);
     }
 
     #[test]
-    fn line3_distance_to_point_matches_cgmath_projection() {
+    fn line3_distance_to_point_matches_known_projection() {
         let line = Line3::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 3.0, 4.0));
         let point = Vec3::new(2.0, 1.0, 2.0);
-        let cg_start = vec3(0.0f32, 0.0, 0.0);
-        let cg_end = vec3(0.0f32, 3.0, 4.0);
-        let cg_delta = cg_end - cg_start;
-        let len_sq = cg_delta.magnitude2();
-        let t =
-            ((vec3(point.x, point.y, point.z) - cg_start).dot(cg_delta) / len_sq).clamp(0.0, 1.0);
-        let proj = cg_start + cg_delta * t;
-        let cg_distance = (vec3(point.x, point.y, point.z) - proj).magnitude();
-        assert!((line.distance_to_point(point) - cg_distance).abs() < 1.0e-5);
+        approx_eq(line.closest_point(point), Vec3::new(0.0, 1.32, 1.76));
+        assert!((line.distance_to_point(point) - 104.0_f32.sqrt() / 5.0).abs() < 1.0e-5);
     }
 }

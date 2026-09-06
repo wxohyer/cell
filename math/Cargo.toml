@@ -10,9 +10,6 @@ serde_json = { workspace = true }
 quick-xml = { workspace = true }
 svgtypes = "0.13"
 
-[dev-dependencies]
-cgmath = "0.18"
-
 [features]
 default = []
 clipper-calibration = ["dep:clipper2"]

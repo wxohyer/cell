@@ -37,7 +37,7 @@ Prefab 当前范围不含嵌套、variant、完整实例展开/传播/Unpack。�
 | 真实 Chrome | storage 4、project session 6、user state writer 1、HTTP 正文/取消 2，共 13 项通过 |
 | 实际旧源码程序 | v1 / Head 2 / Head 3 正向控制及格式屏障拒绝；拒绝前后持久文件摘要不变 |
 | 实际进程强杀 | 9 个写入断点 SIGKILL 后新写者回收旧租约并恢复；第二次恢复状态和文件不变。不是断电/控制器缓存丢失测试 |
-| RustSec | 数据库 `5a0ebed`，2026-09-02 更新；漏洞列表为 0。维护提示及 cgmath 测试 oracle 的 unsound 告警仍保留，见[安全记录](dependency-security.md) |
+| RustSec | 数据库 `5a0ebed`，2026-09-02 更新；漏洞列表为 0。当次维护提示及 cgmath 测试 oracle 告警见[安全记录](dependency-security.md)；cgmath 后续已移除，此行为历史扫描结果 |
 | 环境与架构 | Rust 1.90.0 / Cargo.lock；100 个 LFS 对象摘要通过；依赖规则及负向用例通过 |
 
 第一次全量运行发现旧 UI 迁移测试将 `bytes` 写入 Session 3 的引用字段，格式校验拒绝。

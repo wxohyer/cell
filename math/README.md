@@ -22,6 +22,8 @@ cargo test -p math
 cargo clippy -p math --all-targets -- -D warnings
 ```
 
+矩阵和线段基础回归使用手算结果及几何性质，不依赖第三方数学库作为测试基准。
+
 二维布尔运算可额外使用 `cargo test -p math --features clipper-calibration` 与 `clipper2` 对照校准。
 
 详细用法见 [Boolean2d 使用说明](docs/boolean2d.md)。

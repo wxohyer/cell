@@ -56,38 +56,28 @@ impl Line2 {
 mod tests {
     use super::Line2;
     use crate::core::Vec2;
-    use cgmath::{InnerSpace, vec2};
-
     fn approx_eq(lhs: Vec2, rhs: Vec2) {
         assert!((lhs.x - rhs.x).abs() < 1.0e-5);
         assert!((lhs.y - rhs.y).abs() < 1.0e-5);
     }
 
     #[test]
-    fn line2_direction_matches_cgmath() {
+    fn line2_direction_matches_known_result() {
         let line = Line2::new(Vec2::new(0.0, 0.0), Vec2::new(3.0, 4.0));
-        let cg_dir = vec2(3.0f32, 4.0).normalize();
-        approx_eq(line.direction(), Vec2::new(cg_dir.x, cg_dir.y));
+        approx_eq(line.direction(), Vec2::new(0.6, 0.8));
     }
 
     #[test]
-    fn line2_length_matches_cgmath() {
+    fn line2_length_matches_known_result() {
         let line = Line2::new(Vec2::new(-1.0, 2.0), Vec2::new(2.0, 6.0));
-        let cg_len = (vec2(2.0, 6.0) - vec2(-1.0, 2.0)).magnitude();
-        assert!((line.length() - cg_len).abs() < 1.0e-5);
+        assert!((line.length() - 5.0).abs() < 1.0e-5);
     }
 
     #[test]
-    fn line2_distance_to_point_matches_cgmath_projection() {
+    fn line2_distance_to_point_matches_known_projection() {
         let line = Line2::new(Vec2::new(-2.0, 0.0), Vec2::new(2.0, 0.0));
         let point = Vec2::new(1.0, 3.0);
-        let cg_start = vec2(-2.0f32, 0.0);
-        let cg_end = vec2(2.0f32, 0.0);
-        let cg_delta = cg_end - cg_start;
-        let len_sq = cg_delta.magnitude2();
-        let t = ((vec2(point.x, point.y) - cg_start).dot(cg_delta) / len_sq).clamp(0.0, 1.0);
-        let proj = cg_start + cg_delta * t;
-        let cg_distance = (vec2(point.x, point.y) - proj).magnitude();
-        assert!((line.distance_to_point(point) - cg_distance).abs() < 1.0e-5);
+        approx_eq(line.closest_point(point), Vec2::new(1.0, 0.0));
+        assert!((line.distance_to_point(point) - 3.0).abs() < 1.0e-5);
     }
 }

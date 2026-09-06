@@ -116,7 +116,14 @@ Browser。将库资源拖入 Scene、UI 或 Blueprint 时只能提交目标项�
 
 ```bash
 CELL_PROJECT_PATH=/tmp/ExplorerDemo.cell cargo run -p cell_editor
+# 在已有写窗口之外启动一个只读窗口
+CELL_PROJECT_PATH=/tmp/ExplorerDemo.cell CELL_PROJECT_ACCESS=read-only cargo run --locked -p cell_editor
 cargo test -p cell_editor
 cargo check -p cell_editor --target wasm32-unknown-unknown
 cd app/cell_editor && trunk serve
 ```
+
+Desktop 启动打开共用 `cell_project::DesktopProjectStartup`；`CELL_PROJECT_ACCESS` 仅接受
+`writable`（缺省）或 `read-only`。非法值（包括空值）显示错误并阻止启动打开，不会静默变成可写。
+该设置仅作用于启动时的 `CELL_PROJECT_PATH`，不改变之后的菜单打开或 Web 行为；写租约冲突不会
+自动降级为只读。

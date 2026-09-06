@@ -4,8 +4,9 @@ use crate::{entry_key, explorer_model};
 use cell_project::ProjectDomainAdapter;
 #[cfg(not(target_arch = "wasm32"))]
 use cell_project::{
-    DesktopProjectSession, DesktopProjectSessionRegistry, ProjectAccessMode, ProjectCommand,
-    ProjectCommandStatus, ProjectEntryRef, ProjectExternalChangeState, ProjectImportFile,
+    DesktopProjectSession, DesktopProjectSessionRegistry, DesktopProjectStartup, ProjectAccessMode,
+    ProjectCommand, ProjectCommandStatus, ProjectEntryRef, ProjectExternalChangeState,
+    ProjectImportFile, ProjectSessionAdapterPort, ProjectSessionErrorCode,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use cell_storage::{DesktopFsStorage, OperationContext, Storage, StorageScheme, VirtualPath};
@@ -37,42 +38,67 @@ impl ProjectExplorerHarness {
     pub fn new(_app_key: &str, _adapters: Vec<Arc<dyn ProjectDomainAdapter>>) -> Self {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let opened = std::env::var_os("CELL_PROJECT_PATH").map(|path| {
+            Self::from_startup(
+                _app_key,
+                _adapters,
+                DesktopProjectStartup::from_environment(),
+            )
+        }
+        #[cfg(target_arch = "wasm32")]
+        Self {
+            model: Default::default(),
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn from_startup(
+        app_key: &str,
+        adapters: Vec<Arc<dyn ProjectDomainAdapter>>,
+        startup: Result<DesktopProjectStartup, cell_project::DesktopProjectStartupError>,
+    ) -> Self {
+        let opened = match startup {
+            Err(error) => Some(Err(error.to_string())),
+            Ok(startup) => startup.path.map(|path| {
                 pollster::block_on(
-                    DesktopProjectSessionRegistry::new()
-                        .open(std::path::PathBuf::from(path), ProjectAccessMode::Writable),
+                    DesktopProjectSessionRegistry::new().open(path, startup.access_mode),
                 )
                 .map_err(|e| e.to_string())
                 .and_then(|session| {
-                    for adapter in _adapters {
+                    match session.registered_domain_names() {
+                        Ok(_) => {}
+                        Err(error)
+                            if startup.access_mode == ProjectAccessMode::ReadOnly
+                                && error.code() == ProjectSessionErrorCode::Unsupported =>
+                        {
+                            return Ok(session);
+                        }
+                        Err(error) => return Err(error.to_string()),
+                    }
+                    for adapter in adapters {
                         session
                             .register_domain_adapter(adapter)
                             .map_err(|e| e.to_string())?;
                     }
                     Ok(session)
                 })
-            });
-            match opened {
-                Some(Ok(session)) => Self::from_session(session, Some(_app_key)),
-                Some(Err(message)) => Self {
-                    model: ProjectExplorerModel {
-                        state: ProjectExplorerState::Error,
-                        message,
-                        ..Default::default()
-                    },
-                    session: None,
-                    view_state: None,
+            }),
+        };
+        match opened {
+            Some(Ok(session)) => Self::from_session(session, Some(app_key)),
+            Some(Err(message)) => Self {
+                model: ProjectExplorerModel {
+                    state: ProjectExplorerState::Error,
+                    message,
+                    ..Default::default()
                 },
-                None => Self {
-                    model: Default::default(),
-                    session: None,
-                    view_state: None,
-                },
-            }
-        }
-        #[cfg(target_arch = "wasm32")]
-        Self {
-            model: Default::default(),
+                session: None,
+                view_state: None,
+            },
+            None => Self {
+                model: Default::default(),
+                session: None,
+                view_state: None,
+            },
         }
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -497,6 +523,48 @@ mod tests {
         );
         (temp, root)
     }
+    #[test]
+    fn startup_read_only_opens_alongside_writer_and_rejects_mutation() {
+        let (_temp, root) = fixture();
+        let _writer = pollster::block_on(DesktopProjectSession::open(
+            &root,
+            ProjectAccessMode::Writable,
+        ))
+        .unwrap();
+        let startup = DesktopProjectStartup::parse(
+            Some(root.as_os_str()),
+            Some(std::ffi::OsStr::new("read-only")),
+        );
+        let mut reader = ProjectExplorerHarness::from_startup("startup-test", vec![], startup);
+        let session = reader.session.as_ref().unwrap();
+        assert_eq!(session.access_mode(), ProjectAccessMode::ReadOnly);
+        let before = session.current_explorer_snapshot();
+        let root_key = entry_key(&ProjectEntryRef::Project {
+            id: session.manifest().project_id,
+        });
+        let result = reader.handle(ProjectExplorerAction::CreateFolder {
+            parent_key: root_key,
+        });
+        assert!(!result.model_changed);
+        assert_eq!(
+            reader.session.as_ref().unwrap().current_explorer_snapshot(),
+            before
+        );
+    }
+
+    #[test]
+    fn startup_invalid_access_reports_error_without_opening_project() {
+        let (_temp, root) = fixture();
+        let startup = DesktopProjectStartup::parse(
+            Some(root.as_os_str()),
+            Some(std::ffi::OsStr::new("readonly")),
+        );
+        let harness = ProjectExplorerHarness::from_startup("startup-test", vec![], startup);
+        assert!(harness.session.is_none());
+        assert_eq!(harness.model.state, ProjectExplorerState::Error);
+        assert!(harness.model.message.contains("CELL_PROJECT_ACCESS"));
+    }
+
     #[test]
     fn stale_destination_does_not_fall_back_to_project_root() {
         let (_temp, root) = fixture();

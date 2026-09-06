@@ -12,6 +12,10 @@
 三个编辑器保留自己的领域工具栏和布局。这里不包含领域 Adapter、页面 Scaffold 或第二套
 事务/历史。正式应用的异步执行器为 `cell_project::task_host::ProjectTaskHost`。
 
+Desktop 启动共用 `cell_project::DesktopProjectStartup`：`CELL_PROJECT_PATH` 指定现有工程，
+`CELL_PROJECT_ACCESS` 仅接受 `writable`（缺省）或 `read-only`。非法值显示错误且不打开工程。
+只读模式可与已有写窗口并行浏览，修改仍由 Session 拒绝；不会因写租约冲突自动降级。
+
 ```bash
 cargo test -p eui_project -p cell_ui_workbench -p cell_blueprint_workbench -p cell_scene_workbench
 cargo check -p eui_project --target wasm32-unknown-unknown

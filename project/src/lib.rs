@@ -5,6 +5,8 @@
 mod adapter;
 mod change_set;
 mod command;
+#[cfg(not(target_arch = "wasm32"))]
+mod desktop_startup;
 mod diff;
 mod domain;
 mod domain_migration;
@@ -55,6 +57,8 @@ pub use command::{
     ProjectCommand, ProjectCommandId, ProjectCommandRequest, ProjectCommandResult,
     ProjectCommandStatus, ProjectImportFile,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use desktop_startup::{DesktopProjectStartup, DesktopProjectStartupError};
 pub use diff::{ProjectChange, ProjectDiff};
 pub use domain::{
     ProjectDomainAdapter, ProjectDomainApplyResult, ProjectDomainAssetReference,

@@ -5,7 +5,7 @@ use eui_components::{
 use eui_project::{entry_key, explorer_model};
 
 #[cfg(not(target_arch = "wasm32"))]
-use cell_project::DesktopProjectStoreProvider;
+use cell_project::{DesktopProjectStartup, DesktopProjectStoreProvider};
 use cell_project::{
     ProjectAccessMode, ProjectCommand, ProjectCommandStatus, ProjectCreateRequest,
     ProjectEntryKind, ProjectEntryRef, ProjectEntrySnapshot, ProjectErrorCode,
@@ -166,9 +166,7 @@ impl ProjectController {
                 clipboard: None,
                 clipboard_generation: 0,
             };
-            if let Ok(path) = std::env::var("CELL_PROJECT_PATH") {
-                let _ = controller.open_project(ProjectSelection::NativePath(path));
-            }
+            let _ = controller.apply_startup(DesktopProjectStartup::from_environment());
             controller
         }
         #[cfg(target_arch = "wasm32")]
@@ -375,6 +373,23 @@ impl ProjectController {
                 return outcome("Web 项目打开需要逻辑 ProjectId");
             };
             self.begin_web_open(project)
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_startup(
+        &mut self,
+        startup: Result<DesktopProjectStartup, cell_project::DesktopProjectStartupError>,
+    ) -> Option<ProjectControllerOutcome> {
+        match startup {
+            Ok(startup) => startup.path.map(|path| {
+                self.open_project_path_with_access(&path, "打开项目", startup.access_mode)
+            }),
+            Err(error) => {
+                self.model.state = ProjectExplorerState::Error;
+                self.model.message = error.to_string();
+                None
+            }
         }
     }
 
@@ -1873,14 +1888,15 @@ mod tests {
     }
 
     #[test]
-    fn read_only_session_opens_without_writable_adapter_registration() {
+    fn startup_read_only_session_opens_without_writable_adapter_registration() {
         let (temporary, owner) = controller_fixture("ReadOnly");
         let mut reader = ProjectController::new();
-        let initial = reader.open_project_path_with_access(
-            &temporary.path().join("ReadOnly.cell"),
-            "只读打开",
-            ProjectAccessMode::ReadOnly,
-        );
+        let initial = reader
+            .apply_startup(DesktopProjectStartup::parse(
+                Some(temporary.path().join("ReadOnly.cell").as_os_str()),
+                Some(std::ffi::OsStr::new("read-only")),
+            ))
+            .unwrap();
         let completed = complete_task(&mut reader, initial);
         assert!(completed.error_code.is_none(), "{}", completed.status);
         assert_eq!(reader.model.state, ProjectExplorerState::ReadOnly);
@@ -1899,6 +1915,24 @@ mod tests {
         .unwrap_err();
         assert_eq!(result.code(), ProjectSessionErrorCode::ReadOnly);
         drop(owner);
+    }
+
+    #[test]
+    fn startup_invalid_access_reports_error_without_opening_project() {
+        let (temporary, _owner) = controller_fixture("InvalidAccess");
+        let mut reader = ProjectController::new();
+        assert!(
+            reader
+                .apply_startup(DesktopProjectStartup::parse(
+                    Some(temporary.path().join("InvalidAccess.cell").as_os_str()),
+                    Some(std::ffi::OsStr::new("readonly")),
+                ))
+                .is_none()
+        );
+        assert!(reader.session.is_none());
+        assert!(!reader.needs_background_poll());
+        assert_eq!(reader.model.state, ProjectExplorerState::Error);
+        assert!(reader.model.message.contains("CELL_PROJECT_ACCESS"));
     }
 
     fn item_key(

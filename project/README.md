@@ -64,6 +64,10 @@ Session State / Content 联合发布和恢复，以及可注入的 HTTP Remote G
 - 多文件 Import、Explorer 批量 Move/Copy 与 Checkpoint 均保持单一 ChangeSet/独立生命周期。
 
 Desktop 第二个写入者会得到显式 Lease Busy；同进程只读 Session 不会被静默升级。
+`DesktopProjectStartup` 为正式编辑器与 Arena 统一解析启动环境：`CELL_PROJECT_PATH` 指定工程，
+`CELL_PROJECT_ACCESS=writable|read-only` 指定此次启动打开的访问模式，缺省为 `writable`。
+非法值（包括空值）会报告错误并阻止启动打开，不会退回可写；只读启动不抢占已有写租约。
+该契约仅适用于 Desktop 启动打开，不改变 Web 或之后的菜单打开行为。
 Desktop 创建在隐藏 staging 内初始化 Workspace、Catalog 并验证 reopen，然后一次发布到最终路径。
 macOS/Linux 使用不覆盖目标的原子 rename；发布前失败清理 staging，发布后打开失败仍保留有效项目。
 `ProjectResourceSession` 使用[受管状态格式 v2](../docs/architecture/project-state-format.md)。

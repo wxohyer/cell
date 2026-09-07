@@ -81,11 +81,13 @@ playground.render(&mut encoder, surface_view);
 ```bash
 cargo test --locked -p render
 cargo bench --locked -p render --bench ui_offscreen
-# 需要真实可用 GPU/后端；以下测试显式 ignored，不由上面的普通测试执行
-cargo test --locked -p render --test vector_composition vector_offscreen_msaa_color_cache_and_limits -- --ignored --nocapture
-cargo test --locked -p render --test vector_composition gradient_pixels_match_raster_and_reuse_geometry -- --ignored --nocapture
+# 需要真实可用 GPU/后端；以下为 lib 内显式 ignored 测试，不由上面的普通测试执行
+cargo test --locked -p render --lib ui::vector::tests::vector_offscreen_msaa_color_cache_and_limits -- --ignored --exact --nocapture
+cargo test --locked -p render --lib ui::vector::tests::gradient_pixels_match_raster_and_reuse_geometry -- --ignored --exact --nocapture
 ```
 
+两个 GPU 测试位于 [src/ui/vector.rs](src/ui/vector.rs)，不是 `--test vector_composition` 的测试项。
+分别确认实际运行了对应的一条测试；筛选后 `0 tests` 不能当作验收通过。
 GPU 回归应记录提交、平台、Adapter/后端与实际执行结果；没有执行不能用 CPU 单元测试或 wasm
 编译代替。浏览器实际运行与不同后端支持范围还需单列，不能把一个原生后端的结果外推到所有平台。
 

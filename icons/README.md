@@ -1,7 +1,7 @@
 # cell_icons
 
 平台无关的图标包、分类、稳定引用、SVG/PNG 光栅化和有界 CPU 缓存。
-不依赖 EUI、math、GPU、存储或项目领域。SVG 使用
+只依赖 Cell 的 `cell_graphics` 共享 CPU SVG 后端，不直接依赖 EUI、math、GPU、存储或项目领域。SVG 使用
 [resvg](https://docs.rs/resvg/)，关闭字体、系统字体和外部位图支持；精确版本以
 [workspace manifest](../Cargo.toml) 和 [Cargo.lock](../Cargo.lock) 为准。
 
@@ -94,8 +94,11 @@ PNG另计解码像素。PNG缩放采用浮点预乘，源临时缓冲最多约64
 累计载入字节上限16MiB，宿主resolver自身也须遵守单次读取预算。缓存以内容摘要、像素尺寸和颜色模式去重，不包含运行时主题 tint。
 源资源及缓存没有 GPU 句柄；CPU淘汰不会释放 EUI 图集。
 
-本包首期输出小图标光栅，不提供可缩放画布的三角网格。旧 EUI 直接 SVG 入口仍走原有
-`math::SvgIcon`，其能力不因注册系统接入而改变。二维图形与三维资源后续迁移见
+小图标继续输出光栅。画布通过 `vector_source(&IconRef)` 获取共享 `Arc<SvgDocument>` 和颜色模式，
+再由 graphics 的有界 VectorCache 准备几何；默认设计源不随缩放选择光学变体。PNG 明确返回
+NoVectorRepresentation，不自动转换。包替换后旧文档/几何引用仍有效，新来源不会冒用旧身份。
+旧 EUI 直接 SVG 入口仍走 `cell_graphics::legacy` 的兼容实现，其能力不因新后端接入而改变。
+二维图形与三维资源边界见
 [总体方案](../docs/architecture/icon-and-graphics-system.md)。
 
 决策见 [ADR-0025](../docs/adr/0025-icon-resources.md)，首期实施与验收见

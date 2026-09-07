@@ -7,3 +7,6 @@ pub use paint::{
     GlyphQuad, SvgIconOptions, TextureMapping, UiDrawKind, UiDrawRange, UiMesh, UiMeshBuilder,
     UiMeshCheckpoint, UiPrimitiveKind, UiPrimitiveRange, Vertex,
 };
+
+pub mod svg;
+pub mod vector_cache;

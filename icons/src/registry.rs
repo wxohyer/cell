@@ -130,6 +130,24 @@ impl IconRegistry {
     pub fn get(&self, key: &IconRef) -> Option<&IconDescriptor> {
         self.resolve(key).ok().map(|e| &e.descriptor)
     }
+    /// Returns the normalized design source, independent of optical UI size variants.
+    /// The returned Arc pins this revision; replacing a pack cannot mutate old frames.
+    pub fn vector_source(
+        &self,
+        key: &IconRef,
+    ) -> Result<(Arc<cell_graphics::svg::SvgDocument>, ColorMode), IconError> {
+        let entry = self.resolve(key)?;
+        let source = entry
+            .sources
+            .iter()
+            .find(|s| s.logical_size == 0)
+            .unwrap_or(&entry.sources[0]);
+        match &source.normalized.doc {
+            Document::Svg(doc) => Ok((doc.clone(), entry.descriptor.color_mode)),
+            Document::Png(_) => Err(IconError::Unsupported("NoVectorRepresentation".into())),
+        }
+    }
+
     pub fn register_pack(&mut self, pack: IconPack) -> Result<u64, IconError> {
         if self.packages.contains_key(&pack.namespace) {
             return Err(IconError::Duplicate(pack.namespace));

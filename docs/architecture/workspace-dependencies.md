@@ -107,6 +107,7 @@ flowchart LR
     p10 -->|"normal"| p30
     p10 -->|"normal"| p32
     p11 -->|"normal"| p32
+    p12 -->|"normal"| p11
     p14 -->|"normal"| p8
     p15 -->|"normal"| p13
     p16 -->|"normal"| p13
@@ -216,6 +217,7 @@ flowchart LR
     p38 -->|"normal"| p32
     p39 -->|"normal"| p7
     p39 -->|"normal"| p8
+    p39 -->|"normal"| p11
     p39 -->|"normal"| p12
     p39 -->|"normal"| p24
     p39 -->|"normal"| p25

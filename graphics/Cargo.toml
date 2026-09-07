@@ -7,3 +7,6 @@ edition = "2024"
 math = { path = "../math" }
 quick-xml = { workspace = true }
 svgtypes-legacy = { workspace = true }
+resvg = { workspace = true }
+svgtypes = { workspace = true }
+lyon_tessellation = { workspace = true }

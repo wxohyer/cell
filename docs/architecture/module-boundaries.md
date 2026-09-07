@@ -52,7 +52,7 @@
 
 ## 图标资源边界
 
-`icons/` 是共享图标的正式运行时源目录。`cell_icons` 不依赖其它 Cell crate；清单记录
+`icons/` 是共享图标的正式运行时源目录。`cell_icons` 依赖 `cell_graphics` 的共享 CPU SVG 后端；清单记录
 稳定 key、分类、来源、许可证、颜色模式、默认尺寸与变体，应用通过字节回调装载图标包并
 显式注册。分类和源文件路径可以调整，已发布的 key 不随之改变。
 
@@ -62,8 +62,9 @@
 `eui_components::ActivityBar` 已接入；SideBar、ViewGrid 与 Workbench 负责在页面转移和
 拖动浮层中保留引用，不复制注册表。
 
-首期提供小图标光栅路径。旧 `math::SvgIcon` 和直接 SVG 控件入口保留兼容，通用 SVG
-画布、三角网格化和三维资源重组仍属于后续方案；不能从图标包接入推断这些迁移已经完成。
+小图标保留光栅路径；画布由同一注册表取得默认设计源，经 graphics 有界三角化、render 局部
+MSAA 准备后按 UI 原顺序合成。旧 SVG 与 UiMesh 已从 math 迁入 graphics；直接 SVG 控件
+仍保留兼容行为。三维资源重组继续留待后续阶段。
 设计目录保存评审与版本快照，不是第二份运行时源。具体 API 和限制见
 [Cell Icons](../../icons/README.md)与[图标资源 ADR](../adr/0025-icon-resources.md)。
 

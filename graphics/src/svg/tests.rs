@@ -1,0 +1,231 @@
+use super::*;
+fn doc(s: &str) -> SvgDocument {
+    SvgDocument::parse(s.as_bytes(), 16 * 1024 * 1024).unwrap()
+}
+fn mesh(s: &str) -> VectorGeometry {
+    doc(s).tessellate(0.1, false).unwrap()
+}
+fn area(g: &VectorGeometry) -> f32 {
+    g.indices
+        .chunks_exact(3)
+        .map(|t| {
+            let a = g.vertices[t[0] as usize].position;
+            let b = g.vertices[t[1] as usize].position;
+            let c = g.vertices[t[2] as usize].position;
+            ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)).abs() * 0.5
+        })
+        .sum()
+}
+#[test]
+fn holes_and_open_fill_follow_svg_rules() {
+    for rule in ["evenodd", "nonzero"] {
+        let s = format!(
+            r#"<svg viewBox="0 0 100 100"><path fill="red" fill-rule="{rule}" d="M0 0H100V100H0Z M25 25V75H75V25Z"/></svg>"#
+        );
+        assert!((area(&mesh(&s)) - 7500.).abs() < 0.01);
+    }
+    assert!(
+        (area(&mesh(
+            r#"<svg viewBox="0 0 100 100"><path d="M0 0L100 0L100 100"/></svg>"#
+        )) - 5000.)
+            .abs()
+            < 0.01
+    );
+    assert!(
+        (area(&mesh(
+            r#"<svg viewBox="0 0 100 100"><path d="M0 0L100 100L0 100L100 0Z"/></svg>"#
+        )) - 5000.)
+            .abs()
+            < 0.01
+    );
+}
+#[test]
+fn shapes_and_transforms_are_not_silently_dropped() {
+    let g = mesh(
+        r#"<svg width="100" height="100"><g transform="translate(10 20) scale(2 3)"><rect width="10" height="10" fill="red"/></g></svg>"#,
+    );
+    assert!((area(&g) - 600.).abs() < 0.01);
+    let min = g
+        .vertices
+        .iter()
+        .fold(Vec2::new(f32::MAX, f32::MAX), |m, v| {
+            Vec2::new(m.x.min(v.position.x), m.y.min(v.position.y))
+        });
+    assert_eq!(min, Vec2::new(10., 20.));
+    let circle = mesh(r#"<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="20"/></svg>"#);
+    assert!((area(&circle) - std::f32::consts::PI * 400.).abs() < 6.);
+}
+#[test]
+fn strokes_are_built_before_nonuniform_transform() {
+    let g = mesh(
+        r#"<svg width="100" height="100"><path transform="scale(2 3)" d="M10 10H20" fill="none" stroke="red" stroke-width="2"/></svg>"#,
+    );
+    assert!((area(&g) - 120.).abs() < 0.01);
+}
+#[test]
+fn translucent_self_crossing_stroke_has_no_duplicate_alpha_geometry() {
+    let g = mesh(
+        r#"<svg width="100" height="100"><path d="M10 10L90 90M10 90L90 10" fill="none" stroke="red" stroke-opacity="0.5" stroke-width="10"/></svg>"#,
+    );
+    // Two perpendicular 80sqrt(2)*10 rectangles minus their 10*10 overlap.
+    assert!((area(&g) - (160. * 2f32.sqrt() * 10. - 100.)).abs() < 0.5);
+    assert!(g.vertices.iter().all(|v| v.color.a() == 128));
+}
+#[test]
+fn vector_rejects_unsupported_without_changing_raster_profile() {
+    for s in [
+        r#"<svg viewBox="0 0 10 10"><g opacity="0.5"><rect width="10" height="10"/></g></svg>"#,
+        r#"<svg viewBox="0 0 10 10"><path d="M0 0H10" stroke="red" stroke-dasharray="1 2"/></svg>"#,
+        r##"<svg viewBox="0 0 10 10"><defs><linearGradient id="g"><stop stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient></defs><rect width="10" height="10" fill="url(#g)"/></svg>"##,
+    ] {
+        let d = doc(s);
+        assert!(matches!(
+            d.tessellate(0.1, false),
+            Err(SvgError::Unsupported(_))
+        ));
+        assert_eq!(d.rasterize(20, 20, false).unwrap().len(), 1600);
+    }
+    for s in [
+        r#"<svg viewBox="0 0 10 10"><text>Hello</text></svg>"#,
+        r#"<svg viewBox="0 0 10 10"><path style="fill:red" d="M0 0H10"/></svg>"#,
+    ] {
+        assert!(matches!(
+            SvgDocument::parse(s.as_bytes(), 1 << 20),
+            Err(SvgError::Unsupported(_))
+        ));
+    }
+}
+#[test]
+fn dense_intersection_work_is_rejected_before_tessellation() {
+    let n = 255;
+    let mut d = String::new();
+    for i in 0..n {
+        let a = (i * 127 % n) as f32 * std::f32::consts::TAU / n as f32;
+        d.push_str(&format!(
+            "{}{} {}",
+            if i == 0 { "M" } else { "L" },
+            100. + a.cos() * 90.,
+            100. + a.sin() * 90.
+        ));
+    }
+    d.push('Z');
+    let s = format!(r#"<svg viewBox="0 0 200 200"><path d="{d}"/></svg>"#);
+    assert!(matches!(
+        doc(&s).tessellate(0.1, false),
+        Err(SvgError::Budget(_))
+    ));
+    for tolerance in [f32::NAN, 0., -1., f32::INFINITY] {
+        assert!(
+            doc(r#"<svg viewBox="0 0 1 1"/>"#)
+                .tessellate(tolerance, false)
+                .is_err()
+        );
+    }
+    assert!(matches!(
+        SvgDocument::parse(b"<svg/>", 0),
+        Err(SvgError::Budget(_))
+    ));
+    assert!(
+        doc(r#"<svg viewBox="0 0 1 1"/>"#)
+            .rasterize(u32::MAX, 1, false)
+            .is_err()
+    );
+}
+#[test]
+fn raster_matches_direct_locked_backend_and_symbolic_coverage() {
+    let s = r#"<svg width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="red" fill-opacity="0.3"/></svg>"#;
+    let d = doc(s);
+    let original = d.rasterize(31, 19, false).unwrap();
+    let tree = usvg::Tree::from_data(s.as_bytes(), &usvg::Options::default()).unwrap();
+    let mut pix = tiny_skia::Pixmap::new(31, 19).unwrap();
+    let scale = 19. / 24.;
+    resvg::render(
+        &tree,
+        tiny_skia::Transform::from_row(scale, 0., 0., scale, 6., 0.),
+        &mut pix.as_mut(),
+    );
+    let mut expected = pix.take();
+    for p in expected.chunks_exact_mut(4) {
+        if p[3] == 0 {
+            p[..3].fill(0);
+        } else {
+            for c in 0..3 {
+                p[c] = ((u32::from(p[c]) * 255 + u32::from(p[3]) / 2) / u32::from(p[3])).min(255)
+                    as u8;
+            }
+        }
+    }
+    assert_eq!(original, expected);
+    let mask = d.rasterize(31, 19, true).unwrap();
+    for (a, b) in original.chunks_exact(4).zip(mask.chunks_exact(4)) {
+        assert_eq!(a[3], b[3]);
+        assert_eq!(&b[..3], &[255; 3]);
+    }
+}
+#[test]
+fn source_order_and_original_colors_are_preserved() {
+    let g = mesh(
+        r#"<svg width="10" height="10"><rect width="10" height="10" fill="red"/><rect width="5" height="5" fill="blue"/></svg>"#,
+    );
+    assert_eq!(
+        g.vertices[g.indices[0] as usize].color,
+        Color32::from_rgb(255, 0, 0)
+    );
+    assert_eq!(
+        g.vertices[*g.indices.last().unwrap() as usize].color,
+        Color32::from_rgb(0, 0, 255)
+    );
+    assert!(doc(r#"<svg viewBox="0 0 10 10"><rect width="5" height="5" fill="red"/><rect x="5" width="5" height="5" fill="blue"/></svg>"#).validate_symbolic().is_err());
+}
+
+#[test]
+fn normalized_opacity_and_nested_viewport_clips_are_explicitly_rejected() {
+    for source in [
+        r#"<svg viewBox="0 0 20 20"><path opacity="0.5" fill="red" stroke="blue" stroke-width="3" d="M2 2H18V18H2Z"/></svg>"#,
+        r#"<svg viewBox="0 0 20 20"><svg x="2" y="2" width="5" height="5"><rect width="20" height="20"/></svg></svg>"#,
+    ] {
+        let document = doc(source);
+        assert!(matches!(
+            document.tessellate(0.1, false),
+            Err(SvgError::Unsupported(_))
+        ));
+        assert!(document.rasterize(20, 20, false).is_ok());
+    }
+}
+
+#[test]
+fn closed_path_followed_by_more_commands_remains_valid() {
+    let document = doc(r#"<svg viewBox="0 0 30 30"><path d="M0 0H10V10H0Z L20 0L20 20Z"/></svg>"#);
+    let geometry = document.tessellate(0.1, false).unwrap();
+    assert!(!geometry.indices.is_empty());
+}
+
+#[test]
+fn fill_rule_distinguishes_same_orientation_hole_and_nonzero_union() {
+    let source = |rule: &str| {
+        format!(
+            r#"<svg viewBox="0 0 100 100"><path fill-rule="{rule}" d="M0 0H100V100H0Z M25 25H75V75H25Z"/></svg>"#
+        )
+    };
+    let evenodd = mesh(&source("evenodd"));
+    let nonzero = mesh(&source("nonzero"));
+    assert!((area(&evenodd) - 7500.).abs() < 0.01);
+    assert!((area(&nonzero) - 10000.).abs() < 0.01);
+    let covers = |g: &VectorGeometry, p: Vec2| {
+        g.indices.chunks_exact(3).any(|t| {
+            let vertices = t
+                .iter()
+                .map(|i| g.vertices[*i as usize].position)
+                .collect::<Vec<_>>();
+            let cross = |a: Vec2, b: Vec2| (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+            let c = [
+                cross(vertices[0], vertices[1]),
+                cross(vertices[1], vertices[2]),
+                cross(vertices[2], vertices[0]),
+            ];
+            c.iter().all(|x| *x >= 0.) || c.iter().all(|x| *x <= 0.)
+        })
+    };
+    assert!(!covers(&evenodd, Vec2::new(51., 50.)));
+    assert!(covers(&nonzero, Vec2::new(51., 50.)));
+}

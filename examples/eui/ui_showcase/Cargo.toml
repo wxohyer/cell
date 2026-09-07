@@ -8,6 +8,7 @@ name = "ui_showcase_lib"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+cell_graphics = { workspace = true }
 cell_icons = { workspace = true, features = ["builtin", "test-fixtures"] }
 anyhow = { workspace = true }
 cell_console = { workspace = true }

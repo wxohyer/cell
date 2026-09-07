@@ -1,7 +1,9 @@
 {
   "normal": {
     "cell_id": [],
-    "cell_icons": [],
+    "cell_icons": [
+      "cell_graphics"
+    ],
     "cell_permission": [
       "cell_id"
     ],

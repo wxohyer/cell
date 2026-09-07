@@ -89,6 +89,12 @@ fn validate_svg(bytes: &[u8]) -> Result<Option<[f32; 4]>, SvgError> {
                     {
                         return Err(SvgError::Unsupported(format!("attribute {key}")));
                     }
+                    if key == "fr" && !v.parse::<svgtypes::Length>().is_ok_and(|length| length.number == 0.) {
+                        return Err(SvgError::Unsupported("nonzero radial start radius".into()));
+                    }
+                    if key == "color-interpolation" && v != "sRGB" && v != "auto" {
+                        return Err(SvgError::Unsupported("color-interpolation requires sRGB".into()));
+                    }
                     validate_attribute(key, &v, &mut paint_references)?;
                     if key == "id" && ids.insert(v.to_string(), tag.to_owned()).is_some() {
                         return Err(SvgError::Invalid(format!("duplicate SVG id: {v}")));

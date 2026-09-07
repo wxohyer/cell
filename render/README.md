@@ -89,6 +89,11 @@ cargo bench -p render --bench ui_offscreen
 保持原路径。紧凑 GPU 顶点12字节，同源几何在不同尺寸复用顶点/索引上传。每个准备尺寸
 使用局部4x MSAA，再在原 UI 绘制位置合成；不会改全屏采样数或把矢量批次移到文字后面。
 
+线性/径向 SVG 渐变使用共享参数表和色标表，按原填充/描边顺序绘制索引区段。
+每份参数80字节、色标32字节，计入4 MiB GPU几何预算；纯色来源复用空绑定，不新增表上传。
+片元以二分查找色标，在 straight sRGB 插值后转线性颜色参与混合。改变输出尺寸复用表和网格，
+不按缩放复制颜色，也不把渐变烘焙成固定分辨率贴图。
+
 MSAA resolve 是线性预乘颜色，经 sRGB 纹理存储；UI 合成时还原 straight RGB 后应用 tint，
 避免重复乘 alpha。显式光栅对照使用预乘双线性过滤，透明像素 RGB 不污染边缘。
 
@@ -101,3 +106,4 @@ MSAA resolve 是线性预乘颜色，经 sRGB 纹理存储；UI 合成时还原 
 提供累计准备/上传、当前驻留及 CPU 来源保活字节。计数不是 GPU 完成耗时；正常 UI draw
 calls 不包括准备阶段的离屏 pass。GPU颜色与顺序回归见 `render/tests/vector_composition.rs`；
 后端资源/像素回读测试为 `vector_offscreen_msaa_color_cache_and_limits`（显式 ignored GPU测试）。
+渐变与光栅像素对照为 `gradient_pixels_match_raster_and_reuse_geometry`（同样显式 ignored）。

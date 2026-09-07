@@ -30,8 +30,13 @@ assert!(!geometry.indices.is_empty());
 evenodd/nonzero、开放 fill 隐式闭合。描边先在局部构建轮廓再变换，保持非等比语义。
 半透明描边轮廓按整体填充，避免自交三角形重复叠加 alpha。
 
-矢量拒绝渐变、虚线和整体 opacity/blend/isolation；严格字节入口继续拒绝 text、use、
-CSS、clip/mask/filter、嵌入位图及外部引用。渐变可显式光栅对照，不自动降级。
+矢量支持线性和径向渐变，包含 objectBoundingBox/userSpaceOnUse、渐变仿射变换、
+偏心/外部焦点、pad/reflect/repeat 与色标透明度。渐变通过共享参数和保序索引区段描述，
+不会为了颜色插值增加顶点；纯色网格不保存渐变区段。GPU 插值遵循当前光栅后端的 sRGB 语义。
+
+矢量仍拒绝虚线和整体 opacity/blend/isolation；严格字节入口继续拒绝 text、use、
+CSS、clip/mask/filter、嵌入位图及外部引用。非零 SVG2 径向起始半径 fr、linearRGB 色彩插值
+明确拒绝。失败不自动降级。
 错误区分 Invalid、Unsupported、Budget；输出以完整 Result 返回，失败不发布半份网格。
 当前通用入口与图标共用严格准入，没有另一个更宽松的 Canvas profile。
 
@@ -40,6 +45,8 @@ CSS、clip/mask/filter、嵌入位图及外部引用。渐变可显式光栅对�
 - 规范化：每源 ≤1 MiB，深度64、节点4096、路径复杂度65536；源估算成本按字节数32倍、最低1 KiB。
 - 网格：≤65536顶点、196608索引，紧凑输出最多约1.5 MiB；总展平段4096、单 path 512、
   段对检查131072、候选交叉2048，描边另限制分辨率/宽度/miter。
+- 渐变：最多256份、每份256色标、总计4096色标、4096保序区段；参数与色标计入缓存。
+  逆变换系数/坐标绝对值≤10000，径向半径大于1/4096且≤10000，避免片元运算溢出；超限明确失败。
 - 几何误差：以缩放档位上界换算0.25物理像素；内部仿射变换使用保守最大放大量。
 - CPU 网格缓存：默认32 MiB、最多256项；仅淘汰未被帧引用的结果，在用结果仍计账；全部被占用时明确失败。
 - 缓存以 Weak 保留源身份，旧规范化树可释放，旧帧几何仍有效。GPU 预算由 render 独立维护。
@@ -53,3 +60,4 @@ CSS、clip/mask/filter、嵌入位图及外部引用。渐变可显式光栅对�
 `cargo test --locked -p cell_graphics`；共享路径另执行 wasm32 检查。
 测试覆盖 SVG 语义、恶意复杂度、缓存旧帧、帧追加/分离/回滚引用。
 [实施计划](../docs/development/canvas-svg-implementation-plan.md)、[ADR-0026](../docs/adr/0026-cpu-graphics.md)。
+[渐变交付与验证](../docs/development/svg-gradient-acceptance.md)。

@@ -17,20 +17,59 @@ const BASE_SIZE: f32 = 64.0;
 const MAX_RASTER_EDGE: u32 = 512;
 const MAX_VECTOR_EDGE: u32 = 1024;
 const HEIGHT: f32 = 790.0;
-const SAMPLES: [(&str, &[u8]); 7] = [
-    ("孔洞 · evenodd", include_bytes!("../assets/svg/hole.svg")),
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SampleId {
+    Hole,
+    OpenFill,
+    Arc,
+    Transform,
+    Stroke,
+    LinearGradient,
+    RadialGradient,
+    Invalid,
+}
+
+const SAMPLES: [(SampleId, &str, &[u8]); 8] = [
     (
+        SampleId::Hole,
+        "孔洞 · evenodd",
+        include_bytes!("../assets/svg/hole.svg"),
+    ),
+    (
+        SampleId::OpenFill,
         "开放路径填充",
         include_bytes!("../assets/svg/open-fill.svg"),
     ),
-    ("圆弧", include_bytes!("../assets/svg/arcs.svg")),
-    ("组合变换", include_bytes!("../assets/svg/transforms.svg")),
-    ("圆角描边", include_bytes!("../assets/svg/stroke.svg")),
     (
-        "渐变 · 仅光栅",
+        SampleId::Arc,
+        "圆弧",
+        include_bytes!("../assets/svg/arcs.svg"),
+    ),
+    (
+        SampleId::Transform,
+        "组合变换",
+        include_bytes!("../assets/svg/transforms.svg"),
+    ),
+    (
+        SampleId::Stroke,
+        "圆角描边",
+        include_bytes!("../assets/svg/stroke.svg"),
+    ),
+    (
+        SampleId::LinearGradient,
+        "线性渐变",
         include_bytes!("../assets/svg/gradient.svg"),
     ),
-    ("非法输入", include_bytes!("../assets/svg/invalid.svg")),
+    (
+        SampleId::RadialGradient,
+        "径向渐变 · 偏心",
+        include_bytes!("../assets/svg/radial-gradient.svg"),
+    ),
+    (
+        SampleId::Invalid,
+        "非法输入",
+        include_bytes!("../assets/svg/invalid.svg"),
+    ),
 ];
 const ZOOM: usize = 0;
 const VECTOR_TITLE: usize = 1;
@@ -82,7 +121,7 @@ impl VectorLab {
         let zero = Rect::from_min_max(Vec2::ZERO, Vec2::ZERO);
         Self {
             id: WidgetId::new_v4(), bounds: zero, theme: Theme::default(),
-            samples: SAMPLES.iter().map(|(name,_)| Button::new(*name)).collect(),
+            samples: SAMPLES.iter().map(|(_,name,_)| Button::new(*name)).collect(),
             controls: [
                 (Command::Zoom(0.25), "25%"), (Command::Zoom(1.0), "100%"),
                 (Command::Zoom(4.0), "400%"), (Command::Zoom(8.0), "800%"),
@@ -93,7 +132,7 @@ impl VectorLab {
                 (Command::Rotate, "旋转 30°"), (Command::Repeat, "复用 ×1000"),
             ].into_iter().map(|(command,label)| (command,Button::new(label))).collect(),
             labels: ["", "矢量 · GPU 局部 MSAA 合成", "光栅 · CPU 栅格化", "", "", "",
-                "同源、同缩放与旋转；原色 SVG 不随主题染色。\n光栅最长边限制 512 物理像素，超出后放大现有像素。\n渐变只显示光栅并保留矢量拒绝原因；非法输入不会显示上一张结果。\n性能为累计操作计数，不代表 GPU 时间；空闲时不轮询或准备资源。",
+                "同源、同缩放与旋转；原色 SVG 不随主题染色。\n光栅最长边限制 512 物理像素，超出后放大现有像素。\n线性与偏心径向渐变同步对照，径向样本含非等比变换；非法输入清空旧结果。\n性能为累计操作计数，不代表 GPU 时间；空闲时不轮询或准备资源。",
                 "GPU · 还没有图形准备记录",
             ].into_iter().map(Label::new).collect(),
             selected: 0, documents: (0..SAMPLES.len()).map(|_|None).collect(),
@@ -157,7 +196,7 @@ impl VectorLab {
         }
         if self.documents[self.selected].is_none() && self.source_errors[self.selected].is_none() {
             self.parses += 1;
-            match SvgDocument::parse(SAMPLES[self.selected].1, SOURCE_BUDGET) {
+            match SvgDocument::parse(SAMPLES[self.selected].2, SOURCE_BUDGET) {
                 Ok(doc) => self.documents[self.selected] = Some(Arc::new(doc)),
                 Err(error) => self.source_errors[self.selected] = Some(error.to_string()),
             }
@@ -220,7 +259,7 @@ impl VectorLab {
     fn refresh_labels(&mut self) {
         self.labels[ZOOM].set_text(format!(
             "{} · 缩放 {:.0}% · DPR {:.2} · 旋转 {:.0}° · 位移 ({:.0}, {:.0})",
-            SAMPLES[self.selected].0,
+            SAMPLES[self.selected].1,
             self.zoom * 100.0,
             self.dpr,
             self.radians.to_degrees(),
@@ -474,6 +513,13 @@ mod tests {
         )]));
     }
 
+    fn sample_index(id: SampleId) -> usize {
+        SAMPLES
+            .iter()
+            .position(|sample| sample.0 == id)
+            .expect("registered fixture")
+    }
+
     #[test]
     fn source_preparation_is_lazy_and_pan_rotation_theme_reuse_both_outputs() {
         let mut lab = VectorLab::new();
@@ -526,32 +572,61 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_vector_and_invalid_source_clear_previous_outputs_and_recover() {
+    fn supported_samples_and_invalid_source_clear_previous_outputs_and_recover() {
         let mut lab = laid_out();
-        for index in 0..5 {
+        for (index, sample) in SAMPLES
+            .iter()
+            .enumerate()
+            .filter(|(_, sample)| sample.0 != SampleId::Invalid)
+        {
             select(&mut lab, index);
             assert!(
                 lab.geometry.is_some(),
                 "{}: {}",
-                SAMPLES[index].0,
+                sample.1,
                 lab.labels[VECTOR_STATE].text()
             );
             assert!(lab.raster.is_some());
         }
-        select(&mut lab, 5);
-        assert!(lab.geometry.is_none());
-        assert!(lab.raster.is_some());
-        assert!(lab.labels[VECTOR_STATE].text().contains("gradient"));
-        select(&mut lab, 6);
+        select(&mut lab, sample_index(SampleId::Invalid));
         assert!(lab.geometry.is_none());
         assert!(lab.raster.is_none());
         assert!(lab.labels[VECTOR_STATE].text().contains("拒绝"));
         let parses = lab.parses;
         lab.execute(Command::Zoom(2.0));
         assert_eq!(lab.parses, parses);
-        select(&mut lab, 0);
+        select(&mut lab, sample_index(SampleId::LinearGradient));
         assert!(lab.geometry.is_some() && lab.raster.is_some());
         assert_eq!(lab.parses, parses);
+    }
+
+    #[test]
+    fn gradient_pan_rotation_and_theme_preserve_prepared_resources() {
+        let mut lab = laid_out();
+        for id in [SampleId::LinearGradient, SampleId::RadialGradient] {
+            select(&mut lab, sample_index(id));
+            let geometry = lab.geometry.clone().expect("supported gradient geometry");
+            let raster = lab.raster.clone().expect("gradient raster comparison");
+            let before = (
+                lab.parses,
+                lab.rasterizations,
+                lab.cache.stats().tessellations,
+            );
+            lab.execute(Command::Pan(20.0, 0.0));
+            lab.execute(Command::Rotate);
+            lab.apply_theme(&Theme::light());
+            lab.layout(Vec2::ZERO, Vec2::new(950.0, HEIGHT));
+            assert!(Arc::ptr_eq(&geometry, lab.geometry.as_ref().unwrap()));
+            assert!(Arc::ptr_eq(&raster, lab.raster.as_ref().unwrap()));
+            assert_eq!(
+                before,
+                (
+                    lab.parses,
+                    lab.rasterizations,
+                    lab.cache.stats().tessellations
+                )
+            );
+        }
     }
 
     #[test]

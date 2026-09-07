@@ -84,10 +84,70 @@ struct CompactVertex {
     color: [u8; 4],
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct GpuPaint {
+    rows: [[f32; 4]; 2],
+    coordinates: [f32; 4],
+    parameters: [f32; 4],
+    info: [u32; 4],
+}
+fn paint_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    gradients: &[cell_graphics::svg::VectorGradient],
+) -> wgpu::BindGroup {
+    let mut paints = Vec::new();
+    let mut stops: Vec<[[f32; 4]; 2]> = Vec::new();
+    for g in gradients {
+        paints.push(GpuPaint {
+            rows: g.rows,
+            coordinates: g.coordinates,
+            parameters: [g.radius, g.opacity, 0., 0.],
+            info: [g.kind, g.spread, stops.len() as u32, g.stops.len() as u32],
+        });
+        stops.extend(g.stops.iter().map(|s| {
+            [
+                [s.offset, s.rgba[0], s.rgba[1], s.rgba[2]],
+                [s.rgba[3], 0., 0., 0.],
+            ]
+        }));
+    }
+    if paints.is_empty() {
+        paints.push(GpuPaint::zeroed());
+        stops.push([[0.; 4]; 2]);
+    }
+    let paints = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("vector.paints"),
+        contents: bytemuck::cast_slice(&paints),
+        usage: wgpu::BufferUsages::STORAGE,
+    });
+    let stops = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("vector.stops"),
+        contents: bytemuck::cast_slice(&stops),
+        usage: wgpu::BufferUsages::STORAGE,
+    });
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("vector.paint.group"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: paints.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: stops.as_entire_binding(),
+            },
+        ],
+    })
+}
+
 struct GeometryEntry {
     source: Arc<VectorGeometry>,
     vertex_buffer: wgpu::Buffer,
     index_buffer: wgpu::Buffer,
+    paint_group: Option<wgpu::BindGroup>,
     bytes: u64,
     used: u64,
 }
@@ -121,6 +181,8 @@ struct MsaaTarget {
 
 pub struct VectorRenderer {
     pipeline: wgpu::RenderPipeline,
+    paint_layout: wgpu::BindGroupLayout,
+    empty_paints: wgpu::BindGroup,
     uniform: wgpu::Buffer,
     uniform_group: wgpu::BindGroup,
     image_layout: wgpu::BindGroupLayout,
@@ -166,13 +228,27 @@ impl VectorRenderer {
                 resource: uniform.as_entire_binding(),
             }],
         });
+        let paint_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("vector.paint.layout"),
+            entries: &[0, 1].map(|binding| wgpu::BindGroupLayoutEntry {
+                binding,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }),
+        });
+        let empty_paints = paint_group(device, &paint_layout, &[]);
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("vector.shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/vector.wgsl").into()),
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("vector.pipeline.layout"),
-            bind_group_layouts: &[Some(&layout)],
+            bind_group_layouts: &[Some(&layout), Some(&paint_layout)],
             immediate_size: 0,
         });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -209,6 +285,8 @@ impl VectorRenderer {
         });
         Self {
             pipeline,
+            paint_layout,
+            empty_paints,
             uniform,
             uniform_group,
             image_layout: image_layout.clone(),
@@ -241,10 +319,7 @@ impl VectorRenderer {
             let pointer = Arc::as_ptr(source);
             if !seen_geometry.contains(&pointer) {
                 seen_geometry.push(pointer);
-                stats.retained_source_bytes += (source.vertices.len()
-                    * std::mem::size_of::<cell_graphics::svg::VectorVertex>()
-                    + source.indices.len() * 4)
-                    as u64;
+                stats.retained_source_bytes += source.byte_len() as u64;
             }
         }
         for entry in &self.textures {
@@ -311,7 +386,18 @@ impl VectorRenderer {
                 let buffers = &self.geometries[geometry_index];
                 pass.set_vertex_buffer(0, buffers.vertex_buffer.slice(..));
                 pass.set_index_buffer(buffers.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..geometry.indices.len() as u32, 0, 0..1);
+                pass.set_bind_group(
+                    1,
+                    buffers.paint_group.as_ref().unwrap_or(&self.empty_paints),
+                    &[],
+                );
+                if geometry.spans.is_empty() {
+                    pass.draw_indexed(0..geometry.indices.len() as u32, 0, 0..1);
+                } else {
+                    for span in &geometry.spans {
+                        pass.draw_indexed(span.start..span.end, 0, span.paint..span.paint + 1);
+                    }
+                }
             }
         }
         ctx.queue().submit([encoder.finish()]);
@@ -457,7 +543,17 @@ impl VectorRenderer {
             self.geometries[index].used = self.tick;
             return Ok(index);
         }
-        let bytes = (source.vertices.len() * 12 + source.indices.len() * 4) as u64;
+        let paint_bytes = if source.gradients.is_empty() {
+            0
+        } else {
+            source.gradients.len() * 80
+                + source
+                    .gradients
+                    .iter()
+                    .map(|g| g.stops.len() * 32)
+                    .sum::<usize>()
+        };
+        let bytes = (source.vertices.len() * 12 + source.indices.len() * 4 + paint_bytes) as u64;
         if bytes > GEOMETRY_LIMIT {
             return Err(VectorGpuError::BudgetExceeded {
                 resource: "vector geometry",
@@ -504,6 +600,8 @@ impl VectorRenderer {
         self.stats.geometry_uploads += 1;
         self.stats.geometry_upload_bytes += bytes;
         self.geometries.push(GeometryEntry {
+            paint_group: (!source.gradients.is_empty())
+                .then(|| paint_group(ctx.device(), &self.paint_layout, &source.gradients)),
             source,
             vertex_buffer,
             index_buffer,
@@ -630,18 +728,50 @@ fn validate_geometry(geometry: &VectorGeometry) -> Result<(), VectorGpuError> {
             "indices must describe triangles",
         ));
     }
-    if geometry
-        .vertices
+    if geometry.vertices.iter().any(|vertex| {
+        !vertex.position.x.is_finite()
+            || !vertex.position.y.is_finite()
+            || vertex.position.x.abs() > 1e6
+            || vertex.position.y.abs() > 1e6
+    }) || geometry
+        .indices
         .iter()
-        .any(|vertex| !vertex.position.x.is_finite() || !vertex.position.y.is_finite())
-        || geometry
-            .indices
-            .iter()
-            .any(|&index| index as usize >= geometry.vertices.len())
+        .any(|&index| index as usize >= geometry.vertices.len())
     {
         return Err(VectorGpuError::InvalidGeometry(
             "non-finite vertex or out-of-range index",
         ));
+    }
+    if geometry.gradients.len() > 256
+        || geometry.spans.len() > 4096
+        || geometry
+            .gradients
+            .iter()
+            .map(|g| g.stops.len())
+            .sum::<usize>()
+            > 4096
+        || geometry.gradients.iter().any(|g| !g.valid())
+    {
+        return Err(VectorGpuError::InvalidGeometry("gradient budget or values"));
+    }
+    let mut end = 0;
+    for span in &geometry.spans {
+        if span.start != end
+            || span.end <= span.start
+            || span.end as usize > geometry.indices.len()
+            || !span.end.is_multiple_of(3)
+            || span.paint as usize > geometry.gradients.len()
+        {
+            return Err(VectorGpuError::InvalidGeometry(
+                "unordered or invalid paint spans",
+            ));
+        }
+        end = span.end;
+    }
+    if (!geometry.spans.is_empty() && end as usize != geometry.indices.len())
+        || (geometry.spans.is_empty() && !geometry.gradients.is_empty())
+    {
+        return Err(VectorGpuError::InvalidGeometry("incomplete paint spans"));
     }
     Ok(())
 }
@@ -676,6 +806,8 @@ mod tests {
 
     fn triangle() -> Arc<VectorGeometry> {
         Arc::new(VectorGeometry {
+            gradients: Box::default(),
+            spans: Box::default(),
             vertices: [Vec2::ZERO, Vec2::new(16.0, 0.0), Vec2::new(0.0, 16.0)]
                 .map(|position| VectorVertex {
                     position,
@@ -814,6 +946,93 @@ mod tests {
         pixels
     }
 
+    #[test]
+    #[ignore = "requires a native GPU adapter; run with --ignored"]
+    fn gradient_pixels_match_raster_and_reuse_geometry() {
+        use cell_graphics::svg::SvgDocument;
+        let ctx = offscreen_context();
+        let mut renderer = backend(&ctx);
+        let cases = [
+            ("linearGradient", "x1='0' y1='0' x2='1' y2='1'", ""),
+            (
+                "linearGradient",
+                "gradientUnits='userSpaceOnUse' x1='12' x2='40' spreadMethod='reflect' gradientTransform='rotate(15 32 32)'",
+                "",
+            ),
+            (
+                "linearGradient",
+                "gradientUnits='userSpaceOnUse' x1='12' x2='40' spreadMethod='repeat'",
+                "",
+            ),
+            (
+                "radialGradient",
+                "cx='.5' cy='.5' r='.5' fx='.25' fy='.3'",
+                "",
+            ),
+            (
+                "radialGradient",
+                "cx='.5' cy='.5' r='.3' fx='.95' fy='.5'",
+                "",
+            ),
+            (
+                "radialGradient",
+                "gradientUnits='userSpaceOnUse' cx='32' cy='32' r='25' fx='20' fy='25' gradientTransform='translate(10 0) rotate(20 32 32) scale(.7 1)' spreadMethod='reflect'",
+                "",
+            ),
+            (
+                "radialGradient",
+                "cx='.5' cy='.5' r='.29997' fx='.8' fy='.5'",
+                "",
+            ),
+            ("linearGradient", "", "stop-opacity='.4'"),
+            (
+                "linearGradient",
+                "x1='.5' x2='.5' spreadMethod='repeat'",
+                "",
+            ),
+            ("linearGradient", "x1='.5' x2='.5' spreadMethod='pad'", ""),
+            (
+                "radialGradient",
+                "cx='.5' cy='.5' r='.3' fx='.8' fy='.5'",
+                "",
+            ),
+        ];
+        for (kind, attributes, alpha) in cases {
+            let svg = format!(
+                r##"<svg width="64" height="64"><defs><{kind} id="g" {attributes}><stop stop-color="#ff0010" {alpha}/><stop offset=".45" stop-color="#00baff"/><stop offset="1" stop-color="#105020"/></{kind}></defs><rect width="64" height="64" fill="url(#g)"/></svg>"##
+            );
+            let doc = SvgDocument::parse(svg.as_bytes(), 65536).unwrap();
+            let geometry = Arc::new(doc.tessellate(0.1, false).unwrap());
+            let raster = doc.rasterize(64, 64, false).unwrap();
+            let prepared = renderer.prepare(&ctx, geometry.clone(), 64, 64).unwrap();
+            let actual = readback(&ctx, &prepared);
+            // Sample interior away from geometry boundaries; compare premultiplied linear light.
+            for y in (5..60).step_by(9) {
+                for x in (5..60).step_by(9) {
+                    let i = y * 64 + x;
+                    let expected = &raster[i * 4..i * 4 + 4];
+                    assert!(
+                        (actual[i][3] as i16 - expected[3] as i16).abs() <= 3,
+                        "alpha {kind} {attributes} {x},{y}: {:?} vs {expected:?}",
+                        actual[i]
+                    );
+                    for c in 0..3 {
+                        let a = linear_f32_from_gamma_u8(actual[i][c]);
+                        let b = linear_f32_from_gamma_u8(expected[c]) * expected[3] as f32 / 255.;
+                        assert!(
+                            (a - b).abs() < 0.025,
+                            "color {kind} {attributes} {x},{y}: {:?} vs {expected:?}",
+                            actual[i]
+                        );
+                    }
+                }
+            }
+            let uploads = renderer.stats().geometry_upload_bytes;
+            renderer.prepare(&ctx, geometry, 128, 128).unwrap();
+            assert_eq!(uploads, renderer.stats().geometry_upload_bytes);
+        }
+    }
+
     /// Explicit GPU/readback gate; no window or browser required.
     #[test]
     #[ignore = "requires a native GPU adapter; run with --ignored"]
@@ -883,6 +1102,8 @@ mod tests {
             "same dimensions reuse scratch target"
         );
         let square = Arc::new(VectorGeometry {
+            gradients: Box::default(),
+            spans: Box::default(),
             vertices: [
                 Vec2::ZERO,
                 Vec2::new(16.0, 0.0),

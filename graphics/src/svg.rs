@@ -10,6 +10,8 @@ include!("svg/validation.rs");
 #[path = "svg/vector.rs"]
 mod vector;
 pub use vector::{VectorGeometry, VectorVertex};
+mod gradient;
+pub use gradient::{VectorGradient, VectorSpan, VectorStop};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SvgError {

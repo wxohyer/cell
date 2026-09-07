@@ -15,10 +15,22 @@ pub struct VectorGeometry {
     pub vertices: Box<[VectorVertex]>,
     pub indices: Box<[u32]>,
     pub size: Vec2,
+    pub gradients: Box<[VectorGradient]>,
+    pub spans: Box<[VectorSpan]>,
 }
 impl VectorGeometry {
     pub fn byte_len(&self) -> usize {
-        self.vertices.len() * std::mem::size_of::<VectorVertex>() + self.indices.len() * 4
+        self.vertices.len() * std::mem::size_of::<VectorVertex>()
+            + self.indices.len() * 4
+            + self.spans.len() * std::mem::size_of::<VectorSpan>()
+            + self
+                .gradients
+                .iter()
+                .map(|g| {
+                    std::mem::size_of::<VectorGradient>()
+                        + g.stops.len() * std::mem::size_of::<VectorStop>()
+                })
+                .sum::<usize>()
     }
 }
 const MAX_VERTICES: usize = 65_536;
@@ -53,6 +65,8 @@ pub(super) fn tessellate(
         transform: tiny_skia::Transform::identity(),
         failed: false,
         checkpoint: (0, 0),
+        gradients: vec![],
+        spans: vec![],
     };
     let mut budget = Budget {
         segments: 0,
@@ -61,6 +75,12 @@ pub(super) fn tessellate(
     };
     walk(doc.tree.root(), tolerance, symbolic, &mut sink, &mut budget)?;
     Ok(VectorGeometry {
+        spans: if sink.gradients.is_empty() {
+            Box::default()
+        } else {
+            sink.spans.into_boxed_slice()
+        },
+        gradients: sink.gradients.into_boxed_slice(),
         vertices: sink.vertices.into_boxed_slice(),
         indices: sink.indices.into_boxed_slice(),
         size: Vec2::new(doc.tree.size().width(), doc.tree.size().height()),
@@ -147,7 +167,8 @@ fn draw_path(
     sink.transform = transform;
     let fill = |sink: &mut Sink| -> Result<(), SvgError> {
         if let Some(fill) = p.fill() {
-            sink.color = color(fill.paint(), fill.opacity().get(), symbolic)?;
+            let paint = sink.paint(fill.paint(), fill.opacity().get(), symbolic)?;
+            let start = sink.indices.len() as u32;
             let options = lyon::FillOptions::default()
                 .with_tolerance(local_tolerance)
                 .with_fill_rule(match fill.rule() {
@@ -160,6 +181,7 @@ fn draw_path(
             if sink.failed {
                 return Err(SvgError::Budget("vector output".into()));
             }
+            sink.span(start, paint)?;
         }
         Ok(())
     };
@@ -168,7 +190,8 @@ fn draw_path(
             if stroke.dasharray().is_some() {
                 return Err(SvgError::Unsupported("vector stroke dash".into()));
             }
-            sink.color = color(stroke.paint(), stroke.opacity().get(), symbolic)?;
+            let paint = sink.paint(stroke.paint(), stroke.opacity().get(), symbolic)?;
+            let start = sink.indices.len() as u32;
             // Convert the entire local stroke to contours, then fill their union.
             // Direct stroke triangles overlap at self-intersections and would apply
             // semi-transparent alpha more than once. Transform only final vertices.
@@ -192,6 +215,7 @@ fn draw_path(
             if sink.failed {
                 return Err(SvgError::Budget("vector output".into()));
             }
+            sink.span(start, paint)?;
         }
         Ok(())
     };
@@ -305,8 +329,73 @@ struct Sink {
     transform: tiny_skia::Transform,
     failed: bool,
     checkpoint: (usize, usize),
+    gradients: Vec<VectorGradient>,
+    spans: Vec<VectorSpan>,
 }
 impl Sink {
+    fn paint(
+        &mut self,
+        paint: &usvg::Paint,
+        opacity: f32,
+        symbolic: bool,
+    ) -> Result<u32, SvgError> {
+        if matches!(paint, usvg::Paint::Color(_)) {
+            self.color = color(paint, opacity, symbolic)?;
+            return Ok(0);
+        }
+        let g = gradient::gradient(paint, opacity, self.transform)?;
+        // Match the raster backend's stable fallback for a zero-length axis.
+        let dx = g.coordinates[2] - g.coordinates[0];
+        let dy = g.coordinates[3] - g.coordinates[1];
+        if g.kind == 1 && dx.hypot(dy) <= 1. / 32768. {
+            let mut rgba = g.stops.last().unwrap().rgba;
+            if g.spread != 0 {
+                rgba = [0.; 4];
+                let first = &g.stops[0];
+                let last = g.stops.last().unwrap();
+                for c in 0..4 {
+                    rgba[c] = first.rgba[c] * first.offset + last.rgba[c] * (1. - last.offset);
+                    for pair in g.stops.windows(2) {
+                        rgba[c] += (pair[0].rgba[c] + pair[1].rgba[c])
+                            * 0.5
+                            * (pair[1].offset - pair[0].offset);
+                    }
+                }
+            }
+            rgba[3] *= g.opacity;
+            let bytes = rgba.map(|v| (v * 255.).round() as u8);
+            self.color = Color32::from_rgba_unmultiplied(bytes[0], bytes[1], bytes[2], bytes[3]);
+            return Ok(0);
+        }
+        self.color = Color32::white();
+        if let Some(i) = self.gradients.iter().position(|old| old == &g) {
+            return Ok(i as u32 + 1);
+        }
+        if self.gradients.len() >= 256
+            || self.gradients.iter().map(|g| g.stops.len()).sum::<usize>() + g.stops.len() > 4096
+        {
+            return Err(SvgError::Budget("vector gradient table".into()));
+        }
+        self.gradients.push(g);
+        Ok(self.gradients.len() as u32)
+    }
+    fn span(&mut self, start: u32, paint: u32) -> Result<(), SvgError> {
+        let end = self.indices.len() as u32;
+        if start == end {
+            return Ok(());
+        }
+        if let Some(last) = self.spans.last_mut() {
+            if last.paint == paint {
+                last.end = end;
+                return Ok(());
+            }
+        }
+        if self.spans.len() >= 4096 {
+            return Err(SvgError::Budget("vector paint spans".into()));
+        }
+        self.spans.push(VectorSpan { start, end, paint });
+        Ok(())
+    }
     fn vertex(&mut self, p: lyon::math::Point) -> Result<VertexId, lyon::GeometryBuilderError> {
         let mut p = tiny_skia::Point::from_xy(p.x, p.y);
         self.transform.map_point(&mut p);

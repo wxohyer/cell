@@ -76,7 +76,6 @@ fn vector_rejects_unsupported_without_changing_raster_profile() {
     for s in [
         r#"<svg viewBox="0 0 10 10"><g opacity="0.5"><rect width="10" height="10"/></g></svg>"#,
         r#"<svg viewBox="0 0 10 10"><path d="M0 0H10" stroke="red" stroke-dasharray="1 2"/></svg>"#,
-        r##"<svg viewBox="0 0 10 10"><defs><linearGradient id="g"><stop stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient></defs><rect width="10" height="10" fill="url(#g)"/></svg>"##,
     ] {
         let d = doc(s);
         assert!(matches!(
@@ -228,4 +227,60 @@ fn fill_rule_distinguishes_same_orientation_hole_and_nonzero_union() {
     };
     assert!(!covers(&evenodd, Vec2::new(51., 50.)));
     assert!(covers(&nonzero, Vec2::new(51., 50.)));
+}
+
+#[test]
+fn gradient_spans_preserve_order_and_compact_vertices() {
+    let g = mesh(
+        r##"<svg width="100" height="100"><defs><linearGradient id="g"><stop stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient></defs><rect width="100" height="100" fill="url(#g)"/><rect width="20" height="20" fill="white"/><rect x="40" width="60" height="100" fill="url(#g)"/></svg>"##,
+    );
+    assert_eq!(std::mem::size_of::<VectorVertex>(), 12);
+    assert_eq!(g.spans.len(), 3);
+    assert_eq!(g.spans[1].paint, 0);
+    assert!(g.spans[0].paint > 0 && g.spans[2].paint > 0);
+    assert_eq!(g.spans.last().unwrap().end as usize, g.indices.len());
+    assert!(
+        g.vertices.len() <= 12,
+        "gradients must not subdivide rectangles"
+    );
+    assert!(g.gradients.iter().all(VectorGradient::valid));
+    assert!(g.byte_len() > g.vertices.len() * 12 + g.indices.len() * 4);
+}
+#[test]
+fn gradient_stop_budget_and_symbolic_rejection() {
+    let stops = (0..257)
+        .map(|i| format!("<stop offset=\"{}\" stop-color=\"red\"/>", i as f32 / 256.))
+        .collect::<String>();
+    let d = doc(&format!(
+        r##"<svg width="100" height="100"><defs><linearGradient id="g">{stops}</linearGradient></defs><rect width="100" height="100" fill="url(#g)"/></svg>"##
+    ));
+    assert!(matches!(d.tessellate(0.1, false), Err(SvgError::Budget(_))));
+    assert!(d.tessellate(0.1, true).is_err());
+}
+
+#[test]
+fn gradients_do_not_silently_ignore_unsupported_color_or_radius() {
+    for attribute in ["color-interpolation='linearRGB'", "fr='20%'"] {
+        let source = format!(
+            "<svg width='10' height='10'><defs><radialGradient id='g' {attribute}><stop stop-color='red'/><stop offset='1' stop-color='blue'/></radialGradient></defs><rect width='10' height='10' fill='url(#g)'/></svg>"
+        );
+        assert!(matches!(
+            SvgDocument::parse(source.as_bytes(), 65536),
+            Err(SvgError::Unsupported(_))
+        ));
+    }
+}
+#[test]
+fn gradient_stroke_and_fill_order_share_paint() {
+    let g = mesh(
+        r##"<svg width="100" height="100"><defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x2="100"><stop stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient></defs><path d="M10 10H90V90H10Z" fill="url(#g)" stroke="url(#g)" stroke-width="4"/></svg>"##,
+    );
+    assert_eq!(g.gradients.len(), 1);
+    assert_eq!(g.spans.len(), 1);
+    assert_eq!(g.spans[0].end as usize, g.indices.len());
+    assert!(
+        mesh(r#"<svg width="10" height="10"><rect width="10" height="10"/></svg>"#)
+            .spans
+            .is_empty()
+    );
 }

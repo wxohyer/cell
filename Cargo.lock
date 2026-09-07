@@ -366,6 +366,10 @@ dependencies = [
 [[package]]
 name = "blueprint"
 version = "0.1.0"
+dependencies = [
+ "wasm-bindgen-test",
+ "web-time",
+]
 
 [[package]]
 name = "bs58"

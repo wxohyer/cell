@@ -1,7 +1,8 @@
 # Canvas SVG 实施证据
 
 基线 `f6c3c42`，macOS arm64，Rust 1.90.0。实施与复核日期2026-09-07。
-代码、自动验证和原生/Web产物已交付；Mac锁屏，实际窗口与浏览器视觉验收尚未完成。
+代码、自动验证和原生/Web产物已交付；已补齐本机实际窗口与浏览器的主要视觉和交互复核。
+续验基线 `50d0cb3`；发现并修复 Web 蓝图执行时间戳崩溃，详见[交互记录](interactive-qa.md)。
 
 ## 性能取舍
 
@@ -39,8 +40,8 @@ CPU基准的[源代码](cpu-spike.rs.txt)、[manifest](cpu-spike-cargo.toml.txt)
 - G2 `d2c2a35`：[graphics与icons完整回归](graphics-icons-tests.txt)88项通过。
 - G3：[UI组合真实GPU回读](gpu-composition.txt)2项通过，验证正反覆盖、透明边与资源释放。
 
-最终workspace与应用构建已通过。待办验收门槛：原生/Web实际交互；Windows、本轮未覆盖的跨显示器切换
-不冒充通过。Mac锁屏只阻断界面操作，离屏GPU能否获取适配器另以实际测试结果判断。
+最终workspace与应用构建已通过；原生/Web实际交互结果见下表。Windows、跨显示器切换
+与原生关闭重开时的资源清理未完成现场验收，不冒充通过。
 
 后续性能扩展：当前真实消费者每次只准备一个来源。多图形大场景需要独立的准备调度与
 可取消预算；含矢量的多Retainer捕获仍会扫描父mesh，需在扩大场景前增加压力基准与游标优化。
@@ -57,7 +58,9 @@ CPU基准的[源代码](cpu-spike.rs.txt)、[manifest](cpu-spike-cargo.toml.txt)
 | Native构建 | Showcase、cell_blueprint成功 | [构建](native-build.txt)、[产物哈希](native-artifacts.json) |
 | Web构建 | 两个应用的WASM/JS/HTML成功生成 | [Showcase](web-showcase-build.txt)、[Blueprint](web-blueprint-build.txt) |
 | HTTP资源 | 9个资源均200，完整字节哈希与文件一致，WASM类型正确 | [记录](http-verification.json) |
-| 实际运行与视觉 | 待解锁Mac；未记录首帧或操作通过 | 不以编译/HTTP/离屏回读代替 |
+| 实际运行与视觉 | 原生/Web首帧、图形对照、缩放、主题、图标控件与蓝图执行已复核 | [交互记录](interactive-qa.md) |
+| Web运行修复 | 38项原生回归通过，WASM回归目标编译通过；Web实际执行结果3 | [测试](time-fix-tests.txt)、[WASM编译](time-fix-wasm-test.txt)、[重新打包](time-fix-web-build.txt) |
+| 修复后产物 | 原生构建成功；Web三个资源HTTP200且完整字节与构建文件一致 | [原生构建](time-fix-native-build.txt)、[HTTP与哈希](time-fix-http.json) |
 
 G3提交 `6fd8ed3`。Web打包修正Blueprint的HTML目标/库产物选择；本机CLI优先使用已有
 wasm-bindgen 0.2.128缓存，与锁文件一致，未更新项目依赖。环境含 `NO_COLOR=1` 时此版Trunk
@@ -71,12 +74,13 @@ release体积或生产首屏性能。未把大型二进制或调试导出OBJ提�
 `http://127.0.0.1:8099/`。原生.app位于 `/tmp/cell-vector-validation/Cell Vector Lab.app`
 和 `/tmp/cell-vector-validation/Cell Blueprint Vector.app`。这些临时产物不属于源码，也不保证重启后保留。
 
-解锁后的验收清单：
+现场验收清单（细节与限制见交互记录）：
 
-- [ ] 原生与Web看到首帧，在「二维图形」切换孔洞、曲线、变换、描边；比较矢量与光栅。
-- [ ] 25%/100%/800%、平移/旋转/裁剪/深浅主题；1000次复用后三角化次数保持稳定。
-- [ ] 渐变只显示明确标注的光栅；非法输入不显示旧图，重新选择正常样本恢复。
-- [ ] Blueprint在25%–250%缩放与拖动、选中、连线、运行时，BeginPlay标题图标和文字不挤占。
-- [ ] 返回图标资源页，检查原有SVG/PNG小图标及树/页签显示；关闭后重开不保留GPU占用。
+- [x] 原生与Web看到首帧，在「二维图形」切换孔洞、曲线、变换、描边；比较矢量与光栅。
+- [x] 25%/100%/800%、平移/旋转/裁剪/深浅主题；1000次复用后三角化次数保持稳定。
+- [x] 渐变只显示明确标注的光栅；非法输入不显示旧图，重新选择正常样本恢复。
+- [x] Blueprint在25%–250%缩放、拖动、选中和运行时，BeginPlay标题图标和文字不挤占；Web另验证新增连线。
+- [x] 返回图标资源页，检查原有SVG/PNG小图标及树/页签显示。
+- [ ] 原生关闭后重开不保留GPU占用；当前保留用户正在操作的窗口。
 
 完整SVG整体透明度/渐变矢量输出、复杂场景调度、自动降级、三维资产与模型迁移不属于本批已交付能力。

@@ -1,0 +1,92 @@
+   Compiling math v0.1.0 (/Volumes/App/Cell/math)
+   Compiling blueprint v0.1.0 (/Volumes/App/Cell/blueprint)
+   Compiling cell_graphics v0.1.0 (/Volumes/App/Cell/graphics)
+   Compiling input v0.1.0 (/Volumes/App/Cell/input)
+   Compiling animation v0.1.0 (/Volumes/App/Cell/animation)
+   Compiling editor v0.1.0 (/Volumes/App/Cell/editor)
+   Compiling cell_icons v0.1.0 (/Volumes/App/Cell/icons)
+   Compiling eui v0.1.0 (/Volumes/App/Cell/eui)
+   Compiling render v0.1.0 (/Volumes/App/Cell/render)
+   Compiling cell_blueprint v0.1.0 (/Volumes/App/Cell/app/cell_blueprint)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 55.17s
+     Running unittests src/lib.rs (target/debug/deps/blueprint-94af28b961dd893b)
+
+running 12 tests
+Value: 11
+test execution::tests::event_node_reads_inbox ... ok
+test execution::tests::evaluates_add_graph ... ok
+test execution::tests::supports_step_into ... ok
+test execution::tests::console_log_node_records_message ... ok
+test execution::tests::format_text_substitutes_each_connected_argument ... ok
+test execution::tests::append_concatenates_two_strings ... ok
+test execution::tests::conditional_node_selects_branch ... ok
+test execution::tests::loop_node_repeats_body ... ok
+test execution::tests::honors_breakpoints ... ok
+test value::tests::string_and_text_convert_for_display_nodes ... ok
+test value::tests::text_vector_and_object_values_preserve_their_types ... ok
+test execution::tests::print_string_routes_log_and_replaces_screen_message_by_key ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/execution_contract.rs (target/debug/deps/execution_contract-43b405efdd01d1a5)
+
+running 6 tests
+test extreme_duration_is_a_domain_error ... ok
+first
+test consumed_events_and_async_values_are_not_reused ... ok
+first
+test pin_names_and_identity_casts_are_consistent ... ok
+first
+second
+test effectful_dependencies_repeat_and_input_changes_invalidate_cache ... ok
+test cyclic_and_deep_data_graphs_fail_without_aborting ... ok
+test subgraphs_share_step_depth_and_cancellation_limits ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+
+     Running tests/execution_timestamp.rs (target/debug/deps/execution_timestamp-467ef3d84969c171)
+
+running 1 test
+test successful_evaluation_records_a_portable_timestamp ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/interpreter_tests.rs (target/debug/deps/interpreter_tests-cfc63d682be00950)
+
+running 5 tests
+test executes_sample_add_graph ... ok
+test loop_node_returns_body_value ... ok
+test breakpoint_trigger_count ... ok
+test constant_multiplication_graph ... ok
+test integer_arithmetic_overflow_returns_an_error_without_publishing_output ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/cell_blueprint_lib-e78a1ea5df14fdb2)
+
+running 14 tests
+test shape::tests::flow_pin_chevron_points_in_execution_direction ... ok
+test shape::tests::ue_pin_palette_keeps_data_types_visually_distinct ... ok
+test shape::tests::wire_curve_sampling_adapts_to_screen_length ... ok
+test ui::tests::library_exposes_every_template ... ok
+test controls::tests::blueprint_input_actions_form_a_valid_context ... ok
+test ui::tests::device_scale_factor_updates_font_raster_density ... ok
+test ui::tests::library_drag_adds_a_node_to_the_canvas ... ok
+test ui::tests::details_panel_event_updates_selected_node ... ok
+test ui::tests::alt_click_on_pin_breaks_all_connections ... ok
+test ui::tests::semantic_input_actions_pan_and_zoom_the_canvas ... ok
+3
+3
+test ui::tests::visible_node_vector_reuses_geometry_for_pan_and_skips_offscreen_work ... ok
+test ui::tests::ron_keyboard_binding_runs_the_blueprint ... ok
+test ui::tests::run_toolbar_executes_the_blueprint_runtime ... ok
+test ui::tests::mesh_contains_editor_chrome_and_nodes ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.59s
+
+     Running unittests src/main.rs (target/debug/deps/cell_blueprint-61577fe6c662c231)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

@@ -1,0 +1,11 @@
+   Compiling math v0.1.0 (/Volumes/App/Cell/math)
+   Compiling blueprint v0.1.0 (/Volumes/App/Cell/blueprint)
+   Compiling cell_graphics v0.1.0 (/Volumes/App/Cell/graphics)
+   Compiling input v0.1.0 (/Volumes/App/Cell/input)
+   Compiling animation v0.1.0 (/Volumes/App/Cell/animation)
+   Compiling editor v0.1.0 (/Volumes/App/Cell/editor)
+   Compiling cell_icons v0.1.0 (/Volumes/App/Cell/icons)
+   Compiling eui v0.1.0 (/Volumes/App/Cell/eui)
+   Compiling render v0.1.0 (/Volumes/App/Cell/render)
+   Compiling cell_blueprint v0.1.0 (/Volumes/App/Cell/app/cell_blueprint)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 25s

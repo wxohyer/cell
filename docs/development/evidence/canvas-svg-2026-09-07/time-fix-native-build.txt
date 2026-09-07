@@ -1,0 +1,2 @@
+   Compiling cell_blueprint v0.1.0 (/Volumes/App/Cell/app/cell_blueprint)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 9.48s

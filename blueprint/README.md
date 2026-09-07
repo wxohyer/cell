@@ -37,3 +37,7 @@ cargo test -p blueprint
 
 编辑器集成见 [`editor`](../editor/README.md) 和
 [`app/cell_blueprint`](../app/cell_blueprint/README.md)。
+
+执行记录的墙钟时间使用共享 `web-time` 适配：桌面重导出标准库时间，浏览器使用其受支持的实现。
+它只服务日志时间戳；Delay仍由宿主推进的 `Duration` 决定，不根据墙钟调度。
+`execution_timestamp` 回归同时支持原生测试和 wasm-bindgen 浏览器测试。

@@ -1,0 +1,23 @@
+[
+  {
+    "file": "cell_blueprint-69062399ccfedbfa.js",
+    "status": 200,
+    "bytes": 155286,
+    "content_type": "text/javascript",
+    "sha256": "bda71875ebd7fa6f03e589a90c6bed7783b5137474f28e55a4c4f393c7182c55"
+  },
+  {
+    "file": "cell_blueprint-69062399ccfedbfa_bg.wasm",
+    "status": 200,
+    "bytes": 43518837,
+    "content_type": "application/wasm",
+    "sha256": "1087a1b396bf3b361dcb7b0e6c2b5f0017e0a61346b44c898321774a75fde390"
+  },
+  {
+    "file": "index.html",
+    "status": 200,
+    "bytes": 2023,
+    "content_type": "text/html",
+    "sha256": "9b90378f83f3315e1c71e591c5e91bf012e7b63977d5306586335abed75ebbf1"
+  }
+]

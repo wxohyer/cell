@@ -3,7 +3,7 @@ use std::io::{self, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
-use std::time::SystemTime;
+use web_time::SystemTime;
 
 use crate::graph::{Graph, Node, NodeId, NodeKind};
 use crate::value::{Value, ValueType};

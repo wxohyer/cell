@@ -9,6 +9,9 @@ Inspector 组合仍在后续产品阶段完成。
 项目树投影、会话打开、Explorer 操作和视图状态存储由
 [`eui_project`](../../eui_project/README.md) 统一适配；领域演示仍由本入口维护。
 
+应用显式注册 [`cell_icons`](../../icons/README.md) 内置包，为共享 ProjectExplorer 提供文件夹
+与场景类型图标；EUI 统一负责资源准备和主题着色。
+
 ## 当前布局
 
 - Activity Bar 顶部只有“项目管理”；

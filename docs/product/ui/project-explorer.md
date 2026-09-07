@@ -3,7 +3,7 @@
 ## 元数据
 
 - 状态：`implemented-core`（核心浏览、重命名、两阶段删除和右键菜单已实现；DnD 与性能能力见后续计划）
-- 最后更新：2026-09-03
+- 最后更新：2026-09-07
 - 目标平台：macOS / Windows / Linux / Web
 - 默认区域：Workbench Bottom Panel
 - 默认高度：280 logical px；同一运行态最大化还原原几何，跨启动 Panel 高度/完整布局尚未持久化
@@ -67,6 +67,12 @@ Project Browser 默认是 Bottom Panel 中的 `Project` View。Activity Bar 的 
 
 当前没有搜索/过滤输入，也没有面向用户的缩略图尺寸滑杆。Tile 尺寸只能由声明式样式配置，运行时
 缩放属于后续计划。
+
+文件夹和资源类型使用正式单色图标，不以 `DIR`、`B`、`U`、`S` 等字符充当图标。
+文件夹随目录展开状态切换关闭/展开轮廓；蓝图场景使用分支节点，UI 场景使用分栏画布，
+3D 场景使用等距立方体。Source Tree 与 List 使用 16 px 图标，默认中等 Tile 使用居中的
+48 px 图标；默认与选中着色遵循控件主题。图标按可见区域准备，复用共享图集。
+设计源、尺寸变体和验收见 [Browser 与 Hierarchy 图标 v1](../../../design/components/cell-icon-system/browser-hierarchy-v1/README.md)。
 
 最大化只改变 Workbench 几何：Project Browser 占满整个 Workbench bounds；Title Bar、Status Bar、
 Activity Bar、两侧 Side Bar 和 Editor Area 都变为零几何。还原后恢复此前 Panel 高度和各区域显隐。

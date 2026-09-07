@@ -10,6 +10,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 eui_project = { workspace = true }
 anyhow = { workspace = true }
+cell_icons = { workspace = true, features = ["builtin"] }
 cell_project = { workspace = true }
 cell_id = { workspace = true }
 cell_semantics = { workspace = true }

@@ -135,6 +135,11 @@ Asset View 导航，隐藏 Asset View 后 Tree 可以退化为包含资源叶子
 Selection；单击资源只输出选择，双击或 Enter 才输出打开请求。两列显隐、位置历史、视图模式与
 滚动不进入项目 Undo。
 
+文件夹和资源类型使用正式 `IconRef` 图标：Source Tree 的文件夹随展开状态切换闭合/展开版本，
+蓝图、UI 场景、3D 场景各有独立标识；Asset View 的 List 使用 16 px 图标，Tiles 默认使用居中
+48 px 图标，选中后采用主题 Accent。两种模式按可见区域声明图标请求，绘制复用 EUI 已准备的
+图集资源；应用须向 `UiScene` 注册 Cell 图标包，缺失来源采用 EUI 标准后备图形。
+
 Project Browser 默认由应用放入 Bottom Panel。最大化属于 `WorkbenchLayoutState`：同一个 Panel
 内容实例占满整个 Workbench bounds，TitleBar、StatusBar、ActivityBar、Side Bars 和 Editor 都变为
 零几何；还原时恢复同一运行态此前区域几何。它不是操作系统窗口全屏。Browser 只镜像最大化按钮

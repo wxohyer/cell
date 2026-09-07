@@ -522,6 +522,7 @@ name = "cell_blueprint_workbench"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "cell_icons",
  "cell_id",
  "cell_project",
  "cell_semantics",
@@ -563,6 +564,7 @@ name = "cell_editor"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "cell_icons",
  "cell_id",
  "cell_project",
  "cell_semantics",
@@ -679,6 +681,7 @@ name = "cell_scene_workbench"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "cell_icons",
  "cell_id",
  "cell_project",
  "cell_semantics",
@@ -726,6 +729,7 @@ name = "cell_ui_workbench"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "cell_icons",
  "cell_id",
  "cell_project",
  "cell_semantics",

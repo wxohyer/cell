@@ -2,12 +2,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use eui::widgets::{PanelStyle, ScrollView};
 use eui::{
-    ContextMenu, EventContext, EventState, MenuItem as ContextMenuItem, MenuItemId,
-    OverlayDescriptor, OverlayDismissPolicy, OverlayKind, OverlayPointerPolicy, PointerButton,
-    PointerEventKind, SemanticsRole, StrokeStyle, TextInput, TreeNode, TreeNodeIcon, TreeView,
-    TreeViewState, TreeViewStyle, UiAction, UiActionKind, UiActionValue, UiEvent, UiEventKind,
-    UiEventPhase, UiSelectionKey, Widget, WidgetId, WidgetInvalidation, WidgetSemantics,
-    WidgetUpdate,
+    ContextMenu, EventContext, EventState, IconRef, IconRequestCollector,
+    MenuItem as ContextMenuItem, MenuItemId, OverlayDescriptor, OverlayDismissPolicy, OverlayKind,
+    OverlayPointerPolicy, PointerButton, PointerEventKind, SemanticsRole, StrokeStyle, TextInput,
+    TreeNode, TreeNodeIcon, TreeView, TreeViewState, TreeViewStyle, UiAction, UiActionKind,
+    UiActionValue, UiEvent, UiEventKind, UiEventPhase, UiSelectionKey, Widget, WidgetId,
+    WidgetInvalidation, WidgetSemantics, WidgetUpdate,
 };
 use math::{Color32, CornerRadii, Rect, SvgIcon, Vec2};
 use serde::{Deserialize, Serialize};
@@ -899,6 +899,15 @@ impl ProjectExplorer {
 }
 
 impl Widget for ProjectExplorer {
+    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
+        if let (Some(candidate), Some(bounds)) = (&self.drag_candidate, self.drag_preview_bounds())
+            && let Some(item) = self.items.get(&candidate.key)
+            && let Some(icon) = item_icon_ref(&item.kind)
+        {
+            collector.request(&icon, drag_icon_bounds(bounds));
+        }
+    }
+
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -1103,17 +1112,22 @@ impl Widget for ProjectExplorer {
                 1.0,
             )),
         );
-        renderer.draw_text(
-            bounds.min + Vec2::new(8.0, 7.0),
-            drag_icon_glyph(&item.kind),
-            if self.drag_target.is_some() {
-                accent
-            } else {
-                self.style.muted
-            },
-            11.0,
-            Some(22.0),
-        );
+        let icon_color = if self.drag_target.is_some() {
+            accent
+        } else {
+            self.style.muted
+        };
+        if let Some(icon) = item_icon_ref(&item.kind) {
+            renderer.draw_icon(&icon, drag_icon_bounds(bounds), icon_color);
+        } else {
+            renderer.draw_text(
+                bounds.min + Vec2::new(8.0, 7.0),
+                drag_icon_glyph(&item.kind),
+                icon_color,
+                11.0,
+                Some(22.0),
+            );
+        }
         let mut trailing_width = 8.0;
         if candidate.copy {
             let badge = Rect::from_min_max(
@@ -1422,6 +1436,11 @@ fn build_node(
     let mut node = TreeNode::new(item.label.clone())
         .with_key(item.key.clone())
         .with_icon(item_icon(&item.kind));
+    if matches!(item.kind, ProjectExplorerItemKind::Folder) {
+        node.expanded_icon = Some(TreeNodeIcon::Ref(IconRef::from_static(
+            "cell/navigation/folder-open",
+        )));
+    }
     node.enabled = item.capabilities.select;
     node.secondary = item.secondary.clone();
     node.tooltip = item.tooltip.clone();
@@ -1448,6 +1467,9 @@ fn item_sort_key(item: &ProjectExplorerItem) -> (u8, String, &str) {
 }
 
 fn item_icon(kind: &ProjectExplorerItemKind) -> TreeNodeIcon {
+    if let Some(icon) = item_icon_ref(kind) {
+        return TreeNodeIcon::Ref(icon);
+    }
     if matches!(kind, ProjectExplorerItemKind::ProjectRoot) {
         return TreeNodeIcon::svg_stroke(
             std::sync::Arc::new(
@@ -1459,13 +1481,30 @@ fn item_icon(kind: &ProjectExplorerItemKind) -> TreeNodeIcon {
     TreeNodeIcon::glyph(drag_icon_glyph(kind))
 }
 
+fn item_icon_ref(kind: &ProjectExplorerItemKind) -> Option<IconRef> {
+    Some(IconRef::from_static(match kind {
+        ProjectExplorerItemKind::Folder => "cell/navigation/folder",
+        ProjectExplorerItemKind::Blueprint => "cell/resources/blueprint-scene",
+        ProjectExplorerItemKind::UiDocument => "cell/resources/ui-scene",
+        ProjectExplorerItemKind::Scene => "cell/resources/scene-3d",
+        _ => return None,
+    }))
+}
+
+fn drag_icon_bounds(bounds: Rect) -> Rect {
+    Rect::from_min_max(
+        bounds.min + Vec2::new(8.0, 6.0),
+        bounds.min + Vec2::new(24.0, 22.0),
+    )
+}
+
 fn drag_icon_glyph(kind: &ProjectExplorerItemKind) -> &'static str {
     match kind {
         ProjectExplorerItemKind::ProjectRoot => "▣",
-        ProjectExplorerItemKind::Folder => "▱",
-        ProjectExplorerItemKind::Blueprint => "B",
-        ProjectExplorerItemKind::UiDocument => "U",
-        ProjectExplorerItemKind::Scene => "S",
+        ProjectExplorerItemKind::Folder
+        | ProjectExplorerItemKind::Blueprint
+        | ProjectExplorerItemKind::UiDocument
+        | ProjectExplorerItemKind::Scene => "",
         ProjectExplorerItemKind::Prefab => "P",
         ProjectExplorerItemKind::Code => "</>",
         ProjectExplorerItemKind::Model => "3D",
@@ -1891,6 +1930,10 @@ mod tests {
         let preview_mesh = scene
             .with_widget(explorer_id, |widget| {
                 let explorer = widget.as_any().downcast_ref::<ProjectExplorer>().unwrap();
+                let mut requests = IconRequestCollector::new(preview.bounds, 2.0);
+                explorer.collect_icon_requests(&mut requests);
+                assert_eq!(requests.len(), 1, "drag preview prepares its scene icon");
+                assert_eq!(drag_icon_bounds(preview.bounds).size(), Vec2::splat(16.0));
                 let mut font = eui::FontAtlas::default();
                 let mut renderer = eui::Renderer::new(&mut font, None);
                 explorer.render_overlay(&mut renderer);
@@ -1907,13 +1950,16 @@ mod tests {
                 (
                     explorer.drag_target.clone(),
                     item.label.clone(),
-                    drag_icon_glyph(&item.kind),
+                    item_icon_ref(&item.kind),
                 )
             })
             .unwrap();
         assert_eq!(drag_target.as_deref(), Some("folder:UI"));
         assert_eq!(drag_label, "Player");
-        assert_eq!(drag_icon, "B");
+        assert_eq!(
+            drag_icon.as_ref().map(IconRef::as_str),
+            Some("cell/resources/blueprint-scene")
+        );
         let dropped = scene.update(
             size,
             eui::UiInput {

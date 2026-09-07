@@ -146,6 +146,14 @@ impl CellEditor {
             FontAtlas::default(),
         )
         .expect("failed to build Cell Editor layout");
+        let mut icons = cell_icons::IconRegistry::default();
+        icons
+            .register_pack(cell_icons::builtin::pack().expect("embedded Cell icon manifest"))
+            .expect("validated Cell icon package");
+        declarative
+            .runtime_mut()
+            .scene_mut()
+            .set_icon_resources(eui::IconResourceContext::shared(icons));
         let ids = CellEditorIds::from_output(declarative.output())
             .expect("Cell Editor layout is missing required ids");
         let project_controller = ProjectController::new();
@@ -1257,6 +1265,19 @@ mod tests {
     fn unified_layout_owns_one_browser_in_the_bottom_panel() {
         let app = CellEditor::new();
         let scene = app.declarative.runtime().scene();
+        let icons = scene
+            .icon_resources()
+            .expect("Cell Editor registers its icon pack");
+        let registry = icons.borrow().registry();
+        for icon in [
+            cell_icons::builtin::navigation::FOLDER,
+            cell_icons::builtin::navigation::FOLDER_OPEN,
+            cell_icons::builtin::resources::BLUEPRINT_SCENE,
+            cell_icons::builtin::resources::UI_SCENE,
+            cell_icons::builtin::resources::SCENE_3D,
+        ] {
+            assert!(registry.borrow().get(&icon).is_some(), "missing {icon}");
+        }
         let mut root_children = Vec::new();
         scene
             .root()

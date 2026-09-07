@@ -24,6 +24,8 @@
 
 ## 图标总览
 
+- [Project Browser 与 Hierarchy 图标 v1](browser-hierarchy-v1/README.md)（`implemented`）：文件夹两态、蓝图场景、UI 场景、3D 场景与五档尺寸，附 Figma 可编辑组件。
+
 点击任意图标可打开对应的独立 SVG。
 
 ### 文件与编辑

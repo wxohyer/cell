@@ -2,11 +2,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use eui::widgets::{PanelStyle, ScrollView};
 use eui::{
-    Breadcrumb, BreadcrumbItem, ContextMenu, EventContext, EventState, LayoutConstraints,
-    MenuItem as ContextMenuItem, MenuItemId, PointerButton, PointerEventKind, Renderer,
-    SemanticsRole, StrokeStyle, TextInput, Theme, TreeNode, TreeNodeIcon, TreeView, TreeViewState,
-    TreeViewStyle, UiAction, UiActionKind, UiActionValue, UiEvent, UiEventKind, UiEventPhase,
-    UiKey, UiSelectionKey, Widget, WidgetId, WidgetInvalidation, WidgetSemantics, WidgetUpdate,
+    Breadcrumb, BreadcrumbItem, ContextMenu, EventContext, EventState, IconRef,
+    IconRequestCollector, LayoutConstraints, MenuItem as ContextMenuItem, MenuItemId,
+    PointerButton, PointerEventKind, Renderer, SemanticsRole, StrokeStyle, TextInput, Theme,
+    TreeNode, TreeNodeIcon, TreeView, TreeViewState, TreeViewStyle, UiAction, UiActionKind,
+    UiActionValue, UiEvent, UiEventKind, UiEventPhase, UiKey, UiSelectionKey, Widget, WidgetId,
+    WidgetInvalidation, WidgetSemantics, WidgetUpdate,
 };
 use math::{Color32, CornerRadii, Rect, Vec2};
 use serde::{Deserialize, Serialize};
@@ -40,6 +41,7 @@ pub use model::{
     ProjectBrowserSourceOrigin, ProjectBrowserState, ProjectBrowserStyle, ProjectBrowserStylePatch,
     ProjectBrowserViewMode,
 };
+use render::{toolbar_icon, toolbar_icon_bounds};
 
 pub struct ProjectBrowser {
     id: WidgetId,
@@ -420,6 +422,14 @@ impl Widget for ProjectBrowser {
         self.render_browser(renderer);
     }
 
+    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
+        for (index, bounds) in self.toolbar_bounds.iter().copied().enumerate() {
+            if let Some(icon) = toolbar_icon(index) {
+                collector.request(&icon, toolbar_icon_bounds(bounds));
+            }
+        }
+    }
+
     fn is_focusable(&self) -> bool {
         false
     }
@@ -657,11 +667,12 @@ fn build_source_node(
         },
     )
     .with_key(ui_key)
-    .with_icon(TreeNodeIcon::glyph(match item.kind {
-        ProjectExplorerItemKind::ProjectRoot => "▣",
-        ProjectExplorerItemKind::Folder => "▱",
-        _ => item_kind_glyph(&item.kind),
-    }));
+    .with_icon(TreeNodeIcon::Ref(item_kind_icon(&item.kind)));
+    if matches!(item.kind, ProjectExplorerItemKind::Folder) {
+        node.expanded_icon = Some(TreeNodeIcon::Ref(IconRef::from_static(
+            "cell/navigation/folder-open",
+        )));
+    }
     node.enabled = source.source.capabilities.browse && item.capabilities.select;
     node.badge = item_badge(item.state).map(str::to_owned);
     for child in children
@@ -685,27 +696,28 @@ fn item_sort_key(item: &ProjectExplorerItem) -> (u8, String, &str) {
     (rank, item.label.to_lowercase(), item.key.as_str())
 }
 
-fn item_kind_glyph(kind: &ProjectExplorerItemKind) -> &'static str {
-    match kind {
-        ProjectExplorerItemKind::ProjectRoot => "PRJ",
-        ProjectExplorerItemKind::Folder => "DIR",
-        ProjectExplorerItemKind::Blueprint => "B",
-        ProjectExplorerItemKind::UiDocument => "U",
-        ProjectExplorerItemKind::Scene => "S",
-        ProjectExplorerItemKind::Prefab => "P",
-        ProjectExplorerItemKind::Code => "</>",
-        ProjectExplorerItemKind::Model => "3D",
-        ProjectExplorerItemKind::Material => "M",
-        ProjectExplorerItemKind::Texture | ProjectExplorerItemKind::Image => "I",
-        ProjectExplorerItemKind::Font => "F",
-        ProjectExplorerItemKind::Audio => "A",
-        ProjectExplorerItemKind::Animation => "▶",
-        ProjectExplorerItemKind::Document => "D",
-        ProjectExplorerItemKind::Binary => "•",
-        ProjectExplorerItemKind::Custom(_) => "C",
-        ProjectExplorerItemKind::Loading => "…",
-        ProjectExplorerItemKind::Error => "!",
-    }
+fn item_kind_icon(kind: &ProjectExplorerItemKind) -> IconRef {
+    // References do not load the builtin pack; the application owns registration.
+    IconRef::from_static(match kind {
+        ProjectExplorerItemKind::ProjectRoot
+        | ProjectExplorerItemKind::Texture
+        | ProjectExplorerItemKind::Image => "cell/resources/project-identity-thumbnail",
+        ProjectExplorerItemKind::Folder => "cell/navigation/folder",
+        ProjectExplorerItemKind::Blueprint => "cell/resources/blueprint-scene",
+        ProjectExplorerItemKind::UiDocument => "cell/resources/ui-scene",
+        ProjectExplorerItemKind::Scene
+        | ProjectExplorerItemKind::Prefab
+        | ProjectExplorerItemKind::Model => "cell/resources/scene-3d",
+        ProjectExplorerItemKind::Material => "cell/editor/details",
+        ProjectExplorerItemKind::Audio | ProjectExplorerItemKind::Animation => "cell/actions/play",
+        ProjectExplorerItemKind::Code
+        | ProjectExplorerItemKind::Font
+        | ProjectExplorerItemKind::Document
+        | ProjectExplorerItemKind::Binary
+        | ProjectExplorerItemKind::Custom(_) => "cell/actions/file-new",
+        ProjectExplorerItemKind::Loading => "cell/status/info",
+        ProjectExplorerItemKind::Error => "cell/status/error",
+    })
 }
 
 fn item_kind_label(kind: &ProjectExplorerItemKind) -> &'static str {

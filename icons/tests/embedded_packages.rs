@@ -6,9 +6,9 @@ fn every_approved_icon_has_visible_coverage_at_all_logical_sizes() {
         .register_pack(cell_icons::builtin::pack().unwrap())
         .unwrap();
     let keys = registry.list().map(|d| d.key.clone()).collect::<Vec<_>>();
-    assert_eq!(keys.len(), 40);
+    assert_eq!(keys.len(), 44);
     for key in keys {
-        for logical in [16u16, 20, 24, 32] {
+        for logical in [16u16, 20, 24, 32, 48] {
             for dpr in [1u32, 2] {
                 let px = u32::from(logical) * dpr;
                 let raster = registry.prepare_raster(&key, px, px, logical).unwrap();
@@ -18,6 +18,62 @@ fn every_approved_icon_has_visible_coverage_at_all_logical_sizes() {
                 );
             }
         }
+    }
+}
+
+#[cfg(feature = "builtin")]
+#[test]
+fn browser_icons_use_optical_sources_at_both_device_pixel_ratios() {
+    use cell_icons::{ColorMode, IconPack, IconRegistry, builtin};
+
+    let pack = builtin::pack().unwrap();
+    let mut registry = IconRegistry::default();
+    registry.register_pack(pack.clone()).unwrap();
+    for key in [
+        builtin::navigation::FOLDER,
+        builtin::navigation::FOLDER_OPEN,
+        builtin::resources::BLUEPRINT_SCENE,
+        builtin::resources::UI_SCENE,
+        builtin::resources::SCENE_3D,
+    ] {
+        let descriptor = pack.icons.iter().find(|icon| icon.key == key).unwrap();
+        assert_eq!(descriptor.color_mode, ColorMode::Symbolic);
+        for logical in [16u16, 20, 24, 32, 48] {
+            // Register the expected source alone, so an accidental fallback to the
+            // default 24 px SVG cannot pass only because both sources are visible.
+            let mut optical = descriptor.clone();
+            if logical != 24 {
+                optical.source = optical
+                    .variants
+                    .iter()
+                    .find(|variant| variant.logical_size == logical)
+                    .unwrap()
+                    .source
+                    .clone();
+            }
+            optical.expected_view_box = None;
+            optical.variants.clear();
+            let mut standalone = IconRegistry::default();
+            standalone
+                .register_pack(IconPack {
+                    namespace: "cell".into(),
+                    icons: vec![optical],
+                    aliases: Vec::new(),
+                })
+                .unwrap();
+            for dpr in [1u32, 2] {
+                let px = u32::from(logical) * dpr;
+                let actual = registry.prepare_raster(&key, px, px, logical).unwrap();
+                let expected = standalone.prepare_raster(&key, px, px, logical).unwrap();
+                assert_eq!(actual.key, expected.key, "{key} at {logical}@{dpr}");
+                assert_eq!(actual.pixels, expected.pixels);
+            }
+        }
+        assert_ne!(
+            registry.raster_key(&key, 32, 32, 16).unwrap().digest,
+            registry.raster_key(&key, 32, 32, 24).unwrap().digest,
+            "16 px source must not collapse into default scaling: {key}"
+        );
     }
 }
 

@@ -9,7 +9,9 @@
 EUI 只依赖机制；来源加载由 `IconPack::from_manifest` 的字节回调提供。
 
 原 `eui/assets/icons/` 的 40 个 SVG 已按类别迁入 `packs/cell/assets/`，包括 Cell 小图标
-系统 v1 的 39 个图标和公共项目身份缩略图。这里是运行时唯一正式源；
+系统 v1 的 39 个图标和公共项目身份缩略图。当前包有 44 个图标，其中 Project Browser
+与 Hierarchy 的文件夹、展开文件夹、蓝图场景、UI 场景和 3D 场景提供专用尺寸变体。
+这里是运行时唯一正式源；
 [设计目录](../design/components/cell-icon-system/README.md)保存评审快照，应用不读取它。
 
 ```rust,ignore
@@ -21,8 +23,20 @@ let pixels = registry.prepare_raster(&icon, 32, 32, 16)?;
 
 `IconRef` 是命名空间内的稳定身份，例如 `cell/actions/save`；`category`、标签和文件
 路径用于组织，不代替身份。`IconSize` 提供 16/20/24/32 逻辑像素规格；光栅请求独立给出
-实际像素宽高，按逻辑尺寸选择源变体。当前内置清单未提供尺寸变体，缩放不会自动改写
-描边宽度或完成小尺寸视觉校正，需通过实际效果决定是否补充专门变体。
+实际像素宽高，按逻辑尺寸选择源变体。文件夹与三类场景图标提供 16/20/32/48 逻辑像素
+变体，24 使用默认源；16 像素布局在 2× DPI 仍使用 16 像素光学校正源。其他图标使用
+默认 SVG 缩放，缩放不会自动改写描边宽度或完成小尺寸视觉校正。
+
+| 场景 | 稳定引用 | Rust 常量（`cell_icons::builtin` 下） |
+| --- | --- | --- |
+| 收起文件夹 | `cell/navigation/folder` | `navigation::FOLDER` |
+| 展开文件夹 | `cell/navigation/folder-open` | `navigation::FOLDER_OPEN` |
+| 蓝图场景 | `cell/resources/blueprint-scene` | `resources::BLUEPRINT_SCENE` |
+| UI 场景 | `cell/resources/ui-scene` | `resources::UI_SCENE` |
+| 3D 场景 | `cell/resources/scene-3d` | `resources::SCENE_3D` |
+
+这些 Symbolic 图标由消费者统一着色；树与列表使用 16，Asset View Tiles 使用 48。
+场景文件身份图标不替换领域子节点的实体、组件、Widget 或蓝图节点语义。
 
 ## EUI 接入
 

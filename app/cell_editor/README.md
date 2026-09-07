@@ -19,6 +19,9 @@ Explorer 投影复用 [`eui_project`](../../eui_project/README.md)。Adapter 按
 支持部分注册后的幂等重试；受管只读会话也注册查询 Adapter。旧格式只读 Inspector 不伪装为
 可查询的领域会话。
 
+应用在创建 UiScene 时显式注册 [`cell_icons`](../../icons/README.md) 内置包，供 Project Browser
+的文件夹、Blueprint、UI 和 Scene 图标使用；图标准备与主题着色仍由 EUI 负责。
+
 EditorRegistry 按 AssetKind 路由：
 
 - Blueprint → `BlueprintProjectAdapter`；

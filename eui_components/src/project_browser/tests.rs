@@ -2,6 +2,155 @@ use super::*;
 use crate::ProjectExplorerCapabilities;
 use eui::{PointerState, UiInput, UiModifiers, UiScene};
 
+fn icon_item_kinds() -> [ProjectExplorerItemKind; 19] {
+    use ProjectExplorerItemKind::*;
+    [
+        ProjectRoot,
+        Folder,
+        Blueprint,
+        UiDocument,
+        Scene,
+        Prefab,
+        Code,
+        Model,
+        Material,
+        Texture,
+        Image,
+        Font,
+        Audio,
+        Animation,
+        Document,
+        Binary,
+        Custom("example".into()),
+        Loading,
+        Error,
+    ]
+}
+
+#[test]
+fn every_browser_type_and_toolbar_icon_resolves_in_the_builtin_manifest() {
+    let manifest: serde_json::Value =
+        serde_json::from_str(include_str!("../../../icons/packs/cell/manifest.json")).unwrap();
+    let keys: BTreeSet<_> = manifest["icons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|icon| format!("cell/{}", icon["name"].as_str().unwrap()))
+        .collect();
+    for icon in icon_item_kinds()
+        .iter()
+        .map(item_kind_icon)
+        .chain((0..9).filter_map(toolbar_icon))
+        .chain([IconRef::from_static("cell/navigation/folder-open")])
+    {
+        assert!(
+            keys.contains(icon.as_str()),
+            "unregistered browser icon: {icon}"
+        );
+    }
+}
+
+#[test]
+fn source_tree_uses_folder_states_and_distinct_scene_resources() {
+    let mut model = model();
+    for (key, kind) in [
+        ("blueprint", ProjectExplorerItemKind::Blueprint),
+        ("ui", ProjectExplorerItemKind::UiDocument),
+        ("scene", ProjectExplorerItemKind::Scene),
+    ] {
+        model.items.push(item(key, Some("root"), key, kind));
+    }
+    let mut browser = ProjectBrowser::new();
+    browser.set_model(model).unwrap();
+    browser.set_asset_view_visible(false);
+    let children = &browser.source_tree().roots()[0].children;
+    let folder = children.iter().find(|node| node.label == "Assets").unwrap();
+    assert!(matches!(&folder.icon, Some(TreeNodeIcon::Ref(icon))
+        if icon.as_str() == "cell/navigation/folder"));
+    assert!(
+        matches!(&folder.expanded_icon, Some(TreeNodeIcon::Ref(icon))
+        if icon.as_str() == "cell/navigation/folder-open")
+    );
+    for (label, key) in [
+        ("blueprint", "cell/resources/blueprint-scene"),
+        ("ui", "cell/resources/ui-scene"),
+        ("scene", "cell/resources/scene-3d"),
+    ] {
+        let node = children.iter().find(|node| node.label == label).unwrap();
+        assert!(matches!(&node.icon, Some(TreeNodeIcon::Ref(icon)) if icon.as_str() == key));
+    }
+}
+
+#[test]
+fn asset_icon_requests_follow_the_visible_rows_in_both_modes() {
+    let mut asset = ProjectAssetView::new(ProjectBrowserStyle::default());
+    asset.set_items(
+        [
+            ProjectExplorerItemKind::Folder,
+            ProjectExplorerItemKind::Blueprint,
+            ProjectExplorerItemKind::UiDocument,
+            ProjectExplorerItemKind::Scene,
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, kind)| item(&index.to_string(), None, &index.to_string(), kind))
+        .collect(),
+    );
+    for mode in [ProjectBrowserViewMode::List, ProjectBrowserViewMode::Tiles] {
+        asset.set_mode(mode);
+        asset.layout(Vec2::ZERO, Vec2::new(128.0, 600.0));
+        for index in 0..4 {
+            let bounds = asset.item_bounds(index).unwrap();
+            let mut requests = IconRequestCollector::new(bounds, 2.0);
+            asset.collect_icon_requests(&mut requests);
+            assert_eq!(
+                requests.len(),
+                1,
+                "only the visible item's icon is requested"
+            );
+            let icon = asset.icon_bounds(bounds);
+            assert_eq!(
+                icon.width(),
+                if mode == ProjectBrowserViewMode::List {
+                    16.0
+                } else {
+                    48.0
+                }
+            );
+            assert!(icon.min.x >= bounds.min.x && icon.max.x <= bounds.max.x);
+            assert!(icon.min.y >= bounds.min.y && icon.max.y <= bounds.max.y);
+        }
+        let mut hidden = IconRequestCollector::new(rect_xywh(200.0, 0.0, 50.0, 600.0), 1.0);
+        asset.collect_icon_requests(&mut hidden);
+        assert!(hidden.is_empty());
+    }
+}
+
+#[test]
+fn tile_type_icons_never_render_character_placeholders_even_without_a_registry() {
+    let mut asset = ProjectAssetView::new(ProjectBrowserStyle::default());
+    asset.set_items(
+        icon_item_kinds()
+            .into_iter()
+            .enumerate()
+            .map(|(index, kind)| item(&index.to_string(), None, "", kind))
+            .collect(),
+    );
+    asset.layout(Vec2::ZERO, Vec2::new(1024.0, 600.0));
+    let mut font = eui::FontAtlas::default();
+    let mut renderer = Renderer::new(&mut font, None);
+    asset.render(&mut renderer);
+    let mesh = renderer.into_mesh();
+    assert!(
+        mesh.glyphs.is_empty(),
+        "empty labels leave only icon geometry"
+    );
+    assert!(
+        !mesh.indices.is_empty(),
+        "missing resources still have EUI geometry fallback"
+    );
+}
+
 #[test]
 fn decoding_browser_intent_does_not_mutate_state() {
     let mut browser = ProjectBrowser::new();

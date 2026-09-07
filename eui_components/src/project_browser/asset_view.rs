@@ -238,6 +238,32 @@ impl ProjectAssetView {
         })
     }
 
+    fn preview_bounds(&self, bounds: Rect) -> Rect {
+        Rect::from_min_max(
+            bounds.min + Vec2::new(5.0, 5.0),
+            Vec2::new(bounds.max.x - 5.0, bounds.max.y - 27.0),
+        )
+    }
+
+    pub(super) fn icon_bounds(&self, bounds: Rect) -> Rect {
+        match self.mode {
+            ProjectBrowserViewMode::List => rect_xywh(
+                bounds.min.x + 8.0,
+                (bounds.min.y + bounds.max.y) * 0.5 - 8.0,
+                16.0,
+                16.0,
+            ),
+            ProjectBrowserViewMode::Tiles => {
+                let preview = self.preview_bounds(bounds);
+                let size = 48.0_f32
+                    .min((preview.width() - 16.0).max(0.0))
+                    .min((preview.height() - 16.0).max(0.0));
+                let origin = (preview.min + preview.max) * 0.5 - Vec2::splat(size * 0.5);
+                rect_xywh(origin.x, origin.y, size, size)
+            }
+        }
+    }
+
     pub(super) fn visible_range(&self, clip: Rect, overscan_rows: usize) -> std::ops::Range<usize> {
         if self.items.is_empty() || clip.max.y < self.bounds.min.y || clip.min.y > self.bounds.max.y
         {
@@ -265,6 +291,18 @@ impl ProjectAssetView {
 }
 
 impl Widget for ProjectAssetView {
+    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
+        for index in self.visible_range(collector.clip(), 1) {
+            let bounds = self
+                .item_bounds(index)
+                .expect("visible range only contains existing items");
+            collector.request(
+                &item_kind_icon(&self.items[index].kind),
+                self.icon_bounds(bounds),
+            );
+        }
+    }
+
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -471,12 +509,14 @@ impl Widget for ProjectAssetView {
             renderer.draw_rounded_rect(bounds, CornerRadii::same(4.0), fill, stroke);
             match self.mode {
                 ProjectBrowserViewMode::List => {
-                    renderer.draw_text(
-                        bounds.min + Vec2::new(8.0, 7.0),
-                        item_kind_glyph(&item.kind),
-                        self.style.muted,
-                        11.0,
-                        Some(26.0),
+                    renderer.draw_icon(
+                        &item_kind_icon(&item.kind),
+                        self.icon_bounds(bounds),
+                        if selected {
+                            self.style.accent
+                        } else {
+                            self.style.muted
+                        },
                     );
                     renderer.draw_text(
                         bounds.min + Vec2::new(34.0, 7.0),
@@ -494,10 +534,7 @@ impl Widget for ProjectAssetView {
                     );
                 }
                 ProjectBrowserViewMode::Tiles => {
-                    let preview = Rect::from_min_max(
-                        bounds.min + Vec2::new(5.0, 5.0),
-                        Vec2::new(bounds.max.x - 5.0, bounds.max.y - 27.0),
-                    );
+                    let preview = self.preview_bounds(bounds);
                     renderer.draw_rounded_rect(
                         preview,
                         CornerRadii::same(4.0),
@@ -508,21 +545,14 @@ impl Widget for ProjectAssetView {
                         }),
                         Some(StrokeStyle::new(self.style.border, 1.0)),
                     );
-                    let glyph_size = if matches!(item.kind, ProjectExplorerItemKind::Folder) {
-                        13.0
-                    } else {
-                        22.0
-                    };
-                    renderer.draw_text(
-                        preview.min + Vec2::new(10.0, 14.0),
-                        item_kind_glyph(&item.kind),
+                    renderer.draw_icon(
+                        &item_kind_icon(&item.kind),
+                        self.icon_bounds(bounds),
                         if selected {
                             self.style.accent
                         } else {
                             self.style.muted
                         },
-                        glyph_size,
-                        Some((preview.width() - 20.0).max(0.0)),
                     );
                     renderer.draw_text(
                         Vec2::new(bounds.min.x + 6.0, bounds.max.y - 19.0),

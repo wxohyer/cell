@@ -16,7 +16,7 @@ impl ProjectBrowser {
             Some(self.style.border),
             None,
         );
-        let glyphs = ["‹", "›", "↑", "T", "A", "G", "L", "□", "↻"];
+        let glyphs = ["‹", "›", "↑", "", "", "", "", "", "↻"];
         for (index, (bounds, glyph)) in self.toolbar_bounds.iter().copied().zip(glyphs).enumerate()
         {
             let active = match index {
@@ -35,21 +35,26 @@ impl ProjectBrowser {
                 None
             };
             renderer.draw_rounded_rect(bounds, CornerRadii::same(4.0), fill, None);
-            renderer.draw_text(
-                bounds.min + Vec2::new(7.0, 6.0),
-                glyph,
-                if self.toolbar_enabled(index) {
-                    if active {
-                        self.style.accent
-                    } else {
-                        self.style.muted
-                    }
+            let color = if self.toolbar_enabled(index) {
+                if active {
+                    self.style.accent
                 } else {
-                    self.style.border
-                },
-                11.0,
-                Some((bounds.width() - 8.0).max(0.0)),
-            );
+                    self.style.muted
+                }
+            } else {
+                self.style.border
+            };
+            if let Some(icon) = toolbar_icon(index) {
+                renderer.draw_icon(&icon, toolbar_icon_bounds(bounds), color);
+            } else {
+                renderer.draw_text(
+                    bounds.min + Vec2::new(7.0, 6.0),
+                    glyph,
+                    color,
+                    11.0,
+                    Some((bounds.width() - 8.0).max(0.0)),
+                );
+            }
         }
         renderer.render_widget(&self.breadcrumb);
         let rename_height = if self.rename_target.is_some() {
@@ -101,4 +106,20 @@ impl ProjectBrowser {
             );
         }
     }
+}
+
+pub(super) fn toolbar_icon(index: usize) -> Option<IconRef> {
+    Some(IconRef::from_static(match index {
+        3 => "cell/navigation/sidebar-left",
+        4 => "cell/navigation/panel-bottom",
+        5 => "cell/navigation/layout-grid",
+        6 => "cell/editor/details",
+        7 => "cell/navigation/fullscreen",
+        _ => return None,
+    }))
+}
+
+pub(super) fn toolbar_icon_bounds(bounds: Rect) -> Rect {
+    let origin = (bounds.min + bounds.max) * 0.5 - Vec2::splat(8.0);
+    rect_xywh(origin.x, origin.y, 16.0, 16.0)
 }

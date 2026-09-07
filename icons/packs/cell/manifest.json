@@ -555,13 +555,69 @@
       "license": "Cell-owned"
     },
     {
+      "name": "navigation/folder",
+      "category": "navigation",
+      "tags": [
+        "folder",
+        "directory",
+        "project-browser",
+        "asset-view"
+      ],
+      "description": "文件夹",
+      "source": {
+        "kind": "svg",
+        "path": "assets/navigation/folder.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/navigation/folder-16.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/navigation/folder-20.svg"
+          }
+        },
+        {
+          "logical_size": 32,
+          "source": {
+            "kind": "svg",
+            "path": "assets/navigation/folder-32.svg"
+          }
+        },
+        {
+          "logical_size": 48,
+          "source": {
+            "kind": "svg",
+            "path": "assets/navigation/folder-48.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
       "name": "navigation/folder-open",
       "category": "navigation",
       "tags": [
         "folder-open",
-        "打开文件夹"
+        "directory",
+        "expanded",
+        "project-browser"
       ],
-      "description": "打开文件夹",
+      "description": "展开的文件夹",
       "source": {
         "kind": "svg",
         "path": "assets/navigation/folder-open.svg"
@@ -574,7 +630,36 @@
         24,
         24
       ],
-      "variants": [],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/navigation/folder-open-16.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/navigation/folder-open-20.svg"
+          }
+        },
+        {
+          "logical_size": 32,
+          "source": {
+            "kind": "svg",
+            "path": "assets/navigation/folder-open-32.svg"
+          }
+        },
+        {
+          "logical_size": 48,
+          "source": {
+            "kind": "svg",
+            "path": "assets/navigation/folder-open-48.svg"
+          }
+        }
+      ],
       "license": "Cell-owned"
     },
     {
@@ -762,6 +847,60 @@
       "license": "Cell-owned"
     },
     {
+      "name": "resources/blueprint-scene",
+      "category": "resources",
+      "tags": [
+        "blueprint",
+        "scene",
+        "hierarchy",
+        "node-graph"
+      ],
+      "description": "蓝图场景",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/blueprint-scene.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/blueprint-scene-16.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/blueprint-scene-20.svg"
+          }
+        },
+        {
+          "logical_size": 32,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/blueprint-scene-32.svg"
+          }
+        },
+        {
+          "logical_size": 48,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/blueprint-scene-48.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
       "name": "resources/project-identity-thumbnail",
       "category": "resources",
       "tags": [
@@ -782,6 +921,114 @@
         24
       ],
       "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "resources/scene-3d",
+      "category": "resources",
+      "tags": [
+        "3d",
+        "scene",
+        "hierarchy",
+        "cube"
+      ],
+      "description": "3D 场景",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/scene-3d.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/scene-3d-16.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/scene-3d-20.svg"
+          }
+        },
+        {
+          "logical_size": 32,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/scene-3d-32.svg"
+          }
+        },
+        {
+          "logical_size": 48,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/scene-3d-48.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "resources/ui-scene",
+      "category": "resources",
+      "tags": [
+        "ui",
+        "scene",
+        "hierarchy",
+        "layout"
+      ],
+      "description": "UI 场景",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/ui-scene.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/ui-scene-16.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/ui-scene-20.svg"
+          }
+        },
+        {
+          "logical_size": 32,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/ui-scene-32.svg"
+          }
+        },
+        {
+          "logical_size": 48,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/ui-scene-48.svg"
+          }
+        }
+      ],
       "license": "Cell-owned"
     },
     {

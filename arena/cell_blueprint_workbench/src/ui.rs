@@ -70,6 +70,14 @@ impl CellBlueprintWorkbench {
             FontAtlas::default(),
         )
         .expect("failed to build Cell Blueprint Workbench layout");
+        let mut icons = cell_icons::IconRegistry::default();
+        icons
+            .register_pack(cell_icons::builtin::pack().expect("embedded Cell icon manifest"))
+            .expect("validated Cell icon package");
+        declarative
+            .runtime_mut()
+            .scene_mut()
+            .set_icon_resources(eui::IconResourceContext::shared(icons));
         let ids = BlueprintWorkbenchIds::from_output(declarative.output())
             .expect("Cell Blueprint Workbench layout is missing required ids");
         declarative.view_model_mut().insert(

@@ -27,9 +27,11 @@
    UI Draw Call、CPU paint range、GPU batch、Mesh/Atlas 上传字节、Mesh 规模和提交
    三角形数；这是提交计数，不是 GPU 时间或可见性结果。
 
-常规 UI 上传会把 geometry 与 glyph 的 painter order 编译成单一索引流，一个 UI pass
-提交一个 draw call。vertex/index buffer 复用容量并只写变化区间，字体与图片 atlas 只
-上传脏矩形。每个 GPU Renderer 分别保存字体和图片图集的 identity/revision；共享图集的
+不含矢量插入区段的常规 UI 上传会把 geometry 与 glyph 的 painter order 编译成单一索引流，
+一个 UI pass 可提交一个 draw call。包含矢量时要区分离屏准备与原绘制位置的保序合成，
+不能把常规路径的“一次 draw”扩展成整帧 GPU 工作量承诺。
+vertex/index buffer 复用容量并只写变化区间，字体与图片 atlas 只上传脏矩形。
+每个 GPU Renderer 分别保存字体和图片图集的 identity/revision；共享图集的
 落后消费者在局部记录被其它消费者取走后执行全量上传，同步后的空闲帧不重复上传。
 Playground 叠层也使用独立上传进度，并复用同一编译器，避免形成第二套排序与合批规则。
 UI shader 支持显式 SDF image mode：从 atlas alpha 解码 distance range，并用屏幕导数生成
@@ -66,16 +68,26 @@ playground.render(&mut encoder, surface_view);
 
 ## 依赖边界
 
-- `render` 当前直接依赖 `math`、`eui` 和 `input`。
+- `render` 当前直接依赖的 Cell crate 是 `cell_graphics`、`cell_core`、`math`、`eui` 和 `input`；
+  平台及第三方依赖以 [Cargo.toml](Cargo.toml) 为准。
+- CPU 二维 UiMesh、SVG 规范化与三角化属于 `cell_graphics`；render 消费这些数据并拥有 GPU 准备/提交。
+- 图标命名、包注册与来源修订属于 `cell_icons`，Widget/图集绑定属于 EUI，均不由 render 接管。
 - GPU 资源、surface 错误和绘制提交属于 render；应用业务和工程持久化不属于 render。
+- 当前 `render → eui` 是实际且被允许的依赖，不能声称渲染已完全脱离 EUI 类型。
 - `arena/render_playground` 可以依赖 render，render 不得反向依赖 arena。
 
 ## 验证
 
 ```bash
-cargo test -p render
-cargo bench -p render --bench ui_offscreen
+cargo test --locked -p render
+cargo bench --locked -p render --bench ui_offscreen
+# 需要真实可用 GPU/后端；以下测试显式 ignored，不由上面的普通测试执行
+cargo test --locked -p render --test vector_composition vector_offscreen_msaa_color_cache_and_limits -- --ignored --nocapture
+cargo test --locked -p render --test vector_composition gradient_pixels_match_raster_and_reuse_geometry -- --ignored --nocapture
 ```
+
+GPU 回归应记录提交、平台、Adapter/后端与实际执行结果；没有执行不能用 CPU 单元测试或 wasm
+编译代替。浏览器实际运行与不同后端支持范围还需单列，不能把一个原生后端的结果外推到所有平台。
 
 离屏 benchmark 分别测量复用 UI mesh 和每帧重新上传 UI mesh 的端到端 GPU 完成耗时；
 详细口径见[性能基准测试](../docs/development/performance-benchmarking.md)。
@@ -101,6 +113,7 @@ MSAA resolve 是线性预乘颜色，经 sRGB 纹理存储；UI 合成时还原 
 矢量目标最长边1024、光栅512，纹理各16项、几何64项。旧帧持有 `Arc<PreparedVector>`，
 在用纹理不会被淘汰或漏计；预算满时返回明确错误，原有资源仍可用。驱动 staging 和在途
 释放不包含在上述逻辑驻留统计中。`clear_unused` 用于清理，常规活动帧使用 LRU。
+这些驻留/输出预算不是硬实时保证；多来源 CPU 准备、算法临时内存和帧尾延迟应独立测量。
 
 `UiMeshRenderer::vector_errors` 提供本次准备诊断，`vector_stats` 和 `UiRenderStats.vector`
 提供累计准备/上传、当前驻留及 CPU 来源保活字节。计数不是 GPU 完成耗时；正常 UI draw

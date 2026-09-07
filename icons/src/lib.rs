@@ -12,6 +12,8 @@ use std::{
 };
 
 #[cfg(feature = "builtin")]
+pub mod app;
+#[cfg(feature = "builtin")]
 pub mod builtin;
 #[cfg(feature = "test-fixtures")]
 pub mod fixtures;

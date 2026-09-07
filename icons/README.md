@@ -97,3 +97,8 @@ PNG另计解码像素。PNG缩放采用浮点预乘，源临时缓冲最多约64
 
 决策见 [ADR-0025](../docs/adr/0025-icon-resources.md)，首期实施与验收见
 [实施方案](../docs/development/icon-resource-management-plan.md)。
+
+## 应用品牌图标
+
+程序窗口、macOS 应用包与 Web favicon 使用独立的[应用图标资源](assets/app/README.md)，
+包含用户提供的六份 SVG 原稿、平台派生图和可重复生成命令。

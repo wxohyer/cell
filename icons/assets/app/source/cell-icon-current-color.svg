@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+  viewBox="0 0 512 512"
+  width="512"
+  height="512"
+  role="img"
+  aria-labelledby="title desc">
+  <title id="title">Cell CurrentColor Icon</title>
+  <desc id="desc">使用 currentColor 的 Cell 图标，可随界面主题动态换色。</desc>
+  
+  
+<g fill="none"
+   stroke="currentColor"
+   stroke-linecap="round"
+   stroke-linejoin="round"
+   >
+  <path d="
+M 356 72
+H 148
+C 92 72 56 108 56 164
+V 364
+C 56 420 92 456 148 456
+H 364
+C 420 456 456 420 456 364
+V 198
+" stroke-width="38"/>
+  <circle cx="246" cy="276" r="62" stroke-width="34"/>
+</g>
+<path d="
+M 420 84
+C 424 105 437 118 458 122
+C 437 126 424 139 420 160
+C 416 139 403 126 382 122
+C 403 118 416 105 420 84
+Z
+" fill="currentColor"/>
+
+</svg>

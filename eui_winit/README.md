@@ -57,6 +57,12 @@ AX 请求通过事件循环代理独立唤醒，窗口被遮挡时仍提交语�
 桥通过 Escape 或对话框内按钮退出，不映射不存在的 AccessKit Cancel 动作。
 TextRun 当前描述 UTF-8 字符单元，复杂脚本 shaping 与完整原生文本排版另有边界。
 
+## 窗口图标
+
+`WindowSpec::with_icon_rgba` 接收应用提供的非预乘 RGBA8 像素并校验尺寸，交给 winit 设置
+Windows/Linux 窗口图标。Host 不读取图标文件或依赖品牌资源。macOS 的 Dock/Finder 图标由
+应用 `.app` bundle 提供；Web 的图标由页面 favicon 提供，该窗口设置不替代这两个入口。
+
 ## 标题栏融合
 
 桌面窗口默认使用系统标题栏。需要 VS Code/Codex 风格的工作台窗口可在 `WindowSpec` 上调用

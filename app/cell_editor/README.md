@@ -56,6 +56,12 @@ Primary Side Bar 回归当前编辑器的 Scene Hierarchy、UI Hierarchy 或 Blu
 Secondary Side Bar 用于 Inspector。三个 `SideBarHost` 仍组成统一的 Tool View 拖放域；Editor Area
 的文档/View Group 属于独立拖放域，不能移入 Tool View Host。
 
+## 应用图标
+
+应用使用 [`cell_icons`](../../icons/README.md) 中的 Cell 品牌资源；桌面启动将内嵌 PNG
+解码为 RGBA，交给 winit 设置 Windows/Linux 窗口图标。macOS 的 Dock/Finder 图标由
+`.app` bundle 提供，Web 使用页面 favicon。
+
 ## Arena 能力提升规则
 
 - Arena 可以保留各自独立的 XML/CSS 和快速试错界面；

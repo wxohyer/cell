@@ -8,6 +8,7 @@ name = "cell_app_lib"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+cell_icons = { workspace = true, features = ["builtin"] }
 cell_core = { workspace = true }
 anyhow = { workspace = true }
 bytemuck = { workspace = true }

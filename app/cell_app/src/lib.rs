@@ -711,6 +711,22 @@ impl ApplicationHandler<State> for App {
             .with_inner_size(LogicalSize::new(1280.0, 720.0))
             .with_visible(true);
 
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let icon = (|| -> anyhow::Result<winit::window::Icon> {
+                let (rgba, width, height) = cell_icons::app::window_icon_rgba()?;
+                Ok(winit::window::Icon::from_rgba(rgba, width, height)?)
+            })();
+            match icon {
+                Ok(icon) => window_attributes = window_attributes.with_window_icon(Some(icon)),
+                Err(error) => {
+                    log::error!("failed to load the application icon: {error:#}");
+                    event_loop.exit();
+                    return;
+                }
+            }
+        }
+
         #[cfg(target_arch = "wasm32")]
         {
             use wasm_bindgen::JsCast;

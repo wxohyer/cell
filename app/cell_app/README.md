@@ -3,6 +3,12 @@
 `cell_app` 是基础 3D 渲染示例，负责装配 winit、wgpu、`render`、`input` 和 `math`，
 加载示例模型并验证相机与帧调度。
 
+## 应用图标
+
+应用使用 [`cell_icons`](../../icons/README.md) 中的 Cell 品牌资源；桌面启动将内嵌 PNG
+解码为 RGBA，交给 winit 设置 Windows/Linux 窗口图标。macOS 的 Dock/Finder 图标由
+`.app` bundle 提供，Web 使用页面 favicon。
+
 ## 运行
 
 ```bash

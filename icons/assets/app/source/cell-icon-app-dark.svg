@@ -1,0 +1,111 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+  viewBox="0 0 512 512"
+  width="512"
+  height="512"
+  role="img"
+  aria-labelledby="title desc">
+  <title id="title">Cell Dark App Icon</title>
+  <desc id="desc">用于深色桌面与启动器的 Cell App 图标。</desc>
+  
+<defs>
+  <linearGradient id="cellGradient" x1="58" y1="430" x2="458" y2="74"
+                  gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#245BEE"/>
+    <stop offset="0.46" stop-color="#2E76F6"/>
+    <stop offset="0.74" stop-color="#34C5F4"/>
+    <stop offset="1" stop-color="#7866F5"/>
+  </linearGradient>
+
+  <linearGradient id="tileGradient" x1="48" y1="36" x2="468" y2="484"
+                  gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#111E33"/>
+    <stop offset="0.55" stop-color="#081322"/>
+    <stop offset="1" stop-color="#030812"/>
+  </linearGradient>
+
+  <radialGradient id="softHalo" cx="0" cy="0" r="1"
+                  gradientTransform="translate(414 120) rotate(135) scale(170)"
+                  gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#5DD8FF" stop-opacity="0.26"/>
+    <stop offset="1" stop-color="#5DD8FF" stop-opacity="0"/>
+  </radialGradient>
+
+  <filter id="tileShadow" x="-25%" y="-25%" width="150%" height="150%">
+    <feDropShadow dx="0" dy="10" stdDeviation="16"
+                  flood-color="#000814" flood-opacity="0.38"/>
+  </filter>
+
+  <filter id="symbolGlow" x="-30%" y="-30%" width="160%" height="160%">
+    <feGaussianBlur stdDeviation="7" result="blur"/>
+    <feMerge>
+      <feMergeNode in="blur"/>
+      <feMergeNode in="SourceGraphic"/>
+    </feMerge>
+  </filter>
+</defs>
+
+  
+<rect x="18" y="18" width="476" height="476" rx="108"
+      fill="url(#tileGradient)"
+      stroke="#233B59"
+      stroke-width="2"
+      filter="url(#tileShadow)"/>
+<circle cx="410" cy="125" r="155" fill="url(#softHalo)"/>
+<g filter="url(#symbolGlow)" opacity="0.22">
+  
+<g fill="none"
+   stroke="#2D9BFF"
+   stroke-linecap="round"
+   stroke-linejoin="round"
+   >
+  <path d="
+M 356 72
+H 148
+C 92 72 56 108 56 164
+V 364
+C 56 420 92 456 148 456
+H 364
+C 420 456 456 420 456 364
+V 198
+" stroke-width="38"/>
+  <circle cx="246" cy="276" r="62" stroke-width="34"/>
+</g>
+<path d="
+M 420 84
+C 424 105 437 118 458 122
+C 437 126 424 139 420 160
+C 416 139 403 126 382 122
+C 403 118 416 105 420 84
+Z
+" fill="#2D9BFF"/>
+
+</g>
+
+<g fill="none"
+   stroke="url(#cellGradient)"
+   stroke-linecap="round"
+   stroke-linejoin="round"
+   >
+  <path d="
+M 356 72
+H 148
+C 92 72 56 108 56 164
+V 364
+C 56 420 92 456 148 456
+H 364
+C 420 456 456 420 456 364
+V 198
+" stroke-width="38"/>
+  <circle cx="246" cy="276" r="62" stroke-width="34"/>
+</g>
+<path d="
+M 420 84
+C 424 105 437 118 458 122
+C 437 126 424 139 420 160
+C 416 139 403 126 382 122
+C 403 118 416 105 420 84
+Z
+" fill="url(#cellGradient)"/>
+
+
+</svg>

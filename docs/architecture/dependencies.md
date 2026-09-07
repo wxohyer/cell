@@ -68,6 +68,8 @@ python3 scripts/workspace_dependencies.py --check
 设备像素倍率、图集身份和绘制前准备，图标包无需引用 Widget、`math` 或 wgpu。
 应用直接依赖 `cell_icons` 的 `builtin` feature，用于选择和注册 Cell 公共资源；
 `eui_components` 通过 EUI 公开的 `IconRef` 接入，不另建包管理层。
+`cell_app`、`cell_blueprint` 也通过该入口取得品牌窗口图标 RGBA；winit 接入仍由各应用
+宿主负责，`cell_icons` 不依赖平台窗口库。
 
 SVG 解析与光栅化复用 resvg，关闭默认字体、系统字体和外部位图能力；PNG 解码只开启
 必要格式。第三方版本统一锁在 workspace manifest 与锁文件。相比把 SVG 字符串继续分散

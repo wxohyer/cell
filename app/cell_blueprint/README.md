@@ -3,6 +3,12 @@
 `cell_blueprint` 是桌面与 Web 共用核心逻辑的 Blueprint 编辑器应用，也是
 `editor`、`blueprint`、`eui`、`render` 和 `input` 的组合根。
 
+## 应用图标
+
+应用使用 [`cell_icons`](../../icons/README.md) 中的 Cell 品牌资源；桌面启动将内嵌 PNG
+解码为 RGBA，交给 winit 设置 Windows/Linux 窗口图标。macOS 的 Dock/Finder 图标由
+`.app` bundle 提供，Web 使用页面 favicon。
+
 ## 当前能力
 
 - 无限画布、分级网格、节点选择和拖动；

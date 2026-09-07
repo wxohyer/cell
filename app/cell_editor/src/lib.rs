@@ -13,6 +13,11 @@ pub use ui::CellEditor;
 pub fn run() -> anyhow::Result<()> {
     let platform = PlatformCapabilities::current();
     let mut spec = WindowSpec::new(ui::APPLICATION_NAME, (1440, 900)).with_min_size(900, 620);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let (rgba, width, height) = cell_icons::app::window_icon_rgba()?;
+        spec = spec.with_icon_rgba(rgba, width, height)?;
+    }
     if platform.supports_title_bar_overlay() {
         spec = spec.with_title_bar_overlay();
     }

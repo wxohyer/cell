@@ -132,6 +132,7 @@ pub struct WindowSpec {
     pub position: Option<(i32, i32)>,
     pub title_bar_style: WindowTitleBarStyle,
     pub clear_color: Color,
+    window_icon: Option<winit::window::Icon>,
 }
 
 impl WindowSpec {
@@ -142,6 +143,7 @@ impl WindowSpec {
             min_size: (640, 480),
             position: None,
             title_bar_style: WindowTitleBarStyle::System,
+            window_icon: None,
             clear_color: Color {
                 r: 0.035,
                 g: 0.05,
@@ -149,6 +151,20 @@ impl WindowSpec {
                 a: 1.0,
             },
         }
+    }
+
+    /// Sets a desktop window icon from unpremultiplied RGBA8 pixels.
+    ///
+    /// Windows and Linux use this icon where supported by the window manager.
+    /// macOS uses its application bundle icon; Web uses the page favicon.
+    pub fn with_icon_rgba(
+        mut self,
+        rgba: Vec<u8>,
+        width: u32,
+        height: u32,
+    ) -> Result<Self, winit::window::BadIcon> {
+        self.window_icon = Some(winit::window::Icon::from_rgba(rgba, width, height)?);
+        Ok(self)
     }
 
     pub fn with_min_size(mut self, width: u32, height: u32) -> Self {
@@ -353,6 +369,7 @@ pub trait MultiWindowEuiApplication: EuiApplication + Sized {
 fn desktop_window_attributes(spec: &WindowSpec) -> WindowAttributes {
     let mut attributes = WindowAttributes::default()
         .with_title(&spec.title)
+        .with_window_icon(spec.window_icon.clone())
         .with_inner_size(LogicalSize::new(spec.initial_size.0, spec.initial_size.1))
         .with_min_inner_size(LogicalSize::new(spec.min_size.0, spec.min_size.1));
     // AccessKit must attach to the NSView before its first visibility/focus.

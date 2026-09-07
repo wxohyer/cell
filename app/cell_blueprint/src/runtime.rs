@@ -179,7 +179,10 @@ mod desktop {
         env_logger::init();
         log::info!("starting cell_blueprint editor");
         let event_loop = EventLoop::new()?;
+        let (rgba, width, height) = cell_icons::app::window_icon_rgba()?;
+        let icon = winit::window::Icon::from_rgba(rgba, width, height)?;
         let attributes = WindowAttributes::default()
+            .with_window_icon(Some(icon))
             .with_title("Cell Blueprint")
             .with_inner_size(LogicalSize::new(1280.0, 760.0))
             .with_min_inner_size(LogicalSize::new(880.0, 560.0));

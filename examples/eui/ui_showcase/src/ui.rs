@@ -44,6 +44,7 @@ const WEB_RUNTIME_CAPTION: &str = "RUNNING · served browser interaction";
 #[derive(Clone, Copy)]
 struct ShowcaseIds {
     icon_lab: WidgetId,
+    vector_lab: WidgetId,
     #[cfg_attr(not(test), allow(dead_code))]
     root: WidgetId,
     theme_selector: WidgetId,
@@ -63,6 +64,7 @@ struct ShowcaseIds {
 pub struct UiShowcase {
     icon_clipboard: Option<String>,
     last_icon_dpr: f32,
+    last_vector_gpu: [u64; 6],
     declarative: DeclarativeUi,
     ids: ShowcaseIds,
     metric_elapsed_ms: f64,
@@ -137,6 +139,11 @@ impl UiShowcase {
                 )))
             })
             .expect("icon lab factory");
+        factories
+            .register("VectorLab", |_, _| {
+                Ok(Box::new(crate::vector_lab::VectorLab::new()))
+            })
+            .expect("vector lab factory");
         let images = Rc::new(RefCell::new(UiTextureAtlas::default()));
         let frame_skin = images
             .borrow_mut()
@@ -229,6 +236,7 @@ impl UiShowcase {
         let mut showcase = Self {
             icon_clipboard: None,
             last_icon_dpr: 0.0,
+            last_vector_gpu: [0; 6],
             declarative,
             ids,
             metric_elapsed_ms: 0.0,
@@ -752,6 +760,7 @@ impl UiShowcase {
             "nav-composites" => self.navigate(8, "eui_components"),
             "nav-diagnostics" => self.navigate(9, "Diagnostics"),
             "nav-icons" => self.navigate(10, "图标资源"),
+            "nav-vectors" => self.navigate(11, "二维图形"),
             "button-primary" => {
                 self.set_status("Button::Clicked · General / Primary");
                 true
@@ -998,6 +1007,7 @@ impl EuiApplication for UiShowcase {
                 "composites" => Some((8, "eui_components")),
                 "diagnostics" => Some((9, "Diagnostics")),
                 "icons" => Some((10, "图标资源")),
+                "vectors" => Some((11, "二维图形")),
                 _ => None,
             };
             if let Some((index, label)) = route {
@@ -1054,6 +1064,30 @@ impl EuiApplication for UiShowcase {
     }
 
     fn observe_host_frame(&mut self, stats: HostFrameStats) {
+        let vector = stats.ui.vector;
+        let values = [
+            vector.vector_preparations,
+            vector.geometry_upload_bytes,
+            vector.vector_bytes,
+            vector.raster_bytes,
+            vector.geometry_bytes,
+            vector.msaa_bytes,
+        ];
+        // Do not visit or invalidate the lab on stable observations. In particular,
+        // cache_hits must not turn a diagnostics repaint into another repaint.
+        if self.last_vector_gpu != values {
+            self.last_vector_gpu = values;
+            self.declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(self.ids.vector_lab, |widget| {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<crate::vector_lab::VectorLab>()
+                        .expect("vector lab")
+                        .set_gpu_stats(values);
+                });
+        }
         if stats.frame_interval_ms.is_finite() && stats.frame_interval_ms > 0.0 {
             self.metric_elapsed_ms += stats.frame_interval_ms;
             self.metric_cpu_total_ms += stats.cpu_frame_ms.max(0.0);
@@ -1167,6 +1201,20 @@ impl EuiApplication for UiShowcase {
                 },
             );
             self.last_icon_dpr = dpr;
+            self.declarative.runtime_mut().scene_mut().with_widget_mut(
+                self.ids.vector_lab,
+                |widget| {
+                    let lab = widget
+                        .as_any_mut()
+                        .downcast_mut::<crate::vector_lab::VectorLab>()
+                        .expect("vector lab");
+                    if dpr_changed {
+                        lab.set_dpr(dpr);
+                        icon_changed = true;
+                    }
+                    icon_changed |= lab.handle_actions(&frame.actions);
+                },
+            );
             if copied.is_some() {
                 self.icon_clipboard = copied;
             }
@@ -1284,6 +1332,7 @@ impl EuiApplication for UiShowcase {
 fn search_route(query: &str) -> Option<(usize, &'static str)> {
     const ROUTES: &[(usize, &str, &[&str])] = &[
         (10, "图标资源", &["icons", "图标", "图标资源"]),
+        (11, "二维图形", &["vectors", "vector", "二维图形", "矢量"]),
         (
             1,
             "Foundations",
@@ -1480,6 +1529,7 @@ impl ShowcaseIds {
         };
         Ok(Self {
             icon_lab: id("icon-lab")?,
+            vector_lab: id("vector-lab")?,
             root: id("showcase-root")?,
             theme_selector: id("theme-selector")?,
             density_dropdown: id("density-dropdown")?,
@@ -1609,7 +1659,7 @@ mod tests {
             })
             .flatten()
             .unwrap();
-        assert_eq!(page_count, 11);
+        assert_eq!(page_count, 12);
         let inspector_id = showcase
             .declarative
             .output()
@@ -1911,6 +1961,33 @@ mod tests {
             .unwrap();
         assert_eq!(snapshot.ui_draw_calls, 3);
         assert_eq!(snapshot.ui_primitive_ranges, 18);
+    }
+
+    #[test]
+    fn gpu_host_cache_hits_do_not_reinvalidate_vector_diagnostics() {
+        let mut showcase = UiShowcase::build();
+        let mut stats = HostFrameStats::default();
+        stats.ui.vector.vector_preparations = 1;
+        stats.ui.vector.geometry_upload_bytes = 1200;
+        showcase.observe_host_frame(stats);
+        assert_eq!(showcase.last_vector_gpu, [1, 1200, 0, 0, 0, 0]);
+        showcase
+            .declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(showcase.ids.vector_lab, |widget| {
+                widget.mark_clean()
+            });
+        stats.ui.vector.cache_hits += 1000;
+        showcase.observe_host_frame(stats);
+        assert!(
+            !showcase
+                .declarative
+                .runtime()
+                .scene()
+                .with_widget(showcase.ids.vector_lab, |widget| widget.is_dirty())
+                .unwrap()
+        );
     }
 
     #[test]

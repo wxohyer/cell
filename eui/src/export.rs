@@ -107,6 +107,12 @@ impl UiMeshSnapshot {
     /// Writes a Blender-friendly glTF scene. Each widget is a node, widgets
     /// with paint output own one mesh, and layout-only widgets remain empty nodes.
     pub fn write_gltf(&self, path: impl AsRef<Path>) -> io::Result<UiGltfExport> {
+        if !self.combined_mesh.paint_images.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "GPU-prepared vector/raster images require an explicit baked snapshot before glTF export",
+            ));
+        }
         let gltf_path = path.as_ref();
         if let Some(parent) = gltf_path.parent() {
             fs::create_dir_all(parent)?;
@@ -303,6 +309,8 @@ fn extract_owned_mesh(
         }
         output.glyphs.push(mesh.glyphs[glyph_index]);
     }
+    output.paint_images = mesh.paint_images.clone();
+    output.compact_paint_images();
     output
 }
 

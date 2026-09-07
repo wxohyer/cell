@@ -8,5 +8,6 @@ pub use paint::{
     UiMeshCheckpoint, UiPrimitiveKind, UiPrimitiveRange, Vertex,
 };
 
+pub mod paint_image;
 pub mod svg;
 pub mod vector_cache;

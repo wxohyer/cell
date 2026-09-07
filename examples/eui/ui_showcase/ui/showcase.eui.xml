@@ -78,6 +78,7 @@
           <Label class="sidebar-divider"> </Label>
           <Button class="nav-button" text="Diagnostics" on-click="nav-diagnostics"/>
           <Button class="nav-button" text="图标资源" on-click="nav-icons"/>
+          <Button class="nav-button" text="二维图形" on-click="nav-vectors"/>
           <SizeBox height="20"/>
           <Frame class="coverage-card">
             <VBox class="coverage-content">
@@ -307,6 +308,12 @@
             <Label class="hero-title small-title">图标资源</Label>
             <Label class="hero-subtitle">分类管理、稳定引用与真实控件验证。沿用顶部 Dark / Light 切换主题。</Label>
             <IconLab id="icon-lab"/>
+          </VBox></Panel></Tab>
+          <Tab title="二维图形"><Panel class="page-scroll"><VBox class="page">
+            <Label class="eyebrow">2D GRAPHICS · VECTOR / RASTER</Label>
+            <Label class="hero-title small-title">二维图形</Label>
+            <Label class="hero-subtitle">同源 SVG：缩放、旋转与平移对照。沿用顶部 Dark / Light 切换主题。</Label>
+            <VectorLab id="vector-lab"/>
           </VBox></Panel></Tab>
         </TabView>
         <Message id="feedback-message" class="message-host" duration="3" max-count="5" top="24"/>

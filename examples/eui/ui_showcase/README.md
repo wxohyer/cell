@@ -25,7 +25,7 @@ macOS 自动化或发布检查可把 `target/{profile}/ui_showcase` 放入标准
 窗口默认使用 1600 × 1000 逻辑像素，最小尺寸为 1180 × 720。
 视觉检查时可用 `UI_SHOWCASE_PAGE=composites cargo run -p ui_showcase` 直接打开指定分类；
 可选值与左侧路由一致，例如 `general`、`data-entry`、`feedback`、`layout` 和
-`diagnostics` 和 `icons`。
+`diagnostics`、`icons` 和 `vectors`。
 
 ## Runtime Console
 
@@ -121,3 +121,27 @@ UI_SHOWCASE_PAGE=icons cargo run --locked -p ui_showcase
 只针对专用 live 包。状态区显示结果，统计按钮显示准备后的快照，不通过持续刷新制造绘制。
 该页不负责文件导入、磁盘持久化或画布三角化。新增图标流程见
 [`cell_icons` 维护说明](../../../icons/README.md)。
+
+## 二维图形验证页
+
+```bash
+UI_SHOWCASE_PAGE=vectors cargo run --locked -p ui_showcase
+```
+
+左侧“二维图形”使用相同 SVG 文档对照 GPU 矢量合成与 CPU 光栅结果，包含孔洞、开放
+路径填充、圆弧、变换、描边、渐变和非法输入。缩放范围 25%–800%；平移与旋转同步作用于
+两侧视图，主题切换保留当前样本和视图参数。渐变仅生成光栅，并显示矢量路径的拒绝原因。
+
+64 逻辑像素的初始图形在 DPR 2、800% 时请求 1024 物理像素；光栅最长边限制为 512，
+超限会明确显示像素放大提示。矢量最长边限制为 1024；DPR 较高时超限会停止提交矢量并
+显示降低倍率提示，光栅对照继续显示。降低倍率后可恢复。解析只发生在样本首次使用时，平移、旋转、换主题与滚动
+不重新解析、三角化或光栅化。CPU 几何缓存上限为 4 MiB，光栅只保留当前样本的一份结果。
+“复用 ×1000”通过共享几何缓存重复请求当前有效结果，诊断显示操作计数与缓存字节，
+不将这些计数报告为 GPU 时间。
+
+GPU 诊断来自真实宿主帧统计，显示累计矢量准备次数、累计几何上传字节，以及当前受预算管理
+的矢量、光栅、几何和 MSAA 字节。仅这些值变化才更新标签；GPU 缓存命中不会触发刷新，
+避免诊断重绘再次产生命中而造成持续绘制。
+
+定向回归：`cargo test --locked -p ui_showcase vector_lab::tests`。实际桌面与 Web 的
+边缘质量、旋转、裁剪和交互仍须运行本页单独验证；测试通过不等同于视觉验收。

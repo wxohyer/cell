@@ -92,6 +92,19 @@ fn encode_output(color: vec4<f32>) -> vec4<f32> {
     return vec4<f32>(mix(color.rgb, encoded, screen.output_encoding.x), color.a);
 }
 
+// Filter explicit straight-alpha raster sources in premultiplied linear space.
+fn raster_sample(uv: vec2<f32>) -> vec4<f32> {
+    let extent = vec2<i32>(textureDimensions(image_texture));
+    let p = uv * vec2<f32>(extent) - vec2<f32>(0.5);
+    let base = vec2<i32>(floor(p));
+    let f = fract(p);
+    let a = textureLoad(image_texture, clamp(base, vec2<i32>(0), extent - vec2<i32>(1)), 0);
+    let b = textureLoad(image_texture, clamp(base + vec2<i32>(1,0), vec2<i32>(0), extent - vec2<i32>(1)), 0);
+    let c = textureLoad(image_texture, clamp(base + vec2<i32>(0,1), vec2<i32>(0), extent - vec2<i32>(1)), 0);
+    let d = textureLoad(image_texture, clamp(base + vec2<i32>(1,1), vec2<i32>(0), extent - vec2<i32>(1)), 0);
+    return mix(mix(vec4<f32>(a.rgb*a.a,a.a),vec4<f32>(b.rgb*b.a,b.a),f.x),mix(vec4<f32>(c.rgb*c.a,c.a),vec4<f32>(d.rgb*d.a,d.a),f.x),f.y);
+}
+
 @fragment
 fn fs_main(input: VSOut) -> @location(0) vec4<f32> {
     // Derivatives must execute in uniform control flow on WebGPU. Analytic
@@ -135,6 +148,13 @@ fn fs_main(input: VSOut) -> @location(0) vec4<f32> {
             );
         }
         return encode_output(vec4<f32>(input.color.rgb, input.color.a * coverage));
+    }
+
+    if (input.mode > 8.5) {
+        var sampled = textureSampleLevel(image_texture, image_sampler, input.uv, 0.0);
+        if (input.mode > 9.5) { sampled = raster_sample(input.uv); }
+        let rgb = sampled.rgb / max(sampled.a, 0.000001);
+        return encode_output(vec4<f32>(rgb * input.color.rgb, sampled.a * input.color.a));
     }
 
     if (input.mode > 5.5) {

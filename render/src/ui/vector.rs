@@ -1,0 +1,960 @@
+//! Bounded local 4x MSAA preparation for source-coordinate SVG geometry.
+//!
+//! Prepared vector textures contain **linear premultiplied** RGB (stored with
+//! sRGB encoding). UI composition must unpremultiply after sampling before its
+//! straight-alpha blend. Explicit raster uploads contain straight sRGB RGBA.
+//! Budgets count retained allocations; driver staging and in-flight retirement
+//! are outside these counters. The caller also bounds new preparations/frame.
+use std::sync::Arc;
+
+use bytemuck::{Pod, Zeroable};
+use cell_graphics::svg::VectorGeometry;
+use wgpu::util::DeviceExt;
+
+use crate::core::context::RenderContext;
+
+const VECTOR_LIMIT: u64 = 8 * 1024 * 1024;
+const RASTER_LIMIT: u64 = 4 * 1024 * 1024;
+const GEOMETRY_LIMIT: u64 = 4 * 1024 * 1024;
+const MAX_TEXTURE_ENTRIES: usize = 16;
+const MAX_GEOMETRY_ENTRIES: usize = 64;
+const MAX_VERTICES: usize = 65_536;
+const MAX_INDICES: usize = 196_608;
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum VectorGpuError {
+    #[error("{resource} entry limit {limit} reached; retained frames pin all candidates")]
+    EntriesPinned {
+        resource: &'static str,
+        limit: usize,
+    },
+    #[error("invalid {kind} dimensions {width}x{height}; maximum edge {max_edge}")]
+    InvalidDimensions {
+        kind: &'static str,
+        width: u32,
+        height: u32,
+        max_edge: u32,
+    },
+    #[error("invalid vector geometry: {0}")]
+    InvalidGeometry(&'static str),
+    #[error("raster byte count {actual} does not match expected {expected}")]
+    RasterLength { expected: usize, actual: usize },
+    #[error(
+        "{resource} budget exceeded: requested {requested} bytes, limit {limit}; retained frames may pin entries"
+    )]
+    BudgetExceeded {
+        resource: &'static str,
+        requested: u64,
+        limit: u64,
+    },
+}
+
+/// Stable frame-owned sampling resource. Keeping this Arc pins the cache entry.
+pub struct PreparedVector {
+    pub bind_group: wgpu::BindGroup,
+    pub width: u32,
+    pub height: u32,
+    texture: wgpu::Texture,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VectorGpuStats {
+    pub cache_hits: u64,
+    pub vector_preparations: u64,
+    pub raster_uploads: u64,
+    pub geometry_uploads: u64,
+    pub geometry_upload_bytes: u64,
+    pub raster_upload_bytes: u64,
+    pub msaa_allocations: u64,
+    pub evictions: u64,
+    pub vector_bytes: u64,
+    pub raster_bytes: u64,
+    /// Resident compact GPU vertex/index payload.
+    pub geometry_bytes: u64,
+    /// Deduplicated CPU payload retained by cache source Arcs (excludes metadata).
+    pub retained_source_bytes: u64,
+    pub msaa_bytes: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct CompactVertex {
+    position: [f32; 2],
+    color: [u8; 4],
+}
+
+struct GeometryEntry {
+    source: Arc<VectorGeometry>,
+    vertex_buffer: wgpu::Buffer,
+    index_buffer: wgpu::Buffer,
+    bytes: u64,
+    used: u64,
+}
+enum Source {
+    Vector(Arc<VectorGeometry>),
+    Raster(Arc<[u8]>),
+}
+impl Source {
+    fn same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Vector(a), Self::Vector(b)) => Arc::ptr_eq(a, b),
+            (Self::Raster(a), Self::Raster(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+    fn raster(&self) -> bool {
+        matches!(self, Self::Raster(_))
+    }
+}
+struct TextureEntry {
+    source: Source,
+    prepared: Arc<PreparedVector>,
+    used: u64,
+}
+struct MsaaTarget {
+    _texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    width: u32,
+    height: u32,
+}
+
+pub struct VectorRenderer {
+    pipeline: wgpu::RenderPipeline,
+    uniform: wgpu::Buffer,
+    uniform_group: wgpu::BindGroup,
+    image_layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    textures: Vec<TextureEntry>,
+    geometries: Vec<GeometryEntry>,
+    msaa: Option<MsaaTarget>,
+    tick: u64,
+    stats: VectorGpuStats,
+}
+
+impl VectorRenderer {
+    pub fn new(
+        ctx: &RenderContext<'_>,
+        image_layout: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+    ) -> Self {
+        let device = ctx.device();
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("vector.uniform.layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("vector.uniform"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let uniform_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("vector.uniform.group"),
+            layout: &layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform.as_entire_binding(),
+            }],
+        });
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("vector.shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/vector.wgsl").into()),
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("vector.pipeline.layout"),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("vector.msaa.pipeline"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: 12,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Unorm8x4],
+                }],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: FORMAT,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState {
+                count: 4,
+                ..Default::default()
+            },
+            multiview_mask: None,
+            cache: None,
+        });
+        Self {
+            pipeline,
+            uniform,
+            uniform_group,
+            image_layout: image_layout.clone(),
+            sampler: sampler.clone(),
+            textures: Vec::new(),
+            geometries: Vec::new(),
+            msaa: None,
+            tick: 0,
+            stats: VectorGpuStats::default(),
+        }
+    }
+
+    pub fn stats(&self) -> VectorGpuStats {
+        self.stats
+    }
+
+    fn refresh_source_stats(&mut self) {
+        let mut stats = self.stats;
+        stats.retained_source_bytes = 0;
+        let mut seen_geometry = Vec::new();
+        let mut seen_raster = Vec::new();
+        for source in self.geometries.iter().map(|entry| &entry.source).chain(
+            self.textures
+                .iter()
+                .filter_map(|entry| match &entry.source {
+                    Source::Vector(source) => Some(source),
+                    Source::Raster(_) => None,
+                }),
+        ) {
+            let pointer = Arc::as_ptr(source);
+            if !seen_geometry.contains(&pointer) {
+                seen_geometry.push(pointer);
+                stats.retained_source_bytes += (source.vertices.len()
+                    * std::mem::size_of::<cell_graphics::svg::VectorVertex>()
+                    + source.indices.len() * 4)
+                    as u64;
+            }
+        }
+        for entry in &self.textures {
+            if let Source::Raster(source) = &entry.source {
+                let pointer = (source.as_ptr(), source.len());
+                if !seen_raster.contains(&pointer) {
+                    seen_raster.push(pointer);
+                    stats.retained_source_bytes += source.len() as u64;
+                }
+            }
+        }
+        self.stats.retained_source_bytes = stats.retained_source_bytes;
+    }
+
+    pub fn prepare(
+        &mut self,
+        ctx: &RenderContext<'_>,
+        geometry: Arc<VectorGeometry>,
+        width: u32,
+        height: u32,
+    ) -> Result<Arc<PreparedVector>, VectorGpuError> {
+        let bytes = dimensions(ctx, width, height, 1024, "vector")?;
+        self.tick = self.tick.wrapping_add(1);
+        let source = Source::Vector(geometry.clone());
+        if let Some(prepared) = self.find(&source, width, height) {
+            return Ok(prepared);
+        }
+        validate_geometry(&geometry)?;
+        self.reserve_texture(false, bytes)?;
+        let geometry_index = self.prepare_geometry(ctx, geometry.clone())?;
+        self.ensure_msaa(ctx, width, height);
+        let prepared = Arc::new(self.create_texture(ctx, width, height));
+        let view = prepared.texture.create_view(&Default::default());
+        ctx.queue().write_buffer(
+            &self.uniform,
+            0,
+            bytemuck::cast_slice(&[geometry.size.x, geometry.size.y, 0.0_f32, 0.0]),
+        );
+        let mut encoder = ctx
+            .device()
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("vector.prepare"),
+            });
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("vector.msaa.pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &self.msaa.as_ref().unwrap().view,
+                    depth_slice: None,
+                    resolve_target: Some(&view),
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Discard,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &self.uniform_group, &[]);
+            if !geometry.indices.is_empty() {
+                let buffers = &self.geometries[geometry_index];
+                pass.set_vertex_buffer(0, buffers.vertex_buffer.slice(..));
+                pass.set_index_buffer(buffers.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..geometry.indices.len() as u32, 0, 0..1);
+            }
+        }
+        ctx.queue().submit([encoder.finish()]);
+        self.stats.vector_preparations += 1;
+        self.stats.vector_bytes += bytes;
+        self.textures.push(TextureEntry {
+            source,
+            prepared: prepared.clone(),
+            used: self.tick,
+        });
+        self.refresh_source_stats();
+        Ok(prepared)
+    }
+
+    /// Explicit bounded raster comparison; bytes are straight sRGB RGBA8.
+    pub fn upload_raster(
+        &mut self,
+        ctx: &RenderContext<'_>,
+        pixels: Arc<[u8]>,
+        width: u32,
+        height: u32,
+    ) -> Result<Arc<PreparedVector>, VectorGpuError> {
+        let bytes = dimensions(ctx, width, height, 512, "raster")?;
+        if pixels.len() != bytes as usize {
+            return Err(VectorGpuError::RasterLength {
+                expected: bytes as usize,
+                actual: pixels.len(),
+            });
+        }
+        self.tick = self.tick.wrapping_add(1);
+        let source = Source::Raster(pixels.clone());
+        if let Some(prepared) = self.find(&source, width, height) {
+            return Ok(prepared);
+        }
+        self.reserve_texture(true, bytes)?;
+        let prepared = Arc::new(self.create_texture(ctx, width, height));
+        ctx.queue().write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &prepared.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 4),
+                rows_per_image: Some(height),
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.stats.raster_uploads += 1;
+        self.stats.raster_upload_bytes += bytes;
+        self.stats.raster_bytes += bytes;
+        self.textures.push(TextureEntry {
+            source,
+            prepared: prepared.clone(),
+            used: self.tick,
+        });
+        self.refresh_source_stats();
+        Ok(prepared)
+    }
+
+    fn find(&mut self, source: &Source, width: u32, height: u32) -> Option<Arc<PreparedVector>> {
+        let entry = self.textures.iter_mut().find(|entry| {
+            entry.source.same(source)
+                && entry.prepared.width == width
+                && entry.prepared.height == height
+        })?;
+        entry.used = self.tick;
+        self.stats.cache_hits += 1;
+        Some(entry.prepared.clone())
+    }
+
+    fn reserve_texture(&mut self, raster: bool, bytes: u64) -> Result<(), VectorGpuError> {
+        let limit = if raster { RASTER_LIMIT } else { VECTOR_LIMIT };
+        loop {
+            let used = if raster {
+                self.stats.raster_bytes
+            } else {
+                self.stats.vector_bytes
+            };
+            let count = self
+                .textures
+                .iter()
+                .filter(|entry| entry.source.raster() == raster)
+                .count();
+            if used + bytes <= limit && count < MAX_TEXTURE_ENTRIES {
+                return Ok(());
+            }
+            let oldest = self
+                .textures
+                .iter()
+                .enumerate()
+                .filter(|(_, entry)| {
+                    entry.source.raster() == raster && Arc::strong_count(&entry.prepared) == 1
+                })
+                .min_by_key(|(_, entry)| entry.used)
+                .map(|(index, _)| index);
+            let Some(index) = oldest else {
+                if count >= MAX_TEXTURE_ENTRIES {
+                    return Err(VectorGpuError::EntriesPinned {
+                        resource: if raster { "raster" } else { "vector resolve" },
+                        limit: MAX_TEXTURE_ENTRIES,
+                    });
+                }
+                return Err(VectorGpuError::BudgetExceeded {
+                    resource: if raster { "raster" } else { "vector resolve" },
+                    requested: used + bytes,
+                    limit,
+                });
+            };
+            self.remove_texture(index);
+        }
+    }
+
+    fn remove_texture(&mut self, index: usize) {
+        let entry = self.textures.swap_remove(index);
+        let bytes = u64::from(entry.prepared.width) * u64::from(entry.prepared.height) * 4;
+        if entry.source.raster() {
+            self.stats.raster_bytes -= bytes;
+        } else {
+            self.stats.vector_bytes -= bytes;
+        }
+        self.stats.evictions += 1;
+        self.refresh_source_stats();
+    }
+
+    fn prepare_geometry(
+        &mut self,
+        ctx: &RenderContext<'_>,
+        source: Arc<VectorGeometry>,
+    ) -> Result<usize, VectorGpuError> {
+        if let Some(index) = self
+            .geometries
+            .iter()
+            .position(|entry| Arc::ptr_eq(&entry.source, &source))
+        {
+            self.geometries[index].used = self.tick;
+            return Ok(index);
+        }
+        let bytes = (source.vertices.len() * 12 + source.indices.len() * 4) as u64;
+        if bytes > GEOMETRY_LIMIT {
+            return Err(VectorGpuError::BudgetExceeded {
+                resource: "vector geometry",
+                requested: bytes,
+                limit: GEOMETRY_LIMIT,
+            });
+        }
+        while self.stats.geometry_bytes + bytes > GEOMETRY_LIMIT
+            || self.geometries.len() >= MAX_GEOMETRY_ENTRIES
+        {
+            let index = self
+                .geometries
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, entry)| entry.used)
+                .map(|(index, _)| index)
+                .unwrap();
+            self.stats.geometry_bytes -= self.geometries.swap_remove(index).bytes;
+            self.stats.evictions += 1;
+        }
+        let vertices: Vec<_> = source
+            .vertices
+            .iter()
+            .map(|vertex| CompactVertex {
+                position: [vertex.position.x, vertex.position.y],
+                color: vertex.color.to_rgba(),
+            })
+            .collect();
+        let vertex_buffer = ctx
+            .device()
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("vector.compact.vertices"),
+                contents: bytemuck::cast_slice(&vertices),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+        let index_buffer = ctx
+            .device()
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("vector.indices"),
+                contents: bytemuck::cast_slice(&source.indices),
+                usage: wgpu::BufferUsages::INDEX,
+            });
+        self.stats.geometry_bytes += bytes;
+        self.stats.geometry_uploads += 1;
+        self.stats.geometry_upload_bytes += bytes;
+        self.geometries.push(GeometryEntry {
+            source,
+            vertex_buffer,
+            index_buffer,
+            bytes,
+            used: self.tick,
+        });
+        Ok(self.geometries.len() - 1)
+    }
+
+    fn create_texture(&self, ctx: &RenderContext<'_>, width: u32, height: u32) -> PreparedVector {
+        let texture = ctx.device().create_texture(&texture_descriptor(
+            "vector.prepared",
+            width,
+            height,
+            1,
+            wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::COPY_SRC,
+        ));
+        let view = texture.create_view(&Default::default());
+        let bind_group = ctx.device().create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("vector.prepared.group"),
+            layout: &self.image_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+            ],
+        });
+        PreparedVector {
+            bind_group,
+            width,
+            height,
+            texture,
+        }
+    }
+
+    fn ensure_msaa(&mut self, ctx: &RenderContext<'_>, width: u32, height: u32) {
+        if self
+            .msaa
+            .as_ref()
+            .is_some_and(|target| target.width == width && target.height == height)
+        {
+            return;
+        }
+        let texture = ctx.device().create_texture(&texture_descriptor(
+            "vector.msaa.scratch",
+            width,
+            height,
+            4,
+            wgpu::TextureUsages::RENDER_ATTACHMENT,
+        ));
+        let view = texture.create_view(&Default::default());
+        self.msaa = Some(MsaaTarget {
+            _texture: texture,
+            view,
+            width,
+            height,
+        });
+        self.stats.msaa_allocations += 1;
+        self.stats.msaa_bytes = u64::from(width) * u64::from(height) * 16;
+    }
+
+    /// Explicit scene teardown/idle purge. Pinned frame textures remain valid and
+    /// counted. Normal frame preparation uses LRU and should retain hot entries.
+    pub fn clear_unused(&mut self) {
+        let mut index = 0;
+        while index < self.textures.len() {
+            if Arc::strong_count(&self.textures[index].prepared) == 1 {
+                self.remove_texture(index);
+            } else {
+                index += 1;
+            }
+        }
+        self.geometries.clear();
+        self.stats.geometry_bytes = 0;
+        self.msaa = None;
+        self.stats.msaa_bytes = 0;
+        self.refresh_source_stats();
+    }
+}
+
+fn dimensions(
+    ctx: &RenderContext<'_>,
+    width: u32,
+    height: u32,
+    max_edge: u32,
+    kind: &'static str,
+) -> Result<u64, VectorGpuError> {
+    let max_edge = max_edge.min(ctx.device().limits().max_texture_dimension_2d);
+    if width == 0 || height == 0 || width > max_edge || height > max_edge {
+        return Err(VectorGpuError::InvalidDimensions {
+            kind,
+            width,
+            height,
+            max_edge,
+        });
+    }
+    Ok(u64::from(width) * u64::from(height) * 4)
+}
+fn validate_geometry(geometry: &VectorGeometry) -> Result<(), VectorGpuError> {
+    if !geometry.size.x.is_finite()
+        || !geometry.size.y.is_finite()
+        || geometry.size.x <= 0.0
+        || geometry.size.y <= 0.0
+    {
+        return Err(VectorGpuError::InvalidGeometry(
+            "source dimensions must be finite and positive",
+        ));
+    }
+    if geometry.vertices.len() > MAX_VERTICES || geometry.indices.len() > MAX_INDICES {
+        return Err(VectorGpuError::InvalidGeometry(
+            "vertex/index budget exceeded",
+        ));
+    }
+    if !geometry.indices.len().is_multiple_of(3) {
+        return Err(VectorGpuError::InvalidGeometry(
+            "indices must describe triangles",
+        ));
+    }
+    if geometry
+        .vertices
+        .iter()
+        .any(|vertex| !vertex.position.x.is_finite() || !vertex.position.y.is_finite())
+        || geometry
+            .indices
+            .iter()
+            .any(|&index| index as usize >= geometry.vertices.len())
+    {
+        return Err(VectorGpuError::InvalidGeometry(
+            "non-finite vertex or out-of-range index",
+        ));
+    }
+    Ok(())
+}
+fn texture_descriptor(
+    label: &str,
+    width: u32,
+    height: u32,
+    sample_count: u32,
+    usage: wgpu::TextureUsages,
+) -> wgpu::TextureDescriptor<'_> {
+    wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count,
+        dimension: wgpu::TextureDimension::D2,
+        format: FORMAT,
+        usage,
+        view_formats: &[],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cell_graphics::svg::VectorVertex;
+    use math::{Color32, Vec2, linear_f32_from_gamma_u8};
+
+    fn triangle() -> Arc<VectorGeometry> {
+        Arc::new(VectorGeometry {
+            vertices: [Vec2::ZERO, Vec2::new(16.0, 0.0), Vec2::new(0.0, 16.0)]
+                .map(|position| VectorVertex {
+                    position,
+                    color: Color32::from_rgba_unmultiplied(128, 64, 32, 128),
+                })
+                .into(),
+            indices: vec![0, 1, 2].into(),
+            size: Vec2::splat(16.0),
+        })
+    }
+
+    #[test]
+    fn compact_layout_and_geometry_validation_bound_uploads() {
+        assert_eq!(std::mem::size_of::<CompactVertex>(), 12);
+        let mut geometry = Arc::try_unwrap(triangle()).ok().unwrap();
+        assert!(validate_geometry(&geometry).is_ok());
+        geometry.indices[0] = 3;
+        assert!(validate_geometry(&geometry).is_err());
+        geometry.indices[0] = 0;
+        geometry.vertices[0].position.x = f32::NAN;
+        assert!(validate_geometry(&geometry).is_err());
+        geometry.vertices[0].position.x = 0.0;
+        geometry.size.y = 0.0;
+        assert!(validate_geometry(&geometry).is_err());
+    }
+
+    fn offscreen_context() -> RenderContext<'static> {
+        pollster::block_on(async {
+            let instance = Arc::new(wgpu::Instance::new(
+                wgpu::InstanceDescriptor::new_without_display_handle(),
+            ));
+            let adapter = instance
+                .request_adapter(&wgpu::RequestAdapterOptions::default())
+                .await
+                .expect("offscreen vector test requires a GPU adapter");
+            let (device, queue) = adapter
+                .request_device(&wgpu::DeviceDescriptor {
+                    required_limits: wgpu::Limits::downlevel_defaults()
+                        .using_resolution(adapter.limits()),
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+            RenderContext::new(instance, Arc::new(device), Arc::new(queue), None, None)
+        })
+    }
+
+    fn backend(ctx: &RenderContext<'_>) -> VectorRenderer {
+        let layout = ctx
+            .device()
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: None,
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                ],
+            });
+        let sampler = ctx
+            .device()
+            .create_sampler(&wgpu::SamplerDescriptor::default());
+        VectorRenderer::new(ctx, &layout, &sampler)
+    }
+
+    fn readback(ctx: &RenderContext<'_>, image: &PreparedVector) -> Vec<[u8; 4]> {
+        let stride = (image.width * 4).div_ceil(256) * 256;
+        let buffer = ctx.device().create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: u64::from(stride) * u64::from(image.height),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = ctx.device().create_command_encoder(&Default::default());
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &image.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(stride),
+                    rows_per_image: Some(image.height),
+                },
+            },
+            wgpu::Extent3d {
+                width: image.width,
+                height: image.height,
+                depth_or_array_layers: 1,
+            },
+        );
+        ctx.queue().submit([encoder.finish()]);
+        let (send, receive) = std::sync::mpsc::channel();
+        buffer
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                send.send(result).unwrap();
+            });
+        ctx.device()
+            .poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(std::time::Duration::from_secs(10)),
+            })
+            .unwrap();
+        receive
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap()
+            .unwrap();
+        let data = buffer.slice(..).get_mapped_range();
+        let pixels = data
+            .chunks_exact(stride as usize)
+            .flat_map(|row| {
+                row[..image.width as usize * 4]
+                    .chunks_exact(4)
+                    .map(|pixel| <[u8; 4]>::try_from(pixel).unwrap())
+            })
+            .collect();
+        drop(data);
+        buffer.unmap();
+        pixels
+    }
+
+    /// Explicit GPU/readback gate; no window or browser required.
+    #[test]
+    #[ignore = "requires a native GPU adapter; run with --ignored"]
+    fn vector_offscreen_msaa_color_cache_and_limits() {
+        let ctx = offscreen_context();
+        let mut renderer = backend(&ctx);
+        let source = triangle();
+        let cold_start = std::time::Instant::now();
+        let prepared = renderer.prepare(&ctx, source.clone(), 16, 16).unwrap();
+        let cold_prepare = cold_start.elapsed();
+        let pixels = readback(&ctx, &prepared);
+        let interior = pixels[2 * 16 + 2];
+        assert!((i16::from(interior[3]) - 128).abs() <= 1, "{interior:?}");
+        for channel in 0..3 {
+            let authored = [128, 64, 32][channel];
+            let expected = linear_f32_from_gamma_u8(authored) * (128.0 / 255.0);
+            let actual = linear_f32_from_gamma_u8(interior[channel]);
+            assert!(
+                (actual - expected).abs() < 0.004,
+                "premultiplied linear mismatch {interior:?}"
+            );
+        }
+        assert_eq!(pixels[15 * 16 + 15], [0; 4]);
+        assert!(
+            pixels.iter().any(|pixel| pixel[3] > 0 && pixel[3] < 128),
+            "4x MSAA must provide fractional coverage"
+        );
+        let previous = renderer.stats();
+        let repeated = renderer.prepare(&ctx, source.clone(), 16, 16).unwrap();
+        assert!(Arc::ptr_eq(&prepared, &repeated));
+        assert_eq!(
+            renderer.stats().geometry_upload_bytes,
+            previous.geometry_upload_bytes
+        );
+        assert_eq!(
+            renderer.stats().vector_preparations,
+            previous.vector_preparations
+        );
+        let hot_start = std::time::Instant::now();
+        for _ in 0..1000 {
+            let cached = renderer.prepare(&ctx, source.clone(), 16, 16).unwrap();
+            assert!(Arc::ptr_eq(&prepared, &cached));
+        }
+        let hot_thousand = hot_start.elapsed();
+        assert_eq!(
+            renderer.stats().geometry_upload_bytes,
+            previous.geometry_upload_bytes
+        );
+        assert_eq!(
+            renderer.stats().vector_preparations,
+            previous.vector_preparations
+        );
+        eprintln!(
+            "vector GPU: compact_stride=12 cold_prepare_submit={cold_prepare:?} hot_1000={hot_thousand:?} geometry_upload_bytes={} (CPU timings; exclude GPU completion)",
+            previous.geometry_upload_bytes
+        );
+        let resized = renderer.prepare(&ctx, source.clone(), 32, 32).unwrap();
+        assert_eq!(
+            renderer.stats().geometry_uploads,
+            1,
+            "resize reuses compact source buffers"
+        );
+        let second = renderer.prepare(&ctx, triangle(), 32, 32).unwrap();
+        assert_eq!(
+            renderer.stats().msaa_allocations,
+            2,
+            "same dimensions reuse scratch target"
+        );
+        let square = Arc::new(VectorGeometry {
+            vertices: [
+                Vec2::ZERO,
+                Vec2::new(16.0, 0.0),
+                Vec2::splat(16.0),
+                Vec2::new(0.0, 16.0),
+            ]
+            .map(|position| VectorVertex {
+                position,
+                color: Color32::from_rgba_unmultiplied(128, 64, 32, 128),
+            })
+            .into(),
+            indices: vec![0, 1, 2, 0, 2, 3].into(),
+            size: Vec2::splat(16.0),
+        });
+        let square_image = renderer.prepare(&ctx, square, 16, 16).unwrap();
+        let square_pixels = readback(&ctx, &square_image);
+        assert!(
+            square_pixels
+                .iter()
+                .all(|pixel| pixel[3].abs_diff(128) <= 1),
+            "shared triangle edge must have neither transparent seams nor double alpha"
+        );
+        drop(square_image);
+        assert!(renderer.prepare(&ctx, source.clone(), 1025, 1).is_err());
+        assert!(
+            renderer
+                .upload_raster(&ctx, vec![0_u8; 4].into(), 512, 512)
+                .is_err()
+        );
+        let raster = renderer
+            .upload_raster(&ctx, vec![128_u8, 64, 32, 128].into(), 1, 1)
+            .unwrap();
+        assert_eq!(
+            readback(&ctx, &raster),
+            vec![[128, 64, 32, 128]],
+            "raster upload stays straight"
+        );
+        drop((prepared, repeated, resized, second, raster));
+        renderer.clear_unused();
+        assert_eq!(
+            renderer.stats().vector_bytes
+                + renderer.stats().raster_bytes
+                + renderer.stats().geometry_bytes
+                + renderer.stats().msaa_bytes,
+            0
+        );
+        let large1 = renderer.prepare(&ctx, source.clone(), 1024, 1024).unwrap();
+        let large2 = renderer.prepare(&ctx, triangle(), 1024, 1024).unwrap();
+        assert!(matches!(
+            renderer.prepare(&ctx, triangle(), 1024, 1024),
+            Err(VectorGpuError::BudgetExceeded { .. })
+        ));
+        renderer.clear_unused();
+        assert_eq!(
+            renderer.stats().vector_bytes,
+            VECTOR_LIMIT,
+            "live frame resources remain counted"
+        );
+        assert_eq!(readback(&ctx, &large1)[0][3], 128);
+        drop(large1);
+        let recovered = renderer.prepare(&ctx, triangle(), 1024, 1024).unwrap();
+        assert_eq!(renderer.stats().vector_bytes, VECTOR_LIMIT);
+        drop((large2, recovered));
+        renderer.clear_unused();
+        assert_eq!(renderer.stats().vector_bytes, 0);
+        let mut pinned = Vec::new();
+        for _ in 0..MAX_TEXTURE_ENTRIES {
+            pinned.push(renderer.prepare(&ctx, triangle(), 1, 1).unwrap());
+        }
+        assert!(matches!(
+            renderer.prepare(&ctx, triangle(), 1, 1),
+            Err(VectorGpuError::EntriesPinned { .. })
+        ));
+    }
+}

@@ -533,6 +533,62 @@ impl<'a> Renderer<'a> {
             .add_circle_with_clip(Circle::new(center, radius), 32, fill, stroke, clip);
     }
 
+    /// Consumes prepared source-coordinate geometry; parsing and tessellation happen before paint.
+    pub fn draw_vector(
+        &mut self,
+        geometry: &std::sync::Arc<cell_graphics::svg::VectorGeometry>,
+        rect: Rect,
+        tint: Color32,
+    ) {
+        self.draw_vector_rotated(geometry, rect, tint, 0.0);
+    }
+    pub fn draw_vector_rotated(
+        &mut self,
+        geometry: &std::sync::Arc<cell_graphics::svg::VectorGeometry>,
+        rect: Rect,
+        tint: Color32,
+        radians: f32,
+    ) {
+        self.builder.add_prepared_image(
+            cell_graphics::paint_image::PaintImage::Vector(geometry.clone()),
+            rect,
+            tint,
+            self.clip_stack.last().copied(),
+            radians,
+        );
+    }
+    pub fn draw_raster(
+        &mut self,
+        pixels: &std::sync::Arc<[u8]>,
+        width: u32,
+        height: u32,
+        rect: Rect,
+        tint: Color32,
+    ) {
+        self.draw_raster_rotated(pixels, width, height, rect, tint, 0.0);
+    }
+    pub fn draw_raster_rotated(
+        &mut self,
+        pixels: &std::sync::Arc<[u8]>,
+        width: u32,
+        height: u32,
+        rect: Rect,
+        tint: Color32,
+        radians: f32,
+    ) {
+        self.builder.add_prepared_image(
+            cell_graphics::paint_image::PaintImage::Raster {
+                pixels: pixels.clone(),
+                width,
+                height,
+            },
+            rect,
+            tint,
+            self.clip_stack.last().copied(),
+            radians,
+        );
+    }
+
     pub fn draw_svg_icon(
         &mut self,
         icon: &SvgIcon,

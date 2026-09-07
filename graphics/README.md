@@ -1,28 +1,55 @@
 # cell_graphics
 
-CPU 二维绘制数据与构建算法；不拥有 Widget、GPU、图标注册和项目事务。
-依赖 math 的向量、颜色、形状、路径与几何。三维 Mesh 不属于本包。
+CPU 二维绘制数据、SVG 规范化和有界三角化。依赖 math，不拥有 Widget、GPU、图标注册或项目事务。
+三维 Mesh 和三维资源格式不属于本包。
 
-## 当前入口
+## 正式入口
 
-- `paint`：UiMesh、UiMeshBuilder、紧邻的几何构建、GlyphQuad、TextureMapping 和保序绘制区段。
-- `legacy::svg_icon`：从 math 迁入的旧 path SVG 兼容实现，能力保持原样。
-- `export`：UiMesh 的 OBJ 调试输出，随类型迁移固有实现。
-
-源代码从 math 机械迁移；类型布局、checkpoint 回滚、glyph/geometry 顺序不变。
-旧 SVG 兼容接口只支持受限 path，不能据此宣称一般 SVG 的凹形、孔洞、变换支持。
-通用 SVG 新后端的实施边界见[计划](../docs/development/canvas-svg-implementation-plan.md)。
+- `paint`：UiMesh、Builder、GlyphQuad、TextureMapping 和保序绘制区段。原 math 实现整体迁入。
+- `svg::SvgDocument`：从字节严格校验并规范化一次，提供光栅与矢量两种输出，不暴露后端类型。
+- `svg::VectorGeometry`：源坐标网格，12 字节顶点（位置与 RGBA8）、u32 索引；不带图集 UV 或 GPU 句柄。
+- `vector_cache::VectorCache`：按文档身份、颜色模式和缩放档位共享网格，平移与主题不进入 key。
+- `paint_image::PaintImage`：帧持有共享几何或显式光栅对照；绘制时仅追加四顶点占位，GPU 在原顺序合成。
+- `legacy::svg_icon`：旧 path SVG 兼容实现。现有直接 SVG 控件继续沿用其受限能力；新消费者使用 SvgDocument。
+- `export`：UiMesh 的 OBJ 调试导出。EUI Widget 快照与 glTF 诊断导出仍归 EUI。
 
 ```rust
-use cell_graphics::UiMeshBuilder;
-use math::{Color32, Rect, Vec2};
-let mut builder = UiMeshBuilder::new();
-builder.add_rect(Rect::from_min_max(Vec2::ZERO, Vec2::new(16.0, 16.0)), Some(Color32::white()), None);
-let mesh = builder.finish();
-assert_eq!(mesh.indices.len(), 6);
+use std::sync::Arc;
+use cell_graphics::{svg::SvgDocument, vector_cache::VectorCache};
+let doc = Arc::new(SvgDocument::parse(
+    br#"<svg viewBox="0 0 24 24"><path d="M2 2H22V22H2Z"/></svg>"#, 65536)?);
+let mut cache = VectorCache::default();
+let geometry = cache.prepare(&doc, 2.0, false)?; // 每源坐标单位对应 2 个物理像素
+assert!(!geometry.indices.is_empty());
+# Ok::<(), cell_graphics::svg::SvgError>(())
 ```
 
-## 验证
+## SVG 能力与失败
+
+支持规范化形状/路径、组仿射变换、默认填充、纯色填充/描边、cap/join、复合路径孔洞、
+evenodd/nonzero、开放 fill 隐式闭合。描边先在局部构建轮廓再变换，保持非等比语义。
+半透明描边轮廓按整体填充，避免自交三角形重复叠加 alpha。
+
+矢量拒绝渐变、虚线和整体 opacity/blend/isolation；严格字节入口继续拒绝 text、use、
+CSS、clip/mask/filter、嵌入位图及外部引用。渐变可显式光栅对照，不自动降级。
+错误区分 Invalid、Unsupported、Budget；输出以完整 Result 返回，失败不发布半份网格。
+当前通用入口与图标共用严格准入，没有另一个更宽松的 Canvas profile。
+
+## 性能与资源预算
+
+- 规范化：每源 ≤1 MiB，深度64、节点4096、路径复杂度65536；源估算成本按字节数32倍、最低1 KiB。
+- 网格：≤65536顶点、196608索引，紧凑输出最多约1.5 MiB；总展平段4096、单 path 512、
+  段对检查131072、候选交叉2048，描边另限制分辨率/宽度/miter。
+- 几何误差：以缩放档位上界换算0.25物理像素；内部仿射变换使用保守最大放大量。
+- CPU 网格缓存：默认32 MiB、最多256项；仅淘汰未被帧引用的结果，在用结果仍计账；全部被占用时明确失败。
+- 缓存以 Weak 保留源身份，旧规范化树可释放，旧帧几何仍有效。GPU 预算由 render 独立维护。
+- 光栅：通用输出最长边4096且≤4M像素；图标调用方继续限制512。输出 straight sRGB RGBA8。
+
+预算不等于硬实时保证；三角化库临时工作内存、运行时间不能仅用输出字节数推断。
+首批实验页和蓝图每次只准备一个可见来源，无后台队列或通用多来源调度器。
+
+## 验证与设计
 
 `cargo test --locked -p cell_graphics`；共享路径另执行 wasm32 检查。
-迁移保留所有原有单元测试，公共 SVG/UiMesh 集成测试从 math 随入口一起迁入。
+测试覆盖 SVG 语义、恶意复杂度、缓存旧帧、帧追加/分离/回滚引用。
+[实施计划](../docs/development/canvas-svg-implementation-plan.md)、[ADR-0026](../docs/adr/0026-cpu-graphics.md)。

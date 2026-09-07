@@ -6,6 +6,7 @@
 mod icon_lab;
 mod native;
 mod ui;
+mod vector_lab;
 
 pub use crate::ui::UiShowcase;
 use eui_winit::{WindowSpec, run_app};

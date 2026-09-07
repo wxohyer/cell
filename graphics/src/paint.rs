@@ -191,6 +191,8 @@ pub struct TextureMapping {
 #[derive(Clone, Debug, Default)]
 /// UI 组合出来的网格数据集合。
 pub struct UiMesh {
+    /// Shared CPU sources; quad vertices index this local frame table.
+    pub paint_images: Vec<crate::paint_image::PaintImage>,
     /// 存储所有参与绘制的顶点。
     pub vertices: Vec<Vertex>,
     /// 索引缓冲，用来定义三角形拓扑。
@@ -209,6 +211,7 @@ pub struct UiMesh {
 
 #[derive(Clone, Copy, Debug)]
 pub struct UiMeshCheckpoint {
+    paint_images: usize,
     vertices: usize,
     indices: usize,
     glyphs: usize,
@@ -234,6 +237,7 @@ impl UiMesh {
 
     pub fn checkpoint(&self) -> UiMeshCheckpoint {
         UiMeshCheckpoint {
+            paint_images: self.paint_images.len(),
             vertices: self.vertices.len(),
             indices: self.indices.len(),
             glyphs: self.glyphs.len(),
@@ -244,6 +248,7 @@ impl UiMesh {
     }
 
     pub fn truncate(&mut self, checkpoint: UiMeshCheckpoint) {
+        self.paint_images.truncate(checkpoint.paint_images);
         self.vertices.truncate(checkpoint.vertices);
         self.indices.truncate(checkpoint.indices);
         self.glyphs.truncate(checkpoint.glyphs);
@@ -274,7 +279,19 @@ impl UiMesh {
         self.font_mapping = self.font_mapping.or(mesh.font_mapping);
         self.image_mapping = self.image_mapping.or(mesh.image_mapping);
         let base = self.vertices.len() as u32;
-        self.vertices.extend_from_slice(&mesh.vertices);
+        let image_base = self.paint_images.len();
+        self.paint_images.extend_from_slice(&mesh.paint_images);
+        if image_base == 0 || mesh.paint_images.is_empty() {
+            self.vertices.extend_from_slice(&mesh.vertices);
+        } else {
+            self.vertices.extend(mesh.vertices.iter().map(|v| {
+                let mut v = *v;
+                if crate::paint_image::prepared_image_mode(v.mode) {
+                    v.data[0] += image_base as f32;
+                }
+                v
+            }));
+        }
         let index_offset = self.indices.len() as u32;
         let glyph_offset = self.glyphs.len() as u32;
         self.indices
@@ -306,6 +323,29 @@ impl UiMesh {
                 );
             }
         }
+    }
+
+    /// Keeps only referenced sources and rewrites frame-local indices after a capture/split.
+    pub fn compact_paint_images(&mut self) {
+        if self.paint_images.is_empty() {
+            return;
+        }
+        let mut remap = vec![None; self.paint_images.len()];
+        let mut kept = Vec::new();
+        for vertex in &mut self.vertices {
+            if crate::paint_image::prepared_image_mode(vertex.mode) {
+                let old = vertex.data[0] as usize;
+                if let Some(slot) = remap.get_mut(old) {
+                    let new = *slot.get_or_insert_with(|| {
+                        let index = kept.len();
+                        kept.push(self.paint_images[old].clone());
+                        index
+                    });
+                    vertex.data[0] = new as f32;
+                }
+            }
+        }
+        self.paint_images = kept;
     }
 
     fn push_vertex(&mut self, vertex: Vertex) -> u32 {
@@ -734,7 +774,8 @@ impl UiMeshBuilder {
         }
         self.mesh.draw_ranges = retained_draw_ranges;
 
-        UiMesh {
+        let mut result = UiMesh {
+            paint_images: self.mesh.paint_images.clone(),
             vertices,
             indices,
             glyphs,
@@ -742,7 +783,63 @@ impl UiMeshBuilder {
             draw_ranges: split_draw_ranges,
             font_mapping: self.mesh.font_mapping,
             image_mapping: self.mesh.image_mapping,
+        };
+        self.mesh.compact_paint_images();
+        result.compact_paint_images();
+        result
+    }
+
+    pub fn add_prepared_image(
+        &mut self,
+        image: crate::paint_image::PaintImage,
+        rect: Rect,
+        color: Color32,
+        clip: Option<Rect>,
+        radians: f32,
+    ) {
+        if self.mesh.paint_images.len() >= 4096
+            || !radians.is_finite()
+            || !rect.min.x.is_finite()
+            || !rect.min.y.is_finite()
+            || !rect.max.x.is_finite()
+            || !rect.max.y.is_finite()
+            || !rect.width().is_finite()
+            || !rect.height().is_finite()
+            || rect.width() <= 0.0
+            || rect.height() <= 0.0
+        {
+            return;
         }
+        let mode = match &image {
+            crate::paint_image::PaintImage::Vector(_) => crate::paint_image::VECTOR_IMAGE_MODE,
+            _ => crate::paint_image::RASTER_IMAGE_MODE,
+        };
+        let image_index = self.mesh.paint_images.len() as f32;
+        self.mesh.paint_images.push(image);
+        let center = (rect.min + rect.max) * 0.5;
+        let (sin, cos) = radians.sin_cos();
+        let base = self.mesh.vertices.len() as u32;
+        for (point, uv) in [
+            (rect.min, Vec2::ZERO),
+            (Vec2::new(rect.max.x, rect.min.y), Vec2::new(1.0, 0.0)),
+            (rect.max, Vec2::new(1.0, 1.0)),
+            (Vec2::new(rect.min.x, rect.max.y), Vec2::new(0.0, 1.0)),
+        ] {
+            let p = point - center;
+            let position = center + Vec2::new(p.x * cos - p.y * sin, p.x * sin + p.y * cos);
+            self.mesh.vertices.push(
+                Vertex::new(position, color)
+                    .with_uv(uv)
+                    .with_mode(mode)
+                    .with_clip(clip)
+                    .with_data([image_index, 0.0, 0.0, 0.0]),
+            );
+        }
+        let start = self.mesh.indices.len();
+        self.mesh
+            .indices
+            .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+        self.mesh.record_range(UiPrimitiveKind::Fill, start);
     }
 
     pub fn append_mesh(&mut self, mesh: &UiMesh) {

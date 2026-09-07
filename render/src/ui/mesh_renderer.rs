@@ -1,8 +1,10 @@
+use super::vector::{PreparedVector, VectorGpuStats, VectorRenderer};
 use bytemuck::{Pod, Zeroable};
+use cell_graphics::paint_image::{PaintImage, prepared_image_mode};
 use cell_graphics::{UiDrawKind, UiMesh, UiPrimitiveKind, UiPrimitiveRange, Vertex};
 use eui::{SharedFontAtlas, SharedImageAtlas, TextureDirtyRegion, TextureVersion};
 use math::{Color32, Vec2, gamma_from_linear, linear_f32_from_gamma_u8};
-use std::ops::Range;
+use std::{collections::HashMap, ops::Range, sync::Arc};
 use wgpu::{
     BindGroup, BindGroupLayout, Buffer, Color, CommandEncoderDescriptor, CurrentSurfaceTexture,
     IndexFormat, PolygonMode, RenderPassColorAttachment, RenderPassDescriptor, Texture,
@@ -156,6 +158,8 @@ fn surface_encoded_clear_color(color: Color, encode_srgb: bool) -> Color {
 /// measurements and do not imply that every submitted triangle was visible.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct UiRenderStats {
+    /// Cumulative preparation counters and current residency; separate from UI draw calls.
+    pub vector: super::vector::VectorGpuStats,
     pub draw_calls: u64,
     /// Ordered CPU paint ranges compiled into the GPU batch.
     pub paint_ranges: u64,
@@ -177,6 +181,9 @@ pub enum UiDebugMode {
 }
 
 pub struct UiMeshRenderer {
+    vectors: Option<VectorRenderer>,
+    draw_images: Vec<Option<Arc<PreparedVector>>>,
+    vector_errors: Vec<String>,
     pipeline_main: wgpu::RenderPipeline,
     pipeline_wireframe: wgpu::RenderPipeline,
     pipeline_wireframe_overlay: wgpu::RenderPipeline,
@@ -612,7 +619,11 @@ impl UiMeshRenderer {
             .map(|config| (config.width, config.height))
             .unwrap_or((1, 1));
 
+        let vectors = None;
         let mut renderer = Self {
+            vectors,
+            draw_images: Vec::new(),
+            vector_errors: Vec::new(),
             pipeline_main,
             pipeline_wireframe,
             pipeline_wireframe_overlay,
@@ -863,6 +874,11 @@ impl UiMeshRenderer {
 
     pub fn upload_mesh(&mut self, ctx: &RenderContext, mesh: &UiMesh) {
         if mesh.vertices.is_empty() && mesh.indices.is_empty() && mesh.glyphs.is_empty() {
+            self.draw_images.clear();
+            self.vector_errors.clear();
+            if let Some(vectors) = &mut self.vectors {
+                vectors.clear_unused();
+            }
             self.num_vertices = 0;
             self.num_indices = 0;
             self.primitive_ranges.clear();
@@ -896,14 +912,154 @@ impl UiMeshRenderer {
         );
 
         self.primitive_ranges = compiled.primitive_ranges;
-        self.draw_ranges = (!indices.is_empty())
-            .then_some(0..indices.len() as u32)
-            .into_iter()
-            .collect();
+        self.prepare_image_batches(ctx, mesh, &vertices, &indices);
         self.paint_range_count = compiled.paint_range_count;
         self.mesh_upload_bytes = vertex_upload_bytes.saturating_add(index_upload_bytes);
         self.num_vertices = vertices.len() as u32;
         self.num_indices = indices.len() as u32;
+    }
+
+    pub fn vector_stats(&self) -> VectorGpuStats {
+        self.vectors
+            .as_ref()
+            .map_or_else(VectorGpuStats::default, VectorRenderer::stats)
+    }
+    pub fn vector_errors(&self) -> &[String] {
+        &self.vector_errors
+    }
+
+    fn prepare_image_batches(
+        &mut self,
+        ctx: &RenderContext,
+        mesh: &UiMesh,
+        vertices: &[GpuVertex],
+        indices: &[u32],
+    ) {
+        self.draw_images.clear();
+        self.draw_ranges.clear();
+        self.vector_errors.clear();
+        if mesh.paint_images.is_empty() {
+            if !indices.is_empty() {
+                self.draw_ranges.push(0..indices.len() as u32);
+                self.draw_images.push(None);
+            }
+            if let Some(vectors) = &mut self.vectors {
+                vectors.clear_unused();
+            }
+            return;
+        }
+        if self.vectors.is_none() {
+            self.vectors = Some(VectorRenderer::new(
+                ctx,
+                &self.image_layout,
+                &self.image_sampler,
+            ));
+        }
+        let scale = ctx.surface_config().map_or(1.0, |c| {
+            (c.width as f32 / self.viewport.0 as f32).max(c.height as f32 / self.viewport.1 as f32)
+        });
+        let mut prepared: HashMap<(u8, usize, u32, u32), Option<Arc<PreparedVector>>> =
+            HashMap::new();
+        for (triangle, face) in indices.chunks_exact(3).enumerate() {
+            let vertex = &vertices[face[0] as usize];
+            let mut image = None;
+            if prepared_image_mode(vertex.mode) {
+                let image_index = vertex.data[0] as usize;
+                let a = &vertices[face[0] as usize];
+                let b = &vertices[face[1] as usize];
+                let c = &vertices[face[2] as usize];
+                let uv1 = Vec2::new(b.uv[0] - a.uv[0], b.uv[1] - a.uv[1]);
+                let uv2 = Vec2::new(c.uv[0] - a.uv[0], c.uv[1] - a.uv[1]);
+                let p1 = Vec2::new(b.position[0] - a.position[0], b.position[1] - a.position[1]);
+                let p2 = Vec2::new(c.position[0] - a.position[0], c.position[1] - a.position[1]);
+                let det = uv1.x * uv2.y - uv1.y * uv2.x;
+                if !det.is_finite() || det.abs() < 1e-6 {
+                    continue;
+                }
+                let width = (((p1 * uv2.y - p2 * uv1.y) / det).length() * scale - 0.001)
+                    .ceil()
+                    .max(1.0) as u32;
+                let height = (((p2 * uv1.x - p1 * uv2.x) / det).length() * scale - 0.001)
+                    .ceil()
+                    .max(1.0) as u32;
+                let key = match mesh.paint_images.get(image_index) {
+                    Some(PaintImage::Vector(source)) => {
+                        (1, Arc::as_ptr(source) as usize, width, height)
+                    }
+                    Some(PaintImage::Raster {
+                        pixels,
+                        width,
+                        height,
+                    }) => (
+                        2,
+                        Arc::as_ptr(pixels) as *const u8 as usize,
+                        *width,
+                        *height,
+                    ),
+                    None => (0, image_index, width, height),
+                };
+                image = prepared
+                    .entry(key)
+                    .or_insert_with(|| {
+                        let result = match mesh.paint_images.get(image_index) {
+                            Some(PaintImage::Vector(geometry)) => self
+                                .vectors
+                                .as_mut()
+                                .unwrap()
+                                .prepare(ctx, geometry.clone(), width, height),
+                            Some(PaintImage::Raster {
+                                pixels,
+                                width,
+                                height,
+                            }) => self.vectors.as_mut().unwrap().upload_raster(
+                                ctx,
+                                pixels.clone(),
+                                *width,
+                                *height,
+                            ),
+                            None => {
+                                if self.vector_errors.len() < 16 {
+                                    self.vector_errors
+                                        .push("invalid frame image reference".into());
+                                }
+                                return None;
+                            }
+                        };
+                        match result {
+                            Ok(image) => Some(image),
+                            Err(error) => {
+                                if self.vector_errors.len() < 16 {
+                                    self.vector_errors.push(error.to_string());
+                                }
+                                None
+                            }
+                        }
+                    })
+                    .clone();
+                // Failure is diagnosed, not sampled from an unrelated atlas.
+                if image.is_none() {
+                    continue;
+                }
+            }
+            let start = (triangle * 3) as u32;
+            let same = self
+                .draw_images
+                .last()
+                .is_some_and(|old| match (old, &image) {
+                    (None, None) => true,
+                    (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                    _ => false,
+                });
+            if same && self.draw_ranges.last().is_some_and(|r| r.end == start) {
+                self.draw_ranges.last_mut().unwrap().end += 3;
+            } else {
+                self.draw_ranges.push(start..start + 3);
+                self.draw_images.push(image);
+            }
+        }
+        for error in &self.vector_errors {
+            log::warn!("vector preparation: {error}");
+        }
     }
 
     /// Resets counters which describe data transferred during one host frame.
@@ -917,7 +1073,7 @@ impl UiMeshRenderer {
     /// Call this only after a successful render. `includes_grid` must match the
     /// render entry point used for that frame.
     pub fn current_frame_stats(&self, includes_grid: bool) -> UiRenderStats {
-        ui_render_stats(UiRenderPlanStats {
+        let mut stats = ui_render_stats(UiRenderPlanStats {
             mode: self.debug_mode,
             wireframe_supported: self.wireframe_supported,
             includes_grid,
@@ -929,7 +1085,9 @@ impl UiMeshRenderer {
             paint_range_count: self.paint_range_count,
             mesh_upload_bytes: self.mesh_upload_bytes,
             atlas_upload_bytes: self.atlas_upload_bytes,
-        })
+        });
+        stats.vector = self.vector_stats();
+        stats
     }
 
     pub fn render_to_surface(
@@ -1041,7 +1199,14 @@ impl UiMeshRenderer {
             pass.set_bind_group(2, &self.image_bind_group, &[]);
             pass.set_vertex_buffer(0, vertex.slice(..));
             pass.set_index_buffer(index.slice(..), IndexFormat::Uint32);
-            for range in &self.draw_ranges {
+            for (range, image) in self.draw_ranges.iter().zip(&self.draw_images) {
+                pass.set_bind_group(
+                    2,
+                    image
+                        .as_ref()
+                        .map_or(&self.image_bind_group, |i| &i.bind_group),
+                    &[],
+                );
                 pass.draw_indexed(range.clone(), 0, 0..1);
             }
         }
@@ -1293,6 +1458,7 @@ fn ui_render_stats(plan: UiRenderPlanStats<'_>) -> UiRenderStats {
     }
 
     UiRenderStats {
+        vector: Default::default(),
         draw_calls,
         paint_ranges: plan.paint_range_count as u64,
         batches: if plan.buffers_ready && plan.indices > 0 {

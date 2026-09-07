@@ -82,3 +82,22 @@ cargo bench -p render --bench ui_offscreen
 
 灯光颜色导入通过 `StandardMaterial::from_light_color(LightColor)` 接收 XYZ、色度或色温；
 外部 GLDF 等格式由上层适配，不为一个颜色类型把网络客户端/归档解析库引入渲染核心。
+
+## 可缩放 SVG 的局部抗锯齿
+
+`ui::vector::VectorRenderer` 消费 graphics 的共享源坐标网格；首次使用才创建管线，普通 UI
+保持原路径。紧凑 GPU 顶点12字节，同源几何在不同尺寸复用顶点/索引上传。每个准备尺寸
+使用局部4x MSAA，再在原 UI 绘制位置合成；不会改全屏采样数或把矢量批次移到文字后面。
+
+MSAA resolve 是线性预乘颜色，经 sRGB 纹理存储；UI 合成时还原 straight RGB 后应用 tint，
+避免重复乘 alpha。显式光栅对照使用预乘双线性过滤，透明像素 RGB 不污染边缘。
+
+预算分别为：矢量 resolve 8 MiB、光栅对照4 MiB、GPU几何4 MiB、单份MSAA暂存最多16 MiB；
+矢量目标最长边1024、光栅512，纹理各16项、几何64项。旧帧持有 `Arc<PreparedVector>`，
+在用纹理不会被淘汰或漏计；预算满时返回明确错误，原有资源仍可用。驱动 staging 和在途
+释放不包含在上述逻辑驻留统计中。`clear_unused` 用于清理，常规活动帧使用 LRU。
+
+`UiMeshRenderer::vector_errors` 提供本次准备诊断，`vector_stats` 和 `UiRenderStats.vector`
+提供累计准备/上传、当前驻留及 CPU 来源保活字节。计数不是 GPU 完成耗时；正常 UI draw
+calls 不包括准备阶段的离屏 pass。GPU颜色与顺序回归见 `render/tests/vector_composition.rs`；
+后端资源/像素回读测试为 `vector_offscreen_msaa_color_cache_and_limits`（显式 ignored GPU测试）。

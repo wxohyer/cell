@@ -127,11 +127,11 @@ MemoryStorage 的同路径行为则保留文件，跨后端契约不一致。
 ### C06 · P1 · SVG/Path 曲线细分对极端数值不能收敛
 
 [path.rs](../../math/src/path.rs) 152–165、181–200 行细分没有有限数检查、最大深度、
-顶点预算或无进展退出条件。[svg_icon.rs](../../math/src/io/svg_icon.rs) 393 行附近
+顶点预算或无进展退出条件。[svg_icon.rs](../../graphics/src/legacy/svg_icon.rs) 393 行附近
 直接把 f64 坐标转为 f32；合法文本数字可能超出 f32 范围。
 
 EUI 声明式入口见 [builder.rs](../../eui/src/declarative/builder.rs) 1268–1271 行，
-绘制调用见 [uimesh.rs](../../math/src/uimesh.rs) 1174 行。
+绘制调用见 [uimesh.rs](../../graphics/src/paint.rs) 1174 行。
 
 **复现：** 极大 SVG 坐标被成功解析为 infinity；contours 在 100ms watchdog 到期后被终止。
 普通坐标对照立即完成；全部有限的 f32::MAX 控制点也会因中间算术溢出而进入相同路径。
@@ -530,3 +530,5 @@ OpenAI 的 Astra 指南明确建议审计 AGENTS.md/skill 指令冲突，并明�
 下一轮仍值得单独安排：Web 多 Tab/锁与恢复竞态、真实断电恢复、数据库旧格式迁移、
 大工程写入/打开性能、全部导入格式和着色器、主平台 GUI/IME/菜单、依赖安全数据库。
 这些是明确的未覆盖项，不削弱已复现问题，也不应被误写成已经验收。
+
+源码位置更新：上述旧 math SVG/UI Mesh 入口已在 G1 迁至 cell_graphics；历史结论仍对应文首基线。

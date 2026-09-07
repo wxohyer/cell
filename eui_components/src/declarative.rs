@@ -1,9 +1,10 @@
+use cell_graphics::SvgIcon;
 use eui::{
     BindingProperty, DeclarativeError, IconRef, UiAction, UiActionKind, UiActionValue, UiElement,
     UiValue, Widget, WidgetBindingAdapter, WidgetChildPolicy, WidgetDescriptor,
     WidgetFactoryRegistry,
 };
-use math::{Color32, SvgIcon};
+use math::Color32;
 use std::sync::Arc;
 
 use crate::{

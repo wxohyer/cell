@@ -79,3 +79,10 @@ SVG 解析与光栅化复用 resvg，关闭默认字体、系统字体和外部�
 
 当前图标依赖不承担 `math` 的通用 SVG、UI Mesh 或三维 Mesh 迁移。详见
 [图标资源 ADR](../adr/0025-icon-resources.md)。
+
+## 二维绘制依赖理由
+
+`cell_graphics → math` 使用基础几何、颜色与路径。`eui`、`eui_components` 和 `render`
+直接使用迁出的二维绘制与兼容 SVG 类型；应用/Console 的 UiMesh 消费方也改为直接引用。
+math 不重导出 graphics，不存在反向依赖。G1 保留旧行为，SVG 语义与矢量后端分批实现。
+迁移决策见 [ADR-0026](../adr/0026-cpu-graphics.md)。

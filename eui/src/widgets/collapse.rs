@@ -2,7 +2,8 @@
 
 use std::{error::Error, fmt, sync::Arc};
 
-use math::{Color32, CornerRadii, Rect, SvgIcon, SvgIconOptions, Vec2};
+use cell_graphics::{SvgIcon, SvgIconOptions};
+use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
 use crate::{
@@ -1138,7 +1139,7 @@ mod tests {
     use super::*;
     use crate::widgets::{Label, Panel, PointerState, UiInput, UiScene};
     use crate::{font::FontAtlas, renderer::Renderer};
-    use math::UiPrimitiveKind;
+    use cell_graphics::UiPrimitiveKind;
 
     fn item(key: &str, expanded: bool) -> CollapseItem {
         let mut item = CollapseItem::new(key, format!("Panel {key}"), Label::new("content"));

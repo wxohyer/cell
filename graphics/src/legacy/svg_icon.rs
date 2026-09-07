@@ -3,12 +3,12 @@ use std::str::FromStr;
 
 use quick_xml::events::Event;
 use quick_xml::{Reader, XmlVersion};
-use svgtypes::{PathParser, PathSegment};
+use svgtypes_legacy::{PathParser, PathSegment};
 
-use crate::color::Color32;
-use crate::core::Vec2;
-use crate::path::{Path, PathBuilder};
-use crate::stroke::LineCap;
+use math::color::Color32;
+use math::core::Vec2;
+use math::path::{Path, PathBuilder};
+use math::stroke::LineCap;
 
 #[derive(Clone, Debug)]
 pub struct SvgIcon {
@@ -20,7 +20,7 @@ impl SvgIcon {
     pub fn parse(source: &str) -> Result<Self, SvgIconError> {
         if source.len() > 1_048_576 {
             return Err(SvgIconError::Geometry(
-                crate::path::PathError::BudgetExceeded,
+                math::path::PathError::BudgetExceeded,
             ));
         }
         let mut reader = Reader::from_str(source);
@@ -143,11 +143,11 @@ pub struct SvgStroke {
 pub enum SvgIconError {
     Xml(quick_xml::Error),
     ParseFloat(std::num::ParseFloatError),
-    Hex(crate::color::HexColorError),
-    Path(svgtypes::Error),
+    Hex(math::color::HexColorError),
+    Path(svgtypes_legacy::Error),
     MissingViewBox,
     InvalidViewBox,
-    Geometry(crate::path::PathError),
+    Geometry(math::path::PathError),
 }
 
 impl fmt::Display for SvgIconError {
@@ -174,14 +174,14 @@ impl From<std::num::ParseFloatError> for SvgIconError {
     }
 }
 
-impl From<crate::color::HexColorError> for SvgIconError {
-    fn from(value: crate::color::HexColorError) -> Self {
+impl From<math::color::HexColorError> for SvgIconError {
+    fn from(value: math::color::HexColorError) -> Self {
         Self::Hex(value)
     }
 }
 
-impl From<svgtypes::Error> for SvgIconError {
-    fn from(value: svgtypes::Error) -> Self {
+impl From<svgtypes_legacy::Error> for SvgIconError {
+    fn from(value: svgtypes_legacy::Error) -> Self {
         Self::Path(value)
     }
 }
@@ -447,10 +447,10 @@ fn parse_svg_path(data: &str) -> Result<Path, SvgIconError> {
                 };
                 if [rx, ry, x_axis_rotation, x, y]
                     .iter()
-                    .any(|v| !v.is_finite() || v.abs() > crate::path::MAX_PATH_COORDINATE as f64)
+                    .any(|v| !v.is_finite() || v.abs() > math::path::MAX_PATH_COORDINATE as f64)
                 {
                     return Err(SvgIconError::Geometry(
-                        crate::path::PathError::InvalidCoordinate,
+                        math::path::PathError::InvalidCoordinate,
                     ));
                 }
                 let arcs = arc_to_cubic_beziers(

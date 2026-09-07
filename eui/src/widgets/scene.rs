@@ -10,8 +10,9 @@ use std::{
     sync::Arc,
 };
 
+use cell_graphics::{UiMesh, UiMeshCheckpoint};
 use input::UiModifiers;
-use math::{Rect, UiMesh, UiMeshCheckpoint, Vec2};
+use math::{Rect, Vec2};
 use web_time::{Duration, Instant};
 
 use super::action::UiAction;
@@ -1344,7 +1345,7 @@ fn append_overlay_layer(base: &mut UiMesh, layer: UiMesh, _bounds: &[Rect]) {
     if layer.is_empty() {
         return;
     }
-    let mut compositor = math::UiMeshBuilder::new();
+    let mut compositor = cell_graphics::UiMeshBuilder::new();
     compositor.append_mesh(base);
     compositor.append_mesh(&layer);
     *base = compositor.finish();

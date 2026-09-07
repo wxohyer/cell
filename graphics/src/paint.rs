@@ -2,13 +2,13 @@ use std::f32::consts::PI;
 #[cfg(test)]
 use std::path::Path as StdPath;
 
-use crate::color::color32::Color32;
-use crate::core::Vec2;
-use crate::io::svg_icon::{SvgIcon, SvgIconError};
-use crate::path::Path;
-use crate::path::PathError;
-use crate::shape2d::{Circle, Ellipse, Rect, RoundedRect};
-use crate::stroke::{LineCap, Stroke, StrokeKind};
+use crate::legacy::svg_icon::{SvgIcon, SvgIconError};
+use math::color::color32::Color32;
+use math::core::Vec2;
+use math::path::Path;
+use math::path::PathError;
+use math::shape2d::{Circle, Ellipse, Rect, RoundedRect};
+use math::stroke::{LineCap, Stroke, StrokeKind};
 
 const STROKE_FEATHER: f32 = 1.0;
 
@@ -476,7 +476,7 @@ impl UiMeshBuilder {
                 self.mesh.truncate(checkpoint);
                 return Err(SvgIconError::Geometry(error));
             }
-            if self.mesh.vertices.len() - checkpoint.vertices > crate::path::MAX_PATH_POINTS {
+            if self.mesh.vertices.len() - checkpoint.vertices > math::path::MAX_PATH_POINTS {
                 self.mesh.truncate(checkpoint);
                 return Err(SvgIconError::Geometry(PathError::BudgetExceeded));
             }
@@ -1181,7 +1181,7 @@ impl UiMeshBuilder {
         clip: Option<Rect>,
     ) -> Result<&mut Self, PathError> {
         if stroke.is_some_and(|s| {
-            !s.width.is_finite() || s.width.abs() > crate::path::MAX_PATH_COORDINATE
+            !s.width.is_finite() || s.width.abs() > math::path::MAX_PATH_COORDINATE
         }) || clip.is_some_and(|r| {
             !r.min.x.is_finite()
                 || !r.min.y.is_finite()
@@ -1216,7 +1216,7 @@ impl UiMeshBuilder {
         if !stroke.is_visible() {
             return Ok(self);
         }
-        let path = crate::path::PathBuilder::new()
+        let path = math::path::PathBuilder::new()
             .move_to(start)
             .quadratic_to(ctrl, end)
             .build();
@@ -1234,7 +1234,7 @@ impl UiMeshBuilder {
         if !stroke.is_visible() {
             return Ok(self);
         }
-        let path = crate::path::PathBuilder::new()
+        let path = math::path::PathBuilder::new()
             .move_to(start)
             .cubic_to(ctrl0, ctrl1, end)
             .build();
@@ -1791,7 +1791,7 @@ mod tests {
         assert_eq!(builder.mesh.vertices.len(), before.vertices.len());
         assert_eq!(builder.mesh.indices, before.indices);
         assert_eq!(builder.mesh.draw_ranges, before.draw_ranges);
-        let invalid = crate::PathBuilder::new()
+        let invalid = math::PathBuilder::new()
             .move_to(Vec2::new(f32::NAN, 0.0))
             .build();
         assert!(
@@ -2084,7 +2084,7 @@ mod tests {
 
     #[test]
     fn path_with_bezier_generates_geometry() {
-        let path = crate::path::PathBuilder::new()
+        let path = math::path::PathBuilder::new()
             .move_to(Vec2::new(0.0, 0.0))
             .quadratic_to(Vec2::new(0.5, 1.0), Vec2::new(1.0, 0.0))
             .close()
@@ -2231,7 +2231,7 @@ mod tests {
 
     #[test]
     fn bezier_path_fill_and_stroke_to_obj() {
-        let path = crate::path::PathBuilder::new()
+        let path = math::path::PathBuilder::new()
             .move_to(Vec2::new(-120.0, 0.0))
             .cubic_to(
                 Vec2::new(-60.0, 140.0),
@@ -2384,7 +2384,7 @@ mod tests {
             pts
         }
 
-        let mut builder = crate::path::PathBuilder::new();
+        let mut builder = math::path::PathBuilder::new();
         builder = builder.move_to(Vec2::new(-150.0, -80.0));
         builder = builder.line_to(Vec2::new(-30.0, -40.0));
 

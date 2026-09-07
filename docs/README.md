@@ -54,6 +54,8 @@
 - [项目会话与 Explorer 实施计划](development/project-session-explorer-implementation-plan.md)
 - [图标资源管理首期实施与验收方案](development/icon-resource-management-plan.md)
 - [图标资源管理实际验证记录](development/icon-resource-management-validation.md)
+- [图标产品接入与原生/Web 验收](development/icon-resource-management-followup.md)
+- [可缩放 SVG 与二维图形下一阶段实施方案（提案）](development/canvas-svg-implementation-plan.md)
 - [图标、二维图形与三维资源总体路线（后续参考）](development/icon-and-graphics-implementation-plan.md)
 - [文档维护规则](development/documentation-guide.md)
 

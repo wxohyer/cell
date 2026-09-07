@@ -10,6 +10,7 @@ members = [
     "input",
     "db",
     "math",
+    "graphics",
     "render",
     "blueprint",
     "editor",
@@ -44,6 +45,8 @@ members = [
 resolver = "3"
 
 [workspace.dependencies]
+cell_graphics = { path = "graphics" }
+svgtypes-legacy = { package = "svgtypes", version = "0.13" }
 cell_icons = { path = "icons" }
 resvg = { version = "=0.45.1", default-features = false }
 svgtypes = "0.15.3"

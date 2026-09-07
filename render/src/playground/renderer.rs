@@ -1,8 +1,8 @@
 use std::path::Path;
 
 use bytemuck::bytes_of;
+use cell_graphics::UiMesh;
 use eui::{SharedFontAtlas, SharedImageAtlas};
-use math::UiMesh;
 use wgpu::util::DeviceExt;
 
 use crate::scene::light::SceneLights;

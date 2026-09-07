@@ -6,6 +6,7 @@ description = "Desktop EUI validation frontend for Cell Console"
 readme = "README.md"
 
 [dependencies]
+cell_graphics = { workspace = true }
 anyhow = { workspace = true }
 cell_console = { workspace = true }
 cell_core = { workspace = true }

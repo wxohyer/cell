@@ -7,6 +7,10 @@
 本文保留总体路线供后续评审；下面的 P0/I1–I5/D0–D6 不代表当前待执行清单，
 尤其不能先进行 math Mesh 整体迁移或并行启动三维实现。
 
+图标首期及产品接入的当前结果见[验收记录](icon-resource-management-followup.md)。
+接续二维工作已单独细化为[可缩放 SVG 下一阶段方案](canvas-svg-implementation-plan.md)，
+状态仍为提案；下面的历史阶段表不能替代该方案的具体范围和退出条件。
+
 依据：[源码审计与验证](../history/icon-and-graphics-audit-2026-09-07.md)、
 [图标与二维图形目标](../architecture/icon-and-graphics-system.md)、
 [三维中间格式、场景与蓝图目标](../architecture/three-d-asset-system.md)。

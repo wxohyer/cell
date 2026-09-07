@@ -2,10 +2,8 @@
 //!
 //! 控件只向这里提交矩形、路径、文字和图片等绘制命令，最终统一生成 `UiMesh`。
 
-use math::{
-    Circle, Color32, CornerRadii, GlyphQuad, Rect, RoundedRect, Stroke, SvgIcon, SvgIconError,
-    SvgIconOptions, UiMesh, UiMeshBuilder, Vec2,
-};
+use cell_graphics::{GlyphQuad, SvgIcon, SvgIconError, SvgIconOptions, UiMesh, UiMeshBuilder};
+use math::{Circle, Color32, CornerRadii, Rect, RoundedRect, Stroke, Vec2};
 use std::collections::HashSet;
 use uuid::Uuid;
 

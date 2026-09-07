@@ -10,6 +10,7 @@ use cell_core::control::{
     Permission, Persistence, Principal, ValueConstraints, ValueKind, ValueSource, VariableSnapshot,
     VariableSpec, split_args,
 };
+use cell_graphics::UiMesh;
 use eui::widgets::UiPropertyValue;
 use eui::{
     Inspector, InspectorCategory, InspectorProperty, InspectorValue, Modal, Panel, SizeBox,
@@ -20,7 +21,7 @@ use eui_components::{CommandInput, CommandSuggestion};
 use eui_components::{LogEntry, LogKind, LogView, StatOverlay, StatSnapshot};
 use eui_winit::{EuiApplication, FrameOutput, HostFrameStats, UiDebugMode};
 use input::{InputConfig, InputFrame};
-use math::{UiMesh, Vec2};
+use math::Vec2;
 
 use crate::stats::StatController;
 use crate::workspace::{WorkspaceIds, build_workspace};

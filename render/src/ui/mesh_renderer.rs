@@ -1,9 +1,7 @@
 use bytemuck::{Pod, Zeroable};
+use cell_graphics::{UiDrawKind, UiMesh, UiPrimitiveKind, UiPrimitiveRange, Vertex};
 use eui::{SharedFontAtlas, SharedImageAtlas, TextureDirtyRegion, TextureVersion};
-use math::{
-    Color32, UiDrawKind, UiMesh, UiPrimitiveKind, UiPrimitiveRange, Vec2, Vertex,
-    gamma_from_linear, linear_f32_from_gamma_u8,
-};
+use math::{Color32, Vec2, gamma_from_linear, linear_f32_from_gamma_u8};
 use std::ops::Range;
 use wgpu::{
     BindGroup, BindGroupLayout, Buffer, Color, CommandEncoderDescriptor, CurrentSurfaceTexture,
@@ -1406,7 +1404,8 @@ mod tests {
         UiRenderPlanStats, buffer_capacity, compile_ui_mesh, surface_encoded_clear_color,
         ui_render_stats,
     };
-    use math::{Color32, GlyphQuad, Rect, UiMeshBuilder, Vec2, Vertex, linear_f32_from_gamma_u8};
+    use cell_graphics::{GlyphQuad, UiMeshBuilder, Vertex};
+    use math::{Color32, Rect, Vec2, linear_f32_from_gamma_u8};
     use wgpu::Color;
 
     #[test]

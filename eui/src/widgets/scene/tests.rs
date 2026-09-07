@@ -20,7 +20,7 @@ use uuid::Uuid;
 
 #[test]
 fn overlay_composition_preserves_geometry_and_text_paint_order() {
-    use math::{GlyphQuad, UiDrawKind, UiMeshBuilder};
+    use cell_graphics::{GlyphQuad, UiDrawKind, UiMeshBuilder};
 
     let glyph = |x| GlyphQuad {
         min: Vec2::new(x, 12.0),
@@ -1047,7 +1047,7 @@ fn open_dropdown_overlay_blocks_hover_dropdown_below_it() {
         .draw_ranges()
         .iter()
         .position(|range| {
-            range.kind == math::UiDrawKind::Glyph
+            range.kind == cell_graphics::UiDrawKind::Glyph
                 && (red_glyph as u32) >= range.start
                 && (red_glyph as u32) < range.start + range.count
         })
@@ -1055,7 +1055,7 @@ fn open_dropdown_overlay_blocks_hover_dropdown_below_it() {
     assert!(
         initial.draw_ranges()[red_paint + 1..]
             .iter()
-            .any(|range| range.kind == math::UiDrawKind::Geometry),
+            .any(|range| range.kind == cell_graphics::UiDrawKind::Geometry),
         "popup geometry must paint after the lower label"
     );
 

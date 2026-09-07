@@ -2,7 +2,8 @@
 
 use std::{cell::Cell, sync::Arc};
 
-use math::{Color32, CornerRadii, Rect, SvgIcon, SvgIconOptions, Vec2};
+use cell_graphics::{SvgIcon, SvgIconOptions};
+use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
 use super::{

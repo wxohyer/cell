@@ -1,5 +1,6 @@
+use cell_graphics::UiMesh;
 use eui::*;
-use math::{Color32, Rect, UiMesh, Vec2};
+use math::{Color32, Rect, Vec2};
 use std::any::Any;
 
 const SIZE: Vec2 = Vec2::new(600.0, 300.0);

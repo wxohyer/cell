@@ -5,11 +5,9 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use cell_graphics::{GlyphQuad, UiMesh, UiMeshBuilder, Vertex};
 use image::{ImageBuffer, ImageFormat, Rgba};
-use math::{
-    Color32, GlyphQuad, UiMesh, UiMeshBuilder, Vec2, Vertex, gamma_u8_from_linear_f32,
-    linear_f32_from_gamma_u8,
-};
+use math::{Color32, Vec2, gamma_u8_from_linear_f32, linear_f32_from_gamma_u8};
 use serde_json::{Value, json};
 use uuid::Uuid;
 

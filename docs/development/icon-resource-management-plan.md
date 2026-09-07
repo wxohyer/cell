@@ -50,7 +50,7 @@
 | 当前源码事实 | 首期处理 |
 | --- | --- |
 | [Icon](../../eui/src/widgets/icon.rs) 的symbol/image/svg与content分别存储；set_image(None)可在image已为None时切换content却不标dirty | 合并内容状态，按完整source变化判断失效，覆盖清空和跨类型切换 |
-| [旧SvgIcon解析](../../math/src/io/svg_icon.rs)只提取path，不能完整保留现有circle/rect等资源 | 新链从完整源SVG光栅化，旧画布API暂不搬迁 |
+| [旧SvgIcon解析](../../graphics/src/legacy/svg_icon.rs)只提取path，不能完整保留现有circle/rect等资源 | 新链从完整源SVG光栅化，旧画布API暂不搬迁 |
 | [Tree](../../eui/src/widgets/tree.rs)生成行时仅保留叶子node.icon | Chevron独立，父节点也保留资源图标并调整命中区域 |
 | [TabPage](../../eui/src/widgets/tab.rs)没有页面图标字段 | 增加可选IconRef，随页面移动与Workbench映射完整传递 |
 | [图集](../../eui/src/image.rs)插入与扩容缺少本方案需要的预算/边缘契约；[Renderer](../../eui/src/renderer.rs)只读借用图集 | 增加受检插入，在渲染前统一准备资源，保留既有上传版本机制 |
@@ -406,3 +406,5 @@ EUI相关构建前执行LFS环境检查；字体未实体化记录环境错误�
 
 本方案已进入代码实施与验证阶段。最终执行结果应以独立验收记录为准；
 计划中的关闭条件与实测结果分别保留，未执行的平台/视觉检查不得写成已通过。
+
+源码位置更新：上述旧 math SVG/UI Mesh 入口已在 G1 迁至 cell_graphics；历史结论仍对应文首基线。

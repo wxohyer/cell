@@ -7,6 +7,11 @@
 本文的 `cell_graphics` 抽取、画布矢量和三维结构属于长期目标，不能作为首期前置任务；
 阶段顺序与首期接口以新的实施方案为准。
 
+图标产品接入现已完成一批原生/Web 验证，见[交付记录](../development/icon-resource-management-followup.md)。
+下一阶段的二维范围、迁移映射与验收已细化为
+[可缩放 SVG 实施方案](../development/canvas-svg-implementation-plan.md)，目前仍为提案；
+本次不自动启动三维迁移或完整复杂 SVG 支持。
+
 本方案整理图标分类、注册、规格、位图与 SVG 双路径渲染，以及 `math` 中 SVG、UI Mesh、
 3D Mesh 的职责调整。三维部分已按补充需求扩展为
 [统一三维资源、场景与运行体系](three-d-asset-system.md)，不再仅抽取模型库。

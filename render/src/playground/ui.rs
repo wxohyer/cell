@@ -1,6 +1,6 @@
 use bytemuck::{Pod, Zeroable};
+use cell_graphics::UiMesh;
 use eui::{SharedFontAtlas, SharedImageAtlas, TextureVersion};
-use math::UiMesh;
 use wgpu::util::DeviceExt;
 
 use crate::ui::mesh_renderer::{GpuVertex, compile_ui_mesh};

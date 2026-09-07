@@ -9,7 +9,8 @@ use std::{
     sync::Arc,
 };
 
-use math::{Color32, CornerRadii, Stroke, SvgIcon, SvgIconOptions, Vec2};
+use cell_graphics::{SvgIcon, SvgIconOptions};
+use math::{Color32, CornerRadii, Stroke, Vec2};
 
 use crate::{
     FontFamilyList, Frame, FrameBrush, FrameRole, IconRef, IconSize, ImageHandle, Margin,

@@ -19,7 +19,7 @@ fn resources() -> SharedIconResources {
         .unwrap();
     IconResourceContext::shared(r)
 }
-fn image_vertices(mesh: &math::UiMesh) -> usize {
+fn image_vertices(mesh: &cell_graphics::UiMesh) -> usize {
     mesh.vertices.iter().filter(|v| v.mode == 5.0).count()
 }
 

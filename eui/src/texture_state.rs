@@ -17,8 +17,8 @@ pub struct TextureVersion {
 }
 
 impl TextureVersion {
-    pub fn mapping(self) -> math::TextureMapping {
-        math::TextureMapping {
+    pub fn mapping(self) -> cell_graphics::TextureMapping {
+        cell_graphics::TextureMapping {
             identity: self.identity.as_u128(),
             content_epoch: self.content_epoch,
             dimensions: self.dimensions,

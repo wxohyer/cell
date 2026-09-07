@@ -6,6 +6,7 @@ description = "Application-facing composite widgets built on Cell EUI"
 readme = "README.md"
 
 [dependencies]
+cell_graphics = { workspace = true }
 eui = { path = "../eui" }
 math = { path = "../math" }
 serde = { workspace = true }

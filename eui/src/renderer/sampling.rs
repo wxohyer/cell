@@ -10,7 +10,7 @@ pub enum StaleMeshError {
     ImageAtlas,
 }
 
-fn compatible(mapping: math::TextureMapping, current: Option<TextureVersion>) -> bool {
+fn compatible(mapping: cell_graphics::TextureMapping, current: Option<TextureVersion>) -> bool {
     current.is_some_and(|current| {
         mapping.identity == current.identity.as_u128()
             && mapping.content_epoch == current.content_epoch
@@ -53,7 +53,7 @@ fn scale(uv: Vec2, x: f32, y: f32) -> Vec2 {
     Vec2::new(uv.x * x, uv.y * y)
 }
 
-fn image_vertex(vertex: &math::Vertex) -> bool {
+fn image_vertex(vertex: &cell_graphics::Vertex) -> bool {
     matches!(
         vertex.mode,
         IMAGE_MODE | SDF_FILL_MODE | SDF_STROKE_MODE | SDF_GLOW_MODE

@@ -1280,7 +1280,7 @@ mod tests {
         let mesh = renderer.into_mesh();
         assert_eq!(
             mesh.primitive_ranges().last().map(|range| range.kind),
-            Some(math::UiPrimitiveKind::Stroke),
+            Some(cell_graphics::UiPrimitiveKind::Stroke),
             "the unified outer border must be the final mesh primitive"
         );
         assert!(

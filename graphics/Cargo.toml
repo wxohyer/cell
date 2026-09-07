@@ -1,0 +1,9 @@
+[package]
+name = "cell_graphics"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+math = { path = "../math" }
+quick-xml = { workspace = true }
+svgtypes-legacy = { workspace = true }

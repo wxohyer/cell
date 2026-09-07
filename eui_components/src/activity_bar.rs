@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use cell_graphics::{SvgIcon, SvgIconOptions};
 use eui::{
     EventContext, EventState, IconRef, IconRequestCollector, OverlayDescriptor,
     OverlayDismissPolicy, OverlayDismissReason, OverlayKind, OverlayPointerPolicy, PointerButton,
@@ -7,7 +8,7 @@ use eui::{
     UiEvent, UiEventKind, UiEventPhase, UiSelectionKey, Widget, WidgetId, WidgetInvalidation,
     WidgetSemantics, WidgetUpdate,
 };
-use math::{Color32, CornerRadii, Rect, SvgIcon, SvgIconOptions, Vec2};
+use math::{Color32, CornerRadii, Rect, Vec2};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 

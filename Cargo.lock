@@ -500,6 +500,7 @@ dependencies = [
  "anyhow",
  "blueprint",
  "cell_core",
+ "cell_graphics",
  "cell_icons",
  "console_error_panic_hook",
  "console_log",
@@ -599,6 +600,7 @@ dependencies = [
  "anyhow",
  "cell_console",
  "cell_core",
+ "cell_graphics",
  "eui",
  "eui_components",
  "eui_winit",
@@ -606,6 +608,15 @@ dependencies = [
  "input",
  "math",
  "uuid",
+]
+
+[[package]]
+name = "cell_graphics"
+version = "0.1.0"
+dependencies = [
+ "math",
+ "quick-xml",
+ "svgtypes 0.13.0",
 ]
 
 [[package]]
@@ -1392,6 +1403,7 @@ name = "eui"
 version = "0.1.0"
 dependencies = [
  "animation",
+ "cell_graphics",
  "cell_icons",
  "chrono",
  "criterion",
@@ -1413,6 +1425,7 @@ dependencies = [
 name = "eui_components"
 version = "0.1.0"
 dependencies = [
+ "cell_graphics",
  "criterion",
  "eui",
  "math",
@@ -2567,9 +2580,7 @@ version = "0.1.0"
 dependencies = [
  "clipper2",
  "color-hex",
- "quick-xml",
  "serde_json",
- "svgtypes 0.13.0",
 ]
 
 [[package]]
@@ -3549,6 +3560,7 @@ dependencies = [
  "anyhow",
  "bytemuck",
  "cell_core",
+ "cell_graphics",
  "criterion",
  "eui",
  "flume",
@@ -4635,6 +4647,7 @@ dependencies = [
  "anyhow",
  "cell_console",
  "cell_core",
+ "cell_graphics",
  "cell_icons",
  "console_error_panic_hook",
  "criterion",

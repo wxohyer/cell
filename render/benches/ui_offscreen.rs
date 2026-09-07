@@ -1,7 +1,8 @@
 use std::{sync::Arc, time::Duration};
 
+use cell_graphics::{UiMesh, UiMeshBuilder};
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
-use math::{Color32, Rect, UiMesh, UiMeshBuilder, Vec2};
+use math::{Color32, Rect, Vec2};
 use render::{RenderContext, UiMeshRenderer};
 use wgpu::{
     Color, DeviceDescriptor, InstanceDescriptor, RequestAdapterOptions, TextureFormat,

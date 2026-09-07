@@ -3,7 +3,8 @@ use std::fs;
 use std::io;
 use std::path::Path as StdPath;
 
-use crate::{Vec2, uimesh::UiMesh};
+use crate::UiMesh;
+use math::Vec2;
 
 impl UiMesh {
     /// Export mesh geometry as an OBJ string (Z set to 0.0).
@@ -66,7 +67,8 @@ impl UiMesh {
 
 #[cfg(test)]
 mod tests {
-    use crate::{Color32, GlyphQuad, UiMesh, Vec2};
+    use crate::{GlyphQuad, UiMesh};
+    use math::{Color32, Vec2};
 
     #[test]
     fn obj_export_matches_render_topology_for_glyph_quads() {

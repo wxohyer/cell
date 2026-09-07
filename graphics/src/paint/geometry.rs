@@ -6,10 +6,10 @@
 
 use std::f32::consts::PI;
 
-use crate::color::Color32;
-use crate::core::Vec2;
-use crate::path::{Path, PathBuilder, PathCommand};
-use crate::shape2d::Rect;
+use math::color::Color32;
+use math::core::Vec2;
+use math::path::{Path, PathBuilder, PathCommand};
+use math::shape2d::Rect;
 
 use super::{UiMesh, Vertex};
 

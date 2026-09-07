@@ -2,7 +2,8 @@
 
 use std::cell::{Cell, RefCell};
 
-use math::{Rect, UiMesh, Vec2};
+use cell_graphics::UiMesh;
+use math::{Rect, Vec2};
 use uuid::Uuid;
 
 use crate::renderer::Renderer;

@@ -1,6 +1,7 @@
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use blueprint::{ExecutionContext, Executor, FlowExecution, FlowStatus, ScreenMessage};
+use cell_graphics::UiMesh;
 use editor::{
     BlueprintEditor, BlueprintNode, CompiledBlueprint, NodeCategory, NodeId, NodeProperty,
     NodeTemplate, PinDirection, PinType, PrintStringColor, RunState,
@@ -11,7 +12,7 @@ use eui::{
     SharedFontAtlas, SharedImageAtlas, StrokeStyle, TextEditState, UiTextureAtlas, Widget,
 };
 use input::{InputFrame, UiInputEventKind, UiInputKey, UiPointerButton};
-use math::{Color32, Rect, UiMesh, Vec2};
+use math::{Color32, Rect, Vec2};
 use render::{UiGridState, UiGridStyle};
 
 use crate::{

@@ -8,6 +8,7 @@ name = "cell_blueprint_lib"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+cell_graphics = { workspace = true }
 cell_icons = { workspace = true, features = ["builtin"] }
 cell_core = { workspace = true }
 anyhow = { workspace = true }

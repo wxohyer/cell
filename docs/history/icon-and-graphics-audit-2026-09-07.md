@@ -26,7 +26,7 @@
 | 发现 | 源码证据 | 影响与建议 |
 | --- | --- | --- |
 | 已有 Glyph/Image/SVG 三种内容 | [icon.rs](../../eui/src/widgets/icon.rs)，16 行起 | 复用现有 UI 能力，统一来源和状态，不必重写整个 UI |
-| 默认 SVG 强制 fill | icon.rs 328–338；[uimesh.rs](../../math/src/uimesh.rs) 450 | 源多色被覆盖；fill=none 闭合路径可能被新增填充；区分 Symbolic 与 Original |
+| 默认 SVG 强制 fill | icon.rs 328–338；[uimesh.rs](../../graphics/src/paint.rs) 450 | 源多色被覆盖；fill=none 闭合路径可能被新增填充；区分 Symbolic 与 Original |
 | 内容变化漏置 dirty | icon.rs 138–150 | 当前态 SVG、image=None 时调用 set_image(None) 会改成 Glyph，但不标脏；单一枚举更新 |
 | 绘制错误被忽略 | icon.rs 338 | `let _ = draw_svg_icon` 丢弃失败；统一带资源身份的诊断和 fallback |
 | Tree 父节点没有资源图标槽 | [tree.rs](../../eui/src/widgets/tree.rs) 694–698 | 非叶行把 node.icon 置 None；Chevron 与文件夹图标需分槽 |
@@ -42,7 +42,7 @@
 
 ## 3. SVG 能力与实测缺陷
 
-当前链路为 [SvgIcon::parse](../../math/src/io/svg_icon.rs) →
+当前链路为 [SvgIcon::parse](../../graphics/src/legacy/svg_icon.rs) →
 [Renderer::draw_svg_icon](../../eui/src/renderer.rs)（512 行）→ UiMeshBuilder。
 没有通用 SVG raster API；Cargo.lock 中出现 tiny-skia 等传递依赖不等于项目已集成此功能。
 
@@ -73,9 +73,9 @@
 | `M0 0 L10 0 L10 10 Z L20 20` | 最后线段从 (10,10) 开始 | close 后应回到子路径起点 |
 | `M0 0 C100 0 -100 0 1 0`，tolerance=.01 | 输出 x 为 [0,.125,1] | 丢掉回折曲线；仅看控制点到无限直线距离不足以判 flatness |
 
-相关位置：[svg_icon.rs](../../math/src/io/svg_icon.rs) 36–63、381–382、473、739–740；
+相关位置：[svg_icon.rs](../../graphics/src/legacy/svg_icon.rs) 36–63、381–382、473、739–740；
 [path.rs](../../math/src/path.rs) 178–187、264–267、312–319；
-[uimesh.rs](../../math/src/uimesh.rs) 1193–1204、1262–1279、1351–1353。
+[uimesh.rs](../../graphics/src/paint.rs) 1193–1204、1262–1279、1351–1353。
 probe 原程序和原输出保存在[证据文本](icon-and-graphics-audit-2026-09-07-evidence.txt)。
 
 普通 SVG fill 的 mode 直接输出颜色，UI 默认单采样，不能据现有 SDF quad 能力声称任意路径
@@ -139,3 +139,5 @@ Blueprint 同样存在前置差距：[NodeKind](../../blueprint/src/graph.rs) 10
 本次没有更改 Rust 源码或依赖，也没有开展完整 workspace 构建。
 文档检查结果在最终交付中报告；实施阶段应将关键临时 probe 转为维护中的回归，
 不能把历史证据文本当作自动门禁。
+
+源码位置更新：上述旧 math SVG/UI Mesh 入口已在 G1 迁至 cell_graphics；历史结论仍对应文首基线。

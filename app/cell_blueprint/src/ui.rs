@@ -39,6 +39,8 @@ enum DragState {
 }
 
 pub struct BlueprintUi {
+    vector_registry: cell_icons::IconRegistry,
+    vector_cache: cell_graphics::vector_cache::VectorCache,
     pub editor: BlueprintEditor,
     font_atlas: SharedFontAtlas,
     image_atlas: SharedImageAtlas,
@@ -69,7 +71,18 @@ impl BlueprintUi {
         let mut screen_messages = Message::new();
         screen_messages.set_max_count(8);
         screen_messages.set_top(18.0);
+        let mut vector_registry = cell_icons::IconRegistry::default();
+        let mut pack = cell_icons::builtin::pack().expect("built-in icon manifest");
+        // This application currently uses one canvas symbol. Do not normalize the whole UI catalog.
+        pack.icons
+            .retain(|icon| icon.key == cell_icons::builtin::editor::NODE);
+        pack.aliases.clear();
+        vector_registry
+            .register_pack(pack)
+            .expect("built-in node symbol");
         Self {
+            vector_registry,
+            vector_cache: cell_graphics::vector_cache::VectorCache::new(1024 * 1024),
             editor: BlueprintEditor::default(),
             font_atlas: Rc::new(RefCell::new(font)),
             image_atlas: UiTextureAtlas::default_shared(),
@@ -615,12 +628,56 @@ impl BlueprintUi {
         })
     }
 
+    fn prepare_node_icon(
+        &mut self,
+        viewport: Rect,
+    ) -> Option<std::sync::Arc<cell_graphics::svg::VectorGeometry>> {
+        let visible = self.editor.nodes.iter().any(|node| {
+            if node.template != NodeTemplate::BeginPlay {
+                return false;
+            }
+            let min = self
+                .editor
+                .view
+                .canvas_to_screen(node.position, viewport.min);
+            let max = min + node.size * self.editor.view.zoom;
+            max.x > viewport.min.x
+                && min.x < viewport.max.x
+                && max.y > viewport.min.y
+                && min.y < viewport.max.y
+        });
+        if !visible {
+            return None;
+        }
+        let result = self
+            .vector_registry
+            .vector_source(&cell_icons::builtin::editor::NODE)
+            .map_err(|e| e.to_string())
+            .and_then(|(doc, mode)| {
+                let (w, h) = doc.size();
+                let density =
+                    16.0 * self.editor.view.zoom * self.font_atlas.borrow().scale_factor()
+                        / w.max(h) as f32;
+                self.vector_cache
+                    .prepare(&doc, density, mode == cell_icons::ColorMode::Symbolic)
+                    .map_err(|e| e.to_string())
+            });
+        match result {
+            Ok(geometry) => Some(geometry),
+            Err(error) => {
+                self.status_message = format!("节点图形：{error}");
+                None
+            }
+        }
+    }
+
     pub fn build_mesh(&mut self, size: Vec2) -> UiMesh {
         self.sync_details_panel();
         let layout = EditorLayout::new(size);
         self.screen_messages.set_available_bounds(layout.canvas);
         self.details_panel
             .layout(layout.right_panel.min, layout.right_panel.size());
+        let node_icon = self.prepare_node_icon(layout.canvas);
         let mut font = self.font_atlas.borrow_mut();
         let images = self.image_atlas.borrow();
         let mut renderer = Renderer::new(&mut font, Some(&images));
@@ -659,6 +716,11 @@ impl BlueprintUi {
                 layout.canvas,
                 node,
                 self.editor.selected_node == Some(node.id),
+                if node.template == NodeTemplate::BeginPlay {
+                    node_icon.as_ref()
+                } else {
+                    None
+                },
             );
         }
         renderer.pop_clip();
@@ -2011,5 +2073,21 @@ mod tests {
 
         assert!(matches!(ui.editor.run_state, RunState::Completed(_)));
         assert_eq!(ui.screen_messages.items()[0].content(), "3");
+    }
+    #[test]
+    fn visible_node_vector_reuses_geometry_for_pan_and_skips_offscreen_work() {
+        let mut ui = BlueprintUi::new();
+        let layout = EditorLayout::new(Vec2::new(1280.0, 760.0));
+        let first = ui
+            .prepare_node_icon(layout.canvas)
+            .expect("visible BeginPlay");
+        let count = ui.vector_cache.stats().tessellations;
+        ui.editor.view.origin += Vec2::new(3.0, 2.0);
+        let second = ui.prepare_node_icon(layout.canvas).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&first, &second));
+        assert_eq!(ui.vector_cache.stats().tessellations, count);
+        ui.editor.view.origin += Vec2::splat(100000.0);
+        assert!(ui.prepare_node_icon(layout.canvas).is_none());
+        assert_eq!(ui.vector_cache.stats().tessellations, count);
     }
 }

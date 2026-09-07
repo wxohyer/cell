@@ -1,0 +1,7 @@
+[package]
+name = "cell-vector-spike"
+version = "0.0.0"
+edition = "2024"
+[dependencies]
+lyon_tessellation = "=1.0.16"
+lyon_path = "=1.0.16"

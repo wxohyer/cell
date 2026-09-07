@@ -1,0 +1,24 @@
+    Blocking waiting for file lock on build directory
+    Checking web-sys v0.3.105
+    Checking math v0.1.0 (/Volumes/App/Cell/math)
+    Checking animation v0.1.0 (/Volumes/App/Cell/animation)
+    Checking cell_graphics v0.1.0 (/Volumes/App/Cell/graphics)
+    Checking wgpu-types v29.0.4
+    Checking glow v0.17.0
+    Checking winit v0.30.13
+    Checking cell_storage v0.1.0 (/Volumes/App/Cell/storage)
+    Checking console_log v1.1.0
+    Checking db v0.1.0 (/Volumes/App/Cell/db)
+    Checking wgpu-naga-bridge v29.0.4
+    Checking input v0.1.0 (/Volumes/App/Cell/input)
+    Checking cell_project v0.1.0 (/Volumes/App/Cell/project)
+    Checking wgpu-hal v29.0.4
+    Checking eui v0.1.0 (/Volumes/App/Cell/eui)
+    Checking wgpu-core-deps-wasm v29.0.4
+    Checking editor v0.1.0 (/Volumes/App/Cell/editor)
+    Checking eui_components v0.1.0 (/Volumes/App/Cell/eui_components)
+    Checking wgpu-core v29.0.4
+    Checking wgpu v29.0.4
+    Checking render v0.1.0 (/Volumes/App/Cell/render)
+    Checking cell_blueprint v0.1.0 (/Volumes/App/Cell/app/cell_blueprint)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2m 24s

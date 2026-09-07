@@ -104,6 +104,7 @@ impl BlueprintShapeLayer {
         viewport: Rect,
         node: &BlueprintNode,
         selected: bool,
+        icon: Option<&std::sync::Arc<cell_graphics::svg::VectorGeometry>>,
     ) {
         let min = editor.view.canvas_to_screen(node.position, viewport.min);
         let size = node.size * editor.view.zoom;
@@ -170,8 +171,26 @@ impl BlueprintShapeLayer {
         );
 
         let title_size = 14.5 * scale;
+        let icon_slot = if let Some(icon) = icon {
+            let min = rect.min + Vec2::new(11.0, 10.0) * scale;
+            renderer.draw_vector(
+                icon,
+                Rect::from_min_max(min, min + Vec2::new(16.0, 16.0) * scale),
+                if node.enabled {
+                    Color32::white()
+                } else {
+                    Color32::from_rgb(156, 160, 168)
+                },
+            );
+            22.0 * scale
+        } else {
+            0.0
+        };
         renderer.draw_text(
-            Vec2::new(rect.min.x + 13.0 * scale, rect.min.y + 9.0 * scale),
+            Vec2::new(
+                rect.min.x + 13.0 * scale + icon_slot,
+                rect.min.y + 9.0 * scale,
+            ),
             &node.title,
             if node.enabled {
                 Color32::from_rgb(242, 246, 252)
@@ -179,7 +198,7 @@ impl BlueprintShapeLayer {
                 Color32::from_rgb(156, 160, 168)
             },
             title_size,
-            Some(rect.width() - 26.0 * scale),
+            Some((rect.width() - 26.0 * scale - icon_slot).max(0.0)),
         );
 
         if !matches!(

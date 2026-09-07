@@ -1,0 +1,9 @@
+   Compiling cell_icons v0.1.0 (/Volumes/App/Cell/icons)
+   Compiling eui v0.1.0 (/Volumes/App/Cell/eui)
+   Compiling render v0.1.0 (/Volumes/App/Cell/render)
+   Compiling eui_components v0.1.0 (/Volumes/App/Cell/eui_components)
+   Compiling eui_winit v0.1.0 (/Volumes/App/Cell/eui_winit)
+   Compiling eui_control v0.1.0 (/Volumes/App/Cell/eui_control)
+   Compiling cell_blueprint v0.1.0 (/Volumes/App/Cell/app/cell_blueprint)
+   Compiling ui_showcase v0.1.0 (/Volumes/App/Cell/examples/eui/ui_showcase)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 45.76s

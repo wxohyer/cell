@@ -1,0 +1,19 @@
+use lyon_path::{Path, math::point};
+use lyon_tessellation::{FillTessellator, FillOptions, FillRule, BuffersBuilder, VertexBuffers, FillVertex};
+use std::{alloc::{GlobalAlloc, Layout, System},sync::atomic::{AtomicUsize,Ordering},time::Instant};
+struct Track;
+static LIVE:AtomicUsize=AtomicUsize::new(0);
+static PEAK:AtomicUsize=AtomicUsize::new(0);
+unsafe impl GlobalAlloc for Track {
+ unsafe fn alloc(&self,l:Layout)->*mut u8 { let p=unsafe{System.alloc(l)}; if !p.is_null(){let n=LIVE.fetch_add(l.size(),Ordering::Relaxed)+l.size();PEAK.fetch_max(n,Ordering::Relaxed);}p }
+ unsafe fn dealloc(&self,p:*mut u8,l:Layout){ LIVE.fetch_sub(l.size(),Ordering::Relaxed);unsafe{System.dealloc(p,l)} }
+ unsafe fn realloc(&self,p:*mut u8,l:Layout,n:usize)->*mut u8 {let q=unsafe{System.realloc(p,l,n)};if !q.is_null(){let total=if n>=l.size(){LIVE.fetch_add(n-l.size(),Ordering::Relaxed)+n-l.size()}else{LIVE.fetch_sub(l.size()-n,Ordering::Relaxed)-(l.size()-n)};PEAK.fetch_max(total,Ordering::Relaxed);}q}
+}
+#[global_allocator] static ALLOC:Track=Track;
+fn poly(b:&mut lyon_path::path::Builder,p:&[[f32;2]]){b.begin(point(p[0][0],p[0][1]));for q in &p[1..]{b.line_to(point(q[0],q[1]));}b.end(true);}
+fn hole()->Path{let mut b=Path::builder();poly(&mut b,&[[0.,0.],[100.,0.],[100.,100.],[0.,100.]]);poly(&mut b,&[[25.,25.],[25.,75.],[75.,75.],[75.,25.]]);b.build()}
+fn star(n:usize)->Path{let mut b=Path::builder();let p:Vec<_>=(0..n).map(|i|{let a=(i*((n-1)/2)%n)as f32*std::f32::consts::TAU/n as f32;[a.cos()*100.,a.sin()*100.]}).collect();poly(&mut b,&p);b.build()}
+fn bow()->Path{let mut b=Path::builder();poly(&mut b,&[[0.,0.],[100.,100.],[0.,100.],[100.,0.]]);b.build()}
+fn curve()->Path{let mut b=Path::builder();b.begin(point(0.,0.));b.cubic_bezier_to(point(0.,100.),point(100.,100.),point(100.,0.));b.line_to(point(0.,0.));b.end(true);b.build()}
+fn area(v:&VertexBuffers<[f32;2],u32>)->f64 {v.indices.chunks_exact(3).map(|t|{let[a,b,c]=[v.vertices[t[0]as usize],v.vertices[t[1]as usize],v.vertices[t[2]as usize]]; (((b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0])).abs()/2.)as f64}).sum()}
+fn main(){println!("case,rule,tolerance,runs,median_us,p95_us,vertices,indices,compact_bytes,peak_extra_heap_bytes,triangle_area");for(name,p,runs)in[("hole",hole(),100),("bow",bow(),100),("curve",curve(),100),("star31",star(31),30),("star127",star(127),10),("star255",star(255),3)]{for rule in [FillRule::EvenOdd,FillRule::NonZero]{let mut times=vec![];let mut max_peak=0;let mut last=(0,0,0.);for _ in 0..runs{let base=LIVE.load(Ordering::Relaxed);PEAK.store(base,Ordering::Relaxed);let start=Instant::now();let mut tess=FillTessellator::new();let mut v=VertexBuffers::new();tess.tessellate_path(&p,&FillOptions::default().with_fill_rule(rule).with_tolerance(0.25),&mut BuffersBuilder::new(&mut v,|v:FillVertex|{let p=v.position();[p.x,p.y]})).unwrap();let us=start.elapsed().as_secs_f64()*1e6;max_peak=max_peak.max(PEAK.load(Ordering::Relaxed)-base);last=(v.vertices.len(),v.indices.len(),area(&v));times.push(us);}times.sort_by(|a,b|a.total_cmp(b));println!("{name},{rule:?},0.25,{runs},{:.2},{:.2},{},{},{},{},{:.3}",times[times.len()/2],times[(times.len()*95/100).min(times.len()-1)],last.0,last.1,last.0*8+last.1*4,max_peak,last.2);}}}

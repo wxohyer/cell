@@ -1,0 +1,56 @@
+[
+  {
+    "url": "http://127.0.0.1:8097/index.html",
+    "status": 200,
+    "bytes": 1553,
+    "type": "text/html"
+  },
+  {
+    "url": "http://127.0.0.1:8097/ui_showcase-2554e1f145e2842e_bg.wasm",
+    "status": 200,
+    "bytes": 55099886,
+    "type": "application/wasm"
+  },
+  {
+    "url": "http://127.0.0.1:8097/ui_showcase-2554e1f145e2842e.js",
+    "status": 200,
+    "bytes": 158650,
+    "type": "text/javascript"
+  },
+  {
+    "url": "http://127.0.0.1:8099/index.html",
+    "status": 200,
+    "bytes": 2023,
+    "type": "text/html"
+  },
+  {
+    "url": "http://127.0.0.1:8099/cell_blueprint-8f8c6667ca9f3626.js",
+    "status": 200,
+    "bytes": 155166,
+    "type": "text/javascript"
+  },
+  {
+    "url": "http://127.0.0.1:8099/cell_blueprint-8f8c6667ca9f3626_bg.wasm",
+    "status": 200,
+    "bytes": 43535761,
+    "type": "application/wasm"
+  },
+  {
+    "url": "http://127.0.0.1:8099/app-icons/apple-touch-icon.png",
+    "status": 200,
+    "bytes": 37195,
+    "type": "image/png"
+  },
+  {
+    "url": "http://127.0.0.1:8099/app-icons/favicon.png",
+    "status": 200,
+    "bytes": 1442,
+    "type": "image/png"
+  },
+  {
+    "url": "http://127.0.0.1:8099/app-icons/favicon.svg",
+    "status": 200,
+    "bytes": 715,
+    "type": "image/svg+xml"
+  }
+]

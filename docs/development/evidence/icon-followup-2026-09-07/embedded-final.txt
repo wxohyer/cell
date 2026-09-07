@@ -1,0 +1,12 @@
+    Blocking waiting for file lock on build directory
+   Compiling cell_icons v0.1.0 (/Volumes/App/Cell/icons)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4m 25s
+     Running tests/embedded_packages.rs (target/debug/deps/embedded_packages-f2bcfac8318a1b7e)
+
+running 3 tests
+test embedded_color_and_bitmap_fixtures_are_valid_packages ... ok
+test browser_icons_use_optical_sources_at_both_device_pixel_ratios ... ok
+test every_approved_icon_has_visible_coverage_at_all_logical_sizes ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.83s
+

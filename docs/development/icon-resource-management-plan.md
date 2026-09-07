@@ -1,6 +1,6 @@
 # 图标资源管理首期实施方案
 
-日期：2026-09-07。状态：**R1–R4 已交付，自动化与 Web 主流程已验证；R5 原生/连续 DPR 通知项待关闭**。
+日期：2026-09-07。状态：**R1–R4 已交付，产品入口迁移及 macOS/Web 主流程已验证；DPR 连续模拟限制已独立复现**。
 源码核对基线：`main@bbe9d6c8dab29c7869f1abbe3824dfdc0d9e7f8d`。
 
 实际命令、结果、截图和未关闭项见[验证记录](icon-resource-management-validation.md)。
@@ -390,6 +390,10 @@ API整合阶段运行workspace/all-targets编译门禁，以发现未迁移调�
 EUI相关构建前执行LFS环境检查；字体未实体化记录环境错误，不改依赖去绕过。
 
 ## 10. 验收后的推进顺序
+
+2026-09-07 更新：下述 Menu/Collapse/ProjectBrowser 与四个产品 XML 接入已实施，
+原生与 Web 实测、剩余兼容入口和平台限制见[产品接入验收](icon-resource-management-followup.md)。
+下面保留原定推进顺序用于追溯。
 
 先交付R5，保留可重复操作的Showcase页面和维护说明，供用户验收。
 然后继续同一图标线：迁移Menu/Collapse/ProjectBrowser与产品XML，

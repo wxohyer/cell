@@ -9,7 +9,7 @@
 EUI 只依赖机制；来源加载由 `IconPack::from_manifest` 的字节回调提供。
 
 原 `eui/assets/icons/` 的 40 个 SVG 已按类别迁入 `packs/cell/assets/`，包括 Cell 小图标
-系统 v1 的 39 个图标和公共项目身份缩略图。当前包有 44 个图标，其中 Project Browser
+系统 v1 的 39 个图标和公共项目身份缩略图。当前包有 51 个图标，其中 Project Browser
 与 Hierarchy 的文件夹、展开文件夹、蓝图场景、UI 场景和 3D 场景提供专用尺寸变体。
 这里是运行时唯一正式源；
 [设计目录](../design/components/cell-icon-system/README.md)保存评审快照，应用不读取它。
@@ -46,6 +46,8 @@ let pixels = registry.prepare_raster(&icon, 32, 32, 16)?;
 | 消费方 | 入口与行为 |
 | --- | --- |
 | Icon | `Icon::from_ref`；声明式 `icon-ref` 和动态绑定，空字符串清空 |
+| Menu / SubMenu | `with_icon_ref`；水平/垂直条目和弹出菜单按可见状态准备资源 |
+| Collapse | `CollapseItem::with_icon_ref` / `set_icon_ref`；标题图标与展开箭头独立 |
 | Tree | `TreeNodeIcon::Ref`；独立展开与类型槽位，可选 `expanded-icon-ref`；仅请求可见行 |
 | Tab | `TabPage::with_icon` / `set_icon_ref`；页签隐藏、滚动和转移保留内容及图标 |
 | ActivityBar | `ActivityIcon::Ref`；可见条目与拖动预览共享来源 |
@@ -65,7 +67,8 @@ CPU 光栅缓存和 EUI 图集绑定分别计账；源修订、设备像素倍�
 2. 修改 manifest 的 name/category/tags/description/source/color_mode/default_size。
 3. 执行 `python3 scripts/generate_icons.py`，提交清单、源文件和生成常量。
 4. 执行 `python3 scripts/generate_icons.py --check` 与 `cargo test --locked -p cell_icons --features builtin,test-fixtures`。
-5. 运行 `cargo run --locked -p ui_showcase`，在图标页检查 16/20/24/32、深浅主题、真实 DPI
+5. 产品 XML 优先使用 `icon-ref`，不要把 SVG path 重新嵌入代码；生成器检查静态引用是否存在。
+6. 运行 `cargo run --locked -p ui_showcase`，在图标页检查 16/20/24/32、深浅主题、真实 DPI
    与树展开、页签移动、Activity/Workbench 拖动；编译和测试不代替视觉验收。
 
 新设计经批准后进入本包；源修订只维护本目录和生成常量，不要求同步改写设计快照或

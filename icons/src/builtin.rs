@@ -23,23 +23,30 @@ pub mod editor {
     use super::IconRef;
     pub const AUTO_LAYOUT: IconRef = IconRef::from_static("cell/editor/auto-layout");
     pub const DETAILS: IconRef = IconRef::from_static("cell/editor/details");
+    pub const HIERARCHY: IconRef = IconRef::from_static("cell/editor/hierarchy");
     pub const NODE: IconRef = IconRef::from_static("cell/editor/node");
     pub const NODE_ADD: IconRef = IconRef::from_static("cell/editor/node-add");
     pub const PIN_CONNECT: IconRef = IconRef::from_static("cell/editor/pin-connect");
     pub const PIN_DISCONNECT: IconRef = IconRef::from_static("cell/editor/pin-disconnect");
+    pub const PROPERTIES: IconRef = IconRef::from_static("cell/editor/properties");
     pub const SETTINGS: IconRef = IconRef::from_static("cell/editor/settings");
 }
 pub mod navigation {
     use super::IconRef;
+    pub const BACK: IconRef = IconRef::from_static("cell/navigation/back");
     pub const FIT_VIEW: IconRef = IconRef::from_static("cell/navigation/fit-view");
     pub const FOLDER: IconRef = IconRef::from_static("cell/navigation/folder");
     pub const FOLDER_OPEN: IconRef = IconRef::from_static("cell/navigation/folder-open");
+    pub const FORWARD: IconRef = IconRef::from_static("cell/navigation/forward");
     pub const FULLSCREEN: IconRef = IconRef::from_static("cell/navigation/fullscreen");
     pub const LAYOUT_GRID: IconRef = IconRef::from_static("cell/navigation/layout-grid");
     pub const PANEL_BOTTOM: IconRef = IconRef::from_static("cell/navigation/panel-bottom");
+    pub const REFRESH: IconRef = IconRef::from_static("cell/navigation/refresh");
     pub const SEARCH: IconRef = IconRef::from_static("cell/navigation/search");
     pub const SIDEBAR_LEFT: IconRef = IconRef::from_static("cell/navigation/sidebar-left");
     pub const SIDEBAR_RIGHT: IconRef = IconRef::from_static("cell/navigation/sidebar-right");
+    pub const UP: IconRef = IconRef::from_static("cell/navigation/up");
+    pub const USER: IconRef = IconRef::from_static("cell/navigation/user");
     pub const ZOOM_IN: IconRef = IconRef::from_static("cell/navigation/zoom-in");
     pub const ZOOM_OUT: IconRef = IconRef::from_static("cell/navigation/zoom-out");
 }
@@ -115,6 +122,10 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/editor/details.svg" => {
                 include_bytes!("../packs/cell/assets/editor/details.svg")
             }
+            // sha256: 590bbe514ebf735e214cff3de95e335f2412cbbd0df9915ab04b1023bc5c726e
+            "assets/editor/hierarchy.svg" => {
+                include_bytes!("../packs/cell/assets/editor/hierarchy.svg")
+            }
             // sha256: 43733825b658b54f11b75045414447cbd5bd6abdcf9733afb42a1cd6128f1acc
             "assets/editor/node-add.svg" => {
                 include_bytes!("../packs/cell/assets/editor/node-add.svg")
@@ -129,9 +140,17 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/editor/pin-disconnect.svg" => {
                 include_bytes!("../packs/cell/assets/editor/pin-disconnect.svg")
             }
+            // sha256: ed4a57829a88757a001654fe235d27c5d45c2a32b6239b2b81e481b78eededc8
+            "assets/editor/properties.svg" => {
+                include_bytes!("../packs/cell/assets/editor/properties.svg")
+            }
             // sha256: 6516658c046bcad14e7c1d3fdbcb19297c2763e29280d31861887b39838ea7ec
             "assets/editor/settings.svg" => {
                 include_bytes!("../packs/cell/assets/editor/settings.svg")
+            }
+            // sha256: 0ae7e25c6dd950fb903ab6b7b48a43274ce5fd42f8f134bcf18a86ce84b3b307
+            "assets/navigation/back.svg" => {
+                include_bytes!("../packs/cell/assets/navigation/back.svg")
             }
             // sha256: 0c84de5208838bef3c679af25e31c3a68a69b79b757a65c0b3df48bbbc7ddde2
             "assets/navigation/fit-view.svg" => {
@@ -177,6 +196,10 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/navigation/folder.svg" => {
                 include_bytes!("../packs/cell/assets/navigation/folder.svg")
             }
+            // sha256: b3698f5b6a88a40bcfabc44345771263ce17a8974d23a705c5baeb72161f18cd
+            "assets/navigation/forward.svg" => {
+                include_bytes!("../packs/cell/assets/navigation/forward.svg")
+            }
             // sha256: 4435b37823281ba65083b068ec596cb63edec864c15b7c5ae3883d55b4e1d251
             "assets/navigation/fullscreen.svg" => {
                 include_bytes!("../packs/cell/assets/navigation/fullscreen.svg")
@@ -189,6 +212,10 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/navigation/panel-bottom.svg" => {
                 include_bytes!("../packs/cell/assets/navigation/panel-bottom.svg")
             }
+            // sha256: 040905cb263584dff4ae20b51ab2c3b8b5946f8029a5bf43554ba266bd17b3e0
+            "assets/navigation/refresh.svg" => {
+                include_bytes!("../packs/cell/assets/navigation/refresh.svg")
+            }
             // sha256: ea0ca26be25016c7fada022fca822ca01ace54622fb656ce075e7d20283ffa2d
             "assets/navigation/search.svg" => {
                 include_bytes!("../packs/cell/assets/navigation/search.svg")
@@ -200,6 +227,12 @@ pub fn pack() -> Result<IconPack, IconError> {
             // sha256: ed991f3b0a5c77a8817afd15ccbedb29aa6a649ca9960ce67eb51323322536b3
             "assets/navigation/sidebar-right.svg" => {
                 include_bytes!("../packs/cell/assets/navigation/sidebar-right.svg")
+            }
+            // sha256: c6fd7c0b5cc649c5a02419b7251a7f06f1d55e49cb95b9b62057cda6c7097ce5
+            "assets/navigation/up.svg" => include_bytes!("../packs/cell/assets/navigation/up.svg"),
+            // sha256: cda685c4c37792f9556b5958bf322796627496d9f758142415268f350fbef4a9
+            "assets/navigation/user.svg" => {
+                include_bytes!("../packs/cell/assets/navigation/user.svg")
             }
             // sha256: b91d6c0d7e62ba3b931f97427011458797b8e262a25f433473f76013c3c67b38
             "assets/navigation/zoom-in.svg" => {

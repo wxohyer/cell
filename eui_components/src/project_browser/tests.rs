@@ -29,6 +29,7 @@ fn icon_item_kinds() -> [ProjectExplorerItemKind; 19] {
 
 #[test]
 fn every_browser_type_and_toolbar_icon_resolves_in_the_builtin_manifest() {
+    assert!((0..9).all(|index| toolbar_icon(index).is_some()));
     let manifest: serde_json::Value =
         serde_json::from_str(include_str!("../../../icons/packs/cell/manifest.json")).unwrap();
     let keys: BTreeSet<_> = manifest["icons"]

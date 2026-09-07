@@ -1,0 +1,13 @@
+    Blocking waiting for file lock on build directory
+   Compiling cell_icons v0.1.0 (/Volumes/App/Cell/icons)
+   Compiling cell_console v0.1.0 (/Volumes/App/Cell/console)
+   Compiling eui v0.1.0 (/Volumes/App/Cell/eui)
+   Compiling render v0.1.0 (/Volumes/App/Cell/render)
+   Compiling eui_components v0.1.0 (/Volumes/App/Cell/eui_components)
+   Compiling ui_editor v0.1.0 (/Volumes/App/Cell/ui_editor)
+   Compiling eui_winit v0.1.0 (/Volumes/App/Cell/eui_winit)
+   Compiling eui_control v0.1.0 (/Volumes/App/Cell/eui_control)
+   Compiling eui_project v0.1.0 (/Volumes/App/Cell/eui_project)
+   Compiling cell_editor v0.1.0 (/Volumes/App/Cell/app/cell_editor)
+   Compiling ui_showcase v0.1.0 (/Volumes/App/Cell/examples/eui/ui_showcase)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 6m 39s

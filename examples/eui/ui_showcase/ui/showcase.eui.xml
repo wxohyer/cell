@@ -77,7 +77,7 @@
           </Collapse>
           <Label class="sidebar-divider"> </Label>
           <Button class="nav-button" text="Diagnostics" on-click="nav-diagnostics"/>
-          <Button class="nav-button" text="图标资源 · 40 + 3" on-click="nav-icons"/>
+          <Button class="nav-button" text="图标资源" on-click="nav-icons"/>
           <SizeBox height="20"/>
           <Frame class="coverage-card">
             <VBox class="coverage-content">

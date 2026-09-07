@@ -1973,6 +1973,7 @@ impl Builder<'_> {
             if let Some(extra) = child.attribute("extra") {
                 item.set_extra(extra);
             }
+            item.set_icon_ref(parse_registered_header_icon(child)?);
             if let Some(path) = child.attribute("icon-path") {
                 let mode = match child.attribute("icon-mode").unwrap_or("fill") {
                     "fill" => CollapseIconMode::Fill,

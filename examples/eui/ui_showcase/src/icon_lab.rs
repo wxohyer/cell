@@ -8,7 +8,10 @@ use cell_icons::{
     ColorMode, IconDescriptor, IconPack, IconRef, IconRegistry, IconSize, RegistryLimits,
     SourceKind,
 };
-use eui::widgets::{TreeNode, TreeNodeIcon, TreeView};
+use eui::widgets::{
+    Collapse, CollapseItem, Menu, MenuEntry, MenuMode, NavigationMenuItem, NavigationSubMenu,
+    TreeNode, TreeNodeIcon, TreeView,
+};
 use eui::{
     Button, ButtonStyle, Icon, Label, LabelStyle, LayoutConstraints, Renderer, Select,
     SelectOption, SharedIconResources, TabPage, TabView, TextInput, Theme, UiAction, UiActionKind,
@@ -43,6 +46,11 @@ const ERRORS: usize = 10;
 const STATUS: usize = 11;
 const STATS: usize = 12;
 const STATS_HINT: usize = 13;
+const MENU_COLLAPSE: usize = 14;
+const MENU_HINT: usize = 15;
+// Reserve enough room for both Collapse bodies so toggling does not move the
+// Workbench or the final acceptance buttons during pointer interaction.
+const MENU_COLLAPSE_HEIGHT: f32 = 248.0;
 
 struct CatalogItem {
     descriptor: IconDescriptor,
@@ -99,6 +107,8 @@ pub struct IconLab {
     tree: TreeView,
     tabs: TabView,
     activity: ActivityBar,
+    menu: Menu,
+    collapse: Collapse,
     workbench: Workbench,
     move_buttons: Vec<(Slot, Button)>,
     scenarios: Vec<(Scenario, Button)>,
@@ -181,12 +191,58 @@ impl IconLab {
             ActivityIcon::reference(BITMAP),
         ));
         activity.set_active_key(Some("current"));
+        let mut menu = Menu::new();
+        menu.set_mode(MenuMode::Horizontal);
+        menu.push(MenuEntry::Item(
+            NavigationMenuItem::new("save", "保存").with_icon_ref(SAVE),
+        ))
+        .expect("unique fixture menu key");
+        menu.push(MenuEntry::SubMenu(
+            NavigationSubMenu::new("resources", "资源")
+                .with_icon_ref(FOLDER)
+                .with_children([
+                    MenuEntry::Item(
+                        NavigationMenuItem::new("color", "原色 SVG").with_icon_ref(COLOR),
+                    ),
+                    MenuEntry::Item(
+                        NavigationMenuItem::new("bitmap", "PNG 位图").with_icon_ref(BITMAP),
+                    ),
+                    MenuEntry::Item(
+                        NavigationMenuItem::new("unavailable", "暂不可用")
+                            .with_icon_ref(SETTINGS)
+                            .disabled(),
+                    ),
+                ]),
+        ))
+        .expect("unique fixture submenu keys");
+        let mut collapse = Collapse::new();
+        let mut collapse_draft = TextInput::new();
+        collapse_draft.set_placeholder("收起、展开和换主题后保留输入");
+        collapse
+            .add_item(
+                CollapseItem::new("svg", "SVG 标题 · 可保留输入", collapse_draft)
+                    .with_icon_ref(SAVE)
+                    .with_expanded(true),
+            )
+            .expect("unique fixture collapse key");
+        collapse
+            .add_item(
+                CollapseItem::new(
+                    "png",
+                    "PNG 标题 · 点击展开",
+                    Label::new("原色位图不随主题染色"),
+                )
+                .with_icon_ref(BITMAP),
+            )
+            .expect("unique fixture collapse key");
         let labels = [
             "图标资源 · Icon Lab", "", "", "当前图标 · 来源与规格", "", "", "",
             "真实控件 · Tree / Tab / Activity", "Workbench · 图标随内容移动",
             "在“可移动输入”中输入文字，再拖动标题到 Primary / Secondary / Panel。\n也可用下方按钮移动整个页面，检查输入、图标与控件身份保留。",
             "错误与恢复", "就绪 · 选择图标，或执行下方资源场景。", "",
             "统计为操作快照；准备完成后点击刷新。空闲时不轮询、不持续重绘。",
+            "真实控件 · Menu / Collapse",
+            "点击“资源”打开浮层，检查 SVG / PNG。\n悬停、选择与禁用状态复用相同图标资源。",
         ].into_iter().map(Label::new).collect();
         let mut lab = Self {
             id: WidgetId::new_v4(),
@@ -217,6 +273,8 @@ impl IconLab {
             tree,
             tabs,
             activity,
+            menu,
+            collapse,
             workbench: build_workbench(),
             move_buttons: Slot::ALL
                 .into_iter()
@@ -304,6 +362,14 @@ impl IconLab {
                 if let Some(key) = self.activity.active_key() {
                     self.tabs.set_active_key(key);
                 }
+                handled = true;
+                continue;
+            }
+            if action.source == self.menu.id() && action.kind == UiActionKind::SelectionChanged {
+                self.set_status(format!(
+                    "Menu 已选择 {}；检查图标、浮层关闭与主题颜色。",
+                    self.menu.selected_key().unwrap_or("—")
+                ));
                 handled = true;
                 continue;
             }
@@ -759,7 +825,9 @@ impl IconLab {
         ((width / 156.0).floor() as usize).clamp(1, 8)
     }
     fn height(&self, width: f32) -> f32 {
-        1132.0 + self.visible.len().div_ceil(Self::columns(width)).max(1) as f32 * 42.0
+        1132.0
+            + MENU_COLLAPSE_HEIGHT
+            + self.visible.len().div_ceil(Self::columns(width)).max(1) as f32 * 42.0
     }
 
     fn visit_fixed(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
@@ -781,6 +849,8 @@ impl IconLab {
         visitor(&self.tree);
         visitor(&self.tabs);
         visitor(&self.activity);
+        visitor(&self.menu);
+        visitor(&self.collapse);
         visitor(&self.workbench);
         for (_, b) in &self.move_buttons {
             visitor(b);
@@ -810,6 +880,8 @@ impl IconLab {
         visitor(&mut self.tree);
         visitor(&mut self.tabs);
         visitor(&mut self.activity);
+        visitor(&mut self.menu);
+        visitor(&mut self.collapse);
         visitor(&mut self.workbench);
         for (_, b) in &mut self.move_buttons {
             visitor(b);
@@ -920,6 +992,18 @@ impl Widget for IconLab {
         );
         place(&mut self.activity, x + w - 48.0, y, 48.0, 120.0);
         y += 132.0;
+        place(&mut self.labels[MENU_COLLAPSE], x, y, w, 24.0);
+        let menu_w = (w * 0.43).max(180.0);
+        place(&mut self.menu, x, y + 28.0, menu_w, 40.0);
+        place(&mut self.labels[MENU_HINT], x, y + 82.0, menu_w, 52.0);
+        place(
+            &mut self.collapse,
+            x + menu_w + 16.0,
+            y + 28.0,
+            (w - menu_w - 16.0).max(180.0),
+            MENU_COLLAPSE_HEIGHT - 40.0,
+        );
+        y += MENU_COLLAPSE_HEIGHT;
         place(&mut self.labels[WORKSPACE], x, y, w, 24.0);
         y += 28.0;
         place(&mut self.labels[MOVE_HINT], x, y, w, 40.0);
@@ -1000,7 +1084,18 @@ impl Widget for IconLab {
             style.padding = Vec2::ZERO;
             style.font_size = 12.0;
             style.text_color = theme.palette.muted;
-            if [TITLE, CATALOG, DETAIL, KEY, SAMPLES, WORKSPACE, ERRORS].contains(&index) {
+            if [
+                TITLE,
+                CATALOG,
+                DETAIL,
+                KEY,
+                SAMPLES,
+                MENU_COLLAPSE,
+                WORKSPACE,
+                ERRORS,
+            ]
+            .contains(&index)
+            {
                 style.text_color = theme.palette.text;
                 style.font_size = if index == TITLE { 20.0 } else { 14.0 };
             }
@@ -1163,7 +1258,11 @@ mod tests {
     #[test]
     fn catalog_search_preserves_widget_identity_and_separates_test_assets() {
         let mut lab = lab();
-        assert_eq!(lab.catalog.len(), 43);
+        assert_eq!(
+            lab.catalog.len(),
+            cell_icons::builtin::pack().unwrap().icons.len()
+                + cell_icons::fixtures::pack().unwrap().icons.len()
+        );
         let ids: Vec<_> = lab.catalog.iter().map(|i| i.button.id()).collect();
         lab.search.set_text("test/");
         let action = UiAction::new(lab.search.id(), UiActionKind::ValueChanged);
@@ -1251,6 +1350,62 @@ mod tests {
         assert!(lab.refresh.bounds().max.y <= lab.bounds().max.y);
         assert!(lab.repeat.bounds().max.y <= lab.bounds().max.y);
         assert!(lab.workbench.bounds().max.x <= lab.bounds().max.x);
+    }
+
+    #[test]
+    fn menu_popup_and_collapse_preserve_draft_and_final_controls_across_themes() {
+        let mut lab = lab();
+        let lab_id = lab.id();
+        let draft = lab.collapse.items_mut()[0]
+            .content_mut()
+            .as_any_mut()
+            .downcast_mut::<TextInput>()
+            .unwrap();
+        draft.set_text("折叠后保留草稿");
+        let draft_id = draft.id();
+        let resources = lab.resources.clone();
+        let mut scene = UiScene::new(lab);
+        scene.set_icon_resources(resources.clone());
+        let viewport = Vec2::new(950.0, 2000.0);
+        for theme in [Theme::dark(), Theme::light()] {
+            scene.set_theme(theme.with_reduced_motion(true)).unwrap();
+            for expanded in [false, true] {
+                scene
+                    .with_widget_mut(lab_id, |widget| {
+                        let lab = widget.as_any_mut().downcast_mut::<IconLab>().unwrap();
+                        lab.collapse.set_expanded("svg", expanded);
+                        lab.collapse.set_expanded("png", expanded);
+                        lab.menu.set_open("resources", expanded);
+                    })
+                    .unwrap();
+                scene.update(
+                    viewport,
+                    UiInput {
+                        delta_seconds: 1.0,
+                        ..UiInput::default()
+                    },
+                );
+                scene.render(viewport);
+                scene
+                    .with_widget(lab_id, |widget| {
+                        let lab = widget.as_any().downcast_ref::<IconLab>().unwrap();
+                        assert_eq!(input_id(&lab.collapse, "折叠后保留草稿"), Some(draft_id));
+                        assert_eq!(lab.collapse.items()[0].icon_ref(), Some(&SAVE));
+                        assert_eq!(lab.collapse.items()[1].icon_ref(), Some(&BITMAP));
+                        assert_eq!(lab.menu.popup_bounds().is_some(), expanded);
+                        if let Some(popup) = lab.menu.popup_bounds() {
+                            assert!(popup.width() > 0.0 && popup.height() > 0.0);
+                        }
+                        assert!(
+                            lab.collapse.bounds().max.y <= lab.labels[WORKSPACE].bounds().min.y
+                        );
+                        assert!(lab.collapse.preferred_size().y <= MENU_COLLAPSE_HEIGHT - 40.0);
+                        assert!(lab.repeat.bounds().max.y <= lab.bounds().max.y);
+                    })
+                    .unwrap();
+            }
+        }
+        assert_eq!(resources.borrow().stats().failures, 0);
     }
 
     fn find_id(widget: &dyn Widget, predicate: &dyn Fn(&dyn Widget) -> bool) -> Option<WidgetId> {

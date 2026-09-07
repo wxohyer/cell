@@ -1,0 +1,12 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+   Compiling cell_icons v0.1.0 (/Volumes/App/Cell/icons)
+   Compiling eui v0.1.0 (/Volumes/App/Cell/eui)
+   Compiling render v0.1.0 (/Volumes/App/Cell/render)
+   Compiling eui_components v0.1.0 (/Volumes/App/Cell/eui_components)
+   Compiling ui_editor v0.1.0 (/Volumes/App/Cell/ui_editor)
+   Compiling eui_winit v0.1.0 (/Volumes/App/Cell/eui_winit)
+   Compiling eui_project v0.1.0 (/Volumes/App/Cell/eui_project)
+   Compiling cell_editor v0.1.0 (/Volumes/App/Cell/app/cell_editor)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 23s

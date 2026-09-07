@@ -18,10 +18,13 @@ use super::{
     },
 };
 use crate::{
+    IconRef, IconRequestCollector,
     motion::MotionTheme,
     renderer::{Renderer, StrokeStyle},
     style::Theme,
 };
+
+const MENU_ICON_SIZE: f32 = 16.0;
 
 /// 菜单的排列方式，与常见导航菜单的 horizontal、vertical、inline 对应。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -39,8 +42,9 @@ pub struct NavigationMenuItem {
     pub label: String,
     pub enabled: bool,
     pub danger: bool,
-    /// 可选的前缀文本。后续接入 Icon 控件时可以替换成真正的图标资源。
+    /// 兼容旧调用方的前缀字符；优先使用 `with_icon_ref` 注册资源。
     pub icon: Option<String>,
+    pub icon_ref: Option<IconRef>,
     /// 右侧补充内容，例如快捷键提示。
     pub extra: Option<String>,
 }
@@ -53,6 +57,7 @@ impl NavigationMenuItem {
             enabled: true,
             danger: false,
             icon: None,
+            icon_ref: None,
             extra: None,
         }
     }
@@ -69,6 +74,13 @@ impl NavigationMenuItem {
 
     pub fn with_icon(mut self, icon: impl Into<String>) -> Self {
         self.icon = Some(icon.into());
+        self.icon_ref = None;
+        self
+    }
+
+    pub fn with_icon_ref(mut self, icon: IconRef) -> Self {
+        self.icon_ref = Some(icon);
+        self.icon = None;
         self
     }
 
@@ -81,6 +93,7 @@ impl NavigationMenuItem {
 /// 可展开的子菜单。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NavigationSubMenu {
+    pub icon_ref: Option<IconRef>,
     pub key: String,
     pub label: String,
     pub children: Vec<MenuEntry>,
@@ -94,6 +107,7 @@ impl NavigationSubMenu {
             key: key.into(),
             label: label.into(),
             children: Vec::new(),
+            icon_ref: None,
             enabled: true,
             open: false,
         }
@@ -101,6 +115,11 @@ impl NavigationSubMenu {
 
     pub fn with_children(mut self, children: impl IntoIterator<Item = MenuEntry>) -> Self {
         self.children.extend(children);
+        self
+    }
+
+    pub fn with_icon_ref(mut self, icon: IconRef) -> Self {
+        self.icon_ref = Some(icon);
         self
     }
 
@@ -147,6 +166,31 @@ impl MenuEntry {
 
     pub fn sub_menu(key: impl Into<String>, label: impl Into<String>) -> Self {
         Self::SubMenu(NavigationSubMenu::new(key, label))
+    }
+
+    fn icon_ref(&self) -> Option<&IconRef> {
+        match self {
+            Self::Item(item) => item.icon_ref.as_ref(),
+            Self::SubMenu(menu) => menu.icon_ref.as_ref(),
+            _ => None,
+        }
+    }
+
+    fn legacy_icon(&self) -> Option<&str> {
+        match self {
+            Self::Item(item) if item.icon_ref.is_none() => item.icon.as_deref(),
+            _ => None,
+        }
+    }
+
+    fn icon_width(&self, style: &MenuStyle) -> f32 {
+        if self.icon_ref().is_some() {
+            MENU_ICON_SIZE + style.icon_gap
+        } else {
+            self.legacy_icon().map_or(0.0, |icon| {
+                estimate_text_size(icon, style.font_size).x + style.icon_gap
+            })
+        }
     }
 
     fn key(&self) -> Option<&str> {
@@ -208,6 +252,7 @@ struct MenuRow {
     key: Option<String>,
     label: String,
     icon: Option<String>,
+    icon_ref: Option<IconRef>,
     extra: Option<String>,
     bounds: Rect,
     depth: usize,
@@ -555,19 +600,22 @@ impl Menu {
             let width = self
                 .entries
                 .iter()
-                .map(|entry| match entry {
-                    MenuEntry::Item(item) => item.label.as_str(),
-                    MenuEntry::SubMenu(menu) => menu.label.as_str(),
-                    MenuEntry::Group(group) => group.label.as_str(),
-                    MenuEntry::Divider => "",
-                })
-                .map(|label| {
+                .map(|entry| {
+                    let label = match entry {
+                        MenuEntry::Item(item) => item.label.as_str(),
+                        MenuEntry::SubMenu(menu) => menu.label.as_str(),
+                        MenuEntry::Group(group) => group.label.as_str(),
+                        MenuEntry::Divider => "",
+                    };
                     estimate_text_size(label, self.style.font_size).x
                         + self.style.item_padding.x * 2.0
+                        + entry.icon_width(&self.style)
                 })
                 .sum::<f32>();
             return Vec2::new(
-                width + self.style.padding.x * 2.0,
+                width
+                    + self.style.padding.x * 2.0
+                    + self.entries.len().saturating_sub(1) as f32 * self.style.item_spacing,
                 self.style.item_height + self.style.padding.y * 2.0,
             );
         }
@@ -624,7 +672,8 @@ impl Menu {
                     }
                 };
                 let width = estimate_text_size(&label, self.style.font_size).x
-                    + self.style.item_padding.x * 2.0;
+                    + self.style.item_padding.x * 2.0
+                    + entry.icon_width(&self.style);
                 let bounds = Rect::from_min_max(
                     Vec2::new(cursor_x, self.bounds.min.y + self.style.padding.y),
                     Vec2::new(cursor_x + width, self.bounds.max.y - self.style.padding.y),
@@ -633,7 +682,8 @@ impl Menu {
                     kind,
                     key,
                     label,
-                    icon: None,
+                    icon: entry.legacy_icon().map(str::to_owned),
+                    icon_ref: entry.icon_ref().cloned(),
                     extra: None,
                     bounds,
                     depth: 0,
@@ -741,6 +791,19 @@ impl Default for Menu {
 }
 
 impl Widget for Menu {
+    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
+        for row in &self.rows {
+            if let Some(icon) = &row.icon_ref {
+                collector.request(icon, menu_icon_bounds(row, &self.style));
+            }
+        }
+        // The horizontal popup is painted outside the regular child tree.
+        // Scene provides the viewport clip for an active overlay owner.
+        if let Some(popup) = &self.horizontal_popup {
+            popup.collect_icon_requests(collector);
+        }
+    }
+
     fn semantics_children(&self) -> Vec<crate::SemanticsNode> {
         let flat = self
             .rows
@@ -962,7 +1025,10 @@ impl Widget for Menu {
             let mut text_x = row.bounds.min.x
                 + self.style.item_padding.x
                 + row.depth as f32 * self.style.inline_indent;
-            if let Some(icon) = &row.icon {
+            if let Some(icon) = &row.icon_ref {
+                renderer.draw_icon(icon, menu_icon_bounds(row, &self.style), text_color);
+                text_x += MENU_ICON_SIZE + self.style.icon_gap;
+            } else if let Some(icon) = &row.icon {
                 renderer.draw_text(
                     Vec2::new(text_x, text_origin_y(row.bounds, self.style.font_size)),
                     icon,
@@ -1156,6 +1222,14 @@ impl Default for MenuStyle {
     }
 }
 
+fn menu_icon_bounds(row: &MenuRow, style: &MenuStyle) -> Rect {
+    let origin = Vec2::new(
+        row.bounds.min.x + style.item_padding.x + row.depth as f32 * style.inline_indent,
+        row.bounds.min.y + (row.bounds.height() - MENU_ICON_SIZE) * 0.5,
+    );
+    Rect::from_min_max(origin, origin + Vec2::splat(MENU_ICON_SIZE))
+}
+
 fn append_vertical_rows(
     entries: &[MenuEntry],
     depth: usize,
@@ -1219,6 +1293,7 @@ fn append_vertical_rows(
             key,
             label,
             icon,
+            icon_ref: entry.icon_ref().cloned(),
             extra,
             bounds: row_bounds,
             depth,
@@ -1257,7 +1332,15 @@ fn measure_entries(
         *width = (*width).max(
             estimate_text_size(label, style.font_size).x
                 + style.item_padding.x * 2.0
-                + depth as f32 * style.inline_indent,
+                + depth as f32 * style.inline_indent
+                + entry.icon_width(style)
+                + match entry {
+                    MenuEntry::Item(item) => item.extra.as_ref().map_or(0.0, |extra| {
+                        estimate_text_size(extra, style.extra_font_size).x + style.icon_gap
+                    }),
+                    MenuEntry::SubMenu(_) => MENU_ICON_SIZE + style.icon_gap,
+                    _ => 0.0,
+                },
         );
         match entry {
             MenuEntry::SubMenu(menu) if menu.open => {
@@ -1576,6 +1659,75 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(event.open_changed, Some(("assets".into(), false)));
+    }
+
+    #[test]
+    fn registered_menu_icons_include_horizontal_popup_and_respect_clip() {
+        let mut menu = Menu::new();
+        menu.set_mode(MenuMode::Horizontal);
+        menu.push(MenuEntry::SubMenu(
+            NavigationSubMenu::new("file", "File")
+                .with_icon_ref(IconRef::from_static("test/folder"))
+                .with_children([MenuEntry::Item(
+                    NavigationMenuItem::new("open", "Open")
+                        .with_icon_ref(IconRef::from_static("test/open")),
+                )]),
+        ))
+        .unwrap();
+        menu.layout(Vec2::ZERO, Vec2::new(400.0, 30.0));
+        let viewport = Rect::from_min_max(Vec2::ZERO, Vec2::new(400.0, 300.0));
+        assert_eq!(IconRequestCollector::collect(&menu, viewport, 2.0).len(), 1);
+        let row = &menu.rows[0];
+        assert!(row.icon_ref.is_some());
+        assert!(
+            row.bounds.width()
+                >= estimate_text_size("File", menu.style.font_size).x
+                    + MENU_ICON_SIZE
+                    + menu.style.icon_gap
+                    + menu.style.item_padding.x * 2.0
+        );
+        assert!(menu.set_open("file", true));
+        assert_eq!(IconRequestCollector::collect(&menu, viewport, 2.0).len(), 2);
+        let popup_bounds = menu.horizontal_popup.as_ref().unwrap().bounds();
+        let mut requests = IconRequestCollector::new(popup_bounds, 2.0);
+        menu.collect_icon_requests(&mut requests);
+        assert_eq!(
+            requests.len(),
+            1,
+            "only detached popup intersects this clip"
+        );
+        menu.set_open("file", false);
+        let mut requests = IconRequestCollector::new(popup_bounds, 2.0);
+        menu.collect_icon_requests(&mut requests);
+        assert!(
+            requests.is_empty(),
+            "closed popup must not prepare resources"
+        );
+    }
+
+    #[test]
+    fn menu_resource_replaces_glyph_and_disabled_fallback_uses_disabled_color() {
+        let entry = NavigationMenuItem::new("open", "")
+            .with_icon("old")
+            .with_icon_ref(IconRef::from_static("test/open"))
+            .disabled();
+        assert!(entry.icon.is_none());
+        let mut menu = Menu::new();
+        menu.push(MenuEntry::Item(entry)).unwrap();
+        menu.layout(Vec2::ZERO, Vec2::new(260.0, 80.0));
+        let rect = menu_icon_bounds(&menu.rows[0], &menu.style);
+        let mut font = crate::font::FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        menu.render(&mut renderer);
+        let mesh = renderer.into_mesh();
+        assert!(
+            mesh.vertices.iter().any(|vertex| {
+                vertex.color == menu.style.disabled_text_color
+                    && vertex.pos.x >= rect.min.x - 1.0
+                    && vertex.pos.x <= rect.max.x + 1.0
+            }),
+            "missing registered resources still render a disabled-color fallback"
+        );
     }
 
     #[test]

@@ -16,9 +16,7 @@ impl ProjectBrowser {
             Some(self.style.border),
             None,
         );
-        let glyphs = ["‹", "›", "↑", "", "", "", "", "", "↻"];
-        for (index, (bounds, glyph)) in self.toolbar_bounds.iter().copied().zip(glyphs).enumerate()
-        {
+        for (index, bounds) in self.toolbar_bounds.iter().copied().enumerate() {
             let active = match index {
                 3 => self.state.source_tree_visible,
                 4 => self.state.asset_view_visible,
@@ -46,14 +44,6 @@ impl ProjectBrowser {
             };
             if let Some(icon) = toolbar_icon(index) {
                 renderer.draw_icon(&icon, toolbar_icon_bounds(bounds), color);
-            } else {
-                renderer.draw_text(
-                    bounds.min + Vec2::new(7.0, 6.0),
-                    glyph,
-                    color,
-                    11.0,
-                    Some((bounds.width() - 8.0).max(0.0)),
-                );
             }
         }
         renderer.render_widget(&self.breadcrumb);
@@ -110,6 +100,10 @@ impl ProjectBrowser {
 
 pub(super) fn toolbar_icon(index: usize) -> Option<IconRef> {
     Some(IconRef::from_static(match index {
+        0 => "cell/navigation/back",
+        1 => "cell/navigation/forward",
+        2 => "cell/navigation/up",
+        8 => "cell/navigation/refresh",
         3 => "cell/navigation/sidebar-left",
         4 => "cell/navigation/panel-bottom",
         5 => "cell/navigation/layout-grid",

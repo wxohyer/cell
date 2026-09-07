@@ -6,6 +6,7 @@ use math::{Color32, CornerRadii, Rect, SvgIcon, SvgIconOptions, Vec2};
 use uuid::Uuid;
 
 use crate::{
+    IconRef, IconRequestCollector,
     motion::{MotionTheme, SelectionMotion},
     renderer::{Renderer, StrokeStyle},
     style::Theme,
@@ -79,6 +80,7 @@ pub struct CollapseItem {
     label: String,
     extra: Option<String>,
     icon: Option<Arc<SvgIcon>>,
+    icon_ref: Option<IconRef>,
     icon_mode: CollapseIconMode,
     content: WidgetRef,
     trigger: CollapseTrigger,
@@ -112,6 +114,7 @@ impl CollapseItem {
             label: label.into(),
             extra: None,
             icon: None,
+            icon_ref: None,
             icon_mode: CollapseIconMode::Fill,
             content,
             trigger: CollapseTrigger::Header,
@@ -157,6 +160,21 @@ impl CollapseItem {
 
     pub fn set_svg_icon(&mut self, icon: Option<Arc<SvgIcon>>) {
         self.icon = icon;
+        self.icon_ref = None;
+    }
+
+    pub fn icon_ref(&self) -> Option<&IconRef> {
+        self.icon_ref.as_ref()
+    }
+
+    pub fn set_icon_ref(&mut self, icon: Option<IconRef>) {
+        self.icon_ref = icon;
+        self.icon = None;
+    }
+
+    pub fn with_icon_ref(mut self, icon: IconRef) -> Self {
+        self.set_icon_ref(Some(icon));
+        self
     }
 
     pub fn icon_mode(&self) -> CollapseIconMode {
@@ -609,7 +627,7 @@ impl Collapse {
             } else {
                 0.0
             };
-            let icon = if item.icon.is_some() {
+            let icon = if item.icon.is_some() || item.icon_ref.is_some() {
                 self.style.icon_size + self.style.icon_gap
             } else {
                 0.0
@@ -636,6 +654,14 @@ impl Collapse {
 }
 
 impl Widget for Collapse {
+    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
+        for item in &self.items {
+            if let (Some(icon), Some(bounds)) = (&item.icon_ref, item.icon_bounds) {
+                collector.request(icon, bounds);
+            }
+        }
+    }
+
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -723,7 +749,7 @@ impl Widget for Collapse {
                 + self.style.header_padding.x
                 + self.style.arrow_size
                 + self.style.arrow_gap;
-            item.icon_bounds = item.icon.as_ref().map(|_| {
+            item.icon_bounds = (item.icon.is_some() || item.icon_ref.is_some()).then(|| {
                 let min = Vec2::new(
                     if item.show_arrow {
                         icon_x
@@ -817,15 +843,23 @@ impl Widget for Collapse {
                 );
                 label_x += self.style.arrow_size + self.style.arrow_gap;
             }
-            if let (Some(icon), Some(bounds)) = (&item.icon, item.icon_bounds) {
+            let icon_color = if item.trigger == CollapseTrigger::Disabled {
+                self.style.disabled_text_color
+            } else {
+                self.style.icon_color
+            };
+            if let (Some(icon), Some(bounds)) = (&item.icon_ref, item.icon_bounds) {
+                renderer.draw_icon(icon, bounds, icon_color);
+                label_x += self.style.icon_size + self.style.icon_gap;
+            } else if let (Some(icon), Some(bounds)) = (&item.icon, item.icon_bounds) {
                 let options = match item.icon_mode {
                     CollapseIconMode::Fill => SvgIconOptions {
-                        fill: Some(self.style.icon_color),
+                        fill: Some(icon_color),
                         ..SvgIconOptions::default()
                     },
                     CollapseIconMode::Stroke { width } => SvgIconOptions {
                         fill: None,
-                        stroke_color: Some(self.style.icon_color),
+                        stroke_color: Some(icon_color),
                         stroke_width: Some(width.max(0.1)),
                         ..SvgIconOptions::default()
                     },
@@ -1110,6 +1144,40 @@ mod tests {
         let mut item = CollapseItem::new(key, format!("Panel {key}"), Label::new("content"));
         item.snap_expanded(expanded);
         item
+    }
+
+    #[test]
+    fn registered_collapse_header_icons_respect_clip_and_disabled_color() {
+        let mut collapse = Collapse::new();
+        let mut first = item("one", false).with_icon_ref(IconRef::from_static("test/one"));
+        first.set_trigger(CollapseTrigger::Disabled);
+        first.set_label("");
+        first.set_show_arrow(false);
+        collapse.add_item(first).unwrap();
+        collapse
+            .add_item(item("two", false).with_icon_ref(IconRef::from_static("test/two")))
+            .unwrap();
+        collapse.layout(Vec2::ZERO, Vec2::new(300.0, 200.0));
+        let rect = collapse.items[0].icon_bounds.unwrap();
+        assert_eq!(rect.size(), Vec2::splat(collapse.style.icon_size));
+        let mut collector = IconRequestCollector::new(collapse.items[0].header_bounds, 2.0);
+        collapse.collect_icon_requests(&mut collector);
+        assert_eq!(collector.len(), 1);
+        let mut font = FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        collapse.render(&mut renderer);
+        let mesh = renderer.into_mesh();
+        assert!(mesh.vertices.iter().any(|vertex| {
+            vertex.color == collapse.style.disabled_text_color
+                && vertex.pos.x >= rect.min.x - 1.0
+                && vertex.pos.x <= rect.max.x + 1.0
+        }));
+        collapse.items_mut()[0].set_icon_ref(None);
+        collapse.layout(Vec2::ZERO, Vec2::new(300.0, 200.0));
+        assert!(collapse.items[0].icon_bounds.is_none());
+        let mut collector = IconRequestCollector::new(collapse.items[0].header_bounds, 2.0);
+        collapse.collect_icon_requests(&mut collector);
+        assert!(collector.is_empty());
     }
 
     #[test]

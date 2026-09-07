@@ -1719,3 +1719,51 @@ fn breadcrumb_local_style_tracks_theme_without_freezing_inherited_fields() {
             .unwrap();
     }
 }
+
+#[test]
+fn registered_menu_and_collapse_headers_build_without_implicit_builtin_pack() {
+    let mut output = build(
+        r#"<Menu><MenuItem key="open" label="Open" icon-ref="test/open"/><SubMenu key="file" label="File" icon-ref="test/folder"/></Menu>"#,
+    );
+    let root = output.take_root();
+    let menu = root.as_any().downcast_ref::<Menu>().unwrap();
+    let MenuEntry::Item(item) = &menu.entries()[0] else {
+        panic!("item")
+    };
+    assert_eq!(item.icon_ref.as_ref().unwrap().as_str(), "test/open");
+    let MenuEntry::SubMenu(item) = &menu.entries()[1] else {
+        panic!("submenu")
+    };
+    assert_eq!(item.icon_ref.as_ref().unwrap().as_str(), "test/folder");
+    let mut output = build(
+        r#"<Collapse><CollapseItem key="files" label="Files" icon-ref="test/folder"><Label/></CollapseItem></Collapse>"#,
+    );
+    let root = output.take_root();
+    let collapse = root.as_any().downcast_ref::<Collapse>().unwrap();
+    assert_eq!(
+        collapse.items()[0].icon_ref().unwrap().as_str(),
+        "test/folder"
+    );
+}
+
+#[test]
+fn registered_header_icons_reject_ambiguous_and_invalid_sources() {
+    for source in [
+        r#"<Menu><MenuItem key="open" label="Open" bind="icon" bind-property="icon-ref"/></Menu>"#,
+        r#"<Collapse><CollapseItem key="files" label="Files" bind="icon" bind-property="icon-ref"><Label/></CollapseItem></Collapse>"#,
+        r#"<Menu><MenuItem key="open" label="Open" icon-ref="test/open" icon="X"/></Menu>"#,
+        r#"<Menu><SubMenu key="file" label="File" icon-ref="test/folder" icon-path="M0 0"/></Menu>"#,
+        r#"<Menu><MenuItem key="open" label="Open" icon-ref="INVALID/open"/></Menu>"#,
+        r#"<Menu><SubMenu key="file" label="File" icon-ref="INVALID/folder"/></Menu>"#,
+        r#"<Collapse><CollapseItem key="files" label="Files" icon-ref="test/folder" icon-path="M0 0"><Label/></CollapseItem></Collapse>"#,
+        r#"<Collapse><CollapseItem key="files" label="Files" icon-ref="INVALID/folder"><Label/></CollapseItem></Collapse>"#,
+    ] {
+        assert!(
+            UiDocument::parse(source)
+                .unwrap()
+                .build(&StyleSheet::default(), &WidgetFactoryRegistry::new())
+                .is_err(),
+            "unexpectedly accepted {source}"
+        );
+    }
+}

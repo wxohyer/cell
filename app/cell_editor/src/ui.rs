@@ -1302,7 +1302,14 @@ mod tests {
                     .unwrap()
                     .items()
                     .iter()
-                    .map(|item| (item.key.clone(), item.group, item.target))
+                    .map(|item| {
+                        let icon = item
+                            .icon
+                            .icon_ref()
+                            .expect("product activities use registered icons");
+                        assert!(registry.borrow().get(icon).is_some(), "missing {icon}");
+                        (item.key.clone(), item.group, item.target)
+                    })
                     .collect::<Vec<_>>()
             })
             .unwrap();

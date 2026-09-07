@@ -2,11 +2,12 @@
 #[test]
 fn every_approved_icon_has_visible_coverage_at_all_logical_sizes() {
     let mut registry = cell_icons::IconRegistry::default();
-    registry
-        .register_pack(cell_icons::builtin::pack().unwrap())
-        .unwrap();
+    let pack = cell_icons::builtin::pack().unwrap();
+    let expected_count = pack.icons.len();
+    assert!(expected_count > 0);
+    registry.register_pack(pack).unwrap();
     let keys = registry.list().map(|d| d.key.clone()).collect::<Vec<_>>();
-    assert_eq!(keys.len(), 44);
+    assert_eq!(keys.len(), expected_count);
     for key in keys {
         for logical in [16u16, 20, 24, 32, 48] {
             for dpr in [1u32, 2] {

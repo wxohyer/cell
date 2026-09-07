@@ -1023,6 +1023,25 @@ fn color(
         .transpose()
 }
 
+fn parse_registered_header_icon(
+    element: &UiElement,
+) -> Result<Option<crate::IconRef>, DeclarativeError> {
+    reject_item_binding(element)?;
+    let Some(value) = element.attribute("icon-ref") else {
+        return Ok(None);
+    };
+    if ["icon", "icon-path", "svg-path"]
+        .iter()
+        .any(|key| element.attribute(key).is_some())
+    {
+        return Err(build_error(
+            element,
+            "icon-ref cannot be combined with icon, icon-path, or svg-path",
+        ));
+    }
+    parse_icon_reference(value, element, "icon-ref")
+}
+
 fn parse_menu_entry(element: &UiElement) -> Result<MenuEntry, DeclarativeError> {
     match element.tag.as_str() {
         "MenuItem" => {
@@ -1037,6 +1056,7 @@ fn parse_menu_entry(element: &UiElement) -> Result<MenuEntry, DeclarativeError> 
             item.enabled = !bool_attribute(element, "disabled")?.unwrap_or(false);
             item.danger = bool_attribute(element, "danger")?.unwrap_or(false);
             item.icon = element.attribute("icon").map(str::to_owned);
+            item.icon_ref = parse_registered_header_icon(element)?;
             item.extra = element.attribute("extra").map(str::to_owned);
             Ok(MenuEntry::Item(item))
         }
@@ -1050,6 +1070,7 @@ fn parse_menu_entry(element: &UiElement) -> Result<MenuEntry, DeclarativeError> 
             let mut submenu = NavigationSubMenu::new(key, label);
             submenu.enabled = !bool_attribute(element, "disabled")?.unwrap_or(false);
             submenu.open = bool_attribute(element, "open")?.unwrap_or(false);
+            submenu.icon_ref = parse_registered_header_icon(element)?;
             for child in &element.children {
                 submenu.children.push(parse_menu_entry(child)?);
             }

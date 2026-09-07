@@ -77,7 +77,8 @@ scene.set_icon_resources(resources);
 `icon-ref="cell/actions/save"` 与 `icon-size="sm|md|lg|xl"`（16/20/24/32 逻辑像素），
 也可使用明确的 `size`；两种尺寸配置不能同时出现。资源引用与旧字符/SVG path 属性互斥。
 动态 `Icon` 绑定使用 `bind-property="icon-ref"`；空字符串清空，非法 key 返回绑定错误并
-保留原值。TreeNode 支持 `icon-ref` 和 `expanded-icon-ref`，TabPage 支持 `icon-ref`。
+保留原值。TreeNode 支持 `icon-ref` 和 `expanded-icon-ref`，TabPage、MenuItem、SubMenu 和 CollapseItem 支持 `icon-ref`。
+Menu 的水平、垂直和弹出条目共用准备管线；Collapse 标题图标独立于程序绘制的展开箭头。
 
 Tree 的展开指示器和节点类型图标使用独立槽位；没有展开图标时沿用普通图标。
 Tab 页签切换、隐藏与移动保留图标和内容状态。`eui_components` 的 ActivityBar、SideBar、

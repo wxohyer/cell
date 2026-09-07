@@ -417,6 +417,29 @@
       "license": "Cell-owned"
     },
     {
+      "name": "editor/hierarchy",
+      "category": "editor",
+      "tags": [
+        "hierarchy",
+        "hierarchy"
+      ],
+      "description": "Hierarchy",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/hierarchy.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
       "name": "editor/node",
       "category": "editor",
       "tags": [
@@ -509,6 +532,29 @@
       "license": "Cell-owned"
     },
     {
+      "name": "editor/properties",
+      "category": "editor",
+      "tags": [
+        "properties",
+        "properties"
+      ],
+      "description": "Properties",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/properties.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
       "name": "editor/settings",
       "category": "editor",
       "tags": [
@@ -519,6 +565,29 @@
       "source": {
         "kind": "svg",
         "path": "assets/editor/settings.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "navigation/back",
+      "category": "navigation",
+      "tags": [
+        "back",
+        "browser"
+      ],
+      "description": "Back",
+      "source": {
+        "kind": "svg",
+        "path": "assets/navigation/back.svg"
       },
       "color_mode": "symbolic",
       "default_size": 16,
@@ -663,6 +732,29 @@
       "license": "Cell-owned"
     },
     {
+      "name": "navigation/forward",
+      "category": "navigation",
+      "tags": [
+        "forward",
+        "browser"
+      ],
+      "description": "Forward",
+      "source": {
+        "kind": "svg",
+        "path": "assets/navigation/forward.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
       "name": "navigation/fullscreen",
       "category": "navigation",
       "tags": [
@@ -719,6 +811,29 @@
       "source": {
         "kind": "svg",
         "path": "assets/navigation/panel-bottom.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "navigation/refresh",
+      "category": "navigation",
+      "tags": [
+        "refresh",
+        "browser"
+      ],
+      "description": "Refresh",
+      "source": {
+        "kind": "svg",
+        "path": "assets/navigation/refresh.svg"
       },
       "color_mode": "symbolic",
       "default_size": 16,
@@ -791,6 +906,52 @@
       },
       "color_mode": "symbolic",
       "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "navigation/up",
+      "category": "navigation",
+      "tags": [
+        "up",
+        "browser"
+      ],
+      "description": "Up",
+      "source": {
+        "kind": "svg",
+        "path": "assets/navigation/up.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 16,
+      "expected_view_box": [
+        0,
+        0,
+        24,
+        24
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "navigation/user",
+      "category": "navigation",
+      "tags": [
+        "user",
+        "user"
+      ],
+      "description": "User",
+      "source": {
+        "kind": "svg",
+        "path": "assets/navigation/user.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
       "expected_view_box": [
         0,
         0,

@@ -9,11 +9,9 @@ use eui::{
     UiActionValue, UiEvent, UiEventKind, UiEventPhase, UiSelectionKey, Widget, WidgetId,
     WidgetInvalidation, WidgetSemantics, WidgetUpdate,
 };
-use math::{Color32, CornerRadii, Rect, SvgIcon, Vec2};
+use math::{Color32, CornerRadii, Rect, Vec2};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
-
-const PROJECT_ICON_SVG: &str = r##"<svg viewBox="0 0 24 24"><path d="M5 4 H19 A2 2 0 0 1 21 6 V18 A2 2 0 0 1 19 20 H5 A2 2 0 0 1 3 18 V6 A2 2 0 0 1 5 4 Z M3 16 H21 M6 13 L9 10 L12 13 L14 11 L18 16 M18 8 A1.5 1.5 0 1 0 15 8 A1.5 1.5 0 1 0 18 8 M6 18 H13" fill="none" stroke="#000" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1470,19 +1468,12 @@ fn item_icon(kind: &ProjectExplorerItemKind) -> TreeNodeIcon {
     if let Some(icon) = item_icon_ref(kind) {
         return TreeNodeIcon::Ref(icon);
     }
-    if matches!(kind, ProjectExplorerItemKind::ProjectRoot) {
-        return TreeNodeIcon::svg_stroke(
-            std::sync::Arc::new(
-                SvgIcon::parse(PROJECT_ICON_SVG).expect("built-in project icon must remain valid"),
-            ),
-            1.75,
-        );
-    }
     TreeNodeIcon::glyph(drag_icon_glyph(kind))
 }
 
 fn item_icon_ref(kind: &ProjectExplorerItemKind) -> Option<IconRef> {
     Some(IconRef::from_static(match kind {
+        ProjectExplorerItemKind::ProjectRoot => "cell/resources/project-identity-thumbnail",
         ProjectExplorerItemKind::Folder => "cell/navigation/folder",
         ProjectExplorerItemKind::Blueprint => "cell/resources/blueprint-scene",
         ProjectExplorerItemKind::UiDocument => "cell/resources/ui-scene",

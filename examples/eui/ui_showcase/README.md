@@ -111,7 +111,7 @@ cargo bench -p ui_showcase --bench showcase
 UI_SHOWCASE_PAGE=icons cargo run --locked -p ui_showcase
 ```
 
-也可点击左侧“图标资源”。此页注册 40 个 Cell SVG 和 3 个测试资源，全部使用同一
+也可点击左侧“图标资源”。此页注册 51 个 Cell SVG 和 3 个测试资源，全部使用同一
 `IconResourceContext` 与图片图集。搜索/分类、16/20/24/32 px、来源详情和复制引用用于
 维护检查；Tree、Tab、ActivityBar 与 Workbench 使用正式控件。向 Workbench 输入文字后，
 移动页面到 Primary / Secondary / Panel，再切换主题，检查图标与输入内容保留。

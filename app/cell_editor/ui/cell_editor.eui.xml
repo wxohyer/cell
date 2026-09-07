@@ -6,25 +6,25 @@
         <LeadingSlot>
           <Menu id="title-menu" class="ce-title-menu" mode="horizontal" selectable="false">
             <SubMenu key="menu.file" label="文件">
-              <MenuItem key="file.new-project" label="创建项目" extra="Ctrl+Shift+N"/>
-              <MenuItem key="file.open-project" label="打开项目" extra="Ctrl+O"/>
-              <MenuItem key="file.save-project" label="保存项目" extra="Ctrl+S"/>
+              <MenuItem key="file.new-project" icon-ref="cell/actions/file-new" label="创建项目" extra="Ctrl+Shift+N"/>
+              <MenuItem key="file.open-project" icon-ref="cell/navigation/folder-open" label="打开项目" extra="Ctrl+O"/>
+              <MenuItem key="file.save-project" icon-ref="cell/actions/save" label="保存项目" extra="Ctrl+S"/>
               <MenuDivider/>
-              <MenuItem key="file.new-blueprint" label="创建蓝图" extra="Ctrl+Alt+B"/>
-              <MenuItem key="file.new-ui" label="创建 UI" extra="Ctrl+Alt+U"/>
-              <MenuItem key="file.new-scene" label="创建场景" extra="Ctrl+Alt+S"/>
+              <MenuItem key="file.new-blueprint" icon-ref="cell/resources/blueprint-scene" label="创建蓝图" extra="Ctrl+Alt+B"/>
+              <MenuItem key="file.new-ui" icon-ref="cell/resources/ui-scene" label="创建 UI" extra="Ctrl+Alt+U"/>
+              <MenuItem key="file.new-scene" icon-ref="cell/resources/scene-3d" label="创建场景" extra="Ctrl+Alt+S"/>
             </SubMenu>
             <SubMenu key="menu.edit" label="编辑">
-              <MenuItem key="edit.undo" label="撤销" extra="Ctrl+Z"/>
-              <MenuItem key="edit.redo" label="恢复" extra="Ctrl+Y"/>
+              <MenuItem key="edit.undo" icon-ref="cell/actions/undo" label="撤销" extra="Ctrl+Z"/>
+              <MenuItem key="edit.redo" icon-ref="cell/actions/redo" label="恢复" extra="Ctrl+Y"/>
               <MenuDivider/>
               <MenuItem key="edit.cut" label="剪切" extra="Ctrl+X"/>
-              <MenuItem key="edit.copy" label="复制" extra="Ctrl+C"/>
-              <MenuItem key="edit.paste" label="粘贴" extra="Ctrl+V"/>
+              <MenuItem key="edit.copy" icon-ref="cell/actions/copy" label="复制" extra="Ctrl+C"/>
+              <MenuItem key="edit.paste" icon-ref="cell/actions/paste" label="粘贴" extra="Ctrl+V"/>
             </SubMenu>
             <SubMenu key="menu.help" label="帮助">
-              <MenuItem key="help.documentation" label="Cell 文档"/>
-              <MenuItem key="help.about" label="关于 Cell Editor"/>
+              <MenuItem key="help.documentation" icon-ref="cell/status/info" label="Cell 文档"/>
+              <MenuItem key="help.about" icon-ref="cell/status/info" label="关于 Cell Editor"/>
             </SubMenu>
           </Menu>
         </LeadingSlot>
@@ -32,15 +32,15 @@
       <BottomBar/>
       <ActivityBarSlot>
         <ActivityBar id="activity-bar" class="ce-activity" selected-key="project">
-          <ActivityItem key="editor-structure" label="编辑器结构" icon-path="M4 5 H8 M10 5 H20 M4 12 H8 M10 12 H20 M4 19 H8 M10 19 H20" icon-stroke-width="1.7"/>
-          <ActivityItem key="project" label="项目资源" target="panel" icon-path="M5 4 H19 A2 2 0 0 1 21 6 V18 A2 2 0 0 1 19 20 H5 A2 2 0 0 1 3 18 V6 A2 2 0 0 1 5 4 Z M3 16 H21 M6 13 L9 10 L12 13 L14 11 L18 16 M18 8 A1.5 1.5 0 1 0 15 8 A1.5 1.5 0 1 0 18 8 M6 18 H13" icon-stroke-width="1.75"/>
-          <ActivityItem key="user" label="用户" group="global" order="0" icon-path="M12 4 A4 4 0 1 0 12 12 A4 4 0 1 0 12 4 M4 21 A8 7 0 0 1 20 21" icon-stroke-width="1.7"/>
-          <ActivityItem key="settings" label="设置" group="global" order="1" icon-path="M12 9 A3 3 0 1 0 12 15 A3 3 0 1 0 12 9 M19 12 A7 7 0 0 0 18.9 11 L21 9.5 L19 6 L16.5 7 A7 7 0 0 0 15 6 L14.7 3.5 H9.3 L9 6 A7 7 0 0 0 7.5 7 L5 6 L3 9.5 L5.1 11 A7 7 0 0 0 5.1 13 L3 14.5 L5 18 L7.5 17 A7 7 0 0 0 9 18 L9.3 20.5 H14.7 L15 18 A7 7 0 0 0 16.5 17 L19 18 L21 14.5 L18.9 13 A7 7 0 0 0 19 12" icon-stroke-width="1.55"/>
+          <ActivityItem key="editor-structure" label="编辑器结构" icon-ref="cell/editor/hierarchy"/>
+          <ActivityItem key="project" label="项目资源" target="panel" icon-ref="cell/resources/project-identity-thumbnail"/>
+          <ActivityItem key="user" label="用户" group="global" order="0" icon-ref="cell/navigation/user"/>
+          <ActivityItem key="settings" label="设置" group="global" order="1" icon-ref="cell/editor/settings"/>
         </ActivityBar>
       </ActivityBarSlot>
       <PrimarySideBar>
         <SideBarHost id="primary-side-bar" selected-key="editor-structure">
-          <SideBarPage key="editor-structure" title="编辑器结构" icon-path="M4 5 H8 M10 5 H20 M4 12 H8 M10 12 H20 M4 19 H8 M10 19 H20" icon-stroke-width="1.7">
+          <SideBarPage key="editor-structure" title="编辑器结构" icon-ref="cell/editor/hierarchy">
             <Frame class="ce-side-page">
               <VBox class="ce-side-content">
                 <Label class="ce-primary-structure-title" text="当前编辑器"/>
@@ -65,7 +65,7 @@
       </EditorArea>
       <SecondarySideBar>
         <SideBarHost id="secondary-side-bar" selected-key="properties">
-          <SideBarPage key="properties" title="属性" icon-path="M4 7 H20 M8 4 V10 M4 17 H20 M16 14 V20" icon-stroke-width="1.7">
+          <SideBarPage key="properties" title="属性" icon-ref="cell/editor/properties">
             <Frame class="ce-side-page">
               <VBox class="ce-side-content">
                 <Label class="ce-muted" bind="editor.properties-empty"/>
@@ -76,7 +76,7 @@
       </SecondarySideBar>
       <PanelRegion>
         <SideBarHost id="panel-host" class="ce-project-panel" selected-key="project">
-          <SideBarPage key="project" title="PROJECT" movable="false" icon-path="M5 4 H19 A2 2 0 0 1 21 6 V18 A2 2 0 0 1 19 20 H5 A2 2 0 0 1 3 18 V6 A2 2 0 0 1 5 4 Z M3 16 H21 M6 13 L9 10 L12 13 L14 11 L18 16 M18 8 A1.5 1.5 0 1 0 15 8 A1.5 1.5 0 1 0 18 8 M6 18 H13" icon-stroke-width="1.75">
+          <SideBarPage key="project" title="PROJECT" movable="false" icon-ref="cell/resources/project-identity-thumbnail">
             <ProjectBrowser id="project-browser" class="ce-project-browser" state="no-project" title="PROJECT" message="尚未打开项目" view-mode="tiles" source-tree-visible="true" asset-view-visible="true"/>
           </SideBarPage>
         </SideBarHost>

@@ -20,7 +20,8 @@ Explorer 投影复用 [`eui_project`](../../eui_project/README.md)。Adapter 按
 可查询的领域会话。
 
 应用在创建 UiScene 时显式注册 [`cell_icons`](../../icons/README.md) 内置包，供 Project Browser
-的文件夹、Blueprint、UI 和 Scene 图标使用；图标准备与主题着色仍由 EUI 负责。
+的文件夹、Blueprint、UI 和 Scene 图标使用。Activity、侧栏页签与 Web/Windows 的菜单也通过
+`icon-ref` 引用同一包；图标准备与主题着色仍由 EUI 负责。
 
 EditorRegistry 按 AssetKind 路由：
 

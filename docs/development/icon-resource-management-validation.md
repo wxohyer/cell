@@ -3,6 +3,9 @@
 日期：2026-09-07。分支：`codex/icon-resource-management`。
 源码基线：`bbe9d6c8dab29c7869f1abbe3824dfdc0d9e7f8d`。
 
+本文保留首批交付时的实际验证。后续 51 个资源、产品迁移、原生验收与 DPR 独立复现见
+[图标产品接入验收](icon-resource-management-followup.md)。以下未关闭项按首批当时状态保留。
+
 本文记录本次实际验证，配合[实施方案](icon-resource-management-plan.md)与
 [ADR-0025](../adr/0025-icon-resources.md)阅读。代码已交付，Web 主流程可验收；
 原生 macOS 和连续无尺寸变化的 DPR 模拟仍有下述未关闭项。

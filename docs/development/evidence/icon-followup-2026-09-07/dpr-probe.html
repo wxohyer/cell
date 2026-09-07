@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DPR 通知最小复现</title>
+<style>
+  body { margin: 24px; background: #f6f7fa; color: #202734; font: 14px/1.5 system-ui, sans-serif; }
+  h1 { font-size: 22px; margin-bottom: 8px; }
+  p { max-width: 960px; }
+  button { padding: 8px 14px; margin: 0 8px 12px 0; }
+  canvas { width: 320px; height: 100px; border: 1px solid #77889a; display: block; margin: 16px 0; }
+  pre { background: white; border: 1px solid #d6dce5; padding: 12px; overflow: auto; white-space: pre-wrap; }
+  #log { max-height: 520px; }
+</style>
+<h1>DPR 通知最小复现 · 无 Cell / winit</h1>
+<p>固定浏览器 CSS 视口，按 2 → 1 → 1.25 → 2 切换模拟 DPR，每步等待后点击“采样”。采样只读取当前值，不修改画布、尺寸、查询或监听器。页面无轮询；画布 backing 固定为 320 × 100，不能据此判断通知是否到达。</p>
+<button id="sample">采样当前值</button><button id="export">导出完整 JSON</button>
+<pre id="state"></pre>
+<canvas width="320" height="100"></canvas>
+<pre id="log" aria-label="通知记录"></pre>
+<script>
+(() => {
+  'use strict';
+  const records = [];
+  const started = performance.now();
+  const canvas = document.querySelector('canvas');
+  const state = document.querySelector('#state');
+  const log = document.querySelector('#log');
+  const factors = [1, 1.25, 2];
+  const queries = factors.flatMap(scale => [
+    { family: 'resolution', scale, text: `(resolution: ${scale}dppx)` },
+    { family: 'webkit', scale, text: `(-webkit-device-pixel-ratio: ${scale})` },
+    { family: 'combined', scale, text: `(resolution: ${scale}dppx), (-webkit-device-pixel-ratio: ${scale})` }
+  ]).map(query => ({ ...query, mql: matchMedia(query.text) }));
+  const dynamic = new Map();
+  function snapshot() {
+    return {
+      dpr: devicePixelRatio,
+      viewport: [innerWidth, innerHeight],
+      canvasCss: [canvas.clientWidth, canvas.clientHeight],
+      canvasBacking: [canvas.width, canvas.height],
+      staticQueries: queries.map(q => ({ family: q.family, scale: q.scale, matches: q.mql.matches })),
+      dynamicQueries: [...dynamic].map(([family, q]) => ({ family, media: q.mql.media, matches: q.mql.matches }))
+    };
+  }
+  function record(kind, detail = {}) {
+    const entry = { n: records.length + 1, ms: +(performance.now() - started).toFixed(2), kind, ...detail, snapshot: snapshot() };
+    records.push(entry);
+    state.textContent = JSON.stringify(entry.snapshot, null, 2);
+    log.textContent = records.slice(-100).map(r => `${r.n} +${r.ms}ms ${r.kind} ${JSON.stringify(Object.fromEntries(Object.entries(r).filter(([k]) => !['n', 'ms', 'kind', 'snapshot'].includes(k))))} | DPR=${r.snapshot.dpr}`).join('\n');
+    log.scrollTop = log.scrollHeight;
+    console.log('[dpr-probe]', entry);
+  }
+  function rearm(family) {
+    const previous = dynamic.get(family);
+    if (previous) {
+      if (family === 'combined-legacy') previous.mql.removeListener(previous.listener);
+      else previous.mql.removeEventListener('change', previous.listener);
+    }
+    const scale = devicePixelRatio;
+    const text = family === 'resolution'
+      ? `(resolution: ${scale}dppx)`
+      : `(resolution: ${scale}dppx), (-webkit-device-pixel-ratio: ${scale})`;
+    const mql = matchMedia(text);
+    const listener = event => {
+      record('dynamic-change', { family, media: mql.media, eventMatches: event.matches, currentMatches: mql.matches });
+      // Match winit's guard: retain the current listener if the query still matches.
+      if (!mql.matches) {
+        rearm(family);
+        record('dynamic-rearmed', { family });
+      }
+    };
+    dynamic.set(family, { mql, listener });
+    if (family === 'combined-legacy') mql.addListener(listener);
+    else mql.addEventListener('change', listener);
+  }
+  for (const q of queries) q.mql.addEventListener('change', event => record('static-change', {
+    family: q.family, scale: q.scale, eventMatches: event.matches, currentMatches: q.mql.matches
+  }));
+  ['resolution', 'combined', 'combined-legacy'].forEach(rearm);
+  addEventListener('resize', () => record('window-resize'));
+  if (visualViewport) visualViewport.addEventListener('resize', () => record('visual-viewport-resize'));
+  for (const box of ['content-box', 'device-pixel-content-box']) {
+    const observer = new ResizeObserver(entries => record('resize-observer', {
+      box,
+      entries: entries.map(entry => ({
+        content: [entry.contentRect.width, entry.contentRect.height],
+        devicePixel: Array.from(entry.devicePixelContentBoxSize || []).map(size => [size.inlineSize, size.blockSize])
+      }))
+    }));
+    try { observer.observe(canvas, { box }); }
+    catch (error) { record('observer-unsupported', { box, error: String(error) }); }
+  }
+  document.querySelector('#sample').onclick = () => record('manual-sample');
+  document.querySelector('#export').onclick = () => {
+    record('export');
+    const href = URL.createObjectURL(new Blob([JSON.stringify({ userAgent: navigator.userAgent, records }, null, 2)], { type: 'application/json' }));
+    const anchor = document.createElement('a');
+    anchor.href = href;
+    anchor.download = 'dpr-probe.json';
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(href), 1000);
+  };
+  const context = canvas.getContext('2d');
+  context.fillStyle = '#304c75';
+  context.font = '16px system-ui';
+  context.fillText('固定 CSS / backing · 320 × 100', 20, 52);
+  window.dprProbe = { records, snapshot, sample: () => record('manual-api-sample') };
+  record('ready', { userAgent: navigator.userAgent });
+})();
+</script>
+</html>

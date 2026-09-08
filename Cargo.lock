@@ -468,6 +468,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "cell_3d"
+version = "0.1.0"
+dependencies = [
+ "cell_id",
+ "db",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.20",
+]
+
+[[package]]
 name = "cell_blueprint"
 version = "0.1.0"
 dependencies = [
@@ -3507,6 +3518,7 @@ dependencies = [
 name = "scene_editor"
 version = "0.1.0"
 dependencies = [
+ "cell_3d",
  "cell_id",
  "cell_permission",
  "cell_project",
@@ -3517,7 +3529,6 @@ dependencies = [
  "pollster",
  "serde",
  "serde_json",
- "thiserror 2.0.20",
 ]
 
 [[package]]

@@ -574,7 +574,8 @@ Instance State、运行时 Transform、GPU Handle、空间索引、选中和 Giz
 
 | 系统 | 产品职责 |
 | --- | --- |
-| scene_editor | Scene/Prefab 权威文档、稳定 ID、组件和项目 Adapter |
+| cell_3d | Scene/Prefab 权威文档、稳定 ID、组件和纯校验 |
+| scene_editor | Scene/Prefab 项目 Adapter、语义发现和编辑 Action |
 | cell_project/db | Revision、Diff、History、Checkpoint、资源依赖 |
 | render | SceneDocument 投影、相机、拾取、轮廓、Gizmo、曲线绘制 |
 | EUI/ui_editor | Game/Learning Overlay、UI Event 与缺失控件诊断 |

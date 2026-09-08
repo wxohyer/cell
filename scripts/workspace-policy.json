@@ -101,10 +101,15 @@
       "cell_id",
       "cell_semantics",
       "cell_project",
-      "db"
+      "db",
+      "cell_3d"
     ],
     "cell_graphics": [
       "math"
+    ],
+    "cell_3d": [
+      "cell_id",
+      "db"
     ]
   },
   "exceptions": [

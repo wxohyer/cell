@@ -11,7 +11,7 @@ use cell_semantics::{
 };
 use db::{AssetId, AssetKind};
 
-use crate::{
+use cell_3d::document::{
     CameraProjection, LightKind, SceneComponent, SceneComponentId, SceneComponentKind,
     SceneDocument, SceneEntity, SceneEntityId, SceneTransform, SceneValue,
 };
@@ -208,8 +208,8 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
             |id: SceneEntityId| namespace.derive::<SceneEntityId>(format!("entity/{id}"));
         let component_id =
             |id: SceneComponentId| namespace.derive::<SceneComponentId>(format!("component/{id}"));
-        let instance_id = |id: crate::PrefabInstanceId| {
-            namespace.derive::<crate::PrefabInstanceId>(format!("instance/{id}"))
+        let instance_id = |id: cell_3d::document::PrefabInstanceId| {
+            namespace.derive::<cell_3d::document::PrefabInstanceId>(format!("instance/{id}"))
         };
         let asset_id = |id: &mut AssetId| {
             if let Some(copied) = assets.get(id) {

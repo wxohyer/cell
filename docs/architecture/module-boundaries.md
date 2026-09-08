@@ -25,7 +25,8 @@
 | `render` | GPU 上下文、UI、图集和绘制流程 | 工程持久化和编辑器业务规则 |
 | `editor` | 可视图状态、选择、连接校验和运行时图编译 | 平台事件循环和 GPU surface |
 | `ui_editor` | UI 作者文档、稳定 Widget ID、层级、属性、绑定和编码 | Workbench 布局、平台事件循环和 GPU surface |
-| `scene_editor` | Scene/Prefab 文档、稳定 Entity/Component ID、组件 schema 与 AssetId 引用 | ECS World、渲染图、GPU、窗口和旧 Scene 兼容 |
+| `cell_3d` | Scene/Prefab 文档、稳定 Entity/Component/Instance ID、组件与纯校验 | 项目写入、编辑器、GPU、来源格式 SDK |
+| `scene_editor` | Scene/Prefab Project Adapter、语义发现与 Action、项目错误映射 | 第二份文档内核、ECS World、渲染图、GPU、窗口和旧 Scene 兼容 |
 | `animation` | UI/渲染无关的曲线、补间、序列、目标绑定和按帧调度 | Widget、窗口和应用主循环所有权 |
 | `cell_perf` | 性能样本、统计摘要和报告格式 | UI、GPU、场景与应用生命周期 |
 
@@ -64,7 +65,7 @@
 
 小图标保留光栅路径；画布由同一注册表取得默认设计源，经 graphics 有界三角化、render 局部
 MSAA 准备后按 UI 原顺序合成。旧 SVG 与 UiMesh 已从 math 迁入 graphics；直接 SVG 控件
-仍保留兼容行为。旧三维实验已退役；新三维资源与渲染按三维实施计划推进。
+仍保留兼容行为。三维 Scene/Prefab 内核现由 cell_3d 拥有；其余资源与渲染按三维实施计划推进。
 设计目录保存评审与版本快照，不是第二份运行时源。具体 API 和限制见
 [Cell Icons](../../icons/README.md)与[图标资源 ADR](../adr/0025-icon-resources.md)。
 

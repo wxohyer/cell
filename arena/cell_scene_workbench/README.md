@@ -2,7 +2,7 @@
 
 `cell_scene_workbench` 是 3D Scene 编辑器的 Arena 试炼与回归应用。当前已接入共享的可写
 `ProjectExplorer`、`cell_project` Snapshot、资源事务和项目级 Undo/Redo。M6S 已接入全新
-`scene_editor` 文档和 `SceneProjectAdapter`；它不迁移旧 `render::Scene` 或 ECS。实体、Transform、
+`cell_3d::document` 文档和 `scene_editor::SceneProjectAdapter`；它不迁移旧 `render::Scene` 或 ECS。实体、Transform、
 组件、Prefab 实例、AssetId 引用和保存与 Explorer 共用同一历史；完整 Viewport 投影仍在后续产品
 阶段组合。
 

@@ -152,15 +152,16 @@ flowchart TD
 | 存储基础 | `cell_storage` | 虚拟路径、同步/异步字节存储、范围读取、原子替换及 Desktop、Memory、Package、Web 后端 |
 | 语义协议 | `cell_semantics` | 跨领域 SemanticRef、Snapshot、Action、Diff、Diagnostic 与 Provider 契约 |
 | 通用运行时 | `cell_core` | ECS、运行时设置、观测量、注册命令、来源层、Control 请求/响应和权限交接 |
-| 基础算法 | `math`、`cell_perf` | 数学、几何、三维网格与现有模型 I/O，以及与应用无关的性能样本和报告格式；二维 UiMesh 已迁至 graphics |
+| 基础算法 | `math`、`cell_perf` | 数学、几何、通用算法，以及与应用无关的性能样本和报告格式；二维 UiMesh 已迁至 graphics |
 | CPU 二维绘制 | `cell_graphics` | UiMesh、保序绘制数据、共享 SVG 规范化、光栅/有界矢量输出与 CPU 几何缓存；不拥有 Widget 或 GPU |
 | 图标资源 | `cell_icons` | 分类、稳定引用、图标包与源修订、变体选择、SVG/PNG 图标准备与有界缓存；共享 SVG 后端由 graphics 提供 |
 | 持久化资源内核 | `db` | Project/Asset 目录、内容寻址 Blob、不可变 Revision、依赖、ChangeSet、History、Checkpoint 和迁移基础 |
 | 项目会话编排 | `cell_project` | ProjectStoreProvider、ProjectSession 端口、单写者、项目命令、领域 Adapter、统一历史、Explorer 投影、外部变化和远程 Gateway 客户端 |
+| 三维作者内核 | `cell_3d` | Scene/Prefab 文档、稳定 ID、层级、组件和纯校验；模型/动画/特效按三维计划后续实现 |
 | 领域运行时 | `blueprint`、`animation` | Blueprint 运行图、执行与调试；平台无关的曲线、补间、序列和调度 |
-| 输入与表现框架 | `input`、`eui`、`render` | 平台输入归一化、保留式 UI、布局与事件、wgpu 场景和绘制能力 |
+| 输入与表现框架 | `input`、`eui`、`render` | 平台输入归一化、保留式 UI、布局与事件、wgpu 设备、UI 绘制与图集 |
 | UI 组合与宿主 | `eui_components`、`eui_project`、`eui_control`、`eui_winit` | 可复用工作区组件、项目 UI 投影适配、Control 到宿主策略适配、winit 窗口/Input/GPU 提交与多窗口装配 |
-| 领域编辑器 | `editor`、`ui_editor`、`scene_editor` | Blueprint 可视图与编译、UI 文档与绑定、Scene/Prefab 文档及对应 Project Adapter |
+| 领域编辑器 | `editor`、`ui_editor`、`scene_editor` | Blueprint 可视图与编译、UI 文档与绑定、Scene/Prefab Project Adapter 与语义编辑 |
 | Console | `cell_console` | 平台无关的 Console 会话、脱敏历史、补全、搜索、过滤、输出和展示模型 |
 | 产品组合 | `app/*` | 选择平台后端、注册领域 Adapter、装配窗口、命令、项目会话、UI、渲染和产品工作流 |
 | 试炼与示例 | `arena/*`、`examples/*` | 实验、独立交互验证、性能验证、回归和使用向导；不作为正式依赖来源 |

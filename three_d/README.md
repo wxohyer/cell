@@ -1,0 +1,27 @@
+# cell_3d
+
+`cell_3d` 拥有平台无关的三维作者数据与纯校验。当前已从 `scene_editor` 提取
+`document`：Scene/Prefab、Entity/Component/Instance 稳定 ID、层级、Transform、组件和资产引用。
+已有 Scene/Prefab v1 的 JSON、ID 前缀和 Prefab 根派生规则保持不变。
+
+持久修改继续由 [`scene_editor`](../scene_editor/README.md) 的 Project Adapter 经权限、
+Revision、事务与恢复边界执行；本 crate 不提供第二个项目写入入口。
+`PrefabDocumentError`、`SceneDocumentError` 是纯领域错误，项目错误映射由 Adapter 拥有。
+
+直接 Cell 依赖仅为 `cell_id` 和 `db`（复用现有 AssetId，不自建资产身份）。
+本 crate 不依赖 ProjectSession、编辑器、UI、窗口、GPU 或具体来源格式 SDK。
+
+Model/Mesh、动画、实例运行和特效尚未实现；设计与实际进度分别见
+[三维资源设计](../docs/architecture/three-d-asset-system.md)和
+[实施记录](../docs/development/three-d-implementation-progress.md)。
+来源转换工具将在首次提供可用导入功能时建立，不创建空壳 importer。
+
+## 验证
+
+```bash
+cargo test --locked -p cell_3d -p scene_editor
+cargo check --locked -p cell_3d -p scene_editor --target wasm32-unknown-unknown
+```
+
+固定 v1 fixture 检查字节、身份、重开及纯错误分类；项目权限、复制、引用、Undo/Redo 与
+保存重开继续由 scene_editor 的项目会话集成回归覆盖。编译不代表三维渲染或 GUI 已验收。

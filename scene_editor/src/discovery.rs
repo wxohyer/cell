@@ -1,4 +1,4 @@
-use crate::{SceneComponentKind as C, SceneDocument, SceneValue};
+use cell_3d::document::{SceneComponentKind as C, SceneDocument, SceneValue};
 use cell_project::{ProjectDomainSchema, domain_operation as op, domain_parameter as p};
 use cell_semantics::SemanticValueKind::*;
 

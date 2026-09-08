@@ -1,5 +1,9 @@
 # 单根 Prefab Definition
 
+当前 Scene/Prefab 权威文档与纯校验位于 [`cell_3d::document`](../../three_d/README.md)，
+Project Adapter、语义发现与编辑位于 [`scene_editor`](../../scene_editor/README.md)。
+本次所有权迁移保留正式 v1 格式和项目事务行为；不保留旧内核路径重导出。
+
 当前 `PrefabProjectAdapter` 独立支持 `AssetKind::Prefab`，`SceneProjectAdapter` 只支持 Scene。
 `cell_editor` 分别注册并路由两种领域，不将 Prefab 包装成可编辑的 Scene 格式。
 

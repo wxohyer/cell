@@ -1,8 +1,9 @@
 # scene_editor
 
-`scene_editor` 是 Unity 风格但保持轻量的 Scene/Prefab 权威文档层。它提供稳定
-`SceneEntityId`、`SceneComponentId`、层级、内建/自定义组件、Transform、Prefab 实例和 AssetId
-引用，并通过 `SceneProjectAdapter` 接入 ProjectSession。
+`scene_editor` 拥有 Scene/Prefab 的项目 Adapter、语义发现、Action 与历史接入。
+权威文档、稳定 ID、层级、组件、Transform 与纯校验由
+[`cell_3d::document`](../three_d/README.md) 提供；调用方直接依赖新内核，本包不重导出旧路径。
+`SceneProjectAdapter` 将 Scene 接入 ProjectSession。
 独立 `PrefabProjectAdapter` 支持[单根 Prefab Definition](../docs/architecture/prefab-definition.md)，
 与 Scene 共享实体/组件操作内核，格式、语义路径和领域注册独立。
 
@@ -14,8 +15,8 @@ Action 引用绑定当前文档及完整组件 owner 路径。语义投影保留
 Gizmo 都是可重建投影，不进入持久文档或 Undo。
 
 ```bash
-cargo test -p scene_editor
-cargo check -p scene_editor --target wasm32-unknown-unknown
+cargo test --locked -p scene_editor
+cargo check --locked -p scene_editor --target wasm32-unknown-unknown
 ```
 
 架构见[轻量 Scene、Prefab 与 3D 资源文档系统](../docs/architecture/scene-document-system.md)。

@@ -1,0 +1,83 @@
+use super::{
+    SceneComponent, SceneComponentKind, SceneDocument, SceneDocumentError, SceneEntity,
+    SceneEntityId, SceneTransform,
+};
+use db::AssetId;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrefabDocument {
+    pub format: String,
+    pub schema_version: u32,
+    pub root: SceneEntityId,
+    pub scene: SceneDocument,
+}
+impl PrefabDocument {
+    pub fn new(asset: AssetId, name: impl Into<String>) -> Self {
+        let mut scene = SceneDocument::new(name);
+        let ids = cell_id::NamespacedIdGenerator::new(*asset.as_raw());
+        let root = ids.derive("prefab/root");
+        let transform = ids.derive("prefab/root/transform");
+        scene.roots.push(root);
+        scene.entities.insert(
+            root,
+            SceneEntity {
+                id: root,
+                name: scene.name.clone(),
+                active: true,
+                parent: None,
+                children: vec![],
+                components: vec![transform],
+                prefab_source: None,
+            },
+        );
+        scene.components.insert(
+            transform,
+            SceneComponent {
+                id: transform,
+                entity: root,
+                kind: SceneComponentKind::Transform(SceneTransform::default()),
+            },
+        );
+        Self {
+            format: "cell.prefab".into(),
+            schema_version: 1,
+            root,
+            scene,
+        }
+    }
+    pub fn validate(&self) -> Result<(), PrefabDocumentError> {
+        if self.format != "cell.prefab" || self.schema_version != 1 {
+            return Err(PrefabDocumentError::UnsupportedFormat);
+        }
+        self.scene.validate()?;
+        if self.scene.roots != [self.root] {
+            return Err(PrefabDocumentError::InvalidRoot);
+        }
+        if self
+            .scene
+            .entities
+            .values()
+            .any(|entity| entity.prefab_source.is_some())
+            || self.scene.components.values().any(|component| {
+                matches!(component.kind, SceneComponentKind::PrefabInstance { .. })
+            })
+        {
+            return Err(PrefabDocumentError::NestedPrefabUnsupported);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum PrefabDocumentError {
+    #[error("unsupported Prefab definition format")]
+    UnsupportedFormat,
+    #[error("Prefab definition requires its original single root")]
+    InvalidRoot,
+    #[error("nested Prefab definitions and variants are unsupported")]
+    NestedPrefabUnsupported,
+    #[error(transparent)]
+    Scene(#[from] SceneDocumentError),
+}

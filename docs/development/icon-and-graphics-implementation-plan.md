@@ -15,6 +15,10 @@
 [图标与二维图形目标](../architecture/icon-and-graphics-system.md)、
 [三维中间格式、场景与蓝图目标](../architecture/three-d-asset-system.md)。
 
+三维范围已于 2026-09-08 被[三维与课件特效实施步骤](three-d-implementation-plan.md)替代并获准开工。
+下面旧表中的保留实验、整体迁移和 re-export 建议仅供追溯；当前执行直接退役实验、提取纯内核、
+调用方改新路径的方案，实际状态见[三维实施记录](three-d-implementation-progress.md)。
+
 ## 1. 推进方式
 
 先按首期方案完成图标 UI 闭环。验收后再评审本文的其它工作包；未来三维线以

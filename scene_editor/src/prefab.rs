@@ -1,90 +1,14 @@
-//! Single-root Prefab definitions reuse the Scene author kernel, with a separate format and adapter.
-use crate::{
-    SceneComponent, SceneComponentKind, SceneDocument, SceneEntity, SceneEntityId,
-    SceneProjectAdapter, SceneTransform,
-};
+//! Project and semantic adapter for single-root Prefab definitions.
+use crate::SceneProjectAdapter;
+use cell_3d::document::{PrefabDocument, PrefabDocumentError};
 use cell_project::{
     ProjectCommandError, ProjectDomainAdapter, ProjectDomainApplyResult, ProjectDomainSchema,
     ProjectErrorCode,
 };
 use cell_semantics::*;
 use db::{AssetId, AssetKind};
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PrefabDocument {
-    pub format: String,
-    pub schema_version: u32,
-    pub root: SceneEntityId,
-    pub scene: SceneDocument,
-}
-impl PrefabDocument {
-    pub fn new(asset: AssetId, name: impl Into<String>) -> Self {
-        let mut scene = SceneDocument::new(name);
-        let ids = cell_id::NamespacedIdGenerator::new(*asset.as_raw());
-        let root = ids.derive("prefab/root");
-        let transform = ids.derive("prefab/root/transform");
-        scene.roots.push(root);
-        scene.entities.insert(
-            root,
-            SceneEntity {
-                id: root,
-                name: scene.name.clone(),
-                active: true,
-                parent: None,
-                children: vec![],
-                components: vec![transform],
-                prefab_source: None,
-            },
-        );
-        scene.components.insert(
-            transform,
-            SceneComponent {
-                id: transform,
-                entity: root,
-                kind: SceneComponentKind::Transform(SceneTransform::default()),
-            },
-        );
-        Self {
-            format: "cell.prefab".into(),
-            schema_version: 1,
-            root,
-            scene,
-        }
-    }
-    pub fn validate(&self) -> Result<(), ProjectCommandError> {
-        if self.format != "cell.prefab" || self.schema_version != 1 {
-            return Err(error(
-                ProjectErrorCode::Unsupported,
-                "unsupported Prefab definition format",
-            ));
-        }
-        self.scene.validate().map_err(invalid)?;
-        if self.scene.roots != [self.root] {
-            return Err(error(
-                ProjectErrorCode::InvalidRequest,
-                "Prefab definition requires its original single root",
-            ));
-        }
-        if self
-            .scene
-            .entities
-            .values()
-            .any(|entity| entity.prefab_source.is_some())
-            || self.scene.components.values().any(|component| {
-                matches!(component.kind, SceneComponentKind::PrefabInstance { .. })
-            })
-        {
-            return Err(error(
-                ProjectErrorCode::Unsupported,
-                "nested Prefab definitions and variants are unsupported",
-            ));
-        }
-        Ok(())
-    }
-}
 #[derive(Default)]
 pub struct PrefabProjectAdapter;
 impl PrefabProjectAdapter {
@@ -92,12 +16,12 @@ impl PrefabProjectAdapter {
         Self
     }
     pub fn encode(&self, prefab: &PrefabDocument) -> Result<Vec<u8>, ProjectCommandError> {
-        prefab.validate()?;
+        prefab.validate().map_err(prefab_error)?;
         serde_json::to_vec(prefab).map_err(invalid)
     }
     pub fn decode(&self, bytes: &[u8]) -> Result<PrefabDocument, ProjectCommandError> {
         let prefab: PrefabDocument = serde_json::from_slice(bytes).map_err(invalid)?;
-        prefab.validate()?;
+        prefab.validate().map_err(prefab_error)?;
         Ok(prefab)
     }
     fn snapshot(
@@ -244,7 +168,7 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
         let adapter = SceneProjectAdapter::new();
         let mut after = before;
         adapter.edit_document(asset, &mut after.scene, revision, &translated)?;
-        after.validate()?;
+        after.validate().map_err(prefab_error)?;
         let after_snapshot = self.snapshot(asset, &after, revision + 1)?;
         Ok(ProjectDomainApplyResult {
             bytes: self.encode(&after)?,
@@ -335,4 +259,46 @@ fn error(code: ProjectErrorCode, message: &str) -> ProjectCommandError {
 }
 fn invalid(error: impl std::fmt::Display) -> ProjectCommandError {
     ProjectCommandError::new(ProjectErrorCode::InvalidRequest, error.to_string())
+}
+
+fn prefab_error(error_value: PrefabDocumentError) -> ProjectCommandError {
+    let code = match error_value {
+        PrefabDocumentError::UnsupportedFormat | PrefabDocumentError::NestedPrefabUnsupported => {
+            ProjectErrorCode::Unsupported
+        }
+        PrefabDocumentError::InvalidRoot | PrefabDocumentError::Scene(_) => {
+            ProjectErrorCode::InvalidRequest
+        }
+    };
+    error(code, &error_value.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cell_3d::document::SceneDocumentError;
+
+    #[test]
+    fn document_error_mapping_preserves_project_error_codes() {
+        for (document_error, expected) in [
+            (
+                PrefabDocumentError::UnsupportedFormat,
+                ProjectErrorCode::Unsupported,
+            ),
+            (
+                PrefabDocumentError::NestedPrefabUnsupported,
+                ProjectErrorCode::Unsupported,
+            ),
+            (
+                PrefabDocumentError::InvalidRoot,
+                ProjectErrorCode::InvalidRequest,
+            ),
+            (
+                PrefabDocumentError::Scene(SceneDocumentError::InvalidHierarchy),
+                ProjectErrorCode::InvalidRequest,
+            ),
+        ] {
+            assert_eq!(prefab_error(document_error).code, expected);
+        }
+    }
 }

@@ -1,5 +1,9 @@
 # 轻量 Scene、Prefab 与 3D 资源文档系统
 
+当前 Scene/Prefab 权威文档与纯校验位于 [`cell_3d::document`](../../three_d/README.md)，
+Project Adapter、语义发现与编辑位于 [`scene_editor`](../../scene_editor/README.md)。
+本次所有权迁移保留正式 v1 格式和项目事务行为；不保留旧内核路径重导出。
+
 > 状态：Scene 内核与单根 Prefab Definition 已实现；完整 Viewport、定义自动传播、嵌套/variant
 > 和 Unpack 仍是后续方向。当前格式/能力见[Prefab Definition](prefab-definition.md)。现有
 > 旧 `render::Scene`/`SceneGraph` 实验已退役；`cell_core::World` 不进入文档迁移路径。

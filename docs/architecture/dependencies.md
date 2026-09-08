@@ -90,3 +90,10 @@ math 不重导出 graphics，不存在反向依赖。G1 保留旧行为，SVG �
 `cell_icons → cell_graphics` 共享一次规范化文档及严格 SVG 校验，保持注册/修订与几何算法分工。
 `ui_showcase → cell_graphics` 用于同源 Vector Lab 验证，`cell_blueprint → cell_graphics` 用于节点标题表现；
 两者均属于应用组合，Blueprint 运行时与 editor 模型没有新增图形依赖。
+
+## 三维文档内核
+
+`cell_3d → cell_id/db` 分别用于持久 typed ID 和既有 AssetId；不引入第二套资产身份。
+`scene_editor → cell_3d` 消费纯文档与校验，保留 Project Adapter/语义 Action/项目错误映射。
+cell_3d 不依赖 project、editor、UI 或 render；通用 storage/project 不反向依赖三维格式。
+详见[三维内核](../../three_d/README.md)和[模块边界](module-boundaries.md)。

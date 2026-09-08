@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use cell_3d::document::{SceneComponentKind, SceneDocument};
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_permission::{Effect, PolicyId, PolicyRule, PrincipalContext, ScopePath, SubjectSelector};
 use cell_project::{
@@ -10,9 +11,7 @@ use cell_project::{
 use cell_semantics::{SemanticActionRequest, SemanticName, SemanticRequestId, SemanticValue};
 use cell_storage::{MemoryStorage, OperationContext, Storage, VirtualPath};
 use db::{AssetId, AssetKind, AssetPath, AssetRecord, ProjectId, ResourceCatalog};
-use scene_editor::{
-    SceneComponentKind, SceneDocument, SceneProjectAdapter, entity_ref, scene_root_ref,
-};
+use scene_editor::{SceneProjectAdapter, entity_ref, scene_root_ref};
 
 struct Fixture {
     principal: PrincipalContext,
@@ -580,8 +579,8 @@ fn never_saved_scene_copy_stays_a_draft_and_remaps_internal_but_not_external_ref
         assert!(fixture.session.storage().metadata(&path).is_err());
     });
 
+    use cell_3d::document::SceneValue;
     use cell_project::ProjectDomainAdapter;
-    use scene_editor::SceneValue;
     let mut ids = SequenceIdGenerator::new(800_000);
     let source = ids.generate();
     let destination = ids.generate();

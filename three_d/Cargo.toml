@@ -1,0 +1,15 @@
+[package]
+name = "cell_3d"
+version = "0.1.0"
+edition = "2024"
+description = "Platform-independent 3D authoring documents and resource contracts"
+readme = "README.md"
+
+[dependencies]
+cell_id = { workspace = true }
+db = { path = "../db" }
+serde = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

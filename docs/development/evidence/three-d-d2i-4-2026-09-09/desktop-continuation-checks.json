@@ -1,0 +1,24 @@
+{
+  "verified_at_utc": "2026-09-08T21:49:01.486321+00:00",
+  "baseline": "9e83d0e",
+  "scope": "Documentation and actual application acceptance only; no production code changes.",
+  "checks": [
+    {
+      "command": [
+        "python3",
+        "scripts/check_docs.py"
+      ],
+      "exit_code": 0,
+      "output": "Documentation checks passed (234 Markdown files).\n"
+    },
+    {
+      "command": [
+        "git",
+        "diff",
+        "--check"
+      ],
+      "exit_code": 0,
+      "output": ""
+    }
+  ]
+}

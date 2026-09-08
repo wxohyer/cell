@@ -1,6 +1,6 @@
 {
   "baseline": "9411012",
-  "status": "Incomplete full D2i-4 acceptance: actual Web page blocked by admin-policy verification; Mac locked before final desktop visual and readonly verification.",
+  "status": "Desktop acceptance completed on final 9e83d0e binary. Full D2i-4 acceptance remains incomplete because actual Web page access is denied by admin-policy verification.",
   "runs": {
     "editor-and-eui-initial.txt": {
       "targets": [
@@ -304,7 +304,8 @@
   "compilation": {
     "native_build": true,
     "wasm_check": true,
-    "trunk_build_before_last_select_edge_fix": true
+    "trunk_build_before_last_select_edge_fix": true,
+    "final_trunk_build": true
   },
   "gpu": {
     "Metal": {
@@ -322,9 +323,10 @@
     "pin_label_observed": true,
     "undo_redo": true,
     "save_and_reopen_pixels": true,
-    "final_vertical_layout_visual": false,
-    "reopened_second_slot_pin_field": false,
-    "readonly_actual_window": false
+    "final_vertical_layout_visual": true,
+    "reopened_second_slot_pin_field": true,
+    "readonly_actual_window": true
   },
-  "web_actual_page": false
+  "web_actual_page": false,
+  "desktop_final_evidence": "desktop-final-observations.json"
 }

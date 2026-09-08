@@ -36,10 +36,10 @@ cargo check --locked -p eui -p render -p cell_editor --target wasm32-unknown-unk
 
 Chrome 测试使用与锁文件匹配的 runner，`WASM_BINDGEN_TEST_WEBDRIVER_JSON` 指向
 [配置](webdriver.json)，显式指定 Chrome binary 和 `--enable-unsafe-webgpu`，超时 120 秒。
-该执行发生在实际页面策略阻断之前。
+该 GPU 测试执行发生在实际页面策略阻断之前。
 Trunk 以 `env -u NO_COLOR trunk serve --locked --features scene-demo --address 127.0.0.1 --port 8114
 --no-autoreload --dist /private/tmp/cell-d2i-4-web-dist` 构建并监听，验收尝试后停止本批服务。
-最后一个空列表键盘边缘修复发生在扩大包测试和 Trunk 构建之后；最终源代码经全部 EUI
+最后一个空列表键盘边缘修复发生在扩大包测试和首轮 Trunk 构建之后；最终源代码经全部 EUI
 单元测试（367 passed、1 ignored）、wasm check 和 Native build 复验。材质相关的六项应用
 回归已在最终表单布局上复验通过。
 
@@ -76,8 +76,17 @@ Breadcrumb 收到 Cancel 后清除按压状态。该路径不含 Select，相关
 
 以上状态与画面由实际窗口的辅助功能树和截图观察；未把程序测试替代为 GUI 结论。
 截图已在任务中检查，本目录未保存截图文件。
-最后一次表单分行改动后的视觉复验、重开后第二槽 pin 字段复核、只读窗口验证尚待完成：
-Mac 已锁定，自动解锁失败，已请求手动解锁。
+后续已在 `9e83d0e` 最终二进制完成此前锁屏中断的三项验收，见
+[最终桌面记录](desktop-final-observations.json)：
+
+- 材质标签、字段、版本和继承/效果说明完整显示，没有此前的换行裁切。
+- 重开 Cube Left 的槽 2，仍为 Azure，固定版本 `2013b83d`，继承来源为 Amber，场景已保存。
+- 独立只读窗口打开同一工程，显示“只读 · 材质不可修改”；材质、坐标和工具栏写入控件
+  禁用，外观与保存状态相同。点击禁用材质字段及 Command-S 后无变化；Scene 仍为 2929 字节，
+  SHA-256 前后同为 `1e4af380193adc517e23d5e62f2fec7afe44acea632f39445c114cc60295b091`。
+
+可写与只读 bundle 的可执行文件摘要均与本批最终构建一致。此次只续做实际验收与文档，
+没有修改生产代码或重新计算此前测试数量。
 
 ## Web 实际页面
 
@@ -86,5 +95,7 @@ Chrome 152.0.7977.76 / ChromeDriver 152.0.7977.42 / wasm-bindgen 0.2.128 的 GPU
 浏览器测试显式绑定 Chrome binary。
 
 实际 Web 编辑器页面访问被管理策略校验阻断，见 [原始错误](web-page-block.txt)。
+桌面解锁后的续验使用最终 `9e83d0e` 重新完成 [Trunk 构建](web-build-final.txt)，
+并确认服务监听；本轮对同一地址的页面请求仍返回相同策略校验错误，限制尚未解除。
 未绕过策略或改用间接页面访问。Chrome GPU 测试通过不等同于 Web 编辑器交互通过。
 因此 D2i-4 完整退出门禁仍未通过。

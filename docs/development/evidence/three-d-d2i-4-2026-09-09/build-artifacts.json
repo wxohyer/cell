@@ -13,18 +13,19 @@
     "bytes": 105123688,
     "sha256": "85dc0d882319977bea7eb435b0e8ed88cf536cb09115c366e405e545c382f092",
     "mtime_unix": 1788897604.8765855,
-    "stage": "Final native binary including late-filled option navigation correction; running GUI window was built earlier."
-  },
-  "/private/tmp/cell-d2i-4-web-dist/cell_editor-e37a2ca16a86d776_bg.wasm": {
-    "bytes": 84896235,
-    "sha256": "5ef4d0703d97d2dd5f04e919200d271d8d347af8b439a9153ea2c74032b1d911",
-    "mtime_unix": 1788897333.9733746
+    "stage": "Final native binary including late-filled option correction; final writable and readonly GUI acceptance completed with matching executable hashes."
   },
   "local_server": {
     "address": "127.0.0.1:8114",
-    "pid": 55490,
+    "pid": 59401,
     "listening_verified": true,
-    "page_access": "blocked by browser policy verification"
+    "page_access": "same admin-policy verification denial on continuation; server stopped after verification"
   },
-  "web_stage": "Trunk artifact includes final vertical form but precedes last empty-option keyboard fix; final source verified by wasm-check.txt."
+  "web_stage": "Final Trunk artifact rebuilt from 9e83d0e; actual browser page still blocked by policy verification.",
+  "/private/tmp/cell-d2i-4-web-dist/cell_editor-5e1a0e9d98b712d3_bg.wasm": {
+    "bytes": 84896652,
+    "sha256": "3b939f2b9968b5ee1b1022f2956678af4a4e3a814a6c7b0a000131b6ec9ec4b3",
+    "mtime_unix": 1788903755.9135303,
+    "stage": "Final 9e83d0e Trunk build during desktop acceptance continuation."
+  }
 }

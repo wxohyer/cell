@@ -1,0 +1,18 @@
+   Compiling eui_components v0.1.0 (/Volumes/App/Cell/eui_components)
+   Compiling eui_project v0.1.0 (/Volumes/App/Cell/eui_project)
+   Compiling cell_editor v0.1.0 (/Volumes/App/Cell/app/cell_editor)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 22.51s
+     Running unittests src/lib.rs (target/debug/deps/cell_editor-eba81dcc4f84ca3b)
+
+running 8 tests
+test ui::scene_drop_tests::maximized_browser_rejects_a_drop_queued_for_the_hidden_scene ... ok
+test ui::scene_drop_tests::queued_drop_rejects_changed_scene_and_busy_author_transaction ... ok
+test ui::scene_drop_tests::read_only_project_pointer_drag_cannot_place_or_move_resources ... ok
+test ui::scene_drop_tests::viewport_resize_cancels_old_gesture_and_new_drag_still_places_prefab ... ok
+test ui::scene_drop_tests::queued_drop_is_rejected_when_scene_preview_fails ... ok
+test ui::scene_drop_tests::navigating_after_scene_layout_reauthorizes_prefab_drop ... ok
+test ui::scene_drop_tests::tiles_pointer_drop_places_dragged_prefab_with_one_undo_and_survives_reopen ... ok
+test ui::scene_drop_tests::list_pointer_drop_places_dragged_prefab_with_one_undo_and_survives_reopen ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 54 filtered out; finished in 15.20s
+

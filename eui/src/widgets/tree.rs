@@ -355,6 +355,15 @@ impl TreeView {
         }
     }
 
+    /// Discard the unfinished click/toggle when a composite parent takes over a drag.
+    /// Selection, expanded nodes and hover remain unchanged. The parent still owns capture
+    /// and must consume the remaining pressed pointer stream until release or cancellation.
+    pub fn cancel_pointer_interaction(&mut self) {
+        self.pointer_down = false;
+        self.press_target = None;
+        self.press_on_toggle = false;
+    }
+
     pub fn set_node_expanded(&mut self, id: TreeNodeId, expanded: bool) {
         if let Some(node) = find_node_mut(&mut self.roots, id)
             && node.expanded != expanded

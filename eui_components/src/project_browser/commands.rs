@@ -87,17 +87,21 @@ impl ProjectBrowser {
     }
 
     pub fn begin_drag(&mut self) -> bool {
+        if self.state.selected_entries.len() > crate::project_drag::MAX_DRAG_ENTRIES {
+            self.cancel_drag();
+            return false;
+        }
         let entries = if self.state.selected_entries.is_empty() {
             self.state.selected_entry.clone().into_iter().collect()
         } else {
             self.state.selected_entries.clone()
         };
         let Some(source_id) = entries.first().map(|entry| entry.source_id.as_str()) else {
-            self.drag_entries.clear();
+            self.drag.entries.clear();
             return false;
         };
         let Some(source) = self.sources.get(source_id) else {
-            self.drag_entries.clear();
+            self.drag.entries.clear();
             return false;
         };
         let allowed = source.source.capabilities.browse
@@ -106,23 +110,28 @@ impl ProjectBrowser {
                 .iter()
                 .all(|entry| entry.source_id == source_id && self.valid_entry(entry));
         if !allowed {
-            self.drag_entries.clear();
+            self.drag.entries.clear();
             return false;
         }
-        self.drag_entries = entries;
-        true
+        self.drag.begin(entries)
     }
 
     pub fn cancel_drag(&mut self) {
-        self.drag_entries.clear();
+        self.drag.cancel();
+        self.source_tree_mut().cancel_pointer_interaction();
+        self.asset_view_mut().pressed_index = None;
+        self.asset_view_mut().last_click = None;
+        self.internal_drag_target = None;
+        self.external_drag_target = None;
+        self.dirty = true;
     }
 
     pub fn drag_payload(&self) -> &[ProjectBrowserEntryRef] {
-        &self.drag_entries
+        &self.drag.entries
     }
 
     pub fn drag_source(&self) -> Option<&ProjectBrowserSource> {
-        let source_id = &self.drag_entries.first()?.source_id;
+        let source_id = &self.drag.entries.first()?.source_id;
         self.source(source_id)
     }
 
@@ -135,9 +144,15 @@ impl ProjectBrowser {
         let source = self.sources.get(&location.source_id)?;
         if !source.source.capabilities.browse
             || !source.source.capabilities.mutate
-            || self.drag_entries.is_empty()
+            || self.drag.entries.is_empty()
             || self
-                .drag_entries
+                .drag
+                .entries
+                .iter()
+                .any(|entry| !self.drag_entry_valid(entry))
+            || self
+                .drag
+                .entries
                 .iter()
                 .any(|entry| entry.source_id != location.source_id)
         {
@@ -151,13 +166,13 @@ impl ProjectBrowser {
         ) {
             return None;
         }
-        if self.drag_entries.iter().any(|entry| {
+        if self.drag.entries.iter().any(|entry| {
             entry.entry_key == destination_key
                 || is_descendant_of(&source.items, &destination_key, &entry.entry_key)
         }) {
             return None;
         }
-        let keys = std::mem::take(&mut self.drag_entries)
+        let keys = std::mem::take(&mut self.drag.entries)
             .into_iter()
             .map(|entry| entry.entry_key)
             .collect();
@@ -208,6 +223,19 @@ impl ProjectBrowser {
     }
 
     pub fn actions_from_ui(&mut self, action: &UiAction) -> Vec<ProjectBrowserAction> {
+        if action.source == self.id {
+            let index = self.drag.pending.iter().position(|pending| {
+                matches!((pending, action.kind, &action.value),
+                    (ProjectBrowserAction::Explorer { action: ProjectExplorerAction::DropEntries { .. }, .. }, UiActionKind::Moved,
+                        UiActionValue::Text(value)) if value == "browser_drop")
+                    || matches!((pending, action.kind, &action.value),
+                    (ProjectBrowserAction::Explorer { action: ProjectExplorerAction::DropOnTarget { .. }, .. }, UiActionKind::Custom,
+                        UiActionValue::Text(value)) if value == "browser_external_drop")
+            });
+            if let Some(index) = index {
+                return self.drag.pending.remove(index).into_iter().collect();
+            }
+        }
         self.intent_from_ui(action)
             .map(|intent| self.reduce_intent(intent))
             .unwrap_or_default()

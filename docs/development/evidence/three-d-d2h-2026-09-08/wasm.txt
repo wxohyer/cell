@@ -1,0 +1,10 @@
+    Blocking waiting for file lock on build directory
+    Checking eui v0.1.0 (/Volumes/App/Cell/eui)
+    Checking render v0.1.0 (/Volumes/App/Cell/render)
+    Checking eui_components v0.1.0 (/Volumes/App/Cell/eui_components)
+    Checking ui_editor v0.1.0 (/Volumes/App/Cell/ui_editor)
+    Checking eui_winit v0.1.0 (/Volumes/App/Cell/eui_winit)
+    Checking eui_project v0.1.0 (/Volumes/App/Cell/eui_project)
+    Checking cell_scene_workbench v0.1.0 (/Volumes/App/Cell/arena/cell_scene_workbench)
+    Checking cell_editor v0.1.0 (/Volumes/App/Cell/app/cell_editor)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3m 00s

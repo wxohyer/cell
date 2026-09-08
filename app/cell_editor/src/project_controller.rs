@@ -534,6 +534,71 @@ impl ProjectController {
         )
     }
 
+    /// A display credential for one author snapshot. It is compared as an opaque value;
+    /// possession does not bypass the session's live revision or resource authorization.
+    pub fn scene_drop_target_id(&self) -> Option<String> {
+        if !self.can_modify_project() || self.scene.error.is_some() {
+            return None;
+        }
+        let key = self.scene_request_key()?;
+        let snapshot = self.scene.snapshot.as_ref()?;
+        if snapshot.project != key.project || snapshot.scene_asset != key.scene {
+            return None;
+        }
+        Some(format!(
+            "scene-drop:{}:{}:{}:{}:{}",
+            key.project,
+            key.scene,
+            key.generation,
+            snapshot.project_revision.value(),
+            snapshot.author_revision,
+        ))
+    }
+
+    /// Place the entry carried by the completed gesture, independent of Browser selection.
+    pub fn scene_drop_prefab(
+        &mut self,
+        target: &str,
+        entry: ProjectBrowserEntryRef,
+    ) -> ProjectControllerOutcome {
+        if self.scene_drop_target_id().as_deref() != Some(target) {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "放置目标已改变，请重新拖入当前场景",
+            );
+        }
+        let resource =
+            match self.resolve_entry_snapshot(&entry, ProjectControllerErrorCode::StaleEntry) {
+                Ok(resource) => resource,
+                Err(error) => return error,
+            };
+        let prefab = match (resource.key, resource.kind) {
+            (
+                ProjectEntryRef::Asset { id },
+                ProjectEntryKind::Asset {
+                    asset_kind: AssetKind::Prefab,
+                },
+            ) => id,
+            _ => {
+                return scene_controller_error(
+                    ProjectSessionErrorCode::InvalidTarget,
+                    "场景拖入只接受当前项目的单个 Prefab",
+                );
+            }
+        };
+        // execute_scene_edit rechecks the live project revision, then prepares and applies
+        // through the existing task host. A stale display credential never retargets itself.
+        self.execute_scene_edit(
+            SceneEditRequest::InstantiatePrefab {
+                parent: None,
+                prefab,
+                name: "Prefab Instance".into(),
+            },
+            "拖入 Prefab",
+            true,
+        )
+    }
+
     pub fn scene_delete_entity(&mut self) -> ProjectControllerOutcome {
         let Some(entity) = self.scene_selected_entity() else {
             return scene_controller_error(

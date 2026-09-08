@@ -46,6 +46,8 @@
   索引并依赖 Widget 的 Paint/Layout invalidation 更新输出。
 - `UiRuntime` 消费已经归一化的输入，不直接拥有 winit 主循环。
 - 控件通过稳定 key 和事件结构向业务层报告变化，不直接调用 Blueprint 执行器。
+- 复合父控件接管 Tree 拖动时，可用 `TreeView::cancel_pointer_interaction` 清除未完成的
+  点击/展开草稿；父控件继续持有并消费该次按下的剩余输入，选择与展开状态不被重置。
 - GPU 提交由 `render` 或应用 runtime 完成。
 - 日志视图、编辑器工作区壳和统计面板等产品级组合控件由 `eui_components` 提供。
 - Console、帧率命令和宿主调度策略不进入基础 Widget 层；复合表现位于

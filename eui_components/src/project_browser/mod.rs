@@ -25,6 +25,7 @@ const DOUBLE_CLICK_INTERVAL: Duration = Duration::from_millis(450);
 
 mod asset_view;
 mod commands;
+mod dragging;
 mod intents;
 mod layout;
 mod model;
@@ -34,6 +35,7 @@ mod reducer;
 mod render;
 
 use asset_view::ProjectAssetView;
+pub use dragging::{ProjectBrowserDropTarget, ProjectBrowserDropTargetError};
 use model::SourceData;
 pub use model::{
     ProjectBrowserAction, ProjectBrowserEntryRef, ProjectBrowserLocation, ProjectBrowserModelError,
@@ -70,7 +72,10 @@ pub struct ProjectBrowser {
     context_delete: MenuItemId,
     context_target: Option<ProjectBrowserEntryRef>,
     context_pointer: Option<Vec2>,
-    drag_entries: Vec<ProjectBrowserEntryRef>,
+    drag: crate::project_drag::ProjectDrag<ProjectBrowserEntryRef, ProjectBrowserAction>,
+    drop_targets: Vec<ProjectBrowserDropTarget>,
+    internal_drag_target: Option<ProjectBrowserEntryRef>,
+    external_drag_target: Option<String>,
     theme_managed: bool,
     dirty: bool,
     layout_dirty: bool,
@@ -125,7 +130,10 @@ impl ProjectBrowser {
             context_delete,
             context_target: None,
             context_pointer: None,
-            drag_entries: Vec::new(),
+            drag: crate::project_drag::ProjectDrag::default(),
+            drop_targets: Vec::new(),
+            internal_drag_target: None,
+            external_drag_target: None,
             theme_managed: true,
             dirty: true,
             layout_dirty: true,
@@ -382,6 +390,9 @@ impl Widget for ProjectBrowser {
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if self.handle_drag_event(ctx, event) {
+            return;
+        }
         if ctx.phase() == UiEventPhase::Capture {
             if let UiEventKind::Pointer(pointer) = &event.kind
                 && pointer.button == PointerButton::Secondary
@@ -422,7 +433,22 @@ impl Widget for ProjectBrowser {
         self.render_browser(renderer);
     }
 
+    fn overlay_descriptor(&self) -> Option<eui::OverlayDescriptor> {
+        self.drag_preview()
+            .map(|(_, bounds, _)| crate::project_drag::preview_descriptor(bounds))
+    }
+
+    fn render_overlay(&self, renderer: &mut Renderer) {
+        self.render_drag_overlay(renderer);
+    }
+
     fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
+        if let Some((item, bounds, _)) = self.drag_preview() {
+            collector.request(
+                &item_kind_icon(&item.kind),
+                render::drag_icon_bounds(bounds),
+            );
+        }
         for (index, bounds) in self.toolbar_bounds.iter().copied().enumerate() {
             if let Some(icon) = toolbar_icon(index) {
                 collector.request(&icon, toolbar_icon_bounds(bounds));
@@ -808,5 +834,7 @@ fn zero_at(point: Vec2) -> Rect {
     Rect::from_min_max(point, point)
 }
 
+#[cfg(test)]
+mod drag_tests;
 #[cfg(test)]
 mod tests;

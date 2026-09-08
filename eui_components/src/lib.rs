@@ -12,6 +12,7 @@ mod editor_workspace;
 mod image_viewport;
 mod log_view;
 mod project_browser;
+mod project_drag;
 mod project_explorer;
 mod side_bar_host;
 mod stat_overlay;
@@ -33,10 +34,10 @@ pub use editor_workspace::{
 pub use image_viewport::{ImageViewport, ImageViewportAction};
 pub use log_view::{LogEntry, LogKind, LogView, LogViewStyle, LogViewStylePatch};
 pub use project_browser::{
-    ProjectBrowser, ProjectBrowserAction, ProjectBrowserEntryRef, ProjectBrowserLocation,
-    ProjectBrowserModelError, ProjectBrowserSource, ProjectBrowserSourceCapabilities,
-    ProjectBrowserSourceModel, ProjectBrowserSourceOrigin, ProjectBrowserState,
-    ProjectBrowserStyle, ProjectBrowserStylePatch, ProjectBrowserViewMode,
+    ProjectBrowser, ProjectBrowserAction, ProjectBrowserDropTarget, ProjectBrowserDropTargetError,
+    ProjectBrowserEntryRef, ProjectBrowserLocation, ProjectBrowserModelError, ProjectBrowserSource,
+    ProjectBrowserSourceCapabilities, ProjectBrowserSourceModel, ProjectBrowserSourceOrigin,
+    ProjectBrowserState, ProjectBrowserStyle, ProjectBrowserStylePatch, ProjectBrowserViewMode,
 };
 pub use project_explorer::{
     ProjectExplorer, ProjectExplorerAction, ProjectExplorerCapabilities,

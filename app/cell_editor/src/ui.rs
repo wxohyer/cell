@@ -74,6 +74,7 @@ pub struct CellEditor {
     preview_error: Option<String>,
     pending_preview_status: Option<String>,
     scene_glb_picker: crate::scene_file_picker::GlbPicker,
+    scene_drop_configuration: Option<(String, math::Rect)>,
     #[cfg(feature = "scene-demo")]
     scene_demo_request: Option<cell_project::ProjectCreateRequest>,
     inspector_owner: InspectorOwner,
@@ -195,6 +196,7 @@ impl CellEditor {
             preview_error: None,
             pending_preview_status: None,
             scene_glb_picker: crate::scene_file_picker::GlbPicker::default(),
+            scene_drop_configuration: None,
             #[cfg(feature = "scene-demo")]
             scene_demo_request: crate::scene_demo::startup_request(),
             inspector_owner: InspectorOwner::Editor,
@@ -287,6 +289,15 @@ impl CellEditor {
     fn handle_browser_action(&mut self, action: ProjectBrowserAction) {
         match action {
             ProjectBrowserAction::Explorer { source_id, action } => {
+                if let ProjectExplorerAction::DropOnTarget {
+                    keys,
+                    target,
+                    position,
+                } = action
+                {
+                    self.handle_scene_drop(source_id, keys, target, position);
+                    return;
+                }
                 let begin_rename = matches!(&action, ProjectExplorerAction::BeginRename { .. });
                 let inspected_key = match &action {
                     ProjectExplorerAction::Select { key }
@@ -336,6 +347,9 @@ impl CellEditor {
     }
 
     fn apply_project_outcome(&mut self, outcome: ProjectControllerOutcome) {
+        if outcome.model_changed {
+            self.scene_drop_configuration = None;
+        }
         #[cfg(target_arch = "wasm32")]
         if outcome.project_list_changed {
             self.sync_web_project_list();
@@ -405,6 +419,127 @@ impl CellEditor {
             matches!(self.inspector_owner, InspectorOwner::Editor),
             self.preview_error.as_deref(),
         );
+        self.refresh_scene_drop_target();
+    }
+
+    fn scene_drop_bounds(&self) -> Option<math::Rect> {
+        self.preview_error
+            .is_none()
+            .then(|| self.scene_viewport_bounds())
+            .flatten()
+    }
+
+    fn scene_viewport_bounds(&self) -> Option<math::Rect> {
+        if !self.project_controller.scene_editor_active() {
+            return None;
+        }
+        let scene = self.declarative.runtime().scene();
+        let editor = scene.with_widget(self.ids.workbench, |widget| {
+            let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+            (!workbench.layout_state().panel_maximized)
+                .then(|| workbench.region_bounds(WorkbenchRegion::Editor))
+        })??;
+        let viewport = scene.with_widget(self.scene_ui.viewport, |widget| widget.bounds())?;
+        let bounds = math::Rect::from_min_max(
+            Vec2::new(
+                editor.min.x.max(viewport.min.x),
+                editor.min.y.max(viewport.min.y),
+            ),
+            Vec2::new(
+                editor.max.x.min(viewport.max.x),
+                editor.max.y.min(viewport.max.y),
+            ),
+        );
+        [bounds.min.x, bounds.min.y, bounds.max.x, bounds.max.y]
+            .iter()
+            .all(|value| value.is_finite())
+            .then_some(bounds)
+            .filter(|bounds| bounds.width() > 0. && bounds.height() > 0.)
+    }
+
+    fn refresh_scene_drop_target(&mut self) {
+        let configuration = self
+            .project_controller
+            .scene_drop_target_id()
+            .zip(self.scene_drop_bounds());
+        if configuration.is_some() && configuration == self.scene_drop_configuration {
+            return;
+        }
+        let geometry_changed = self
+            .scene_drop_configuration
+            .as_ref()
+            .zip(configuration.as_ref())
+            .is_some_and(|((_, previous), (_, current))| previous != current);
+        self.scene_drop_configuration = configuration.clone();
+        let target = configuration.map(|(id, bounds)| eui_components::ProjectBrowserDropTarget {
+            id,
+            bounds,
+            accepted_entries: self
+                .project_controller
+                .model()
+                .items
+                .iter()
+                .filter(|item| item.kind == eui_components::ProjectExplorerItemKind::Prefab)
+                .map(|item| ProjectBrowserEntryRef {
+                    source_id: "project".into(),
+                    entry_key: item.key.clone(),
+                })
+                // Keep the temporary allocation bounded as well as the component's
+                // accepted target. The sentinel entry causes atomic rejection above its limit.
+                .take(65_537)
+                .collect(),
+        });
+        self.declarative.runtime_mut().scene_mut().with_widget_mut(
+            self.ids.project_browser,
+            |widget| {
+                let browser = widget
+                    .as_any_mut()
+                    .downcast_mut::<ProjectBrowser>()
+                    .unwrap();
+                if geometry_changed {
+                    // A layout change ends the old pointer gesture. Completed intents remain
+                    // queued and still pass the current Scene/geometry checks before writing.
+                    browser.cancel_drag();
+                }
+                if browser
+                    .set_drop_targets(target.into_iter().collect())
+                    .is_err()
+                {
+                    // An oversized or invalid target never leaves a prior scene target active.
+                    let _ = browser.set_drop_targets(Vec::new());
+                }
+            },
+        );
+    }
+
+    fn handle_scene_drop(
+        &mut self,
+        source_id: String,
+        keys: Vec<String>,
+        target: String,
+        position: Vec2,
+    ) {
+        let visible_target = self.scene_drop_bounds().is_some_and(|bounds| {
+            position.x.is_finite()
+                && position.y.is_finite()
+                && position.x >= bounds.min.x
+                && position.x < bounds.max.x
+                && position.y >= bounds.min.y
+                && position.y < bounds.max.y
+        });
+        if !visible_target || keys.len() != 1 {
+            self.apply_project_outcome(crate::scene_ui::status(
+                "请将单个 Prefab 拖入当前可编辑的场景视口",
+            ));
+            return;
+        }
+        let entry = ProjectBrowserEntryRef {
+            source_id,
+            entry_key: keys.into_iter().next().unwrap(),
+        };
+        let outcome = self.project_controller.scene_drop_prefab(&target, entry);
+        self.inspector_owner = InspectorOwner::Editor;
+        self.apply_project_outcome(outcome);
     }
 
     fn set_scene_preview_error(&mut self, error: Option<String>) {
@@ -1018,6 +1153,9 @@ impl CellEditor {
                 })
         {
             if self.project_controller.update_browser_projection(&state) {
+                // Replacing Browser source data clears its external authorization even when
+                // the Scene and viewport have not changed. Renew it for the new directory.
+                self.scene_drop_configuration = None;
                 let model = self.project_controller.model().clone();
                 self.declarative.runtime_mut().scene_mut().with_widget_mut(
                     self.ids.project_browser,
@@ -1320,6 +1458,7 @@ impl EuiApplication for CellEditor {
             changed = true;
         }
         changed |= self.scene_ui.reflow(&mut self.declarative, size);
+        self.refresh_scene_drop_target();
         let mesh_changed = changed || frame.mesh_changed;
         let mesh = if changed {
             self.declarative.apply_bindings();
@@ -1339,6 +1478,11 @@ impl EuiApplication for CellEditor {
     }
 
     fn encode_gpu_frame(&mut self, frame: &mut eui_winit::UiGpuFrame<'_>) {
+        if self.scene_viewport_bounds().is_none() {
+            // A maximized Browser may retain a hidden child widget's old geometry.
+            // Hidden content is neither a drop target nor proof of preview recovery.
+            return;
+        }
         match self
             .scene_ui
             .encode(&self.declarative, &self.project_controller, frame)
@@ -1380,6 +1524,10 @@ impl CellEditorIds {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/scene_tests.rs"]
 mod scene_tests;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "ui/scene_drop_tests.rs"]
+mod scene_drop_tests;
 
 #[cfg(test)]
 mod tests {

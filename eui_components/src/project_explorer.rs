@@ -1,13 +1,13 @@
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 
+use crate::project_drag::{self, DragUpdate, ProjectDrag};
 use eui::widgets::{PanelStyle, ScrollView};
 use eui::{
     ContextMenu, EventContext, EventState, IconRef, IconRequestCollector,
-    MenuItem as ContextMenuItem, MenuItemId, OverlayDescriptor, OverlayDismissPolicy, OverlayKind,
-    OverlayPointerPolicy, PointerButton, PointerEventKind, SemanticsRole, StrokeStyle, TextInput,
-    TreeNode, TreeNodeIcon, TreeView, TreeViewState, TreeViewStyle, UiAction, UiActionKind,
-    UiActionValue, UiEvent, UiEventKind, UiEventPhase, UiSelectionKey, Widget, WidgetId,
-    WidgetInvalidation, WidgetSemantics, WidgetUpdate,
+    MenuItem as ContextMenuItem, MenuItemId, OverlayDescriptor, PointerButton, PointerEventKind,
+    SemanticsRole, StrokeStyle, TextInput, TreeNode, TreeNodeIcon, TreeView, TreeViewState,
+    TreeViewStyle, UiAction, UiActionKind, UiActionValue, UiEvent, UiEventKind, UiSelectionKey,
+    Widget, WidgetId, WidgetInvalidation, WidgetSemantics, WidgetUpdate,
 };
 use math::{Color32, CornerRadii, Rect, Vec2};
 use serde::{Deserialize, Serialize};
@@ -207,6 +207,21 @@ pub struct ProjectExplorerExternalDropTarget {
     pub accepted_keys: Vec<String>,
 }
 
+impl project_drag::DropTarget<String> for ProjectExplorerExternalDropTarget {
+    fn id(&self) -> &str {
+        &self.key
+    }
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+    fn entries(&self) -> &[String] {
+        &self.accepted_keys
+    }
+    fn entries_mut(&mut self) -> &mut Vec<String> {
+        &mut self.accepted_keys
+    }
+}
+
 #[derive(Clone, Debug, thiserror::Error, Eq, PartialEq)]
 pub enum ProjectExplorerExternalDropTargetError {
     #[error("at most 32 external drop targets are supported")]
@@ -298,12 +313,10 @@ pub struct ProjectExplorer {
     rename_was_focused: bool,
     pending_delete: Option<String>,
     multi_selected_keys: BTreeSet<String>,
-    drag_keys: Vec<String>,
-    drag_candidate: Option<ProjectExplorerDragCandidate>,
+    drag: ProjectDrag<String, ProjectExplorerAction>,
     drag_target: Option<String>,
     external_drop_targets: Vec<ProjectExplorerExternalDropTarget>,
     external_drag_target: Option<String>,
-    pending_drops: VecDeque<ProjectExplorerAction>,
     context_menu: ContextMenu,
     context_rename: MenuItemId,
     context_delete: MenuItemId,
@@ -311,15 +324,6 @@ pub struct ProjectExplorer {
     theme_managed: bool,
     dirty: bool,
     layout_dirty: bool,
-}
-
-#[derive(Clone, Debug)]
-struct ProjectExplorerDragCandidate {
-    key: String,
-    origin: Vec2,
-    position: Vec2,
-    copy: bool,
-    active: bool,
 }
 
 impl Default for ProjectExplorer {
@@ -358,12 +362,10 @@ impl ProjectExplorer {
             rename_was_focused: false,
             pending_delete: None,
             multi_selected_keys: BTreeSet::new(),
-            drag_keys: Vec::new(),
-            drag_candidate: None,
+            drag: ProjectDrag::default(),
             drag_target: None,
             external_drop_targets: Vec::new(),
             external_drag_target: None,
-            pending_drops: VecDeque::new(),
             context_menu,
             context_rename,
             context_delete,
@@ -438,12 +440,13 @@ impl ProjectExplorer {
         self.multi_selected_keys
             .retain(|key| self.items.contains_key(key));
         if self
-            .drag_keys
+            .drag
+            .entries
             .iter()
             .any(|key| !self.items.contains_key(key))
         {
             // Never turn a multi-entry drag into a partial drop after a model refresh.
-            self.drag_keys.clear();
+            self.cancel_drag();
         }
         // Eligibility belongs to the application and must be renewed for this model, even if a
         // stable entry key remains present with different capabilities or presentation data.
@@ -477,50 +480,33 @@ impl ProjectExplorer {
         &mut self,
         mut targets: Vec<ProjectExplorerExternalDropTarget>,
     ) -> Result<(), ProjectExplorerExternalDropTargetError> {
-        if targets.len() > 32 {
-            return Err(ProjectExplorerExternalDropTargetError::TooManyTargets);
-        }
-        let mut target_keys = BTreeSet::new();
-        let mut accepted_count = 0usize;
-        for target in &mut targets {
-            if target.key.trim().is_empty() || target.key.len() > 256 {
-                return Err(ProjectExplorerExternalDropTargetError::InvalidTargetKey);
-            }
-            if !target_keys.insert(target.key.as_str()) {
-                return Err(ProjectExplorerExternalDropTargetError::DuplicateTargetKey(
-                    target.key.clone(),
-                ));
-            }
-            if !finite_point(target.bounds.min)
-                || !finite_point(target.bounds.max)
-                || !finite_point(target.bounds.size())
-                || target.bounds.width() <= 0.
-                || target.bounds.height() <= 0.
-            {
-                return Err(ProjectExplorerExternalDropTargetError::InvalidBounds(
-                    target.key.clone(),
-                ));
-            }
-            accepted_count = accepted_count
-                .checked_add(target.accepted_keys.len())
-                .filter(|count| *count <= 65_536)
-                .ok_or(ProjectExplorerExternalDropTargetError::TooManyAcceptedKeys)?;
-            if let Some(key) = target
-                .accepted_keys
-                .iter()
-                .find(|key| !self.items.contains_key(*key))
-            {
-                return Err(ProjectExplorerExternalDropTargetError::UnknownEntry(
-                    key.clone(),
-                ));
-            }
-            target.accepted_keys.sort();
-            target.accepted_keys.dedup();
-        }
+        project_drag::validate_targets(&mut targets, |key| self.items.contains_key(key)).map_err(
+            |error| match error {
+                project_drag::DropTargetError::TooManyTargets => {
+                    ProjectExplorerExternalDropTargetError::TooManyTargets
+                }
+                project_drag::DropTargetError::TooManyAcceptedEntries => {
+                    ProjectExplorerExternalDropTargetError::TooManyAcceptedKeys
+                }
+                project_drag::DropTargetError::InvalidId => {
+                    ProjectExplorerExternalDropTargetError::InvalidTargetKey
+                }
+                project_drag::DropTargetError::DuplicateId(id) => {
+                    ProjectExplorerExternalDropTargetError::DuplicateTargetKey(id)
+                }
+                project_drag::DropTargetError::InvalidBounds(id) => {
+                    ProjectExplorerExternalDropTargetError::InvalidBounds(id)
+                }
+                project_drag::DropTargetError::UnknownEntry(key) => {
+                    ProjectExplorerExternalDropTargetError::UnknownEntry(key)
+                }
+            },
+        )?;
         if self.external_drop_targets != targets {
             self.external_drop_targets = targets;
             if let Some(position) = self
-                .drag_candidate
+                .drag
+                .candidate
                 .as_ref()
                 .filter(|candidate| candidate.active)
                 .map(|candidate| candidate.position)
@@ -549,7 +535,7 @@ impl ProjectExplorer {
 
     pub fn actions_from_ui(&mut self, action: &UiAction) -> Vec<ProjectExplorerAction> {
         if action.source == self.id {
-            let index = self.pending_drops.iter().position(|pending| {
+            let index = self.drag.pending.iter().position(|pending| {
                 matches!((pending, action.kind, &action.value),
                     (ProjectExplorerAction::DropEntries { .. }, UiActionKind::Moved,
                         UiActionValue::Text(value)) if value == "tree_drop")
@@ -558,7 +544,7 @@ impl ProjectExplorer {
                         UiActionValue::Text(value)) if value == "external_drop")
             });
             if let Some(index) = index {
-                return self.pending_drops.remove(index).into_iter().collect();
+                return self.drag.pending.remove(index).into_iter().collect();
             }
         }
         if action.source == self.rename_input.id() && action.kind == UiActionKind::Submitted {
@@ -779,18 +765,13 @@ impl ProjectExplorer {
     }
 
     pub fn begin_drag(&mut self) -> bool {
-        let keys = self.selected_keys();
-        if keys.is_empty() {
-            return false;
-        }
-        self.drag_keys = keys;
-        true
+        self.drag.begin(self.selected_keys())
     }
 
     /// Cancels the active gesture. Already completed intents remain available to `actions_from_ui`.
     pub fn cancel_drag(&mut self) {
-        self.drag_keys.clear();
-        self.drag_candidate = None;
+        self.drag.cancel();
+        self.tree_mut().cancel_pointer_interaction();
         self.drag_target = None;
         self.external_drag_target = None;
         self.dirty = true;
@@ -806,11 +787,11 @@ impl ProjectExplorer {
         if !matches!(
             destination.kind,
             ProjectExplorerItemKind::ProjectRoot | ProjectExplorerItemKind::Folder
-        ) || self.drag_keys.is_empty()
+        ) || self.drag.entries.is_empty()
         {
             return None;
         }
-        let keys = std::mem::take(&mut self.drag_keys);
+        let keys = std::mem::take(&mut self.drag.entries);
         Some(ProjectExplorerAction::DropEntries {
             keys,
             destination_key,
@@ -982,8 +963,8 @@ impl ProjectExplorer {
     }
 
     fn valid_drop_target(&self, key: &str) -> bool {
-        !self.drag_keys.is_empty()
-            && !self.drag_keys.iter().any(|dragged| dragged == key)
+        !self.drag.entries.is_empty()
+            && !self.drag.entries.iter().any(|dragged| dragged == key)
             && self.items.get(key).is_some_and(|item| {
                 matches!(
                     item.kind,
@@ -996,9 +977,10 @@ impl ProjectExplorer {
         self.drag_target = None;
         self.external_drag_target = None;
         if !finite_point(position)
-            || self.drag_keys.is_empty()
+            || self.drag.entries.is_empty()
             || self
-                .drag_keys
+                .drag
+                .entries
                 .iter()
                 .any(|key| !self.items.contains_key(key))
         {
@@ -1007,19 +989,14 @@ impl ProjectExplorer {
         self.drag_target = self
             .tree_key_at_pointer(position)
             .filter(|key| self.valid_drop_target(key));
-        if self.drag_target.is_none() && !rect_contains(self.bounds, position) {
-            self.external_drag_target = self
-                .external_drop_targets
-                .iter()
-                .find(|target| {
-                    rect_contains(target.bounds, position)
-                        && self.drag_keys.len() <= target.accepted_keys.len()
-                        && self
-                            .drag_keys
-                            .iter()
-                            .all(|key| target.accepted_keys.binary_search(key).is_ok())
-                })
-                .map(|target| target.key.clone());
+        if self.drag_target.is_none() {
+            self.external_drag_target = project_drag::external_target(
+                &self.external_drop_targets,
+                &self.drag.entries,
+                position,
+                self.bounds,
+            )
+            .map(str::to_owned);
         }
     }
 
@@ -1029,16 +1006,17 @@ impl ProjectExplorer {
 
     fn drag_preview_bounds(&self) -> Option<Rect> {
         let candidate = self
-            .drag_candidate
+            .drag
+            .candidate
             .as_ref()
             .filter(|candidate| candidate.active)?;
         let item = self.items.get(&candidate.key)?;
-        let count_width = if self.drag_keys.len() > 1 { 24.0 } else { 0.0 };
-        let copy_width = if candidate.copy { 18.0 } else { 0.0 };
-        let width = (item.label.chars().count() as f32 * 7.0 + 38.0 + count_width + copy_width)
-            .clamp(112.0, 280.0);
-        let origin = candidate.position + Vec2::new(12.0, 12.0);
-        Some(Rect::from_min_max(origin, origin + Vec2::new(width, 28.0)))
+        Some(project_drag::preview_bounds(
+            &item.label,
+            self.drag.entries.len(),
+            candidate.copy,
+            candidate.position,
+        ))
     }
 
     fn body_message(&self) -> Option<&str> {
@@ -1059,7 +1037,7 @@ impl ProjectExplorer {
 
 impl Widget for ProjectExplorer {
     fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
-        if let (Some(candidate), Some(bounds)) = (&self.drag_candidate, self.drag_preview_bounds())
+        if let (Some(candidate), Some(bounds)) = (&self.drag.candidate, self.drag_preview_bounds())
             && let Some(item) = self.items.get(&candidate.key)
             && let Some(icon) = item_icon_ref(&item.kind)
         {
@@ -1238,19 +1216,12 @@ impl Widget for ProjectExplorer {
     }
 
     fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
-        self.drag_preview_bounds().map(|bounds| OverlayDescriptor {
-            kind: OverlayKind::DragPreview,
-            bounds,
-            pointer_policy: OverlayPointerPolicy::PassThrough,
-            dismiss_policy: OverlayDismissPolicy::MANUAL,
-            focus_scope: false,
-            portal: false,
-            creates_stacking_context: false,
-        })
+        self.drag_preview_bounds()
+            .map(project_drag::preview_descriptor)
     }
 
     fn render_overlay(&self, renderer: &mut eui::Renderer) {
-        let (Some(candidate), Some(bounds)) = (&self.drag_candidate, self.drag_preview_bounds())
+        let (Some(candidate), Some(bounds)) = (&self.drag.candidate, self.drag_preview_bounds())
         else {
             return;
         };
@@ -1303,7 +1274,7 @@ impl Widget for ProjectExplorer {
             );
             trailing_width += 18.0;
         }
-        if self.drag_keys.len() > 1 {
+        if self.drag.entries.len() > 1 {
             let right = bounds.max.x - trailing_width;
             let badge = Rect::from_min_max(
                 Vec2::new(right - 18.0, bounds.min.y + 6.0),
@@ -1317,7 +1288,7 @@ impl Widget for ProjectExplorer {
             );
             renderer.draw_text(
                 badge.min + Vec2::new(3.0, 1.0),
-                &self.drag_keys.len().to_string(),
+                &self.drag.entries.len().to_string(),
                 self.style.text,
                 9.0,
                 Some(13.0),
@@ -1374,117 +1345,83 @@ impl Widget for ProjectExplorer {
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
-        if ctx.phase() != UiEventPhase::Capture
-            && !(ctx.phase() == UiEventPhase::Target && ctx.target() == self.id)
-        {
+        if !project_drag::owns_event(ctx, self.id) {
             return;
         }
-        let UiEventKind::Pointer(pointer) = &event.kind else {
-            return;
-        };
-        if pointer.button == PointerButton::Secondary
-            && pointer.kind == PointerEventKind::Down
-            && let Some(key) = self.tree_key_at_pointer(pointer.position)
-        {
-            self.open_context_menu(key, pointer.position);
-            ctx.request_paint();
-            return;
-        }
-        if pointer.button != PointerButton::Primary {
-            return;
-        }
-        match pointer.kind {
-            PointerEventKind::Down => {
-                if let Some(key) = self.tree_key_at_pointer(pointer.position) {
-                    self.drag_candidate = Some(ProjectExplorerDragCandidate {
-                        key,
-                        origin: pointer.position,
-                        position: pointer.position,
-                        copy: pointer.modifiers.alt || pointer.modifiers.control,
-                        active: false,
-                    });
-                }
+        let mut hit = None;
+        let mut start_entries = None;
+        if let UiEventKind::Pointer(pointer) = &event.kind {
+            if pointer.button == PointerButton::Secondary
+                && pointer.kind == PointerEventKind::Down
+                && let Some(key) = self.tree_key_at_pointer(pointer.position)
+            {
+                self.open_context_menu(key, pointer.position);
+                ctx.request_paint();
+                return;
             }
-            PointerEventKind::Move => {
-                let should_start = self.drag_candidate.as_ref().is_some_and(|candidate| {
-                    !candidate.active
-                        && pointer.pressed
-                        && (pointer.position - candidate.origin).length_squared() >= 36.0
-                });
-                if should_start {
-                    let candidate_key = self.drag_candidate.as_ref().unwrap().key.clone();
-                    if !self.selected_keys().iter().any(|key| key == &candidate_key) {
-                        self.select_tree_key(&candidate_key);
-                    }
-                    self.drag_keys = self.selected_keys();
-                    if let Some(candidate) = &mut self.drag_candidate {
-                        candidate.active = true;
-                    }
-                    ctx.capture_pointer();
-                }
-                if let Some(candidate) = self
-                    .drag_candidate
-                    .as_mut()
-                    .filter(|candidate| candidate.active)
-                {
-                    candidate.position = pointer.position;
-                    candidate.copy = pointer.modifiers.alt || pointer.modifiers.control;
-                    self.update_drag_targets(pointer.position);
-                    self.dirty = true;
-                    ctx.request_paint();
-                    ctx.stop_propagation();
-                }
+            if pointer.kind == PointerEventKind::Down {
+                hit = self.tree_key_at_pointer(pointer.position);
             }
-            PointerEventKind::Up => {
-                let active = self
-                    .drag_candidate
-                    .as_ref()
-                    .is_some_and(|candidate| candidate.active);
-                self.drag_candidate = None;
-                if active {
-                    // Up need not be preceded by a Move at the release position.
-                    self.update_drag_targets(pointer.position);
-                    if let Some(destination_key) = self.drag_target.take() {
-                        let keys = std::mem::take(&mut self.drag_keys);
-                        self.pending_drops
-                            .push_back(ProjectExplorerAction::DropEntries {
+            if self.drag.should_start(pointer) {
+                let key = self.drag.candidate.as_ref().unwrap().key.clone();
+                if !self.selected_keys().contains(&key) {
+                    self.select_tree_key(&key);
+                }
+                start_entries = Some(self.selected_keys());
+            }
+        }
+        let valid = self
+            .drag
+            .entries
+            .iter()
+            .all(|key| self.items.contains_key(key))
+            && self
+                .drag
+                .candidate
+                .as_ref()
+                .is_none_or(|candidate| self.items.contains_key(&candidate.key));
+        match self.drag.event(ctx, event, hit, start_entries, valid) {
+            DragUpdate::Started | DragUpdate::Moved => {
+                self.tree_mut().cancel_pointer_interaction();
+                let position = self.drag.candidate.as_ref().unwrap().position;
+                self.update_drag_targets(position);
+                self.dirty = true;
+            }
+            DragUpdate::Released { position, copy } => {
+                self.update_drag_targets(position);
+                let keys = std::mem::take(&mut self.drag.entries);
+                let completed = if let Some(destination_key) = self.drag_target.take() {
+                    Some((
+                        ProjectExplorerAction::DropEntries {
+                            keys,
+                            destination_key,
+                            copy,
+                        },
+                        UiActionKind::Moved,
+                        "tree_drop",
+                    ))
+                } else {
+                    self.external_drag_target.take().map(|target| {
+                        (
+                            ProjectExplorerAction::DropOnTarget {
                                 keys,
-                                destination_key,
-                                copy: pointer.modifiers.alt || pointer.modifiers.control,
-                            });
-                        ctx.emit_action_value(
-                            UiActionKind::Moved,
-                            UiActionValue::Text("tree_drop".into()),
-                        );
-                    } else if let Some(target) = self.external_drag_target.take() {
-                        self.pending_drops
-                            .push_back(ProjectExplorerAction::DropOnTarget {
-                                keys: std::mem::take(&mut self.drag_keys),
                                 target,
-                                position: pointer.position,
-                            });
-                        ctx.emit_action_value(
+                                position,
+                            },
                             UiActionKind::Custom,
-                            UiActionValue::Text("external_drop".into()),
-                        );
-                    } else {
-                        self.drag_keys.clear();
-                    }
-                    self.dirty = true;
-                    ctx.release_pointer();
-                    ctx.request_paint();
-                    ctx.stop_propagation();
+                            "external_drop",
+                        )
+                    })
+                };
+                if let Some((action, kind, value)) = completed
+                    && self.drag.queue(action)
+                {
+                    ctx.emit_action_value(kind, UiActionValue::Text(value.into()));
                 }
+                self.dirty = true;
             }
-            PointerEventKind::Cancel => {
-                if self.drag_candidate.take().is_some() {
-                    self.cancel_drag();
-                    ctx.release_pointer();
-                    ctx.request_paint();
-                    ctx.stop_propagation();
-                }
-            }
-            PointerEventKind::Enter | PointerEventKind::Leave => {}
+            DragUpdate::Cancelled => self.cancel_drag(),
+            DragUpdate::None => {}
         }
     }
 
@@ -1766,6 +1703,7 @@ fn zero_rect() -> Rect {
 
 #[cfg(test)]
 mod tests {
+    use eui::{OverlayKind, OverlayPointerPolicy};
     use eui::{UiAction, UiActionKind, UiActionValue, UiSelectionKey};
 
     use super::*;
@@ -2115,7 +2053,7 @@ mod tests {
         let (drag_target, drag_label, drag_icon) = scene
             .with_widget(explorer_id, |widget| {
                 let explorer = widget.as_any().downcast_ref::<ProjectExplorer>().unwrap();
-                let candidate = explorer.drag_candidate.as_ref().unwrap();
+                let candidate = explorer.drag.candidate.as_ref().unwrap();
                 let item = explorer.items.get(&candidate.key).unwrap();
                 (
                     explorer.drag_target.clone(),
@@ -2287,8 +2225,8 @@ mod tests {
         scene
             .with_widget(id, |widget| {
                 let explorer = widget.as_any().downcast_ref::<ProjectExplorer>().unwrap();
-                assert!(explorer.drag_candidate.is_none());
-                assert!(explorer.drag_keys.is_empty());
+                assert!(explorer.drag.candidate.is_none());
+                assert!(explorer.drag.entries.is_empty());
                 assert!(!explorer.drag_has_target());
             })
             .unwrap();
@@ -2427,6 +2365,60 @@ mod tests {
                 .unwrap();
             let frame = end_routed_drag(&mut scene, size, position);
             assert!(mapped_actions(&mut scene, id, &frame).is_empty());
+            assert_drag_cleared(&scene, id);
+        }
+    }
+
+    #[test]
+    fn cancelled_tree_drag_cannot_rearm_a_click_until_a_new_down() {
+        for escape in [false, true] {
+            let (mut scene, id, size, source) = external_drag_scene();
+            begin_routed_drag(&mut scene, size, source, source + Vec2::new(10., 0.));
+            scene
+                .with_widget_mut(id, |widget| {
+                    let explorer = widget
+                        .as_any_mut()
+                        .downcast_mut::<ProjectExplorer>()
+                        .unwrap();
+                    explorer.select_tree_key("asset:other");
+                    if !escape {
+                        explorer.cancel_drag();
+                    }
+                })
+                .unwrap();
+            let frame = scene.update(
+                size,
+                eui::UiInput {
+                    pointer: Some(eui::PointerState {
+                        position: source,
+                        pressed: true,
+                        released: false,
+                    }),
+                    cancel: escape,
+                    ..Default::default()
+                },
+            );
+            assert!(mapped_actions(&mut scene, id, &frame).is_empty());
+            // A held-pointer Move after Escape must not establish a new child press.
+            scene.update(
+                size,
+                eui::UiInput {
+                    pointer: Some(eui::PointerState {
+                        position: source,
+                        pressed: true,
+                        released: false,
+                    }),
+                    ..Default::default()
+                },
+            );
+            let frame = end_routed_drag(&mut scene, size, source);
+            assert!(mapped_actions(&mut scene, id, &frame).is_empty());
+            scene
+                .with_widget(id, |widget| {
+                    let explorer = widget.as_any().downcast_ref::<ProjectExplorer>().unwrap();
+                    assert_eq!(explorer.selected_key(), Some("asset:other".into()));
+                })
+                .unwrap();
             assert_drag_cleared(&scene, id);
         }
     }

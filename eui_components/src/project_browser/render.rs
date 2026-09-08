@@ -95,7 +95,76 @@ impl ProjectBrowser {
                 None,
             );
         }
+        if let Some(bounds) = self
+            .internal_drag_target
+            .as_ref()
+            .and_then(|entry| self.entry_bounds(entry))
+        {
+            renderer.draw_rounded_rect(
+                bounds,
+                CornerRadii::same(4.0),
+                None,
+                Some(StrokeStyle::new(self.style.accent, 1.0)),
+            );
+        }
     }
+
+    pub(super) fn render_drag_overlay(&self, renderer: &mut Renderer) {
+        let Some((item, bounds, copy)) = self.drag_preview() else {
+            return;
+        };
+        let color = if self.drag_has_target() {
+            self.style.accent
+        } else {
+            self.style.muted
+        };
+        renderer.draw_rounded_rect(
+            bounds,
+            CornerRadii::same(4.0),
+            Some(self.style.elevated),
+            Some(StrokeStyle::new(
+                if self.drag_has_target() {
+                    self.style.accent
+                } else {
+                    self.style.border
+                },
+                1.0,
+            )),
+        );
+        renderer.draw_icon(&item_kind_icon(&item.kind), drag_icon_bounds(bounds), color);
+        let mut suffix = String::new();
+        if self.drag.entries.len() > 1 {
+            suffix.push_str(&format!(" ×{}", self.drag.entries.len()));
+        }
+        if copy {
+            suffix.push_str(" +");
+        }
+        let suffix_width = if suffix.is_empty() {
+            0.0
+        } else {
+            suffix.chars().count() as f32 * 7.0 + 8.0
+        };
+        renderer.draw_text(
+            bounds.min + Vec2::new(30.0, 7.0),
+            &item.label,
+            self.style.text,
+            11.0,
+            Some((bounds.width() - 38.0 - suffix_width).max(0.0)),
+        );
+        if !suffix.is_empty() {
+            renderer.draw_text(
+                Vec2::new(bounds.max.x - suffix_width, bounds.min.y + 7.0),
+                &suffix,
+                color,
+                11.0,
+                Some(suffix_width),
+            );
+        }
+    }
+}
+
+pub(super) fn drag_icon_bounds(bounds: Rect) -> Rect {
+    rect_xywh(bounds.min.x + 8.0, bounds.min.y + 6.0, 16.0, 16.0)
 }
 
 pub(super) fn toolbar_icon(index: usize) -> Option<IconRef> {

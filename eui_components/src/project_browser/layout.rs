@@ -2,7 +2,13 @@ use super::*;
 
 impl ProjectBrowser {
     pub(super) fn layout_browser(&mut self, origin: Vec2, max_size: Vec2) {
-        self.bounds = Rect::from_min_max(origin, origin + max_size);
+        let bounds = Rect::from_min_max(origin, origin + max_size);
+        if self.bounds != bounds {
+            // Pointer coordinates belong to the geometry at Down. A moved or resized
+            // browser requires a new gesture, while completed intents remain queued.
+            self.cancel_drag();
+        }
+        self.bounds = bounds;
         let button = 26.0;
         let gap = 2.0;
         let y = origin.y + (self.style.header_height - button) * 0.5;

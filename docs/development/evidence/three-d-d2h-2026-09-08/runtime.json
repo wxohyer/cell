@@ -1,0 +1,23 @@
+{
+  "baseline": "b3be155",
+  "initial_native": {
+    "bundle": "/private/tmp/Cell Editor D2h.app",
+    "binary_sha256": "f426ebf131f876596dfe948f0fb42594e807961e2a13bbbf84061722780357f1",
+    "project": "/private/tmp/CellSceneDemoD2h.cell",
+    "observed": [
+      "two colored cube instances visible",
+      "navigated from project root into import directory",
+      "selected Model, dragged separately verified Prefab into viewport; no new instance",
+      "navigation authorization cache defect independently confirmed and regression captured"
+    ],
+    "closed": true
+  },
+  "final_native": {
+    "bundle": "/private/tmp/Cell Editor D2h.app",
+    "binary_sha256": "853111a41af3d01569bdd5d3eae1827a9d11264a91bf728696c5e91e070bb7ad",
+    "project": "/private/tmp/CellSceneDemoD2h.cell",
+    "validation": "rebuilt and launched; CUA inspection rejected because macOS is locked and automatic unlock failed; no post-fix GUI drag or clean reopen verified"
+  },
+  "web_gui": "not attempted; previous D2g browser navigation policy verification failure remains unresolved",
+  "windows": "not run"
+}

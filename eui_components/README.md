@@ -152,9 +152,24 @@ Project Browser 默认由应用放入 Bottom Panel。最大化属于 `WorkbenchL
 
 Asset View 当前会输出选择、激活和上下文请求；Browser 已实现受 capabilities 约束的重命名输入、
 F2/菜单聚焦、取消与成功收起、两阶段删除确认和实际右键菜单，也提供复制、程序化
-`begin_drag/drop_on` 和导入 Action 辅助方法。真实指针拖放、全局 `DragPreview` 和外部文件接收尚未
-接入。资源操作只输出稳定 source/entry key 和意图，真正的事务、权限、引用检查、领域 Drop 和 Undo
-由应用交给 `ProjectSession`。
+`begin_drag/drop_on` 和导入 Action 辅助方法。Tiles、List 与隐藏 Asset View 后的资源 Tree 已接入
+真实指针拖放；Browser 与旧 Explorer 共用 6 logical px 阈值、捕获接管、取消和完成意图队列。
+拖动未选中条目时使用实际按下的条目，已有多选完整保留，后续选择变化不会替换拖动 payload。
+预览进入全局 `DragPreview` 层，内部文件夹目标优先，释放后不会触发原条目的双击打开。
+
+应用通过 `ProjectBrowserDropTarget { id, bounds, accepted_entries }` 与 `set_drop_targets` 注册外部目标。
+目标 bounds、`entry_bounds` 与完成动作 position 均采用 Browser.bounds 所在的逻辑布局坐标；
+无祖先 children translation 时等于 UiScene 坐标。`entry_bounds` 已处理 Browser 内部滚动和裁剪；
+嵌入外层滚动宿主时应用须转换目标坐标，本接口不自动转换任意祖先滚动容器的坐标。
+目标与条目使用完整 `source_id + entry_key`，释放时重新检查当前边界和整批资格；目标 ID 集变化、
+来源模型真正变化、Browser 位置或尺寸变化、任一成员失效会取消手势；取消后须重新按下。
+相同来源数据或相同布局的重复设置不打断手势。模型变化后须重新
+注册目标授权。配置最多 32 个目标、每个 ID 256 字节、总接受条目和单次 payload 各 65,536 项；
+非法配置原子拒绝。完成意图队列最多 64 项，满时拒绝开始新手势，取消不会删除已完成的意图。
+`actions_from_ui` 按顺序且仅消费一次，外部完成动作沿 `ProjectBrowserAction::Explorer` 输出
+`DropOnTarget`，内部文件夹沿 `DropEntries`。应用必须再次验证目标身份、来源、版本、权限和预算，
+通过同一 `ProjectSession` 执行领域事务与 Undo；组件不解释目标 ID 的权限含义。
+外部操作系统文件拖入仍未接入。
 
 Asset View 用索引计算条目几何，只绘制 viewport 与 overscan 内的条目；键盘选择会滚动到目标。
 Source 更新比较目录骨架和当前目录子项，避免无关变化重建可见视图。实现拆分为 model、projection、

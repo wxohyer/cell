@@ -39,6 +39,8 @@ impl ProjectBrowser {
             return Ok(());
         }
         let previous_location = self.state.current_location.clone();
+        self.cancel_drag();
+        self.drop_targets.clear();
         self.sources.insert(source_id, data);
         self.repair_state_after_model_change();
         let location_changed = previous_location != self.state.current_location;
@@ -71,6 +73,11 @@ impl ProjectBrowser {
             order.push(source_id.clone());
             next.insert(source_id, data);
         }
+        if self.sources == next && self.source_order == order {
+            return Ok(());
+        }
+        self.cancel_drag();
+        self.drop_targets.clear();
         self.sources = next;
         self.source_order = order;
         self.repair_state_after_model_change();
@@ -193,12 +200,15 @@ impl ProjectBrowser {
         {
             self.pending_delete = None;
         }
-        let sources = &self.sources;
-        self.drag_entries.retain(|entry| {
-            sources.get(&entry.source_id).is_some_and(|source| {
-                source.source.capabilities.browse && source.items.contains_key(&entry.entry_key)
-            })
-        });
+        if self
+            .drag
+            .entries
+            .iter()
+            .any(|entry| !self.drag_entry_valid(entry))
+        {
+            // Never turn an all-or-nothing drag into a partial action after a model refresh.
+            self.cancel_drag();
+        }
     }
 
     pub(super) fn first_root_location(&self) -> Option<ProjectBrowserLocation> {

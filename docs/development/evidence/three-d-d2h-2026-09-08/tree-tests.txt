@@ -1,0 +1,20 @@
+   Compiling eui v0.1.0 (/Volumes/App/Cell/eui)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 16.45s
+     Running unittests src/lib.rs (target/debug/deps/eui-b28cdb3af1403234)
+
+running 12 tests
+test widgets::tree::tests::folder_chevron_points_down_when_open_and_right_when_closed ... ok
+test widgets::tree::tests::rows_highlight_full_width_while_content_uses_vscode_indent ... ok
+test widgets::tree::tests::secondary_click_selects_target_and_emits_context_action ... ok
+test widgets::tree::tests::state_restores_selection_and_expansion_by_stable_key ... ok
+test widgets::tree::tests::preferred_size_cache_survives_selection_and_invalidates_for_structure ... ok
+test widgets::tree::tests::icon_collection_skips_clipped_rows_and_collapsed_descendants ... ok
+test widgets::tree::tests::sibling_indent_guides_are_continuous_across_nested_rows ... ok
+test widgets::tree::tests::managed_tree_follows_theme_and_focus_motion_is_paint_only ... ok
+test widgets::tree::tests::expandable_and_leaf_rows_keep_independent_disclosure_and_icon_slots ... ok
+test widgets::tree::tests::keyboard_navigation_and_submit_emit_activation ... ok
+test widgets::tree::tests::expanded_icon_tracks_the_disclosure_state_and_falls_back_to_the_type_icon ... ok
+test widgets::tree::tests::long_tree_labels_are_ellipsized_without_wrapping ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 353 filtered out; finished in 7.65s
+

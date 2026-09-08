@@ -1,0 +1,20 @@
+    Blocking waiting for file lock on build directory
+   Compiling eui_components v0.1.0 (/Volumes/App/Cell/eui_components)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 19.80s
+     Running unittests src/lib.rs (target/debug/deps/eui_components-b4c187c234a02f8e)
+
+running 1 test
+
+thread 'project_browser::drag_tests::cancelled_tree_drag_does_not_select_the_original_row_on_release' panicked at eui_components/src/project_browser/drag_tests.rs:246:5:
+cancelled drag produced [Explorer { source_id: "project", action: Select { key: "b" } }, StateChanged]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test project_browser::drag_tests::cancelled_tree_drag_does_not_select_the_original_row_on_release ... FAILED
+
+failures:
+
+failures:
+    project_browser::drag_tests::cancelled_tree_drag_does_not_select_the_original_row_on_release
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 189 filtered out; finished in 7.65s
+
+error: test failed, to rerun pass `-p eui_components --lib`

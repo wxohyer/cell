@@ -1,0 +1,21 @@
+   Compiling cell_editor v0.1.0 (/Volumes/App/Cell/app/cell_editor)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 10.19s
+     Running unittests src/lib.rs (target/debug/deps/cell_editor-eba81dcc4f84ca3b)
+
+running 1 test
+
+thread 'ui::scene_drop_tests::releasing_in_viewport_area_added_by_resize_uses_current_geometry' panicked at app/cell_editor/src/ui/scene_drop_tests.rs:728:5:
+assertion `left == right` failed: the release is inside the current viewport after layout
+  left: 0
+ right: 1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test ui::scene_drop_tests::releasing_in_viewport_area_added_by_resize_uses_current_geometry ... FAILED
+
+failures:
+
+failures:
+    ui::scene_drop_tests::releasing_in_viewport_area_added_by_resize_uses_current_geometry
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 61 filtered out; finished in 8.91s
+
+error: test failed, to rerun pass `-p cell_editor --lib`

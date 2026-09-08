@@ -59,10 +59,14 @@ Secondary Side Bar 用于 Inspector。三个 `SideBarHost` 仍组成统一的 To
 
 Scene 双击/Enter 打开后，层级、实体坐标与静态基础颜色视口来自同一授权 Scene 快照。
 工具栏支持创建/删除实体、将 Browser 中选中的 Prefab 放置到原点、保存和有界自包含 GLB 导入。
-导入只选择新 Prefab；放置是独立的显式操作。观察相机使用左键旋转、右键平移和滚轮缩放。
+导入只选择新 Prefab；放置是独立的显式操作。Project Browser 的 Tiles/List 或全文件树可将单个
+Prefab 拖入当前可见场景视口，创建世界原点实例；目录内拖动仍走资源移动。拖入使用按下时的
+资源身份，释放时重新检查项目、Scene、快照、可写状态与实际可见范围；取消、场景切换、忙碌、
+只读、预览错误和 Browser 最大化不会把旧手势写入别的场景。浏览器或视口布局变化会取消
+尚未完成的拖动，布局稳定后可重新拖入。观察相机使用左键旋转、右键平移和滚轮缩放。
 位置输入在同一手势结束时提交完整 XYZ，以一次 Undo 恢复，保持旋转和缩放；切换实体、快照、
 取消或失焦会丢弃未提交草稿，旧输入不会写入新选择。读取失败保留旧图像并停用旧属性。
-目前为基础颜色预览，未提供材质属性编辑、精确鼠标落点或正式 Browser 指针拖入场景。
+目前为基础颜色预览，未提供材质属性编辑或精确鼠标落点。
 
 可选 `scene-demo` feature 为验收窗口通过正式 Provider 创建并保存独立工程，包含两个共享同一
 双色立方体 Model 的实例。Desktop 显式设置 `CELL_SCENE_DEMO_PATH` 为不存在的 `.cell` 路径；
@@ -86,7 +90,8 @@ Web 以 `trunk serve --features scene-demo` 启动并访问 `?cell-scene-demo=cr
 
 M8 增加 stale lease 恢复、checkpoint、Desktop 外部变化检测、Web generation channel，以及
 会话层和 ProjectExplorer v1 的项目资源多选/批量 Move/Copy/Import 语义。v2 Browser 已有多选与
-程序化资源 Action 辅助方法，但完整指针拖放和外部导入 UI 尚未闭环。dirty 会话遇到外部变化时进入
+程序化资源 Action 辅助方法，现已接通内部目录移动与应用授权目标的指针拖放；操作系统文件拖入
+尚未提供，Scene GLB 使用专用文件选择入口。dirty 会话遇到外部变化时进入
 Conflict，不静默覆盖。
 
 ## 应用菜单

@@ -1,0 +1,782 @@
+{
+  "checkout": "/Volumes/App/Cell",
+  "head": {
+    "exit_code": 0,
+    "output": "7d94c623b7818b14903dbf3f1a72f7b8f86b307d",
+    "error": ""
+  },
+  "status": {
+    "exit_code": 0,
+    "output": "M Cargo.lock\n M docs/development/three-d-implementation-progress.md\n M eui/README.md\n M eui/src/renderer.rs\n M eui/src/widget_api.rs\n M eui/src/widgets/mod.rs\n M eui_winit/README.md\n M eui_winit/src/lib.rs\n M graphics/README.md\n M graphics/src/paint.rs\n M graphics/src/paint_image.rs\n M render/Cargo.toml\n M render/README.md\n M render/src/core/context.rs\n M render/src/shaders/ui.wgsl\n M render/src/ui/mesh_renderer.rs\n M render/src/ui/mod.rs\n?? eui/src/widgets/external_image.rs\n?? graphics/tests/external_images.rs\n?? render/src/ui/external_image.rs\n?? render/tests/external_image_composition.rs",
+    "error": ""
+  },
+  "rust": {
+    "exit_code": 0,
+    "output": "rustc 1.90.0 (1159e78c4 2025-09-14)",
+    "error": ""
+  },
+  "cargo": {
+    "exit_code": 0,
+    "output": "cargo 1.90.0 (840b83a10 2025-07-30)",
+    "error": ""
+  },
+  "targets": {
+    "exit_code": 0,
+    "output": "aarch64-apple-darwin\nwasm32-unknown-unknown",
+    "error": ""
+  },
+  "locked_metadata": {
+    "exit_code": 0,
+    "error": ""
+  },
+  "tools": {
+    "git-lfs": "/opt/homebrew/bin/git-lfs",
+    "trunk": "/Users/wcr/.cargo/bin/trunk",
+    "wasm-bindgen-test-runner": "/Users/wcr/.cargo/bin/wasm-bindgen-test-runner",
+    "chromedriver": null,
+    "cargo-audit": "/Users/wcr/.cargo/bin/cargo-audit"
+  },
+  "gpu_runtime": "not probed; requires a separate runtime test",
+  "browser_runtime": "not probed; runner availability is not a browser test",
+  "lfs": {
+    "files": [
+      {
+        "path": "app/cell_editor/assets/web-splash-cosmic-ark-v7.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/gradients/gradient_diagonal.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/gradients/gradient_horizontal.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/gradients/gradient_radial.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/gradients/gradient_sunset.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/gradients/gradient_vertical.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/sdfs/sdf_box_fill.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/sdfs/sdf_box_stroke_absolute.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/sdfs/sdf_box_stroke_relative.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/sdfs/sdf_circle_fill.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/sdfs/sdf_circle_stroke_absolute.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/sdfs/sdf_circle_stroke_relative.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/sdfs/sdf_hexagon_fill.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/sdfs/sdf_hexagon_stroke_absolute.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/sdfs/sdf_hexagon_stroke_relative.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/sdfs/sdf_triangle_fill.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/sdfs/sdf_triangle_stroke_absolute.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/sdfs/sdf_triangle_stroke_relative.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_atlas.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_button_round_rect_filled.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_button_round_rect_outline.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_circle_fill_stroke_20.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_circle_stroke_20.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_corner_128.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_corner_16.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_corner_32.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_corner_64.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_corner_8.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_corner_glow_128.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_corner_glow_16.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_corner_glow_32.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_corner_glow_64.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_corner_glow_8.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_corner_shadow_128.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_corner_shadow_16.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_corner_shadow_32.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_corner_shadow_64.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_corner_shadow_8.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_gradient_diagonal.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_gradient_edge_glow.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_gradient_edge_shadow.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_gradient_horizontal.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_gradient_radial.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_gradient_soft_line.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_gradient_vertical.png",
+        "materialized": true
+      },
+      {
+        "path": "arena/altas/assets/ui/ui_slider_track.png",
+        "materialized": true
+      },
+      {
+        "path": "design/components/cell-icon-system/browser-hierarchy-v1/overview.png",
+        "materialized": true
+      },
+      {
+        "path": "design/components/cell-icon-system/browser-hierarchy-v1/size-state-qa.png",
+        "materialized": true
+      },
+      {
+        "path": "design/components/cell-icon-system/browser-hierarchy-v1/svg-icons.zip",
+        "materialized": true
+      },
+      {
+        "path": "design/products/cell-editor-family/screens/blueprint-editor-workspace-v1.png",
+        "materialized": true
+      },
+      {
+        "path": "design/products/cell-editor-family/screens/scene-editor-workspace-v1.png",
+        "materialized": true
+      },
+      {
+        "path": "design/products/cell-editor-family/screens/ui-editor-workspace-v1.png",
+        "materialized": true
+      },
+      {
+        "path": "design/products/cell-editor-family/screens/web-splash-cosmic-ark-v2.png",
+        "materialized": true
+      },
+      {
+        "path": "design/products/cell-editor-family/screens/web-splash-cosmic-ark-v3.png",
+        "materialized": true
+      },
+      {
+        "path": "design/products/cell-editor-family/screens/web-splash-cosmic-ark-v4.png",
+        "materialized": true
+      },
+      {
+        "path": "design/products/cell-editor-family/screens/web-splash-cosmic-ark-v5.png",
+        "materialized": true
+      },
+      {
+        "path": "design/products/cell-editor-family/screens/web-splash-cosmic-ark-v6.png",
+        "materialized": true
+      },
+      {
+        "path": "design/products/cell-editor-family/screens/web-splash-cosmic-ark-v7.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/breadcrumb-2026-09-06/gui/browser-ancestor.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/breadcrumb-2026-09-06/gui/browser-back.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/breadcrumb-2026-09-06/gui/browser-keyboard.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/breadcrumb-2026-09-06/gui/showcase-click.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/breadcrumb-2026-09-06/gui/showcase-final-dark.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/breadcrumb-2026-09-06/gui/showcase-keyboard.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/breadcrumb-2026-09-06/gui/showcase-light.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-followup-2026-09-07/native-catalog-dark.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-followup-2026-09-07/native-collapse-preserved.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-followup-2026-09-07/native-list-selected.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-followup-2026-09-07/native-menu-light.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-followup-2026-09-07/native-scene-ui-tiles.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-followup-2026-09-07/web-catalog-32-light.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-followup-2026-09-07/web-catalog-final.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-followup-2026-09-07/web-editor-menu.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-followup-2026-09-07/web-editor-project.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-followup-2026-09-07/web-menu-dark.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-followup-2026-09-07/web-menu-light.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-resources-2026-09-07/web-cache-repeat.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-resources-2026-09-07/web-category-filter.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-resources-2026-09-07/web-dark-catalog.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-resources-2026-09-07/web-dpr-1-25-emulated.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-resources-2026-09-07/web-dpr-1-emulated.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-resources-2026-09-07/web-drag-preview.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-resources-2026-09-07/web-light-original-svg.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-resources-2026-09-07/web-missing-fallback.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-resources-2026-09-07/web-rejected-replacement.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-resources-2026-09-07/web-search-copy.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/icon-resources-2026-09-07/web-workbench-move.png",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/integration-2026-09-06/gui/delete.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/integration-2026-09-06/gui/redo.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/integration-2026-09-06/gui/rename-inspector.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/integration-2026-09-06/gui/reopen.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/integration-2026-09-06/gui/save.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/integration-2026-09-06/gui/undo.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/blueprint-final-redo.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/blueprint-final-reopen.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/blueprint-fixture-final.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/blueprint-presentation-before.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/blueprint-redo.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/blueprint-save.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/blueprint-stale-before.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/blueprint-undo.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/editor-copy.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/editor-final-route.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/editor-first-frame.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/editor-move.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/editor-rename.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/editor-save.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/editor-zoom.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/external-conflict.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/native-dialog-create.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/native-dialog-reopen.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/readonly-browse.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/scene-draft-reopen.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/scene-final-redo.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/scene-final-reopen.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/scene-final-undo.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/scene-redo.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/scene-save.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/scene-undo.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/second-writer-rejected.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/ui-final-redo.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/ui-final-reopen.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/ui-final-resume.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/ui-final-undo.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/ui-redo.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/ui-save.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/ui-stale-before.jpg",
+        "materialized": true
+      },
+      {
+        "path": "docs/development/evidence/mac-2026-09-06/gui/ui-undo.jpg",
+        "materialized": true
+      },
+      {
+        "path": "eui/assets/fonts/inter/Inter-Regular.ttf",
+        "materialized": true
+      },
+      {
+        "path": "eui/assets/fonts/inter/Inter-SemiBold.ttf",
+        "materialized": true
+      },
+      {
+        "path": "eui/assets/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf",
+        "materialized": true
+      },
+      {
+        "path": "eui/assets/fonts/jetbrains-mono/JetBrainsMono-SemiBold.ttf",
+        "materialized": true
+      },
+      {
+        "path": "eui/assets/fonts/simsun.ttf",
+        "materialized": true
+      },
+      {
+        "path": "exports/ui/current-ui-baked.png",
+        "materialized": true
+      },
+      {
+        "path": "exports/ui/current-ui-font-atlas.png",
+        "materialized": true
+      },
+      {
+        "path": "exports/ui/current-ui-image-atlas.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-app-dark-1024.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-app-dark-128.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-app-dark-16.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-app-dark-180.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-app-dark-192.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-app-dark-256.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-app-dark-32.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-app-dark-512.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-app-dark-64.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-app-dark.ico",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-app-light-1024.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-app-light-128.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-app-light-16.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-app-light-180.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-app-light-192.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-app-light-256.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-app-light-32.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-app-light-512.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-app-light-64.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-app-light.ico",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-current-color-16.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-current-color-24.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-current-color-256.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-current-color-32.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-current-color-48.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-current-color-512.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-flat-blue-16.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-flat-blue-24.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-flat-blue-256.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-flat-blue-32.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-flat-blue-48.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-flat-blue-512.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-primary-16.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-primary-24.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-primary-256.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-primary-32.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-primary-48.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-primary-512.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-small-16.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-small-24.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-small-256.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-small-32.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-small-48.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/generated/cell-icon-small-512.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/web/apple-touch-icon.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/assets/app/web/favicon.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/packs/test/assets/bitmap.png",
+        "materialized": true
+      },
+      {
+        "path": "icons/packs/test/assets/mask.png",
+        "materialized": true
+      }
+    ],
+    "failures": []
+  }
+}

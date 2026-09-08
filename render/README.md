@@ -5,7 +5,7 @@
 新的三维绘制入口尚未实现，进度见[实施记录](../docs/development/three-d-implementation-progress.md)。
 
 - `core`：`RenderContext`、设备能力探测和 GPU 初始化。
-- `ui`：正式 `UiMeshRenderer`、二维网格和可缩放 SVG 绘制。
+- `ui`：正式 `UiMeshRenderer`、二维网格、可缩放 SVG 与外部 GPU 图像合成。
 - `altas`：字体/图片图集与素材导出。
 - `frame_scheduler`、`surface_error`：重绘策略与 surface 错误处理。
 - `transform`：共享矩阵转换工具。
@@ -80,3 +80,29 @@ MSAA resolve 是线性预乘颜色，经 sRGB 纹理存储；UI 合成时还原 
 calls 不包括准备阶段的离屏 pass。GPU颜色与顺序回归见 `render/tests/vector_composition.rs`；
 后端资源/像素回读测试为 `vector_offscreen_msaa_color_cache_and_limits`（显式 ignored GPU测试）。
 渐变与光栅像素对照为 `gradient_pixels_match_raster_and_reuse_geometry`（同样显式 ignored）。
+
+## 外部 GPU 图像
+
+`ui::external_image::ExternalImageRegistry` 在同一设备上创建并注册纹理，
+`UiMeshRenderer::external_images_mut()` 提供生产者入口。CPU `PaintImage::External`
+只保存进程内 `ExternalImageId`；纹理和 bind group 由 render 持有，不进入作者文档。
+纹理可先出现在 UI mesh 中，再在提交前注册。每次绘制按 ID 查询当前纹理；相同 ID
+替换、resize 或注销不依赖 mesh 重建。未注册图像跳过，后续文字/图形仍按原顺序绘制，
+不会错误采样 atlas。`current_frame_stats` 的实际提交计数排除这些缺失图像。
+
+生产者向目标输出**经过显示变换的线性预乘颜色**，alpha 保持线性；sRGB 格式负责
+存储编码/采样解码。UI 合成只应用 tint 和自身输出编码，不再次执行场景曝光。
+单层、单 mip、单采样的目标由 registry 创建；目标保留 `RenderContext::shared_device()` 的共享所有权身份，跨设备注册在
+创建 bind group 前拒绝。注册表之间须传同一设备 `Arc` 的 clone；单独包装相同 wgpu handle
+也按不同所有权域处理。不能依赖 wgpu 设备 handle 的 Eq 判断跨 Instance 身份。目标的尺寸、格式和预算错误不会覆盖旧注册。
+默认限制 64 个注册图像、256 MiB、最长边 8192（同时受设备上限约束）。
+这些计数是注册表的逻辑驻留量；调用方保留的旧 `Arc`、resize 的临时峰值和驱动在途
+资源不在此预算内，生产者须单独管理其完整工作集。
+
+`encode_to_view_with_grid` 只编码 UI pass，不提交；宿主可先在同一个 encoder 编码
+离屏生产，再编码 UI，最后统一提交。现有 `render_to_view` / `render_to_surface`
+包装仍负责各自提交，已有 SVG 准备阶段也保留自身工作；这不是所有路径整帧一次提交的保证。
+真实像素回归见 [external_image_composition.rs](tests/external_image_composition.rs)。
+
+sRGB 输出的预乘混色由真实 GPU 回读验收；非 sRGB 输出沿用现有 UI 的显式编码后混色策略，
+本批不据 sRGB 结果外推其线性混色正确性，后续统一显示路径需要单独验证。

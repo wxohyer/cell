@@ -17,6 +17,7 @@ pub mod date_picker;
 pub mod divider;
 pub mod drawer;
 pub mod dropdown;
+pub mod external_image;
 pub mod focus;
 pub mod frame_container;
 pub mod icon;
@@ -84,6 +85,7 @@ pub use drawer::{Drawer, DrawerCloseSource, DrawerEvent, DrawerPlacement, Drawer
 pub use dropdown::{
     Dropdown, DropdownEvent, DropdownOpenSource, DropdownPlacement, DropdownStyle, DropdownTrigger,
 };
+pub use external_image::ExternalImage;
 pub use focus::{FocusManager, FocusOrigin};
 pub use frame_container::{FrameClip, FrameContainer};
 pub use icon::{Icon, IconStyle};

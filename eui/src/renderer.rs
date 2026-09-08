@@ -589,6 +589,32 @@ impl<'a> Renderer<'a> {
         );
     }
 
+    /// Records an opaque host image in the current painter order, without resolving its pixels.
+    pub fn draw_external_image(
+        &mut self,
+        id: cell_graphics::paint_image::ExternalImageId,
+        rect: Rect,
+        tint: Color32,
+    ) {
+        self.draw_external_image_rotated(id, rect, tint, 0.0);
+    }
+
+    pub fn draw_external_image_rotated(
+        &mut self,
+        id: cell_graphics::paint_image::ExternalImageId,
+        rect: Rect,
+        tint: Color32,
+        radians: f32,
+    ) {
+        self.builder.add_prepared_image(
+            cell_graphics::paint_image::PaintImage::External(id),
+            rect,
+            tint,
+            self.current_clip(),
+            radians,
+        );
+    }
+
     pub fn draw_svg_icon(
         &mut self,
         icon: &SvgIcon,
@@ -1073,6 +1099,64 @@ mod tests {
     use crate::font::FontAtlas;
     use crate::frame::Shadow;
     use math::{Color32, Rect, Vec2};
+
+    #[test]
+    fn external_images_use_the_current_clip_and_stay_between_surrounding_paint_operations() {
+        use cell_graphics::{
+            UiDrawKind,
+            paint_image::{EXTERNAL_IMAGE_MODE, ExternalImageId, PaintImage},
+        };
+        let id = ExternalImageId::new();
+        let mut font = FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        let rect = Rect::from_min_max(Vec2::ZERO, Vec2::new(40.0, 60.0));
+        let outer_clip = Rect::from_min_max(Vec2::new(5.0, 8.0), Vec2::new(35.0, 50.0));
+        renderer.draw_rect(rect, Some(Color32::white()), None);
+        renderer.push_clip(outer_clip);
+        renderer.push_clip(Rect::from_min_max(
+            Vec2::new(10.0, 12.0),
+            Vec2::new(45.0, 40.0),
+        ));
+        let tint = Color32::from_rgba_unmultiplied(120, 180, 240, 128);
+        renderer.draw_external_image(id, rect, tint);
+        renderer.draw_text(Vec2::new(10.0, 12.0), "x", Color32::white(), 12.0, None);
+        renderer.pop_clip();
+        renderer.draw_external_image_rotated(id, rect, tint, std::f32::consts::FRAC_PI_2);
+        renderer.pop_clip();
+        renderer.draw_rect(rect, Some(Color32::white()), None);
+        let mesh = renderer.into_mesh();
+        assert!(
+            matches!(mesh.paint_images.as_slice(), [PaintImage::External(a), PaintImage::External(b)] if *a == id && *b == id)
+        );
+        assert_eq!(
+            mesh.draw_ranges
+                .iter()
+                .map(|range| range.kind)
+                .collect::<Vec<_>>(),
+            vec![
+                UiDrawKind::Geometry,
+                UiDrawKind::Glyph,
+                UiDrawKind::Geometry
+            ]
+        );
+        let external = mesh
+            .vertices
+            .iter()
+            .filter(|vertex| vertex.mode == EXTERNAL_IMAGE_MODE)
+            .collect::<Vec<_>>();
+        assert_eq!(external.len(), 8);
+        assert!(external[..4].iter().all(|vertex| vertex.data[0] == 0.0
+            && vertex.color == tint
+            && vertex.clip_min == Vec2::new(10.0, 12.0)
+            && vertex.clip_max == Vec2::new(35.0, 40.0)));
+        assert!(external[4..].iter().all(|vertex| vertex.data[0] == 1.0
+            && vertex.color == tint
+            && vertex.clip_min == outer_clip.min
+            && vertex.clip_max == outer_clip.max));
+        assert_eq!(external[0].pos, rect.min);
+        assert_ne!(external[4].pos, rect.min);
+        assert!(mesh.image_mapping.is_none());
+    }
 
     #[test]
     fn draw_text_empty_returns_zero_rect() {

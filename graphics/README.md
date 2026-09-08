@@ -61,3 +61,10 @@ CSS、clip/mask/filter、嵌入位图及外部引用。非零 SVG2 径向起始�
 测试覆盖 SVG 语义、恶意复杂度、缓存旧帧、帧追加/分离/回滚引用。
 [实施计划](../docs/development/canvas-svg-implementation-plan.md)、[ADR-0026](../docs/adr/0026-cpu-graphics.md)。
 [渐变交付与验证](../docs/development/svg-gradient-acceptance.md)。
+
+## 外部图像引用
+
+`paint_image::ExternalImageId` 是不可序列化、不会复用的进程内标识。
+`PaintImage::External` 与 Vector/Raster 共用 UiMesh 图像表和保序索引流；append、split、
+compact 仅重映射表索引，不改变外部身份。此协议不包含像素、设备或纹理句柄。
+渲染宿主在真正绘制时解析当前绑定，允许首次延迟注册和相同 ID 的纹理更新。

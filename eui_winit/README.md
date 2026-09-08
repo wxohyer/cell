@@ -7,7 +7,7 @@ cursor、IME、字体/图片 atlas 同步与网格提交。
 窗口激活/失焦同样只经 `InputFrame` 进入 EUI：Host 不另存 Widget 焦点。失焦时 EUI
 保留逻辑焦点用于返回窗口后的恢复，同时停止 IME 平台定位并隐藏焦点视觉。
 
-应用实现 `EuiApplication`，只接收语义输入快照和 EUI `UiFrame`。原始
+应用实现 `EuiApplication`，通过语义输入快照和 EUI `UiFrame` 驱动界面。原始
 `winit::WindowEvent` 不会穿过应用接口；应用专属快捷键和手势通过 `InputConfig`
 声明并从 `InputFrame` 查询。
 
@@ -139,3 +139,15 @@ cargo run -p widgets
 ```
 
 窗口交互、滚动、IME 和高 DPI 仍需启动应用实际检查。
+
+## GPU 图像生产回调
+
+应用可实现 `EuiApplication::encode_gpu_frame(&mut UiGpuFrame)`，在实际取得 surface
+纹理后、UI pass 前执行离屏渲染。`UiGpuFrame` 提供本窗口的 `RenderContext`、同帧
+encoder、外部图像注册表、逻辑/物理尺寸与 DPI。Host 在生产者和 UI 都完成编码后
+提交并呈现；surface 获取失败与仅更新无障碍状态时不会调用生产者。
+桌面、Web 及 Web 多窗口兼容包装使用同一回调契约。应用的持续画面更新仍通过
+`needs_continuous_redraw` / `frame_policy` 调度；不必使 EUI mesh 每帧变脏。
+
+图像目标须属于当前窗口设备；GPU 重建后应用重新创建目标。回调不携带领域资源、
+项目会话或摄像机状态，具体生产者和错误展示由应用组合。

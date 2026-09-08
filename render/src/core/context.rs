@@ -42,6 +42,12 @@ impl<'a> RenderContext<'a> {
         &self.device
     }
 
+    /// Shared ownership identity for device-bound resources. Clone this Arc rather than
+    /// wrapping a cloned wgpu handle: backend handle IDs need not be unique across instances.
+    pub fn shared_device(&self) -> Arc<Device> {
+        Arc::clone(&self.device)
+    }
+
     pub fn queue(&self) -> &Queue {
         &self.queue
     }

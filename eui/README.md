@@ -118,3 +118,11 @@ cargo run --locked -p ui_showcase
 - [EUI Widgets 示例](../examples/eui/widgets/README.md)
 - [UI Showcase](../examples/eui/ui_showcase/README.md)
 - [统一输入、事件、图层与焦点内核 ADR](../docs/adr/0011-eui-runtime-foundations.md)
+
+## 外部图像控件
+
+`ExternalImage::new(ExternalImageId)` 将宿主提供的 GPU 图像绘制到父布局安排的矩形，
+支持 tint、期望尺寸和无障碍描述。`Renderer::draw_external_image` 及旋转版本保留
+当前裁剪与绘制顺序。EUI 不持有纹理或 GPU 对象；ID 是临时引用，不可保存进声明式文档。
+该控件不捕获点击，摄像机交互和持续刷新由外层应用处理。生产与生命周期见
+[eui_winit GPU 回调](../eui_winit/README.md#gpu-图像生产回调)。

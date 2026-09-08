@@ -152,7 +152,7 @@ fn fs_main(input: VSOut) -> @location(0) vec4<f32> {
 
     if (input.mode > 8.5) {
         var sampled = textureSampleLevel(image_texture, image_sampler, input.uv, 0.0);
-        if (input.mode > 9.5) { sampled = raster_sample(input.uv); }
+        if (input.mode > 9.5 && input.mode < 10.5) { sampled = raster_sample(input.uv); }
         let rgb = sampled.rgb / max(sampled.a, 0.000001);
         return encode_output(vec4<f32>(rgb * input.color.rgb, sampled.a * input.color.a));
     }

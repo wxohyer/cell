@@ -15,8 +15,11 @@
 | D1c 引用式发布 | 完成：`4e39541` | 逐块安装、持久保留依赖、History/重开、96 项原生与 Chrome 通过 |
 | D1d 候选资源图 | 完成：`4f81a17` | 通用图/身份/依赖、正式端口；162 项原生、2 项 Chrome 与 256 MiB 全流程测量通过 |
 | D1e 规范资源格式 | 完成：`931c18f` | 静态资源 v1、领域 Adapter、SourceMap/Report；162 项原生与 19 项 Chrome 通过 |
-| D2a 静态来源转换与项目接入 | 完成 | 255 项原生唯一用例、50 项 Chrome；项目闭环、来源 baseline、授权读取通过 |
-| D2b–D9 / F0–F5 | 未开始 | 阶段/依赖以实施计划为准，不预填通过 |
+| D2a 静态来源转换与项目接入 | 完成：`1c1f205` | 255 项原生唯一用例、50 项 Chrome；项目闭环、来源 baseline、授权读取通过 |
+| D2b 授权场景快照 | 完成：`f7f86ae` | 117 项原生、17 项 Chrome；固定版本授权读取与静态展开 |
+| D2c 生成 Prefab | 完成：`7d94c62` | 90 项原生、53 项 Chrome；身份升级、原子发布与保存重开 |
+| D2d GPU 图像合成 | 完成 | 556 项原生、4 项 Chrome；真实像素、图文顺序、延迟绑定与设备隔离 |
+| D2 后续 / D3–D9 / F0–F5 | 未开始 | 阶段/依赖以实施计划为准，不预填通过 |
 
 ## 开工检查
 
@@ -259,3 +262,20 @@ Model 层级不复制到 Prefab，空材质列表使用稳定模型槽默认绑�
   ImportRecord 分别固定 Prefab 与 Model，不能把 Prefab 引用描述为传递性历史固定。
 - 原生与 Web 调用方编译、LFS、fmt、docs、依赖门禁通过；本批无第三方依赖或锁文件变化。
 - 文件选择、场景放置、稳定材质覆盖和正式 Viewport 尚待后续 D2 增量；本批无 GPU/GUI 视觉验收。
+
+
+## D2d 外部图像与同帧合成
+
+EUI `ExternalImage` / `PaintImage::External` 只传进程内身份，render 持有经过尺寸/预算
+检查的目标和绑定。每次 draw 解析当前 ID，支持无网格上传的首次注册、resize、替换与注销，
+并沿原 painter order 保留裁剪和图文叠放。
+
+`EuiApplication::encode_gpu_frame` 在成功取得 surface 后向同一个 encoder 编码离屏生产，
+Host 随后编码 UI、提交并呈现。Web 合法零 draw 帧不再被误报成启动失败。
+
+- [验证证据](evidence/three-d-d2d-2026-09-08/README.md)：556 项原生唯一用例和 4 项 Chrome
+  WebGPU 用例通过，含实际像素、文字遮挡、透明度与纹理替换；native/wasm 调用方编译通过。
+- Metal 回归抓到跨 Instance Device Eq 碰撞，已改为宿主共享 Arc 所有权身份，并复验旧画面保留。
+- 默认预算只覆盖注册图像；调用方留存的旧目标与 resize 峰值另计。sRGB 输出经过像素验收，
+  非 sRGB 输出沿用旧策略，不能外推线性混色正确性；Windows/WebGL2 未运行。
+- 本批无实际三维 GUI；正式 `render::three_d`、文件选择、场景放置/编辑和可见闭环继续 D2。

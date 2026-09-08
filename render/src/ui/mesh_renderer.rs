@@ -1,6 +1,7 @@
+use super::external_image::ExternalImageRegistry;
 use super::vector::{PreparedVector, VectorGpuStats, VectorRenderer};
 use bytemuck::{Pod, Zeroable};
-use cell_graphics::paint_image::{PaintImage, prepared_image_mode};
+use cell_graphics::paint_image::{ExternalImageId, PaintImage, prepared_image_mode};
 use cell_graphics::{UiDrawKind, UiMesh, UiPrimitiveKind, UiPrimitiveRange, Vertex};
 use eui::{SharedFontAtlas, SharedImageAtlas, TextureDirtyRegion, TextureVersion};
 use math::{Color32, Vec2, gamma_from_linear, linear_f32_from_gamma_u8};
@@ -180,9 +181,27 @@ pub enum UiDebugMode {
     Overlay,
 }
 
+enum DrawImage {
+    Atlas,
+    Prepared(Arc<PreparedVector>),
+    External(ExternalImageId),
+}
+
+impl DrawImage {
+    fn same_binding(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Atlas, Self::Atlas) => true,
+            (Self::Prepared(a), Self::Prepared(b)) => Arc::ptr_eq(a, b),
+            (Self::External(a), Self::External(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
 pub struct UiMeshRenderer {
     vectors: Option<VectorRenderer>,
-    draw_images: Vec<Option<Arc<PreparedVector>>>,
+    draw_images: Vec<DrawImage>,
+    external_images: ExternalImageRegistry,
     vector_errors: Vec<String>,
     pipeline_main: wgpu::RenderPipeline,
     pipeline_wireframe: wgpu::RenderPipeline,
@@ -622,6 +641,11 @@ impl UiMeshRenderer {
         let vectors = None;
         let mut renderer = Self {
             vectors,
+            external_images: ExternalImageRegistry::new(
+                ctx.shared_device(),
+                &image_layout,
+                &image_sampler,
+            ),
             draw_images: Vec::new(),
             vector_errors: Vec::new(),
             pipeline_main,
@@ -941,14 +965,19 @@ impl UiMeshRenderer {
         if mesh.paint_images.is_empty() {
             if !indices.is_empty() {
                 self.draw_ranges.push(0..indices.len() as u32);
-                self.draw_images.push(None);
+                self.draw_images.push(DrawImage::Atlas);
             }
             if let Some(vectors) = &mut self.vectors {
                 vectors.clear_unused();
             }
             return;
         }
-        if self.vectors.is_none() {
+        if self.vectors.is_none()
+            && mesh
+                .paint_images
+                .iter()
+                .any(|image| !matches!(image, PaintImage::External(_)))
+        {
             self.vectors = Some(VectorRenderer::new(
                 ctx,
                 &self.image_layout,
@@ -962,94 +991,99 @@ impl UiMeshRenderer {
             HashMap::new();
         for (triangle, face) in indices.chunks_exact(3).enumerate() {
             let vertex = &vertices[face[0] as usize];
-            let mut image = None;
+            let mut image = DrawImage::Atlas;
             if prepared_image_mode(vertex.mode) {
                 let image_index = vertex.data[0] as usize;
-                let a = &vertices[face[0] as usize];
-                let b = &vertices[face[1] as usize];
-                let c = &vertices[face[2] as usize];
-                let uv1 = Vec2::new(b.uv[0] - a.uv[0], b.uv[1] - a.uv[1]);
-                let uv2 = Vec2::new(c.uv[0] - a.uv[0], c.uv[1] - a.uv[1]);
-                let p1 = Vec2::new(b.position[0] - a.position[0], b.position[1] - a.position[1]);
-                let p2 = Vec2::new(c.position[0] - a.position[0], c.position[1] - a.position[1]);
-                let det = uv1.x * uv2.y - uv1.y * uv2.x;
-                if !det.is_finite() || det.abs() < 1e-6 {
-                    continue;
-                }
-                let width = (((p1 * uv2.y - p2 * uv1.y) / det).length() * scale - 0.001)
-                    .ceil()
-                    .max(1.0) as u32;
-                let height = (((p2 * uv1.x - p1 * uv2.x) / det).length() * scale - 0.001)
-                    .ceil()
-                    .max(1.0) as u32;
-                let key = match mesh.paint_images.get(image_index) {
-                    Some(PaintImage::Vector(source)) => {
-                        (1, Arc::as_ptr(source) as usize, width, height)
+                if let Some(PaintImage::External(id)) = mesh.paint_images.get(image_index) {
+                    // Keep the ID even before the producer registers its first texture.
+                    // The binding is resolved at draw time, independently of mesh uploads.
+                    image = DrawImage::External(*id);
+                } else {
+                    let a = &vertices[face[0] as usize];
+                    let b = &vertices[face[1] as usize];
+                    let c = &vertices[face[2] as usize];
+                    let uv1 = Vec2::new(b.uv[0] - a.uv[0], b.uv[1] - a.uv[1]);
+                    let uv2 = Vec2::new(c.uv[0] - a.uv[0], c.uv[1] - a.uv[1]);
+                    let p1 =
+                        Vec2::new(b.position[0] - a.position[0], b.position[1] - a.position[1]);
+                    let p2 =
+                        Vec2::new(c.position[0] - a.position[0], c.position[1] - a.position[1]);
+                    let det = uv1.x * uv2.y - uv1.y * uv2.x;
+                    if !det.is_finite() || det.abs() < 1e-6 {
+                        continue;
                     }
-                    Some(PaintImage::Raster {
-                        pixels,
-                        width,
-                        height,
-                    }) => (
-                        2,
-                        Arc::as_ptr(pixels) as *const u8 as usize,
-                        *width,
-                        *height,
-                    ),
-                    None => (0, image_index, width, height),
-                };
-                image = prepared
-                    .entry(key)
-                    .or_insert_with(|| {
-                        let result = match mesh.paint_images.get(image_index) {
-                            Some(PaintImage::Vector(geometry)) => self
-                                .vectors
-                                .as_mut()
-                                .unwrap()
-                                .prepare(ctx, geometry.clone(), width, height),
-                            Some(PaintImage::Raster {
-                                pixels,
-                                width,
-                                height,
-                            }) => self.vectors.as_mut().unwrap().upload_raster(
-                                ctx,
-                                pixels.clone(),
-                                *width,
-                                *height,
-                            ),
-                            None => {
-                                if self.vector_errors.len() < 16 {
-                                    self.vector_errors
-                                        .push("invalid frame image reference".into());
-                                }
-                                return None;
-                            }
-                        };
-                        match result {
-                            Ok(image) => Some(image),
-                            Err(error) => {
-                                if self.vector_errors.len() < 16 {
-                                    self.vector_errors.push(error.to_string());
-                                }
-                                None
-                            }
+                    let width = (((p1 * uv2.y - p2 * uv1.y) / det).length() * scale - 0.001)
+                        .ceil()
+                        .max(1.0) as u32;
+                    let height = (((p2 * uv1.x - p1 * uv2.x) / det).length() * scale - 0.001)
+                        .ceil()
+                        .max(1.0) as u32;
+                    let key = match mesh.paint_images.get(image_index) {
+                        Some(PaintImage::Vector(source)) => {
+                            (1, Arc::as_ptr(source) as usize, width, height)
                         }
-                    })
-                    .clone();
-                // Failure is diagnosed, not sampled from an unrelated atlas.
-                if image.is_none() {
-                    continue;
+                        Some(PaintImage::Raster {
+                            pixels,
+                            width,
+                            height,
+                        }) => (
+                            2,
+                            Arc::as_ptr(pixels) as *const u8 as usize,
+                            *width,
+                            *height,
+                        ),
+                        None | Some(PaintImage::External(_)) => (0, image_index, width, height),
+                    };
+                    let prepared_image = prepared
+                        .entry(key)
+                        .or_insert_with(|| {
+                            let result = match mesh.paint_images.get(image_index) {
+                                Some(PaintImage::Vector(geometry)) => self
+                                    .vectors
+                                    .as_mut()
+                                    .unwrap()
+                                    .prepare(ctx, geometry.clone(), width, height),
+                                Some(PaintImage::Raster {
+                                    pixels,
+                                    width,
+                                    height,
+                                }) => self.vectors.as_mut().unwrap().upload_raster(
+                                    ctx,
+                                    pixels.clone(),
+                                    *width,
+                                    *height,
+                                ),
+                                None | Some(PaintImage::External(_)) => {
+                                    if self.vector_errors.len() < 16 {
+                                        self.vector_errors
+                                            .push("invalid frame image reference".into());
+                                    }
+                                    return None;
+                                }
+                            };
+                            match result {
+                                Ok(image) => Some(image),
+                                Err(error) => {
+                                    if self.vector_errors.len() < 16 {
+                                        self.vector_errors.push(error.to_string());
+                                    }
+                                    None
+                                }
+                            }
+                        })
+                        .clone();
+                    // Failure is diagnosed, not sampled from an unrelated atlas.
+                    let Some(prepared_image) = prepared_image else {
+                        continue;
+                    };
+                    image = DrawImage::Prepared(prepared_image);
                 }
             }
             let start = (triangle * 3) as u32;
             let same = self
                 .draw_images
                 .last()
-                .is_some_and(|old| match (old, &image) {
-                    (None, None) => true,
-                    (Some(a), Some(b)) => Arc::ptr_eq(a, b),
-                    _ => false,
-                });
+                .is_some_and(|old| old.same_binding(&image));
             if same && self.draw_ranges.last().is_some_and(|r| r.end == start) {
                 self.draw_ranges.last_mut().unwrap().end += 3;
             } else {
@@ -1059,6 +1093,22 @@ impl UiMeshRenderer {
         }
         for error in &self.vector_errors {
             log::warn!("vector preparation: {error}");
+        }
+    }
+
+    /// GPU-owned images sampled in the original CPU paint order.
+    pub fn external_images(&self) -> &ExternalImageRegistry {
+        &self.external_images
+    }
+
+    pub fn external_images_mut(&mut self) -> &mut ExternalImageRegistry {
+        &mut self.external_images
+    }
+
+    fn image_available(&self, image: &DrawImage) -> bool {
+        match image {
+            DrawImage::External(id) => self.external_images.get(*id).is_some(),
+            _ => true,
         }
     }
 
@@ -1081,7 +1131,18 @@ impl UiMeshRenderer {
             vertices: self.num_vertices,
             indices: self.num_indices,
             primitive_ranges: &self.primitive_ranges,
-            draw_range_count: self.draw_ranges.len(),
+            draw_range_count: self
+                .draw_images
+                .iter()
+                .filter(|i| self.image_available(i))
+                .count(),
+            normal_indices: self
+                .draw_ranges
+                .iter()
+                .zip(&self.draw_images)
+                .filter(|(_, image)| self.image_available(image))
+                .map(|(range, _)| u64::from(range.end - range.start))
+                .sum(),
             paint_range_count: self.paint_range_count,
             mesh_upload_bytes: self.mesh_upload_bytes,
             atlas_upload_bytes: self.atlas_upload_bytes,
@@ -1137,6 +1198,19 @@ impl UiMeshRenderer {
                 label: Some("render.ui.encoder"),
             });
 
+        self.encode_to_view_with_grid(&mut encoder, view, clear_color, grid);
+        ctx.queue().submit(Some(encoder.finish()));
+    }
+
+    /// Appends the UI pass after producer passes in the same command encoder.
+    /// The caller owns submission and presentation.
+    pub fn encode_to_view_with_grid(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        view: &TextureView,
+        clear_color: Color,
+        grid: Option<&UiGridRenderer>,
+    ) {
         {
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
                 label: Some("render.ui.pass"),
@@ -1176,8 +1250,6 @@ impl UiMeshRenderer {
                 }
             }
         }
-
-        ctx.queue().submit(Some(encoder.finish()));
     }
 
     pub fn set_debug_mode(&mut self, mode: UiDebugMode) {
@@ -1200,13 +1272,17 @@ impl UiMeshRenderer {
             pass.set_vertex_buffer(0, vertex.slice(..));
             pass.set_index_buffer(index.slice(..), IndexFormat::Uint32);
             for (range, image) in self.draw_ranges.iter().zip(&self.draw_images) {
-                pass.set_bind_group(
-                    2,
-                    image
-                        .as_ref()
-                        .map_or(&self.image_bind_group, |i| &i.bind_group),
-                    &[],
-                );
+                let binding = match image {
+                    DrawImage::Atlas => &self.image_bind_group,
+                    DrawImage::Prepared(image) => &image.bind_group,
+                    DrawImage::External(id) => {
+                        let Some(binding) = self.external_images.bind_group(*id) else {
+                            continue;
+                        };
+                        binding
+                    }
+                };
+                pass.set_bind_group(2, binding, &[]);
                 pass.draw_indexed(range.clone(), 0, 0..1);
             }
         }
@@ -1417,6 +1493,7 @@ struct UiRenderPlanStats<'a> {
     indices: u32,
     primitive_ranges: &'a [UiPrimitiveRange],
     draw_range_count: usize,
+    normal_indices: u64,
     paint_range_count: usize,
     mesh_upload_bytes: u64,
     atlas_upload_bytes: u64,
@@ -1429,7 +1506,7 @@ fn ui_render_stats(plan: UiRenderPlanStats<'_>) -> UiRenderStats {
         match plan.mode {
             UiDebugMode::Normal => {
                 draw_calls += plan.draw_range_count as u64;
-                submitted_indices += u64::from(plan.indices);
+                submitted_indices += plan.normal_indices;
             }
             UiDebugMode::Wireframe => {
                 draw_calls += plan.primitive_ranges.len() as u64;
@@ -1441,7 +1518,7 @@ fn ui_render_stats(plan: UiRenderPlanStats<'_>) -> UiRenderStats {
             }
             UiDebugMode::Overlay => {
                 draw_calls += plan.draw_range_count as u64;
-                submitted_indices += u64::from(plan.indices);
+                submitted_indices += plan.normal_indices;
                 if plan.wireframe_supported {
                     draw_calls += plan.primitive_ranges.len() as u64;
                     submitted_indices += plan
@@ -1636,6 +1713,7 @@ mod tests {
                 indices: 18,
                 primitive_ranges: &ranges,
                 draw_range_count: 1,
+                normal_indices: 18,
                 paint_range_count: 9,
                 mesh_upload_bytes: 128,
                 atlas_upload_bytes: 64,

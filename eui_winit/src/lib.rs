@@ -242,6 +242,22 @@ impl FrameOutput {
     }
 }
 
+/// A GPU frame acquired by the host, before the UI composition pass.
+///
+/// Producers write display-transformed premultiplied color into registered
+/// external image targets. They append commands here; the host submits the
+/// shared encoder once after UI composition and then presents the surface.
+/// This callback is never invoked for accessibility-only UI updates.
+/// Resources belong to this window's device; recreate them if it changes.
+pub struct UiGpuFrame<'a> {
+    pub context: &'a render::core::context::RenderContext<'a>,
+    pub encoder: &'a mut wgpu::CommandEncoder,
+    pub images: &'a mut render::ui::external_image::ExternalImageRegistry,
+    pub logical_size: Vec2,
+    pub physical_size: (u32, u32),
+    pub scale_factor: f32,
+}
+
 /// Application contract for the shared EUI host.
 ///
 /// Raw `WindowEvent` values intentionally do not cross this boundary. Apps
@@ -261,6 +277,10 @@ pub trait EuiApplication: 'static {
     }
 
     fn process_input(&mut self, _input: &InputFrame, _size: Vec2) {}
+
+    /// Encodes application-owned GPU images before the UI pass. Called only
+    /// after successfully acquiring a drawable surface texture.
+    fn encode_gpu_frame(&mut self, _frame: &mut UiGpuFrame<'_>) {}
 
     /// Observes the most recently presented host frame.
     fn observe_host_frame(&mut self, _stats: HostFrameStats) {}
@@ -900,6 +920,10 @@ impl<U: MultiWindowEuiApplication> EuiApplication for WebMultiWindowApplication<
         self.app.process_input(input, size);
     }
 
+    fn encode_gpu_frame(&mut self, frame: &mut UiGpuFrame<'_>) {
+        self.app.encode_gpu_frame(frame);
+    }
+
     fn observe_host_frame(&mut self, stats: HostFrameStats) {
         self.app.observe_host_frame(stats);
     }
@@ -1103,13 +1127,9 @@ mod web {
                         match state.render() {
                             Ok(stats) => {
                                 publish_render_diagnostics(state, stats);
-                                if stats.ui.draw_calls > 0 && stats.ui.indices > 0 {
-                                    clear_startup_status();
-                                } else {
-                                    show_runtime_error(&format!(
-                                        "first frame submitted no visible UI batches\n\n{stats:?}"
-                                    ));
-                                }
+                                // A successfully presented clear-only frame is valid. In
+                                // particular, external images may be registered on a later frame.
+                                clear_startup_status();
                                 self.scheduler.set_frame_policy(state.app.frame_policy());
                                 self.scheduler
                                     .set_continuous_redraw(state.animations_active);
@@ -1694,11 +1714,38 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
     }
 
     fn render(&mut self) -> Result<HostFrameStats, CurrentSurfaceTexture> {
-        let result = self
-            .renderer
-            .render_to_surface(&self.bootstrap.context, self.clear_color);
-        log::debug!(target: "cell_host_trace", "window={:?} present result={:?}", self.window.id(), result);
-        result?;
+        let context = &self.bootstrap.context;
+        let surface = context.surface().expect("EUI host requires a surface");
+        let output = match surface.get_current_texture() {
+            CurrentSurfaceTexture::Success(texture)
+            | CurrentSurfaceTexture::Suboptimal(texture) => texture,
+            error => {
+                log::debug!(target: "cell_host_trace", "window={:?} acquire result={:?}", self.window.id(), error);
+                return Err(error);
+            }
+        };
+        let view = output
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder =
+            context
+                .device()
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("eui.host.frame.encoder"),
+                });
+        self.app.encode_gpu_frame(&mut UiGpuFrame {
+            context,
+            encoder: &mut encoder,
+            images: self.renderer.external_images_mut(),
+            logical_size: self.logical_size,
+            physical_size: (output.texture.width(), output.texture.height()),
+            scale_factor: self.window.scale_factor() as f32,
+        });
+        self.renderer
+            .encode_to_view_with_grid(&mut encoder, &view, self.clear_color, None);
+        context.queue().submit(Some(encoder.finish()));
+        output.present();
+        log::debug!(target: "cell_host_trace", "window={:?} present result=Ok", self.window.id());
         let stats = HostFrameStats {
             frame_interval_ms: self.current_frame_interval_ms,
             cpu_frame_ms: (frame_time_seconds() - self.last_frame_seconds).max(0.0) * 1_000.0,

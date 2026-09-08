@@ -1,0 +1,487 @@
+//! Device-owned render targets sampled at their original position in UI painter order.
+//!
+//! Producers must supply display-transformed, linear, premultiplied RGB with linear alpha when
+//! sampled. An sRGB target performs its normal storage encoding/decoding; it does not change this
+//! sampling contract. HDR lighting must be tone-mapped by the producer before UI composition.
+
+use std::{collections::BTreeMap, sync::Arc};
+
+use cell_graphics::paint_image::ExternalImageId;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExternalImageLimits {
+    pub max_images: usize,
+    pub max_bytes: u64,
+    pub max_dimension: u32,
+}
+
+impl Default for ExternalImageLimits {
+    fn default() -> Self {
+        Self {
+            max_images: 64,
+            max_bytes: 256 * 1024 * 1024,
+            max_dimension: 8192,
+        }
+    }
+}
+
+impl ExternalImageLimits {
+    fn clamped(self, device_max_dimension: u32) -> Self {
+        Self {
+            max_dimension: self.max_dimension.min(device_max_dimension),
+            ..self
+        }
+    }
+}
+
+/// Logical registered capacity, charged once per image ID even when IDs share a target.
+/// Excludes unregistered targets retained by callers, replacement overlap and driver overhead.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ExternalImageStats {
+    pub images: usize,
+    pub bytes: u64,
+}
+
+#[derive(Clone, Debug, thiserror::Error, PartialEq, Eq)]
+pub enum ExternalImageError {
+    #[error("invalid external image size {width}x{height}; maximum dimension {max_dimension}")]
+    InvalidSize {
+        width: u32,
+        height: u32,
+        max_dimension: u32,
+    },
+    #[error("unsupported external image format {0:?}")]
+    UnsupportedFormat(wgpu::TextureFormat),
+    #[error("external image count {requested} exceeds limit {limit}")]
+    ImageLimit { requested: usize, limit: usize },
+    #[error("external image bytes {requested} exceed limit {limit}")]
+    ByteLimit { requested: u64, limit: u64 },
+    #[error("external image belongs to a different shared GPU device ownership domain")]
+    WrongDevice,
+    #[error("external image size or capacity arithmetic overflow")]
+    SizeOverflow,
+}
+
+/// A single-layer, single-mip, single-sample renderable and filterable 2D texture.
+///
+/// Construction is restricted to a registry, preserving its device provenance. Producers may
+/// render or upload through these handles; they must not destroy a target while it remains in use.
+/// Holding this Arc keeps the target alive after its image ID is replaced or unregistered.
+#[derive(Debug)]
+pub struct ExternalImageTarget {
+    device: Arc<wgpu::Device>,
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    size: (u32, u32),
+    format: wgpu::TextureFormat,
+    estimated_bytes: u64,
+}
+
+impl ExternalImageTarget {
+    pub fn texture(&self) -> &wgpu::Texture {
+        &self.texture
+    }
+
+    pub fn view(&self) -> &wgpu::TextureView {
+        &self.view
+    }
+
+    pub fn size(&self) -> (u32, u32) {
+        self.size
+    }
+
+    pub fn format(&self) -> wgpu::TextureFormat {
+        self.format
+    }
+
+    pub fn estimated_bytes(&self) -> u64 {
+        self.estimated_bytes
+    }
+}
+
+#[derive(Debug)]
+struct RegisteredImage {
+    target: Arc<ExternalImageTarget>,
+    bind_group: wgpu::BindGroup,
+}
+
+/// Maps transient UI identities to typed targets from one shared GPU device ownership domain.
+///
+/// Admission errors leave existing registrations intact. Replacement subtracts the old entry
+/// before admitting the new one; limits cover registered images, not a peak GPU memory ceiling.
+/// GPU allocation, device loss and validation failures retain wgpu's normal error handling.
+/// All registries that exchange targets must clone the same `Arc<Device>`. Independently wrapping
+/// even an equivalent device handle creates a separate ownership domain and is rejected.
+#[derive(Debug)]
+pub struct ExternalImageRegistry {
+    device: Arc<wgpu::Device>,
+    layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    limits: ExternalImageLimits,
+    images: BTreeMap<ExternalImageId, RegisteredImage>,
+    stats: ExternalImageStats,
+}
+
+impl ExternalImageRegistry {
+    /// Use the host's shared `Arc<Device>`; device-handle equality alone cannot establish ownership
+    /// across wgpu instances. `layout` and `sampler` must belong to this device. The layout uses a
+    /// filterable float 2D texture at binding 0 and a filtering sampler at binding 1, matching the
+    /// UI image layout.
+    pub fn new(
+        device: Arc<wgpu::Device>,
+        layout: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+    ) -> Self {
+        Self::with_limits(device, layout, sampler, ExternalImageLimits::default())
+    }
+
+    /// Uses the same binding contract as [`Self::new`], clamping the dimension limit to the
+    /// device's enabled maximum. Zero limits intentionally disable the corresponding capacity.
+    pub fn with_limits(
+        device: Arc<wgpu::Device>,
+        layout: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+        limits: ExternalImageLimits,
+    ) -> Self {
+        let limits = limits.clamped(device.limits().max_texture_dimension_2d);
+        Self {
+            device,
+            layout: layout.clone(),
+            sampler: sampler.clone(),
+            limits,
+            images: BTreeMap::new(),
+            stats: ExternalImageStats::default(),
+        }
+    }
+
+    /// Creates and registers a target. Size, format and replacement budgets are checked before
+    /// allocating GPU resources; any prior registration remains available if admission fails.
+    pub fn create_target(
+        &mut self,
+        id: ExternalImageId,
+        width: u32,
+        height: u32,
+        format: wgpu::TextureFormat,
+    ) -> Result<Arc<ExternalImageTarget>, ExternalImageError> {
+        let estimated_bytes = checked_size(width, height, format, self.limits.max_dimension)?;
+        let stats = self.preflight(id, estimated_bytes)?;
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("render.ui.external-image.target"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let target = Arc::new(ExternalImageTarget {
+            device: Arc::clone(&self.device),
+            texture,
+            view,
+            size: (width, height),
+            format,
+            estimated_bytes,
+        });
+        self.insert(id, Arc::clone(&target), stats);
+        Ok(target)
+    }
+
+    /// Registers a typed target from this shared device ownership domain, including one created
+    /// by another registry holding a clone of the same `Arc<Device>`.
+    /// The receiving registry's dimension and capacity limits apply before replacing an entry.
+    pub fn register(
+        &mut self,
+        id: ExternalImageId,
+        target: Arc<ExternalImageTarget>,
+    ) -> Result<(), ExternalImageError> {
+        if !Arc::ptr_eq(&target.device, &self.device) {
+            return Err(ExternalImageError::WrongDevice);
+        }
+        let bytes = checked_size(
+            target.size.0,
+            target.size.1,
+            target.format,
+            self.limits.max_dimension,
+        )?;
+        let stats = self.preflight(id, bytes)?;
+        self.insert(id, target, stats);
+        Ok(())
+    }
+
+    pub fn unregister(&mut self, id: ExternalImageId) -> Option<Arc<ExternalImageTarget>> {
+        let image = self.images.remove(&id)?;
+        self.stats.images -= 1;
+        self.stats.bytes -= image.target.estimated_bytes;
+        Some(image.target)
+    }
+
+    pub fn get(&self, id: ExternalImageId) -> Option<&Arc<ExternalImageTarget>> {
+        self.images.get(&id).map(|image| &image.target)
+    }
+
+    pub(crate) fn bind_group(&self, id: ExternalImageId) -> Option<&wgpu::BindGroup> {
+        self.images.get(&id).map(|image| &image.bind_group)
+    }
+
+    pub fn stats(&self) -> ExternalImageStats {
+        self.stats
+    }
+
+    fn preflight(
+        &self,
+        id: ExternalImageId,
+        bytes: u64,
+    ) -> Result<ExternalImageStats, ExternalImageError> {
+        checked_budget(
+            self.stats,
+            self.images
+                .get(&id)
+                .map(|image| image.target.estimated_bytes),
+            bytes,
+            self.limits,
+        )
+    }
+
+    fn insert(
+        &mut self,
+        id: ExternalImageId,
+        target: Arc<ExternalImageTarget>,
+        stats: ExternalImageStats,
+    ) {
+        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("render.ui.external-image.bind-group"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&target.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+            ],
+        });
+        self.images
+            .insert(id, RegisteredImage { target, bind_group });
+        self.stats = stats;
+    }
+}
+
+fn checked_size(
+    width: u32,
+    height: u32,
+    format: wgpu::TextureFormat,
+    max_dimension: u32,
+) -> Result<u64, ExternalImageError> {
+    if width == 0 || height == 0 || width > max_dimension || height > max_dimension {
+        return Err(ExternalImageError::InvalidSize {
+            width,
+            height,
+            max_dimension,
+        });
+    }
+    // WebGPU guarantees renderability and float filtering for these formats without optional
+    // device features, including Rgba16Float. Sampled colors follow the linear premultiplied contract.
+    let bytes_per_pixel = match format {
+        wgpu::TextureFormat::Rgba8Unorm
+        | wgpu::TextureFormat::Rgba8UnormSrgb
+        | wgpu::TextureFormat::Bgra8Unorm
+        | wgpu::TextureFormat::Bgra8UnormSrgb => 4,
+        wgpu::TextureFormat::Rgba16Float => 8,
+        _ => return Err(ExternalImageError::UnsupportedFormat(format)),
+    };
+    u64::from(width)
+        .checked_mul(u64::from(height))
+        .and_then(|pixels| pixels.checked_mul(bytes_per_pixel))
+        .ok_or(ExternalImageError::SizeOverflow)
+}
+
+fn checked_budget(
+    current: ExternalImageStats,
+    replaced_bytes: Option<u64>,
+    added_bytes: u64,
+    limits: ExternalImageLimits,
+) -> Result<ExternalImageStats, ExternalImageError> {
+    let images = current
+        .images
+        .checked_sub(usize::from(replaced_bytes.is_some()))
+        .and_then(|images| images.checked_add(1))
+        .ok_or(ExternalImageError::SizeOverflow)?;
+    if images > limits.max_images {
+        return Err(ExternalImageError::ImageLimit {
+            requested: images,
+            limit: limits.max_images,
+        });
+    }
+    let bytes = current
+        .bytes
+        .checked_sub(replaced_bytes.unwrap_or(0))
+        .and_then(|bytes| bytes.checked_add(added_bytes))
+        .ok_or(ExternalImageError::SizeOverflow)?;
+    if bytes > limits.max_bytes {
+        return Err(ExternalImageError::ByteLimit {
+            requested: bytes,
+            limit: limits.max_bytes,
+        });
+    }
+    Ok(ExternalImageStats { images, bytes })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dimensions_formats_and_overflow_are_checked_before_allocation() {
+        use wgpu::TextureFormat::*;
+        for format in [Rgba8Unorm, Rgba8UnormSrgb, Bgra8Unorm, Bgra8UnormSrgb] {
+            assert_eq!(checked_size(128, 64, format, 128).unwrap(), 32_768);
+            assert!(
+                format
+                    .guaranteed_format_features(wgpu::Features::empty())
+                    .flags
+                    .contains(wgpu::TextureFormatFeatureFlags::FILTERABLE)
+            );
+        }
+        assert_eq!(checked_size(128, 64, Rgba16Float, 128).unwrap(), 65_536);
+        assert!(
+            Rgba16Float
+                .guaranteed_format_features(wgpu::Features::empty())
+                .flags
+                .contains(wgpu::TextureFormatFeatureFlags::FILTERABLE)
+        );
+        for (width, height, limit) in [
+            (0, 1, 128),
+            (1, 0, 128),
+            (129, 1, 128),
+            (1, 129, 128),
+            (1, 1, 0),
+        ] {
+            assert!(matches!(
+                checked_size(width, height, Rgba8Unorm, limit),
+                Err(ExternalImageError::InvalidSize { .. })
+            ));
+        }
+        for format in [R8Unorm, Rgba32Float, Rgba8Uint, Depth32Float, Bc1RgbaUnorm] {
+            assert_eq!(
+                checked_size(1, 1, format, 128),
+                Err(ExternalImageError::UnsupportedFormat(format))
+            );
+        }
+        assert_eq!(
+            checked_size(u32::MAX, u32::MAX, Rgba16Float, u32::MAX),
+            Err(ExternalImageError::SizeOverflow)
+        );
+    }
+
+    #[test]
+    fn replacement_removes_old_capacity_before_admitting_new_capacity() {
+        let limits = ExternalImageLimits {
+            max_images: 2,
+            max_bytes: 100,
+            max_dimension: 8192,
+        };
+        let full = ExternalImageStats {
+            images: 2,
+            bytes: 100,
+        };
+        assert_eq!(checked_budget(full, Some(40), 40, limits).unwrap(), full);
+        assert_eq!(
+            checked_budget(full, Some(40), 20, limits).unwrap(),
+            ExternalImageStats {
+                images: 2,
+                bytes: 80
+            }
+        );
+        assert_eq!(
+            checked_budget(full, Some(40), 41, limits),
+            Err(ExternalImageError::ByteLimit {
+                requested: 101,
+                limit: 100
+            })
+        );
+        assert_eq!(
+            checked_budget(full, None, 1, limits),
+            Err(ExternalImageError::ImageLimit {
+                requested: 3,
+                limit: 2
+            })
+        );
+        let near_full = ExternalImageStats {
+            images: 1,
+            bytes: 96,
+        };
+        assert_eq!(checked_budget(near_full, None, 4, limits).unwrap(), full);
+        assert_eq!(
+            checked_budget(near_full, None, 5, limits),
+            Err(ExternalImageError::ByteLimit {
+                requested: 101,
+                limit: 100
+            })
+        );
+    }
+
+    #[test]
+    fn limits_allow_explicit_zero_and_use_the_enabled_device_dimension_ceiling() {
+        let defaults = ExternalImageLimits::default();
+        assert_eq!(defaults.max_images, 64);
+        assert_eq!(defaults.max_bytes, 256 * 1024 * 1024);
+        assert_eq!(defaults.clamped(4096).max_dimension, 4096);
+        assert_eq!(defaults.clamped(16_384).max_dimension, 8192);
+        let disabled = ExternalImageLimits {
+            max_images: 0,
+            ..defaults
+        };
+        assert!(matches!(
+            checked_budget(ExternalImageStats::default(), None, 4, disabled),
+            Err(ExternalImageError::ImageLimit { .. })
+        ));
+        let no_bytes = ExternalImageLimits {
+            max_bytes: 0,
+            ..defaults
+        };
+        assert!(matches!(
+            checked_budget(ExternalImageStats::default(), None, 4, no_bytes),
+            Err(ExternalImageError::ByteLimit { .. })
+        ));
+        let unbounded = ExternalImageLimits {
+            max_images: usize::MAX,
+            max_bytes: u64::MAX,
+            max_dimension: u32::MAX,
+        };
+        assert_eq!(
+            checked_budget(
+                ExternalImageStats {
+                    images: usize::MAX,
+                    bytes: 0
+                },
+                None,
+                0,
+                unbounded
+            ),
+            Err(ExternalImageError::SizeOverflow)
+        );
+        assert_eq!(
+            checked_budget(
+                ExternalImageStats {
+                    images: 1,
+                    bytes: u64::MAX
+                },
+                None,
+                1,
+                unbounded
+            ),
+            Err(ExternalImageError::SizeOverflow)
+        );
+    }
+}

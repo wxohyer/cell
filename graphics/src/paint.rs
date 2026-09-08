@@ -812,7 +812,8 @@ impl UiMeshBuilder {
         }
         let mode = match &image {
             crate::paint_image::PaintImage::Vector(_) => crate::paint_image::VECTOR_IMAGE_MODE,
-            _ => crate::paint_image::RASTER_IMAGE_MODE,
+            crate::paint_image::PaintImage::Raster { .. } => crate::paint_image::RASTER_IMAGE_MODE,
+            crate::paint_image::PaintImage::External(_) => crate::paint_image::EXTERNAL_IMAGE_MODE,
         };
         let image_index = self.mesh.paint_images.len() as f32;
         self.mesh.paint_images.push(image);

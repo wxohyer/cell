@@ -1,0 +1,6 @@
+    Blocking waiting for file lock on build directory
+    Checking render v0.1.0 (/Volumes/App/Cell/render)
+    Checking eui_winit v0.1.0 (/Volumes/App/Cell/eui_winit)
+    Checking cell_editor v0.1.0 (/Volumes/App/Cell/app/cell_editor)
+    Checking cell_scene_workbench v0.1.0 (/Volumes/App/Cell/arena/cell_scene_workbench)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 27s

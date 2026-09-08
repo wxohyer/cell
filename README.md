@@ -79,6 +79,7 @@ cargo test --workspace --all-targets
 - [模块边界](docs/architecture/module-boundaries.md)
 - [依赖规则](docs/architecture/dependencies.md)
 - [图标资源与接入](icons/README.md)
+- [Cell 3D 资源与现代渲染设计（提案）](docs/architecture/three-d-asset-system.md)
 - [运行时控制系统](docs/architecture/runtime-control.md)
 - [统一 ID 系统](docs/architecture/id-system.md)
 - [统一权限系统](docs/architecture/permission-system.md)

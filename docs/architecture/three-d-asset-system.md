@@ -1,9 +1,13 @@
 # Cell 统一三维资源、场景与运行体系
 
-日期：2026-09-07。状态：**提案，待评审；新类型和目录均未实施**。
+日期：2026-09-08。状态：**详细设计提案，待评审；新类型、格式和目录均未实施**。
 
-当前暂缓实施。先按[图标资源管理首期方案](../development/icon-resource-management-plan.md)
-完成 UI 验收闭环，再评审三维工作；本文保留已整理的需求与设计，不是本期任务清单。
+本版按 Unity 风格场景编辑、FBX/Blender/Unity/UE5 资源来源、现代可配置渲染、
+逼真材质、MatCap 与 3D Gaussian Splatting 的需求更新原提案。
+配套阅读：[渲染管线设计](three-d-rendering-system.md)、
+[分阶段迁移与验收](../development/three-d-implementation-plan.md)、
+[当前源码审计](../history/three-d-system-audit-2026-09-08.md)。
+这是下一阶段设计入口；不把拟建能力记为当前已支持，也不改变此前二维/图标工作的验收状态。
 
 本方案将“移出 math 的 3D Mesh”扩展为统一的三维领域项目，覆盖资源中间格式、
 导入与生成、Prefab、场景搭建和蓝图驱动运行。用户已确认外部格式指 **glTF/GLB**，
@@ -19,7 +23,7 @@ Render 的 GPU Model 也不能成为作者资产格式。
 
 ```mermaid
 flowchart LR
-    External[Blender / Unity / glTF / GLB] --> Adapter[来源适配与依赖收集]
+    External[FBX / Blender / Unity / UE5 / glTF] --> Adapter[来源适配与依赖收集]
     Generator[参数化工具 / 程序生成] --> Candidate[候选 Cell 三维资源]
     Adapter --> Candidate
     Candidate --> Validate[校验 / 来源映射 / 差异预览]
@@ -39,14 +43,15 @@ flowchart LR
 这是一套统一三维领域及工具链，不是让所有相关代码依赖一个含窗口、GPU、编辑器与
 第三方软件的巨型库。数据定义和核心语义统一，导入工具、项目适配与渲染仍有窄边界。
 
-## 2. 四层数据必须分清
+## 2. 数据层次与权威来源
 
 | 层 | 内容 | 权威与可重建性 |
 | --- | --- | --- |
-| 原始来源 | blend、Unity 工程/导出包、gltf/glb、图片及其依赖快照 | 用于追踪和重新导入；不直接作为场景执行数据 |
+| 原始来源 | FBX、blend、Unity/UE 导出包、gltf/glb、图片及其依赖快照 | 用于追踪和重新导入；不直接作为场景执行数据 |
 | Cell 规范资源 | Scene、Prefab、Model、Mesh、Material、Texture、Skeleton、Skin、Clip 等 | 平台无关、可校验、稳定身份；作者修改经项目事务 |
 | 编译/加工产物 | 优化顶点布局、LOD、纹理 mip/压缩、动画采样块、空间加速与依赖包 | 由资源版本、工具版本与目标配置确定，可删除重建 |
-| 运行实例与 GPU | 当前 Transform/Pose、播放时间、临时实体、可见性、GPU buffer/texture | 每次运行的可变状态；不写入作者格式或资产 ID |
+| 运行实例 | 当前 Transform/Pose、播放时间、临时实体、可见性、加载状态 | 每次运行的可变状态；实例系统拥有 |
+| GPU 驻留与帧资源 | buffer/texture、pipeline、阴影图、历史帧和临时 attachment | render 拥有，可从资源快照重建；不进入作者格式 |
 
 “中间格式”不是一个临时中转 JSON：它应成为 Cell 对三维语义的正式描述，
 拥有 schema、验证器和版本迁移。通用文件用确定性结构化描述，大块网格/像素/动画数据
@@ -72,14 +77,16 @@ three_d/src/
   animation/      # 3D clip/track、采样、混合和播放状态；按阶段提供
   runtime/        # 场景实例、实例身份、命令/查询、只读渲染快照
   procedural/     # 有界、确定性的基础生成算法
+  gaussian/       # 高斯数据语义、块描述与验证；不含训练和 GPU 排序
   format/         # Cell 格式编码、解码、校验与版本迁移
 three_d_tools/
-  src/import/     # glTF/GLB、后续 OBJ 等来源适配，输出候选资源
+  src/import/     # glTF/GLB、FBX、OBJ、高斯来源适配，输出候选资源
   src/cook/       # 法线/切线、LOD、mip、压缩、动画处理等加工
   src/inspect/    # 能力/依赖/格式诊断，清单与报告
   src/bin/        # 按需启用的CLI；默认运行库不拉入命令行和软件宿主
   integrations/blender/
   integrations/unity/
+  integrations/unreal/
 ```
 
 | 现有模块 | 目标关系 |
@@ -100,6 +107,17 @@ three_d_tools/
 同样，cell_3d 依赖通用 animation 后，animation 不能反向 re-export 3D 类型；
 迁移其有限调用方。cell_core 也不能反向依赖三维领域；ECS 适配在上层完成。
 
+`cell_3d_tools` 的纯转换库与 native worker 用 feature 隔离；默认库不拉入 CLI、
+Autodesk/Blender/Unity/UE SDK。重型导入器先评估独立进程协议，宿主提供取消、
+预算与文件 resolver。不要用 feature 开关制造共享库到具体应用的反向依赖。
+render 先在现有 crate 内建立 `three_d` 子模块；只有构建闭包和复用需求证明必要时
+再拆 GPU 三维 crate。SceneProjectAdapter、PrefabProjectAdapter 仍在 scene_editor；
+若该层后续过重，再单独抽项目桥接，不让 tools 或 runtime 直接操作项目数据库。
+
+抽取 Prefab 校验时，将目前返回的 `ProjectCommandError` 改为纯领域错误并在 Adapter
+转译；不能为了搬类型让 cell_3d 依赖 cell_project。旧文档中“旧代码不迁移”指历史
+render Scene/ECS 示例，不阻止本次对正式 Scene/Prefab 文档内核的所有权调整。
+
 ## 4. Cell 三维规范资源
 
 | 定义 | 关键内容与边界 |
@@ -108,7 +126,7 @@ three_d_tools/
 | `PrefabDocument` | 可实例化的对象定义、稳定局部实体与组件身份、依赖及覆盖；不等同于只含一个 Mesh 的 Model |
 | `ModelAsset` | 可导入模型的节点层级、mesh/skin/clip 引用、默认材质槽绑定；同一模型可有多个实例 |
 | `MeshData`（Model 子资源） | positions、normals、tangents、多个 UV、vertex colors、indices、primitive、材质槽与 bounds；可含 morph/LOD |
-| `MaterialAsset` | 首版 PBR metallic-roughness 与 Unlit；参数、纹理绑定、alpha mode/cutoff、double-sided；不保存平台 shader handle |
+| `MaterialAsset` | PBR metallic-roughness、Unlit、MatCap 等有类型材质模型；参数、纹理绑定、alpha mode/cutoff、double-sided；不保存平台 shader handle |
 | `TextureAsset` | 图像数据引用、尺寸/格式/mip 描述、导入设置；sampler/UV set/texture transform 属于绑定语义 |
 | `SkeletonData`（Model 子资源） | 稳定节点/关节身份、完整祖先层级、bind/rest pose；不把源文件数组下标当身份 |
 | `SkinBinding` | 对特定 mesh/实例的关节映射、inverse bind matrices、关节索引与权重；inverse bind 不混成全局骨架唯一属性 |
@@ -116,8 +134,9 @@ three_d_tools/
 | `AnimationController` | clips/状态/过渡、混合参数、root motion 策略；后续能力，不把当前原型当已支持 |
 | Camera / Light / Environment | 相机、光源单位、环境/IBL 背景与曝光配置；GPU 光照资源由 render 派生 |
 | Collision / LOD / Spatial | 碰撞代理、细节级、空间组织/加速数据；先预留描述，物理运行和流式加载分期 |
+| `GaussianAsset` | 与 Mesh 平级的高斯位置、尺度/旋转、不透明度、球谐颜色、分块/LOD 描述；独立实例组件和渲染路径 |
 
-静态 D1 不含 morph，动画 D2 纳入 morph/权重动画；D1 遇到这类来源默认拒绝，
+静态闭环 D2 不含 morph，动画 D4 纳入 morph/权重动画；D2 遇到这类来源默认拒绝，
 只有用户显式选择“导入固定姿态”时才烘焙并记录损失，不能静默忽略。
 补充长期需要、按后续批次提供的功能：LOD、材质变体、贴图压缩与 mip、
 资源缩略图、碰撞体、场景分块、光照烘焙引用、动画混合/重定向、音频空间源和自定义组件。
@@ -160,6 +179,31 @@ ModelAsset {
 用户在 Cell 中做的材质替换、实例 Transform 和 Prefab 覆盖存入 Cell 作者文档。
 外部导入的模型基础定义与这些覆盖分开，以便重新导入而不抹掉用户工作。
 
+### 二进制、引用与格式演进
+
+规范数据采用小描述 + Blob，不强制所有语义使用同一物理文件扩展名。Model 等新增格式
+先固定 `schema_id/version`、字节序（建议 little-endian）、长度/对齐规则、枚举编码、
+摘要算法标识和 canonical serialization；Blob 身份复用当前 `db::BlobId` 的 SHA-256，
+不另造不兼容摘要。具体扩展名在 D1 schema fixture 中冻结。
+描述不得含裸 GPU 地址、原生路径或 SDK 对象。未知必需语义拒绝加载；未知可选字段可
+保留但标记不可执行；迁移产生新 Revision，保留旧版本和可重开路径。
+
+`AssetRef` 继续适配已有 AssetId/Revision 体系；`ModelSubRef<T>` 增加所属 Model、
+稳定 local_id 和预期类型，运行编译时解析为紧凑索引。首期 Gaussian 建议复用已有
+`AssetKind::Custom("cell.gaussian")` 存储类型，并登记独立 schema/DomainAdapter，
+同步引用发现、复制、迁移、图标和删除保护。只有后续确需提升为内置 AssetKind 时才
+单独评审 Catalog 兼容迁移，不能伪装为 Model 或 Texture。
+
+坐标契约同时固定 tangent handedness、矩阵乘法顺序、角度单位和 camera forward。
+建议 camera local -Z、右手 Y-up，投影到 GPU 的深度/clip space 只在 render 适配。
+作者 Transform 保持现有精度；运行数据可转换为 f32，较大世界后续使用分区原点重定位，
+不可声称单精度直接满足地理级精度。非均匀/负缩放及源 matrix 中的 shear 必须检测；
+不能表示为 TRS 时，按档案显式烘焙/保留矩阵能力/拒绝，禁止有损分解后隐瞒。
+
+组件增量单独升级：MeshRenderer 从材料顺序数组演进为稳定槽位覆盖，Skin 从字符串
+演进为类型化子引用；Camera 补正交 size 和合法裁剪范围，Light 补单位、范围与锥角。
+映射旧文件必须确定且可测试；语义验证覆盖这些数值、Prefab 双处实例记录与资源预算。
+
 ## 5. 导入管线：统一目标、多种来源
 
 ```text
@@ -183,7 +227,10 @@ SourceSnapshot + ImportRecipe
 | Blender | 先手动导出 glTF/GLB；后续 Blender 插件或固定版本后台导出任务 | 不在 Rust 中直接解析任意 .blend；约束、Geometry Nodes、模拟和复杂材质需按对象烘焙 |
 | Unity | Editor 导出插件，读取 Scene/Prefab/AssetDatabase，再输出交换包及身份 sidecar | 不直接解析任意版本 Unity YAML；C#、自定义组件逻辑、Shader Graph、Animator 行为不自动转换 |
 | Unity package | 用匹配版本 Editor 的专用转换工程解析依赖后导出 | 资源包不是可直接运行的通用模型 |
-| OBJ/后续 FBX 等 | 独立 importer，使用相同候选资源与校验接口 | OBJ 无完整场景/骨骼动画语义；每种格式明示能力 |
+| FBX | 正式来源之一；原生 tools worker 优先评估 ufbx，直接输出 Cell 候选 | pivots、pre/post rotation、动画层和约束需求值/烘焙；不是完整 DCC 材质图转换 |
+| UE5 | 匹配版本 UE Editor Bridge，首选 glTF 导出；USD 为后续场景交换适配 | 蓝图逻辑、Niagara、Lumen/Nanite 行为、任意材质图不能自动转换 |
+| 单独 .uasset、UE cooked、Unity AssetBundle | 识别来源并提示回编辑器准备依赖/导出 | 不作为首批通用直接解析器；不承诺还原完整工程或运行行为 |
+| OBJ | 后续轻量静态 importer，使用相同候选资源与校验接口 | 无完整场景/骨骼动画语义；不能代替 FBX/glTF 主线 |
 
 Blender 官方提供 glTF 导出与后台脚本接口，可据此做离线适配。
 材质/shape key/修改器组合存在限制，导出配置应按样例固定。
@@ -199,7 +246,41 @@ Unity 应在 Editor 中读取已解析资产与 Prefab，而非依赖其内部�
 
 Unity/Blender bridge 可以附带 `source-map.json` 与 Cell 扩展描述，承载 glTF 不表达的
 来源稳定 ID 或经过显式映射的元数据；仍必须进入统一转换/校验，不成为第二个内部格式。
-Blender/Unity 是离线工具宿主；桌面/Web 运行 Cell 场景不要求安装它们。
+Blender/Unity/UE 是离线工具宿主；桌面/Web 运行 Cell 场景不要求安装它们。
+
+### FBX、UE5 与桥接兼容策略
+
+FBX 将 [ufbx](https://github.com/ufbx/ufbx) 作为待 fixture 验证的解析候选，
+先验证 Apple Silicon、分配/取消机制、轴向/单位与复杂动画求值，再决定依赖。
+按其[动画文档](https://ufbx.github.io/elements/animation/)使用求值/烘焙，
+不要把 FBX Euler/pivot 直接抄入 Cell TRS。Autodesk SDK 留为可选离线 worker；
+它不进入 cell_3d 或 Web 默认闭包。本次不安装 SDK、不宣称任何 FBX 档案已验证。
+
+UE glTF 导出器对材质采用有限表达式匹配和烘焙，随时间/相机变化的表达式可能被固化。
+因此 Bridge 输出实际网格/蒙皮/动画/层级和材质结果，同时记录烘焙条件；
+不能从“成功导出”推断 Cell 可运行 UE 材质或 UE Blueprint。
+依据 [UE glTF 内容处理](https://dev.epicgames.com/documentation/en-us/unreal-engine/how-the-gltf-exporter-handles-unreal-engine-content)。
+后续 USD 入口用于需要分层/实例等场景交换的受控档案，USD 不成为 Cell 作者格式。
+
+Unity glTFast 的导出能力需逐列核对：当前官方表中的 Animation、Morph 导出没有支持
+标记，不能把它作为完整动画桥。桥接应从 Editor 提取/采样这些数据，或评估另一个导出器，
+然后送入同一 Cell 候选图。Unity 身份使用项目命名空间、GUID 与 64 位 fileID；
+UE/Blender 同样由桥接 sidecar 维护稳定来源键；可靠匹配同一源对象后，路径变化只更新
+来源定位，不能换 Cell ID；无法可靠匹配则进入冲突处理。
+来源语义识别依赖 manifest/magic/版本，扩展名只能参与探测。
+
+每个内容条目报告 `Exact / Baked / Approximate / PreservedOnly / Unsupported / Failed`，
+附源定位、目标 ID、误差/丢失字段、所需用户动作。`Exact` 仅针对声明的语义档案，
+不表示与源引擎画面逐像素相同；`PreservedOnly` 不能在支持表计作运行支持。
+Bridge 保存源工具/插件版本、导出模式、Actions/NLA/采样范围、材质烘焙条件及依赖摘要。
+来源作者/许可声明等记录随资产继承，不对第三方资源作自动授权结论。
+
+`.blend` 后台转换停用源文件自动脚本执行，Bridge 自身脚本固定且受控；
+原生 worker 在临时输出目录中运行，有时间/内存预算与错误码，参见
+[Blender 命令行参数](https://docs.blender.org/manual/zh-hans/5.0/advanced/command_line/arguments.html)。
+外部 URI 必须经依赖 resolver，不隐式联网、越目录或执行模型携带的代码。
+源内容依赖 Python drivers/插件脚本时，禁用脚本可能使求值不完整，必须阻塞或明确降级，
+不能把禁用后错误的姿态标为 `Exact`，也不能为完成导入自行启用源脚本。
 
 ### glTF 准入档案
 
@@ -226,6 +307,8 @@ cell_project 不依赖 glTF、Blender 或 cell_3d 类型。
   GUID + 64-bit local file ID；Scene 对象使用序列化 GlobalObjectId（包含 Prefab 实例身份），
   统一加 source-project namespace 后映射，不能把同一 Prefab 的多个实例当成同一个对象。
   Blender 插件可为对象带持久自定义 ID；普通 glTF 不保证稳定 ID，首次建立 sidecar 映射。
+- 自定义来源 ID 必须在 source-project namespace 内唯一；复制对象/合并文件造成重复时
+  报告冲突，禁止两个不同源对象意外映射到同一 Cell 资产或 local_id。
 - 文件名/节点名、层级路径、数组 index 只能参与启发式匹配。无法可靠匹配时输出冲突，
   不能默默把旧 Mesh 引用指向另一个对象；删除 ID 不得复用给不同来源对象。
 - 区分导入器拥有的基础字段、Cell 材质覆盖、Prefab override 与实例编辑。
@@ -244,6 +327,25 @@ cell_project 不依赖 glTF、Blender 或 cell_3d 类型。
 场景对象身份参考 [GlobalObjectId](https://docs.unity3d.com/cn/6000.0/ScriptReference/GlobalObjectId.html)。
 没有来源 ID 的通用模型无法保证任意结构改动后完全自动重导入，产品应保留冲突解决入口。
 
+### 大资源提交与生命周期
+
+目前 `ImportFile { name, bytes }`、WorkingCopy 整文件复制，以及 repository 只提交
+单 content Blob 的路径不适合大模型。虽然 AssetRevision 已有 BlobReference 列表，
+仍须补“多个已校验 Blob 归属同一 Revision”的正式提交、保留和恢复链路。
+
+拟定通用协议：`StageBlob → SealBlob → PrepareAssetGraph → CommitPreparedGraph`。
+它们是职责名，不是已有 API。staging handle 绑定 Project/ImportRun、长度、摘要、
+校验状态与到期策略；ImportPlan 传 handle，不反复搬运 Vec bytes。
+prepare 校验资源闭包、完整新旧差异、权限/Revision 和所有 Blob；prepared token 继承
+现有一次消费、不可篡改、版本绑定原则。commit 原子发布 Catalog Head、依赖、SourceMap
+与 Blob 所有权。失败不移动旧 Head；已发布资源不得被 staging 清理回收。
+
+Undo/Redo 保存小描述、版本和引用；Blob 的保留根包含活动版本、历史、恢复点及构建快照。
+作者数据 GC 与可删 cook/GPU 缓存独立。当前 retention 是保留报告，不是已上线的大场景 GC。
+应先实现完整可达性和中断恢复，再提供实际删除；不为显存压力删除作者资源。
+导入预算至少约束输入/解压后字节、单纹理尺寸、节点/primitive/关键帧数、递归深度、
+总 Blob 数和工作内存；超过预算可明确取消/拆分，不能无限分配。
+
 ## 7. 生成工具与运行产物
 
 基础生成也经过相同资源管线：`GeneratorId + version + validated parameters + seed`
@@ -260,6 +362,25 @@ cook 的键包括规范资源及依赖版本、工具版本、目标平台/能�
 法线/切线、骨骼权重裁减和动画重采样不能默默改变结果，记录质量策略与误差。
 首版避免过早固定某 GPU 的顶点布局或压缩纹理为唯一资源格式。
 
+### 资源管理器的三种职责
+
+| 层 | 权威职责 | 不能承担的职责 |
+| --- | --- | --- |
+| Catalog / ProjectSession | 持久身份、Revision、来源、依赖、权限、事务与恢复 | GPU 驻留或逐帧可见性 |
+| 3D Asset Service（上层组合） | 固定依赖闭包、异步读取/解码、CPU 缓存、cook 调度、优先级和快照切换 | 另建资源目录，绕过项目提交 |
+| render GPU Resource Cache | 按设备代次与内容版本缓存上传、驻留预算、回收与设备丢失恢复 | 把 GPU handle 保存到工程 |
+
+加载状态建议为 `Unloaded → Fetching → Decoding/Cooking → CpuReady → Uploading → Ready`，
+另有 `Failed/Cancelled/Evicted`；错误携带资源/版本/阶段及可重试性。
+不存在必需 cook 时触发工具任务或提示准备；Web 不因加载而尝试启动 Blender。
+硬依赖（mesh/skin 等）未齐不能发布半套实例；允许替代的材质/纹理使用明确占位并报告。
+旧完整快照在新版本准备完成前继续可用；过时任务按 run/Revision 丢弃，不能晚到覆盖新版本。
+
+CPU、GPU、下载、解码 scratch、每帧上传与 in-flight 数量分别设预算，不能只设文件大小。
+请求有引用计数/租期与屏幕可见优先级；多视口共享不可变几何、贴图和环境加工结果。
+大数据以 chunk/LOD/mip 范围读取；冷缓存/热缓存和峰值工作集分别度量。
+Web 的 spawn_local 并非 CPU Worker；重型解码要显式 Worker 或可中断分片，避免阻塞输入。
+
 ## 8. 场景编辑器与蓝图控制
 
 场景编辑器的 Hierarchy、Inspector、Viewport、资源浏览器与 Prefab 编辑使用同一
@@ -267,7 +388,7 @@ Scene/Prefab Working Copy。拖入 Model 可创建实体及资源引用；保存
 仍复用当前 ProjectSession 的权限、Revision、Diff、事务与 Undo，不建立场景专用第二套历史。
 
 现有 Prefab instantiate 只创建根和定义引用，不能直接显示完整定义层级。
-D1 必须补受预算的 Prefab resolver：解析定义依赖、验证环和深度、应用已支持覆盖并投影
+D2 必须补受预算的 Prefab resolver：解析定义依赖、验证环和深度、应用已支持覆盖并投影
 定义树；首期限制为当前单根/非嵌套格式。未修改的继承内容不复制为第二份作者实体。
 定义传播、嵌套与 variant 仍单独分期；编辑器显示继承层级需要区分可编辑覆盖与只读定义。
 
@@ -320,21 +441,46 @@ Events: SceneReady / EntityCreated / AnimationFinished / Collision(后续物理�
 蓝图资产只记录稳定场景/资源绑定；运行句柄由启动时绑定解析。
 运行时蓝图图与 EUI Widget 状态继续隔离，保持现有 blueprint/editor 边界。
 
-## 9. 首版范围与后续增量
+## 9. 动画与运行扩展约定
+
+3D clip 的权威数据是完整节点层级上的 typed tracks，而非当前 joint 数组加一份播放时间。
+共享 Model/Clip/Skeleton 保持不可变，每个实例持有 time、loop/clamp、Pose、morph weights
+及采样 scratch。正向播放可缓存游标，seek 用二分等有界查找；非循环播放的 duration
+必须采到终点，不能又被底层取模回零。多个实例、多个 skin 共享定义但不共享可变状态。
+
+先提供确定性 sample、混合、crossfade 和生命周期；Controller、root motion、IK/retarget
+逐步加入。root motion 明确由动画提出位移、实例宿主应用；物理后续介入时定义固定时步与
+插值，不允许动画、蓝图、物理各自覆盖同一 Transform。动画事件有时间区间、循环和 seek
+触发约定，不将回放抖动变成重复业务事件。
+
+MoCap 虽不是本次 MatCap 的含义，仍可以沿同一动画工具链扩展：SkeletonProfile、
+RetargetMap、rest-pose 修正、采样率/时间码、root motion、foot-contact、面部/morph tracks。
+不同骨架之间不是只按骨骼名字复制旋转；离线 bake 和运行重定向使用共同误差测量。
+这些类型只在实际实现该能力时引入，不提前建立第二套动作捕捉运行系统。
+
+## 10. 首版范围与后续增量
 
 | 批次 | 交付闭环 |
 | --- | --- |
-| D0 | Cell 三维格式/身份/坐标契约 + 既有 Scene/Prefab 数据内核迁移，格式不变 |
-| D1 | 静态 glTF/GLB → Cell 资源 → Prefab 定义解析/实例投影 → Scene 保存重开 → 正确显示 |
-| D2 | 骨骼/蒙皮/TRS 与 morph 动画、完整层级、插值和多实例运行 |
-| D3 | 可靠重导入、子资源稳定映射、材质/Prefab 覆盖冲突与失败恢复 |
-| D4 | 先补 HostCall、类型化引用、节点定义/编译和 BlueprintBehaviour schema，再实现 Play/Stop 与有限场景控制节点 |
-| D5 | Blender 自动导出桥、Unity 静态及动画导出桥，逐来源固定兼容样例 |
-| D6 | 参数化生成、LOD/压缩/缩略图、按需求增加高级材质/物理/场景分块 |
+| D0 | 既有 Scene/Prefab 数据内核与 ID 无格式变化抽取、math/animation 所有权映射 |
+| D1 | 多 Blob 与候选图原子提交、Model/Material/Texture schema、来源映射和预算；FBX 候选样例评估 |
+| D2 | 静态 glTF/GLB → Cell 资源 → Prefab resolver → Scene 保存重开 → 共享几何/纹理显示 |
+| D3 | 正式 Render Graph、正确 PBR/Unlit/MatCap、IBL/阴影/HDR、能力与资源预算、多视口 |
+| D4 | 完整层级、蒙皮/TRS/morph、三种插值、实例动画与正确终点 |
+| D5 | 可靠重导入与覆盖冲突，FBX 正式 importer，Blender/Unity/UE Bridge 按档案逐个交付 |
+| D6 | HostCall、类型化引用、BlueprintBehaviour、Play/Stop 与有限场景控制节点 |
+| D7 | GaussianAsset、固定来源档案、分块/预算、独立渲染与拾取、受限混合场景 |
+| D8 | 高级材质/透明、Forward+ 规模优化、TAA/AO/SSR、LOD/压缩/流式加载增量 |
+| D9 | 按实测需求做 GI/烘焙、材质图、物理/地形/VFX、USD 或高阶渲染实验 |
 
-D1 首次导入就必须保存来源记录和稳定映射，D3 才开放自动重导入与冲突处理；
-不能先丢掉来源身份，等资源大量使用后再补。D4 基本变换/显隐可在 D1 后提前做，
-动画控制依赖 D2。后续平台或高级功能未验收时，支持表保持“未验证/未实现”。
+D1 定义来源记录与稳定映射，D2 首次导入即写入，D5 才开放完整自动重导入和冲突处理；
+不能先丢掉来源身份，等资源大量使用后再补。D3/D4 在 D2 后可按所有权并行，
+D6 基本变换/显隐可在 D2 后提前做，动画控制依赖 D4；D7 依赖 D1/D3 的资源与图契约，
+无需等所有引擎桥全部完成。D3 先完成 basic forward 正确性与 Forward+ 接口，
+规模优化在 D8 按性能证据推进。每批的迁移和验证范围以实施计划为准。
+
+主依赖顺序是“身份/事务 → 静态资源闭环 → 正确渲染与动画 → 外部来源扩展与运行行为”。
+后续平台或高级功能未验收时，支持表保持“未验证/未实现”。
 
 最终验收应包含：两个来源导入同一资源语义、重新导入后 Prefab 引用稳定、
 骨架中非关节祖先变换正确、相同模型两实例独立动画、蓝图运行控制不污染作者态、

@@ -37,7 +37,8 @@
 - [轻量 Scene、Prefab 与 3D 资源文档系统](architecture/scene-document-system.md)
 - [图标资源注册与 EUI 准备边界（已采用）](adr/0025-icon-resources.md)
 - [图标管理与二维图形系统（提案）](architecture/icon-and-graphics-system.md)
-- [统一三维资源、场景与运行体系（后续提案）](architecture/three-d-asset-system.md)
+- [Cell 3D 资源、场景与运行体系（详细设计提案）](architecture/three-d-asset-system.md)
+- [现代三维渲染、材质与高斯泼溅（详细设计提案）](architecture/three-d-rendering-system.md)
 - [Cell Console 系统](architecture/console-system.md)
 - [核心数据流](architecture/data-flow.md)
 - [平台模型](architecture/platform-model.md)
@@ -56,6 +57,8 @@
 - [图标资源管理实际验证记录](development/icon-resource-management-validation.md)
 - [图标产品接入与原生/Web 验收](development/icon-resource-management-followup.md)
 - [可缩放 SVG 与二维图形下一阶段实施方案（提案）](development/canvas-svg-implementation-plan.md)
+- [Cell 3D / 3D Tools 分阶段迁移与验收（提案）](development/three-d-implementation-plan.md)
+- [三维系统源码审计（2026-09-08）](history/three-d-system-audit-2026-09-08.md)
 - [图标、二维图形与三维资源总体路线（后续参考）](development/icon-and-graphics-implementation-plan.md)
 - [文档维护规则](development/documentation-guide.md)
 

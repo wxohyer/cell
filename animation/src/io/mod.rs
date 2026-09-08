@@ -1,9 +1,6 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-#[cfg(feature = "gltf")]
-pub mod gltf;
-
 #[derive(Error, Debug)]
 pub enum IoError {
     #[error("serde json: {0}")]

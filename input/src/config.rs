@@ -554,13 +554,9 @@ mod tests {
     #[test]
     fn repository_config_files_stay_valid() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-        for relative in [
-            "arena/render_playground/input.ron",
-            "app/cell_app/assets/input.ron",
-        ] {
-            let config = InputConfig::load_from_file(root.join(relative));
-            assert!(config.is_ok(), "{relative}: {config:?}");
-        }
+        let relative = "app/cell_blueprint/input.ron";
+        let config = InputConfig::load_from_file(root.join(relative));
+        assert!(config.is_ok(), "{relative}: {config:?}");
     }
 
     #[test]

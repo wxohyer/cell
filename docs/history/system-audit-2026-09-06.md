@@ -284,8 +284,8 @@ can_cast_from/cast_to 一致性。
 
 ### C18 · P2 · 骨骼矩阵隐含父关节必须排在子关节前
 
-[skeletal.rs](../../animation/src/skeletal.rs) 80–90 行按数组顺序计算，直接读取 out[parent]。
-[glTF 导入器](../../animation/src/io/gltf.rs) 53、67 行保留文件 joints 顺序，未建立拓扑求值顺序。
+[skeletal.rs](https://github.com/wxohyer/cell/blob/45c60cf67ed0985035782b467a22f0ac8576a719/animation/src/skeletal.rs) 80–90 行按数组顺序计算，直接读取 out[parent]。
+[glTF 导入器](https://github.com/wxohyer/cell/blob/45c60cf67ed0985035782b467a22f0ac8576a719/animation/src/io/gltf.rs) 53、67 行保留文件 joints 顺序，未建立拓扑求值顺序。
 
 **复现：** 子在 index 0、父在 index 1，父 x=10、子 x=1，子全局 x 得到 1，期望 11；
 父在前的对照得到 11。复现使用原 skeletal.rs 和 math rlib，Key 为仅提供字段的最小占位。

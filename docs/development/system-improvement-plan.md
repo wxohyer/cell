@@ -455,8 +455,8 @@ cargo fmt --all -- --check
 cargo test --locked -p cell_storage -p db -p cell_project
 cargo test --locked -p blueprint -p editor -p ui_editor -p scene_editor -p cell_semantics
 cargo test --locked -p math -p animation -p cell_core
-cargo test --locked -p animation --features gltf
-cargo check --locked -p animation --features gltf --target wasm32-unknown-unknown
+# 旧 glTF 骨骼实验已按 ADR-0027 退役，保留通用动画 Web 检查
+cargo check --locked -p animation --target wasm32-unknown-unknown
 cargo check --locked -p input --no-default-features
 cargo check --locked -p input --no-default-features --features ecs
 cargo check --locked -p input --no-default-features --target wasm32-unknown-unknown

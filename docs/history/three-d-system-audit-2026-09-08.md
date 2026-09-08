@@ -70,46 +70,46 @@ staging handle 需要 Project/ImportRun 归属、摘要、长度与校验状态�
 
 ## 4. 骨骼与动画必须修正语义后再迁移
 
-可复用基础是 [Skeleton::try_new](../../animation/src/skeletal.rs) 56–99 行的长度、映射、父索引、
+可复用基础是 [Skeleton::try_new](https://github.com/wxohyer/cell/blob/45c60cf67ed0985035782b467a22f0ac8576a719/animation/src/skeletal.rs) 56–99 行的长度、映射、父索引、
 无环校验和独立拓扑顺序，允许父关节出现在子关节之后。以下是静态路径分析，不是本次运行复现：
 
 | 源码位置 | 当前行为 | 新内核要求 |
 | --- | --- | --- |
-| [glTF 导入](../../animation/src/io/gltf.rs)，71–88、239–251 行 | 找最近 joint 父级，却只保留当前 joint 的 local TRS，跳过非 joint 祖先 | 保留完整节点层级；Skeleton 与特定 SkinBinding/inverse bind 分离 |
+| [glTF 导入](https://github.com/wxohyer/cell/blob/45c60cf67ed0985035782b467a22f0ac8576a719/animation/src/io/gltf.rs)，71–88、239–251 行 | 找最近 joint 父级，却只保留当前 joint 的 local TRS，跳过非 joint 祖先 | 保留完整节点层级；Skeleton 与特定 SkinBinding/inverse bind 分离 |
 | 同文件115–119 行 | 非 joint 节点动画被跳过 | Clip target 使用稳定节点/属性身份，覆盖普通节点变换 |
 | 同文件133–165 行 | 未读取 sampler interpolation；时间和输出直接 zip；morph 权重丢弃 | 显式 STEP/LINEAR/CUBICSPLINE、切线与 morph；不支持时明确拒绝或报告烘焙损失 |
-| [片段采样](../../animation/src/skeletal.rs)，194–202、291–301 行 | Clip 总取模，Animator 非循环 clamp 到 duration 后仍回到起点 | 采样与播放循环策略分开，覆盖非循环终点回归 |
+| [片段采样](https://github.com/wxohyer/cell/blob/45c60cf67ed0985035782b467a22f0ac8576a719/animation/src/skeletal.rs)，194–202、291–301 行 | Clip 总取模，Animator 非循环 clamp 到 duration 后仍回到起点 | 采样与播放循环策略分开，覆盖非循环终点回归 |
 | 同文件220–250 行 | 每个 Animator 独占 Skeleton/Clip 与运行数组 | 共享不可变资源，每实例独立 time/pose/scratch |
 | 同文件319–347 行 | 每轨道每帧线性扫描关键帧 | 顺序播放游标、随机 seek 二分、压缩与误差预算 |
 
-现有三维骨骼消费端是 [render_playground](../../arena/render_playground/src/playground_app.rs)，
+现有三维骨骼消费端是 [render_playground](https://github.com/wxohyer/cell/blob/45c60cf67ed0985035782b467a22f0ac8576a719/arena/render_playground/src/playground_app.rs)，
 迁移面有限。animation 不能反向 re-export cell_3d；否则通用动画与三维之间形成依赖环。
 Mocap 的骨架 profile、重定向、root motion、接触事件、面部/morph 曲线和时间码应有独立契约；
 状态机、混合树、IK 与重定向不可作为当前 animation graph 原型的既有产品能力。
 
 ## 5. 渲染入口与资产边界
 
-- [RenderGraph](../../render/src/graph/render_graph.rs) 5–41 行是按插入顺序执行的节点列表；
+- [RenderGraph](https://github.com/wxohyer/cell/blob/45c60cf67ed0985035782b467a22f0ac8576a719/render/src/graph/render_graph.rs) 5–41 行是按插入顺序执行的节点列表；
   没有资源读写声明、依赖编译、跨帧资源或暂存资源生命周期模型。
-- [ForwardPass](../../render/src/graph/pass/forward.rs) 6–25 行是明确占位，尚未提交三维绘制；
+- [ForwardPass](https://github.com/wxohyer/cell/blob/45c60cf67ed0985035782b467a22f0ac8576a719/render/src/graph/pass/forward.rs) 6–25 行是明确占位，尚未提交三维绘制；
   不能以 RenderGraph/ForwardPass 的名称宣称已有现代可配置三维管线。
-- 实际三维绘制在 [playground renderer](../../render/src/playground/renderer.rs) 541–585 行，
+- 实际三维绘制在 [playground renderer](https://github.com/wxohyer/cell/blob/45c60cf67ed0985035782b467a22f0ac8576a719/render/src/playground/renderer.rs) 541–585 行，
   单个 pass 按 skybox、model、grid、UI 顺序绘制，尚未由资源依赖图编译调度。
-- [StandardMaterial](../../render/src/scene/material/standard.rs) 7–22 行描述部分 PBR 参数，
+- [StandardMaterial](https://github.com/wxohyer/cell/blob/45c60cf67ed0985035782b467a22f0ac8576a719/render/src/scene/material/standard.rs) 7–22 行描述部分 PBR 参数，
   86 行起直接从 glTF 转换；应把规范材质语义移到 cell_3d，来源转换移到 tools。
-- [model shader](../../render/src/shaders/model.wgsl) 242–265 行把 roughness 映射为 shininess，
+- [model shader](https://github.com/wxohyer/cell/blob/45c60cf67ed0985035782b467a22f0ac8576a719/render/src/shaders/model.wgsl) 242–265 行把 roughness 映射为 shininess，
   使用 `pow(N·H)` 近似高光；334–340 行 transmission 只是基色混合项，不能称为 GGX PBR 或真实透射。
-- [环境描述](../../render/src/scene/light/ambient.rs) 有 IBL 字符串，
-  [方向光](../../render/src/scene/light/directional.rs) 有 casts_shadows，但实际 model shader 未采样 IBL/阴影。
-  [skybox shader](../../render/src/shaders/skybox.wgsl) 92–102 行只对天空盒 tone map，没有统一 HDR 合成链。
-- [GPU Model](../../render/src/playground/model.rs) 119 行直接 gltf::import(path)，797–805 行烘静态 world
+- [环境描述](https://github.com/wxohyer/cell/blob/45c60cf67ed0985035782b467a22f0ac8576a719/render/src/scene/light/ambient.rs) 有 IBL 字符串，
+  [方向光](https://github.com/wxohyer/cell/blob/45c60cf67ed0985035782b467a22f0ac8576a719/render/src/scene/light/directional.rs) 有 casts_shadows，但实际 model shader 未采样 IBL/阴影。
+  [skybox shader](https://github.com/wxohyer/cell/blob/45c60cf67ed0985035782b467a22f0ac8576a719/render/src/shaders/skybox.wgsl) 92–102 行只对天空盒 tone map，没有统一 HDR 合成链。
+- [GPU Model](https://github.com/wxohyer/cell/blob/45c60cf67ed0985035782b467a22f0ac8576a719/render/src/playground/model.rs) 119 行直接 gltf::import(path)，797–805 行烘静态 world
   transform，965–981 行按 primitive 建纹理，592 行只有一个 mip；共享模型与资源缓存需重新建立。
 - 同文件986 行把 AO 开关绑到 metallic-roughness 纹理，991 行关闭 emissive texture；
   1378–1395 行统一 alpha blend 且开启深度写入，缺 Opaque/Mask/Blend 队列。
 - 同文件196–203 行使用顶点阶段 storage buffer；[bootstrap](../../render/src/core/bootstrap.rs)
   69–85 行仅协商线框及 downlevel limits。需要显式能力分档，不能从 wasm 编译通过推断蒙皮可运行。
 - 渲染保留 GPU buffer/texture、shader、pipeline、上传和只读场景投影；作者格式不得序列化 GPU Handle。
-- `math` 中 [Mesh3d](../../math/src/mesh3d.rs) 与 [模型 I/O](../../math/src/io/mesh3d.rs)
+- `math` 中 [Mesh3d](https://github.com/wxohyer/cell/blob/45c60cf67ed0985035782b467a22f0ac8576a719/math/src/mesh3d.rs) 与 [模型 I/O](https://github.com/wxohyer/cell/blob/45c60cf67ed0985035782b467a22f0ac8576a719/math/src/io/mesh3d.rs)
   属于待迁三维领域。Mesh3d 139–144 行混合顶点、子网格、材质和纹理；I/O 18–61 行含 OBJ 文件操作与
   glTF 导出，应拆数据定义和来源工具，不把旧容器原样提升为中间格式；math 不反向依赖新三维库。
 - 真实 UI 入口是 [UiMeshRenderer](../../render/src/ui/mesh_renderer.rs)，1191、1264 行维护 painter order；

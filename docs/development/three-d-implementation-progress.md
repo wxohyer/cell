@@ -8,8 +8,8 @@
 
 | 批次 | 状态 | 证据 |
 | --- | --- | --- |
-| D0a 退役旧实验 | 进行中 | 已确认正式UI与实验消费边界，环境检查通过 |
-| D0b 三维文档内核 | 未开始 | 按计划直接更新正式调用方，无兼容层 |
+| D0a 退役旧实验 | 完成，待提交 | 旧实验闭环/运行入口删除；正式 UI、GPU 与 Mac/Web smoke 通过 |
+| D0b 三维文档内核 | 下一提交 | 候选实现和验证已完成，单独提交 |
 | D1–D9 / F0–F5 | 未开始 | 阶段/依赖以实施计划为准，不预填通过 |
 
 ## 开工检查
@@ -18,3 +18,33 @@
 - `python3 scripts/check_environment.py`：通过；Rust/Cargo 1.90.0，native/wasm目标存在，
   locked metadata成功；全部受跟踪LFS大小/摘要检查通过，含`simsun.ttf`。
 - GPU/浏览器尚未在本轮运行；环境脚本不证明GUI可用。
+
+## D0 验证记录
+
+本批检查在 D0a + D0b 候选工作区执行；提交分离旧实验删除与新文档内核，不夹带新 renderer。
+固定 v1 Scene/Prefab 格式、ID 派生和项目事务行为保留；旧实验不提供兼容层。
+
+- 源码：移除 114 个受跟踪实验文件及相应 workspace、feature、打包、CI、VS Code 调试入口。
+  独立只读复核确认共享 UI/图集/7 个 shader 保留，Scene 内核与旧实现逐文本一致。
+- 依赖：锁文件未增加或升级第三方版本；减少 49 个包版本，新加本地 cell_3d。
+- 自动测试：math 75、animation 8、cell_eui_console 15 项通过，原始合并命令后续因沙箱
+  无 Metal adapter 在共享图集处失败，见[原始日志](evidence/three-d-d0-2026-09-08/initial-sandbox.txt)。
+- 正常本机权限下，render/input/animation_showcase/cell_editor/三个 Workbench 共 145 项通过，
+  0 failed、0 ignored，含显式 GPU 渐变、缩放缓存、共享图集和矢量合成回读；
+  见[完整日志](evidence/three-d-d0-2026-09-08/native.txt)。
+- cell_3d + scene_editor 共 18 项通过，含固定 v1 字节/派生 ID、纯错误分类、项目引用、
+  复制、权限、Diff、Undo/Redo、保存/重开；见[领域日志](evidence/three-d-d0-2026-09-08/documents.txt)。
+- 输入示例从旧实验改为 cell_blueprint 的有效配置；最终单项复验通过，
+  见[配置回归](evidence/three-d-d0-2026-09-08/input-fixture.txt)。
+- Web：cell_3d、scene_editor、cell_editor、三个 Workbench、animation_showcase 的
+  wasm32 检查通过，见[编译日志](evidence/three-d-d0-2026-09-08/wasm.txt)。
+- Mac：本次构建的 Scene Workbench 在临时工程创建实体、移动 +1m、保存并重开；
+  位移仍为 [1,0,0]，继续编辑/撤销/重做后恢复到一实体已保存状态。文字、图标、面板截图已检查。
+- Web 实际运行：Chrome 显示 BROWSERWEBGPU 首帧，启动层正常退出，Scene → UI 切换重绘成功。
+  本机原 wasm-bindgen 0.2.104 不匹配锁文件，Trunk 已取得所需 0.2.128；未改项目依赖。
+- 运行路径、二进制摘要及已保存 Scene 见[运行记录](evidence/three-d-d0-2026-09-08/runtime.json)。
+- docs、依赖政策/生成图、fmt、diff 检查通过。Windows 和完整浏览器项目编辑未在本批运行；
+  D0 的 UI smoke 不代表新三维模型渲染、完整 Viewport 或特效已实现。
+
+下一批 D1 复用现有 AssetRevision.blobs 与 ProjectPublisher，增加有预算的暂存、引用式资源图
+和一个 Head 的原子发布；不创建第二套资产仓库，也不将大块几何塞入工作副本/Undo。

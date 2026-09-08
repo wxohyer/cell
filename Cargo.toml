@@ -24,7 +24,6 @@ members = [
     "animation",
     "core",
     "console",
-    "app/cell_app",
     "app/cell_blueprint",
     "arena/cell_blueprint_workbench",
     "arena/cell_ui_workbench",
@@ -34,8 +33,6 @@ members = [
     "arena/altas",
     "arena/console",
     "arena/cell_eui_console",
-    "arena/render_demo",
-    "arena/render_playground",
     "examples/animation",
     "examples/eui/layout",
     "examples/eui/ui_showcase",
@@ -73,8 +70,8 @@ fontdue = "0.8.0"
 unicode-segmentation = "1.13.3"
 lru = { version = "0.18.4", default-features = false }
 fontdb = "0.24.0"
-gltf = { version = "1.4.1", features = ["import", "extras", "names"] }
 getrandom = "0.3.4"
+gltf = { version = "1.4.1", features = ["import", "extras", "names"] }
 image = { version = "0.25.10", default-features = false }
 js-sys = "0.3"
 libc = "0.2.189"
@@ -141,11 +138,3 @@ eui_components = { path = "eui_components" }
 inherits = "release"
 debug = 2
 strip = "none"
-
-# Profiles belong to the workspace root. Package overrides preserve the
-# application-specific debug/size settings without silently being ignored.
-[profile.dev.package.cell_app]
-debug = 2
-
-[profile.release.package.cell_app]
-debug = 2

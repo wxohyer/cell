@@ -101,16 +101,16 @@ probe 原程序和原输出保存在[证据文本](icon-and-graphics-audit-2026-
 
 | 发现 | 源码证据与影响 |
 | --- | --- |
-| Mesh3d 已含材质/纹理与文件 I/O | [mesh3d.rs](../../math/src/mesh3d.rs) 5、53、75、91、139；[io/mesh3d.rs](../../math/src/io/mesh3d.rs) 574 直接读取 mtllib 文件；纯数据与宿主 resolver 应分开 |
-| math::Mesh3d 尚非公共渲染入口 | math 外精确类型族检索 Mesh3d/SubMesh/Vertex3d/GltfDocument 为 0 个 Rust 文件；Render 使用自己的 ModelVertex/SkinnedVertex 与 gltf::import，见 [model.rs](../../render/src/playground/model.rs) 16、41、103 |
+| Mesh3d 已含材质/纹理与文件 I/O | [mesh3d.rs](https://github.com/wxohyer/cell/blob/45c60cf67ed0985035782b467a22f0ac8576a719/math/src/mesh3d.rs) 5、53、75、91、139；[io/mesh3d.rs](https://github.com/wxohyer/cell/blob/45c60cf67ed0985035782b467a22f0ac8576a719/math/src/io/mesh3d.rs) 574 直接读取 mtllib 文件；纯数据与宿主 resolver 应分开 |
+| math::Mesh3d 尚非公共渲染入口 | math 外精确类型族检索 Mesh3d/SubMesh/Vertex3d/GltfDocument 为 0 个 Rust 文件；Render 使用自己的 ModelVertex/SkinnedVertex 与 gltf::import，见 [model.rs](https://github.com/wxohyer/cell/blob/45c60cf67ed0985035782b467a22f0ac8576a719/render/src/playground/model.rs) 16、41、103 |
 | 已有 Scene/Prefab 权威内核 | [scene_editor/lib.rs](../../scene_editor/src/lib.rs) 14、21、304、410；[prefab.rs](../../scene_editor/src/prefab.rs) 17、57；需迁移这些定义，不能另造 Scene |
 | 三维资源分类存在，schema 尚不完整 | [db/resource.rs](../../db/src/resource.rs) 13 已有 Model/Material/Texture/Animation；[project_controller.rs](../../app/cell_editor/src/project_controller.rs) 1529 当前只注册 Blueprint/UI/Scene/Prefab adapters |
 | 资源身份实际在 db | [resource_id.rs](../../db/src/resource_id.rs) 8；迁移保持同一 AssetId，不新造 ID |
 | 当前导入只是文件登记 | [command.rs](../../project/src/command.rs) 42、80 接 name/bytes；[transaction.rs](../../project/src/transaction.rs) 653–719 逐文件分配身份，1003 行按扩展名分类；尚非规范化三维资源图/重导入 |
-| glTF 模型与动画重复解析 | render model.rs 与 [animation/io/gltf.rs](../../animation/src/io/gltf.rs) 39 各自导入；应一次生成共享映射和版本 |
+| glTF 模型与动画重复解析 | render model.rs 与 [animation/io/gltf.rs](https://github.com/wxohyer/cell/blob/45c60cf67ed0985035782b467a22f0ac8576a719/animation/src/io/gltf.rs) 39 各自导入；应一次生成共享映射和版本 |
 | 动画插值与目标不完整 | animation/io/gltf.rs 115–165 忽略 interpolation，只收 joint TRS，忽略 morph；CUBICSPLINE 不能当普通输出 zip |
 | 非 joint 祖先变换缺失 | 同文件 239–250 跳祖先，83–88 仅取 joint.local；需完整节点图而非只留关节 |
-| 非循环播放末帧错误 | [skeletal.rs](../../animation/src/skeletal.rs) 291–301 clamp，但 194–203 sample 又取模回首帧；播放策略与采样分开 |
+| 非循环播放末帧错误 | [skeletal.rs](https://github.com/wxohyer/cell/blob/45c60cf67ed0985035782b467a22f0ac8576a719/animation/src/skeletal.rs) 291–301 clamp，但 194–203 sample 又取模回首帧；播放策略与采样分开 |
 | Skeleton 与 SkinBinding 混合 | skeletal.rs 27–30 inverse_bind 位于 Joint；未来区分骨架层级、绑定与实例 Pose |
 | 蒙皮空间和实例能力待验 | CPU palette 为 joint_global × inverse_bind，shader 再乘 model；需非单位 mesh/root 变换样本；当前只读4个影响且共享 skin buffer，不能宣称完整多实例动画 |
 

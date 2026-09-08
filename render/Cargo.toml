@@ -14,21 +14,11 @@ eui = { path = "../eui" }
 input = { path = "../input" }
 anyhow = { workspace = true }
 thiserror = { workspace = true }
-gltf = { workspace = true, features = [
-    "import",
-    "extras",
-    "names",
-    "extensions",
-    "KHR_materials_transmission",
-    "KHR_materials_ior",
-    "KHR_materials_emissive_strength",
-] }
 image = { workspace = true, features = [
     "png",
     "jpeg",
     "hdr",
 ] }
-half = "2.7.1"
 flume = "0.11.1"
 ahash = { workspace = true }
 log = { workspace = true }

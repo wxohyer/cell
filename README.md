@@ -45,7 +45,7 @@ cargo test --workspace --all-targets
 | `project/` | UI 无关的项目会话契约、MetadataOnly 打开、单写者租约与 Explorer 投影 |
 | `core/` | 全工作区共享的 ECS、运行时变量、命令与控制事件 |
 | `console/` | 平台无关的 Console 会话、脱敏历史、输出与补全展示模型 |
-| `math/` | 数学、几何、算法和暂留的三维网格类型 |
+| `math/` | 数学、几何和通用算法 |
 | `graphics/` | CPU 二维绘制协议、UI Mesh 与 SVG |
 | `icons/` | 图标源包、分类、稳定引用、注册与 SVG/PNG CPU 光栅化 |
 | `blueprint/` | 运行时图、节点语义、执行与调试 |
@@ -56,7 +56,7 @@ cargo test --workspace --all-targets
 | `eui_project/` | ProjectSession 到 EUI 的共享投影与 Explorer 集成适配 |
 | `eui_control/` | Control 命令到 EUI 宿主策略的可复用适配器 |
 | `eui_winit/` | EUI 桌面窗口、输入和 GPU 提交的共享平台集成 |
-| `render/` | wgpu 渲染上下文、场景和绘制能力 |
+| `render/` | wgpu 渲染上下文、UI 绘制和帧调度 |
 | `editor/` | 平台无关的蓝图编辑状态与图编译 |
 | `ui_editor/` | 平台无关的 UI 文档、层级、绑定与项目适配 |
 | `scene_editor/` | 轻量 Scene/Prefab 文档、稳定 Entity/Component ID 与项目适配 |

@@ -61,44 +61,6 @@
         {
             "type": "lldb",
             "request": "launch",
-            "name": "Debug executable 'cell_app'",
-            "cargo": {
-                "args": [
-                    "build",
-                    "--bin=cell_app",
-                    "--package=cell_app"
-                ],
-                "filter": {
-                    "name": "cell_app",
-                    "kind": "bin"
-                }
-            },
-            "args": [],
-            "cwd": "${workspaceFolder}",
-            "console": "integratedTerminal"
-        },
-        {
-            "type": "lldb",
-            "request": "launch",
-            "name": "Debug executable 'render_playground'",
-            "cargo": {
-                "args": [
-                    "build",
-                    "--bin=render_playground",
-                    "--package=render_playground"
-                ],
-                "filter": {
-                    "name": "render_playground",
-                    "kind": "bin"
-                }
-            },
-            "args": [],
-            "cwd": "${workspaceFolder}",
-            "console": "integratedTerminal"
-        },
-        {
-            "type": "lldb",
-            "request": "launch",
             "name": "Debug executable 'eui_test'",
             "cargo": {
                 "args": [

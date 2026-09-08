@@ -1,15 +1,13 @@
-//! Lightweight `f32` math, geometry, color, mesh, and serialization utilities.
+//! Lightweight `f32` math, geometry, color, and path utilities.
 //!
 //! The crate is organized in layers: [`core`] contains dependency-free numeric
 //! primitives, [`geometry`] and [`shape2d`] model geometry, [`algorithm`]
-//! operates on those types, and [`io`] contains file-format adapters.
+//! operates on those types. Asset formats belong to domain-specific tools.
 
 pub mod algorithm;
 pub mod color;
 pub mod core;
 pub mod geometry;
-pub mod io;
-pub mod mesh3d;
 pub mod path;
 pub mod shape2d;
 pub mod stroke;
@@ -21,7 +19,6 @@ pub use color::{
 };
 pub use core::{Box2d, Box3d, Point2, Point3, Vec2, Vec3, Vec4};
 pub use geometry::{Line2, Line3, Loop, Polygon2d, Polygon3d};
-pub use mesh3d::{Material, Mesh3d, SubMesh, Texture, Vertex3d};
 pub use path::{Path, PathBuilder, PathCommand};
 pub use shape2d::{Circle, CornerRadii, Ellipse, Rect, RoundedRect};
 pub use stroke::{LineCap, Stroke};

@@ -38,7 +38,7 @@ pub fn build_workspace(
     session_style.row_height = 30.0;
     let mut session_list = ListView::with_style(session_style);
     let active = session_list.add_item(
-        ListItem::new("cell_app · local")
+        ListItem::new("cell_eui_console · local")
             .with_key("local")
             .with_secondary("已连接 · active"),
     );
@@ -107,7 +107,7 @@ pub fn build_workspace(
     )
     .with_chrome(WorkspaceChrome {
         title: "Cell EUI Console".to_owned(),
-        target: "●  cell_app · local".to_owned(),
+        target: "●  cell_eui_console · local".to_owned(),
         status_left: "●  local 已连接     最大输出 2048     过滤：全部".to_owned(),
         status_right: "macOS · ` 聚焦控制台".to_owned(),
         ..WorkspaceChrome::default()

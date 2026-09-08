@@ -108,7 +108,7 @@ impl CellEuiConsole {
             });
         }
         app.session
-            .push_event("Cell Console 已连接 · cell_app (local)");
+            .push_event("Cell Console 已连接 · cell_eui_console (local)");
         for command in ["render.vsync", "render.fov 75", "describe app.fps_limit"] {
             app.submit(command.to_owned());
         }

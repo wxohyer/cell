@@ -1,6 +1,6 @@
-# math：轻量数学、几何与网格工具
+# math：轻量数学、几何与算法工具
 
-`math` crate 为 Cell 提供不依赖渲染后端的 `f32` 数学类型、二维/三维几何、颜色、网格构建和格式转换。公共 API 按“基础类型 → 几何模型 → 算法 → I/O”分层，渲染层只消费结果数据。
+`math` crate 为 Cell 提供不依赖渲染后端的 `f32` 数学类型、二维/三维几何和颜色。公共 API 按“基础类型 → 几何模型 → 算法”分层，渲染层只消费结果数据。
 
 ## 提供的模块
 - `core`：向量、点、尺寸、包围盒、平面、射线、矩阵、四元数、欧拉角与 `Transform3`。
@@ -11,8 +11,6 @@
   颜色空间之间的互转工具。
 - `stroke`：描述描边宽度、颜色与线帽 (`LineCap::Flat`/`Square`/`Round`)。
 - `path`：`PathBuilder` 与 `Path` 支持线段、二次/三次贝塞尔、`Close` 等命令组合；内置弧线离散化。
-- `mesh3d`：Unity 风格的 `Mesh3d`/`SubMesh`/`Vertex3d` 数据结构，支持材质、纹理以及 OBJ / glTF 序列化。
-- `io`：3D 网格的 OBJ、glTF 转换。
 
 ## 验证
 
@@ -33,5 +31,6 @@ cargo clippy -p math --all-targets -- -D warnings
 已迁入 [`cell_graphics`](../graphics/README.md)。调用方直接依赖它，math 不反向重导出。
 向量、路径、颜色、形状和通用几何算法继续由 math 提供。
 
-3D Mesh/Material/Texture 与模型 OBJ/glTF I/O 暂时保留，等待三维领域统一迁移。
+旧 3D Mesh/Material/Texture 容器与 OBJ/glTF I/O 已退役；新的三维资源属于 cell_3d 设计范围，
+进度见[三维实施记录](../docs/development/three-d-implementation-progress.md)。
 本包不依赖 UI、GPU、图标资源或应用。

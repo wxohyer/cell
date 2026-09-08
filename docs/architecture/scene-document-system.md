@@ -2,7 +2,7 @@
 
 > 状态：Scene 内核与单根 Prefab Definition 已实现；完整 Viewport、定义自动传播、嵌套/variant
 > 和 Unpack 仍是后续方向。当前格式/能力见[Prefab Definition](prefab-definition.md)。现有
-> `render::Scene`、`SceneGraph` 和 `cell_core::World` 只作为运行期/渲染参考，不进入迁移路径。
+> 旧 `render::Scene`/`SceneGraph` 实验已退役；`cell_core::World` 不进入文档迁移路径。
 > 决策记录见 [ADR-0018](../adr/0018-lightweight-scene-document.md)。
 
 ## 产品原则
@@ -146,12 +146,12 @@ flowchart LR
 
 ## 与旧 3D 代码的关系
 
-- `render::Scene`、`render::SceneGraph`、`Transform3D` 可以成为投影消费者；
+- 新三维 renderer 消费文档的可重建投影；旧 Scene/SceneGraph 实验不保留兼容入口；
 - `cell_core::World` 可以成为运行时实例容器；
 - 它们不提供持久 ID、文档格式或编辑历史；
 - 新 `scene_editor` 不依赖 `render` 或 `cell_core::World`；
 - 不迁移旧示例状态，不为兼容旧 API 扭曲新文档；
-- 旧代码保留到新投影路径稳定后再单独评审删除。
+- 旧实验已依据 [ADR-0027](../adr/0027-three-d-domain-and-effects.md) 直接退役，替代此前等待投影稳定后删除的安排。
 
 ## 第一阶段验收
 

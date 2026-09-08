@@ -4,6 +4,8 @@
 > 本文描述当前已经落入 Cargo Workspace 与源码的系统结构；
 > 尚未完成的能力会明确标记为“部分实现”或“规划中”。精确依赖、API 和平台支持范围以
 > `Cargo.toml`、各 crate 源码及测试为最终事实来源。
+> 实现状态不等于全平台验收通过；基线 `6c1f17a` 的失败与待验证项见
+> [项目审查记录](../development/cell-project-review-2026-09-07.md)。
 
 Cell 是一个以 Rust 构建的图形化编程语言与编辑器工作区，目标是在桌面端与 Web 端提供统一的
 项目管理、节点编辑、UI 编辑、Scene/Prefab 编辑、执行、调试、输入和渲染体验。
@@ -53,7 +55,8 @@ flowchart TD
     Render["render\nwgpu 渲染"]
     Input["input"]
     Animation["animation"]
-    Icons["cell_icons\n图标包与 CPU 光栅"]
+    Icons["cell_icons\n图标包、引用与准备策略"]
+    Graphics["cell_graphics\nCPU 二维绘制与 SVG"]
 
     Math["math"]
     Perf["cell_perf"]
@@ -120,10 +123,14 @@ flowchart TD
     Render --> EUI
     Render --> Input
     Render --> Math
+    Render --> Graphics
     EUI --> Animation
     EUI --> Input
     EUI --> Math
     EUI --> Icons
+    EUI --> Graphics
+    Icons --> Graphics
+    Graphics --> Math
     Animation --> Math
     Input --> Core
     Input --> Math
@@ -145,13 +152,14 @@ flowchart TD
 | 存储基础 | `cell_storage` | 虚拟路径、同步/异步字节存储、范围读取、原子替换及 Desktop、Memory、Package、Web 后端 |
 | 语义协议 | `cell_semantics` | 跨领域 SemanticRef、Snapshot、Action、Diff、Diagnostic 与 Provider 契约 |
 | 通用运行时 | `cell_core` | ECS、运行时设置、观测量、注册命令、来源层、Control 请求/响应和权限交接 |
-| 基础算法 | `math`、`cell_perf` | 数学、几何、网格、算法，以及与应用无关的性能样本和报告格式 |
-| 图标资源 | `cell_icons` | 分类、稳定引用、图标包注册、SVG/PNG CPU 光栅化与有界缓存 |
+| 基础算法 | `math`、`cell_perf` | 数学、几何、三维网格与现有模型 I/O，以及与应用无关的性能样本和报告格式；二维 UiMesh 已迁至 graphics |
+| CPU 二维绘制 | `cell_graphics` | UiMesh、保序绘制数据、共享 SVG 规范化、光栅/有界矢量输出与 CPU 几何缓存；不拥有 Widget 或 GPU |
+| 图标资源 | `cell_icons` | 分类、稳定引用、图标包与源修订、变体选择、SVG/PNG 图标准备与有界缓存；共享 SVG 后端由 graphics 提供 |
 | 持久化资源内核 | `db` | Project/Asset 目录、内容寻址 Blob、不可变 Revision、依赖、ChangeSet、History、Checkpoint 和迁移基础 |
 | 项目会话编排 | `cell_project` | ProjectStoreProvider、ProjectSession 端口、单写者、项目命令、领域 Adapter、统一历史、Explorer 投影、外部变化和远程 Gateway 客户端 |
 | 领域运行时 | `blueprint`、`animation` | Blueprint 运行图、执行与调试；平台无关的曲线、补间、序列和调度 |
 | 输入与表现框架 | `input`、`eui`、`render` | 平台输入归一化、保留式 UI、布局与事件、wgpu 场景和绘制能力 |
-| UI 组合与宿主 | `eui_components`、`eui_control`、`eui_winit` | 可复用工作区组件、Control 到宿主策略适配、winit 窗口/Input/GPU 提交与多窗口装配 |
+| UI 组合与宿主 | `eui_components`、`eui_project`、`eui_control`、`eui_winit` | 可复用工作区组件、项目 UI 投影适配、Control 到宿主策略适配、winit 窗口/Input/GPU 提交与多窗口装配 |
 | 领域编辑器 | `editor`、`ui_editor`、`scene_editor` | Blueprint 可视图与编译、UI 文档与绑定、Scene/Prefab 文档及对应 Project Adapter |
 | Console | `cell_console` | 平台无关的 Console 会话、脱敏历史、补全、搜索、过滤、输出和展示模型 |
 | 产品组合 | `app/*` | 选择平台后端、注册领域 Adapter、装配窗口、命令、项目会话、UI、渲染和产品工作流 |
@@ -193,9 +201,9 @@ flowchart LR
     Session --> Policy
     Policy --> Adapter
     Policy --> ChangeSet
-    Adapter --> ChangeSet
     ChangeSet --> DB
     ChangeSet --> History
+    Adapter --> ChangeSet
     DB --> Storage
     DB --> Projection
     History --> Projection
@@ -219,13 +227,15 @@ flowchart LR
 
 `ProjectSessionPort` 由四组高层端口组成：
 
-- **Query**：Manifest、Explorer Snapshot、Catalog 和 History 状态；
-- **Command**：带 Revision、权限和事务语义的 `ProjectCommand`；
-- **Adapter**：注册 Blueprint、UI、Scene 等领域适配器；
-- **External**：轮询及重新加载外部变化。
+- **Query**：Manifest、Explorer Snapshot、Catalog、History 状态，以及授权领域发现；
+- **Command**：项目命令与 prepare_command / apply_prepared 审阅后应用；
+- **Adapter**：注册 Blueprint、UI、Scene 等领域适配器，属于应用组合根职责；
+- **External**：轮询外部变化、准备/应用外改接收计划及显式重载。
 
 Desktop、Web 和远程 Session 可以采用不同存储、租约和同步策略，但编辑器 Controller 只依赖上述
 端口，不按具体 Session 类型分支执行业务逻辑。
+原始 Catalog/Snapshot 方法是可信宿主视图，不等于面向外部 Agent 的授权读取接口；
+外部消费者应使用受约束的领域查询与命令，不直接获得组合根的全部能力。
 
 ### 命令、事务与历史
 
@@ -304,6 +314,7 @@ Project Browser v2 当前已经提供：
 - 两列同显时，Tree 只显示 source 与目录，Asset View 显示 CurrentLocation 的直接子项；
 - 面包屑、前进、后退和向上导航；
 - Tiles/List 视图和共享多选；
+- Asset View 按可见范围绘制并支持键盘滚动定位；当前目录查询返回目录骨架和直属资源；
 - 单击只选择，双击或 Enter 才进入目录或打开资源；
 - 内联重命名、两阶段删除、右键菜单和程序化 Duplicate/Drop/Import Action；
 - 同一 Browser 实例在 Bottom Panel 与 Workbench 最大化几何之间切换；
@@ -312,10 +323,12 @@ Project Browser v2 当前已经提供：
 当前尚未闭环：
 
 - 真实指针拖放、全局 DragPreview 和外部文件接收；
-- 搜索、真实缩略图、用户可调缩略图尺寸和可见项虚拟化；
+- 搜索、真实缩略图和用户可调缩略图尺寸；
 - Library/Package 的实际后端、发布、版本解析和挂载；
 - 大目录分页、增量子树查询和跨启动完整 Workbench/Panel 几何持久化。
 
+当前目录结果不等于索引查询：Desktop/Web 的投影仍遍历 Catalog 进行筛选，Remote 从完整缓存
+快照裁剪；可见范围绘制与底层查询复杂度需要分别验证。
 详细行为见[项目会话、单一 Project Browser 与统一事务系统](project-session-explorer.md)和
 [Project Browser 产品规范](../product/ui/project-explorer.md)。
 
@@ -331,7 +344,7 @@ flowchart LR
     Runtime["eui::UiRuntime / UiScene"]
     Actions["UiAction"]
     App["应用命令与领域状态"]
-    Mesh["UiMesh"]
+    Mesh["cell_graphics::UiMesh"]
     Render["render / UiMeshRenderer"]
     GPU["wgpu Device + Surface"]
 
@@ -350,24 +363,34 @@ flowchart LR
 - `input` 把平台输入归一化为帧快照，不拥有业务命令；
 - `eui` 不拥有 ProjectSession、领域文档或平台窗口；
 - `eui_components` 只消费 ViewModel 和输出 Action，不直接依赖领域服务；
+- `cell_graphics` 拥有 CPU 二维绘制数据与共享 SVG 后端，不依赖 Widget、GPU 或项目事务；
+- `cell_icons` 拥有图标引用、包与准备策略，依赖 graphics；应用选包，EUI 管理图集绑定；
 - `eui_winit` 拥有窗口、IME、剪贴板、帧调度、Surface 和 GPU 提交装配；
 - `render` 拥有 GPU 上下文、场景和绘制资源，不拥有项目持久化和编辑器业务规则；
 - `editor`、`ui_editor` 和 `scene_editor` 保持平台无关，不创建窗口或 wgpu Surface。
+
+共享 SVG 已有受限光栅与矢量输出，矢量支持有界线性/径向渐变；render 在原绘制位置合成局部
+MSAA 结果。小尺寸注册 UI 图标继续使用 EUI 光栅图集；这不意味着任意 SVG 特性或多来源实时
+准备调度已经完成。能力、预算与显式拒绝范围见 [graphics](../../graphics/README.md) 和
+[render](../../render/README.md)。
 
 ## 语义层与 Agent 边界
 
 `cell_semantics` 是人类 UI、测试、自动化和大模型共享的跨领域协议。领域模型仍然拥有业务规则，
 语义层只提供稳定引用、快照、Affordance、类型化 Action、Diff 和 Diagnostic。
 
-推荐调用链为：
+需要审阅后提交精确候选时，调用链为：
 
 ```text
-observe
-  -> affordances
-  -> validate / dry-run
-  -> apply(expected_revision)
+query_domain / affordances
+  -> prepare_command(expected_revision)
+  -> review preview / diff
+  -> apply_prepared
   -> diff / undo / trace
 ```
+
+`dry_run` 仍是仅校验入口，不是后续提交令牌。`apply_prepared` 消费已准备候选，并重新核对版本、
+当前授权与相关状态；不能把“曾经检查通过”当成现在可以无条件写入。
 
 Blueprint、UI 和 Scene 通过领域 Adapter 接入 ProjectSession。Agent 不应通过屏幕坐标、显示文字、
 私有字段或直接文件写入修改系统；它必须使用权限过滤后的语义快照和受约束 Action，并接受与人工操作
@@ -415,14 +438,15 @@ Transport 或 Host Adapter 内。具体能力矩阵见[平台模型](platform-mo
 | --- | --- | --- |
 | 类型化 ID、权限、虚拟存储 | 已实现 | 已形成低层基础 crate 和明确反向依赖禁令 |
 | Resource Catalog、Blob、Revision、ChangeSet、History、Checkpoint | 已实现基础 | 高级迁移、派生产物、发布包和大文件分块仍需继续完善 |
-| Desktop ProjectSession | 已实现 | 支持可写会话、Registry、单写者租约、事务、历史和外部变化检测 |
+| Desktop ProjectSession | 已实现 | 支持可写会话、Registry、单写者租约、事务、历史和外部变化检测；平台失败见审查记录 |
 | Web ProjectSession | 已实现基础 | IndexedDB/WebStorage、Web Locks、generation channel 与统一异步调用已接入 |
 | 远程 Project 客户端 | 已实现客户端 | REST v1、错误映射和 Session 缓存已建立；生产服务未部署 |
 | Blueprint/UI/Scene Project Adapter | 已实现基础 | 已接统一 Session；各领域完整编辑体验仍持续演进 |
 | `app/cell_editor` 统一组合根 | 已实现基础 | 一个 Session、Browser、History 和 EditorRegistry 已接通 |
-| Project Browser v2 | 已实现核心 | 导航、多选、重命名、删除、上下文菜单和状态恢复已接入；真实 DnD、搜索、缩略图和虚拟化未完成 |
+| Project Browser v2 | 已实现核心 | 导航、多选、重命名、删除、上下文菜单、状态恢复及可见范围绘制已接入；真实 DnD、搜索、缩略图和分页未完成 |
 | EUI retained runtime 与 wgpu 宿主 | 已实现基础 | 布局、事件、Overlay、焦点、Mesh 缓存和平台宿主持续优化 |
-| 图标包与 EUI 资源准备 | 已实现首期 | 共享源包、注册、光栅缓存及 Icon/Tree/Tab/Activity 接入；真实 DPI、视觉和交互需单独验收；通用 SVG 画布与三维迁移仍属后续方案 |
+| 图标包与 EUI 资源准备 | 已实现首期 | 共享源包、注册、光栅缓存及产品控件接入；真实 DPI、视觉和交互需单独验收 |
+| CPU graphics 与可缩放 SVG | 已实现受限路径 | 共享规范化、紧凑几何、缓存、有界渐变和局部 MSAA 合成已接入；严格 SVG 范围、多来源调度及平台 GPU 验收仍有边界 |
 | Runtime Control 与本地 Console | 已实现基础 | Core、ConsoleSession、终端和 EUI Drawer 已有；远程控制未实现 |
 | 语义协议与 Agent 接口基础 | 已实现协议 | 领域 Action 与 Diff 基础已建立；生产 Agent 编排和评测体系未完成 |
 | `.cellarchive` / `.cellpack`、Library 挂载 | 规划中 | 类型和目标边界已定义，完整发布与挂载协议尚未落地 |
@@ -435,8 +459,10 @@ Transport 或 Host Adapter 内。具体能力矩阵见[平台模型](platform-mo
 - `cell_storage` 不拥有 Asset、Revision、权限或领域格式。
 - `cell_semantics` 不执行领域操作，不依赖 UI、存储、权限或应用。
 - `cell_core` 只依赖 ID 与权限基础，不反向依赖数学、UI、渲染、Blueprint 或平台 API。
-- `cell_icons` 不依赖其它 Cell crate；共享图标源在 `icons/`，稳定 key 不等于文件路径；
+- `cell_graphics` 依赖 math，拥有 CPU 二维绘制与共享 SVG；不拥有 Widget、GPU 或项目事务。
+- `cell_icons` 依赖 cell_graphics；共享图标源在 `icons/`，稳定 key 不等于文件路径；
   EUI 拥有图集绑定，应用拥有包选择，设计快照不参与运行时加载。
+  graphics 抽取后的约束见 [ADR-0026](../adr/0026-cpu-graphics.md)，不再沿用首期“零 Cell 依赖”描述。
 - `db` 可以持久化权限策略，但不拥有 ProjectSession、活动编辑器、Widget、网络或领域执行。
 - `cell_project` 不依赖 EUI、渲染、应用或 Blueprint/UI/Scene 具体实现；领域能力通过 Adapter 注入。
 - `blueprint` 不依赖 `editor`；运行时图不引用画布表现类型。
@@ -451,14 +477,15 @@ Desktop/Web 影响。
 
 ## 验证边界
 
+先按[构建预检](../development/build-and-test.md)确认仓库工具链的 rustfmt/clippy 已安装。
 基础验证命令：
 
 ```bash
 python3 scripts/check_docs.py
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --no-deps -- -D warnings
-cargo test --workspace --all-targets
-cargo check -p cell_editor --target wasm32-unknown-unknown
+cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
+cargo test --locked --workspace --all-targets
+cargo check --locked -p cell_editor --target wasm32-unknown-unknown
 git diff --check
 ```
 
@@ -477,6 +504,8 @@ git diff --check
 
 - [模块边界](module-boundaries.md)
 - [依赖规则](dependencies.md)
+- [CPU 二维绘制与 SVG](../../graphics/README.md)
+- [CPU graphics 所有权 ADR](../adr/0026-cpu-graphics.md)
 - [图标资源与 EUI 接入](../../icons/README.md)
 - [图标资源注册与准备 ADR](../adr/0025-icon-resources.md)
 - [平台模型](platform-model.md)
@@ -490,3 +519,4 @@ git diff --check
 - [运行时控制系统](runtime-control.md)
 - [Cell Console 系统](console-system.md)
 - [架构决策记录](../adr/README.md)
+- [2026-09-07 项目结构与可靠性审查](../development/cell-project-review-2026-09-07.md)

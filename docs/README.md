@@ -36,7 +36,8 @@
 - [项目会话、单一 Explorer 与统一事务系统](architecture/project-session-explorer.md)
 - [轻量 Scene、Prefab 与 3D 资源文档系统](architecture/scene-document-system.md)
 - [图标资源注册与 EUI 准备边界（已采用）](adr/0025-icon-resources.md)
-- [图标管理与二维图形系统（提案）](architecture/icon-and-graphics-system.md)
+- [CPU 二维绘制与共享 SVG 边界（已采用）](adr/0026-cpu-graphics.md)
+- [图标管理与二维图形系统（总体提案）](architecture/icon-and-graphics-system.md)
 - [Cell 3D 资源、场景与运行体系（详细设计提案）](architecture/three-d-asset-system.md)
 - [现代三维渲染、材质与高斯泼溅（详细设计提案）](architecture/three-d-rendering-system.md)
 - [Cell Console 系统](architecture/console-system.md)
@@ -48,6 +49,8 @@
 ## 开发
 
 - [构建与测试](development/build-and-test.md)
+- [验证矩阵与平台验收入口](development/validation-matrix.md)
+- [2026-09-07 项目结构与可靠性审查（问题与建议，非修复完成声明）](development/cell-project-review-2026-09-07.md)
 - [桌面与 Web](development/desktop-and-web.md)
 - [调试与现场证据](development/debugging.md)
 - [性能基准测试](development/performance-benchmarking.md)
@@ -56,7 +59,7 @@
 - [图标资源管理首期实施与验收方案](development/icon-resource-management-plan.md)
 - [图标资源管理实际验证记录](development/icon-resource-management-validation.md)
 - [图标产品接入与原生/Web 验收](development/icon-resource-management-followup.md)
-- [可缩放 SVG 与二维图形下一阶段实施方案（提案）](development/canvas-svg-implementation-plan.md)
+- [可缩放 SVG 实施与验收（G0–G4 已实施，待用户验收）](development/canvas-svg-implementation-plan.md)
 - [Cell 3D / 3D Tools 分阶段迁移与验收（提案）](development/three-d-implementation-plan.md)
 - [三维系统源码审计（2026-09-08）](history/three-d-system-audit-2026-09-08.md)
 - [图标、二维图形与三维资源总体路线（后续参考）](development/icon-and-graphics-implementation-plan.md)
@@ -75,16 +78,22 @@
 - [Cell Core](../core/README.md)
 - [Blueprint](../blueprint/README.md)
 - [Database](../db/README.md)
-- [Editor](../editor/README.md)
+- [Blueprint Editor](../editor/README.md)
+- [UI Editor 作者模型](../ui_editor/README.md)
+- [Scene / Prefab 作者模型](../scene_editor/README.md)
 - [Input](../input/README.md)
+- [Cell Graphics](../graphics/README.md)
 - [Cell Icons](../icons/README.md)
 - [EUI](../eui/README.md)
 - [EUI Components](../eui_components/README.md)
+- [EUI Winit 平台宿主](../eui_winit/README.md)
 - [Math](../math/README.md)
 - [Render](../render/README.md)
 - [Animation](../animation/README.md)
 - [Performance](../perf/README.md)
-- [Cell Blueprint 应用](../app/cell_blueprint/README.md)
+- [Cell Editor 统一正式应用](../app/cell_editor/README.md)
+- [Cell Blueprint 独立画布应用](../app/cell_blueprint/README.md)
 
 阅读顺序建议：开发功能时先看系统概览，再进入目标模块 README；实现界面时同时
 查看 UI 产品规范和对应视觉稿。只有需要理解历史决策时才阅读 ADR。
+实施计划与审查记录需结合页首状态、提交和验证范围阅读，不能把建议或历史目标当作当前已验收 API。

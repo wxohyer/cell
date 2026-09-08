@@ -11,7 +11,7 @@
 | D0a 退役旧实验 | 完成：`0b2b6ef` | 旧实验闭环/运行入口删除；正式 UI、GPU 与 Mac/Web smoke 通过 |
 | D0b 三维文档内核 | 完成：`1915bf9` | cell_3d::document；固定 v1 字节/ID、纯错误和项目会话回归通过 |
 | D1a 多 Blob 读取 | 完成：`25dfc54` | 按角色读取、预算/摘要与权限归属；尚未提供多 Blob 发布 |
-| D1b 有界暂存 | 完成（本提交） | 累计预算、封存/取消、故障回归、256 MiB 内存与浏览器验证 |
+| D1b 有界暂存 | 完成：`e3b2afb` | 累计预算、封存/取消、故障回归、256 MiB 内存与浏览器验证 |
 | D1c 引用式发布 | 未开始 | 大块逐个安装，不聚合进一次发布 Vec |
 | D1d 候选资源图 | 未开始 | 身份、依赖闭包、一次性准备与正式端口 |
 | D1e 规范资源格式 | 未开始 | Model/Material/Texture、SourceMap 与导入报告 |
@@ -101,3 +101,17 @@ D0a 暂存范围经额外核对，114 个删除路径全部属于已批准退役
   见[初次日志](evidence/three-d-d1b-2026-09-08/profile-initial-sandbox.txt)。
 - 独立源码复核、fmt、docs、diff 通过。取消不做 GC；重开不恢复授权 Run；
   Windows、native/Web worker、完整候选图与大资源原子发布仍未验收。
+
+## D1 独立 FBX 后端小样评估
+
+[固定版本评估与复现](evidence/three-d-d1-ufbx-2026-09-08/README.md)使用官方 ufbx v0.23.0，
+MIT/Unlicense 双许可，不将第三方源码、fixture、SDK 或新依赖加入工程。
+
+- Mac arm64 严格 C99 编译 + ASan/UBSan 实际运行通过；官方静态立方体、嵌套 mesh、
+  sausage 三动画与 Maya 关键值/pivot 样例通过；完整父链包括非 mesh 祖先。
+- bake/direct 的 25 个时间点对照设置显式门限：位置 1e-6 米、scale 1e-6、
+  quaternion 的 1-abs(dot) 1e-8。全部通过；未验证最终蒙皮顶点或渲染画面。
+- Web 实际构建受本机 Apple clang 无 wasm target 限制；不能据上游 CI 宣称浏览器可用。
+  固定版本 UFBX_NO_MALLOC 的 void 宏配置错误另在原生复现，默认原生构建不受影响。
+- 结论：保留为 D5 原生 FBX 工具侧首选候选；正式集成仍需 FFI、Windows/Web、
+  复杂变换/动画、预算/取消、材质/贴图、稳定来源身份与视觉对照门禁。

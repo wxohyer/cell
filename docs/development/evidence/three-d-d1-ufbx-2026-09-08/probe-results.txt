@@ -1,0 +1,28 @@
+ufbx_header=23000 source=23000
+FILE data/maya_cube_7500_ascii.fbx fbx=7500 ascii=1 nodes=2 meshes=1 skins=0 anim_stacks=1 raw_unit_m=0.01 result_bytes=65536 temp_bytes=91672 warnings=0
+ RAW bounds=[-0.5 -0.5 -0.5]..[0.5 0.5 0.5]
+ METERS_RH_YUP bounds=[-0.005 -0.005 -0.005]..[0.005 0.005 0.005] hierarchy_depth=1 empty_ancestor_visits=0 diagonal_m_error=7.49667521e-19
+
+ ANIM name=Take 001 layers=1 t=[0.0416666667 5] baked_nodes=0 keys=0 sample25_pos_error=0 quat_1absdot_error=0 scale_error=0 hierarchy_depth=1 empty_ancestor_visits=0
+FILE data/blender_279_nested_meshes_7400_binary.fbx fbx=7400 ascii=0 nodes=5 meshes=4 skins=0 anim_stacks=0 raw_unit_m=0.01 result_bytes=65536 temp_bytes=88968 warnings=0
+ RAW bounds=[-315.586777 -100.000016 -234.28648]..[197.583224 454.809441 273.855201]
+ METERS_RH_YUP bounds=[-3.15586777 -1.00000016 -2.3428648]..[1.97583224 4.54809441 2.73855201] hierarchy_depth=3 empty_ancestor_visits=0 diagonal_m_error=7.34129126e-16
+
+FILE data/blender_279_sausage_7400_binary.fbx fbx=7400 ascii=0 nodes=7 meshes=1 skins=1 anim_stacks=3 raw_unit_m=1 result_bytes=262144 temp_bytes=127408 warnings=0
+ RAW bounds=[-0.9375 0.0911458358 -1.00000098]..[1 6.00000015 0.937499817]
+ METERS_RH_YUP bounds=[-0.9375 0.0911458358 -1.00000098]..[1 6.00000015 0.937499817] hierarchy_depth=5 empty_ancestor_visits=10 diagonal_m_error=0
+
+ ANIM name=Skeleton|Base layers=1 t=[0 0.0416666667] baked_nodes=4 keys=24 sample25_pos_error=2.22044605e-16 quat_1absdot_error=0 scale_error=1.11022302e-16 hierarchy_depth=5 empty_ancestor_visits=10
+ ANIM name=Skeleton|Spin layers=1 t=[0 0.791666667] baked_nodes=4 keys=324 sample25_pos_error=2.22044605e-16 quat_1absdot_error=1.11022302e-16 scale_error=1.11022302e-16 hierarchy_depth=5 empty_ancestor_visits=10
+ ANIM name=Skeleton|Wiggle layers=1 t=[0 0.791666667] baked_nodes=4 keys=324 sample25_pos_error=2.22044605e-16 quat_1absdot_error=1.11022302e-16 scale_error=0 hierarchy_depth=5 empty_ancestor_visits=10
+FILE data/maya_anim_linear_7700_ascii.fbx fbx=7700 ascii=1 nodes=2 meshes=1 skins=0 anim_stacks=1 raw_unit_m=0.01 result_bytes=65536 temp_bytes=91672 warnings=0
+ RAW bounds=[1.5 -0.5 -0.5]..[2.5 0.5 0.5]
+ METERS_RH_YUP bounds=[0.015 -0.005 -0.005]..[0.025 0.005 0.005] hierarchy_depth=1 empty_ancestor_visits=0 diagonal_m_error=7.49667521e-19
+
+ ANIM name=Take 001 layers=1 t=[0 0.833333333] baked_nodes=1 keys=11 sample25_pos_error=3.46944695e-18 quat_1absdot_error=0 scale_error=3.0046292e-18 hierarchy_depth=1 empty_ancestor_visits=0
+KNOWN pivot_translation_error=1.49958111e-07
+KNOWN anim_t=0 translation=[0 0 0] error=0
+KNOWN anim_t=0.0833333333 translation=[0.5 2 0] error=0
+KNOWN anim_t=0.333333333 translation=[2 0 0] error=0
+KNOWN anim_t=0.5 translation=[2 0 2] error=0
+PASS official_static_hierarchy_units_animations_and_key_references

@@ -1,0 +1,2 @@
+error: unable to create target: 'No available targets are compatible with triple "wasm32-unknown-unknown"'
+1 error generated.

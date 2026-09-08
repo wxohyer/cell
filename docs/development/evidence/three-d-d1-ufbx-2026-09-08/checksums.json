@@ -1,0 +1,38 @@
+{
+  "ufbx-v0.23.0.tar.gz": {
+    "bytes": 11760589,
+    "sha256": "efaed6c51f9c202e35255775775e3929d0c6978ddbb5cb888299f14d36c3c365"
+  },
+  "ufbx.c": {
+    "bytes": 1181162,
+    "sha256": "7d8d6ae4373f71692f295ff49ee0826466306ebcaa80b0e587c13ed047b98cea"
+  },
+  "ufbx.h": {
+    "bytes": 223898,
+    "sha256": "942481725372d2ac4da5e77a062b47c20054a3440e7ee09a6043f99fe1f130ed"
+  },
+  "LICENSE": {
+    "bytes": 2631,
+    "sha256": "0dd48ebadf52273c736256325c8f078c03c8bb4facee22a4122de0ad3f615391"
+  },
+  "data/blender_279_nested_meshes_7400_binary.fbx": {
+    "bytes": 16316,
+    "sha256": "7adab361044b68170aaf3d460137ef004483ffd08c76ea73172cc449cb6348a9"
+  },
+  "data/blender_279_sausage_7400_binary.fbx": {
+    "bytes": 101980,
+    "sha256": "d30acc615d59a2dc6c68ba6794849cd9d968b1beb883799c66c88a90525a9287"
+  },
+  "data/maya_anim_linear_7700_ascii.fbx": {
+    "bytes": 17157,
+    "sha256": "b9a7cda028294aacf3e11e09c590b22c341f3aa7526ef123d41ba644e4bfff0b"
+  },
+  "data/maya_cube_7500_ascii.fbx": {
+    "bytes": 13640,
+    "sha256": "00a26466be678131f143a1fa29804eab09a7520f40787c7dc51f5b4bb9e6b98c"
+  },
+  "data/maya_pivots_7500_ascii.fbx": {
+    "bytes": 13925,
+    "sha256": "6bedb4ebb449e42624a5b698f3f1c76d88e1790fe53b96158b00946c57ff6b2d"
+  }
+}

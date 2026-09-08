@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 cell_graphics = { workspace = true }
 cell_core = { workspace = true }
+cell_3d = { workspace = true }
 math = { path = "../math" }
 wgpu = { workspace = true }
 winit = { workspace = true }
@@ -22,6 +23,10 @@ image = { workspace = true, features = [
 flume = "0.11.1"
 ahash = { workspace = true }
 log = { workspace = true }
+
+[dev-dependencies]
+cell_id = { workspace = true }
+db = { path = "../db" }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # Standalone browser GPU consumers also need ahash/fontdue randomness without a winit host.

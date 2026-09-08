@@ -187,8 +187,11 @@ flowchart LR
     p32 -->|"normal"| p25
     p32 -->|"normal"| p29
     p32 -->|"normal"| p33
+    p34 -->|"normal"| p4
     p34 -->|"normal"| p9
     p34 -->|"normal"| p12
+    p34 -->|"dev"| p14
+    p34 -->|"dev"| p23
     p34 -->|"normal"| p25
     p34 -->|"normal"| p31
     p34 -->|"normal"| p33

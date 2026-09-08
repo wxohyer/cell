@@ -1,0 +1,30 @@
+   Compiling render v0.1.0 (/Volumes/App/Cell/render)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 23.18s
+     Running tests/static_scene_gpu.rs (target/wasm32-unknown-unknown/debug/deps/static_scene_gpu-aec6bb3a30c011a2.wasm)
+Set timeout to 120 seconds...
+Running headless tests in Chrome on `http://127.0.0.1:50167/`
+Try find `webdriver.json` for configure browser's capabilities:
+Not found
+Loading Wasm module...
+using deprecated parameters for the initialization function; pass a single object instead
+
+running 5 tests
+Invoking test: rejected_view_inputs_preserve_prior_stats_and_target_pixels
+static-scene GPU: AdapterInfo { name: "", vendor: 0, device: 0, device_type: Other, device_pci_bus_id: "", driver: "", driver_info: "", backend: BrowserWebGpu, subgroup_min_size: 4, subgroup_max_size: 128, transient_saves_memory: false }
+static-scene GPU: AdapterInfo { name: "", vendor: 0, device: 0, device_type: Other, device_pci_bus_id: "", driver: "", driver_info: "", backend: BrowserWebGpu, subgroup_min_size: 4, subgroup_max_size: 128, transient_saves_memory: false }
+test rejected_view_inputs_preserve_prior_stats_and_target_pixels ... ok
+Invoking test: linear_texture_alpha_depth_sort_and_mirror_contracts_match_pixels
+static-scene GPU: AdapterInfo { name: "", vendor: 0, device: 0, device_type: Other, device_pci_bus_id: "", driver: "", driver_info: "", backend: BrowserWebGpu, subgroup_min_size: 4, subgroup_max_size: 128, transient_saves_memory: false }
+test linear_texture_alpha_depth_sort_and_mirror_contracts_match_pixels ... ok
+Invoking test: independent_views_and_repeated_view_encoding_keep_camera_and_depth_in_encoder_order
+static-scene GPU: AdapterInfo { name: "", vendor: 0, device: 0, device_type: Other, device_pci_bus_id: "", driver: "", driver_info: "", backend: BrowserWebGpu, subgroup_min_size: 4, subgroup_max_size: 128, transient_saves_memory: false }
+test independent_views_and_repeated_view_encoding_keep_camera_and_depth_in_encoder_order ... ok
+Invoking test: failed_missing_pin_uv_and_budget_updates_preserve_the_accepted_scene
+static-scene GPU: AdapterInfo { name: "", vendor: 0, device: 0, device_type: Other, device_pci_bus_id: "", driver: "", driver_info: "", backend: BrowserWebGpu, subgroup_min_size: 4, subgroup_max_size: 128, transient_saves_memory: false }
+test failed_missing_pin_uv_and_budget_updates_preserve_the_accepted_scene ... ok
+Invoking test: shared_instances_transform_updates_and_floating_texture_revision_have_real_pixels
+static-scene GPU: AdapterInfo { name: "", vendor: 0, device: 0, device_type: Other, device_pci_bus_id: "", driver: "", driver_info: "", backend: BrowserWebGpu, subgroup_min_size: 4, subgroup_max_size: 128, transient_saves_memory: false }
+test shared_instances_transform_updates_and_floating_texture_revision_have_real_pixels ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 filtered out; finished in 0.18s
+

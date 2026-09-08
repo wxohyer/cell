@@ -1,0 +1,404 @@
+use super::scene::Vertex;
+use super::*;
+use cell_3d::projection::PrimitiveKey;
+use std::{collections::BTreeMap, sync::Arc};
+use wgpu::util::DeviceExt;
+
+/// Column-major right-handed view/projection with WebGPU NDC depth 0..1. World positions are
+/// made relative to `origin` in f64 before conversion. `forward` supplies transparent sort depth.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StaticCamera {
+    pub view_projection: [[f32; 4]; 4],
+    pub origin: [f64; 3],
+    pub forward: [f64; 3],
+}
+impl StaticCamera {
+    fn validate(self) -> Result<(), StaticRenderError> {
+        let len2: f64 = self.forward.iter().map(|v| v * v).sum();
+        if !self.view_projection.iter().flatten().all(|v| v.is_finite())
+            || !self.origin.iter().all(|v| v.is_finite())
+            || !len2.is_finite()
+            || (len2 - 1.).abs() > 1e-6
+        {
+            return Err(StaticRenderError::NonFinite);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct StaticViewLimits {
+    pub max_instance_bytes: u64,
+    pub max_depth_bytes: u64,
+    pub max_dimension: u32,
+}
+impl Default for StaticViewLimits {
+    fn default() -> Self {
+        Self {
+            max_instance_bytes: 16 * 1024 * 1024,
+            max_depth_bytes: 128 * 1024 * 1024,
+            max_dimension: 8192,
+        }
+    }
+}
+/// Submitted counts, not visibility or GPU timings. Color target is owned/charged by its registry.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StaticViewStats {
+    pub instances: usize,
+    pub draw_calls: usize,
+    pub triangles: u64,
+    pub instance_bytes: u64,
+    pub depth_bytes: u64,
+    pub instance_upload_bytes: u64,
+    pub camera_upload_bytes: u64,
+}
+
+pub struct StaticSceneView {
+    device: Arc<wgpu::Device>,
+    limits: StaticViewLimits,
+    uniform: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
+    instances: Option<wgpu::Buffer>,
+    instance_capacity: u64,
+    depth: Option<(wgpu::Texture, wgpu::TextureView, (u32, u32))>,
+    stats: StaticViewStats,
+}
+impl StaticSceneView {
+    pub fn new(renderer: &StaticSceneRenderer, limits: StaticViewLimits) -> Self {
+        let device = Arc::clone(&renderer.device);
+        let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("render.three_d.view.camera"),
+            size: 64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("render.three_d.view.bind-group"),
+            layout: &renderer.view_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform.as_entire_binding(),
+            }],
+        });
+        Self {
+            device,
+            limits,
+            uniform,
+            bind_group,
+            instances: None,
+            instance_capacity: 0,
+            depth: None,
+            stats: StaticViewStats::default(),
+        }
+    }
+    pub fn stats(&self) -> StaticViewStats {
+        self.stats
+    }
+    /// Release hidden-view targets and instances; the small camera binding remains reusable.
+    pub fn release_targets(&mut self) {
+        self.instances = None;
+        self.instance_capacity = 0;
+        self.depth = None;
+        self.stats = StaticViewStats::default();
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct BatchKey {
+    geometry: PrimitiveKey,
+    material: Option<ResourceVersion>,
+    pipeline: usize,
+}
+struct Batch {
+    key: BatchKey,
+    start: u32,
+    count: u32,
+}
+
+impl StaticSceneRenderer {
+    /// Encodes preview production before UI composition. Each encoded call copies its camera and
+    /// instances in encoder order, so two views (or two calls on one view) cannot overwrite an
+    /// earlier pass through queue writes. The caller submits this encoder on the context queue.
+    pub fn encode(
+        &self,
+        view: &mut StaticSceneView,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &crate::ui::external_image::ExternalImageTarget,
+        camera: StaticCamera,
+        clear: [f64; 4],
+    ) -> Result<(), StaticRenderError> {
+        if !Arc::ptr_eq(&self.device, &view.device) || !target.belongs_to(&self.device) {
+            return Err(StaticRenderError::WrongDevice);
+        }
+        if target.format() != wgpu::TextureFormat::Rgba8UnormSrgb {
+            return Err(StaticRenderError::TargetFormat);
+        }
+        camera.validate()?;
+        if !clear
+            .iter()
+            .all(|v| v.is_finite() && (0. ..=1.).contains(v))
+        {
+            return Err(StaticRenderError::NonFinite);
+        }
+        let (width, height) = target.size();
+        let depth_bytes = u64::from(width) * u64::from(height) * 4;
+        let instance_bytes = self.draws.len() as u64 * 64;
+        if width > view.limits.max_dimension
+            || height > view.limits.max_dimension
+            || depth_bytes > view.limits.max_depth_bytes
+        {
+            return Err(StaticRenderError::Budget("view depth"));
+        }
+        if instance_bytes > view.limits.max_instance_bytes
+            || instance_bytes > self.device.limits().max_buffer_size
+        {
+            return Err(StaticRenderError::Budget("view instances"));
+        }
+        let mut opaque: BTreeMap<BatchKey, Vec<[[f32; 4]; 4]>> = BTreeMap::new();
+        let mut transparent = Vec::new();
+        for (draw, material_key) in &self.draws {
+            let material = &self.materials[material_key];
+            let matrix = draw
+                .world
+                .relative_columns_f32(camera.origin)
+                .ok_or(StaticRenderError::NonFinite)?;
+            let mirror = draw.world.determinant() < 0.;
+            let pipeline = pipeline_index(material.blend, material.double_sided, mirror);
+            let key = BatchKey {
+                geometry: draw.geometry.clone(),
+                material: *material_key,
+                pipeline,
+            };
+            if material.blend {
+                // Rebase translation before adding the local center, matching GPU conversion.
+                // At a huge world origin, (translation + local) - origin loses local precision.
+                let center = draw
+                    .world
+                    .transform_vector(self.geometries[&draw.geometry].center);
+                let translation = draw.world.columns()[3];
+                let depth: f64 = (0..3)
+                    .map(|i| (center[i] + (translation[i] - camera.origin[i])) * camera.forward[i])
+                    .sum();
+                if !depth.is_finite() {
+                    return Err(StaticRenderError::NonFinite);
+                }
+                transparent.push((depth, key, matrix));
+            } else {
+                opaque.entry(key).or_default().push(matrix);
+            }
+        }
+        // Stable far-to-near order. Intersecting transparent geometry needs a later OIT profile.
+        transparent.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut matrices = Vec::with_capacity(self.draws.len());
+        let mut batches = Vec::new();
+        for (key, instances) in opaque {
+            batches.push(Batch {
+                key,
+                start: matrices.len() as u32,
+                count: instances.len() as u32,
+            });
+            matrices.extend(instances);
+        }
+        for (_, key, matrix) in transparent {
+            batches.push(Batch {
+                key,
+                start: matrices.len() as u32,
+                count: 1,
+            });
+            matrices.push(matrix);
+        }
+        // All fallible input checks precede changes to view resources or encoder contents.
+        if view
+            .depth
+            .as_ref()
+            .is_none_or(|(_, _, size)| *size != (width, height))
+        {
+            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("render.three_d.view.depth"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Depth32Float,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            });
+            let depth_view = texture.create_view(&Default::default());
+            view.depth = Some((texture, depth_view, (width, height)));
+        }
+        if instance_bytes > view.instance_capacity {
+            view.instances = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("render.three_d.view.instances"),
+                size: instance_bytes,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+            view.instance_capacity = instance_bytes;
+        }
+        let camera_copy = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("render.three_d.camera.upload"),
+                contents: bytemuck::cast_slice(&camera.view_projection),
+                usage: wgpu::BufferUsages::COPY_SRC,
+            });
+        encoder.copy_buffer_to_buffer(&camera_copy, 0, &view.uniform, 0, 64);
+        if instance_bytes > 0 {
+            let instances_copy =
+                self.device
+                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("render.three_d.instances.upload"),
+                        contents: bytemuck::cast_slice(&matrices),
+                        usage: wgpu::BufferUsages::COPY_SRC,
+                    });
+            encoder.copy_buffer_to_buffer(
+                &instances_copy,
+                0,
+                view.instances.as_ref().unwrap(),
+                0,
+                instance_bytes,
+            );
+        }
+        let mut stats = StaticViewStats {
+            instances: matrices.len(),
+            draw_calls: batches.len(),
+            instance_bytes: view.instance_capacity,
+            depth_bytes,
+            instance_upload_bytes: instance_bytes,
+            camera_upload_bytes: 64,
+            ..Default::default()
+        };
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("render.three_d.static-base-color-preview"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target.view(),
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color {
+                        r: clear[0] * clear[3],
+                        g: clear[1] * clear[3],
+                        b: clear[2] * clear[3],
+                        a: clear[3],
+                    }),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &view.depth.as_ref().unwrap().1,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_bind_group(0, &view.bind_group, &[]);
+        if !batches.is_empty() {
+            pass.set_vertex_buffer(1, view.instances.as_ref().unwrap().slice(..));
+        }
+        for batch in batches {
+            let geometry = &self.geometries[&batch.key.geometry];
+            pass.set_pipeline(&self.pipelines[batch.key.pipeline]);
+            pass.set_bind_group(1, &self.materials[&batch.key.material].bind_group, &[]);
+            pass.set_vertex_buffer(0, geometry.vertices.slice(..));
+            pass.set_index_buffer(geometry.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(
+                0..geometry.index_count,
+                0,
+                batch.start..batch.start + batch.count,
+            );
+            stats.triangles += u64::from(geometry.index_count / 3) * u64::from(batch.count);
+        }
+        drop(pass);
+        view.stats = stats;
+        Ok(())
+    }
+}
+fn pipeline_index(blend: bool, double_sided: bool, mirror: bool) -> usize {
+    usize::from(blend) * 4 + usize::from(double_sided) * 2 + usize::from(mirror)
+}
+pub(super) fn pipelines(
+    device: &wgpu::Device,
+    view: &wgpu::BindGroupLayout,
+    material: &wgpu::BindGroupLayout,
+) -> Vec<wgpu::RenderPipeline> {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("render.three_d.static-preview.shader"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("static_preview.wgsl").into()),
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("render.three_d.static-preview.layout"),
+        bind_group_layouts: &[Some(view), Some(material)],
+        immediate_size: 0,
+    });
+    let mut result = Vec::with_capacity(8);
+    for index in 0..8 {
+        let blend = index & 4 != 0;
+        let double_sided = index & 2 != 0;
+        let mirror = index & 1 != 0;
+        let buffers = [
+            wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<Vertex>() as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4, 2 => Float32x2, 3 => Float32x2, 4 => Float32x2, 5 => Float32x2],
+            },
+            wgpu::VertexBufferLayout {
+                array_stride: 64,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &wgpu::vertex_attr_array![6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x4],
+            },
+        ];
+        let targets = [Some(wgpu::ColorTargetState {
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            blend: blend.then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+            write_mask: wgpu::ColorWrites::ALL,
+        })];
+        result.push(
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("render.three_d.static-preview.pipeline"),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_main"),
+                    compilation_options: Default::default(),
+                    buffers: &buffers,
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_main"),
+                    compilation_options: Default::default(),
+                    targets: &targets,
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    front_face: if mirror {
+                        wgpu::FrontFace::Cw
+                    } else {
+                        wgpu::FrontFace::Ccw
+                    },
+                    cull_mode: (!double_sided).then_some(wgpu::Face::Back),
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: wgpu::TextureFormat::Depth32Float,
+                    depth_write_enabled: Some(!blend),
+                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            }),
+        );
+    }
+    result
+}

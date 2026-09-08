@@ -2,10 +2,12 @@
 
 `render` 提供共享 GPU 设备、UI 绘制、图集、矩阵转换和帧调度能力。
 旧三维实验已按 [ADR-0027](../docs/adr/0027-three-d-domain-and-effects.md) 退役；
-新的三维绘制入口尚未实现，进度见[实施记录](../docs/development/three-d-implementation-progress.md)。
+新的静态三维基础颜色预览入口见 [three_d](docs/static-scene-preview.md)，完整光照、编辑器接线与
+其它阶段进度见[实施记录](../docs/development/three-d-implementation-progress.md)。
 
 - `core`：`RenderContext`、设备能力探测和 GPU 初始化。
 - `ui`：正式 `UiMeshRenderer`、二维网格、可缩放 SVG 与外部 GPU 图像合成。
+- `three_d`：规范静态资源、实例共享与多视图基础颜色预览；尚非完整 PBR。
 - `altas`：字体/图片图集与素材导出。
 - `frame_scheduler`、`surface_error`：重绘策略与 surface 错误处理。
 - `transform`：共享矩阵转换工具。
@@ -29,9 +31,10 @@ fill、stroke 和 glow coverage；默认圆角矩形仍走无纹理 analytic qua
 
 ## 依赖边界
 
-- `render` 当前直接依赖的 Cell crate 是 `cell_graphics`、`cell_core`、`math`、`eui` 和 `input`；
+- `render` 当前直接依赖的 Cell crate 是 `cell_graphics`、`cell_3d`、`cell_core`、`math`、`eui` 和 `input`；
   平台及第三方依赖以 [Cargo.toml](Cargo.toml) 为准。
 - CPU 二维 UiMesh、SVG 规范化与三角化属于 `cell_graphics`；render 消费这些数据并拥有 GPU 准备/提交。
+- CPU 三维格式、校验、解码与实例投影属于 `cell_3d`；render 只消费宿主冻结的资源快照，不读 ProjectSession 或来源文件。
 - 图标命名、包注册与来源修订属于 `cell_icons`，Widget/图集绑定属于 EUI，均不由 render 接管。
 - GPU 资源、surface 错误和绘制提交属于 render；应用业务和工程持久化不属于 render。
 - 当前 `render → eui` 是实际且被允许的依赖，不能声称渲染已完全脱离 EUI 类型。

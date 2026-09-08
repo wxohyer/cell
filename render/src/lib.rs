@@ -4,6 +4,7 @@ pub mod altas;
 pub mod core;
 pub mod frame_scheduler;
 pub mod surface_error;
+pub mod three_d;
 pub mod transform;
 pub mod ui;
 

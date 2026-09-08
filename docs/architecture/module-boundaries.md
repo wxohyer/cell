@@ -22,7 +22,7 @@
 | `eui_project` | 项目快照到 EUI 展示模型、Explorer 集成适配 | 领域语义、三编辑器页面布局、独立事务历史 |
 | `eui_control` | Control 命令到 EUI 宿主帧策略的适配与原子状态交接 | Widget、窗口循环、GPU 提交和任意 Shell |
 | `eui_winit` | EUI 桌面窗口、InputFrame、帧调度、IME 和 GPU 提交装配 | Widget 语义和应用业务状态 |
-| `render` | GPU 上下文、UI、图集和绘制流程 | 工程持久化和编辑器业务规则 |
+| `render` | GPU 上下文、UI、图集、规范三维资源预览和绘制流程 | 工程持久化和编辑器业务规则 |
 | `editor` | 可视图状态、选择、连接校验和运行时图编译 | 平台事件循环和 GPU surface |
 | `ui_editor` | UI 作者文档、稳定 Widget ID、层级、属性、绑定和编码 | Workbench 布局、平台事件循环和 GPU surface |
 | `cell_3d` | Scene/Prefab 与静态资源文档、稳定 ID、纯校验和只读实例展开 | 项目写入、编辑器、GPU、来源格式 SDK |
@@ -109,3 +109,8 @@ flowchart LR
 三维来源接入由 `scene_editor → cell_3d_tools` 调用纯转换器，并通过
 `cell_project` 正式端口暂存/准备原子候选图；`scene_editor → cell_storage` 仅复用
 OperationContext 的预算和取消权威。工具库复用 `db` 的 BlobId 和 `cell_id` 的稳定 ID，不依赖 project，也不获得项目字节存储或原生路径能力。
+
+`render → cell_3d` 消费静态资源、只读投影与安全解码，不依赖 `scene_editor`、
+`cell_project` 或具体来源 SDK。应用通过 `SceneRenderSource` 提供一次调用内冻结的授权快照；
+GPU 层验证完整资源身份及 pin，不查询实时 Head。测试专用 `render → db/cell_id` 用于规范
+Blob 与可重复身份 fixture，不授予正式绘制代码项目 I/O 能力。

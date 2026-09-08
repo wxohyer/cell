@@ -18,7 +18,8 @@
 | D2a 静态来源转换与项目接入 | 完成：`1c1f205` | 255 项原生唯一用例、50 项 Chrome；项目闭环、来源 baseline、授权读取通过 |
 | D2b 授权场景快照 | 完成：`f7f86ae` | 117 项原生、17 项 Chrome；固定版本授权读取与静态展开 |
 | D2c 生成 Prefab | 完成：`7d94c62` | 90 项原生、53 项 Chrome；身份升级、原子发布与保存重开 |
-| D2d GPU 图像合成 | 完成 | 556 项原生、4 项 Chrome；真实像素、图文顺序、延迟绑定与设备隔离 |
+| D2d GPU 图像合成 | 完成：`10d855e` | 556 项原生、4 项 Chrome；真实像素、图文顺序、延迟绑定与设备隔离 |
+| D2e 静态三维基础颜色预览 | 完成 | 112 项原生、12 项 Chrome；正式入口、预算解码、GPU 共享与多视图 |
 | D2 后续 / D3–D9 / F0–F5 | 未开始 | 阶段/依赖以实施计划为准，不预填通过 |
 
 ## 开工检查
@@ -279,3 +280,35 @@ Host 随后编码 UI、提交并呈现。Web 合法零 draw 帧不再被误报�
 - 默认预算只覆盖注册图像；调用方留存的旧目标与 resize 峰值另计。sRGB 输出经过像素验收，
   非 sRGB 输出沿用旧策略，不能外推线性混色正确性；Windows/WebGL2 未运行。
 - 本批无实际三维 GUI；正式 `render::three_d`、文件选择、场景放置/编辑和可见闭环继续 D2。
+
+## D2e 验证记录
+
+[静态基础颜色预览合同](../../render/docs/static-scene-preview.md)和
+[完整证据](evidence/three-d-d2e-2026-09-08/README.md)对应本批正式入口。
+
+- `cell_3d` 增加 Model primitive/Texture mip 安全解码；输出预算在读取/分配前检查，
+  校验长度、摘要及既有属性/索引/边界不变量，保持多块顺序与小端布局。
+- `render::three_d` 消费宿主冻结的授权资源快照；不读取 ProjectSession 或来源文件。
+  几何按固定 Model revision/primitive、纹理按固定 Texture revision 共享；浮动纹理升级
+  即使 Material revision 不变也重建绑定，缓存命中仍检查当前快照包含该资源。
+- 基础预览支持线性色因子/顶点色/sRGB 基础纹理、UV0–3/变换/采样器/mip、
+  Opaque/Mask/Blend、深度与镜像绕序。PBR 返回基础颜色预览诊断；MatCap 明确拒绝。
+- 多视图各持有相机、实例 buffer 和深度；每次编码按 encoder 顺序复制相机/实例，
+  同一 view 在一次提交中的两次编码也互不覆盖。大世界透明排序先相对化平移再加局部中心。
+- 原生 112 项唯一测试通过：cell_3d 66 + render 46；其中 5 项新增三维真实 GPU 像素，
+  既有外部图像/图集/矢量回归通过。2 项既有 lib 内 ignored GPU 测试未计为执行通过。
+- Chrome 12 项通过：与 Mac 同体的 5 项真实 BrowserWebGPU 像素 + 7 项纯 CPU 解码。
+  Mac 记录 Apple M4/Metal；浏览器未披露硬件名称，不外推具体 GPU 型号。
+- 固定 1000 实例共享 1 份 geometry/texture，提交 1 个 opaque draw；改变 Transform
+  不读取 Blob、不上传几何/纹理。每次 view 编码仍上传 64,000 字节实例矩阵和 64 字节相机，
+  不宣称空闲实例零上传或帧率达标。
+- 缺资源、错误 pin、缺 UV、三类资源预算、非法 camera/f32 溢出、跨设备与 view
+  预算失败保留旧完整资源或旧 view；真实像素验证了浮动贴图刷新、透明排序、深度、
+  sRGB 编解码、UV 变换、镜像及大原点局部深度。
+- cell_editor / Scene Workbench 的 native 与 wasm 检查通过；环境、fmt、docs、依赖政策、
+  生成图及 diff 检查通过。初次 wgpu 29 depth 字段类型错误保留在证据中，修复后通过。
+
+本批尚未接入实际编辑器三维视口；不将离屏 GPU 回读或应用编译计为 GUI 交互验收。
+下一批继续 Scene Workbench 的导入/明确目标放置、Transform/材质绑定、保存重开和真实
+视口，再由 CellEditor 组合。D2 完整退出条件仍未完成；D3 光照、完整峰值预算、设备恢复、
+Windows 实机以及其它 D/F 阶段保持待实现状态。

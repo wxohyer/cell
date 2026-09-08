@@ -78,6 +78,10 @@ pub struct ExternalImageTarget {
 }
 
 impl ExternalImageTarget {
+    pub(crate) fn belongs_to(&self, device: &Arc<wgpu::Device>) -> bool {
+        Arc::ptr_eq(&self.device, device)
+    }
+
     pub fn texture(&self) -> &wgpu::Texture {
         &self.texture
     }

@@ -74,6 +74,7 @@
       "render"
     ],
     "render": [
+      "cell_3d",
       "cell_core",
       "eui",
       "input",
@@ -121,6 +122,20 @@
     ]
   },
   "exceptions": [
+    {
+      "source": "render",
+      "destination": "cell_id",
+      "kind": "dev",
+      "target": null,
+      "reason": "Deterministic canonical 3D resource identities for native and browser GPU regressions"
+    },
+    {
+      "source": "render",
+      "destination": "db",
+      "kind": "dev",
+      "target": null,
+      "reason": "Canonical typed blob and revision fixtures for actual static 3D GPU pixel regressions; no project IO"
+    },
     {
       "source": "eui_project",
       "destination": "cell_id",

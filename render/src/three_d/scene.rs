@@ -1,0 +1,644 @@
+use super::*;
+use bytemuck::{Pod, Zeroable};
+use cell_3d::{
+    asset::*,
+    projection::{PrimitiveKey, SceneProjection, StaticDraw},
+};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+use wgpu::util::DeviceExt;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PreviewDiagnostic {
+    /// Lighting, metallic/roughness, normal, AO and emission are deferred to the PBR profile.
+    PbrBaseColorOnly(ResourceVersion),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StaticSceneStats {
+    pub draws: usize,
+    pub geometries: usize,
+    pub materials: usize,
+    pub textures: usize,
+    pub geometry_bytes: u64,
+    pub texture_bytes: u64,
+    /// This successful update only; a transform-only update uploads zero resource bytes.
+    pub geometry_upload_bytes: u64,
+    pub texture_upload_bytes: u64,
+    pub material_upload_bytes: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub(super) struct Vertex {
+    pub position: [f32; 3],
+    pub color: [f32; 4],
+    pub uv: [[f32; 2]; 4],
+}
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct MaterialUniform {
+    color: [f32; 4],
+    offset_scale: [f32; 4],
+    // rotation cos/sin, cutoff, alpha mode (0 opaque, 1 mask, 2 blend)
+    params: [f32; 4],
+    uv_set: [u32; 4],
+}
+pub(super) struct Geometry {
+    pub vertices: wgpu::Buffer,
+    pub indices: wgpu::Buffer,
+    pub index_count: u32,
+    pub uv_sets: usize,
+    pub center: [f64; 3],
+    pub bytes: u64,
+}
+pub(super) struct Texture {
+    _texture: wgpu::Texture,
+    pub view: wgpu::TextureView,
+    pub bytes: u64,
+    pub mips: u32,
+}
+pub(super) struct Material {
+    _uniform: wgpu::Buffer,
+    pub bind_group: wgpu::BindGroup,
+    pub blend: bool,
+    pub double_sided: bool,
+    pub uv_set: Option<usize>,
+    texture: Option<ResourceVersion>,
+}
+
+/// One immutable host snapshot on one device. All camera views share this resource set.
+/// Input/limit errors preserve the prior scene; GPU allocation/device errors use wgpu's scopes.
+pub struct StaticSceneRenderer {
+    pub(super) device: Arc<wgpu::Device>,
+    pub(super) queue: wgpu::Queue,
+    limits: StaticSceneLimits,
+    pub(super) view_layout: wgpu::BindGroupLayout,
+    material_layout: wgpu::BindGroupLayout,
+    pub(super) pipelines: Vec<wgpu::RenderPipeline>,
+    white: Texture,
+    pub(super) geometries: BTreeMap<PrimitiveKey, Arc<Geometry>>,
+    pub(super) materials: BTreeMap<Option<ResourceVersion>, Arc<Material>>,
+    textures: BTreeMap<ResourceVersion, Arc<Texture>>,
+    pub(super) draws: Vec<(StaticDraw, Option<ResourceVersion>)>,
+    stats: StaticSceneStats,
+    diagnostics: Vec<PreviewDiagnostic>,
+}
+impl StaticSceneRenderer {
+    pub fn new(context: &crate::RenderContext<'_>, limits: StaticSceneLimits) -> Self {
+        let device = context.shared_device();
+        let queue = context.queue().clone();
+        let view_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("render.three_d.camera.layout"),
+            entries: &[uniform_entry(0, wgpu::ShaderStages::VERTEX)],
+        });
+        let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("render.three_d.material.layout"),
+            entries: &[
+                uniform_entry(0, wgpu::ShaderStages::FRAGMENT),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let pipelines = super::view::pipelines(&device, &view_layout, &material_layout);
+        let white = upload_texture(
+            &device,
+            &queue,
+            &[DecodedTextureMip {
+                width: 1,
+                height: 1,
+                rgba8: vec![255; 4],
+            }],
+        );
+        Self {
+            device,
+            queue,
+            limits,
+            view_layout,
+            material_layout,
+            pipelines,
+            white,
+            geometries: BTreeMap::new(),
+            materials: BTreeMap::new(),
+            textures: BTreeMap::new(),
+            draws: Vec::new(),
+            stats: StaticSceneStats::default(),
+            diagnostics: Vec::new(),
+        }
+    }
+    pub fn stats(&self) -> StaticSceneStats {
+        self.stats
+    }
+    pub fn diagnostics(&self) -> &[PreviewDiagnostic] {
+        &self.diagnostics
+    }
+    pub fn limits(&self) -> StaticSceneLimits {
+        self.limits
+    }
+
+    pub fn update(
+        &mut self,
+        projection: &SceneProjection,
+        source: &dyn SceneRenderSource,
+    ) -> Result<(), StaticRenderError> {
+        if projection.draws.len() > self.limits.max_draws
+            || projection.draws.len() > u32::MAX as usize
+        {
+            return Err(StaticRenderError::Budget("draws"));
+        }
+        let mut stats = StaticSceneStats {
+            draws: projection.draws.len(),
+            ..Default::default()
+        };
+        let mut draws = Vec::with_capacity(projection.draws.len());
+        let mut geometry_keys = BTreeSet::new();
+        let mut material_keys = BTreeSet::new();
+        for draw in &projection.draws {
+            if !draw.world.is_finite() || !draw.world.determinant().is_finite() {
+                return Err(StaticRenderError::NonFinite);
+            }
+            let material = draw
+                .material
+                .as_ref()
+                .map(|r| resolve(source, r))
+                .transpose()?;
+            geometry_keys.insert(draw.geometry.clone());
+            material_keys.insert(material);
+            draws.push((draw.clone(), material));
+        }
+        if geometry_keys.len() > self.limits.max_geometries {
+            return Err(StaticRenderError::Budget("geometries"));
+        }
+        if material_keys.len() > self.limits.max_materials {
+            return Err(StaticRenderError::Budget("materials"));
+        }
+        // Complete input validation and admission before any GPU resource is allocated or uploaded.
+        let mut new_geometry = BTreeMap::new();
+        let mut decode_bytes = 0;
+        for key in &geometry_keys {
+            // Cache residency is not proof that the current authorized snapshot still contains
+            // the resource. Require its presence even when no decoding/upload is needed.
+            let model = source
+                .model(key.model)
+                .ok_or(StaticRenderError::Missing("model"))?;
+            let bytes = if let Some(old) = self.geometries.get(key) {
+                old.bytes
+            } else {
+                let primitive = model
+                    .meshes
+                    .iter()
+                    .flat_map(|m| &m.primitives)
+                    .find(|p| p.id == key.primitive)
+                    .ok_or(StaticRenderError::Missing("primitive"))?;
+                if primitive.indices.count > u32::MAX as u64 {
+                    return Err(StaticRenderError::Budget("index count"));
+                }
+                let decoded = model.decode_primitive(
+                    &key.primitive,
+                    self.limits.max_decode_bytes - decode_bytes,
+                    |b| source.block(b),
+                )?;
+                let decoded_bytes = decoded.positions.len() as u64 * 12
+                    + decoded.indices.len() as u64 * 4
+                    + decoded.normals.as_ref().map_or(0, |v| v.len() as u64 * 12)
+                    + decoded.tangents.as_ref().map_or(0, |v| v.len() as u64 * 16)
+                    + decoded.colors.as_ref().map_or(0, |v| v.len() as u64 * 16)
+                    + decoded
+                        .texcoords
+                        .iter()
+                        .map(|v| v.len() as u64 * 8)
+                        .sum::<u64>();
+                add_bytes(
+                    &mut decode_bytes,
+                    decoded_bytes,
+                    self.limits.max_decode_bytes,
+                    "CPU decoded resources",
+                )?;
+                let bytes = (decoded.positions.len() as u64)
+                    .checked_mul(std::mem::size_of::<Vertex>() as u64)
+                    .and_then(|v| v.checked_add(decoded.indices.len() as u64 * 4))
+                    .ok_or(StaticRenderError::Budget("geometry bytes"))?;
+                let center = std::array::from_fn(|i| {
+                    primitive.bounds.min[i] * 0.5 + primitive.bounds.max[i] * 0.5
+                });
+                if !center.iter().all(|v| v.is_finite()) {
+                    return Err(StaticRenderError::NonFinite);
+                }
+                new_geometry.insert(key.clone(), (decoded, center, bytes));
+                bytes
+            };
+            if bytes > self.device.limits().max_buffer_size {
+                return Err(StaticRenderError::Budget("device geometry buffer"));
+            }
+            add_bytes(
+                &mut stats.geometry_bytes,
+                bytes,
+                self.limits.max_geometry_bytes,
+                "geometry bytes",
+            )?;
+        }
+        let mut new_materials = BTreeMap::new();
+        let mut texture_keys = BTreeSet::new();
+        let mut diagnostics = Vec::new();
+        for key in &material_keys {
+            // A fixed material revision may contain a floating texture reference. Resolve it in
+            // every new host snapshot before deciding whether its GPU binding can be reused.
+            let document = key
+                .map(|v| {
+                    source
+                        .material(v)
+                        .ok_or(StaticRenderError::Missing("material"))
+                })
+                .transpose()?;
+            let cpu = CpuMaterial::new(*key, document, source)?;
+            if let Some(texture) = cpu.texture {
+                texture_keys.insert(texture);
+            }
+            if let Some(diagnostic) = &cpu.diagnostic {
+                diagnostics.push(diagnostic.clone());
+            }
+            new_materials.insert(*key, cpu);
+        }
+        if texture_keys.len() > self.limits.max_textures {
+            return Err(StaticRenderError::Budget("textures"));
+        }
+        let mut new_textures = BTreeMap::new();
+        for key in &texture_keys {
+            let texture = source
+                .texture(*key)
+                .ok_or(StaticRenderError::Missing("texture"))?;
+            let bytes = if let Some(old) = self.textures.get(key) {
+                old.bytes
+            } else {
+                let mips = texture
+                    .decode_mips(self.limits.max_decode_bytes - decode_bytes, |b| {
+                        source.block(b)
+                    })?;
+                if mips[0].width > self.device.limits().max_texture_dimension_2d
+                    || mips[0].height > self.device.limits().max_texture_dimension_2d
+                {
+                    return Err(StaticRenderError::Budget("device texture dimensions"));
+                }
+                let bytes = mips.iter().map(|m| m.rgba8.len() as u64).sum();
+                add_bytes(
+                    &mut decode_bytes,
+                    bytes,
+                    self.limits.max_decode_bytes,
+                    "CPU decoded resources",
+                )?;
+                new_textures.insert(*key, mips);
+                bytes
+            };
+            add_bytes(
+                &mut stats.texture_bytes,
+                bytes,
+                self.limits.max_texture_bytes,
+                "texture bytes",
+            )?;
+        }
+        for (draw, key) in &draws {
+            let uv_set = if let Some(old) = self.materials.get(key) {
+                old.uv_set
+            } else {
+                new_materials[key].uv_set
+            };
+            let uv_sets = if let Some(old) = self.geometries.get(&draw.geometry) {
+                old.uv_sets
+            } else {
+                new_geometry[&draw.geometry].0.texcoords.len()
+            };
+            if uv_set.is_some_and(|uv| uv >= uv_sets) {
+                return Err(StaticRenderError::Missing("material UV set in primitive"));
+            }
+        }
+        let mut geometries = BTreeMap::new();
+        for key in geometry_keys {
+            let geometry = if let Some(old) = self.geometries.get(&key) {
+                Arc::clone(old)
+            } else {
+                let (decoded, center, bytes) = new_geometry.remove(&key).unwrap();
+                stats.geometry_upload_bytes += bytes;
+                Arc::new(upload_geometry(&self.device, decoded, center, bytes))
+            };
+            geometries.insert(key, geometry);
+        }
+        let mut textures = BTreeMap::new();
+        for key in texture_keys {
+            let texture = if let Some(old) = self.textures.get(&key) {
+                Arc::clone(old)
+            } else {
+                let texture = upload_texture(
+                    &self.device,
+                    &self.queue,
+                    &new_textures.remove(&key).unwrap(),
+                );
+                stats.texture_upload_bytes += texture.bytes;
+                Arc::new(texture)
+            };
+            textures.insert(key, texture);
+        }
+        let mut materials = BTreeMap::new();
+        for key in material_keys {
+            let cpu = new_materials.remove(&key).unwrap();
+            let material = if let Some(old) = self
+                .materials
+                .get(&key)
+                .filter(|old| old.texture == cpu.texture)
+            {
+                Arc::clone(old)
+            } else {
+                let texture = cpu
+                    .texture
+                    .map(|key| textures[&key].as_ref())
+                    .unwrap_or(&self.white);
+                stats.material_upload_bytes += std::mem::size_of::<MaterialUniform>() as u64;
+                Arc::new(cpu.upload(&self.device, &self.material_layout, texture))
+            };
+            materials.insert(key, material);
+        }
+        stats.geometries = geometries.len();
+        stats.materials = materials.len();
+        stats.textures = textures.len();
+        self.geometries = geometries;
+        self.materials = materials;
+        self.textures = textures;
+        self.draws = draws;
+        self.stats = stats;
+        self.diagnostics = diagnostics;
+        Ok(())
+    }
+}
+
+struct CpuMaterial {
+    uniform: MaterialUniform,
+    sampler: Option<Sampler>,
+    texture: Option<ResourceVersion>,
+    blend: bool,
+    double_sided: bool,
+    uv_set: Option<usize>,
+    diagnostic: Option<PreviewDiagnostic>,
+}
+impl CpuMaterial {
+    fn new(
+        version: Option<ResourceVersion>,
+        document: Option<&MaterialAsset>,
+        source: &dyn SceneRenderSource,
+    ) -> Result<Self, StaticRenderError> {
+        let mut result = Self {
+            uniform: MaterialUniform {
+                color: [1.; 4],
+                offset_scale: [0., 0., 1., 1.],
+                params: [1., 0., 0., 0.],
+                uv_set: [0; 4],
+            },
+            sampler: None,
+            texture: None,
+            blend: false,
+            double_sided: false,
+            uv_set: None,
+            diagnostic: None,
+        };
+        let Some(document) = document else {
+            return Ok(result);
+        };
+        document.validate()?;
+        let color = match document.model {
+            MaterialModel::Pbr { base_color, .. } => {
+                result.diagnostic = Some(PreviewDiagnostic::PbrBaseColorOnly(version.unwrap()));
+                base_color
+            }
+            MaterialModel::Unlit { color } => color,
+            MaterialModel::MatCap { .. } => {
+                return Err(StaticRenderError::Unsupported(
+                    "MatCap requires the D3 shading profile",
+                ));
+            }
+        };
+        result.uniform.color = color.map(|v| v as f32);
+        result.double_sided = document.double_sided;
+        match document.alpha {
+            AlphaMode::Opaque => {}
+            AlphaMode::Mask { cutoff } => {
+                result.uniform.params[2] = cutoff as f32;
+                result.uniform.params[3] = 1.;
+            }
+            AlphaMode::Blend => {
+                result.uniform.params[3] = 2.;
+                result.blend = true;
+            }
+        }
+        if let Some(binding) = document
+            .textures
+            .iter()
+            .find(|t| t.usage == TextureUsage::BaseColor)
+        {
+            result.texture = Some(resolve(source, &binding.texture)?);
+            result.sampler = Some(binding.sampler);
+            result.uv_set = Some(binding.uv_set as usize);
+            result.uniform.uv_set[0] = binding.uv_set as u32;
+            result.uniform.offset_scale = [
+                binding.transform.offset[0] as f32,
+                binding.transform.offset[1] as f32,
+                binding.transform.scale[0] as f32,
+                binding.transform.scale[1] as f32,
+            ];
+            result.uniform.params[0] = binding.transform.rotation.cos() as f32;
+            result.uniform.params[1] = binding.transform.rotation.sin() as f32;
+        }
+        if !result
+            .uniform
+            .offset_scale
+            .iter()
+            .chain(result.uniform.color.iter())
+            .chain(result.uniform.params.iter())
+            .all(|v| v.is_finite())
+        {
+            return Err(StaticRenderError::NonFinite);
+        }
+        Ok(result)
+    }
+    fn upload(
+        self,
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        texture: &Texture,
+    ) -> Material {
+        let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("render.three_d.material"),
+            contents: bytemuck::bytes_of(&self.uniform),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let sampler = self.sampler.unwrap_or(Sampler {
+            wrap_u: WrapMode::Repeat,
+            wrap_v: WrapMode::Repeat,
+            min: FilterMode::Linear,
+            mag: FilterMode::Linear,
+            mip: None,
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("render.three_d.material.sampler"),
+            address_mode_u: wrap(sampler.wrap_u),
+            address_mode_v: wrap(sampler.wrap_v),
+            min_filter: filter(sampler.min),
+            mag_filter: filter(sampler.mag),
+            mipmap_filter: match sampler.mip {
+                Some(FilterMode::Linear) => wgpu::MipmapFilterMode::Linear,
+                _ => wgpu::MipmapFilterMode::Nearest,
+            },
+            lod_max_clamp: if sampler.mip.is_some() {
+                (texture.mips - 1) as f32
+            } else {
+                0.
+            },
+            ..Default::default()
+        });
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("render.three_d.material.bind-group"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&texture.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+            ],
+        });
+        Material {
+            _uniform: uniform,
+            bind_group,
+            blend: self.blend,
+            double_sided: self.double_sided,
+            uv_set: self.uv_set,
+            texture: self.texture,
+        }
+    }
+}
+fn wrap(mode: WrapMode) -> wgpu::AddressMode {
+    match mode {
+        WrapMode::Repeat => wgpu::AddressMode::Repeat,
+        WrapMode::ClampToEdge => wgpu::AddressMode::ClampToEdge,
+        WrapMode::MirroredRepeat => wgpu::AddressMode::MirrorRepeat,
+    }
+}
+fn filter(mode: FilterMode) -> wgpu::FilterMode {
+    match mode {
+        FilterMode::Nearest => wgpu::FilterMode::Nearest,
+        FilterMode::Linear => wgpu::FilterMode::Linear,
+    }
+}
+fn uniform_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: wgpu::BufferSize::new(64),
+        },
+        count: None,
+    }
+}
+fn upload_geometry(
+    device: &wgpu::Device,
+    decoded: DecodedPrimitive,
+    center: [f64; 3],
+    bytes: u64,
+) -> Geometry {
+    let vertices: Vec<_> = decoded
+        .positions
+        .iter()
+        .enumerate()
+        .map(|(i, &position)| Vertex {
+            position,
+            color: decoded.colors.as_ref().map_or([1.; 4], |colors| colors[i]),
+            uv: std::array::from_fn(|set| decoded.texcoords.get(set).map_or([0.; 2], |uv| uv[i])),
+        })
+        .collect();
+    Geometry {
+        vertices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("render.three_d.geometry.vertices"),
+            contents: bytemuck::cast_slice(&vertices),
+            usage: wgpu::BufferUsages::VERTEX,
+        }),
+        indices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("render.three_d.geometry.indices"),
+            contents: bytemuck::cast_slice(&decoded.indices),
+            usage: wgpu::BufferUsages::INDEX,
+        }),
+        index_count: decoded.indices.len() as u32,
+        uv_sets: decoded.texcoords.len(),
+        center,
+        bytes,
+    }
+}
+fn upload_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    mips: &[DecodedTextureMip],
+) -> Texture {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("render.three_d.texture.srgb"),
+        size: wgpu::Extent3d {
+            width: mips[0].width,
+            height: mips[0].height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: mips.len() as u32,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    for (level, mip) in mips.iter().enumerate() {
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: level as u32,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &mip.rgba8,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(mip.width * 4),
+                rows_per_image: Some(mip.height),
+            },
+            wgpu::Extent3d {
+                width: mip.width,
+                height: mip.height,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+    let view = texture.create_view(&Default::default());
+    Texture {
+        _texture: texture,
+        view,
+        bytes: mips.iter().map(|m| m.rgba8.len() as u64).sum(),
+        mips: mips.len() as u32,
+    }
+}

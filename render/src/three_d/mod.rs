@@ -1,0 +1,101 @@
+//! Static, revision-keyed geometry and base-color preview. No project or source-file IO.
+//!
+//! This D2 profile previews PBR base color, vertex color and base-color texture only. It is not
+//! PBR lighting. MatCap is rejected until its actual rendering profile is available. Each view
+//! owns its camera/depth/instances; geometry and textures are shared by all views of this scene.
+mod scene;
+mod view;
+
+pub use scene::{PreviewDiagnostic, StaticSceneRenderer, StaticSceneStats};
+pub use view::{StaticCamera, StaticSceneView, StaticViewLimits, StaticViewStats};
+
+use cell_3d::{
+    asset::{AssetRef, DataBlock, MaterialAsset, ModelAsset, TextureAsset},
+    projection::ResourceVersion,
+};
+
+/// A host supplies one authorized, immutable snapshot. A version must always identify the same
+/// document and bytes. References are resolved within that snapshot, never against live heads.
+pub trait SceneRenderSource {
+    fn resolve(&self, reference: &AssetRef) -> Option<ResourceVersion>;
+    fn model(&self, version: ResourceVersion) -> Option<&ModelAsset>;
+    fn material(&self, version: ResourceVersion) -> Option<&MaterialAsset>;
+    fn texture(&self, version: ResourceVersion) -> Option<&TextureAsset>;
+    fn block(&self, block: &DataBlock) -> Option<&[u8]>;
+}
+
+/// Logical live resource limits. Transactional replacement can temporarily retain both old and
+/// new snapshots. Driver staging/in-flight allocations and CPU decode scratch are not included.
+#[derive(Clone, Copy, Debug)]
+pub struct StaticSceneLimits {
+    pub max_draws: usize,
+    pub max_geometries: usize,
+    pub max_materials: usize,
+    pub max_textures: usize,
+    pub max_geometry_bytes: u64,
+    pub max_texture_bytes: u64,
+    pub max_decode_bytes: u64,
+}
+impl Default for StaticSceneLimits {
+    fn default() -> Self {
+        Self {
+            max_draws: 200_000,
+            max_geometries: 16_384,
+            max_materials: 16_384,
+            max_textures: 4096,
+            max_geometry_bytes: 256 * 1024 * 1024,
+            max_texture_bytes: 128 * 1024 * 1024,
+            max_decode_bytes: 128 * 1024 * 1024,
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum StaticRenderError {
+    #[error("invalid canonical resource: {0}")]
+    Asset(#[from] cell_3d::asset::AssetError),
+    #[error("missing or mismatched snapshot resource: {0}")]
+    Missing(&'static str),
+    #[error("static rendering budget exceeded: {0}")]
+    Budget(&'static str),
+    #[error("unsupported preview feature: {0}")]
+    Unsupported(&'static str),
+    #[error("invalid or overflowing camera, transform or material value")]
+    NonFinite,
+    #[error("view or target belongs to a different shared device ownership domain")]
+    WrongDevice,
+    #[error("preview target must use Rgba8UnormSrgb")]
+    TargetFormat,
+}
+
+fn add_bytes(
+    total: &mut u64,
+    bytes: u64,
+    max: u64,
+    label: &'static str,
+) -> Result<(), StaticRenderError> {
+    *total = total
+        .checked_add(bytes)
+        .ok_or(StaticRenderError::Budget(label))?;
+    if *total > max {
+        return Err(StaticRenderError::Budget(label));
+    }
+    Ok(())
+}
+
+fn resolve(
+    source: &dyn SceneRenderSource,
+    reference: &AssetRef,
+) -> Result<ResourceVersion, StaticRenderError> {
+    let version = source
+        .resolve(reference)
+        .ok_or(StaticRenderError::Missing("reference"))?;
+    if version.asset != reference.asset
+        || reference
+            .revision
+            .is_some_and(|pin| pin != version.revision)
+    {
+        return Err(StaticRenderError::Missing("reference identity or pin"));
+    }
+    Ok(version)
+}

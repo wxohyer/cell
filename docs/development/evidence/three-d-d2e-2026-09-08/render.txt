@@ -1,0 +1,86 @@
+   Compiling render v0.1.0 (/Volumes/App/Cell/render)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 19.11s
+     Running unittests src/lib.rs (target/debug/deps/render-c7509ca0641088ed)
+
+running 36 tests
+test altas::atlas::tests::rect_allocator_splits_every_intersecting_free_rectangle ... ok
+test altas::atlas::tests::rect_allocator_simple ... ok
+test altas::sdf::tests::supersampling_blends_step_edges ... ok
+test frame_scheduler::tests::all_pause_reasons_must_clear_before_resuming ... ok
+test frame_scheduler::tests::deadline_keeps_fixed_cadence_after_small_wakeup_delay ... ok
+test frame_scheduler::tests::deadline_skips_missed_intervals_without_spinning ... ok
+test frame_scheduler::tests::dirty_policy_sleeps_after_transient_work_finishes ... ok
+test frame_scheduler::tests::event_driven_mode_waits_until_continuous_work_resumes ... ok
+test frame_scheduler::tests::fixed_policy_drives_frames_without_widget_animation ... ok
+test frame_scheduler::tests::frame_clock_is_monotonic ... ok
+test frame_scheduler::tests::max_policy_polls_only_while_focused ... ok
+test frame_scheduler::tests::occluded_window_waits_without_a_frame_deadline ... ok
+test frame_scheduler::tests::unfocused_window_remains_active_at_a_lower_rate ... ok
+test surface_error::tests::recoverable_surface_failures_have_distinct_actions ... ok
+test ui::external_image::tests::limits_allow_explicit_zero_and_use_the_enabled_device_dimension_ceiling ... ok
+test ui::external_image::tests::dimensions_formats_and_overflow_are_checked_before_allocation ... ok
+test ui::external_image::tests::replacement_removes_old_capacity_before_admitting_new_capacity ... ok
+test ui::grid::tests::grid_density_is_stable_across_device_scale_factors ... ok
+test ui::grid::tests::grid_state_keeps_default_style_until_overridden ... ok
+test ui::grid::tests::major_grid_interval_is_configurable ... ok
+test ui::mesh_renderer::tests::authored_srgb_vertex_colors_are_linearized_once_for_the_gpu ... ok
+test ui::mesh_renderer::tests::dynamic_buffer_capacity_grows_geometrically ... ok
+test ui::mesh_renderer::tests::interleaved_geometry_and_text_compile_to_one_ordered_index_stream ... ok
+test ui::mesh_renderer::tests::screen_uniform_and_non_srgb_clear_color_match_web_surface_contract ... ok
+test ui::mesh_renderer::tests::ui_stats_follow_the_actual_debug_draw_plan ... ok
+test ui::vector::tests::gradient_pixels_match_raster_and_reuse_geometry ... ignored, requires a native GPU adapter; run with --ignored
+test ui::vector::tests::vector_offscreen_msaa_color_cache_and_limits ... ignored, requires a native GPU adapter; run with --ignored
+test ui::vector::tests::compact_layout_and_geometry_validation_bound_uploads ... ok
+test altas::sdf::tests::corner_effects_fade_before_edges ... ok
+test altas::gradient::tests::soft_line_is_brighter_in_center ... ok
+test altas::gradient::tests::ui_gradients_have_visible_pixels ... ok
+test altas::atlas::tests::atlas_insert_and_save_png ... ok
+test altas::sdf::tests::circle_stroke_has_hollow_center ... ok
+test altas::sdf::tests::sdf_ui_assets_have_visible_content ... ok
+test altas::ui_assets::tests::cpu_atlas_builder_places_assets ... ok
+test altas::sdf::tests::sdf_circle_fill_has_partial_edge_alpha ... ok
+
+test result: ok. 34 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.27s
+
+     Running tests/external_image_composition.rs (target/debug/deps/external_image_composition-5382e1be85853d36)
+
+running 4 tests
+test glyphs_before_external_images_are_covered_and_glyphs_after_remain_visible_native ... ok
+test late_registration_composes_premultiplied_color_tint_clip_and_painter_order_native ... ok
+test resize_rebind_and_unregister_update_pixels_without_uploading_retained_mesh_native ... ok
+test rejected_budget_and_wrong_device_replacements_leave_registered_pixels_alive_native ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.41s
+
+     Running tests/shared_ui_atlas.rs (target/debug/deps/shared_ui_atlas-f5c571c1bcf0fb7e)
+
+running 1 test
+test two_gpu_renderers_receive_shared_font_and_image_updates ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.99s
+
+     Running tests/static_scene_gpu.rs (target/debug/deps/static_scene_gpu-32d02e7e9e3b9cef)
+
+running 5 tests
+test shared_instances_transform_updates_and_floating_texture_revision_have_real_pixels_native ... ok
+test independent_views_and_repeated_view_encoding_keep_camera_and_depth_in_encoder_order_native ... ok
+test linear_texture_alpha_depth_sort_and_mirror_contracts_match_pixels_native ... ok
+test rejected_view_inputs_preserve_prior_stats_and_target_pixels_native ... ok
+test failed_missing_pin_uv_and_budget_updates_preserve_the_accepted_scene_native ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+     Running tests/vector_composition.rs (target/debug/deps/vector_composition-534988bba01b6ec9)
+
+running 2 tests
+test transparent_raster_edges_filter_premultiplied_and_apply_tint_alpha_once ... ok
+test vector_composition_preserves_alpha_order_and_reuses_geometry ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.38s
+
+   Doc-tests render
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

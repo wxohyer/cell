@@ -13,6 +13,8 @@ Revision、事务与恢复边界执行；本 crate 不提供第二个项目写�
 本 crate 不依赖 ProjectSession、编辑器、UI、窗口、GPU 或具体来源格式 SDK。
 
 `asset` 提供 Model/Material/Texture 的静态 v1 描述、typed Blob 与纯校验，
+`ModelAsset::decode_primitive` / `TextureAsset::decode_mips` 在输出预算内检查元数据、
+Blob 长度/摘要和现有内容不变量，再按小端顺序解码；不会直接将任意字节转成 GPU 顶点。
 `provenance` 提供 SourceMap/ImportReport 和有界记录编解码。正式字段、坐标、字节布局
 和预算见[静态资源格式 v1](docs/asset-format-v1.md)。
 

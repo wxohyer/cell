@@ -1,0 +1,259 @@
+//! Canonical static 3D resources. No I/O, project mutation or GPU objects.
+mod blob;
+mod material;
+mod model;
+mod texture;
+
+pub use blob::*;
+pub use material::*;
+pub use model::*;
+pub use texture::*;
+
+use db::{AssetId, AssetKind, AssetRevisionId, BlobReference};
+use serde::{Deserialize, Serialize};
+
+pub const MAX_DESCRIPTOR_BYTES: usize = 1024 * 1024;
+pub const MAX_ITEMS: usize = 16_384;
+pub const MAX_BLOB_BYTES: u64 = 4 * 1024 * 1024;
+
+#[derive(Debug, thiserror::Error)]
+pub enum AssetError {
+    #[error("unsupported Cell 3D schema or profile")]
+    Unsupported,
+    #[error("invalid Cell 3D resource: {0}")]
+    Invalid(&'static str),
+    #[error("Cell 3D validation budget exceeded")]
+    Budget,
+    #[error("invalid Cell 3D JSON: {0}")]
+    Json(#[from] serde_json::Error),
+}
+pub type AssetResult<T> = Result<T, AssetError>;
+
+/// Stable source-assigned or generated identity, never an array position.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(transparent)]
+pub struct LocalId(String);
+impl LocalId {
+    pub fn new(value: impl Into<String>) -> AssetResult<Self> {
+        let value = value.into();
+        if !text_valid(&value, 128) {
+            return Err(AssetError::Invalid("local identity"));
+        }
+        Ok(Self(value))
+    }
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+impl<'de> Deserialize<'de> for LocalId {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Self::new(String::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AssetRef {
+    pub asset: AssetId,
+    pub revision: Option<AssetRevisionId>,
+}
+
+/// Strict v1 envelope. Future semantics require a schema revision, never silent defaults.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AssetDocument {
+    pub schema_id: String,
+    pub schema_version: u32,
+    pub data: AssetData,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    content = "value",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+pub enum AssetData {
+    Model(ModelAsset),
+    Material(MaterialAsset),
+    Texture(TextureAsset),
+}
+
+impl AssetDocument {
+    pub fn new(data: AssetData) -> Self {
+        Self {
+            schema_id: data.schema().into(),
+            schema_version: 1,
+            data,
+        }
+    }
+    pub fn decode(bytes: &[u8]) -> AssetResult<Self> {
+        if bytes.len() > MAX_DESCRIPTOR_BYTES {
+            return Err(AssetError::Budget);
+        }
+        let document: Self = serde_json::from_slice(bytes)?;
+        document.validate()?;
+        Ok(document)
+    }
+    pub fn encode(&self) -> AssetResult<Vec<u8>> {
+        self.validate()?;
+        let bytes = serde_json::to_vec(self)?;
+        if bytes.len() > MAX_DESCRIPTOR_BYTES {
+            return Err(AssetError::Budget);
+        }
+        Ok(bytes)
+    }
+    pub fn kind(&self) -> AssetKind {
+        match self.data {
+            AssetData::Model(_) => AssetKind::Model,
+            AssetData::Material(_) => AssetKind::Material,
+            AssetData::Texture(_) => AssetKind::Texture,
+        }
+    }
+    pub fn validate(&self) -> AssetResult<()> {
+        if self.schema_version != 1 || self.schema_id != self.data.schema() {
+            return Err(AssetError::Unsupported);
+        }
+        match &self.data {
+            AssetData::Model(v) => v.validate(),
+            AssetData::Material(v) => v.validate(),
+            AssetData::Texture(v) => v.validate(),
+        }
+    }
+    pub fn blobs(&self) -> &[DataBlock] {
+        match &self.data {
+            AssetData::Model(v) => &v.blocks,
+            AssetData::Texture(v) => &v.blocks,
+            AssetData::Material(_) => &[],
+        }
+    }
+    /// Match exactly the Revision's auxiliary roles (the primary `content` is excluded).
+    pub fn validate_blob_manifest(&self, blobs: &[BlobReference]) -> AssetResult<()> {
+        self.validate()?;
+        if blobs.len() != self.blobs().len() {
+            return Err(AssetError::Invalid("blob manifest cardinality"));
+        }
+        let actual: std::collections::BTreeMap<_, _> = blobs
+            .iter()
+            .map(|b| (b.role.as_str(), (b.blob, b.len)))
+            .collect();
+        if actual.len() != blobs.len() {
+            return Err(AssetError::Invalid("duplicate manifest role"));
+        }
+        for block in self.blobs() {
+            if actual.get(block.role.as_str()) != Some(&(block.blob, block.len)) {
+                return Err(AssetError::Invalid("blob manifest mismatch"));
+            }
+        }
+        Ok(())
+    }
+    /// Validate every span referencing this role; the caller reads one bounded block at a time.
+    pub fn validate_blob(&self, role: &str, bytes: &[u8]) -> AssetResult<()> {
+        self.validate()?;
+        let block = self
+            .blobs()
+            .iter()
+            .find(|b| b.role == role)
+            .ok_or(AssetError::Invalid("unknown blob role"))?;
+        if bytes.len() as u64 != block.len || db::BlobId::for_bytes(bytes) != block.blob {
+            return Err(AssetError::Invalid("blob length or digest"));
+        }
+        if let AssetData::Model(model) = &self.data {
+            model.validate_blob(role, bytes)?;
+        }
+        Ok(())
+    }
+    pub fn references(&self) -> Vec<(AssetRef, AssetKind)> {
+        match &self.data {
+            AssetData::Model(v) => v
+                .material_slots
+                .iter()
+                .filter_map(|s| s.material.map(|a| (a, AssetKind::Material)))
+                .collect(),
+            AssetData::Material(v) => v
+                .textures
+                .iter()
+                .map(|b| (b.texture, AssetKind::Texture))
+                .collect(),
+            AssetData::Texture(_) => Vec::new(),
+        }
+    }
+    /// Slots are stable local IDs in the material slots or texture bindings, never array offsets.
+    pub fn bind(&mut self, slot: &str, reference: AssetRef) -> AssetResult<()> {
+        match &mut self.data {
+            AssetData::Model(v) => {
+                let target = v
+                    .material_slots
+                    .iter_mut()
+                    .find(|s| s.id.as_str() == slot)
+                    .ok_or(AssetError::Invalid("unknown material slot"))?;
+                target.material = Some(reference);
+            }
+            AssetData::Material(v) => {
+                let target = v
+                    .textures
+                    .iter_mut()
+                    .find(|s| s.id.as_str() == slot)
+                    .ok_or(AssetError::Invalid("unknown texture binding"))?;
+                target.texture = reference;
+            }
+            AssetData::Texture(_) => {
+                return Err(AssetError::Invalid("texture has no asset binding"));
+            }
+        }
+        Ok(())
+    }
+    pub fn remap_assets(
+        &mut self,
+        assets: &std::collections::BTreeMap<AssetId, AssetId>,
+    ) -> AssetResult<()> {
+        let remap = |reference: &mut AssetRef| -> AssetResult<()> {
+            if let Some(destination) = assets.get(&reference.asset) {
+                // The copy plan does not supply a revision identity mapping.
+                if reference.revision.is_some() {
+                    return Err(AssetError::Invalid("pinned copy requires revision mapping"));
+                }
+                reference.asset = *destination;
+            }
+            Ok(())
+        };
+        match &mut self.data {
+            AssetData::Model(v) => {
+                for slot in &mut v.material_slots {
+                    if let Some(r) = &mut slot.material {
+                        remap(r)?;
+                    }
+                }
+            }
+            AssetData::Material(v) => {
+                for binding in &mut v.textures {
+                    remap(&mut binding.texture)?;
+                }
+            }
+            AssetData::Texture(_) => {}
+        }
+        Ok(())
+    }
+}
+impl AssetData {
+    fn schema(&self) -> &'static str {
+        match self {
+            Self::Model(_) => "cell.model",
+            Self::Material(_) => "cell.material",
+            Self::Texture(_) => "cell.texture",
+        }
+    }
+}
+pub(crate) fn text_valid(value: &str, limit: usize) -> bool {
+    !value.trim().is_empty() && value.len() <= limit && !value.chars().any(char::is_control)
+}
+pub(crate) fn require(condition: bool, why: &'static str) -> AssetResult<()> {
+    if condition {
+        Ok(())
+    } else {
+        Err(AssetError::Invalid(why))
+    }
+}
+pub(crate) fn finite(values: &[f64]) -> bool {
+    values.iter().all(|v| v.is_finite())
+}

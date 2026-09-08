@@ -145,7 +145,7 @@ pub(crate) fn prepare_commit_working_copy<G: IdGenerator>(
     if let Some(revision) = state.catalog.current_revision(asset) {
         require_content_only_revision(revision)?;
     }
-    adapter.validate_commit(&before.bytes)?;
+    adapter.validate_content_only_commit(&state.catalog.assets[&asset].kind, &before.bytes)?;
     if !before.dirty {
         return Err(invalid("working copy is already clean"));
     }
@@ -1003,6 +1003,15 @@ pub(crate) fn next_copy_path(
     Err(invalid("could not allocate a duplicate asset name"))
 }
 
+pub(crate) fn import_requires_adapter(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(_, extension)| {
+        matches!(
+            extension.to_ascii_lowercase().as_str(),
+            "cellmodel" | "cellmaterial" | "celltexture"
+        )
+    })
+}
+
 pub(crate) fn imported_kind(name: &str) -> db::AssetKind {
     match name
         .rsplit_once('.')
@@ -1012,9 +1021,9 @@ pub(crate) fn imported_kind(name: &str) -> db::AssetKind {
         Some("blueprint") => db::AssetKind::Blueprint,
         Some("scene") => db::AssetKind::Scene,
         Some("prefab") => db::AssetKind::Prefab,
-        Some("material") => db::AssetKind::Material,
-        Some("png" | "jpg" | "jpeg" | "tga" | "hdr") => db::AssetKind::Texture,
-        Some("gltf" | "glb" | "fbx") => db::AssetKind::Model,
+        Some("material" | "cellmaterial") => db::AssetKind::Material,
+        Some("png" | "jpg" | "jpeg" | "tga" | "hdr" | "celltexture") => db::AssetKind::Texture,
+        Some("gltf" | "glb" | "fbx" | "cellmodel") => db::AssetKind::Model,
         Some("anim" | "animation") => db::AssetKind::Animation,
         Some("wav" | "mp3" | "ogg") => db::AssetKind::Audio,
         _ => db::AssetKind::Binary,

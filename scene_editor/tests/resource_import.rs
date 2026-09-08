@@ -1,0 +1,849 @@
+#![cfg(not(target_arch = "wasm32"))]
+
+use std::{collections::BTreeMap, sync::Arc};
+
+use cell_3d::asset::*;
+use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+use cell_permission::{Effect, PolicyRule, PrincipalContext, SubjectSelector};
+use cell_project::{
+    CandidateAssetKey, ImportAssetTarget, ImportBudget, ImportCandidateAsset, ImportCandidateBlob,
+    ImportCandidateGraph, ImportRun, PreparedProjectCommand, ProjectAccessMode, ProjectCommand,
+    ProjectCommandRequest, ProjectCommandStatus, ProjectDomainAdapter, ProjectDomainAssetReference,
+    ProjectEntryRef, ProjectErrorCode, ProjectResourceSession, ProjectResourceState, SealedImport,
+    StagedBlob,
+};
+use cell_storage::{MemoryStorage, OperationContext, Storage, VirtualPath};
+use db::{AssetId, AssetKind, AssetPath, BlobId, HistoryLimits, ResourceCatalog};
+use scene_editor::ThreeDResourceAdapter;
+
+type Session = ProjectResourceSession<MemoryStorage, SequenceIdGenerator>;
+
+fn key(value: &str) -> CandidateAssetKey {
+    CandidateAssetKey::new(value).unwrap()
+}
+
+fn local(value: &str) -> LocalId {
+    LocalId::new(value).unwrap()
+}
+
+fn path(value: &str) -> VirtualPath {
+    value.parse().unwrap()
+}
+
+fn object_path(blob: BlobId) -> VirtualPath {
+    let hex = blob.hex();
+    path(&format!("project://.cell/objects/{}/{hex}", &hex[..2]))
+}
+
+fn triangle() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for value in [
+        0_f32, 0., 0., 1., 0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 1.,
+    ] {
+        bytes.extend(value.to_le_bytes());
+    }
+    for index in [0_u32, 1, 2] {
+        bytes.extend(index.to_le_bytes());
+    }
+    bytes
+}
+
+fn block(role: &str, blob: &StagedBlob) -> DataBlock {
+    DataBlock {
+        role: role.into(),
+        blob: blob.blob_id(),
+        len: blob.len(),
+    }
+}
+
+fn stream(format: ElementFormat, offset: u64, stride: u32) -> TypedStream {
+    TypedStream {
+        format,
+        count: 3,
+        stride,
+        chunks: vec![BlobSpan {
+            role: "mesh/0".into(),
+            offset,
+            len: u64::from(stride) * 3,
+        }],
+    }
+}
+
+fn model(blob: &StagedBlob) -> AssetDocument {
+    AssetDocument::new(AssetData::Model(ModelAsset {
+        coordinates: CoordinateSystem::RightHandedYUpMeters,
+        blocks: vec![block("mesh/0", blob)],
+        nodes: vec![ModelNode {
+            id: local("node/root"),
+            name: "Triangle".into(),
+            parent: None,
+            transform: Transform::default(),
+            mesh: Some(local("mesh/main")),
+        }],
+        meshes: vec![ModelMesh {
+            id: local("mesh/main"),
+            primitives: vec![MeshPrimitive {
+                id: local("primitive/0"),
+                positions: stream(ElementFormat::F32x3, 0, 12),
+                normals: None,
+                tangents: None,
+                texcoords: vec![stream(ElementFormat::F32x2, 36, 8)],
+                colors: None,
+                indices: stream(ElementFormat::U32, 60, 4),
+                material_slot: Some(local("surface")),
+                bounds: Bounds {
+                    min: [0., 0., 0.],
+                    max: [1., 1., 0.],
+                },
+            }],
+        }],
+        material_slots: vec![MaterialSlot {
+            id: local("surface"),
+            material: None,
+        }],
+    }))
+}
+
+fn texture(blob: &StagedBlob) -> AssetDocument {
+    AssetDocument::new(AssetData::Texture(TextureAsset {
+        format: PixelFormat::Rgba8Unorm,
+        origin: PixelOrigin::TopLeft,
+        blocks: vec![block("pixels/0", blob)],
+        mips: vec![TextureMip {
+            width: 2,
+            height: 2,
+            chunks: vec![BlobSpan {
+                role: "pixels/0".into(),
+                offset: 0,
+                len: 16,
+            }],
+        }],
+    }))
+}
+
+fn material(reference: Option<AssetRef>) -> AssetDocument {
+    AssetDocument::new(AssetData::Material(MaterialAsset {
+        model: MaterialModel::Pbr {
+            base_color: [1., 0.5, 0.25, 1.],
+            metallic: 0.,
+            roughness: 0.5,
+            emissive: [0.; 3],
+            normal_scale: 1.,
+            occlusion_strength: 1.,
+        },
+        alpha: AlphaMode::Opaque,
+        double_sided: false,
+        textures: reference
+            .map(|texture| TextureBinding {
+                id: local("base-color"),
+                texture,
+                usage: TextureUsage::BaseColor,
+                color_space: ColorSpace::Srgb,
+                channels: TextureChannels::Rgba,
+                uv_set: 0,
+                transform: TextureTransform {
+                    offset: [0.; 2],
+                    scale: [1.; 2],
+                    rotation: 0.,
+                },
+                sampler: Sampler {
+                    wrap_u: WrapMode::Repeat,
+                    wrap_v: WrapMode::Repeat,
+                    min: FilterMode::Linear,
+                    mag: FilterMode::Linear,
+                    mip: None,
+                },
+            })
+            .into_iter()
+            .collect(),
+    }))
+}
+
+fn candidate(name: &str, document: AssetDocument) -> ImportCandidateAsset {
+    ImportCandidateAsset {
+        key: key(name),
+        kind: document.kind(),
+        path: AssetPath::new(format!("Imported/{name}.cell{name}")).unwrap(),
+        display_name: name.into(),
+        tags: Default::default(),
+        document: document.encode().unwrap(),
+        blobs: Vec::new(),
+        bindings: BTreeMap::new(),
+    }
+}
+
+struct Fixture {
+    session: Session,
+    principal: PrincipalContext,
+    ids: SequenceIdGenerator,
+}
+
+impl Fixture {
+    async fn new() -> Self {
+        let mut fixture = Self::without_adapter().await;
+        fixture
+            .session
+            .register_domain_adapter(Arc::new(ThreeDResourceAdapter::new()))
+            .unwrap();
+        fixture
+    }
+
+    async fn without_adapter() -> Self {
+        let mut ids = SequenceIdGenerator::new(940_000);
+        let principal = PrincipalContext::new(ids.generate());
+        let mut catalog = ResourceCatalog::new(ids.generate(), "Canonical 3D resource import");
+        for capability in [
+            "asset.view",
+            "project.resource.import",
+            "project.resource.create",
+            "project.resource.delete",
+            "project.resource.restore",
+            "project.resource.duplicate",
+            "project.domain.edit",
+            "project.domain.commit",
+        ] {
+            catalog
+                .policies
+                .insert(PolicyRule::new(
+                    ids.generate(),
+                    SubjectSelector::Principal(principal.principal()),
+                    capability.parse().unwrap(),
+                    db::project_scope(&catalog).unwrap(),
+                    Effect::Allow,
+                ))
+                .unwrap();
+        }
+        let state = ProjectResourceState::new(catalog, Default::default()).unwrap();
+        let session = ProjectResourceSession::create(
+            MemoryStorage::default(),
+            state,
+            ProjectAccessMode::Writable,
+            SequenceIdGenerator::new(950_000),
+            HistoryLimits::default(),
+        )
+        .await
+        .unwrap();
+        Self {
+            session,
+            principal,
+            ids,
+        }
+    }
+
+    fn head(&self) -> Vec<u8> {
+        self.session
+            .storage()
+            .read(
+                &path("project://.cell/HEAD.json"),
+                &OperationContext::default(),
+            )
+            .unwrap()
+    }
+
+    fn request(&mut self, command: ProjectCommand) -> ProjectCommandRequest {
+        ProjectCommandRequest {
+            command_id: self.ids.generate(),
+            expected_revision: self.session.revision(),
+            principal: self.principal.clone(),
+            label: "Import canonical 3D resources".into(),
+            merge_key: None,
+            dry_run: false,
+            command,
+        }
+    }
+
+    async fn staged_graph(
+        &mut self,
+        geometry: &[u8],
+    ) -> (ImportRun, SealedImport, ImportCandidateGraph) {
+        let context = OperationContext::default();
+        let run = self
+            .session
+            .begin_import(
+                &self.principal,
+                self.session.revision(),
+                ImportBudget::default(),
+                &context,
+            )
+            .await
+            .unwrap();
+        let mesh = self
+            .session
+            .stage_import_blob(&run, &self.principal, geometry, &context)
+            .await
+            .unwrap();
+        let pixels = self
+            .session
+            .stage_import_blob(
+                &run,
+                &self.principal,
+                &[
+                    255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
+                ],
+                &context,
+            )
+            .await
+            .unwrap();
+        let mut model = candidate("model", model(&mesh));
+        model.blobs.push(ImportCandidateBlob {
+            role: "mesh/0".into(),
+            blob: mesh,
+        });
+        model.bindings.insert(
+            "surface".into(),
+            ImportAssetTarget::Candidate {
+                key: key("material"),
+                pinned: true,
+            },
+        );
+        let mut material = candidate(
+            "material",
+            material(Some(AssetRef {
+                asset: self.ids.generate(),
+                revision: None,
+            })),
+        );
+        material.bindings.insert(
+            "base-color".into(),
+            ImportAssetTarget::candidate(key("texture")),
+        );
+        let mut texture = candidate("texture", texture(&pixels));
+        texture.blobs.push(ImportCandidateBlob {
+            role: "pixels/0".into(),
+            blob: pixels,
+        });
+        let seal = self
+            .session
+            .seal_import(&run, &self.principal, &context)
+            .await
+            .unwrap();
+        // Dependents precede their targets: the session must resolve the whole graph.
+        (
+            run,
+            seal,
+            ImportCandidateGraph {
+                assets: vec![model, material, texture],
+            },
+        )
+    }
+
+    async fn prepare(
+        &mut self,
+        seal: SealedImport,
+        graph: ImportCandidateGraph,
+    ) -> Result<PreparedProjectCommand<SequenceIdGenerator>, cell_project::ProjectCommandError>
+    {
+        let request = self.request(ProjectCommand::ImportResourceGraph {
+            destination: ProjectEntryRef::Project {
+                id: self.session.state().catalog.project_id,
+            },
+        });
+        self.session
+            .prepare_import_graph(&request, seal, graph, &OperationContext::default())
+            .await
+    }
+}
+
+fn assert_resource_bytes(session: &Session) {
+    for asset in session.state().catalog.assets.values() {
+        let revision = &session.state().catalog.revisions[&asset.current_revision.unwrap()];
+        let document =
+            AssetDocument::decode(&session.state().working_copies[&asset.id].bytes).unwrap();
+        assert_eq!(document.kind(), asset.kind);
+        let auxiliary = revision
+            .blobs
+            .iter()
+            .filter(|blob| blob.role != "content")
+            .cloned()
+            .collect::<Vec<_>>();
+        document.validate_blob_manifest(&auxiliary).unwrap();
+        for blob in &revision.blobs {
+            let bytes = session
+                .storage()
+                .read(
+                    &object_path(blob.blob),
+                    &OperationContext::default().with_budget(blob.len),
+                )
+                .unwrap();
+            assert_eq!(bytes.len() as u64, blob.len);
+            assert_eq!(BlobId::for_bytes(&bytes), blob.blob);
+            if blob.role == "content" {
+                assert_eq!(AssetDocument::decode(&bytes).unwrap(), document);
+            } else {
+                document.validate_blob(&blob.role, &bytes).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn canonical_resource_graph_imports_undoes_redoes_and_reopens() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let (_, seal, graph) = f.staged_graph(&triangle()).await;
+        let before = f.session.state().clone();
+        let head = f.head();
+        let prepared = f.prepare(seal, graph).await.unwrap();
+        let identities = prepared.imported_assets();
+        let reviewed = prepared.changes().to_vec();
+        assert_eq!(identities.len(), 3);
+        assert_eq!(*f.session.state(), before);
+        assert_eq!(f.head(), head);
+        assert_eq!(f.session.history_state().undo_len, 0);
+        let result = f.session.apply_prepared(prepared).await;
+        assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
+        assert_eq!(result.diff.changes, reviewed);
+        assert_eq!(result.revision.value(), 1);
+        assert_eq!(result.history.undo_len, 1);
+        assert_eq!(f.session.state().catalog.assets.len(), 3);
+        assert_eq!(f.session.state().catalog.dependencies.len(), 2);
+        for (source, target, kind, pinned) in [
+            ("model", "material", AssetKind::Material, true),
+            ("material", "texture", AssetKind::Texture, false),
+        ] {
+            let source = identities[&key(source)].asset;
+            let target = &identities[&key(target)];
+            let revision = if pinned { target.revision } else { None };
+            assert_eq!(
+                ThreeDResourceAdapter::new()
+                    .referenced_assets(&f.session.state().working_copies[&source].bytes)
+                    .unwrap(),
+                vec![ProjectDomainAssetReference {
+                    asset: target.asset,
+                    expected_kind: Some(kind),
+                    pinned_revision: revision,
+                }]
+            );
+            assert!(
+                f.session
+                    .state()
+                    .catalog
+                    .dependencies
+                    .iter()
+                    .any(|edge| edge.source == source
+                        && edge.target == target.asset
+                        && edge.pinned_revision == revision)
+            );
+        }
+        assert_resource_bytes(&f.session);
+        let catalog = f.session.state().catalog.clone();
+        let request = f.request(ProjectCommand::Undo);
+        let result = f.session.execute(&request).await;
+        assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
+        assert!(f.session.state().catalog.assets.is_empty());
+        assert!(f.session.state().catalog.dependencies.is_empty());
+        assert_eq!(result.history.redo_len, 1);
+        let request = f.request(ProjectCommand::Redo);
+        let result = f.session.execute(&request).await;
+        assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
+        assert_eq!(f.session.state().catalog.assets, catalog.assets);
+        assert_eq!(f.session.state().catalog.dependencies, catalog.dependencies);
+        let expected = f.session.state().clone();
+        let mut reopened = ProjectResourceSession::open(
+            f.session.into_storage(),
+            ProjectAccessMode::Writable,
+            SequenceIdGenerator::new(960_000),
+            HistoryLimits::default(),
+        )
+        .await
+        .unwrap();
+        reopened
+            .register_domain_adapter(Arc::new(ThreeDResourceAdapter::new()))
+            .unwrap();
+        assert_eq!(reopened.revision().value(), 3);
+        assert_eq!(*reopened.state(), expected);
+        assert_resource_bytes(&reopened);
+    });
+}
+
+async fn assert_graph_rejected(scenario: &str, expected: &str) {
+    let mut f = Fixture::new().await;
+    let mut bytes = triangle();
+    if scenario == "binary" {
+        // The descriptor and staged digest match. Typed validation must reject index 3.
+        bytes[68..72].copy_from_slice(&3_u32.to_le_bytes());
+    }
+    let (run, seal, mut graph) = f.staged_graph(&bytes).await;
+    if scenario == "role" {
+        graph.assets[2].blobs.clear();
+    } else if scenario == "slot" {
+        let target = graph.assets[0].bindings.remove("surface").unwrap();
+        graph.assets[0]
+            .bindings
+            .insert("unknown-slot".into(), target);
+    }
+    let before = f.session.state().clone();
+    let head = f.head();
+    let revision = f.session.revision();
+    let error = f
+        .prepare(seal, graph)
+        .await
+        .err()
+        .expect("invalid graph was prepared");
+    assert_eq!(error.code, ProjectErrorCode::InvalidRequest, "{error:?}");
+    assert!(error.message.contains(expected), "{error:?}");
+    assert_eq!(*f.session.state(), before);
+    assert_eq!(f.session.revision(), revision);
+    assert_eq!(f.head(), head);
+    assert_eq!(f.session.history_state().undo_len, 0);
+    f.session
+        .cancel_import(&run, &f.principal, &OperationContext::default())
+        .await
+        .unwrap();
+}
+
+#[test]
+fn missing_texture_blob_role_is_rejected_before_publication() {
+    pollster::block_on(assert_graph_rejected("role", "blob manifest cardinality"));
+}
+
+#[test]
+fn matching_digest_with_out_of_range_index_is_rejected_before_publication() {
+    pollster::block_on(assert_graph_rejected("binary", "index"));
+}
+
+#[test]
+fn unknown_model_binding_slot_is_rejected_before_publication() {
+    pollster::block_on(assert_graph_rejected("slot", "unknown material slot"));
+}
+
+#[test]
+fn referenced_material_and_texture_cannot_be_deleted() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let (_, seal, graph) = f.staged_graph(&triangle()).await;
+        let prepared = f.prepare(seal, graph).await.unwrap();
+        let identities = prepared.imported_assets();
+        assert_eq!(
+            f.session.apply_prepared(prepared).await.status,
+            ProjectCommandStatus::Applied
+        );
+        for name in ["material", "texture"] {
+            let before = f.session.state().clone();
+            let head = f.head();
+            let revision = f.session.revision();
+            let request = f.request(ProjectCommand::DeleteEntries {
+                targets: vec![ProjectEntryRef::Asset {
+                    id: identities[&key(name)].asset,
+                }],
+            });
+            let result = f.session.execute(&request).await;
+            assert_eq!(result.status, ProjectCommandStatus::Rejected, "{result:?}");
+            assert!(
+                result
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.code == ProjectErrorCode::InvalidRequest),
+                "{result:?}"
+            );
+            assert_eq!(*f.session.state(), before);
+            assert_eq!(f.session.revision(), revision);
+            assert_eq!(f.head(), head);
+            assert_eq!(result.history.undo_len, 1);
+        }
+    });
+}
+
+#[test]
+fn duplicate_preserves_external_pins_remaps_floating_refs_and_rejects_mapped_pins() {
+    let mut ids = SequenceIdGenerator::new(970_000);
+    let source: AssetId = ids.generate();
+    let target = ids.generate();
+    let texture = ids.generate();
+    let copied_texture = ids.generate();
+    let pinned = AssetRef {
+        asset: texture,
+        revision: Some(ids.generate()),
+    };
+    let adapter = ThreeDResourceAdapter::new();
+    let bytes = material(Some(pinned)).encode().unwrap();
+    let copied = adapter
+        .duplicate_document(source, target, &bytes, &BTreeMap::new())
+        .unwrap();
+    assert_eq!(
+        AssetDocument::decode(&copied).unwrap().references(),
+        vec![(pinned, AssetKind::Texture)]
+    );
+    let remap = BTreeMap::from([(texture, copied_texture)]);
+    let error = adapter
+        .duplicate_document(source, target, &bytes, &remap)
+        .unwrap_err();
+    assert_eq!(error.code, ProjectErrorCode::Unsupported);
+    let bytes = material(Some(AssetRef {
+        asset: texture,
+        revision: None,
+    }))
+    .encode()
+    .unwrap();
+    let copied = adapter
+        .duplicate_document(source, target, &bytes, &remap)
+        .unwrap();
+    assert_eq!(
+        AssetDocument::decode(&copied).unwrap().references(),
+        vec![(
+            AssetRef {
+                asset: copied_texture,
+                revision: None
+            },
+            AssetKind::Texture
+        )]
+    );
+}
+
+#[test]
+fn plain_file_import_rejects_descriptors_that_require_auxiliary_blocks() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let (run, _, graph) = f.staged_graph(&triangle()).await;
+        // Use valid descriptors whose binary payloads have not been included in this command.
+        for (index, name) in [(0, "Triangle.cellmodel"), (2, "Color.celltexture")] {
+            let before = f.session.state().clone();
+            let head = f.head();
+            let request = f.request(ProjectCommand::ImportFiles {
+                destination: ProjectEntryRef::Project {
+                    id: f.session.state().catalog.project_id,
+                },
+                files: vec![cell_project::ProjectImportFile {
+                    name: name.into(),
+                    bytes: graph.assets[index].document.clone(),
+                }],
+            });
+            let result = f.session.execute(&request).await;
+            assert_eq!(
+                result.status,
+                ProjectCommandStatus::Unsupported,
+                "{result:?}"
+            );
+            assert!(
+                result
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.code == ProjectErrorCode::Unsupported
+                        && d.message.contains("data blocks")),
+                "{result:?}"
+            );
+            assert_eq!(*f.session.state(), before);
+            assert_eq!(f.head(), head);
+            assert_eq!(f.session.revision().value(), 0);
+            assert_eq!(result.history.undo_len, 0);
+        }
+        f.session
+            .cancel_import(&run, &f.principal, &OperationContext::default())
+            .await
+            .unwrap();
+    });
+}
+
+#[test]
+fn plain_file_import_accepts_a_material_without_auxiliary_blocks() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let bytes = material(None).encode().unwrap();
+        let request = f.request(ProjectCommand::ImportFiles {
+            destination: ProjectEntryRef::Project {
+                id: f.session.state().catalog.project_id,
+            },
+            files: vec![cell_project::ProjectImportFile {
+                name: "Paint.cellmaterial".into(),
+                bytes: bytes.clone(),
+            }],
+        });
+        let result = f.session.execute(&request).await;
+        assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
+        assert_eq!(result.history.undo_len, 1);
+        let asset = f.session.state().catalog.assets.values().next().unwrap();
+        assert_eq!(asset.kind, AssetKind::Material);
+        assert_eq!(f.session.state().working_copies[&asset.id].bytes, bytes);
+        assert_resource_bytes(&f.session);
+    });
+}
+
+#[test]
+fn plain_file_import_rejects_a_descriptor_with_the_wrong_asset_kind() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let before = f.session.state().clone();
+        let head = f.head();
+        let request = f.request(ProjectCommand::ImportFiles {
+            destination: ProjectEntryRef::Project {
+                id: f.session.state().catalog.project_id,
+            },
+            files: vec![cell_project::ProjectImportFile {
+                name: "ActuallyAMaterial.cellmodel".into(),
+                bytes: material(None).encode().unwrap(),
+            }],
+        });
+        let result = f.session.execute(&request).await;
+        assert_eq!(result.status, ProjectCommandStatus::Rejected, "{result:?}");
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.code == ProjectErrorCode::InvalidTarget),
+            "{result:?}"
+        );
+        assert_eq!(*f.session.state(), before);
+        assert_eq!(f.head(), head);
+        assert_eq!(result.history.undo_len, 0);
+    });
+}
+
+#[test]
+fn plain_material_import_records_a_typed_pinned_texture_dependency() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let context = OperationContext::default();
+        let run = f
+            .session
+            .begin_import(
+                &f.principal,
+                f.session.revision(),
+                ImportBudget::default(),
+                &context,
+            )
+            .await
+            .unwrap();
+        let pixels = f
+            .session
+            .stage_import_blob(&run, &f.principal, &[255; 16], &context)
+            .await
+            .unwrap();
+        let mut texture = candidate("texture", texture(&pixels));
+        texture.blobs.push(ImportCandidateBlob {
+            role: "pixels/0".into(),
+            blob: pixels,
+        });
+        let seal = f
+            .session
+            .seal_import(&run, &f.principal, &context)
+            .await
+            .unwrap();
+        let prepared = f
+            .prepare(
+                seal,
+                ImportCandidateGraph {
+                    assets: vec![texture],
+                },
+            )
+            .await
+            .unwrap();
+        let texture = prepared.imported_assets()[&key("texture")].clone();
+        assert_eq!(
+            f.session.apply_prepared(prepared).await.status,
+            ProjectCommandStatus::Applied
+        );
+        assert!(f.session.state().catalog.dependencies.is_empty());
+        let reference = AssetRef {
+            asset: texture.asset,
+            revision: texture.revision,
+        };
+        assert!(reference.revision.is_some());
+        let request = f.request(ProjectCommand::ImportFiles {
+            destination: ProjectEntryRef::Project {
+                id: f.session.state().catalog.project_id,
+            },
+            files: vec![cell_project::ProjectImportFile {
+                name: "TexturedPaint.cellmaterial".into(),
+                bytes: material(Some(reference)).encode().unwrap(),
+            }],
+        });
+        let result = f.session.execute(&request).await;
+        assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
+        assert_eq!(result.history.undo_len, 2);
+        let material = f
+            .session
+            .state()
+            .catalog
+            .assets
+            .values()
+            .find(|asset| asset.kind == AssetKind::Material)
+            .unwrap()
+            .id;
+        assert_eq!(
+            ThreeDResourceAdapter::new()
+                .referenced_assets(&f.session.state().working_copies[&material].bytes)
+                .unwrap(),
+            vec![ProjectDomainAssetReference {
+                asset: texture.asset,
+                expected_kind: Some(AssetKind::Texture),
+                pinned_revision: texture.revision,
+            }]
+        );
+        assert_eq!(f.session.state().catalog.dependencies.len(), 1);
+        assert!(
+            f.session
+                .state()
+                .catalog
+                .dependencies
+                .iter()
+                .any(|edge| edge.source == material
+                    && edge.target == texture.asset
+                    && edge.pinned_revision == texture.revision)
+        );
+        assert_resource_bytes(&f.session);
+        let before = f.session.state().clone();
+        let head = f.head();
+        let request = f.request(ProjectCommand::DeleteEntries {
+            targets: vec![ProjectEntryRef::Asset { id: texture.asset }],
+        });
+        let result = f.session.execute(&request).await;
+        assert_eq!(result.status, ProjectCommandStatus::Rejected, "{result:?}");
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.code == ProjectErrorCode::InvalidRequest),
+            "{result:?}"
+        );
+        assert_eq!(*f.session.state(), before);
+        assert_eq!(f.head(), head);
+    });
+}
+
+#[test]
+fn canonical_file_extensions_require_an_adapter_in_preview_and_execute() {
+    pollster::block_on(async {
+        let mut f = Fixture::without_adapter().await;
+        let (run, _, graph) = f.staged_graph(&triangle()).await;
+        let before = f.session.state().clone();
+        let revision = f.session.revision();
+        let history = f.session.history_state();
+        let head = f.head();
+        for candidate in graph.assets {
+            for dry_run in [true, false] {
+                let mut request = f.request(ProjectCommand::ImportFiles {
+                    destination: ProjectEntryRef::Project {
+                        id: f.session.state().catalog.project_id,
+                    },
+                    files: vec![cell_project::ProjectImportFile {
+                        name: format!("resource.cell{}", candidate.key.as_str()),
+                        bytes: candidate.document.clone(),
+                    }],
+                });
+                request.dry_run = dry_run;
+                let result = f.session.execute(&request).await;
+                assert_eq!(
+                    result.status,
+                    ProjectCommandStatus::Unsupported,
+                    "{result:?}"
+                );
+                assert!(
+                    result.diagnostics.iter().any(|d| {
+                        d.code == ProjectErrorCode::Unsupported
+                            && d.message.contains("requires a domain adapter")
+                    }),
+                    "{result:?}"
+                );
+                assert!(result.diff.changes.is_empty());
+                assert_eq!(*f.session.state(), before);
+                assert_eq!(f.session.revision(), revision);
+                assert_eq!(f.session.history_state(), history);
+                assert_eq!(f.head(), head);
+            }
+        }
+        f.session
+            .cancel_import(&run, &f.principal, &OperationContext::default())
+            .await
+            .unwrap();
+    });
+}

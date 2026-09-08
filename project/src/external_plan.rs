@@ -183,7 +183,7 @@ pub(crate) async fn prepare<S: AsyncStorage>(
             .map(|asset| asset.kind.clone())
             .unwrap_or_else(|| crate::transaction::imported_kind(relative));
         let diagnostic = bytes.as_ref().and_then(|bytes| {
-            validate(adapters, &asset_kind, bytes)
+            validate(adapters, &asset_kind, relative, bytes)
                 .err()
                 .map(|error| error.to_string())
         });
@@ -239,15 +239,18 @@ pub(crate) async fn prepare<S: AsyncStorage>(
 fn validate(
     adapters: &[Arc<dyn ProjectDomainAdapter>],
     kind: &AssetKind,
+    path: &str,
     bytes: &[u8],
 ) -> Result<String, ProjectCommandError> {
     if let Some(adapter) = adapters.iter().find(|adapter| adapter.supports(kind)) {
-        adapter.validate_commit(bytes)?;
+        adapter.validate_content_only_commit(kind, bytes)?;
         Ok(adapter.domain().to_string())
-    } else if matches!(
-        kind,
-        AssetKind::Scene | AssetKind::Prefab | AssetKind::Blueprint | AssetKind::Custom(_)
-    ) {
+    } else if crate::transaction::import_requires_adapter(path)
+        || matches!(
+            kind,
+            AssetKind::Scene | AssetKind::Prefab | AssetKind::Blueprint | AssetKind::Custom(_)
+        )
+    {
         Err(ProjectCommandError::new(
             ProjectErrorCode::Unsupported,
             "register a domain adapter before importing structured author content",
@@ -401,7 +404,8 @@ pub(crate) async fn build<S: AsyncStorage, G: IdGenerator>(
         if let Some(revision) = after.catalog.current_revision(asset) {
             crate::transaction::require_content_only_revision(revision)?;
         }
-        let domain = validate(adapters, &after.catalog.assets[&asset].kind, &bytes)?;
+        let record = &after.catalog.assets[&asset];
+        let domain = validate(adapters, &record.kind, record.path.as_str(), &bytes)?;
         let previous = after.catalog.assets[&asset].current_revision;
         let revision = namespace.derive(format!("external/revision/{asset}"));
         let hash = BlobId::for_bytes(&bytes);

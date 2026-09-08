@@ -1,0 +1,172 @@
+//! Project integration for canonical static 3D resource descriptions.
+
+use std::collections::BTreeMap;
+
+use cell_3d::asset::{AssetDocument, AssetError, AssetRef};
+use cell_project::{
+    ImportDocumentContext, ProjectCommandError, ProjectDomainAdapter, ProjectDomainApplyResult,
+    ProjectDomainAssetReference, ProjectErrorCode,
+};
+use cell_semantics::{SemanticActionRequest, SemanticName};
+use db::{AssetId, AssetKind};
+
+#[derive(Default)]
+pub struct ThreeDResourceAdapter;
+
+impl ThreeDResourceAdapter {
+    pub fn new() -> Self {
+        Self
+    }
+
+    fn decode_kind(
+        bytes: &[u8],
+        expected: &AssetKind,
+    ) -> Result<AssetDocument, ProjectCommandError> {
+        let document = AssetDocument::decode(bytes).map_err(asset_error)?;
+        if document.kind() != *expected {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::InvalidTarget,
+                "3D resource description does not match its asset kind",
+            ));
+        }
+        Ok(document)
+    }
+}
+
+impl ProjectDomainAdapter for ThreeDResourceAdapter {
+    fn domain(&self) -> SemanticName {
+        "cell.resource3d".parse().expect("built-in resource domain")
+    }
+
+    fn supports(&self, kind: &AssetKind) -> bool {
+        matches!(
+            kind,
+            AssetKind::Model | AssetKind::Material | AssetKind::Texture
+        )
+    }
+
+    fn prepare_import_document(
+        &self,
+        bytes: &[u8],
+        context: &ImportDocumentContext<'_>,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        let mut document = Self::decode_kind(bytes, context.kind)?;
+        for (slot, reference) in context.bindings {
+            document
+                .bind(
+                    slot,
+                    AssetRef {
+                        asset: reference.asset,
+                        revision: reference.revision,
+                    },
+                )
+                .map_err(asset_error)?;
+        }
+        document
+            .validate_blob_manifest(context.blobs)
+            .map_err(asset_error)?;
+        document.encode().map_err(asset_error)
+    }
+
+    fn validate_import_blob(
+        &self,
+        kind: &AssetKind,
+        document: &[u8],
+        role: &str,
+        bytes: &[u8],
+    ) -> Result<(), ProjectCommandError> {
+        Self::decode_kind(document, kind)?
+            .validate_blob(role, bytes)
+            .map_err(asset_error)
+    }
+
+    fn referenced_assets(
+        &self,
+        bytes: &[u8],
+    ) -> Result<Vec<ProjectDomainAssetReference>, ProjectCommandError> {
+        Ok(AssetDocument::decode(bytes)
+            .map_err(asset_error)?
+            .references()
+            .into_iter()
+            .map(|(reference, kind)| ProjectDomainAssetReference {
+                asset: reference.asset,
+                expected_kind: Some(kind),
+                pinned_revision: reference.revision,
+            })
+            .collect())
+    }
+
+    fn create_document(&self, _: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
+        Err(unsupported(
+            "3D resources require a complete candidate graph import",
+        ))
+    }
+
+    fn apply_action(
+        &self,
+        _: AssetId,
+        _: &[u8],
+        _: u64,
+        _: &SemanticActionRequest,
+    ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+        Err(unsupported(
+            "3D resource author actions are not implemented",
+        ))
+    }
+
+    fn duplicate_document(
+        &self,
+        _: AssetId,
+        _: AssetId,
+        bytes: &[u8],
+        assets: &BTreeMap<AssetId, AssetId>,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        let mut document = AssetDocument::decode(bytes).map_err(asset_error)?;
+        if document.references().iter().any(|(reference, _)| {
+            reference.revision.is_some() && assets.contains_key(&reference.asset)
+        }) {
+            return Err(unsupported(
+                "copying pinned 3D references requires an explicit revision identity mapping",
+            ));
+        }
+        document.remap_assets(assets).map_err(asset_error)?;
+        document.encode().map_err(asset_error)
+    }
+
+    fn validate_document(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
+        AssetDocument::decode(bytes)
+            .map(|_| ())
+            .map_err(asset_error)
+    }
+
+    fn validate_commit(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
+        self.validate_document(bytes)
+    }
+
+    fn validate_content_only_commit(
+        &self,
+        kind: &AssetKind,
+        bytes: &[u8],
+    ) -> Result<(), ProjectCommandError> {
+        let document = Self::decode_kind(bytes, kind)?;
+        if !document.blobs().is_empty() {
+            return Err(unsupported(
+                "3D resources with data blocks require a complete candidate graph import",
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn unsupported(message: &str) -> ProjectCommandError {
+    ProjectCommandError::new(ProjectErrorCode::Unsupported, message)
+}
+
+fn asset_error(error: AssetError) -> ProjectCommandError {
+    let code = match &error {
+        AssetError::Unsupported => ProjectErrorCode::Unsupported,
+        AssetError::Budget => ProjectErrorCode::BudgetExceeded,
+        AssetError::Invalid(_) | AssetError::Json(_) => ProjectErrorCode::InvalidRequest,
+    };
+    ProjectCommandError::new(code, error.to_string())
+}

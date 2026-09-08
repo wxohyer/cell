@@ -1,0 +1,104 @@
+# Cell 静态资源格式 v1
+
+正式代码位于 `cell_3d::asset`，项目入口为 `scene_editor::ThreeDResourceAdapter`。
+本格式是 D1e 的静态档案；来源解析、跨资源运行编译和画面验收属于后续 D2/D3。
+[实施记录](../../docs/development/three-d-implementation-progress.md)区分各阶段证据。
+
+## 身份、编码与预算
+
+| 资源 | schema_id | 扩展名 | 数据 |
+| --- | --- | --- | --- |
+| Model | `cell.model` | `.cellmodel` | 静态节点、网格、三角面、稳定材质槽 |
+| Material | `cell.material` | `.cellmaterial` | PBR、Unlit 或 MatCap 参数及纹理绑定 |
+| Texture | `cell.texture` | `.celltexture` | RGBA8 原始像素、连续 mip、分块描述 |
+
+外层固定 `schema_id`、`schema_version: 1`、`data: { kind, value }`。
+UTF-8 JSON 用声明字段顺序、紧凑分隔符、不加末尾换行编码；数组顺序保留。
+这保证同一作者值编码确定，不宣称所有等价 JSON 文本具有相同摘要。
+所有结构严格拒绝未知字段/枚举/版本；v1 无隐式可执行扩展袋。
+未来必需语义通过新 schema 与明确迁移发布，旧成功 Revision 留存。
+固定 JSON 与二进制 fixture 位于 `three_d/tests/fixtures`。
+
+顶层身份由 Catalog 持有，描述不复制 AssetId 为另一个权威入口。
+`AssetRef { asset, revision }` 复用 db 身份；revision 为 null 时追踪当前版本。
+项目校验完整的资产、预期种类及固定版本归属。`LocalId` 在 Model 内跨节点、mesh、
+primitive、material slot 唯一，长度 1–128 UTF-8 字节且不含控制字符。
+生产者负责在重导入时保留身份；数组下标、显示名称与内容摘要都不是来源持久身份。
+当前没有可伪装成已解析对象的跨 Model 子资源指针；该 resolver 随后续消费者实现。
+
+描述最多 1 MiB；节点/mesh/slot/primitive 与总 span 各至多 16,384；Model 单次完整数据
+校验最多处理 1 GiB 的逻辑 span 字节（重复引用也计数）。Texture 像素总量至多 1 GiB。
+每个辅助块最小 1 字节、最大 4 MiB，复用 db::BlobId
+的 SHA-256，role 唯一且不能为 `content`。平台读取只需一次持有一个块。
+实际 ProjectSession 暂存/图预算仍可施加更小限制，不能由描述自行提高。
+Model 的逻辑 span 扫描上限与图的物理块读取预算分别计费：重复引用也消耗 CPU，
+当前不把 16 GiB 图读取上限宣称为总 CPU 工作量或来源解码器内存上限。
+
+`AssetDocument::decode` 在解析前检查字节上限，随后校验结构；`encode` 校验并检查编码大小。
+直接使用 serde 解码后仍须 `validate`。目录 Blob 清单与描述的角色、长度、摘要必须完全
+对应，`validate_blob` 检查实际字节摘要以及该 role 的全部模型数据段。
+按角色校验不能被“这块已被另一资源校验”去重跳过。
+
+## Model
+
+- 右手系、Y-up、米；相机约定 local -Z，角度为弧度，quaternion 为 `[x,y,z,w]`。
+  列向量，局部矩阵 `T * R * S`，世界矩阵 `parent_world * local`。
+- f64 作者 TRS 复用 Scene 的纯数值不变量：有限值、非零 scale、单位 quaternion。
+  非均匀和负缩放允许；来源 shear 不可静默拆成 TRS，D2 必须拒绝或显式烘焙并报告。
+  世界矩阵到 GPU 精度转换、负行列式的绕序/切线修正由运行编译与 renderer 完成。
+- 父节点使用稳定 ID，校验悬空父级及循环；null parent 构成有序根集。
+  多节点可引用同一 mesh。静态档案没有 skin、morph、animation 字段，传入即拒绝。
+- 每个 primitive 必有 f32x3 position 与 u32 triangle-list indices，逆时针正面。
+  可含 f32x3 normal、f32x4 tangent、0–4 组 f32x2 UV、f32x4 顶点色。
+  所有属性数量与 position 一致；切线要求存在法线。索引必须小于顶点数量。
+- 二进制 little-endian，stride 必须等于元素大小，4 字节对齐，不含行内填充。
+  每条流的有序 span 共同形成连续元素序列，不跨块拆分一个元素。
+  范围运算检查溢出与块边界；大模型通过多块表达，不把跨块数据拼回一份大 Vec。
+- 每个位置必须落在 primitive 的局部 bounds 内；bounds 可保守扩大。
+  所有浮点元素有限，normal/tangent XYZ 单位长度平方误差至多 1e-3；tangent W 为 ±1，
+  表示 `bitangent = W * cross(normal, tangent.xyz)`。颜色各分量在 [0,1]。
+- 材质槽按稳定 ID 引用 Material；null 表示未指定材质，由运行档案采用缺省材质。
+  Mesh 的属性与所引用 Material 的 UV 要求须在后续跨资源编译时联合校验。
+
+## Material 与 Texture
+
+PBR 使用 metallic-roughness；base color（线性数值）、metallic、roughness、AO strength
+在 [0,1]，emissive 允许大于 1 的有限非负值，normal scale 为有限非负数。
+Unlit 使用颜色，MatCap 必须有唯一 MatCap 贴图绑定。Alpha 为 Opaque、Mask(cutoff) 或 Blend；
+所有 cutoff 在 [0,1]，double-sided 明确记录。该格式定义语义，D1e 没有实现相应 shader。
+
+| 纹理用途 | 解码色彩空间 | 通道 |
+| --- | --- | --- |
+| BaseColor | sRGB | RGBA（alpha 不做 sRGB 转换） |
+| Emissive / MatCap | sRGB | RGB |
+| MetallicRoughness | Linear | G=roughness，B=metallic |
+| Normal | Linear | RGB，切线空间 +Y |
+| Occlusion | Linear | R |
+
+sampler、UV set、UV transform 属于绑定，不属于像素身份。同一像素数据允许不同用途绑定，
+具体色彩空间不能根据 PNG 扩展名猜测。绑定的 offset、scale、rotation 为有限值，
+变换为 `offset + rotation * (scale * uv)`。MatCap 使用 view-space normal 生成 UV：
+`u=(nx+1)/2, v=(1-ny)/2`，不读取网格 UV；其 uv_set 固定为 0。
+
+Texture v1 固定 rgba8_unorm、top-left、逐行无 padding、straight alpha。
+每个 mip 按 span 顺序拼接像素，允许跨行分块但不拆一个 RGBA 像素。
+最大边长 16,384；后续 mip 每边 floor(size/2) 且最少 1，允许只有 base 或部分连续链。
+重复 1x1、跳级、缺像素、多字节或未引用块均拒绝。没有 mip 的采样降级由后续 renderer
+明确实现；不据文件名声明 PNG/JPEG 已解码，也不把 GPU 压缩格式作为唯一作者数据。
+HDR/压缩/多层/立方体等另加版本或明确档案，不在 v1 中静默转换。
+
+## 项目发布与来源记录
+
+`ThreeDResourceAdapter` 经候选图的稳定 slot 名将临时绑定替换为正式引用，要求精确 Blob
+manifest，再由通用 ProjectSession 完成逐块校验、发布、History 与恢复。
+普通只含 content 的导入/外改/保存调用 `validate_content_only_commit`，带辅助块的描述
+明确拒绝，避免仅保存 JSON 就制造缺块版本。复制可复用已有辅助角色；若同时复制被固定
+版本引用的目标，当前缺少 Revision 映射端口，明确拒绝而不留下错误的 pinned 身份。
+
+`cell_3d::provenance` 定义 `cell.source_map` / `cell.import_report` v1：
+source-project namespace + Persistent/Sidecar object identity → AssetId + local ID + baseline。
+重复来源或重复目标拒绝；报告区分 Exact/Baked/Approximate/PreservedOnly/Unsupported/Failed，
+非 Exact 必须解释损失，记录工具版本、语义档案、依赖摘要和导入预算/统计。
+它们是纯记录，尚未登记独立 AssetKind 或持久 Adapter。D2 首次来源导入时会把记录与
+实际生成图、来源摘要和最终 baseline 绑定并一起发布；不得创建 Model↔SourceMap 强依赖环。
+纯校验不能证明外部生产者的 ID 稳定，也不能据声明统计断言真实解码器峰值内存。

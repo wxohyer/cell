@@ -13,8 +13,8 @@
 | D1a 多 Blob 读取 | 完成：`25dfc54` | 按角色读取、预算/摘要与权限归属；尚未提供多 Blob 发布 |
 | D1b 有界暂存 | 完成：`e3b2afb` | 累计预算、封存/取消、故障回归、256 MiB 内存与浏览器验证 |
 | D1c 引用式发布 | 完成：`4e39541` | 逐块安装、持久保留依赖、History/重开、96 项原生与 Chrome 通过 |
-| D1d 候选资源图 | 完成 | 通用图/身份/依赖、正式端口；162 项原生、2 项 Chrome 与 256 MiB 全流程测量通过 |
-| D1e 规范资源格式 | 未开始 | Model/Material/Texture、SourceMap 与导入报告 |
+| D1d 候选资源图 | 完成：`4f81a17` | 通用图/身份/依赖、正式端口；162 项原生、2 项 Chrome 与 256 MiB 全流程测量通过 |
+| D1e 规范资源格式 | 完成 | 静态资源 v1、领域 Adapter、SourceMap/Report；162 项原生与 19 项 Chrome 通过 |
 | D2–D9 / F0–F5 | 未开始 | 阶段/依赖以实施计划为准，不预填通过 |
 
 ## 开工检查
@@ -171,3 +171,30 @@ MIT/Unlicense 双许可，不将第三方源码、fixture、SDK 或新依赖加�
   [原始错误](evidence/three-d-d1d-2026-09-08/initial-sandbox.txt)保留；正常权限回归通过。
   fmt、docs、diff 通过；没有第三方版本变更。Windows、来源解码 worker、GPU 上传与新画面
   尚未验收。下一批 D1e 固定 Model/Material/Texture/SourceMap 和导入报告，再接 D2 来源闭环。
+
+## D1e 验证记录
+
+- [静态资源 v1](../../three_d/docs/asset-format-v1.md)冻结 schema/扩展名、确定编码、稳定局部身份、
+  右手 Y-up 米制、little-endian typed spans、PBR/Unlit/MatCap 及 RGBA8 mip 语义。
+  解析先限描述字节，布局检查溢出/越界，实际块检查摘要、所有位置/索引/方向与 bounds。
+  SourceMap/ImportReport 记录 namespace、来源身份、baseline、工具版本及明确损失；
+  来源实际摘要与最终生成图对照在 D2 接入，当前不登记假 importer。
+- `ThreeDResourceAdapter` 接入真实候选图、具名绑定和 typed/pinned 引用。审计发现并修复
+  普通文件导入绕过块要求、文件类型与正文错配，以及缺 Adapter 时静默接受新规范扩展三处入口。
+  新 `validate_content_only_commit(kind, bytes)` 同时保护普通导入、外改与正文保存。
+  复制保留外部 pinned 引用；缺少目标 Revision 映射时拒绝同时复制 pinned 目标。
+- [领域原生测试](evidence/three-d-d1e-2026-09-08/native.txt)48 项通过：cell_3d 24 项、
+  Scene Adapter 既有 13 项、新资源集成 11 项。真实 Model→Material→Texture 图覆盖
+  准备、发布、Undo/Redo、重开、删除保护；坏索引、缺角色、未知 slot、类型伪装、缺 Adapter
+  在发布前拒绝。普通 Material 导入仍记录 typed pinned 纹理依赖并保护目标。
+- [实际 Chrome](evidence/three-d-d1e-2026-09-08/browser.txt)19 项通过，复用同一固定资源
+  字节/二进制及来源记录回归；未根据 wasm 编译推断浏览器运行。
+- 本批只新增现有锁定 wasm-bindgen-test 的目标测试依赖，不新增或升级第三方版本。
+  来源解码/worker、跨资源 UV/子引用/世界矩阵编译、HDR/压缩纹理、GPU 上传与新三维画面尚未验收；
+  Windows 未运行。Model 逻辑扫描量与项目物理读取预算分开，不声明来源解码器或总 CPU 门禁。
+
+- [受影响项目回归](evidence/three-d-d1e-2026-09-08/project.txt)114 项通过：85 项内核、
+  5 项外改、8 项候选图、6 项多块保存守卫、10 项资源事务；与领域测试合计 162 项。
+  初次 HTTP 测试因沙箱拒绝回环端口而失败，保留[原始错误](evidence/three-d-d1e-2026-09-08/initial-sandbox.txt)，
+  正常本机权限最终复验通过。[共享代码及 cell_editor 的 wasm32 编译](evidence/three-d-d1e-2026-09-08/wasm.txt)
+  通过；fmt、依赖政策、docs、diff 通过。未将这些结果称为新三维 GUI 验收。

@@ -59,7 +59,7 @@ cargo test --workspace --all-targets
 | `render/` | wgpu 渲染上下文、UI 绘制和帧调度 |
 | `editor/` | 平台无关的蓝图编辑状态与图编译 |
 | `ui_editor/` | 平台无关的 UI 文档、层级、绑定与项目适配 |
-| `three_d/` | 三维作者文档、稳定 ID 与纯校验；当前包含 Scene/Prefab 内核 |
+| `three_d/` | 三维作者文档、稳定 ID 与纯校验；Scene/Prefab 与静态 Model/Material/Texture 格式 |
 | `scene_editor/` | Scene/Prefab 项目 Adapter、语义发现与编辑 |
 | `app/cell_editor/` | Blueprint、UI、Scene 的统一项目 Workbench 组合根 |
 | `arena/cell_*_workbench/` | 三个领域编辑器的独立试炼与回归入口；成熟能力提升后由 `cell_editor` 集成 |

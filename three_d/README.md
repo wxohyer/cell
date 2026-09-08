@@ -11,7 +11,11 @@ Revision、事务与恢复边界执行；本 crate 不提供第二个项目写�
 直接 Cell 依赖仅为 `cell_id` 和 `db`（复用现有 AssetId，不自建资产身份）。
 本 crate 不依赖 ProjectSession、编辑器、UI、窗口、GPU 或具体来源格式 SDK。
 
-Model/Mesh、动画、实例运行和特效尚未实现；设计与实际进度分别见
+`asset` 提供 Model/Material/Texture 的静态 v1 描述、typed Blob 与纯校验，
+`provenance` 提供 SourceMap/ImportReport 和有界记录编解码。正式字段、坐标、字节布局
+和预算见[静态资源格式 v1](docs/asset-format-v1.md)。
+
+来源导入、动画、实例运行、渲染和特效尚未实现；设计与实际进度分别见
 [三维资源设计](../docs/architecture/three-d-asset-system.md)和
 [实施记录](../docs/development/three-d-implementation-progress.md)。
 来源转换工具将在首次提供可用导入功能时建立，不创建空壳 importer。

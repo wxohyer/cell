@@ -926,6 +926,27 @@ where
                 )
                 .map(|change| change.with_source_reads(&self.state.catalog, reads))
             }
+            ProjectCommand::ImportFiles { files, .. } => {
+                for file in files {
+                    let kind = crate::transaction::imported_kind(&file.name);
+                    if let Some(adapter) = self.domain_adapters.iter().find(|a| a.supports(&kind)) {
+                        adapter.validate_content_only_commit(&kind, &file.bytes)?;
+                    } else if crate::transaction::import_requires_adapter(&file.name) {
+                        return Err(ProjectCommandError::new(
+                            ProjectErrorCode::Unsupported,
+                            "canonical author resource import requires a domain adapter",
+                        ));
+                    }
+                }
+                prepare_resource_change_set(
+                    &self.state,
+                    &request.command,
+                    &request.label,
+                    request.merge_key.clone(),
+                    request.principal.principal(),
+                    ids,
+                )
+            }
             _ => prepare_resource_change_set(
                 &self.state,
                 &request.command,

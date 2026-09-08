@@ -1,0 +1,13 @@
+    Checking db v0.1.0 (/Volumes/App/Cell/db)
+    Checking cell_project v0.1.0 (/Volumes/App/Cell/project)
+    Checking cell_3d v0.1.0 (/Volumes/App/Cell/three_d)
+    Checking scene_editor v0.1.0 (/Volumes/App/Cell/scene_editor)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 33.33s
+    Checking cell_project v0.1.0 (/Volumes/App/Cell/project)
+    Checking cell_3d v0.1.0 (/Volumes/App/Cell/three_d)
+    Checking eui_project v0.1.0 (/Volumes/App/Cell/eui_project)
+    Checking ui_editor v0.1.0 (/Volumes/App/Cell/ui_editor)
+    Checking editor v0.1.0 (/Volumes/App/Cell/editor)
+    Checking scene_editor v0.1.0 (/Volumes/App/Cell/scene_editor)
+    Checking cell_editor v0.1.0 (/Volumes/App/Cell/app/cell_editor)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 06s

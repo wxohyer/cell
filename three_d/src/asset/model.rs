@@ -1,0 +1,309 @@
+use super::*;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CoordinateSystem {
+    RightHandedYUpMeters,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Transform {
+    pub translation: [f64; 3],
+    pub rotation: [f64; 4],
+    pub scale: [f64; 3],
+}
+impl Default for Transform {
+    fn default() -> Self {
+        Self {
+            translation: [0.; 3],
+            rotation: [0., 0., 0., 1.],
+            scale: [1.; 3],
+        }
+    }
+}
+impl Transform {
+    pub fn validate(&self) -> AssetResult<()> {
+        crate::document::SceneTransform {
+            translation: self.translation,
+            rotation: self.rotation,
+            scale: self.scale,
+        }
+        .validate()
+        .map_err(|_| AssetError::Invalid("TRS"))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Bounds {
+    pub min: [f64; 3],
+    pub max: [f64; 3],
+}
+impl Bounds {
+    fn validate(&self) -> AssetResult<()> {
+        require(
+            finite(&self.min) && finite(&self.max) && (0..3).all(|i| self.min[i] <= self.max[i]),
+            "bounds",
+        )
+    }
+    fn contains(&self, value: &[f64]) -> bool {
+        (0..3).all(|i| value[i] >= self.min[i] && value[i] <= self.max[i])
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelNode {
+    pub id: LocalId,
+    pub name: String,
+    pub parent: Option<LocalId>,
+    pub transform: Transform,
+    pub mesh: Option<LocalId>,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MaterialSlot {
+    pub id: LocalId,
+    pub material: Option<AssetRef>,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MeshPrimitive {
+    pub id: LocalId,
+    pub positions: TypedStream,
+    pub normals: Option<TypedStream>,
+    pub tangents: Option<TypedStream>,
+    /// Consecutive UV sets starting at zero (at most four).
+    pub texcoords: Vec<TypedStream>,
+    pub colors: Option<TypedStream>,
+    /// Triangle-list indices, CCW front face, little-endian u32.
+    pub indices: TypedStream,
+    pub material_slot: Option<LocalId>,
+    /// Local-space bounds, conservatively containing all positions.
+    pub bounds: Bounds,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelMesh {
+    pub id: LocalId,
+    pub primitives: Vec<MeshPrimitive>,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelAsset {
+    pub coordinates: CoordinateSystem,
+    pub blocks: Vec<DataBlock>,
+    pub nodes: Vec<ModelNode>,
+    pub meshes: Vec<ModelMesh>,
+    pub material_slots: Vec<MaterialSlot>,
+}
+impl ModelAsset {
+    pub fn validate(&self) -> AssetResult<()> {
+        let blocks = block_map(&self.blocks)?;
+        if self.nodes.len() > MAX_ITEMS
+            || self.meshes.len() > MAX_ITEMS
+            || self.material_slots.len() > MAX_ITEMS
+        {
+            return Err(AssetError::Budget);
+        }
+        require(!self.nodes.is_empty(), "empty model hierarchy")?;
+        // All identities share a namespace; reordering the arrays cannot change their meaning.
+        let mut identities = BTreeSet::new();
+        let mut insert =
+            |id: &LocalId| require(identities.insert(id.clone()), "duplicate local identity");
+        for node in &self.nodes {
+            insert(&node.id)?;
+        }
+        for mesh in &self.meshes {
+            insert(&mesh.id)?;
+        }
+        for slot in &self.material_slots {
+            insert(&slot.id)?;
+        }
+        let nodes: BTreeMap<_, _> = self.nodes.iter().map(|n| (&n.id, n)).collect();
+        let meshes: BTreeSet<_> = self.meshes.iter().map(|m| &m.id).collect();
+        let slots: BTreeSet<_> = self.material_slots.iter().map(|m| &m.id).collect();
+        let mut done = BTreeSet::new();
+        for node in &self.nodes {
+            require(text_valid(&node.name, 256), "node name")?;
+            node.transform.validate()?;
+            require(
+                node.mesh.as_ref().is_none_or(|id| meshes.contains(id)),
+                "missing mesh",
+            )?;
+            let mut chain = BTreeSet::new();
+            let mut current = Some(&node.id);
+            while let Some(id) = current {
+                if done.contains(id) {
+                    break;
+                }
+                require(chain.insert(id), "model hierarchy cycle")?;
+                let parent = nodes.get(id).ok_or(AssetError::Invalid("missing parent"))?;
+                current = parent.parent.as_ref();
+            }
+            done.extend(chain);
+        }
+        let mut primitives = 0usize;
+        let mut chunks = 0usize;
+        let mut used = BTreeSet::new();
+        let mut validation_bytes = 0u64;
+        for mesh in &self.meshes {
+            require(!mesh.primitives.is_empty(), "empty mesh")?;
+            primitives = primitives
+                .checked_add(mesh.primitives.len())
+                .ok_or(AssetError::Budget)?;
+            if primitives > MAX_ITEMS {
+                return Err(AssetError::Budget);
+            }
+            for primitive in &mesh.primitives {
+                insert(&primitive.id)?;
+                primitive.bounds.validate()?;
+                require(
+                    primitive
+                        .material_slot
+                        .as_ref()
+                        .is_none_or(|id| slots.contains(id)),
+                    "missing material slot",
+                )?;
+                require(
+                    primitive.positions.format == ElementFormat::F32x3
+                        && primitive.positions.count <= u32::MAX as u64,
+                    "position format or count",
+                )?;
+                require(
+                    primitive.indices.format == ElementFormat::U32
+                        && primitive.indices.count % 3 == 0,
+                    "triangle indices",
+                )?;
+                require(primitive.texcoords.len() <= 4, "UV set count")?;
+                require(
+                    primitive.tangents.is_none() || primitive.normals.is_some(),
+                    "tangents require normals",
+                )?;
+                for (stream, format) in primitive.attributes() {
+                    require(
+                        stream.format == format && stream.count == primitive.positions.count,
+                        "vertex attribute format or count",
+                    )?;
+                }
+                for stream in primitive.streams() {
+                    stream.validate(&blocks)?;
+                    chunks = chunks
+                        .checked_add(stream.chunks.len())
+                        .ok_or(AssetError::Budget)?;
+                    if chunks > MAX_ITEMS {
+                        return Err(AssetError::Budget);
+                    }
+                    for chunk in &stream.chunks {
+                        used.insert(chunk.role.as_str());
+                        validation_bytes = validation_bytes
+                            .checked_add(chunk.len)
+                            .ok_or(AssetError::Budget)?;
+                    }
+                }
+            }
+        }
+        if validation_bytes > 1024 * 1024 * 1024 {
+            return Err(AssetError::Budget);
+        }
+        require(used.len() == blocks.len(), "unreferenced model block")
+    }
+    pub(crate) fn validate_blob(&self, role: &str, bytes: &[u8]) -> AssetResult<()> {
+        for primitive in self.meshes.iter().flat_map(|m| &m.primitives) {
+            for (stream, usage) in primitive.stream_uses() {
+                for chunk in stream.chunks.iter().filter(|c| c.role == role) {
+                    for element in chunk.bytes(bytes)?.chunks_exact(stream.stride as usize) {
+                        if matches!(usage, Usage::Index) {
+                            let index = u32::from_le_bytes(
+                                element
+                                    .try_into()
+                                    .map_err(|_| AssetError::Invalid("index bytes"))?,
+                            );
+                            require(
+                                (index as u64) < primitive.positions.count,
+                                "index out of range",
+                            )?;
+                            continue;
+                        }
+                        let mut value = [0f64; 4];
+                        for (i, component) in element.chunks_exact(4).enumerate() {
+                            value[i] = f32::from_le_bytes(component.try_into().unwrap()) as f64;
+                        }
+                        require(finite(&value), "non-finite vertex value")?;
+                        match usage {
+                            Usage::Position => require(
+                                primitive.bounds.contains(&value),
+                                "position outside bounds",
+                            )?,
+                            Usage::Normal | Usage::Tangent => {
+                                let length: f64 = value[..3].iter().map(|v| v * v).sum();
+                                require((length - 1.).abs() <= 1e-3, "non-unit direction")?;
+                                if matches!(usage, Usage::Tangent) {
+                                    require(value[3].abs() == 1., "tangent handedness")?;
+                                }
+                            }
+                            Usage::Color => require(
+                                value.iter().all(|v| (0. ..=1.).contains(v)),
+                                "vertex color range",
+                            )?,
+                            Usage::Uv | Usage::Index => {}
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+enum Usage {
+    Position,
+    Normal,
+    Tangent,
+    Uv,
+    Color,
+    Index,
+}
+impl MeshPrimitive {
+    fn attributes(&self) -> Vec<(&TypedStream, ElementFormat)> {
+        let mut result = vec![(&self.positions, ElementFormat::F32x3)];
+        if let Some(v) = &self.normals {
+            result.push((v, ElementFormat::F32x3));
+        }
+        if let Some(v) = &self.tangents {
+            result.push((v, ElementFormat::F32x4));
+        }
+        for v in &self.texcoords {
+            result.push((v, ElementFormat::F32x2));
+        }
+        if let Some(v) = &self.colors {
+            result.push((v, ElementFormat::F32x4));
+        }
+        result
+    }
+    fn streams(&self) -> Vec<&TypedStream> {
+        let mut result: Vec<_> = self.attributes().into_iter().map(|(v, _)| v).collect();
+        result.push(&self.indices);
+        result
+    }
+    fn stream_uses(&self) -> Vec<(&TypedStream, Usage)> {
+        let mut result = vec![
+            (&self.positions, Usage::Position),
+            (&self.indices, Usage::Index),
+        ];
+        if let Some(v) = &self.normals {
+            result.push((v, Usage::Normal));
+        }
+        if let Some(v) = &self.tangents {
+            result.push((v, Usage::Tangent));
+        }
+        for v in &self.texcoords {
+            result.push((v, Usage::Uv));
+        }
+        if let Some(v) = &self.colors {
+            result.push((v, Usage::Color));
+        }
+        result
+    }
+}

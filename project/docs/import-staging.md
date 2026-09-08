@@ -79,7 +79,11 @@ Desktop 入口核对只读、写租约和外改，成功发布确认本次实际
 
 普通正文提交、外改接收/保留本地、格式迁移目前只支持 content-only Revision；
 遇到已有辅助角色时明确拒绝，保留原版本与草稿，避免另存为单正文版本时丢失几何或纹理。
-完整多块更新合同及具体 Model/Material/Texture/SourceMap 格式在后续领域增量实现。
+普通文件导入/外改/正文保存还调用 `validate_content_only_commit(kind, bytes)`；
+默认沿用领域提交校验，带辅助块的领域必须拒绝不能独立发布的描述，并校验正文与种类一致。
+新 `.cellmodel/.cellmaterial/.celltexture` 扩展在缺少领域 Adapter 时拒绝进入目录。
+[Model/Material/Texture v1](../../three_d/docs/asset-format-v1.md)已定义；完整多块更新与
+来源映射的实际导入发布随后实现。
 
 Prepared command 的准备仍不写持久状态；显式暂存与发布日志的写入是单独阶段。
 大块数据不得再进入 `ProjectWorkingCopy` 或每份 `ProjectChangeSet` 的 Vec。

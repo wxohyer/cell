@@ -1,6 +1,8 @@
 # Cell 统一三维资源、场景与运行体系
 
-日期：2026-09-08。状态：**详细设计提案，待评审；新类型、格式和目录均未实施**。
+日期：2026-09-08。状态：**方案已批准，分阶段实施中**。已落地范围与验证以
+[实施记录](../development/three-d-implementation-progress.md)及
+[静态资源格式 v1](../../three_d/docs/asset-format-v1.md)为准；下文其余阶段仍是设计目标。
 
 本版按 Unity 风格场景编辑、FBX/Blender/Unity/UE5 资源来源、现代可配置渲染、
 逼真材质、MatCap、3D Gaussian Splatting 和课件气流/火焰/水特效的需求更新原提案。

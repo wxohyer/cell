@@ -116,4 +116,13 @@ pub trait ProjectDomainAdapter: Send + Sync {
     fn validate_commit(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
         self.validate_document(bytes)
     }
+    /// A publication path that creates only the primary `content` role.
+    /// Domains with auxiliary data must reject descriptions requiring absent blocks.
+    fn validate_content_only_commit(
+        &self,
+        _kind: &AssetKind,
+        bytes: &[u8],
+    ) -> Result<(), ProjectCommandError> {
+        self.validate_commit(bytes)
+    }
 }

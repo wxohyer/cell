@@ -1,0 +1,53 @@
+    Blocking waiting for file lock on build directory
+   Compiling syn v2.0.119
+   Compiling web-sys v0.3.105
+   Compiling darling_core v0.23.0
+   Compiling cell_storage v0.1.0 (/Volumes/App/Cell/storage)
+   Compiling darling_macro v0.23.0
+   Compiling darling v0.23.0
+   Compiling serde_with_macros v3.22.0
+   Compiling serde_with v3.22.0
+   Compiling db v0.1.0 (/Volumes/App/Cell/db)
+   Compiling cell_3d v0.1.0 (/Volumes/App/Cell/three_d)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5m 16s
+     Running tests/asset_contract.rs (target/wasm32-unknown-unknown/debug/deps/asset_contract-2f4f79f229b6e5fc.wasm)
+Set timeout to 120 seconds...
+Running headless tests in Chrome on `http://127.0.0.1:55158/`
+Try find `webdriver.json` for configure browser's capabilities:
+Not found
+Loading Wasm module...
+
+running 9 tests
+test typed_bindings_remap_only_known_assets_and_preserve_external_pins ... ok
+test material_usage_and_model_ranges_are_explicit ... ok
+test texture_mip_coverage_dimensions_and_budget_are_checked ... ok
+test manifest_requires_exact_roles_lengths_and_digests ... ok
+test all_spans_on_shared_role_are_validated_without_loading_a_whole_mesh ... ok
+test typed_layout_rejects_overflow_alignment_and_bad_indices ... ok
+test stable_identity_survives_reordering_and_rejects_missing_or_reused_ids ... ok
+test unknown_semantics_are_rejected_at_every_nested_boundary ... ok
+test canonical_v1_fixtures_roundtrip_and_validate_real_blocks ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 filtered out; finished in 0.14s
+
+     Running tests/provenance.rs (target/wasm32-unknown-unknown/debug/deps/provenance-07065f0c707386c1.wasm)
+Set timeout to 120 seconds...
+Running headless tests in Chrome on `http://127.0.0.1:55185/`
+Try find `webdriver.json` for configure browser's capabilities:
+Not found
+Loading Wasm module...
+
+running 10 tests
+test public_codec_bounds_untrusted_records_before_parsing ... ok
+test dependency_byte_totals_use_checked_arithmetic_without_allocating_payloads ... ok
+test declared_and_actual_import_budgets_cannot_override_the_trusted_ceiling ... ok
+test count_and_utf8_text_budgets_include_repeated_metadata ... ok
+test report_uniqueness_and_statistics_are_checked_against_records ... ok
+test non_exact_reports_preserve_explicit_losses_warnings_and_required_actions ... ok
+test unsupported_schemas_and_unknown_fields_are_never_silently_dropped ... ok
+test duplicate_sources_and_targets_cannot_alias_across_versions ... ok
+test source_identity_requires_an_explicit_persistent_or_sidecar_contract ... ok
+test source_map_v1_bytes_and_persistent_identities_round_trip ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 filtered out; finished in 0.10s
+

@@ -347,28 +347,59 @@ where
         revision_id: AssetRevisionId,
         context: &OperationContext,
     ) -> Result<Vec<u8>, ResourceError> {
+        self.load_revision_blob(revision_id, PRIMARY_BLOB_ROLE, context)
+            .await
+            .map_err(|error| match error {
+                ResourceError::BlobRoleNotFound { .. } => ResourceError::InconsistentCatalog(
+                    format!("revision {revision_id} has no primary content"),
+                ),
+                other => other,
+            })
+    }
+
+    /// Reads one declared blob without loading the other blobs of the revision.
+    ///
+    /// The declared length bounds the storage read even when the caller has no byte
+    /// budget. Length, digest and cancellation are checked before returning bytes.
+    /// A caller reading a resource graph must additionally own its aggregate budget.
+    pub async fn load_revision_blob(
+        &self,
+        revision_id: AssetRevisionId,
+        role: &str,
+        context: &OperationContext,
+    ) -> Result<Vec<u8>, ResourceError> {
         let revision = self
             .catalog
             .revisions
             .get(&revision_id)
             .ok_or(ResourceError::RevisionNotFound(revision_id))?;
-        let primary = revision
+        let reference = revision
             .blobs
             .iter()
-            .find(|blob| blob.role == PRIMARY_BLOB_ROLE)
-            .ok_or_else(|| {
-                ResourceError::InconsistentCatalog(format!(
-                    "revision {revision_id} has no primary content"
-                ))
+            .find(|blob| blob.role == role)
+            .ok_or_else(|| ResourceError::BlobRoleNotFound {
+                revision: revision_id,
+                role: role.to_owned(),
             })?;
-        let bytes = self
-            .storage
-            .read_async(&blob_path(primary.blob)?, context)
-            .await?;
-        if bytes.len() as u64 != primary.len || BlobId::for_bytes(&bytes) != primary.blob {
+        context.check(reference.len)?;
+        let object_path = blob_path(reference.blob)?;
+        let metadata = self.storage.metadata_async(&object_path).await?;
+        if metadata.is_directory || metadata.len != reference.len {
+            return Err(ResourceError::InconsistentCatalog(format!(
+                "content object {} has unexpected metadata",
+                reference.blob
+            )));
+        }
+        // Keep the bound at the declared length if the object changes between the
+        // metadata check and the actual read. Storage bounds the returned byte buffer
+        // before allocation (IndexedDB may still load its single value in the browser).
+        let bounded = context.clone().with_budget(reference.len);
+        let bytes = self.storage.read_async(&object_path, &bounded).await?;
+        bounded.check(bytes.len() as u64)?;
+        if bytes.len() as u64 != reference.len || BlobId::for_bytes(&bytes) != reference.blob {
             return Err(ResourceError::InconsistentCatalog(format!(
                 "content object {} failed length or hash validation",
-                primary.blob
+                reference.blob
             )));
         }
         Ok(bytes)
@@ -656,6 +687,183 @@ mod tests {
 
     fn principal(ids: &mut SequenceIdGenerator) -> PrincipalId {
         ids.generate()
+    }
+
+    async fn multi_blob_repository() -> (
+        ResourceRepository<MemoryStorage, SequenceIdGenerator>,
+        AssetRevisionId,
+    ) {
+        let mut repository = ResourceRepository::create(
+            MemoryStorage::default(),
+            SequenceIdGenerator::default(),
+            "Multi-blob fixture",
+        )
+        .await
+        .unwrap();
+        let asset = repository
+            .create_asset(
+                AssetKind::Model,
+                AssetPath::new("model.cellmodel").unwrap(),
+                "Model",
+            )
+            .await
+            .unwrap();
+        let revision = repository
+            .commit_revision(
+                asset,
+                b"model descriptor",
+                SequenceIdGenerator::new(10_000).generate(),
+                "fixture",
+                &OperationContext::default(),
+            )
+            .await
+            .unwrap();
+        let mut catalog = repository.catalog.clone();
+        for (role, bytes) in [
+            ("mesh/positions/0", b"geometry payload".as_slice()),
+            ("image/mip/0", b"texture payload".as_slice()),
+        ] {
+            let blob = BlobId::for_bytes(bytes);
+            repository
+                .storage
+                .write_atomic(
+                    &blob_path(blob).unwrap(),
+                    bytes,
+                    &OperationContext::default(),
+                )
+                .unwrap();
+            catalog
+                .revisions
+                .get_mut(&revision)
+                .unwrap()
+                .blobs
+                .push(BlobReference {
+                    role: role.into(),
+                    blob,
+                    len: bytes.len() as u64,
+                });
+        }
+        repository
+            .commit_catalog(catalog, &OperationContext::default())
+            .await
+            .unwrap();
+        (repository, revision)
+    }
+
+    #[test]
+    fn named_blobs_reopen_and_load_independently_of_other_roles() {
+        pollster::block_on(async {
+            let (repository, revision) = multi_blob_repository().await;
+            let repository = ResourceRepository::open(
+                repository.into_storage(),
+                SequenceIdGenerator::new(20_000),
+            )
+            .await
+            .unwrap();
+            let missing = BlobId::for_bytes(b"texture payload");
+            repository
+                .storage
+                .remove(&blob_path(missing).unwrap())
+                .unwrap();
+            let context = OperationContext::default();
+            assert_eq!(
+                repository.load_revision(revision, &context).await.unwrap(),
+                b"model descriptor"
+            );
+            assert_eq!(
+                repository
+                    .load_revision_blob(revision, "mesh/positions/0", &context)
+                    .await
+                    .unwrap(),
+                b"geometry payload"
+            );
+            assert!(matches!(
+                repository
+                    .load_revision_blob(revision, "image/mip/0", &context)
+                    .await,
+                Err(ResourceError::Storage(StorageError::NotFound(_)))
+            ));
+            assert!(
+                matches!(repository.load_revision_blob(revision, "unknown", &context).await,
+                Err(ResourceError::BlobRoleNotFound { revision: found, role }) if found == revision && role == "unknown")
+            );
+        });
+    }
+
+    #[test]
+    fn named_blobs_reject_bad_metadata_and_same_length_corruption() {
+        pollster::block_on(async {
+            let (repository, revision) = multi_blob_repository().await;
+            let path = blob_path(BlobId::for_bytes(b"geometry payload")).unwrap();
+            let context = OperationContext::default();
+            for damaged in [b"short".as_slice(), b"Geometry payload".as_slice()] {
+                repository
+                    .storage
+                    .write_atomic(&path, damaged, &context)
+                    .unwrap();
+                assert!(matches!(
+                    repository
+                        .load_revision_blob(revision, "mesh/positions/0", &context)
+                        .await,
+                    Err(ResourceError::InconsistentCatalog(_))
+                ));
+            }
+        });
+    }
+
+    #[test]
+    fn named_blob_budget_and_cancellation_reject_before_storage_access() {
+        pollster::block_on(async {
+            let (repository, revision) = multi_blob_repository().await;
+            repository
+                .storage
+                .remove(&blob_path(BlobId::for_bytes(b"geometry payload")).unwrap())
+                .unwrap();
+            // The missing object would return NotFound if the reader touched storage first.
+            let limited = OperationContext::default().with_budget(4);
+            assert!(matches!(
+                repository
+                    .load_revision_blob(revision, "mesh/positions/0", &limited)
+                    .await,
+                Err(ResourceError::Storage(StorageError::BudgetExceeded {
+                    requested: 16,
+                    budget: 4
+                }))
+            ));
+            let cancelled = OperationContext::default();
+            cancelled.cancellation.cancel();
+            assert!(matches!(
+                repository
+                    .load_revision_blob(revision, "mesh/positions/0", &cancelled)
+                    .await,
+                Err(ResourceError::Storage(StorageError::Cancelled))
+            ));
+        });
+    }
+
+    #[test]
+    fn multi_blob_catalog_rejects_duplicate_roles_without_publication() {
+        pollster::block_on(async {
+            let (mut repository, revision) = multi_blob_repository().await;
+            let original = repository.catalog.clone();
+            let mut duplicate = original.clone();
+            let record = duplicate.revisions.get_mut(&revision).unwrap();
+            record.blobs.push(record.blobs[1].clone());
+            assert!(
+                repository
+                    .commit_catalog(duplicate, &OperationContext::default())
+                    .await
+                    .is_err()
+            );
+            assert_eq!(repository.catalog, original);
+            let reopened = ResourceRepository::open(
+                repository.into_storage(),
+                SequenceIdGenerator::new(20_000),
+            )
+            .await
+            .unwrap();
+            assert_eq!(reopened.catalog, original);
+        });
     }
 
     #[test]

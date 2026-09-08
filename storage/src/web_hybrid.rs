@@ -76,11 +76,11 @@ impl WebHybridStorage {
         let Ok(stamp_path) = mirror_stamp_path(path) else {
             return false;
         };
-        let context = OperationContext::default();
+        let context = OperationContext::default().with_budget(16);
         let Ok(authoritative) = self.indexed_db.read_async(&stamp_path, &context).await else {
             return false;
         };
-        opfs.read(&stamp_path)
+        opfs.read(&stamp_path, &context)
             .await
             .is_ok_and(|mirrored| mirrored == authoritative)
     }
@@ -101,7 +101,7 @@ impl AsyncStorage for WebHybridStorage {
             if is_content_path(path)
                 && self.mirror_is_current(path).await
                 && let Some(opfs) = &self.opfs
-                && let Ok(bytes) = opfs.read(path).await
+                && let Ok(bytes) = opfs.read(path, context).await
             {
                 context.check(bytes.len() as u64)?;
                 return Ok(bytes);
@@ -121,7 +121,7 @@ impl AsyncStorage for WebHybridStorage {
             if is_content_path(path)
                 && self.mirror_is_current(path).await
                 && let Some(opfs) = &self.opfs
-                && let Ok(bytes) = opfs.read_range(path, range).await
+                && let Ok(bytes) = opfs.read_range(path, range, context).await
             {
                 return Ok(bytes);
             }
@@ -285,23 +285,31 @@ impl OpfsContentMirror {
         Ok(Self { root })
     }
 
-    async fn read(&self, path: &VirtualPath) -> Result<Vec<u8>, StorageError> {
+    async fn read(
+        &self,
+        path: &VirtualPath,
+        context: &OperationContext,
+    ) -> Result<Vec<u8>, StorageError> {
         let file = self.file(path, false).await?;
         let file = JsFuture::from(file.get_file())
             .await
             .map_err(|error| js_error("read OPFS file", error))?
             .dyn_into::<File>()
             .map_err(|error| js_error("decode OPFS file", error))?;
+        context.check(file.size() as u64)?;
         let buffer = JsFuture::from(file.array_buffer())
             .await
             .map_err(|error| js_error("read OPFS bytes", error))?;
-        Ok(Uint8Array::new(&buffer).to_vec())
+        let bytes = Uint8Array::new(&buffer);
+        context.check(u64::from(bytes.length()))?;
+        Ok(bytes.to_vec())
     }
 
     async fn read_range(
         &self,
         path: &VirtualPath,
         range: ByteRange,
+        context: &OperationContext,
     ) -> Result<Vec<u8>, StorageError> {
         let file = self.file(path, false).await?;
         let file = JsFuture::from(file.get_file())
@@ -331,10 +339,13 @@ impl OpfsContentMirror {
         let slice = file
             .slice_with_f64_and_f64(range.offset as f64, end as f64)
             .map_err(|error| js_error("slice OPFS file", error))?;
+        context.check(range.length)?;
         let buffer = JsFuture::from(slice.array_buffer())
             .await
             .map_err(|error| js_error("read OPFS range", error))?;
-        Ok(Uint8Array::new(&buffer).to_vec())
+        let bytes = Uint8Array::new(&buffer);
+        context.check(u64::from(bytes.length()))?;
+        Ok(bytes.to_vec())
     }
 
     async fn write(&self, path: &VirtualPath, bytes: &[u8]) -> Result<(), StorageError> {

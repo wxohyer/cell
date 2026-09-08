@@ -40,6 +40,18 @@
 - `History`
 - `Project` / `Document` / `Canvas`
 
+## 多 Blob 读取
+
+`AssetRevision.blobs` 的每个角色在版本内唯一。`ResourceRepository::load_revision_blob`
+按角色读取单个 Blob；现有 `load_revision` / `load_current` 继续读取 `content`。
+读取前检查调用预算与对象 metadata，读取时将上限收紧到声明长度，返回前校验长度、SHA-256
+和取消状态。缺角色返回 `BlobRoleNotFound`；缺对象或损坏不能返回部分资源。
+同一版本其它角色缺块不会阻止读取已请求的完好 Blob；完整资源图可用性由上层提交/加载校验。
+
+不可信请求使用 `AuthorizedResourceRepository::load_revision_blob`，先验证资产读取权限和
+版本归属，再访问 Blob。单 Blob 预算不是整个导入任务的累计预算。
+该增量不新增受管工程的写入旁路；多 Blob 原子导入由 ProjectSession 的后续暂存/发布增量提供。
+
 ## 验证
 
 ```bash

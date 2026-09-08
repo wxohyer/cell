@@ -191,6 +191,35 @@ impl DesktopFsStorage {
     }
 }
 
+// Never let a metadata/read race turn a bounded read into an unbounded allocation.
+fn read_sized(
+    file: &mut File,
+    size: u64,
+    context: &OperationContext,
+) -> Result<Vec<u8>, StorageError> {
+    context.check(size)?;
+    let len = usize::try_from(size).map_err(|_| StorageError::SizeLimitExceeded {
+        requested: size,
+        limit: usize::MAX as u64,
+    })?;
+    let mut bytes = vec![0; len];
+    file.read_exact(&mut bytes)
+        .map_err(|error| StorageError::io("read", error))?;
+    if file
+        .read(&mut [0_u8; 1])
+        .map_err(|error| StorageError::io("read", error))?
+        != 0
+    {
+        context.check(size.saturating_add(1))?;
+        return Err(StorageError::Io {
+            operation: "read",
+            message: "file grew during read".to_owned(),
+        });
+    }
+    context.check(size)?;
+    Ok(bytes)
+}
+
 impl Storage for DesktopFsStorage {
     fn capabilities(&self, scheme: StorageScheme) -> Result<StorageCapabilities, StorageError> {
         let mount = self
@@ -212,15 +241,24 @@ impl Storage for DesktopFsStorage {
         path: &VirtualPath,
         context: &OperationContext,
     ) -> Result<Vec<u8>, StorageError> {
+        context.check(0)?;
         let native = self.resolve_existing(path)?;
-        let metadata =
-            fs::metadata(&native).map_err(|error| map_not_found(path, "metadata", error))?;
+        let mut file = File::open(&native).map_err(|error| {
+            // Windows refuses opening a directory as a regular File.
+            if native.is_dir() {
+                StorageError::IsDirectory(path.clone())
+            } else {
+                map_not_found(path, "open", error)
+            }
+        })?;
+        let metadata = file
+            .metadata()
+            .map_err(|error| StorageError::io("metadata", error))?;
         if metadata.is_dir() {
             return Err(StorageError::IsDirectory(path.clone()));
         }
         self.check_size(metadata.len())?;
-        context.check(metadata.len())?;
-        fs::read(native).map_err(|error| StorageError::io("read", error))
+        read_sized(&mut file, metadata.len(), context)
     }
 
     fn read_range(
@@ -594,6 +632,51 @@ mod tests {
                     .file_name()
                     .to_string_lossy()
                     .starts_with(".cell-tmp-"))
+        );
+    }
+
+    #[test]
+    fn reading_a_directory_preserves_the_directory_error() {
+        let directory = tempfile::tempdir().unwrap();
+        let storage = DesktopFsStorage::builder()
+            .mount(StorageScheme::Project, directory.path())
+            .build()
+            .unwrap();
+        let root = path("project://");
+        assert_eq!(
+            storage.read(&root, &OperationContext::default()),
+            Err(StorageError::IsDirectory(root))
+        );
+    }
+
+    #[test]
+    fn sized_read_rejects_growth_and_shrink_after_metadata() {
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(b"small").unwrap();
+        let size = file.metadata().unwrap().len();
+        file.write_all(&[1; 8192]).unwrap();
+        file.rewind().unwrap();
+        assert_eq!(
+            read_sized(
+                &mut file,
+                size,
+                &OperationContext::default().with_budget(size)
+            ),
+            Err(StorageError::BudgetExceeded {
+                requested: size + 1,
+                budget: size
+            })
+        );
+        file.set_len(2).unwrap();
+        file.rewind().unwrap();
+        assert!(matches!(
+            read_sized(&mut file, size, &OperationContext::default()),
+            Err(StorageError::Io { .. })
+        ));
+        file.rewind().unwrap();
+        assert_eq!(
+            read_sized(&mut file, 2, &OperationContext::default()).unwrap(),
+            b"sm"
         );
     }
 

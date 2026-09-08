@@ -143,6 +143,30 @@ where
         revision: AssetRevisionId,
         context: &OperationContext,
     ) -> Result<Vec<u8>, ResourceAccessError> {
+        self.authorize_revision(asset, revision)?;
+        Ok(self.repository.load_revision(revision, context).await?)
+    }
+
+    /// Reads a named blob after authorizing its owning asset and full revision identity.
+    pub async fn load_revision_blob(
+        &mut self,
+        asset: AssetId,
+        revision: AssetRevisionId,
+        role: &str,
+        context: &OperationContext,
+    ) -> Result<Vec<u8>, ResourceAccessError> {
+        self.authorize_revision(asset, revision)?;
+        Ok(self
+            .repository
+            .load_revision_blob(revision, role, context)
+            .await?)
+    }
+
+    fn authorize_revision(
+        &mut self,
+        asset: AssetId,
+        revision: AssetRevisionId,
+    ) -> Result<(), ResourceAccessError> {
         let scope = asset_scope(self.repository.catalog(), asset)?;
         self.authorize(ResourceCapability::ViewAsset, scope)?;
         let stored = self
@@ -154,7 +178,7 @@ where
         if stored.asset_id != asset {
             return Err(ResourceError::RevisionAssetMismatch { asset, revision }.into());
         }
-        Ok(self.repository.load_revision(revision, context).await?)
+        Ok(())
     }
 
     pub async fn set_current_revision(
@@ -265,6 +289,67 @@ mod tests {
             scope,
             Effect::Allow,
         )
+    }
+
+    #[test]
+    fn named_blob_reads_authorize_before_lookup_and_check_revision_owner() {
+        pollster::block_on(async {
+            let mut ids = SequenceIdGenerator::new(10_000);
+            let principal = PrincipalContext::new(ids.generate());
+            let mut repository = ResourceRepository::create(
+                MemoryStorage::default(),
+                SequenceIdGenerator::default(),
+                "Blob access",
+            )
+            .await
+            .unwrap();
+            let a = repository
+                .create_asset(AssetKind::Model, AssetPath::new("a.model").unwrap(), "A")
+                .await
+                .unwrap();
+            let b = repository
+                .create_asset(AssetKind::Model, AssetPath::new("b.model").unwrap(), "B")
+                .await
+                .unwrap();
+            let context = OperationContext::default();
+            let a_revision = repository
+                .commit_revision(a, b"A", principal.principal(), "fixture", &context)
+                .await
+                .unwrap();
+            let b_revision = repository
+                .commit_revision(b, b"B", principal.principal(), "fixture", &context)
+                .await
+                .unwrap();
+            let mut policies = PolicySet::new();
+            policies
+                .insert(allow(
+                    &mut ids,
+                    &principal,
+                    ResourceCapability::ViewAsset,
+                    asset_scope(repository.catalog(), a).unwrap(),
+                ))
+                .unwrap();
+            repository.replace_policies(policies).await.unwrap();
+            let mut authorized = AuthorizedResourceRepository::new(repository, principal);
+            assert!(matches!(
+                authorized
+                    .load_revision_blob(b, ids.generate(), "unknown", &context)
+                    .await,
+                Err(ResourceAccessError::PermissionDenied { .. })
+            ));
+            assert!(
+                matches!(authorized.load_revision_blob(a, b_revision, "content", &context).await,
+                Err(ResourceAccessError::Resource(ResourceError::RevisionAssetMismatch { asset, revision })) if asset == a && revision == b_revision)
+            );
+            assert_eq!(
+                authorized
+                    .load_revision_blob(a, a_revision, "content", &context)
+                    .await
+                    .unwrap(),
+                b"A"
+            );
+            assert_eq!(authorized.audit_events().len(), 3);
+        });
     }
 
     #[test]

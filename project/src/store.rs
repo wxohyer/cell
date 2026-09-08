@@ -580,9 +580,9 @@ mod desktop {
     fn resource_store_error(operation: &'static str, error: ResourceError) -> ProjectStoreError {
         let code = match &error {
             ResourceError::Storage(_) => ProjectStoreErrorCode::StorageUnavailable,
-            ResourceError::AssetNotFound(_) | ResourceError::RevisionNotFound(_) => {
-                ProjectStoreErrorCode::NotFound
-            }
+            ResourceError::AssetNotFound(_)
+            | ResourceError::RevisionNotFound(_)
+            | ResourceError::BlobRoleNotFound { .. } => ProjectStoreErrorCode::NotFound,
             ResourceError::DuplicateAssetPath(_) | ResourceError::DuplicateAssetId(_) => {
                 ProjectStoreErrorCode::AlreadyExists
             }

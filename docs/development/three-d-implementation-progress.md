@@ -9,8 +9,10 @@
 | 批次 | 状态 | 证据 |
 | --- | --- | --- |
 | D0a 退役旧实验 | 完成：`0b2b6ef` | 旧实验闭环/运行入口删除；正式 UI、GPU 与 Mac/Web smoke 通过 |
-| D0b 三维文档内核 | 完成（本提交） | cell_3d::document；固定 v1 字节/ID、纯错误和项目会话回归通过 |
-| D1–D9 / F0–F5 | 未开始 | 阶段/依赖以实施计划为准，不预填通过 |
+| D0b 三维文档内核 | 完成：`1915bf9` | cell_3d::document；固定 v1 字节/ID、纯错误和项目会话回归通过 |
+| D1a 多 Blob 读取 | 完成（本提交） | 按角色读取、预算/摘要与权限归属；尚未提供多 Blob 发布 |
+| D1b–D1e 暂存/资源图/规范格式 | 未开始 | 按有界暂存、引用发布、候选图与格式顺序推进 |
+| D2–D9 / F0–F5 | 未开始 | 阶段/依赖以实施计划为准，不预填通过 |
 
 ## 开工检查
 
@@ -52,3 +54,22 @@
 cell_3d_tools 将随第一个可用的资源转换入口建立；D0 不提交无消费者的空工具包。
 D0a 暂存范围经额外核对，114 个删除路径全部属于已批准退役清单，正式 UiMeshRenderer、
 图集、7 个共享 shader 和正式应用保留。
+
+## D1a 验证记录
+
+- `ResourceRepository::load_revision_blob` 按角色读取并校验预算、长度、摘要和取消；
+  授权入口先核对资产权限及版本归属，旧 `content` 读取保持缺角色错误兼容。
+- 复核修正 Web metadata 原先全库复制问题；Desktop 固定分配，Web 在复制到 WASM 前
+  校验预算，OPFS 在 arrayBuffer 前校验。IndexedDB 浏览器侧仍取得完整单值，后续需分块。
+- 正常本机权限下 `cargo test --locked -p cell_storage -p db -p cell_project`：
+  167 项通过、0 failed/ignored，见[原生日志](evidence/three-d-d1a-2026-09-08/native.txt)。
+  最后补充目录错误兼容回归后，Storage 17 项复验通过，
+  见[最终 Storage 日志](evidence/three-d-d1a-2026-09-08/storage.txt)。
+- db / cell_project 的 wasm32 检查通过，见[Web 编译](evidence/three-d-d1a-2026-09-08/wasm.txt)。
+- 实际 Chrome 中 5 项 IndexedDB/OPFS 测试通过，含预算拒绝、目录 metadata、范围读取、
+  持久化及重开，见[浏览器日志](evidence/three-d-d1a-2026-09-08/browser.txt)。
+  使用锁定版本 wasm-bindgen-test-runner 0.2.128 临时副本；Chrome/Driver 主版本 152 匹配。
+- 初次项目 HTTP 测试因沙箱禁止回环端口绑定而失败；正常权限重跑已通过，
+  保留[原始错误](evidence/three-d-d1a-2026-09-08/initial-sandbox.txt)。
+- 独立源码复核、fmt、docs、diff 检查通过；Windows 未实际运行。
+  本批无新 UI/3D 画面，不将存储测试记为三维视觉验收；多 Blob 发布在后续增量完成。

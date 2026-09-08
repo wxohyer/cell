@@ -51,7 +51,11 @@ package://   已挂载的只读发布包
 调用方使用对象安全的 `AsyncStorage`；桌面、内存和包后端还提供同步 `Storage`。平台
 实现通过 target 配置隔离。
 
-纯 IndexedDB 的范围读取语义正确，但会读取完整值后切片。项目会话的混合后端只在
+单次读取在分配返回字节缓冲之前检查预算。Desktop 根据已打开句柄的长度固定分配，
+并拒绝读取期间的增长/缩短。Web 文件 metadata 只查询目标 key，目录发现只查询 keys；
+纯 IndexedDB 仍由浏览器加载完整单值，但只将预算内的指定范围复制到 WASM。
+大资源需由上层分块，不能用单次预算声称任意大 IndexedDB 单值的浏览器堆有界。
+项目会话的混合后端只在
 IndexedDB 权威 stamp 与 OPFS stamp 一致时从 OPFS 做真实范围读取；多文件原子发布仍完全由
 一个 IndexedDB transaction 决定，OPFS 不成为第二个 Catalog 或事务权威。
 

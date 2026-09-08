@@ -184,3 +184,81 @@ async fn indexed_db_batch_writes_and_removes_in_one_transaction() {
         Err(StorageError::NotFound(_))
     ));
 }
+
+#[wasm_bindgen_test(async)]
+async fn bounded_reads_and_metadata_work_for_both_web_backends() {
+    let indexed = WebStorage::open(&database_name()).await.unwrap();
+    let hybrid = WebHybridStorage::open(&database_name()).await.unwrap();
+    for storage in [&indexed as &dyn AsyncStorage, &hybrid as &dyn AsyncStorage] {
+        let context = OperationContext::default();
+        let small = path("project://Content/one.bin");
+        let large = path("project://Content/nested/large.bin");
+        storage
+            .write_atomic_async(&small, b"012345", &context)
+            .await
+            .unwrap();
+        storage
+            .write_atomic_async(&large, &vec![3; 1024 * 1024], &context)
+            .await
+            .unwrap();
+        assert_eq!(storage.metadata_async(&small).await.unwrap().len, 6);
+        let directory = path("project://Content");
+        assert!(
+            storage
+                .metadata_async(&directory)
+                .await
+                .unwrap()
+                .is_directory
+        );
+        let children = storage.list_async(&directory).await.unwrap();
+        assert_eq!(children.len(), 2);
+        assert!(
+            children
+                .iter()
+                .any(|entry| entry.path == small && entry.len == 6 && !entry.is_directory)
+        );
+        assert!(
+            children
+                .iter()
+                .any(|entry| entry.path == path("project://Content/nested") && entry.is_directory)
+        );
+        assert!(matches!(
+            storage
+                .read_async(&small, &context.clone().with_budget(2))
+                .await,
+            Err(StorageError::BudgetExceeded { .. })
+        ));
+        assert_eq!(
+            storage
+                .read_range_async(
+                    &small,
+                    ByteRange::new(2, 2),
+                    &context.clone().with_budget(2)
+                )
+                .await
+                .unwrap(),
+            b"23"
+        );
+        assert_eq!(
+            storage
+                .read_range_async(
+                    &large,
+                    ByteRange::new(500_000, 2),
+                    &context.clone().with_budget(2)
+                )
+                .await
+                .unwrap(),
+            [3, 3]
+        );
+        assert!(matches!(
+            storage
+                .read_range_async(&small, ByteRange::new(5, 2), &context)
+                .await,
+            Err(StorageError::InvalidRange { .. })
+        ));
+        assert!(matches!(
+            storage.metadata_async(&path("project://missing")).await,
+            Err(StorageError::NotFound(_))
+        ));
+    }
+}

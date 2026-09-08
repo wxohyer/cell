@@ -80,7 +80,7 @@ impl WebStorage {
         Ok(())
     }
 
-    async fn read_bytes(&self, path: &VirtualPath) -> Result<Vec<u8>, StorageError> {
+    async fn read_value(&self, path: &VirtualPath) -> Result<Uint8Array, StorageError> {
         Self::check_scheme(path.scheme())?;
         let transaction = self
             .database
@@ -98,43 +98,37 @@ impl WebStorage {
         if value.is_undefined() {
             return Err(StorageError::NotFound(path.clone()));
         }
-        let bytes = Uint8Array::new(&value).to_vec();
-        self.check_size(bytes.len() as u64)?;
-        Ok(bytes)
+        // Values written by this backend are Uint8Array. Casting preserves the
+        // browser-owned view; constructing a new typed array would copy it.
+        value
+            .dyn_into::<Uint8Array>()
+            .map_err(|error| js_error("decode IndexedDB bytes", error))
     }
 
-    async fn all_entries(&self) -> Result<Vec<(VirtualPath, Vec<u8>)>, StorageError> {
+    async fn all_keys(&self) -> Result<Vec<VirtualPath>, StorageError> {
         let transaction = self
             .database
             .transaction_with_str_and_mode(STORE_NAME, IdbTransactionMode::Readonly)
-            .map_err(|error| js_error("start IndexedDB list transaction", error))?;
+            .map_err(|error| js_error("start IndexedDB keys transaction", error))?;
         let completion = TransactionFuture::new(transaction.clone());
         let store = transaction
             .object_store(STORE_NAME)
             .map_err(|error| js_error("open IndexedDB object store", error))?;
-        let keys_request = store
+        let request = store
             .get_all_keys()
             .map_err(|error| js_error("list IndexedDB keys", error))?;
-        let values_request = store
-            .get_all()
-            .map_err(|error| js_error("list IndexedDB values", error))?;
-        let keys = Array::from(&RequestFuture::new(keys_request).await?);
-        let values = Array::from(&RequestFuture::new(values_request).await?);
+        let keys = Array::from(&RequestFuture::new(request).await?);
         completion.await?;
-        let mut entries = Vec::with_capacity(keys.length() as usize);
-        for index in 0..keys.length() {
-            let key = keys
-                .get(index)
-                .as_string()
-                .ok_or_else(|| StorageError::Io {
-                    operation: "decode IndexedDB key",
-                    message: "stored key is not a string".to_owned(),
-                })?;
-            let path = key.parse::<VirtualPath>()?;
-            let bytes = Uint8Array::new(&values.get(index)).to_vec();
-            entries.push((path, bytes));
-        }
-        Ok(entries)
+        keys.iter()
+            .map(|key| {
+                key.as_string()
+                    .ok_or_else(|| StorageError::Io {
+                        operation: "decode IndexedDB key",
+                        message: "stored key is not a string".to_owned(),
+                    })?
+                    .parse::<VirtualPath>()
+            })
+            .collect()
     }
 
     async fn write_bytes(
@@ -167,7 +161,7 @@ impl WebStorage {
     }
 
     async fn remove_value(&self, path: &VirtualPath) -> Result<(), StorageError> {
-        self.read_bytes(path).await?;
+        self.read_value(path).await?;
         let transaction = self
             .database
             .transaction_with_str_and_mode(STORE_NAME, IdbTransactionMode::Readwrite)
@@ -185,19 +179,26 @@ impl WebStorage {
 
     async fn metadata_value(&self, path: &VirtualPath) -> Result<StorageMetadata, StorageError> {
         Self::check_scheme(path.scheme())?;
-        let entries = self.all_entries().await?;
-        if let Some((_, bytes)) = entries.iter().find(|(candidate, _)| candidate == path) {
-            return Ok(StorageMetadata {
-                path: path.clone(),
-                len: bytes.len() as u64,
-                is_directory: false,
-                read_only: false,
-            });
+        if !path.is_root() {
+            match self.read_value(path).await {
+                Ok(bytes) => {
+                    return Ok(StorageMetadata {
+                        path: path.clone(),
+                        len: u64::from(bytes.length()),
+                        is_directory: false,
+                        read_only: false,
+                    });
+                }
+                Err(StorageError::NotFound(_)) => {}
+                Err(error) => return Err(error),
+            }
         }
         if path.is_root()
-            || entries
+            || self
+                .all_keys()
+                .await?
                 .iter()
-                .any(|(candidate, _)| candidate.starts_with(path))
+                .any(|candidate| candidate.starts_with(path))
         {
             return Ok(StorageMetadata {
                 path: path.clone(),
@@ -216,9 +217,9 @@ impl WebStorage {
         if !self.metadata_value(directory).await?.is_directory {
             return Err(StorageError::NotDirectory(directory.clone()));
         }
-        let entries = self.all_entries().await?;
+        let entries = self.all_keys().await?;
         let mut children = BTreeMap::<VirtualPath, StorageMetadata>::new();
-        for (path, bytes) in entries {
+        for path in entries {
             if !path.starts_with(directory) || &path == directory {
                 continue;
             }
@@ -233,7 +234,11 @@ impl WebStorage {
             let child = directory.join(child_name)?;
             children.entry(child.clone()).or_insert(StorageMetadata {
                 path: child,
-                len: if nested { 0 } else { bytes.len() as u64 },
+                len: if nested {
+                    0
+                } else {
+                    u64::from(self.read_value(&path).await?.length())
+                },
                 is_directory: nested,
                 read_only: false,
             });
@@ -264,9 +269,10 @@ impl AsyncStorage for WebStorage {
     ) -> StorageFuture<'a, Vec<u8>> {
         Box::pin(async move {
             context.check(0)?;
-            let bytes = self.read_bytes(path).await?;
-            context.check(bytes.len() as u64)?;
-            Ok(bytes)
+            let bytes = self.read_value(path).await?;
+            self.check_size(u64::from(bytes.length()))?;
+            context.check(u64::from(bytes.length()))?;
+            Ok(bytes.to_vec())
         })
     }
 
@@ -278,8 +284,8 @@ impl AsyncStorage for WebStorage {
     ) -> StorageFuture<'a, Vec<u8>> {
         Box::pin(async move {
             context.check(range.length)?;
-            let bytes = self.read_bytes(path).await?;
-            let size = bytes.len() as u64;
+            let bytes = self.read_value(path).await?;
+            let size = u64::from(bytes.length());
             let end = range.offset.checked_add(range.length).ok_or_else(|| {
                 StorageError::InvalidRange {
                     path: path.clone(),
@@ -296,7 +302,9 @@ impl AsyncStorage for WebStorage {
                     size,
                 });
             }
-            Ok(bytes[range.offset as usize..end as usize].to_vec())
+            self.check_size(range.length)?;
+            context.check(range.length)?;
+            Ok(bytes.subarray(range.offset as u32, end as u32).to_vec())
         })
     }
 

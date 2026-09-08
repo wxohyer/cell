@@ -16,6 +16,11 @@ pub enum ResourceError {
     AssetNotFound(AssetId),
     #[error("revision not found: {0}")]
     RevisionNotFound(AssetRevisionId),
+    #[error("revision {revision} has no blob with role {role}")]
+    BlobRoleNotFound {
+        revision: AssetRevisionId,
+        role: String,
+    },
     #[error("revision {revision} does not belong to asset {asset}")]
     RevisionAssetMismatch {
         asset: AssetId,

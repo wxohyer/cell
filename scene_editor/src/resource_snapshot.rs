@@ -313,6 +313,24 @@ impl Pending<'_> {
                 },
                 kind,
             )?;
+            let materials: Vec<_> = match &component.kind {
+                SceneComponentKind::MeshRenderer {
+                    material_bindings, ..
+                } => material_bindings
+                    .iter()
+                    .filter_map(|binding| binding.material)
+                    .collect(),
+                SceneComponentKind::PrefabInstance {
+                    material_bindings, ..
+                } => material_bindings
+                    .iter()
+                    .filter_map(|binding| binding.material)
+                    .collect(),
+                _ => Vec::new(),
+            };
+            for material in materials {
+                self.push(material, AssetKind::Material)?;
+            }
         }
         Ok(())
     }

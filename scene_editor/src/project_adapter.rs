@@ -188,6 +188,14 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
                                     | "scene.component.skinned_mesh_renderer"
                                     | "scene.component.animator"
                             ),
+                            "scene.material_binding_set" => {
+                                scene.schema_version == 2
+                                    && matches!(
+                                        node.kind.as_str(),
+                                        "scene.component.mesh_renderer"
+                                            | "scene.component.prefab_instance"
+                                    )
+                            }
                             _ => true,
                         }
                 })
@@ -452,6 +460,13 @@ fn apply_request(
             scene
                 .instantiate_prefab(&mut ids, parent, prefab, instance_name)
                 .map_err(adapter_error)?;
+        }
+        "scene.material_binding_set" => {
+            crate::material_editing::apply_request(
+                scene,
+                target_component(&request.target)?,
+                request,
+            )?;
         }
         "scene.asset_reference_set" => {
             let component = target_component(&request.target)?;

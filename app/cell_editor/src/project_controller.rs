@@ -19,7 +19,10 @@ use cell_project::{
 use cell_project::{WebProjectStoreProvider, web_provider_handle};
 use cell_storage::OperationContext;
 use db::{AssetId, AssetKind, ProjectId};
-use scene_editor::{SceneEditRequest, SceneEditTarget, SceneResourceSnapshot, SceneSnapshotLimits};
+use scene_editor::{
+    SceneEditRequest, SceneEditTarget, SceneMaterialTarget, SceneMaterialValue,
+    SceneResourceSnapshot, SceneSnapshotLimits,
+};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::{collections::VecDeque, sync::Arc, time::Duration};
@@ -399,6 +402,98 @@ impl ProjectController {
 
     pub fn scene_error(&self) -> Option<&str> {
         self.scene.error.as_deref()
+    }
+
+    /// Saved project Materials only. UI callers cache this projection per snapshot revision.
+    pub fn scene_material_options(
+        &self,
+    ) -> Result<Vec<(AssetId, String, db::AssetRevisionId)>, String> {
+        self.current_scene_snapshot()
+            .map_err(|error| error.status)?;
+        let catalog = self.current_catalog()?;
+        let mut result = Vec::new();
+        for asset in catalog
+            .assets
+            .values()
+            .filter(|asset| asset.kind == AssetKind::Material)
+        {
+            let Some(revision) = asset.current_revision else {
+                continue;
+            };
+            if result.len() >= 2048 {
+                return Err("项目材质过多，超出属性列表预算".into());
+            }
+            let label = if asset.display_name.trim().is_empty() {
+                asset.path.as_str().rsplit('/').next().unwrap().to_owned()
+            } else {
+                asset.display_name.clone()
+            };
+            result.push((asset.id, label, revision));
+        }
+        let mut counts = std::collections::BTreeMap::new();
+        for (_, label, _) in &result {
+            *counts.entry(label.clone()).or_insert(0usize) += 1;
+        }
+        for (id, label, _) in &mut result {
+            if counts[label] > 1 {
+                *label = format!("{label} · {}", catalog.assets[id].path.as_str());
+            }
+        }
+        result.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+        Ok(result)
+    }
+
+    pub fn scene_set_material_binding(
+        &mut self,
+        target: SceneMaterialTarget,
+        value: SceneMaterialValue,
+    ) -> ProjectControllerOutcome {
+        if self.scene_selected_entity() != Some(target.entity()) {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "材质编辑对象已改变，请重新选择槽位",
+            );
+        }
+        self.execute_scene_edit(
+            SceneEditRequest::SetMaterialBinding { target, value },
+            "设置场景材质",
+            false,
+        )
+    }
+
+    pub fn scene_enable_material_bindings(&mut self) -> ProjectControllerOutcome {
+        if self.has_pending_operation() {
+            return scene_controller_error(
+                ProjectSessionErrorCode::Busy,
+                "项目操作正在进行，请稍候",
+            );
+        }
+        if !self.can_modify_project() {
+            return scene_controller_error(ProjectSessionErrorCode::ReadOnly, "项目不可写");
+        }
+        let snapshot = match self.current_scene_snapshot() {
+            Ok(snapshot) => snapshot,
+            Err(error) => return self.reject_stale_scene_input(error),
+        };
+        match snapshot.scene.migrate_material_bindings() {
+            Ok(Some(_)) => {}
+            Ok(None) => return outcome("场景已启用材质覆盖"),
+            Err(error) => {
+                return scene_controller_error(
+                    ProjectSessionErrorCode::InvalidRequest,
+                    error.to_string(),
+                );
+            }
+        }
+        // Explicit migration uses the existing saved+draft backup and history archive protocol.
+        // The command captures this asset; an editor switch cannot migrate another Scene.
+        self.execute(
+            ProjectCommand::MigrateDomains {
+                assets: vec![snapshot.scene_asset],
+            },
+            "启用场景材质覆盖",
+            CommandCompletionEffects::default(),
+        )
     }
 
     pub fn scene_status(&self) -> String {
@@ -2639,6 +2734,143 @@ mod tests {
         assert!(!controller.has_pending_operation());
         assert_eq!(controller.current_project_id(), Some(project));
         assert_eq!(controller.active_scene_asset(), Some(scene));
+    }
+
+    #[cfg(feature = "scene-demo")]
+    #[test]
+    fn material_controller_migrates_explicitly_edits_one_instance_and_preserves_history() {
+        let temporary = tempfile::tempdir().unwrap();
+        let mut controller = ProjectController::new();
+        controller.provider = Some(Arc::new(DesktopProjectStoreProvider::with_user_state_root(
+            temporary.path().join("state"),
+        )));
+        let path = temporary.path().join("materials.cell");
+        let initial = controller.create_scene_demo(ProjectCreateRequest {
+            name: "Material controller".into(),
+            locator: Some(ProjectLocator::DesktopPath(path.clone())),
+        });
+        let outcomes = drain_scene_tasks(&mut controller, initial);
+        assert!(
+            outcomes.iter().all(|o| o.error_code.is_none()),
+            "{outcomes:?}"
+        );
+        let snapshot = controller.scene_snapshot().unwrap();
+        let asset = snapshot.scene_asset;
+        let left = snapshot.scene.roots[0];
+        let right = snapshot.scene.roots[1];
+        let target = snapshot.material_slots(left, 1024).unwrap()[0]
+            .target
+            .clone();
+        assert_eq!(snapshot.scene.schema_version, 1);
+        controller.select_scene_entity(left);
+        let initial =
+            controller.scene_set_material_binding(target.clone(), SceneMaterialValue::None);
+        let outcomes = drain_scene_tasks(&mut controller, initial);
+        assert!(outcomes.iter().any(|o| o.error_code.is_some()));
+        assert_eq!(scene_document(&controller, asset).schema_version, 1);
+        open_scene_for_test(&mut controller, asset);
+        let initial = controller.scene_enable_material_bindings();
+        let outcomes = drain_scene_tasks(&mut controller, initial);
+        assert!(
+            outcomes.iter().all(|o| o.error_code.is_none()),
+            "{outcomes:?}"
+        );
+        assert_eq!(controller.scene_snapshot().unwrap().scene.schema_version, 2);
+        let revision = scene_revision(&controller);
+        assert!(
+            controller
+                .scene_enable_material_bindings()
+                .error_code
+                .is_none()
+        );
+        assert_eq!(scene_revision(&controller), revision);
+        let options = controller.scene_material_options().unwrap();
+        assert_eq!(options.len(), 2);
+        let value = SceneMaterialValue::Material(cell_3d::asset::AssetRef {
+            asset: options[1].0,
+            revision: Some(options[1].2),
+        });
+        controller.select_scene_entity(right);
+        assert!(
+            controller
+                .scene_set_material_binding(target.clone(), value)
+                .error_code
+                .is_some()
+        );
+        assert_eq!(scene_revision(&controller), revision);
+        controller.select_scene_entity(left);
+        let initial = controller.scene_set_material_binding(target.clone(), value);
+        let outcomes = drain_scene_tasks(&mut controller, initial);
+        assert!(
+            outcomes.iter().all(|o| o.error_code.is_none()),
+            "{outcomes:?}"
+        );
+        let snapshot = controller.scene_snapshot().unwrap();
+        assert_eq!(snapshot.material_slots(left, 1024).unwrap()[0].value, value);
+        assert!(
+            snapshot
+                .material_slots(right, 1024)
+                .unwrap()
+                .iter()
+                .all(|row| row.value == SceneMaterialValue::Inherit)
+        );
+        let history = controller
+            .session
+            .as_ref()
+            .unwrap()
+            .history_state()
+            .unwrap();
+        let initial = controller.scene_set_material_binding(target, value);
+        drain_scene_tasks(&mut controller, initial);
+        assert_eq!(
+            controller
+                .session
+                .as_ref()
+                .unwrap()
+                .history_state()
+                .unwrap(),
+            history
+        );
+        let initial = controller.handle(PROJECT_BROWSER_SOURCE_ID, ProjectExplorerAction::Undo);
+        drain_scene_tasks(&mut controller, initial);
+        assert_eq!(
+            controller
+                .scene_snapshot()
+                .unwrap()
+                .material_slots(left, 1024)
+                .unwrap()[0]
+                .value,
+            SceneMaterialValue::Inherit
+        );
+        let initial = controller.handle(PROJECT_BROWSER_SOURCE_ID, ProjectExplorerAction::Redo);
+        drain_scene_tasks(&mut controller, initial);
+        assert_eq!(
+            controller
+                .scene_snapshot()
+                .unwrap()
+                .material_slots(left, 1024)
+                .unwrap()[0]
+                .value,
+            value
+        );
+        let initial = controller.scene_save();
+        drain_scene_tasks(&mut controller, initial);
+        assert!(controller.close_project().error_code.is_none());
+        let initial = controller.open_project(ProjectSelection::NativePath(
+            path.to_string_lossy().into_owned(),
+        ));
+        complete_task(&mut controller, initial);
+        open_scene_for_test(&mut controller, asset);
+        assert_eq!(
+            controller
+                .scene_snapshot()
+                .unwrap()
+                .material_slots(left, 1024)
+                .unwrap()[0]
+                .value,
+            value
+        );
+        assert!(!controller.scene_snapshot().unwrap().author_dirty);
     }
 
     fn browser_state_controller(

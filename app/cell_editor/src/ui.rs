@@ -1355,6 +1355,14 @@ impl EuiApplication for CellEditor {
                 changed = true;
                 continue;
             }
+            if let Some(result) = self
+                .scene_ui
+                .material_action(action, &mut self.project_controller)
+            {
+                self.apply_project_outcome(result);
+                changed = true;
+                continue;
+            }
             if let Some(entity) = self.scene_ui.hierarchy_action(action) {
                 self.inspector_owner = InspectorOwner::Editor;
                 let result = self.project_controller.select_scene_entity(entity);

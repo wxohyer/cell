@@ -1,0 +1,54 @@
+    Blocking waiting for file lock on build directory
+   Compiling db v0.1.0 (/Volumes/App/Cell/db)
+   Compiling eui v0.1.0 (/Volumes/App/Cell/eui)
+   Compiling cell_3d v0.1.0 (/Volumes/App/Cell/three_d)
+   Compiling render v0.1.0 (/Volumes/App/Cell/render)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3m 55s
+     Running tests/static_scene_gpu.rs (target/debug/deps/static_scene_gpu-32d02e7e9e3b9cef)
+
+running 5 tests
+test independent_views_and_repeated_view_encoding_keep_camera_and_depth_in_encoder_order_native ... FAILED
+test shared_instances_transform_updates_and_floating_texture_revision_have_real_pixels_native ... FAILED
+test failed_missing_pin_uv_and_budget_updates_preserve_the_accepted_scene_native ... FAILED
+test linear_texture_alpha_depth_sort_and_mirror_contracts_match_pixels_native ... FAILED
+test rejected_view_inputs_preserve_prior_stats_and_target_pixels_native ... FAILED
+
+failures:
+
+---- independent_views_and_repeated_view_encoding_keep_camera_and_depth_in_encoder_order_native stdout ----
+
+thread 'independent_views_and_repeated_view_encoding_keep_camera_and_depth_in_encoder_order_native' panicked at render/tests/static_scene_gpu.rs:28:10:
+static-scene pixels require an actual GPU adapter: NotFound { active_backends: Backends(METAL), requested_backends: Backends(NOOP | VULKAN | GL | METAL | DX12 | BROWSER_WEBGPU), supported_backends: Backends(METAL), no_fallback_backends: Backends(0x0), no_adapter_backends: Backends(METAL), incompatible_surface_backends: Backends(0x0) }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- shared_instances_transform_updates_and_floating_texture_revision_have_real_pixels_native stdout ----
+
+thread 'shared_instances_transform_updates_and_floating_texture_revision_have_real_pixels_native' panicked at render/tests/static_scene_gpu.rs:28:10:
+static-scene pixels require an actual GPU adapter: NotFound { active_backends: Backends(METAL), requested_backends: Backends(NOOP | VULKAN | GL | METAL | DX12 | BROWSER_WEBGPU), supported_backends: Backends(METAL), no_fallback_backends: Backends(0x0), no_adapter_backends: Backends(METAL), incompatible_surface_backends: Backends(0x0) }
+
+---- failed_missing_pin_uv_and_budget_updates_preserve_the_accepted_scene_native stdout ----
+
+thread 'failed_missing_pin_uv_and_budget_updates_preserve_the_accepted_scene_native' panicked at render/tests/static_scene_gpu.rs:28:10:
+static-scene pixels require an actual GPU adapter: NotFound { active_backends: Backends(METAL), requested_backends: Backends(NOOP | VULKAN | GL | METAL | DX12 | BROWSER_WEBGPU), supported_backends: Backends(METAL), no_fallback_backends: Backends(0x0), no_adapter_backends: Backends(METAL), incompatible_surface_backends: Backends(0x0) }
+
+---- linear_texture_alpha_depth_sort_and_mirror_contracts_match_pixels_native stdout ----
+
+thread 'linear_texture_alpha_depth_sort_and_mirror_contracts_match_pixels_native' panicked at render/tests/static_scene_gpu.rs:28:10:
+static-scene pixels require an actual GPU adapter: NotFound { active_backends: Backends(METAL), requested_backends: Backends(NOOP | VULKAN | GL | METAL | DX12 | BROWSER_WEBGPU), supported_backends: Backends(METAL), no_fallback_backends: Backends(0x0), no_adapter_backends: Backends(METAL), incompatible_surface_backends: Backends(0x0) }
+
+---- rejected_view_inputs_preserve_prior_stats_and_target_pixels_native stdout ----
+
+thread 'rejected_view_inputs_preserve_prior_stats_and_target_pixels_native' panicked at render/tests/static_scene_gpu.rs:28:10:
+static-scene pixels require an actual GPU adapter: NotFound { active_backends: Backends(METAL), requested_backends: Backends(NOOP | VULKAN | GL | METAL | DX12 | BROWSER_WEBGPU), supported_backends: Backends(METAL), no_fallback_backends: Backends(0x0), no_adapter_backends: Backends(METAL), incompatible_surface_backends: Backends(0x0) }
+
+
+failures:
+    failed_missing_pin_uv_and_budget_updates_preserve_the_accepted_scene_native
+    independent_views_and_repeated_view_encoding_keep_camera_and_depth_in_encoder_order_native
+    linear_texture_alpha_depth_sort_and_mirror_contracts_match_pixels_native
+    rejected_view_inputs_preserve_prior_stats_and_target_pixels_native
+    shared_instances_transform_updates_and_floating_texture_revision_have_real_pixels_native
+
+test result: FAILED. 0 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 50.51s
+
+error: test failed, to rerun pass `-p render --test static_scene_gpu`

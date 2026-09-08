@@ -9,6 +9,9 @@ use input::{UiInputCollector, UiInputKey};
 
 const SIZE: Vec2 = Vec2::new(1200., 800.);
 
+#[path = "scene_material_tests.rs"]
+mod material;
+
 struct Fixture {
     // Keep the project and its user-state storage alive until after the app is dropped.
     app: CellEditor,

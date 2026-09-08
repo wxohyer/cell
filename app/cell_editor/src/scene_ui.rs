@@ -1,5 +1,11 @@
 //! Scene-specific presentation in the unified shell. Session state stays in ProjectController.
-use cell_3d::document::{SceneDocument, SceneEntityId};
+use std::sync::Arc;
+
+use cell_3d::{
+    asset::AssetRef,
+    document::{SceneDocument, SceneEntityId},
+    projection::{MaterialBindingSource, ResolvedMaterialBinding},
+};
 use cell_project::ProjectRevision;
 use eui::{
     BuildOutput, DeclarativeError, DeclarativeUi, UiAction, UiActionKind, UiActionValue,
@@ -7,11 +13,114 @@ use eui::{
 };
 use eui_components::{ImageViewport, ImageViewportAction};
 use math::Vec2;
+use scene_editor::{SceneMaterialTarget, SceneMaterialValue, SceneResourceSnapshot};
 
 use crate::project_controller::{ProjectController, ProjectControllerOutcome};
 use crate::scene_preview::ScenePreview;
 
 type Version = (db::ProjectId, db::AssetId, ProjectRevision, u64);
+const MAX_MATERIAL_SLOTS: usize = 1024;
+type MaterialOption = (db::AssetId, String, db::AssetRevisionId);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct MaterialSlot {
+    target: SceneMaterialTarget,
+    label: String,
+    binding: ResolvedMaterialBinding,
+    value: SceneMaterialValue,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct MaterialContext {
+    version: Version,
+    entity: Option<SceneEntityId>,
+    slots: Arc<[MaterialSlot]>,
+    selected: Option<usize>,
+    options: Arc<[MaterialOption]>,
+    legacy: bool,
+    enabled: bool,
+}
+
+struct MaterialCache {
+    version: Version,
+    entity: Option<SceneEntityId>,
+    slots: Arc<[MaterialSlot]>,
+    options: Arc<[MaterialOption]>,
+}
+
+struct MaterialPresentation {
+    generation: u64,
+    context: MaterialContext,
+}
+
+impl MaterialPresentation {
+    fn key(&self, value: &str) -> String {
+        format!("{}:{value}", self.generation)
+    }
+
+    fn slot_key(&self, slot: &MaterialSlot) -> String {
+        self.key(&slot.target.selection_key())
+    }
+
+    fn selected(&self) -> Option<&MaterialSlot> {
+        self.context
+            .selected
+            .and_then(|index| self.context.slots.get(index))
+    }
+
+    fn material_value(&self, key: &str) -> Option<SceneMaterialValue> {
+        if key == self.key("inherit") {
+            return Some(SceneMaterialValue::Inherit);
+        }
+        if key == self.key("none") {
+            return Some(SceneMaterialValue::None);
+        }
+        let pinned = self.selected().is_some_and(|slot| {
+            matches!(slot.value, SceneMaterialValue::Material(reference) if reference.revision.is_some())
+        });
+        self.context
+            .options
+            .iter()
+            .find_map(|(asset, _, revision)| {
+                (key == self.key(&asset.to_string())).then(|| {
+                    if let Some(SceneMaterialValue::Material(reference)) =
+                        self.selected().map(|slot| slot.value)
+                        && reference.asset == *asset
+                    {
+                        return SceneMaterialValue::Material(reference);
+                    }
+                    SceneMaterialValue::Material(AssetRef {
+                        asset: *asset,
+                        revision: pinned.then_some(*revision),
+                    })
+                })
+            })
+    }
+
+    fn pin_value(&self, checked: bool) -> Option<SceneMaterialValue> {
+        let SceneMaterialValue::Material(reference) = self.selected()?.value else {
+            return None;
+        };
+        if reference.revision.is_some() == checked {
+            return Some(SceneMaterialValue::Material(reference));
+        }
+        let revision = if checked {
+            Some(
+                self.context
+                    .options
+                    .iter()
+                    .find(|option| option.0 == reference.asset)?
+                    .2,
+            )
+        } else {
+            None
+        };
+        Some(SceneMaterialValue::Material(AssetRef {
+            revision,
+            ..reference
+        }))
+    }
+}
 
 #[derive(Clone, Copy)]
 struct PositionDraft {
@@ -30,6 +139,18 @@ pub struct SceneUi {
     editor_dock: WidgetId,
     write_buttons: [WidgetId; 4],
     import_button: WidgetId,
+    material_tabs: WidgetId,
+    material_slot: WidgetId,
+    material_select: WidgetId,
+    material_pin: WidgetId,
+    material_enable: WidgetId,
+    material_owner: Option<(db::ProjectId, db::AssetId, Option<SceneEntityId>)>,
+    selected_material_target: Option<SceneMaterialTarget>,
+    material_cache: Option<MaterialCache>,
+    presented_material: Option<Arc<MaterialPresentation>>,
+    frame_material: Option<Arc<MaterialPresentation>>,
+    material_generation: u64,
+    material_gesture_blocked: bool,
     preview: ScenePreview,
     hierarchy_version: Option<Version>,
     position_draft: Option<PositionDraft>,
@@ -68,6 +189,18 @@ impl SceneUi {
                 id("scene-save-button")?,
             ],
             import_button: id("scene-import-button")?,
+            material_tabs: id("scene-material-tabs")?,
+            material_slot: id("scene-material-slot")?,
+            material_select: id("scene-material-select")?,
+            material_pin: id("scene-material-pin")?,
+            material_enable: id("scene-material-enable")?,
+            material_owner: None,
+            selected_material_target: None,
+            material_cache: None,
+            presented_material: None,
+            frame_material: None,
+            material_generation: 0,
+            material_gesture_blocked: false,
             preview: ScenePreview::default(),
             hierarchy_version: None,
             position_draft: None,
@@ -95,6 +228,9 @@ impl SceneUi {
             self.presented_position = None;
             self.frame_position = None;
             self.position_gesture_blocked |= self.pointer_down;
+            self.presented_material = None;
+            self.frame_material = None;
+            self.material_gesture_blocked |= self.pointer_down;
         }
         let active = controller.scene_editor_active();
         let current = controller.scene_snapshot().filter(|snapshot| {
@@ -238,20 +374,380 @@ impl SceneUi {
                 controller.scene_status()
             }),
         );
+        self.sync_materials(ui, controller, current, version, inspector_is_editor, ready);
+    }
+
+    fn sync_materials(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        controller: &ProjectController,
+        snapshot: Option<&SceneResourceSnapshot>,
+        version: Option<Version>,
+        inspector_is_editor: bool,
+        ready: bool,
+    ) {
+        let entity = controller.scene_selected_entity();
+        let mut failure = None;
+        let context = snapshot
+            .zip(version)
+            .filter(|_| inspector_is_editor)
+            .and_then(|(snapshot, version)| {
+                if self
+                    .material_cache
+                    .as_ref()
+                    .is_none_or(|cache| cache.version != version || cache.entity != entity)
+                {
+                    let slots = match entity
+                        .map(|entity| snapshot.material_slots(entity, MAX_MATERIAL_SLOTS))
+                        .transpose()
+                    {
+                        Ok(slots) => slots
+                            .unwrap_or_default()
+                            .into_iter()
+                            .map(|row| MaterialSlot {
+                                target: row.target,
+                                label: row.label,
+                                binding: row.binding,
+                                value: row.value,
+                            })
+                            .collect::<Vec<_>>(),
+                        Err(error) => {
+                            failure = Some(error.to_string());
+                            return None;
+                        }
+                    };
+                    let options = match controller.scene_material_options() {
+                        Ok(options) => options,
+                        Err(error) => {
+                            failure = Some(error);
+                            return None;
+                        }
+                    };
+                    self.material_cache = Some(MaterialCache {
+                        version,
+                        entity,
+                        slots: slots.into(),
+                        options: options.into(),
+                    });
+                }
+                let cache = self
+                    .material_cache
+                    .as_ref()
+                    .expect("validated material presentation cache");
+                let slots = cache.slots.clone();
+                let options = cache.options.clone();
+                let owner = (version.0, version.1, entity);
+                if self.material_owner != Some(owner) {
+                    self.selected_material_target = None;
+                    self.material_owner = Some(owner);
+                }
+                let selected = self
+                    .selected_material_target
+                    .as_ref()
+                    .and_then(|target| slots.iter().position(|slot| &slot.target == target))
+                    .or_else(|| (!slots.is_empty()).then_some(0));
+                self.selected_material_target = selected.map(|index| slots[index].target.clone());
+                Some(MaterialContext {
+                    version,
+                    entity,
+                    slots,
+                    selected,
+                    options,
+                    legacy: snapshot.scene.schema_version == 1,
+                    enabled: ready,
+                })
+            });
+        let changed = self.presented_material.as_ref().map(|p| &p.context) != context.as_ref();
+        if changed {
+            self.material_gesture_blocked |= self.pointer_down;
+            self.material_generation = self
+                .material_generation
+                .checked_add(1)
+                .expect("material presentation generation exhausted");
+            self.presented_material = context.map(|context| {
+                Arc::new(MaterialPresentation {
+                    generation: self.material_generation,
+                    context,
+                })
+            });
+        }
+        let presented = self.presented_material.as_deref();
+        let slot = presented.and_then(MaterialPresentation::selected);
+        let legacy = presented.is_some_and(|p| p.context.legacy);
+        let enabled = presented.is_some_and(|p| p.context.enabled);
+        let editing = enabled && !legacy && slot.is_some();
+        let mode = if legacy {
+            "legacy"
+        } else if slot.is_some() {
+            "binding"
+        } else {
+            "empty"
+        };
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut(self.material_tabs, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::TabView>()
+                    .unwrap()
+                    .set_active_key(mode);
+            });
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut(self.material_slot, |widget| {
+                let select = widget.as_any_mut().downcast_mut::<eui::Select>().unwrap();
+                if changed {
+                    // Close retained popups before assigning new option identities.
+                    select.set_enabled(false);
+                    select.set_option_items(
+                        presented
+                            .map(|p| {
+                                p.context
+                                    .slots
+                                    .iter()
+                                    .map(|slot| {
+                                        eui::SelectOption::new(p.slot_key(slot), &slot.label)
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
+                    );
+                }
+                select.set_value(
+                    presented
+                        .zip(slot)
+                        .map(|(p, slot)| p.slot_key(slot))
+                        .as_deref(),
+                );
+                select.set_enabled(editing);
+            });
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut(self.material_select, |widget| {
+                let select = widget.as_any_mut().downcast_mut::<eui::Select>().unwrap();
+                if changed {
+                    select.set_enabled(false);
+                    let options = presented
+                        .map(|p| {
+                            let mut options = vec![
+                                eui::SelectOption::new(p.key("inherit"), "继承"),
+                                eui::SelectOption::new(p.key("none"), "无材质"),
+                            ];
+                            options.extend(p.context.options.iter().map(|(asset, name, _)| {
+                                eui::SelectOption::new(p.key(&asset.to_string()), name)
+                            }));
+                            options
+                        })
+                        .unwrap_or_default();
+                    select.set_option_items(options);
+                }
+                let key = presented.zip(slot).map(|(p, slot)| {
+                    p.key(&match slot.value {
+                        SceneMaterialValue::Inherit => "inherit".into(),
+                        SceneMaterialValue::None => "none".into(),
+                        SceneMaterialValue::Material(reference) => reference.asset.to_string(),
+                    })
+                });
+                select.set_value(key.as_deref());
+                select.set_enabled(editing);
+            });
+        ui.runtime_mut().scene_mut().with_widget_mut(self.material_pin, |widget| {
+            let checkbox = widget.as_any_mut().downcast_mut::<eui::Checkbox>().unwrap();
+            if changed { checkbox.set_enabled(false); }
+            checkbox.set_checked(slot.is_some_and(|slot| {
+                matches!(slot.value, SceneMaterialValue::Material(reference) if reference.revision.is_some())
+            }));
+            checkbox.set_enabled(editing && slot.is_some_and(|slot| matches!(slot.value, SceneMaterialValue::Material(_))));
+        });
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut(self.material_enable, |widget| {
+                let button = widget.as_any_mut().downcast_mut::<eui::Button>().unwrap();
+                if changed {
+                    button.set_enabled(false);
+                }
+                button.set_enabled(enabled && legacy);
+            });
+        let state = if self.preview_blocked {
+            "预览未更新 · 材质暂不可修改".into()
+        } else if controller.has_pending_operation() {
+            "正在处理 · 请稍候".into()
+        } else if snapshot.is_some() && !controller.can_modify_project() {
+            "只读 · 材质不可修改".into()
+        } else {
+            slot.map_or_else(String::new, |slot| {
+                match slot.binding.source {
+                    MaterialBindingSource::Model => "继承 Model 默认材质",
+                    MaterialBindingSource::Renderer
+                        if matches!(slot.target, SceneMaterialTarget::Prefab { .. }) =>
+                    {
+                        "继承 Definition 材质"
+                    }
+                    MaterialBindingSource::Renderer => "Renderer 覆盖 · 当前对象",
+                    MaterialBindingSource::Instance => "实例覆盖 · 仅影响当前实例",
+                }
+                .into()
+            })
+        };
+        let (effective, inherited, pin) = presented.zip(slot).map_or_else(
+            || (String::new(), String::new(), String::new()),
+            |(p, slot)| {
+                let inherited = match slot.target {
+                    SceneMaterialTarget::Prefab { .. } => slot
+                        .binding
+                        .renderer_override
+                        .unwrap_or(slot.binding.model_default),
+                    SceneMaterialTarget::Renderer { .. } => slot.binding.model_default,
+                };
+                let pin = match slot.value {
+                    SceneMaterialValue::Material(AssetRef {
+                        revision: Some(revision),
+                        ..
+                    }) => format!("已固定版本 {}", short_id(revision)),
+                    SceneMaterialValue::Material(_) => "跟随项目中的当前版本".into(),
+                    _ => "选择项目材质后可固定版本".into(),
+                };
+                (
+                    format!(
+                        "当前效果：{}",
+                        material_name(slot.binding.effective, &p.context.options)
+                    ),
+                    format!("继承来源：{}", material_name(inherited, &p.context.options)),
+                    pin,
+                )
+            },
+        );
+        for (key, value) in [
+            ("scene.material-state", state),
+            ("scene.material-effective", effective),
+            ("scene.material-inherited", inherited),
+            ("scene.material-pin-status", pin),
+            (
+                "scene.material-empty",
+                failure.map_or_else(
+                    || {
+                        if entity.is_some() {
+                            "当前对象没有静态材质槽".into()
+                        } else {
+                            "请选择场景对象查看材质槽".into()
+                        }
+                    },
+                    |error| format!("材质不可编辑：{error}"),
+                ),
+            ),
+        ] {
+            ui.view_model_mut().insert(key.into(), UiValue::Text(value));
+        }
+    }
+
+    /// A queued action must retain the exact owner, slot and Catalog choices the user saw.
+    /// UI selection keys are presentation-scoped; persistent writes use only typed targets.
+    pub fn material_action(
+        &mut self,
+        action: &UiAction,
+        controller: &mut ProjectController,
+    ) -> Option<ProjectControllerOutcome> {
+        let selection = [self.material_slot, self.material_select].contains(&action.source)
+            && action.kind == UiActionKind::SelectionChanged;
+        let pin = action.source == self.material_pin && action.kind == UiActionKind::ValueChanged;
+        let enable =
+            action.source == self.material_enable && action.kind == UiActionKind::Activated;
+        if !selection && !pin && !enable {
+            return None;
+        }
+        let rejected = || status("材质面板已改变或暂不可编辑，请重新选择");
+        let Some(frame) = self.frame_material.as_ref() else {
+            return Some(rejected());
+        };
+        let current = controller.scene_snapshot().map(|s| {
+            (
+                s.project,
+                s.scene_asset,
+                s.project_revision,
+                s.author_revision,
+            )
+        });
+        if self.preview_blocked
+            || self.cancelled
+            || self.material_gesture_blocked
+            || !frame.context.enabled
+            || self
+                .presented_material
+                .as_ref()
+                .is_none_or(|p| p.generation != frame.generation)
+            || current != Some(frame.context.version)
+            || controller.scene_selected_entity() != frame.context.entity
+            || controller.active_scene_asset() != Some(frame.context.version.1)
+            || !controller.scene_editor_active()
+            || controller.scene_error().is_some()
+            || !controller.can_modify_project()
+            || controller.has_pending_operation()
+        {
+            return Some(rejected());
+        }
+        if enable {
+            return Some(if frame.context.legacy {
+                controller.scene_enable_material_bindings()
+            } else {
+                rejected()
+            });
+        }
+        if frame.context.legacy {
+            return Some(rejected());
+        }
+        if action.source == self.material_slot {
+            if let Some(key) = selection_key(action)
+                && let Some(slot) = frame
+                    .context
+                    .slots
+                    .iter()
+                    .find(|slot| frame.slot_key(slot) == key)
+            {
+                self.selected_material_target = Some(slot.target.clone());
+                // Subsequent actions in this same frame still belong to the previous slot.
+                self.frame_material = None;
+                return Some(status("已选择材质槽"));
+            }
+            return Some(rejected());
+        }
+        let Some(slot) = frame.selected() else {
+            return Some(rejected());
+        };
+        let value = if pin {
+            match action.value {
+                UiActionValue::Bool(checked) => frame.pin_value(checked),
+                _ => None,
+            }
+        } else {
+            selection_key(action).and_then(|key| frame.material_value(key))
+        };
+        let Some(value) = value else {
+            return Some(rejected());
+        };
+        if value == slot.value {
+            return Some(status("材质绑定未改变"));
+        }
+        let target = slot.target.clone();
+        self.frame_material = None;
+        Some(controller.scene_set_material_binding(target, value))
     }
 
     pub fn begin_input(&mut self, input: &eui::UiInputFrame) {
         // Capture what the user actually saw before asynchronous completion or another action
         // in this frame can change selection. A blur action must not acquire a new owner.
         self.frame_position = self.presented_position;
+        self.frame_material = self.presented_material.clone();
         self.pointer_down = input.pointer_down();
         if input.pointer_pressed() {
             self.position_gesture_blocked = false;
+            self.material_gesture_blocked = false;
         }
         self.cancelled = input.cancel_requested() || input.window_focused() == Some(false);
         if self.cancelled {
             self.position_draft = None;
             self.position_gesture_blocked = self.pointer_down;
+            self.frame_material = None;
+            self.material_gesture_blocked = self.pointer_down;
         }
     }
 
@@ -450,6 +946,38 @@ impl SceneUi {
 
 pub fn preview_failure_status(error: &str) -> String {
     format!("场景预览未更新：{error} · 画面保留上次成功结果，场景暂不可编辑")
+}
+
+fn selection_key(action: &UiAction) -> Option<&str> {
+    match &action.value {
+        UiActionValue::Selection {
+            key: Some(UiSelectionKey::Text(key)),
+            ..
+        } => Some(key),
+        _ => None,
+    }
+}
+
+fn short_id(id: impl std::fmt::Display) -> String {
+    id.to_string().chars().take(8).collect()
+}
+
+fn material_name(reference: Option<AssetRef>, options: &[MaterialOption]) -> String {
+    reference.map_or_else(
+        || "无材质".into(),
+        |reference| {
+            let name = options
+                .iter()
+                .find(|option| option.0 == reference.asset)
+                .map(|option| option.1.clone())
+                .unwrap_or_else(|| format!("材质 {}", short_id(reference.asset)));
+            if reference.revision.is_some() {
+                format!("{name}（固定版本）")
+            } else {
+                name
+            }
+        },
+    )
 }
 
 fn hierarchy_node(scene: &SceneDocument, id: SceneEntityId) -> eui::TreeNode {

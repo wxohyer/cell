@@ -70,6 +70,39 @@ pub struct StaticDraw {
     pub cast_shadows: bool,
     pub receive_shadows: bool,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MaterialBindingSource {
+    Model,
+    Renderer,
+    Instance,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResolvedMaterialBinding {
+    pub model_default: Option<AssetRef>,
+    pub renderer_override: Option<Option<AssetRef>>,
+    pub instance_override: Option<Option<AssetRef>>,
+    pub effective: Option<AssetRef>,
+    pub source: MaterialBindingSource,
+}
+/// Resolve already validated targets. A present empty override stops inheritance.
+pub fn resolve_material_inheritance(
+    model_default: Option<AssetRef>,
+    renderer_override: Option<Option<AssetRef>>,
+    instance_override: Option<Option<AssetRef>>,
+) -> ResolvedMaterialBinding {
+    let (effective, source) = match (instance_override, renderer_override) {
+        (Some(value), _) => (value, MaterialBindingSource::Instance),
+        (None, Some(value)) => (value, MaterialBindingSource::Renderer),
+        (None, None) => (model_default, MaterialBindingSource::Model),
+    };
+    ResolvedMaterialBinding {
+        model_default,
+        renderer_override,
+        instance_override,
+        effective,
+        source,
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WorldBounds {
     pub min: [f64; 3],
@@ -124,8 +157,8 @@ pub enum ProjectionError {
     InvalidInstance(SceneEntityId),
     #[error("Prefab overrides require an explicit supported property contract: {0}")]
     UnsupportedOverrides(SceneEntityId),
-    #[error("stable material binding preview is not implemented")]
-    UnsupportedMaterialBindings,
+    #[error("invalid stable material binding target: {0}")]
+    InvalidMaterialBinding(&'static str),
     #[error("legacy material list has no stable slot mapping: {0:?}")]
     LegacyMaterials(ProjectedComponentId),
     #[error("static projection does not support skinned rendering: {0:?}")]
@@ -200,20 +233,14 @@ pub fn validate_static_instances(scene: &SceneDocument) -> Result<(), Projection
                     instance,
                     local_to_entity,
                     overrides,
-                    material_bindings,
-                } => Some((
-                    prefab,
-                    instance,
-                    local_to_entity,
-                    overrides,
-                    material_bindings,
-                )),
+                    ..
+                } => Some((prefab, instance, local_to_entity, overrides)),
                 _ => None,
             })
             .collect();
         match (&entity.prefab_source, components.as_slice()) {
             (None, []) => {}
-            (Some(source), [(prefab, instance, map, overrides, material_bindings)]) => {
+            (Some(source), [(prefab, instance, map, overrides)]) => {
                 if source.prefab != **prefab
                     || source.instance != **instance
                     || source.local_key != "root"
@@ -225,9 +252,6 @@ pub fn validate_static_instances(scene: &SceneDocument) -> Result<(), Projection
                 }
                 if !overrides.is_empty() {
                     return Err(ProjectionError::UnsupportedOverrides(entity.id));
-                }
-                if !material_bindings.is_empty() {
-                    return Err(ProjectionError::UnsupportedMaterialBindings);
                 }
             }
             _ => return Err(ProjectionError::InvalidInstance(entity.id)),
@@ -241,12 +265,14 @@ struct ModelDraw {
     primitive: LocalId,
     world: Affine3d,
     material: Option<AssetRef>,
+    slot: Option<LocalId>,
     bounds: crate::asset::Bounds,
 }
 struct PreparedModel {
     version: ResourceVersion,
     nodes: usize,
     draws: Vec<ModelDraw>,
+    slots: BTreeSet<LocalId>,
 }
 fn prepare_model(
     model: &Versioned<ModelAsset>,
@@ -327,6 +353,7 @@ fn prepare_model(
                 primitive: primitive.id.clone(),
                 world: worlds[&node.id].0,
                 material,
+                slot: primitive.material_slot.clone(),
                 bounds: primitive.bounds,
             });
         }
@@ -335,7 +362,50 @@ fn prepare_model(
         version: model.version,
         nodes: nodes.len(),
         draws,
+        slots: document
+            .material_slots
+            .iter()
+            .map(|slot| slot.id.clone())
+            .collect(),
     })
+}
+
+fn ensure_model(
+    model: AssetId,
+    resources: &SceneProjectionResources,
+    limits: &ProjectionLimits,
+    cancelled: &dyn Fn() -> bool,
+    models: &mut BTreeMap<AssetId, PreparedModel>,
+    nodes: &mut usize,
+    draws: &mut usize,
+) -> Result<(), ProjectionError> {
+    if models.contains_key(&model) {
+        return Ok(());
+    }
+    let resource = resources
+        .models
+        .get(&model)
+        .filter(|resource| resource.version.asset == model)
+        .ok_or(ProjectionError::Resource(model))?;
+    *nodes = add_count(
+        *nodes,
+        resource.document.nodes.len(),
+        limits.max_model_nodes,
+        "cached model nodes",
+    )?;
+    let remaining = ProjectionLimits {
+        max_draws: limits.max_draws - *draws,
+        ..*limits
+    };
+    let prepared = prepare_model(resource, &remaining, cancelled)?;
+    *draws = add_count(
+        *draws,
+        prepared.draws.len(),
+        limits.max_draws,
+        "cached model draws",
+    )?;
+    models.insert(model, prepared);
+    Ok(())
 }
 
 /// Expands static mesh renderers. Camera, light, animation and custom author data remain in the
@@ -356,6 +426,12 @@ pub fn project_static_scene(
     let mut name_bytes = 0usize;
     let mut prepared_draws = 0usize;
     let mut prepared_nodes = 0usize;
+    let mut renderer_bindings =
+        BTreeMap::<(Option<AssetId>, SceneComponentId), BTreeMap<LocalId, Option<AssetRef>>>::new();
+    let mut instance_bindings = BTreeMap::<
+        PrefabInstanceId,
+        BTreeMap<(SceneEntityId, SceneComponentId, AssetId, LocalId), Option<AssetRef>>,
+    >::new();
     // Stack references only authoritative input. No persistent ID allocation or copied author tree.
     let mut stack: Vec<_> = scene
         .roots
@@ -369,7 +445,7 @@ pub fn project_static_scene(
                 Affine3d::IDENTITY,
                 true,
                 0usize,
-                None::<PrefabInstanceId>,
+                None::<(PrefabInstanceId, AssetId)>,
             )
         })
         .collect();
@@ -394,7 +470,7 @@ pub fn project_static_scene(
             "entity names",
         )?;
         let key = instance
-            .map(|instance| ProjectedEntityId::Prefab {
+            .map(|(instance, _)| ProjectedEntityId::Prefab {
                 instance,
                 entity: id,
             })
@@ -424,14 +500,17 @@ pub fn project_static_scene(
         }));
         for component in entity.components.iter().map(|id| &document.components[id]) {
             let component_key = instance
-                .map(|instance| ProjectedComponentId::Prefab {
+                .map(|(instance, _)| ProjectedComponentId::Prefab {
                     instance,
                     component: component.id,
                 })
                 .unwrap_or(ProjectedComponentId::Author(component.id));
             match &component.kind {
                 SceneComponentKind::PrefabInstance {
-                    prefab, instance, ..
+                    prefab,
+                    instance,
+                    material_bindings,
+                    ..
                 } => {
                     let prefab_resource = resources
                         .prefabs
@@ -442,6 +521,51 @@ pub fn project_static_scene(
                         check_document(&prefab_resource.document.scene, &limits)?;
                         prefab_resource.document.validate()?;
                     }
+                    let definition = &prefab_resource.document.scene;
+                    let mut bindings = BTreeMap::new();
+                    // Validate all targets, including hidden entities and slots with no draw.
+                    for binding in material_bindings {
+                        check_cancel(cancelled)?;
+                        let target = definition
+                            .components
+                            .get(&binding.component)
+                            .filter(|component| component.entity == binding.entity)
+                            .ok_or(ProjectionError::InvalidMaterialBinding(
+                                "Definition component owner",
+                            ))?;
+                        let owner = definition
+                            .entities
+                            .get(&binding.entity)
+                            .filter(|entity| entity.components.contains(&target.id))
+                            .ok_or(ProjectionError::InvalidMaterialBinding("Definition entity"))?;
+                        if binding.prefab != *prefab
+                            || !matches!(&target.kind, SceneComponentKind::MeshRenderer { model, .. } if *model == binding.model)
+                        {
+                            return Err(ProjectionError::InvalidMaterialBinding(
+                                "Definition renderer Model",
+                            ));
+                        }
+                        ensure_model(
+                            binding.model,
+                            resources,
+                            &limits,
+                            cancelled,
+                            &mut prepared_models,
+                            &mut prepared_nodes,
+                            &mut prepared_draws,
+                        )?;
+                        if !prepared_models[&binding.model]
+                            .slots
+                            .contains(&binding.slot)
+                        {
+                            return Err(ProjectionError::InvalidMaterialBinding("Model slot"));
+                        }
+                        bindings.insert(
+                            (owner.id, target.id, binding.model, binding.slot.clone()),
+                            binding.material,
+                        );
+                    }
+                    instance_bindings.insert(*instance, bindings);
                     stack.push((
                         &prefab_resource.document.scene,
                         prefab_resource.document.root,
@@ -449,7 +573,7 @@ pub fn project_static_scene(
                         world,
                         active,
                         depth + 1,
-                        Some(*instance),
+                        Some((*instance, *prefab)),
                     ));
                 }
                 SceneComponentKind::MeshRenderer {
@@ -459,38 +583,35 @@ pub fn project_static_scene(
                     receive_shadows,
                     material_bindings,
                 } => {
-                    if !material_bindings.is_empty() {
-                        return Err(ProjectionError::UnsupportedMaterialBindings);
-                    }
                     if !materials.is_empty() {
                         return Err(ProjectionError::LegacyMaterials(component_key));
                     }
-                    if !prepared_models.contains_key(model) {
-                        let resource = resources
-                            .models
-                            .get(model)
-                            .filter(|resource| resource.version.asset == *model)
-                            .ok_or(ProjectionError::Resource(*model))?;
-                        prepared_nodes = add_count(
-                            prepared_nodes,
-                            resource.document.nodes.len(),
-                            limits.max_model_nodes,
-                            "cached model nodes",
-                        )?;
-                        let remaining = ProjectionLimits {
-                            max_draws: limits.max_draws - prepared_draws,
-                            ..limits
-                        };
-                        let prepared = prepare_model(resource, &remaining, cancelled)?;
-                        prepared_draws = add_count(
-                            prepared_draws,
-                            prepared.draws.len(),
-                            limits.max_draws,
-                            "cached model draws",
-                        )?;
-                        prepared_models.insert(*model, prepared);
-                    }
+                    ensure_model(
+                        *model,
+                        resources,
+                        &limits,
+                        cancelled,
+                        &mut prepared_models,
+                        &mut prepared_nodes,
+                        &mut prepared_draws,
+                    )?;
                     let prepared = &prepared_models[model];
+                    let binding_key = (instance.map(|(_, prefab)| prefab), component.id);
+                    if let std::collections::btree_map::Entry::Vacant(entry) =
+                        renderer_bindings.entry(binding_key)
+                    {
+                        let mut bindings = BTreeMap::new();
+                        for binding in material_bindings {
+                            check_cancel(cancelled)?;
+                            if binding.model != *model || !prepared.slots.contains(&binding.slot) {
+                                return Err(ProjectionError::InvalidMaterialBinding(
+                                    "Renderer Model slot",
+                                ));
+                            }
+                            bindings.insert(binding.slot.clone(), binding.material);
+                        }
+                        entry.insert(bindings);
+                    }
                     output.model_nodes = add_count(
                         output.model_nodes,
                         prepared.nodes,
@@ -543,7 +664,20 @@ pub fn project_static_scene(
                             entity: key,
                             geometry,
                             world,
-                            material: draw.material,
+                            material: resolve_material_inheritance(
+                                draw.material,
+                                draw.slot.as_ref().and_then(|slot| {
+                                    renderer_bindings[&binding_key].get(slot).copied()
+                                }),
+                                instance.and_then(|(instance, _)| {
+                                    draw.slot.as_ref().and_then(|slot| {
+                                        instance_bindings[&instance]
+                                            .get(&(id, component.id, *model, slot.clone()))
+                                            .copied()
+                                    })
+                                }),
+                            )
+                            .effective,
                             cast_shadows: *cast_shadows,
                             receive_shadows: *receive_shadows,
                         });

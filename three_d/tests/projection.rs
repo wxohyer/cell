@@ -682,11 +682,11 @@ fn legacy_material_lists_skinned_renderers_and_prefab_overrides_are_explicit_err
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
-fn stable_bindings_never_silently_render_as_inherited_materials() {
-    let unsupported = |scene: &SceneDocument, resources: &SceneProjectionResources| {
+fn invalid_stable_slots_never_silently_render_as_inherited_materials() {
+    let invalid_target = |scene: &SceneDocument, resources: &SceneProjectionResources| {
         assert!(matches!(
             project_static_scene(scene, resources, ProjectionLimits::default(), &|| false),
-            Err(ProjectionError::UnsupportedMaterialBindings)
+            Err(ProjectionError::InvalidMaterialBinding(_))
         ));
     };
     let mut direct = ModelFixture::new(triangle());
@@ -709,7 +709,7 @@ fn stable_bindings_never_silently_render_as_inherited_materials() {
         slot: local("slot-0"),
         material: None,
     });
-    unsupported(&direct.scene, &direct.resources);
+    invalid_target(&direct.scene, &direct.resources);
 
     let mut instance = PrefabFixture::new(1);
     let definition = &instance.resources.prefabs[&instance.prefab.asset].document;
@@ -740,7 +740,7 @@ fn stable_bindings_never_silently_render_as_inherited_materials() {
         slot: local("slot-0"),
         material: None,
     });
-    unsupported(&instance.scene, &instance.resources);
+    invalid_target(&instance.scene, &instance.resources);
 
     let mut definition = PrefabFixture::new(1);
     let stored = Arc::make_mut(
@@ -770,7 +770,7 @@ fn stable_bindings_never_silently_render_as_inherited_materials() {
             break;
         }
     }
-    unsupported(&definition.scene, &definition.resources);
+    invalid_target(&definition.scene, &definition.resources);
 }
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]

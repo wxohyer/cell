@@ -12,12 +12,12 @@ Prefab、Model、Material、Texture 的 `content` 每次都经 `read_resource_bl
 同时验证物理 Head 与草稿一致性。失败返回错误，调用者保留上次成功快照并明确显示过期状态。
 
 Scene/Prefab v1 的 AssetId 引用固定到本次 Catalog 的 current_revision；
-Model/Material 内显式 pin 按精确版本读取，同一材质/纹理的多个 pinned revision 可共存。
+Model/Material 与 Scene/Prefab 绑定内显式 pin 按精确版本读取，同一材质/纹理的多个 pinned revision 可共存。
 浮动引用使用独立 current_versions 表，不能任取已加载的旧 pinned 版本。
 本批只消费保存的资源描述，Prefab 未保存草稿不自动影响其他场景实例。
 
 规范块按 BlobId 去重。上次同一项目快照中的 Arc 字节可复用；新快照仍对该资源重新授权和
-验证描述/typed stream，不因缓存命中绕过权限。纯 Transform 修改后几何和纹理读取量可为零。
+验证描述/typed stream，不因缓存命中绕过权限。纯 Transform 或材质引用修改后，未变化的几何块读取量可为零。
 取消或错误不会改动旧快照、作者文档、Catalog 或历史；快照更新由宿主一次替换。
 
 ## 展开规则
@@ -36,10 +36,14 @@ GPU 使用相机原点相减后的 f32 矩阵；不先把大坐标截成 f32。
 不复制几何。Model 内节点/材质槽按稳定 LocalId 关联，Vec 重排不改变绑定。
 
 旧 MeshRenderer 非空 materials 列表没有稳定 slot 语义，本批明确拒绝，不能按下标隐式绑定。
-Scene/Prefab v2 空绑定保留上述展开行为；非空新材质绑定当前明确 Unsupported，包括 Definition
-内部 Renderer；其解析与预览将在[后续批次](../../docs/development/three-d-material-bindings-plan.md)接入。
+Scene/Prefab v2 按 Model 默认值 → Renderer 覆盖 → Scene 实例覆盖解析材质；
+记录缺失表示继承，显式空值停止继承并保留几何。所有绑定先验证完整目标，包含隐藏 Renderer
+与未使用槽位。覆盖索引按 Renderer / 实例隔离，不写回共享 Model 或改变几何身份。
+快照同时加载 Scene 与保存 Definition 引用的覆盖 Material，保留原始 pin。
+`material_slots(entity, max_slots)` 返回选中实体的全部静态槽位、完整目标、当前值与最终来源；
+不依赖可见 draw，按 LocalId 排序，超过累计预算整体失败。属性列表与视口共用纯继承解析器。
 SkinnedMeshRenderer 也明确拒绝；Camera/Light/Animator/Custom 原数据保留，但静态网格展开不求值。
-这不是完整动画、材质编辑、拾取或 GPU 渲染实现。
+这不是完整动画、Material 参数编辑、拾取或 GPU 渲染实现。
 
 ## 预算与限制
 

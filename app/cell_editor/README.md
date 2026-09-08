@@ -58,6 +58,10 @@ Secondary Side Bar 用于 Inspector。三个 `SideBarHost` 仍组成统一的 To
 的文档/View Group 属于独立拖放域，不能移入 Tool View Host。
 
 Scene 双击/Enter 打开后，层级、实体坐标与静态基础颜色视口来自同一授权 Scene 快照。
+属性区支持静态 Renderer / Prefab 实例的稳定材质槽，显示继承来源、当前效果，并可选择
+继承、无材质或项目已保存 Material，以及固定精确版本。v1 显式启用后才开放覆盖，沿用
+Project 备份与历史归档。选项按快照身份缓存，旧下拉菜单与旧帧不会重定向到新对象；
+只读、忙碌与失败预览禁用写入。设计见[材质绑定属性区](../../design/products/cell-editor-family/screens/scene-material-bindings-v1.md)。
 工具栏支持创建/删除实体、将 Browser 中选中的 Prefab 放置到原点、保存和有界自包含 GLB 导入。
 导入只选择新 Prefab；放置是独立的显式操作。Project Browser 的 Tiles/List 或全文件树可将单个
 Prefab 拖入当前可见场景视口，创建世界原点实例；目录内拖动仍走资源移动。拖入使用按下时的

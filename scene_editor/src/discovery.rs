@@ -140,6 +140,56 @@ pub(crate) fn schema() -> ProjectDomainSchema {
                     p("scene.asset", Some(Text), true, "AssetId string"),
                 ],
             ),
+            op(
+                "scene.material_binding_set",
+                component,
+                "Set or remove a stable material target in Scene v2; one instance or Renderer only.",
+                vec![
+                    p(
+                        "scene.binding_mode",
+                        Some(Text),
+                        true,
+                        "inherit, none or material",
+                    ),
+                    p("scene.model", Some(Text), true, "Target Model AssetId"),
+                    p(
+                        "scene.slot",
+                        Some(Text),
+                        true,
+                        "Stable Model material slot LocalId",
+                    ),
+                    p(
+                        "scene.prefab",
+                        Some(Text),
+                        false,
+                        "Required for PrefabInstance: Definition AssetId",
+                    ),
+                    p(
+                        "scene.definition_entity",
+                        Some(Text),
+                        false,
+                        "Required for PrefabInstance: Definition entity ID",
+                    ),
+                    p(
+                        "scene.definition_component",
+                        Some(Text),
+                        false,
+                        "Required for PrefabInstance: Definition Renderer component ID",
+                    ),
+                    p(
+                        "scene.material",
+                        Some(Text),
+                        false,
+                        "Required for material mode: Material AssetId",
+                    ),
+                    p(
+                        "scene.material_revision",
+                        Some(Text),
+                        false,
+                        "Optional exact Material revision owned by that asset",
+                    ),
+                ],
+            ),
         ],
     }
 }

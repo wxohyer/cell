@@ -1,0 +1,15 @@
+   Compiling cell_3d v0.1.0 (/Volumes/App/Cell/three_d)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 18.34s
+     Running tests/material_binding_projection.rs (target/debug/deps/material_binding_projection-dccaffea17c19b45)
+
+running 7 tests
+test direct_renderer_override_none_and_inheritance_are_component_local_and_share_geometry ... ok
+test definition_and_single_instance_bindings_follow_full_identity_and_precedence ... ok
+test removing_an_instance_record_restores_definition_while_explicit_none_masks_it ... ok
+test direct_binding_target_is_checked_for_inactive_and_drawless_renderers ... ok
+test slot_primitive_and_binding_order_do_not_change_resolved_materials_or_draw_identity ... ok
+test definition_renderer_target_is_validated_even_without_an_instance_override_or_draws ... ok
+test prefab_binding_rejects_missing_or_foreign_members_before_inactive_or_drawless_filtering ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+

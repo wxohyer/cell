@@ -705,7 +705,7 @@ fn scene_discovery_affordances_and_prepared_diff_follow_current_document() {
         let mut f = Fixture::new().await;
         let query = ProjectDomainQuery::new(f.scene);
         let before = f.session.query_domain(&f.principal, &query).await.unwrap();
-        assert_eq!(before.schema.operations.len(), 10);
+        assert_eq!(before.schema.operations.len(), 11);
         assert!(f.session.state().working_copies.is_empty());
         let command = f.action(
             before.snapshot.nodes[0].reference.clone(),
@@ -782,7 +782,7 @@ fn prefab_definition_single_root_edit_copy_history_and_reopen_are_separate_from_
         let query = ProjectDomainQuery::new(f.prefab);
         let before = f.session.query_domain(&f.principal, &query).await.unwrap();
         assert_eq!(before.schema.domain.as_str(), "cell.prefab");
-        assert_eq!(before.schema.operations.len(), 9);
+        assert_eq!(before.schema.operations.len(), 10);
         assert_eq!(before.snapshot.nodes.len(), 3);
         assert_eq!(
             before,

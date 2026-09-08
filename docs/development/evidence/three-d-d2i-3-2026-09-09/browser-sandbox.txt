@@ -1,0 +1,12 @@
+   Compiling cell_3d v0.1.0 (/Volumes/App/Cell/three_d)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 45s
+     Running tests/material_binding_projection.rs (target/wasm32-unknown-unknown/debug/deps/material_binding_projection-ce01d67353356501.wasm)
+Set timeout to 120 seconds...
+Error: failed to spawn server
+
+Caused by:
+    Operation not permitted (os error 1)
+error: test failed, to rerun pass `-p cell_3d --test material_binding_projection`
+
+Caused by:
+  process didn't exit successfully: `/private/tmp/wasm-bindgen-0.2.128-aarch64-apple-darwin/wasm-bindgen-test-runner /Volumes/App/Cell/target/wasm32-unknown-unknown/debug/deps/material_binding_projection-ce01d67353356501.wasm --nocapture` (exit status: 1)

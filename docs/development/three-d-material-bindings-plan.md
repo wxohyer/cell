@@ -1,11 +1,11 @@
 # D2i 稳定材质绑定实施方案
 
-状态：D2i-1 通用项目关系校验与 D2i-2 领域格式、校验和迁移已实现，见
-[协议](../../project/docs/domain-relations.md)、[v2 格式](../../three_d/docs/material-bindings-v2.md)及
-[本批验证证据](evidence/three-d-d2i-2-2026-09-08/README.md)；D2i-3–4 仍待实施。
+状态：D2i-1/2/3 实现与自动化回归完成，D2i-4 完整运行/视觉/计量验收待做。
+见[协议](../../project/docs/domain-relations.md)、[v2 格式](../../three_d/docs/material-bindings-v2.md)及
+[最新验证证据](evidence/three-d-d2i-3-2026-09-09/README.md)。
 初始代码审计基线 `c534e69`，D2h Mac 验收记录提交 `825d740`。
-三维 Adapter 已启用关系校验，Scene/Prefab v2 需显式迁移至项目 epoch 5；
-尚未开放材质绑定界面与预览，也未迁移实际项目数据。
+三维 Adapter 已启用关系校验；Scene/Prefab v2 显式迁移至 epoch 5 后可使用材质绑定界面与预览。
+未迁移实际用户项目，本批只有隔离 demo；GUI 控制通道超时，实际交互与视觉验收仍未完成。
 上位范围见[三维实施计划 D2](three-d-implementation-plan.md)，
 已完成能力见[实施进度](three-d-implementation-progress.md)。
 
@@ -126,7 +126,7 @@ Material 覆盖值单独使用资产映射。复制集合内的 pinned Material 
 | --- | --- | --- |
 | D2i-1 项目关系校验（已完成） | 通用协议、候选/读取/发布/历史接入、预算与证据 | 小型测试领域与真实 IndexedDB 回归通过；尚不开放新绑定写入 |
 | D2i-2 领域格式与迁移（已完成） | Scene/Prefab v2、纯校验、引用/Diff、复制、项目版本屏障 | v1 字节保持；迁移与恢复、错误目标、入边失效、pin 和联合复制回归通过 |
-| D2i-3 快照与编辑 | 继承/覆盖解析、正式 Action、沿用现有风格的属性区视觉稿与实现 | 单实例修改；Undo/Redo/保存/重开一致；资源删除保护有效 |
+| D2i-3 快照与编辑（实现与自动化完成） | 继承/覆盖解析、正式 Action、沿用现有风格的属性区视觉稿与实现 | 单实例修改；Undo/Redo/保存/重开一致；资源删除保护有效 |
 | D2i-4 完整验收 | 原生/Web 实际应用、共享资源计量及证据 | 槽重排不换绑，材质修改不重传共享几何；如 Web 页面仍受阻则保留未通过状态 |
 
 必要回归包括：联合导入顺序无关、保存 Definition 与草稿不同、重复/错属/不存在的目标、

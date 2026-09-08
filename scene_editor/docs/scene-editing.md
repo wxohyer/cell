@@ -20,6 +20,27 @@ Prefab 在同一项目 Revision 下经独立授权读取，不能以 UI 缓存�
 一次提交；切换目标、失焦与取消不能把旧输入重定向到新实体。异步读取完成时再次校验目标代次。
 已发布结果即使随后切换 Scene，也必须消费其项目 Diff/历史；只限制自动选择不能跳到新 Scene。
 
+## 稳定材质编辑
+
+`SceneEditRequest::SetMaterialBinding` 通过正式 `scene.material_binding_set` Action 修改一个
+完整 `SceneMaterialTarget`；Prefab Adapter 同样公开 `prefab.material_binding_set`。
+直接 Renderer 固定 entity/component/Model/slot，实例额外固定保存 Definition 的
+Prefab/entity/component/Model/slot。槽位序号只用于显示，不参与持久绑定。
+
+值为 `Inherit`、`Material(AssetRef)` 或 `None`，分别移除覆盖、指定材质和显式无材质。
+`prepare_scene_edit` 对相同 Material/None 返回 `None`，不创建事务；原始 SemanticAction
+仍按独立事务处理。没有覆盖时重复请求 Inherit 明确拒绝，防止删除不存在的
+记录跳过完整目标校验。移除已有记录前的授权读取与修改后的候选验证共同保护目标身份。
+Material 种类、精确 revision 归属和完整目标关系沿用 Project 的读取、准备、发布与历史校验。
+每次成功修改形成一个 Undo 步骤；保存和重开不采用 UI 的派生显示状态。
+
+v1 不开放材质写入。Cell Editor 的显式“启用材质覆盖”入口调用现有
+`ProjectCommand::MigrateDomains`，只捕获当前 Scene；保存 baseline、草稿、备份和旧历史归档
+继续由正式迁移入口维护。它不自动迁移项目内其他 Scene/Prefab，也不在打开时升级。
+
+属性输入必须捕获 Project/Scene/作者 Revision、实体、完整槽目标和选项映射。
+切换槽位、实体、项目或版本时，旧下拉选项不能作用于新的对象；只读、忙碌和失败预览禁用写入。
+
 ## 自包含 GLB
 
 `import_self_contained_glb` 接受最多 64 MiB 的 GLB 2.0，无外部 URI；文件选择宿主必须在

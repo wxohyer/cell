@@ -1,0 +1,12 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.68s
+     Running tests/static_scene_gpu.rs (target/debug/deps/static_scene_gpu-32d02e7e9e3b9cef)
+
+running 5 tests
+test shared_instances_transform_updates_and_floating_texture_revision_have_real_pixels_native ... ok
+test independent_views_and_repeated_view_encoding_keep_camera_and_depth_in_encoder_order_native ... ok
+test linear_texture_alpha_depth_sort_and_mirror_contracts_match_pixels_native ... ok
+test rejected_view_inputs_preserve_prior_stats_and_target_pixels_native ... ok
+test failed_missing_pin_uv_and_budget_updates_preserve_the_accepted_scene_native ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 28.01s
+

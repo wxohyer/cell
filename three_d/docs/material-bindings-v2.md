@@ -4,9 +4,9 @@ Scene/Prefab 默认仍创建 v1；`SCENE_DOCUMENT_SCHEMA_VERSION` 仍为 1。
 显式迁移后使用 `SCENE_MATERIAL_BINDINGS_SCHEMA_VERSION = 2`，Prefab 外层与内嵌 Scene
 版本必须相同。Model、Material、Texture 继续使用[静态资源 v1](asset-format-v1.md)。
 
-当前已提供文档格式、纯校验、Project 关系校验、引用枚举、复制与迁移。材质绑定 Action、
-属性区及绑定预览属于后续批次；当前静态投影遇到非空新绑定明确返回 Unsupported，
-包括 Scene 直接 Renderer、实例覆盖以及 Definition 内的 Renderer，不会静默继承默认材质。
+当前已提供文档格式、纯校验、Project 关系校验、引用枚举、复制与迁移，以及正式材质绑定
+Action、属性区和静态继承解析。编辑流程见[场景编辑](../../scene_editor/docs/scene-editing.md)，
+读取与显示规则见[静态场景快照](../../scene_editor/docs/static-scene-snapshot.md)。
 
 ## 目标与值
 
@@ -88,5 +88,5 @@ Undo/Redo、恢复、读取和 raw content 描述读取也检查必要屏障。M
 
 - 槽来源身份必须遵守不复用规则；关系存在性检查不能区分任意重导入时冒用原 LocalId 的新槽。
   正式重导入入口须在后续来源身份阶段承接该不变量。
-- PBR、材质编辑 UI、绑定预览、SkinnedMeshRenderer、嵌套实例、variants 和任意属性路径覆盖
+- PBR、Material 参数编辑 UI、SkinnedMeshRenderer、嵌套实例、variants 和任意属性路径覆盖
   不在本格式批次中。实际平台与视觉结果以[实施记录](../../docs/development/three-d-implementation-progress.md)为准。

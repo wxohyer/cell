@@ -787,7 +787,17 @@ fn adapter_snapshots_expose_schema_and_binding_changes_and_keep_pinned_reference
         let diff = diff_complete_snapshots(&before, &after).unwrap();
         assert!(diff.changes.iter().any(|change| matches!(change, SemanticChange::PropertyChanged { property, before: Some(SemanticValue::Integer(1)), after: Some(SemanticValue::Integer(2)), .. } if property == &name("scene.schema_version"))));
         for component in [f.identity.mesh, f.identity.instance] {
-            assert!(diff.changes.iter().any(|change| matches!(change, SemanticChange::PropertyChanged { target, property, .. } if target == &scene_editor::component_ref(f.identity.scene, scene.components[&component].entity, component) && property == &name("scene.record"))));
+            let target = scene_editor::component_ref(
+                f.identity.scene,
+                scene.components[&component].entity,
+                component,
+            );
+            // Enabling the new Action also changes node metadata, so the lossless diff carries
+            // the entire node, including both old/new records and its new v2 affordance.
+            assert!(diff.changes.iter().any(|change| matches!(change, SemanticChange::NodeUpdated { before, after }
+                if after.reference == target && before.reference == target
+                    && before.properties[&name("scene.record")] != after.properties[&name("scene.record")]
+                    && before.affordances != after.affordances)));
         }
         let references = adapter.referenced_assets(&bytes).unwrap();
         assert!(

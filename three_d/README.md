@@ -4,7 +4,7 @@
 `document`：Scene/Prefab、Entity/Component/Instance 稳定 ID、层级、Transform、组件和资产引用。
 已有 Scene/Prefab v1 的 JSON、ID 前缀和 Prefab 根派生规则保持不变。
 显式采用的[稳定材质绑定 v2](docs/material-bindings-v2.md)提供完整目标身份、纯校验与无损迁移；
-默认仍为 v1，持久升级由 Project epoch 5 屏障保护，绑定预览与编辑 UI 尚未提供。
+默认仍为 v1，持久升级由 Project epoch 5 屏障保护，静态投影解析稳定绑定，正式编辑入口由 scene_editor / Cell Editor 提供。
 `PrefabImportDraft` 只在候选图中以真实 Model binding 生成规范 Prefab，不持久化导入局部 key。
 
 持久修改继续由 [`scene_editor`](../scene_editor/README.md) 的 Project Adapter 经权限、

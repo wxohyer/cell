@@ -21,7 +21,10 @@ use cell_semantics::{
 use cell_storage::{OperationContext, StorageError};
 use db::{AssetId, ProjectId};
 
-use crate::{PrefabProjectAdapter, SceneProjectAdapter, entity_ref, scene_root_ref};
+use crate::{
+    PrefabProjectAdapter, SceneMaterialTarget, SceneMaterialValue, SceneProjectAdapter,
+    component_ref, entity_ref, scene_root_ref,
+};
 
 const OPERATION: &str = "prepare Scene edit";
 const MAX_AUTHOR_BYTES: u64 = 16 * 1024 * 1024;
@@ -61,6 +64,10 @@ pub enum SceneEditRequest {
     },
     Save {
         message: String,
+    },
+    SetMaterialBinding {
+        target: SceneMaterialTarget,
+        value: SceneMaterialValue,
     },
 }
 
@@ -195,6 +202,23 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
                     ),
                     (semantic_name("scene.name"), SemanticValue::Text(name)),
                 ]),
+            )
+        }
+        SceneEditRequest::SetMaterialBinding {
+            target: binding,
+            value,
+        } => {
+            // A no-op is checked on an isolated image; target ownership and v2 remain required.
+            let mut candidate = scene.clone();
+            if !crate::material_editing::apply(&mut candidate, &binding, value)
+                .map_err(adapter_error)?
+            {
+                return Ok(None);
+            }
+            (
+                component_ref(target.scene, binding.entity(), binding.component()),
+                "scene.material_binding_set",
+                binding.arguments(value),
             )
         }
         SceneEditRequest::Save { message } => {

@@ -87,6 +87,9 @@ v2“空舟万象”以星际空舟和半透明世界珠表达思想的承载与
 参考 Unity 3D：项目资源、场景层级、Scene/Game 视口、Transform Gizmo、组件 Inspector、
 项目/控制台/历史面板。
 
+[Scene 材质绑定属性区 v1](screens/scene-material-bindings-v1.md)：沿用当前实际 Inspector，
+补充单实例材质选择、固定版本、来源与显式启用/只读状态。
+
 ## 生成提示词摘要
 
 三张稿共同使用 `ui-mockup` 高保真桌面编辑器提示，要求复用 Cell Workbench 的深色主题、

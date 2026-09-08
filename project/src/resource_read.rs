@@ -179,6 +179,11 @@ where
         }
         // A read-only session may share storage with another writer. Reject a Head switch
         // during I/O; never return bytes labelled with the old project generation.
+        if request.role == "content" {
+            self.validate_resource_document_epoch(request.asset, &bytes)
+                .await
+                .map_err(|e| ProjectSessionPortError::from_command(OPERATION, e.code, e.message))?;
+        }
         verify_head(self.storage(), expected_head, context).await?;
         context.check(bytes.len() as u64).map_err(storage_error)?;
         Ok(ProjectResourceBlob {

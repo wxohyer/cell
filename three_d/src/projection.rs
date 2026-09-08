@@ -124,6 +124,8 @@ pub enum ProjectionError {
     InvalidInstance(SceneEntityId),
     #[error("Prefab overrides require an explicit supported property contract: {0}")]
     UnsupportedOverrides(SceneEntityId),
+    #[error("stable material binding preview is not implemented")]
+    UnsupportedMaterialBindings,
     #[error("legacy material list has no stable slot mapping: {0:?}")]
     LegacyMaterials(ProjectedComponentId),
     #[error("static projection does not support skinned rendering: {0:?}")]
@@ -198,13 +200,20 @@ pub fn validate_static_instances(scene: &SceneDocument) -> Result<(), Projection
                     instance,
                     local_to_entity,
                     overrides,
-                } => Some((prefab, instance, local_to_entity, overrides)),
+                    material_bindings,
+                } => Some((
+                    prefab,
+                    instance,
+                    local_to_entity,
+                    overrides,
+                    material_bindings,
+                )),
                 _ => None,
             })
             .collect();
         match (&entity.prefab_source, components.as_slice()) {
             (None, []) => {}
-            (Some(source), [(prefab, instance, map, overrides)]) => {
+            (Some(source), [(prefab, instance, map, overrides, material_bindings)]) => {
                 if source.prefab != **prefab
                     || source.instance != **instance
                     || source.local_key != "root"
@@ -216,6 +225,9 @@ pub fn validate_static_instances(scene: &SceneDocument) -> Result<(), Projection
                 }
                 if !overrides.is_empty() {
                     return Err(ProjectionError::UnsupportedOverrides(entity.id));
+                }
+                if !material_bindings.is_empty() {
+                    return Err(ProjectionError::UnsupportedMaterialBindings);
                 }
             }
             _ => return Err(ProjectionError::InvalidInstance(entity.id)),
@@ -445,7 +457,11 @@ pub fn project_static_scene(
                     materials,
                     cast_shadows,
                     receive_shadows,
+                    material_bindings,
                 } => {
+                    if !material_bindings.is_empty() {
+                        return Err(ProjectionError::UnsupportedMaterialBindings);
+                    }
                     if !materials.is_empty() {
                         return Err(ProjectionError::LegacyMaterials(component_key));
                     }

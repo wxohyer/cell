@@ -95,6 +95,7 @@ impl PrefabImportDraft {
                     kind: SceneComponentKind::MeshRenderer {
                         model: model.asset,
                         materials: Vec::new(),
+                        material_bindings: Vec::new(),
                         cast_shadows: true,
                         receive_shadows: true,
                     },

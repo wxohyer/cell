@@ -2,14 +2,16 @@
 
 当前 Scene/Prefab 权威文档与纯校验位于 [`cell_3d::document`](../../three_d/README.md)，
 Project Adapter、语义发现与编辑位于 [`scene_editor`](../../scene_editor/README.md)。
-本次所有权迁移保留正式 v1 格式和项目事务行为；不保留旧内核路径重导出。
+默认 v1 格式和项目事务行为保留；显式迁移可采用[稳定材质绑定 v2](../../three_d/docs/material-bindings-v2.md)，
+需要项目 epoch 5。
 
 当前 `PrefabProjectAdapter` 独立支持 `AssetKind::Prefab`，`SceneProjectAdapter` 只支持 Scene。
 `cell_editor` 分别注册并路由两种领域，不将 Prefab 包装成可编辑的 Scene 格式。
 
 ## 格式与身份
 
-PrefabDocument 使用 `format: "cell.prefab"`、schema_version 1、固定 root 和内嵌 SceneDocument。
+PrefabDocument 使用 `format: "cell.prefab"`、schema_version 1 或 2、固定 root 和内嵌 SceneDocument。
+内外版本必须相同，默认仍为 1；v2 绑定格式、无损迁移与复制映射见上述格式文档。
 它必须保持同一个根 Entity；实体/组件沿用 Scene 类型化 ID 和校验内核。
 新文档根/Transform ID 从 AssetId 命名空间稳定派生，查询初始投影没有持久副作用。
 复制为目标资产重映射根、实体、组件及内部引用；保存基线和草稿共用映射。
@@ -23,8 +25,8 @@ Definition 支持根下层级、兄弟排序、Transform、内建/自定义组�
 
 Prefab 的实体/组件编辑直接复用 Scene 的文档操作内核；没有第二套事务或 Undo。
 嵌套 Prefab、variant、自动传播和 Unpack 不支持；包含 PrefabSource 或 PrefabInstance 的
-Definition 编码被拒绝。Scene 当前实例只保存 Definition AssetId、稳定实例根和 root local key，
-不宣称已经展开/渲染整个定义树或同步修改传播。
+Definition 编码被拒绝。Scene 当前实例保存 Definition AssetId、稳定实例根和 root local key；
+已有[静态定义树展开](../../scene_editor/docs/static-scene-snapshot.md)，新材质绑定预览仍明确拒绝。
 
 ## 跨资源引用
 

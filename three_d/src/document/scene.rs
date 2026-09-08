@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::{MeshMaterialBinding, PrefabMaterialBinding};
 use cell_id::{IdGenerator, IdGeneratorExt};
 use db::AssetId;
 use serde::{Deserialize, Serialize};
@@ -9,6 +10,7 @@ cell_id::define_id!(pub struct SceneComponentId("scenecomponent"));
 cell_id::define_id!(pub struct PrefabInstanceId("prefabinstance"));
 
 pub const SCENE_DOCUMENT_SCHEMA_VERSION: u32 = 1;
+pub const SCENE_MATERIAL_BINDINGS_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SceneDocument {
@@ -108,6 +110,7 @@ impl SceneDocument {
                     instance,
                     local_to_entity: BTreeMap::from([("root".into(), entity)]),
                     overrides: Vec::new(),
+                    material_bindings: Vec::new(),
                 },
             },
         );
@@ -295,9 +298,10 @@ impl SceneDocument {
     }
 
     pub fn validate(&self) -> Result<(), SceneDocumentError> {
-        if self.schema_version != SCENE_DOCUMENT_SCHEMA_VERSION {
+        if !matches!(self.schema_version, 1 | 2) {
             return Err(SceneDocumentError::UnsupportedSchema(self.schema_version));
         }
+        self.validate_material_bindings()?;
         let mut seen = BTreeSet::new();
         let mut components_seen = BTreeSet::new();
         let mut stack: Vec<_> = self.roots.iter().map(|id| (*id, None)).collect();
@@ -405,6 +409,8 @@ pub enum SceneComponentKind {
     MeshRenderer {
         model: AssetId,
         materials: Vec<AssetId>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        material_bindings: Vec<MeshMaterialBinding>,
         cast_shadows: bool,
         receive_shadows: bool,
     },
@@ -436,6 +442,8 @@ pub enum SceneComponentKind {
         instance: PrefabInstanceId,
         local_to_entity: BTreeMap<String, SceneEntityId>,
         overrides: Vec<PrefabOverride>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        material_bindings: Vec<PrefabMaterialBinding>,
     },
     Custom {
         type_name: String,
@@ -542,6 +550,10 @@ pub enum SceneDocumentError {
     MissingTransform(SceneEntityId),
     #[error("Scene Transform is invalid")]
     InvalidTransform,
+    #[error("invalid stable material binding: {0}")]
+    InvalidMaterialBinding(&'static str),
+    #[error("legacy material overrides require an explicit identity mapping")]
+    LegacyMaterialMigration,
 }
 
 #[cfg(test)]

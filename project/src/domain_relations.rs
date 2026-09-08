@@ -65,10 +65,20 @@ pub enum ProjectDomainRelationCheck {
     Require(Vec<ProjectDomainAssetReference>),
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ProjectRelationEvidence {
     pub(crate) objects: BTreeMap<BlobId, u64>,
     pub(crate) assets: BTreeSet<AssetId>,
+    pub(crate) minimum_epoch: u32,
+}
+impl Default for ProjectRelationEvidence {
+    fn default() -> Self {
+        Self {
+            objects: BTreeMap::new(),
+            assets: BTreeSet::new(),
+            minimum_epoch: 2,
+        }
+    }
 }
 
 impl ProjectRelationEvidence {
@@ -137,6 +147,7 @@ struct Resolver<'a, S> {
     storage: &'a S,
     state: &'a ProjectResourceState,
     principal: &'a PrincipalContext,
+    adapters: &'a [Arc<dyn ProjectDomainAdapter>],
     new_objects: &'a BTreeMap<BlobId, Vec<u8>>,
     budget: Budget<'a>,
     descriptors: ProjectDomainDescriptors,
@@ -148,6 +159,7 @@ impl<'a, S: AsyncStorage> Resolver<'a, S> {
         storage: &'a S,
         state: &'a ProjectResourceState,
         principal: &'a PrincipalContext,
+        adapters: &'a [Arc<dyn ProjectDomainAdapter>],
         new_objects: &'a BTreeMap<BlobId, Vec<u8>>,
         context: &'a OperationContext,
     ) -> Self {
@@ -155,6 +167,7 @@ impl<'a, S: AsyncStorage> Resolver<'a, S> {
             storage,
             state,
             principal,
+            adapters,
             new_objects,
             budget: Budget::new(context),
             descriptors: ProjectDomainDescriptors::default(),
@@ -252,6 +265,17 @@ impl<'a, S: AsyncStorage> Resolver<'a, S> {
             Arc::from(read_object(self.storage, blob.blob, blob.len, self.budget.context).await?)
         };
         self.budget.check()?;
+        // Pinned dependencies may use a newer author format than their current revision.
+        if let Some(adapter) = self
+            .adapters
+            .iter()
+            .find(|adapter| adapter.supports(&asset.kind))
+        {
+            self.evidence.minimum_epoch = self
+                .evidence
+                .minimum_epoch
+                .max(adapter.minimum_document_epoch(&bytes)?);
+        }
         self.evidence.record_object(blob.blob, blob.len)?;
         self.evidence.assets.insert(asset.id);
         self.descriptors.saved.insert(
@@ -276,6 +300,10 @@ impl<'a, S: AsyncStorage> Resolver<'a, S> {
         self.authorize(asset)?;
         self.evidence.assets.insert(asset);
         adapter.validate_document(bytes)?;
+        self.evidence.minimum_epoch = self
+            .evidence
+            .minimum_epoch
+            .max(adapter.minimum_document_epoch(bytes)?);
         self.budget.check()?;
         for _ in 0..MAX_ROUNDS {
             self.budget.check()?;
@@ -375,7 +403,7 @@ pub(crate) async fn validate_candidate<S: AsyncStorage>(
     new_objects: &BTreeMap<BlobId, Vec<u8>>,
     context: &OperationContext,
 ) -> Result<ProjectRelationEvidence, ProjectCommandError> {
-    let mut resolver = Resolver::new(storage, state, principal, new_objects, context);
+    let mut resolver = Resolver::new(storage, state, principal, adapters, new_objects, context);
     resolver.budget.check()?;
     if !adapters.iter().any(|adapter| adapter.validates_relations()) {
         return Ok(resolver.evidence);
@@ -412,7 +440,7 @@ pub(crate) async fn validate_document<S: AsyncStorage>(
     new_objects: &BTreeMap<BlobId, Vec<u8>>,
     context: &OperationContext,
 ) -> Result<ProjectRelationEvidence, ProjectCommandError> {
-    let mut resolver = Resolver::new(storage, state, principal, new_objects, context);
+    let mut resolver = Resolver::new(storage, state, principal, adapters, new_objects, context);
     resolver.authorize(asset)?;
     let record = state.catalog.assets.get(&asset).ok_or_else(|| {
         error(
@@ -802,6 +830,7 @@ mod tests {
                 &fixture.storage,
                 &fixture.state,
                 &fixture.principal,
+                &[],
                 &fixture.objects,
                 &context,
             );

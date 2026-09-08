@@ -212,5 +212,6 @@ pub(crate) fn referenced_assets(
             _ => {}
         }
     }
+    refs.extend(crate::material_bindings::references(scene));
     refs
 }

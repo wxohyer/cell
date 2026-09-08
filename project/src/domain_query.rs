@@ -239,6 +239,22 @@ pub(crate) async fn read_document_with_context<S: AsyncStorage>(
         &context,
     )
     .await?;
+    let minimum_epoch = relations
+        .minimum_epoch
+        .max(adapter.minimum_document_epoch(&bytes)?);
+    if minimum_epoch > 2 {
+        let head =
+            crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(storage))
+                .head()
+                .await
+                .map_err(|e| invalid(e.to_string()))?;
+        if head.is_none_or(|head| head.schema_version < minimum_epoch) {
+            return Err(error(
+                ProjectErrorCode::Unsupported,
+                "author images require an explicit project format migration",
+            ));
+        }
+    }
     crate::domain_relations::verify_stored_objects(storage, &relations.objects, &context).await?;
     context.check(0).map_err(storage_error)?;
     Ok(ProjectWorkingCopy {

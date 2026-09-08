@@ -23,7 +23,7 @@ Model/Material 内显式 pin 按精确版本读取，同一材质/纹理的多�
 ## 展开规则
 
 `cell_3d::projection::project_static_scene` 接收已授权的 Scene 与版本化 Prefab/Model。
-非嵌套 Prefab v1 要求作者根的 prefab_source 与唯一 PrefabInstance 组件精确配对；
+非嵌套 Prefab 要求作者根的 prefab_source 与唯一 PrefabInstance 组件精确配对；
 local_key 为 root，local_to_entity 只映射 root 到作者根。非空 overrides 暂时明确拒绝。
 Definition 子树使用 `(instance ID, definition entity/component ID)` 派生身份；
 移动、重命名及实例重排不会分配新持久 ID。作者根与 Definition 根各保留自己的 Transform，
@@ -36,6 +36,8 @@ GPU 使用相机原点相减后的 f32 矩阵；不先把大坐标截成 f32。
 不复制几何。Model 内节点/材质槽按稳定 LocalId 关联，Vec 重排不改变绑定。
 
 旧 MeshRenderer 非空 materials 列表没有稳定 slot 语义，本批明确拒绝，不能按下标隐式绑定。
+Scene/Prefab v2 空绑定保留上述展开行为；非空新材质绑定当前明确 Unsupported，包括 Definition
+内部 Renderer；其解析与预览将在[后续批次](../../docs/development/three-d-material-bindings-plan.md)接入。
 SkinnedMeshRenderer 也明确拒绝；Camera/Light/Animator/Custom 原数据保留，但静态网格展开不求值。
 这不是完整动画、材质编辑、拾取或 GPU 渲染实现。
 

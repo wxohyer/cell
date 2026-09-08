@@ -97,6 +97,10 @@ pub trait ProjectDomainAdapter: Send + Sync {
     fn minimum_project_epoch(&self) -> u32 {
         2
     }
+    /// Per-image requirement, for domains that continue to support older author formats.
+    fn minimum_document_epoch(&self, _bytes: &[u8]) -> Result<u32, ProjectCommandError> {
+        Ok(self.minimum_project_epoch())
+    }
     fn domain(&self) -> SemanticName;
     fn supports(&self, kind: &AssetKind) -> bool;
     fn create_document(&self, asset: AssetId) -> Result<Vec<u8>, ProjectCommandError>;

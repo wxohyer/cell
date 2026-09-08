@@ -14,6 +14,8 @@
 `import_self_contained_glb` 为无外部依赖 GLB 提供有预算、独立来源身份、暂存清理和原子发布流程。
 这两者由正式 Cell Editor 与独立 Scene Workbench 组合，文件对话框和视口仍属于应用。
 材质资源编辑 Action 尚未提供。
+Scene/Prefab Adapter 已接入[稳定材质绑定 v2](../three_d/docs/material-bindings-v2.md)的关系校验、
+引用/Diff、复制与显式迁移；新绑定要求项目 epoch 5，当前投影明确拒绝非空绑定预览。
 调用约束和取消/预算边界见[场景编辑与自包含 GLB 接入](docs/scene-editing.md)。
 独立 `PrefabProjectAdapter` 支持[单根 Prefab Definition](../docs/architecture/prefab-definition.md)，
 与 Scene 共享实体/组件操作内核，格式、语义路径和领域注册独立。

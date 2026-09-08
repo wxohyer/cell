@@ -79,6 +79,40 @@ impl PrefabProjectAdapter {
     }
 }
 impl ProjectDomainAdapter for PrefabProjectAdapter {
+    fn validates_relations(&self) -> bool {
+        true
+    }
+    fn validate_relations(
+        &self,
+        _asset: AssetId,
+        bytes: &[u8],
+        descriptors: &cell_project::ProjectDomainDescriptors,
+    ) -> Result<cell_project::ProjectDomainRelationCheck, ProjectCommandError> {
+        crate::material_bindings::validate(&self.decode(bytes)?.scene, descriptors)
+    }
+    fn minimum_document_epoch(&self, bytes: &[u8]) -> Result<u32, ProjectCommandError> {
+        Ok(if self.decode(bytes)?.schema_version == 2 {
+            5
+        } else {
+            2
+        })
+    }
+    fn migrate_document(
+        &self,
+        _asset: AssetId,
+        bytes: &[u8],
+    ) -> Result<Option<cell_project::ProjectDomainMigration>, ProjectCommandError> {
+        let before = self.decode(bytes)?;
+        let Some(after) = before.migrate_material_bindings().map_err(prefab_error)? else {
+            return Ok(None);
+        };
+        Ok(Some(cell_project::ProjectDomainMigration {
+            from_schema: before.schema_version,
+            to_schema: after.schema_version,
+            bytes: self.encode(&after)?,
+            identity_map: crate::material_bindings::identity_map(&before.scene),
+        }))
+    }
     fn domain(&self) -> SemanticName {
         "cell.prefab".parse().unwrap()
     }

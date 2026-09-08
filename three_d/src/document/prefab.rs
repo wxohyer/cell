@@ -48,7 +48,10 @@ impl PrefabDocument {
         }
     }
     pub fn validate(&self) -> Result<(), PrefabDocumentError> {
-        if self.format != "cell.prefab" || self.schema_version != 1 {
+        if self.format != "cell.prefab"
+            || !matches!(self.schema_version, 1 | 2)
+            || self.schema_version != self.scene.schema_version
+        {
             return Err(PrefabDocumentError::UnsupportedFormat);
         }
         self.scene.validate()?;

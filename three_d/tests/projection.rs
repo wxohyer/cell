@@ -42,6 +42,7 @@ fn add_renderer(
             SceneComponentKind::MeshRenderer {
                 model,
                 materials: Vec::new(),
+                material_bindings: Vec::new(),
                 cast_shadows: true,
                 receive_shadows: false,
             },
@@ -677,6 +678,99 @@ fn legacy_material_lists_skinned_renderers_and_prefab_overrides_are_explicit_err
     assert!(
         matches!(project_static_scene(&f.scene, &f.resources, ProjectionLimits::default(), &|| false), Err(ProjectionError::UnsupportedOverrides(id)) if id == root)
     );
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn stable_bindings_never_silently_render_as_inherited_materials() {
+    let unsupported = |scene: &SceneDocument, resources: &SceneProjectionResources| {
+        assert!(matches!(
+            project_static_scene(scene, resources, ProjectionLimits::default(), &|| false),
+            Err(ProjectionError::UnsupportedMaterialBindings)
+        ));
+    };
+    let mut direct = ModelFixture::new(triangle());
+    let inherited = direct.project();
+    direct.scene = direct.scene.migrate_material_bindings().unwrap().unwrap();
+    assert_eq!(direct.project(), inherited);
+    let SceneComponentKind::MeshRenderer {
+        material_bindings, ..
+    } = &mut direct
+        .scene
+        .components
+        .get_mut(&direct.component)
+        .unwrap()
+        .kind
+    else {
+        panic!()
+    };
+    material_bindings.push(MeshMaterialBinding {
+        model: direct.model.asset,
+        slot: local("slot-0"),
+        material: None,
+    });
+    unsupported(&direct.scene, &direct.resources);
+
+    let mut instance = PrefabFixture::new(1);
+    let definition = &instance.resources.prefabs[&instance.prefab.asset].document;
+    let renderer = definition
+        .scene
+        .components
+        .values()
+        .find_map(|component| match component.kind {
+            SceneComponentKind::MeshRenderer { model, .. } => {
+                Some((component.entity, component.id, model))
+            }
+            _ => None,
+        })
+        .unwrap();
+    instance.scene = instance.scene.migrate_material_bindings().unwrap().unwrap();
+    let id = instance_component(&instance.scene, instance.roots[0]);
+    let SceneComponentKind::PrefabInstance {
+        material_bindings, ..
+    } = &mut instance.scene.components.get_mut(&id).unwrap().kind
+    else {
+        panic!()
+    };
+    material_bindings.push(PrefabMaterialBinding {
+        prefab: instance.prefab.asset,
+        entity: renderer.0,
+        component: renderer.1,
+        model: renderer.2,
+        slot: local("slot-0"),
+        material: None,
+    });
+    unsupported(&instance.scene, &instance.resources);
+
+    let mut definition = PrefabFixture::new(1);
+    let stored = Arc::make_mut(
+        definition
+            .resources
+            .prefabs
+            .get_mut(&definition.prefab.asset)
+            .unwrap(),
+    );
+    stored.document = stored
+        .document
+        .migrate_material_bindings()
+        .unwrap()
+        .unwrap();
+    for component in stored.document.scene.components.values_mut() {
+        if let SceneComponentKind::MeshRenderer {
+            model,
+            material_bindings,
+            ..
+        } = &mut component.kind
+        {
+            material_bindings.push(MeshMaterialBinding {
+                model: *model,
+                slot: local("slot-0"),
+                material: None,
+            });
+            break;
+        }
+    }
+    unsupported(&definition.scene, &definition.resources);
 }
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]

@@ -113,6 +113,40 @@ impl SceneProjectAdapter {
 }
 
 impl ProjectDomainAdapter for SceneProjectAdapter {
+    fn validates_relations(&self) -> bool {
+        true
+    }
+    fn validate_relations(
+        &self,
+        _asset: AssetId,
+        bytes: &[u8],
+        descriptors: &cell_project::ProjectDomainDescriptors,
+    ) -> Result<cell_project::ProjectDomainRelationCheck, ProjectCommandError> {
+        crate::material_bindings::validate(&self.decode(bytes)?, descriptors)
+    }
+    fn minimum_document_epoch(&self, bytes: &[u8]) -> Result<u32, ProjectCommandError> {
+        Ok(if self.decode(bytes)?.schema_version == 2 {
+            5
+        } else {
+            2
+        })
+    }
+    fn migrate_document(
+        &self,
+        _asset: AssetId,
+        bytes: &[u8],
+    ) -> Result<Option<cell_project::ProjectDomainMigration>, ProjectCommandError> {
+        let before = self.decode(bytes)?;
+        let Some(after) = before.migrate_material_bindings().map_err(adapter_error)? else {
+            return Ok(None);
+        };
+        Ok(Some(cell_project::ProjectDomainMigration {
+            from_schema: before.schema_version,
+            to_schema: after.schema_version,
+            bytes: self.encode(&after)?,
+            identity_map: crate::material_bindings::identity_map(&before),
+        }))
+    }
     fn operation_schema(&self) -> Result<cell_project::ProjectDomainSchema, ProjectCommandError> {
         Ok(crate::discovery::schema())
     }
@@ -203,6 +237,7 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
         assets: &BTreeMap<AssetId, AssetId>,
     ) -> Result<Vec<u8>, ProjectCommandError> {
         let mut scene = self.decode(bytes)?;
+        crate::material_bindings::remap(&mut scene, assets)?;
         let namespace = cell_id::NamespacedIdGenerator::new(*destination.as_raw());
         let entity_id =
             |id: SceneEntityId| namespace.derive::<SceneEntityId>(format!("entity/{id}"));
@@ -283,6 +318,7 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
                     instance,
                     local_to_entity,
                     overrides,
+                    ..
                 } => {
                     asset_id(prefab);
                     *instance = instance_id(*instance);
@@ -441,6 +477,7 @@ fn component_from_request(
         "mesh_renderer" => SceneComponentKind::MeshRenderer {
             model: argument_asset(request, "scene.model")?,
             materials: argument_assets(request, "scene.materials")?,
+            material_bindings: Vec::new(),
             cast_shadows: true,
             receive_shadows: true,
         },
@@ -563,6 +600,10 @@ fn scene_root_node(asset: AssetId, scene: &SceneDocument) -> SemanticNode {
             ..SemanticState::default()
         },
         properties: BTreeMap::from([
+            property(
+                "scene.schema_version",
+                SemanticValue::Integer(scene.schema_version as i64),
+            ),
             property(
                 "scene.roots",
                 SemanticValue::List(
@@ -1144,6 +1185,7 @@ mod contract_tests {
                 SceneComponentKind::MeshRenderer {
                     model,
                     materials: vec![old_material],
+                    material_bindings: Vec::new(),
                     cast_shadows: true,
                     receive_shadows: true,
                 },

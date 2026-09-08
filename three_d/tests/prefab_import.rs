@@ -76,6 +76,7 @@ fn draft_roundtrip_resolves_to_fixed_formal_prefab_v1_bytes() {
             materials,
             cast_shadows: true,
             receive_shadows: true,
+            ..
         } if *model == asset(MODEL_ASSET) && materials.is_empty()
     ));
 

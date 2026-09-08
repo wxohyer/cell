@@ -200,6 +200,7 @@ fn assert_two_instances_project_published_resources(
                 materials,
                 cast_shadows,
                 receive_shadows,
+                ..
             } = &component.kind
             {
                 Some((model, materials, cast_shadows, receive_shadows))

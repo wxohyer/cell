@@ -59,7 +59,9 @@ cargo test -p db
 ```
 
 新资源仓库基于 `cell_storage::AsyncStorage`，因此内存、桌面和 Web 后端共享同一领域
-契约。打开仓库只读取 `project://catalog.json`；资源正文位于
+契约。非受管仓库打开时读取 `project://catalog.json`；受管仓库读取 Head 2–5 指向且摘要校验通过的
+Catalog，不读取作者正文。Head 5 为上层领域关系/格式屏障，默认新项目仍由 Project 创建为 4；
+db 不解释三维格式或代替 Project 迁移与关系校验。资源正文位于
 `project://objects/<hash-prefix>/<sha256>`，在请求具体版本时才读取并校验。
 
 当前实现已包含资源级不可变版本、内容去重、当前版本回退、工程检查点和通用操作式

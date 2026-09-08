@@ -74,21 +74,37 @@ impl Drop for ConnectionTracker {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Document {
+    #[serde(default = "v1")]
+    schema_version: u32,
     members: Vec<String>,
     binding: Option<(AssetId, String)>,
+}
+fn v1() -> u32 {
+    1
+}
+impl Default for Document {
+    fn default() -> Self {
+        Self {
+            schema_version: 1,
+            members: vec![],
+            binding: None,
+        }
+    }
 }
 impl Document {
     fn descriptor(members: &[&str]) -> Self {
         Self {
+            schema_version: 1,
             members: members.iter().map(|member| (*member).into()).collect(),
             binding: None,
         }
     }
     fn owner(asset: AssetId, member: &str) -> Self {
         Self {
+            schema_version: 1,
             members: vec![],
             binding: Some((asset, member.into())),
         }
@@ -115,6 +131,30 @@ impl Document {
 
 struct MemberAdapter;
 impl ProjectDomainAdapter for MemberAdapter {
+    fn minimum_document_epoch(&self, bytes: &[u8]) -> Result<u32, ProjectCommandError> {
+        Ok(if Document::decode(bytes)?.schema_version == 2 {
+            5
+        } else {
+            2
+        })
+    }
+    fn migrate_document(
+        &self,
+        _: AssetId,
+        bytes: &[u8],
+    ) -> Result<Option<ProjectDomainMigration>, ProjectCommandError> {
+        let mut document = Document::decode(bytes)?;
+        if document.schema_version == 2 {
+            return Ok(None);
+        }
+        document.schema_version = 2;
+        Ok(Some(ProjectDomainMigration {
+            from_schema: 1,
+            to_schema: 2,
+            bytes: document.bytes(),
+            identity_map: Default::default(),
+        }))
+    }
     fn domain(&self) -> SemanticName {
         DOMAIN.parse().unwrap()
     }
@@ -259,6 +299,8 @@ impl Fixture {
             "project.resource.create",
             "project.domain.edit",
             "project.domain.commit",
+            "project.migrate",
+            "project.checkpoint",
         ] {
             catalog
                 .policies
@@ -456,4 +498,138 @@ async fn indexeddb_rejected_dependency_save_preserves_both_owner_images_after_re
     assert_eq!(f.image().await.head, before.head);
     assert_eq!(f.read(f.owner).await, owner);
     assert_eq!(f.read(f.dependency).await, dependency);
+}
+
+#[wasm_bindgen_test(async)]
+async fn indexeddb_epoch_five_migrates_both_images_and_survives_real_reconnect() {
+    let mut f = Fixture::new().await;
+    assert_eq!(
+        f.edit(f.owner, Document::owner(f.dependency, "b"))
+            .await
+            .status,
+        ProjectCommandStatus::Applied
+    );
+    assert_eq!(
+        f.edit(f.dependency, Document::descriptor(&["b"]))
+            .await
+            .status,
+        ProjectCommandStatus::Applied
+    );
+    let before = f.image().await;
+    let saved_owner = f.session.state().catalog.assets[&f.owner]
+        .current_revision
+        .unwrap();
+    let saved_dependency = f.session.state().catalog.assets[&f.dependency]
+        .current_revision
+        .unwrap();
+    let mut newer = Document::owner(f.dependency, "b");
+    newer.schema_version = 2;
+    let rejected = f.edit(f.owner, newer).await;
+    assert_eq!(rejected.status, ProjectCommandStatus::Unsupported);
+    assert_eq!(rejected.diagnostics[0].code, ProjectErrorCode::Unsupported);
+    assert_eq!(f.image().await, before);
+
+    let plan = f
+        .session
+        .prepare_domain_migration(f.principal.clone(), &[f.owner, f.dependency])
+        .await
+        .unwrap();
+    assert_eq!(plan.target_epoch(), 5);
+    assert!(plan.needs_migration());
+    assert_eq!(f.image().await, before, "preparing a barrier has no writes");
+    assert_eq!(
+        f.session.apply_domain_migration(plan).await.status,
+        ProjectCommandStatus::Applied
+    );
+    let after = f.image().await;
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&after.head).unwrap()["schema_version"],
+        5
+    );
+    assert_eq!(
+        after.state.catalog.project_id,
+        before.state.catalog.project_id
+    );
+    for (asset, prior) in [(f.owner, saved_owner), (f.dependency, saved_dependency)] {
+        let record = &after.state.catalog.assets[&asset];
+        assert_eq!(record.id, asset);
+        let revision = record.current_revision.unwrap();
+        assert_eq!(after.state.catalog.revisions[&revision].parent, Some(prior));
+    }
+    let intent = f
+        .session
+        .storage()
+        .read_async(
+            &"project://.cell/domain-migrations/active.json"
+                .parse()
+                .unwrap(),
+            &OperationContext::default(),
+        )
+        .await
+        .unwrap();
+    let intent: serde_json::Value = serde_json::from_slice(&intent).unwrap();
+    assert_eq!(intent["schema"], 3);
+    assert_eq!(intent["target_epoch"], 5);
+    assert_eq!(intent["complete"], true);
+    let repeated = f
+        .session
+        .prepare_domain_migration(f.principal.clone(), &[f.owner, f.dependency])
+        .await
+        .unwrap();
+    assert!(!repeated.needs_migration());
+    assert_eq!(
+        f.session.apply_domain_migration(repeated).await.status,
+        ProjectCommandStatus::Validated
+    );
+    assert_eq!(f.image().await, after);
+
+    let f = f.close_and_reopen().await;
+    assert_eq!(f.session.state(), &after.state);
+    assert_eq!(f.session.revision(), after.revision);
+    assert_eq!(f.image().await.head, after.head);
+    for (asset, expected_saved, expected_draft) in [
+        (
+            f.owner,
+            Document::owner(f.dependency, "a"),
+            Document::owner(f.dependency, "b"),
+        ),
+        (
+            f.dependency,
+            Document::descriptor(&["a", "b"]),
+            Document::descriptor(&["b"]),
+        ),
+    ] {
+        let mut expected_saved = expected_saved;
+        let mut expected_draft = expected_draft;
+        expected_saved.schema_version = 2;
+        expected_draft.schema_version = 2;
+        let author = f.read(asset).await;
+        assert_eq!(
+            Document::decode(&author.document.bytes).unwrap(),
+            expected_draft
+        );
+        let saved = f
+            .session
+            .read_resource_blob(
+                &f.principal,
+                &ProjectResourceBlobRequest {
+                    project: after.state.catalog.project_id,
+                    asset,
+                    revision: after.state.catalog.assets[&asset].current_revision.unwrap(),
+                    role: "content".into(),
+                    max_bytes: 4096,
+                    expected_project_revision: Some(after.revision),
+                },
+                &OperationContext::default(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(Document::decode(&saved.bytes).unwrap(), expected_saved);
+    }
+    assert_eq!(
+        f.session.state(),
+        &after.state,
+        "read-only reconnect must not rewrite either image"
+    );
+    assert_eq!(f.image().await.head, after.head);
 }

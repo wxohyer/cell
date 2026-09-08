@@ -13,6 +13,9 @@ use crate::{
     prepare_domain_change_set, prepare_resource_change_set, recover_resource_state,
 };
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "domain_epoch_tests.rs"]
+mod domain_epoch_tests;
 #[cfg(test)]
 #[path = "import_publication_session_tests.rs"]
 mod import_publication_session_tests;
@@ -1251,6 +1254,7 @@ where
             .await?;
         if evidence.objects != reviewed_evidence.objects
             || evidence.assets != reviewed_evidence.assets
+            || evidence.minimum_epoch != reviewed_evidence.minimum_epoch
         {
             return Err(ProjectCommandError::new(
                 ProjectErrorCode::RevisionConflict,
@@ -1394,7 +1398,7 @@ where
         for operation in change.operations() {
             if let crate::ProjectResourceOperation::SetWorkingCopy {
                 asset,
-                after: Some(_),
+                after: Some(copy),
                 ..
             } = operation
             {
@@ -1422,7 +1426,7 @@ where
                         .iter()
                         .find(|adapter| adapter.supports(kind))
                 }) {
-                    minimum = minimum.max(adapter.minimum_project_epoch());
+                    minimum = minimum.max(adapter.minimum_document_epoch(&copy.bytes)?);
                 }
             }
         }

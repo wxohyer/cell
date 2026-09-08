@@ -177,6 +177,38 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         objects: &BTreeMap<BlobId, u64>,
         retained: &BTreeMap<BlobId, u64>,
     ) -> Result<PreparedPublication, ProjectCommitError> {
+        self.prepare_checked_at_epoch(
+            id,
+            expected,
+            generation,
+            catalog,
+            session,
+            mutations,
+            expectations,
+            objects,
+            retained,
+            expected.map_or(4, |head| head.schema_version),
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn prepare_checked_at_epoch(
+        &self,
+        id: ProjectCommitId,
+        expected: Option<&ProjectHead>,
+        generation: u64,
+        catalog: &[u8],
+        session: &[u8],
+        mutations: &[StorageMutation],
+        expectations: &BTreeMap<VirtualPath, Option<BlobId>>,
+        objects: &BTreeMap<BlobId, u64>,
+        retained: &BTreeMap<BlobId, u64>,
+        epoch: u32,
+    ) -> Result<PreparedPublication, ProjectCommitError> {
+        if !(2..=5).contains(&epoch) || expected.is_some_and(|head| epoch < head.schema_version) {
+            return Err(conflict("unsupported or decreasing publication epoch"));
+        }
         if objects.len() > 4096 || objects.values().any(|len| *len > MAX_IMPORTED_OBJECT_BYTES) {
             return Err(conflict("imported object budget exceeded"));
         }
@@ -200,7 +232,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
             None
         };
         let after = ProjectHead {
-            schema_version: expected.map_or(4, |head| head.schema_version),
+            schema_version: epoch,
             generation,
             commit_id: id,
             parent_hash,
@@ -336,14 +368,27 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         epoch: u32,
     ) -> Result<PreparedPublication, ProjectCommitError> {
         let epoch = epoch.max(expected.schema_version);
-        if !(3..=4).contains(&epoch) {
+        if !(3..=5).contains(&epoch) {
             return Err(conflict("unsupported format barrier epoch"));
         }
         let ready = if self.has_journal(id).await? {
             PreparedPublication(id)
         } else {
-            self.prepare(id, Some(expected), generation, catalog, session, &[])
-                .await?
+            // The first durable journal already names the new epoch. Older recovery
+            // implementations must reject it even before the barrier Head is installed.
+            self.prepare_checked_at_epoch(
+                id,
+                Some(expected),
+                generation,
+                catalog,
+                session,
+                &[],
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+                epoch,
+            )
+            .await?
         };
         let mut journal = self.journal(id).await?;
         if journal.before.as_ref() != Some(expected)
@@ -358,7 +403,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
             ));
         }
         if journal.after.schema_version != epoch {
-            if journal.phase != Phase::Prepared {
+            if journal.phase != Phase::Prepared || epoch >= 5 {
                 return Err(conflict(
                     "format barrier was published with the wrong epoch",
                 ));
@@ -653,7 +698,9 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
             }
             let previous: ProjectHead = serde_json::from_slice(&self.object(parent).await?)?;
             self.validate_head(&previous)?;
-            if previous.generation.checked_add(1) != Some(current.generation) {
+            if previous.generation.checked_add(1) != Some(current.generation)
+                || previous.schema_version > current.schema_version
+            {
                 return Err(conflict("non-contiguous Head ancestry"));
             }
             current = previous;
@@ -662,7 +709,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
     }
 
     fn validate_head(&self, head: &ProjectHead) -> Result<(), ProjectCommitError> {
-        if !(2..=4).contains(&head.schema_version) {
+        if !(2..=5).contains(&head.schema_version) {
             return Err(conflict("unsupported Head schema"));
         }
         Ok(())
@@ -675,6 +722,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         if let Some(before) = &journal.before {
             self.validate_head(before)?;
             if before.generation.checked_add(1) != Some(journal.after.generation)
+                || before.schema_version > journal.after.schema_version
                 || journal.after.parent_hash
                     != Some(BlobId::for_bytes(&serde_json::to_vec(before)?))
             {

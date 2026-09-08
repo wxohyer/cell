@@ -402,5 +402,30 @@ Canvas 首帧或页面交互通过。原生文件对话框、右键平移、最�
   两项真实 Chrome/IndexedDB 断开重连回归；小型测试领域不依赖三维格式。
 
 本批未修改三维格式、启用三维关系 Adapter 或迁移实际项目数据，没有新增 GUI 验收声明。
-下一批 D2i-2 实现 Scene/Prefab v2、成员关系校验与项目版本屏障，再进入材质编辑；
+该批之后由 D2i-2 实现 Scene/Prefab v2、成员关系校验与项目版本屏障，再进入材质编辑；
 Model/Material/Texture 继续使用现有 v1 描述。
+
+## D2i-2 领域格式、关系与迁移
+
+[v2 格式](../../three_d/docs/material-bindings-v2.md)与[完整证据](evidence/three-d-d2i-2-2026-09-08/README.md)
+记录正式规则及各层验证，实现基线为 `8a293d7`。
+
+- Scene/Prefab v2 采用完整 Model/slot 与 Definition/entity/component 身份；无记录、Material
+  引用、显式空值分别表达继承、指定材质、无材质。默认 v1 与空新字段的既有编码保持。
+- 三维 Adapter 启用通用关系校验，检查保存 Definition 和 Model 的完整成员链与精确材质 pin。
+  纯校验、引用枚举、Diff、删除保护和复制同步；独立复制 Model 不改变外部 Definition 的目标。
+- 显式迁移同时保留并转换 baseline/draft，拒绝猜测非空旧覆盖映射，项目推进 epoch 5。
+  intent schema 3 固定目标版本，首条屏障 Journal 即为 5；恢复及祖先链禁止版本降低。
+  普通新项目仍为 epoch 4，未迁移实际用户项目。
+- 已补版本迁移故障扫描、错误/失效目标、保存与草稿分离、pin 归属、联合复制、Undo/Redo、
+  保存重开及真实 Desktop/DB 打开链回归；Chrome/IndexedDB 真实断开重连验证两份正文。
+  大量共享绑定的重复描述要求与独立 raw content 版本漏检均保留失败前/修复后证据。
+- 本批所有非空新绑定在静态投影中明确 Unsupported。格式/存储回归不代表材质效果验收，
+  旧客户端部分为冻结接受规则回归，没有运行旧客户端二进制。
+- 12 个受影响包及调用方的原生 all-targets 共 547 项通过、0 失败，1 项既有导入内存测量
+  显式忽略；真实 Chrome 格式/投影 24 项、IndexedDB 3 项通过。全 workspace all-targets
+  编译、同组 wasm 编译及格式/文档/依赖/环境门禁通过，没有锁文件或第三方版本变更。
+
+下一批 D2i-3 接入快照解析、正式 Action 与沿用现有风格的属性区视觉稿和实现；
+D2i-4 再完成原生/Web 应用与共享资源验收。Web 编辑器页面阻塞未记为解除，Windows 未运行，
+D2 整体尚未退出。

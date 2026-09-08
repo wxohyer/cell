@@ -36,6 +36,7 @@ pub struct ProjectDomainMigrationPlan {
     entries: Vec<DomainMigrationEntry>,
     checkpoint: db::ProjectCheckpointId,
     relation_objects: BTreeMap<BlobId, u64>,
+    target_epoch: u32,
 }
 impl ProjectDomainMigrationPlan {
     pub fn entries(&self) -> &[DomainMigrationEntry] {
@@ -48,7 +49,10 @@ impl ProjectDomainMigrationPlan {
         ProjectRevision::new(self.head.generation)
     }
     pub fn needs_migration(&self) -> bool {
-        self.head.schema_version < 3 || !self.entries.is_empty()
+        self.head.schema_version < self.target_epoch || !self.entries.is_empty()
+    }
+    pub fn target_epoch(&self) -> u32 {
+        self.target_epoch
     }
     pub fn history_backup_bytes(&self) -> usize {
         self.history.len()
@@ -70,14 +74,22 @@ struct Intent {
     complete: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     relation_objects: BTreeMap<BlobId, u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    target_epoch: Option<u32>,
 }
 impl Intent {
     fn validate_schema(&self) -> Result<(), ProjectCommitError> {
-        if !matches!(self.schema, 1 | 2) || (self.schema == 1 && !self.relation_objects.is_empty())
+        if !matches!(self.schema, 1..=3)
+            || (self.schema == 1 && !self.relation_objects.is_empty())
+            || (self.schema < 3 && (self.target_epoch.is_some() || self.head.schema_version > 4))
+            || (self.schema == 3 && (self.target_epoch != Some(5) || self.head.schema_version > 5))
         {
             return Err(conflict("unsupported domain migration intent"));
         }
         Ok(())
+    }
+    fn effective_epoch(&self) -> u32 {
+        self.target_epoch.unwrap_or(self.head.schema_version.max(3))
     }
 }
 fn invalid(message: impl Into<String>) -> ProjectCommandError {
@@ -224,6 +236,7 @@ pub(crate) async fn prepare<S: AsyncStorage>(
     let id: ProjectCommandId = SystemIdGenerator.generate();
     let ids = NamespacedIdGenerator::new(*id.as_raw());
     let mut after = state.clone();
+    let mut target_epoch = head.schema_version.max(3);
     let checkpoint = ids.derive("domain-migration/checkpoint");
     after.catalog.checkpoints.insert(
         checkpoint,
@@ -285,6 +298,7 @@ pub(crate) async fn prepare<S: AsyncStorage>(
             }
             baseline_hash = Some(blob.blob);
             if let Some(migration) = adapter.migrate_document(asset, &bytes)? {
+                target_epoch = target_epoch.max(adapter.minimum_document_epoch(&migration.bytes)?);
                 crate::transaction::require_content_only_revision(
                     &state.catalog.revisions[&revision],
                 )?;
@@ -337,6 +351,8 @@ pub(crate) async fn prepare<S: AsyncStorage>(
                 }
                 objects.insert(hash, migration.bytes);
                 baseline_migrated = true;
+            } else {
+                target_epoch = target_epoch.max(adapter.minimum_document_epoch(&bytes)?);
             }
         }
         if let Some(copy) = working_copy(state, asset) {
@@ -347,6 +363,8 @@ pub(crate) async fn prepare<S: AsyncStorage>(
             }
             match adapter.migrate_document(asset, &copy.bytes)? {
                 Some(migration) => {
+                    target_epoch =
+                        target_epoch.max(adapter.minimum_document_epoch(&migration.bytes)?);
                     if baseline_hash.is_some() && !baseline_migrated {
                         return Err(invalid(
                             "mixed author epochs require an explicit recovery mapping",
@@ -386,7 +404,9 @@ pub(crate) async fn prepare<S: AsyncStorage>(
                         "mixed saved/draft author epochs require an explicit recovery mapping",
                     ));
                 }
-                None => {}
+                None => {
+                    target_epoch = target_epoch.max(adapter.minimum_document_epoch(&copy.bytes)?);
+                }
             }
         }
         if size > LIMIT {
@@ -415,6 +435,10 @@ pub(crate) async fn prepare<S: AsyncStorage>(
         &OperationContext::default(),
     )
     .await?;
+    target_epoch = target_epoch.max(relations.minimum_epoch);
+    if !(3..=5).contains(&target_epoch) {
+        return Err(invalid("unsupported migration target epoch"));
+    }
     verify_existing_relations(storage, state, &relations.objects).await?;
     if publication::ProjectPublisher::new(crate::staging::BorrowedStorage(storage))
         .head()
@@ -438,6 +462,7 @@ pub(crate) async fn prepare<S: AsyncStorage>(
         entries,
         checkpoint,
         relation_objects: relations.objects,
+        target_epoch,
     })
 }
 
@@ -474,10 +499,31 @@ pub(crate) async fn validate_plan_relations<S: AsyncStorage>(
         &OperationContext::default(),
     )
     .await?;
-    if evidence.objects != plan.relation_objects {
+    if evidence.objects != plan.relation_objects || evidence.minimum_epoch > plan.target_epoch {
         return Err(invalid(
             "migration domain relation inputs changed after preparation",
         ));
+    }
+    for entry in &plan.entries {
+        let record = plan
+            .after
+            .catalog
+            .assets
+            .get(&entry.asset)
+            .or_else(|| plan.after.catalog.retired_assets.get(&entry.asset))
+            .ok_or_else(|| invalid("migrated asset missing"))?;
+        let adapter = adapters
+            .iter()
+            .find(|adapter| adapter.supports(&record.kind))
+            .ok_or_else(|| invalid("migrated domain adapter missing"))?;
+        let bytes = plan
+            .objects
+            .get(&entry.after)
+            .or_else(|| plan.backups.get(&entry.after))
+            .ok_or_else(|| invalid("migrated image missing"))?;
+        if adapter.minimum_document_epoch(bytes)? > plan.target_epoch {
+            return Err(invalid("migrated image requires a newer project epoch"));
+        }
     }
     verify_existing_relations(storage, &plan.before, &evidence.objects).await
 }
@@ -503,7 +549,9 @@ pub(crate) async fn install<S: AsyncStorage>(
     let intent = Intent {
         // Older recovery code ignores unknown fields. A distinct intent schema is
         // necessary before publishing a barrier, not only in the final Head format.
-        schema: if plan.relation_objects.is_empty() {
+        schema: if plan.target_epoch >= 5 {
+            3
+        } else if plan.relation_objects.is_empty() {
             1
         } else {
             2
@@ -519,6 +567,7 @@ pub(crate) async fn install<S: AsyncStorage>(
         checkpoint: plan.checkpoint,
         complete: false,
         relation_objects: plan.relation_objects,
+        target_epoch: (plan.target_epoch >= 5).then_some(plan.target_epoch),
     };
     storage
         .write_atomic_async(
@@ -626,7 +675,7 @@ pub(crate) async fn recover<S: AsyncStorage>(storage: &S) -> Result<(), ProjectC
                     intent.head.schema_version,
                 )
                 .await?,
-                3,
+                intent.effective_epoch(),
             )
             .await?;
         publisher.publish(ready).await?;
@@ -636,7 +685,7 @@ pub(crate) async fn recover<S: AsyncStorage>(storage: &S) -> Result<(), ProjectC
         .load_state()
         .await?
         .ok_or_else(|| conflict("migration Head missing"))?;
-    if head.schema_version < 3 {
+    if head.schema_version != intent.effective_epoch() {
         return Err(conflict("author migration barrier is absent"));
     }
     if head.generation == barrier_generation {
@@ -667,7 +716,7 @@ pub(crate) async fn recover<S: AsyncStorage>(storage: &S) -> Result<(), ProjectC
         .await?
         .ok_or_else(|| conflict("migration result missing"))?;
     if head.generation != final_generation
-        || head.schema_version < 3
+        || head.schema_version != intent.effective_epoch()
         || serde_json::from_slice::<db::ResourceCatalog>(&catalog)? != after.catalog
         || !crate::managed::session_matches(
             &session,

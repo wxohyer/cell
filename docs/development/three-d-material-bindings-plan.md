@@ -1,10 +1,11 @@
 # D2i 稳定材质绑定实施方案
 
-状态：D2i-1 通用项目关系校验已实现，见[协议](../../project/docs/domain-relations.md)及
-[验证证据](evidence/three-d-d2i-1-2026-09-08/README.md)；D2i-2–4 仍待实施。
+状态：D2i-1 通用项目关系校验与 D2i-2 领域格式、校验和迁移已实现，见
+[协议](../../project/docs/domain-relations.md)、[v2 格式](../../three_d/docs/material-bindings-v2.md)及
+[本批验证证据](evidence/three-d-d2i-2-2026-09-08/README.md)；D2i-3–4 仍待实施。
 初始代码审计基线 `c534e69`，D2h Mac 验收记录提交 `825d740`。
-尚未启用三维 Adapter 的关系校验、Scene/Prefab v2、项目写入 epoch 或材质绑定界面，
-也未迁移实际项目数据。
+三维 Adapter 已启用关系校验，Scene/Prefab v2 需显式迁移至项目 epoch 5；
+尚未开放材质绑定界面与预览，也未迁移实际项目数据。
 上位范围见[三维实施计划 D2](three-d-implementation-plan.md)，
 已完成能力见[实施进度](three-d-implementation-progress.md)。
 
@@ -18,7 +19,7 @@
 Scene/Prefab 新绑定需要显式 v2。SkinnedMeshRenderer、任意属性路径覆盖、Prefab variants、
 重导入 UI 和 PBR 仍属于各自后续批次，不借本次迁移扩大支持声明。
 
-## 已核查的正式入口与缺口
+## 初始审计的正式入口与缺口
 
 | 当前入口 | 已有保障 | 本次需要补充 |
 | --- | --- | --- |
@@ -31,7 +32,7 @@ Scene/Prefab 新绑定需要显式 v2。SkinnedMeshRenderer、任意属性路径
 
 设计审计时 `ProjectDomainAdapter::validate_commit` 只获得单份文档字节；
 `referenced_assets` 的元数据检查不验证 Model 的 LocalId 或 Prefab Definition 的成员归属。
-D2i-1 已补充独立的 opt-in 关系协议；三维成员校验仍在 D2i-2 接入，不能只在 Scene UI
+D2i-1 已补充独立的 opt-in 关系协议，D2i-2 已接入三维成员校验；不能只在 Scene UI
 helper 中检查目标，否则无法保证通过保存的文档在重开时仍成立。
 
 ## 绑定身份与版本迁移
@@ -63,10 +64,11 @@ helper 中检查目标，否则无法保证通过保存的文档在重开时仍�
    Diff 必须描述实际版本与绑定变化，删除保护覆盖新增 Material 引用。
 
 旧客户端限制也必须解决：仅 Scene v2 拒绝旧读取还不够，旧客户端仍可能修改 Model v1，
-绕过新增的入边关系校验。启用 v2 写入前需要项目级版本屏障。当前 Head 只接受 2–4，
-现有 epoch 4 不代表本协议。拟为采用新绑定的项目显式升级下一 epoch，并复用正式迁移及
-发布恢复流程；未采用新绑定的项目不自动升级。具体 epoch 字段和 Journal 兼容处理须在
-项目门禁批次以恢复测试固定，不能只修改一个数字后声称旧写入者已被阻止。
+绕过新增的入边关系校验。D2i-2 已增加项目 epoch 5 屏障；初始版本只接受 2–4，
+epoch 4 不代表本协议。采用 v2 的项目复用正式迁移及发布恢复流程显式升级，
+未采用新绑定的项目不自动升级。迁移 intent schema 3 固定 target_epoch=5，第一条屏障
+Journal 的 after Head 已为 5；恢复拒绝目标版本错误或版本降低。旧客户端范围检查的
+冻结回归与故障边界测试见本批证据，不将其表述为实际运行旧应用的验收。
 
 ## Project 通用关系校验
 
@@ -123,7 +125,7 @@ Material 覆盖值单独使用资产映射。复制集合内的 pinned Material 
 | 批次 | 可审查产物 | 退出要求 |
 | --- | --- | --- |
 | D2i-1 项目关系校验（已完成） | 通用协议、候选/读取/发布/历史接入、预算与证据 | 小型测试领域与真实 IndexedDB 回归通过；尚不开放新绑定写入 |
-| D2i-2 领域格式与迁移 | Scene/Prefab v2、纯校验、引用/Diff、复制、项目版本屏障 | v1 字节保持；迁移与恢复、错误目标、入边失效、pin 和联合复制回归通过 |
+| D2i-2 领域格式与迁移（已完成） | Scene/Prefab v2、纯校验、引用/Diff、复制、项目版本屏障 | v1 字节保持；迁移与恢复、错误目标、入边失效、pin 和联合复制回归通过 |
 | D2i-3 快照与编辑 | 继承/覆盖解析、正式 Action、沿用现有风格的属性区视觉稿与实现 | 单实例修改；Undo/Redo/保存/重开一致；资源删除保护有效 |
 | D2i-4 完整验收 | 原生/Web 实际应用、共享资源计量及证据 | 槽重排不换绑，材质修改不重传共享几何；如 Web 页面仍受阻则保留未通过状态 |
 

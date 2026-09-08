@@ -3,7 +3,8 @@
 日期：2026-09-08。状态：**详细设计提案；本文类型、pass 和效果尚未实施**。
 主方案见[三维资源与运行体系](three-d-asset-system.md)，事实基线见
 [源码审计](../history/three-d-system-audit-2026-09-08.md)，推进顺序见
-[实施与验收计划](../development/three-d-implementation-plan.md)。
+[实施与验收计划](../development/three-d-implementation-plan.md)。课件气流/火焰/水见
+[特效与流体设计](three-d-effects-system.md)。旧三维实验直接退役，不要求旧API或旧画面兼容。
 
 ## 1. 设计取舍
 
@@ -20,7 +21,8 @@ Blueprint 负责行为编排；材质图和 Render Graph 有自己的类型/效�
 
 现有 `render::graph` 是顺序 pass 容器，ForwardPass 尚为占位；真正绘制发生在 Playground。
 现有 shader 的近似高光、天空盒和灯光字段不构成完整 PBR/IBL/阴影。
-本设计会替换这些原型的正式消费路径，同时保留已验证的 EUI painter order、纹理版本和 SVG/MSAA 契约。
+本设计删除这些原型后建立正式入口；保留已验证的EUI painter order、纹理版本和SVG/MSAA契约。
+不迁旧Playground/UI叠层、旧StandardMaterial或单pass实现作为兼容层。
 
 ## 2. 所有权与帧输入
 
@@ -30,6 +32,7 @@ Blueprint 负责行为编排；材质图和 Render Graph 有自己的类型/效�
 | `cell_3d_tools` | 贴图 mip/压缩、环境预过滤、网格/动画加工、高斯分块与离线校验 | 帧内绘制或私自修改项目 |
 | `render::core/graph` | 设备与 surface、能力协商、图编译、通用 GPU 缓存、帧生命周期 | 三维作者状态和 Widget 状态 |
 | `render::three_d`（拟建） | GPU scene、可见性/批次、材质编译、mesh/skin/splat pass、后处理 | glTF/FBX 路径导入、修改 SceneDocument |
+| `render::effects`（拟建） | 选定GPU backend的模拟状态、compute和粒子/体积/液面绘制 | 课件墙钟、独立业务状态、作者资源提交 |
 | `render::ui` | UI mesh/atlas/图标编码与最终合成 | 让场景曝光和后处理改变编辑器文字颜色 |
 | app / viewport host | 项目与运行实例组合、视口尺寸/输入、帧调度、工具任务 | 另造 CPU/GPU 资源权威 |
 
@@ -286,9 +289,25 @@ splat raster/合成。相机改变不必重传全部源数据；可见块/排序
 后续启用 TAA/升采样时再补深度重建/重投影与边缘 disocclusion 检查，不能直接错位读取旧深度。
 正交相机、负缩放、shear 与动态高斯要单独档案验证，不因为普通 mesh 支持便自动开放。
 
-## 9. 后续扩展插入点
+## 9. 课件特效与模拟的正式插入点
 
-Terrain/vegetation、粒子/VFX、体积、decal、reflection probe、lightmap、physics/audio
+效果GPU更新由宿主安排的simulation graph执行，每scene-instance每tick一次；
+不能放在每view draw循环内推进。CPU backend输出只读数据，GPU backend输出带tick/代次的
+资源版本，render graph据此建立compute与graphics依赖。多视口共享该tick的模拟结果。
+
+气流箭头/mesh粒子进入对应几何队列，软粒子/火焰/烟火体积在HDR透明阶段合成；
+需读取同投影/分辨率的opaque depth。火焰发光与可选基础Bloom在F1交付，
+多散射/体积阴影等质量增量之后单独验收。液面有独立深度/法线/反射/折射路径，
+显式读取先前背景颜色版本，不允许attachment反馈。
+
+特效模拟的时间、事件和检查点不由culling决定；只有声明VisualOnly的装饰效果可以离屏暂停。
+求解预算与绘制预算分开统计：tick/substep/solver迭代和粒子/砖块状态属于模拟，
+排序/overdraw/ray steps/透明合成属于绘制。视口质量变化不能悄悄改变课件测评状态。
+完整资源与回放合同见[特效与流体设计](three-d-effects-system.md)。
+
+## 10. 后续扩展插入点
+
+Terrain/vegetation、decal、reflection probe、lightmap、physics/audio
 均先有独立资源/组件语义，再实现对应 runtime service/RenderFeature。
 physics 和 audio 宿主通过实例命令/事件接入，不直接成为 cell_3d 的全套第三方运行依赖。
 场景分区保留跨块稳定引用、加载状态、坐标原点与依赖预取，不将所有资产一次加载进显存。

@@ -3,8 +3,10 @@
 日期：2026-09-08。状态：**详细设计提案，待评审；新类型、格式和目录均未实施**。
 
 本版按 Unity 风格场景编辑、FBX/Blender/Unity/UE5 资源来源、现代可配置渲染、
-逼真材质、MatCap 与 3D Gaussian Splatting 的需求更新原提案。
+逼真材质、MatCap、3D Gaussian Splatting 和课件气流/火焰/水特效的需求更新原提案。
+用户已明确旧可运行三维项目仅为实验，可以直接废弃：旧实验API、shader和示例效果无兼容目标。
 配套阅读：[渲染管线设计](three-d-rendering-system.md)、
+[特效与流体设计](three-d-effects-system.md)、
 [分阶段迁移与验收](../development/three-d-implementation-plan.md)、
 [当前源码审计](../history/three-d-system-audit-2026-09-08.md)。
 这是下一阶段设计入口；不把拟建能力记为当前已支持，也不改变此前二维/图标工作的验收状态。
@@ -57,8 +59,9 @@ flowchart LR
 拥有 schema、验证器和版本迁移。通用文件用确定性结构化描述，大块网格/像素/动画数据
 用有类型、有长度、有摘要的二进制块；不把数百万顶点塞进 Scene JSON。
 
-第一阶段沿用现有 `.scene`、`.prefab` 文档与工程容器。新增模型等资源的 schema 单独评审，
-暂不定义一个取代整个 `.cell` 工程的单体 3D 文件包。
+沿用正式项目容器与Scene/Prefab资源角色。现有正式文档内核可复用并直接修改调用方；
+新三维资源按目标schema建立，不为旧实验文件编写迁移器。正式已提交项目数据仍经
+版本/事务边界变更，不因删除实验被清空，也不另定义一个取代整个 `.cell` 工程的单体3D包。
 
 ## 3. 一个三维项目，按模块组织
 
@@ -78,11 +81,14 @@ three_d/src/
   runtime/        # 场景实例、实例身份、命令/查询、只读渲染快照
   procedural/     # 有界、确定性的基础生成算法
   gaussian/       # 高斯数据语义、块描述与验证；不含训练和 GPU 排序
+  effects/        # 特效定义、模块、实例控制、时间和backend契约
+  fields/         # 向量场、体积/液面clip与流体输入/输出语义
   format/         # Cell 格式编码、解码、校验与版本迁移
 three_d_tools/
   src/import/     # glTF/GLB、FBX、OBJ、高斯来源适配，输出候选资源
   src/cook/       # 法线/切线、LOD、mip、压缩、动画处理等加工
   src/inspect/    # 能力/依赖/格式诊断，清单与报告
+  src/effects/    # 气流模板、烟火/液体烘焙转换、场/SDF加工与诊断
   src/bin/        # 按需启用的CLI；默认运行库不拉入命令行和软件宿主
   integrations/blender/
   integrations/unity/
@@ -91,10 +97,10 @@ three_d_tools/
 
 | 现有模块 | 目标关系 |
 | --- | --- |
-| `scene_editor` | Scene/Prefab 数据内核迁入 cell_3d；保留编辑语义、Diff/Action 与 Project Adapter，可先 re-export 新内核兼容旧入口 |
-| `math` | 迁出 Mesh3d/Material/Texture/模型 codec；保留空间数学与通用几何 |
-| `animation` | 保留 EUI 也使用的 Key/Easing/Transition/通用调度；skeletal 数据/求值迁入 cell_3d，glTF 适配迁入 tools |
-| `render` | 消费 Cell 3D 数据/运行快照；保留 GPU 布局、shader、上传和渲染场景投影 |
+| `scene_editor` | 可用Scene/Prefab内核归cell_3d；保留编辑语义、Diff/Action与Project Adapter，正式调用方直接改路径，无兼容re-export |
+| `math` | 删除旧Mesh3d/Material/Texture容器及模型codec，按新契约重建三维数据；保留空间数学与通用几何 |
+| `animation` | 保留EUI使用的Key/Easing/Transition/通用调度；删除旧skeletal/glTF原型，cell_3d/tools按正确语义重建 |
+| `render` | 删除旧Playground/Scene/占位Graph，重建三维与特效GPU路径；保留正式设备/UI/图集/调度能力 |
 | `db` / `cell_project` | 保留唯一资源 Catalog、内容寻址、事务、Revision、依赖与恢复；不反向依赖 cell_3d |
 | `blueprint` | 保持通用执行器；3D 节点在组合/桥接层注册，执行只调用场景运行端口 |
 
@@ -122,7 +128,7 @@ render Scene/ECS 示例，不阻止本次对正式 Scene/Prefab 文档内核的�
 
 | 定义 | 关键内容与边界 |
 | --- | --- |
-| `SceneDocument` | 实体/组件、父子与顺序、Transform、资源引用、Prefab 实例、场景环境配置；沿用现有权威文档 |
+| `SceneDocument` | 实体/组件、父子与顺序、Transform、资源引用、Prefab实例、环境/特效配置；唯一作者文档 |
 | `PrefabDocument` | 可实例化的对象定义、稳定局部实体与组件身份、依赖及覆盖；不等同于只含一个 Mesh 的 Model |
 | `ModelAsset` | 可导入模型的节点层级、mesh/skin/clip 引用、默认材质槽绑定；同一模型可有多个实例 |
 | `MeshData`（Model 子资源） | positions、normals、tangents、多个 UV、vertex colors、indices、primitive、材质槽与 bounds；可含 morph/LOD |
@@ -135,6 +141,8 @@ render Scene/ECS 示例，不阻止本次对正式 Scene/Prefab 文档内核的�
 | Camera / Light / Environment | 相机、光源单位、环境/IBL 背景与曝光配置；GPU 光照资源由 render 派生 |
 | Collision / LOD / Spatial | 碰撞代理、细节级、空间组织/加速数据；先预留描述，物理运行和流式加载分期 |
 | `GaussianAsset` | 与 Mesh 平级的高斯位置、尺度/旋转、不透明度、球谐颜色、分块/LOD 描述；独立实例组件和渲染路径 |
+| Effect / VectorField / VolumeClip / LiquidSurfaceClip | 类型化发射/更新/输出、方向/速度场、烟火与液体时间序列；共享资源/Blob/实例边界 |
+| FluidSimulation | 独立solver定义、初始/边界条件、单位/预算；与特效显示参数和烘焙回放分开 |
 
 静态闭环 D2 不含 morph，动画 D4 纳入 morph/权重动画；D2 遇到这类来源默认拒绝，
 只有用户显式选择“导入固定姿态”时才烘焙并记录损失，不能静默忽略。
@@ -158,8 +166,8 @@ render Scene/ECS 示例，不阻止本次对正式 Scene/Prefab 文档内核的�
   是数据纹理。色彩空间、通道和 normal map 方向需明确，不按 PNG 扩展名猜测。
 - 大块数据描述携带元素格式、数量、stride、offset、长度与摘要；验证越界、整数溢出、
   非有限数、非法索引、权重和骨架循环，再允许创建运行产物。
-- `schema_version`、importer version、cook version 是不同版本。已有 .scene/.prefab
-  第一批仅移动 Rust 所有权，字节格式和 domain key 保持不变。
+- `schema_version`、importer version、cook version 是不同版本。正式Scene/Prefab的所有权
+  调整和schema增量分开提交；旧实验的Rust API、索引布局和示例文件不构成新格式约束。
 
 示意描述（字段待评审，不是现有可加载文件；实际 AssetId 由 Catalog 持有）：
 
@@ -202,7 +210,8 @@ ModelAsset {
 
 组件增量单独升级：MeshRenderer 从材料顺序数组演进为稳定槽位覆盖，Skin 从字符串
 演进为类型化子引用；Camera 补正交 size 和合法裁剪范围，Light 补单位、范围与锥角。
-映射旧文件必须确定且可测试；语义验证覆盖这些数值、Prefab 双处实例记录与资源预算。
+正式项目如需版本迁移必须确定且可测试；无需迁移旧实验格式。
+语义验证覆盖这些数值、Prefab双处实例记录、Effect参数和资源预算。
 
 ## 5. 导入管线：统一目标、多种来源
 
@@ -458,20 +467,37 @@ RetargetMap、rest-pose 修正、采样率/时间码、root motion、foot-contac
 不同骨架之间不是只按骨骼名字复制旋转；离线 bake 和运行重定向使用共同误差测量。
 这些类型只在实际实现该能力时引入，不提前建立第二套动作捕捉运行系统。
 
-## 10. 首版范围与后续增量
+## 10. 特效与课件运行接入
+
+课件气流、火焰与水按“可控教学特效 → 烘焙模拟回放 → 实时交互solver”建设。
+内燃机首版使用路径/箭头/粒子和火焰序列，机械、阀门、阶段标签和特效共享课件时间；
+暂停、单步、Seek、循环事件与多实例从第一批实现。课程专有EngineCycleState放在样例/组合层，
+通用三维库只定义Transform、参数、场和事件合同。
+
+`cell_3d::effects/fields`拥有平台无关语义；CPU与GPU backend各自唯一拥有选定的动态状态，
+`render::effects`实现GPU更新与绘制；tools处理场/体积/液面烘焙与资源加工。
+每个实例每tick模拟一次，多视口只分别投影/绘制。EffectRuntimePort复用Blueprint宿主调用
+机制，不建立新的行为语言或项目历史。详细格式、时间合同和流体适用范围见
+[特效与流体设计](three-d-effects-system.md)。
+
+## 11. 首版范围与后续增量
 
 | 批次 | 交付闭环 |
 | --- | --- |
-| D0 | 既有 Scene/Prefab 数据内核与 ID 无格式变化抽取、math/animation 所有权映射 |
+| D0 | 退役旧实验与孤立API/依赖，建立新内核；正式Scene/Prefab调用方直接接入 |
 | D1 | 多 Blob 与候选图原子提交、Model/Material/Texture schema、来源映射和预算；FBX 候选样例评估 |
 | D2 | 静态 glTF/GLB → Cell 资源 → Prefab resolver → Scene 保存重开 → 共享几何/纹理显示 |
 | D3 | 正式 Render Graph、正确 PBR/Unlit/MatCap、IBL/阴影/HDR、能力与资源预算、多视口 |
 | D4 | 完整层级、蒙皮/TRS/morph、三种插值、实例动画与正确终点 |
 | D5 | 可靠重导入与覆盖冲突，FBX 正式 importer，Blender/Unity/UE Bridge 按档案逐个交付 |
-| D6 | HostCall、类型化引用、BlueprintBehaviour、Play/Stop 与有限场景控制节点 |
+| D6 | a先交HostCall、类型化引用、BlueprintBehaviour和场景/特效时间控制；b在D4后补动画节点 |
 | D7 | GaussianAsset、固定来源档案、分块/预算、独立渲染与拾取、受限混合场景 |
 | D8 | 高级材质/透明、Forward+ 规模优化、TAA/AO/SSR、LOD/压缩/流式加载增量 |
-| D9 | 按实测需求做 GI/烘焙、材质图、物理/地形/VFX、USD 或高阶渲染实验 |
+| D9 | 按实测需求做GI/光照烘焙、材质图、物理/地形、USD或高阶渲染实验 |
+| F0/F1 | 特效资源/公共时间/模块/实例；F1a气流/火焰先交付，F1b再扩展GPU粒子；接在D1/D3之后 |
+| F2 | 首个四冲程内燃机课件：机械/气流/火焰同步、暂停/单步/Seek与保存重开 |
+| F3 | 烘焙烟火体积和变拓扑液面回放，具备时间流式加载与正确合成 |
+| F4/F5 | F4分开交付浅水与小域气体；F5对全三维液体先选型spike再进入正式实现 |
 
 D1 定义来源记录与稳定映射，D2 首次导入即写入，D5 才开放完整自动重导入和冲突处理；
 不能先丢掉来源身份，等资源大量使用后再补。D3/D4 在 D2 后可按所有权并行，
@@ -480,6 +506,7 @@ D6 基本变换/显隐可在 D2 后提前做，动画控制依赖 D4；D7 依赖
 规模优化在 D8 按性能证据推进。每批的迁移和验证范围以实施计划为准。
 
 主依赖顺序是“身份/事务 → 静态资源闭环 → 正确渲染与动画 → 外部来源扩展与运行行为”。
+其中F0/F1a/D6a/F2组成提前交付的内燃机路线，不等待F1b大规模GPU粒子、D4完整骨骼或D5所有引擎桥。
 后续平台或高级功能未验收时，支持表保持“未验证/未实现”。
 
 最终验收应包含：两个来源导入同一资源语义、重新导入后 Prefab 引用稳定、

@@ -57,3 +57,4 @@ ADR 用于记录影响多个模块、难以从代码直接看出原因的长期�
 - [ADR-0025：图标资源注册、光栅缓存与 EUI 准备边界](0025-icon-resources.md)
 
 - [ADR-0026：CPU 二维绘制与 SVG 所有权](0026-cpu-graphics.md)
+- [ADR-0027：三维领域、来源工具与课件特效边界](0027-three-d-domain-and-effects.md)

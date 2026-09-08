@@ -5,13 +5,14 @@ use cell_storage::{
 };
 use db::BlobId;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const PROJECT_HEAD_PATH: &str = ".cell/HEAD.json";
 const JOURNAL: &str = ".cell/publication/journal";
 const ARCHIVE: &str = ".cell/publication/archive";
 const OBJECTS: &str = ".cell/publication/objects";
-const SCHEMA: u32 = 2;
+const SCHEMA: u32 = 3;
+pub(crate) const MAX_IMPORTED_OBJECT_BYTES: u64 = 4 * 1024 * 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectHead {
@@ -37,6 +38,12 @@ struct Target {
     path: VirtualPath,
     before: Option<BlobId>,
     after: Option<BlobId>,
+    /// Only canonical, content-addressed resource blocks may bypass the mutable batch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    immutable_bytes: Option<u64>,
+    /// Retained blocks are read-only dependencies, never reconstructed from staging CAS.
+    #[serde(default, skip_serializing_if = "is_false")]
+    existing_only: bool,
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 struct Journal {
@@ -118,6 +125,64 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         mutations: &[StorageMutation],
         expectations: &std::collections::BTreeMap<VirtualPath, Option<BlobId>>,
     ) -> Result<PreparedPublication, ProjectCommitError> {
+        self.prepare_checked_with_objects(
+            id,
+            expected,
+            generation,
+            catalog,
+            session,
+            mutations,
+            expectations,
+            &BTreeMap::new(),
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn prepare_checked_with_objects(
+        &self,
+        id: ProjectCommitId,
+        expected: Option<&ProjectHead>,
+        generation: u64,
+        catalog: &[u8],
+        session: &[u8],
+        mutations: &[StorageMutation],
+        expectations: &BTreeMap<VirtualPath, Option<BlobId>>,
+        objects: &BTreeMap<BlobId, u64>,
+    ) -> Result<PreparedPublication, ProjectCommitError> {
+        self.prepare_checked_with_object_dependencies(
+            id,
+            expected,
+            generation,
+            catalog,
+            session,
+            mutations,
+            expectations,
+            objects,
+            &BTreeMap::new(),
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn prepare_checked_with_object_dependencies(
+        &self,
+        id: ProjectCommitId,
+        expected: Option<&ProjectHead>,
+        generation: u64,
+        catalog: &[u8],
+        session: &[u8],
+        mutations: &[StorageMutation],
+        expectations: &BTreeMap<VirtualPath, Option<BlobId>>,
+        objects: &BTreeMap<BlobId, u64>,
+        retained: &BTreeMap<BlobId, u64>,
+    ) -> Result<PreparedPublication, ProjectCommitError> {
+        if objects.len() > 4096 || objects.values().any(|len| *len > MAX_IMPORTED_OBJECT_BYTES) {
+            return Err(conflict("imported object budget exceeded"));
+        }
+        if retained.len() > 100_000 {
+            return Err(conflict("retained object dependency budget exceeded"));
+        }
         self.ensure_settled(None).await?;
         let current = self.head().await?;
         if current.as_ref() != expected {
@@ -170,10 +235,58 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
                 path: target.clone(),
                 before,
                 after,
+                immutable_bytes: None,
+                existing_only: false,
             });
         }
+        for (&hash, &len) in objects {
+            let target_path = resource_object_path(hash)?;
+            if !unique.insert(target_path.clone()) {
+                return Err(conflict("duplicate imported object target"));
+            }
+            self.object_bounded(hash, len, &OperationContext::default())
+                .await?;
+            let mut target = Target {
+                path: target_path,
+                before: None,
+                after: Some(hash),
+                immutable_bytes: Some(len),
+                existing_only: false,
+            };
+            target.before = self.target_current(&target).await?;
+            if target.before.is_some_and(|before| before != hash) {
+                return Err(conflict("existing imported object differs"));
+            }
+            if expectations
+                .get(&target.path)
+                .is_some_and(|expected| *expected != target.before)
+            {
+                return Err(ProjectCommitError::PreconditionConflict {
+                    path: target.path.to_string(),
+                });
+            }
+            targets.push(target);
+        }
+        for (&hash, &len) in retained {
+            let target = Target {
+                path: resource_object_path(hash)?,
+                before: Some(hash),
+                after: Some(hash),
+                immutable_bytes: Some(len),
+                existing_only: true,
+            };
+            if !unique.insert(target.path.clone()) {
+                return Err(conflict("duplicate retained object target"));
+            }
+            self.verify_target(&target).await?;
+            targets.push(target);
+        }
         let journal = Journal {
-            schema_version: SCHEMA,
+            schema_version: if objects.is_empty() && retained.is_empty() {
+                2
+            } else {
+                SCHEMA
+            },
             before: current,
             after,
             phase: Phase::Prepared,
@@ -267,6 +380,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         }
         if self.includes(&journal.after).await? {
             self.verify_state_objects(&journal.after).await?;
+            self.verify_installed_objects(&journal).await?;
             if journal.phase != Phase::Applied {
                 journal.phase = Phase::Applied;
                 self.write_journal(&journal).await?;
@@ -285,8 +399,8 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         self.object(journal.after.catalog_hash).await?;
         self.object(journal.after.session_hash).await?;
         for target in &journal.targets {
-            if let Some(hash) = target.after {
-                self.object(hash).await?;
+            if target.after.is_some() {
+                self.target_after_bytes(target).await?;
             }
         }
         journal.phase = Phase::Applying;
@@ -369,6 +483,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
             }
             if self.includes(&journal.after).await? {
                 self.verify_state_objects(&journal.after).await?;
+                self.verify_installed_objects(&journal).await?;
                 if journal.phase != Phase::Applied {
                     journal.phase = Phase::Applied;
                     self.write_journal(&journal).await?;
@@ -406,6 +521,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
     async fn finish(&self, mut journal: Journal) -> Result<ProjectHead, ProjectCommitError> {
         if self.includes(&journal.after).await? {
             self.verify_state_objects(&journal.after).await?;
+            self.verify_installed_objects(&journal).await?;
             journal.phase = Phase::Applied;
             self.write_journal(&journal).await?;
             self.archive(&journal).await?;
@@ -417,8 +533,40 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         self.verify_targets(&journal).await?;
         self.object(journal.after.catalog_hash).await?;
         self.object(journal.after.session_hash).await?;
-        let mut mutations = Vec::new();
+        // Install immutable blocks one at a time. Only descriptors and mutable Content
+        // enter the final atomic batch; a failed install cannot expose a new Head.
         for target in &journal.targets {
+            if target.existing_only {
+                self.verify_target(target).await?;
+                continue;
+            }
+            if let Some(len) = target.immutable_bytes {
+                let bytes = self.target_after_bytes(target).await?;
+                self.verify_target(target).await?;
+                if self.target_current(target).await? != target.after {
+                    self.storage
+                        .write_atomic_async(
+                            &target.path,
+                            &bytes,
+                            &OperationContext::default().with_budget(len),
+                        )
+                        .await?;
+                }
+            }
+        }
+        if journal
+            .targets
+            .iter()
+            .any(|target| target.immutable_bytes.is_some())
+        {
+            self.storage.flush_async(StorageScheme::Project).await?;
+        }
+        let mut mutations = Vec::new();
+        for target in journal
+            .targets
+            .iter()
+            .filter(|target| target.immutable_bytes.is_none())
+        {
             mutations.push(match target.after {
                 Some(hash) => StorageMutation::Write {
                     path: target.path.clone(),
@@ -435,6 +583,11 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
             path: path(PROJECT_HEAD_PATH)?,
             bytes: serde_json::to_vec(&journal.after)?,
         };
+        self.verify_installed_objects(&journal).await?;
+        self.verify_targets(&journal).await?;
+        if self.head().await? != journal.before {
+            return Err(conflict("Head changed while installing immutable objects"));
+        }
         if self
             .storage
             .capabilities_async(StorageScheme::Project)
@@ -451,7 +604,12 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
                 .apply_batch_atomic_async(&mutations, &OperationContext::default())
                 .await?;
         } else {
-            for (mutation, target) in mutations.iter().zip(&journal.targets) {
+            for (mutation, target) in mutations.iter().zip(
+                journal
+                    .targets
+                    .iter()
+                    .filter(|target| target.immutable_bytes.is_none()),
+            ) {
                 self.verify_target(target).await?;
                 self.apply(mutation).await?;
             }
@@ -459,10 +617,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
             // A writer may edit an earlier target while later targets are being installed.
             // Never publish a Head for images already known to disagree with this transaction.
             for target in &journal.targets {
-                let current = self
-                    .optional(&target.path)
-                    .await?
-                    .map(|bytes| BlobId::for_bytes(&bytes));
+                let current = self.target_current(target).await?;
                 if current != target.after {
                     return Err(conflict(&format!(
                         "content changed during publication at {}",
@@ -513,7 +668,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         Ok(())
     }
     fn validate_journal(&self, journal: &Journal) -> Result<(), ProjectCommitError> {
-        if journal.schema_version != SCHEMA {
+        if !(2..=SCHEMA).contains(&journal.schema_version) {
             return Err(conflict("unsupported publication journal"));
         }
         self.validate_head(&journal.after)?;
@@ -533,6 +688,40 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
             if !valid_target(&target.path) || !paths.insert(&target.path) {
                 return Err(conflict("invalid journal target"));
             }
+            if target.existing_only && target.immutable_bytes.is_none() {
+                return Err(conflict("retained object lacks its length"));
+            }
+            if let Some(len) = target.immutable_bytes {
+                let Some(hash) = target.after else {
+                    return Err(conflict("immutable target cannot remove an object"));
+                };
+                if journal.schema_version < 3
+                    || (!target.existing_only && len > MAX_IMPORTED_OBJECT_BYTES)
+                    || target.path != resource_object_path(hash)?
+                    || target.before.is_some_and(|before| before != hash)
+                    || (target.existing_only && target.before != Some(hash))
+                {
+                    return Err(conflict("invalid immutable journal target"));
+                }
+            }
+        }
+        if journal
+            .targets
+            .iter()
+            .filter(|target| target.immutable_bytes.is_some() && !target.existing_only)
+            .count()
+            > 4096
+        {
+            return Err(conflict("imported object count exceeded"));
+        }
+        if journal
+            .targets
+            .iter()
+            .filter(|target| target.existing_only)
+            .count()
+            > 100_000
+        {
+            return Err(conflict("retained object dependency budget exceeded"));
         }
         Ok(())
     }
@@ -548,10 +737,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         Ok(())
     }
     async fn verify_target(&self, target: &Target) -> Result<(), ProjectCommitError> {
-        let current = self
-            .optional(&target.path)
-            .await?
-            .map(|bytes| BlobId::for_bytes(&bytes));
+        let current = self.target_current(target).await?;
         if current != target.before && current != target.after {
             return Err(conflict(&format!(
                 "external content changed at {}",
@@ -560,6 +746,70 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         }
         Ok(())
     }
+    async fn target_after_bytes(&self, target: &Target) -> Result<Vec<u8>, ProjectCommitError> {
+        let hash = target
+            .after
+            .ok_or_else(|| conflict("target has no after image"))?;
+        if target.existing_only {
+            let len = target
+                .immutable_bytes
+                .ok_or_else(|| conflict("retained length missing"))?;
+            let bytes = self
+                .storage
+                .read_async(&target.path, &OperationContext::default().with_budget(len))
+                .await?;
+            if bytes.len() as u64 != len || BlobId::for_bytes(&bytes) != hash {
+                return Err(conflict("retained object changed"));
+            }
+            return Ok(bytes);
+        }
+        match target.immutable_bytes {
+            Some(len) => {
+                self.object_bounded(hash, len, &OperationContext::default())
+                    .await
+            }
+            None => self.object(hash).await,
+        }
+    }
+
+    async fn target_current(&self, target: &Target) -> Result<Option<BlobId>, ProjectCommitError> {
+        let Some(len) = target.immutable_bytes else {
+            return Ok(self
+                .optional(&target.path)
+                .await?
+                .map(|bytes| BlobId::for_bytes(&bytes)));
+        };
+        let metadata = match self.storage.metadata_async(&target.path).await {
+            Ok(metadata) => metadata,
+            Err(StorageError::NotFound(_)) => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        if metadata.is_directory || metadata.len != len {
+            return Err(conflict("installed immutable object length mismatch"));
+        }
+        let bytes = self
+            .storage
+            .read_async(&target.path, &OperationContext::default().with_budget(len))
+            .await?;
+        if bytes.len() as u64 != len {
+            return Err(conflict("installed immutable object length mismatch"));
+        }
+        Ok(Some(BlobId::for_bytes(&bytes)))
+    }
+
+    async fn verify_installed_objects(&self, journal: &Journal) -> Result<(), ProjectCommitError> {
+        for target in journal
+            .targets
+            .iter()
+            .filter(|target| target.immutable_bytes.is_some())
+        {
+            if self.target_current(target).await? != target.after {
+                return Err(conflict("committed immutable object is missing or changed"));
+            }
+        }
+        Ok(())
+    }
+
     async fn journal(&self, id: ProjectCommitId) -> Result<Journal, ProjectCommitError> {
         let bytes = match self.optional(&journal_path(id)?).await? {
             Some(bytes) => bytes,
@@ -714,11 +964,18 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         Ok(())
     }
 }
+fn is_false(value: &bool) -> bool {
+    !*value
+}
 fn path(value: &str) -> Result<VirtualPath, StorageError> {
     VirtualPath::new(StorageScheme::Project, value)
 }
 fn object_path(hash: BlobId) -> Result<VirtualPath, StorageError> {
     path(&format!("{OBJECTS}/{}", hash.hex()))
+}
+pub(crate) fn resource_object_path(hash: BlobId) -> Result<VirtualPath, StorageError> {
+    let hex = hash.hex();
+    path(&format!(".cell/objects/{}/{}", &hex[..2], hex))
 }
 fn archive_path(id: ProjectCommitId) -> Result<VirtualPath, StorageError> {
     path(&format!("{ARCHIVE}/{}.json", id.as_raw()))
@@ -760,7 +1017,7 @@ mod virtual_path_serde {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
     use cell_id::{IdGeneratorExt, SequenceIdGenerator};
@@ -768,6 +1025,7 @@ mod tests {
     use std::sync::atomic::Ordering;
 
     use crate::test_support::CrashStorage;
+    include!("publication_import_tests.rs");
     fn content(bytes: &[u8]) -> Vec<StorageMutation> {
         vec![StorageMutation::Write {
             path: path("Content/test.cellui").unwrap(),

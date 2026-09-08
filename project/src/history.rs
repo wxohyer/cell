@@ -13,6 +13,10 @@ use crate::{
     prepare_domain_change_set, prepare_resource_change_set, recover_resource_state,
 };
 
+#[cfg(test)]
+#[path = "import_publication_session_tests.rs"]
+mod import_publication_session_tests;
+
 #[path = "import_staging.rs"]
 mod import_staging;
 pub use import_staging::{
@@ -1080,6 +1084,7 @@ where
     {
         self.ensure_change_epoch(&change_set).await?;
         let new_objects = change_set.new_objects();
+        let staged_objects = change_set.staged_objects.clone();
         let external = change_set.external_inputs.clone();
         let next_revision = self.next_revision()?;
         let mut candidate_state = self.state.clone();
@@ -1096,6 +1101,7 @@ where
             next_revision,
             &candidate_state,
             &new_objects,
+            &staged_objects,
             external.as_deref(),
         )
         .await
@@ -1151,8 +1157,14 @@ where
         revision: ProjectRevision,
         candidate: &ProjectResourceState,
     ) -> Result<(), ProjectResourceSessionError> {
-        self.persist_candidate_objects(revision, candidate, &Default::default(), None)
-            .await
+        self.persist_candidate_objects(
+            revision,
+            candidate,
+            &Default::default(),
+            &Default::default(),
+            None,
+        )
+        .await
     }
 
     async fn persist_candidate_objects(
@@ -1160,6 +1172,7 @@ where
         next_revision: ProjectRevision,
         candidate: &ProjectResourceState,
         new_objects: &std::collections::BTreeMap<db::BlobId, Vec<u8>>,
+        staged_objects: &std::collections::BTreeMap<db::BlobId, u64>,
         external: Option<&crate::staging::ExternalPublicationInputs>,
     ) -> Result<(), ProjectResourceSessionError> {
         candidate.validate()?;
@@ -1170,6 +1183,7 @@ where
             &self.state,
             candidate,
             new_objects,
+            staged_objects,
             external,
         )
         .await

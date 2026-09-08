@@ -1,9 +1,13 @@
 use cell_storage::*;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 // Synchronous per-file backend, with a failure at every persistence boundary.
 #[derive(Default)]
 pub(crate) struct CrashStorage {
     pub(crate) inner: MemoryStorage,
+    pub(crate) atomic_batch: AtomicBool,
+    pub(crate) max_batch_bytes: AtomicUsize,
+    pub(crate) max_read_bytes: AtomicUsize,
+    pub(crate) require_bounded_objects: AtomicBool,
     pub(crate) writes: AtomicUsize,
     pub(crate) fail_at: AtomicUsize,
     pub(crate) after_write: std::sync::Mutex<Option<(VirtualPath, VirtualPath, Vec<u8>)>>,
@@ -23,11 +27,26 @@ impl CrashStorage {
 impl Storage for CrashStorage {
     fn capabilities(&self, s: StorageScheme) -> Result<StorageCapabilities, StorageError> {
         let mut caps = self.inner.capabilities(s)?;
-        caps.atomic_batch = false;
+        caps.atomic_batch = self.atomic_batch.load(Ordering::SeqCst);
         Ok(caps)
     }
     fn read(&self, p: &VirtualPath, c: &OperationContext) -> Result<Vec<u8>, StorageError> {
-        self.inner.read(p, c)
+        if self.require_bounded_objects.load(Ordering::SeqCst)
+            && (p.path().starts_with(".cell/objects/")
+                || p.path().starts_with(".cell/publication/objects/"))
+            && self
+                .inner
+                .metadata(p)
+                .is_ok_and(|metadata| metadata.len >= 1024 * 1024)
+        {
+            assert!(
+                c.byte_budget.is_some_and(|limit| limit <= 4 * 1024 * 1024),
+                "unbounded object read: {p}"
+            );
+        }
+        let bytes = self.inner.read(p, c)?;
+        self.max_read_bytes.fetch_max(bytes.len(), Ordering::SeqCst);
+        Ok(bytes)
     }
     fn read_range(
         &self,
@@ -51,6 +70,24 @@ impl Storage for CrashStorage {
             self.inner.write_atomic(&target, &bytes, c)?;
         }
         Ok(())
+    }
+    fn apply_batch_atomic(
+        &self,
+        mutations: &[StorageMutation],
+        context: &OperationContext,
+    ) -> Result<(), StorageError> {
+        self.boundary()?;
+        self.max_batch_bytes.fetch_max(
+            mutations
+                .iter()
+                .map(|m| match m {
+                    StorageMutation::Write { bytes, .. } => bytes.len(),
+                    StorageMutation::Remove { .. } => 0,
+                })
+                .sum(),
+            Ordering::SeqCst,
+        );
+        self.inner.apply_batch_atomic(mutations, context)
     }
     fn metadata(&self, p: &VirtualPath) -> Result<StorageMetadata, StorageError> {
         self.inner.metadata(p)

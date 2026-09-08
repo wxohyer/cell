@@ -25,6 +25,7 @@ pub struct ProjectChangeSet {
     reverse_changes: Vec<ProjectChange>,
     capability: String,
     new_objects: Arc<BTreeMap<db::BlobId, Vec<u8>>>,
+    pub(crate) staged_objects: Arc<BTreeMap<db::BlobId, u64>>,
     forward_requirements: Vec<crate::AuthorizationRequirement>,
     reverse_requirements: Vec<crate::AuthorizationRequirement>,
     pub(crate) external_inputs: Option<Arc<crate::staging::ExternalPublicationInputs>>,
@@ -217,6 +218,7 @@ impl ProjectChangeSet {
             forward_requirements,
             reverse_requirements,
             new_objects: Arc::new(BTreeMap::new()),
+            staged_objects: Arc::new(BTreeMap::new()),
             external_inputs: None,
         }
     }
@@ -287,7 +289,8 @@ impl ProjectChangeSet {
     pub(crate) fn backup_record(&self) -> serde_json::Value {
         serde_json::json!({"id": self.id, "label": self.label, "merge_key": self.merge_key,
             "operations": self.operations(), "forward": self.forward_changes, "reverse": self.reverse_changes,
-            "capability": self.capability, "objects": self.new_objects.keys().collect::<Vec<_>>()})
+            "capability": self.capability, "objects": self.new_objects.keys().collect::<Vec<_>>(),
+            "staged_objects": self.staged_objects.as_ref()})
     }
 
     pub(crate) fn append_operation(&mut self, operation: ProjectResourceOperation) {
@@ -349,6 +352,7 @@ impl ReversibleOperation<ProjectResourceState> for ProjectChangeSet {
     fn estimated_bytes(&self) -> usize {
         self.operations.estimated_bytes()
             + self.new_objects.values().map(Vec::len).sum::<usize>()
+            + self.staged_objects.len() * std::mem::size_of::<(db::BlobId, u64)>()
             + self.external_inputs.as_ref().map_or(0, |inputs| {
                 inputs
                     .content

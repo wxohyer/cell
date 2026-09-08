@@ -12,7 +12,7 @@
 | D0b 三维文档内核 | 完成：`1915bf9` | cell_3d::document；固定 v1 字节/ID、纯错误和项目会话回归通过 |
 | D1a 多 Blob 读取 | 完成：`25dfc54` | 按角色读取、预算/摘要与权限归属；尚未提供多 Blob 发布 |
 | D1b 有界暂存 | 完成：`e3b2afb` | 累计预算、封存/取消、故障回归、256 MiB 内存与浏览器验证 |
-| D1c 引用式发布 | 未开始 | 大块逐个安装，不聚合进一次发布 Vec |
+| D1c 引用式发布 | 完成 | 逐块安装、持久保留依赖、History/重开、96 项原生与 Chrome 通过 |
 | D1d 候选资源图 | 未开始 | 身份、依赖闭包、一次性准备与正式端口 |
 | D1e 规范资源格式 | 未开始 | Model/Material/Texture、SourceMap 与导入报告 |
 | D2–D9 / F0–F5 | 未开始 | 阶段/依赖以实施计划为准，不预填通过 |
@@ -115,3 +115,27 @@ MIT/Unlicense 双许可，不将第三方源码、fixture、SDK 或新依赖加�
   固定版本 UFBX_NO_MALLOC 的 void 宏配置错误另在原生复现，默认原生构建不受影响。
 - 结论：保留为 D5 原生 FBX 工具侧首选候选；正式集成仍需 FFI、Windows/Web、
   复杂变换/动画、预算/取消、材质/贴图、稳定来源身份与视觉对照门禁。
+
+## D1c 验证记录
+
+- 引用式发布把大块的摘要/长度保存在 ChangeSet；Prepared 后逐块安装、flush，再发布
+  Content/Head。schema 2 保持可读；schema 3 校验 canonical 对象目标，禁止删除/换绑。
+- 审计修复最终 batch 前的外改复核，并将 Undo/Redo 激活旧版本所需的 non-content 依赖
+  持久写入日志；Applying 恢复也校验，完好的 canonical 对象不要求保留 staging CAS。
+- [原生测试](evidence/three-d-d1c-2026-09-08/native.txt)：85 项项目内核 + 6 项暂存 +
+  1 项真实桌面发布/只读重开 + 4 项可靠性，共 96 项通过、0 failed/ignored。
+  新回归覆盖两类后端每个持久化边界、缺块/损坏/外改、旧日志、响应重试、历史块恢复、
+  import → Undo/Redo → 所有 Blob 角色重开；损坏时保持已成功 Revision。
+- 工作集结构：8 个 1 MiB 块逐块读取（每次读取都有预算），最终原子 batch 小于 32 KiB；
+  4 MiB 辅助块的 ChangeSet/备份记录各小于 64 KiB。此为复制/引用结构断言，
+  完整候选图的实际峰值 RSS 留待 D1d 贯通测量；旧正文/保留大块不冒称受新 4 MiB 上限约束。
+- [wasm32 检查](evidence/three-d-d1c-2026-09-08/wasm.txt)通过。
+  [实际 Chrome](evidence/three-d-d1c-2026-09-08/browser.txt)完成 3 MiB 分块发布、
+  幂等重试、重开及删除暂存副本后的保留块发布；此测试已加入 CI。
+- 初次原生全组在集成测试加载阶段发生 SIGBUS；[加载器诊断](evidence/three-d-d1c-2026-09-08/loader-diagnostic.json)
+  显示 dyld 读取失效文件映射、内核记录 backing vnode force unmounted，尚未进入测试；
+  [原始日志](evidence/three-d-d1c-2026-09-08/initial-loader-failure.txt)保留，最终复验通过。
+  一次补充内核测试因沙箱禁止 HTTP 回环监听失败，见
+  [原始权限错误](evidence/three-d-d1c-2026-09-08/initial-sandbox.txt)，正常权限最终全组通过。
+- 独立只读审计、fmt、docs、diff 检查通过；无第三方依赖变动。Windows、完整导入候选图
+  与新三维画面尚未验收；下一批 D1d 接入身份分配、领域校验、依赖及正式 Session 端口。

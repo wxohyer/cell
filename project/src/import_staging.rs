@@ -6,7 +6,7 @@ use cell_storage::{OperationContext, StorageError, VirtualPath};
 use db::{BlobId, ProjectId};
 use std::collections::BTreeMap;
 
-const MAX_CHUNK_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_CHUNK_BYTES: u64 = crate::publication::MAX_IMPORTED_OBJECT_BYTES;
 const MAX_CHUNKS: u32 = 4096;
 const MAX_ACTIVE_RUNS: usize = 8;
 cell_id::define_id!(pub struct ImportRunId("importrun"));

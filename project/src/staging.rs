@@ -155,10 +155,37 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
     before_state: &ProjectResourceState,
     after_state: &ProjectResourceState,
     new_objects: &std::collections::BTreeMap<BlobId, Vec<u8>>,
+    staged_objects: &std::collections::BTreeMap<BlobId, u64>,
     external: Option<&ExternalPublicationInputs>,
 ) -> Result<ProjectPublicationReceipt, ProjectCommitError> {
+    // Large data enters as validated CAS references. Primary descriptors stay small
+    // and use the normal Content path; no staged payload is cloned into this plan.
+    for (hash, len) in staged_objects {
+        let mut referenced = false;
+        for blob in after_state
+            .catalog
+            .revisions
+            .values()
+            .flat_map(|revision| &revision.blobs)
+        {
+            if blob.blob == *hash {
+                if blob.len != *len {
+                    return Err(ProjectCommitError::InvalidPlan(
+                        "staged object must be a matching non-primary blob".into(),
+                    ));
+                }
+                referenced |= blob.role != "content";
+            }
+        }
+        if !referenced || new_objects.contains_key(hash) {
+            return Err(ProjectCommitError::InvalidPlan(
+                "unreferenced or duplicate staged object".into(),
+            ));
+        }
+    }
     let mut plan = ProjectCommitPlan::new(before_revision.value(), after_revision.value());
     let mut sources = std::collections::BTreeMap::<VirtualPath, Option<Vec<u8>>>::new();
+    let mut retained_objects = std::collections::BTreeMap::<BlobId, u64>::new();
     let assets = before_state
         .catalog
         .assets
@@ -187,6 +214,33 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
                         .is_none_or(|before| before.dirty || before.bytes != copy.bytes)
             });
             if changed {
+                // Redo/restore can activate a retained revision without any new objects.
+                // Verify its non-primary blocks before making that resource visible again.
+                if let Some(revision_id) = after_asset.current_revision {
+                    for blob in &after_state.catalog.revisions[&revision_id].blobs {
+                        if blob.role == "content" || staged_objects.contains_key(&blob.blob) {
+                            continue;
+                        }
+                        if let Some(bytes) = new_objects.get(&blob.blob) {
+                            if bytes.len() as u64 != blob.len
+                                || BlobId::for_bytes(bytes) != blob.blob
+                            {
+                                return Err(ProjectCommitError::InvalidPlan(
+                                    "candidate blob hash or length mismatch".into(),
+                                ));
+                            }
+                            continue;
+                        }
+                        if retained_objects
+                            .insert(blob.blob, blob.len)
+                            .is_some_and(|len| len != blob.len)
+                        {
+                            return Err(ProjectCommitError::InvalidPlan(
+                                "inconsistent retained blob length".into(),
+                            ));
+                        }
+                    }
+                }
                 // Content is the committed baseline, even when a dirty draft exists.
                 let bytes = if let Some(revision) = after_asset.current_revision {
                     let revision = &after_state.catalog.revisions[&revision];
@@ -234,7 +288,9 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
             continue;
         };
         for blob in &revision.blobs {
-            if db::BlobId::for_bytes(&copy.bytes) == blob.blob {
+            if !staged_objects.contains_key(&blob.blob)
+                && db::BlobId::for_bytes(&copy.bytes) == blob.blob
+            {
                 sources.insert(object_path(blob.blob)?, Some(copy.bytes.clone()));
             }
         }
@@ -320,7 +376,7 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
     }
     let id = SystemIdGenerator.generate();
     let prepared = publisher
-        .prepare_checked(
+        .prepare_checked_with_object_dependencies(
             id,
             Some(&head),
             after_revision.value(),
@@ -334,6 +390,8 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
             .await?,
             &plan.mutations,
             &expectations,
+            staged_objects,
+            &retained_objects,
         )
         .await?;
     let head = publisher.publish(prepared).await?;
@@ -348,6 +406,9 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
             (mutation.path().path().to_owned(), hash)
         })
         .collect::<std::collections::BTreeMap<_, _>>();
+    for hash in staged_objects.keys() {
+        paths.insert(object_path(*hash)?.path().to_owned(), Some(*hash));
+    }
     paths.insert(
         crate::publication::PROJECT_HEAD_PATH.into(),
         Some(BlobId::for_bytes(&serde_json::to_vec(&head)?)),
@@ -360,11 +421,7 @@ fn content_path(path: &db::AssetPath) -> Result<VirtualPath, StorageError> {
 }
 
 fn object_path(blob: db::BlobId) -> Result<VirtualPath, StorageError> {
-    let hash = blob.hex();
-    VirtualPath::new(
-        StorageScheme::Project,
-        format!(".cell/objects/{}/{}", &hash[..2], hash),
-    )
+    crate::publication::resource_object_path(blob)
 }
 
 pub(crate) async fn initialize_resource_state<S: AsyncStorage>(

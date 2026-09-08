@@ -83,6 +83,7 @@ jobs:
         cargo test --locked -p cell_project --target wasm32-unknown-unknown --test web_remote_http
         cargo test --locked -p cell_storage --target wasm32-unknown-unknown --test web_storage
         cargo test --locked -p cell_project --target wasm32-unknown-unknown --test web_import_staging
+        cargo test --locked -p cell_project --target wasm32-unknown-unknown --test web_publication
         cargo test --locked -p cell_project --target wasm32-unknown-unknown --test web_session
         cargo test --locked -p cell_project --target wasm32-unknown-unknown --test web_user_state_writer
 

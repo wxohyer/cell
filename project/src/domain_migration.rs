@@ -576,6 +576,7 @@ pub(crate) async fn recover<S: AsyncStorage>(storage: &S) -> Result<(), ProjectC
             &barrier_state,
             &after,
             &objects,
+            &Default::default(),
             None,
         )
         .await?;

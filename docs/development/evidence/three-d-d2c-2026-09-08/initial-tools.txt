@@ -1,0 +1,82 @@
+   Compiling chrono v0.4.45
+   Compiling gltf-derive v1.4.1
+   Compiling db v0.1.0 (/Volumes/App/Cell/db)
+   Compiling gltf-json v1.4.1
+   Compiling cell_3d v0.1.0 (/Volumes/App/Cell/three_d)
+   Compiling gltf v1.4.1
+   Compiling cell_3d_tools v0.1.0 (/Volumes/App/Cell/three_d_tools)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 04s
+     Running unittests src/lib.rs (target/debug/deps/cell_3d_tools-f12c307379ee2a66)
+
+running 10 tests
+test transform::tests::matrix_and_any_explicit_trs_field_are_mutually_exclusive ... ok
+test transform::tests::extreme_finite_scales_do_not_overflow_or_underflow_the_norm ... ok
+test transform::tests::column_major_rotation_and_nonuniform_scale_are_preserved ... ok
+test transform::tests::oblique_half_turn_with_negative_scale_preserves_rotation ... ok
+test transform::tests::trs_retains_original_f64_components ... ok
+test transform::tests::shear_cannot_hide_behind_a_large_translation_or_another_scale ... ok
+test transform::tests::half_turns_and_all_scale_sign_combinations_reconstruct ... ok
+test transform::tests::perspective_and_zero_scale_are_rejected ... ok
+test transform::tests::absent_trs_uses_identity_but_malformed_values_are_rejected ... ok
+test transform::tests::names_clean_controls_and_apply_a_nonempty_bounded_fallback ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/material_import.rs (target/debug/deps/material_import-68def65902538a50)
+
+running 6 tests
+test pixel_budget_is_checked_before_decode_output ... ok
+test absent_uv_set_is_rejected_before_any_output ... ok
+test mismatched_mime_and_high_precision_image_are_rejected ... ok
+test unlit_uses_base_color_and_ignores_lighting_inputs_per_gltf_semantics ... ok
+test optional_extension_loss_is_explicit_and_required_extension_fails ... ok
+test pbr_texture_semantics_precision_sampler_uv_and_pixels_survive ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/static_import.rs (target/debug/deps/static_import-d9d8176fb0f98ad2)
+
+running 26 tests
+test image_source_one_of_and_buffer_view_mime_are_checked_before_library_access ... ok
+test cancellation_before_work_or_after_dependency_read_never_publishes_a_draft ... ok
+test buffer_views_and_accessor_ranges_must_fit_the_supplied_bytes ... ok
+test malformed_glb_headers_chunks_and_declared_lengths_are_rejected ... ok
+test aliased_unused_sparse_accessors_consume_cumulative_validation_budget ... ok
+test cumulative_input_includes_external_bytes_and_enforces_resolver_admission ... ok
+test legacy_upgrade_rejects_generator_collisions_instead_of_rewriting_prior_identities ... ok
+test out_of_range_position_is_rejected_before_third_party_validation_hook ... ok
+test decoded_and_output_budgets_stop_conversion_at_the_declared_limit ... ok
+test changed_external_bytes_conflict_with_sidecar_before_any_sink_write ... ok
+test exact_snapshot_sidecar_reuses_all_source_and_local_identities ... ok
+test out_of_range_triangle_indices_and_nonfinite_positions_are_rejected ... ok
+test prefab_counts_toward_asset_object_and_retained_sidecar_budgets ... FAILED
+test legacy_sidecar_upgrade_preserves_every_old_id_and_v2_replay_allocates_nothing ... ok
+test material_model_and_prefab_require_three_asset_slots_before_any_sink_write ... ok
+test external_source_chunks_and_sidecar_reassemble_without_changing_bytes ... ok
+test selected_scene_emits_one_independent_prefab_with_exact_mapping_and_full_statistics ... ok
+test sparse_indices_must_be_strictly_increasing_and_in_range ... ok
+test prefab_name_uses_the_same_unicode_safe_cleanup_as_resource_names ... ok
+test wider_than_u32_references_and_enums_cannot_wrap_to_another_object ... ok
+test two_nodes_share_one_converted_mesh_and_keep_f64_author_translation ... ok
+test tiny_glb_converts_to_valid_canonical_triangle_and_retains_exact_source ... ok
+test shared_png_is_decoded_once_and_keeps_rgba_pixel_order ... ok
+test malformed_legacy_and_v2_sidecars_reject_before_allocating_or_emitting ... ok
+test switching_selected_scene_uses_its_preallocated_distinct_prefab_identity ... ok
+test unsafe_dependency_uris_are_rejected_without_calling_the_resolver ... ok
+
+failures:
+
+---- prefab_counts_toward_asset_object_and_retained_sidecar_budgets stdout ----
+
+thread 'prefab_counts_toward_asset_object_and_retained_sidecar_budgets' panicked at three_d_tools/tests/static_import.rs:1105:5:
+assertion failed: matches!(with_ids(&root, &options, &mut sink, &mut ids),
+    Err(ImportError::Budget("source identity objects")))
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    prefab_counts_toward_asset_object_and_retained_sidecar_budgets
+
+test result: FAILED. 25 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p cell_3d_tools --test static_import`

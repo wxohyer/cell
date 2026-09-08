@@ -25,7 +25,12 @@ impl ProjectController {
         Self {
             explorer: ProjectExplorerHarness::new(
                 env!("CARGO_PKG_NAME"),
-                vec![Arc::new(scene_editor::SceneProjectAdapter::new())],
+                vec![
+                    Arc::new(scene_editor::SceneProjectAdapter::new()),
+                    Arc::new(scene_editor::PrefabProjectAdapter::new()),
+                    Arc::new(scene_editor::ThreeDResourceAdapter::new()),
+                    Arc::new(scene_editor::ImportRecordAdapter::new()),
+                ],
             ),
             #[cfg(not(target_arch = "wasm32"))]
             semantic_ids: SystemIdGenerator,

@@ -4,7 +4,7 @@
 候选资源图。扩展名 `.cellimport`；持久描述只保存有界 JSON 与 Blob metadata，完整来源
 字节放在版本具名块中。历史与保留根遵循通用 Project 多 Blob 规则。
 
-- `recipe`：档案 `gltf.static.v1`、root_name、selected_scene、snapshot_digest 和 locator/SourceIdentity sidecar。
+- `recipe`：档案 `gltf.static.v1` 或 `gltf.static.v2`、root_name、selected_scene、snapshot_digest 和 locator/SourceIdentity sidecar。
 - `sources`：原始 root、外部依赖、嵌入图像、生成 sidecar 的路径、身份、完整文件摘要/长度与顺序 BlobSpan。
 - `blocks`：不大于 4 MiB 的 role/BlobId/length；源文件之间可以复用相同块。
 - `source_map`：来源对象映射到真实 AssetId/稳定 local_id/已固定的 baseline Revision。
@@ -28,3 +28,15 @@ root/外部依赖摘要清单重新计算 snapshot_digest，并与报告输入�
 `PreservedOnly` 可没有转换目标：例如未选 Scene 和仅留存原始文件。它仍需明确损失说明，
 且来源身份必须属于留存的同一 snapshot。Exact/Baked/Approximate 必须有目标；
 Unsupported/Failed 必须没有目标。保留来源不计作已转换资产。
+
+## Prefab 生成档案 v2
+
+容器 schema 仍为 v1；新的 recipe `gltf.static.v2` 要求 importer profile 为 `cell.static-gltf-v2`。
+所选 `scene/<index>` 保持映射 Model 根；`generated/prefab/scene/<index>` 映射不同的 Prefab 根，
+两个目标均没有 local_id，且生成 Prefab 的 outcome 必须 Exact、无损失条目。
+所有目标继续具备一致的 pinned baseline；缺少生成身份、映射、版本或混用 profile 均拒绝。
+旧 `gltf.static.v1` 记录按原规则读取，不因新增 Prefab 要求失效。
+
+v2 留存 sidecar schema 2，为全部源 Scene 建立生成身份。旧 sidecar 的有界显式升级规则
+见 [static glTF](../../three_d_tools/docs/static-gltf.md)。ImportRecord 固定各资产 baseline，
+Prefab v1 本文内的 Model 引用仍浮动；重建历史导入图须使用记录中同时固定的 Model 版本。

@@ -19,8 +19,8 @@ use db::{
     ResourceRepository,
 };
 use scene_editor::{
-    ImportRecordAdapter, SceneProjectAdapter, SceneResourceSnapshot, SceneSnapshotLimits,
-    StaticGltfImport, ThreeDResourceAdapter, entity_ref, scene_root_ref,
+    ImportRecordAdapter, PrefabProjectAdapter, SceneProjectAdapter, SceneResourceSnapshot,
+    SceneSnapshotLimits, StaticGltfImport, ThreeDResourceAdapter, entity_ref, scene_root_ref,
 };
 
 struct Resolver(Arc<[u8]>);
@@ -73,6 +73,9 @@ impl Fixture {
             .unwrap();
         session
             .register_domain_adapter(Arc::new(SceneProjectAdapter::new()))
+            .unwrap();
+        session
+            .register_domain_adapter(Arc::new(PrefabProjectAdapter::new()))
             .unwrap();
         let mut bytes = Vec::new();
         for value in [0_f32, 0., 0., 1., 0., 0., 0., 1., 0.] {

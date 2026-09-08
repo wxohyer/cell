@@ -157,7 +157,10 @@ impl ImportRecord {
         self.source_map.validate().map_err(provenance)?;
         self.report.validate().map_err(provenance)?;
         require(
-            self.recipe.format == "gltf.static.v1",
+            matches!(
+                self.recipe.format.as_str(),
+                "gltf.static.v1" | "gltf.static.v2"
+            ),
             "import recipe profile",
         )?;
         require(
@@ -342,6 +345,45 @@ impl ImportRecord {
             expected_targets == actual_targets,
             "source map and import outcomes disagree",
         )?;
+        if self.recipe.format == "gltf.static.v2" {
+            require(
+                self.report.importer.profile == "cell.static-gltf-v2",
+                "Prefab recipe importer profile",
+            )?;
+            let lookup = |locator: &str| {
+                self.recipe
+                    .sidecar
+                    .iter()
+                    .find(|entry| entry.locator == locator)
+                    .map(|entry| &entry.source)
+                    .ok_or(invalid("Prefab recipe locator missing"))
+            };
+            let model_source = lookup(&format!("scene/{}", self.recipe.selected_scene))?;
+            let prefab_source = lookup(&format!(
+                "generated/prefab/scene/{}",
+                self.recipe.selected_scene
+            ))?;
+            let model = expected_targets
+                .get(model_source)
+                .ok_or(invalid("selected Model outcome missing"))?;
+            let prefab = expected_targets
+                .get(prefab_source)
+                .ok_or(invalid("generated Prefab outcome missing"))?;
+            require(
+                model.local_id.is_none()
+                    && prefab.local_id.is_none()
+                    && model.asset != prefab.asset,
+                "Prefab and Model require distinct root targets",
+            )?;
+            require(
+                self.report.outcomes.iter().any(|outcome| {
+                    &outcome.source == prefab_source
+                        && outcome.fidelity == ImportFidelity::Exact
+                        && outcome.losses.is_empty()
+                }),
+                "generated Prefab outcome must be exact",
+            )?;
+        }
         let mut revisions = BTreeMap::new();
         for target in expected_targets.values() {
             let revision = target

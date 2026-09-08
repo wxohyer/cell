@@ -192,6 +192,260 @@ impl Fixture {
     fn record(&self) -> ImportRecord {
         self.draft.resolve(&self.bindings).unwrap()
     }
+
+    fn v2() -> Self {
+        let mut fixture = Self::new();
+        fixture.draft.recipe.format = "gltf.static.v2".into();
+        fixture.draft.importer.profile = "cell.static-gltf-v2".into();
+        fixture.draft.recipe.sidecar.extend([
+            SourceLocator {
+                locator: "generated/prefab/scene/0".into(),
+                source: source("generated-default-prefab"),
+            },
+            SourceLocator {
+                locator: "generated/prefab/scene/1".into(),
+                source: source("generated-selected-prefab"),
+            },
+        ]);
+        let mut ids = SequenceIdGenerator::new(915_000);
+        fixture.bindings.insert(
+            "prefab".into(),
+            AssetRef {
+                asset: ids.generate(),
+                revision: Some(ids.generate()),
+            },
+        );
+        fixture.draft.objects.push(ImportedObjectDraft {
+            source: source("generated-selected-prefab"),
+            target_slot: Some("prefab".into()),
+            local_id: None,
+            fidelity: ImportFidelity::Exact,
+            losses: vec![],
+            required_action: None,
+        });
+        let entries: BTreeMap<_, _> = fixture
+            .draft
+            .recipe
+            .sidecar
+            .iter()
+            .map(|entry| (&entry.locator, &entry.source.object))
+            .collect();
+        let bytes = serde_json::to_vec(&serde_json::json!({
+            "schema_id": "cell.gltf_sidecar", "schema_version": 2,
+            "snapshot_digest": fixture.draft.recipe.snapshot_digest,
+            "project_namespace": "fixture-package", "entries": entries,
+        }))
+        .unwrap();
+        let block = fixture
+            .draft
+            .blocks
+            .iter_mut()
+            .find(|block| block.role == "source/sidecar")
+            .unwrap();
+        block.blob = BlobId::for_bytes(&bytes);
+        block.len = bytes.len() as u64;
+        let retained = fixture
+            .draft
+            .sources
+            .iter_mut()
+            .find(|file| file.kind == SourceFileKind::Sidecar)
+            .unwrap();
+        retained.digest = block.blob;
+        retained.len = block.len;
+        retained.chunks[0].len = block.len;
+        fixture.payloads.insert("source/sidecar".into(), bytes);
+        fixture.draft.statistics.output_assets = 3;
+        fixture.draft.statistics.input_objects = fixture.draft.recipe.sidecar.len() as u64;
+        fixture.draft.statistics.output_bytes =
+            fixture.draft.sources.iter().map(|file| file.len).sum();
+        fixture
+    }
+}
+
+fn update_target(
+    record: &mut ImportRecord,
+    identity: &SourceIdentity,
+    update: impl Fn(&mut SourceTarget),
+) {
+    update(
+        &mut record
+            .source_map
+            .mappings
+            .iter_mut()
+            .find(|mapping| &mapping.source == identity)
+            .unwrap()
+            .target,
+    );
+    update(
+        record
+            .report
+            .outcomes
+            .iter_mut()
+            .find(|outcome| &outcome.source == identity)
+            .unwrap()
+            .target
+            .as_mut()
+            .unwrap(),
+    );
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn v2_records_pin_distinct_model_and_generated_prefab_without_changing_v1_records() {
+    let old = Fixture::new();
+    let old_bytes = old.record().encode().unwrap();
+    assert_eq!(
+        ImportRecord::decode(&old_bytes).unwrap().encode().unwrap(),
+        old_bytes
+    );
+    assert!(
+        old.draft
+            .recipe
+            .sidecar
+            .iter()
+            .all(|entry| !entry.locator.starts_with("generated/prefab/"))
+    );
+
+    let fixture = Fixture::v2();
+    let record = fixture.record();
+    assert_eq!(record.recipe.format, "gltf.static.v2");
+    assert_eq!(record.report.importer.profile, "cell.static-gltf-v2");
+    assert_eq!(record.report.statistics.output_assets, 3);
+    for (identity, slot) in [
+        (source("selected-scene"), "model"),
+        (source("generated-selected-prefab"), "prefab"),
+    ] {
+        let target = &record
+            .source_map
+            .mappings
+            .iter()
+            .find(|mapping| mapping.source == identity)
+            .unwrap()
+            .target;
+        assert_eq!(target.asset, fixture.bindings[slot].asset);
+        assert_eq!(target.baseline_revision, fixture.bindings[slot].revision);
+        assert_eq!(target.local_id, None);
+    }
+    assert_ne!(
+        fixture.bindings["model"].asset,
+        fixture.bindings["prefab"].asset
+    );
+    let retained: serde_json::Value =
+        serde_json::from_slice(&fixture.payloads["source/sidecar"]).unwrap();
+    assert_eq!(retained["schema_version"], 2);
+    assert!(retained["entries"]["generated/prefab/scene/0"].is_object());
+    assert!(retained["entries"]["generated/prefab/scene/1"].is_object());
+    record
+        .validate_blob("source/sidecar", &fixture.payloads["source/sidecar"])
+        .unwrap();
+    assert_eq!(
+        ImportRecord::decode(&record.encode().unwrap()).unwrap(),
+        record
+    );
+    assert_eq!(
+        ImportRecordDraft::decode(&fixture.draft.encode().unwrap()).unwrap(),
+        fixture.draft
+    );
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn v2_requires_the_selected_scene_model_and_generated_prefab_outcomes() {
+    let fixture = Fixture::v2();
+    let mut profile = fixture.record();
+    profile.report.importer.profile = "cell.static-gltf-v1".into();
+    assert!(profile.validate().is_err());
+
+    for identity in [
+        source("selected-scene"),
+        source("generated-selected-prefab"),
+    ] {
+        let mut missing = fixture.record();
+        missing
+            .source_map
+            .mappings
+            .retain(|mapping| mapping.source != identity);
+        missing
+            .report
+            .outcomes
+            .retain(|outcome| outcome.source != identity);
+        if identity == source("generated-selected-prefab") {
+            missing.report.statistics.output_assets = 2;
+        }
+        assert!(missing.validate().is_err());
+    }
+    let mut no_locator = fixture.record();
+    no_locator
+        .recipe
+        .sidecar
+        .retain(|entry| entry.locator != "generated/prefab/scene/1");
+    assert!(no_locator.validate().is_err());
+
+    let mut wrong_scene = fixture.record();
+    wrong_scene.recipe.selected_scene = 0;
+    assert!(
+        wrong_scene.validate().is_err(),
+        "an unselected scene locator cannot stand in for its published targets"
+    );
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn v2_root_targets_must_be_distinct_assets_and_have_pinned_baselines() {
+    let fixture = Fixture::v2();
+    for identity in [
+        source("selected-scene"),
+        source("generated-selected-prefab"),
+    ] {
+        let mut local = fixture.record();
+        update_target(&mut local, &identity, |target| {
+            target.local_id = Some("local-root".into())
+        });
+        assert!(local.validate().is_err());
+
+        let mut unpinned = fixture.record();
+        update_target(&mut unpinned, &identity, |target| {
+            target.baseline_revision = None
+        });
+        assert!(unpinned.validate().is_err());
+    }
+    let mut same_asset = fixture.record();
+    let model = fixture.bindings["model"];
+    update_target(
+        &mut same_asset,
+        &source("generated-selected-prefab"),
+        |target| {
+            target.asset = model.asset;
+            target.baseline_revision = model.revision;
+        },
+    );
+    same_asset.report.statistics.output_assets = 2;
+    assert!(same_asset.validate().is_err());
+
+    let mut unpinned_binding = fixture.bindings.clone();
+    unpinned_binding.get_mut("prefab").unwrap().revision = None;
+    assert!(fixture.draft.resolve(&unpinned_binding).is_err());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn v2_generated_prefab_outcome_cannot_claim_lossy_fidelity() {
+    let fixture = Fixture::v2();
+    let mut lossy = fixture.record();
+    let outcome = lossy
+        .report
+        .outcomes
+        .iter_mut()
+        .find(|outcome| outcome.source == source("generated-selected-prefab"))
+        .unwrap();
+    outcome.fidelity = ImportFidelity::Approximate;
+    outcome.losses.push(ImportLoss {
+        feature: "node transform".into(),
+        description: "A generated instance changed the selected scene transform".into(),
+    });
+    // This is a well-formed generic lossy report; the generated Prefab profile rejects it.
+    lossy.report.validate().unwrap();
+    assert!(lossy.validate().is_err());
 }
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]

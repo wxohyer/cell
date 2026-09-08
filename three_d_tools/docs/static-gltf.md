@@ -1,7 +1,7 @@
 # 静态 glTF/GLB 来源转换
 
 当前入口 `import_static_gltf` 由 Host 提供 root bytes、`SourceResolver`、`BlobSink`、
-`IdGenerator` 和取消检查。它输出导入局部 key 的 `ResourceImportDraft`、来源清单、
+`IdGenerator` 和取消检查。它输出导入局部 key 的 `ResourceImportDraft`、独立 `PrefabImportDraft`、来源清单、
 identity sidecar、SourceMap/outcome 草稿与统计，不分配最终 AssetId/Revision、不写项目。
 
 ## 身份与来源
@@ -14,6 +14,29 @@ identity sidecar、SourceMap/outcome 草稿与统计，不分配最终 AssetId/R
 原始 root、外部 buffer/image、嵌入图像和生成 sidecar 均逐块交给 Sink 留存。
 快照摘要和 input_bytes 只统计 root/外部依赖；嵌入图像及 sidecar 不重复计入输入。
 output_bytes/output_blobs 统计每次提交到 Sink 的块，包括内容去重命中；不是独立 CAS 大小。
+
+## Prefab 与 sidecar v2
+
+当前 importer profile 为 `cell.static-gltf-v2`。每次转换为选中 Scene 生成一个单根 Prefab：
+恒等根 Transform + MeshRenderer，引用刚生成的 Model；模型层级继续归 Model，
+材质列表为空并使用 Model 的稳定槽默认绑定。`ImportDraft.assets` 仍只含三种规范资源，
+另有必有的 `prefab`；`output_assets` 是两者总数，资产预算至少需要 Model + Prefab 两个名额。
+
+`scene/<index>` 的既有身份继续映射 Model。新增 `generated/prefab/scene/<index>` 独立身份
+映射生成 Prefab，outcome 为 Exact 的包装结构，不表示 Model 内近似转换已经变为精确。
+sidecar v2 为全部源 Scene 预留各自的生成身份，切换 selected_scene 不改变这些身份。
+
+v1 sidecar 只有在完整旧 locator 集、namespace、snapshot 摘要与身份校验全部通过后才升级。
+所有旧值逐项保留，只为新增 Prefab locator 分配身份；半升级、缺失/多余 locator、重复身份、
+未知版本及新 ID 碰撞都拒绝，不自动匹配新来源。v2 重放要求完整扩展 locator 集精确一致。
+首次 v2 分配也先沿用 v1 基础定位项顺序，再分配新增项，避免旧 Model/LocalId 因插入排序漂移。
+校验与升级发生在首个 Sink 输出前；留存的 sidecar JSON 和返回的表是同一升级结果。
+
+Prefab 通过 Project 候选 binding 拿到真实 Model AssetId，不分配占位资产 ID。
+Scene/Prefab v1 的 Model 字段没有 revision，因此绑定明确为 unpinned；显式 pin 传入草稿会拒绝。
+ImportRecord 同时 pin Prefab 与 Model 的初始 baseline，Prefab 单独保存的引用不具备传递性历史固定。
+Project 必须注册 PrefabProjectAdapter、ThreeDResourceAdapter 和 ImportRecordAdapter。
+两个正式组合根已经注册这些能力；来源文件选择、实例放置和 Viewport UI 仍在后续批次接入。
 
 ## 预算与转换档案
 
@@ -40,7 +63,7 @@ job 调用 `cancel`。取消清理使用独立的未取消 OperationContext。�
 若 Host 连 job 一起丢弃且不取消，会占用当前会话的活跃暂存名额，直至重开或 Head 变化。
 
 项目桥接从图的 2048 个名额中为来源记录预留一个，生成资源有效上限为 2047。
-一个图中包含 Model/Material/Texture 与 `cell.import_record`。来源记录固定真实资产和
+一个图中包含 Model/Material/Texture、单根 Prefab 与 `cell.import_record`。来源记录固定真实资产和
 版本 baseline，生成资源不反向依赖来源记录。撤销整体图后再重做保持同样身份和版本。
 单独导入 `.cellimport` 文本被拒绝，避免生成缺少来源块的记录。
 

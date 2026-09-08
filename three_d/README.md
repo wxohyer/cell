@@ -3,6 +3,7 @@
 `cell_3d` 拥有平台无关的三维作者数据与纯校验。当前已从 `scene_editor` 提取
 `document`：Scene/Prefab、Entity/Component/Instance 稳定 ID、层级、Transform、组件和资产引用。
 已有 Scene/Prefab v1 的 JSON、ID 前缀和 Prefab 根派生规则保持不变。
+`PrefabImportDraft` 只在候选图中以真实 Model binding 生成规范 Prefab，不持久化导入局部 key。
 
 持久修改继续由 [`scene_editor`](../scene_editor/README.md) 的 Project Adapter 经权限、
 Revision、事务与恢复边界执行；本 crate 不提供第二个项目写入入口。

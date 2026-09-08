@@ -5,3 +5,6 @@ mod scene;
 
 pub use prefab::{PrefabDocument, PrefabDocumentError};
 pub use scene::*;
+
+mod prefab_import;
+pub use prefab_import::{PREFAB_MODEL_BINDING, PrefabImportDraft};

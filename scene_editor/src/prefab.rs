@@ -1,6 +1,6 @@
 //! Project and semantic adapter for single-root Prefab definitions.
 use crate::SceneProjectAdapter;
-use cell_3d::document::{PrefabDocument, PrefabDocumentError};
+use cell_3d::document::{PrefabDocument, PrefabDocumentError, PrefabImportDraft};
 use cell_project::{
     ProjectCommandError, ProjectDomainAdapter, ProjectDomainApplyResult, ProjectDomainSchema,
     ProjectErrorCode,
@@ -84,6 +84,33 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
     }
     fn supports(&self, kind: &AssetKind) -> bool {
         *kind == AssetKind::Prefab
+    }
+    fn prepare_import_document(
+        &self,
+        bytes: &[u8],
+        context: &cell_project::ImportDocumentContext<'_>,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        if *context.kind != AssetKind::Prefab || !context.blobs.is_empty() {
+            return Err(invalid("Prefab candidate kind or blob manifest"));
+        }
+        let draft = PrefabImportDraft::decode(bytes).map_err(invalid)?;
+        let bindings = context
+            .bindings
+            .iter()
+            .map(|(slot, identity)| {
+                (
+                    slot.clone(),
+                    cell_3d::asset::AssetRef {
+                        asset: identity.asset,
+                        revision: identity.revision,
+                    },
+                )
+            })
+            .collect();
+        let prefab = draft
+            .resolve(context.identity.asset, &bindings)
+            .map_err(invalid)?;
+        self.encode(&prefab)
     }
     fn operation_schema(&self) -> Result<ProjectDomainSchema, ProjectCommandError> {
         let mut schema = crate::discovery::schema();

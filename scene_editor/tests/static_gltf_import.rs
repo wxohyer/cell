@@ -1,9 +1,17 @@
 #![cfg(not(target_arch = "wasm32"))]
 use cell_3d::{
-    asset::AssetDocument,
+    asset::{AssetData, AssetDocument},
+    document::{PrefabDocument, SceneComponentKind, SceneDocument, SceneTransform},
     import_record::{ImportRecord, SourceFileKind},
+    projection::{
+        ProjectionLimits, ResourceVersion, SceneProjectionResources, Versioned, WorldBounds,
+        project_static_scene,
+    },
+    provenance::{ImportFidelity, SourceIdentity},
 };
-use cell_3d_tools::{DependencyRequest, ImportFuture, ImportOptions, SourceResolver};
+use cell_3d_tools::{
+    DependencyRequest, ImportFuture, ImportOptions, SourceResolver, SourceSidecar,
+};
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_project::{
     DesktopProjectSession, ProjectAccessMode, ProjectCommand, ProjectCommandStatus,
@@ -12,7 +20,9 @@ use cell_project::{
 };
 use cell_storage::{DesktopFsStorage, OperationContext, StorageScheme};
 use db::{BlobId, ProjectManifest, ProjectWorkspace, ResourceRepository};
-use scene_editor::{ImportRecordAdapter, StaticGltfImport, ThreeDResourceAdapter};
+use scene_editor::{
+    ImportRecordAdapter, PrefabProjectAdapter, StaticGltfImport, ThreeDResourceAdapter,
+};
 use std::{collections::BTreeMap, sync::Arc};
 
 struct Resolver {
@@ -44,6 +54,9 @@ fn triangle() -> (Vec<u8>, Resolver) {
     )
 }
 async fn fixture() -> (tempfile::TempDir, DesktopProjectSession) {
+    fixture_with_prefab(true).await
+}
+async fn fixture_with_prefab(register_prefab: bool) -> (tempfile::TempDir, DesktopProjectSession) {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("Import.cell");
     let mut ids = SequenceIdGenerator::default();
@@ -70,6 +83,11 @@ async fn fixture() -> (tempfile::TempDir, DesktopProjectSession) {
     session
         .register_domain_adapter(Arc::new(ImportRecordAdapter::new()))
         .unwrap();
+    if register_prefab {
+        session
+            .register_domain_adapter(Arc::new(PrefabProjectAdapter::new()))
+            .unwrap();
+    }
     (temp, session)
 }
 async fn read_all(session: &DesktopProjectSession) -> BTreeMap<db::AssetId, Vec<u8>> {
@@ -99,6 +117,172 @@ async fn read_all(session: &DesktopProjectSession) -> BTreeMap<db::AssetId, Vec<
         }
     }
     content
+}
+
+async fn retained_sidecar(
+    session: &DesktopProjectSession,
+    record_id: db::AssetId,
+    record: &ImportRecord,
+) -> SourceSidecar {
+    let catalog = session.current_catalog();
+    let source = record
+        .sources
+        .iter()
+        .find(|source| source.kind == SourceFileKind::Sidecar)
+        .unwrap();
+    let mut bytes = Vec::new();
+    for span in &source.chunks {
+        let block = record
+            .blocks
+            .iter()
+            .find(|block| block.role == span.role)
+            .unwrap();
+        let result = session
+            .read_resource_blob(
+                ProjectResourceBlobRequest {
+                    project: catalog.project_id,
+                    asset: record_id,
+                    revision: catalog.assets[&record_id].current_revision.unwrap(),
+                    role: span.role.clone(),
+                    max_bytes: block.len,
+                    expected_project_revision: Some(session.revision()),
+                },
+                OperationContext::default(),
+            )
+            .await
+            .unwrap();
+        record.validate_blob(&span.role, &result.bytes).unwrap();
+        bytes.extend_from_slice(
+            &result.bytes[span.offset as usize..(span.offset + span.len) as usize],
+        );
+    }
+    assert_eq!(bytes.len() as u64, source.len);
+    assert_eq!(BlobId::for_bytes(&bytes), source.digest);
+    let sidecar: SourceSidecar = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(sidecar.schema_id, "cell.gltf_sidecar");
+    assert_eq!(sidecar.schema_version, 2);
+    assert_eq!(sidecar.snapshot_digest, record.recipe.snapshot_digest);
+    assert!(
+        record
+            .recipe
+            .sidecar
+            .iter()
+            .all(|entry| entry.source.project_namespace == sidecar.project_namespace)
+    );
+    assert_eq!(
+        sidecar.entries,
+        record
+            .recipe
+            .sidecar
+            .iter()
+            .map(|entry| (entry.locator.clone(), entry.source.object.clone()))
+            .collect()
+    );
+    sidecar
+}
+
+fn assert_two_instances_project_published_resources(
+    catalog: &db::ResourceCatalog,
+    contents: &BTreeMap<db::AssetId, Vec<u8>>,
+    model_id: db::AssetId,
+    prefab_id: db::AssetId,
+) {
+    let prefab: PrefabDocument = serde_json::from_slice(&contents[&prefab_id]).unwrap();
+    prefab.validate().unwrap();
+    assert_eq!(prefab.scene.entities.len(), 1);
+    let renderers: Vec<_> = prefab
+        .scene
+        .components
+        .values()
+        .filter_map(|component| {
+            if let SceneComponentKind::MeshRenderer {
+                model,
+                materials,
+                cast_shadows,
+                receive_shadows,
+            } = &component.kind
+            {
+                Some((model, materials, cast_shadows, receive_shadows))
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(renderers.len(), 1);
+    assert_eq!(*renderers[0].0, model_id);
+    assert!(renderers[0].1.is_empty());
+    assert!(*renderers[0].2 && *renderers[0].3);
+    let AssetData::Model(model) = AssetDocument::decode(&contents[&model_id]).unwrap().data else {
+        panic!("selected scene target must be a Model")
+    };
+    let material = model.material_slots[0].material.unwrap();
+    assert!(matches!(
+        AssetDocument::decode(&contents[&material.asset])
+            .unwrap()
+            .data,
+        AssetData::Material(_)
+    ));
+    let resources = SceneProjectionResources {
+        prefabs: BTreeMap::from([(
+            prefab_id,
+            Arc::new(Versioned {
+                version: ResourceVersion {
+                    asset: prefab_id,
+                    revision: catalog.assets[&prefab_id].current_revision.unwrap(),
+                },
+                document: prefab,
+            }),
+        )]),
+        models: BTreeMap::from([(
+            model_id,
+            Arc::new(Versioned {
+                version: ResourceVersion {
+                    asset: model_id,
+                    revision: catalog.assets[&model_id].current_revision.unwrap(),
+                },
+                document: model,
+            }),
+        )]),
+    };
+    let mut scene = SceneDocument::new("Two imported instances");
+    let mut ids = SequenceIdGenerator::new(90_000_000);
+    scene
+        .instantiate_prefab(&mut ids, None, prefab_id, "Left")
+        .unwrap();
+    let right = scene
+        .instantiate_prefab(&mut ids, None, prefab_id, "Right")
+        .unwrap();
+    scene
+        .set_transform(
+            right,
+            SceneTransform {
+                translation: [10.0, 0.0, 0.0],
+                ..SceneTransform::default()
+            },
+        )
+        .unwrap();
+    let author_before = serde_json::to_vec(&scene).unwrap();
+    let projection =
+        project_static_scene(&scene, &resources, ProjectionLimits::default(), &|| false).unwrap();
+    assert_eq!(scene.entities.len(), 2);
+    assert_eq!(projection.entities.len(), 4);
+    assert_eq!(projection.draws.len(), 4);
+    assert_eq!(projection.model_nodes, 4);
+    assert_eq!(projection.unique_primitives, 1);
+    assert!(
+        projection
+            .draws
+            .iter()
+            .all(|draw| draw.material == Some(material))
+    );
+    assert_eq!(
+        projection.bounds,
+        Some(WorldBounds {
+            min: [0.0, 0.0, 0.0],
+            max: [13.0, 1.0, 0.0]
+        })
+    );
+    assert_eq!(serde_json::to_vec(&scene).unwrap(), author_before);
 }
 #[test]
 fn conversion_publishes_atomic_resources_and_pinned_sources_undo_redo_reopen() {
@@ -131,7 +315,7 @@ fn conversion_publishes_atomic_resources_and_pinned_sources_undo_redo_reopen() {
         assert_eq!(session.revision(), revision);
         assert!(session.current_catalog().assets.is_empty());
         let imported = plan.preview().imported_assets.clone();
-        assert_eq!(imported.len(), 3);
+        assert_eq!(imported.len(), 4);
         assert_eq!(
             session.apply_prepared(plan).await.unwrap().status,
             ProjectCommandStatus::Applied
@@ -145,6 +329,9 @@ fn conversion_publishes_atomic_resources_and_pinned_sources_undo_redo_reopen() {
             .1
             .asset;
         let record = ImportRecord::decode(&contents[&record_id]).unwrap();
+        assert_eq!(record.recipe.format, "gltf.static.v2");
+        assert_eq!(record.report.importer.profile, "cell.static-gltf-v2");
+        assert_eq!(record.report.statistics.output_assets, 3);
         assert_eq!(record.recipe.selected_scene, 0);
         assert_eq!(record.sources.len(), 3);
         assert!(
@@ -160,11 +347,46 @@ fn conversion_publishes_atomic_resources_and_pinned_sources_undo_redo_reopen() {
                 catalog.assets[&target.target.asset].current_revision
             );
         }
+        let sidecar = retained_sidecar(&session, record_id, &record).await;
+        let mapped_root = |locator: &str| {
+            let identity = SourceIdentity {
+                project_namespace: sidecar.project_namespace.clone(),
+                object: sidecar.entries[locator].clone(),
+            };
+            let mapping = record
+                .source_map
+                .mappings
+                .iter()
+                .find(|mapping| mapping.source == identity)
+                .unwrap();
+            assert_eq!(mapping.target.local_id, None);
+            mapping.target.asset
+        };
+        let model_id = mapped_root("scene/0");
+        let prefab_id = mapped_root("generated/prefab/scene/0");
+        assert_ne!(model_id, prefab_id);
+        let prefab_outcome = record
+            .report
+            .outcomes
+            .iter()
+            .find(|outcome| {
+                outcome
+                    .target
+                    .as_ref()
+                    .is_some_and(|target| target.asset == prefab_id)
+            })
+            .unwrap();
+        assert_eq!(prefab_outcome.fidelity, ImportFidelity::Exact);
+        assert!(prefab_outcome.losses.is_empty());
         for (asset, bytes) in &contents {
-            if *asset != record_id {
+            if *asset == prefab_id {
+                let prefab: PrefabDocument = serde_json::from_slice(bytes).unwrap();
+                prefab.validate().unwrap();
+            } else if *asset != record_id {
                 AssetDocument::decode(bytes).unwrap();
             }
         }
+        assert_two_instances_project_published_resources(&catalog, &contents, model_id, prefab_id);
         assert_eq!(
             session
                 .execute_command(ProjectCommand::Undo, "Undo import")
@@ -181,13 +403,155 @@ fn conversion_publishes_atomic_resources_and_pinned_sources_undo_redo_reopen() {
             ProjectCommandStatus::Applied
         );
         assert_eq!(read_all(&session).await, contents);
+        assert_eq!(
+            retained_sidecar(&session, record_id, &record).await,
+            sidecar
+        );
         let path = session.root().to_owned();
         drop(session);
         let reopened = DesktopProjectSession::open(&path, ProjectAccessMode::ReadOnly)
             .await
             .unwrap();
         assert_eq!(read_all(&reopened).await, contents);
+        assert_eq!(
+            retained_sidecar(&reopened, record_id, &record).await,
+            sidecar
+        );
+        assert_two_instances_project_published_resources(
+            &reopened.current_catalog(),
+            &contents,
+            model_id,
+            prefab_id,
+        );
     });
+}
+
+#[test]
+fn missing_prefab_adapter_rejects_import_before_publishing_any_resource() {
+    pollster::block_on(async {
+        let (_temp, session) = fixture_with_prefab(false).await;
+        let revision = session.revision();
+        let history = session.history_state();
+        let catalog = serde_json::to_vec(&session.current_catalog()).unwrap();
+        let (root, mut resolver) = triangle();
+        let job = StaticGltfImport::begin(
+            &session,
+            ImportOptions::new("fixture", "triangle.gltf"),
+            revision,
+            OperationContext::default(),
+        )
+        .await
+        .unwrap();
+        let result = job
+            .prepare(
+                &session,
+                &root,
+                &mut resolver,
+                &mut SequenceIdGenerator::new(18_000_000),
+                ProjectEntryRef::Project {
+                    id: session.manifest().project_id,
+                },
+            )
+            .await;
+        assert!(result.is_err());
+        assert_eq!(resolver.calls, 1);
+        assert_eq!(session.revision(), revision);
+        assert_eq!(session.history_state(), history);
+        assert_eq!(
+            serde_json::to_vec(&session.current_catalog()).unwrap(),
+            catalog
+        );
+        assert!(session.current_catalog().assets.is_empty());
+        let path = session.root().to_owned();
+        drop(session);
+        let reopened = DesktopProjectSession::open(&path, ProjectAccessMode::ReadOnly)
+            .await
+            .unwrap();
+        assert_eq!(reopened.revision(), revision);
+        assert!(reopened.current_catalog().assets.is_empty());
+    });
+}
+
+#[test]
+fn prefab_adapter_resolves_a_formal_document_and_rejects_invalid_context() {
+    use cell_3d::document::{PREFAB_MODEL_BINDING, PrefabImportDraft};
+    use cell_project::{ImportAssetIdentity, ImportDocumentContext, ProjectDomainAdapter};
+    use db::{AssetKind, BlobReference};
+
+    let mut ids = SequenceIdGenerator::new(19_000_000);
+    let prefab = ids.generate();
+    let model = ids.generate();
+    let bindings = BTreeMap::from([(
+        PREFAB_MODEL_BINDING.into(),
+        ImportAssetIdentity {
+            asset: model,
+            revision: None,
+        },
+    )]);
+    let kind = AssetKind::Prefab;
+    let context = ImportDocumentContext {
+        identity: ImportAssetIdentity {
+            asset: prefab,
+            revision: Some(ids.generate()),
+        },
+        kind: &kind,
+        blobs: &[],
+        bindings: &bindings,
+    };
+    let adapter = PrefabProjectAdapter::new();
+    let bytes = PrefabImportDraft::new("Imported Prefab").encode().unwrap();
+    let published = adapter.prepare_import_document(&bytes, &context).unwrap();
+    adapter.validate_document(&published).unwrap();
+    let document: PrefabDocument = serde_json::from_slice(&published).unwrap();
+    assert_eq!(document.scene.name, "Imported Prefab");
+    assert!(document.scene.components.values().any(|component| matches!(
+        &component.kind,
+        SceneComponentKind::MeshRenderer { model: actual, materials, .. }
+            if *actual == model && materials.is_empty()
+    )));
+
+    let wrong_kind = ImportDocumentContext {
+        kind: &AssetKind::Model,
+        ..context
+    };
+    assert!(
+        adapter
+            .prepare_import_document(&bytes, &wrong_kind)
+            .is_err()
+    );
+    let blobs = [BlobReference {
+        role: "geometry/0".into(),
+        blob: BlobId::for_bytes(b"unexpected payload"),
+        len: 18,
+    }];
+    let extra_blobs = ImportDocumentContext {
+        kind: &kind,
+        blobs: &blobs,
+        ..wrong_kind
+    };
+    assert!(
+        adapter
+            .prepare_import_document(&bytes, &extra_blobs)
+            .is_err()
+    );
+
+    let mut pinned = bindings.clone();
+    pinned.get_mut(PREFAB_MODEL_BINDING).unwrap().revision = Some(ids.generate());
+    let mut extra_binding = bindings.clone();
+    extra_binding.insert("extra".into(), bindings[PREFAB_MODEL_BINDING]);
+    for invalid_bindings in [BTreeMap::new(), pinned, extra_binding] {
+        let invalid_context = ImportDocumentContext {
+            identity: context.identity,
+            kind: &kind,
+            blobs: &[],
+            bindings: &invalid_bindings,
+        };
+        assert!(
+            adapter
+                .prepare_import_document(&bytes, &invalid_context)
+                .is_err()
+        );
+    }
 }
 #[test]
 fn failed_conversion_and_cancelled_work_leave_project_and_run_capacity_unchanged() {

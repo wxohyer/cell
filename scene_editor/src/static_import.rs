@@ -128,7 +128,7 @@ impl StaticGltfImport {
         control.check()?;
         if draft.statistics.output_bytes != sink.bytes
             || draft.statistics.output_blobs != sink.chunks
-            || draft.statistics.output_assets != draft.assets.len() as u64
+            || draft.statistics.output_assets != draft.assets.len() as u64 + 1
         {
             return Err(ImportError::Invalid(
                 "converter output statistics do not match staged results".into(),
@@ -237,8 +237,9 @@ fn candidate_graph(
         .assets
         .iter()
         .map(|asset| asset.key.as_str())
+        .chain(std::iter::once(draft.prefab.key.as_str()))
         .collect();
-    if keys.len() != draft.assets.len() {
+    if keys.len() != draft.assets.len() + 1 {
         return Err(invalid("duplicate converter candidate key"));
     }
     let mut assets = Vec::new();
@@ -276,6 +277,29 @@ fn candidate_graph(
             bindings,
         });
     }
+    if !draft.assets.iter().any(|asset| {
+        asset.key == draft.prefab.model_key
+            && matches!(asset.document.data, ResourceDraftData::Model(_))
+    }) {
+        return Err(invalid(
+            "Prefab binding does not reference a generated Model",
+        ));
+    }
+    assets.push(ImportCandidateAsset {
+        key: CandidateAssetKey::new(&draft.prefab.key).map_err(sink_error)?,
+        kind: AssetKind::Prefab,
+        path: AssetPath::new("prefab.prefab").map_err(sink_error)?,
+        display_name: draft.prefab.name.clone(),
+        tags: BTreeSet::new(),
+        document: draft.prefab.document.encode()?,
+        blobs: Vec::new(),
+        bindings: BTreeMap::from([(
+            cell_3d::document::PREFAB_MODEL_BINDING.into(),
+            ImportAssetTarget::candidate(
+                CandidateAssetKey::new(&draft.prefab.model_key).map_err(sink_error)?,
+            ),
+        )]),
+    });
     let mut source_blocks = BTreeMap::<BlobId, DataBlock>::new();
     let mut sources = Vec::new();
     for file in &draft.files {
@@ -356,7 +380,7 @@ fn candidate_graph(
         schema_id: "cell.import_record_draft".into(),
         schema_version: 1,
         recipe: ImportRecipe {
-            format: "gltf.static.v1".into(),
+            format: "gltf.static.v2".into(),
             root_name: options.source_name.clone(),
             selected_scene: draft.selected_scene,
             snapshot_digest: draft.snapshot_digest,

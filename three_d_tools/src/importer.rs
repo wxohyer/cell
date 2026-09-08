@@ -5,6 +5,7 @@ use crate::{
 };
 use cell_3d::{
     asset::{ResourceDraftData, ResourceImportDraft},
+    document::PrefabImportDraft,
     provenance::{ImportFidelity, ImportLoss, ImportWarning, ImporterIdentity},
 };
 use cell_id::IdGenerator;
@@ -23,6 +24,9 @@ pub async fn import_static_gltf<R: SourceResolver, S: BlobSink, G: IdGenerator>(
     control: &ImportControl<'_>,
 ) -> ImportResult<ImportDraft> {
     control.check()?;
+    if options.limits.max_assets < 2 {
+        return Err(ImportError::Budget("output assets"));
+    }
     let mut meter = Meter::new(&options.limits, root.len())?;
     let parsed = source::parse_root(root, &options.limits)?;
     meter.reserve(
@@ -45,7 +49,7 @@ pub async fn import_static_gltf<R: SourceResolver, S: BlobSink, G: IdGenerator>(
         images.extend(conversion.images.iter().copied());
         materials.insert(*index, conversion);
     }
-    if images.len() + materials.len() + 1 > options.limits.max_assets {
+    if images.len() + materials.len() + 2 > options.limits.max_assets {
         return Err(ImportError::Budget("output assets"));
     }
     // A material's requested UV set must exist in every primitive to which it is attached.
@@ -75,6 +79,16 @@ pub async fn import_static_gltf<R: SourceResolver, S: BlobSink, G: IdGenerator>(
     for (index, _) in &selected.nodes {
         crate::transform::node_transform(&parsed.raw["nodes"][*index])?;
     }
+    let scene = parsed.document.scenes().nth(selected.scene).unwrap();
+    let prefab_name = crate::transform::name(scene.name(), "Imported Prefab");
+    let prefab_locator = format!("generated/prefab/scene/{}", selected.scene);
+    let prefab = ImportedPrefab {
+        key: table.key(&prefab_locator)?,
+        name: prefab_name.clone(),
+        document: PrefabImportDraft::new(prefab_name),
+        model_key: model_key.clone(),
+    };
+    let prefab_descriptor_bytes = prefab.document.encode()?.len() as u64;
     let mut mappings = Vec::new();
     let mut outcomes = Vec::new();
     let mut warnings = Vec::new();
@@ -201,7 +215,15 @@ pub async fn import_static_gltf<R: SourceResolver, S: BlobSink, G: IdGenerator>(
         &mut mappings,
         &mut outcomes,
     )?;
-    let scene = parsed.document.scenes().nth(selected.scene).unwrap();
+    mapped(
+        &table,
+        &prefab_locator,
+        &prefab.key,
+        None,
+        Vec::new(),
+        &mut mappings,
+        &mut outcomes,
+    )?;
     let document = ResourceImportDraft::new(ResourceDraftData::Model(model));
     document.encode()?;
     assets.push(ImportedAsset {
@@ -342,14 +364,16 @@ pub async fn import_static_gltf<R: SourceResolver, S: BlobSink, G: IdGenerator>(
     {
         return Err(ImportError::Budget("provenance objects"));
     }
-    let descriptor_bytes = assets.iter().try_fold(0u64, |total, asset| {
-        add(
-            total,
-            asset.document.encode()?.len() as u64,
-            16 * 1024 * 1024,
-            "aggregate resource descriptors",
-        )
-    })?;
+    let descriptor_bytes = assets
+        .iter()
+        .try_fold(prefab_descriptor_bytes, |total, asset| {
+            add(
+                total,
+                asset.document.encode()?.len() as u64,
+                16 * 1024 * 1024,
+                "aggregate resource descriptors",
+            )
+        })?;
     let _ = descriptor_bytes;
     let retained_source_bytes = files.iter().try_fold(0u64, |total, file| {
         total
@@ -357,10 +381,11 @@ pub async fn import_static_gltf<R: SourceResolver, S: BlobSink, G: IdGenerator>(
             .ok_or(ImportError::Budget("retained source bytes"))
     })?;
     meter.stats.input_objects = table.sidecar.entries.len() as u64;
-    meter.stats.output_assets = assets.len() as u64;
+    meter.stats.output_assets = assets.len() as u64 + 1;
     control.check()?;
     Ok(ImportDraft {
         assets,
+        prefab,
         files,
         snapshot_digest,
         sidecar: table.sidecar,
@@ -371,7 +396,7 @@ pub async fn import_static_gltf<R: SourceResolver, S: BlobSink, G: IdGenerator>(
         importer: ImporterIdentity {
             name: "cell.gltf".into(),
             version: env!("CARGO_PKG_VERSION").into(),
-            profile: "cell.static-gltf-v1".into(),
+            profile: "cell.static-gltf-v2".into(),
         },
         selected_scene: selected.scene as u32,
         retained_source_bytes,

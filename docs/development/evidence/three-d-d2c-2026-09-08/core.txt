@@ -1,0 +1,35 @@
+   Compiling cell_3d v0.1.0 (/Volumes/App/Cell/three_d)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 15.30s
+     Running tests/import_record.rs (target/debug/deps/import_record-ddf9157fb87459c9)
+
+running 16 tests
+test snapshot_fingerprint_is_order_independent_and_rejects_duplicate_paths ... ok
+test selected_scene_must_exist_in_the_exact_snapshot_sidecar ... ok
+test resolution_rejects_missing_unused_and_unpinned_candidate_bindings ... ok
+test source_files_and_outcomes_must_use_the_recipe_sidecar_namespace_and_identities ... ok
+test one_asset_cannot_mix_baseline_revisions_across_local_mappings ... ok
+test derived_sources_do_not_inflate_inputs_but_all_retained_bytes_obey_output_statistics ... ok
+test a_retained_file_cannot_borrow_another_valid_sidecar_identity ... ok
+test source_snapshot_and_dependency_manifests_cannot_disagree ... ok
+test v2_generated_prefab_outcome_cannot_claim_lossy_fidelity ... ok
+test chunk_spans_block_manifests_and_payload_digests_are_verified ... ok
+test wire_records_reject_unknown_fields_schemas_and_oversized_descriptors ... ok
+test v2_requires_the_selected_scene_model_and_generated_prefab_outcomes ... ok
+test maximum_source_path_and_its_file_locator_survive_record_encoding ... ok
+test v2_root_targets_must_be_distinct_assets_and_have_pinned_baselines ... ok
+test draft_and_record_round_trip_preserve_the_non_default_scene_and_pinned_baseline ... ok
+test v2_records_pin_distinct_model_and_generated_prefab_without_changing_v1_records ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/prefab_import.rs (target/debug/deps/prefab_import-a5418c6db80166dd)
+
+running 5 tests
+test model_binding_requires_exactly_one_unpinned_nonself_target ... ok
+test codec_rejects_malformed_unknown_and_oversized_input_with_distinct_errors ... ok
+test generated_identities_depend_on_prefab_namespace_and_survive_name_or_model_changes ... ok
+test names_are_bounded_by_utf8_bytes_and_reject_blank_or_control_characters ... ok
+test draft_roundtrip_resolves_to_fixed_formal_prefab_v1_bytes ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

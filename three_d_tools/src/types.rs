@@ -2,6 +2,7 @@ use std::{collections::BTreeMap, future::Future, pin::Pin, sync::Arc};
 
 use cell_3d::{
     asset::ResourceImportDraft,
+    document::PrefabImportDraft,
     provenance::{
         ImportFidelity, ImportLoss, ImportStatistics, ImportWarning, ImporterIdentity,
         SourceIdentity, SourceObjectIdentity,
@@ -196,6 +197,14 @@ pub struct ImportedAsset {
     pub document: ResourceImportDraft,
     pub bindings: BTreeMap<String, String>,
 }
+/// One selected-scene Prefab; its model binding remains import-local until project preparation.
+#[derive(Clone, Debug)]
+pub struct ImportedPrefab {
+    pub key: String,
+    pub name: String,
+    pub document: PrefabImportDraft,
+    pub model_key: String,
+}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GeneratedTarget {
@@ -220,6 +229,7 @@ pub struct GeneratedOutcome {
 #[derive(Clone, Debug)]
 pub struct ImportDraft {
     pub assets: Vec<ImportedAsset>,
+    pub prefab: ImportedPrefab,
     pub files: Vec<SourceFile>,
     pub snapshot_digest: BlobId,
     pub sidecar: SourceSidecar,

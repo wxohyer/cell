@@ -887,12 +887,17 @@ impl IdentityTable {
             locators.insert(format!("file/{}", file.path));
         }
         locators.insert("generated/sidecar".into());
+        let base_locators = locators.clone();
+        for scene in parsed.document.scenes() {
+            locators.insert(format!("generated/prefab/scene/{}", scene.index()));
+        }
         if locators.len() > options.limits.max_objects {
             return Err(ImportError::Budget("source identity objects"));
         }
-        let sidecar = if let Some(previous) = &options.sidecar {
+        let mut sidecar = if let Some(previous) = &options.sidecar {
             require(
-                previous.schema_id == "cell.gltf_sidecar" && previous.schema_version == 1,
+                previous.schema_id == "cell.gltf_sidecar"
+                    && matches!(previous.schema_version, 1 | 2),
                 "unsupported identity sidecar",
             )?;
             if previous.snapshot_digest != snapshot
@@ -903,7 +908,12 @@ impl IdentityTable {
                         .into(),
                 ));
             }
-            if previous.entries.keys().cloned().collect::<BTreeSet<_>>() != locators {
+            let expected = if previous.schema_version == 1 {
+                &base_locators
+            } else {
+                &locators
+            };
+            if !previous.entries.keys().eq(expected.iter()) {
                 return Err(ImportError::Conflict(
                     "sidecar object locators disagree with the exact source snapshot".into(),
                 ));
@@ -912,22 +922,14 @@ impl IdentityTable {
         } else {
             SourceSidecar {
                 schema_id: "cell.gltf_sidecar".into(),
-                schema_version: 1,
+                schema_version: 2,
                 snapshot_digest: snapshot,
                 project_namespace: options.namespace.clone(),
-                entries: locators
-                    .into_iter()
-                    .map(|locator| {
-                        (
-                            locator,
-                            SourceObjectIdentity::Sidecar {
-                                id: ids.next_raw().to_string(),
-                            },
-                        )
-                    })
-                    .collect(),
+                entries: BTreeMap::new(),
             }
         };
+        // Validate every old identity before allocating anything. Migration keeps the entire old
+        // table, and a colliding generator is rejected instead of silently rewriting old IDs.
         let mut unique = BTreeSet::new();
         for identity in sidecar.entries.values() {
             let SourceObjectIdentity::Sidecar { id } = identity else {
@@ -936,10 +938,29 @@ impl IdentityTable {
                 ));
             };
             require(
-                check_text(id, 96) && unique.insert(identity),
+                check_text(id, 96) && unique.insert(id.clone()),
                 "duplicate or invalid sidecar identity",
             )?;
         }
+        // Keep the original v1 allocation order for base identities, even on a fresh v2 import.
+        // Generated Prefab identities are appended so the same generator does not shift Model IDs.
+        for locator in base_locators
+            .iter()
+            .chain(locators.difference(&base_locators))
+        {
+            if !sidecar.entries.contains_key(locator) {
+                let id = ids.next_raw().to_string();
+                if !unique.insert(id.clone()) {
+                    return Err(ImportError::Conflict(
+                        "generated sidecar identity collides with an existing identity".into(),
+                    ));
+                }
+                sidecar
+                    .entries
+                    .insert(locator.clone(), SourceObjectIdentity::Sidecar { id });
+            }
+        }
+        sidecar.schema_version = 2;
         if serde_json::to_vec(&sidecar)?.len() > cell_3d::provenance::MAX_PROVENANCE_BYTES {
             return Err(ImportError::Budget("identity sidecar bytes"));
         }

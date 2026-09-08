@@ -1,0 +1,34 @@
+   Compiling cell_3d_tools v0.1.0 (/Volumes/App/Cell/three_d_tools)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7.54s
+     Running tests/static_import.rs (target/debug/deps/static_import-d9d8176fb0f98ad2)
+
+running 26 tests
+test image_source_one_of_and_buffer_view_mime_are_checked_before_library_access ... ok
+test cancellation_before_work_or_after_dependency_read_never_publishes_a_draft ... ok
+test buffer_views_and_accessor_ranges_must_fit_the_supplied_bytes ... ok
+test malformed_glb_headers_chunks_and_declared_lengths_are_rejected ... ok
+test cumulative_input_includes_external_bytes_and_enforces_resolver_admission ... ok
+test aliased_unused_sparse_accessors_consume_cumulative_validation_budget ... ok
+test out_of_range_position_is_rejected_before_third_party_validation_hook ... ok
+test changed_external_bytes_conflict_with_sidecar_before_any_sink_write ... ok
+test decoded_and_output_budgets_stop_conversion_at_the_declared_limit ... ok
+test legacy_upgrade_rejects_generator_collisions_instead_of_rewriting_prior_identities ... ok
+test out_of_range_triangle_indices_and_nonfinite_positions_are_rejected ... ok
+test material_model_and_prefab_require_three_asset_slots_before_any_sink_write ... ok
+test exact_snapshot_sidecar_reuses_all_source_and_local_identities ... ok
+test selected_scene_emits_one_independent_prefab_with_exact_mapping_and_full_statistics ... ok
+test legacy_sidecar_upgrade_preserves_every_old_id_and_v2_replay_allocates_nothing ... ok
+test external_source_chunks_and_sidecar_reassemble_without_changing_bytes ... ok
+test wider_than_u32_references_and_enums_cannot_wrap_to_another_object ... ok
+test tiny_glb_converts_to_valid_canonical_triangle_and_retains_exact_source ... ok
+test sparse_indices_must_be_strictly_increasing_and_in_range ... ok
+test prefab_name_uses_the_same_unicode_safe_cleanup_as_resource_names ... ok
+test shared_png_is_decoded_once_and_keeps_rgba_pixel_order ... ok
+test two_nodes_share_one_converted_mesh_and_keep_f64_author_translation ... ok
+test prefab_counts_toward_asset_object_and_retained_sidecar_budgets ... ok
+test malformed_legacy_and_v2_sidecars_reject_before_allocating_or_emitting ... ok
+test switching_selected_scene_uses_its_preallocated_distinct_prefab_identity ... ok
+test unsafe_dependency_uris_are_rejected_without_calling_the_resolver ... ok
+
+test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+

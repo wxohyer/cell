@@ -227,6 +227,8 @@ PreservedOnly 允许仅留来源而没有转换目标；来源与记录的身份
 
 ## D2b 授权场景快照与静态展开
 
+提交：`f7f86ae`。
+
 完整作者读取经 Desktop/Web QueryPort 复用草稿、保存、初始正文及权限、Head、预算、取消边界；
 不创建 WorkingCopy。SceneResourceSnapshot 固定项目版本，重新授权每份资源正文，
 显式 pin 与浮动 current 独立解析，复用验证后的规范块。
@@ -240,3 +242,20 @@ skin 明确拒绝。Scene/Prefab v1 持久协议未变；本批只新增 cell_3d
 - 旧 pin 与当前浮动 Material/Texture 同时加载、缓存篡改、授权失败与恢复、固定版本竞争均有回归。
 - 原生 Cell Editor / Scene Workbench、Web Cell Editor 调用方编译、LFS、fmt、文档和依赖政策通过。
 - Prefab 生成、材质覆盖与正式 Viewport 继续 D2 后续批次；本批无 GPU/GUI 视觉验收，Windows 未运行。
+
+## D2c 生成 Prefab 与身份 sidecar 升级
+
+静态转换现在输出独立 Prefab 草稿，经正式 Adapter 用真实 Model candidate binding 构建
+规范单根 Prefab，稳定根/Transform 规则沿用 v1，MeshRenderer 身份按资产命名空间派生。
+Model 层级不复制到 Prefab，空材质列表使用稳定模型槽默认绑定。
+
+来源 identity sidecar 升为 v2；精确匹配的 v1 只新增所有源 Scene 的独立 Prefab 身份，
+保留全部旧 ID 与首次分配顺序。v2 recipe 验证 Model/Prefab 的独立根映射和真实 pinned baseline；
+旧来源记录继续可读，Scene/Prefab v1 未迁移。两个应用组合根注册三维资源/来源记录 Adapter。
+
+- [验证证据](evidence/three-d-d2c-2026-09-08/README.md)：90 项原生、53 项真实 Chrome 通过；
+  一次发布四种资产，双 Prefab 实例共享几何，撤销/重做和只读重开一致；留存 sidecar 与 recipe 相符。
+- 格式、绑定、碰撞、v1/v2 坏身份、预算和缺 Adapter 都有回归。Prefab v1 本身不存 Model pin，
+  ImportRecord 分别固定 Prefab 与 Model，不能把 Prefab 引用描述为传递性历史固定。
+- 原生与 Web 调用方编译、LFS、fmt、docs、依赖门禁通过；本批无第三方依赖或锁文件变化。
+- 文件选择、场景放置、稳定材质覆盖和正式 Viewport 尚待后续 D2 增量；本批无 GPU/GUI 视觉验收。

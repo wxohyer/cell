@@ -294,16 +294,25 @@ fn changed_external_bytes_conflict_with_sidecar_before_any_sink_write() {
     let (root, mut resolver) = external(&mut document, bin.clone());
     let mut options = ImportOptions::new("fixture/conflict", "package/external.gltf");
     let first = import(&root, &options, &mut resolver, &mut MemorySink::default()).unwrap();
-    options.sidecar = Some(first.sidecar);
     let mut changed = bin;
     changed[12..16].copy_from_slice(&0.5_f32.to_le_bytes());
     resolver.insert("package/mesh.bin", changed);
-    let mut sink = MemorySink::default();
-    assert!(matches!(
-        import(&root, &options, &mut resolver, &mut sink),
-        Err(ImportError::Conflict(_))
-    ));
-    assert_eq!(sink.writes, 0);
+    for sidecar in [legacy_sidecar(&first.sidecar), first.sidecar] {
+        options.sidecar = Some(sidecar);
+        let mut sink = MemorySink::default();
+        let mut ids = CountingIds::new(80_000);
+        let result = pollster::block_on(import_static_gltf(
+            &root,
+            &options,
+            &mut resolver,
+            &mut sink,
+            &mut ids,
+            &ImportControl::default(),
+        ));
+        assert!(matches!(result, Err(ImportError::Conflict(_))));
+        assert_eq!(ids.calls, 0);
+        assert_eq!(sink.writes, 0);
+    }
 }
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
@@ -731,4 +740,429 @@ fn image_source_one_of_and_buffer_view_mime_are_checked_before_library_access() 
         assert_eq!(sink.writes, 0);
         assert!(resolver.requests.is_empty());
     }
+}
+
+struct CountingIds {
+    sequence: SequenceIdGenerator,
+    calls: usize,
+}
+impl CountingIds {
+    fn new(first: u128) -> Self {
+        Self {
+            sequence: SequenceIdGenerator::new(first),
+            calls: 0,
+        }
+    }
+}
+impl cell_id::IdGenerator for CountingIds {
+    fn next_raw(&mut self) -> cell_id::CellId {
+        self.calls += 1;
+        cell_id::IdGenerator::next_raw(&mut self.sequence)
+    }
+}
+fn with_ids(
+    root: &[u8],
+    options: &ImportOptions,
+    sink: &mut MemorySink,
+    ids: &mut CountingIds,
+) -> ImportResult<ImportDraft> {
+    pollster::block_on(import_static_gltf(
+        root,
+        options,
+        &mut MemoryResolver::default(),
+        sink,
+        ids,
+        &ImportControl::default(),
+    ))
+}
+fn legacy_sidecar(sidecar: &cell_3d_tools::SourceSidecar) -> cell_3d_tools::SourceSidecar {
+    let mut legacy = sidecar.clone();
+    legacy.schema_version = 1;
+    legacy
+        .entries
+        .retain(|locator, _| !locator.starts_with("generated/prefab/"));
+    legacy
+}
+fn two_scene_root() -> Vec<u8> {
+    let (mut document, bin) = triangle();
+    document["scenes"] = json!([
+        {"name":"First scene", "nodes":[0]},
+        {"name":"Second scene", "nodes":[1]},
+    ]);
+    document["nodes"] = json!([
+        {"name":"First", "mesh":0},
+        {"name":"Second", "mesh":0, "translation":[2,0,0]},
+    ]);
+    glb(&document, &bin)
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn selected_scene_emits_one_independent_prefab_with_exact_mapping_and_full_statistics() {
+    use cell_3d::provenance::ImportFidelity;
+    let root = two_scene_root();
+    let mut sink = MemorySink::default();
+    let draft = import(
+        &root,
+        &ImportOptions::new("fixture/prefab", "scenes.glb"),
+        &mut MemoryResolver::default(),
+        &mut sink,
+    )
+    .unwrap();
+    assert_eq!(
+        draft.assets.len(),
+        1,
+        "resource assets remain Model/Material/Texture only"
+    );
+    assert_eq!(draft.prefab.model_key, draft.assets[0].key);
+    assert_ne!(draft.prefab.key, draft.prefab.model_key);
+    assert_eq!(draft.prefab.name, "First scene");
+    draft.prefab.document.encode().unwrap();
+    assert_eq!(draft.sidecar.schema_version, 2);
+    assert_eq!(draft.importer.profile, "cell.static-gltf-v2");
+    assert_eq!(draft.statistics.output_assets, 2);
+    assert_eq!(
+        draft.statistics.input_objects,
+        draft.sidecar.entries.len() as u64
+    );
+    assert_eq!(draft.statistics.output_bytes, sink.written_bytes);
+    assert_eq!(draft.statistics.output_blobs, sink.writes as u64);
+    assert_eq!(
+        draft.retained_source_bytes,
+        draft.files.iter().map(|file| file.len).sum::<u64>()
+    );
+    let source = &draft.sidecar.entries["generated/prefab/scene/0"];
+    let mappings: Vec<_> = draft
+        .mappings
+        .iter()
+        .filter(|mapping| &mapping.source.object == source)
+        .collect();
+    assert_eq!(mappings.len(), 1);
+    assert_eq!(mappings[0].target.key, draft.prefab.key);
+    assert_eq!(mappings[0].target.local_id, None);
+    let outcomes: Vec<_> = draft
+        .outcomes
+        .iter()
+        .filter(|outcome| &outcome.source.object == source)
+        .collect();
+    assert_eq!(outcomes.len(), 1);
+    assert_eq!(outcomes[0].fidelity, ImportFidelity::Exact);
+    assert!(outcomes[0].losses.is_empty());
+    assert_eq!(outcomes[0].target.as_ref(), Some(&mappings[0].target));
+    let unselected = &draft.sidecar.entries["generated/prefab/scene/1"];
+    assert_ne!(source, unselected);
+    assert!(
+        !draft
+            .mappings
+            .iter()
+            .any(|mapping| &mapping.source.object == unselected)
+    );
+    let model_source = &draft.sidecar.entries["scene/0"];
+    assert_ne!(source, model_source);
+    assert!(
+        draft
+            .mappings
+            .iter()
+            .any(|mapping| &mapping.source.object == model_source
+                && mapping.target.key == draft.prefab.model_key
+                && mapping.target.local_id.is_none())
+    );
+    let retained_sidecar = draft
+        .files
+        .iter()
+        .find(|file| file.kind == SourceFileKind::Sidecar)
+        .unwrap();
+    assert_eq!(
+        source_bytes(retained_sidecar, &sink),
+        serde_json::to_vec(&draft.sidecar).unwrap()
+    );
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn legacy_sidecar_upgrade_preserves_every_old_id_and_v2_replay_allocates_nothing() {
+    let root = two_scene_root();
+    let mut options = ImportOptions::new("fixture/prefab-upgrade", "scenes.glb");
+    let first = import(
+        &root,
+        &options,
+        &mut MemoryResolver::default(),
+        &mut MemorySink::default(),
+    )
+    .unwrap();
+    let legacy = legacy_sidecar(&first.sidecar);
+    // A fresh v2 import preserves the original v1 sorted-base allocation sequence too.
+    let mut original_ids = SequenceIdGenerator::new(7);
+    for identity in legacy.entries.values() {
+        assert_eq!(
+            identity,
+            &cell_3d::provenance::SourceObjectIdentity::Sidecar {
+                id: cell_id::IdGenerator::next_raw(&mut original_ids).to_string(),
+            }
+        );
+    }
+    options.sidecar = Some(legacy.clone());
+    let mut ids = CountingIds::new(90_000);
+    let upgraded = with_ids(&root, &options, &mut MemorySink::default(), &mut ids).unwrap();
+    assert_eq!(
+        ids.calls, 2,
+        "preallocate one new Prefab identity for every source scene"
+    );
+    assert_eq!(upgraded.sidecar.schema_version, 2);
+    assert_eq!(upgraded.sidecar.entries.len(), legacy.entries.len() + 2);
+    for (locator, identity) in &legacy.entries {
+        assert_eq!(
+            &upgraded.sidecar.entries[locator], identity,
+            "rewrote legacy identity {locator}"
+        );
+    }
+    assert_eq!(upgraded.assets[0].key, first.assets[0].key);
+    assert_eq!(upgraded.assets[0].document, first.assets[0].document);
+    options.sidecar = Some(upgraded.sidecar.clone());
+    let mut ids = CountingIds::new(90_000);
+    let replay = with_ids(&root, &options, &mut MemorySink::default(), &mut ids).unwrap();
+    assert_eq!(
+        ids.calls, 0,
+        "complete v2 sidecars never request an identity"
+    );
+    assert_eq!(replay.sidecar, upgraded.sidecar);
+    assert_eq!(replay.prefab.key, upgraded.prefab.key);
+    assert_eq!(replay.prefab.model_key, upgraded.prefab.model_key);
+    assert_eq!(
+        replay.prefab.document.encode().unwrap(),
+        upgraded.prefab.document.encode().unwrap()
+    );
+    assert_eq!(replay.mappings, upgraded.mappings);
+    assert_eq!(replay.outcomes, upgraded.outcomes);
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn switching_selected_scene_uses_its_preallocated_distinct_prefab_identity() {
+    let root = two_scene_root();
+    let mut options = ImportOptions::new("fixture/prefab-selection", "scenes.glb");
+    let first = import(
+        &root,
+        &options,
+        &mut MemoryResolver::default(),
+        &mut MemorySink::default(),
+    )
+    .unwrap();
+    options.sidecar = Some(first.sidecar.clone());
+    options.selected_scene = Some(1);
+    let mut ids = CountingIds::new(100_000);
+    let second = with_ids(&root, &options, &mut MemorySink::default(), &mut ids).unwrap();
+    assert_eq!(ids.calls, 0);
+    assert_eq!(second.sidecar, first.sidecar);
+    assert_eq!(second.selected_scene, 1);
+    assert_eq!(second.prefab.name, "Second scene");
+    assert_ne!(second.prefab.key, first.prefab.key);
+    assert_ne!(second.prefab.model_key, first.prefab.model_key);
+    assert_ne!(second.prefab.key, second.prefab.model_key);
+    assert_eq!(second.assets.len(), 1);
+    assert_eq!(second.prefab.model_key, second.assets[0].key);
+    options.selected_scene = Some(0);
+    let returned = with_ids(&root, &options, &mut MemorySink::default(), &mut ids).unwrap();
+    assert_eq!(ids.calls, 0);
+    assert_eq!(returned.prefab.key, first.prefab.key);
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn malformed_legacy_and_v2_sidecars_reject_before_allocating_or_emitting() {
+    use cell_3d::provenance::SourceObjectIdentity;
+    let root = two_scene_root();
+    let options = ImportOptions::new("fixture/prefab-invalid", "scenes.glb");
+    let first = import(
+        &root,
+        &options,
+        &mut MemoryResolver::default(),
+        &mut MemorySink::default(),
+    )
+    .unwrap();
+    for version in [1, 2] {
+        let valid = if version == 1 {
+            legacy_sidecar(&first.sidecar)
+        } else {
+            first.sidecar.clone()
+        };
+        for case in 0..9 {
+            let mut sidecar = valid.clone();
+            match case {
+                0 => {
+                    sidecar.entries.remove("scene/0");
+                }
+                1 => {
+                    sidecar.entries.insert(
+                        "extra/source".into(),
+                        SourceObjectIdentity::Sidecar {
+                            id: "extra-id".into(),
+                        },
+                    );
+                }
+                2 => {
+                    sidecar
+                        .entries
+                        .insert("node/0".into(), sidecar.entries["scene/0"].clone());
+                }
+                3 => {
+                    sidecar.schema_version = 99;
+                }
+                4 => {
+                    sidecar.snapshot_digest = BlobId::for_bytes(b"changed snapshot");
+                }
+                5 => {
+                    sidecar.project_namespace = "different namespace".into();
+                }
+                6 => {
+                    // A v1 carrying even one new locator, or a v2 missing one, is never repaired.
+                    if version == 1 {
+                        sidecar.entries.insert(
+                            "generated/prefab/scene/0".into(),
+                            first.sidecar.entries["generated/prefab/scene/0"].clone(),
+                        );
+                    } else {
+                        sidecar.entries.remove("generated/prefab/scene/0");
+                    }
+                }
+                7 => {
+                    sidecar.entries.insert(
+                        "scene/0".into(),
+                        SourceObjectIdentity::Persistent {
+                            id: "unsupported-id".into(),
+                        },
+                    );
+                }
+                _ => {
+                    sidecar.entries.insert(
+                        "scene/0".into(),
+                        SourceObjectIdentity::Sidecar { id: "".into() },
+                    );
+                }
+            }
+            let mut options = options.clone();
+            options.sidecar = Some(sidecar);
+            let mut ids = CountingIds::new(110_000);
+            let mut sink = MemorySink::default();
+            assert!(
+                with_ids(&root, &options, &mut sink, &mut ids).is_err(),
+                "accepted sidecar v{version} case {case}"
+            );
+            assert_eq!(ids.calls, 0, "allocated for sidecar v{version} case {case}");
+            assert_eq!(sink.writes, 0);
+        }
+    }
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn legacy_upgrade_rejects_generator_collisions_instead_of_rewriting_prior_identities() {
+    let root = two_scene_root();
+    let mut options = ImportOptions::new("fixture/prefab-collision", "scenes.glb");
+    let first = import(
+        &root,
+        &options,
+        &mut MemoryResolver::default(),
+        &mut MemorySink::default(),
+    )
+    .unwrap();
+    let legacy = legacy_sidecar(&first.sidecar);
+    options.sidecar = Some(legacy.clone());
+    // The original sequence's first identity belongs to file/scenes.glb, retained by v1.
+    let mut ids = CountingIds::new(7);
+    let mut sink = MemorySink::default();
+    assert!(matches!(
+        with_ids(&root, &options, &mut sink, &mut ids),
+        Err(ImportError::Conflict(_))
+    ));
+    assert_eq!(ids.calls, 1);
+    assert_eq!(sink.writes, 0);
+    assert_eq!(options.sidecar.as_ref().unwrap(), &legacy);
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn prefab_counts_toward_asset_object_and_retained_sidecar_budgets() {
+    let (mut document, bin) = triangle();
+    // The unused material adds seven identity locators but only one source object. This
+    // isolates the identity budget: 10 source objects fit the 13 legacy locators, whereas
+    // the new generated Prefab locator requires a fourteenth slot.
+    document["materials"] = json!([{ "name": "Unused source material" }]);
+    let root = glb(&document, &bin);
+    let mut options = ImportOptions::new("fixture/prefab-budgets", "triangle.glb");
+    options.limits.max_assets = 1;
+    let mut sink = MemorySink::default();
+    let mut ids = CountingIds::new(120_000);
+    assert!(matches!(
+        with_ids(&root, &options, &mut sink, &mut ids),
+        Err(ImportError::Budget("output assets"))
+    ));
+    assert_eq!(sink.writes, 0);
+    assert_eq!(ids.calls, 0);
+    options.limits.max_assets = 2;
+    let valid = with_ids(&root, &options, &mut sink, &mut ids).unwrap();
+    assert_eq!(valid.statistics.output_assets, 2);
+    assert_eq!(legacy_sidecar(&valid.sidecar).entries.len(), 13);
+    assert_eq!(valid.sidecar.entries.len(), 14);
+    options.sidecar = Some(valid.sidecar.clone());
+    options.limits.max_objects = valid.sidecar.entries.len() - 1;
+    let mut sink = MemorySink::default();
+    let mut ids = CountingIds::new(130_000);
+    assert!(matches!(
+        with_ids(&root, &options, &mut sink, &mut ids),
+        Err(ImportError::Budget("source identity objects"))
+    ));
+    assert_eq!(sink.writes, 0);
+    assert_eq!(ids.calls, 0);
+    options.limits.max_objects += 1;
+    options.limits.max_output_bytes = valid.statistics.output_bytes - 1;
+    assert!(matches!(
+        with_ids(&root, &options, &mut sink, &mut ids),
+        Err(ImportError::Budget("output bytes"))
+    ));
+    options.limits.max_output_bytes += 1;
+    let exact = with_ids(&root, &options, &mut MemorySink::default(), &mut ids).unwrap();
+    assert_eq!(exact.statistics.output_bytes, valid.statistics.output_bytes);
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn prefab_name_uses_the_same_unicode_safe_cleanup_as_resource_names() {
+    for raw in ["  \n\t  ".into(), format!("  \n{}\t", "场景".repeat(100))] {
+        let (mut document, bin) = triangle();
+        document["scenes"][0]["name"] = json!(raw);
+        let draft = import(
+            &glb(&document, &bin),
+            &ImportOptions::new("fixture/prefab-name", "triangle.glb"),
+            &mut MemoryResolver::default(),
+            &mut MemorySink::default(),
+        )
+        .unwrap();
+        assert!(!draft.prefab.name.trim().is_empty());
+        assert!(draft.prefab.name.len() <= 256);
+        assert!(!draft.prefab.name.chars().any(char::is_control));
+        assert_eq!(draft.prefab.document.name, draft.prefab.name);
+        draft.prefab.document.encode().unwrap();
+    }
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn material_model_and_prefab_require_three_asset_slots_before_any_sink_write() {
+    let (mut document, bin) = triangle();
+    document["materials"] = json!([{"name":"Paint"}]);
+    document["meshes"][0]["primitives"][0]["material"] = json!(0);
+    let root = glb(&document, &bin);
+    let mut options = ImportOptions::new("fixture/prefab-material-budget", "triangle.glb");
+    options.limits.max_assets = 2;
+    let mut sink = MemorySink::default();
+    assert!(matches!(
+        import(&root, &options, &mut MemoryResolver::default(), &mut sink),
+        Err(ImportError::Budget("output assets"))
+    ));
+    assert_eq!(sink.writes, 0);
+    options.limits.max_assets = 3;
+    let draft = import(&root, &options, &mut MemoryResolver::default(), &mut sink).unwrap();
+    assert_eq!(draft.assets.len(), 2);
+    assert_eq!(draft.statistics.output_assets, 3);
 }

@@ -1531,6 +1531,8 @@ fn register_session_adapters(session: &dyn ProjectSessionPort) -> Result<(), Str
         Arc::new(ui_editor::UiProjectAdapter::new()),
         Arc::new(scene_editor::SceneProjectAdapter::new()),
         Arc::new(scene_editor::PrefabProjectAdapter::new()),
+        Arc::new(scene_editor::ThreeDResourceAdapter::new()),
+        Arc::new(scene_editor::ImportRecordAdapter::new()),
     ];
     for adapter in adapters {
         if !registered
@@ -1996,7 +1998,7 @@ mod tests {
             cell_project::ProjectSessionAdapterPort::registered_domain_names(&session)
                 .unwrap()
                 .len(),
-            4
+            6
         );
     }
 
@@ -2015,7 +2017,7 @@ mod tests {
             .unwrap();
         register_session_adapters(session.as_ref()).unwrap();
         register_session_adapters(session.as_ref()).unwrap();
-        assert_eq!(session.registered_domain_adapter_count().unwrap(), 4);
+        assert_eq!(session.registered_domain_adapter_count().unwrap(), 6);
 
         let mut controller = ProjectController {
             model: model_from_session(session.as_ref()).unwrap(),

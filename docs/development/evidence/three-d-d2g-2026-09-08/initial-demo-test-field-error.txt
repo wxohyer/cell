@@ -1,0 +1,11 @@
+   Compiling cell_editor v0.1.0 (/Volumes/App/Cell/app/cell_editor)
+error[E0609]: no field `instances` on type `SceneProjection`
+    --> app/cell_editor/src/project_controller.rs:2561:40
+     |
+2561 |         assert_eq!(snapshot.projection.instances.len(), 4);
+     |                                        ^^^^^^^^^ unknown field
+     |
+     = note: available fields are: `entities`, `draws`, `bounds`, `unique_primitives`, `model_nodes`
+
+For more information about this error, try `rustc --explain E0609`.
+error: could not compile `cell_editor` (lib test) due to 1 previous error

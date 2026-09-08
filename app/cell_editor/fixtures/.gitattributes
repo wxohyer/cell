@@ -1,0 +1,2 @@
+# Keep this 1,944-byte reproducible acceptance fixture available in ordinary checkouts.
+/two-material-cube.glb -filter -diff -merge

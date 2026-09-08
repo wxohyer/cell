@@ -78,10 +78,12 @@ MSAA 准备后按 UI 原顺序合成。旧 SVG 与 UiMesh 已从 math 迁入 gra
 - `app/*` 和 `arena/*` 可以依赖 `eui_components`；`eui_components` 只通过 ViewModel
   接收展示数据，不依赖应用、Arena、领域服务或平台宿主。
 - `arena/*` 用于探索和回归验证；正式模块不得反向依赖它。
-- Scene Workbench 在应用内组合 `SceneResourceSnapshot`、`render::three_d` 和通用
+- Cell Editor 与 Scene Workbench 在应用内组合 `SceneResourceSnapshot`、`render::three_d` 和通用
   `ImageViewport`：前者经同一 ProjectSession 加载授权快照，render 只消费规范数据，
-  控件只报告逻辑像素输入。GLB 对话框和导入候选路径前缀属于该组合根；
-  前缀适配不修改候选身份、内容、权限或预期 Revision，不增设项目写入入口。
+  控件只报告逻辑像素输入。GLB 对话框属于组合根；无外部依赖 GLB 的有界校验、独立导入身份、
+  候选路径前缀和清理由 `scene_editor` 共享流程负责，不增设项目写入入口。
+  正式 Cell Editor 通过同一 `ProjectTaskHost` 执行跨平台 Scene 读取与修改；完成事件绑定
+  Project/Scene/请求代次，已发布修改即使随后切换 Scene 也必须消费其项目 Diff 和历史。
 - 实验成熟后应先迁移实现和测试，再由正式模块对外暴露稳定 API。
 
 ## Core 边界

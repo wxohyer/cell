@@ -1,0 +1,11 @@
+Command: cargo check --locked -p cell_editor --features scene-demo --target wasm32-unknown-unknown
+Exit code: 0
+Captured completion output from the check:
+
+    Checking cell_project v0.1.0 (/Volumes/App/Cell/project)
+    Checking scene_editor v0.1.0 (/Volumes/App/Cell/scene_editor)
+    Checking eui_project v0.1.0 (/Volumes/App/Cell/eui_project)
+    Checking ui_editor v0.1.0 (/Volumes/App/Cell/ui_editor)
+    Checking editor v0.1.0 (/Volumes/App/Cell/editor)
+    Checking cell_editor v0.1.0 (/Volumes/App/Cell/app/cell_editor)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2m 38s

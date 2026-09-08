@@ -264,8 +264,7 @@ impl ProjectSessionCommandPort for WebProjectSession {
     ) -> ProjectSessionFuture<'_, crate::ProjectPreparedCommand> {
         Box::pin(async move {
             let resource = self
-                .resource
-                .take()
+                .writable_resource()
                 .map_err(|e| web_port_error("prepare command", e))?;
             if self.generation.has_external_generation(resource.revision()) {
                 return Err(ProjectSessionPortError::new(
@@ -298,8 +297,7 @@ impl ProjectSessionCommandPort for WebProjectSession {
     ) -> ProjectSessionFuture<'_, ProjectCommandResult> {
         Box::pin(async move {
             let mut resource = self
-                .resource
-                .take()
+                .writable_resource()
                 .map_err(|e| web_port_error("apply prepared command", e))?;
             if self.generation.has_external_generation(resource.revision()) {
                 return Err(ProjectSessionPortError::new(
@@ -411,7 +409,9 @@ fn web_port_error(operation: &'static str, error: WebProjectError) -> ProjectSes
         WebProjectError::ProjectNotIndexed(_) => ProjectSessionErrorCode::NotFound,
         WebProjectError::ProjectIdentityMismatch { .. }
         | WebProjectError::ExternalGeneration { .. } => ProjectSessionErrorCode::ExternalConflict,
-        WebProjectError::ExistingSessionReadOnly => ProjectSessionErrorCode::ReadOnly,
+        WebProjectError::ReadOnly | WebProjectError::ExistingSessionReadOnly => {
+            ProjectSessionErrorCode::ReadOnly
+        }
         WebProjectError::SessionBusy => ProjectSessionErrorCode::Busy,
     };
     ProjectSessionPortError::new(code, operation, error.to_string())
@@ -517,22 +517,26 @@ pub struct WebProjectSession {
 }
 
 impl WebProjectSession {
+    // Reject session access mode before command preparation or publication, as Desktop does.
+    // Resource-level authorization still returns its original PermissionDenied diagnostics.
+    fn writable_resource(
+        &self,
+    ) -> Result<crate::web_resource_cell::WebResourceOperation<'_>, WebProjectError> {
+        let resource = self.resource.take()?;
+        if resource.access_mode() == ProjectAccessMode::ReadOnly {
+            return Err(WebProjectError::ReadOnly);
+        }
+        Ok(resource)
+    }
+
     fn import_resource(
         &self,
         operation: &'static str,
         check_external: bool,
     ) -> Result<crate::web_resource_cell::WebResourceOperation<'_>, ProjectSessionPortError> {
         let resource = self
-            .resource
-            .take()
+            .writable_resource()
             .map_err(|e| web_port_error(operation, e))?;
-        if resource.access_mode() == ProjectAccessMode::ReadOnly {
-            return Err(ProjectSessionPortError::new(
-                ProjectSessionErrorCode::ReadOnly,
-                operation,
-                "project is read-only",
-            ));
-        }
         if check_external && self.generation.has_external_generation(resource.revision()) {
             return Err(ProjectSessionPortError::new(
                 ProjectSessionErrorCode::ExternalConflict,
@@ -746,7 +750,7 @@ impl WebProjectSession {
         command: ProjectCommand,
         label: impl Into<String>,
     ) -> Result<ProjectCommandResult, WebProjectError> {
-        let mut resource = self.resource.take()?;
+        let mut resource = self.writable_resource()?;
         let current = resource.revision();
         if self.generation.has_external_generation(current) {
             return Err(WebProjectError::ExternalGeneration {
@@ -920,6 +924,8 @@ pub enum WebProjectError {
     },
     #[error("project already has a read-only session and cannot be silently upgraded")]
     ExistingSessionReadOnly,
+    #[error("project session is read-only")]
+    ReadOnly,
     #[error("web project session is already executing another operation")]
     SessionBusy,
     #[error(

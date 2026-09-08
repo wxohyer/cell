@@ -1,0 +1,22 @@
+    Blocking waiting for file lock on build directory
+   Compiling cell_project v0.1.0 (/Volumes/App/Cell/project)
+   Compiling scene_editor v0.1.0 (/Volumes/App/Cell/scene_editor)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 47s
+     Running tests/web_editing.rs (target/wasm32-unknown-unknown/debug/deps/web_editing-84993f54f51fbb73.wasm)
+Set timeout to 120 seconds...
+Running headless tests in Chrome on `http://127.0.0.1:56766/`
+Try find `webdriver.json` for configure browser's capabilities:
+Not found
+Loading Wasm module...
+using deprecated parameters for the initialization function; pass a single object instead
+
+running 3 tests
+Invoking test: browser_precancelled_glb_keeps_existing_assets_directories_and_history
+test browser_precancelled_glb_keeps_existing_assets_directories_and_history ... ok
+Invoking test: browser_prepared_save_and_translation_cannot_overwrite_a_later_scene_edit
+test browser_prepared_save_and_translation_cannot_overwrite_a_later_scene_edit ... ok
+Invoking test: browser_import_instances_shared_model_history_and_readonly_reopen
+test browser_import_instances_shared_model_history_and_readonly_reopen ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 filtered out; finished in 1.87s
+

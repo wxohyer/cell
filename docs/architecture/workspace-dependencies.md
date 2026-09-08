@@ -83,6 +83,8 @@ flowchart LR
     p8 -->|"normal"| p9
     p9 -->|"normal"| p14
     p9 -->|"normal"| p16
+    p10 -->|"normal"| p4
+    p10 -->|"normal"| p12
     p10 -->|"normal"| p13
     p10 -->|"normal"| p14
     p10 -->|"normal"| p17
@@ -96,6 +98,7 @@ flowchart LR
     p10 -->|"normal"| p29
     p10 -->|"normal"| p31
     p10 -->|"normal"| p33
+    p10 -->|"normal"| p34
     p10 -->|"normal"| p35
     p10 -->|"normal"| p37
     p11 -->|"normal"| p8

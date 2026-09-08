@@ -6,7 +6,7 @@ use cell_id::{IdGeneratorExt, SystemIdGenerator};
 #[cfg(not(target_arch = "wasm32"))]
 use cell_project::{
     DesktopProjectSession, ProjectChange, ProjectCommand, ProjectCommandResult,
-    ProjectCommandStatus, ProjectEntryKind, ProjectEntryRef, ProjectSessionCommandPort,
+    ProjectCommandStatus, ProjectEntryKind, ProjectEntryRef,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use cell_semantics::{
@@ -29,7 +29,7 @@ use std::sync::Arc;
 
 /// The native picker must enforce this before allocating the selected file's bytes.
 #[cfg(not(target_arch = "wasm32"))]
-pub const MAX_GLB_BYTES: u64 = 64 * 1024 * 1024;
+pub const MAX_GLB_BYTES: u64 = scene_editor::MAX_SELF_CONTAINED_GLB_BYTES;
 
 pub struct ProjectController {
     explorer: ProjectExplorerHarness,
@@ -581,94 +581,21 @@ impl ProjectController {
         bytes: Vec<u8>,
         source_name: String,
     ) -> ProjectControllerOutcome {
-        if let Err(error) = validate_glb_input(&bytes, &source_name) {
-            return outcome(error);
-        }
         let Some(session) = self.explorer.session.clone() else {
             return outcome("未打开可写项目");
         };
-        let project = session.manifest().project_id;
-        let import_id = self.semantic_ids.generate::<SemanticRequestId>();
-        let prefix = format!("import-{}", import_id.as_raw().as_uuid().simple());
-        let port = ImportPrefixPort {
-            session: session.as_ref(),
-            prefix,
-        };
-        let mut options = cell_3d_tools::ImportOptions::new(
-            format!("{project}:{import_id}"),
-            source_name.clone(),
-        );
-        options.limits.max_root_bytes = MAX_GLB_BYTES;
-        options.limits.max_input_bytes = MAX_GLB_BYTES;
-        options.limits.max_decoded_bytes = 128 * 1024 * 1024;
-        options.limits.max_working_bytes = 128 * 1024 * 1024;
-        options.limits.max_output_bytes = 128 * 1024 * 1024;
-        let result: Result<AssetId, String> = pollster::block_on(async {
-            let job = scene_editor::StaticGltfImport::begin(
-                &port,
-                options,
-                session.revision(),
-                OperationContext::default(),
-            )
-            .await
-            .map_err(|e| e.to_string())?;
-            let plan = job
-                .prepare(
-                    &port,
-                    &bytes,
-                    &mut NoExternalDependencies,
-                    &mut self.semantic_ids,
-                    ProjectEntryRef::Project { id: project },
-                )
-                .await
-                .map_err(|e| e.to_string())?;
-            let imported = &plan.preview().imported_assets;
-            let mut prefabs = plan
-                .preview()
-                .changes
-                .iter()
-                .filter_map(|change| match change {
-                    ProjectChange::EntryCreated { entry }
-                        if entry.kind
-                            == (ProjectEntryKind::Asset {
-                                asset_kind: AssetKind::Prefab,
-                            }) =>
-                    {
-                        match &entry.key {
-                            ProjectEntryRef::Asset { id }
-                                if imported.values().any(|identity| identity.asset == *id) =>
-                            {
-                                Some(*id)
-                            }
-                            _ => None,
-                        }
-                    }
-                    _ => None,
-                });
-            let prefab = match (prefabs.next(), prefabs.next()) {
-                (Some(prefab), None) => prefab,
-                _ => {
-                    job.cancel(&port).await.map_err(|e| e.to_string())?;
-                    return Err("导入计划没有唯一的本次 Prefab 身份".into());
-                }
-            };
-            let applied =
-                cell_project::ProjectSessionCommandPort::apply_prepared(session.as_ref(), plan)
-                    .await;
-            match applied {
-                Ok(result) if result.status == ProjectCommandStatus::Applied => Ok(prefab),
-                Ok(result) => {
-                    let cleanup = job.cancel(&port).await;
-                    Err(with_cleanup(command_error(&result, "导入"), cleanup))
-                }
-                Err(error) => {
-                    let cleanup = job.cancel(&port).await;
-                    Err(with_cleanup(error.to_string(), cleanup))
-                }
-            }
-        });
+        let result = pollster::block_on(scene_editor::import_self_contained_glb(
+            session.as_ref(),
+            session.manifest().project_id,
+            session.revision(),
+            &bytes,
+            &source_name,
+            &mut self.semantic_ids,
+            OperationContext::default(),
+        ));
         match result {
-            Ok(prefab) => {
+            Ok(imported) => {
+                let prefab = imported.prefab;
                 self.selected_prefab = Some(prefab);
                 self.explorer.refresh();
                 let mut output = ProjectControllerOutcome {
@@ -756,135 +683,6 @@ fn scene_transform_arguments(transform: SceneTransform) -> BTreeMap<SemanticName
         .map(|(key, value)| (semantic_name(key), SemanticValue::Number(value)))
         .collect()
 }
-#[cfg(not(target_arch = "wasm32"))]
-fn validate_glb_input(bytes: &[u8], name: &str) -> Result<(), String> {
-    if bytes.len() as u64 > MAX_GLB_BYTES {
-        return Err("GLB 超过本次 64 MiB 来源预算".into());
-    }
-    if name.is_empty()
-        || name.len() > 255
-        || name.contains(['/', '\\'])
-        || name.chars().any(char::is_control)
-        || !name.to_ascii_lowercase().ends_with(".glb")
-    {
-        return Err("来源名须是单个 .glb 文件名".into());
-    }
-    if bytes.len() < 12 || &bytes[..4] != b"glTF" {
-        return Err("请选择有效的 GLB 文件".into());
-    }
-    if u32::from_le_bytes(bytes[4..8].try_into().unwrap()) != 2
-        || u64::from(u32::from_le_bytes(bytes[8..12].try_into().unwrap())) != bytes.len() as u64
-    {
-        return Err("GLB 版本或文件长度无效".into());
-    }
-    Ok(())
-}
-#[cfg(not(target_arch = "wasm32"))]
-fn with_cleanup(error: String, cleanup: Result<(), cell_3d_tools::ImportError>) -> String {
-    match cleanup {
-        Ok(()) => error,
-        Err(cleanup) => format!("{error}；暂存清理失败：{cleanup}"),
-    }
-}
-#[cfg(not(target_arch = "wasm32"))]
-struct NoExternalDependencies;
-#[cfg(not(target_arch = "wasm32"))]
-impl cell_3d_tools::SourceResolver for NoExternalDependencies {
-    fn resolve<'a>(
-        &'a mut self,
-        request: &'a cell_3d_tools::DependencyRequest,
-    ) -> cell_3d_tools::ImportFuture<'a, Arc<[u8]>> {
-        Box::pin(async move {
-            Err(cell_3d_tools::ImportError::Resolver(format!(
-                "本次仅支持自包含 GLB；拒绝外部依赖 {}",
-                request.path
-            )))
-        })
-    }
-}
-
-/// App-owned folder placement only: every staging/apply/query still belongs to `session`.
-/// This port changes candidate relative paths, never candidate keys, bytes, bindings, revisions,
-/// permissions or identities. Nested folders are published atomically with the complete graph.
-#[cfg(not(target_arch = "wasm32"))]
-struct ImportPrefixPort<'a> {
-    session: &'a DesktopProjectSession,
-    prefix: String,
-}
-#[cfg(not(target_arch = "wasm32"))]
-impl ProjectSessionCommandPort for ImportPrefixPort<'_> {
-    fn begin_import(
-        &self,
-        budget: cell_project::ImportBudget,
-        revision: cell_project::ProjectRevision,
-        context: OperationContext,
-    ) -> cell_project::ProjectSessionFuture<'_, cell_project::ImportRun> {
-        ProjectSessionCommandPort::begin_import(self.session, budget, revision, context)
-    }
-    fn stage_import_blob<'a>(
-        &'a self,
-        run: &'a cell_project::ImportRun,
-        bytes: &'a [u8],
-        context: OperationContext,
-    ) -> cell_project::ProjectSessionFuture<'a, cell_project::StagedBlob> {
-        ProjectSessionCommandPort::stage_import_blob(self.session, run, bytes, context)
-    }
-    fn seal_import<'a>(
-        &'a self,
-        run: &'a cell_project::ImportRun,
-        context: OperationContext,
-    ) -> cell_project::ProjectSessionFuture<'a, cell_project::SealedImport> {
-        ProjectSessionCommandPort::seal_import(self.session, run, context)
-    }
-    fn cancel_import<'a>(
-        &'a self,
-        run: &'a cell_project::ImportRun,
-        context: OperationContext,
-    ) -> cell_project::ProjectSessionFuture<'a, ()> {
-        ProjectSessionCommandPort::cancel_import(self.session, run, context)
-    }
-    fn prepare_import_graph(
-        &self,
-        seal: cell_project::SealedImport,
-        mut graph: cell_project::ImportCandidateGraph,
-        destination: ProjectEntryRef,
-        label: String,
-        revision: cell_project::ProjectRevision,
-        context: OperationContext,
-    ) -> cell_project::ProjectSessionFuture<'_, cell_project::ProjectPreparedCommand> {
-        Box::pin(async move {
-            for candidate in &mut graph.assets {
-                candidate.path =
-                    db::AssetPath::new(format!("{}/{}", self.prefix, candidate.path.as_str()))
-                        .map_err(|error| {
-                            cell_project::ProjectSessionPortError::new(
-                                cell_project::ProjectSessionErrorCode::InvalidRequest,
-                                "import destination",
-                                error.to_string(),
-                            )
-                        })?;
-            }
-            ProjectSessionCommandPort::prepare_import_graph(
-                self.session,
-                seal,
-                graph,
-                destination,
-                label,
-                revision,
-                context,
-            )
-            .await
-        })
-    }
-    fn execute_command<'a>(
-        &'a self,
-        command: ProjectCommand,
-        label: String,
-    ) -> cell_project::ProjectSessionFuture<'a, ProjectCommandResult> {
-        ProjectSessionCommandPort::execute_command(self.session, command, label)
-    }
-}
-
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) fn test_controller(saved: Option<&[u8]>) -> (std::path::PathBuf, ProjectController) {
     use cell_id::SequenceIdGenerator;

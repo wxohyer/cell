@@ -1,0 +1,108 @@
+   Compiling scene_editor v0.1.0 (/Volumes/App/Cell/scene_editor)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 16.71s
+     Running unittests src/lib.rs (target/debug/deps/scene_editor-cc9324ced2305cf7)
+
+running 4 tests
+test prefab::tests::document_error_mapping_preserves_project_error_codes ... ok
+test project_adapter::contract_tests::inconsistent_parent_and_component_links_fail_without_mutation ... ok
+test project_adapter::contract_tests::targets_bind_document_and_full_component_owner_path ... ok
+test project_adapter::contract_tests::order_material_and_colliding_custom_names_are_observable ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/editing.rs (target/debug/deps/editing-d287d780b82c716b)
+
+running 9 tests
+test invalid_entities_parents_prefabs_axes_values_and_targets_leave_scene_unchanged ... ok
+test permission_cancellation_budget_and_stale_preparation_preserve_author_state ... ok
+test created_entity_requires_applied_status_exact_scene_identity_and_one_unique_entity ... ok
+test a_prepared_axis_edit_cannot_overwrite_a_later_author_revision ... ok
+test unchanged_translation_and_clean_save_do_not_create_commands_or_history ... ok
+test saved_scene_reopens_read_only_with_exact_author_content_and_rejects_editing ... ok
+test a_prepared_save_cannot_silently_save_edits_made_after_review ... ok
+test prepared_hierarchy_prefab_and_subtree_delete_share_project_history ... ok
+test translation_axis_edit_preserves_other_axes_rotation_and_negative_scale ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.63s
+
+     Running tests/glb_import.rs (target/debug/deps/glb_import-c392d2d9f45500ef)
+
+running 7 tests
+test invalid_oversized_and_external_inputs_never_publish_assets_folders_or_history ... ok
+test cancellation_at_apply_rejects_publication_and_cleans_the_prepared_run ... ok
+test rejected_apply_cleans_staging_and_cleanup_failure_preserves_both_errors ... ok
+test cancellation_after_successful_apply_still_returns_the_published_prefab ... ok
+test stale_revision_and_cancelled_input_are_rejected_before_begin_import ... ok
+test repeated_source_names_publish_independent_prefabs_and_folders_in_one_transaction_each ... ok
+test cancellation_after_staging_cleans_every_failed_run_without_exhausting_capacity ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.77s
+
+     Running tests/project_session.rs (target/debug/deps/project_session-0916b56e2b89b728)
+
+running 9 tests
+test deletion_checks_legacy_author_references_even_when_catalog_index_is_missing ... ok
+test never_saved_scene_copy_stays_a_draft_and_remaps_internal_but_not_external_references ... ok
+test scene_reference_type_permission_and_history_checks_protect_dependency_targets ... ok
+test prepared_action_applies_reviewed_identity_and_rejects_stale_or_other_sessions ... ok
+test scene_discovery_affordances_and_prepared_diff_follow_current_document ... ok
+test dirty_scene_copy_uses_one_identity_mapping_and_keeps_source_and_checkpoint_history ... ok
+test scene_prefab_components_transform_and_explorer_share_history ... ok
+test prefab_definition_single_root_edit_copy_history_and_reopen_are_separate_from_scene ... ok
+test thousand_entity_scene_roundtrips_deterministically ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+     Running tests/resource_import.rs (target/debug/deps/resource_import-b963fa5a371174de)
+
+running 11 tests
+test duplicate_preserves_external_pins_remaps_floating_refs_and_rejects_mapped_pins ... ok
+test plain_file_import_rejects_a_descriptor_with_the_wrong_asset_kind ... ok
+test plain_file_import_rejects_descriptors_that_require_auxiliary_blocks ... ok
+test canonical_file_extensions_require_an_adapter_in_preview_and_execute ... ok
+test unknown_model_binding_slot_is_rejected_before_publication ... ok
+test matching_digest_with_out_of_range_index_is_rejected_before_publication ... ok
+test missing_texture_blob_role_is_rejected_before_publication ... ok
+test plain_file_import_accepts_a_material_without_auxiliary_blocks ... ok
+test referenced_material_and_texture_cannot_be_deleted ... ok
+test plain_material_import_records_a_typed_pinned_texture_dependency ... ok
+test canonical_resource_graph_imports_undoes_redoes_and_reopens ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests/resource_snapshot.rs (target/debug/deps/resource_snapshot-3c2def72e785dc95)
+
+running 6 tests
+test floating_material_and_texture_resolve_current_when_older_pins_coexist ... ok
+test budgets_cancellation_and_stale_revision_leave_prior_snapshot_intact ... ok
+test externally_replaced_cached_bytes_are_verified_before_reuse ... ok
+test missing_material_bad_pin_provider_identity_and_mid_load_changes_reject_without_replacing_prior ... ok
+test cached_blocks_do_not_bypass_authorization_and_recovery_reuses_the_original_bytes ... ok
+test real_import_author_edits_reuse_geometry_and_read_only_reopen_preserves_draws ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.13s
+
+     Running tests/static_gltf_import.rs (target/debug/deps/static_gltf_import-8410605b77bd032a)
+
+running 6 tests
+test prefab_adapter_resolves_a_formal_document_and_rejects_invalid_context ... ok
+test missing_prefab_adapter_rejects_import_before_publishing_any_resource ... ok
+test failed_conversion_and_cancelled_work_leave_project_and_run_capacity_unchanged ... ok
+test dropped_prepare_after_a_staged_block_can_be_cancelled_without_exhausting_runs ... ok
+test maximum_source_path_prepares_with_bounded_display_labels_and_full_recipe ... ok
+test conversion_publishes_atomic_resources_and_pinned_sources_undo_redo_reopen ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.80s
+
+     Running tests/web_editing.rs (target/debug/deps/web_editing-98a5e4b663cd379a)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests scene_editor
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

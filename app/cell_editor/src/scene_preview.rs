@@ -1,0 +1,155 @@
+//! Window-owned preview composition. Author state and resource IO stay in ProjectSession.
+use cell_3d::{asset::*, projection::ResourceVersion};
+use cell_graphics::paint_image::ExternalImageId;
+use eui_winit::UiGpuFrame;
+use math::Vec2;
+use render::three_d::{
+    OrbitCamera, SceneRenderSource, StaticSceneLimits, StaticSceneRenderer, StaticSceneView,
+    StaticViewLimits,
+};
+use scene_editor::SceneResourceSnapshot;
+use std::sync::Arc;
+
+#[derive(Default)]
+pub struct ScenePreview {
+    gpu: Option<PreviewGpu>,
+    pub orbit: OrbitCamera,
+    pub fit_requested: bool,
+}
+struct PreviewGpu {
+    device: Arc<wgpu::Device>,
+    renderer: StaticSceneRenderer,
+    view: StaticSceneView,
+    version: Option<(
+        db::ProjectId,
+        db::AssetId,
+        cell_project::ProjectRevision,
+        u64,
+    )>,
+}
+impl ScenePreview {
+    pub fn encode(
+        &mut self,
+        frame: &mut UiGpuFrame<'_>,
+        image: ExternalImageId,
+        size: Vec2,
+        snapshot: Option<&SceneResourceSnapshot>,
+    ) -> Result<(), String> {
+        if size.x <= 0. || size.y <= 0. {
+            return Ok(());
+        }
+        let device = frame.context.shared_device();
+        if self
+            .gpu
+            .as_ref()
+            .is_none_or(|gpu| !Arc::ptr_eq(&gpu.device, &device))
+        {
+            let renderer = StaticSceneRenderer::new(frame.context, StaticSceneLimits::default());
+            let view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+            self.gpu = Some(PreviewGpu {
+                device,
+                renderer,
+                view,
+                version: None,
+            });
+            self.fit_requested = true;
+        }
+        let gpu = self.gpu.as_mut().unwrap();
+        let version = snapshot.map(|s| {
+            (
+                s.project,
+                s.scene_asset,
+                s.project_revision,
+                s.author_revision,
+            )
+        });
+        if gpu.version != version {
+            if let Some(snapshot) = snapshot {
+                gpu.renderer
+                    .update(&snapshot.projection, &SnapshotSource(snapshot))
+                    .map_err(|e| e.to_string())?;
+            } else {
+                gpu.renderer
+                    .update(&Default::default(), &EmptySource)
+                    .map_err(|e| e.to_string())?;
+            }
+            if gpu.version.map(|v| (v.0, v.1)) != version.map(|v| (v.0, v.1)) {
+                self.fit_requested = true;
+            }
+            gpu.version = version;
+        }
+        if self.fit_requested {
+            self.orbit
+                .fit(snapshot.and_then(|s| s.projection.bounds), size)
+                .map_err(|e| e.to_string())?;
+            self.fit_requested = false;
+        }
+        let camera = self.orbit.camera(size).map_err(|e| e.to_string())?;
+        let width = (size.x * frame.scale_factor).ceil().clamp(1., 4096.) as u32;
+        let height = (size.y * frame.scale_factor).ceil().clamp(1., 4096.) as u32;
+        let target = match frame.images.get(image) {
+            Some(target) if target.size() == (width, height) => target.clone(),
+            _ => frame
+                .images
+                .create_target(image, width, height, wgpu::TextureFormat::Rgba8UnormSrgb)
+                .map_err(|e| e.to_string())?,
+        };
+        gpu.renderer
+            .encode(
+                &mut gpu.view,
+                frame.encoder,
+                &target,
+                camera,
+                [0.018, 0.021, 0.028, 1.],
+            )
+            .map_err(|e| e.to_string())
+    }
+}
+
+struct SnapshotSource<'a>(&'a SceneResourceSnapshot);
+impl SceneRenderSource for SnapshotSource<'_> {
+    fn resolve(&self, reference: &AssetRef) -> Option<ResourceVersion> {
+        reference
+            .revision
+            .map(|revision| ResourceVersion {
+                asset: reference.asset,
+                revision,
+            })
+            .or_else(|| self.0.current_versions.get(&reference.asset).copied())
+    }
+    fn model(&self, version: ResourceVersion) -> Option<&ModelAsset> {
+        self.0
+            .resources
+            .models
+            .get(&version.asset)
+            .filter(|model| model.version == version)
+            .map(|model| &model.document)
+    }
+    fn material(&self, version: ResourceVersion) -> Option<&MaterialAsset> {
+        self.0.materials.get(&version).map(AsRef::as_ref)
+    }
+    fn texture(&self, version: ResourceVersion) -> Option<&TextureAsset> {
+        self.0.textures.get(&version).map(AsRef::as_ref)
+    }
+    fn block(&self, block: &DataBlock) -> Option<&[u8]> {
+        self.0.blocks.get(&block.blob).map(AsRef::as_ref)
+    }
+}
+struct EmptySource;
+impl SceneRenderSource for EmptySource {
+    fn resolve(&self, _: &AssetRef) -> Option<ResourceVersion> {
+        None
+    }
+    fn model(&self, _: ResourceVersion) -> Option<&ModelAsset> {
+        None
+    }
+    fn material(&self, _: ResourceVersion) -> Option<&MaterialAsset> {
+        None
+    }
+    fn texture(&self, _: ResourceVersion) -> Option<&TextureAsset> {
+        None
+    }
+    fn block(&self, _: &DataBlock) -> Option<&[u8]> {
+        None
+    }
+}

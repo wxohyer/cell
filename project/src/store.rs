@@ -1012,6 +1012,7 @@ mod web {
             | WebProjectError::UnsupportedIndexSchema { .. } => ProjectStoreErrorCode::Unsupported,
             WebProjectError::ProjectNotIndexed(_) => ProjectStoreErrorCode::NotFound,
             WebProjectError::InvalidProjectName => ProjectStoreErrorCode::InvalidRequest,
+            WebProjectError::ReadOnly => ProjectStoreErrorCode::PermissionDenied,
             WebProjectError::BrowserQuery(ProjectBrowserQueryError::LocationNotFound {
                 ..
             }) => ProjectStoreErrorCode::NotFound,

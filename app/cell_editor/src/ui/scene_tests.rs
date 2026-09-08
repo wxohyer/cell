@@ -1,0 +1,465 @@
+//! Scene input routing against real project transactions and immutable snapshots.
+use super::*;
+use crate::command::ProjectSelection;
+use crate::project_controller::ProjectAssetTemplate;
+use cell_3d::document::SceneEntityId;
+use eui::UiAction;
+use eui_winit::PlatformKind;
+use input::{UiInputCollector, UiInputKey};
+
+const SIZE: Vec2 = Vec2::new(1200., 800.);
+
+struct Fixture {
+    // Keep the project and its user-state storage alive until after the app is dropped.
+    app: CellEditor,
+    _temporary: tempfile::TempDir,
+    first: SceneEntityId,
+    second: SceneEntityId,
+}
+
+impl Fixture {
+    fn new(name: &str) -> Self {
+        let temporary = tempfile::tempdir().unwrap();
+        let mut app = CellEditor::new_with_platform(PlatformCapabilities::for_platform(
+            PlatformKind::Windows,
+        ));
+        app.project_controller
+            .set_user_state_root_for_test(temporary.path().join("user-state"));
+        let opened = app
+            .project_controller
+            .create_project(ProjectSelection::NativePath(
+                temporary
+                    .path()
+                    .join(format!("{name}.cell"))
+                    .to_string_lossy()
+                    .into_owned(),
+            ));
+        settle(&mut app, Some(opened));
+        let created = app
+            .project_controller
+            .create_asset(None, ProjectAssetTemplate::Scene);
+        settle(&mut app, Some(created));
+        let scene = app
+            .project_controller
+            .model()
+            .items
+            .iter()
+            .find(|item| item.kind == eui_components::ProjectExplorerItemKind::Scene)
+            .unwrap()
+            .key
+            .clone();
+        let opened = app
+            .project_controller
+            .handle("project", ProjectExplorerAction::OpenPinned { key: scene });
+        settle(&mut app, Some(opened));
+        app.inspector_owner = InspectorOwner::Editor;
+
+        let first = create_entity(&mut app, [1., 0., 0.]);
+        let second = create_entity(&mut app, [100., 0., 0.]);
+        let selected = app.project_controller.select_scene_entity(first);
+        settle(&mut app, Some(selected));
+        app.refresh_scene_ui();
+        queue_frame(&mut app, &eui::UiInputFrame::default(), Vec::new());
+        assert_eq!(translation(&app, first), [1., 0., 0.]);
+        assert_eq!(translation(&app, second), [100., 0., 0.]);
+        Self {
+            app,
+            _temporary: temporary,
+            first,
+            second,
+        }
+    }
+}
+
+fn create_entity(app: &mut CellEditor, position: [f64; 3]) -> SceneEntityId {
+    let created = app.project_controller.scene_create_entity();
+    settle(app, Some(created));
+    let entity = app.project_controller.scene_selected_entity().unwrap();
+    let moved = app.project_controller.scene_set_translation(position);
+    settle(app, Some(moved));
+    entity
+}
+
+fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutcome>) {
+    if let Some(outcome) = initial {
+        assert!(outcome.error_code.is_none(), "{outcome:?}");
+        app.apply_project_outcome(outcome);
+    }
+    // A Scene edit is followed by a separate snapshot request on the same task host.
+    for _ in 0..8 {
+        if !app.project_controller.has_pending_operation() {
+            return;
+        }
+        let outcome = app
+            .project_controller
+            .complete_pending_for_test(ProjectControllerOutcome::default());
+        assert!(outcome.error_code.is_none(), "{outcome:?}");
+        app.apply_project_outcome(outcome);
+    }
+    assert!(
+        !app.project_controller.has_pending_operation(),
+        "Scene edit and snapshot did not settle"
+    );
+}
+
+fn queue_frame(app: &mut CellEditor, input: &eui::UiInputFrame, actions: Vec<UiAction>) {
+    // Capture the presented target before replaying this explicit, ordered action queue.
+    // This exercises application routing independently of widget traversal order.
+    let mut frame = app.update(input, SIZE);
+    frame.actions = actions;
+    app.process_frame(frame, SIZE);
+}
+
+fn position(app: &CellEditor, axis: usize, value: f64) -> UiAction {
+    let name = ["scene-position-x", "scene-position-y", "scene-position-z"][axis];
+    UiAction::new(
+        app.declarative.output().id(name).unwrap(),
+        UiActionKind::ValueChanged,
+    )
+    .with_value(UiActionValue::Number(value))
+}
+
+fn selection(app: &CellEditor, entity: SceneEntityId) -> UiAction {
+    UiAction::new(app.scene_ui.hierarchy, UiActionKind::SelectionChanged).with_value(
+        UiActionValue::Selection {
+            index: 0,
+            key: Some(UiSelectionKey::Text(entity.to_string())),
+        },
+    )
+}
+
+fn translation(app: &CellEditor, entity: SceneEntityId) -> [f64; 3] {
+    app.project_controller
+        .scene_snapshot()
+        .unwrap()
+        .scene
+        .transform(entity)
+        .unwrap()
+        .translation
+}
+
+fn revision(app: &CellEditor) -> u64 {
+    app.project_controller
+        .scene_snapshot()
+        .unwrap()
+        .project_revision
+        .value()
+}
+
+fn undo(app: &mut CellEditor) {
+    let outcome = app
+        .project_controller
+        .handle("project", ProjectExplorerAction::Undo);
+    settle(app, Some(outcome));
+}
+
+#[test]
+fn same_frame_selection_cannot_retarget_an_older_coordinate_commit() {
+    let mut fixture = Fixture::new("SceneQueuedCoordinate");
+    let before = revision(&fixture.app);
+    // Clicking B can enqueue its selection before A's input loses focus and commits 2.
+    let actions = vec![
+        selection(&fixture.app, fixture.second),
+        position(&fixture.app, 0, 2.),
+    ];
+    queue_frame(&mut fixture.app, &eui::UiInputFrame::default(), actions);
+    settle(&mut fixture.app, None);
+    assert_eq!(
+        fixture.app.project_controller.scene_selected_entity(),
+        Some(fixture.second)
+    );
+    assert_eq!(translation(&fixture.app, fixture.first), [1., 0., 0.]);
+    assert_eq!(translation(&fixture.app, fixture.second), [100., 0., 0.]);
+    assert_eq!(revision(&fixture.app), before);
+}
+
+#[test]
+fn same_frame_axes_commit_together_and_undo_as_one_edit() {
+    let mut fixture = Fixture::new("SceneAxesTogether");
+    let before = revision(&fixture.app);
+    let actions = vec![
+        position(&fixture.app, 0, 2.),
+        position(&fixture.app, 1, 3.),
+        position(&fixture.app, 2, 4.),
+    ];
+    queue_frame(&mut fixture.app, &eui::UiInputFrame::default(), actions);
+    settle(&mut fixture.app, None);
+    assert_eq!(translation(&fixture.app, fixture.first), [2., 3., 4.]);
+    assert_eq!(translation(&fixture.app, fixture.second), [100., 0., 0.]);
+    assert_eq!(revision(&fixture.app), before + 1);
+
+    undo(&mut fixture.app);
+    assert_eq!(translation(&fixture.app, fixture.first), [1., 0., 0.]);
+    let redo = fixture
+        .app
+        .project_controller
+        .handle("project", ProjectExplorerAction::Redo);
+    settle(&mut fixture.app, Some(redo));
+    assert_eq!(translation(&fixture.app, fixture.first), [2., 3., 4.]);
+}
+
+#[test]
+fn dragging_coalesces_values_and_only_release_creates_one_undo_step() {
+    let mut fixture = Fixture::new("SceneDragRelease");
+    let before = revision(&fixture.app);
+    let mut input = UiInputCollector::default();
+    input.primary_pressed();
+    for value in [2., 3., 7.] {
+        let action = position(&fixture.app, 0, value);
+        let frame = input.next_frame_with_delta(None, 0.);
+        assert!(frame.pointer_down());
+        queue_frame(&mut fixture.app, &frame, vec![action]);
+        assert!(!fixture.app.project_controller.has_pending_operation());
+        assert_eq!(revision(&fixture.app), before);
+        assert_eq!(translation(&fixture.app, fixture.first), [1., 0., 0.]);
+    }
+    input.primary_released();
+    queue_frame(
+        &mut fixture.app,
+        &input.next_frame_with_delta(None, 0.),
+        Vec::new(),
+    );
+    settle(&mut fixture.app, None);
+    assert_eq!(translation(&fixture.app, fixture.first), [7., 0., 0.]);
+    assert_eq!(revision(&fixture.app), before + 1);
+    queue_frame(&mut fixture.app, &eui::UiInputFrame::default(), Vec::new());
+    settle(&mut fixture.app, None);
+    assert_eq!(revision(&fixture.app), before + 1);
+
+    undo(&mut fixture.app);
+    assert_eq!(translation(&fixture.app, fixture.first), [1., 0., 0.]);
+}
+
+#[test]
+fn escape_and_selection_changes_discard_the_rest_of_a_coordinate_gesture() {
+    let mut fixture = Fixture::new("SceneGestureCancel");
+    let before = revision(&fixture.app);
+    let mut input = UiInputCollector::default();
+    input.primary_pressed();
+    let action = position(&fixture.app, 0, 2.);
+    queue_frame(
+        &mut fixture.app,
+        &input.next_frame_with_delta(None, 0.),
+        vec![action],
+    );
+    input.key_input(UiInputKey::Escape, true, false);
+    let action = position(&fixture.app, 0, 3.);
+    queue_frame(
+        &mut fixture.app,
+        &input.next_frame_with_delta(None, 0.),
+        vec![action],
+    );
+    // Escape must not allow the still-held gesture to create a fresh draft next frame.
+    let action = position(&fixture.app, 0, 4.);
+    queue_frame(
+        &mut fixture.app,
+        &input.next_frame_with_delta(None, 0.),
+        vec![action],
+    );
+    input.primary_released();
+    let action = position(&fixture.app, 0, 5.);
+    queue_frame(
+        &mut fixture.app,
+        &input.next_frame_with_delta(None, 0.),
+        vec![action],
+    );
+    settle(&mut fixture.app, None);
+    assert_eq!(revision(&fixture.app), before);
+    assert_eq!(translation(&fixture.app, fixture.first), [1., 0., 0.]);
+
+    input.primary_pressed();
+    let action = position(&fixture.app, 0, 6.);
+    queue_frame(
+        &mut fixture.app,
+        &input.next_frame_with_delta(None, 0.),
+        vec![action],
+    );
+    let actions = vec![
+        selection(&fixture.app, fixture.second),
+        position(&fixture.app, 0, 7.),
+    ];
+    queue_frame(
+        &mut fixture.app,
+        &input.next_frame_with_delta(None, 0.),
+        actions,
+    );
+    let action = position(&fixture.app, 0, 8.);
+    queue_frame(
+        &mut fixture.app,
+        &input.next_frame_with_delta(None, 0.),
+        vec![action],
+    );
+    input.primary_released();
+    let action = position(&fixture.app, 0, 9.);
+    queue_frame(
+        &mut fixture.app,
+        &input.next_frame_with_delta(None, 0.),
+        vec![action],
+    );
+    settle(&mut fixture.app, None);
+    assert_eq!(revision(&fixture.app), before);
+    assert_eq!(translation(&fixture.app, fixture.first), [1., 0., 0.]);
+    assert_eq!(translation(&fixture.app, fixture.second), [100., 0., 0.]);
+
+    // Cancellation releases on a fresh gesture; B can then be edited intentionally.
+    input.primary_pressed();
+    let action = position(&fixture.app, 0, 102.);
+    queue_frame(
+        &mut fixture.app,
+        &input.next_frame_with_delta(None, 0.),
+        vec![action],
+    );
+    input.primary_released();
+    queue_frame(
+        &mut fixture.app,
+        &input.next_frame_with_delta(None, 0.),
+        Vec::new(),
+    );
+    settle(&mut fixture.app, None);
+    assert_eq!(translation(&fixture.app, fixture.first), [1., 0., 0.]);
+    assert_eq!(translation(&fixture.app, fixture.second), [102., 0., 0.]);
+    assert_eq!(revision(&fixture.app), before + 1);
+}
+
+fn button_enabled(app: &CellEditor, name: &str) -> bool {
+    app.declarative
+        .runtime()
+        .scene()
+        .with_widget(app.declarative.output().id(name).unwrap(), |widget| {
+            widget
+                .as_any()
+                .downcast_ref::<eui::Button>()
+                .unwrap()
+                .is_enabled()
+        })
+        .unwrap()
+}
+
+fn coordinate_enabled(app: &CellEditor) -> bool {
+    app.declarative
+        .runtime()
+        .scene()
+        .with_widget(
+            app.declarative.output().id("scene-position-x").unwrap(),
+            |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<eui::InputNumber>()
+                    .unwrap()
+                    .is_enabled()
+            },
+        )
+        .unwrap()
+}
+
+#[test]
+fn preview_failure_cancels_captured_input_but_keeps_project_recovery_available() {
+    let mut fixture = Fixture::new("ScenePreviewFailure");
+    let before = revision(&fixture.app);
+    let mut input = UiInputCollector::default();
+    input.primary_pressed();
+    let action = position(&fixture.app, 0, 2.);
+    queue_frame(
+        &mut fixture.app,
+        &input.next_frame_with_delta(None, 0.),
+        vec![action],
+    );
+    assert_eq!(translation(&fixture.app, fixture.first), [1., 0., 0.]);
+
+    // Fail after begin_input captured the old owner. Both an earlier uncommitted drag and
+    // already queued values must be cancelled, including actions from enabled old buttons.
+    let mut queued = fixture
+        .app
+        .update(&input.next_frame_with_delta(None, 0.), SIZE);
+    queued.actions = vec![position(&fixture.app, 0, 9.)];
+    for name in [
+        "scene-create-button",
+        "scene-delete-button",
+        "scene-save-button",
+    ] {
+        queued.actions.push(UiAction::new(
+            fixture.app.declarative.output().id(name).unwrap(),
+            UiActionKind::Activated,
+        ));
+    }
+    fixture
+        .app
+        .set_scene_preview_error(Some("injected GPU decode budget failure".into()));
+    fixture.app.process_frame(queued, SIZE);
+    settle(&mut fixture.app, None);
+    assert_eq!(revision(&fixture.app), before);
+    assert_eq!(translation(&fixture.app, fixture.first), [1., 0., 0.]);
+    assert_eq!(translation(&fixture.app, fixture.second), [100., 0., 0.]);
+    assert_eq!(
+        fixture
+            .app
+            .project_controller
+            .scene_snapshot()
+            .unwrap()
+            .scene
+            .entities
+            .len(),
+        2
+    );
+    assert!(
+        fixture
+            .app
+            .project_controller
+            .scene_snapshot()
+            .unwrap()
+            .author_dirty
+    );
+    assert!(!coordinate_enabled(&fixture.app));
+    assert!(!button_enabled(&fixture.app, "scene-create-button"));
+    assert!(!button_enabled(&fixture.app, "scene-delete-button"));
+    assert!(!button_enabled(&fixture.app, "scene-save-button"));
+    assert!(button_enabled(&fixture.app, "scene-import-button"));
+    assert!(matches!(
+        fixture.app.declarative.view_model().get("scene.status"),
+        Some(UiValue::Text(message))
+            if message.contains("画面保留上次成功结果") && message.contains("场景暂不可编辑")
+    ));
+
+    input.primary_released();
+    let action = position(&fixture.app, 0, 10.);
+    queue_frame(
+        &mut fixture.app,
+        &input.next_frame_with_delta(None, 0.),
+        vec![action],
+    );
+    settle(&mut fixture.app, None);
+    assert_eq!(revision(&fixture.app), before);
+
+    // Use the real app command path: a broken preview must not trap project Undo/Redo.
+    assert!(fixture.app.execute_command_id("edit.undo"));
+    settle(&mut fixture.app, None);
+    assert_eq!(translation(&fixture.app, fixture.second), [0., 0., 0.]);
+    assert!(fixture.app.preview_error.is_some());
+    assert!(!coordinate_enabled(&fixture.app));
+    assert!(fixture.app.execute_command_id("edit.redo"));
+    settle(&mut fixture.app, None);
+    assert_eq!(translation(&fixture.app, fixture.second), [100., 0., 0.]);
+    let recovered_revision = revision(&fixture.app);
+
+    // Recovery does not give a new owner to values captured while the preview was blocked.
+    let mut queued = fixture.app.update(&eui::UiInputFrame::default(), SIZE);
+    queued.actions = vec![position(&fixture.app, 0, 11.)];
+    fixture.app.set_scene_preview_error(None);
+    fixture.app.process_frame(queued, SIZE);
+    settle(&mut fixture.app, None);
+    assert_eq!(revision(&fixture.app), recovered_revision);
+    assert_eq!(translation(&fixture.app, fixture.first), [1., 0., 0.]);
+    assert!(coordinate_enabled(&fixture.app));
+    assert!(button_enabled(&fixture.app, "scene-create-button"));
+
+    let action = position(&fixture.app, 0, 4.);
+    queue_frame(
+        &mut fixture.app,
+        &eui::UiInputFrame::default(),
+        vec![action],
+    );
+    settle(&mut fixture.app, None);
+    assert_eq!(translation(&fixture.app, fixture.first), [4., 0., 0.]);
+    assert_eq!(translation(&fixture.app, fixture.second), [100., 0., 0.]);
+    assert_eq!(revision(&fixture.app), recovered_revision + 1);
+}

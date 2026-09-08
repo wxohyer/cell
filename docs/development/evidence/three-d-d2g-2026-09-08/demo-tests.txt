@@ -1,0 +1,11 @@
+Command: cargo test --locked -p cell_editor --features scene-demo --lib scene_demo
+Captured completion output from the test run:
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 34s
+     Running unittests src/lib.rs (target/debug/deps/cell_editor-766f1571df16dfea)
+
+running 2 tests
+test scene_demo::tests::duplicate_demo_creation_preserves_the_existing_project_and_all_saved_bytes ... ok
+test scene_demo::tests::desktop_demo_is_saved_and_reopens_with_two_instances_sharing_model_and_materials ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 53 filtered out; finished in 4.05s

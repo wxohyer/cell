@@ -1,0 +1,425 @@
+//! Platform-neutral Scene edits prepared through the caller's existing project session.
+//!
+//! Author reads never create a working copy. A returned plan is opaque and fixes the project
+//! revision, candidate change and allocated identities; callers submit it with `apply_prepared`.
+//! Keeping the revision in the plan also prevents an earlier Save from saving later edits.
+
+use std::collections::BTreeMap;
+
+use cell_3d::document::{SceneDocument, SceneEntityId, SceneTransform};
+use cell_id::{IdGenerator, IdGeneratorExt};
+use cell_project::{
+    ProjectAuthorDocument, ProjectAuthorDocumentRequest, ProjectChange, ProjectCommand,
+    ProjectCommandError, ProjectCommandResult, ProjectCommandStatus, ProjectPreparedCommand,
+    ProjectRevision, ProjectSessionErrorCode as Code, ProjectSessionPort,
+    ProjectSessionPortError as Error, ProjectSessionQueryPort,
+};
+use cell_semantics::{
+    SemanticActionRequest, SemanticChange, SemanticIdentity, SemanticName, SemanticRef,
+    SemanticRequestId, SemanticValue,
+};
+use cell_storage::{OperationContext, StorageError};
+use db::{AssetId, ProjectId};
+
+use crate::{PrefabProjectAdapter, SceneProjectAdapter, entity_ref, scene_root_ref};
+
+const OPERATION: &str = "prepare Scene edit";
+const MAX_AUTHOR_BYTES: u64 = 16 * 1024 * 1024;
+
+/// An explicit document identity at one project revision, independent of UI selection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SceneEditTarget {
+    pub project: ProjectId,
+    pub scene: AssetId,
+    pub expected_project_revision: ProjectRevision,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum SceneEditRequest {
+    CreateEntity {
+        parent: Option<SceneEntityId>,
+        name: String,
+    },
+    DeleteEntity {
+        entity: SceneEntityId,
+    },
+    /// Preserve both other translation axes, the complete rotation and the complete scale.
+    SetTranslationAxis {
+        entity: SceneEntityId,
+        axis: usize,
+        value: f64,
+    },
+    /// Commit the three displayed coordinates atomically while retaining rotation and scale.
+    SetTranslation {
+        entity: SceneEntityId,
+        translation: [f64; 3],
+    },
+    InstantiatePrefab {
+        parent: Option<SceneEntityId>,
+        prefab: AssetId,
+        name: String,
+    },
+    Save {
+        message: String,
+    },
+}
+
+/// Read authorized current author input and prepare the existing Scene/Project operation.
+///
+/// `None` means the selected axis already equals `value`, or the Scene is already clean.
+/// It does not create an Undo entry or allocate an entity. Each author document is bounded to
+/// 16 MiB; the optional context byte budget additionally bounds their cumulative input bytes.
+/// Prefab instantiation reads the explicitly requested Prefab at the same project revision.
+///
+/// This function neither executes commands nor owns a session, working copy, selection or
+/// history. Preparation and later application retain the project's existing authorization and
+/// stale-plan checks. Cancellation can discard a prepared plan; it cannot undo a later apply.
+pub async fn prepare_scene_edit<G: IdGenerator>(
+    port: &dyn ProjectSessionPort,
+    target: SceneEditTarget,
+    request: SceneEditRequest,
+    label: &str,
+    ids: &mut G,
+    context: OperationContext,
+) -> Result<Option<ProjectPreparedCommand>, Error> {
+    check_context(&context, 0)?;
+    if let SceneEditRequest::SetTranslationAxis { axis, value, .. } = &request
+        && (*axis >= 3 || !value.is_finite())
+    {
+        return Err(error(
+            Code::InvalidRequest,
+            "translation axis or value is invalid",
+        ));
+    }
+    check_target(port, target)?;
+    let mut read_bytes = 0;
+    let author = read_author(
+        port,
+        target,
+        target.scene,
+        "cell.scene",
+        &context,
+        &mut read_bytes,
+    )
+    .await?;
+    let scene = SceneProjectAdapter::new()
+        .decode(&author.document.bytes)
+        .map_err(adapter_error)?;
+    check_target(port, target)?;
+    check_context(&context, read_bytes)?;
+
+    let (reference, operation, arguments) = match request {
+        SceneEditRequest::CreateEntity { parent, name } => (
+            parent_reference(target.scene, &scene, parent)?,
+            "scene.entity_create",
+            BTreeMap::from([(semantic_name("scene.name"), SemanticValue::Text(name))]),
+        ),
+        SceneEditRequest::DeleteEntity { entity } => {
+            require_entity(&scene, entity)?;
+            (
+                entity_ref(target.scene, entity),
+                "scene.entity_delete",
+                BTreeMap::new(),
+            )
+        }
+        SceneEditRequest::SetTranslationAxis {
+            entity,
+            axis,
+            value,
+        } => {
+            require_entity(&scene, entity)?;
+            let mut transform = scene
+                .transform(entity)
+                .cloned()
+                .ok_or_else(|| error(Code::InvalidRequest, "Scene entity has no Transform"))?;
+            if transform.translation[axis] == value {
+                return Ok(None);
+            }
+            transform.translation[axis] = value;
+            (
+                entity_ref(target.scene, entity),
+                "scene.transform_set",
+                transform_arguments(transform),
+            )
+        }
+        SceneEditRequest::SetTranslation {
+            entity,
+            translation,
+        } => {
+            require_entity(&scene, entity)?;
+            if translation.iter().any(|value| !value.is_finite()) {
+                return Err(error(
+                    Code::InvalidRequest,
+                    "translation values must be finite",
+                ));
+            }
+            let mut transform = scene
+                .transform(entity)
+                .cloned()
+                .ok_or_else(|| error(Code::InvalidRequest, "Scene entity has no Transform"))?;
+            if transform.translation == translation {
+                return Ok(None);
+            }
+            transform.translation = translation;
+            (
+                entity_ref(target.scene, entity),
+                "scene.transform_set",
+                transform_arguments(transform),
+            )
+        }
+        SceneEditRequest::InstantiatePrefab {
+            parent,
+            prefab,
+            name,
+        } => {
+            let reference = parent_reference(target.scene, &scene, parent)?;
+            let definition = read_author(
+                port,
+                target,
+                prefab,
+                "cell.prefab",
+                &context,
+                &mut read_bytes,
+            )
+            .await?;
+            PrefabProjectAdapter::new()
+                .decode(&definition.document.bytes)
+                .map_err(adapter_error)?;
+            (
+                reference,
+                "scene.prefab_instantiate",
+                BTreeMap::from([
+                    (
+                        semantic_name("scene.prefab"),
+                        SemanticValue::Text(prefab.to_string()),
+                    ),
+                    (semantic_name("scene.name"), SemanticValue::Text(name)),
+                ]),
+            )
+        }
+        SceneEditRequest::Save { message } => {
+            if !author.document.dirty {
+                return Ok(None);
+            }
+            return prepare_command(
+                port,
+                target,
+                ProjectCommand::CommitWorkingCopy {
+                    asset: target.scene,
+                    message,
+                },
+                label,
+                &context,
+                read_bytes,
+            )
+            .await
+            .map(Some);
+        }
+    };
+    let command = ProjectCommand::ApplySemanticAction {
+        asset: target.scene,
+        request: SemanticActionRequest {
+            request_id: ids.generate::<SemanticRequestId>(),
+            target: reference,
+            operation: semantic_name(operation),
+            arguments,
+            expected_revision: Some(author.document.revision),
+            dry_run: false,
+        },
+    };
+    prepare_command(port, target, command, label, &context, read_bytes)
+        .await
+        .map(Some)
+}
+
+/// Recover a single newly created author entity from an applied command's complete Scene Diff.
+/// Unapplied results, ambiguous additions and references to another document are not selections.
+pub fn created_scene_entity(
+    result: &ProjectCommandResult,
+    scene: AssetId,
+) -> Option<SceneEntityId> {
+    if result.status != ProjectCommandStatus::Applied {
+        return None;
+    }
+    let mut entities = result
+        .diff
+        .changes
+        .iter()
+        .filter_map(|change| match change {
+            ProjectChange::Semantic { asset, diff } if *asset == scene => Some(diff.changes.iter()),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|change| {
+            let SemanticChange::NodeAdded { node } = change else {
+                return None;
+            };
+            if node.kind.as_str() != "scene.entity" {
+                return None;
+            }
+            let SemanticIdentity::DocumentPath { document, path } = &node.reference.identity else {
+                return None;
+            };
+            if *document != scene.into_raw() {
+                return None;
+            }
+            let entity = path.as_str().strip_prefix("scene/entity/")?.parse().ok()?;
+            (node.reference == entity_ref(scene, entity)).then_some(entity)
+        });
+    match (entities.next(), entities.next()) {
+        (Some(entity), None) => Some(entity),
+        _ => None,
+    }
+}
+
+async fn prepare_command(
+    port: &dyn ProjectSessionPort,
+    target: SceneEditTarget,
+    command: ProjectCommand,
+    label: &str,
+    context: &OperationContext,
+    read_bytes: u64,
+) -> Result<ProjectPreparedCommand, Error> {
+    check_context(context, read_bytes)?;
+    check_target(port, target)?;
+    let prepared = port
+        .prepare_command(command, label.to_owned(), target.expected_project_revision)
+        .await?;
+    check_context(context, read_bytes)?;
+    Ok(prepared)
+}
+
+async fn read_author(
+    port: &dyn ProjectSessionQueryPort,
+    target: SceneEditTarget,
+    asset: AssetId,
+    domain: &str,
+    context: &OperationContext,
+    read_bytes: &mut u64,
+) -> Result<ProjectAuthorDocument, Error> {
+    check_context(context, *read_bytes)?;
+    let max_bytes = context.byte_budget.map_or(MAX_AUTHOR_BYTES, |budget| {
+        MAX_AUTHOR_BYTES.min(budget.saturating_sub(*read_bytes))
+    });
+    let author = port
+        .read_author_document(
+            ProjectAuthorDocumentRequest {
+                project: target.project,
+                asset,
+                expected_project_revision: target.expected_project_revision,
+                max_bytes,
+            },
+            context.clone(),
+        )
+        .await?;
+    if author.project != target.project || author.asset != asset || author.document.domain != domain
+    {
+        return Err(error(
+            Code::InvalidTarget,
+            "author identity or domain does not match the requested document",
+        ));
+    }
+    if author.project_revision != target.expected_project_revision {
+        return Err(error(
+            Code::RevisionConflict,
+            "author project revision changed",
+        ));
+    }
+    let bytes = author.document.bytes.len() as u64;
+    if bytes > max_bytes {
+        return Err(error(
+            Code::BudgetExceeded,
+            "Scene edit author input exceeds its byte budget",
+        ));
+    }
+    *read_bytes = read_bytes.checked_add(bytes).ok_or_else(|| {
+        error(
+            Code::BudgetExceeded,
+            "Scene edit author byte count overflow",
+        )
+    })?;
+    check_context(context, *read_bytes)?;
+    Ok(author)
+}
+
+fn check_target(port: &dyn ProjectSessionQueryPort, target: SceneEditTarget) -> Result<(), Error> {
+    if port.manifest().project_id != target.project {
+        return Err(error(
+            Code::InvalidTarget,
+            "Scene edit belongs to another project",
+        ));
+    }
+    let current = port.current_explorer_snapshot()?;
+    if current.project_id != target.project {
+        return Err(error(
+            Code::InvalidTarget,
+            "project snapshot identity changed",
+        ));
+    }
+    if current.generation != target.expected_project_revision.value() {
+        return Err(error(
+            Code::RevisionConflict,
+            "Scene edit project revision is stale",
+        ));
+    }
+    Ok(())
+}
+
+fn parent_reference(
+    asset: AssetId,
+    scene: &SceneDocument,
+    parent: Option<SceneEntityId>,
+) -> Result<SemanticRef, Error> {
+    match parent {
+        Some(entity) => {
+            require_entity(scene, entity)?;
+            Ok(entity_ref(asset, entity))
+        }
+        None => Ok(scene_root_ref(asset)),
+    }
+}
+
+fn require_entity(scene: &SceneDocument, entity: SceneEntityId) -> Result<(), Error> {
+    if scene.entities.contains_key(&entity) {
+        Ok(())
+    } else {
+        Err(error(Code::InvalidRequest, "Scene entity does not exist"))
+    }
+}
+
+fn transform_arguments(transform: SceneTransform) -> BTreeMap<SemanticName, SemanticValue> {
+    [
+        ("scene.translation_x", transform.translation[0]),
+        ("scene.translation_y", transform.translation[1]),
+        ("scene.translation_z", transform.translation[2]),
+        ("scene.rotation_x", transform.rotation[0]),
+        ("scene.rotation_y", transform.rotation[1]),
+        ("scene.rotation_z", transform.rotation[2]),
+        ("scene.rotation_w", transform.rotation[3]),
+        ("scene.scale_x", transform.scale[0]),
+        ("scene.scale_y", transform.scale[1]),
+        ("scene.scale_z", transform.scale[2]),
+    ]
+    .into_iter()
+    .map(|(key, value)| (semantic_name(key), SemanticValue::Number(value)))
+    .collect()
+}
+
+fn semantic_name(value: &str) -> SemanticName {
+    SemanticName::new(value).expect("built-in Scene semantic name")
+}
+
+fn error(code: Code, message: impl Into<String>) -> Error {
+    Error::new(code, OPERATION, message)
+}
+
+fn adapter_error(error: ProjectCommandError) -> Error {
+    Error::from_command(OPERATION, error.code, error.message)
+}
+
+fn check_context(context: &OperationContext, bytes: u64) -> Result<(), Error> {
+    context.check(bytes).map_err(|failure| match failure {
+        StorageError::Cancelled => error(Code::Cancelled, failure.to_string()),
+        _ => error(Code::BudgetExceeded, failure.to_string()),
+    })
+}

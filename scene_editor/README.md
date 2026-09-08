@@ -9,8 +9,12 @@
 `StaticGltfImport` 将 [静态来源转换](../three_d_tools/docs/static-gltf.md) 接入正式暂存和准备端口，
 同时生成引用真实 Model 的单根 Prefab，并将来源和初始 baseline 纳入同一次发布。
 `SceneResourceSnapshot` 从授权端口读取作者草稿与固定资源版本，展开静态实例并复用不可变几何块，
-见[静态场景快照](docs/static-scene-snapshot.md)。两个应用组合根已经注册三维资源与来源记录；
-来源选择、场景放置和视口仍在后续增量，资源编辑 Action 尚未提供。
+见[静态场景快照](docs/static-scene-snapshot.md)。`prepare_scene_edit` 经同一授权端口准备
+绑定 Project/Scene/Revision 的实体、位置、Prefab 实例化和保存操作；完整 XYZ 修改形成一次历史。
+`import_self_contained_glb` 为无外部依赖 GLB 提供有预算、独立来源身份、暂存清理和原子发布流程。
+这两者由正式 Cell Editor 与独立 Scene Workbench 组合，文件对话框和视口仍属于应用。
+材质资源编辑 Action 尚未提供。
+调用约束和取消/预算边界见[场景编辑与自包含 GLB 接入](docs/scene-editing.md)。
 独立 `PrefabProjectAdapter` 支持[单根 Prefab Definition](../docs/architecture/prefab-definition.md)，
 与 Scene 共享实体/组件操作内核，格式、语义路径和领域注册独立。
 

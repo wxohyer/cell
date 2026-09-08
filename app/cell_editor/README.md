@@ -57,6 +57,19 @@ Primary Side Bar 回归当前编辑器的 Scene Hierarchy、UI Hierarchy 或 Blu
 Secondary Side Bar 用于 Inspector。三个 `SideBarHost` 仍组成统一的 Tool View 拖放域；Editor Area
 的文档/View Group 属于独立拖放域，不能移入 Tool View Host。
 
+Scene 双击/Enter 打开后，层级、实体坐标与静态基础颜色视口来自同一授权 Scene 快照。
+工具栏支持创建/删除实体、将 Browser 中选中的 Prefab 放置到原点、保存和有界自包含 GLB 导入。
+导入只选择新 Prefab；放置是独立的显式操作。观察相机使用左键旋转、右键平移和滚轮缩放。
+位置输入在同一手势结束时提交完整 XYZ，以一次 Undo 恢复，保持旋转和缩放；切换实体、快照、
+取消或失焦会丢弃未提交草稿，旧输入不会写入新选择。读取失败保留旧图像并停用旧属性。
+目前为基础颜色预览，未提供材质属性编辑、精确鼠标落点或正式 Browser 指针拖入场景。
+
+可选 `scene-demo` feature 为验收窗口通过正式 Provider 创建并保存独立工程，包含两个共享同一
+双色立方体 Model 的实例。Desktop 显式设置 `CELL_SCENE_DEMO_PATH` 为不存在的 `.cell` 路径；
+Web 以 `trunk serve --features scene-demo` 启动并访问 `?cell-scene-demo=create`。
+每次带该参数的 Web 启动都会新建工程；重开测试应移除参数，再从项目对话框选择已有工程。
+普通构建不包含该启动入口；已有打开工程不会被替换，已存在 Desktop 路径不会被覆盖。
+
 ## 应用图标
 
 应用使用 [`cell_icons`](../../icons/README.md) 中的 Cell 品牌资源；桌面启动将内嵌 PNG

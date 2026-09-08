@@ -16,3 +16,11 @@ pub use static_import::StaticGltfImport;
 
 mod resource_snapshot;
 pub use resource_snapshot::{SceneResourceSnapshot, SceneSnapshotLimits, SceneSnapshotStats};
+
+mod editing;
+pub use editing::{SceneEditRequest, SceneEditTarget, created_scene_entity, prepare_scene_edit};
+
+mod glb_import;
+pub use glb_import::{
+    GlbImportError, ImportedScenePrefab, MAX_SELF_CONTAINED_GLB_BYTES, import_self_contained_glb,
+};

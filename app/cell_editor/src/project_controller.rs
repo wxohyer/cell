@@ -4,6 +4,7 @@ use eui_components::{
 };
 use eui_project::{entry_key, explorer_model};
 
+use cell_3d::document::SceneEntityId;
 #[cfg(not(target_arch = "wasm32"))]
 use cell_project::{DesktopProjectStartup, DesktopProjectStoreProvider};
 use cell_project::{
@@ -16,8 +17,11 @@ use cell_project::{
 };
 #[cfg(target_arch = "wasm32")]
 use cell_project::{WebProjectStoreProvider, web_provider_handle};
-use db::AssetKind;
+use cell_storage::OperationContext;
+use db::{AssetId, AssetKind, ProjectId};
+use scene_editor::{SceneEditRequest, SceneEditTarget, SceneResourceSnapshot, SceneSnapshotLimits};
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 
 use crate::command::ProjectSelection;
@@ -52,6 +56,28 @@ pub struct ProjectController {
     active_editor: EditorKind,
     clipboard: Option<ProjectClipboard>,
     clipboard_generation: u64,
+    scene: SceneControllerState,
+}
+
+/// Transient editor selection and immutable display input. The project port owns all author data.
+#[derive(Default)]
+struct SceneControllerState {
+    asset: Option<AssetId>,
+    browser_selection: Option<AssetId>,
+    selected_entity: Option<SceneEntityId>,
+    selected_prefab: Option<AssetId>,
+    snapshot: Option<Arc<SceneResourceSnapshot>>,
+    error: Option<String>,
+    generation: Arc<AtomicU64>,
+    refresh_requested: bool,
+    pending: Option<SceneRequestKey>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct SceneRequestKey {
+    project: ProjectId,
+    scene: AssetId,
+    generation: u64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -109,6 +135,7 @@ pub enum ProjectControllerErrorCode {
     StaleEntry,
     StaleDestination,
     InvalidDestination,
+    Import,
     Internal,
 }
 
@@ -119,6 +146,11 @@ struct WebProjectRuntime {
 
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 enum ProjectTaskEvent {
+    #[cfg(feature = "scene-demo")]
+    SceneDemoReady {
+        demo: crate::scene_demo::DemoScene,
+        projects: Vec<ProjectStoreRecord>,
+    },
     ProviderReady {
         provider: ProjectStoreProviderHandle,
         projects: Vec<ProjectStoreRecord>,
@@ -136,6 +168,20 @@ enum ProjectTaskEvent {
     },
     ExternalReloaded {
         changed_paths: usize,
+    },
+    SceneSnapshotLoaded {
+        key: SceneRequestKey,
+        result: Result<Arc<SceneResourceSnapshot>, ProjectSessionPortError>,
+    },
+    SceneImportCompleted {
+        project: ProjectId,
+        result: Result<scene_editor::ImportedScenePrefab, scene_editor::GlbImportError>,
+    },
+    SceneEditCompleted {
+        key: SceneRequestKey,
+        label: String,
+        select_created: bool,
+        result: Result<Option<cell_project::ProjectCommandResult>, ProjectSessionPortError>,
     },
     Failed(ProjectTaskFailure),
 }
@@ -165,6 +211,7 @@ impl ProjectController {
                 active_editor: EditorKind::Scene,
                 clipboard: None,
                 clipboard_generation: 0,
+                scene: SceneControllerState::default(),
             };
             let _ = controller.apply_startup(DesktopProjectStartup::from_environment());
             controller
@@ -186,6 +233,7 @@ impl ProjectController {
                 active_editor: EditorKind::Scene,
                 clipboard: None,
                 clipboard_generation: 0,
+                scene: SceneControllerState::default(),
             };
             controller.start_web_registry();
             controller
@@ -231,6 +279,12 @@ impl ProjectController {
         true
     }
 
+    pub fn current_project_id(&self) -> Option<ProjectId> {
+        self.session
+            .as_ref()
+            .map(|session| session.manifest().project_id)
+    }
+
     pub fn has_open_project(&self) -> bool {
         self.session.is_some()
     }
@@ -265,11 +319,12 @@ impl ProjectController {
     }
 
     pub fn has_pending_operation(&self) -> bool {
-        self.tasks.is_pending()
+        self.tasks.is_pending() || self.scene.refresh_requested
     }
 
     pub fn needs_background_poll(&self) -> bool {
         self.tasks.is_pending()
+            || self.scene.refresh_requested
             || !self.browser_state_writer.is_idle()
             || !self.browser_state_warnings.is_empty()
             || self.browser_state_poll_pending
@@ -303,14 +358,576 @@ impl ProjectController {
     }
 
     pub fn activate_editor(&mut self, command: &str) -> ProjectControllerOutcome {
-        self.active_editor = match command {
+        let editor = match command {
             "editor-blueprint" => EditorKind::Blueprint,
             "editor-ui" => EditorKind::Ui,
             "editor-scene" => EditorKind::Scene,
             "editor-prefab" => EditorKind::Prefab,
             _ => return outcome(format!("未知编辑器命令 {command}")),
         };
+        if self.active_editor != editor {
+            self.active_editor = editor;
+            self.invalidate_scene_snapshot();
+            self.start_scene_refresh();
+        }
         outcome(self.active_editor_status())
+    }
+
+    pub fn scene_editor_active(&self) -> bool {
+        self.active_editor == EditorKind::Scene
+    }
+
+    pub fn active_scene_asset(&self) -> Option<AssetId> {
+        self.scene_editor_active()
+            .then_some(self.scene.asset)
+            .flatten()
+    }
+
+    pub fn scene_selected_entity(&self) -> Option<SceneEntityId> {
+        self.active_scene_asset().and(self.scene.selected_entity)
+    }
+
+    pub fn scene_selected_prefab(&self) -> Option<AssetId> {
+        self.scene.selected_prefab
+    }
+
+    /// Last successful immutable input. If `scene_error` is set this may represent an older
+    /// revision or previously opened Scene: retain its picture, but do not edit its properties.
+    pub fn scene_snapshot(&self) -> Option<&SceneResourceSnapshot> {
+        self.scene.snapshot.as_deref()
+    }
+
+    pub fn scene_error(&self) -> Option<&str> {
+        self.scene.error.as_deref()
+    }
+
+    pub fn scene_status(&self) -> String {
+        if !self.scene_editor_active() {
+            return self.active_editor_status();
+        }
+        if let Some(error) = &self.scene.error {
+            return if self.scene.snapshot.is_some() {
+                format!("{error} · 画面保留上次成功结果，属性暂不可编辑")
+            } else {
+                error.clone()
+            };
+        }
+        let Some(asset) = self.active_scene_asset() else {
+            return "请在项目资源中打开一个 Scene".into();
+        };
+        let Some(snapshot) = self
+            .scene
+            .snapshot
+            .as_ref()
+            .filter(|s| s.scene_asset == asset)
+        else {
+            return "正在加载场景…".into();
+        };
+        let name = self
+            .model
+            .items
+            .iter()
+            .find(|item| item.key == asset.to_string())
+            .map_or_else(|| "场景".into(), |item| item.label.clone());
+        format!(
+            "{name} · {} 实体 · {}",
+            snapshot.scene.entities.len(),
+            if snapshot.author_dirty {
+                "未保存"
+            } else {
+                "已保存"
+            }
+        )
+    }
+
+    pub fn select_scene_entity(&mut self, entity: SceneEntityId) -> ProjectControllerOutcome {
+        let snapshot = match self.current_scene_snapshot() {
+            Ok(snapshot) => snapshot,
+            Err(error) => return self.reject_stale_scene_input(error),
+        };
+        let Some(value) = snapshot.scene.entities.get(&entity) else {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "实体不属于当前 Scene",
+            );
+        };
+        let name = value.name.clone();
+        self.scene.selected_entity = Some(entity);
+        outcome(format!("选中场景对象 {name}"))
+    }
+
+    #[cfg(test)]
+    pub fn scene_set_translation_axis(
+        &mut self,
+        axis: usize,
+        value: f64,
+    ) -> ProjectControllerOutcome {
+        if axis >= 3 || !value.is_finite() {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidRequest,
+                "平移轴或数值无效",
+            );
+        }
+        let Some(entity) = self.scene_selected_entity() else {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "请先选择当前 Scene 的实体",
+            );
+        };
+        self.execute_scene_edit(
+            SceneEditRequest::SetTranslationAxis {
+                entity,
+                axis,
+                value,
+            },
+            "设置实体平移",
+            false,
+        )
+    }
+
+    pub fn scene_set_translation(&mut self, translation: [f64; 3]) -> ProjectControllerOutcome {
+        if !translation.iter().all(|value| value.is_finite()) {
+            return scene_controller_error(ProjectSessionErrorCode::InvalidRequest, "平移数值无效");
+        }
+        let Some(entity) = self.scene_selected_entity() else {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "请先选择当前 Scene 的实体",
+            );
+        };
+        self.execute_scene_edit(
+            SceneEditRequest::SetTranslation {
+                entity,
+                translation,
+            },
+            "设置实体平移",
+            false,
+        )
+    }
+
+    pub fn scene_create_entity(&mut self) -> ProjectControllerOutcome {
+        self.execute_scene_edit(
+            SceneEditRequest::CreateEntity {
+                parent: None,
+                name: "Entity".into(),
+            },
+            "创建场景实体",
+            true,
+        )
+    }
+
+    pub fn scene_instantiate_selected_prefab(&mut self) -> ProjectControllerOutcome {
+        let Some(prefab) = self.scene.selected_prefab else {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "请在项目资源中明确选择 Prefab",
+            );
+        };
+        self.execute_scene_edit(
+            SceneEditRequest::InstantiatePrefab {
+                parent: None,
+                prefab,
+                name: "Prefab Instance".into(),
+            },
+            "放置 Prefab",
+            true,
+        )
+    }
+
+    pub fn scene_delete_entity(&mut self) -> ProjectControllerOutcome {
+        let Some(entity) = self.scene_selected_entity() else {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "请先选择当前 Scene 的实体",
+            );
+        };
+        self.execute_scene_edit(
+            SceneEditRequest::DeleteEntity { entity },
+            "删除场景实体",
+            false,
+        )
+    }
+
+    pub fn scene_save(&mut self) -> ProjectControllerOutcome {
+        self.execute_scene_edit(
+            SceneEditRequest::Save {
+                message: "Cell Editor Scene save".into(),
+            },
+            "保存场景",
+            false,
+        )
+    }
+
+    pub fn scene_import_glb(
+        &mut self,
+        bytes: Vec<u8>,
+        source_name: String,
+    ) -> ProjectControllerOutcome {
+        if self.has_pending_operation() {
+            return scene_controller_error(
+                ProjectSessionErrorCode::Busy,
+                "项目操作正在进行，请稍候再导入",
+            );
+        }
+        if !self.can_modify_project() {
+            return scene_controller_error(ProjectSessionErrorCode::ReadOnly, "项目不可写");
+        }
+        if bytes.len() as u64 > scene_editor::MAX_SELF_CONTAINED_GLB_BYTES {
+            return scene_controller_error(
+                ProjectSessionErrorCode::BudgetExceeded,
+                "GLB 超过 64 MiB 输入限制",
+            );
+        }
+        let session = self.session.as_ref().unwrap().clone();
+        let project = session.manifest().project_id;
+        let current = match session.current_explorer_snapshot() {
+            Ok(current) if current.project_id == project => current,
+            Ok(_) => {
+                return scene_controller_error(
+                    ProjectSessionErrorCode::InvalidTarget,
+                    "项目身份不一致",
+                );
+            }
+            Err(error) => return scene_port_outcome(error),
+        };
+        let revision = cell_project::ProjectRevision::new(current.generation);
+        self.invalidate_scene_snapshot();
+        self.dispatch_task(
+            move || async move {
+                let result = scene_editor::import_self_contained_glb(
+                    session.as_ref(),
+                    project,
+                    revision,
+                    &bytes,
+                    &source_name,
+                    &mut cell_id::SystemIdGenerator,
+                    OperationContext::default(),
+                )
+                .await;
+                ProjectTaskEvent::SceneImportCompleted { project, result }
+            },
+            "正在导入 GLB…".into(),
+        )
+    }
+
+    pub fn scene_refresh(&mut self) -> ProjectControllerOutcome {
+        if self.active_scene_asset().is_none() {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "请先打开一个 Scene",
+            );
+        }
+        self.invalidate_scene_snapshot();
+        self.start_scene_refresh()
+            .unwrap_or_else(|| outcome("场景刷新已合并，将在当前项目操作完成后读取"))
+    }
+
+    #[cfg(feature = "scene-demo")]
+    pub fn create_scene_demo(&mut self, request: ProjectCreateRequest) -> ProjectControllerOutcome {
+        if self.has_open_project() || self.has_pending_operation() {
+            return outcome("请在未打开项目且空闲的验收窗口创建新夹具");
+        }
+        let Some(provider) = self.provider.clone() else {
+            return outcome("项目服务尚未就绪");
+        };
+        self.dispatch_task(
+            move || async move {
+                match crate::scene_demo::create_demo(provider.as_ref(), request).await {
+                    Ok(demo) => {
+                        // The demo has already been saved. A discovery failure must not
+                        // discard its session or turn the successful publication into failure.
+                        let projects = provider.list_projects().await.unwrap_or_default();
+                        ProjectTaskEvent::SceneDemoReady { demo, projects }
+                    }
+                    Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Internal(error)),
+                }
+            },
+            "正在创建独立三维验收工程…".into(),
+        )
+    }
+
+    #[cfg(test)]
+    pub fn close_project(&mut self) -> ProjectControllerOutcome {
+        if self.tasks.is_pending() {
+            return scene_controller_error(
+                ProjectSessionErrorCode::Busy,
+                "项目操作正在进行，请稍候再关闭项目",
+            );
+        }
+        self.browser_state_writer.request_flush();
+        self.reset_scene_state();
+        self.session = None;
+        self.model = ProjectExplorerModel::default();
+        self.restored_browser_state = None;
+        self.browser_projection = BrowserProjection::Full;
+        self.clear_clipboard();
+        ProjectControllerOutcome {
+            status: "已关闭项目".into(),
+            model_changed: true,
+            restore_browser_state: true,
+            ..Default::default()
+        }
+    }
+
+    fn current_scene_snapshot(&self) -> Result<&SceneResourceSnapshot, ProjectControllerOutcome> {
+        let asset = self.active_scene_asset().ok_or_else(|| {
+            scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "当前编辑器没有打开 Scene",
+            )
+        })?;
+        let session = self.session.as_ref().ok_or_else(|| {
+            scene_controller_error(ProjectSessionErrorCode::InvalidTarget, "未打开项目")
+        })?;
+        if let Some(error) = &self.scene.error {
+            return Err(scene_controller_error(
+                ProjectSessionErrorCode::RevisionConflict,
+                format!("场景输入尚未就绪：{error}"),
+            ));
+        }
+        let snapshot = self.scene.snapshot.as_deref().ok_or_else(|| {
+            scene_controller_error(ProjectSessionErrorCode::NotFound, "场景快照尚未加载")
+        })?;
+        let current = session
+            .current_explorer_snapshot()
+            .map_err(scene_port_outcome)?;
+        if snapshot.project != session.manifest().project_id
+            || snapshot.scene_asset != asset
+            || current.project_id != snapshot.project
+            || current.generation != snapshot.project_revision.value()
+        {
+            return Err(scene_controller_error(
+                ProjectSessionErrorCode::RevisionConflict,
+                "场景快照已过期，请刷新后编辑",
+            ));
+        }
+        Ok(snapshot)
+    }
+
+    fn reject_stale_scene_input(
+        &mut self,
+        error: ProjectControllerOutcome,
+    ) -> ProjectControllerOutcome {
+        if self.active_scene_asset().is_some() && self.scene.error.is_none() {
+            self.invalidate_scene_snapshot();
+            self.scene.error = Some(error.status.clone());
+            self.start_scene_refresh();
+        }
+        error
+    }
+
+    fn scene_request_key(&self) -> Option<SceneRequestKey> {
+        Some(SceneRequestKey {
+            project: self.session.as_ref()?.manifest().project_id,
+            scene: self.active_scene_asset()?,
+            generation: self.scene.generation.load(Ordering::Acquire),
+        })
+    }
+
+    fn scene_request_is_current(&self, key: SceneRequestKey) -> bool {
+        self.scene_request_key() == Some(key)
+    }
+
+    fn reset_scene_state(&mut self) {
+        // Keep the old token alive and invalidated for any completion still held by a caller.
+        self.scene.generation.fetch_add(1, Ordering::AcqRel);
+        self.scene = SceneControllerState {
+            generation: self.scene.generation.clone(),
+            ..Default::default()
+        };
+    }
+
+    fn invalidate_scene_snapshot(&mut self) {
+        self.scene.generation.fetch_add(1, Ordering::AcqRel);
+        self.scene.refresh_requested =
+            self.active_scene_asset().is_some() && self.session.is_some();
+        self.scene.error = self.scene.refresh_requested.then(|| "正在更新场景…".into());
+    }
+
+    fn select_browser_asset(&mut self, entry: &ProjectBrowserEntryRef) -> ProjectControllerOutcome {
+        let snapshot =
+            match self.resolve_entry_snapshot(entry, ProjectControllerErrorCode::StaleEntry) {
+                Ok(snapshot) => snapshot,
+                Err(error) => {
+                    self.scene.browser_selection = None;
+                    self.scene.selected_prefab = None;
+                    return error;
+                }
+            };
+        self.scene.browser_selection = match &snapshot.key {
+            ProjectEntryRef::Asset { id } => Some(*id),
+            _ => None,
+        };
+        self.scene.selected_prefab = match (snapshot.key, snapshot.kind) {
+            (
+                ProjectEntryRef::Asset { id },
+                ProjectEntryKind::Asset {
+                    asset_kind: AssetKind::Prefab,
+                },
+            ) => Some(id),
+            _ => None,
+        };
+        outcome(format!("已选择 {}", entry.entry_key))
+    }
+
+    /// Every edit is a separately prepared project transaction and one independent Undo step.
+    /// Busy requests are explicitly rejected; there is no deferred queue of author edits.
+    fn execute_scene_edit(
+        &mut self,
+        request: SceneEditRequest,
+        label: &str,
+        select_created: bool,
+    ) -> ProjectControllerOutcome {
+        if self.has_pending_operation() {
+            return scene_controller_error(
+                ProjectSessionErrorCode::Busy,
+                "项目操作正在进行，请稍候再编辑场景",
+            );
+        }
+        if !self.can_modify_project() {
+            return scene_controller_error(ProjectSessionErrorCode::ReadOnly, "项目不可写");
+        }
+        let revision = match self.current_scene_snapshot() {
+            Ok(snapshot) => snapshot.project_revision,
+            Err(error) => return self.reject_stale_scene_input(error),
+        };
+        let key = self.scene_request_key().expect("validated Scene identity");
+        let session = self.session.as_ref().unwrap().clone();
+        let generation = self.scene.generation.clone();
+        let label = label.to_owned();
+        let pending_label = label.clone();
+        self.scene.pending = Some(key);
+        self.scene.error = Some(format!("{pending_label}…"));
+        let result = self.dispatch_task(
+            move || async move {
+                let result = async {
+                    let cancelled = || {
+                        ProjectSessionPortError::new(
+                            ProjectSessionErrorCode::Cancelled,
+                            "Scene edit",
+                            "Scene selection changed before the edit was published",
+                        )
+                    };
+                    if generation.load(Ordering::Acquire) != key.generation {
+                        return Err(cancelled());
+                    }
+                    let prepared = scene_editor::prepare_scene_edit(
+                        session.as_ref(),
+                        SceneEditTarget {
+                            project: key.project,
+                            scene: key.scene,
+                            expected_project_revision: revision,
+                        },
+                        request,
+                        &label,
+                        &mut cell_id::SystemIdGenerator,
+                        OperationContext::default(),
+                    )
+                    .await?;
+                    if generation.load(Ordering::Acquire) != key.generation {
+                        return Err(cancelled());
+                    }
+                    match prepared {
+                        Some(prepared) => session.apply_prepared(prepared).await.map(Some),
+                        None => Ok(None),
+                    }
+                }
+                .await;
+                ProjectTaskEvent::SceneEditCompleted {
+                    key,
+                    label,
+                    select_created,
+                    result,
+                }
+            },
+            format!("{pending_label}…"),
+        );
+        if result.error_code.is_some() {
+            self.scene.pending = None;
+            self.scene.error = Some(result.status.clone());
+        }
+        result
+    }
+
+    /// At most one coalesced snapshot request waits behind the shared project task host.
+    fn start_scene_refresh(&mut self) -> Option<ProjectControllerOutcome> {
+        if !self.scene.refresh_requested || self.tasks.is_pending() {
+            return None;
+        }
+        let Some(key) = self.scene_request_key() else {
+            self.scene.refresh_requested = false;
+            return None;
+        };
+        let session = self.session.as_ref().unwrap().clone();
+        let current = match session.current_explorer_snapshot() {
+            Ok(current) if current.project_id == key.project => current,
+            Ok(_) => {
+                self.scene.refresh_requested = false;
+                self.scene.error = Some("项目快照身份不一致".into());
+                return Some(scene_controller_error(
+                    ProjectSessionErrorCode::InvalidTarget,
+                    "项目快照身份不一致",
+                ));
+            }
+            Err(error) => {
+                self.scene.refresh_requested = false;
+                self.scene.error = Some(error.to_string());
+                return Some(scene_port_outcome(error));
+            }
+        };
+        // Validate against the authoritative full snapshot, never the paged Browser projection.
+        let contains = |asset: AssetId, kind: AssetKind| {
+            current.entries.iter().any(|entry| {
+                entry.key == ProjectEntryRef::Asset { id: asset }
+                    && entry.kind
+                        == ProjectEntryKind::Asset {
+                            asset_kind: kind.clone(),
+                        }
+            })
+        };
+        if self
+            .scene
+            .selected_prefab
+            .is_some_and(|prefab| !contains(prefab, AssetKind::Prefab))
+        {
+            self.scene.selected_prefab = None;
+        }
+        if !contains(key.scene, AssetKind::Scene) {
+            self.scene.refresh_requested = false;
+            self.scene.asset = None;
+            self.scene.selected_entity = None;
+            self.scene.error = Some("打开的 Scene 已不存在，请明确打开另一个 Scene".into());
+            return Some(scene_controller_error(
+                ProjectSessionErrorCode::NotFound,
+                "打开的 Scene 已不存在",
+            ));
+        }
+        let revision = cell_project::ProjectRevision::new(current.generation);
+        let previous = self.scene.snapshot.clone();
+        self.scene.refresh_requested = false;
+        self.scene.pending = Some(key);
+        let result = self.dispatch_task(
+            move || async move {
+                let result = SceneResourceSnapshot::load(
+                    session.as_ref(),
+                    key.project,
+                    key.scene,
+                    revision,
+                    SceneSnapshotLimits::default(),
+                    OperationContext::default(),
+                    previous.as_deref(),
+                )
+                .await
+                .map(Arc::new);
+                ProjectTaskEvent::SceneSnapshotLoaded { key, result }
+            },
+            "正在读取场景快照…".into(),
+        );
+        if result.error_code.is_some() {
+            self.scene.pending = None;
+            self.scene.error = Some(result.status.clone());
+        }
+        Some(result)
     }
 
     pub fn create_project(&mut self, selection: ProjectSelection) -> ProjectControllerOutcome {
@@ -635,11 +1252,22 @@ impl ProjectController {
             return outcome("资源已不存在");
         };
         let descriptor = self.editor_registry.route(&asset.kind);
+        let name = asset.display_name.clone();
+        self.scene.browser_selection = Some(id);
+        self.scene.selected_prefab = (asset.kind == AssetKind::Prefab).then_some(id);
         self.active_editor = descriptor.kind;
+        if descriptor.kind == EditorKind::Scene {
+            if self.scene.asset != Some(id) {
+                self.scene.selected_entity = None;
+            }
+            self.scene.asset = Some(id);
+        }
+        self.invalidate_scene_snapshot();
+        self.start_scene_refresh();
         outcome(format!(
             "{} {} · {}",
             if pinned { "打开" } else { "Preview" },
-            asset.display_name,
+            name,
             descriptor.title
         ))
     }
@@ -794,7 +1422,9 @@ impl ProjectController {
             ),
             ProjectExplorerAction::Refresh => self.refresh_external(),
             ProjectExplorerAction::BeginRename { key } => outcome(format!("正在重命名 {key}")),
-            ProjectExplorerAction::Select { key } => outcome(format!("已选择 {key}")),
+            ProjectExplorerAction::Select { key } => {
+                self.select_browser_asset(&browser_entry(source_id, key))
+            }
             ProjectExplorerAction::OpenPreview { key } => {
                 self.open_asset(&browser_entry(source_id, key), false)
             }
@@ -815,9 +1445,13 @@ impl ProjectController {
         label: &str,
         effects: CommandCompletionEffects,
     ) -> ProjectControllerOutcome {
+        if self.tasks.is_pending() {
+            return outcome("项目操作正在进行，请稍候");
+        }
         let Some(session) = self.session.clone() else {
             return outcome("未打开可写项目");
         };
+        self.invalidate_scene_snapshot();
         let label = label.to_owned();
         let pending_label = label.clone();
         self.dispatch_task(
@@ -929,6 +1563,8 @@ impl ProjectController {
         match session.poll_external_changes() {
             Ok(ProjectSessionExternalState::Unchanged) => {
                 self.refresh();
+                self.invalidate_scene_snapshot();
+                self.start_scene_refresh();
                 ProjectControllerOutcome {
                     status: "已从 ProjectSession 刷新项目树".into(),
                     model_changed: true,
@@ -1163,6 +1799,27 @@ impl ProjectController {
 
     fn apply_task_event(&mut self, event: ProjectTaskEvent) -> ProjectControllerOutcome {
         match event {
+            #[cfg(feature = "scene-demo")]
+            ProjectTaskEvent::SceneDemoReady { demo, projects } => {
+                let scene = demo.scene;
+                let mut result = self.apply_task_event(ProjectTaskEvent::ProjectOpened {
+                    session: demo.session,
+                    projects,
+                    label: "已保存独立三维验收工程".into(),
+                    browser_state: None,
+                });
+                if result.error_code.is_none() {
+                    let opened = self.handle(
+                        PROJECT_BROWSER_SOURCE_ID,
+                        ProjectExplorerAction::OpenPinned {
+                            key: scene.to_string(),
+                        },
+                    );
+                    result.status = opened.status;
+                    result.error_code = opened.error_code;
+                }
+                result
+            }
             ProjectTaskEvent::ProviderReady { provider, projects } => {
                 self.provider = Some(provider);
                 #[cfg(target_arch = "wasm32")]
@@ -1192,6 +1849,7 @@ impl ProjectController {
                 if let Err(message) = register_session_adapters(session.as_ref()) {
                     return self.apply_task_failure(ProjectTaskFailure::Internal(message));
                 }
+                self.reset_scene_state();
                 self.session = Some(session);
                 #[cfg(target_arch = "wasm32")]
                 {
@@ -1222,6 +1880,7 @@ impl ProjectController {
                 label,
                 effects,
             } => {
+                self.invalidate_scene_snapshot();
                 if result.status == ProjectCommandStatus::Applied {
                     if let Some(generation) = effects.clear_clipboard_generation {
                         self.clear_clipboard_if_generation(generation);
@@ -1253,10 +1912,154 @@ impl ProjectController {
             }
             ProjectTaskEvent::ExternalReloaded { changed_paths } => {
                 self.refresh();
+                self.invalidate_scene_snapshot();
                 ProjectControllerOutcome {
                     status: format!("已重新加载 {changed_paths} 个外部变化"),
                     model_changed: true,
                     ..ProjectControllerOutcome::default()
+                }
+            }
+            ProjectTaskEvent::SceneImportCompleted { project, result } => {
+                if self
+                    .session
+                    .as_ref()
+                    .is_none_or(|session| session.manifest().project_id != project)
+                {
+                    return outcome("原项目导入已结束，当前项目保持不变");
+                }
+                match result {
+                    Ok(imported) => {
+                        self.scene.browser_selection = Some(imported.prefab);
+                        self.scene.selected_prefab = Some(imported.prefab);
+                        self.apply_task_event(ProjectTaskEvent::CommandCompleted {
+                            result: imported.applied,
+                            label: "导入 GLB".into(),
+                            effects: CommandCompletionEffects::default(),
+                        })
+                    }
+                    Err(scene_editor::GlbImportError::NotApplied(result)) => {
+                        self.apply_task_event(ProjectTaskEvent::CommandCompleted {
+                            result,
+                            label: "导入 GLB".into(),
+                            effects: CommandCompletionEffects::default(),
+                        })
+                    }
+                    Err(error) => {
+                        self.invalidate_scene_snapshot();
+                        let code = match &error {
+                            scene_editor::GlbImportError::Session(error) => {
+                                ProjectControllerErrorCode::Session(error.code())
+                            }
+                            scene_editor::GlbImportError::InvalidInput(_) => {
+                                ProjectControllerErrorCode::Session(
+                                    ProjectSessionErrorCode::InvalidRequest,
+                                )
+                            }
+                            scene_editor::GlbImportError::Cleanup { .. } => {
+                                ProjectControllerErrorCode::Internal
+                            }
+                            _ => ProjectControllerErrorCode::Import,
+                        };
+                        controller_error(code, error.to_string())
+                    }
+                }
+            }
+            ProjectTaskEvent::SceneSnapshotLoaded { key, result } => {
+                if self.scene.pending == Some(key) {
+                    self.scene.pending = None;
+                }
+                if !self.scene_request_is_current(key) {
+                    return outcome(self.scene_status());
+                }
+                match result {
+                    Ok(snapshot) => {
+                        if snapshot.project != key.project || snapshot.scene_asset != key.scene {
+                            self.scene.error = Some("场景快照身份与请求不一致".into());
+                            return scene_controller_error(
+                                ProjectSessionErrorCode::InvalidTarget,
+                                "场景快照身份与请求不一致",
+                            );
+                        }
+                        let current =
+                            match self.session.as_ref().unwrap().current_explorer_snapshot() {
+                                Ok(current) => current,
+                                Err(error) => {
+                                    self.scene.error = Some(error.to_string());
+                                    return scene_port_outcome(error);
+                                }
+                            };
+                        if current.project_id != key.project
+                            || current.generation != snapshot.project_revision.value()
+                        {
+                            self.invalidate_scene_snapshot();
+                            return outcome("场景读取期间项目版本已变化，正在重新读取…");
+                        }
+                        if self
+                            .scene
+                            .selected_entity
+                            .is_some_and(|entity| !snapshot.scene.entities.contains_key(&entity))
+                        {
+                            self.scene.selected_entity = None;
+                        }
+                        self.scene.snapshot = Some(snapshot);
+                        self.scene.error = None;
+                        outcome(self.scene_status())
+                    }
+                    Err(error) => {
+                        self.scene.error = Some(error.to_string());
+                        scene_port_outcome(error)
+                    }
+                }
+            }
+            ProjectTaskEvent::SceneEditCompleted {
+                key,
+                label,
+                select_created,
+                result,
+            } => {
+                if self.scene.pending == Some(key) {
+                    self.scene.pending = None;
+                }
+                let same_project = self
+                    .session
+                    .as_ref()
+                    .is_some_and(|session| session.manifest().project_id == key.project);
+                let current = self.scene_request_is_current(key);
+                match result {
+                    Ok(Some(result)) if same_project => {
+                        // A published edit must always update the one Browser/history projection,
+                        // even if the user switched Scene or editor while application was pending.
+                        if current
+                            && select_created
+                            && let Some(entity) =
+                                scene_editor::created_scene_entity(&result, key.scene)
+                        {
+                            self.scene.selected_entity = Some(entity);
+                        }
+                        self.apply_task_event(ProjectTaskEvent::CommandCompleted {
+                            result,
+                            label,
+                            effects: CommandCompletionEffects::default(),
+                        })
+                    }
+                    Ok(Some(_)) => outcome("原项目操作已完成，当前项目保持不变"),
+                    Ok(None) => {
+                        if current {
+                            self.invalidate_scene_snapshot();
+                        }
+                        outcome(format!("{label}：没有需要提交的修改"))
+                    }
+                    Err(error) => {
+                        if current {
+                            // Even a failed provider response may follow an externally advanced
+                            // revision. Keep the old picture and re-read before allowing edits.
+                            self.invalidate_scene_snapshot();
+                            self.scene.error = Some(error.to_string());
+                            scene_port_outcome(error)
+                        } else {
+                            outcome(self.scene_status())
+                        }
+                    }
                 }
             }
             ProjectTaskEvent::Failed(failure) => self.apply_task_failure(failure),
@@ -1310,14 +2113,26 @@ impl ProjectController {
     pub fn poll_async(&mut self) -> Option<ProjectControllerOutcome> {
         self.collect_browser_state_completions();
         if let Some(event) = self.tasks.poll() {
-            return Some(match event {
+            let mut result = match event {
                 Ok(event) => self.apply_task_event(event),
                 Err(error) => {
+                    if self.scene.pending.take().is_some() {
+                        self.refresh();
+                        self.invalidate_scene_snapshot();
+                    }
                     self.apply_task_failure(ProjectTaskFailure::Internal(error.to_string()))
                 }
-            });
+            };
+            if let Some(refresh) = self.start_scene_refresh()
+                && refresh.error_code.is_some()
+            {
+                result.status = format!("{} · {}", result.status, refresh.status);
+                result.error_code = refresh.error_code;
+            }
+            return Some(result);
         }
-        self.browser_state_warnings.pop_front()
+        self.start_scene_refresh()
+            .or_else(|| self.browser_state_warnings.pop_front())
     }
 
     fn collect_browser_state_completions(&mut self) {
@@ -1475,6 +2290,17 @@ fn outcome(status: impl Into<String>) -> ProjectControllerOutcome {
         status: status.into(),
         ..ProjectControllerOutcome::default()
     }
+}
+
+fn scene_controller_error(
+    code: ProjectSessionErrorCode,
+    message: impl Into<String>,
+) -> ProjectControllerOutcome {
+    controller_error(ProjectControllerErrorCode::Session(code), message)
+}
+
+fn scene_port_outcome(error: ProjectSessionPortError) -> ProjectControllerOutcome {
+    scene_controller_error(error.code(), error.to_string())
 }
 
 fn controller_error(
@@ -1714,6 +2540,42 @@ mod tests {
         (temporary, controller)
     }
 
+    #[cfg(feature = "scene-demo")]
+    #[test]
+    fn demo_startup_adopts_saved_scene_without_replacing_an_open_project() {
+        let temporary = tempfile::tempdir().unwrap();
+        let mut controller = ProjectController::new();
+        controller.provider = Some(Arc::new(DesktopProjectStoreProvider::with_user_state_root(
+            temporary.path().join("state"),
+        )));
+        let initial = controller.create_scene_demo(ProjectCreateRequest {
+            name: "Scene acceptance".into(),
+            locator: Some(ProjectLocator::DesktopPath(
+                temporary.path().join("demo.cell"),
+            )),
+        });
+        let completed = drain_scene_tasks(&mut controller, initial);
+        assert!(completed.iter().all(|result| result.error_code.is_none()));
+        let snapshot = controller.scene_snapshot().unwrap();
+        let project = snapshot.project;
+        let scene = snapshot.scene_asset;
+        assert_eq!(snapshot.scene.roots.len(), 2);
+        assert_eq!(snapshot.projection.draws.len(), 4);
+        assert!(!snapshot.author_dirty);
+        assert_eq!(controller.current_project_id(), Some(project));
+        assert_eq!(controller.active_scene_asset(), Some(scene));
+
+        let other = temporary.path().join("other.cell");
+        controller.create_scene_demo(ProjectCreateRequest {
+            name: "must not replace".into(),
+            locator: Some(ProjectLocator::DesktopPath(other.clone())),
+        });
+        assert!(!other.exists());
+        assert!(!controller.has_pending_operation());
+        assert_eq!(controller.current_project_id(), Some(project));
+        assert_eq!(controller.active_scene_asset(), Some(scene));
+    }
+
     fn browser_state_controller(
         name: &str,
         debounce: Duration,
@@ -1752,6 +2614,7 @@ mod tests {
             active_editor: EditorKind::Scene,
             clipboard: None,
             clipboard_generation: 0,
+            scene: SceneControllerState::default(),
         };
         (temporary, project, provider, controller)
     }
@@ -2034,6 +2897,7 @@ mod tests {
             active_editor: EditorKind::Scene,
             clipboard: None,
             clipboard_generation: 0,
+            scene: SceneControllerState::default(),
         };
         controller.activate_editor("editor-blueprint");
         assert_eq!(controller.active_editor, EditorKind::Blueprint);
@@ -2434,5 +3298,605 @@ mod tests {
         );
         assert!(result.status.contains("injected controller spawn failure"));
         assert!(!controller.has_pending_operation());
+    }
+    fn drain_scene_tasks(
+        controller: &mut ProjectController,
+        initial: ProjectControllerOutcome,
+    ) -> Vec<ProjectControllerOutcome> {
+        let mut outcomes = vec![initial];
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while controller.has_pending_operation() {
+            if let Some(outcome) = controller.poll_async() {
+                outcomes.push(outcome);
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "Scene task did not settle"
+            );
+            std::thread::yield_now();
+        }
+        outcomes
+    }
+
+    fn scene_fixture(name: &str) -> (tempfile::TempDir, ProjectController, AssetId, AssetId) {
+        let (temporary, mut controller) = controller_fixture(name);
+        let first = create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Scene)
+            .parse()
+            .unwrap();
+        let second = create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Scene)
+            .parse()
+            .unwrap();
+        (temporary, controller, first, second)
+    }
+
+    fn open_scene_for_test(controller: &mut ProjectController, asset: AssetId) {
+        let initial = controller.handle(
+            PROJECT_BROWSER_SOURCE_ID,
+            ProjectExplorerAction::OpenPreview {
+                key: asset.to_string(),
+            },
+        );
+        let outcomes = drain_scene_tasks(controller, initial);
+        assert!(
+            outcomes.iter().all(|outcome| outcome.error_code.is_none()),
+            "{outcomes:?}"
+        );
+        assert_eq!(controller.active_scene_asset(), Some(asset));
+        assert!(
+            controller.scene_error().is_none(),
+            "{}",
+            controller.scene_status()
+        );
+        assert_eq!(controller.scene_snapshot().unwrap().scene_asset, asset);
+    }
+
+    fn create_scene_entity_for_test(controller: &mut ProjectController) -> SceneEntityId {
+        let initial = controller.scene_create_entity();
+        let outcomes = drain_scene_tasks(controller, initial);
+        assert!(
+            outcomes.iter().all(|outcome| outcome.error_code.is_none()),
+            "{outcomes:?}"
+        );
+        controller
+            .scene_selected_entity()
+            .expect("created entity is selected from the applied Diff")
+    }
+
+    fn scene_revision(controller: &ProjectController) -> cell_project::ProjectRevision {
+        cell_project::ProjectRevision::new(
+            controller
+                .session
+                .as_ref()
+                .unwrap()
+                .current_explorer_snapshot()
+                .unwrap()
+                .generation,
+        )
+    }
+
+    fn scene_document(
+        controller: &ProjectController,
+        asset: AssetId,
+    ) -> cell_3d::document::SceneDocument {
+        let session = controller.session.as_ref().unwrap();
+        let document = pollster::block_on(session.read_author_document(
+            cell_project::ProjectAuthorDocumentRequest {
+                project: session.manifest().project_id,
+                asset,
+                expected_project_revision: scene_revision(controller),
+                max_bytes: 16 * 1024 * 1024,
+            },
+            OperationContext::default(),
+        ))
+        .unwrap();
+        scene_editor::SceneProjectAdapter::new()
+            .decode(&document.document.bytes)
+            .unwrap()
+    }
+
+    fn gate_next_project_worker(controller: &mut ProjectController) -> Arc<std::sync::Barrier> {
+        assert!(!controller.has_pending_operation());
+        let gate = Arc::new(std::sync::Barrier::new(2));
+        let worker_gate = gate.clone();
+        controller.tasks = ProjectTaskHost::with_spawner(Arc::new(move |_, task| {
+            let gate = worker_gate.clone();
+            std::thread::spawn(move || {
+                gate.wait();
+                task();
+            });
+            Ok(())
+        }));
+        gate
+    }
+
+    #[test]
+    fn scene_identity_requires_open_and_wrong_editor_or_entity_never_mutates() {
+        let (_temporary, mut controller, first, second) = scene_fixture("SceneIdentity");
+        let original_revision = scene_revision(&controller);
+        controller.handle(
+            PROJECT_BROWSER_SOURCE_ID,
+            ProjectExplorerAction::Select {
+                key: first.to_string(),
+            },
+        );
+        assert_eq!(controller.scene.browser_selection, Some(first));
+        assert_eq!(
+            controller.active_scene_asset(),
+            None,
+            "single Browser selection does not open an editor"
+        );
+        assert!(controller.scene_create_entity().error_code.is_some());
+        assert_eq!(scene_revision(&controller), original_revision);
+        open_scene_for_test(&mut controller, first);
+        let entity = create_scene_entity_for_test(&mut controller);
+        open_scene_for_test(&mut controller, second);
+        let revision = scene_revision(&controller);
+        assert!(controller.select_scene_entity(entity).error_code.is_some());
+        assert!(
+            controller
+                .scene_set_translation_axis(0, 2.0)
+                .error_code
+                .is_some()
+        );
+        assert_eq!(scene_revision(&controller), revision);
+        assert!(scene_document(&controller, second).entities.is_empty());
+        assert!(
+            scene_document(&controller, first)
+                .entities
+                .contains_key(&entity)
+        );
+        controller.activate_editor("editor-ui");
+        assert!(!controller.scene_editor_active());
+        assert_eq!(controller.active_scene_asset(), None);
+        assert!(controller.scene_create_entity().error_code.is_some());
+        assert_eq!(scene_revision(&controller), revision);
+        let refreshed = controller.activate_editor("editor-scene");
+        drain_scene_tasks(&mut controller, refreshed);
+        assert_eq!(controller.active_scene_asset(), Some(second));
+    }
+
+    #[test]
+    fn scene_axis_edits_share_project_undo_and_saved_scene_reopens() {
+        let (temporary, mut controller, first, _) = scene_fixture("SceneUndoReopen");
+        open_scene_for_test(&mut controller, first);
+        let entity = create_scene_entity_for_test(&mut controller);
+        let initial = controller.scene_set_translation([1.0, 2.0, 3.0]);
+        let outcomes = drain_scene_tasks(&mut controller, initial);
+        assert!(
+            outcomes.iter().all(|o| o.error_code.is_none()),
+            "{outcomes:?}"
+        );
+        let initial = controller.scene_set_translation_axis(0, 9.0);
+        drain_scene_tasks(&mut controller, initial);
+        assert_eq!(
+            scene_document(&controller, first)
+                .transform(entity)
+                .unwrap()
+                .translation,
+            [9.0, 2.0, 3.0]
+        );
+        let original_history = controller
+            .session
+            .as_ref()
+            .unwrap()
+            .history_state()
+            .unwrap();
+        let original_revision = scene_revision(&controller);
+        assert!(
+            controller
+                .scene_set_translation_axis(3, 2.0)
+                .error_code
+                .is_some()
+        );
+        assert!(
+            controller
+                .scene_set_translation([f64::NAN, 0.0, 0.0])
+                .error_code
+                .is_some()
+        );
+        assert_eq!(scene_revision(&controller), original_revision);
+        assert_eq!(
+            controller
+                .session
+                .as_ref()
+                .unwrap()
+                .history_state()
+                .unwrap(),
+            original_history
+        );
+        let initial = controller.handle(PROJECT_BROWSER_SOURCE_ID, ProjectExplorerAction::Undo);
+        drain_scene_tasks(&mut controller, initial);
+        assert_eq!(
+            controller
+                .scene_snapshot()
+                .unwrap()
+                .scene
+                .transform(entity)
+                .unwrap()
+                .translation,
+            [1.0, 2.0, 3.0]
+        );
+        let initial = controller.handle(PROJECT_BROWSER_SOURCE_ID, ProjectExplorerAction::Redo);
+        drain_scene_tasks(&mut controller, initial);
+        assert_eq!(
+            controller
+                .scene_snapshot()
+                .unwrap()
+                .scene
+                .transform(entity)
+                .unwrap()
+                .translation,
+            [9.0, 2.0, 3.0]
+        );
+        let initial = controller.scene_save();
+        drain_scene_tasks(&mut controller, initial);
+        assert!(!controller.scene_snapshot().unwrap().author_dirty);
+        assert!(controller.close_project().error_code.is_none());
+        assert_eq!(controller.current_project_id(), None);
+        assert_eq!(controller.active_scene_asset(), None);
+        assert!(controller.scene_snapshot().is_none());
+        assert!(controller.scene_selected_entity().is_none());
+        let initial = controller.open_project(ProjectSelection::NativePath(
+            temporary
+                .path()
+                .join("SceneUndoReopen.cell")
+                .to_string_lossy()
+                .into_owned(),
+        ));
+        let opened = complete_task(&mut controller, initial);
+        assert!(opened.error_code.is_none(), "{}", opened.status);
+        assert!(
+            controller.active_scene_asset().is_none(),
+            "reopen does not guess a Scene"
+        );
+        open_scene_for_test(&mut controller, first);
+        assert_eq!(
+            controller
+                .scene_snapshot()
+                .unwrap()
+                .scene
+                .transform(entity)
+                .unwrap()
+                .translation,
+            [9.0, 2.0, 3.0]
+        );
+        assert!(!controller.scene_snapshot().unwrap().author_dirty);
+    }
+
+    #[test]
+    fn obsolete_scene_edit_is_cancelled_before_publication_and_busy_calls_do_not_queue() {
+        let (_temporary, mut controller, first, second) = scene_fixture("SceneCancel");
+        open_scene_for_test(&mut controller, first);
+        let revision = scene_revision(&controller);
+        let gate = gate_next_project_worker(&mut controller);
+        let pending = controller.scene_create_entity();
+        assert!(pending.error_code.is_none());
+        assert!(controller.has_pending_operation());
+        let busy = controller.scene_create_entity();
+        assert_eq!(
+            busy.error_code,
+            Some(ProjectControllerErrorCode::Session(
+                ProjectSessionErrorCode::Busy
+            ))
+        );
+        let close = controller.close_project();
+        assert_eq!(
+            close.error_code,
+            Some(ProjectControllerErrorCode::Session(
+                ProjectSessionErrorCode::Busy
+            ))
+        );
+        let changed = controller.handle(
+            PROJECT_BROWSER_SOURCE_ID,
+            ProjectExplorerAction::OpenPinned {
+                key: second.to_string(),
+            },
+        );
+        assert_eq!(controller.active_scene_asset(), Some(second));
+        gate.wait();
+        let outcomes = drain_scene_tasks(&mut controller, changed);
+        assert!(
+            outcomes.iter().all(|outcome| outcome.error_code.is_none()),
+            "{outcomes:?}"
+        );
+        assert_eq!(scene_revision(&controller), revision);
+        assert!(scene_document(&controller, first).entities.is_empty());
+        assert!(scene_document(&controller, second).entities.is_empty());
+        assert_eq!(controller.scene_snapshot().unwrap().scene_asset, second);
+        assert!(controller.scene_selected_entity().is_none());
+    }
+
+    #[test]
+    fn stale_snapshot_and_failed_snapshot_cannot_replace_the_last_successful_picture() {
+        let (_temporary, mut controller, first, second) = scene_fixture("SceneSnapshotGeneration");
+        open_scene_for_test(&mut controller, first);
+        let accepted = controller.scene.snapshot.clone().unwrap();
+        let key = controller.scene_request_key().unwrap();
+        // A later request owns the generation, even when it targets the same asset again.
+        controller.invalidate_scene_snapshot();
+        let pending_key = controller.scene_request_key().unwrap();
+        let mut wrong = (*accepted).clone();
+        wrong.scene_asset = second;
+        let stale = controller.apply_task_event(ProjectTaskEvent::SceneSnapshotLoaded {
+            key,
+            result: Ok(Arc::new(wrong)),
+        });
+        assert!(stale.error_code.is_none());
+        assert!(Arc::ptr_eq(
+            controller.scene.snapshot.as_ref().unwrap(),
+            &accepted
+        ));
+        assert!(controller.scene_error().is_some());
+        // A failure for the current request keeps the image but makes old properties read-only.
+        controller.scene.refresh_requested = false;
+        let failure = controller.apply_task_event(ProjectTaskEvent::SceneSnapshotLoaded {
+            key: pending_key,
+            result: Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::NotFound,
+                "test snapshot",
+                "missing referenced resource",
+            )),
+        });
+        assert!(failure.error_code.is_some());
+        assert!(Arc::ptr_eq(
+            controller.scene.snapshot.as_ref().unwrap(),
+            &accepted
+        ));
+        let before = scene_revision(&controller);
+        assert!(controller.scene_create_entity().error_code.is_some());
+        assert_eq!(scene_revision(&controller), before);
+        let initial = controller.scene_refresh();
+        drain_scene_tasks(&mut controller, initial);
+        assert!(controller.scene_error().is_none());
+        assert_eq!(controller.scene_snapshot().unwrap().scene_asset, first);
+    }
+
+    #[test]
+    fn snapshot_completed_at_an_older_project_revision_is_reloaded_before_editing() {
+        let (_temporary, mut controller, first, _) = scene_fixture("SceneRevision");
+        open_scene_for_test(&mut controller, first);
+        let accepted = controller.scene.snapshot.clone().unwrap();
+        let key = controller.scene_request_key().unwrap();
+        let session = controller.session.as_ref().unwrap().clone();
+        let result = pollster::block_on(session.execute_command(
+            ProjectCommand::CreateFolder {
+                parent: ProjectEntryRef::Project { id: key.project },
+                name: "Later".into(),
+            },
+            "external committed change".into(),
+        ))
+        .unwrap();
+        assert_eq!(result.status, ProjectCommandStatus::Applied);
+        let rejected = controller.apply_task_event(ProjectTaskEvent::SceneSnapshotLoaded {
+            key,
+            result: Ok(accepted.clone()),
+        });
+        assert!(controller.scene_error().is_some());
+        assert!(controller.scene.refresh_requested);
+        assert!(Arc::ptr_eq(
+            controller.scene.snapshot.as_ref().unwrap(),
+            &accepted
+        ));
+        drain_scene_tasks(&mut controller, rejected);
+        assert_eq!(
+            controller.scene_snapshot().unwrap().project_revision,
+            result.revision
+        );
+        assert!(controller.scene_error().is_none());
+    }
+
+    #[test]
+    fn already_published_edit_is_consumed_after_switch_without_selecting_in_the_wrong_scene() {
+        let (_temporary, mut controller, first, second) = scene_fixture("ScenePublished");
+        open_scene_for_test(&mut controller, first);
+        let key = controller.scene_request_key().unwrap();
+        let session = controller.session.as_ref().unwrap().clone();
+        // Hold a real applied result until after the editor has moved to another Scene.
+        let plan = pollster::block_on(scene_editor::prepare_scene_edit(
+            session.as_ref(),
+            SceneEditTarget {
+                project: key.project,
+                scene: first,
+                expected_project_revision: scene_revision(&controller),
+            },
+            SceneEditRequest::CreateEntity {
+                parent: None,
+                name: "Published".into(),
+            },
+            "Published test",
+            &mut cell_id::SystemIdGenerator,
+            OperationContext::default(),
+        ))
+        .unwrap()
+        .unwrap();
+        let result = pollster::block_on(session.apply_prepared(plan)).unwrap();
+        let entity = scene_editor::created_scene_entity(&result, first).unwrap();
+        controller.scene.asset = Some(second);
+        controller.scene.selected_entity = None;
+        controller.invalidate_scene_snapshot();
+        let output = controller.apply_task_event(ProjectTaskEvent::SceneEditCompleted {
+            key,
+            label: "Published test".into(),
+            select_created: true,
+            result: Ok(Some(result)),
+        });
+        assert!(
+            output.model_changed,
+            "published Diff must still refresh Browser and History"
+        );
+        assert!(controller.can_undo());
+        drain_scene_tasks(&mut controller, output);
+        assert_eq!(controller.active_scene_asset(), Some(second));
+        assert_eq!(controller.scene_selected_entity(), None);
+        assert!(
+            scene_document(&controller, first)
+                .entities
+                .contains_key(&entity)
+        );
+        assert!(scene_document(&controller, second).entities.is_empty());
+        let undo = controller.handle(PROJECT_BROWSER_SOURCE_ID, ProjectExplorerAction::Undo);
+        drain_scene_tasks(&mut controller, undo);
+        assert!(scene_document(&controller, first).entities.is_empty());
+        assert_eq!(controller.active_scene_asset(), Some(second));
+    }
+
+    #[test]
+    fn closing_and_switching_projects_clear_all_scene_identities_and_old_completions() {
+        let (_temporary, mut controller, first, _) = scene_fixture("SceneProjectSwitch");
+        open_scene_for_test(&mut controller, first);
+        create_scene_entity_for_test(&mut controller);
+        let old_key = controller.scene_request_key().unwrap();
+        let old_snapshot = controller.scene.snapshot.clone().unwrap();
+        let second_project = tempfile::tempdir().unwrap();
+        let opened = controller.create_project(ProjectSelection::NativePath(
+            second_project
+                .path()
+                .join("Other.cell")
+                .to_string_lossy()
+                .into_owned(),
+        ));
+        let completed = complete_task(&mut controller, opened);
+        assert!(completed.error_code.is_none(), "{}", completed.status);
+        assert_ne!(controller.current_project_id(), Some(old_key.project));
+        assert!(controller.active_scene_asset().is_none());
+        assert!(controller.scene_selected_entity().is_none());
+        assert!(controller.scene_selected_prefab().is_none());
+        assert!(controller.scene_snapshot().is_none());
+        controller.apply_task_event(ProjectTaskEvent::SceneSnapshotLoaded {
+            key: old_key,
+            result: Ok(old_snapshot),
+        });
+        assert!(controller.scene_snapshot().is_none());
+        assert!(controller.scene_error().is_none());
+    }
+    fn scene_test_glb() -> Vec<u8> {
+        let mut json = serde_json::to_vec(&serde_json::json!({
+            "asset":{"version":"2.0"}, "scene":0, "scenes":[{"nodes":[0]}],
+            "nodes":[{"mesh":0}], "meshes":[{"primitives":[{"attributes":{"POSITION":0},"material":0}]}],
+            "materials":[{"pbrMetallicRoughness":{"baseColorFactor":[0.8,0.4,0.2,1.0]}}],
+            "buffers":[{"byteLength":36}], "bufferViews":[{"buffer":0,"byteLength":36}],
+            "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}]
+        })).unwrap();
+        while json.len() % 4 != 0 {
+            json.push(b' ');
+        }
+        let bin: Vec<u8> = [0_f32, 0., 0., 1., 0., 0., 0., 1., 0.]
+            .into_iter()
+            .flat_map(f32::to_le_bytes)
+            .collect();
+        let mut bytes = Vec::new();
+        bytes.extend(b"glTF");
+        bytes.extend(2_u32.to_le_bytes());
+        bytes.extend(((12 + 8 + json.len() + 8 + bin.len()) as u32).to_le_bytes());
+        bytes.extend((json.len() as u32).to_le_bytes());
+        bytes.extend(0x4E4F534A_u32.to_le_bytes());
+        bytes.extend(json);
+        bytes.extend((bin.len() as u32).to_le_bytes());
+        bytes.extend(0x004E4942_u32.to_le_bytes());
+        bytes.extend(bin);
+        bytes
+    }
+
+    #[test]
+    fn scene_import_selects_only_its_new_prefab_and_never_implicitly_places_it() {
+        let (_temporary, mut controller, first, _) = scene_fixture("SceneImport");
+        open_scene_for_test(&mut controller, first);
+        let initial = controller.scene_import_glb(scene_test_glb(), "triangle.glb".into());
+        let outcomes = drain_scene_tasks(&mut controller, initial);
+        assert!(
+            outcomes.iter().all(|outcome| outcome.error_code.is_none()),
+            "{outcomes:?}"
+        );
+        let first_prefab = controller.scene_selected_prefab().unwrap();
+        assert_eq!(controller.active_scene_asset(), Some(first));
+        assert!(
+            controller
+                .scene_snapshot()
+                .unwrap()
+                .scene
+                .entities
+                .is_empty()
+        );
+        let initial = controller.scene_import_glb(scene_test_glb(), "triangle.glb".into());
+        let outcomes = drain_scene_tasks(&mut controller, initial);
+        assert!(
+            outcomes.iter().all(|outcome| outcome.error_code.is_none()),
+            "{outcomes:?}"
+        );
+        let second_prefab = controller.scene_selected_prefab().unwrap();
+        assert_ne!(first_prefab, second_prefab);
+        assert_eq!(controller.active_scene_asset(), Some(first));
+        assert!(
+            controller
+                .scene_snapshot()
+                .unwrap()
+                .scene
+                .entities
+                .is_empty()
+        );
+        let revision = scene_revision(&controller);
+        let history = controller
+            .session
+            .as_ref()
+            .unwrap()
+            .history_state()
+            .unwrap();
+        let invalid = controller.scene_import_glb(vec![0; 12], "invalid.glb".into());
+        let outcomes = drain_scene_tasks(&mut controller, invalid);
+        assert!(outcomes.iter().any(|outcome| outcome.error_code.is_some()));
+        assert_eq!(controller.scene_selected_prefab(), Some(second_prefab));
+        assert_eq!(scene_revision(&controller), revision);
+        assert_eq!(
+            controller
+                .session
+                .as_ref()
+                .unwrap()
+                .history_state()
+                .unwrap(),
+            history
+        );
+        let placed = controller.scene_instantiate_selected_prefab();
+        let outcomes = drain_scene_tasks(&mut controller, placed);
+        assert!(
+            outcomes.iter().all(|outcome| outcome.error_code.is_none()),
+            "{outcomes:?}"
+        );
+        let entity = controller.scene_selected_entity().unwrap();
+        let document = scene_document(&controller, first);
+        assert_eq!(
+            document.entities[&entity]
+                .prefab_source
+                .as_ref()
+                .unwrap()
+                .prefab,
+            second_prefab
+        );
+        // Selecting a Model must remove the previous Prefab intent rather than reusing it.
+        let model = controller
+            .session
+            .as_ref()
+            .unwrap()
+            .current_catalog()
+            .unwrap()
+            .assets
+            .values()
+            .find(|asset| asset.kind == AssetKind::Model)
+            .unwrap()
+            .id;
+        controller.handle(
+            PROJECT_BROWSER_SOURCE_ID,
+            ProjectExplorerAction::Select {
+                key: model.to_string(),
+            },
+        );
+        assert_eq!(controller.scene_selected_prefab(), None);
+        let revision = scene_revision(&controller);
+        assert!(
+            controller
+                .scene_instantiate_selected_prefab()
+                .error_code
+                .is_some()
+        );
+        assert_eq!(scene_revision(&controller), revision);
     }
 }

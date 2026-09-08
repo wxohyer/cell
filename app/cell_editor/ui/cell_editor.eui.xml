@@ -41,36 +41,63 @@
       <PrimarySideBar>
         <SideBarHost id="primary-side-bar" selected-key="editor-structure">
           <SideBarPage key="editor-structure" title="编辑器结构" icon-ref="cell/editor/hierarchy">
-            <Frame class="ce-side-page">
-              <VBox class="ce-side-content">
+            <TabView id="scene-structure-tabs" tab-bar="hidden" selected-key="scene" class="ce-scene-tabs">
+              <Tab key="scene" title="场景层级"><TreeView id="scene-hierarchy"/></Tab>
+              <Tab key="other" title="编辑器结构"><Frame class="ce-side-page"><VBox class="ce-side-content">
                 <Label class="ce-primary-structure-title" text="当前编辑器"/>
                 <Label class="ce-muted" bind="editor.primary-structure"/>
-              </VBox>
-            </Frame>
+              </VBox></Frame></Tab>
+            </TabView>
           </SideBarPage>
         </SideBarHost>
       </PrimarySideBar>
       <EditorArea>
         <Frame id="editor-area" class="ce-empty-editor">
-          <VBox class="ce-editor-workspace">
-            <Label class="ce-editor-caption" bind="editor.workspace-caption"/>
-            <HBox class="ce-editor-toolbar">
-              <Button class="ce-editor-action" text="Blueprint" on-click="editor-blueprint"/>
-              <Button class="ce-editor-action" text="UI" on-click="editor-ui"/>
-              <Button id="editor-scene-button" class="ce-editor-action primary" text="Scene" on-click="editor-scene"/>
-            </HBox>
-            <Label class="ce-editor-status" bind="editor.active-status"/>
-          </VBox>
+          <DockPanel>
+            <Top size="66" min-size="0"><VBox class="ce-editor-workspace">
+              <Label class="ce-editor-caption" bind="editor.workspace-caption"/>
+              <HBox class="ce-editor-toolbar">
+                <Button class="ce-editor-action" text="Blueprint" on-click="editor-blueprint"/>
+                <Button class="ce-editor-action" text="UI" on-click="editor-ui"/>
+                <Button id="editor-scene-button" class="ce-editor-action primary" text="Scene" on-click="editor-scene"/>
+              </HBox>
+            </VBox></Top>
+            <Center><TabView id="scene-editor-tabs" tab-bar="hidden" selected-key="scene" class="ce-scene-tabs">
+              <Tab key="scene" title="三维场景"><DockPanel id="scene-editor-dock">
+                <Top size="72" min-size="0"><WrapBox class="ce-scene-toolbar">
+                  <Button id="scene-import-button" class="ce-scene-action" text="导入 GLB" on-click="scene-import"/>
+                  <Button id="scene-create-button" class="ce-scene-action" text="创建实体" on-click="scene-create"/>
+                  <Button id="scene-place-button" class="ce-scene-action" text="放置 Prefab" on-click="scene-place"/>
+                  <Button class="ce-scene-action" text="适应场景" on-click="scene-fit"/>
+                  <Button class="ce-scene-action" text="刷新" on-click="scene-refresh"/>
+                  <Button id="scene-delete-button" class="ce-scene-action danger" text="删除选中" on-click="scene-delete"/>
+                  <Button id="scene-save-button" class="ce-scene-action" text="保存场景" on-click="scene-save"/>
+                </WrapBox></Top>
+                <Bottom size="38" min-size="0"><Label class="ce-scene-status" bind="scene.status"/></Bottom>
+                <Center><ImageViewport id="scene-viewport" alt="三维场景：左键旋转、右键平移、滚轮缩放"/></Center>
+              </DockPanel></Tab>
+              <Tab key="other" title="编辑器"><Label class="ce-editor-status" bind="editor.active-status"/></Tab>
+            </TabView></Center>
+          </DockPanel>
         </Frame>
       </EditorArea>
       <SecondarySideBar>
         <SideBarHost id="secondary-side-bar" selected-key="properties">
           <SideBarPage key="properties" title="属性" icon-ref="cell/editor/properties">
-            <Frame class="ce-side-page">
-              <VBox class="ce-side-content">
+            <TabView id="scene-properties-tabs" tab-bar="hidden" selected-key="other" class="ce-scene-tabs">
+              <Tab key="other" title="资源属性"><Frame class="ce-side-page"><VBox class="ce-side-content">
                 <Label class="ce-muted" bind="editor.properties-empty"/>
-              </VBox>
-            </Frame>
+              </VBox></Frame></Tab>
+              <Tab key="scene" title="场景属性"><Frame class="ce-side-page"><VBox class="ce-side-content">
+                <Label class="ce-primary-structure-title" bind="scene.selected-name"/>
+                <Label class="ce-muted" text="位置（米）"/>
+                <HBox><Label text="X"/><InputNumber id="scene-position-x" value="0" step="0.1"/></HBox>
+                <HBox><Label text="Y"/><InputNumber id="scene-position-y" value="0" step="0.1"/></HBox>
+                <HBox><Label text="Z"/><InputNumber id="scene-position-z" value="0" step="0.1"/></HBox>
+                <Label class="ce-muted" text="拖动数值后松开提交；Enter 确认输入"/>
+                <Label class="ce-muted" text="左键旋转 · 右键平移 · 滚轮缩放"/>
+              </VBox></Frame></Tab>
+            </TabView>
           </SideBarPage>
         </SideBarHost>
       </SecondarySideBar>

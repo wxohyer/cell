@@ -1,0 +1,40 @@
+{
+  "native": {
+    "app": "/private/tmp/Cell Editor D2g.app",
+    "binary_sha256": "c3efff17d1960303fbe23840dec6b308d20efabff7b4cda534ea381441d5ec67",
+    "project": "/private/tmp/CellSceneDemoD2g-1922.cell",
+    "observed": [
+      "two material cubes visible",
+      "Cube Left X -1.7 -> Cmd+A replacement -3",
+      "Cmd+Z -> -1.7 saved, blur Fit did not overwrite",
+      "Redo -> -3; Y 1.25, visible upward displacement",
+      "Save -> saved; disk author Left [-3,1.25,0], Right [1.7,0,0]",
+      "left pointer drag rotates; wheel visibly changes scale"
+    ],
+    "limits": [
+      "binary precedes later GPU failure editing guard",
+      "later user activity changed selection and unsaved Right X; live window retained",
+      "native dialog import, right-button pan, minimum window and actual UI reopen not yet verified"
+    ]
+  },
+  "native_readonly_reopen": {
+    "app": "/private/tmp/Cell Editor D2g Readonly.app",
+    "binary_sha256": "382e1530db054b9a409c244a6b3a486368727c609bfae0d75c11ab14071b1e5d",
+    "project": "/private/tmp/CellSceneDemoD2g-1922.cell",
+    "observed": [
+      "Browser root Main.scene selected then Enter opens actual scene",
+      "2 material cubes visible",
+      "Cube Left translation [-3,1.25,0]",
+      "position fields and write buttons disabled",
+      "status includes later persisted manual draft, not clean saved-only reopening",
+      "read-only window closed and process exited 0; writer retained"
+    ]
+  },
+  "browser_ui": {
+    "url": "http://127.0.0.1:8112/?cell-scene-demo=create",
+    "http_status": 200,
+    "navigation": "blocked before navigation",
+    "reason": "Browser security check unavailable: admin-enforced policy could not be verified",
+    "rendered": false
+  }
+}

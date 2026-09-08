@@ -70,6 +70,12 @@ pub struct CellEditor {
     ids: CellEditorIds,
     platform: PlatformCapabilities,
     project_controller: ProjectController,
+    scene_ui: crate::scene_ui::SceneUi,
+    preview_error: Option<String>,
+    pending_preview_status: Option<String>,
+    scene_glb_picker: crate::scene_file_picker::GlbPicker,
+    #[cfg(feature = "scene-demo")]
+    scene_demo_request: Option<cell_project::ProjectCreateRequest>,
     inspector_owner: InspectorOwner,
     commands: CellEditorCommandRegistry,
     #[cfg(not(target_arch = "wasm32"))]
@@ -178,11 +184,19 @@ impl CellEditor {
                     browser.restore(state);
                 }
             });
+        let scene_ui = crate::scene_ui::SceneUi::new(declarative.output())
+            .expect("Cell Editor Scene layout must have stable ids");
         let mut app = Self {
             declarative,
             ids,
             platform,
             project_controller,
+            scene_ui,
+            preview_error: None,
+            pending_preview_status: None,
+            scene_glb_picker: crate::scene_file_picker::GlbPicker::default(),
+            #[cfg(feature = "scene-demo")]
+            scene_demo_request: crate::scene_demo::startup_request(),
             inspector_owner: InspectorOwner::Editor,
             commands: CellEditorCommandRegistry::new(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -211,6 +225,8 @@ impl CellEditor {
         app.sync_primary_structure();
         app.refresh_inspector_binding();
         app.sync_command_states();
+        app.refresh_scene_ui();
+        app.declarative.apply_bindings();
         app
     }
 
@@ -366,6 +382,7 @@ impl CellEditor {
         self.sync_primary_structure();
         self.refresh_inspector_binding();
         self.sync_command_states();
+        self.refresh_scene_ui();
         // Completion may arrive during update with no UI actions in the frame.
         // Publish its bindings now instead of waiting for another user input.
         self.declarative.apply_bindings();
@@ -379,6 +396,77 @@ impl CellEditor {
             "editor.primary-structure".into(),
             UiValue::Text(self.project_controller.active_editor_status()),
         );
+    }
+
+    fn refresh_scene_ui(&mut self) {
+        self.scene_ui.sync(
+            &mut self.declarative,
+            &self.project_controller,
+            matches!(self.inspector_owner, InspectorOwner::Editor),
+            self.preview_error.as_deref(),
+        );
+    }
+
+    fn set_scene_preview_error(&mut self, error: Option<String>) {
+        if self.preview_error == error {
+            return;
+        }
+        self.preview_error = error;
+        self.pending_preview_status = Some(self.preview_error.as_deref().map_or_else(
+            || "场景预览已恢复".into(),
+            crate::scene_ui::preview_failure_status,
+        ));
+        // Invalidate a coordinate owner captured before this GPU completion immediately.
+        // The next frame publishes the status; queued actions are already unable to write.
+        self.refresh_scene_ui();
+        self.declarative.apply_bindings();
+    }
+
+    fn handle_scene_command(&mut self, command: &str) {
+        self.inspector_owner = InspectorOwner::Editor;
+        if matches!(
+            command,
+            "scene-create" | "scene-place" | "scene-delete" | "scene-save"
+        ) && let Some(error) = self.preview_error.as_deref()
+        {
+            self.apply_project_outcome(crate::scene_ui::status(
+                crate::scene_ui::preview_failure_status(error),
+            ));
+            return;
+        }
+        let outcome = match command {
+            "scene-fit" => {
+                self.scene_ui.fit();
+                crate::scene_ui::status("已适应场景")
+            }
+            "scene-refresh" => self.project_controller.scene_refresh(),
+            "scene-create" => self.project_controller.scene_create_entity(),
+            "scene-place" => self.project_controller.scene_instantiate_selected_prefab(),
+            "scene-delete" => self.project_controller.scene_delete_entity(),
+            "scene-save" => self.project_controller.scene_save(),
+            "scene-import" => {
+                self.import_scene_glb();
+                return;
+            }
+            _ => return,
+        };
+        self.apply_project_outcome(outcome);
+    }
+
+    fn import_scene_glb(&mut self) {
+        if !self.project_controller.can_modify_project()
+            || self.project_controller.has_pending_operation()
+        {
+            self.apply_project_outcome(crate::scene_ui::status("项目忙碌或不可写，请稍后导入"));
+            return;
+        }
+        let Some(project) = self.project_controller.current_project_id() else {
+            self.apply_project_outcome(crate::scene_ui::status("请先打开项目"));
+            return;
+        };
+        if self.scene_glb_picker.pick(project) {
+            self.apply_project_outcome(crate::scene_ui::status("选择自包含的 GLB 模型"));
+        }
     }
 
     fn refresh_inspector_binding(&mut self) {
@@ -1001,6 +1089,8 @@ impl EuiApplication for CellEditor {
 
     fn needs_continuous_redraw(&self) -> bool {
         self.project_controller.needs_background_poll()
+            || self.pending_preview_status.is_some()
+            || self.scene_glb_picker.is_pending()
     }
 
     fn native_menu_groups(&self) -> Vec<NativeMenuGroup> {
@@ -1033,8 +1123,48 @@ impl EuiApplication for CellEditor {
     }
 
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
+        self.scene_ui.begin_input(input);
+        if let Some(status) = self.pending_preview_status.take() {
+            self.apply_project_outcome(crate::scene_ui::status(status));
+        }
         if let Some(outcome) = self.project_controller.poll_async() {
             self.apply_project_outcome(outcome);
+        }
+        #[cfg(feature = "scene-demo")]
+        if self.scene_demo_request.is_some()
+            && self.project_controller.project_service_ready()
+            && !self.project_controller.has_pending_operation()
+        {
+            let request = self
+                .scene_demo_request
+                .take()
+                .expect("pending demo request");
+            let outcome = self.project_controller.create_scene_demo(request);
+            self.apply_project_outcome(outcome);
+        }
+        if let Some(result) = self.scene_glb_picker.poll() {
+            let outcome = match result {
+                Ok(Some(file))
+                    if self.project_controller.current_project_id() == Some(file.project) =>
+                {
+                    self.project_controller
+                        .scene_import_glb(file.bytes, file.source_name)
+                }
+                Ok(Some(_)) => crate::scene_ui::status("项目已改变，未导入此前选择的文件"),
+                Ok(None) => crate::scene_ui::status("已取消导入"),
+                Err(error) => crate::scene_ui::status(error),
+            };
+            self.apply_project_outcome(outcome);
+        }
+        if input.cancel_requested() || input.window_focused() == Some(false) {
+            self.refresh_scene_ui();
+        }
+        let focused = self.declarative.runtime().scene().focused_widget();
+        if input.delete_count() > 0
+            && focused
+                .is_some_and(|id| id == self.scene_ui.hierarchy || id == self.scene_ui.viewport)
+        {
+            self.handle_scene_command("scene-delete");
         }
         let browser_shortcut = if input.rename_requested() {
             Some(ProjectBrowserShortcut::Rename)
@@ -1080,6 +1210,43 @@ impl EuiApplication for CellEditor {
     fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> FrameOutput {
         let mut changed = self.declarative.capture_bindings(&frame);
         for action in &frame.actions {
+            if self
+                .scene_ui
+                .position_action(action, &self.project_controller)
+            {
+                changed = true;
+                continue;
+            }
+            if let Some(entity) = self.scene_ui.hierarchy_action(action) {
+                self.inspector_owner = InspectorOwner::Editor;
+                let result = self.project_controller.select_scene_entity(entity);
+                self.apply_project_outcome(result);
+                changed = true;
+                continue;
+            }
+            if let Some(result) = self.scene_ui.camera_action(&self.declarative, action) {
+                match result {
+                    Ok(true) => {
+                        self.inspector_owner = InspectorOwner::Editor;
+                        self.refresh_scene_ui();
+                    }
+                    Ok(false) => {}
+                    Err(error) => self.apply_project_outcome(crate::scene_ui::status(error)),
+                }
+                changed = true;
+                continue;
+            }
+            if action.kind == UiActionKind::Activated
+                && let Some(command) = self
+                    .declarative
+                    .command_for(action.source)
+                    .map(str::to_owned)
+                && command.starts_with("scene-")
+            {
+                self.handle_scene_command(&command);
+                changed = true;
+                continue;
+            }
             #[cfg(target_arch = "wasm32")]
             if action.source == self.ids.project_dialog_cancel
                 && action.kind == UiActionKind::Activated
@@ -1147,6 +1314,12 @@ impl EuiApplication for CellEditor {
                 }
             }
         }
+        if let Some(result) = self.scene_ui.finish_positions(&mut self.project_controller) {
+            self.inspector_owner = InspectorOwner::Editor;
+            self.apply_project_outcome(result);
+            changed = true;
+        }
+        changed |= self.scene_ui.reflow(&mut self.declarative, size);
         let mesh_changed = changed || frame.mesh_changed;
         let mesh = if changed {
             self.declarative.apply_bindings();
@@ -1162,6 +1335,17 @@ impl EuiApplication for CellEditor {
             WindowChromeHitTest::DragRegion
         } else {
             WindowChromeHitTest::Client
+        }
+    }
+
+    fn encode_gpu_frame(&mut self, frame: &mut eui_winit::UiGpuFrame<'_>) {
+        match self
+            .scene_ui
+            .encode(&self.declarative, &self.project_controller, frame)
+        {
+            Ok(true) => self.set_scene_preview_error(None),
+            Ok(false) => {}
+            Err(error) => self.set_scene_preview_error(Some(error)),
         }
     }
 }
@@ -1192,6 +1376,10 @@ impl CellEditorIds {
         })
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "ui/scene_tests.rs"]
+mod scene_tests;
 
 #[cfg(test)]
 mod tests {

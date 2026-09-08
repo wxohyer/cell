@@ -5,6 +5,11 @@ mod editor_registry;
 mod project_controller;
 #[cfg(not(target_arch = "wasm32"))]
 mod project_picker;
+#[cfg(feature = "scene-demo")]
+mod scene_demo;
+mod scene_file_picker;
+mod scene_preview;
+mod scene_ui;
 mod ui;
 
 use eui_winit::{PlatformCapabilities, WindowSpec, run_app};

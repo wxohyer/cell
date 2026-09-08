@@ -571,6 +571,8 @@ name = "cell_editor"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "cell_3d",
+ "cell_graphics",
  "cell_icons",
  "cell_id",
  "cell_project",
@@ -584,8 +586,10 @@ dependencies = [
  "eui_project",
  "eui_winit",
  "input",
+ "js-sys",
  "math",
  "pollster",
+ "render",
  "rfd",
  "scene_editor",
  "serde",
@@ -594,6 +598,8 @@ dependencies = [
  "ui_editor",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+ "web-sys",
+ "wgpu",
  "winit",
 ]
 
@@ -3561,6 +3567,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "wasm-bindgen-test",
 ]
 
 [[package]]

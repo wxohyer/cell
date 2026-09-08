@@ -16,7 +16,19 @@
     "bundle": "/private/tmp/Cell Editor D2h.app",
     "binary_sha256": "853111a41af3d01569bdd5d3eae1827a9d11264a91bf728696c5e91e070bb7ad",
     "project": "/private/tmp/CellSceneDemoD2h.cell",
-    "validation": "rebuilt and launched; CUA inspection rejected because macOS is locked and automatic unlock failed; no post-fix GUI drag or clean reopen verified"
+    "validation": "Passed in actual macOS window on resumed turn: root-to-import directory navigation, Model selected then different Prefab dragged, one-step undo/redo, Y=2.5, orbit, save, complete writer close and reopen, three instances and saved coordinates preserved.",
+    "saved_scene_sha256": "2ad4249c80b3128ee32600e2be77d5737d46e75bef75f101512b48d5a344285d",
+    "additional_checks": [
+      "Native Open Project dialog opened the existing temporary project",
+      "Native GLB file picker imported /Volumes/App/Cell/app/cell_editor/fixtures/two-material-cube.glb into a second independent import directory; Scene remained at three saved instances",
+      "Shrinking the actual window wrapped the toolbar and kept Save visible inside the editor"
+    ],
+    "unverified": [
+      "right-button camera pan (native drag tool only supports primary-button drag)",
+      "Web GUI",
+      "Windows GUI"
+    ],
+    "writer_window": "reopened validation window left open for inspection"
   },
   "web_gui": "not attempted; previous D2g browser navigation policy verification failure remains unresolved",
   "windows": "not run"

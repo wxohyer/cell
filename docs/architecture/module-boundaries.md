@@ -26,7 +26,8 @@
 | `editor` | 可视图状态、选择、连接校验和运行时图编译 | 平台事件循环和 GPU surface |
 | `ui_editor` | UI 作者文档、稳定 Widget ID、层级、属性、绑定和编码 | Workbench 布局、平台事件循环和 GPU surface |
 | `cell_3d` | Scene/Prefab 文档、稳定 Entity/Component/Instance ID、组件与纯校验 | 项目写入、编辑器、GPU、来源格式 SDK |
-| `scene_editor` | Scene/Prefab Project Adapter、语义发现与 Action、项目错误映射 | 第二份文档内核、ECS World、渲染图、GPU、窗口和旧 Scene 兼容 |
+| `cell_3d_tools` | 三维来源 bytes/resolver 转换、预算和身份 sidecar、逐块 Sink 输出 | 项目/Catalog/Head、原生文件系统、UI、GPU |
+| `scene_editor` | Scene/Prefab Project Adapter、语义发现与 Action、来源转换接入和项目错误映射 | 第二份文档内核、ECS World、渲染图、GPU、窗口和旧 Scene 兼容 |
 | `animation` | UI/渲染无关的曲线、补间、序列、目标绑定和按帧调度 | Widget、窗口和应用主循环所有权 |
 | `cell_perf` | 性能样本、统计摘要和报告格式 | UI、GPU、场景与应用生命周期 |
 
@@ -104,3 +105,7 @@ flowchart LR
 - Shape 根据状态绘制，不保存另一份业务真相。
 - Runtime 只执行编译后的图，不直接读取 UI 控件状态。
 - 平台事件循环负责推进输入、时间和重绘，但不拥有领域语义。
+
+三维来源接入由 `scene_editor → cell_3d_tools` 调用纯转换器，并通过
+`cell_project` 正式端口暂存/准备原子候选图；`scene_editor → cell_storage` 仅复用
+OperationContext 的预算和取消权威。工具库复用 `db` 的 BlobId 和 `cell_id` 的稳定 ID，不依赖 project，也不获得项目字节存储或原生路径能力。

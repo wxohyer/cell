@@ -1,0 +1,491 @@
+#[cfg(target_arch = "wasm32")]
+wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
+
+use std::collections::BTreeMap;
+
+use cell_3d::asset::{AssetRef, BlobSpan, DataBlock, MAX_DESCRIPTOR_BYTES};
+use cell_3d::import_record::*;
+use cell_3d::provenance::*;
+use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+use db::{BlobId, BlobReference};
+
+const ROOT_NAME: &str = "models/fixture.gltf";
+const DEPENDENCY_NAME: &str = "models/geometry.bin";
+const EMBEDDED_NAME: &str = "@embedded/image/0";
+const SIDECAR_NAME: &str = "@generated/identity.json";
+
+fn source(id: &str) -> SourceIdentity {
+    SourceIdentity {
+        project_namespace: "fixture-package".into(),
+        object: SourceObjectIdentity::Sidecar { id: id.into() },
+    }
+}
+
+struct Fixture {
+    draft: ImportRecordDraft,
+    bindings: BTreeMap<String, AssetRef>,
+    payloads: BTreeMap<String, Vec<u8>>,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        Self::with_root_name(ROOT_NAME)
+    }
+
+    fn with_root_name(root_name: &str) -> Self {
+        let root = br#"{"asset":{"version":"2.0"},"scenes":[{"name":"default"},{"name":"selected"}],"scene":0}"#.to_vec();
+        let dependency = vec![11, 13, 17, 19, 23, 29, 31, 37];
+        let snapshot_digest = source_snapshot_digest([
+            (root_name, BlobId::for_bytes(&root), root.len() as u64),
+            (
+                DEPENDENCY_NAME,
+                BlobId::for_bytes(&dependency),
+                dependency.len() as u64,
+            ),
+        ])
+        .unwrap();
+        let sidecar: Vec<_> = [
+            (format!("file/{root_name}"), "root-file"),
+            (format!("file/{DEPENDENCY_NAME}"), "dependency-file"),
+            (format!("file/{EMBEDDED_NAME}"), "embedded-file"),
+            ("generated/sidecar".into(), "sidecar-file"),
+            ("scene/0".into(), "default-scene"),
+            ("scene/1".into(), "selected-scene"),
+            ("node/0".into(), "selected-node"),
+            ("material/0".into(), "selected-material"),
+        ]
+        .into_iter()
+        .map(|(locator, id)| SourceLocator {
+            locator,
+            source: source(id),
+        })
+        .collect();
+        let entries: BTreeMap<_, _> = sidecar
+            .iter()
+            .map(|entry| (&entry.locator, &entry.source.object))
+            .collect();
+        let sidecar_bytes = serde_json::to_vec(&serde_json::json!({
+            "schema_id": "cell.gltf_sidecar", "schema_version": 1,
+            "snapshot_digest": snapshot_digest, "project_namespace": "fixture-package",
+            "entries": entries,
+        }))
+        .unwrap();
+        let middle = root.len() / 2;
+        let payloads: BTreeMap<String, Vec<u8>> = [
+            ("source/root-0".into(), root[..middle].to_vec()),
+            ("source/root-1".into(), root[middle..].to_vec()),
+            ("source/dependency".into(), dependency.clone()),
+            ("source/sidecar".into(), sidecar_bytes.clone()),
+        ]
+        .into_iter()
+        .collect();
+        let blocks: Vec<_> = payloads
+            .iter()
+            .map(|(role, bytes)| DataBlock {
+                role: role.clone(),
+                blob: BlobId::for_bytes(bytes),
+                len: bytes.len() as u64,
+            })
+            .collect();
+        let span = |role: &str| BlobSpan {
+            role: role.into(),
+            offset: 0,
+            len: payloads[role].len() as u64,
+        };
+        let sources = vec![
+            SourceFileSnapshot {
+                kind: SourceFileKind::Root,
+                source: source("root-file"),
+                name: root_name.into(),
+                digest: BlobId::for_bytes(&root),
+                len: root.len() as u64,
+                chunks: vec![span("source/root-0"), span("source/root-1")],
+            },
+            SourceFileSnapshot {
+                kind: SourceFileKind::Dependency,
+                source: source("dependency-file"),
+                name: DEPENDENCY_NAME.into(),
+                digest: BlobId::for_bytes(&dependency),
+                len: dependency.len() as u64,
+                chunks: vec![span("source/dependency")],
+            },
+            // A retained embedded view may reuse the same bytes as an input dependency.
+            SourceFileSnapshot {
+                kind: SourceFileKind::EmbeddedImage,
+                source: source("embedded-file"),
+                name: EMBEDDED_NAME.into(),
+                digest: BlobId::for_bytes(&dependency),
+                len: dependency.len() as u64,
+                chunks: vec![span("source/dependency")],
+            },
+            SourceFileSnapshot {
+                kind: SourceFileKind::Sidecar,
+                source: source("sidecar-file"),
+                name: SIDECAR_NAME.into(),
+                digest: BlobId::for_bytes(&sidecar_bytes),
+                len: sidecar_bytes.len() as u64,
+                chunks: vec![span("source/sidecar")],
+            },
+        ];
+        let mut ids = SequenceIdGenerator::new(910_000);
+        let model = AssetRef {
+            asset: ids.generate(),
+            revision: Some(ids.generate()),
+        };
+        let material = AssetRef {
+            asset: ids.generate(),
+            revision: Some(ids.generate()),
+        };
+        let bindings = BTreeMap::from([("model".into(), model), ("material".into(), material)]);
+        let objects = [
+            ("selected-scene", "model", None),
+            ("selected-node", "model", Some("stable-node")),
+            ("selected-material", "material", None),
+        ]
+        .into_iter()
+        .map(|(id, slot, local_id)| ImportedObjectDraft {
+            source: source(id),
+            target_slot: Some(slot.into()),
+            local_id: local_id.map(str::to_owned),
+            fidelity: ImportFidelity::Exact,
+            losses: vec![],
+            required_action: None,
+        })
+        .collect();
+        let statistics = ImportStatistics {
+            input_bytes: root.len() as u64 + dependency.len() as u64,
+            decoded_bytes: 0,
+            output_bytes: sources.iter().map(|s| s.len).sum(),
+            input_objects: 3,
+            output_assets: 2,
+            output_blobs: blocks.len() as u64,
+        };
+        let draft = ImportRecordDraft {
+            schema_id: "cell.import_record_draft".into(),
+            schema_version: 1,
+            recipe: ImportRecipe {
+                format: "gltf.static.v1".into(),
+                root_name: root_name.into(),
+                selected_scene: 1,
+                snapshot_digest,
+                sidecar,
+            },
+            blocks,
+            sources,
+            importer: ImporterIdentity {
+                name: "fixture.converter".into(),
+                version: "1.0".into(),
+                profile: "gltf.static.v1".into(),
+            },
+            objects,
+            warnings: vec![],
+            budget: ImportBudget::default(),
+            statistics,
+        };
+        Self {
+            draft,
+            bindings,
+            payloads,
+        }
+    }
+
+    fn record(&self) -> ImportRecord {
+        self.draft.resolve(&self.bindings).unwrap()
+    }
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn draft_and_record_round_trip_preserve_the_non_default_scene_and_pinned_baseline() {
+    let fixture = Fixture::new();
+    let encoded_draft = fixture.draft.encode().unwrap();
+    let decoded_draft = ImportRecordDraft::decode(&encoded_draft).unwrap();
+    assert_eq!(decoded_draft, fixture.draft);
+    let record = decoded_draft.resolve(&fixture.bindings).unwrap();
+    let encoded = record.encode().unwrap();
+    let reopened = ImportRecord::decode(&encoded).unwrap();
+    assert_eq!(reopened, record);
+    assert_eq!(reopened.recipe.selected_scene, 1);
+    assert_eq!(reopened.recipe.root_name, ROOT_NAME);
+    assert_eq!(reopened.source_map.mappings.len(), 3);
+    assert_eq!(reopened.report.statistics.output_assets, 2);
+    for reference in reopened.references() {
+        assert!(reference.revision.is_some());
+        assert!(
+            fixture
+                .bindings
+                .values()
+                .any(|binding| *binding == reference)
+        );
+    }
+    assert_eq!(
+        reopened.references().len(),
+        2,
+        "several local objects share one pinned model baseline"
+    );
+    let manifest: Vec<_> = reopened
+        .blocks
+        .iter()
+        .map(|block| BlobReference {
+            role: block.role.clone(),
+            blob: block.blob,
+            len: block.len,
+        })
+        .collect();
+    reopened.validate_blob_manifest(&manifest).unwrap();
+    for (role, bytes) in &fixture.payloads {
+        reopened.validate_blob(role, bytes).unwrap();
+    }
+    for retained in &reopened.sources {
+        let bytes: Vec<_> = retained
+            .chunks
+            .iter()
+            .flat_map(|span| {
+                let block = &fixture.payloads[&span.role];
+                block[span.offset as usize..(span.offset + span.len) as usize]
+                    .iter()
+                    .copied()
+            })
+            .collect();
+        assert_eq!(bytes.len() as u64, retained.len);
+        assert_eq!(BlobId::for_bytes(&bytes), retained.digest);
+    }
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn resolution_rejects_missing_unused_and_unpinned_candidate_bindings() {
+    let fixture = Fixture::new();
+    let mut missing = fixture.bindings.clone();
+    missing.remove("material");
+    assert!(fixture.draft.resolve(&missing).is_err());
+    let mut unused = fixture.bindings.clone();
+    unused.insert("unused".into(), fixture.bindings["model"]);
+    assert!(fixture.draft.resolve(&unused).is_err());
+    let mut unpinned = fixture.bindings.clone();
+    unpinned.get_mut("model").unwrap().revision = None;
+    assert!(fixture.draft.resolve(&unpinned).is_err());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn source_files_and_outcomes_must_use_the_recipe_sidecar_namespace_and_identities() {
+    let fixture = Fixture::new();
+    let mut foreign = fixture.draft.clone();
+    foreign.recipe.sidecar[0].source.project_namespace = "another-package".into();
+    assert!(foreign.resolve(&fixture.bindings).is_err());
+
+    let mut unknown = fixture.draft.clone();
+    unknown.objects[0].source = source("unregistered-object");
+    assert!(unknown.resolve(&fixture.bindings).is_err());
+
+    let mut removed = fixture.draft.clone();
+    removed
+        .recipe
+        .sidecar
+        .retain(|entry| entry.source != source("selected-node"));
+    assert!(removed.resolve(&fixture.bindings).is_err());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn a_retained_file_cannot_borrow_another_valid_sidecar_identity() {
+    let fixture = Fixture::new();
+    let mut wrong_file_identity = fixture.draft.clone();
+    wrong_file_identity.sources[0].source = source("selected-node");
+    assert!(
+        wrong_file_identity.resolve(&fixture.bindings).is_err(),
+        "membership alone does not bind a source file to its locator"
+    );
+
+    let mut renamed_locator = fixture.draft.clone();
+    renamed_locator
+        .recipe
+        .sidecar
+        .iter_mut()
+        .find(|entry| entry.source == source("root-file"))
+        .unwrap()
+        .locator = "file/models/other.gltf".into();
+    assert!(renamed_locator.resolve(&fixture.bindings).is_err());
+
+    let mut wrong_sidecar = fixture.draft.clone();
+    wrong_sidecar
+        .sources
+        .iter_mut()
+        .find(|file| file.kind == SourceFileKind::Sidecar)
+        .unwrap()
+        .source = source("selected-material");
+    assert!(wrong_sidecar.resolve(&fixture.bindings).is_err());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn source_snapshot_and_dependency_manifests_cannot_disagree() {
+    let fixture = Fixture::new();
+    let mut digest = fixture.draft.clone();
+    digest.sources[0].digest = BlobId::for_bytes(b"other root");
+    assert!(
+        digest.resolve(&fixture.bindings).is_err(),
+        "resolving dependencies from altered source metadata must still reject the old recipe fingerprint"
+    );
+
+    let mut recipe = fixture.draft.clone();
+    recipe.recipe.snapshot_digest = BlobId::for_bytes(b"another source manifest");
+    assert!(recipe.resolve(&fixture.bindings).is_err());
+
+    let mut manifest = fixture.record();
+    manifest.report.dependencies[0].digest = BlobId::for_bytes(b"another dependency");
+    assert!(manifest.validate().is_err());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn derived_sources_do_not_inflate_inputs_but_all_retained_bytes_obey_output_statistics() {
+    let fixture = Fixture::new();
+    let record = fixture.record();
+    assert_eq!(record.report.dependencies.len(), 2);
+    let input = record
+        .sources
+        .iter()
+        .filter(|file| matches!(file.kind, SourceFileKind::Root | SourceFileKind::Dependency))
+        .map(|file| file.len)
+        .sum::<u64>();
+    let retained = record.sources.iter().map(|file| file.len).sum::<u64>();
+    assert_eq!(record.report.statistics.input_bytes, input);
+    assert_eq!(record.report.statistics.output_bytes, retained);
+    assert!(retained > input);
+
+    let mut bad_input = fixture.draft.clone();
+    bad_input.statistics.input_bytes = retained;
+    assert!(bad_input.resolve(&fixture.bindings).is_err());
+    let mut bad_output = fixture.draft.clone();
+    let unique_bytes = record.blocks.iter().map(|block| block.len).sum();
+    bad_output.statistics.output_bytes = unique_bytes;
+    bad_output.budget.max_output_bytes = unique_bytes;
+    assert!(bad_output.resolve(&fixture.bindings).is_err());
+    let mut no_blocks = fixture.draft.clone();
+    no_blocks.statistics.output_blobs = 0;
+    no_blocks.budget.max_output_blobs = 0;
+    assert!(no_blocks.resolve(&fixture.bindings).is_err());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn chunk_spans_block_manifests_and_payload_digests_are_verified() {
+    let fixture = Fixture::new();
+    let mut truncated_source = fixture.draft.clone();
+    truncated_source.sources[0].chunks.pop();
+    assert!(truncated_source.resolve(&fixture.bindings).is_err());
+    let mut overflowing_span = fixture.draft.clone();
+    overflowing_span.sources[0].chunks[0].offset = u64::MAX;
+    assert!(overflowing_span.resolve(&fixture.bindings).is_err());
+    let record = fixture.record();
+    let mut manifest: Vec<_> = record
+        .blocks
+        .iter()
+        .map(|block| BlobReference {
+            role: block.role.clone(),
+            blob: block.blob,
+            len: block.len,
+        })
+        .collect();
+    manifest.pop();
+    assert!(record.validate_blob_manifest(&manifest).is_err());
+    let mut damaged = fixture.payloads["source/dependency"].clone();
+    damaged[0] ^= 1;
+    assert!(record.validate_blob("source/dependency", &damaged).is_err());
+    assert!(record.validate_blob("not-a-role", &damaged).is_err());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn one_asset_cannot_mix_baseline_revisions_across_local_mappings() {
+    let fixture = Fixture::new();
+    let mut record = fixture.record();
+    let mut ids = SequenceIdGenerator::new(920_000);
+    let other_revision = ids.generate();
+    let node = source("selected-node");
+    record
+        .source_map
+        .mappings
+        .iter_mut()
+        .find(|mapping| mapping.source == node)
+        .unwrap()
+        .target
+        .baseline_revision = Some(other_revision);
+    record
+        .report
+        .outcomes
+        .iter_mut()
+        .find(|outcome| outcome.source == node)
+        .unwrap()
+        .target
+        .as_mut()
+        .unwrap()
+        .baseline_revision = Some(other_revision);
+    assert!(record.validate().is_err());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn snapshot_fingerprint_is_order_independent_and_rejects_duplicate_paths() {
+    let first = ("models/a.gltf", BlobId::for_bytes(b"a"), 1);
+    let second = ("models/b.bin", BlobId::for_bytes(b"b"), 1);
+    assert_eq!(
+        source_snapshot_digest([first, second]).unwrap(),
+        source_snapshot_digest([second, first]).unwrap()
+    );
+    assert!(source_snapshot_digest([first, first]).is_err());
+    assert_ne!(
+        source_snapshot_digest([first]).unwrap(),
+        source_snapshot_digest([second]).unwrap()
+    );
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn maximum_source_path_and_its_file_locator_survive_record_encoding() {
+    let root_name = format!(
+        "{}/{}.gltf",
+        vec!["a".repeat(200); 5].join("/"),
+        "r".repeat(14)
+    );
+    assert_eq!(root_name.len(), 1024);
+    let fixture = Fixture::with_root_name(&root_name);
+    let record = fixture.record();
+    assert!(
+        record
+            .recipe
+            .sidecar
+            .iter()
+            .any(|entry| entry.locator.len() == 1029)
+    );
+    let reopened = ImportRecord::decode(&record.encode().unwrap()).unwrap();
+    assert_eq!(reopened.recipe.root_name, root_name);
+    assert_eq!(reopened.recipe.selected_scene, 1);
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn selected_scene_must_exist_in_the_exact_snapshot_sidecar() {
+    let fixture = Fixture::new();
+    let mut unavailable = fixture.draft.clone();
+    unavailable.recipe.selected_scene = 99;
+    assert!(unavailable.resolve(&fixture.bindings).is_err());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn wire_records_reject_unknown_fields_schemas_and_oversized_descriptors() {
+    let fixture = Fixture::new();
+    let mut value = serde_json::to_value(fixture.record()).unwrap();
+    value["recipe"]["unrecognized_option"] = serde_json::json!(true);
+    assert!(ImportRecord::decode(&serde_json::to_vec(&value).unwrap()).is_err());
+    let mut schema = fixture.draft.clone();
+    schema.schema_version += 1;
+    assert!(schema.encode().is_err());
+    assert!(ImportRecordDraft::decode(&serde_json::to_vec(&schema).unwrap()).is_err());
+    let oversized = vec![b' '; MAX_DESCRIPTOR_BYTES + 1];
+    assert!(ImportRecord::decode(&oversized).is_err());
+    assert!(ImportRecordDraft::decode(&oversized).is_err());
+}

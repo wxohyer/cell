@@ -15,10 +15,11 @@ Revision、事务与恢复边界执行；本 crate 不提供第二个项目写�
 `provenance` 提供 SourceMap/ImportReport 和有界记录编解码。正式字段、坐标、字节布局
 和预算见[静态资源格式 v1](docs/asset-format-v1.md)。
 
-来源导入、动画、实例运行、渲染和特效尚未实现；设计与实际进度分别见
+`import_record` 提供 [来源记录 v1](docs/import-record-v1.md) 及候选绑定解析。
+来源转换由 [cell_3d_tools](../three_d_tools/README.md) 实现；动画、实例运行、渲染和特效
+尚未实现。设计与实际进度分别见
 [三维资源设计](../docs/architecture/three-d-asset-system.md)和
 [实施记录](../docs/development/three-d-implementation-progress.md)。
-来源转换工具将在首次提供可用导入功能时建立，不创建空壳 importer。
 
 ## 验证
 

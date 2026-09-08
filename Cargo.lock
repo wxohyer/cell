@@ -480,6 +480,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "cell_3d_tools"
+version = "0.1.0"
+dependencies = [
+ "cell_3d",
+ "cell_id",
+ "data-url",
+ "db",
+ "gltf",
+ "image",
+ "pollster",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.20",
+ "wasm-bindgen-test",
+]
+
+[[package]]
 name = "cell_blueprint"
 version = "0.1.0"
 dependencies = [
@@ -3520,6 +3537,7 @@ name = "scene_editor"
 version = "0.1.0"
 dependencies = [
  "cell_3d",
+ "cell_3d_tools",
  "cell_id",
  "cell_permission",
  "cell_project",
@@ -3530,6 +3548,7 @@ dependencies = [
  "pollster",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

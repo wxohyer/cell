@@ -1,0 +1,75 @@
+   Compiling cell_3d_tools v0.1.0 (/Volumes/App/Cell/three_d_tools)
+   Compiling scene_editor v0.1.0 (/Volumes/App/Cell/scene_editor)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 44.06s
+     Running unittests src/lib.rs (target/debug/deps/cell_3d_tools-6e8b09d09d9e197b)
+
+running 10 tests
+test transform::tests::shear_cannot_hide_behind_a_large_translation_or_another_scale ... ok
+test transform::tests::column_major_rotation_and_nonuniform_scale_are_preserved ... ok
+test transform::tests::perspective_and_zero_scale_are_rejected ... ok
+test transform::tests::extreme_finite_scales_do_not_overflow_or_underflow_the_norm ... ok
+test transform::tests::names_clean_controls_and_apply_a_nonempty_bounded_fallback ... ok
+test transform::tests::matrix_and_any_explicit_trs_field_are_mutually_exclusive ... ok
+test transform::tests::oblique_half_turn_with_negative_scale_preserves_rotation ... ok
+test transform::tests::trs_retains_original_f64_components ... ok
+test transform::tests::absent_trs_uses_identity_but_malformed_values_are_rejected ... ok
+test transform::tests::half_turns_and_all_scale_sign_combinations_reconstruct ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/material_import.rs (target/debug/deps/material_import-2d661cbf4053b11c)
+
+running 6 tests
+test absent_uv_set_is_rejected_before_any_output ... ok
+test pixel_budget_is_checked_before_decode_output ... ok
+test mismatched_mime_and_high_precision_image_are_rejected ... ok
+test unlit_uses_base_color_and_ignores_lighting_inputs_per_gltf_semantics ... ok
+test optional_extension_loss_is_explicit_and_required_extension_fails ... ok
+test pbr_texture_semantics_precision_sampler_uv_and_pixels_survive ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/static_import.rs (target/debug/deps/static_import-ae1d6332715f96fb)
+
+running 18 tests
+test image_source_one_of_and_buffer_view_mime_are_checked_before_library_access ... ok
+test malformed_glb_headers_chunks_and_declared_lengths_are_rejected ... ok
+test cancellation_before_work_or_after_dependency_read_never_publishes_a_draft ... ok
+test buffer_views_and_accessor_ranges_must_fit_the_supplied_bytes ... ok
+test out_of_range_triangle_indices_and_nonfinite_positions_are_rejected ... ok
+test aliased_unused_sparse_accessors_consume_cumulative_validation_budget ... ok
+test out_of_range_position_is_rejected_before_third_party_validation_hook ... ok
+test cumulative_input_includes_external_bytes_and_enforces_resolver_admission ... ok
+test exact_snapshot_sidecar_reuses_all_source_and_local_identities ... ok
+test sparse_indices_must_be_strictly_increasing_and_in_range ... ok
+test changed_external_bytes_conflict_with_sidecar_before_any_sink_write ... ok
+test decoded_and_output_budgets_stop_conversion_at_the_declared_limit ... ok
+test wider_than_u32_references_and_enums_cannot_wrap_to_another_object ... ok
+test two_nodes_share_one_converted_mesh_and_keep_f64_author_translation ... ok
+test tiny_glb_converts_to_valid_canonical_triangle_and_retains_exact_source ... ok
+test external_source_chunks_and_sidecar_reassemble_without_changing_bytes ... ok
+test shared_png_is_decoded_once_and_keeps_rgba_pixel_order ... ok
+test unsafe_dependency_uris_are_rejected_without_calling_the_resolver ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/lib.rs (target/debug/deps/scene_editor-c3e8cd03d51853c9)
+
+running 4 tests
+test prefab::tests::document_error_mapping_preserves_project_error_codes ... ok
+test project_adapter::contract_tests::inconsistent_parent_and_component_links_fail_without_mutation ... ok
+test project_adapter::contract_tests::targets_bind_document_and_full_component_owner_path ... ok
+test project_adapter::contract_tests::order_material_and_colliding_custom_names_are_observable ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/static_gltf_import.rs (target/debug/deps/static_gltf_import-61ff85138fb864a8)
+
+running 4 tests
+test failed_conversion_and_cancelled_work_leave_project_and_run_capacity_unchanged ... ok
+test dropped_prepare_after_a_staged_block_can_be_cancelled_without_exhausting_runs ... ok
+test maximum_source_path_prepares_with_bounded_display_labels_and_full_recipe ... ok
+test conversion_publishes_atomic_resources_and_pinned_sources_undo_redo_reopen ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.74s
+

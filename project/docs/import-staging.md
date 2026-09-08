@@ -81,9 +81,24 @@ Desktop 入口核对只读、写租约和外改，成功发布确认本次实际
 遇到已有辅助角色时明确拒绝，保留原版本与草稿，避免另存为单正文版本时丢失几何或纹理。
 普通文件导入/外改/正文保存还调用 `validate_content_only_commit(kind, bytes)`；
 默认沿用领域提交校验，带辅助块的领域必须拒绝不能独立发布的描述，并校验正文与种类一致。
-新 `.cellmodel/.cellmaterial/.celltexture` 扩展在缺少领域 Adapter 时拒绝进入目录。
-[Model/Material/Texture v1](../../three_d/docs/asset-format-v1.md)已定义；完整多块更新与
-来源映射的实际导入发布随后实现。
+新 `.cellmodel/.cellmaterial/.celltexture/.cellimport` 扩展在缺少领域 Adapter 时拒绝进入目录。
+[Model/Material/Texture v1](../../three_d/docs/asset-format-v1.md)与
+[来源记录](../../three_d/docs/import-record-v1.md)通过 scene_editor 接入；完整多块更新仍待实现。
 
 Prepared command 的准备仍不写持久状态；显式暂存与发布日志的写入是单独阶段。
 大块数据不得再进入 `ProjectWorkingCopy` 或每份 `ProjectChangeSet` 的 Vec。
+
+## 已发布资源读取
+
+`ProjectSessionQueryPort::read_resource_blob` 接受 project、asset、exact revision、role、
+max_bytes 和可选 expected_project_revision。共享资源快照对每次读取传相同 ProjectRevision，
+拒绝混入不同 generation。返回核对后的身份、BlobId 与单块 bytes。
+
+读取先从活动会话策略授权 asset.view，检查活动身份、完整版本归属与 role；
+再在读取前检查 metadata/长度/预算，读取后检查长度/摘要/取消，并前后复核已确认 Head。
+不打开第二个 Catalog，不创建 WorkingCopy、历史或磁盘写入。只读会话支持相同读取；
+过期只读会话也拒绝继续拼接资源。Remote 未提供可信读取协议时返回 Unsupported。
+
+Web 在 await 期间借用同一 Session，future 被丢弃时归还 busy slot。当前 API 读取一个
+完整有界块；IndexedDB 浏览器侧单值的内部取得/分配仍先于 Rust bytes 复制预算检查，
+不声称完整浏览器存储层是零拷贝或任意大文件流式读取。

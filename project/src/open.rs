@@ -35,6 +35,38 @@ pub struct DesktopProjectSession {
 }
 
 impl ProjectSessionQueryPort for DesktopProjectSession {
+    fn read_resource_blob(
+        &self,
+        request: crate::ProjectResourceBlobRequest,
+        context: cell_storage::OperationContext,
+    ) -> ProjectSessionFuture<'_, crate::ProjectResourceBlob> {
+        Box::pin(async move {
+            let resource = self
+                .resource
+                .as_ref()
+                .ok_or_else(|| {
+                    ProjectSessionPortError::new(
+                        ProjectSessionErrorCode::Unsupported,
+                        "read resource blob",
+                        "unmanaged project has no resource session",
+                    )
+                })?
+                .try_lock()
+                .map_err(|error| match error {
+                    std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
+                        ProjectSessionErrorCode::Busy,
+                        "read resource blob",
+                        "another project operation owns the resource session",
+                    ),
+                    std::sync::TryLockError::Poisoned(_) => desktop_port_error(
+                        "read resource blob",
+                        DesktopProjectCommandError::Poisoned,
+                    ),
+                })?;
+            pollster::block_on(resource.read_resource_blob(&self.principal, &request, &context))
+        })
+    }
+
     fn query_domain(
         &self,
         request: crate::ProjectDomainQuery,

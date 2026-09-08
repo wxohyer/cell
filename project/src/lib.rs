@@ -31,6 +31,7 @@ pub mod publication;
 mod registry;
 mod remote_http;
 mod resource_operation;
+mod resource_read;
 pub mod retention;
 mod revision;
 mod session;
@@ -104,6 +105,7 @@ pub use resource_operation::{
     ProjectResourceOperation, ProjectResourceOperationError, ProjectResourceState,
     ProjectResourceTombstone, ProjectWorkingCopy,
 };
+pub use resource_read::{ProjectResourceBlob, ProjectResourceBlobRequest};
 pub use revision::{ProjectRevision, ProjectRevisionError};
 pub use session::{ProjectAccessMode, ProjectSessionCore};
 pub use session_port::{

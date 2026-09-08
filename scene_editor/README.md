@@ -5,7 +5,9 @@
 [`cell_3d::document`](../three_d/README.md) 提供；调用方直接依赖新内核，本包不重导出旧路径。
 `SceneProjectAdapter` 将 Scene 接入 ProjectSession。
 `ThreeDResourceAdapter` 将 [Model/Material/Texture v1](../three_d/docs/asset-format-v1.md)
-接入候选资源图，校验分块与具名引用；尚未注册到应用或提供来源解码器、资源编辑 Action。
+接入候选资源图，校验分块与具名引用。`ImportRecordAdapter` 留存来源与固定 baseline；
+`StaticGltfImport` 将 [静态来源转换](../three_d_tools/docs/static-gltf.md) 接入正式暂存和准备端口。
+应用注册、Prefab 生成和视口仍在后续增量；资源编辑 Action 尚未提供。
 独立 `PrefabProjectAdapter` 支持[单根 Prefab Definition](../docs/architecture/prefab-definition.md)，
 与 Scene 共享实体/组件操作内核，格式、语义路径和领域注册独立。
 

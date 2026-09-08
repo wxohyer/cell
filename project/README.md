@@ -17,6 +17,8 @@ Session State / Content 联合发布和恢复，以及可注入的 HTTP Remote G
 Session 与 Desktop/Web 正式端口提供分块暂存、候选图准备和一次性发布；领域 Adapter
 负责规范正文与块布局，项目层统一分配身份、核对权限和依赖，并最后推进一次 Head。
 Remote 在可信上传协议接通前明确返回 Unsupported。
+`ProjectSessionQueryPort::read_resource_blob` 从活动会话按资产、确切版本和 role 读取不可变块，
+先授权并验证版本归属、Head、预算、长度和摘要；只读会话可用，不创建工作副本。
 
 ## 当前入口
 

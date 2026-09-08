@@ -1,0 +1,358 @@
+#[cfg(target_arch = "wasm32")]
+wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
+
+use cell_3d::asset::*;
+use cell_3d_tools::*;
+use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+use db::{AssetId, BlobId};
+use image::ImageEncoder;
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, sync::Arc};
+
+#[derive(Default)]
+struct Resolver {
+    files: BTreeMap<String, Arc<[u8]>>,
+}
+impl SourceResolver for Resolver {
+    fn resolve<'a>(&'a mut self, request: &'a DependencyRequest) -> ImportFuture<'a, Arc<[u8]>> {
+        Box::pin(async move {
+            self.files
+                .get(&request.path)
+                .cloned()
+                .ok_or_else(|| ImportError::Resolver(request.path.clone()))
+        })
+    }
+}
+#[derive(Default)]
+struct Sink {
+    blobs: BTreeMap<BlobId, Vec<u8>>,
+    max_chunk: usize,
+}
+impl BlobSink for Sink {
+    fn emit<'a>(&'a mut self, bytes: &'a [u8]) -> ImportFuture<'a, BlobId> {
+        Box::pin(async move {
+            let id = BlobId::for_bytes(bytes);
+            self.max_chunk = self.max_chunk.max(bytes.len());
+            self.blobs.insert(id, bytes.to_vec());
+            Ok(id)
+        })
+    }
+}
+fn fixture() -> (Value, Resolver) {
+    let mut bin = Vec::new();
+    for value in [0f32, 0., 0., 1., 0., 0., 0., 1., 0.] {
+        bin.extend_from_slice(&value.to_le_bytes());
+    }
+    for value in [0u16, 0, 65535, 0, 0, 65535] {
+        bin.extend_from_slice(&value.to_le_bytes());
+    }
+    bin.extend_from_slice(&[255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255]);
+    for value in [0u16, 1, 2] {
+        bin.extend_from_slice(&value.to_le_bytes());
+    }
+    let mut png = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut png)
+        .write_image(&[128, 64, 32, 127], 1, 1, image::ExtendedColorType::Rgba8)
+        .unwrap();
+    let raw = json!({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
+        "buffers":[{"uri":"mesh.bin","byteLength":bin.len()}],
+        "bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":12},{"buffer":0,"byteOffset":48,"byteLength":12},{"buffer":0,"byteOffset":60,"byteLength":6}],
+        "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},
+            {"bufferView":1,"componentType":5123,"normalized":true,"count":3,"type":"VEC2"},
+            {"bufferView":2,"componentType":5121,"normalized":true,"count":3,"type":"VEC4"},
+            {"bufferView":3,"componentType":5123,"count":3,"type":"SCALAR"}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0,"TEXCOORD_0":1,"TEXCOORD_1":1,"COLOR_0":2},"indices":3,"material":0}]}],
+        "images":[{"uri":"pixel.png","name":"Pixel"}],
+        "samplers":[{"wrapS":33071,"wrapT":33648,"minFilter":9986,"magFilter":9728},{"wrapS":10497,"wrapT":10497,"minFilter":9729,"magFilter":9729}],
+        "textures":[{"source":0,"sampler":0},{"source":0,"sampler":1}],
+        "extensionsUsed":["KHR_texture_transform"],
+        "materials":[{"name":"Paint","pbrMetallicRoughness":{"baseColorFactor":[0.123456789012345,0.5,1,0.75],"metallicFactor":0.6,"roughnessFactor":0.3,
+            "baseColorTexture":{"index":0,"extensions":{"KHR_texture_transform":{"offset":[0.123456789012345,0.2],"scale":[2,3],"rotation":0.3,"texCoord":1}}},
+            "metallicRoughnessTexture":{"index":1}},"normalTexture":{"index":1,"scale":0.75,"extensions":{"KHR_texture_transform":{"offset":[0.25,0.5],"texCoord":1}}},
+            "occlusionTexture":{"index":1,"strength":0.4},"emissiveTexture":{"index":1},"emissiveFactor":[0.1,0.2,0.3],"alphaMode":"MASK","alphaCutoff":0.25,"doubleSided":true}]});
+    (
+        raw,
+        Resolver {
+            files: BTreeMap::from([
+                ("mesh.bin".into(), Arc::from(bin)),
+                ("pixel.png".into(), Arc::from(png)),
+            ]),
+        },
+    )
+}
+fn import(
+    raw: &Value,
+    resolver: &mut Resolver,
+    limits: ImportLimits,
+) -> (ImportResult<ImportDraft>, Sink) {
+    let bytes = serde_json::to_vec(raw).unwrap();
+    let mut sink = Sink::default();
+    let mut options = ImportOptions::new("material-tests", "model.gltf");
+    options.limits = limits;
+    let result = pollster::block_on(import_static_gltf(
+        &bytes,
+        &options,
+        resolver,
+        &mut sink,
+        &mut SequenceIdGenerator::new(3100),
+        &ImportControl::default(),
+    ));
+    (result, sink)
+}
+fn stream_bytes(stream: &TypedStream, blocks: &[DataBlock], sink: &Sink) -> Vec<u8> {
+    stream
+        .chunks
+        .iter()
+        .flat_map(|chunk| {
+            let block = blocks
+                .iter()
+                .find(|block| block.role == chunk.role)
+                .unwrap();
+            sink.blobs[&block.blob][chunk.offset as usize..(chunk.offset + chunk.len) as usize]
+                .to_vec()
+        })
+        .collect()
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn pbr_texture_semantics_precision_sampler_uv_and_pixels_survive() {
+    let (raw, mut resolver) = fixture();
+    let (result, sink) = import(
+        &raw,
+        &mut resolver,
+        ImportLimits {
+            block_bytes: 32,
+            ..Default::default()
+        },
+    );
+    let draft = result.unwrap();
+    assert_eq!(draft.assets.len(), 3);
+    assert!(sink.max_chunk <= 32);
+    let material_asset = draft
+        .assets
+        .iter()
+        .find(|asset| matches!(asset.document.data, ResourceDraftData::Material(_)))
+        .unwrap();
+    let ResourceDraftData::Material(material) = &material_asset.document.data else {
+        unreachable!()
+    };
+    let MaterialModel::Pbr {
+        base_color,
+        metallic,
+        roughness,
+        normal_scale,
+        occlusion_strength,
+        ..
+    } = material.model
+    else {
+        unreachable!()
+    };
+    assert_eq!(base_color[0], 0.123456789012345);
+    assert_eq!(
+        (metallic, roughness, normal_scale, occlusion_strength),
+        (0.6, 0.3, 0.75, 0.4)
+    );
+    assert!(material.double_sided);
+    assert_eq!(material.alpha, AlphaMode::Mask { cutoff: 0.25 });
+    assert_eq!(material.textures.len(), 5);
+    assert_eq!(
+        material_asset
+            .bindings
+            .values()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        1
+    );
+    let base = &material.textures[0];
+    assert_eq!(base.usage, TextureUsage::BaseColor);
+    assert_eq!(base.color_space, ColorSpace::Srgb);
+    assert_eq!(base.channels, TextureChannels::Rgba);
+    assert_eq!(base.uv_set, 1);
+    assert_eq!(base.transform.offset, [0.123456789012345, 0.2]);
+    assert_eq!(base.transform.scale, [2., 3.]);
+    assert_eq!(base.transform.rotation, 0.3);
+    assert_eq!(
+        base.sampler,
+        Sampler {
+            wrap_u: WrapMode::ClampToEdge,
+            wrap_v: WrapMode::MirroredRepeat,
+            min: FilterMode::Nearest,
+            mag: FilterMode::Nearest,
+            mip: Some(FilterMode::Linear)
+        }
+    );
+    let normal = material
+        .textures
+        .iter()
+        .find(|binding| binding.usage == TextureUsage::Normal)
+        .unwrap();
+    assert_eq!(normal.uv_set, 1);
+    assert_eq!(normal.transform.offset, [0.25, 0.5]);
+    assert_eq!(normal.channels, TextureChannels::NormalRgbPositiveY);
+    let texture = draft
+        .assets
+        .iter()
+        .find_map(|asset| {
+            if let ResourceDraftData::Texture(texture) = &asset.document.data {
+                Some(texture)
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    assert_eq!(texture.origin, PixelOrigin::TopLeft);
+    assert_eq!((texture.mips[0].width, texture.mips[0].height), (1, 1));
+    assert_eq!(sink.blobs[&texture.blocks[0].blob], [128, 64, 32, 127]);
+    let model = draft
+        .assets
+        .iter()
+        .find_map(|asset| {
+            if let ResourceDraftData::Model(model) = &asset.document.data {
+                Some(model)
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    let primitive = &model.meshes[0].primitives[0];
+    let colors = stream_bytes(primitive.colors.as_ref().unwrap(), &model.blocks, &sink);
+    let colors: Vec<_> = colors
+        .chunks_exact(4)
+        .map(|v| f32::from_le_bytes(v.try_into().unwrap()))
+        .collect();
+    assert_eq!(colors, vec![1., 0., 0., 1., 0., 1., 0., 1., 0., 0., 1., 1.]);
+    let uv = stream_bytes(&primitive.texcoords[0], &model.blocks, &sink);
+    let uv: Vec<_> = uv
+        .chunks_exact(4)
+        .map(|v| f32::from_le_bytes(v.try_into().unwrap()))
+        .collect();
+    assert_eq!(uv, vec![0., 0., 1., 0., 0., 1.]);
+    let mut ids = SequenceIdGenerator::new(99000);
+    let targets: BTreeMap<_, _> = draft
+        .assets
+        .iter()
+        .map(|asset| {
+            (
+                asset.key.clone(),
+                AssetRef {
+                    asset: ids.generate::<AssetId>(),
+                    revision: None,
+                },
+            )
+        })
+        .collect();
+    for asset in &draft.assets {
+        let bindings = asset
+            .bindings
+            .iter()
+            .map(|(slot, key)| (slot.clone(), targets[key]))
+            .collect();
+        let document = asset.document.resolve(&bindings).unwrap();
+        for block in document.blobs() {
+            document
+                .validate_blob(&block.role, &sink.blobs[&block.blob])
+                .unwrap();
+        }
+    }
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn unlit_uses_base_color_and_ignores_lighting_inputs_per_gltf_semantics() {
+    let (mut raw, mut resolver) = fixture();
+    raw["extensionsUsed"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("KHR_materials_unlit"));
+    raw["materials"][0]["extensions"] = json!({"KHR_materials_unlit":{}});
+    let (result, _) = import(&raw, &mut resolver, ImportLimits::default());
+    let draft = result.unwrap();
+    let material = draft
+        .assets
+        .iter()
+        .find_map(|asset| {
+            if let ResourceDraftData::Material(material) = &asset.document.data {
+                Some(material)
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    assert!(matches!(material.model, MaterialModel::Unlit { .. }));
+    assert_eq!(material.textures.len(), 1);
+    assert_eq!(material.textures[0].usage, TextureUsage::BaseColor);
+}
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn absent_uv_set_is_rejected_before_any_output() {
+    let (mut raw, mut resolver) = fixture();
+    raw["meshes"][0]["primitives"][0]["attributes"]
+        .as_object_mut()
+        .unwrap()
+        .remove("TEXCOORD_1");
+    let (result, sink) = import(&raw, &mut resolver, ImportLimits::default());
+    assert!(matches!(result, Err(ImportError::Invalid(_))));
+    assert!(sink.blobs.is_empty());
+}
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn mismatched_mime_and_high_precision_image_are_rejected() {
+    let (mut raw, mut resolver) = fixture();
+    raw["images"][0]["mimeType"] = json!("image/jpeg");
+    let (result, sink) = import(&raw, &mut resolver, ImportLimits::default());
+    assert!(matches!(result, Err(ImportError::Invalid(_))));
+    assert!(sink.blobs.is_empty());
+    raw["images"][0]["mimeType"] = json!("image/png");
+    let mut png = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut png)
+        .write_image(
+            &[0, 255, 0, 255, 0, 255, 0, 255],
+            1,
+            1,
+            image::ExtendedColorType::Rgba16,
+        )
+        .unwrap();
+    resolver.files.insert("pixel.png".into(), Arc::from(png));
+    let (result, sink) = import(&raw, &mut resolver, ImportLimits::default());
+    assert!(matches!(result, Err(ImportError::Unsupported(_))));
+    assert!(sink.blobs.is_empty());
+}
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn pixel_budget_is_checked_before_decode_output() {
+    let (raw, mut resolver) = fixture();
+    let (result, sink) = import(
+        &raw,
+        &mut resolver,
+        ImportLimits {
+            max_image_pixels: 0,
+            ..Default::default()
+        },
+    );
+    assert!(matches!(result, Err(ImportError::Budget("image pixels"))));
+    assert!(sink.blobs.is_empty());
+}
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn optional_extension_loss_is_explicit_and_required_extension_fails() {
+    let (mut raw, mut resolver) = fixture();
+    raw["extensionsUsed"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("KHR_materials_clearcoat"));
+    raw["materials"][0]["extensions"] = json!({"KHR_materials_clearcoat":{"clearcoatFactor":1}});
+    let (result, _) = import(&raw, &mut resolver, ImportLimits::default());
+    let draft = result.unwrap();
+    assert!(draft.outcomes.iter().any(|outcome| {
+        outcome.fidelity == cell_3d::provenance::ImportFidelity::Approximate
+            && outcome
+                .losses
+                .iter()
+                .any(|loss| loss.feature == "KHR_materials_clearcoat")
+    }));
+    raw["extensionsRequired"] = json!(["KHR_materials_clearcoat"]);
+    let (result, sink) = import(&raw, &mut resolver, ImportLimits::default());
+    assert!(matches!(result, Err(ImportError::Unsupported(_))));
+    assert!(sink.blobs.is_empty());
+}

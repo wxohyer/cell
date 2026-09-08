@@ -1,0 +1,16 @@
+   Compiling cell_project v0.1.0 (/Volumes/App/Cell/project)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 17.32s
+     Running tests/web_resource_read.rs (target/wasm32-unknown-unknown/debug/deps/web_resource_read-43ab8ba1b0b629c8.wasm)
+Set timeout to 120 seconds...
+Running headless tests in Chrome on `http://127.0.0.1:57230/`
+Try find `webdriver.json` for configure browser's capabilities:
+Not found
+Loading Wasm module...
+
+running 3 tests
+test dropping_a_pending_browser_resource_read_releases_busy_slot_without_mutation ... ok
+test browser_resource_reads_reject_wrong_identity_budget_cancellation_and_stale_revision ... ok
+test browser_reads_exact_resource_roles_without_mutation_and_after_read_only_reopen ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 filtered out; finished in 0.60s
+

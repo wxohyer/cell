@@ -14,8 +14,9 @@
 | D1b 有界暂存 | 完成：`e3b2afb` | 累计预算、封存/取消、故障回归、256 MiB 内存与浏览器验证 |
 | D1c 引用式发布 | 完成：`4e39541` | 逐块安装、持久保留依赖、History/重开、96 项原生与 Chrome 通过 |
 | D1d 候选资源图 | 完成：`4f81a17` | 通用图/身份/依赖、正式端口；162 项原生、2 项 Chrome 与 256 MiB 全流程测量通过 |
-| D1e 规范资源格式 | 完成 | 静态资源 v1、领域 Adapter、SourceMap/Report；162 项原生与 19 项 Chrome 通过 |
-| D2–D9 / F0–F5 | 未开始 | 阶段/依赖以实施计划为准，不预填通过 |
+| D1e 规范资源格式 | 完成：`931c18f` | 静态资源 v1、领域 Adapter、SourceMap/Report；162 项原生与 19 项 Chrome 通过 |
+| D2a 静态来源转换与项目接入 | 完成 | 255 项原生唯一用例、50 项 Chrome；项目闭环、来源 baseline、授权读取通过 |
+| D2b–D9 / F0–F5 | 未开始 | 阶段/依赖以实施计划为准，不预填通过 |
 
 ## 开工检查
 
@@ -198,3 +199,26 @@ MIT/Unlicense 双许可，不将第三方源码、fixture、SDK 或新依赖加�
   初次 HTTP 测试因沙箱拒绝回环端口而失败，保留[原始错误](evidence/three-d-d1e-2026-09-08/initial-sandbox.txt)，
   正常本机权限最终复验通过。[共享代码及 cell_editor 的 wasm32 编译](evidence/three-d-d1e-2026-09-08/wasm.txt)
   通过；fmt、依赖政策、docs、diff 通过。未将这些结果称为新三维 GUI 验收。
+
+## D2a 静态来源与项目闭环
+
+`cell_3d_tools` 提供异步 bytes/resolver/Sink glTF/GLB 静态档案，保留节点、共享网格、
+三角形、UV/颜色、PBR/Unlit、PNG/JPEG、采样器和纹理变换；skin/morph/动画明确拒绝。
+原始来源与生成 sidecar 分块留存；完整 source snapshot 才能重用身份，来源变化返回冲突。
+`ImportRecord` 固定真实 AssetId/Revision baseline，来源记录不形成反向循环依赖。
+
+`scene_editor::StaticGltfImport` 通过 Project 正式暂存/准备/应用形成单次 ChangeSet；
+Project 新增授权精确 revision/role 读取，Desktop/Web 读取均不创建工作副本或历史。
+PreservedOnly 允许仅留来源而没有转换目标；来源与记录的身份关系仍严格验证。
+
+- [完整证据与命令](evidence/three-d-d2a-2026-09-08/README.md)：四包原生 253 项，
+  最后受影响目标 42 项复验，包含 2 项新增回归，共 255 个唯一用例通过；无失败/忽略。
+- 实际 Chrome 47 项转换/来源记录与 3 项 Session 资源读取，共 50 项通过。
+- 原生 cell_editor / Scene Workbench 与 Web cell_editor 调用方编译通过；环境 LFS、
+  文档、依赖政策及测试、fmt、diff 均通过。依赖只新增本地 tools，未升级第三方。
+- 图发布、整组撤销/重做、只读重开、源文件和具名块可达、固定 baseline、长路径、
+  预算、取消、中途 future drop 清理、第三方验证前危险输入均有回归。
+- Host 必须保留 job 直至 apply 成功或 cancel；没有 Drop 自动取消。未完成 manifest/CAS
+  仍保守留存，不宣称磁盘 GC。decoder 工作集只做准入/累计预算，不是第三方内部硬分配上限。
+- 本批没有三维 GUI/视觉验收；Prefab 生成与展开、场景实例和正式视口继续 D2 后续增量。
+  非空旧材质列表尚无稳定槽映射，不能按数组位置偷偷绑定。Windows 未实际运行。

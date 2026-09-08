@@ -99,6 +99,22 @@ impl ProjectSessionPortError {
 
 /// Read-only project session queries.
 pub trait ProjectSessionQueryPort {
+    /// Authorized, bounded access to one exact immutable resource revision role.
+    /// Remote providers without a trusted data-transfer protocol explicitly reject this read.
+    fn read_resource_blob(
+        &self,
+        _request: crate::ProjectResourceBlobRequest,
+        _context: cell_storage::OperationContext,
+    ) -> ProjectSessionFuture<'_, crate::ProjectResourceBlob> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "read resource blob",
+                "provider does not support authorized resource block reads",
+            ))
+        })
+    }
+
     /// Authorized domain discovery; raw Catalog/snapshot methods below are trusted host views.
     fn query_domain(
         &self,

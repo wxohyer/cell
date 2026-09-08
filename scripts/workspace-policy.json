@@ -102,12 +102,19 @@
       "cell_semantics",
       "cell_project",
       "db",
-      "cell_3d"
+      "cell_3d",
+      "cell_3d_tools",
+      "cell_storage"
     ],
     "cell_graphics": [
       "math"
     ],
     "cell_3d": [
+      "cell_id",
+      "db"
+    ],
+    "cell_3d_tools": [
+      "cell_3d",
       "cell_id",
       "db"
     ]

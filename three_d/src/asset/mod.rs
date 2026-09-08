@@ -1,10 +1,12 @@
 //! Canonical static 3D resources. No I/O, project mutation or GPU objects.
 mod blob;
+mod draft;
 mod material;
 mod model;
 mod texture;
 
 pub use blob::*;
+pub use draft::*;
 pub use material::*;
 pub use model::*;
 pub use texture::*;

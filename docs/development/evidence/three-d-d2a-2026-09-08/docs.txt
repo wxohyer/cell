@@ -1,0 +1,6 @@
+Documentation checks passed (216 Markdown files).
+...
+----------------------------------------------------------------------
+Ran 3 tests in 0.002s
+
+OK

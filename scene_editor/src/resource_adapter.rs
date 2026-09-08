@@ -2,7 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use cell_3d::asset::{AssetDocument, AssetError, AssetRef};
+use cell_3d::asset::{
+    AssetDocument, AssetError, AssetRef, MAX_DESCRIPTOR_BYTES, ResourceImportDraft,
+};
 use cell_project::{
     ImportDocumentContext, ProjectCommandError, ProjectDomainAdapter, ProjectDomainApplyResult,
     ProjectDomainAssetReference, ProjectErrorCode,
@@ -50,17 +52,43 @@ impl ProjectDomainAdapter for ThreeDResourceAdapter {
         bytes: &[u8],
         context: &ImportDocumentContext<'_>,
     ) -> Result<Vec<u8>, ProjectCommandError> {
-        let mut document = Self::decode_kind(bytes, context.kind)?;
-        for (slot, reference) in context.bindings {
-            document
-                .bind(
-                    slot,
+        if bytes.len() > MAX_DESCRIPTOR_BYTES {
+            return Err(asset_error(AssetError::Budget));
+        }
+        #[derive(serde::Deserialize)]
+        struct Header {
+            schema_id: String,
+        }
+        let header: Header = serde_json::from_slice(bytes).map_err(|e| asset_error(e.into()))?;
+        let bindings = context
+            .bindings
+            .iter()
+            .map(|(slot, r)| {
+                (
+                    slot.clone(),
                     AssetRef {
-                        asset: reference.asset,
-                        revision: reference.revision,
+                        asset: r.asset,
+                        revision: r.revision,
                     },
                 )
-                .map_err(asset_error)?;
+            })
+            .collect();
+        let document = if header.schema_id == "cell.resource_import" {
+            ResourceImportDraft::decode(bytes)
+                .and_then(|draft| draft.resolve(&bindings))
+                .map_err(asset_error)?
+        } else {
+            let mut document = Self::decode_kind(bytes, context.kind)?;
+            for (slot, reference) in &bindings {
+                document.bind(slot, *reference).map_err(asset_error)?;
+            }
+            document
+        };
+        if document.kind() != *context.kind {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::InvalidTarget,
+                "3D draft kind does not match candidate",
+            ));
         }
         document
             .validate_blob_manifest(context.blobs)

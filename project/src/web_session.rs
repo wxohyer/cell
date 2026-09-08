@@ -39,6 +39,32 @@ pub struct WebProjectRecord {
 }
 
 impl ProjectSessionQueryPort for WebProjectSession {
+    fn read_resource_blob(
+        &self,
+        request: crate::ProjectResourceBlobRequest,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'_, crate::ProjectResourceBlob> {
+        Box::pin(async move {
+            // The RAII owner returns the resource to its slot even when the read is dropped
+            // while awaiting browser storage. Reads never mark an uncertain publication.
+            let resource = self
+                .resource
+                .take()
+                .map_err(|e| web_port_error("read resource blob", e))?;
+            let result = resource
+                .read_resource_blob(&self.principal, &request, &context)
+                .await?;
+            if self.generation.has_external_generation(resource.revision()) {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::ExternalConflict,
+                    "read resource blob",
+                    "external project generation changed during resource read",
+                ));
+            }
+            Ok(result)
+        })
+    }
+
     fn query_domain(
         &self,
         request: crate::ProjectDomainQuery,

@@ -9,3 +9,7 @@ pub use project_adapter::{SceneProjectAdapter, component_ref, entity_ref, scene_
 
 mod resource_adapter;
 pub use resource_adapter::ThreeDResourceAdapter;
+mod import_record_adapter;
+pub use import_record_adapter::ImportRecordAdapter;
+mod static_import;
+pub use static_import::StaticGltfImport;

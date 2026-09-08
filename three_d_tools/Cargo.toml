@@ -1,0 +1,23 @@
+[package]
+name = "cell_3d_tools"
+version = "0.1.0"
+edition = "2024"
+description = "Bounded source conversion tools for canonical Cell 3D resources"
+readme = "README.md"
+
+[dependencies]
+cell_3d = { workspace = true }
+cell_id = { workspace = true }
+db = { path = "../db" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+gltf = { workspace = true, features = ["utils", "names", "extras", "extensions", "KHR_materials_unlit", "KHR_texture_transform"] }
+image = { workspace = true, features = ["png", "jpeg"] }
+data-url = { workspace = true }
+
+[dev-dependencies]
+pollster = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = { workspace = true }

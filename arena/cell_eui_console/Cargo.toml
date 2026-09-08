@@ -18,4 +18,4 @@ math = { path = "../../math" }
 uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
-gltf = { workspace = true }
+gltf = { workspace = true, features = ["import", "extras", "names", "utils"] }

@@ -7,6 +7,8 @@ readme = "README.md"
 
 [dependencies]
 cell_3d = { workspace = true }
+cell_3d_tools = { workspace = true }
+cell_storage = { workspace = true }
 cell_id = { workspace = true }
 cell_project = { workspace = true }
 cell_semantics = { workspace = true }
@@ -19,3 +21,4 @@ cell_permission = { workspace = true }
 cell_storage = { workspace = true }
 chrono = { workspace = true }
 pollster = { workspace = true }
+tempfile = { workspace = true }

@@ -517,3 +517,23 @@ fn public_codec_bounds_untrusted_records_before_parsing() {
         .is_err()
     );
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn retained_source_can_have_no_converted_target_without_claiming_an_output_asset() {
+    let mut value = report();
+    value.outcomes[0].fidelity = ImportFidelity::PreservedOnly;
+    value.outcomes[0].target = None;
+    value.outcomes[0].losses.push(loss());
+    value.statistics.output_assets = 0;
+    value.validate().unwrap();
+    assert_eq!(
+        ImportReport::decode(&value.encode().unwrap()).unwrap(),
+        value
+    );
+    value.outcomes[0].fidelity = ImportFidelity::Approximate;
+    assert!(matches!(
+        value.validate(),
+        Err(ProvenanceError::InvalidOutcome { .. })
+    ));
+}

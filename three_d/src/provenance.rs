@@ -31,6 +31,12 @@ pub struct SourceIdentity {
     pub object: SourceObjectIdentity,
 }
 
+impl SourceIdentity {
+    pub fn validate(&self) -> Result<(), ProvenanceError> {
+        Meter::new(&ProvenanceLimits::default()).source(self)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SourceTarget {
@@ -328,11 +334,16 @@ impl ImportReport {
                 }
                 assets.insert(target.asset);
             }
-            let has_output = !matches!(
-                outcome.fidelity,
-                ImportFidelity::Unsupported | ImportFidelity::Failed
-            );
-            if has_output != outcome.target.is_some() {
+            // PreservedOnly can retain source bytes in an ImportRecord without producing
+            // a converted target. Its enclosing record validates that source retention.
+            let target_valid = match outcome.fidelity {
+                ImportFidelity::Exact | ImportFidelity::Baked | ImportFidelity::Approximate => {
+                    outcome.target.is_some()
+                }
+                ImportFidelity::Unsupported | ImportFidelity::Failed => outcome.target.is_none(),
+                ImportFidelity::PreservedOnly => true,
+            };
+            if !target_valid {
                 return Err(ProvenanceError::InvalidOutcome {
                     index,
                     reason: "fidelity and output target disagree",

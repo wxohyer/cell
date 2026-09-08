@@ -1007,7 +1007,7 @@ pub(crate) fn import_requires_adapter(name: &str) -> bool {
     name.rsplit_once('.').is_some_and(|(_, extension)| {
         matches!(
             extension.to_ascii_lowercase().as_str(),
-            "cellmodel" | "cellmaterial" | "celltexture"
+            "cellmodel" | "cellmaterial" | "celltexture" | "cellimport"
         )
     })
 }
@@ -1021,6 +1021,7 @@ pub(crate) fn imported_kind(name: &str) -> db::AssetKind {
         Some("blueprint") => db::AssetKind::Blueprint,
         Some("scene") => db::AssetKind::Scene,
         Some("prefab") => db::AssetKind::Prefab,
+        Some("cellimport") => db::AssetKind::Custom("cell.import_record".into()),
         Some("material" | "cellmaterial") => db::AssetKind::Material,
         Some("png" | "jpg" | "jpeg" | "tga" | "hdr" | "celltexture") => db::AssetKind::Texture,
         Some("gltf" | "glb" | "fbx" | "cellmodel") => db::AssetKind::Model,

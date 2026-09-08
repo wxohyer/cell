@@ -11,6 +11,7 @@ mod diff;
 mod domain;
 mod domain_migration;
 mod domain_query;
+mod domain_relations;
 mod error;
 mod explorer_projection;
 #[cfg(not(target_arch = "wasm32"))]
@@ -69,6 +70,9 @@ pub use domain::{
 pub use domain_query::{
     DOMAIN_QUERY_MAX_BYTES, ProjectDomainOperation, ProjectDomainQuery, ProjectDomainSchema,
     ProjectDomainView, domain_operation, domain_parameter, validate_domain_request,
+};
+pub use domain_relations::{
+    ProjectDomainDescriptor, ProjectDomainDescriptors, ProjectDomainRelationCheck,
 };
 pub use error::{ProjectCommandError, ProjectDiagnostic, ProjectErrorCode};
 pub use explorer_projection::{

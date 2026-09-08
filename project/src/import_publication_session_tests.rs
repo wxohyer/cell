@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 fn reference_publication_history_and_reopen_preserve_all_roles_without_payload_history() {
     pollster::block_on(async {
         let mut ids = SequenceIdGenerator::new(120_000);
+        let principal = PrincipalContext::new(ids.generate());
         let catalog = db::ResourceCatalog::new(ids.generate(), "Reference publication");
         let state = ProjectResourceState::new(catalog, BTreeMap::new()).unwrap();
         let mut session = ProjectResourceSession::create(
@@ -99,7 +100,7 @@ fn reference_publication_history_and_reopen_preserve_all_roles_without_payload_h
                 .contains(&hash.to_string())
         );
         session
-            .commit_change_set(change, ids, vec![], false)
+            .commit_change_set(&principal, change, ids.clone(), vec![])
             .await
             .unwrap();
         assert_eq!(session.revision.value(), 1);
@@ -111,10 +112,25 @@ fn reference_publication_history_and_reopen_preserve_all_roles_without_payload_h
                 .unwrap(),
             bytes
         );
-        session.commit_history_move(vec![], true).await.unwrap();
+        let request = ProjectCommandRequest {
+            command_id: ids.generate(),
+            expected_revision: session.revision,
+            principal,
+            label: "History".into(),
+            merge_key: None,
+            dry_run: false,
+            command: ProjectCommand::Undo,
+        };
+        session
+            .commit_history_move(&request, vec![], true)
+            .await
+            .unwrap();
         assert!(!session.state.catalog.assets.contains_key(&asset));
         assert!(session.state.catalog.retired_assets.contains_key(&asset));
-        session.commit_history_move(vec![], false).await.unwrap();
+        session
+            .commit_history_move(&request, vec![], false)
+            .await
+            .unwrap();
         assert_eq!(
             session.state.catalog.assets[&asset].current_revision,
             Some(revision)
@@ -134,12 +150,20 @@ fn reference_publication_history_and_reopen_preserve_all_roles_without_payload_h
             assert_eq!(db::BlobId::for_bytes(&stored), blob.blob);
         }
         assert_eq!(reopened.state.working_copies[&asset].bytes, descriptor);
-        session.commit_history_move(vec![], true).await.unwrap();
+        session
+            .commit_history_move(&request, vec![], true)
+            .await
+            .unwrap();
         session
             .storage
             .write_atomic(&blob_path, &[99], &OperationContext::default())
             .unwrap();
-        assert!(session.commit_history_move(vec![], false).await.is_err());
+        assert!(
+            session
+                .commit_history_move(&request, vec![], false)
+                .await
+                .is_err()
+        );
         assert_eq!(session.revision.value(), 4);
         assert!(!session.state.catalog.assets.contains_key(&asset));
         assert!(session.recovery_required());

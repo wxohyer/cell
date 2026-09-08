@@ -35,6 +35,7 @@ pub struct ProjectDomainMigrationPlan {
     backups: BTreeMap<BlobId, Vec<u8>>,
     entries: Vec<DomainMigrationEntry>,
     checkpoint: db::ProjectCheckpointId,
+    relation_objects: BTreeMap<BlobId, u64>,
 }
 impl ProjectDomainMigrationPlan {
     pub fn entries(&self) -> &[DomainMigrationEntry] {
@@ -67,6 +68,17 @@ struct Intent {
     entries: Vec<DomainMigrationEntry>,
     checkpoint: db::ProjectCheckpointId,
     complete: bool,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    relation_objects: BTreeMap<BlobId, u64>,
+}
+impl Intent {
+    fn validate_schema(&self) -> Result<(), ProjectCommitError> {
+        if !matches!(self.schema, 1 | 2) || (self.schema == 1 && !self.relation_objects.is_empty())
+        {
+            return Err(conflict("unsupported domain migration intent"));
+        }
+        Ok(())
+    }
 }
 fn invalid(message: impl Into<String>) -> ProjectCommandError {
     ProjectCommandError::new(ProjectErrorCode::InvalidRequest, message)
@@ -139,9 +151,7 @@ pub(crate) async fn pending<S: AsyncStorage>(storage: &S) -> Result<bool, Projec
     Ok(match optional(storage, ACTIVE).await? {
         Some(bytes) => {
             let intent: Intent = serde_json::from_slice(&bytes)?;
-            if intent.schema != 1 {
-                return Err(conflict("unsupported domain migration record schema"));
-            }
+            intent.validate_schema()?;
             !intent.complete
         }
         None => false,
@@ -396,6 +406,26 @@ pub(crate) async fn prepare<S: AsyncStorage>(
     }
     after.catalog.updated_at = chrono::Utc::now().max(state.catalog.updated_at);
     after.validate().map_err(command)?;
+    let relations = crate::domain_relations::validate_candidate(
+        storage,
+        &after,
+        &principal,
+        adapters,
+        &objects,
+        &OperationContext::default(),
+    )
+    .await?;
+    verify_existing_relations(storage, state, &relations.objects).await?;
+    if publication::ProjectPublisher::new(crate::staging::BorrowedStorage(storage))
+        .head()
+        .await
+        .map_err(command)?
+        != Some(head.clone())
+    {
+        return Err(invalid(
+            "migration Head changed during domain relation validation",
+        ));
+    }
     Ok(ProjectDomainMigrationPlan {
         id,
         principal,
@@ -407,7 +437,49 @@ pub(crate) async fn prepare<S: AsyncStorage>(
         backups,
         entries,
         checkpoint,
+        relation_objects: relations.objects,
     })
+}
+
+async fn verify_existing_relations<S: AsyncStorage>(
+    storage: &S,
+    before: &ProjectResourceState,
+    objects: &BTreeMap<BlobId, u64>,
+) -> Result<(), ProjectCommandError> {
+    if objects.is_empty() {
+        return Ok(());
+    }
+    let existing: BTreeMap<_, _> = before
+        .catalog
+        .revisions
+        .values()
+        .flat_map(|revision| &revision.blobs)
+        .filter_map(|blob| objects.get(&blob.blob).map(|len| (blob.blob, *len)))
+        .collect();
+    crate::domain_relations::verify_stored_objects(storage, &existing, &OperationContext::default())
+        .await
+}
+
+pub(crate) async fn validate_plan_relations<S: AsyncStorage>(
+    storage: &S,
+    plan: &ProjectDomainMigrationPlan,
+    adapters: &[Arc<dyn ProjectDomainAdapter>],
+) -> Result<(), ProjectCommandError> {
+    let evidence = crate::domain_relations::validate_candidate(
+        storage,
+        &plan.after,
+        &plan.principal,
+        adapters,
+        &plan.objects,
+        &OperationContext::default(),
+    )
+    .await?;
+    if evidence.objects != plan.relation_objects {
+        return Err(invalid(
+            "migration domain relation inputs changed after preparation",
+        ));
+    }
+    verify_existing_relations(storage, &plan.before, &evidence.objects).await
 }
 
 pub(crate) async fn install<S: AsyncStorage>(
@@ -429,7 +501,13 @@ pub(crate) async fn install<S: AsyncStorage>(
     }
     storage.flush_async(StorageScheme::Project).await?;
     let intent = Intent {
-        schema: 1,
+        // Older recovery code ignores unknown fields. A distinct intent schema is
+        // necessary before publishing a barrier, not only in the final Head format.
+        schema: if plan.relation_objects.is_empty() {
+            1
+        } else {
+            2
+        },
         id: plan.id,
         head: plan.head,
         before,
@@ -440,6 +518,7 @@ pub(crate) async fn install<S: AsyncStorage>(
         entries: plan.entries,
         checkpoint: plan.checkpoint,
         complete: false,
+        relation_objects: plan.relation_objects,
     };
     storage
         .write_atomic_async(
@@ -457,9 +536,7 @@ pub(crate) async fn recover<S: AsyncStorage>(storage: &S) -> Result<(), ProjectC
         return Ok(());
     };
     let mut intent: Intent = serde_json::from_slice(&bytes)?;
-    if intent.schema != 1 {
-        return Err(conflict("unsupported domain migration intent"));
-    }
+    intent.validate_schema()?;
     if intent.complete {
         return Ok(());
     }
@@ -581,6 +658,7 @@ pub(crate) async fn recover<S: AsyncStorage>(storage: &S) -> Result<(), ProjectC
             &objects,
             &Default::default(),
             None,
+            &intent.relation_objects,
         )
         .await?;
     }

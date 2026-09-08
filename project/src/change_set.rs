@@ -29,6 +29,7 @@ pub struct ProjectChangeSet {
     forward_requirements: Vec<crate::AuthorizationRequirement>,
     reverse_requirements: Vec<crate::AuthorizationRequirement>,
     pub(crate) external_inputs: Option<Arc<crate::staging::ExternalPublicationInputs>>,
+    pub(crate) relation_evidence: crate::domain_relations::ProjectRelationEvidence,
 }
 
 impl ProjectChangeSet {
@@ -220,6 +221,7 @@ impl ProjectChangeSet {
             new_objects: Arc::new(BTreeMap::new()),
             staged_objects: Arc::new(BTreeMap::new()),
             external_inputs: None,
+            relation_evidence: Default::default(),
         }
     }
 
@@ -290,7 +292,8 @@ impl ProjectChangeSet {
         serde_json::json!({"id": self.id, "label": self.label, "merge_key": self.merge_key,
             "operations": self.operations(), "forward": self.forward_changes, "reverse": self.reverse_changes,
             "capability": self.capability, "objects": self.new_objects.keys().collect::<Vec<_>>(),
-            "staged_objects": self.staged_objects.as_ref()})
+            "staged_objects": self.staged_objects.as_ref(),
+            "relation_objects": self.relation_evidence.objects})
     }
 
     pub(crate) fn append_operation(&mut self, operation: ProjectResourceOperation) {
@@ -366,6 +369,8 @@ impl ReversibleOperation<ProjectResourceState> for ProjectChangeSet {
                 .sum::<usize>()
             + self.new_objects.values().map(Vec::len).sum::<usize>()
             + self.staged_objects.len() * std::mem::size_of::<(db::BlobId, u64)>()
+            + self.relation_evidence.objects.len() * std::mem::size_of::<(db::BlobId, u64)>()
+            + self.relation_evidence.assets.len() * std::mem::size_of::<AssetId>()
             + self.external_inputs.as_ref().map_or(0, |inputs| {
                 inputs
                     .content
@@ -401,6 +406,7 @@ impl ReversibleOperation<ProjectResourceState> for ProjectChangeSet {
             return false;
         }
         self.forward_changes.clone_from(&newer.forward_changes);
+        self.relation_evidence.clone_from(&newer.relation_evidence);
         true
     }
 }

@@ -16,6 +16,9 @@ use crate::{
 #[cfg(test)]
 #[path = "import_publication_session_tests.rs"]
 mod import_publication_session_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "relation_publication_tests.rs"]
+mod relation_publication_tests;
 
 #[path = "author_read.rs"]
 mod author_read;
@@ -23,6 +26,8 @@ mod author_read;
 mod import_prepare;
 #[path = "import_staging.rs"]
 mod import_staging;
+#[path = "relation_validation.rs"]
+mod relation_validation;
 pub use author_read::{ProjectAuthorDocument, ProjectAuthorDocumentRequest};
 pub use import_staging::{
     ImportBudget, ImportRun, ImportRunId, ImportStats, SealedImport, StagedBlob,
@@ -362,14 +367,18 @@ where
         self.authoritative_receipt().await.map_err(|error| {
             ProjectCommandError::new(ProjectErrorCode::RevisionConflict, error.to_string())
         })?;
-        crate::domain_query::read_document(
+        let document = crate::domain_query::read_document(
             &self.storage,
             &self.state,
             principal,
             &self.domain_adapters,
             asset,
         )
-        .await
+        .await?;
+        self.authoritative_receipt().await.map_err(|error| {
+            ProjectCommandError::new(ProjectErrorCode::RevisionConflict, error.to_string())
+        })?;
+        Ok(document)
     }
 
     pub async fn query_domain(
@@ -386,7 +395,7 @@ where
         self.authoritative_receipt().await.map_err(|error| {
             ProjectCommandError::new(ProjectErrorCode::RevisionConflict, error.to_string())
         })?;
-        crate::domain_query::query(
+        let view = crate::domain_query::query(
             &self.storage,
             &self.state,
             self.revision,
@@ -395,7 +404,11 @@ where
             &self.domain_adapters,
             request,
         )
-        .await
+        .await?;
+        self.authoritative_receipt().await.map_err(|error| {
+            ProjectCommandError::new(ProjectErrorCode::RevisionConflict, error.to_string())
+        })?;
+        Ok(view)
     }
 
     pub async fn prepare_domain_migration(
@@ -459,6 +472,15 @@ where
             if let Err(error) = self.authorize(&request.principal, capability) {
                 return self.failure(&request, error);
             }
+        }
+        if let Err(error) = crate::domain_migration::validate_plan_relations(
+            &self.storage,
+            &plan,
+            &self.domain_adapters,
+        )
+        .await
+        {
+            return self.failure(&request, error);
         }
         for asset in &assets {
             for capability in ["asset.view", "project.domain.edit", "project.domain.commit"] {
@@ -602,6 +624,17 @@ where
             Ok(change) => change,
             Err(error) => return self.failure(&request, error),
         };
+        let change = match self
+            .complete_domain_relations(
+                &request.principal,
+                change,
+                &cell_storage::OperationContext::default(),
+            )
+            .await
+        {
+            Ok(change) => change,
+            Err(error) => return self.failure(&request, error),
+        };
         if let Err(error) = self.authorize_change_set(&request.principal, &change, false) {
             return self.failure(&request, error);
         }
@@ -609,7 +642,10 @@ where
             return self.failure(&request, error);
         }
         let forward = change.forward_changes().to_vec();
-        match self.commit_change_set(change, ids, forward, false).await {
+        match self
+            .commit_change_set(&request.principal, change, ids, forward)
+            .await
+        {
             Ok((revision, changes, history)) => self.applied(&request, revision, changes, history),
             Err(error) => self.failure(&request, error),
         }
@@ -653,6 +689,13 @@ where
         let mut next_ids = self.ids.clone();
         let change = self.prepare_change_set(request, &mut next_ids).await?;
         let change = self.complete_domain_dependencies(&request.principal, change)?;
+        let change = self
+            .complete_domain_relations(
+                &request.principal,
+                change,
+                &cell_storage::OperationContext::default(),
+            )
+            .await?;
         self.check_deleted_domain_references(&change).await?;
         self.authorize_change_set(&request.principal, &change, false)?;
         self.ensure_change_epoch(&change).await?;
@@ -746,7 +789,12 @@ where
         }
         let changes = prepared.change.forward_changes().to_vec();
         match self
-            .commit_change_set(prepared.change, prepared.next_ids, changes, false)
+            .commit_change_set(
+                &request.principal,
+                prepared.change,
+                prepared.next_ids,
+                changes,
+            )
             .await
         {
             Ok((revision, changes, history)) => self.applied(request, revision, changes, history),
@@ -768,6 +816,13 @@ where
         let mut ids = self.ids.clone();
         let prepared = self.prepare_change_set(request, &mut ids).await?;
         let prepared = self.complete_domain_dependencies(&request.principal, prepared)?;
+        let prepared = self
+            .complete_domain_relations(
+                &request.principal,
+                prepared,
+                &cell_storage::OperationContext::default(),
+            )
+            .await?;
         self.check_deleted_domain_references(&prepared).await?;
         self.authorize_change_set(&request.principal, &prepared, false)?;
         self.ensure_change_epoch(&prepared).await?;
@@ -1013,13 +1068,24 @@ where
         if let Err(error) = self.authorize_change_set(&request.principal, &change_set, false) {
             return self.failure(request, error);
         }
+        change_set = match self
+            .complete_domain_relations(
+                &request.principal,
+                change_set,
+                &cell_storage::OperationContext::default(),
+            )
+            .await
+        {
+            Ok(change) => change,
+            Err(error) => return self.failure(request, error),
+        };
         if request.dry_run {
             return self.validated(request);
         }
         change_set.inject_failure_after(applied_operations);
         let changes = change_set.forward_changes().to_vec();
         match self
-            .commit_change_set(change_set, next_ids, changes, false)
+            .commit_change_set(&request.principal, change_set, next_ids, changes)
             .await
         {
             Ok((revision, changes, history)) => self.applied(request, revision, changes, history),
@@ -1038,11 +1104,9 @@ where
         {
             return self.failure(request, error);
         }
-        if request.dry_run {
-            return self.validated(request);
-        }
         let changes = change_set.reverse_changes().to_vec();
-        match self.commit_history_move(changes, true).await {
+        match self.commit_history_move(request, changes, true).await {
+            Ok(_) if request.dry_run => self.validated(request),
             Ok((revision, changes, history)) => self.applied(request, revision, changes, history),
             Err(error) => self.failure(request, error),
         }
@@ -1059,11 +1123,9 @@ where
         {
             return self.failure(request, error);
         }
-        if request.dry_run {
-            return self.validated(request);
-        }
         let changes = change_set.forward_changes().to_vec();
-        match self.commit_history_move(changes, false).await {
+        match self.commit_history_move(request, changes, false).await {
+            Ok(_) if request.dry_run => self.validated(request),
             Ok((revision, changes, history)) => self.applied(request, revision, changes, history),
             Err(error) => self.failure(request, error),
         }
@@ -1091,6 +1153,18 @@ where
                 return self.failure(request, error);
             }
         }
+        let evidence = match self
+            .validate_candidate_relations(
+                &request.principal,
+                &self.state,
+                &Default::default(),
+                &cell_storage::OperationContext::default(),
+            )
+            .await
+        {
+            Ok(evidence) => evidence,
+            Err(error) => return self.failure(request, error),
+        };
         if request.dry_run {
             return self.validated(request);
         }
@@ -1119,7 +1193,17 @@ where
             },
         );
         candidate.catalog.updated_at = chrono::Utc::now();
-        if let Err(error) = self.persist_candidate(next_revision, &candidate).await {
+        if let Err(error) = self
+            .persist_candidate_objects(
+                next_revision,
+                &candidate,
+                &Default::default(),
+                &Default::default(),
+                None,
+                &evidence.objects,
+            )
+            .await
+        {
             return self.failure(request, persistence_error(error));
         }
         self.state = candidate;
@@ -1135,16 +1219,17 @@ where
 
     async fn commit_change_set(
         &mut self,
+        principal: &PrincipalContext,
         change_set: ProjectChangeSet,
         next_ids: G,
         changes: Vec<ProjectChange>,
-        _history_move: bool,
     ) -> Result<(ProjectRevision, Vec<ProjectChange>, ProjectHistoryState), ProjectCommandError>
     {
         self.ensure_change_epoch(&change_set).await?;
         let new_objects = change_set.new_objects();
         let staged_objects = change_set.staged_objects.clone();
         let external = change_set.external_inputs.clone();
+        let reviewed_evidence = change_set.relation_evidence.clone();
         let next_revision = self.next_revision()?;
         let mut candidate_state = self.state.clone();
         let mut candidate_history = self.history.clone();
@@ -1156,12 +1241,29 @@ where
             .map_err(operation_error)?;
         candidate_state.catalog.updated_at = chrono::Utc::now().max(self.state.catalog.updated_at);
         candidate_state.validate().map_err(operation_error)?;
+        let evidence = self
+            .validate_candidate_relations(
+                principal,
+                &candidate_state,
+                &new_objects,
+                &cell_storage::OperationContext::default(),
+            )
+            .await?;
+        if evidence.objects != reviewed_evidence.objects
+            || evidence.assets != reviewed_evidence.assets
+        {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RevisionConflict,
+                "domain relation reads changed after preparation",
+            ));
+        }
         self.persist_candidate_objects(
             next_revision,
             &candidate_state,
             &new_objects,
             &staged_objects,
             external.as_deref(),
+            &evidence.objects,
         )
         .await
         .map_err(persistence_error)?;
@@ -1174,6 +1276,7 @@ where
 
     async fn commit_history_move(
         &mut self,
+        request: &ProjectCommandRequest,
         changes: Vec<ProjectChange>,
         undo: bool,
     ) -> Result<(ProjectRevision, Vec<ProjectChange>, ProjectHistoryState), ProjectCommandError>
@@ -1202,9 +1305,27 @@ where
             .map_err(operation_error)?;
         candidate_state.catalog.updated_at = chrono::Utc::now().max(self.state.catalog.updated_at);
         candidate_state.validate().map_err(operation_error)?;
-        self.persist_candidate(next_revision, &candidate_state)
-            .await
-            .map_err(persistence_error)?;
+        let evidence = self
+            .validate_candidate_relations(
+                &request.principal,
+                &candidate_state,
+                &Default::default(),
+                &cell_storage::OperationContext::default(),
+            )
+            .await?;
+        if request.dry_run {
+            return Ok((self.revision, changes, self.history_state()));
+        }
+        self.persist_candidate_objects(
+            next_revision,
+            &candidate_state,
+            &Default::default(),
+            &Default::default(),
+            None,
+            &evidence.objects,
+        )
+        .await
+        .map_err(persistence_error)?;
         self.state = candidate_state;
         self.history = candidate_history;
         self.revision = next_revision;
@@ -1222,6 +1343,7 @@ where
             &Default::default(),
             &Default::default(),
             None,
+            &Default::default(),
         )
         .await
     }
@@ -1233,6 +1355,7 @@ where
         new_objects: &std::collections::BTreeMap<db::BlobId, Vec<u8>>,
         staged_objects: &std::collections::BTreeMap<db::BlobId, u64>,
         external: Option<&crate::staging::ExternalPublicationInputs>,
+        relation_objects: &std::collections::BTreeMap<db::BlobId, u64>,
     ) -> Result<(), ProjectResourceSessionError> {
         candidate.validate()?;
         match commit_resource_state(
@@ -1244,6 +1367,7 @@ where
             new_objects,
             staged_objects,
             external,
+            relation_objects,
         )
         .await
         {

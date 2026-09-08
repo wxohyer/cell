@@ -1,7 +1,10 @@
 # D2i 稳定材质绑定实施方案
 
-状态：下一增量的实施设计，尚未实现或执行迁移。代码审计基线 `c534e69`，
-D2h Mac 验收记录提交 `825d740`；本方案不把数据结构、项目门禁或界面列为已交付。
+状态：D2i-1 通用项目关系校验已实现，见[协议](../../project/docs/domain-relations.md)及
+[验证证据](evidence/three-d-d2i-1-2026-09-08/README.md)；D2i-2–4 仍待实施。
+初始代码审计基线 `c534e69`，D2h Mac 验收记录提交 `825d740`。
+尚未启用三维 Adapter 的关系校验、Scene/Prefab v2、项目写入 epoch 或材质绑定界面，
+也未迁移实际项目数据。
 上位范围见[三维实施计划 D2](three-d-implementation-plan.md)，
 已完成能力见[实施进度](three-d-implementation-progress.md)。
 
@@ -26,9 +29,10 @@ Scene/Prefab 新绑定需要显式 v2。SkinnedMeshRenderer、任意属性路径
 | `project/src/domain_query.rs`、`author_read.rs` | 作者文档读取、版本/权限验证 | 重开采用与提交相同的关系不变量 |
 | `project/src/publication.rs` | 发布对象校验和恢复 | 纳入关系校验读取的旧描述对象及版本屏障 |
 
-目前 `ProjectDomainAdapter::validate_commit` 只获得单份文档字节；
+设计审计时 `ProjectDomainAdapter::validate_commit` 只获得单份文档字节；
 `referenced_assets` 的元数据检查不验证 Model 的 LocalId 或 Prefab Definition 的成员归属。
-因此只在 Scene UI helper 中检查目标，无法保证通过保存的文档在重开时仍成立。
+D2i-1 已补充独立的 opt-in 关系协议；三维成员校验仍在 D2i-2 接入，不能只在 Scene UI
+helper 中检查目标，否则无法保证通过保存的文档在重开时仍成立。
 
 ## 绑定身份与版本迁移
 
@@ -118,7 +122,7 @@ Material 覆盖值单独使用资产映射。复制集合内的 pinned Material 
 
 | 批次 | 可审查产物 | 退出要求 |
 | --- | --- | --- |
-| D2i-1 项目关系校验 | 通用协议、候选/读取/发布/历史接入、预算与证据 | 使用小型测试领域证明全部路径；尚不开放新绑定写入 |
+| D2i-1 项目关系校验（已完成） | 通用协议、候选/读取/发布/历史接入、预算与证据 | 小型测试领域与真实 IndexedDB 回归通过；尚不开放新绑定写入 |
 | D2i-2 领域格式与迁移 | Scene/Prefab v2、纯校验、引用/Diff、复制、项目版本屏障 | v1 字节保持；迁移与恢复、错误目标、入边失效、pin 和联合复制回归通过 |
 | D2i-3 快照与编辑 | 继承/覆盖解析、正式 Action、沿用现有风格的属性区视觉稿与实现 | 单实例修改；Undo/Redo/保存/重开一致；资源删除保护有效 |
 | D2i-4 完整验收 | 原生/Web 实际应用、共享资源计量及证据 | 槽重排不换绑，材质修改不重传共享几何；如 Web 页面仍受阻则保留未通过状态 |

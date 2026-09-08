@@ -157,6 +157,7 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
     new_objects: &std::collections::BTreeMap<BlobId, Vec<u8>>,
     staged_objects: &std::collections::BTreeMap<BlobId, u64>,
     external: Option<&ExternalPublicationInputs>,
+    relation_objects: &std::collections::BTreeMap<BlobId, u64>,
 ) -> Result<ProjectPublicationReceipt, ProjectCommitError> {
     // Large data enters as validated CAS references. Primary descriptors stay small
     // and use the normal Content path; no staged payload is cloned into this plan.
@@ -319,6 +320,49 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
                 ));
             }
             sources.insert(target, bytes.clone());
+        }
+    }
+    // Preserve every saved descriptor used by domain relationship validation, including
+    // unchanged dependencies that `newly_referenced_objects` intentionally skips.
+    let published_objects: BTreeSet<_> = if relation_objects.is_empty() {
+        BTreeSet::new()
+    } else {
+        before_state
+            .catalog
+            .revisions
+            .values()
+            .flat_map(|revision| revision.blobs.iter().map(|blob| blob.blob))
+            .collect()
+    };
+    for (&hash, &len) in relation_objects {
+        let target = object_path(hash)?;
+        if let Some(Some(bytes)) = sources.get(&target) {
+            if bytes.len() as u64 != len || BlobId::for_bytes(bytes) != hash {
+                return Err(ProjectCommitError::InvalidPlan(
+                    "domain relation descriptor differs from publication bytes".into(),
+                ));
+            }
+            if !published_objects.contains(&hash) {
+                // The immutable write is itself guarded by the publication journal.
+                continue;
+            }
+            // Do not repair an existing damaged object from a matching working copy: the
+            // reviewed relation depended on its original immutable saved image.
+            sources.remove(&target);
+        }
+        if staged_objects
+            .get(&hash)
+            .is_some_and(|stored_len| *stored_len == len)
+        {
+            continue;
+        }
+        if retained_objects
+            .insert(hash, len)
+            .is_some_and(|stored_len| stored_len != len)
+        {
+            return Err(ProjectCommitError::InvalidPlan(
+                "inconsistent domain relation descriptor length".into(),
+            ));
         }
     }
     let mut expectations = std::collections::BTreeMap::new();

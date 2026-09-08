@@ -550,6 +550,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         .with_new_objects(new_objects);
         change.staged_objects = Arc::new(staged);
         let change = self.complete_domain_dependencies(&request.principal, change)?;
+        let change = self
+            .complete_domain_relations(&request.principal, change, context)
+            .await?;
         self.authorize_change_set(&request.principal, &change, false)?;
         if db::ReversibleOperation::<ProjectResourceState>::estimated_bytes(&change)
             > self.history.limits().max_bytes()

@@ -67,6 +67,8 @@ Remote 在可信上传协议接通前明确返回 Unsupported。
   恢复验证父 Head 链，避免旧日志倒写新内容。`ProjectStaging` 保留为旧格式工具。
 - `ProjectDomainAdapter` / `ProjectWorkingCopy`：领域编辑器提供编码、Action 和提交校验，
   ProjectSession 统一提供权限、Revision、Diff、Undo/Redo 和保存发布；领域适配器不拥有第二套历史。
+  Adapter 可显式启用[跨资源关系校验](docs/domain-relations.md)，对保存描述中的成员身份执行
+  有预算的纯校验；候选与作者读取共用规则，发布和恢复保护所读对象。既有领域默认不启用。
 - `DesktopProjectWatcher` / `WebProjectGenerationChannel`：Desktop 检测外部文件变化并区分 clean
   reload 与 dirty conflict；Web Session 使用 BroadcastChannel 传播最新 ProjectRevision，并在提交前拒绝
   已观察到新 generation 的陈旧写入。

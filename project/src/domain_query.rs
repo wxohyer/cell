@@ -228,6 +228,18 @@ pub(crate) async fn read_document_with_context<S: AsyncStorage>(
     context.check(bytes.len() as u64).map_err(storage_error)?;
     adapter.validate_document(&bytes)?;
     crate::transaction::validate_domain_references(state, principal, adapter.as_ref(), &bytes)?;
+    let relations = crate::domain_relations::validate_document(
+        storage,
+        state,
+        principal,
+        adapters,
+        asset_id,
+        &bytes,
+        &Default::default(),
+        &context,
+    )
+    .await?;
+    crate::domain_relations::verify_stored_objects(storage, &relations.objects, &context).await?;
     context.check(0).map_err(storage_error)?;
     Ok(ProjectWorkingCopy {
         domain: adapter.domain().to_string(),

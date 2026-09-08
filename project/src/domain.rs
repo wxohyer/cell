@@ -78,6 +78,22 @@ pub trait ProjectDomainAdapter: Send + Sync {
     ) -> Result<Vec<ProjectDomainAssetReference>, ProjectCommandError> {
         Ok(Default::default())
     }
+    /// Opt in to bounded cross-resource validation of saved and author documents.
+    /// Existing domains retain their single-document contract until explicitly enabled.
+    fn validates_relations(&self) -> bool {
+        false
+    }
+    /// Check domain-owned identities using verified saved descriptors. Return only
+    /// the missing reads; repeating an entirely satisfied request is a protocol error.
+    /// Project owns I/O, authorization, budgets, and publication of the evidence.
+    fn validate_relations(
+        &self,
+        _asset: AssetId,
+        _bytes: &[u8],
+        _descriptors: &crate::ProjectDomainDescriptors,
+    ) -> Result<crate::ProjectDomainRelationCheck, ProjectCommandError> {
+        Ok(crate::ProjectDomainRelationCheck::Complete)
+    }
     fn minimum_project_epoch(&self) -> u32 {
         2
     }

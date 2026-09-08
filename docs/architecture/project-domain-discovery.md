@@ -22,6 +22,16 @@ read_only 同时反映资源编辑权限、会话模式，以及宿主已观察�
 内部完整 Diff 不经过公开分页。InvalidTarget、Unsupported、Denied、Conflict、RecoveryRequired
 和 BudgetExceeded 有独立错误代码（公共枚举使用 PermissionDenied/RevisionConflict 名称）。
 
+## 完整作者输入
+
+`ProjectSessionQueryPort::read_author_document` 提供 Desktop/Web 共用的只读完整正文入口。
+请求必须绑定 ProjectId、AssetId 和 expected_project_revision；返回 ProjectWorkingCopy 与独立
+saved_revision。草稿优先，否则读取保存正文或 Adapter 的初始文档，不创建 WorkingCopy。
+它复用同一授权、引用校验和 64 MiB 上限，并支持更小的请求/OperationContext 字节预算、取消、
+磁盘长度/摘要和前后 Head 校验。Web future 取消或被丢弃后归还会话读取所有权。
+调用者若要生成跨资源快照，必须固定每个资源读取的项目版本并在结束时重查 Head。
+Remote 当前明确 Unsupported；这不是新的公网全文传输协议。
+
 ## 审阅后应用
 
 本地可信编辑器可使用 `DesktopProjectSession::read_domain_document`（资源会话层显式传入

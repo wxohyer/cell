@@ -35,6 +35,37 @@ pub struct DesktopProjectSession {
 }
 
 impl ProjectSessionQueryPort for DesktopProjectSession {
+    fn read_author_document(
+        &self,
+        request: crate::ProjectAuthorDocumentRequest,
+        context: cell_storage::OperationContext,
+    ) -> ProjectSessionFuture<'_, crate::ProjectAuthorDocument> {
+        Box::pin(async move {
+            let resource = self
+                .resource
+                .as_ref()
+                .ok_or_else(|| {
+                    ProjectSessionPortError::new(
+                        ProjectSessionErrorCode::Unsupported,
+                        "read author document",
+                        "unmanaged project has no author session",
+                    )
+                })?
+                .try_lock()
+                .map_err(|error| match error {
+                    std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
+                        ProjectSessionErrorCode::Busy,
+                        "read author document",
+                        "another operation owns the resource session",
+                    ),
+                    std::sync::TryLockError::Poisoned(_) => desktop_port_error(
+                        "read author document",
+                        DesktopProjectCommandError::Poisoned,
+                    ),
+                })?;
+            pollster::block_on(resource.read_author_document(&self.principal, &request, &context))
+        })
+    }
     fn read_resource_blob(
         &self,
         request: crate::ProjectResourceBlobRequest,

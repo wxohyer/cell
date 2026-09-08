@@ -1,0 +1,545 @@
+//! Read-only static scene expansion. Author documents and persistent identities are never mutated.
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use crate::{
+    asset::{AssetRef, LocalId, ModelAsset},
+    document::*,
+};
+use db::{AssetId, AssetRevisionId};
+use math::core::Affine3d;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ResourceVersion {
+    pub asset: AssetId,
+    pub revision: AssetRevisionId,
+}
+#[derive(Clone, Debug)]
+pub struct Versioned<T> {
+    pub version: ResourceVersion,
+    pub document: T,
+}
+#[derive(Clone, Debug, Default)]
+pub struct SceneProjectionResources {
+    /// References without a persisted pin are resolved once by the authorized host snapshot.
+    pub prefabs: BTreeMap<AssetId, Arc<Versioned<PrefabDocument>>>,
+    pub models: BTreeMap<AssetId, Arc<Versioned<ModelAsset>>>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ProjectedEntityId {
+    Author(SceneEntityId),
+    Prefab {
+        instance: PrefabInstanceId,
+        entity: SceneEntityId,
+    },
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ProjectedComponentId {
+    Author(SceneComponentId),
+    Prefab {
+        instance: PrefabInstanceId,
+        component: SceneComponentId,
+    },
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProjectedEntity {
+    pub id: ProjectedEntityId,
+    pub parent: Option<ProjectedEntityId>,
+    pub name: String,
+    pub world: Affine3d,
+    pub active: bool,
+}
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PrimitiveKey {
+    pub model: ResourceVersion,
+    pub primitive: LocalId,
+}
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct DrawIdentity {
+    pub component: ProjectedComponentId,
+    pub node: LocalId,
+    pub primitive: LocalId,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct StaticDraw {
+    pub id: DrawIdentity,
+    pub entity: ProjectedEntityId,
+    pub geometry: PrimitiveKey,
+    pub world: Affine3d,
+    pub material: Option<AssetRef>,
+    pub cast_shadows: bool,
+    pub receive_shadows: bool,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WorldBounds {
+    pub min: [f64; 3],
+    pub max: [f64; 3],
+}
+#[derive(Clone, Copy, Debug)]
+pub struct ProjectionLimits {
+    pub max_document_entities: usize,
+    pub max_document_components: usize,
+    pub max_expanded_entities: usize,
+    pub max_model_nodes: usize,
+    pub max_draws: usize,
+    pub max_depth: usize,
+    pub max_name_bytes: usize,
+}
+impl Default for ProjectionLimits {
+    fn default() -> Self {
+        Self {
+            max_document_entities: 65_536,
+            max_document_components: 262_144,
+            max_expanded_entities: 100_000,
+            max_model_nodes: 250_000,
+            max_draws: 200_000,
+            max_depth: 1024,
+            max_name_bytes: 16 * 1024 * 1024,
+        }
+    }
+}
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SceneProjection {
+    pub entities: Vec<ProjectedEntity>,
+    pub draws: Vec<StaticDraw>,
+    pub bounds: Option<WorldBounds>,
+    pub unique_primitives: usize,
+    pub model_nodes: usize,
+}
+#[derive(Debug, thiserror::Error)]
+pub enum ProjectionError {
+    #[error("invalid Scene document: {0}")]
+    Scene(#[from] SceneDocumentError),
+    #[error("invalid Prefab document: {0}")]
+    Prefab(#[from] PrefabDocumentError),
+    #[error("invalid Model resource: {0}")]
+    Model(#[from] crate::asset::AssetError),
+    #[error("projection budget exceeded: {0}")]
+    Budget(&'static str),
+    #[error("scene projection cancelled")]
+    Cancelled,
+    #[error("missing or mismatched resource: {0}")]
+    Resource(AssetId),
+    #[error("inconsistent Prefab instance: {0}")]
+    InvalidInstance(SceneEntityId),
+    #[error("Prefab overrides require an explicit supported property contract: {0}")]
+    UnsupportedOverrides(SceneEntityId),
+    #[error("legacy material list has no stable slot mapping: {0:?}")]
+    LegacyMaterials(ProjectedComponentId),
+    #[error("static projection does not support skinned rendering: {0:?}")]
+    SkinnedRenderer(ProjectedComponentId),
+    #[error("world transform or bounds overflow")]
+    WorldOverflow,
+}
+fn check_cancel(cancelled: &dyn Fn() -> bool) -> Result<(), ProjectionError> {
+    if cancelled() {
+        Err(ProjectionError::Cancelled)
+    } else {
+        Ok(())
+    }
+}
+fn add_count(
+    current: usize,
+    extra: usize,
+    max: usize,
+    field: &'static str,
+) -> Result<usize, ProjectionError> {
+    let value = current
+        .checked_add(extra)
+        .ok_or(ProjectionError::Budget(field))?;
+    if value > max {
+        Err(ProjectionError::Budget(field))
+    } else {
+        Ok(value)
+    }
+}
+fn author_matrix(transform: &SceneTransform) -> Affine3d {
+    Affine3d::from_scale_rotation_translation(
+        transform.scale,
+        transform.rotation,
+        transform.translation,
+    )
+}
+fn checked_world(matrix: Affine3d) -> Result<Affine3d, ProjectionError> {
+    if matrix.is_finite() {
+        Ok(matrix)
+    } else {
+        Err(ProjectionError::WorldOverflow)
+    }
+}
+fn check_document(scene: &SceneDocument, limits: &ProjectionLimits) -> Result<(), ProjectionError> {
+    add_count(
+        0,
+        scene.entities.len(),
+        limits.max_document_entities,
+        "document entities",
+    )?;
+    add_count(
+        0,
+        scene.components.len(),
+        limits.max_document_components,
+        "document components",
+    )?;
+    scene.validate()?;
+    Ok(())
+}
+
+/// Validates the non-nested v1 instance profile without changing its persistent bytes.
+/// Only the author root is mapped; Definition descendants remain derived identities.
+pub fn validate_static_instances(scene: &SceneDocument) -> Result<(), ProjectionError> {
+    let mut instances = BTreeSet::new();
+    for entity in scene.entities.values() {
+        let components: Vec<_> = entity
+            .components
+            .iter()
+            .filter_map(|id| match &scene.components.get(id)?.kind {
+                SceneComponentKind::PrefabInstance {
+                    prefab,
+                    instance,
+                    local_to_entity,
+                    overrides,
+                } => Some((prefab, instance, local_to_entity, overrides)),
+                _ => None,
+            })
+            .collect();
+        match (&entity.prefab_source, components.as_slice()) {
+            (None, []) => {}
+            (Some(source), [(prefab, instance, map, overrides)]) => {
+                if source.prefab != **prefab
+                    || source.instance != **instance
+                    || source.local_key != "root"
+                    || map.len() != 1
+                    || map.get("root") != Some(&entity.id)
+                    || !instances.insert(**instance)
+                {
+                    return Err(ProjectionError::InvalidInstance(entity.id));
+                }
+                if !overrides.is_empty() {
+                    return Err(ProjectionError::UnsupportedOverrides(entity.id));
+                }
+            }
+            _ => return Err(ProjectionError::InvalidInstance(entity.id)),
+        }
+    }
+    Ok(())
+}
+
+struct ModelDraw {
+    node: LocalId,
+    primitive: LocalId,
+    world: Affine3d,
+    material: Option<AssetRef>,
+    bounds: crate::asset::Bounds,
+}
+struct PreparedModel {
+    version: ResourceVersion,
+    nodes: usize,
+    draws: Vec<ModelDraw>,
+}
+fn prepare_model(
+    model: &Versioned<ModelAsset>,
+    limits: &ProjectionLimits,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<PreparedModel, ProjectionError> {
+    model.document.validate()?;
+    let document = &model.document;
+    let nodes: BTreeMap<_, _> = document.nodes.iter().map(|node| (&node.id, node)).collect();
+    let meshes: BTreeMap<_, _> = document
+        .meshes
+        .iter()
+        .map(|mesh| (&mesh.id, mesh))
+        .collect();
+    let slots: BTreeMap<_, _> = document
+        .material_slots
+        .iter()
+        .map(|slot| (&slot.id, slot.material))
+        .collect();
+    let mut worlds = BTreeMap::<LocalId, (Affine3d, usize)>::new();
+    for node in nodes.values() {
+        check_cancel(cancelled)?;
+        let mut chain = Vec::new();
+        let mut current = Some(&node.id);
+        while let Some(id) = current {
+            check_cancel(cancelled)?;
+            if worlds.contains_key(id) {
+                break;
+            }
+            let node = nodes[id];
+            chain.push(node);
+            if chain.len().saturating_sub(1) > limits.max_depth {
+                return Err(ProjectionError::Budget("model depth"));
+            }
+            current = node.parent.as_ref();
+        }
+        let (mut parent, mut depth) = current
+            .map(|id| (worlds[id].0, Some(worlds[id].1)))
+            .unwrap_or((Affine3d::IDENTITY, None));
+        for node in chain.into_iter().rev() {
+            let node_depth = depth.map_or(0, |depth| depth + 1);
+            if node_depth > limits.max_depth {
+                return Err(ProjectionError::Budget("model depth"));
+            }
+            depth = Some(node_depth);
+            parent = checked_world(
+                parent
+                    * Affine3d::from_scale_rotation_translation(
+                        node.transform.scale,
+                        node.transform.rotation,
+                        node.transform.translation,
+                    ),
+            )?;
+            worlds.insert(node.id.clone(), (parent, node_depth));
+        }
+    }
+    let mut draws = Vec::new();
+    for node in nodes.values() {
+        check_cancel(cancelled)?;
+        let Some(mesh) = node.mesh.as_ref().map(|id| meshes[id]) else {
+            continue;
+        };
+        let primitives: BTreeMap<_, _> = mesh
+            .primitives
+            .iter()
+            .map(|primitive| (&primitive.id, primitive))
+            .collect();
+        add_count(
+            draws.len(),
+            primitives.len(),
+            limits.max_draws,
+            "model draws",
+        )?;
+        for primitive in primitives.values() {
+            let material = primitive.material_slot.as_ref().and_then(|id| slots[id]);
+            draws.push(ModelDraw {
+                node: node.id.clone(),
+                primitive: primitive.id.clone(),
+                world: worlds[&node.id].0,
+                material,
+                bounds: primitive.bounds,
+            });
+        }
+    }
+    Ok(PreparedModel {
+        version: model.version,
+        nodes: nodes.len(),
+        draws,
+    })
+}
+
+/// Expands static mesh renderers. Camera, light, animation and custom author data remain in the
+/// supplied documents for their own consumers; this projection does not evaluate those systems.
+pub fn project_static_scene(
+    scene: &SceneDocument,
+    resources: &SceneProjectionResources,
+    limits: ProjectionLimits,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<SceneProjection, ProjectionError> {
+    check_cancel(cancelled)?;
+    check_document(scene, &limits)?;
+    validate_static_instances(scene)?;
+    let mut output = SceneProjection::default();
+    let mut prepared_models = BTreeMap::<AssetId, PreparedModel>::new();
+    let mut validated_prefabs = BTreeSet::new();
+    let mut unique_primitives = BTreeSet::new();
+    let mut name_bytes = 0usize;
+    let mut prepared_draws = 0usize;
+    let mut prepared_nodes = 0usize;
+    // Stack references only authoritative input. No persistent ID allocation or copied author tree.
+    let mut stack: Vec<_> = scene
+        .roots
+        .iter()
+        .rev()
+        .map(|id| {
+            (
+                scene,
+                *id,
+                None,
+                Affine3d::IDENTITY,
+                true,
+                0usize,
+                None::<PrefabInstanceId>,
+            )
+        })
+        .collect();
+    while let Some((document, id, parent, parent_world, parent_active, depth, instance)) =
+        stack.pop()
+    {
+        check_cancel(cancelled)?;
+        if depth > limits.max_depth {
+            return Err(ProjectionError::Budget("entity depth"));
+        }
+        add_count(
+            output.entities.len(),
+            1,
+            limits.max_expanded_entities,
+            "expanded entities",
+        )?;
+        let entity = &document.entities[&id];
+        name_bytes = add_count(
+            name_bytes,
+            entity.name.len(),
+            limits.max_name_bytes,
+            "entity names",
+        )?;
+        let key = instance
+            .map(|instance| ProjectedEntityId::Prefab {
+                instance,
+                entity: id,
+            })
+            .unwrap_or(ProjectedEntityId::Author(id));
+        let world = checked_world(
+            parent_world * author_matrix(document.transform(id).expect("document validated")),
+        )?;
+        let active = parent_active && entity.active;
+        output.entities.push(ProjectedEntity {
+            id: key,
+            parent,
+            name: entity.name.clone(),
+            world,
+            active,
+        });
+        // Authored children remain under the placement root, unaffected by Definition root TRS.
+        stack.extend(entity.children.iter().rev().map(|child| {
+            (
+                document,
+                *child,
+                Some(key),
+                world,
+                active,
+                depth + 1,
+                instance,
+            )
+        }));
+        for component in entity.components.iter().map(|id| &document.components[id]) {
+            let component_key = instance
+                .map(|instance| ProjectedComponentId::Prefab {
+                    instance,
+                    component: component.id,
+                })
+                .unwrap_or(ProjectedComponentId::Author(component.id));
+            match &component.kind {
+                SceneComponentKind::PrefabInstance {
+                    prefab, instance, ..
+                } => {
+                    let prefab_resource = resources
+                        .prefabs
+                        .get(prefab)
+                        .filter(|resource| resource.version.asset == *prefab)
+                        .ok_or(ProjectionError::Resource(*prefab))?;
+                    if validated_prefabs.insert(*prefab) {
+                        check_document(&prefab_resource.document.scene, &limits)?;
+                        prefab_resource.document.validate()?;
+                    }
+                    stack.push((
+                        &prefab_resource.document.scene,
+                        prefab_resource.document.root,
+                        Some(key),
+                        world,
+                        active,
+                        depth + 1,
+                        Some(*instance),
+                    ));
+                }
+                SceneComponentKind::MeshRenderer {
+                    model,
+                    materials,
+                    cast_shadows,
+                    receive_shadows,
+                } => {
+                    if !materials.is_empty() {
+                        return Err(ProjectionError::LegacyMaterials(component_key));
+                    }
+                    if !prepared_models.contains_key(model) {
+                        let resource = resources
+                            .models
+                            .get(model)
+                            .filter(|resource| resource.version.asset == *model)
+                            .ok_or(ProjectionError::Resource(*model))?;
+                        prepared_nodes = add_count(
+                            prepared_nodes,
+                            resource.document.nodes.len(),
+                            limits.max_model_nodes,
+                            "cached model nodes",
+                        )?;
+                        let remaining = ProjectionLimits {
+                            max_draws: limits.max_draws - prepared_draws,
+                            ..limits
+                        };
+                        let prepared = prepare_model(resource, &remaining, cancelled)?;
+                        prepared_draws = add_count(
+                            prepared_draws,
+                            prepared.draws.len(),
+                            limits.max_draws,
+                            "cached model draws",
+                        )?;
+                        prepared_models.insert(*model, prepared);
+                    }
+                    let prepared = &prepared_models[model];
+                    output.model_nodes = add_count(
+                        output.model_nodes,
+                        prepared.nodes,
+                        limits.max_model_nodes,
+                        "expanded model nodes",
+                    )?;
+                    if !active {
+                        continue;
+                    }
+                    add_count(
+                        output.draws.len(),
+                        prepared.draws.len(),
+                        limits.max_draws,
+                        "scene draws",
+                    )?;
+                    for draw in &prepared.draws {
+                        check_cancel(cancelled)?;
+                        let world = checked_world(world * draw.world)?;
+                        let geometry = PrimitiveKey {
+                            model: prepared.version,
+                            primitive: draw.primitive.clone(),
+                        };
+                        unique_primitives.insert(geometry.clone());
+                        for corner in 0..8 {
+                            let point = world.transform_point(std::array::from_fn(|axis| {
+                                if corner & (1 << axis) == 0 {
+                                    draw.bounds.min[axis] as f64
+                                } else {
+                                    draw.bounds.max[axis] as f64
+                                }
+                            }));
+                            if !point.iter().all(|v| v.is_finite()) {
+                                return Err(ProjectionError::WorldOverflow);
+                            }
+                            let bounds = output.bounds.get_or_insert(WorldBounds {
+                                min: point,
+                                max: point,
+                            });
+                            for (axis, value) in point.into_iter().enumerate() {
+                                bounds.min[axis] = bounds.min[axis].min(value);
+                                bounds.max[axis] = bounds.max[axis].max(value);
+                            }
+                        }
+                        output.draws.push(StaticDraw {
+                            id: DrawIdentity {
+                                component: component_key,
+                                node: draw.node.clone(),
+                                primitive: draw.primitive.clone(),
+                            },
+                            entity: key,
+                            geometry,
+                            world,
+                            material: draw.material,
+                            cast_shadows: *cast_shadows,
+                            receive_shadows: *receive_shadows,
+                        });
+                    }
+                }
+                SceneComponentKind::SkinnedMeshRenderer { .. } => {
+                    return Err(ProjectionError::SkinnedRenderer(component_key));
+                }
+                _ => {}
+            }
+        }
+    }
+    output.unique_primitives = unique_primitives.len();
+    Ok(output)
+}

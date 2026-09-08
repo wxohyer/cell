@@ -19,6 +19,8 @@ Session 与 Desktop/Web 正式端口提供分块暂存、候选图准备和一�
 Remote 在可信上传协议接通前明确返回 Unsupported。
 `ProjectSessionQueryPort::read_resource_blob` 从活动会话按资产、确切版本和 role 读取不可变块，
 先授权并验证版本归属、Head、预算、长度和摘要；只读会话可用，不创建工作副本。
+`read_author_document` 在固定项目版本读取完整当前草稿或保存/初始正文，并分别返回作者 revision
+与已保存 AssetRevisionId；Desktop/Web 均实现有界读取，Remote 暂时明确 Unsupported。
 
 ## 当前入口
 

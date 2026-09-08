@@ -78,7 +78,10 @@ pub use explorer_projection::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use external::{DesktopProjectWatcher, ProjectExternalChangeError, ProjectExternalChangeState};
-pub use history::{ProjectResourceSession, ProjectResourceSessionError};
+pub use history::{
+    ProjectAuthorDocument, ProjectAuthorDocumentRequest, ProjectResourceSession,
+    ProjectResourceSessionError,
+};
 pub use identity::ProjectEntryRef;
 pub use import_graph::{
     CandidateAssetKey, IMPORT_DESCRIPTOR_BYTES, IMPORT_GRAPH_ASSETS, IMPORT_GRAPH_DESCRIPTOR_BYTES,

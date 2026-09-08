@@ -1,0 +1,106 @@
+//! Complete authorized author input, independent of paged semantic projections.
+use super::*;
+use cell_permission::PrincipalContext;
+use cell_storage::OperationContext;
+use db::{AssetId, AssetRevisionId, ProjectId};
+
+const OPERATION: &str = "read author document";
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectAuthorDocumentRequest {
+    pub project: ProjectId,
+    pub asset: AssetId,
+    pub expected_project_revision: ProjectRevision,
+    pub max_bytes: u64,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProjectAuthorDocument {
+    pub project: ProjectId,
+    pub project_revision: ProjectRevision,
+    pub asset: AssetId,
+    /// Current saved version, independent of the working document's revision counter.
+    pub saved_revision: Option<AssetRevisionId>,
+    /// Working copy first, otherwise saved or initial document; reads never create a copy.
+    pub document: crate::ProjectWorkingCopy,
+}
+fn error(
+    code: crate::ProjectSessionErrorCode,
+    message: impl Into<String>,
+) -> crate::ProjectSessionPortError {
+    crate::ProjectSessionPortError::new(code, OPERATION, message)
+}
+impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
+    pub async fn read_author_document(
+        &self,
+        principal: &PrincipalContext,
+        request: &ProjectAuthorDocumentRequest,
+        context: &OperationContext,
+    ) -> Result<ProjectAuthorDocument, crate::ProjectSessionPortError> {
+        use crate::ProjectSessionErrorCode as Code;
+        context
+            .check(0)
+            .map_err(|e| crate::session_port::storage_port_error(OPERATION, &e))?;
+        if self.recovery_required {
+            return Err(error(
+                Code::RecoveryRequired,
+                "recover before reading author input",
+            ));
+        }
+        if request.project != self.state.catalog.project_id {
+            return Err(error(
+                Code::InvalidTarget,
+                "author input belongs to another project",
+            ));
+        }
+        crate::external_plan::authorize(&self.state, principal, "asset.view", Some(request.asset))
+            .map_err(|e| {
+                crate::ProjectSessionPortError::from_command(OPERATION, e.code, e.message)
+            })?;
+        if request.expected_project_revision != self.revision {
+            return Err(error(
+                Code::RevisionConflict,
+                "author input project revision is stale",
+            ));
+        }
+        let expected_head = self
+            .last_publication
+            .as_ref()
+            .and_then(|receipt| receipt.paths.get(crate::publication::PROJECT_HEAD_PATH))
+            .copied()
+            .flatten()
+            .ok_or_else(|| error(Code::RecoveryRequired, "session has no verified Head"))?;
+        crate::resource_read::verify_head(&self.storage, expected_head, context)
+            .await
+            .map_err(|e| error(e.code(), e.provider_message()))?;
+        let bounded = context.clone().with_budget(
+            context
+                .byte_budget
+                .unwrap_or(request.max_bytes)
+                .min(request.max_bytes),
+        );
+        let document = crate::domain_query::read_document_with_context(
+            &self.storage,
+            &self.state,
+            principal,
+            &self.domain_adapters,
+            request.asset,
+            &bounded,
+        )
+        .await
+        .map_err(|e| crate::ProjectSessionPortError::from_command(OPERATION, e.code, e.message))?;
+        crate::resource_read::verify_head(&self.storage, expected_head, context)
+            .await
+            .map_err(|e| error(e.code(), e.provider_message()))?;
+        context
+            .check(document.bytes.len() as u64)
+            .map_err(|e| crate::session_port::storage_port_error(OPERATION, &e))?;
+        let asset = &self.state.catalog.assets[&request.asset];
+        Ok(ProjectAuthorDocument {
+            project: request.project,
+            project_revision: self.revision,
+            asset: request.asset,
+            saved_revision: asset.current_revision,
+            document,
+        })
+    }
+}

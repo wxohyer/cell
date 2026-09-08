@@ -202,6 +202,8 @@ MIT/Unlicense 双许可，不将第三方源码、fixture、SDK 或新依赖加�
 
 ## D2a 静态来源与项目闭环
 
+提交：`1c1f205`。
+
 `cell_3d_tools` 提供异步 bytes/resolver/Sink glTF/GLB 静态档案，保留节点、共享网格、
 三角形、UV/颜色、PBR/Unlit、PNG/JPEG、采样器和纹理变换；skin/morph/动画明确拒绝。
 原始来源与生成 sidecar 分块留存；完整 source snapshot 才能重用身份，来源变化返回冲突。
@@ -222,3 +224,19 @@ PreservedOnly 允许仅留来源而没有转换目标；来源与记录的身份
   仍保守留存，不宣称磁盘 GC。decoder 工作集只做准入/累计预算，不是第三方内部硬分配上限。
 - 本批没有三维 GUI/视觉验收；Prefab 生成与展开、场景实例和正式视口继续 D2 后续增量。
   非空旧材质列表尚无稳定槽映射，不能按数组位置偷偷绑定。Windows 未实际运行。
+
+## D2b 授权场景快照与静态展开
+
+完整作者读取经 Desktop/Web QueryPort 复用草稿、保存、初始正文及权限、Head、预算、取消边界；
+不创建 WorkingCopy。SceneResourceSnapshot 固定项目版本，重新授权每份资源正文，
+显式 pin 与浮动 current 独立解析，复用验证后的规范块。
+
+f64 仿射组合保留剪切及大坐标精度；静态 Prefab 使用稳定派生身份，作者子树不因展开而复制进文档。
+模型节点、缓存、inactive 实例、draw、深度和名称均受预算限制；不支持的旧材质列表、overrides、
+skin 明确拒绝。Scene/Prefab v1 持久协议未变；本批只新增 cell_3d 到纯 math 的依赖并同步理由/政策。
+
+- [验证证据](evidence/three-d-d2b-2026-09-08/README.md)：117 项原生、17 项真实 Chrome 通过；
+  1000 个模型实例共享 1 Primitive，连续变换不重新读几何且保持相同 Arc，保存与只读重开投影一致。
+- 旧 pin 与当前浮动 Material/Texture 同时加载、缓存篡改、授权失败与恢复、固定版本竞争均有回归。
+- 原生 Cell Editor / Scene Workbench、Web Cell Editor 调用方编译、LFS、fmt、文档和依赖政策通过。
+- Prefab 生成、材质覆盖与正式 Viewport 继续 D2 后续批次；本批无 GPU/GUI 视觉验收，Windows 未运行。

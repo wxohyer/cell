@@ -1,0 +1,54 @@
+# 静态场景快照
+
+`SceneResourceSnapshot::load` 是渲染前的只读准备入口。项目权限、Catalog、作者草稿、
+持久修改及历史仍归 ProjectSession；快照不建立新写入入口，不把派生实体保存到 Scene。
+
+## 读取和身份
+
+调用方指定 Scene AssetId、当前 ProjectRevision、预算和取消 Context。
+先经 `read_author_document` 读取完整当前作者正文，再冻结可信宿主 Catalog。
+Prefab、Model、Material、Texture 的 `content` 每次都经 `read_resource_blob` 重新授权，
+并核对精确资产/版本/role、正文摘要和冻结 Catalog。读取前后检查项目版本；最后重读作者正文，
+同时验证物理 Head 与草稿一致性。失败返回错误，调用者保留上次成功快照并明确显示过期状态。
+
+Scene/Prefab v1 的 AssetId 引用固定到本次 Catalog 的 current_revision；
+Model/Material 内显式 pin 按精确版本读取，同一材质/纹理的多个 pinned revision 可共存。
+浮动引用使用独立 current_versions 表，不能任取已加载的旧 pinned 版本。
+本批只消费保存的资源描述，Prefab 未保存草稿不自动影响其他场景实例。
+
+规范块按 BlobId 去重。上次同一项目快照中的 Arc 字节可复用；新快照仍对该资源重新授权和
+验证描述/typed stream，不因缓存命中绕过权限。纯 Transform 修改后几何和纹理读取量可为零。
+取消或错误不会改动旧快照、作者文档、Catalog 或历史；快照更新由宿主一次替换。
+
+## 展开规则
+
+`cell_3d::projection::project_static_scene` 接收已授权的 Scene 与版本化 Prefab/Model。
+非嵌套 Prefab v1 要求作者根的 prefab_source 与唯一 PrefabInstance 组件精确配对；
+local_key 为 root，local_to_entity 只映射 root 到作者根。非空 overrides 暂时明确拒绝。
+Definition 子树使用 `(instance ID, definition entity/component ID)` 派生身份；
+移动、重命名及实例重排不会分配新持久 ID。作者根与 Definition 根各保留自己的 Transform，
+作者自行附加的子实体只跟随作者放置根。inactive 祖先使后代无 draw，但结构仍可见。
+
+f64 `Affine3d` 完整组合父子矩阵，保留负缩放与非均匀缩放产生的剪切。
+世界边界用局部包围盒八角点求得，有限输入组合溢出时明确失败。
+GPU 使用相机原点相减后的 f32 矩阵；不先把大坐标截成 f32。
+重复实例只生成矩阵与 `PrimitiveKey(Model AssetId + Revision, stable primitive LocalId)`，
+不复制几何。Model 内节点/材质槽按稳定 LocalId 关联，Vec 重排不改变绑定。
+
+旧 MeshRenderer 非空 materials 列表没有稳定 slot 语义，本批明确拒绝，不能按下标隐式绑定。
+SkinnedMeshRenderer 也明确拒绝；Camera/Light/Animator/Custom 原数据保留，但静态网格展开不求值。
+这不是完整动画、材质编辑、拾取或 GPU 渲染实现。
+
+## 预算与限制
+
+默认作者单次 16 MiB，累计描述读取 32 MiB（含结束时的作者重读），唯一规范块 512 MiB，
+最多 2048 个资源版本和 4096 个唯一块。OperationContext 另限制本次实际累计读取字节，
+缓存命中不计传输量，但仍计驻留块预算。资源队列在入队时去重与限制数量。
+快照统计分别报告描述读取、资源读取、复用字节和唯一资源字节；不把它们称为总工作集。
+
+展开默认作者每文档 65,536 entities / 262,144 components，派生实体 100,000，
+展开模型节点 250,000，draw 200,000，深度 1024（根深度 0），派生名称共 16 MiB。
+独特模型缓存与 inactive 实例也计预算，防止隐藏对象规避限制。
+验证和迭代提供协作取消；已有文档/typed stream 单次验证不是可抢占 worker。
+Catalog 来自可信宿主完整视图，其复制、JSON 解码的内部开销及旧快照同时驻留不计入上述传输统计；
+块转 Arc 的临时复制受每块 4 MiB 上限约束。本批不提供磁盘/GPU缓存淘汰或跨设备恢复。

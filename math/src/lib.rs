@@ -1,4 +1,4 @@
-//! Lightweight `f32` math, geometry, color, and path utilities.
+//! Lightweight math, geometry, color, and path utilities, including f64 affine transforms.
 //!
 //! The crate is organized in layers: [`core`] contains dependency-free numeric
 //! primitives, [`geometry`] and [`shape2d`] model geometry, [`algorithm`]

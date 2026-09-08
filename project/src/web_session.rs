@@ -39,6 +39,29 @@ pub struct WebProjectRecord {
 }
 
 impl ProjectSessionQueryPort for WebProjectSession {
+    fn read_author_document(
+        &self,
+        request: crate::ProjectAuthorDocumentRequest,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'_, crate::ProjectAuthorDocument> {
+        Box::pin(async move {
+            let resource = self
+                .resource
+                .take()
+                .map_err(|e| web_port_error("read author document", e))?;
+            let result = resource
+                .read_author_document(&self.principal, &request, &context)
+                .await?;
+            if self.generation.has_external_generation(resource.revision()) {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::ExternalConflict,
+                    "read author document",
+                    "external project generation changed during author read",
+                ));
+            }
+            Ok(result)
+        })
+    }
     fn read_resource_blob(
         &self,
         request: crate::ProjectResourceBlobRequest,

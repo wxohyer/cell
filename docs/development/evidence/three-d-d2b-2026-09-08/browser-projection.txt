@@ -1,0 +1,27 @@
+   Compiling math v0.1.0 (/Volumes/App/Cell/math)
+   Compiling cell_3d v0.1.0 (/Volumes/App/Cell/three_d)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 21.68s
+     Running tests/projection.rs (target/wasm32-unknown-unknown/debug/deps/projection-65dbdb14fa88ffce.wasm)
+Set timeout to 120 seconds...
+Running headless tests in Chrome on `http://127.0.0.1:60567/`
+Try find `webdriver.json` for configure browser's capabilities:
+Not found
+Loading Wasm module...
+
+running 13 tests
+test finite_local_transforms_and_bounds_cannot_publish_overflowed_world_values ... ok
+test cancellation_before_and_during_projection_preserves_author_input_and_allows_retry ... ok
+test model_depth_includes_already_cached_parents_regardless_of_array_order ... ok
+test inactive_renderers_still_bound_distinct_model_caches_and_count_shared_expansion ... ok
+test document_expansion_draw_and_name_budgets_have_inclusive_boundaries ... ok
+test missing_mismatched_and_nested_resources_are_never_silently_skipped ... ok
+test legacy_material_lists_skinned_renderers_and_prefab_overrides_are_explicit_errors ... ok
+test model_material_slots_resolve_by_local_id_and_preserve_exact_resource_pins ... ok
+test one_thousand_model_instances_share_one_primitive_and_stable_draw_identity ... ok
+test scene_hierarchy_preserves_shear_and_transformed_bounds ... ok
+test prefab_definition_root_transform_does_not_move_authored_children_of_placement ... ok
+test prefab_expansion_has_stable_derived_ids_and_never_copies_author_entities ... ok
+test prefab_markers_require_exact_pairs_root_mapping_and_unique_instance_identity ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 filtered out; finished in 0.15s
+

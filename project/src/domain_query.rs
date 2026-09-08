@@ -123,6 +123,43 @@ pub(crate) async fn read_document<S: AsyncStorage>(
     adapters: &[Arc<dyn ProjectDomainAdapter>],
     asset_id: AssetId,
 ) -> Result<ProjectWorkingCopy, ProjectCommandError> {
+    read_document_with_context(
+        storage,
+        state,
+        principal,
+        adapters,
+        asset_id,
+        &OperationContext::default(),
+    )
+    .await
+}
+
+pub(crate) async fn read_document_with_context<S: AsyncStorage>(
+    storage: &S,
+    state: &ProjectResourceState,
+    principal: &PrincipalContext,
+    adapters: &[Arc<dyn ProjectDomainAdapter>],
+    asset_id: AssetId,
+    context: &OperationContext,
+) -> Result<ProjectWorkingCopy, ProjectCommandError> {
+    fn storage_error(e: cell_storage::StorageError) -> ProjectCommandError {
+        let code = match e {
+            cell_storage::StorageError::Cancelled => ProjectErrorCode::Cancelled,
+            cell_storage::StorageError::BudgetExceeded { .. }
+            | cell_storage::StorageError::SizeLimitExceeded { .. } => {
+                ProjectErrorCode::BudgetExceeded
+            }
+            _ => ProjectErrorCode::OperationFailed,
+        };
+        error(code, e.to_string())
+    }
+    let context = context.clone().with_budget(
+        context
+            .byte_budget
+            .unwrap_or(MAX_DOCUMENT)
+            .min(MAX_DOCUMENT),
+    );
+    context.check(0).map_err(storage_error)?;
     // Apply the same denial before looking up names or returning existence metadata.
     crate::external_plan::authorize(state, principal, "asset.view", Some(asset_id))?;
     let asset = state
@@ -144,6 +181,9 @@ pub(crate) async fn read_document<S: AsyncStorage>(
         if copy.bytes.len() as u64 > MAX_DOCUMENT {
             return Err(budget());
         }
+        context
+            .check(copy.bytes.len() as u64)
+            .map_err(storage_error)?;
         (copy.bytes.clone(), copy.revision, copy.dirty)
     } else if let Some(saved) = asset.current_revision {
         let blob = state
@@ -155,6 +195,7 @@ pub(crate) async fn read_document<S: AsyncStorage>(
         if blob.len > MAX_DOCUMENT {
             return Err(budget());
         }
+        context.check(blob.len).map_err(storage_error)?;
         let hex = blob.blob.hex();
         let path = VirtualPath::new(
             StorageScheme::Project,
@@ -165,13 +206,15 @@ pub(crate) async fn read_document<S: AsyncStorage>(
             .metadata_async(&path)
             .await
             .map_err(|e| invalid(e.to_string()))?;
-        if metadata.len > MAX_DOCUMENT {
-            return Err(budget());
+        context.check(metadata.len).map_err(storage_error)?;
+        if metadata.is_directory || metadata.len != blob.len {
+            return Err(invalid("saved domain metadata integrity mismatch"));
         }
         let bytes = storage
-            .read_async(&path, &OperationContext::default())
+            .read_async(&path, &context.clone().with_budget(blob.len))
             .await
-            .map_err(|e| invalid(e.to_string()))?;
+            .map_err(storage_error)?;
+        context.check(bytes.len() as u64).map_err(storage_error)?;
         if bytes.len() as u64 != blob.len || BlobId::for_bytes(&bytes) != blob.blob {
             return Err(invalid("saved domain content integrity mismatch"));
         }
@@ -182,8 +225,10 @@ pub(crate) async fn read_document<S: AsyncStorage>(
     if bytes.len() as u64 > MAX_DOCUMENT {
         return Err(budget());
     }
+    context.check(bytes.len() as u64).map_err(storage_error)?;
     adapter.validate_document(&bytes)?;
     crate::transaction::validate_domain_references(state, principal, adapter.as_ref(), &bytes)?;
+    context.check(0).map_err(storage_error)?;
     Ok(ProjectWorkingCopy {
         domain: adapter.domain().to_string(),
         revision: document_revision,

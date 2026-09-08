@@ -1,5 +1,6 @@
 //! Core math primitives shared across the project.
 
+mod affine3d;
 mod box2d;
 mod box3d;
 mod consts;
@@ -18,6 +19,7 @@ mod vec2;
 mod vec3;
 mod vec4;
 
+pub use affine3d::Affine3d;
 pub use box2d::Box2d;
 pub use box3d::Box3d;
 pub use consts::*;

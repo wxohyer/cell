@@ -99,6 +99,20 @@ impl ProjectSessionPortError {
 
 /// Read-only project session queries.
 pub trait ProjectSessionQueryPort {
+    /// Complete bounded author bytes, including a working copy, at one exact project revision.
+    fn read_author_document(
+        &self,
+        _request: crate::ProjectAuthorDocumentRequest,
+        _context: cell_storage::OperationContext,
+    ) -> ProjectSessionFuture<'_, crate::ProjectAuthorDocument> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "read author document",
+                "provider does not support complete authorized author reads",
+            ))
+        })
+    }
     /// Authorized, bounded access to one exact immutable resource revision role.
     /// Remote providers without a trusted data-transfer protocol explicitly reject this read.
     fn read_resource_blob(

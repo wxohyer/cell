@@ -13,3 +13,6 @@ mod import_record_adapter;
 pub use import_record_adapter::ImportRecordAdapter;
 mod static_import;
 pub use static_import::StaticGltfImport;
+
+mod resource_snapshot;
+pub use resource_snapshot::{SceneResourceSnapshot, SceneSnapshotLimits, SceneSnapshotStats};

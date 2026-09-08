@@ -111,7 +111,8 @@
     ],
     "cell_3d": [
       "cell_id",
-      "db"
+      "db",
+      "math"
     ],
     "cell_3d_tools": [
       "cell_3d",

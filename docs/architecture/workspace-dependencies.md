@@ -55,6 +55,7 @@ flowchart LR
     p2 -->|"normal"| p33
     p4 -->|"normal"| p14
     p4 -->|"normal"| p23
+    p4 -->|"normal"| p33
     p5 -->|"normal"| p4
     p5 -->|"normal"| p14
     p5 -->|"normal"| p23

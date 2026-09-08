@@ -94,6 +94,8 @@ math 不重导出 graphics，不存在反向依赖。G1 保留旧行为，SVG �
 ## 三维文档内核
 
 `cell_3d → cell_id/db` 分别用于持久 typed ID 和既有 AssetId；不引入第二套资产身份。
+`cell_3d → math` 只消费无状态 f64 仿射数学，静态实例展开保留父子变换产生的剪切；
+相机相对 f32 转换在渲染边界进行，math 不反向依赖领域资源。
 `scene_editor → cell_3d` 消费纯文档与校验，保留 Project Adapter/语义 Action/项目错误映射。
 cell_3d 不依赖 project、editor、UI 或 render；通用 storage/project 不反向依赖三维格式。
 详见[三维内核](../../three_d/README.md)和[模块边界](module-boundaries.md)。

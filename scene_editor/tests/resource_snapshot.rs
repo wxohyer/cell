@@ -1,0 +1,984 @@
+#![cfg(not(target_arch = "wasm32"))]
+
+use std::{cell::Cell, sync::Arc};
+
+use cell_3d::{asset::*, document::SceneDocument};
+use cell_3d_tools::{DependencyRequest, ImportFuture, ImportOptions, SourceResolver};
+use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+use cell_project::{
+    DesktopProjectSession, ProjectAccessMode, ProjectAuthorDocument, ProjectAuthorDocumentRequest,
+    ProjectCommand, ProjectCommandStatus, ProjectEntryRef, ProjectExplorerSnapshot,
+    ProjectHistoryState, ProjectResourceBlob, ProjectResourceBlobRequest, ProjectRevision,
+    ProjectSessionCommandPort, ProjectSessionErrorCode as Code, ProjectSessionFuture,
+    ProjectSessionPortError as Error, ProjectSessionQueryPort,
+};
+use cell_semantics::{SemanticActionRequest, SemanticName, SemanticRef, SemanticValue};
+use cell_storage::{DesktopFsStorage, OperationContext, StorageScheme};
+use db::{
+    AssetId, AssetKind, AssetPath, BlobId, ProjectManifest, ProjectWorkspace, ResourceCatalog,
+    ResourceRepository,
+};
+use scene_editor::{
+    ImportRecordAdapter, SceneProjectAdapter, SceneResourceSnapshot, SceneSnapshotLimits,
+    StaticGltfImport, ThreeDResourceAdapter, entity_ref, scene_root_ref,
+};
+
+struct Resolver(Arc<[u8]>);
+impl SourceResolver for Resolver {
+    fn resolve<'a>(&'a mut self, request: &'a DependencyRequest) -> ImportFuture<'a, Arc<[u8]>> {
+        Box::pin(async move {
+            assert_eq!(request.path, "triangle.bin");
+            assert!(self.0.len() as u64 <= request.max_bytes);
+            Ok(self.0.clone())
+        })
+    }
+}
+
+struct Fixture {
+    _temp: tempfile::TempDir,
+    session: DesktopProjectSession,
+    scene: AssetId,
+    model: AssetId,
+    material: AssetId,
+    ids: SequenceIdGenerator,
+}
+impl Fixture {
+    async fn new() -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("Snapshot.cell");
+        let project = SequenceIdGenerator::default().generate();
+        let workspace =
+            ProjectWorkspace::create(&root, ProjectManifest::new(project, "Snapshot")).unwrap();
+        let storage = DesktopFsStorage::builder()
+            .mount(
+                StorageScheme::Project,
+                workspace.layout().resource_storage_root(),
+            )
+            .build()
+            .unwrap();
+        let repository =
+            ResourceRepository::create(storage, SequenceIdGenerator::default(), "Snapshot")
+                .await
+                .unwrap();
+        assert_eq!(repository.catalog().project_id, project);
+        drop(repository);
+        let session = DesktopProjectSession::open(&root, ProjectAccessMode::Writable)
+            .await
+            .unwrap();
+        session
+            .register_domain_adapter(Arc::new(ThreeDResourceAdapter::new()))
+            .unwrap();
+        session
+            .register_domain_adapter(Arc::new(ImportRecordAdapter::new()))
+            .unwrap();
+        session
+            .register_domain_adapter(Arc::new(SceneProjectAdapter::new()))
+            .unwrap();
+        let mut bytes = Vec::new();
+        for value in [0_f32, 0., 0., 1., 0., 0., 0., 1., 0.] {
+            bytes.extend(value.to_le_bytes());
+        }
+        let source = serde_json::to_vec(&serde_json::json!({
+            "asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0,1]}],
+            "nodes":[{"mesh":0},{"mesh":0,"translation":[2,0,0]}],
+            "meshes":[{"primitives":[{"attributes":{"POSITION":0},"material":0}]}],
+            "materials":[{"name":"Copper","pbrMetallicRoughness":{"baseColorFactor":[0.8,0.4,0.2,1],"metallicFactor":0.2,"roughnessFactor":0.7}}],
+            "buffers":[{"byteLength":36,"uri":"triangle.bin"}],"bufferViews":[{"buffer":0,"byteLength":36}],
+            "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}]
+        })).unwrap();
+        let job = StaticGltfImport::begin(
+            &session,
+            ImportOptions::new("snapshot", "triangle.gltf"),
+            session.revision(),
+            OperationContext::default(),
+        )
+        .await
+        .unwrap();
+        let mut ids = SequenceIdGenerator::new(28_000_000);
+        let prepared = job
+            .prepare(
+                &session,
+                &source,
+                &mut Resolver(bytes.into()),
+                &mut ids,
+                ProjectEntryRef::Project { id: project },
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            session.apply_prepared(prepared).await.unwrap().status,
+            ProjectCommandStatus::Applied
+        );
+        let catalog = session.current_catalog();
+        let model = catalog
+            .assets
+            .values()
+            .find(|asset| asset.kind == AssetKind::Model)
+            .unwrap()
+            .id;
+        let material = catalog
+            .assets
+            .values()
+            .find(|asset| asset.kind == AssetKind::Material)
+            .unwrap()
+            .id;
+        execute(
+            &session,
+            ProjectCommand::CreateAsset {
+                parent: ProjectEntryRef::Project { id: project },
+                name: "Main.scene".into(),
+                kind: AssetKind::Scene,
+            },
+        );
+        let scene = session
+            .current_catalog()
+            .asset_by_path(&AssetPath::new("Main.scene").unwrap())
+            .unwrap()
+            .id;
+        let mut f = Self {
+            _temp: temp,
+            session,
+            scene,
+            model,
+            material,
+            ids,
+        };
+        f.action(
+            scene_root_ref(scene),
+            "scene.entity_create",
+            [(
+                "scene.name",
+                SemanticValue::Text("Triangle instances".into()),
+            )],
+        );
+        let entity = f.document().roots[0];
+        f.action(
+            entity_ref(scene, entity),
+            "scene.component_add",
+            [
+                (
+                    "scene.component_kind",
+                    SemanticValue::Text("mesh_renderer".into()),
+                ),
+                ("scene.model", SemanticValue::Text(model.to_string())),
+                ("scene.materials", SemanticValue::List(vec![])),
+            ],
+        );
+        f
+    }
+    fn document(&self) -> SceneDocument {
+        serde_json::from_slice(&self.session.working_copy(self.scene).unwrap().bytes).unwrap()
+    }
+    fn action<const N: usize>(
+        &mut self,
+        target: SemanticRef,
+        operation: &str,
+        arguments: [(&str, SemanticValue); N],
+    ) {
+        execute(
+            &self.session,
+            ProjectCommand::ApplySemanticAction {
+                asset: self.scene,
+                request: SemanticActionRequest {
+                    request_id: self.ids.generate(),
+                    target,
+                    operation: operation.parse().unwrap(),
+                    arguments: arguments
+                        .into_iter()
+                        .map(|(key, value)| (SemanticName::new(key).unwrap(), value))
+                        .collect(),
+                    expected_revision: self
+                        .session
+                        .working_copy(self.scene)
+                        .map(|copy| copy.revision),
+                    dry_run: false,
+                },
+            },
+        );
+    }
+    fn translate(&mut self, x: f64) {
+        self.action(
+            entity_ref(self.scene, self.document().roots[0]),
+            "scene.transform_set",
+            [
+                ("scene.translation_x", SemanticValue::Number(x)),
+                ("scene.translation_y", SemanticValue::Number(0.)),
+                ("scene.translation_z", SemanticValue::Number(0.)),
+                ("scene.rotation_x", SemanticValue::Number(0.)),
+                ("scene.rotation_y", SemanticValue::Number(0.)),
+                ("scene.rotation_z", SemanticValue::Number(0.)),
+                ("scene.rotation_w", SemanticValue::Number(1.)),
+                ("scene.scale_x", SemanticValue::Number(1.)),
+                ("scene.scale_y", SemanticValue::Number(1.)),
+                ("scene.scale_z", SemanticValue::Number(1.)),
+            ],
+        );
+    }
+    async fn load(&self, previous: Option<&SceneResourceSnapshot>) -> SceneResourceSnapshot {
+        load(
+            &self.session,
+            self.scene,
+            self.session.revision(),
+            SceneSnapshotLimits::default(),
+            OperationContext::default(),
+            previous,
+        )
+        .await
+        .unwrap()
+    }
+}
+fn execute(session: &DesktopProjectSession, command: ProjectCommand) {
+    let result = session
+        .execute_command(command, "Snapshot fixture")
+        .unwrap();
+    assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
+}
+async fn load(
+    port: &dyn ProjectSessionQueryPort,
+    scene: AssetId,
+    revision: ProjectRevision,
+    limits: SceneSnapshotLimits,
+    context: OperationContext,
+    previous: Option<&SceneResourceSnapshot>,
+) -> Result<SceneResourceSnapshot, Error> {
+    SceneResourceSnapshot::load(
+        port,
+        port.manifest().project_id,
+        scene,
+        revision,
+        limits,
+        context,
+        previous,
+    )
+    .await
+}
+
+#[test]
+fn real_import_author_edits_reuse_geometry_and_read_only_reopen_preserves_draws() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let history = f.session.history_state();
+        let revision = f.session.revision();
+        let original = f.load(None).await;
+        assert!(original.author_dirty);
+        assert_eq!(original.projection.draws.len(), 2);
+        assert_eq!(original.projection.unique_primitives, 1);
+        assert_eq!(original.resources.models.len(), 1);
+        assert_eq!(original.materials.len(), 1);
+        assert!(!original.blocks.is_empty());
+        assert!(original.stats.resource_bytes_read > 0);
+        assert_eq!(
+            original.stats.resource_bytes_read,
+            original.stats.unique_resource_bytes
+        );
+        assert_eq!(original.stats.reused_resource_bytes, 0);
+        assert_eq!(f.session.revision(), revision);
+        assert_eq!(f.session.history_state(), history);
+        let bytes = original.blocks.clone();
+        let mut prior = original.clone();
+        for x in [3., 7., -2.] {
+            f.translate(x);
+            let next = f.load(Some(&prior)).await;
+            assert!(next.author_dirty);
+            assert!(next.author_revision > prior.author_revision);
+            assert_eq!(
+                next.scene
+                    .transform(next.scene.roots[0])
+                    .unwrap()
+                    .translation[0],
+                x
+            );
+            assert_ne!(
+                next.projection.draws[0].world,
+                prior.projection.draws[0].world
+            );
+            assert_eq!(
+                next.projection.draws[0].geometry,
+                original.projection.draws[0].geometry
+            );
+            assert_eq!(next.stats.resource_bytes_read, 0);
+            assert_eq!(
+                next.stats.reused_resource_bytes,
+                original.stats.unique_resource_bytes
+            );
+            assert!(next.stats.descriptor_bytes_read > 0);
+            for (blob, data) in &bytes {
+                assert!(Arc::ptr_eq(data, &next.blocks[blob]));
+            }
+            prior = next;
+        }
+        assert_eq!(
+            original
+                .scene
+                .transform(original.scene.roots[0])
+                .unwrap()
+                .translation[0],
+            0.
+        );
+        execute(
+            &f.session,
+            ProjectCommand::CommitWorkingCopy {
+                asset: f.scene,
+                message: "Save scene".into(),
+            },
+        );
+        let saved = f.load(Some(&prior)).await;
+        assert!(!saved.author_dirty);
+        assert_eq!(saved.projection, prior.projection);
+        let root = f.session.root().to_owned();
+        let scene = f.scene;
+        drop(f.session);
+        let reopened = DesktopProjectSession::open(&root, ProjectAccessMode::ReadOnly)
+            .await
+            .unwrap();
+        reopened
+            .register_domain_adapter(Arc::new(SceneProjectAdapter::new()))
+            .unwrap();
+        let history = reopened.history_state();
+        let snapshot = load(
+            &reopened,
+            scene,
+            reopened.revision(),
+            SceneSnapshotLimits::default(),
+            OperationContext::default(),
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(!snapshot.author_dirty);
+        assert_eq!(snapshot.projection, saved.projection);
+        assert_eq!(reopened.history_state(), history);
+    });
+}
+
+#[test]
+fn budgets_cancellation_and_stale_revision_leave_prior_snapshot_intact() {
+    pollster::block_on(async {
+        let f = Fixture::new().await;
+        let previous = f.load(None).await;
+        let before = previous.projection.clone();
+        let history = f.session.history_state();
+        let revision = f.session.revision();
+        let mut limits = vec![];
+        for mode in 0..6 {
+            let mut limit = SceneSnapshotLimits::default();
+            match mode {
+                0 => limit.max_author_bytes = 1,
+                1 => limit.max_descriptor_bytes = 1,
+                2 => limit.max_resource_bytes = previous.stats.unique_resource_bytes - 1,
+                3 => limit.max_resources = 0,
+                4 => limit.max_blocks = 0,
+                _ => limit.projection.max_draws = 1,
+            }
+            limits.push(limit);
+        }
+        for limit in limits {
+            let error = load(
+                &f.session,
+                f.scene,
+                revision,
+                limit,
+                OperationContext::default(),
+                Some(&previous),
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(error.code(), Code::BudgetExceeded, "{error}");
+        }
+        for budget in [0, 1] {
+            let error = load(
+                &f.session,
+                f.scene,
+                revision,
+                SceneSnapshotLimits::default(),
+                OperationContext::default().with_budget(budget),
+                Some(&previous),
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(error.code(), Code::BudgetExceeded, "{error}");
+        }
+        let context = OperationContext::default();
+        context.cancellation.cancel();
+        assert_eq!(
+            load(
+                &f.session,
+                f.scene,
+                revision,
+                SceneSnapshotLimits::default(),
+                context,
+                Some(&previous)
+            )
+            .await
+            .unwrap_err()
+            .code(),
+            Code::Cancelled
+        );
+        assert_eq!(
+            load(
+                &f.session,
+                f.scene,
+                ProjectRevision::new(revision.value() + 1),
+                SceneSnapshotLimits::default(),
+                OperationContext::default(),
+                Some(&previous)
+            )
+            .await
+            .unwrap_err()
+            .code(),
+            Code::RevisionConflict
+        );
+        assert_eq!(previous.projection, before);
+        assert_eq!(f.session.history_state(), history);
+        assert_eq!(f.session.revision(), revision);
+        let restored = f.load(Some(&previous)).await;
+        assert_eq!(restored.projection, before);
+        assert_eq!(restored.stats.resource_bytes_read, 0);
+    });
+}
+
+#[derive(Clone, Copy)]
+enum Fault {
+    None,
+    DenyResource,
+    WrongResourceIdentity,
+    ChangedAuthor,
+    ChangedGeneration,
+    MissingMaterial,
+    WrongPinOwner,
+}
+/// Keep all normal reads on the actual authorized desktop port; inject only the named boundary fault.
+struct Probe<'a> {
+    session: &'a DesktopProjectSession,
+    fault: Fault,
+    catalog: ResourceCatalog,
+    replacement_header: Option<(AssetId, Vec<u8>)>,
+    author_reads: Cell<usize>,
+    resource_reads: Cell<usize>,
+    generation_reads: Cell<usize>,
+}
+impl<'a> Probe<'a> {
+    async fn new(f: &'a Fixture, fault: Fault) -> Self {
+        let mut catalog = f.session.current_catalog();
+        let mut replacement_header = None;
+        if matches!(fault, Fault::MissingMaterial) {
+            catalog.assets.remove(&f.material);
+        }
+        if matches!(fault, Fault::WrongPinOwner) {
+            let revision = catalog.assets[&f.model].current_revision.unwrap();
+            let response = f
+                .session
+                .read_resource_blob(
+                    ProjectResourceBlobRequest {
+                        project: catalog.project_id,
+                        asset: f.model,
+                        revision,
+                        role: "content".into(),
+                        max_bytes: MAX_DESCRIPTOR_BYTES as u64,
+                        expected_project_revision: Some(f.session.revision()),
+                    },
+                    OperationContext::default(),
+                )
+                .await
+                .unwrap();
+            let mut document = AssetDocument::decode(&response.bytes).unwrap();
+            let AssetData::Model(model) = &mut document.data else {
+                panic!("expected model")
+            };
+            model.material_slots[0].material = Some(AssetRef {
+                asset: f.material,
+                revision: Some(revision),
+            });
+            let bytes = document.encode().unwrap();
+            let block = catalog
+                .revisions
+                .get_mut(&revision)
+                .unwrap()
+                .blobs
+                .iter_mut()
+                .find(|block| block.role == "content")
+                .unwrap();
+            block.blob = BlobId::for_bytes(&bytes);
+            block.len = bytes.len() as u64;
+            replacement_header = Some((f.model, bytes));
+        }
+        Self {
+            session: &f.session,
+            fault,
+            catalog,
+            replacement_header,
+            author_reads: Cell::new(0),
+            resource_reads: Cell::new(0),
+            generation_reads: Cell::new(0),
+        }
+    }
+}
+impl ProjectSessionQueryPort for Probe<'_> {
+    fn manifest(&self) -> &ProjectManifest {
+        self.session.manifest()
+    }
+    fn current_catalog(&self) -> Result<ResourceCatalog, Error> {
+        Ok(self.catalog.clone())
+    }
+    fn history_state(&self) -> Result<ProjectHistoryState, Error> {
+        Ok(self.session.history_state())
+    }
+    fn current_explorer_snapshot(&self) -> Result<ProjectExplorerSnapshot, Error> {
+        self.generation_reads.set(self.generation_reads.get() + 1);
+        let mut result = ProjectSessionQueryPort::current_explorer_snapshot(self.session)?;
+        if matches!(self.fault, Fault::ChangedGeneration) && self.generation_reads.get() > 1 {
+            result.generation += 1;
+        }
+        Ok(result)
+    }
+    fn read_author_document(
+        &self,
+        request: ProjectAuthorDocumentRequest,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'_, ProjectAuthorDocument> {
+        Box::pin(async move {
+            self.author_reads.set(self.author_reads.get() + 1);
+            let mut result = self.session.read_author_document(request, context).await?;
+            if matches!(self.fault, Fault::ChangedAuthor) && self.author_reads.get() > 1 {
+                result.document.revision += 1;
+            }
+            Ok(result)
+        })
+    }
+    fn read_resource_blob(
+        &self,
+        request: ProjectResourceBlobRequest,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'_, ProjectResourceBlob> {
+        Box::pin(async move {
+            self.resource_reads.set(self.resource_reads.get() + 1);
+            if matches!(self.fault, Fault::DenyResource) {
+                return Err(Error::new(
+                    Code::PermissionDenied,
+                    "snapshot probe",
+                    "resource access revoked",
+                ));
+            }
+            let mut result = self.session.read_resource_blob(request, context).await?;
+            if matches!(self.fault, Fault::WrongResourceIdentity) {
+                result.asset = SequenceIdGenerator::new(29_000_000).generate();
+            }
+            if let Some((asset, bytes)) = &self.replacement_header {
+                if result.asset == *asset && result.role == "content" {
+                    result.bytes = bytes.clone();
+                    result.blob = BlobId::for_bytes(bytes);
+                }
+            }
+            Ok(result)
+        })
+    }
+}
+
+#[test]
+fn cached_blocks_do_not_bypass_authorization_and_recovery_reuses_the_original_bytes() {
+    pollster::block_on(async {
+        let f = Fixture::new().await;
+        let prior = f.load(None).await;
+        let probe = Probe::new(&f, Fault::DenyResource).await;
+        let error = load(
+            &probe,
+            f.scene,
+            f.session.revision(),
+            SceneSnapshotLimits::default(),
+            OperationContext::default(),
+            Some(&prior),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.code(), Code::PermissionDenied);
+        assert_eq!(
+            probe.resource_reads.get(),
+            1,
+            "cached geometry must still authorize its descriptor"
+        );
+        let probe = Probe::new(&f, Fault::None).await;
+        let recovered = load(
+            &probe,
+            f.scene,
+            f.session.revision(),
+            SceneSnapshotLimits::default(),
+            OperationContext::default(),
+            Some(&prior),
+        )
+        .await
+        .unwrap();
+        assert!(probe.resource_reads.get() >= 2);
+        assert_eq!(recovered.stats.resource_bytes_read, 0);
+        assert_eq!(recovered.projection, prior.projection);
+        for (blob, bytes) in &prior.blocks {
+            assert!(Arc::ptr_eq(bytes, &recovered.blocks[blob]));
+        }
+    });
+}
+
+#[test]
+fn missing_material_bad_pin_provider_identity_and_mid_load_changes_reject_without_replacing_prior()
+{
+    pollster::block_on(async {
+        let f = Fixture::new().await;
+        let prior = f.load(None).await;
+        let before = prior.projection.clone();
+        for (fault, code) in [
+            (Fault::MissingMaterial, Code::NotFound),
+            (Fault::WrongPinOwner, Code::InvalidRequest),
+            (Fault::WrongResourceIdentity, Code::InvalidRequest),
+            (Fault::ChangedAuthor, Code::RevisionConflict),
+            (Fault::ChangedGeneration, Code::RevisionConflict),
+        ] {
+            let probe = Probe::new(&f, fault).await;
+            let error = load(
+                &probe,
+                f.scene,
+                f.session.revision(),
+                SceneSnapshotLimits::default(),
+                OperationContext::default(),
+                Some(&prior),
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(error.code(), code, "{error}");
+            assert_eq!(prior.projection, before);
+        }
+        assert_eq!(f.load(Some(&prior)).await.projection, before);
+    });
+}
+
+#[test]
+fn externally_replaced_cached_bytes_are_verified_before_reuse() {
+    pollster::block_on(async {
+        let f = Fixture::new().await;
+        let valid = f.load(None).await;
+        let mut poisoned = valid.clone();
+        let blob = *poisoned.blocks.keys().next().unwrap();
+        let mut bytes = poisoned.blocks[&blob].to_vec();
+        bytes[0] ^= 0xff;
+        assert_eq!(bytes.len(), valid.blocks[&blob].len());
+        poisoned.blocks.insert(blob, bytes.into());
+        let error = load(
+            &f.session,
+            f.scene,
+            f.session.revision(),
+            SceneSnapshotLimits::default(),
+            OperationContext::default(),
+            Some(&poisoned),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.code(), Code::InvalidRequest, "{error}");
+        let recovered = f.load(Some(&valid)).await;
+        assert_eq!(recovered.projection, valid.projection);
+        assert!(Arc::ptr_eq(&valid.blocks[&blob], &recovered.blocks[&blob]));
+    });
+}
+
+/// Synthetic version history layered over the real imported model and author session.
+/// Resource responses preserve exact version/role/digest identities and bounded byte reads.
+struct VersionHistory<'a> {
+    session: &'a DesktopProjectSession,
+    catalog: ResourceCatalog,
+    bytes: std::collections::BTreeMap<(AssetId, db::AssetRevisionId, String), Vec<u8>>,
+}
+impl VersionHistory<'_> {
+    fn insert(
+        &mut self,
+        asset: AssetId,
+        revision: db::AssetRevisionId,
+        document: AssetDocument,
+        blocks: Vec<(&str, Vec<u8>)>,
+    ) {
+        let mut record = self.catalog.revisions.values().next().unwrap().clone();
+        record.id = revision;
+        record.asset_id = asset;
+        record.parent = None;
+        record.blobs.clear();
+        for (role, bytes) in std::iter::once(("content", document.encode().unwrap())).chain(blocks)
+        {
+            record.blobs.push(db::BlobReference {
+                role: role.into(),
+                blob: BlobId::for_bytes(&bytes),
+                len: bytes.len() as u64,
+            });
+            self.bytes.insert((asset, revision, role.into()), bytes);
+        }
+        self.catalog.revisions.insert(revision, record);
+    }
+}
+impl ProjectSessionQueryPort for VersionHistory<'_> {
+    fn manifest(&self) -> &ProjectManifest {
+        self.session.manifest()
+    }
+    fn current_catalog(&self) -> Result<ResourceCatalog, Error> {
+        Ok(self.catalog.clone())
+    }
+    fn history_state(&self) -> Result<ProjectHistoryState, Error> {
+        Ok(self.session.history_state())
+    }
+    fn current_explorer_snapshot(&self) -> Result<ProjectExplorerSnapshot, Error> {
+        ProjectSessionQueryPort::current_explorer_snapshot(self.session)
+    }
+    fn read_author_document(
+        &self,
+        request: ProjectAuthorDocumentRequest,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'_, ProjectAuthorDocument> {
+        self.session.read_author_document(request, context)
+    }
+    fn read_resource_blob(
+        &self,
+        request: ProjectResourceBlobRequest,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'_, ProjectResourceBlob> {
+        Box::pin(async move {
+            if let Some(bytes) =
+                self.bytes
+                    .get(&(request.asset, request.revision, request.role.clone()))
+            {
+                assert_eq!(request.project, self.catalog.project_id);
+                assert_eq!(
+                    request.expected_project_revision,
+                    Some(self.session.revision())
+                );
+                if bytes.len() as u64 > request.max_bytes
+                    || context.check(bytes.len() as u64).is_err()
+                {
+                    return Err(Error::new(
+                        Code::BudgetExceeded,
+                        "version fixture",
+                        "resource bytes",
+                    ));
+                }
+                Ok(ProjectResourceBlob {
+                    project: request.project,
+                    project_revision: self.session.revision(),
+                    asset: request.asset,
+                    revision: request.revision,
+                    role: request.role,
+                    blob: BlobId::for_bytes(bytes),
+                    bytes: bytes.clone(),
+                })
+            } else {
+                self.session.read_resource_blob(request, context).await
+            }
+        })
+    }
+}
+fn texture_binding(texture: AssetRef) -> TextureBinding {
+    TextureBinding {
+        id: LocalId::new("base-color").unwrap(),
+        texture,
+        usage: TextureUsage::BaseColor,
+        color_space: ColorSpace::Srgb,
+        channels: TextureChannels::Rgba,
+        uv_set: 0,
+        transform: TextureTransform {
+            offset: [0.; 2],
+            scale: [1.; 2],
+            rotation: 0.,
+        },
+        sampler: Sampler {
+            wrap_u: WrapMode::Repeat,
+            wrap_v: WrapMode::Repeat,
+            min: FilterMode::Linear,
+            mag: FilterMode::Linear,
+            mip: None,
+        },
+    }
+}
+fn pixel_texture(bytes: &[u8]) -> AssetDocument {
+    AssetDocument::new(AssetData::Texture(TextureAsset {
+        format: PixelFormat::Rgba8Unorm,
+        origin: PixelOrigin::TopLeft,
+        blocks: vec![DataBlock {
+            role: "pixels/0".into(),
+            blob: BlobId::for_bytes(bytes),
+            len: bytes.len() as u64,
+        }],
+        mips: vec![TextureMip {
+            width: 1,
+            height: 1,
+            chunks: vec![BlobSpan {
+                role: "pixels/0".into(),
+                offset: 0,
+                len: 4,
+            }],
+        }],
+    }))
+}
+
+#[test]
+fn floating_material_and_texture_resolve_current_when_older_pins_coexist() {
+    use cell_3d::projection::ResourceVersion;
+    pollster::block_on(async {
+        let f = Fixture::new().await;
+        let imported = f.load(None).await;
+        let mut ids = SequenceIdGenerator::new(31_000_000);
+        let old_material = ids.generate();
+        let current_material = ids.generate();
+        let texture: AssetId = ids.generate();
+        let old_texture = ids.generate();
+        let current_texture = ids.generate();
+        assert!(old_material < current_material);
+        assert!(old_texture < current_texture);
+        let mut port = VersionHistory {
+            session: &f.session,
+            catalog: f.session.current_catalog(),
+            bytes: Default::default(),
+        };
+        port.catalog
+            .assets
+            .get_mut(&f.material)
+            .unwrap()
+            .current_revision = Some(current_material);
+        let mut record = port.catalog.assets[&f.material].clone();
+        record.id = texture;
+        record.kind = AssetKind::Texture;
+        record.path = AssetPath::new("Versioned.celltexture").unwrap();
+        record.current_revision = Some(current_texture);
+        port.catalog.assets.insert(texture, record);
+        for (version, pixels) in [
+            (old_texture, vec![255, 0, 0, 255]),
+            (current_texture, vec![0, 255, 0, 255]),
+        ] {
+            port.insert(
+                texture,
+                version,
+                pixel_texture(&pixels),
+                vec![("pixels/0", pixels)],
+            );
+        }
+        for (version, pin, double_sided) in [
+            (old_material, Some(old_texture), false),
+            (current_material, None, true),
+        ] {
+            let mut material = imported.materials.values().next().unwrap().as_ref().clone();
+            material.double_sided = double_sided;
+            material.textures = vec![texture_binding(AssetRef {
+                asset: texture,
+                revision: pin,
+            })];
+            port.insert(
+                f.material,
+                version,
+                AssetDocument::new(AssetData::Material(material)),
+                vec![],
+            );
+        }
+        let mut model = imported.resources.models[&f.model].document.clone();
+        model.material_slots[0].material = Some(AssetRef {
+            asset: f.material,
+            revision: Some(old_material),
+        });
+        model.material_slots.push(MaterialSlot {
+            id: LocalId::new("current-material").unwrap(),
+            material: Some(AssetRef {
+                asset: f.material,
+                revision: None,
+            }),
+        });
+        // Both slots are used, making the two material versions part of visible draw input.
+        let mut primitive = model.meshes[0].primitives[0].clone();
+        primitive.id = LocalId::new("current-primitive").unwrap();
+        primitive.material_slot = Some(LocalId::new("current-material").unwrap());
+        model.meshes[0].primitives.push(primitive);
+        let model_revision = port.catalog.assets[&f.model].current_revision.unwrap();
+        // Preserve the real imported geometry manifest; only the descriptor changes.
+        let payload = port.catalog.revisions[&model_revision]
+            .blobs
+            .iter()
+            .filter(|blob| blob.role != "content")
+            .cloned()
+            .collect::<Vec<_>>();
+        port.insert(
+            f.model,
+            model_revision,
+            AssetDocument::new(AssetData::Model(model)),
+            vec![],
+        );
+        port.catalog
+            .revisions
+            .get_mut(&model_revision)
+            .unwrap()
+            .blobs
+            .extend(payload);
+        let snapshot = load(
+            &port,
+            f.scene,
+            f.session.revision(),
+            SceneSnapshotLimits::default(),
+            OperationContext::default(),
+            Some(&imported),
+        )
+        .await
+        .unwrap();
+        assert_eq!(snapshot.materials.len(), 2);
+        assert_eq!(snapshot.textures.len(), 2);
+        assert_eq!(
+            snapshot.material_version(AssetRef {
+                asset: f.material,
+                revision: None
+            }),
+            Some(ResourceVersion {
+                asset: f.material,
+                revision: current_material
+            })
+        );
+        assert_eq!(
+            snapshot.material_version(AssetRef {
+                asset: f.material,
+                revision: Some(old_material)
+            }),
+            Some(ResourceVersion {
+                asset: f.material,
+                revision: old_material
+            })
+        );
+        assert_eq!(
+            snapshot.texture_version(AssetRef {
+                asset: texture,
+                revision: None
+            }),
+            Some(ResourceVersion {
+                asset: texture,
+                revision: current_texture
+            })
+        );
+        assert_eq!(
+            snapshot.texture_version(AssetRef {
+                asset: texture,
+                revision: Some(old_texture)
+            }),
+            Some(ResourceVersion {
+                asset: texture,
+                revision: old_texture
+            })
+        );
+        assert!(
+            snapshot.materials[&ResourceVersion {
+                asset: f.material,
+                revision: current_material
+            }]
+                .double_sided
+        );
+        assert!(
+            !snapshot.materials[&ResourceVersion {
+                asset: f.material,
+                revision: old_material
+            }]
+                .double_sided
+        );
+        assert_eq!(
+            snapshot.stats.resource_bytes_read, 8,
+            "both distinct pixel versions must be read"
+        );
+        assert_eq!(
+            snapshot.stats.reused_resource_bytes,
+            imported.stats.unique_resource_bytes
+        );
+        assert_eq!(snapshot.projection.draws.len(), 4);
+    });
+}

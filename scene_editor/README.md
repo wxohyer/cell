@@ -7,7 +7,9 @@
 `ThreeDResourceAdapter` 将 [Model/Material/Texture v1](../three_d/docs/asset-format-v1.md)
 接入候选资源图，校验分块与具名引用。`ImportRecordAdapter` 留存来源与固定 baseline；
 `StaticGltfImport` 将 [静态来源转换](../three_d_tools/docs/static-gltf.md) 接入正式暂存和准备端口。
-应用注册、Prefab 生成和视口仍在后续增量；资源编辑 Action 尚未提供。
+`SceneResourceSnapshot` 从授权端口读取作者草稿与固定资源版本，展开静态实例并复用不可变几何块，
+见[静态场景快照](docs/static-scene-snapshot.md)。应用注册、Prefab 生成和视口仍在后续增量；
+资源编辑 Action 尚未提供。
 独立 `PrefabProjectAdapter` 支持[单根 Prefab Definition](../docs/architecture/prefab-definition.md)，
 与 Scene 共享实体/组件操作内核，格式、语义路径和领域注册独立。
 

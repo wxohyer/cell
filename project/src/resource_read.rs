@@ -193,7 +193,7 @@ where
     }
 }
 
-async fn verify_head<S: AsyncStorage>(
+pub(crate) async fn verify_head<S: AsyncStorage>(
     storage: &S,
     expected: BlobId,
     context: &OperationContext,

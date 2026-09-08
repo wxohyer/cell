@@ -25,7 +25,7 @@
 | `render` | GPU 上下文、UI、图集和绘制流程 | 工程持久化和编辑器业务规则 |
 | `editor` | 可视图状态、选择、连接校验和运行时图编译 | 平台事件循环和 GPU surface |
 | `ui_editor` | UI 作者文档、稳定 Widget ID、层级、属性、绑定和编码 | Workbench 布局、平台事件循环和 GPU surface |
-| `cell_3d` | Scene/Prefab 文档、稳定 Entity/Component/Instance ID、组件与纯校验 | 项目写入、编辑器、GPU、来源格式 SDK |
+| `cell_3d` | Scene/Prefab 与静态资源文档、稳定 ID、纯校验和只读实例展开 | 项目写入、编辑器、GPU、来源格式 SDK |
 | `cell_3d_tools` | 三维来源 bytes/resolver 转换、预算和身份 sidecar、逐块 Sink 输出 | 项目/Catalog/Head、原生文件系统、UI、GPU |
 | `scene_editor` | Scene/Prefab Project Adapter、语义发现与 Action、来源转换接入和项目错误映射 | 第二份文档内核、ECS World、渲染图、GPU、窗口和旧 Scene 兼容 |
 | `animation` | UI/渲染无关的曲线、补间、序列、目标绑定和按帧调度 | Widget、窗口和应用主循环所有权 |

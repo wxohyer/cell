@@ -17,10 +17,13 @@ use crate::{
 #[path = "import_publication_session_tests.rs"]
 mod import_publication_session_tests;
 
+#[path = "author_read.rs"]
+mod author_read;
 #[path = "import_prepare.rs"]
 mod import_prepare;
 #[path = "import_staging.rs"]
 mod import_staging;
+pub use author_read::{ProjectAuthorDocument, ProjectAuthorDocumentRequest};
 pub use import_staging::{
     ImportBudget, ImportRun, ImportRunId, ImportStats, SealedImport, StagedBlob,
 };

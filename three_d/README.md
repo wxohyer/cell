@@ -8,7 +8,7 @@
 Revision、事务与恢复边界执行；本 crate 不提供第二个项目写入入口。
 `PrefabDocumentError`、`SceneDocumentError` 是纯领域错误，项目错误映射由 Adapter 拥有。
 
-直接 Cell 依赖仅为 `cell_id` 和 `db`（复用现有 AssetId，不自建资产身份）。
+直接 Cell 依赖为 `cell_id`、`db`（复用现有 AssetId）与 `math`（f64 仿射变换）。
 本 crate 不依赖 ProjectSession、编辑器、UI、窗口、GPU 或具体来源格式 SDK。
 
 `asset` 提供 Model/Material/Texture 的静态 v1 描述、typed Blob 与纯校验，
@@ -16,7 +16,9 @@ Revision、事务与恢复边界执行；本 crate 不提供第二个项目写�
 和预算见[静态资源格式 v1](docs/asset-format-v1.md)。
 
 `import_record` 提供 [来源记录 v1](docs/import-record-v1.md) 及候选绑定解析。
-来源转换由 [cell_3d_tools](../three_d_tools/README.md) 实现；动画、实例运行、渲染和特效
+`projection` 提供只读静态 Scene/Prefab 展开、稳定实例身份、共享 Primitive 引用与 f64 世界边界；
+契约与限制见[静态场景快照](../scene_editor/docs/static-scene-snapshot.md)。
+来源转换由 [cell_3d_tools](../three_d_tools/README.md) 实现；动画、动态实例运行、渲染和特效
 尚未实现。设计与实际进度分别见
 [三维资源设计](../docs/architecture/three-d-asset-system.md)和
 [实施记录](../docs/development/three-d-implementation-progress.md)。

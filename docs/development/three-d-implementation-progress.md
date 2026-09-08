@@ -12,8 +12,8 @@
 | D0b 三维文档内核 | 完成：`1915bf9` | cell_3d::document；固定 v1 字节/ID、纯错误和项目会话回归通过 |
 | D1a 多 Blob 读取 | 完成：`25dfc54` | 按角色读取、预算/摘要与权限归属；尚未提供多 Blob 发布 |
 | D1b 有界暂存 | 完成：`e3b2afb` | 累计预算、封存/取消、故障回归、256 MiB 内存与浏览器验证 |
-| D1c 引用式发布 | 完成 | 逐块安装、持久保留依赖、History/重开、96 项原生与 Chrome 通过 |
-| D1d 候选资源图 | 未开始 | 身份、依赖闭包、一次性准备与正式端口 |
+| D1c 引用式发布 | 完成：`4e39541` | 逐块安装、持久保留依赖、History/重开、96 项原生与 Chrome 通过 |
+| D1d 候选资源图 | 完成 | 通用图/身份/依赖、正式端口；162 项原生、2 项 Chrome 与 256 MiB 全流程测量通过 |
 | D1e 规范资源格式 | 未开始 | Model/Material/Texture、SourceMap 与导入报告 |
 | D2–D9 / F0–F5 | 未开始 | 阶段/依赖以实施计划为准，不预填通过 |
 
@@ -139,3 +139,35 @@ MIT/Unlicense 双许可，不将第三方源码、fixture、SDK 或新依赖加�
   [原始权限错误](evidence/three-d-d1c-2026-09-08/initial-sandbox.txt)，正常权限最终全组通过。
 - 独立只读审计、fmt、docs、diff 检查通过；无第三方依赖变动。Windows、完整导入候选图
   与新三维画面尚未验收；下一批 D1d 接入身份分配、领域校验、依赖及正式 Session 端口。
+
+## D1d 验证记录
+
+- `ImportCandidateGraph` 提供局部 key、相对路径、类型、小描述、分块引用与具名绑定。
+  领域 Adapter 生成规范正文并校验块布局；Session 一次分配持久身份、验证直接引用、权限与
+  新候选依赖环。Prepared 保持零持久写，应用前重验 Seal 的会话、主体、Head、phase 与全部块。
+  所有候选资源、目录、Revision 与依赖共用一笔 ChangeSet/Head/Undo。
+- Desktop/Web 正式端口保留只读、租约、外改及独占会话操作边界；Web 暂存 Future 中断
+  可继续正常写入，应用沿用既有恢复和 generation 广播。Remote 明确 Unsupported。
+- 审计修复两个完整性缺口：新引用的历史 pinned 版本全部 Blob 写入只读 Journal 依赖；
+  普通保存、外改接收/保留本地与迁移遇到多 Blob 版本时拒绝单正文降级，保留已保存数据与草稿。
+  新生效浮动引用也检查确切版本；普通被引用正文资源保存仍通过正向回归。
+- [项目原生回归](evidence/three-d-d1d-2026-09-08/native.txt) 148 项、
+  [Scene Adapter](evidence/three-d-d1d-2026-09-08/scene.txt) 13 项，及
+  [最后的引用展开预算回归](evidence/three-d-d1d-2026-09-08/reference-budget.txt) 1 项通过。
+  其中候选图覆盖共享 4 MiB 块、精确预览、prepare 零写、单次 Head、Undo/Redo/重开、
+  缺块/同长损坏、身份/权限/过期、坏图/预算和 Head 中断恢复；4 MiB 图的 History 与最终
+  batch 均小于 64 KiB。原生批量运行在完成所有实际项目测试后停止等待仅含零项原生用例的
+  Web 测试程序，范围见[说明](evidence/three-d-d1d-2026-09-08/native-scope.txt)。
+- [Chrome 真实运行](evidence/three-d-d1d-2026-09-08/browser.txt) 2 项通过：3 MiB 四节点图
+  发布/Undo/Redo/重开、prepare 后取消、只读拒绝和暂存 Future 中断。已接 CI；
+  [wasm32 共享代码与 cell_editor 检查](evidence/three-d-d1d-2026-09-08/wasm.txt)通过。
+- 原生完整流程测量包含暂存、封存、prepare、发布、Undo/Redo、重开：
+  [4 MiB](evidence/three-d-d1d-2026-09-08/profile-4-mib.txt)峰值 RSS 16,793,600 字节，
+  [约 256 MiB / 256 个资源](evidence/three-d-d1d-2026-09-08/profile-256-mib.txt)为
+  21,757,952 字节；审阅数据分别 4,090 / 254,038 字节。
+  这是 synthetic 领域的工作集测量；[平台与测量范围](evidence/three-d-d1d-2026-09-08/profile-context.json)
+  记录调试构建和并行构建干扰，耗时不作为 release 性能门禁。默认忽略的大资源用例已单独运行两档。
+- 初次内核测试有一次沙箱拒绝本地 HTTP 监听，
+  [原始错误](evidence/three-d-d1d-2026-09-08/initial-sandbox.txt)保留；正常权限回归通过。
+  fmt、docs、diff 通过；没有第三方版本变更。Windows、来源解码 worker、GPU 上传与新画面
+  尚未验收。下一批 D1e 固定 Model/Material/Texture/SourceMap 和导入报告，再接 D2 来源闭环。

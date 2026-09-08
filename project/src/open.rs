@@ -147,6 +147,84 @@ impl ProjectSessionAdapterPort for DesktopProjectSession {
 }
 
 impl ProjectSessionCommandPort for DesktopProjectSession {
+    fn begin_import(
+        &self,
+        budget: crate::ImportBudget,
+        expected_revision: ProjectRevision,
+        context: cell_storage::OperationContext,
+    ) -> ProjectSessionFuture<'_, crate::ImportRun> {
+        Box::pin(async move {
+            let mut resource = self.import_resource("begin import", true)?;
+            pollster::block_on(resource.begin_import(
+                &self.principal,
+                expected_revision,
+                budget,
+                &context,
+            ))
+            .map_err(|e| desktop_port_error("begin import", e.into()))
+        })
+    }
+    fn stage_import_blob<'a>(
+        &'a self,
+        run: &'a crate::ImportRun,
+        bytes: &'a [u8],
+        context: cell_storage::OperationContext,
+    ) -> ProjectSessionFuture<'a, crate::StagedBlob> {
+        Box::pin(async move {
+            let mut resource = self.import_resource("stage import blob", true)?;
+            pollster::block_on(resource.stage_import_blob(run, &self.principal, bytes, &context))
+                .map_err(|e| desktop_port_error("stage import blob", e.into()))
+        })
+    }
+    fn seal_import<'a>(
+        &'a self,
+        run: &'a crate::ImportRun,
+        context: cell_storage::OperationContext,
+    ) -> ProjectSessionFuture<'a, crate::SealedImport> {
+        Box::pin(async move {
+            let mut resource = self.import_resource("seal import", true)?;
+            pollster::block_on(resource.seal_import(run, &self.principal, &context))
+                .map_err(|e| desktop_port_error("seal import", e.into()))
+        })
+    }
+    fn cancel_import<'a>(
+        &'a self,
+        run: &'a crate::ImportRun,
+        context: cell_storage::OperationContext,
+    ) -> ProjectSessionFuture<'a, ()> {
+        Box::pin(async move {
+            let mut resource = self.import_resource("cancel import", false)?;
+            pollster::block_on(resource.cancel_import(run, &self.principal, &context))
+                .map_err(|e| desktop_port_error("cancel import", e.into()))
+        })
+    }
+    fn prepare_import_graph(
+        &self,
+        seal: crate::SealedImport,
+        graph: crate::ImportCandidateGraph,
+        destination: ProjectEntryRef,
+        label: String,
+        expected_revision: ProjectRevision,
+        context: cell_storage::OperationContext,
+    ) -> ProjectSessionFuture<'_, crate::ProjectPreparedCommand> {
+        Box::pin(async move {
+            let resource = self.import_resource("prepare import graph", true)?;
+            let request = ProjectCommandRequest {
+                command_id: SystemIdGenerator.generate(),
+                expected_revision,
+                principal: self.principal.clone(),
+                label,
+                merge_key: None,
+                dry_run: false,
+                command: ProjectCommand::ImportResourceGraph { destination },
+            };
+            pollster::block_on(resource.prepare_import_graph(&request, seal, graph, &context))
+                .map(crate::ProjectPreparedCommand::local)
+                .map_err(|e| {
+                    ProjectSessionPortError::from_command("prepare import graph", e.code, e.message)
+                })
+        })
+    }
     fn prepare_command(
         &self,
         command: ProjectCommand,
@@ -335,8 +413,9 @@ fn desktop_port_error(
                         error.message.clone(),
                     );
                 }
-                ProjectResourceSessionError::Storage(_) => {
-                    ProjectSessionErrorCode::StorageUnavailable
+                ProjectResourceSessionError::Storage(error)
+                | ProjectResourceSessionError::Commit(crate::ProjectCommitError::Storage(error)) => {
+                    return crate::session_port::storage_port_error(operation, error);
                 }
                 ProjectResourceSessionError::DirtyExternalReload => {
                     ProjectSessionErrorCode::ExternalConflict
@@ -355,6 +434,41 @@ fn desktop_port_error(
 }
 
 impl DesktopProjectSession {
+    fn import_resource(
+        &self,
+        operation: &'static str,
+        check_external: bool,
+    ) -> Result<
+        std::sync::MutexGuard<'_, ProjectResourceSession<DesktopFsStorage>>,
+        ProjectSessionPortError,
+    > {
+        if check_external {
+            self.ensure_discovery_write_ready()
+                .map_err(|e| desktop_port_error(operation, e))?;
+        } else {
+            if self.access_mode == ProjectAccessMode::ReadOnly {
+                return Err(desktop_port_error(
+                    operation,
+                    DesktopProjectCommandError::ReadOnly,
+                ));
+            }
+            if let Some(message) = self
+                ._lease
+                .as_ref()
+                .and_then(ProjectWriteLease::health_error)
+            {
+                return Err(desktop_port_error(
+                    operation,
+                    DesktopProjectCommandError::LeaseUnhealthy(message),
+                ));
+            }
+        }
+        self.resource
+            .as_ref()
+            .ok_or_else(|| desktop_port_error(operation, DesktopProjectCommandError::ReadOnly))?
+            .lock()
+            .map_err(|_| desktop_port_error(operation, DesktopProjectCommandError::Poisoned))
+    }
     fn ensure_discovery_write_ready(&self) -> Result<(), DesktopProjectCommandError> {
         if self.access_mode == ProjectAccessMode::ReadOnly {
             return Err(DesktopProjectCommandError::ReadOnly);

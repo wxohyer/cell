@@ -185,7 +185,8 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
     }
     let mut plan = ProjectCommitPlan::new(before_revision.value(), after_revision.value());
     let mut sources = std::collections::BTreeMap::<VirtualPath, Option<Vec<u8>>>::new();
-    let mut retained_objects = std::collections::BTreeMap::<BlobId, u64>::new();
+    let mut retained_objects =
+        newly_referenced_objects(before_state, after_state, new_objects, staged_objects)?;
     let assets = before_state
         .catalog
         .assets
@@ -418,6 +419,106 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
 
 fn content_path(path: &db::AssetPath) -> Result<VirtualPath, StorageError> {
     VirtualPath::new(StorageScheme::Project, format!("Content/{}", path.as_str()))
+}
+
+/// Exact versions newly made reachable by dependencies, including floating edges
+/// whose target advanced. Historical pinned versions are independent of current.
+pub(crate) fn newly_referenced_objects(
+    before: &ProjectResourceState,
+    after: &ProjectResourceState,
+    new_objects: &std::collections::BTreeMap<BlobId, Vec<u8>>,
+    staged: &std::collections::BTreeMap<BlobId, u64>,
+) -> Result<std::collections::BTreeMap<BlobId, u64>, ProjectCommitError> {
+    let effective = |state: &ProjectResourceState, edge: &db::DependencyEdge| {
+        edge.pinned_revision.or_else(|| {
+            state
+                .catalog
+                .assets
+                .get(&edge.target)
+                .and_then(|a| a.current_revision)
+        })
+    };
+    let previous: BTreeSet<_> = before
+        .catalog
+        .dependencies
+        .iter()
+        .map(|edge| {
+            (
+                edge.source,
+                edge.target,
+                edge.role.as_str(),
+                effective(before, edge),
+            )
+        })
+        .collect();
+    let mut retained = std::collections::BTreeMap::new();
+    let mut visited = BTreeSet::new();
+    for edge in &after.catalog.dependencies {
+        let revision = effective(after, edge);
+        if previous.contains(&(edge.source, edge.target, edge.role.as_str(), revision)) {
+            continue;
+        }
+        let Some(revision) = revision else { continue };
+        if !visited.insert((edge.target, revision)) {
+            continue;
+        }
+        let revision = after
+            .catalog
+            .revisions
+            .get(&revision)
+            .filter(|r| r.asset_id == edge.target)
+            .ok_or_else(|| {
+                ProjectCommitError::InvalidPlan(
+                    "referenced revision missing or has another owner".into(),
+                )
+            })?;
+        for blob in &revision.blobs {
+            // Existing single-document commits materialize a new primary object
+            // from their working copy in this publication, without new_objects.
+            if blob.role == "content"
+                && !before.catalog.revisions.contains_key(&revision.id)
+                && after
+                    .working_copies
+                    .get(&revision.asset_id)
+                    .is_some_and(|copy| {
+                        copy.bytes.len() as u64 == blob.len
+                            && BlobId::for_bytes(&copy.bytes) == blob.blob
+                    })
+            {
+                continue;
+            }
+            if let Some(bytes) = new_objects.get(&blob.blob) {
+                if bytes.len() as u64 != blob.len || BlobId::for_bytes(bytes) != blob.blob {
+                    return Err(ProjectCommitError::InvalidPlan(
+                        "referenced candidate blob mismatch".into(),
+                    ));
+                }
+                continue;
+            }
+            if let Some(len) = staged.get(&blob.blob) {
+                if *len != blob.len {
+                    return Err(ProjectCommitError::InvalidPlan(
+                        "referenced staged blob length mismatch".into(),
+                    ));
+                }
+                continue;
+            }
+            if retained
+                .insert(blob.blob, blob.len)
+                .is_some_and(|len| len != blob.len)
+            {
+                return Err(ProjectCommitError::InvalidPlan(
+                    "referenced blob length disagreement".into(),
+                ));
+            }
+            if retained.len() > 100_000 {
+                return Err(ProjectCommitError::InvalidPlan(
+                    "retained object dependency budget exceeded".into(),
+                ));
+            }
+        }
+    }
+    Ok(retained)
 }
 
 fn object_path(blob: db::BlobId) -> Result<VirtualPath, StorageError> {

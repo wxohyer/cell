@@ -24,9 +24,37 @@ pub struct ProjectDomainAssetReference {
     pub asset: AssetId,
     /// None means any active asset; typed built-in slots declare their required kind.
     pub expected_kind: Option<AssetKind>,
+    /// Optional exact revision; validation checks ownership as well as asset identity.
+    pub pinned_revision: Option<db::AssetRevisionId>,
 }
 
 pub trait ProjectDomainAdapter: Send + Sync {
+    /// Resolve import-local binding slots into author-format references. No storage writes.
+    fn prepare_import_document(
+        &self,
+        _bytes: &[u8],
+        _context: &crate::ImportDocumentContext<'_>,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        Err(ProjectCommandError::new(
+            crate::ProjectErrorCode::Unsupported,
+            "domain does not support candidate graph import",
+        ))
+    }
+    /// Validate one already hash-verified data block against its canonical descriptor.
+    /// Called for every role, even when the same bytes are shared by several candidates.
+    fn validate_import_blob(
+        &self,
+        _kind: &AssetKind,
+        _document: &[u8],
+        _role: &str,
+        _bytes: &[u8],
+    ) -> Result<(), ProjectCommandError> {
+        Err(ProjectCommandError::new(
+            crate::ProjectErrorCode::Unsupported,
+            "domain does not support imported data blocks",
+        ))
+    }
+
     fn operation_schema(&self) -> Result<crate::ProjectDomainSchema, ProjectCommandError> {
         Err(ProjectCommandError::new(
             crate::ProjectErrorCode::Unsupported,

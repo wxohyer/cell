@@ -7,6 +7,7 @@ pub enum ProjectErrorCode {
     InvalidRequest,
     InvalidTarget,
     BudgetExceeded,
+    Cancelled,
     RevisionConflict,
     PermissionDenied,
     TargetNotFound,

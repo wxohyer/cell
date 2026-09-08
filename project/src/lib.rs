@@ -19,6 +19,7 @@ mod external_plan;
 mod history;
 mod host;
 mod identity;
+mod import_graph;
 #[cfg(not(target_arch = "wasm32"))]
 mod lease;
 mod managed;
@@ -78,6 +79,11 @@ pub use explorer_projection::{
 pub use external::{DesktopProjectWatcher, ProjectExternalChangeError, ProjectExternalChangeState};
 pub use history::{ProjectResourceSession, ProjectResourceSessionError};
 pub use identity::ProjectEntryRef;
+pub use import_graph::{
+    CandidateAssetKey, IMPORT_DESCRIPTOR_BYTES, IMPORT_GRAPH_ASSETS, IMPORT_GRAPH_DESCRIPTOR_BYTES,
+    IMPORT_GRAPH_REFERENCES, ImportAssetIdentity, ImportAssetTarget, ImportCandidateAsset,
+    ImportCandidateBlob, ImportCandidateGraph, ImportDocumentContext,
+};
 #[cfg(not(target_arch = "wasm32"))]
 pub use lease::{ProjectLeaseError, ProjectLeaseId, ProjectWriteLease, ProjectWriteLeaseRecord};
 #[cfg(not(target_arch = "wasm32"))]

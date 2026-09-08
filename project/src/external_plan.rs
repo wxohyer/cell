@@ -398,6 +398,9 @@ pub(crate) async fn build<S: AsyncStorage, G: IdGenerator>(
                 .clone()
                 .ok_or_else(|| invalid("missing external bytes"))?
         };
+        if let Some(revision) = after.catalog.current_revision(asset) {
+            crate::transaction::require_content_only_revision(revision)?;
+        }
         let domain = validate(adapters, &after.catalog.assets[&asset].kind, &bytes)?;
         let previous = after.catalog.assets[&asset].current_revision;
         let revision = namespace.derive(format!("external/revision/{asset}"));

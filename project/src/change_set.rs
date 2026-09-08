@@ -351,6 +351,19 @@ impl ReversibleOperation<ProjectResourceState> for ProjectChangeSet {
 
     fn estimated_bytes(&self) -> usize {
         self.operations.estimated_bytes()
+            + self
+                .forward_changes
+                .iter()
+                .chain(&self.reverse_changes)
+                .map(|change| match change {
+                    ProjectChange::AssetDependenciesChanged { before, after, .. } => before
+                        .iter()
+                        .chain(after)
+                        .map(|edge| std::mem::size_of::<db::DependencyEdge>() + edge.role.len())
+                        .sum::<usize>(),
+                    _ => 0,
+                })
+                .sum::<usize>()
             + self.new_objects.values().map(Vec::len).sum::<usize>()
             + self.staged_objects.len() * std::mem::size_of::<(db::BlobId, u64)>()
             + self.external_inputs.as_ref().map_or(0, |inputs| {

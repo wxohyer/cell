@@ -14,8 +14,9 @@ Session State / Content 联合发布和恢复，以及可注入的 HTTP Remote G
 ## 多 Blob 导入
 
 [有界资源导入暂存](docs/import-staging.md)记录显式暂存、封存、取消、预算与保留根。
-当前底层 Session 提供分块暂存，发布内核逐块安装不可变引用并最后推进 Head；
-候选图与正式端口仍在后续增量接通。
+Session 与 Desktop/Web 正式端口提供分块暂存、候选图准备和一次性发布；领域 Adapter
+负责规范正文与块布局，项目层统一分配身份、核对权限和依赖，并最后推进一次 Head。
+Remote 在可信上传协议接通前明确返回 Unsupported。
 
 ## 当前入口
 

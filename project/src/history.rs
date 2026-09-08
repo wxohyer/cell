@@ -17,6 +17,8 @@ use crate::{
 #[path = "import_publication_session_tests.rs"]
 mod import_publication_session_tests;
 
+#[path = "import_prepare.rs"]
+mod import_prepare;
 #[path = "import_staging.rs"]
 mod import_staging;
 pub use import_staging::{
@@ -673,6 +675,7 @@ where
             head,
             state_hash,
             adapter_count: self.domain_adapters.len(),
+            import: None,
         })
     }
 
@@ -705,6 +708,38 @@ where
         }
         if let Err(error) = self.authorize_change_set(&request.principal, &prepared.change, false) {
             return self.failure(request, error);
+        }
+        if matches!(request.command, ProjectCommand::ImportResourceGraph { .. })
+            != prepared.import.is_some()
+        {
+            return self.failure(
+                request,
+                ProjectCommandError::new(
+                    ProjectErrorCode::InvalidRequest,
+                    "import command requires its bound sealed graph",
+                ),
+            );
+        }
+        if let Some(import) = &prepared.import {
+            let sealed = match self
+                .validate_import_seal(&import.seal, &request.principal, &import.context)
+                .await
+            {
+                Ok((_, blobs)) => blobs,
+                Err(error) => return self.failure(request, import_prepare::import_error(error)),
+            };
+            if sealed != *prepared.change.staged_objects {
+                return self.failure(
+                    request,
+                    ProjectCommandError::new(
+                        ProjectErrorCode::InvalidRequest,
+                        "prepared graph no longer matches its seal",
+                    ),
+                );
+            }
+            if let Err(error) = self.consume_import_seal(&import.seal, &request.principal) {
+                return self.failure(request, import_prepare::import_error(error));
+            }
         }
         let changes = prepared.change.forward_changes().to_vec();
         match self
@@ -1407,6 +1442,18 @@ where
                     }
                 }
             }
+            if let crate::ProjectResourceOperation::SetRevisionRecord { id, before, after } =
+                operation
+            {
+                match if reverse { before } else { after } {
+                    Some(record) => {
+                        state.catalog.revisions.insert(*id, *record.clone());
+                    }
+                    None => {
+                        state.catalog.revisions.remove(id);
+                    }
+                }
+            }
         }
         state
     }
@@ -1417,7 +1464,11 @@ where
         change: &ProjectChangeSet,
         reverse: bool,
     ) -> Result<
-        Vec<(db::AssetId, String, std::collections::BTreeSet<db::AssetId>)>,
+        Vec<(
+            db::AssetId,
+            String,
+            std::collections::BTreeSet<(db::AssetId, Option<db::AssetRevisionId>)>,
+        )>,
         ProjectCommandError,
     > {
         let state = self.referenced_state(change, reverse);
@@ -1440,13 +1491,20 @@ where
                     .iter()
                     .find(|adapter| adapter.supports(&record.kind))
                 {
-                    let reads = crate::transaction::validate_domain_references(
+                    let reads = crate::transaction::validate_domain_reference_details(
                         &state,
                         principal,
                         adapter.as_ref(),
                         &copy.bytes,
                     )?;
-                    records.push((*asset, format!("domain:{}", adapter.domain()), reads));
+                    records.push((
+                        *asset,
+                        format!("domain:{}", adapter.domain()),
+                        reads
+                            .into_iter()
+                            .map(|reference| (reference.asset, reference.pinned_revision))
+                            .collect(),
+                    ));
                 }
             }
         }
@@ -1474,13 +1532,13 @@ where
         let mut reads = std::collections::BTreeSet::new();
         for (source, role, targets) in references {
             after.retain(|edge| !(edge.source == source && edge.role == role));
-            after.extend(targets.iter().map(|target| db::DependencyEdge {
+            after.extend(targets.iter().map(|(target, revision)| db::DependencyEdge {
                 source,
                 target: *target,
-                pinned_revision: None,
+                pinned_revision: *revision,
                 role: role.clone(),
             }));
-            reads.extend(targets);
+            reads.extend(targets.into_iter().map(|(asset, _)| asset));
         }
         if before != after {
             change.append_operation(crate::ProjectResourceOperation::SetDependencies {

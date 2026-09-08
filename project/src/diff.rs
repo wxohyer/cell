@@ -31,6 +31,11 @@ pub enum ProjectChange {
         before: Option<AssetRevisionId>,
         after: Option<AssetRevisionId>,
     },
+    AssetDependenciesChanged {
+        asset: AssetId,
+        before: Vec<db::DependencyEdge>,
+        after: Vec<db::DependencyEdge>,
+    },
     Semantic {
         asset: AssetId,
         diff: SemanticDiff,

@@ -124,6 +124,89 @@ impl ProjectSessionAdapterPort for WebProjectSession {
 }
 
 impl ProjectSessionCommandPort for WebProjectSession {
+    fn begin_import(
+        &self,
+        budget: crate::ImportBudget,
+        expected_revision: ProjectRevision,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'_, crate::ImportRun> {
+        Box::pin(async move {
+            let mut resource = self.import_resource("begin import", true)?;
+            resource
+                .begin_import(&self.principal, expected_revision, budget, &context)
+                .await
+                .map_err(|e| web_port_error("begin import", e.into()))
+        })
+    }
+    fn stage_import_blob<'a>(
+        &'a self,
+        run: &'a crate::ImportRun,
+        bytes: &'a [u8],
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'a, crate::StagedBlob> {
+        Box::pin(async move {
+            let mut resource = self.import_resource("stage import blob", true)?;
+            resource
+                .stage_import_blob(run, &self.principal, bytes, &context)
+                .await
+                .map_err(|e| web_port_error("stage import blob", e.into()))
+        })
+    }
+    fn seal_import<'a>(
+        &'a self,
+        run: &'a crate::ImportRun,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'a, crate::SealedImport> {
+        Box::pin(async move {
+            let mut resource = self.import_resource("seal import", true)?;
+            resource
+                .seal_import(run, &self.principal, &context)
+                .await
+                .map_err(|e| web_port_error("seal import", e.into()))
+        })
+    }
+    fn cancel_import<'a>(
+        &'a self,
+        run: &'a crate::ImportRun,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'a, ()> {
+        Box::pin(async move {
+            let mut resource = self.import_resource("cancel import", false)?;
+            resource
+                .cancel_import(run, &self.principal, &context)
+                .await
+                .map_err(|e| web_port_error("cancel import", e.into()))
+        })
+    }
+    fn prepare_import_graph(
+        &self,
+        seal: crate::SealedImport,
+        graph: crate::ImportCandidateGraph,
+        destination: ProjectEntryRef,
+        label: String,
+        expected_revision: ProjectRevision,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'_, crate::ProjectPreparedCommand> {
+        Box::pin(async move {
+            let resource = self.import_resource("prepare import graph", true)?;
+            let request = ProjectCommandRequest {
+                command_id: SystemIdGenerator.generate(),
+                expected_revision,
+                principal: self.principal.clone(),
+                label,
+                merge_key: None,
+                dry_run: false,
+                command: ProjectCommand::ImportResourceGraph { destination },
+            };
+            resource
+                .prepare_import_graph(&request, seal, graph, &context)
+                .await
+                .map(crate::ProjectPreparedCommand::local)
+                .map_err(|e| {
+                    ProjectSessionPortError::from_command("prepare import graph", e.code, e.message)
+                })
+        })
+    }
     fn prepare_command(
         &self,
         command: ProjectCommand,
@@ -224,7 +307,9 @@ impl ProjectSessionExternalPort for WebProjectSession {
 
 fn web_port_error(operation: &'static str, error: WebProjectError) -> ProjectSessionPortError {
     let code = match &error {
-        WebProjectError::Storage(_) => ProjectSessionErrorCode::StorageUnavailable,
+        WebProjectError::Storage(error) => {
+            return crate::session_port::storage_port_error(operation, error);
+        }
         WebProjectError::Json(_)
         | WebProjectError::Manifest(_)
         | WebProjectError::ResourceOperation(_)
@@ -237,7 +322,10 @@ fn web_port_error(operation: &'static str, error: WebProjectError) -> ProjectSes
                     error.message.clone(),
                 );
             }
-            ProjectResourceSessionError::Storage(_) => ProjectSessionErrorCode::StorageUnavailable,
+            ProjectResourceSessionError::Storage(error)
+            | ProjectResourceSessionError::Commit(crate::ProjectCommitError::Storage(error)) => {
+                return crate::session_port::storage_port_error(operation, error);
+            }
             ProjectResourceSessionError::DirtyExternalReload => {
                 ProjectSessionErrorCode::ExternalConflict
             }
@@ -380,6 +468,31 @@ pub struct WebProjectSession {
 }
 
 impl WebProjectSession {
+    fn import_resource(
+        &self,
+        operation: &'static str,
+        check_external: bool,
+    ) -> Result<crate::web_resource_cell::WebResourceOperation<'_>, ProjectSessionPortError> {
+        let resource = self
+            .resource
+            .take()
+            .map_err(|e| web_port_error(operation, e))?;
+        if resource.access_mode() == ProjectAccessMode::ReadOnly {
+            return Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::ReadOnly,
+                operation,
+                "project is read-only",
+            ));
+        }
+        if check_external && self.generation.has_external_generation(resource.revision()) {
+            return Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::ExternalConflict,
+                operation,
+                "external generation changed",
+            ));
+        }
+        Ok(resource)
+    }
     async fn create(project: ProjectId, name: &str) -> Result<Self, WebProjectError> {
         let name = name.trim();
         if name.is_empty() {

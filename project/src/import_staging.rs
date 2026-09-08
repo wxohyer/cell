@@ -112,6 +112,7 @@ enum Phase {
     Staging,
     Sealed,
     Cancelled,
+    Consumed,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct RunState {
@@ -250,9 +251,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             .await?
             .ok_or_else(|| invalid("import requires managed Head"))?;
         self.import_head(&head).await?;
-        self.imports
-            .runs
-            .retain(|_, state| state.phase != Phase::Cancelled && state.head == head);
+        self.imports.runs.retain(|_, state| {
+            !matches!(state.phase, Phase::Cancelled | Phase::Consumed) && state.head == head
+        });
         if self.imports.runs.len() >= MAX_ACTIVE_RUNS {
             return Err(ProjectCommandError::new(
                 ProjectErrorCode::BudgetExceeded,
@@ -383,9 +384,55 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         context: &OperationContext,
     ) -> Result<(), ProjectResourceSessionError> {
         let mut state = self.import_run(run, principal)?.clone();
+        if state.phase == Phase::Consumed {
+            return Err(invalid("import seal was already consumed"));
+        }
         state.phase = Phase::Cancelled;
         // Invalidate in memory even if storage is unavailable while recording cancellation.
         self.imports.runs.insert(run.id, state.clone());
         self.write_import_manifest(&state, context).await
+    }
+    pub(super) async fn validate_import_seal(
+        &self,
+        seal: &SealedImport,
+        principal: &PrincipalContext,
+        context: &OperationContext,
+    ) -> Result<(crate::publication::ProjectHead, BTreeMap<BlobId, u64>), ProjectResourceSessionError>
+    {
+        let state = self.import_run(&seal.run, principal)?;
+        if state.phase != Phase::Sealed {
+            return Err(invalid(
+                "import seal was cancelled, consumed, or is not sealed",
+            ));
+        }
+        self.import_head(&state.head).await?;
+        let publisher = crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(
+            &self.storage,
+        ));
+        context.check(0)?;
+        for (&blob, &len) in &state.blobs {
+            publisher.object_bounded(blob, len, context).await?;
+        }
+        self.import_head(&state.head).await?;
+        Ok((state.head.clone(), state.blobs.clone()))
+    }
+
+    pub(super) fn consume_import_seal(
+        &mut self,
+        seal: &SealedImport,
+        principal: &PrincipalContext,
+    ) -> Result<(), ProjectResourceSessionError> {
+        let state = self.import_run(&seal.run, principal)?;
+        if state.phase != Phase::Sealed {
+            return Err(invalid("import seal was cancelled or already consumed"));
+        }
+        // The registry is the live authority. Durable manifests remain conservative roots,
+        // never resumable authorization; publication/history own committed reachability.
+        self.imports
+            .runs
+            .get_mut(&seal.run.id)
+            .expect("validated run")
+            .phase = Phase::Consumed;
+        Ok(())
     }
 }

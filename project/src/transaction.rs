@@ -142,6 +142,9 @@ pub(crate) fn prepare_commit_working_copy<G: IdGenerator>(
         .get(&asset)
         .cloned()
         .ok_or_else(|| not_found(format!("working copy {asset}")))?;
+    if let Some(revision) = state.catalog.current_revision(asset) {
+        require_content_only_revision(revision)?;
+    }
     adapter.validate_commit(&before.bytes)?;
     if !before.dirty {
         return Err(invalid("working copy is already clean"));
@@ -1040,7 +1043,7 @@ fn tombstone_entries(
     Ok(entries)
 }
 
-fn folder_snapshot(project_id: db::ProjectId, path: AssetPath) -> ProjectEntrySnapshot {
+pub(crate) fn folder_snapshot(project_id: db::ProjectId, path: AssetPath) -> ProjectEntrySnapshot {
     ProjectEntrySnapshot {
         key: ProjectEntryRef::Folder { path: path.clone() },
         parent: Some(entry_parent(project_id, path.as_str())),
@@ -1139,9 +1142,22 @@ pub(crate) fn validate_domain_references(
     adapter: &dyn ProjectDomainAdapter,
     bytes: &[u8],
 ) -> Result<BTreeSet<AssetId>, ProjectCommandError> {
+    Ok(
+        validate_domain_reference_details(state, principal, adapter, bytes)?
+            .into_iter()
+            .map(|reference| reference.asset)
+            .collect(),
+    )
+}
+
+pub(crate) fn validate_domain_reference_details(
+    state: &ProjectResourceState,
+    principal: &cell_permission::PrincipalContext,
+    adapter: &dyn ProjectDomainAdapter,
+    bytes: &[u8],
+) -> Result<Vec<crate::ProjectDomainAssetReference>, ProjectCommandError> {
     let references = adapter.referenced_assets(bytes)?;
-    let mut reads = BTreeSet::new();
-    for reference in references {
+    for reference in &references {
         crate::external_plan::authorize(state, principal, "asset.view", Some(reference.asset))?;
         let record = state.catalog.assets.get(&reference.asset).ok_or_else(|| {
             ProjectCommandError::new(
@@ -1151,14 +1167,41 @@ pub(crate) fn validate_domain_references(
         })?;
         if reference
             .expected_kind
-            .is_some_and(|kind| kind != record.kind)
+            .as_ref()
+            .is_some_and(|kind| *kind != record.kind)
         {
             return Err(ProjectCommandError::new(
                 ProjectErrorCode::InvalidTarget,
                 "asset kind does not match the domain reference slot",
             ));
         }
-        reads.insert(reference.asset);
+        if let Some(revision) = reference.pinned_revision {
+            if !state
+                .catalog
+                .revisions
+                .get(&revision)
+                .is_some_and(|record| record.asset_id == reference.asset)
+            {
+                return Err(ProjectCommandError::new(
+                    ProjectErrorCode::InvalidTarget,
+                    "pinned domain reference has a missing revision or wrong owner",
+                ));
+            }
+        }
     }
-    Ok(reads)
+    Ok(references)
+}
+
+/// Existing single-document update paths must never silently drop auxiliary data roles.
+/// Multi-blob replacement requires the complete candidate graph contract.
+pub(crate) fn require_content_only_revision(
+    revision: &db::AssetRevision,
+) -> Result<(), ProjectCommandError> {
+    if revision.blobs.iter().any(|blob| blob.role != "content") {
+        return Err(ProjectCommandError::new(
+            ProjectErrorCode::Unsupported,
+            "multi-blob assets require a complete resource graph update; single-content replacement is unsupported",
+        ));
+    }
+    Ok(())
 }

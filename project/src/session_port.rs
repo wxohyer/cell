@@ -36,6 +36,7 @@ pub enum ProjectSessionErrorCode {
     InvalidRequest,
     InvalidTarget,
     BudgetExceeded,
+    Cancelled,
     ReadOnly,
     Busy,
     LeaseBusy,
@@ -159,6 +160,47 @@ pub trait ProjectSessionAdapterPort {
 
 /// Revisioned project command execution.
 pub trait ProjectSessionCommandPort {
+    fn begin_import(
+        &self,
+        _budget: crate::ImportBudget,
+        _expected_revision: crate::ProjectRevision,
+        _context: cell_storage::OperationContext,
+    ) -> ProjectSessionFuture<'_, crate::ImportRun> {
+        unsupported_import("begin import")
+    }
+    fn stage_import_blob<'a>(
+        &'a self,
+        _run: &'a crate::ImportRun,
+        _bytes: &'a [u8],
+        _context: cell_storage::OperationContext,
+    ) -> ProjectSessionFuture<'a, crate::StagedBlob> {
+        unsupported_import("stage import blob")
+    }
+    fn seal_import<'a>(
+        &'a self,
+        _run: &'a crate::ImportRun,
+        _context: cell_storage::OperationContext,
+    ) -> ProjectSessionFuture<'a, crate::SealedImport> {
+        unsupported_import("seal import")
+    }
+    fn cancel_import<'a>(
+        &'a self,
+        _run: &'a crate::ImportRun,
+        _context: cell_storage::OperationContext,
+    ) -> ProjectSessionFuture<'a, ()> {
+        unsupported_import("cancel import")
+    }
+    fn prepare_import_graph(
+        &self,
+        _seal: crate::SealedImport,
+        _graph: crate::ImportCandidateGraph,
+        _destination: crate::ProjectEntryRef,
+        _label: String,
+        _expected_revision: crate::ProjectRevision,
+        _context: cell_storage::OperationContext,
+    ) -> ProjectSessionFuture<'_, crate::ProjectPreparedCommand> {
+        unsupported_import("prepare import graph")
+    }
     fn prepare_command(
         &self,
         _command: ProjectCommand,
@@ -191,6 +233,31 @@ pub trait ProjectSessionCommandPort {
         command: ProjectCommand,
         label: String,
     ) -> ProjectSessionFuture<'a, ProjectCommandResult>;
+}
+
+fn unsupported_import<T>(operation: &'static str) -> ProjectSessionFuture<'static, T> {
+    Box::pin(async move {
+        Err(ProjectSessionPortError::new(
+            ProjectSessionErrorCode::Unsupported,
+            operation,
+            "provider has no trusted staged import protocol",
+        ))
+    })
+}
+
+pub(crate) fn storage_port_error(
+    operation: &'static str,
+    error: &cell_storage::StorageError,
+) -> ProjectSessionPortError {
+    use cell_storage::StorageError;
+    let code = match error {
+        StorageError::Cancelled => ProjectSessionErrorCode::Cancelled,
+        StorageError::BudgetExceeded { .. } | StorageError::SizeLimitExceeded { .. } => {
+            ProjectSessionErrorCode::BudgetExceeded
+        }
+        _ => ProjectSessionErrorCode::StorageUnavailable,
+    };
+    ProjectSessionPortError::new(code, operation, error.to_string())
 }
 
 /// External-change observation and explicit reload.
@@ -263,6 +330,7 @@ fn project_error_code(code: ProjectErrorCode) -> ProjectSessionErrorCode {
     match code {
         ProjectErrorCode::InvalidTarget => ProjectSessionErrorCode::InvalidTarget,
         ProjectErrorCode::BudgetExceeded => ProjectSessionErrorCode::BudgetExceeded,
+        ProjectErrorCode::Cancelled => ProjectSessionErrorCode::Cancelled,
         ProjectErrorCode::InvalidRequest => ProjectSessionErrorCode::InvalidRequest,
         ProjectErrorCode::RevisionConflict | ProjectErrorCode::RevisionOverflow => {
             ProjectSessionErrorCode::RevisionConflict

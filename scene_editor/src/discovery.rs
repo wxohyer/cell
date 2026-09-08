@@ -161,6 +161,7 @@ pub(crate) fn referenced_assets(
         refs.push(cell_project::ProjectDomainAssetReference {
             asset,
             expected_kind,
+            pinned_revision: None,
         })
     };
     for entity in scene.entities.values() {

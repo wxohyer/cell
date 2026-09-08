@@ -12,6 +12,7 @@ pub struct PreparedProjectCommand<G = cell_id::SystemIdGenerator> {
     pub(crate) head: crate::publication::ProjectHead,
     pub(crate) state_hash: db::BlobId,
     pub(crate) adapter_count: usize,
+    pub(crate) import: Option<crate::import_graph::PreparedImport>,
 }
 impl<G> PreparedProjectCommand<G> {
     pub fn command_id(&self) -> crate::ProjectCommandId {
@@ -29,6 +30,14 @@ impl<G> PreparedProjectCommand<G> {
     pub fn affected_assets(&self) -> &[db::AssetId] {
         &self.change.affected_assets
     }
+    pub fn imported_assets(
+        &self,
+    ) -> std::collections::BTreeMap<crate::CandidateAssetKey, crate::ImportAssetIdentity> {
+        self.import
+            .as_ref()
+            .map(|import| import.assets.clone())
+            .unwrap_or_default()
+    }
     pub fn estimated_size_bytes(&self) -> usize {
         db::ReversibleOperation::<crate::ProjectResourceState>::estimated_bytes(&self.change)
     }
@@ -41,6 +50,9 @@ pub struct ProjectCommandPreview {
     pub expected_revision: ProjectRevision,
     pub changes: Vec<ProjectChange>,
     pub affected_assets: Vec<db::AssetId>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub imported_assets:
+        std::collections::BTreeMap<crate::CandidateAssetKey, crate::ImportAssetIdentity>,
 }
 pub struct ProjectPreparedCommand {
     pub(crate) preview: ProjectCommandPreview,
@@ -65,6 +77,7 @@ impl ProjectPreparedCommand {
                 expected_revision: plan.expected_revision(),
                 changes: plan.changes().to_vec(),
                 affected_assets: plan.affected_assets().to_vec(),
+                imported_assets: plan.imported_assets(),
             },
             body: PreparedCommandBody::Local(Box::new(plan)),
         }

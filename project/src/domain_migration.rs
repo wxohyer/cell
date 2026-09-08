@@ -275,6 +275,9 @@ pub(crate) async fn prepare<S: AsyncStorage>(
             }
             baseline_hash = Some(blob.blob);
             if let Some(migration) = adapter.migrate_document(asset, &bytes)? {
+                crate::transaction::require_content_only_revision(
+                    &state.catalog.revisions[&revision],
+                )?;
                 let hash = BlobId::for_bytes(&migration.bytes);
                 size = size
                     .saturating_add(bytes.len())

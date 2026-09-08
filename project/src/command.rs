@@ -39,6 +39,10 @@ pub enum ProjectCommand {
     RestoreEntries {
         targets: Vec<ProjectEntryRef>,
     },
+    /// Requires an opaque sealed graph through prepare_import_graph; ordinary execute rejects it.
+    ImportResourceGraph {
+        destination: ProjectEntryRef,
+    },
     ImportFiles {
         destination: ProjectEntryRef,
         files: Vec<ProjectImportFile>,

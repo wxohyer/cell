@@ -97,6 +97,10 @@ impl<O> OperationHistory<O> {
         }
     }
 
+    pub const fn limits(&self) -> HistoryLimits {
+        self.limits
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }

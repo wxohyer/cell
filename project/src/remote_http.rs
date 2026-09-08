@@ -847,6 +847,7 @@ fn session_wire_code(code: &str) -> ProjectSessionErrorCode {
     match code {
         "invalid_target" => ProjectSessionErrorCode::InvalidTarget,
         "budget_exceeded" => ProjectSessionErrorCode::BudgetExceeded,
+        "cancelled" => ProjectSessionErrorCode::Cancelled,
         "invalid_request" => ProjectSessionErrorCode::InvalidRequest,
         "read_only" => ProjectSessionErrorCode::ReadOnly,
         "busy" => ProjectSessionErrorCode::Busy,
@@ -1390,6 +1391,7 @@ mod tests {
                         expected_revision: request.expected_revision,
                         changes: vec![],
                         affected_assets: vec![],
+                        imported_assets: Default::default(),
                     };
                     let binding =
                         db::BlobId::for_bytes(&serde_json::to_vec(&(&request, &preview)).unwrap());

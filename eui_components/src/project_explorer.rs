@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use eui::widgets::{PanelStyle, ScrollView};
 use eui::{
@@ -128,7 +128,7 @@ impl Default for ProjectExplorerModel {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum ProjectExplorerAction {
     Select {
         key: String,
@@ -171,6 +171,13 @@ pub enum ProjectExplorerAction {
         destination_key: String,
         copy: bool,
     },
+    /// An application-owned drop intent, never an Explorer move or copy command.
+    DropOnTarget {
+        keys: Vec<String>,
+        target: String,
+        /// Release position in UiScene logical coordinates, without tree scroll offsets.
+        position: Vec2,
+    },
     ImportFiles {
         destination_key: String,
         files: Vec<ProjectExplorerImportFile>,
@@ -189,6 +196,31 @@ pub enum ProjectExplorerAction {
 pub struct ProjectExplorerImportFile {
     pub name: String,
     pub bytes: Vec<u8>,
+}
+
+/// An application-authorized destination outside the Explorer. Bounds use UiScene logical
+/// coordinates; accepted keys refer to the current Explorer model, not domain objects.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProjectExplorerExternalDropTarget {
+    pub key: String,
+    pub bounds: Rect,
+    pub accepted_keys: Vec<String>,
+}
+
+#[derive(Clone, Debug, thiserror::Error, Eq, PartialEq)]
+pub enum ProjectExplorerExternalDropTargetError {
+    #[error("at most 32 external drop targets are supported")]
+    TooManyTargets,
+    #[error("external drop targets accept at most 65536 entry keys in total")]
+    TooManyAcceptedKeys,
+    #[error("external drop target keys must contain 1 to 256 bytes of non-blank text")]
+    InvalidTargetKey,
+    #[error("duplicate external drop target key: {0}")]
+    DuplicateTargetKey(String),
+    #[error("external drop target requires finite positive bounds: {0}")]
+    InvalidBounds(String),
+    #[error("external drop entry is absent from the current model: {0}")]
+    UnknownEntry(String),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -269,7 +301,9 @@ pub struct ProjectExplorer {
     drag_keys: Vec<String>,
     drag_candidate: Option<ProjectExplorerDragCandidate>,
     drag_target: Option<String>,
-    pending_drop: Option<ProjectExplorerAction>,
+    external_drop_targets: Vec<ProjectExplorerExternalDropTarget>,
+    external_drag_target: Option<String>,
+    pending_drops: VecDeque<ProjectExplorerAction>,
     context_menu: ContextMenu,
     context_rename: MenuItemId,
     context_delete: MenuItemId,
@@ -327,7 +361,9 @@ impl ProjectExplorer {
             drag_keys: Vec::new(),
             drag_candidate: None,
             drag_target: None,
-            pending_drop: None,
+            external_drop_targets: Vec::new(),
+            external_drag_target: None,
+            pending_drops: VecDeque::new(),
             context_menu,
             context_rename,
             context_delete,
@@ -401,7 +437,19 @@ impl ProjectExplorer {
         self.model = model;
         self.multi_selected_keys
             .retain(|key| self.items.contains_key(key));
-        self.drag_keys.retain(|key| self.items.contains_key(key));
+        if self
+            .drag_keys
+            .iter()
+            .any(|key| !self.items.contains_key(key))
+        {
+            // Never turn a multi-entry drag into a partial drop after a model refresh.
+            self.drag_keys.clear();
+        }
+        // Eligibility belongs to the application and must be renewed for this model, even if a
+        // stable entry key remains present with different capabilities or presentation data.
+        self.external_drop_targets.clear();
+        self.external_drag_target = None;
+        self.drag_target = None;
         if self
             .rename_target
             .as_ref()
@@ -421,6 +469,71 @@ impl ProjectExplorer {
         Ok(())
     }
 
+    /// Replaces external drop authorization atomically. The first registered eligible target
+    /// wins overlaps, and targets never accept points inside this Explorer's bounds. A successful
+    /// `set_model` clears this list; the application must provide fresh eligibility afterward.
+    /// Invalid configuration preserves the previous list. An empty list disables external drops.
+    pub fn set_external_drop_targets(
+        &mut self,
+        mut targets: Vec<ProjectExplorerExternalDropTarget>,
+    ) -> Result<(), ProjectExplorerExternalDropTargetError> {
+        if targets.len() > 32 {
+            return Err(ProjectExplorerExternalDropTargetError::TooManyTargets);
+        }
+        let mut target_keys = BTreeSet::new();
+        let mut accepted_count = 0usize;
+        for target in &mut targets {
+            if target.key.trim().is_empty() || target.key.len() > 256 {
+                return Err(ProjectExplorerExternalDropTargetError::InvalidTargetKey);
+            }
+            if !target_keys.insert(target.key.as_str()) {
+                return Err(ProjectExplorerExternalDropTargetError::DuplicateTargetKey(
+                    target.key.clone(),
+                ));
+            }
+            if !finite_point(target.bounds.min)
+                || !finite_point(target.bounds.max)
+                || !finite_point(target.bounds.size())
+                || target.bounds.width() <= 0.
+                || target.bounds.height() <= 0.
+            {
+                return Err(ProjectExplorerExternalDropTargetError::InvalidBounds(
+                    target.key.clone(),
+                ));
+            }
+            accepted_count = accepted_count
+                .checked_add(target.accepted_keys.len())
+                .filter(|count| *count <= 65_536)
+                .ok_or(ProjectExplorerExternalDropTargetError::TooManyAcceptedKeys)?;
+            if let Some(key) = target
+                .accepted_keys
+                .iter()
+                .find(|key| !self.items.contains_key(*key))
+            {
+                return Err(ProjectExplorerExternalDropTargetError::UnknownEntry(
+                    key.clone(),
+                ));
+            }
+            target.accepted_keys.sort();
+            target.accepted_keys.dedup();
+        }
+        if self.external_drop_targets != targets {
+            self.external_drop_targets = targets;
+            if let Some(position) = self
+                .drag_candidate
+                .as_ref()
+                .filter(|candidate| candidate.active)
+                .map(|candidate| candidate.position)
+            {
+                self.update_drag_targets(position);
+            } else {
+                self.external_drag_target = None;
+            }
+            self.dirty = true;
+        }
+        Ok(())
+    }
+
     pub fn apply_style_patch(&mut self, patch: ProjectExplorerStylePatch) {
         if let Some(value) = patch.preferred_width {
             self.style.preferred_width = value.max(120.0);
@@ -435,11 +548,18 @@ impl ProjectExplorer {
     }
 
     pub fn actions_from_ui(&mut self, action: &UiAction) -> Vec<ProjectExplorerAction> {
-        if action.source == self.id
-            && action.kind == UiActionKind::Moved
-            && matches!(&action.value, UiActionValue::Text(value) if value == "tree_drop")
-        {
-            return self.pending_drop.take().into_iter().collect();
+        if action.source == self.id {
+            let index = self.pending_drops.iter().position(|pending| {
+                matches!((pending, action.kind, &action.value),
+                    (ProjectExplorerAction::DropEntries { .. }, UiActionKind::Moved,
+                        UiActionValue::Text(value)) if value == "tree_drop")
+                    || matches!((pending, action.kind, &action.value),
+                    (ProjectExplorerAction::DropOnTarget { .. }, UiActionKind::Custom,
+                        UiActionValue::Text(value)) if value == "external_drop")
+            });
+            if let Some(index) = index {
+                return self.pending_drops.remove(index).into_iter().collect();
+            }
         }
         if action.source == self.rename_input.id() && action.kind == UiActionKind::Submitted {
             let Some(key) = self.rename_target.clone() else {
@@ -667,8 +787,13 @@ impl ProjectExplorer {
         true
     }
 
+    /// Cancels the active gesture. Already completed intents remain available to `actions_from_ui`.
     pub fn cancel_drag(&mut self) {
         self.drag_keys.clear();
+        self.drag_candidate = None;
+        self.drag_target = None;
+        self.external_drag_target = None;
+        self.dirty = true;
     }
 
     pub fn drop_on(
@@ -857,13 +982,49 @@ impl ProjectExplorer {
     }
 
     fn valid_drop_target(&self, key: &str) -> bool {
-        !self.drag_keys.iter().any(|dragged| dragged == key)
+        !self.drag_keys.is_empty()
+            && !self.drag_keys.iter().any(|dragged| dragged == key)
             && self.items.get(key).is_some_and(|item| {
                 matches!(
                     item.kind,
                     ProjectExplorerItemKind::ProjectRoot | ProjectExplorerItemKind::Folder
                 )
             })
+    }
+
+    fn update_drag_targets(&mut self, position: Vec2) {
+        self.drag_target = None;
+        self.external_drag_target = None;
+        if !finite_point(position)
+            || self.drag_keys.is_empty()
+            || self
+                .drag_keys
+                .iter()
+                .any(|key| !self.items.contains_key(key))
+        {
+            return;
+        }
+        self.drag_target = self
+            .tree_key_at_pointer(position)
+            .filter(|key| self.valid_drop_target(key));
+        if self.drag_target.is_none() && !rect_contains(self.bounds, position) {
+            self.external_drag_target = self
+                .external_drop_targets
+                .iter()
+                .find(|target| {
+                    rect_contains(target.bounds, position)
+                        && self.drag_keys.len() <= target.accepted_keys.len()
+                        && self
+                            .drag_keys
+                            .iter()
+                            .all(|key| target.accepted_keys.binary_search(key).is_ok())
+                })
+                .map(|target| target.key.clone());
+        }
+    }
+
+    fn drag_has_target(&self) -> bool {
+        self.drag_target.is_some() || self.external_drag_target.is_some()
     }
 
     fn drag_preview_bounds(&self) -> Option<Rect> {
@@ -1102,7 +1263,7 @@ impl Widget for ProjectExplorer {
             CornerRadii::same(4.0),
             Some(self.style.hover),
             Some(StrokeStyle::new(
-                if self.drag_target.is_some() {
+                if self.drag_has_target() {
                     accent
                 } else {
                     self.style.border
@@ -1110,7 +1271,7 @@ impl Widget for ProjectExplorer {
                 1.0,
             )),
         );
-        let icon_color = if self.drag_target.is_some() {
+        let icon_color = if self.drag_has_target() {
             accent
         } else {
             self.style.muted
@@ -1268,27 +1429,43 @@ impl Widget for ProjectExplorer {
                 {
                     candidate.position = pointer.position;
                     candidate.copy = pointer.modifiers.alt || pointer.modifiers.control;
-                    self.drag_target = self
-                        .tree_key_at_pointer(pointer.position)
-                        .filter(|key| self.valid_drop_target(key));
+                    self.update_drag_targets(pointer.position);
                     self.dirty = true;
                     ctx.request_paint();
                     ctx.stop_propagation();
                 }
             }
             PointerEventKind::Up => {
-                let candidate = self.drag_candidate.take();
-                if candidate.is_some_and(|candidate| candidate.active) {
+                let active = self
+                    .drag_candidate
+                    .as_ref()
+                    .is_some_and(|candidate| candidate.active);
+                self.drag_candidate = None;
+                if active {
+                    // Up need not be preceded by a Move at the release position.
+                    self.update_drag_targets(pointer.position);
                     if let Some(destination_key) = self.drag_target.take() {
                         let keys = std::mem::take(&mut self.drag_keys);
-                        self.pending_drop = Some(ProjectExplorerAction::DropEntries {
-                            keys,
-                            destination_key,
-                            copy: pointer.modifiers.alt || pointer.modifiers.control,
-                        });
+                        self.pending_drops
+                            .push_back(ProjectExplorerAction::DropEntries {
+                                keys,
+                                destination_key,
+                                copy: pointer.modifiers.alt || pointer.modifiers.control,
+                            });
                         ctx.emit_action_value(
                             UiActionKind::Moved,
                             UiActionValue::Text("tree_drop".into()),
+                        );
+                    } else if let Some(target) = self.external_drag_target.take() {
+                        self.pending_drops
+                            .push_back(ProjectExplorerAction::DropOnTarget {
+                                keys: std::mem::take(&mut self.drag_keys),
+                                target,
+                                position: pointer.position,
+                            });
+                        ctx.emit_action_value(
+                            UiActionKind::Custom,
+                            UiActionValue::Text("external_drop".into()),
                         );
                     } else {
                         self.drag_keys.clear();
@@ -1301,9 +1478,7 @@ impl Widget for ProjectExplorer {
             }
             PointerEventKind::Cancel => {
                 if self.drag_candidate.take().is_some() {
-                    self.drag_keys.clear();
-                    self.drag_target = None;
-                    self.dirty = true;
+                    self.cancel_drag();
                     ctx.release_pointer();
                     ctx.request_paint();
                     ctx.stop_propagation();
@@ -1544,6 +1719,10 @@ fn selection_key(value: &UiActionValue) -> Option<String> {
         } => Some(key.clone()),
         _ => None,
     }
+}
+
+fn finite_point(point: Vec2) -> bool {
+    point.x.is_finite() && point.y.is_finite()
 }
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
@@ -1990,6 +2169,433 @@ mod tests {
                 copy: false,
             }]
         );
+    }
+
+    fn external_target(
+        key: &str,
+        bounds: Rect,
+        accepted: &[&str],
+    ) -> ProjectExplorerExternalDropTarget {
+        ProjectExplorerExternalDropTarget {
+            key: key.into(),
+            bounds,
+            accepted_keys: accepted.iter().map(|key| (*key).into()).collect(),
+        }
+    }
+
+    fn external_bounds() -> Rect {
+        Rect::from_min_max(Vec2::new(340., 80.), Vec2::new(650., 300.))
+    }
+
+    fn external_drag_scene() -> (eui::UiScene, WidgetId, Vec2, Vec2) {
+        let mut model = ready_model();
+        let mut other = model.items[2].clone();
+        other.key = "asset:other".into();
+        other.label = "Other".into();
+        model.items.push(other);
+        let mut explorer = ProjectExplorer::new();
+        explorer.set_model(model).unwrap();
+        explorer.restore_tree_state(&TreeViewState {
+            selected_key: Some("asset:player".into()),
+            expanded_keys: vec!["project".into(), "folder:Blueprints".into()],
+        });
+        explorer
+            .set_external_drop_targets(vec![external_target(
+                "viewport",
+                external_bounds(),
+                &["asset:player"],
+            )])
+            .unwrap();
+        let id = explorer.id();
+        let frame = eui::Frame::none().with_inner_margin(eui::Margin::new(20., 420., 30., 50.));
+        let mut scene = eui::UiScene::new(eui::FrameContainer::new(frame, Box::new(explorer)));
+        let size = Vec2::new(700., 400.);
+        scene.update(size, eui::UiInput::default());
+        let source = scene
+            .with_widget(id, |widget| {
+                let explorer = widget.as_any().downcast_ref::<ProjectExplorer>().unwrap();
+                assert_eq!(explorer.bounds.min, Vec2::new(20., 30.));
+                assert_eq!(explorer.bounds.size(), Vec2::new(260., 320.));
+                let row = explorer.tree().row_bounds_for_key("asset:player").unwrap();
+                (row.min + row.max) * 0.5 - explorer.tree_scroll.scroll_offset()
+            })
+            .unwrap();
+        (scene, id, size, source)
+    }
+
+    fn begin_routed_drag(scene: &mut eui::UiScene, size: Vec2, source: Vec2, position: Vec2) {
+        scene.update(
+            size,
+            eui::UiInput {
+                pointer: Some(eui::PointerState {
+                    position: source,
+                    pressed: true,
+                    released: false,
+                }),
+                pointer_pressed: true,
+                ..Default::default()
+            },
+        );
+        scene.update(
+            size,
+            eui::UiInput {
+                pointer: Some(eui::PointerState {
+                    position,
+                    pressed: true,
+                    released: false,
+                }),
+                ..Default::default()
+            },
+        );
+    }
+
+    fn end_routed_drag(scene: &mut eui::UiScene, size: Vec2, position: Vec2) -> eui::UiFrame {
+        scene.update(
+            size,
+            eui::UiInput {
+                pointer: Some(eui::PointerState {
+                    position,
+                    pressed: false,
+                    released: true,
+                }),
+                ..Default::default()
+            },
+        )
+    }
+
+    fn mapped_actions(
+        scene: &mut eui::UiScene,
+        id: WidgetId,
+        frame: &eui::UiFrame,
+    ) -> Vec<ProjectExplorerAction> {
+        scene
+            .with_widget_mut(id, |widget| {
+                let explorer = widget
+                    .as_any_mut()
+                    .downcast_mut::<ProjectExplorer>()
+                    .unwrap();
+                frame
+                    .actions
+                    .iter()
+                    .flat_map(|action| explorer.actions_from_ui(action))
+                    .collect()
+            })
+            .unwrap()
+    }
+
+    fn assert_drag_cleared(scene: &eui::UiScene, id: WidgetId) {
+        scene
+            .with_widget(id, |widget| {
+                let explorer = widget.as_any().downcast_ref::<ProjectExplorer>().unwrap();
+                assert!(explorer.drag_candidate.is_none());
+                assert!(explorer.drag_keys.is_empty());
+                assert!(!explorer.drag_has_target());
+            })
+            .unwrap();
+        assert!(
+            scene
+                .overlay_manager()
+                .entries()
+                .iter()
+                .all(|entry| { entry.owner != id || entry.kind != OverlayKind::DragPreview })
+        );
+    }
+
+    #[test]
+    fn pointer_external_drop_emits_one_custom_intent_in_scene_coordinates() {
+        let (mut scene, id, size, source) = external_drag_scene();
+        let target = Vec2::new(420., 180.);
+        begin_routed_drag(&mut scene, size, source, target);
+        scene
+            .with_widget(id, |widget| {
+                let explorer = widget.as_any().downcast_ref::<ProjectExplorer>().unwrap();
+                assert!(explorer.drag_has_target());
+                assert!(explorer.drag_target.is_none());
+                assert_eq!(explorer.external_drag_target.as_deref(), Some("viewport"));
+            })
+            .unwrap();
+        assert!(scene.overlay_manager().entries().iter().any(|entry| {
+            entry.owner == id
+                && entry.kind == OverlayKind::DragPreview
+                && entry.bounds.min == target + Vec2::new(12., 12.)
+        }));
+        let frame = end_routed_drag(&mut scene, size, target);
+        assert!(
+            frame
+                .actions
+                .iter()
+                .all(|action| action.source != id || action.kind != UiActionKind::Moved)
+        );
+        let custom = frame
+            .actions
+            .iter()
+            .find(|action| action.source == id && action.kind == UiActionKind::Custom)
+            .unwrap();
+        assert_eq!(custom.value, UiActionValue::Text("external_drop".into()));
+        assert_eq!(
+            mapped_actions(&mut scene, id, &frame),
+            vec![ProjectExplorerAction::DropOnTarget {
+                keys: vec!["asset:player".into()],
+                target: "viewport".into(),
+                position: target,
+            }]
+        );
+        assert!(mapped_actions(&mut scene, id, &frame).is_empty());
+        assert_drag_cleared(&scene, id);
+    }
+
+    #[test]
+    fn pointer_external_drop_uses_release_position_and_stable_overlap_priority() {
+        let (mut scene, id, size, source) = external_drag_scene();
+        let left = Rect::from_min_max(Vec2::new(340., 80.), Vec2::new(470., 300.));
+        let right = Rect::from_min_max(Vec2::new(480., 80.), Vec2::new(650., 300.));
+        scene
+            .with_widget_mut(id, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<ProjectExplorer>()
+                    .unwrap()
+                    .set_external_drop_targets(vec![
+                        external_target("left", left, &["asset:player"]),
+                        external_target("right", right, &["asset:player"]),
+                        external_target("overlap", right, &["asset:player"]),
+                    ])
+                    .unwrap();
+            })
+            .unwrap();
+        begin_routed_drag(&mut scene, size, source, Vec2::new(400., 160.));
+        let position = Vec2::new(550., 180.);
+        let frame = end_routed_drag(&mut scene, size, position);
+        assert_eq!(
+            mapped_actions(&mut scene, id, &frame),
+            vec![ProjectExplorerAction::DropOnTarget {
+                keys: vec!["asset:player".into()],
+                target: "right".into(),
+                position,
+            }]
+        );
+        assert_drag_cleared(&scene, id);
+
+        begin_routed_drag(&mut scene, size, source, position);
+        let frame = end_routed_drag(&mut scene, size, Vec2::new(680., 350.));
+        assert!(mapped_actions(&mut scene, id, &frame).is_empty());
+        assert_drag_cleared(&scene, id);
+    }
+
+    #[test]
+    fn pointer_external_drop_requires_every_selected_key_and_fresh_authorization() {
+        for invalidate in 0..4 {
+            let (mut scene, id, size, source) = external_drag_scene();
+            if invalidate == 0 {
+                scene
+                    .with_widget_mut(id, |widget| {
+                        widget
+                            .as_any_mut()
+                            .downcast_mut::<ProjectExplorer>()
+                            .unwrap()
+                            .set_multi_selection(vec!["asset:player".into(), "asset:other".into()])
+                            .unwrap();
+                    })
+                    .unwrap();
+            }
+            let position = Vec2::new(420., 180.);
+            begin_routed_drag(&mut scene, size, source, position);
+            scene
+                .with_widget_mut(id, |widget| {
+                    let explorer = widget
+                        .as_any_mut()
+                        .downcast_mut::<ProjectExplorer>()
+                        .unwrap();
+                    match invalidate {
+                        0 => assert!(
+                            !explorer.drag_has_target(),
+                            "partial selection must be rejected"
+                        ),
+                        1 => explorer.set_external_drop_targets(Vec::new()).unwrap(),
+                        2 | 3 => {
+                            let mut model = explorer.model().clone();
+                            model.generation += 1;
+                            if invalidate == 3 {
+                                model.items.retain(|item| item.key != "asset:player");
+                            }
+                            explorer.set_model(model).unwrap();
+                            assert!(explorer.external_drop_targets.is_empty());
+                        }
+                        _ => unreachable!(),
+                    }
+                })
+                .unwrap();
+            let frame = end_routed_drag(&mut scene, size, position);
+            assert!(mapped_actions(&mut scene, id, &frame).is_empty());
+            assert_drag_cleared(&scene, id);
+        }
+    }
+
+    #[test]
+    fn pointer_external_drop_cancel_releases_state_without_a_move() {
+        for cancel in 0..3 {
+            let (mut scene, id, size, source) = external_drag_scene();
+            let position = Vec2::new(420., 180.);
+            begin_routed_drag(&mut scene, size, source, position);
+            let frame = match cancel {
+                0 => scene.update(size, eui::UiInput::default()),
+                1 => scene.update(
+                    size,
+                    eui::UiInput {
+                        window_focused: Some(false),
+                        ..Default::default()
+                    },
+                ),
+                2 => {
+                    scene
+                        .with_widget_mut(id, |widget| {
+                            widget
+                                .as_any_mut()
+                                .downcast_mut::<ProjectExplorer>()
+                                .unwrap()
+                                .cancel_drag();
+                        })
+                        .unwrap();
+                    end_routed_drag(&mut scene, size, position)
+                }
+                _ => unreachable!(),
+            };
+            assert!(mapped_actions(&mut scene, id, &frame).is_empty());
+            assert_drag_cleared(&scene, id);
+            let frame = end_routed_drag(&mut scene, size, position);
+            assert!(mapped_actions(&mut scene, id, &frame).is_empty());
+            scene.update(
+                size,
+                eui::UiInput {
+                    window_focused: Some(true),
+                    ..Default::default()
+                },
+            );
+            begin_routed_drag(&mut scene, size, source, position);
+            let frame = end_routed_drag(&mut scene, size, position);
+            assert!(matches!(
+                mapped_actions(&mut scene, id, &frame).as_slice(),
+                [ProjectExplorerAction::DropOnTarget { .. }]
+            ));
+        }
+    }
+
+    #[test]
+    fn pointer_internal_folder_drop_takes_precedence_over_external_overlap() {
+        let (mut scene, id, size, source) = external_drag_scene();
+        let folder = scene
+            .with_widget_mut(id, |widget| {
+                let explorer = widget
+                    .as_any_mut()
+                    .downcast_mut::<ProjectExplorer>()
+                    .unwrap();
+                explorer
+                    .set_external_drop_targets(vec![external_target(
+                        "overlap",
+                        Rect::from_min_max(Vec2::ZERO, size),
+                        &["asset:player"],
+                    )])
+                    .unwrap();
+                let row = explorer
+                    .tree()
+                    .row_bounds_for_key("folder:Blueprints")
+                    .unwrap();
+                (row.min + row.max) * 0.5
+            })
+            .unwrap();
+        begin_routed_drag(&mut scene, size, source, folder);
+        let frame = end_routed_drag(&mut scene, size, folder);
+        assert_eq!(
+            mapped_actions(&mut scene, id, &frame),
+            vec![ProjectExplorerAction::DropEntries {
+                keys: vec!["asset:player".into()],
+                destination_key: "folder:Blueprints".into(),
+                copy: false,
+            }]
+        );
+        assert_drag_cleared(&scene, id);
+
+        begin_routed_drag(&mut scene, size, source, source + Vec2::new(8., 0.));
+        let frame = end_routed_drag(&mut scene, size, source);
+        assert!(
+            mapped_actions(&mut scene, id, &frame).is_empty(),
+            "an asset row cannot become an external target"
+        );
+        assert_drag_cleared(&scene, id);
+    }
+
+    #[test]
+    fn queued_pointer_drops_preserve_each_completed_intent_before_a_later_cancel() {
+        let (scene, id, size, source) = external_drag_scene();
+        let mut runtime = eui::UiRuntime::new(scene);
+        let positions = [Vec2::new(400., 140.), Vec2::new(550., 240.)];
+        for position in positions {
+            runtime.pointer_moved(source);
+            runtime.pointer_pressed();
+            runtime.pointer_moved(position);
+            runtime.pointer_released();
+        }
+        runtime.pointer_moved(source);
+        runtime.pointer_pressed();
+        runtime.pointer_moved(positions[0]);
+        runtime.pointer_left();
+        let frame = runtime.update(size);
+        let drops: Vec<_> = mapped_actions(runtime.scene_mut(), id, &frame)
+            .into_iter()
+            .filter(|action| matches!(action, ProjectExplorerAction::DropOnTarget { .. }))
+            .collect();
+        assert_eq!(
+            drops,
+            positions
+                .into_iter()
+                .map(|position| ProjectExplorerAction::DropOnTarget {
+                    keys: vec!["asset:player".into()],
+                    target: "viewport".into(),
+                    position,
+                })
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            mapped_actions(runtime.scene_mut(), id, &frame)
+                .into_iter()
+                .all(|action| !matches!(action, ProjectExplorerAction::DropOnTarget { .. }))
+        );
+        assert_drag_cleared(runtime.scene(), id);
+    }
+
+    #[test]
+    fn external_drop_configuration_rejects_invalid_input_atomically() {
+        let mut explorer = ProjectExplorer::new();
+        explorer.set_model(ready_model()).unwrap();
+        let valid = external_target("viewport", external_bounds(), &["asset:player"]);
+        explorer
+            .set_external_drop_targets(vec![valid.clone()])
+            .unwrap();
+        let invalid = [
+            vec![external_target("", external_bounds(), &["asset:player"])],
+            vec![valid.clone(), valid.clone()],
+            vec![external_target(
+                "bad",
+                Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+                &["asset:player"],
+            )],
+            vec![external_target(
+                "bad",
+                Rect::from_min_max(Vec2::ZERO, Vec2::new(f32::NAN, 1.)),
+                &["asset:player"],
+            )],
+            vec![external_target("bad", external_bounds(), &["missing"])],
+            vec![valid.clone(); 33],
+            vec![ProjectExplorerExternalDropTarget {
+                key: "too-many-keys".into(),
+                bounds: external_bounds(),
+                accepted_keys: vec!["asset:player".into(); 65_537],
+            }],
+        ];
+        for targets in invalid {
+            assert!(explorer.set_external_drop_targets(targets).is_err());
+            assert_eq!(explorer.external_drop_targets, vec![valid.clone()]);
+        }
     }
 
     #[test]

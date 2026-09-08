@@ -1,10 +1,10 @@
 # Cell Scene Workbench
 
-`cell_scene_workbench` 是 3D Scene 编辑器的 Arena 试炼与回归应用。当前已接入共享的可写
-`ProjectExplorer`、`cell_project` Snapshot、资源事务和项目级 Undo/Redo。M6S 已接入全新
-`cell_3d::document` 文档和 `scene_editor::SceneProjectAdapter`；它不迁移旧 `render::Scene` 或 ECS。实体、Transform、
-组件、Prefab 实例、AssetId 引用和保存与 Explorer 共用同一历史；完整 Viewport 投影仍在后续产品
-阶段组合。
+`cell_scene_workbench` 是 3D Scene 编辑器的 Arena 试炼与回归应用。原生入口组合
+`cell_3d::document`、`SceneProjectAdapter`、授权资源快照和 `render::three_d` 静态预览。
+GLB 导入、Prefab 放置、选中实体的平移、保存与 Explorer 共用同一 ProjectSession 和历史。
+当前只实现静态基础颜色画面；完整材质绑定、拾取/Gizmo、Web 写会话及正式 CellEditor 接入
+仍是后续增量，不能从本批预览推断为已经支持。
 
 项目树投影、会话打开、Explorer 操作和视图状态存储由
 [`eui_project`](../../eui_project/README.md) 统一适配；领域演示仍由本入口维护。
@@ -22,10 +22,11 @@
 
 - Activity Bar 顶部只有“项目管理”；
 - Activity Bar 底部固定“用户”和“设置”；
-- Primary Side Bar 的项目管理页承载共享 `ProjectExplorer`；
-- Editor Area 提供新 Scene 文档事务工具栏以及 Revision/实体/组件/Prefab 实例/保存状态；
+- Primary Side Bar 的项目管理页承载 Scene 作者层级和共享 `ProjectExplorer`；
+- Editor Area 提供 GLB 导入、创建实体、放置所选 Prefab、适应场景、删除选中与保存；
+  `ImageViewport` 保持 UI 绘制顺序，左键旋转、右键平移、滚轮缩放仅修改临时观察相机；
 - Bottom Panel 初始内容为空，但保留空 `SideBarHost`，可与 Primary/Secondary 双向接收 View；
-- Secondary Side Bar 只有属性页。
+- Secondary Side Bar 属性页显示选中实体及 X/Y/Z 平移输入，步进与文本值共用正式事务。
 
 布局由本应用独立维护：
 
@@ -59,6 +60,29 @@ CELL_PROJECT_PATH=/tmp/ExplorerDemo.cell cargo run -p cell_scene_workbench
 
 领域摘要与 Explorer 的 Undo/Redo、删除和刷新结果同步更新；文档读取优先使用当前工作副本，
 无工作副本时读取已保存正文，因此重开后可以继续执行领域工具栏操作。
+
+项目只有一个 Scene 时可自动打开；多 Scene 必须明确选择。已选 Scene 删除后不会自动跳到
+其他 Scene。实体操作只针对选中身份，失效后清除；不再使用 Catalog 第一项或最后一个根实体。
+快照更新失败保留最后成功画面并标记过期，同时禁用旧快照的属性输入。
+
+GLB 对话框只接受自包含静态来源，文件读取上限 64 MiB，外部 URI 明确拒绝。
+本原生增量同步执行有界转换，较大文件期间界面会等待。每次导入创建独立 namespace，
+并仅给本次候选相对路径增加唯一目录前缀，仍通过正式暂存/准备/原子发布完成；
+相同文件名再次导入不会覆盖此前资源。显式重导入及来源目录 resolver 不在此入口中。
+导入成功只选择生成的 Prefab；按钮或将单个 Prefab 拖入视口会在世界原点创建实例，
+再由属性坐标分开放置。精确鼠标射线落点属于后续交互增量。
+预览消费保存的规范资源版本，Scene 草稿由同一会话加载；不会把材质草稿冒充已保存版本。
+每个视口外部目标最长边限制为 4096，GPU 驱动和在途内存仍遵循 render 的预算说明。
+
+可用[验收工程准备器](examples/prepare_static_scene_demo.rs)生成独立工程和双色立方体 GLB：
+
+```bash
+cargo run --locked -p cell_scene_workbench --example prepare_static_scene_demo -- /tmp/cell-scene-demo
+CELL_PROJECT_PATH=/tmp/cell-scene-demo/StaticSceneDemo.cell cargo run --locked -p cell_scene_workbench
+```
+
+输出目录必须不存在；以准备器实际打印的工程路径为准。它保存两实例并只读重开核对投影，
+不替代实际窗口、交互和视觉验收。Web 当前仍显示未接入写会话，编译通过不是 Web 功能验收。
 
 ## 验证
 

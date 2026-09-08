@@ -115,17 +115,21 @@ flowchart LR
     p17 -->|"normal"| p19
     p17 -->|"normal"| p20
     p17 -->|"normal"| p23
+    p18 -->|"normal"| p4
+    p18 -->|"normal"| p5
+    p18 -->|"normal"| p12
     p18 -->|"normal"| p13
     p18 -->|"normal"| p14
     p18 -->|"normal"| p17
     p18 -->|"normal"| p19
     p18 -->|"normal"| p20
-    p18 -->|"normal target: cfg(not(target_arch = 'wasm32'))"| p23
+    p18 -->|"normal"| p23
     p18 -->|"normal"| p25
     p18 -->|"normal"| p26
     p18 -->|"normal"| p28
     p18 -->|"normal"| p29
     p18 -->|"normal"| p33
+    p18 -->|"normal"| p34
     p18 -->|"normal"| p35
     p19 -->|"normal"| p14
     p21 -->|"normal"| p13

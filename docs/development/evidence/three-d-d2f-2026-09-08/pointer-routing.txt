@@ -1,0 +1,49 @@
+    Blocking waiting for file lock on build directory
+   Compiling eui v0.1.0 (/Volumes/App/Cell/eui)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 35.89s
+     Running unittests src/lib.rs (target/debug/deps/eui-b28cdb3af1403234)
+
+running 40 tests
+test widgets::scene::tests::clipped_container_scopes_descendant_overlay_viewport ... ok
+test widgets::scene::tests::custom_widget_emits_actions_without_scene_type_registration ... ok
+test widgets::scene::tests::capture_stop_prevents_target_and_bubble ... ok
+test widgets::scene::tests::bubble_stop_prevents_ancestors_from_receiving_event ... ok
+test widgets::scene::tests::escape_dismisses_the_topmost_popup_through_overlay_manager ... ok
+test widgets::scene::tests::checkbox_scene_emits_one_widget_independent_action ... ok
+test widgets::scene::tests::color_picker_popup_uses_scene_overlay_hit_path ... ok
+test widgets::scene::tests::button_hover_motion_requests_frames_until_it_finishes ... ok
+test widgets::scene::tests::composite_protocol_reaches_retainer_and_scroll_children ... ok
+test widgets::scene::tests::missing_pointer_cancels_capture_before_clearing_the_path ... ok
+test widgets::scene::tests::overlay_composition_preserves_geometry_and_text_paint_order ... ok
+test widgets::scene::tests::pointer_down_event_captures_target_and_bubbles ... ok
+test widgets::scene::tests::pointer_capture_keeps_drag_target_until_release ... ok
+test widgets::scene::tests::retainer_continuous_modes_keep_the_frame_scheduler_awake ... ok
+test widgets::scene::tests::paint_only_hover_motion_does_not_repeat_layout ... ok
+test widgets::scene::tests::routed_event_outputs_drive_scene_services_and_pointer_capture ... ok
+test widgets::scene::tests::pointer_focused_text_input_edits_without_showing_keyboard_focus ... ok
+test widgets::scene::tests::runtime_theme_switch_updates_managed_widgets_only ... ok
+test widgets::scene::tests::runtime_theme_switch_reaches_hidden_and_inactive_descendants_once ... ok
+test widgets::scene::tests::modal_overlay_is_arranged_against_the_scene_viewport_not_its_parent_stage ... ok
+test widgets::scene::tests::secondary_capture_survives_other_button_release_and_escape_clears_it ... ok
+test widgets::scene::tests::semantic_input_events_follow_focus_path_with_lossless_payloads ... ok
+test widgets::scene::tests::outside_pointer_dismisses_popup_without_clicking_through ... ok
+test widgets::scene::tests::portal_animation_reuses_the_static_scene_mesh ... ok
+test widgets::scene::tests::stopped_wheel_event_prevents_widget_scroll_fallback ... ok
+test widgets::scene::tests::stationary_pointer_frame_retains_the_splitter_cursor ... ok
+test widgets::scene::tests::dropdown_popup_selects_an_item_without_reflowing_later_siblings ... ok
+test widgets::scene::tests::semantics_tree_uses_scene_visibility_enabled_and_focus_state ... ok
+test widgets::scene::tests::scene_lookup_reaches_inactive_tab_pages_without_exposing_them_to_focus ... ok
+test widgets::scene::tests::structure_preserving_widget_mutation_reuses_the_widget_index ... ok
+test widgets::scene::tests::open_dropdown_overlay_blocks_hover_dropdown_below_it ... ok
+test widgets::scene::tests::select_popup_uses_scene_overlay_hit_path ... ok
+test widgets::scene::tests::widget_index_rejects_duplicate_ids_instead_of_routing_ambiguously ... ok
+test widgets::scene::tests::tab_navigation_wraps_and_pointer_focus_stays_invisible ... ok
+test widgets::scene::tests::portal_modal_retargets_pointer_to_child_over_a_later_flow_sibling ... ok
+test widgets::scene::tests::window_focus_suspends_visual_semantic_and_ime_focus_without_losing_target ... ok
+test widgets::scene::tests::visible_transient_overlay_owns_outside_click_path ... ok
+test widgets::scene::tests::wheel_scrolls_a_scroll_view_inside_a_custom_container ... ok
+test widgets::scene::tests::modal_focus_scope_traps_navigation_and_restores_previous_focus ... ok
+test widgets::scene::tests::wheel_scrolls_the_panel_below_the_pointer ... ok
+
+test result: ok. 40 passed; 0 failed; 0 ignored; 0 measured; 325 filtered out; finished in 7.94s
+

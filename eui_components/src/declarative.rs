@@ -20,6 +20,22 @@ use crate::{
 pub fn register_declarative_factories(
     registry: &mut WidgetFactoryRegistry,
 ) -> Result<(), DeclarativeError> {
+    let mut viewport_descriptor = WidgetDescriptor::custom("ImageViewport");
+    viewport_descriptor.properties = vec!["alt".into()];
+    viewport_descriptor.actions = vec![
+        UiActionKind::Moved,
+        UiActionKind::Activated,
+        UiActionKind::ValueChanged,
+        UiActionKind::Cancelled,
+    ];
+    viewport_descriptor.child_policy = WidgetChildPolicy::None;
+    registry.register_composite_descriptor(viewport_descriptor, |_context, element, _style| {
+        // GPU image identity is created per UI instance and assigned by its host, never persisted.
+        let mut viewport =
+            crate::ImageViewport::new(cell_graphics::paint_image::ExternalImageId::new());
+        viewport.set_alt(element.attribute("alt").unwrap_or("图像视口"));
+        Ok(Box::new(viewport))
+    })?;
     let mut browser_descriptor = WidgetDescriptor::custom("ProjectBrowser");
     browser_descriptor.properties = [
         "state",

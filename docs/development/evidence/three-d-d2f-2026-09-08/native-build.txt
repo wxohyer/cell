@@ -1,0 +1,2 @@
+   Compiling cell_scene_workbench v0.1.0 (/Volumes/App/Cell/arena/cell_scene_workbench)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 24.50s

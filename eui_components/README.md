@@ -6,6 +6,9 @@
 
 ## 当前组件
 
+- `ImageViewport`：共享一个外部图像 ID 的可聚焦视口，输出左/右键拖拽、滚轮、点击和取消意图；
+  4 逻辑像素拖拽阈值、越界捕获与释放由控件处理。相机、GPU 和领域编辑由宿主组合；
+  声明式 `ImageViewport` 每次构建生成临时图像 ID，不能将 GPU 身份存入布局文档。
 - `LogView`：虚拟化日志、类型样式、过滤、进度、跨行选择与复制文本提取；
 - `CommandInput`：基于 EUI `AutoComplete` 的命令输入，提供应用受控候选、Tab 接受补全和
   有界本地历史导航；不拥有命令注册表或执行服务。它作为 AutoComplete 的透明包装，
@@ -27,6 +30,8 @@
   存储；面包屑按稳定 source/entry key 输出导航，路径祖先计算与历史仍归 Browser；Tiles/List 按可见范围绘制，Tile 尺寸由样式配置，没有搜索或运行时缩放；
 - `ProjectExplorer`：现有 v1 项目树组件，作为 Project Browser 的迁移与兼容基础；它不能在应用中
   与 Project Browser 并列成为第二份项目状态所有者；
+  宿主可配置有界外部投放区域与允许资源 key，释放时重新命中并输出 `DropOnTarget`；
+  坐标为 Scene 全局逻辑像素，实际写入仍由应用重新验证和执行。模型刷新清除外部区域配置。
 - `SideBarHost`：由稳定 key 驱动的可折叠页面宿主，默认隐藏 `TabView` 并保留页面状态；
   `Workbench` 会显式启用紧凑单行页签。
 

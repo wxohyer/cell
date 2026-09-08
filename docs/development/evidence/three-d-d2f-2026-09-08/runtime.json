@@ -1,0 +1,40 @@
+{
+  "baseline": "7c2bdc7 plus D2f changes",
+  "project": "/private/tmp/cell-scene-d2f-demo-20260908/StaticSceneDemo.cell",
+  "fixture": {
+    "saved_prefab_instances": 2,
+    "draws": 4,
+    "shared_primitives": 2,
+    "read_only_reopen": "passed"
+  },
+  "native_window": {
+    "application": "Cell Scene Workbench D2f.app",
+    "observed_before_final_input_and_toolbar_fixes": true,
+    "observations": [
+      "Two colored cubes visible through the formal static scene renderer",
+      "Selecting Cube Left displays X=-1.7",
+      "Dragging the imported Prefab from Explorer into viewport creates a third instance at world origin",
+      "Dragging selected instance Y input moves the third cube upward",
+      "Undo restores the prior Scene author position after leaving the field"
+    ],
+    "issues_found_and_fixed_in_source": [
+      "Command+A did not select numeric input, producing -1.73 instead of -3",
+      "Focused input draft could overwrite an Undo when subsequently blurred"
+    ],
+    "pending_latest_binary": [
+      "Command+A replacement and Undo followed by blur",
+      "GLB native picker import",
+      "Save and reopen of the interactively edited Scene",
+      "Camera rotation, secondary-button pan, wheel zoom",
+      "Minimum-window toolbar and visual acceptance"
+    ],
+    "current_blocker": "Mac locked; automatic unlock unavailable. User was asked to unlock. No lock bypass attempted.",
+    "last_interactive_save": "Unknown: lock occurred during the attempted Save; not counted as verified"
+  },
+  "web": {
+    "application_first_frame": "not implemented in this increment",
+    "wasm_compilation": "recorded separately",
+    "offscreen_gpu_tests": "previous D2e evidence; not rerun or counted here"
+  },
+  "windows": "not run"
+}

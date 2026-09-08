@@ -1,0 +1,571 @@
+//! A focusable, captured-input surface over a host-owned image. No camera or resource ownership.
+
+use cell_graphics::paint_image::ExternalImageId;
+use eui::widgets::UiPropertyValue;
+use eui::{
+    EventContext, ExternalImage, FocusPolicy, LayoutConstraints, PointerButton, PointerEventKind,
+    Renderer, SemanticsActionKind, UiAction, UiActionKind, UiActionValue, UiEvent, UiEventKind,
+    UiEventPhase, UiFocusEventKind, UiKey, Widget, WidgetId, WidgetInvalidation, WidgetSemantics,
+};
+use math::{Rect, Vec2};
+
+const PRIMARY: &str = "image-viewport.primary-drag";
+const SECONDARY: &str = "image-viewport.secondary-drag";
+const WHEEL: &str = "image-viewport.wheel";
+const ACTIVATE: &str = "image-viewport.activate";
+const DRAG_SLOP_SQUARED: f32 = 16.0;
+
+/// Input intent for a host-controlled image viewport.
+///
+/// Drag values are logical-pixel deltas; wheel values retain EUI's logical-pixel convention
+/// (positive right/down). Activation is a local logical-pixel position, with keyboard activation
+/// at the viewport center. These actions never contain a persistent or GPU resource identity.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ImageViewportAction {
+    PrimaryDrag(Vec2),
+    SecondaryDrag(Vec2),
+    Wheel(Vec2),
+    Activate(Vec2),
+    Cancel,
+}
+
+impl ImageViewportAction {
+    /// Decodes only this viewport's documented action kind and property payload.
+    pub fn from_ui(action: &UiAction, viewport: WidgetId) -> Option<Self> {
+        if action.source != viewport {
+            return None;
+        }
+        if action.kind == UiActionKind::Cancelled && action.value == UiActionValue::None {
+            return Some(Self::Cancel);
+        }
+        let UiActionValue::Property {
+            key,
+            value: UiPropertyValue::Vector2(value),
+        } = &action.value
+        else {
+            return None;
+        };
+        let delta = Vec2::new(value[0] as f32, value[1] as f32);
+        if !finite(delta) {
+            return None;
+        }
+        match (action.kind, key.as_str()) {
+            (UiActionKind::Moved, PRIMARY) => Some(Self::PrimaryDrag(delta)),
+            (UiActionKind::Moved, SECONDARY) => Some(Self::SecondaryDrag(delta)),
+            (UiActionKind::ValueChanged, WHEEL) => Some(Self::Wheel(delta)),
+            (UiActionKind::Activated, ACTIVATE) => Some(Self::Activate(delta)),
+            _ => None,
+        }
+    }
+
+    pub fn to_ui(self, viewport: WidgetId) -> UiAction {
+        let (kind, key, value) = match self {
+            Self::PrimaryDrag(value) => (UiActionKind::Moved, PRIMARY, value),
+            Self::SecondaryDrag(value) => (UiActionKind::Moved, SECONDARY, value),
+            Self::Wheel(value) => (UiActionKind::ValueChanged, WHEEL, value),
+            Self::Activate(value) => (UiActionKind::Activated, ACTIVATE, value),
+            Self::Cancel => return UiAction::new(viewport, UiActionKind::Cancelled),
+        };
+        UiAction::new(viewport, kind).with_value(UiActionValue::Property {
+            key: key.into(),
+            value: UiPropertyValue::Vector2([f64::from(value.x), f64::from(value.y)]),
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Press {
+    button: PointerButton,
+    origin: Vec2,
+    last: Vec2,
+    dragging: bool,
+}
+
+/// A wrapper around [`ExternalImage`] with one registered Widget ID.
+///
+/// The image is painted directly and is not registered as a second child. The parent provides
+/// backgrounds and overlays; the host binds/replaces the transient image and consumes actions.
+/// A press captures immediately. Motion starts at 4 logical pixels and continues outside bounds
+/// until the matching release, pointer cancellation, or focus loss. Escape cancels; Enter/Space
+/// activate the center. No interaction changes layout or rebuilds the image mesh.
+pub struct ImageViewport {
+    image: ExternalImage,
+    press: Option<Press>,
+}
+
+impl ImageViewport {
+    pub fn new(image_id: ExternalImageId) -> Self {
+        Self {
+            image: ExternalImage::new(image_id),
+            press: None,
+        }
+    }
+    pub fn image_id(&self) -> ExternalImageId {
+        self.image.image_id()
+    }
+    pub fn set_image_id(&mut self, image_id: ExternalImageId) {
+        self.image.set_image_id(image_id);
+    }
+    pub fn alt(&self) -> &str {
+        self.image.alt()
+    }
+    pub fn set_alt(&mut self, alt: impl Into<String>) {
+        self.image.set_alt(alt);
+    }
+
+    fn emit(&self, ctx: &mut EventContext<'_>, action: ImageViewportAction) {
+        let action = action.to_ui(self.id());
+        ctx.emit_action_value(action.kind, action.value);
+    }
+    fn cancel(&mut self, ctx: &mut EventContext<'_>, always: bool) {
+        if self.press.take().is_some() || always {
+            ctx.release_pointer();
+            self.emit(ctx, ImageViewportAction::Cancel);
+            ctx.stop_propagation();
+        }
+    }
+    fn motion(&mut self, ctx: &mut EventContext<'_>, position: Vec2) {
+        let Some(press) = self.press.as_mut() else {
+            return;
+        };
+        let distance = position - press.origin;
+        let was_dragging = press.dragging;
+        press.dragging |= distance.length_squared() >= DRAG_SLOP_SQUARED;
+        let delta = position
+            - if was_dragging {
+                press.last
+            } else {
+                press.origin
+            };
+        press.last = position;
+        let action = if press.dragging && delta != Vec2::ZERO {
+            Some(match press.button {
+                PointerButton::Primary => ImageViewportAction::PrimaryDrag(delta),
+                PointerButton::Secondary => ImageViewportAction::SecondaryDrag(delta),
+            })
+        } else {
+            None
+        };
+        if let Some(action) = action {
+            self.emit(ctx, action);
+        }
+    }
+}
+fn finite(value: Vec2) -> bool {
+    value.x.is_finite() && value.y.is_finite()
+}
+
+impl Widget for ImageViewport {
+    fn id(&self) -> WidgetId {
+        self.image.id()
+    }
+    fn preferred_size(&self) -> Vec2 {
+        Vec2::ZERO
+    }
+    fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
+        constraints.constrain(constraints.max)
+    }
+    fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        self.image.layout(origin, max_size);
+    }
+    fn arrange(&mut self, rect: Rect) {
+        self.image.arrange(rect);
+    }
+    fn bounds(&self) -> Rect {
+        self.image.bounds()
+    }
+    fn render(&self, renderer: &mut Renderer) {
+        self.image.render(renderer);
+    }
+    fn is_dirty(&self) -> bool {
+        self.image.is_dirty()
+    }
+    fn invalidation(&self) -> WidgetInvalidation {
+        self.image.invalidation()
+    }
+    fn mark_clean(&mut self) {
+        self.image.mark_clean();
+    }
+    fn focus_policy(&self) -> FocusPolicy {
+        FocusPolicy::Strong
+    }
+    fn semantics(&self) -> WidgetSemantics {
+        // EUI has no Image role. A generic interactive surface avoids misrepresenting it as a button.
+        WidgetSemantics {
+            label: (!self.alt().is_empty()).then(|| self.alt().to_owned()),
+            description: Some(
+                "Image viewport. Drag to interact; Enter or Space to activate; Escape to cancel."
+                    .into(),
+            ),
+            actions: vec![SemanticsActionKind::Focus, SemanticsActionKind::Activate],
+            ..Default::default()
+        }
+    }
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if ctx.phase() != UiEventPhase::Target {
+            return;
+        }
+        match &event.kind {
+            UiEventKind::Pointer(pointer) => {
+                if pointer.kind == PointerEventKind::Cancel {
+                    self.cancel(ctx, false);
+                    return;
+                }
+                if !finite(pointer.position) {
+                    self.cancel(ctx, false);
+                    return;
+                }
+                match pointer.kind {
+                    PointerEventKind::Down if self.press.is_some() => ctx.stop_propagation(),
+                    PointerEventKind::Down if rect_contains(self.bounds(), pointer.position) => {
+                        if self.press.is_none() {
+                            self.press = Some(Press {
+                                button: pointer.button,
+                                origin: pointer.position,
+                                last: pointer.position,
+                                dragging: false,
+                            });
+                            ctx.capture_pointer();
+                            ctx.request_focus();
+                        }
+                        ctx.stop_propagation();
+                    }
+                    PointerEventKind::Move if self.press.is_some() => {
+                        // The captured press owns the gesture, including motion outside bounds.
+                        self.motion(ctx, pointer.position);
+                        ctx.stop_propagation();
+                    }
+                    PointerEventKind::Up
+                        if self
+                            .press
+                            .is_some_and(|press| press.button == pointer.button) =>
+                    {
+                        self.motion(ctx, pointer.position);
+                        let press = self.press.take().unwrap();
+                        ctx.release_pointer();
+                        if press.button == PointerButton::Primary
+                            && !press.dragging
+                            && rect_contains(self.bounds(), pointer.position)
+                        {
+                            self.emit(
+                                ctx,
+                                ImageViewportAction::Activate(pointer.position - self.bounds().min),
+                            );
+                        }
+                        ctx.stop_propagation();
+                    }
+                    PointerEventKind::Up if self.press.is_some() => ctx.stop_propagation(),
+                    _ => {}
+                }
+            }
+            UiEventKind::Wheel(wheel)
+                if rect_contains(self.bounds(), wheel.position)
+                    && finite(wheel.position)
+                    && finite(wheel.delta) =>
+            {
+                if wheel.delta != Vec2::ZERO {
+                    self.emit(ctx, ImageViewportAction::Wheel(wheel.delta));
+                }
+                ctx.stop_propagation();
+            }
+            UiEventKind::Key(key) if ctx.is_focused() => match key.key {
+                UiKey::Escape => self.cancel(ctx, true),
+                UiKey::Enter | UiKey::Space => {
+                    if self.press.is_none() && key.repeat_count <= 1 {
+                        self.emit(
+                            ctx,
+                            ImageViewportAction::Activate(self.bounds().size() * 0.5),
+                        );
+                    }
+                    ctx.stop_propagation();
+                }
+                _ => {}
+            },
+            UiEventKind::Focus(focus) if focus.kind == UiFocusEventKind::Out => {
+                self.cancel(ctx, false)
+            }
+            _ => {}
+        }
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cell_graphics::paint_image::{EXTERNAL_IMAGE_MODE, PaintImage};
+    use eui::{FontAtlas, PointerState, UiInput, UiScene};
+    use math::Color32;
+
+    const SIZE: Vec2 = Vec2::new(100., 80.);
+    fn pointer(position: Vec2, pressed: bool, released: bool) -> UiInput {
+        UiInput {
+            pointer: Some(PointerState {
+                position,
+                pressed,
+                released,
+            }),
+            ..Default::default()
+        }
+    }
+    fn actions(scene: &mut UiScene, id: WidgetId, input: UiInput) -> Vec<ImageViewportAction> {
+        scene
+            .update(SIZE, input)
+            .actions
+            .iter()
+            .filter_map(|action| ImageViewportAction::from_ui(action, id))
+            .collect()
+    }
+    fn scene() -> (UiScene, WidgetId) {
+        let mut viewport = ImageViewport::new(ExternalImageId::new());
+        viewport.set_alt("Preview");
+        let id = viewport.id();
+        let mut scene = UiScene::new(viewport);
+        scene.update(SIZE, UiInput::default());
+        assert_eq!(scene.duplicate_widget_ids().count(), 0);
+        let semantics = scene.semantics_tree().unwrap();
+        assert_eq!(semantics.id, id);
+        assert!(semantics.children.is_empty());
+        assert_eq!(semantics.semantics.label.as_deref(), Some("Preview"));
+        (scene, id)
+    }
+
+    #[test]
+    fn routed_primary_slop_capture_outside_and_matching_release() {
+        let (mut scene, id) = scene();
+        let start = Vec2::new(20., 20.);
+        let mut down = pointer(start, true, false);
+        down.pointer_pressed = true;
+        assert!(actions(&mut scene, id, down).is_empty());
+        assert_eq!(scene.focused_widget(), Some(id));
+        assert!(
+            actions(
+                &mut scene,
+                id,
+                pointer(start + Vec2::new(3., 0.), true, false)
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            actions(
+                &mut scene,
+                id,
+                pointer(start + Vec2::new(4., 0.), true, false)
+            ),
+            vec![ImageViewportAction::PrimaryDrag(Vec2::new(4., 0.))]
+        );
+        assert_eq!(
+            actions(&mut scene, id, pointer(Vec2::new(150., 90.), true, false)),
+            vec![ImageViewportAction::PrimaryDrag(Vec2::new(126., 70.))]
+        );
+        assert_eq!(
+            actions(&mut scene, id, pointer(Vec2::new(160., 100.), false, true)),
+            vec![ImageViewportAction::PrimaryDrag(Vec2::new(10., 10.))]
+        );
+        assert!(actions(&mut scene, id, pointer(Vec2::new(170., 100.), false, false)).is_empty());
+        assert!(
+            scene
+                .with_widget(id, |widget| widget
+                    .as_any()
+                    .downcast_ref::<ImageViewport>()
+                    .unwrap()
+                    .press
+                    .is_none())
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn routed_secondary_capture_releases_outside_without_click_activation() {
+        let (mut scene, id) = scene();
+        let mut down = pointer(Vec2::new(20., 20.), false, false);
+        down.secondary_pointer_pressed = true;
+        assert!(actions(&mut scene, id, down).is_empty());
+        assert_eq!(
+            actions(&mut scene, id, pointer(Vec2::new(130., 90.), false, false)),
+            vec![ImageViewportAction::SecondaryDrag(Vec2::new(110., 70.))]
+        );
+        let mut up = pointer(Vec2::new(135., 95.), false, false);
+        up.secondary_pointer_released = true;
+        assert_eq!(
+            actions(&mut scene, id, up),
+            vec![ImageViewportAction::SecondaryDrag(Vec2::new(5., 5.))]
+        );
+        assert!(actions(&mut scene, id, pointer(Vec2::new(20., 20.), false, false)).is_empty());
+        assert!(
+            scene
+                .with_widget(id, |widget| widget
+                    .as_any()
+                    .downcast_ref::<ImageViewport>()
+                    .unwrap()
+                    .press
+                    .is_none())
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn routed_click_wheel_keyboard_cancel_and_focus_loss() {
+        let (mut scene, id) = scene();
+        let start = Vec2::new(20., 20.);
+        let mut down = pointer(start, true, false);
+        down.pointer_pressed = true;
+        actions(&mut scene, id, down.clone());
+        assert_eq!(
+            actions(
+                &mut scene,
+                id,
+                pointer(start + Vec2::new(2., 1.), false, true)
+            ),
+            vec![ImageViewportAction::Activate(start + Vec2::new(2., 1.))]
+        );
+        let mut wheel = pointer(start, false, false);
+        wheel.scroll_delta = Vec2::new(3., -12.);
+        assert_eq!(
+            actions(&mut scene, id, wheel.clone()),
+            vec![ImageViewportAction::Wheel(wheel.scroll_delta)]
+        );
+        wheel.pointer.as_mut().unwrap().position = Vec2::new(120., 100.);
+        assert!(actions(&mut scene, id, wheel).is_empty());
+        let mut activate = pointer(start, false, false);
+        activate.activate = true;
+        assert_eq!(
+            actions(&mut scene, id, activate),
+            vec![ImageViewportAction::Activate(SIZE * 0.5)]
+        );
+        actions(&mut scene, id, down.clone());
+        let mut cancel = pointer(start, true, false);
+        cancel.cancel = true;
+        assert_eq!(
+            actions(&mut scene, id, cancel),
+            vec![ImageViewportAction::Cancel]
+        );
+        assert!(actions(&mut scene, id, pointer(Vec2::new(50., 30.), true, false)).is_empty());
+        actions(&mut scene, id, down.clone());
+        assert_eq!(
+            actions(&mut scene, id, UiInput::default()),
+            vec![ImageViewportAction::Cancel]
+        );
+        actions(&mut scene, id, down);
+        let mut unfocused = pointer(start, true, false);
+        unfocused.window_focused = Some(false);
+        assert_eq!(
+            actions(&mut scene, id, unfocused),
+            vec![ImageViewportAction::Cancel]
+        );
+        assert!(
+            scene
+                .with_widget(id, |widget| widget
+                    .as_any()
+                    .downcast_ref::<ImageViewport>()
+                    .unwrap()
+                    .press
+                    .is_none())
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn activation_uses_local_pixels_inside_an_offset_parent() {
+        let viewport = ImageViewport::new(ExternalImageId::new());
+        let id = viewport.id();
+        let mut parent = eui::SizeBox::new().with_child(viewport);
+        parent.set_padding(Vec2::splat(10.));
+        let mut scene = UiScene::new(parent);
+        scene.update(SIZE, UiInput::default());
+        assert_eq!(scene.duplicate_widget_ids().count(), 0);
+        let bounds = scene.with_widget(id, |widget| widget.bounds()).unwrap();
+        assert_eq!(bounds.min, Vec2::splat(10.));
+        let position = bounds.min + Vec2::new(12., 15.);
+        let mut down = pointer(position, true, false);
+        down.pointer_pressed = true;
+        actions(&mut scene, id, down);
+        assert_eq!(
+            actions(&mut scene, id, pointer(position, false, true)),
+            vec![ImageViewportAction::Activate(Vec2::new(12., 15.))]
+        );
+    }
+
+    #[test]
+    fn resize_keeps_source_and_paints_between_parent_background_and_overlay() {
+        let source = ExternalImageId::new();
+        let mut viewport = ImageViewport::new(source);
+        let id = viewport.id();
+        assert_eq!(viewport.measure(LayoutConstraints::loose(SIZE)), SIZE);
+        assert_eq!(
+            viewport.measure(LayoutConstraints::new(
+                Vec2::new(3., 4.),
+                Vec2::splat(f32::INFINITY)
+            )),
+            Vec2::new(3., 4.)
+        );
+        for bounds in [
+            Rect::from_min_max(Vec2::new(10., 20.), Vec2::new(110., 100.)),
+            Rect::from_min_max(Vec2::new(30., 40.), Vec2::new(230., 200.)),
+        ] {
+            viewport.arrange(bounds);
+            assert_eq!(viewport.bounds(), bounds);
+            let mut font = FontAtlas::default();
+            let mut paint = Renderer::new(&mut font, None);
+            paint.draw_rect(bounds, Some(Color32::from_rgb(0, 0, 255)), None);
+            viewport.render(&mut paint);
+            paint.draw_rect(
+                Rect::from_min_max(bounds.min, bounds.min + Vec2::splat(5.)),
+                Some(Color32::from_rgb(0, 255, 0)),
+                None,
+            );
+            let mesh = paint.into_mesh();
+            assert!(
+                matches!(mesh.paint_images.as_slice(), [PaintImage::External(image)] if *image == source)
+            );
+            let external: Vec<_> = mesh
+                .vertices
+                .iter()
+                .filter(|vertex| vertex.mode == EXTERNAL_IMAGE_MODE)
+                .collect();
+            assert_eq!(external.len(), 4);
+            assert_eq!(external[0].pos, bounds.min);
+            assert_eq!(external[2].pos, bounds.max);
+            assert_ne!(mesh.vertices.first().unwrap().mode, EXTERNAL_IMAGE_MODE);
+            assert_ne!(mesh.vertices.last().unwrap().mode, EXTERNAL_IMAGE_MODE);
+            assert_eq!((viewport.id(), viewport.image_id()), (id, source));
+            viewport.mark_clean();
+        }
+    }
+
+    #[test]
+    fn semantic_decoder_rejects_other_widgets_wrong_kinds_and_nonfinite_values() {
+        let id = WidgetId::from_u128(7);
+        for value in [
+            ImageViewportAction::PrimaryDrag(Vec2::new(1., 2.)),
+            ImageViewportAction::SecondaryDrag(Vec2::new(-1., 2.)),
+            ImageViewportAction::Wheel(Vec2::new(0., 4.)),
+            ImageViewportAction::Activate(Vec2::new(12., 8.)),
+            ImageViewportAction::Cancel,
+        ] {
+            let action = value.to_ui(id);
+            assert_eq!(ImageViewportAction::from_ui(&action, id), Some(value));
+            assert_eq!(
+                ImageViewportAction::from_ui(&action, WidgetId::from_u128(8)),
+                None
+            );
+        }
+        let mut action = ImageViewportAction::PrimaryDrag(Vec2::new(1., 0.)).to_ui(id);
+        action.kind = UiActionKind::Activated;
+        assert_eq!(ImageViewportAction::from_ui(&action, id), None);
+        let action = UiAction::new(id, UiActionKind::Moved).with_value(UiActionValue::Property {
+            key: PRIMARY.into(),
+            value: UiPropertyValue::Vector2([f64::MAX, 0.]),
+        });
+        assert_eq!(ImageViewportAction::from_ui(&action, id), None);
+    }
+}
+
+fn rect_contains(rect: Rect, point: Vec2) -> bool {
+    point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
+}

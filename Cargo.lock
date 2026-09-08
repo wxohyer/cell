@@ -700,6 +700,9 @@ name = "cell_scene_workbench"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "cell_3d",
+ "cell_3d_tools",
+ "cell_graphics",
  "cell_icons",
  "cell_id",
  "cell_project",
@@ -713,10 +716,13 @@ dependencies = [
  "eui_winit",
  "math",
  "pollster",
+ "render",
+ "rfd",
  "scene_editor",
  "serde",
  "serde_json",
  "wasm-bindgen",
+ "wgpu",
 ]
 
 [[package]]

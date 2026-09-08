@@ -9,6 +9,7 @@ mod command_input;
 mod console_drawer;
 mod declarative;
 mod editor_workspace;
+mod image_viewport;
 mod log_view;
 mod project_browser;
 mod project_explorer;
@@ -29,6 +30,7 @@ pub use declarative::register_declarative_factories;
 pub use editor_workspace::{
     EditorWorkspaceShell, EditorWorkspaceShellStyle, WorkspaceChrome, WorkspacePane,
 };
+pub use image_viewport::{ImageViewport, ImageViewportAction};
 pub use log_view::{LogEntry, LogKind, LogView, LogViewStyle, LogViewStylePatch};
 pub use project_browser::{
     ProjectBrowser, ProjectBrowserAction, ProjectBrowserEntryRef, ProjectBrowserLocation,
@@ -37,10 +39,11 @@ pub use project_browser::{
     ProjectBrowserStyle, ProjectBrowserStylePatch, ProjectBrowserViewMode,
 };
 pub use project_explorer::{
-    ProjectExplorer, ProjectExplorerAction, ProjectExplorerCapabilities, ProjectExplorerImportFile,
-    ProjectExplorerItem, ProjectExplorerItemKind, ProjectExplorerItemState, ProjectExplorerModel,
-    ProjectExplorerModelError, ProjectExplorerState, ProjectExplorerStyle,
-    ProjectExplorerStylePatch,
+    ProjectExplorer, ProjectExplorerAction, ProjectExplorerCapabilities,
+    ProjectExplorerExternalDropTarget, ProjectExplorerExternalDropTargetError,
+    ProjectExplorerImportFile, ProjectExplorerItem, ProjectExplorerItemKind,
+    ProjectExplorerItemState, ProjectExplorerModel, ProjectExplorerModelError,
+    ProjectExplorerState, ProjectExplorerStyle, ProjectExplorerStylePatch,
 };
 pub use side_bar_host::{
     SideBarHost, SideBarHostStyle, SideBarHostStylePatch, SideBarPage, SideBarPageInfo,

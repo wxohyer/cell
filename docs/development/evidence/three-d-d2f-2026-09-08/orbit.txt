@@ -1,0 +1,12 @@
+   Compiling eui v0.1.0 (/Volumes/App/Cell/eui)
+   Compiling render v0.1.0 (/Volumes/App/Cell/render)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 18.20s
+     Running unittests src/lib.rs (target/debug/deps/render-c7509ca0641088ed)
+
+running 3 tests
+test three_d::orbit::tests::controls_remain_finite_and_bad_inputs_leave_camera_unchanged ... ok
+test three_d::orbit::tests::pan_then_rotate_keeps_original_scene_inside_far_plane ... ok
+test three_d::orbit::tests::fit_rebases_large_world_and_keeps_all_corners_inside_both_aspects ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 36 filtered out; finished in 0.00s
+

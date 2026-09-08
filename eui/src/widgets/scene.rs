@@ -71,6 +71,7 @@ pub struct UiScene {
     last_size: Option<Vec2>,
     last_pointer_position: Option<Vec2>,
     pointer_capture: Option<Vec<WidgetId>>,
+    pointer_capture_button: PointerButton,
     pointer_hover_path: Vec<WidgetId>,
     theme: Theme,
     window_focused: bool,
@@ -266,6 +267,7 @@ impl UiScene {
             last_size: None,
             last_pointer_position: None,
             pointer_capture: None,
+            pointer_capture_button: PointerButton::Primary,
             pointer_hover_path: Vec::new(),
             theme,
             window_focused: true,
@@ -781,7 +783,7 @@ impl UiScene {
                         pressed: false,
                         released: false,
                     },
-                    PointerButton::Primary,
+                    self.pointer_capture_button,
                     PointerEventKind::Cancel,
                     &path,
                     input.modifiers,
@@ -867,6 +869,23 @@ impl UiScene {
                 self.pointer_hover_path = hover_path.clone();
 
                 if input.pointer_pressed {
+                    // Hand off a gesture only after its old owner has cleared its state.
+                    if self.pointer_capture.is_some()
+                        && self.pointer_capture_button != PointerButton::Primary
+                    {
+                        let path = self.pointer_capture.take().unwrap();
+                        let button = self.pointer_capture_button;
+                        dispatch_pointer_event_on_path(
+                            self.root_mut(),
+                            pointer,
+                            button,
+                            PointerEventKind::Cancel,
+                            &path,
+                            input.modifiers,
+                            &mut frame,
+                        );
+                        frame.pointer_capture_request = None;
+                    }
                     // 按下时记录命中路径；抬起和移动优先复用该路径，实现指针捕获。
                     let path = hover_path.clone();
                     dispatch_pointer_event_on_path(
@@ -882,8 +901,12 @@ impl UiScene {
                         Some(request) => pointer_capture_path(&path, request),
                         None => None,
                     };
+                    self.pointer_capture_button = PointerButton::Primary;
                 }
-                if pointer.released {
+                if pointer.released
+                    && (self.pointer_capture.is_none()
+                        || self.pointer_capture_button == PointerButton::Primary)
+                {
                     let path = self
                         .pointer_capture
                         .take()
@@ -904,15 +927,25 @@ impl UiScene {
 
                 // Down/Up already carry the current pointer position. Do not synthesize
                 // a redundant Move in the same input transaction.
-                if moved && !input.pointer_pressed && !pointer.released {
+                if moved
+                    && !input.pointer_pressed
+                    && !pointer.released
+                    && !input.secondary_pointer_pressed
+                    && !input.secondary_pointer_released
+                {
                     let path = self
                         .pointer_capture
                         .clone()
                         .unwrap_or_else(|| hover_path.clone());
+                    let button = if self.pointer_capture.is_some() {
+                        self.pointer_capture_button
+                    } else {
+                        PointerButton::Primary
+                    };
                     dispatch_pointer_event_on_path(
                         self.root_mut(),
                         pointer,
-                        PointerButton::Primary,
+                        button,
                         PointerEventKind::Move,
                         &path,
                         input.modifiers,
@@ -923,6 +956,23 @@ impl UiScene {
                     }
                 }
                 if input.secondary_pointer_pressed {
+                    // Hand off a gesture only after its old owner has cleared its state.
+                    if self.pointer_capture.is_some()
+                        && self.pointer_capture_button != PointerButton::Secondary
+                    {
+                        let path = self.pointer_capture.take().unwrap();
+                        let button = self.pointer_capture_button;
+                        dispatch_pointer_event_on_path(
+                            self.root_mut(),
+                            pointer,
+                            button,
+                            PointerEventKind::Cancel,
+                            &path,
+                            input.modifiers,
+                            &mut frame,
+                        );
+                        frame.pointer_capture_request = None;
+                    }
                     dispatch_pointer_event_on_path(
                         self.root_mut(),
                         pointer,
@@ -932,17 +982,31 @@ impl UiScene {
                         input.modifiers,
                         &mut frame,
                     );
+                    self.pointer_capture = match frame.pointer_capture_request.take() {
+                        Some(request) => pointer_capture_path(&hover_path, request),
+                        None => None,
+                    };
+                    self.pointer_capture_button = PointerButton::Secondary;
                 }
-                if input.secondary_pointer_released {
+                if input.secondary_pointer_released
+                    && (self.pointer_capture.is_none()
+                        || self.pointer_capture_button == PointerButton::Secondary)
+                {
+                    let path = self
+                        .pointer_capture
+                        .take()
+                        .unwrap_or_else(|| hover_path.clone());
                     dispatch_pointer_event_on_path(
                         self.root_mut(),
                         pointer,
                         PointerButton::Secondary,
                         PointerEventKind::Up,
-                        &hover_path,
+                        &path,
                         input.modifiers,
                         &mut frame,
                     );
+                    frame.pointer_capture_request = None;
+                    self.pointer_capture = None;
                 }
                 self.last_pointer_position = Some(pointer.position);
             } else {
@@ -953,6 +1017,7 @@ impl UiScene {
                     && let Some(path) = self.pointer_capture.take()
                 {
                     let position = self.last_pointer_position.unwrap_or(Vec2::ZERO);
+                    let button = self.pointer_capture_button;
                     dispatch_pointer_event_on_path(
                         self.root_mut(),
                         PointerState {
@@ -960,7 +1025,7 @@ impl UiScene {
                             pressed: false,
                             released: false,
                         },
-                        PointerButton::Primary,
+                        button,
                         PointerEventKind::Cancel,
                         &path,
                         input.modifiers,
@@ -1143,6 +1208,13 @@ impl UiScene {
                 &mut frame,
             );
             announced_focus = settled;
+            // Escape and focus transitions may release capture without a pointer event.
+            if matches!(
+                frame.pointer_capture_request.take(),
+                Some(PointerCaptureRequest::Release)
+            ) {
+                self.pointer_capture = None;
+            }
             frame.focused_widget = settled;
             frame.focus_visible = self.is_focus_visible();
             frame.post_interaction_layout = false;

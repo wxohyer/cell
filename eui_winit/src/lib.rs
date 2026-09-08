@@ -1741,6 +1741,9 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             physical_size: (output.texture.width(), output.texture.height()),
             scale_factor: self.window.scale_factor() as f32,
         });
+        // A producer can discover a new error/status while encoding. Schedule its UI update
+        // even when the pre-encode UI frame had no animation or pending host work.
+        self.animations_active |= self.app.needs_continuous_redraw();
         self.renderer
             .encode_to_view_with_grid(&mut encoder, &view, self.clear_color, None);
         context.queue().submit(Some(encoder.finish()));

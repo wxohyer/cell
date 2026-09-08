@@ -1,5 +1,6 @@
 //! Workbench-based composition root for the future Cell 3D Scene editor.
 
+mod preview;
 mod project_controller;
 mod ui;
 

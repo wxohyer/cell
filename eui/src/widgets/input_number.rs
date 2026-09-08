@@ -1,6 +1,7 @@
 //! 可编辑数值控件，支持键盘输入、上下微调和最小/最大值约束。
 
 use math::{Color32, CornerRadii, Rect, Vec2};
+use std::ops::Range;
 use uuid::Uuid;
 
 use super::{
@@ -57,6 +58,7 @@ pub struct InputNumber {
     edit_buffer: String,
     edit_revision: u64,
     cursor: usize,
+    selection_anchor: Option<usize>,
     enabled: bool,
     read_only: bool,
     error: Option<String>,
@@ -106,6 +108,7 @@ impl InputNumber {
             edit_buffer: String::new(),
             edit_revision: 0,
             cursor: 0,
+            selection_anchor: None,
             enabled: true,
             read_only: false,
             error: None,
@@ -127,9 +130,9 @@ impl InputNumber {
         let clamped = self.clamp_value(value);
         if (self.value - clamped).abs() > f64::EPSILON {
             self.value = clamped;
-            if !self.focused {
-                self.sync_buffer_with_value();
-            }
+            // A changed authoritative value supersedes the current draft, including while focused.
+            // Reapplying the unchanged value leaves an in-progress draft intact.
+            self.sync_buffer_with_value();
             self.dirty = true;
         }
     }
@@ -174,6 +177,7 @@ impl InputNumber {
             self.drag_delta = 0.0;
             self.focused = false;
             self.focus_visible = false;
+            self.sync_buffer_with_value();
             self.motion.snap_to(false, false, false);
         }
         self.dirty = true;
@@ -187,6 +191,10 @@ impl InputNumber {
         if self.read_only != read_only {
             self.edit_revision = self.edit_revision.wrapping_add(1);
             self.read_only = read_only;
+            self.active = None;
+            self.dragging = false;
+            self.drag_delta = 0.0;
+            self.sync_buffer_with_value();
             self.dirty = true;
         }
     }
@@ -272,6 +280,7 @@ impl InputNumber {
         self.edit_revision = self.edit_revision.wrapping_add(1);
         self.edit_buffer = self.format_value();
         self.cursor = self.edit_buffer.len();
+        self.selection_anchor = None;
         self.dirty = true;
     }
 
@@ -323,6 +332,9 @@ impl InputNumber {
     }
 
     fn adjust_by_step(&mut self, direction: f64) -> Option<InputNumberEvent> {
+        if !self.enabled || self.read_only {
+            return None;
+        }
         let delta = self.step * direction;
         let next = self.clamp_value(self.value + delta);
         if (next - self.value).abs() > f64::EPSILON {
@@ -379,58 +391,108 @@ impl InputNumber {
         None
     }
 
+    /// Selected byte range in the ASCII numeric editing buffer.
+    pub fn selection_range(&self) -> Option<Range<usize>> {
+        let anchor = self.selection_anchor?;
+        (anchor != self.cursor).then(|| anchor.min(self.cursor)..anchor.max(self.cursor))
+    }
+
+    fn delete_selection(&mut self) -> bool {
+        let Some(range) = self.selection_range() else {
+            // Shift navigation can return the cursor to its anchor. Ordinary deletion must
+            // discard that collapsed anchor before moving the cursor or shortening the buffer.
+            self.selection_anchor = None;
+            return false;
+        };
+        self.cursor = range.start;
+        self.edit_buffer.drain(range);
+        self.selection_anchor = None;
+        true
+    }
+
+    fn collapse_selection(&mut self, to_end: bool) -> bool {
+        let Some(range) = self.selection_range() else {
+            return false;
+        };
+        self.cursor = if to_end { range.end } else { range.start };
+        self.selection_anchor = None;
+        true
+    }
+
     fn apply_text_edit(&mut self, edit: &TextEditState) -> bool {
         self.edit_revision = self.edit_revision.wrapping_add(1);
+        let before = (self.cursor, self.selection_anchor);
         let mut changed = false;
-        if let Some(insert) = &edit.insert {
-            let sanitized = sanitize_insert(&self.edit_buffer, self.cursor, insert);
-            if !sanitized.is_empty() {
-                self.edit_buffer.insert_str(self.cursor, &sanitized);
-                self.cursor += sanitized.len();
-                changed = true;
-            }
-        }
-
-        for _ in 0..edit.backspace {
-            if self.cursor > 0 {
-                self.cursor -= 1;
-                self.edit_buffer.remove(self.cursor);
-                changed = true;
-            }
-        }
-
-        for _ in 0..edit.delete {
-            if self.cursor < self.edit_buffer.len() {
-                self.edit_buffer.remove(self.cursor);
-                changed = true;
-            }
-        }
-
-        for _ in 0..edit.move_left {
-            if self.cursor > 0 {
-                self.cursor -= 1;
-                changed = true;
-            }
-        }
-
-        for _ in 0..edit.move_right {
-            if self.cursor < self.edit_buffer.len() {
-                self.cursor += 1;
-                changed = true;
-            }
-        }
-
-        if edit.move_to_start && self.cursor != 0 {
-            self.cursor = 0;
-            changed = true;
-        }
-
-        if edit.move_to_end && self.cursor != self.edit_buffer.len() {
+        if edit.select_all {
+            self.selection_anchor = Some(0);
             self.cursor = self.edit_buffer.len();
-            changed = true;
         }
-
-        changed
+        if !self.read_only {
+            if let Some(insert) = &edit.insert {
+                // Validate against the text that will remain after replacement. The selected
+                // decimal point and sign must not suppress those in the new numeric value.
+                let range = self.selection_range().unwrap_or(self.cursor..self.cursor);
+                let mut remaining = self.edit_buffer.clone();
+                remaining.drain(range.clone());
+                let sanitized = sanitize_insert(&remaining, range.start, insert);
+                if !sanitized.is_empty() {
+                    self.edit_buffer.replace_range(range.clone(), &sanitized);
+                    self.cursor = range.start + sanitized.len();
+                    self.selection_anchor = None;
+                    changed = true;
+                }
+            }
+            let mut backspace = edit.backspace;
+            if backspace > 0 && self.delete_selection() {
+                backspace -= 1;
+                changed = true;
+            }
+            for _ in 0..backspace {
+                if self.cursor > 0 {
+                    self.cursor -= 1;
+                    self.edit_buffer.remove(self.cursor);
+                    changed = true;
+                }
+            }
+            let mut delete = edit.delete;
+            if delete > 0 && self.delete_selection() {
+                delete -= 1;
+                changed = true;
+            }
+            for _ in 0..delete {
+                if self.cursor < self.edit_buffer.len() {
+                    self.edit_buffer.remove(self.cursor);
+                    changed = true;
+                }
+            }
+        }
+        let navigating =
+            edit.move_left > 0 || edit.move_right > 0 || edit.move_to_start || edit.move_to_end;
+        if navigating {
+            if edit.extend_selection {
+                self.selection_anchor.get_or_insert(self.cursor);
+            }
+            for _ in 0..edit.move_left {
+                if edit.extend_selection || !self.collapse_selection(false) {
+                    self.cursor = self.cursor.saturating_sub(1);
+                }
+            }
+            for _ in 0..edit.move_right {
+                if edit.extend_selection || !self.collapse_selection(true) {
+                    self.cursor = (self.cursor + 1).min(self.edit_buffer.len());
+                }
+            }
+            if edit.move_to_start {
+                self.cursor = 0;
+            }
+            if edit.move_to_end {
+                self.cursor = self.edit_buffer.len();
+            }
+            if !edit.extend_selection {
+                self.selection_anchor = None;
+            }
+        }
+        changed || before != (self.cursor, self.selection_anchor)
     }
 
     pub fn update_interaction(&mut self, interaction: EventState) -> InputNumberEvent {
@@ -463,6 +525,11 @@ impl InputNumber {
 
             if pointer.pressed && self.active.is_none() {
                 self.active = region;
+                if region.is_some() {
+                    self.edit_revision = self.edit_revision.wrapping_add(1);
+                    self.selection_anchor = None;
+                    self.dirty = true;
+                }
                 if matches!(region, Some(InputRegion::Field)) && !self.read_only {
                     self.dragging = true;
                     self.drag_origin_x = pointer.position.x;
@@ -516,8 +583,12 @@ impl InputNumber {
             } else {
                 self.active = None;
                 self.dragging = false;
-                if let Some(event) = self.commit_edit_buffer() {
-                    result = event;
+                if !self.read_only {
+                    if let Some(event) = self.commit_edit_buffer() {
+                        result = event;
+                    }
+                } else {
+                    self.sync_buffer_with_value();
                 }
                 self.drag_delta = 0.0;
             }
@@ -529,7 +600,6 @@ impl InputNumber {
         }
 
         if self.focused
-            && !self.read_only
             && !self.dragging
             && let Some(edit) = interaction.text_edit
         {
@@ -537,6 +607,7 @@ impl InputNumber {
                 self.dirty = true;
             }
             if edit.submit
+                && !self.read_only
                 && let Some(event) = self.commit_edit_buffer()
             {
                 result = event;
@@ -551,8 +622,13 @@ impl Widget for InputNumber {
     fn clipboard_snapshot(&self) -> Option<crate::ClipboardSnapshot> {
         Some(crate::ClipboardSnapshot {
             edit_revision: self.edit_revision,
-            selected_text: None,
-            can_cut: false,
+            selected_text: self
+                .selection_range()
+                .map(|range| self.edit_buffer[range].to_owned()),
+            can_cut: self.enabled
+                && !self.read_only
+                && !self.dragging
+                && self.selection_range().is_some(),
             can_paste: self.enabled && !self.read_only && !self.dragging,
         })
     }
@@ -562,17 +638,21 @@ impl Widget for InputNumber {
             || !self.enabled
             || self.read_only
             || self.dragging
-            || edit.operation != crate::ClipboardOperation::Paste
         {
             return None;
         }
-        let text = edit.text.clone()?;
-        if self.apply_text_edit(&TextEditState {
-            insert: Some(text),
-            ..Default::default()
-        }) {
-            self.dirty = true;
-        }
+        let changed = match edit.operation {
+            crate::ClipboardOperation::Paste => self.apply_text_edit(&TextEditState {
+                insert: Some(edit.text.clone()?),
+                ..Default::default()
+            }),
+            crate::ClipboardOperation::Cut => {
+                self.edit_revision = self.edit_revision.wrapping_add(1);
+                self.delete_selection()
+            }
+            crate::ClipboardOperation::Copy => return None,
+        };
+        self.dirty |= changed;
         Some(WidgetUpdate::default())
     }
 
@@ -610,40 +690,59 @@ impl Widget for InputNumber {
         motion_theme: MotionTheme,
     ) -> WidgetUpdate {
         let mut interaction = interaction;
-        let paste = interaction
-            .text_edit
-            .as_ref()
-            .filter(|edit| edit.paste_requested || edit.paste.is_some())
-            .map(|edit| edit.paste.clone());
-        if paste.is_some() {
-            interaction.text_edit = None;
-        }
+        let clipboard = interaction.text_edit.as_mut().map(|edit| {
+            let request = (
+                edit.copy,
+                edit.cut,
+                edit.paste_requested || edit.paste.is_some(),
+                edit.paste.take(),
+            );
+            if request.2 {
+                edit.insert = None;
+            }
+            edit.copy = false;
+            edit.cut = false;
+            edit.paste_requested = false;
+            request
+        });
         let event = InputNumber::update_interaction(self, interaction);
-        if let Some(text) = paste
-            && self.enabled
-            && !self.read_only
+        let mut update = WidgetUpdate::default();
+        if self.enabled
             && self.focused
             && !self.dragging
+            && let Some((copy, cut, paste, text)) = clipboard
         {
-            return WidgetUpdate {
-                clipboard_intents: vec![crate::ClipboardIntent {
+            if (copy || cut)
+                && let Some(range) = self.selection_range()
+            {
+                update.clipboard_intents.push(crate::ClipboardIntent {
+                    source: self.id,
+                    edit_revision: self.edit_revision,
+                    operation: if cut && !self.read_only {
+                        crate::ClipboardOperation::Cut
+                    } else {
+                        crate::ClipboardOperation::Copy
+                    },
+                    text: Some(self.edit_buffer[range].to_owned()),
+                });
+            }
+            if paste && !self.read_only {
+                update.clipboard_intents.push(crate::ClipboardIntent {
                     source: self.id,
                     edit_revision: self.edit_revision,
                     operation: crate::ClipboardOperation::Paste,
                     text,
-                }],
-                ..Default::default()
-            };
+                });
+            }
         }
         self.advance_motion(delta_seconds, motion_theme);
         let (kind, value) = match event {
-            InputNumberEvent::None => return WidgetUpdate::default(),
+            InputNumberEvent::None => return update,
             InputNumberEvent::Changed(value) => (UiActionKind::ValueChanged, value),
             InputNumberEvent::Incremented(value) => (UiActionKind::Incremented, value),
             InputNumberEvent::Decremented(value) => (UiActionKind::Decremented, value),
         };
-        WidgetUpdate::default()
-            .with_action(UiAction::new(self.id, kind).with_value(UiActionValue::Number(value)))
+        update.with_action(UiAction::new(self.id, kind).with_value(UiActionValue::Number(value)))
     }
 
     fn preferred_size(&self) -> Vec2 {
@@ -859,13 +958,27 @@ impl Widget for InputNumber {
                 text_rect.min.x,
                 text_rect.min.y + (text_rect.height() - text_size.y).max(0.0) * 0.5,
             );
-            renderer.draw_text(
-                text_origin,
-                display_value.as_str(),
-                text_color,
-                self.style.font_size,
-                Some(self.control_bounds.width()),
-            );
+            let text_layout =
+                renderer.layout_text(&display_value, self.style.font_size, text_origin, None);
+            renderer.push_clip(text_rect);
+            if self.focused
+                && self.enabled
+                && let Some(range) = self.selection_range()
+            {
+                for rect in text_layout.geometry.selection(range.start, range.end) {
+                    renderer.draw_rect(
+                        Rect::from_min_max(
+                            rect.min + text_layout.origin,
+                            rect.max + text_layout.origin,
+                        ),
+                        Some(multiply_alpha(self.style.focused_border_color, 0.28)),
+                        None,
+                    );
+                }
+            }
+            renderer
+                .draw_text_layout(&text_layout, text_color)
+                .expect("same renderer layout");
 
             if self.focused && self.drag_delta != 0.0 {
                 let delta_text = self.format_delta(self.drag_delta);
@@ -884,8 +997,11 @@ impl Widget for InputNumber {
             }
 
             if self.focused && self.enabled && !self.read_only {
-                let caret_prefix = &self.edit_buffer[..self.cursor.min(self.edit_buffer.len())];
-                let caret_offset = estimate_text_size(caret_prefix, self.style.font_size).x;
+                let caret_offset = text_layout
+                    .geometry
+                    .caret(self.cursor.min(self.edit_buffer.len()))
+                    .min
+                    .x;
                 let caret_x = (text_origin.x + caret_offset).min(self.field_bounds.max.x - 1.0);
                 let caret_min = Vec2::new(caret_x, self.field_bounds.min.y + self.style.padding.y);
                 let caret_max = Vec2::new(
@@ -895,6 +1011,7 @@ impl Widget for InputNumber {
                 let caret_rect = Rect::from_min_max(caret_min, caret_max);
                 renderer.draw_rect(caret_rect, Some(self.style.caret_color), None);
             }
+            renderer.pop_clip();
         }
 
         if let Some(error) = self
@@ -1025,7 +1142,7 @@ fn sanitize_insert(buffer: &str, cursor: usize, insert: &str) -> String {
                 }
             }
             '-' => {
-                if cursor == 0 && !has_minus && !result.contains('-') {
+                if cursor == 0 && !has_minus && result.is_empty() {
                     result.push(ch);
                     has_minus = true;
                 }

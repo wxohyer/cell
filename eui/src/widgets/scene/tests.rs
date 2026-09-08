@@ -1394,6 +1394,10 @@ impl Widget for EventOutputProbe {
         if ctx.phase() != UiEventPhase::Target {
             return;
         }
+        if matches!(&event.kind, UiEventKind::Key(key) if key.key == super::super::widget::UiKey::Escape)
+        {
+            ctx.release_pointer();
+        }
         let UiEventKind::Pointer(pointer) = &event.kind else {
             return;
         };
@@ -1534,6 +1538,73 @@ fn missing_pointer_cancels_capture_before_clearing_the_path() {
 
     assert!(pointer_events.borrow().contains(&PointerEventKind::Cancel));
     assert!(scene.pointer_capture.is_none());
+}
+
+#[test]
+fn secondary_capture_survives_other_button_release_and_escape_clears_it() {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let probe = EventOutputProbe {
+        leaf: TestLeaf::new(),
+        pointer_events: events.clone(),
+        layout_count: Rc::new(Cell::new(0)),
+    };
+    let mut root = Panel::new();
+    root.set_padding(0.);
+    root.push(probe);
+    let mut scene = UiScene::new(root);
+    let size = Vec2::new(120., 80.);
+    scene.update(size, UiInput::default());
+    let mut input = UiInput {
+        pointer: Some(PointerState {
+            position: Vec2::new(20., 20.),
+            pressed: false,
+            released: false,
+        }),
+        secondary_pointer_pressed: true,
+        ..UiInput::default()
+    };
+    scene.update(size, input.clone());
+    assert!(scene.pointer_capture.is_some());
+    assert_eq!(scene.pointer_capture_button, PointerButton::Secondary);
+    input.secondary_pointer_pressed = false;
+    input.pointer.as_mut().unwrap().position = Vec2::new(110., 70.);
+    input.pointer.as_mut().unwrap().released = true;
+    scene.update(size, input.clone());
+    assert!(scene.pointer_capture.is_some());
+    assert!(!events.borrow().contains(&PointerEventKind::Up));
+    input.pointer.as_mut().unwrap().released = false;
+    input.cancel = true;
+    scene.update(size, input);
+    assert!(scene.pointer_capture.is_none());
+    events.borrow_mut().clear();
+    scene.update(
+        size,
+        UiInput {
+            pointer: Some(PointerState {
+                position: Vec2::new(20., 20.),
+                pressed: true,
+                released: false,
+            }),
+            pointer_pressed: true,
+            secondary_pointer_pressed: true,
+            ..UiInput::default()
+        },
+    );
+    let gestures: Vec<_> = events
+        .borrow()
+        .iter()
+        .copied()
+        .filter(|kind| matches!(kind, PointerEventKind::Down | PointerEventKind::Cancel))
+        .collect();
+    assert_eq!(
+        gestures,
+        vec![
+            PointerEventKind::Down,
+            PointerEventKind::Cancel,
+            PointerEventKind::Down
+        ]
+    );
+    assert_eq!(scene.pointer_capture_button, PointerButton::Secondary);
 }
 
 struct CountingContainer {

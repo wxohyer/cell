@@ -142,7 +142,7 @@ impl Default for ProjectBrowserState {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum ProjectBrowserAction {
     Explorer {
         source_id: String,

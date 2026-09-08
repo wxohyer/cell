@@ -281,6 +281,7 @@ impl ProjectExplorerHarness {
             ProjectExplorerAction::Expanded { key } => outcome(format!("展开 {key}")),
             ProjectExplorerAction::Collapsed { key } => outcome(format!("折叠 {key}")),
             ProjectExplorerAction::CollapseAll => outcome("已折叠全部目录"),
+            ProjectExplorerAction::DropOnTarget { .. } => outcome("当前视图未接入资源放置"),
         }
     }
 

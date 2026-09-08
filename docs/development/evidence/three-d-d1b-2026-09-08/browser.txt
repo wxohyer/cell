@@ -1,0 +1,33 @@
+   Compiling web-sys v0.3.105
+   Compiling cell_storage v0.1.0 (/Volumes/App/Cell/storage)
+   Compiling db v0.1.0 (/Volumes/App/Cell/db)
+   Compiling cell_project v0.1.0 (/Volumes/App/Cell/project)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 39.10s
+     Running tests/web_import_staging.rs (target/wasm32-unknown-unknown/debug/deps/web_import_staging-708db914e7510068.wasm)
+Set timeout to 120 seconds...
+Running headless tests in Chrome on `http://127.0.0.1:56274/`
+Try find `webdriver.json` for configure browser's capabilities:
+Not found
+Loading Wasm module...
+
+running 1 test
+test browser_staging_seals_cancels_and_reopens_without_publishing ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 filtered out; finished in 0.26s
+
+     Running tests/web_storage.rs (target/wasm32-unknown-unknown/debug/deps/web_storage-96976af2a5a09390.wasm)
+Set timeout to 120 seconds...
+Running headless tests in Chrome on `http://127.0.0.1:56293/`
+Try find `webdriver.json` for configure browser's capabilities:
+Not found
+Loading Wasm module...
+
+running 5 tests
+test bounded_reads_and_metadata_work_for_both_web_backends ... ok
+test indexed_db_batch_writes_and_removes_in_one_transaction ... ok
+test indexed_db_backend_honors_cancellation_and_budget ... ok
+test indexed_db_backend_persists_and_matches_core_contract ... ok
+test hybrid_backend_keeps_indexeddb_authoritative_and_uses_opfs_for_content ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 filtered out; finished in 0.10s
+

@@ -164,3 +164,5 @@ pub use prepared::{PreparedProjectCommand, ProjectCommandPreview, ProjectPrepare
 pub use domain_migration::{DomainMigrationEntry, ProjectDomainMigrationPlan};
 
 pub mod task_host;
+
+pub use history::{ImportBudget, ImportRun, ImportRunId, ImportStats, SealedImport, StagedBlob};

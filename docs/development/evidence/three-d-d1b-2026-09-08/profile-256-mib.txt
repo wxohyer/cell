@@ -1,0 +1,19 @@
+{"project_revision":0,"published_assets":0,"scope":"native staging and seal only; no candidate graph, publication or GPU upload","stage_and_seal_ms":18312,"stage_ms":9719,"stats":{"largest_chunk":4194304,"submitted_bytes":268435456,"submitted_chunks":64,"unique_bytes":268435456,"unique_chunks":64},"working_copies":0}
+       18.46 real        16.48 user         0.34 sys
+            17039360  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+                1120  page reclaims
+                 175  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                1537  voluntary context switches
+               62162  involuntary context switches
+        158354472751  instructions retired
+         65568613091  cycles elapsed
+            10699136  peak memory footprint

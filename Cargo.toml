@@ -116,6 +116,7 @@ web-sys = { version = "0.3", features = [
     "IdbDatabase",
     "IdbFactory",
     "IdbObjectStore",
+    "IdbKeyRange",
     "IdbOpenDbRequest",
     "IdbRequest",
     "IdbTransaction",

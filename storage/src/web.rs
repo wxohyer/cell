@@ -8,7 +8,7 @@ use std::task::{Context, Poll, Waker};
 use js_sys::{Array, Uint8Array};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
-use web_sys::{Event, IdbDatabase, IdbRequest, IdbTransaction, IdbTransactionMode};
+use web_sys::{Event, IdbDatabase, IdbKeyRange, IdbRequest, IdbTransaction, IdbTransactionMode};
 
 use crate::{
     AsyncStorage, ByteRange, OperationContext, StorageCapabilities, StorageError, StorageFuture,
@@ -177,6 +177,31 @@ impl WebStorage {
         completion.await
     }
 
+    async fn has_descendant(&self, path: &VirtualPath) -> Result<bool, StorageError> {
+        let prefix = format!("{path}/");
+        let range = IdbKeyRange::lower_bound(&JsValue::from_str(&prefix))
+            .map_err(|error| js_error("create IndexedDB prefix range", error))?;
+        let transaction = self
+            .database
+            .transaction_with_str_and_mode(STORE_NAME, IdbTransactionMode::Readonly)
+            .map_err(|error| js_error("start IndexedDB directory transaction", error))?;
+        let completion = TransactionFuture::new(transaction.clone());
+        let store = transaction
+            .object_store(STORE_NAME)
+            .map_err(|error| js_error("open IndexedDB object store", error))?;
+        // Only the first key at/after the prefix is needed to distinguish a
+        // directory from an absent file; no full key inventory on CAS misses.
+        let request = store
+            .get_all_keys_with_key_and_limit(range.as_ref(), 1)
+            .map_err(|error| js_error("find IndexedDB directory", error))?;
+        let keys = Array::from(&RequestFuture::new(request).await?);
+        completion.await?;
+        Ok(keys
+            .get(0)
+            .as_string()
+            .is_some_and(|key| key.starts_with(&prefix)))
+    }
+
     async fn metadata_value(&self, path: &VirtualPath) -> Result<StorageMetadata, StorageError> {
         Self::check_scheme(path.scheme())?;
         if !path.is_root() {
@@ -193,13 +218,7 @@ impl WebStorage {
                 Err(error) => return Err(error),
             }
         }
-        if path.is_root()
-            || self
-                .all_keys()
-                .await?
-                .iter()
-                .any(|candidate| candidate.starts_with(path))
-        {
+        if path.is_root() || self.has_descendant(path).await? {
             return Ok(StorageMetadata {
                 path: path.clone(),
                 len: 0,

@@ -13,6 +13,12 @@ use crate::{
     prepare_domain_change_set, prepare_resource_change_set, recover_resource_state,
 };
 
+#[path = "import_staging.rs"]
+mod import_staging;
+pub use import_staging::{
+    ImportBudget, ImportRun, ImportRunId, ImportStats, SealedImport, StagedBlob,
+};
+
 pub(crate) const RESOURCE_STATE_PATH: &str = ".cell/session/resource-state.json";
 pub(crate) const RESOURCE_STATE_SCHEMA_VERSION: u32 = 1;
 
@@ -33,6 +39,7 @@ pub struct ProjectResourceSession<S, G = SystemIdGenerator> {
     recovery_required: bool,
     domain_adapters: Vec<Arc<dyn ProjectDomainAdapter>>,
     last_publication: Option<crate::ProjectPublicationReceipt>,
+    imports: import_staging::ImportRegistry,
 }
 
 impl<S> ProjectResourceSession<S, SystemIdGenerator>
@@ -100,6 +107,7 @@ where
             recovery_required: false,
             domain_adapters: Vec::new(),
             last_publication: None,
+            imports: import_staging::ImportRegistry::default(),
         };
         initialize_resource_state(&session.storage, session.revision, &session.state).await?;
         session.last_publication = Some(session.authoritative_receipt().await?);
@@ -130,6 +138,7 @@ where
             recovery_required: false,
             domain_adapters: Vec::new(),
             last_publication: None,
+            imports: import_staging::ImportRegistry::default(),
         };
         session.last_publication = Some(session.authoritative_receipt().await?);
         Ok(session)

@@ -10,8 +10,11 @@
 | --- | --- | --- |
 | D0a 退役旧实验 | 完成：`0b2b6ef` | 旧实验闭环/运行入口删除；正式 UI、GPU 与 Mac/Web smoke 通过 |
 | D0b 三维文档内核 | 完成：`1915bf9` | cell_3d::document；固定 v1 字节/ID、纯错误和项目会话回归通过 |
-| D1a 多 Blob 读取 | 完成（本提交） | 按角色读取、预算/摘要与权限归属；尚未提供多 Blob 发布 |
-| D1b–D1e 暂存/资源图/规范格式 | 未开始 | 按有界暂存、引用发布、候选图与格式顺序推进 |
+| D1a 多 Blob 读取 | 完成：`25dfc54` | 按角色读取、预算/摘要与权限归属；尚未提供多 Blob 发布 |
+| D1b 有界暂存 | 完成（本提交） | 累计预算、封存/取消、故障回归、256 MiB 内存与浏览器验证 |
+| D1c 引用式发布 | 未开始 | 大块逐个安装，不聚合进一次发布 Vec |
+| D1d 候选资源图 | 未开始 | 身份、依赖闭包、一次性准备与正式端口 |
+| D1e 规范资源格式 | 未开始 | Model/Material/Texture、SourceMap 与导入报告 |
 | D2–D9 / F0–F5 | 未开始 | 阶段/依赖以实施计划为准，不预填通过 |
 
 ## 开工检查
@@ -73,3 +76,28 @@ D0a 暂存范围经额外核对，114 个删除路径全部属于已批准退役
   保留[原始错误](evidence/three-d-d1a-2026-09-08/initial-sandbox.txt)。
 - 独立源码复核、fmt、docs、diff 检查通过；Windows 未实际运行。
   本批无新 UI/3D 画面，不将存储测试记为三维视觉验收；多 Blob 发布在后续增量完成。
+
+## D1b 验证记录
+
+[暂存合同](../../project/docs/import-staging.md)明确 Session/Provider/principal/Head 绑定、
+单块/累计/活跃任务预算、封存、取消与保留根；不提供直接写作者状态的旁路。
+准备命令继续无持久化写入，正式资源图发布/端口待 D1c/D1d 接通。
+
+- [6 项暂存回归](evidence/three-d-d1b-2026-09-08/staging.txt)通过：缺块/损坏、重复与预算、
+  跨会话/用户、取消、Head 过期、CAS/manifest 故障、封存重试及重开后旧句柄失效。
+- [77 项项目内核测试](evidence/three-d-d1b-2026-09-08/kernel.txt)通过；
+  [发布/可靠性日志](evidence/three-d-d1b-2026-09-08/publication-reliability.txt)中另有 1 项
+  发布与 4 项可靠性测试通过（其中先前 5 项暂存回归被最终 6 项结果替代）。
+- [实际 Chrome](evidence/three-d-d1b-2026-09-08/browser.txt)编译及运行通过：
+  暂存/封存/取消/重开 1 项，存储 5 项。CAS 缺失时用前缀下界 + 单 key 查询判断目录，
+  不再为 miss 收集全部 keys；只增加既有 web-sys 的 IdbKeyRange feature，无依赖版本变化。
+- 原生探针：`cargo build --locked -p cell_project --example import_staging_profile`，
+  再分别用 `/usr/bin/time -l target/debug/examples/import_staging_profile 1` / `64`。
+  [4 MiB 基线](evidence/three-d-d1b-2026-09-08/profile-4-mib.txt)峰值 RSS 17,432,576 bytes，
+  [256 MiB / 64 块](evidence/three-d-d1b-2026-09-08/profile-256-mib.txt)峰值 RSS
+  17,039,360 bytes，暂存+封存 18.312 秒，最大块 4 MiB，Project Revision 0、0 assets/working copies。
+  这是当前 Mac debug 构建的暂存工作集，不是发布、Undo、来源解码器或 GPU 工作集门禁。
+- 首次探针功能运行成功，统计工具的 sysctl 被沙箱拒绝；正常权限完成上述内存测量，
+  见[初次日志](evidence/three-d-d1b-2026-09-08/profile-initial-sandbox.txt)。
+- 独立源码复核、fmt、docs、diff 通过。取消不做 GC；重开不恢复授权 Run；
+  Windows、native/Web worker、完整候选图与大资源原子发布仍未验收。

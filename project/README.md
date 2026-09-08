@@ -11,6 +11,11 @@ Session State / Content 联合发布和恢复，以及可注入的 HTTP Remote G
 - 领域文档能力通过 `ProjectDomainAdapter` 注册；`ProjectResourceAdapter`/`ProjectOperation` 是更低层资源契约；
 - `db` 继续拥有 Catalog、Revision、Blob、Checkpoint 和可逆历史内核。
 
+## 多 Blob 导入
+
+[有界资源导入暂存](docs/import-staging.md)记录显式暂存、封存、取消、预算与保留根。
+当前底层 Session 提供分块暂存；候选图与正式端口的原子发布仍在后续增量接通。
+
 ## 当前入口
 
 - [领域发现与准备命令](../docs/architecture/project-domain-discovery.md)：三个领域返回当前草稿、

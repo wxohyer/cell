@@ -636,18 +636,58 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         }
     }
     pub(crate) async fn store_object(&self, bytes: &[u8]) -> Result<BlobId, ProjectCommitError> {
+        self.store_object_bounded(bytes, &OperationContext::default())
+            .await
+    }
+
+    pub(crate) async fn store_object_bounded(
+        &self,
+        bytes: &[u8],
+        context: &OperationContext,
+    ) -> Result<BlobId, ProjectCommitError> {
+        context.check(bytes.len() as u64)?;
         let hash = BlobId::for_bytes(bytes);
         let target = object_path(hash)?;
-        if let Some(existing) = self.optional(&target).await? {
-            if existing != bytes {
-                return Err(conflict("immutable object changed"));
+        match self.storage.metadata_async(&target).await {
+            Ok(metadata) => {
+                if metadata.is_directory || metadata.len != bytes.len() as u64 {
+                    return Err(conflict("immutable object changed"));
+                }
+                let bounded = context.clone().with_budget(bytes.len() as u64);
+                if self.storage.read_async(&target, &bounded).await? != bytes {
+                    return Err(conflict("immutable object changed"));
+                }
             }
-        } else {
-            self.storage
-                .write_atomic_async(&target, bytes, &OperationContext::default())
-                .await?;
+            Err(StorageError::NotFound(_)) => {
+                self.storage
+                    .write_atomic_async(&target, bytes, context)
+                    .await?;
+            }
+            Err(error) => return Err(error.into()),
         }
+        context.check(bytes.len() as u64)?;
         Ok(hash)
+    }
+
+    pub(crate) async fn object_bounded(
+        &self,
+        hash: BlobId,
+        len: u64,
+        context: &OperationContext,
+    ) -> Result<Vec<u8>, ProjectCommitError> {
+        context.check(len)?;
+        let target = object_path(hash)?;
+        let metadata = self.storage.metadata_async(&target).await?;
+        if metadata.is_directory || metadata.len != len {
+            return Err(conflict("immutable object length mismatch"));
+        }
+        let bounded = context.clone().with_budget(len);
+        let bytes = self.storage.read_async(&target, &bounded).await?;
+        if bytes.len() as u64 != len || BlobId::for_bytes(&bytes) != hash {
+            return Err(conflict("immutable object hash mismatch"));
+        }
+        bounded.check(bytes.len() as u64)?;
+        Ok(bytes)
     }
     pub(crate) async fn object(&self, hash: BlobId) -> Result<Vec<u8>, ProjectCommitError> {
         let bytes = self

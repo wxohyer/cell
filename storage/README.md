@@ -18,7 +18,7 @@
 跨平台调用方使用对象安全的 `AsyncStorage`；桌面、内存和包后端通过 blanket adapter
 同时实现该异步契约，仍保留同步 `Storage` 便捷 API。Desktop 整体读取固定分配打开文件的声明长度，
 文件增长/缩短时报错；预算与取消在分配前和返回前校验。Web 文件 metadata 只查询该 key，
-目录发现只查询 keys；不再为了单文件 metadata 加载全库。IndexedDB 在浏览器侧仍取完整单值，
+目录存在性只查询前缀后的第一个 key；不再为了单文件 metadata 或 CAS 缺失加载全库 keys/值。IndexedDB 在浏览器侧仍取完整单值，
 但整体/范围读取在复制到 WASM 前检查预算，范围读取只复制指定区间。
 项目会话使用 `WebHybridStorage`，在 OPFS 镜像通过 stamp 校验时执行真正的 Blob slice 范围读取；
 OPFS 整体读取在 `arrayBuffer` 前检查长度与预算。大资源仍须由上层拆成有界 Blob，

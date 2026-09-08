@@ -1,0 +1,30 @@
+   Compiling cell_project v0.1.0 (/Volumes/App/Cell/project)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 28.06s
+     Running tests/import_staging.rs (target/debug/deps/import_staging-23c7c7652a806309)
+
+running 5 tests
+test staging_is_bounded_deduplicated_and_does_not_publish ... ok
+test seal_rejects_missing_corrupt_objects_and_expired_head ... ok
+test failed_writes_charge_budget_and_cancel_retains_objects_without_publishing ... ok
+test foreign_session_principal_and_cancelled_runs_cannot_stage ... ok
+test advancing_head_releases_expired_import_capacity ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/publication.rs (target/debug/deps/publication-6eb48856c0ffc9ae)
+
+running 1 test
+test desktop_publication_reopens_from_read_only_mount ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+     Running tests/reliability.rs (target/debug/deps/reliability-74d53fbc4334a0c9)
+
+running 4 tests
+test failed_checkpoint_blocks_writes_until_recovery ... ok
+test desktop::unknown_external_file_requires_plan_and_metadata_tampering_stays_pending ... ok
+test desktop::external_reload_imports_new_revision_before_rename_and_reopen ... ok
+test desktop::saved_copy_delete_checkpoint_undo_redo_and_reopen_preserve_history ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.31s
+

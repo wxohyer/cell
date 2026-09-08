@@ -1,0 +1,330 @@
+{
+  "baseline": "9411012",
+  "status": "Incomplete full D2i-4 acceptance: actual Web page blocked by admin-policy verification; Mac locked before final desktop visual and readonly verification.",
+  "runs": {
+    "editor-and-eui-initial.txt": {
+      "targets": [
+        {
+          "target": "Running unittests src/lib.rs (target/debug/deps/cell_editor-ae22dfc4abedb4e4)",
+          "status": "ok",
+          "passed": 69,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "target": "Running unittests src/main.rs (target/debug/deps/cell_editor_desktop-f409989c61a93b2a)",
+          "status": "ok",
+          "passed": 0,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "target": "Running unittests src/lib.rs (target/debug/deps/eui-a439c55c180d6df2)",
+          "status": "ok",
+          "passed": 366,
+          "failed": 0,
+          "ignored": 1
+        },
+        {
+          "target": "Running tests/atlas_meshes.rs (target/debug/deps/atlas_meshes-6dfc6b742084f05a)",
+          "status": "ok",
+          "passed": 5,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "target": "Running tests/atlas_versions.rs (target/debug/deps/atlas_versions-787cb1eab3091ca2)",
+          "status": "ok",
+          "passed": 2,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "target": "Running tests/breadcrumb.rs (target/debug/deps/breadcrumb-7ad6a77dcb2abee3)",
+          "status": "FAILED",
+          "passed": 10,
+          "failed": 1,
+          "ignored": 0
+        }
+      ],
+      "totals": {
+        "passed": 452,
+        "failed": 1,
+        "ignored": 1
+      }
+    },
+    "editor-material.txt": {
+      "targets": [
+        {
+          "target": "Running unittests src/lib.rs (target/debug/deps/cell_editor-766f1571df16dfea)",
+          "status": "ok",
+          "passed": 6,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "target": "Running unittests src/main.rs (target/debug/deps/cell_editor_desktop-01deae45b24589e8)",
+          "status": "ok",
+          "passed": 0,
+          "failed": 0,
+          "ignored": 0
+        }
+      ],
+      "totals": {
+        "passed": 6,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    "eui-render-expanded.txt": {
+      "targets": [
+        {
+          "target": "Running unittests src/lib.rs (target/debug/deps/eui-aed4a5d88d75bd7a)",
+          "status": "ok",
+          "passed": 366,
+          "failed": 0,
+          "ignored": 1
+        },
+        {
+          "target": "Running tests/atlas_meshes.rs (target/debug/deps/atlas_meshes-c8c6a1f85cd246fc)",
+          "status": "ok",
+          "passed": 5,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "target": "Running tests/atlas_versions.rs (target/debug/deps/atlas_versions-9b9567dfab0af527)",
+          "status": "ok",
+          "passed": 2,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "target": "Running tests/breadcrumb.rs (target/debug/deps/breadcrumb-47f2290646e3f954)",
+          "status": "FAILED",
+          "passed": 10,
+          "failed": 1,
+          "ignored": 0
+        },
+        {
+          "target": "Running tests/clipboard_transactions.rs (target/debug/deps/clipboard_transactions-e9efbdaf71300510)",
+          "status": "ok",
+          "passed": 12,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "target": "Running tests/declarative_theme.rs (target/debug/deps/declarative_theme-1743c905faeeebb8)",
+          "status": "ok",
+          "passed": 7,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "target": "Running tests/font_build_gate.rs (target/debug/deps/font_build_gate-4a0a65cfd3efcb44)",
+          "status": "ok",
+          "passed": 2,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "target": "Running tests/icon_performance.rs (target/debug/deps/icon_performance-309529a21c28ae52)",
+          "status": "ok",
+          "passed": 0,
+          "failed": 0,
+          "ignored": 1
+        },
+        {
+          "target": "Running tests/icon_resources.rs (target/debug/deps/icon_resources-c83d4ec666fc28d6)",
+          "status": "ok",
+          "passed": 17,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "target": "Running tests/input_number_selection.rs (target/debug/deps/input_number_selection-46fa7bd0046c8df1)",
+          "status": "ok",
+          "passed": 10,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "target": "Running tests/ordered_input.rs (target/debug/deps/ordered_input-1c57cbacb01c288c)",
+          "status": "ok",
+          "passed": 5,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "target": "Running tests/semantics_actions.rs (target/debug/deps/semantics_actions-a1cfe70290e40de8)",
+          "status": "ok",
+          "passed": 8,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "target": "Running tests/state_inheritance.rs (target/debug/deps/state_inheritance-c1f8bf3c07fdcb4c)",
+          "status": "ok",
+          "passed": 3,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "target": "Running tests/text_edit_geometry.rs (target/debug/deps/text_edit_geometry-5a452f79f449e351)",
+          "status": "ok",
+          "passed": 6,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "target": "Running tests/text_input_cancel.rs (target/debug/deps/text_input_cancel-813609d0b6635e4b)",
+          "status": "ok",
+          "passed": 1,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "target": "Running tests/text_input_readonly.rs (target/debug/deps/text_input_readonly-ffd998e3e54f752d)",
+          "status": "ok",
+          "passed": 2,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "target": "Running unittests src/lib.rs (target/debug/deps/render-c7509ca0641088ed)",
+          "status": "ok",
+          "passed": 37,
+          "failed": 0,
+          "ignored": 2
+        },
+        {
+          "target": "Running tests/external_image_composition.rs (target/debug/deps/external_image_composition-5382e1be85853d36)",
+          "status": "ok",
+          "passed": 4,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "target": "Running tests/shared_ui_atlas.rs (target/debug/deps/shared_ui_atlas-f5c571c1bcf0fb7e)",
+          "status": "ok",
+          "passed": 1,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "target": "Running tests/static_scene_gpu.rs (target/debug/deps/static_scene_gpu-32d02e7e9e3b9cef)",
+          "status": "ok",
+          "passed": 7,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "target": "Running tests/vector_composition.rs (target/debug/deps/vector_composition-534988bba01b6ec9)",
+          "status": "ok",
+          "passed": 2,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "target": "Doc-tests eui",
+          "status": "ok",
+          "passed": 0,
+          "failed": 0,
+          "ignored": 0
+        },
+        {
+          "target": "Doc-tests render",
+          "status": "ok",
+          "passed": 0,
+          "failed": 0,
+          "ignored": 0
+        }
+      ],
+      "totals": {
+        "passed": 507,
+        "failed": 1,
+        "ignored": 4
+      }
+    },
+    "eui-unit-final.txt": {
+      "targets": [
+        {
+          "target": "Running unittests src/lib.rs (target/debug/deps/eui-b28cdb3af1403234)",
+          "status": "ok",
+          "passed": 367,
+          "failed": 0,
+          "ignored": 1
+        }
+      ],
+      "totals": {
+        "passed": 367,
+        "failed": 0,
+        "ignored": 1
+      }
+    },
+    "metal.txt": {
+      "targets": [
+        {
+          "target": "Running tests/static_scene_gpu.rs (target/debug/deps/static_scene_gpu-32d02e7e9e3b9cef)",
+          "status": "ok",
+          "passed": 7,
+          "failed": 0,
+          "ignored": 0
+        }
+      ],
+      "totals": {
+        "passed": 7,
+        "failed": 0,
+        "ignored": 0
+      }
+    },
+    "chrome-gpu.txt": {
+      "targets": [
+        {
+          "target": "Running headless tests in Chrome on `http://127.0.0.1:63196/`",
+          "status": "ok",
+          "passed": 7,
+          "failed": 0,
+          "ignored": 0
+        }
+      ],
+      "totals": {
+        "passed": 7,
+        "failed": 0,
+        "ignored": 0
+      }
+    }
+  },
+  "counting": "Run totals overlap. Do not add separate reruns as unique tests. Expanded suite preceded the last late-filled option fix; all EUI unit tests then re-ran, and final native build/wasm check passed.",
+  "known_failure": {
+    "test": "secondary_release_does_not_complete_a_primary_press",
+    "evidence": "breadcrumb-baseline.json",
+    "classification": "Unchanged baseline code path conflicts with test expectation; baseline executable was not independently run."
+  },
+  "compilation": {
+    "native_build": true,
+    "wasm_check": true,
+    "trunk_build_before_last_select_edge_fix": true
+  },
+  "gpu": {
+    "Metal": {
+      "passed": 7,
+      "measurement_phases": 13
+    },
+    "Chrome_WebGPU": {
+      "passed": 7,
+      "measurement_phases": 13
+    }
+  },
+  "desktop": {
+    "three_state_material_selection": true,
+    "instance_pixel_isolation_observed": true,
+    "pin_label_observed": true,
+    "undo_redo": true,
+    "save_and_reopen_pixels": true,
+    "final_vertical_layout_visual": false,
+    "reopened_second_slot_pin_field": false,
+    "readonly_actual_window": false
+  },
+  "web_actual_page": false
+}

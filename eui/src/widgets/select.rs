@@ -412,6 +412,45 @@ impl Select {
         }
     }
 
+    fn navigate_options(&mut self, edit: &TextEditState) {
+        if !self.focused || !self.open {
+            return;
+        }
+        if edit.move_up == 0 && edit.move_down == 0 && !edit.move_to_start && !edit.move_to_end {
+            return;
+        }
+        let enabled: Vec<_> = self
+            .filtered_indices()
+            .into_iter()
+            .filter(|index| !self.options[*index].disabled)
+            .collect();
+        let next = if enabled.is_empty() {
+            None
+        } else {
+            let last = enabled.len() - 1;
+            let current = self
+                .highlighted
+                .and_then(|index| enabled.iter().position(|item| *item == index));
+            let position = if edit.move_to_start {
+                0
+            } else if edit.move_to_end {
+                last
+            } else {
+                current.map_or(if edit.move_up > 0 { last } else { 0 }, |current| {
+                    current
+                        .saturating_sub(edit.move_up)
+                        .saturating_add(edit.move_down)
+                        .min(last)
+                })
+            };
+            Some(enabled[position])
+        };
+        if self.highlighted != next {
+            self.highlighted = next;
+            self.dirty = true;
+        }
+    }
+
     fn commit(&mut self, index: usize) -> SelectEvent {
         if self.options.get(index).is_none_or(|option| option.disabled) {
             return SelectEvent::None;
@@ -439,6 +478,7 @@ impl Select {
 
         if let Some(edit) = interaction.text_edit.as_ref() {
             self.apply_search_edit(edit);
+            self.navigate_options(edit);
             if edit.submit
                 && self.open
                 && let Some(index) = self.highlighted.or_else(|| self.first_visible_enabled())
@@ -951,6 +991,146 @@ impl Select {
 mod tests {
     use super::*;
     use crate::widgets::widget::PointerState;
+
+    fn keyboard(select: &mut Select, edit: TextEditState) -> SelectEvent {
+        select.update_interaction(EventState {
+            focus: true,
+            text_edit: Some(edit),
+            ..Default::default()
+        })
+    }
+
+    #[test]
+    fn keyboard_navigation_skips_disabled_and_commits_only_on_enter() {
+        let mut select = Select::from_options(vec![
+            SelectOption::new("first", "First"),
+            SelectOption::new("disabled", "Disabled").with_disabled(true),
+            SelectOption::new("last", "Last"),
+        ]);
+        select.set_selected(Some(0));
+        select.set_open(true);
+        assert_eq!(
+            keyboard(
+                &mut select,
+                TextEditState {
+                    move_down: usize::MAX,
+                    ..Default::default()
+                }
+            ),
+            SelectEvent::None
+        );
+        assert_eq!(select.highlighted, Some(2));
+        assert_eq!(select.value(), Some("first"));
+        keyboard(
+            &mut select,
+            TextEditState {
+                move_to_start: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(select.highlighted, Some(0));
+        keyboard(
+            &mut select,
+            TextEditState {
+                move_to_end: true,
+                ..Default::default()
+            },
+        );
+        keyboard(
+            &mut select,
+            TextEditState {
+                move_up: 1,
+                ..Default::default()
+            },
+        );
+        assert_eq!(select.highlighted, Some(0));
+        keyboard(
+            &mut select,
+            TextEditState {
+                move_down: 1,
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            keyboard(
+                &mut select,
+                TextEditState {
+                    submit: true,
+                    ..Default::default()
+                }
+            ),
+            SelectEvent::Changed(2)
+        );
+        assert_eq!(select.value(), Some("last"));
+        assert!(!select.is_open());
+    }
+
+    #[test]
+    fn keyboard_navigation_respects_filtered_empty_and_disabled_lists() {
+        let mut select = Select::from_options(vec![
+            SelectOption::new("one", "Visible one"),
+            SelectOption::new("hidden", "Hidden"),
+            SelectOption::new("two", "Visible two"),
+            SelectOption::new("disabled", "Disabled").with_disabled(true),
+        ]);
+        select.set_show_search(true);
+        select.set_open(true);
+        keyboard(
+            &mut select,
+            TextEditState {
+                insert: Some("Visible".into()),
+                move_down: 1,
+                ..Default::default()
+            },
+        );
+        assert_eq!(select.highlighted, Some(2));
+        keyboard(
+            &mut select,
+            TextEditState {
+                delete: 1,
+                insert: Some("Missing".into()),
+                move_down: usize::MAX,
+                ..Default::default()
+            },
+        );
+        assert_eq!(select.highlighted, None);
+        assert_eq!(select.selected(), None);
+        keyboard(
+            &mut select,
+            TextEditState {
+                delete: 1,
+                insert: Some("Disabled".into()),
+                move_to_end: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(select.highlighted, None);
+        assert_eq!(select.selected(), None);
+    }
+
+    #[test]
+    fn keyboard_starts_at_the_edge_when_open_options_arrive_late() {
+        for (up, expected) in [(false, 0), (true, 2)] {
+            let mut select = Select::from_options(vec![]);
+            select.set_open(true);
+            select.set_option_items(vec![
+                SelectOption::new("a", "A"),
+                SelectOption::new("b", "B"),
+                SelectOption::new("c", "C"),
+            ]);
+            assert_eq!(select.highlighted, None);
+            keyboard(
+                &mut select,
+                TextEditState {
+                    move_up: usize::from(up),
+                    move_down: usize::from(!up),
+                    ..Default::default()
+                },
+            );
+            assert_eq!(select.highlighted, Some(expected));
+            assert_eq!(select.selected(), None);
+        }
+    }
 
     #[test]
     fn stable_value_survives_option_reordering() {

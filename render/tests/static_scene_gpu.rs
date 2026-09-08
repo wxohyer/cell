@@ -1111,3 +1111,723 @@ async fn rejected_view_inputs_preserve_prior_stats_and_target_pixels() {
 fn rejected_view_inputs_preserve_prior_stats_and_target_pixels_native() {
     pollster::block_on(rejected_view_inputs_preserve_prior_stats_and_target_pixels());
 }
+
+/// Exercise document-owned bindings through the real projector before GPU preparation.
+/// The original fixtures above intentionally test the renderer's lower-level draw contract.
+mod material_bindings_gpu {
+    use super::*;
+    use cell_3d::document::*;
+
+    const SURFACE: &str = "slot:surface";
+    const UNUSED: &str = "slot:unused";
+    const RED: [u8; 4] = [255, 0, 0, 255];
+    const GREEN: [u8; 4] = [0, 255, 0, 255];
+    const BLUE: [u8; 4] = [0, 0, 255, 255];
+    const YELLOW: [u8; 4] = [255, 255, 0, 255];
+    const WHITE: [u8; 4] = [255; 4];
+
+    struct BindingFixture {
+        ids: SequenceIdGenerator,
+        source: Source,
+        scene: SceneDocument,
+        resources: SceneProjectionResources,
+        model: ResourceVersion,
+        prefab: ResourceVersion,
+        definition_entity: SceneEntityId,
+        definition_renderer: SceneComponentId,
+        instance_components: [SceneComponentId; 2],
+        instances: [PrefabInstanceId; 2],
+        red: ResourceVersion,
+        green: ResourceVersion,
+        blue: ResourceVersion,
+    }
+
+    impl BindingFixture {
+        fn new() -> Self {
+            let mut ids = SequenceIdGenerator::new(71_000_000);
+            let model = version(&mut ids);
+            let prefab = version(&mut ids);
+            let red = version(&mut ids);
+            let green = version(&mut ids);
+            let blue = version(&mut ids);
+            let mut source = Source::default();
+            for (key, color) in [
+                (red, [1., 0., 0., 1.]),
+                (green, [0., 1., 0., 1.]),
+                (blue, [0., 0., 1., 1.]),
+            ] {
+                source
+                    .materials
+                    .insert(key, unlit(color, AlphaMode::Opaque));
+                source.heads.insert(key.asset, key);
+            }
+            let (mut document, bytes) = triangle();
+            document.meshes[0].primitives[0].material_slot = Some(local(SURFACE));
+            // A distinct, unused slot makes positional/default lookup errors observable after
+            // Vec reordering. Persistent identity is the LocalId, including for unused slots.
+            document.material_slots = vec![
+                MaterialSlot {
+                    id: local(SURFACE),
+                    material: Some(reference(red)),
+                },
+                MaterialSlot {
+                    id: local(UNUSED),
+                    material: Some(reference(blue)),
+                },
+            ];
+            document.validate().unwrap();
+            source.blocks.insert(BlobId::for_bytes(&bytes), bytes);
+            source.models.insert(model, document.clone());
+            let mut definition = PrefabDocument::new(prefab.asset, "Shared triangle")
+                .migrate_material_bindings()
+                .unwrap()
+                .unwrap();
+            let definition_entity = definition.root;
+            let definition_renderer = definition
+                .scene
+                .add_component(
+                    &mut ids,
+                    definition_entity,
+                    SceneComponentKind::MeshRenderer {
+                        model: model.asset,
+                        materials: vec![],
+                        material_bindings: vec![],
+                        cast_shadows: false,
+                        receive_shadows: false,
+                    },
+                )
+                .unwrap();
+            let mut scene = SceneDocument::new("Material GPU acceptance");
+            scene.schema_version = SCENE_MATERIAL_BINDINGS_SCHEMA_VERSION;
+            let entities = [-0.5, 0.5].map(|x| {
+                let entity = scene
+                    .instantiate_prefab(&mut ids, None, prefab.asset, "Instance")
+                    .unwrap();
+                scene
+                    .set_transform(
+                        entity,
+                        SceneTransform {
+                            translation: [x, 0., 0.5],
+                            scale: [0.45, 0.75, 1.],
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+                entity
+            });
+            let instances = entities.map(|entity| {
+                scene.entities[&entity]
+                    .prefab_source
+                    .as_ref()
+                    .unwrap()
+                    .instance
+            });
+            let instance_components = entities.map(|entity| {
+                scene.entities[&entity]
+                    .components
+                    .iter()
+                    .copied()
+                    .find(|component| {
+                        matches!(
+                            scene.components[component].kind,
+                            SceneComponentKind::PrefabInstance { .. }
+                        )
+                    })
+                    .unwrap()
+            });
+            Self {
+                ids,
+                source,
+                scene,
+                model,
+                prefab,
+                definition_entity,
+                definition_renderer,
+                instance_components,
+                instances,
+                red,
+                green,
+                blue,
+                resources: SceneProjectionResources {
+                    models: BTreeMap::from([(
+                        model.asset,
+                        Arc::new(Versioned {
+                            version: model,
+                            document,
+                        }),
+                    )]),
+                    prefabs: BTreeMap::from([(
+                        prefab.asset,
+                        Arc::new(Versioned {
+                            version: prefab,
+                            document: definition,
+                        }),
+                    )]),
+                },
+            }
+        }
+
+        fn set_definition(&mut self, value: Option<Option<AssetRef>>) {
+            let mut document = self.resources.prefabs[&self.prefab.asset].document.clone();
+            let SceneComponentKind::MeshRenderer {
+                material_bindings, ..
+            } = &mut document
+                .scene
+                .components
+                .get_mut(&self.definition_renderer)
+                .unwrap()
+                .kind
+            else {
+                panic!("Definition renderer")
+            };
+            let next: Vec<_> = value
+                .into_iter()
+                .map(|material| MeshMaterialBinding {
+                    model: self.model.asset,
+                    slot: local(SURFACE),
+                    material,
+                })
+                .collect();
+            if *material_bindings == next {
+                return;
+            }
+            *material_bindings = next;
+            document.validate().unwrap();
+            // Changed immutable Definition bytes always receive a new resource version.
+            self.prefab.revision = self.ids.generate();
+            self.resources.prefabs.insert(
+                self.prefab.asset,
+                Arc::new(Versioned {
+                    version: self.prefab,
+                    document,
+                }),
+            );
+        }
+
+        fn set_instance(&mut self, instance: usize, value: Option<Option<AssetRef>>) {
+            let SceneComponentKind::PrefabInstance {
+                material_bindings, ..
+            } = &mut self
+                .scene
+                .components
+                .get_mut(&self.instance_components[instance])
+                .unwrap()
+                .kind
+            else {
+                panic!("Scene instance")
+            };
+            *material_bindings = value
+                .into_iter()
+                .map(|material| PrefabMaterialBinding {
+                    prefab: self.prefab.asset,
+                    entity: self.definition_entity,
+                    component: self.definition_renderer,
+                    model: self.model.asset,
+                    slot: local(SURFACE),
+                    material,
+                })
+                .collect();
+        }
+
+        fn advance_blue_head(&mut self) -> ResourceVersion {
+            let next = ResourceVersion {
+                asset: self.blue.asset,
+                revision: self.ids.generate(),
+            };
+            self.source
+                .materials
+                .insert(next, unlit([1., 1., 0., 1.], AlphaMode::Opaque));
+            self.source.heads.insert(next.asset, next);
+            next
+        }
+
+        fn reorder_model_slots(&mut self) {
+            let mut document = self.source.models[&self.model].clone();
+            document.material_slots.reverse();
+            document.validate().unwrap();
+            // Reordering serialized Model bytes changes its immutable version. Retain the old
+            // source document intact; a geometry upload at this boundary is expected.
+            self.model.revision = self.ids.generate();
+            self.source.models.insert(self.model, document.clone());
+            self.resources.models.insert(
+                self.model.asset,
+                Arc::new(Versioned {
+                    version: self.model,
+                    document,
+                }),
+            );
+        }
+
+        fn material(&self, projection: &SceneProjection, instance: usize) -> Option<AssetRef> {
+            let component = ProjectedComponentId::Prefab {
+                instance: self.instances[instance],
+                component: self.definition_renderer,
+            };
+            let draws: Vec<_> = projection
+                .draws
+                .iter()
+                .filter(|draw| draw.id.component == component)
+                .collect();
+            assert_eq!(draws.len(), 1);
+            assert_eq!(draws[0].geometry.model, self.model);
+            draws[0].material
+        }
+    }
+
+    struct Observation {
+        projection: SceneProjection,
+        rgba: Vec<u8>,
+        resources: StaticSceneStats,
+        view: StaticViewStats,
+        block_reads: usize,
+        changed: [usize; 2],
+    }
+
+    fn changed_halves(before: &[u8], after: &[u8]) -> [usize; 2] {
+        assert_eq!(before.len(), after.len());
+        let mut changed = [0; 2];
+        for (index, (a, b)) in before
+            .chunks_exact(4)
+            .zip(after.chunks_exact(4))
+            .enumerate()
+        {
+            if a != b {
+                changed[usize::from(index % WIDTH as usize >= WIDTH as usize / 2)] += 1;
+            }
+        }
+        changed
+    }
+
+    async fn observe(
+        phase: &str,
+        fixture: &BindingFixture,
+        ctx: &RenderContext<'_>,
+        renderer: &mut StaticSceneRenderer,
+        view: &mut StaticSceneView,
+        output: &ExternalImageTarget,
+        before: Option<&Observation>,
+    ) -> Observation {
+        let projection = project_static_scene(
+            &fixture.scene,
+            &fixture.resources,
+            ProjectionLimits::default(),
+            &|| false,
+        )
+        .unwrap();
+        assert_eq!(
+            (projection.draws.len(), projection.unique_primitives),
+            (2, 1)
+        );
+        assert_eq!(projection.draws[0].geometry, projection.draws[1].geometry);
+        fixture.source.reads.set(0);
+        renderer.update(&projection, &fixture.source).unwrap();
+        let resources = renderer.stats();
+        let rgba = pixels(ctx, renderer, view, output, camera()).await;
+        let view_stats = view.stats();
+        let block_reads = fixture.source.reads.get();
+        let changed = before.map_or([0; 2], |before| changed_halves(&before.rgba, &rgba));
+        assert_eq!(
+            (resources.draws, resources.geometries, resources.textures),
+            (2, 1, 0)
+        );
+        assert_eq!((view_stats.instances, view_stats.triangles), (2, 2));
+        // Zero geometry uploads do not mean a zero-transfer frame.
+        assert_eq!(
+            (
+                view_stats.instance_upload_bytes,
+                view_stats.camera_upload_bytes
+            ),
+            (128, 64)
+        );
+        let message = format!(
+            "D2i4_MATERIAL_METRICS {{\"phase\":\"{phase}\",\"model_revision\":\"{}\",\"has_previous\":{},\"draws\":{},\"geometries\":{},\"materials\":{},\"textures\":{},\"geometry_bytes\":{},\"geometry_upload_bytes\":{},\"texture_upload_bytes\":{},\"material_upload_bytes\":{},\"source_block_reads\":{block_reads},\"draw_calls\":{},\"instances\":{},\"triangles\":{},\"instance_upload_bytes\":{},\"camera_upload_bytes\":{},\"left_rgba\":{:?},\"right_rgba\":{:?},\"left_changed_pixels\":{},\"right_changed_pixels\":{}}}",
+            fixture.model.revision,
+            before.is_some(),
+            resources.draws,
+            resources.geometries,
+            resources.materials,
+            resources.textures,
+            resources.geometry_bytes,
+            resources.geometry_upload_bytes,
+            resources.texture_upload_bytes,
+            resources.material_upload_bytes,
+            view_stats.draw_calls,
+            view_stats.instances,
+            view_stats.triangles,
+            view_stats.instance_upload_bytes,
+            view_stats.camera_upload_bytes,
+            at(&rgba, 16, 32),
+            at(&rgba, 48, 32),
+            changed[0],
+            changed[1],
+        );
+        #[cfg(target_arch = "wasm32")]
+        wasm_bindgen_test::console_log!("{}", message);
+        #[cfg(not(target_arch = "wasm32"))]
+        eprintln!("{message}");
+        Observation {
+            projection,
+            rgba,
+            resources,
+            view: view_stats,
+            block_reads,
+            changed,
+        }
+    }
+
+    fn assert_pixels(observation: &Observation, expected: [[u8; 4]; 2]) {
+        near(at(&observation.rgba, 16, 32), expected[0]);
+        near(at(&observation.rgba, 48, 32), expected[1]);
+    }
+
+    fn assert_material_only(observation: &Observation, material_upload: u64) {
+        assert_eq!(
+            (
+                observation.resources.geometry_upload_bytes,
+                observation.resources.texture_upload_bytes,
+                observation.resources.material_upload_bytes
+            ),
+            (0, 0, material_upload)
+        );
+        assert_eq!(
+            observation.block_reads, 0,
+            "material bindings must reuse decoded geometry"
+        );
+    }
+
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+    async fn projected_three_state_bindings_isolate_pixels_and_share_geometry() {
+        let ctx = context().await;
+        let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut fixture = BindingFixture::new();
+        let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+        let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+        let output = target(&ctx);
+        let red = reference(fixture.red);
+        let green = reference(fixture.green);
+        let blue = reference(fixture.blue);
+        let phases = [
+            (
+                "model_default",
+                None,
+                None,
+                [Some(red), Some(red)],
+                [RED, RED],
+                64,
+            ),
+            (
+                "definition_override",
+                Some(Some(green)),
+                None,
+                [Some(green), Some(green)],
+                [GREEN, GREEN],
+                64,
+            ),
+            (
+                "instance_override",
+                Some(Some(green)),
+                Some(Some(blue)),
+                [Some(blue), Some(green)],
+                [BLUE, GREEN],
+                64,
+            ),
+            (
+                "instance_explicit_none",
+                Some(Some(green)),
+                Some(None),
+                [None, Some(green)],
+                [WHITE, GREEN],
+                64,
+            ),
+            (
+                "instance_inherit",
+                Some(Some(green)),
+                None,
+                [Some(green), Some(green)],
+                [GREEN, GREEN],
+                0,
+            ),
+            (
+                "definition_explicit_none",
+                Some(None),
+                None,
+                [None, None],
+                [WHITE, WHITE],
+                64,
+            ),
+            (
+                "definition_inherit",
+                None,
+                None,
+                [Some(red), Some(red)],
+                [RED, RED],
+                64,
+            ),
+        ];
+        let mut previous: Option<Observation> = None;
+        for (index, (phase, definition, instance, materials, colors, material_upload)) in
+            phases.into_iter().enumerate()
+        {
+            fixture.set_definition(definition);
+            fixture.set_instance(0, instance);
+            let current = observe(
+                phase,
+                &fixture,
+                &ctx,
+                &mut renderer,
+                &mut view,
+                &output,
+                previous.as_ref(),
+            )
+            .await;
+            assert_pixels(&current, colors);
+            assert_eq!(
+                [
+                    fixture.material(&current.projection, 0),
+                    fixture.material(&current.projection, 1)
+                ],
+                materials
+            );
+            if index == 0 {
+                assert!(current.resources.geometry_bytes > 0);
+                assert_eq!(
+                    current.resources.geometry_upload_bytes,
+                    current.resources.geometry_bytes
+                );
+                assert_eq!(current.resources.material_upload_bytes, material_upload);
+                assert_eq!(
+                    current.block_reads, 1,
+                    "both instances decode one shared geometry block"
+                );
+            } else {
+                assert_material_only(&current, material_upload);
+                let prior = previous.as_ref().unwrap();
+                assert_eq!(
+                    current
+                        .projection
+                        .draws
+                        .iter()
+                        .map(|draw| &draw.geometry)
+                        .collect::<Vec<_>>(),
+                    prior
+                        .projection
+                        .draws
+                        .iter()
+                        .map(|draw| &draw.geometry)
+                        .collect::<Vec<_>>()
+                );
+                assert_eq!(
+                    current
+                        .projection
+                        .draws
+                        .iter()
+                        .map(|draw| &draw.id)
+                        .collect::<Vec<_>>(),
+                    prior
+                        .projection
+                        .draws
+                        .iter()
+                        .map(|draw| &draw.id)
+                        .collect::<Vec<_>>()
+                );
+            }
+            let material_count = if materials[0] == materials[1] { 1 } else { 2 };
+            assert_eq!(current.resources.materials, material_count);
+            assert_eq!(current.view.draw_calls, material_count);
+            if (2..=4).contains(&index) {
+                assert!(
+                    current.changed[0] > 0,
+                    "the edited instance must change visible pixels"
+                );
+                assert_eq!(
+                    current.changed[1], 0,
+                    "every pixel in the other instance's half-frame must remain unchanged"
+                );
+            }
+            previous = Some(current);
+        }
+        validation(scope).await;
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn projected_three_state_bindings_isolate_pixels_and_share_geometry_native() {
+        pollster::block_on(projected_three_state_bindings_isolate_pixels_and_share_geometry());
+    }
+
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+    async fn exact_material_pin_and_slot_reorder_preserve_projected_identity_and_pixels() {
+        let ctx = context().await;
+        let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut fixture = BindingFixture::new();
+        fixture.set_definition(Some(Some(reference(fixture.green))));
+        fixture.set_instance(0, Some(Some(reference(fixture.blue))));
+        let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+        let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+        let output = target(&ctx);
+        let pinned = observe(
+            "pin_initial",
+            &fixture,
+            &ctx,
+            &mut renderer,
+            &mut view,
+            &output,
+            None,
+        )
+        .await;
+        assert_pixels(&pinned, [BLUE, GREEN]);
+        assert_eq!(pinned.resources.materials, 2);
+        assert_eq!(
+            pinned.resources.geometry_upload_bytes,
+            pinned.resources.geometry_bytes
+        );
+        assert_eq!(pinned.resources.material_upload_bytes, 128);
+        assert_eq!(pinned.block_reads, 1);
+
+        let yellow = fixture.advance_blue_head();
+        assert_ne!(yellow.revision, fixture.blue.revision);
+        let held = observe(
+            "pin_ignores_new_head",
+            &fixture,
+            &ctx,
+            &mut renderer,
+            &mut view,
+            &output,
+            Some(&pinned),
+        )
+        .await;
+        assert_eq!(held.projection, pinned.projection);
+        assert_eq!(held.rgba, pinned.rgba);
+        assert_material_only(&held, 0);
+
+        let floating = AssetRef {
+            asset: fixture.blue.asset,
+            revision: None,
+        };
+        fixture.set_definition(Some(Some(floating)));
+        let mixed = observe(
+            "pinned_and_floating_versions",
+            &fixture,
+            &ctx,
+            &mut renderer,
+            &mut view,
+            &output,
+            Some(&held),
+        )
+        .await;
+        assert_pixels(&mixed, [BLUE, YELLOW]);
+        assert_eq!(
+            fixture.material(&mixed.projection, 0),
+            Some(reference(fixture.blue))
+        );
+        assert_eq!(fixture.material(&mixed.projection, 1), Some(floating));
+        assert_eq!(
+            mixed.resources.materials, 2,
+            "two revisions of one Material Asset coexist"
+        );
+        assert_material_only(&mixed, 64);
+        assert_eq!(
+            mixed.changed[0], 0,
+            "the exact pin must keep all of its pixels"
+        );
+        assert!(mixed.changed[1] > 0);
+
+        let old_model = fixture.model;
+        let old_document = fixture.source.models[&old_model].clone();
+        fixture.reorder_model_slots();
+        assert_eq!(fixture.model.asset, old_model.asset);
+        assert_ne!(fixture.model.revision, old_model.revision);
+        assert_eq!(
+            fixture.source.models[&old_model], old_document,
+            "old immutable Model remains intact"
+        );
+        let reordered = observe(
+            "slot_reorder_new_model_revision",
+            &fixture,
+            &ctx,
+            &mut renderer,
+            &mut view,
+            &output,
+            Some(&mixed),
+        )
+        .await;
+        assert_eq!(reordered.rgba, mixed.rgba);
+        assert_eq!(reordered.changed, [0, 0]);
+        assert_eq!(
+            reordered
+                .projection
+                .draws
+                .iter()
+                .map(|draw| (&draw.id, draw.material, draw.world))
+                .collect::<Vec<_>>(),
+            mixed
+                .projection
+                .draws
+                .iter()
+                .map(|draw| (&draw.id, draw.material, draw.world))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            reordered.resources.geometry_bytes,
+            mixed.resources.geometry_bytes
+        );
+        assert_eq!(
+            reordered.resources.geometry_upload_bytes, reordered.resources.geometry_bytes,
+            "a new Model revision has a new geometry cache key; do not claim zero upload across versions"
+        );
+        assert_eq!(
+            (
+                reordered.resources.texture_upload_bytes,
+                reordered.resources.material_upload_bytes
+            ),
+            (0, 0)
+        );
+        assert_eq!(reordered.block_reads, 1);
+
+        fixture.set_instance(0, None);
+        let inherited = observe(
+            "reordered_instance_inherit",
+            &fixture,
+            &ctx,
+            &mut renderer,
+            &mut view,
+            &output,
+            Some(&reordered),
+        )
+        .await;
+        assert_pixels(&inherited, [YELLOW, YELLOW]);
+        assert_material_only(&inherited, 0);
+        assert_eq!(inherited.changed[1], 0);
+
+        fixture.set_definition(None);
+        let defaults = observe(
+            "reordered_model_default",
+            &fixture,
+            &ctx,
+            &mut renderer,
+            &mut view,
+            &output,
+            Some(&inherited),
+        )
+        .await;
+        assert_pixels(&defaults, [RED, RED]);
+        assert_eq!(
+            fixture.material(&defaults.projection, 0),
+            Some(reference(fixture.red))
+        );
+        assert_eq!(
+            fixture.material(&defaults.projection, 1),
+            Some(reference(fixture.red))
+        );
+        assert_material_only(&defaults, 64);
+        validation(scope).await;
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn exact_material_pin_and_slot_reorder_preserve_projected_identity_and_pixels_native() {
+        pollster::block_on(
+            exact_material_pin_and_slot_reorder_preserve_projected_identity_and_pixels(),
+        );
+    }
+}

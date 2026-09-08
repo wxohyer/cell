@@ -97,10 +97,10 @@
                 <Label class="ce-muted" text="拖动数值后松开提交；Enter 确认输入"/>
                 <Label class="ce-material-heading" text="材质绑定"/>
                 <Label class="ce-material-state" bind="scene.material-state"/>
-                <SizeBox height="230"><TabView id="scene-material-tabs" class="ce-material-tabs" tab-bar="hidden" selected-key="empty">
+                <SizeBox height="270" padding="0"><TabView id="scene-material-tabs" class="ce-material-tabs" tab-bar="hidden" selected-key="empty">
                   <Tab key="binding" title="材质槽"><VBox class="ce-material-content">
-                    <HBox class="ce-material-row"><SizeBox width="46"><Label class="ce-material-label" text="材质槽"/></SizeBox><Select id="scene-material-slot" class="ce-material-select" placeholder="选择材质槽" disabled="true" show-search="true"/></HBox>
-                    <HBox class="ce-material-row"><SizeBox width="46"><Label class="ce-material-label" text="材质"/></SizeBox><Select id="scene-material-select" class="ce-material-select" placeholder="选择材质" disabled="true" show-search="true"/></HBox>
+                    <VBox class="ce-material-row"><Label class="ce-material-label" text="材质槽"/><Select id="scene-material-slot" class="ce-material-select" placeholder="选择材质槽" disabled="true" show-search="true"/></VBox>
+                    <VBox class="ce-material-row"><Label class="ce-material-label" text="材质"/><Select id="scene-material-select" class="ce-material-select" placeholder="选择材质" disabled="true" show-search="true"/></VBox>
                     <Checkbox id="scene-material-pin" class="ce-material-pin" text="固定当前版本" disabled="true"/>
                     <Label class="ce-material-note" bind="scene.material-pin-status"/>
                     <Label class="ce-material-note" bind="scene.material-inherited"/>

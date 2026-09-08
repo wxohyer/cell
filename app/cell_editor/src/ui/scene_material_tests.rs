@@ -451,3 +451,320 @@ fn material_inspector_blocks_preview_busy_read_only_and_old_recovery_input() {
     submit(&mut fixture.app, action);
     assert_eq!(revision(&fixture.app), before);
 }
+
+const MATERIAL_INPUT_SIZE: Vec2 = Vec2::new(1440., 1000.);
+
+/// Keep the runtime-generated actions and target trace; never replace a frame's action queue.
+fn real_material_input(app: &mut CellEditor, input: &eui::UiInputFrame) -> (Vec<UiAction>, String) {
+    let frame = app.update(input, MATERIAL_INPUT_SIZE);
+    let actions = frame.actions.clone();
+    let trace = format!("{:?}", frame.ui_events);
+    app.process_frame(frame, MATERIAL_INPUT_SIZE);
+    (actions, trace)
+}
+
+fn material_select_id(app: &CellEditor) -> eui::WidgetId {
+    app.declarative
+        .output()
+        .id("scene-material-select")
+        .unwrap()
+}
+
+fn read_material_select<T>(app: &CellEditor, read: impl FnOnce(&eui::Select) -> T) -> T {
+    app.declarative
+        .runtime()
+        .scene()
+        .with_widget(material_select_id(app), |widget| {
+            read(widget.as_any().downcast_ref::<eui::Select>().unwrap())
+        })
+        .unwrap()
+}
+
+fn open_material_menu_with_pointer(app: &mut CellEditor) -> UiInputCollector {
+    // Let the actual Workbench, ScrollView and TabView establish their visible geometry.
+    real_material_input(app, &eui::UiInputFrame::default());
+    real_material_input(app, &eui::UiInputFrame::default());
+    let bounds = app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(material_select_id(app), |widget| widget.bounds())
+        .unwrap();
+    assert!(bounds.width() > 0. && bounds.height() > 0., "{bounds:?}");
+    let center = (bounds.min + bounds.max) * 0.5;
+    assert!(
+        center.x >= 0.
+            && center.x < MATERIAL_INPUT_SIZE.x
+            && center.y >= 0.
+            && center.y < MATERIAL_INPUT_SIZE.y,
+        "material field is outside the actual viewport: {bounds:?}"
+    );
+    let mut input = UiInputCollector::default();
+    input.pointer_moved(center);
+    input.primary_pressed();
+    let (actions, trace) = real_material_input(app, &input.next_frame_with_delta(None, 0.));
+    assert!(
+        actions
+            .iter()
+            .any(|action| action.source == material_select_id(app)
+                && action.kind == UiActionKind::Opened),
+        "pointer Down must open the visible material field; actions={actions:?}; events={trace}"
+    );
+    input.primary_released();
+    real_material_input(app, &input.next_frame_with_delta(None, 0.));
+    assert!(read_material_select(app, eui::Select::is_open));
+    input
+}
+
+fn assert_material_input_published(
+    fixture: &Fixture,
+    material: db::AssetId,
+    before: u64,
+    actions: &[UiAction],
+    trace: &str,
+) {
+    assert_eq!(
+        slots(&fixture.app, fixture.first)[0].value,
+        SceneMaterialValue::Material(AssetRef {
+            asset: material,
+            revision: None,
+        }),
+        "real input must publish the material selection; actions={actions:?}; events={trace}"
+    );
+    assert_eq!(revision(&fixture.app), before + 1);
+    assert!(
+        slots(&fixture.app, fixture.second)
+            .iter()
+            .all(|slot| slot.value == SceneMaterialValue::Inherit)
+    );
+    assert!(
+        fixture
+            .app
+            .project_controller
+            .scene_snapshot()
+            .unwrap()
+            .author_dirty
+    );
+}
+
+#[test]
+fn material_inspector_real_pointer_selects_popup_option_and_publishes_one_edit() {
+    let mut fixture = fixture("MaterialInspectorRealPointer");
+    enable(&mut fixture.app);
+    let material = fixture
+        .app
+        .project_controller
+        .scene_material_options()
+        .unwrap()[0]
+        .0;
+    let before = revision(&fixture.app);
+    let mut input = open_material_menu_with_pointer(&mut fixture.app);
+    let select_id = material_select_id(&fixture.app);
+    let (index, option_key, padding, row_height) = read_material_select(&fixture.app, |select| {
+        let (index, option) = select
+            .options()
+            .iter()
+            .enumerate()
+            .find(|(_, option)| option.value().ends_with(&material.to_string()))
+            .unwrap();
+        (
+            index,
+            option.value().to_owned(),
+            select.style().popup_padding,
+            select.style().option_height,
+        )
+    });
+    let popup = fixture
+        .app
+        .declarative
+        .runtime()
+        .scene()
+        .overlay_manager()
+        .entries()
+        .iter()
+        .find(|entry| entry.owner == select_id)
+        .expect("open Select must register an overlay")
+        .bounds;
+    let point = Vec2::new(
+        (popup.min.x + popup.max.x) * 0.5,
+        popup.min.y + padding.y + row_height * (index as f32 + 0.5),
+    );
+    assert!(
+        point.y < popup.max.y && point.y < MATERIAL_INPUT_SIZE.y,
+        "{popup:?}, {point:?}"
+    );
+    input.pointer_moved(point);
+    real_material_input(&mut fixture.app, &input.next_frame_with_delta(None, 0.));
+    input.primary_pressed();
+    real_material_input(&mut fixture.app, &input.next_frame_with_delta(None, 0.));
+    input.primary_released();
+    let (actions, trace) =
+        real_material_input(&mut fixture.app, &input.next_frame_with_delta(None, 0.));
+    assert!(actions.iter().any(|action| action.source == select_id
+        && action.kind == UiActionKind::SelectionChanged
+        && matches!(&action.value, UiActionValue::Selection { key: Some(UiSelectionKey::Text(key)), .. } if key == &option_key)),
+        "popup pointer Up must emit the clicked option; actions={actions:?}; events={trace}");
+    settle(&mut fixture.app, None);
+    assert_material_input_published(&fixture, material, before, &actions, &trace);
+    undo(&mut fixture.app);
+    assert_eq!(
+        slots(&fixture.app, fixture.first)[0].value,
+        SceneMaterialValue::Inherit
+    );
+}
+
+#[test]
+fn material_inspector_real_down_keys_and_enter_publish_highlighted_material() {
+    let mut fixture = fixture("MaterialInspectorRealKeyboard");
+    enable(&mut fixture.app);
+    let material = fixture
+        .app
+        .project_controller
+        .scene_material_options()
+        .unwrap()[0]
+        .0;
+    let before = revision(&fixture.app);
+    let mut input = open_material_menu_with_pointer(&mut fixture.app);
+    assert_eq!(
+        fixture.app.declarative.runtime().scene().focused_widget(),
+        Some(material_select_id(&fixture.app))
+    );
+    let material_index = read_material_select(&fixture.app, |select| {
+        assert_eq!(
+            select.selected(),
+            Some(0),
+            "fixture must start at inherited material"
+        );
+        select
+            .options()
+            .iter()
+            .position(|option| option.value().ends_with(&material.to_string()))
+            .unwrap()
+    });
+    assert_eq!(
+        material_index, 2,
+        "inherit, none, then first saved Material"
+    );
+    // Each physical key has its own frame, as in Down, Down, Return in the running app.
+    for _ in 0..material_index {
+        input.key_input(UiInputKey::ArrowDown, true, false);
+        real_material_input(&mut fixture.app, &input.next_frame_with_delta(None, 0.));
+        input.key_input(UiInputKey::ArrowDown, false, false);
+        real_material_input(&mut fixture.app, &input.next_frame_with_delta(None, 0.));
+        assert!(read_material_select(&fixture.app, eui::Select::is_open));
+        assert_eq!(
+            revision(&fixture.app),
+            before,
+            "navigation must not publish an edit"
+        );
+    }
+    input.key_input(UiInputKey::Enter, true, false);
+    let (actions, trace) =
+        real_material_input(&mut fixture.app, &input.next_frame_with_delta(None, 0.));
+    input.key_input(UiInputKey::Enter, false, false);
+    real_material_input(&mut fixture.app, &input.next_frame_with_delta(None, 0.));
+    settle(&mut fixture.app, None);
+    assert_material_input_published(&fixture, material, before, &actions, &trace);
+}
+
+#[test]
+fn material_inspector_rejects_invalidated_pointer_release_then_accepts_fresh_keyboard() {
+    let mut fixture = fixture("MaterialInspectorGestureEnds");
+    enable(&mut fixture.app);
+    let material = fixture
+        .app
+        .project_controller
+        .scene_material_options()
+        .unwrap()[0]
+        .0;
+    let before = revision(&fixture.app);
+    let mut input = open_material_menu_with_pointer(&mut fixture.app);
+    let select_id = material_select_id(&fixture.app);
+    let (index, padding, row_height) = read_material_select(&fixture.app, |select| {
+        (
+            select
+                .options()
+                .iter()
+                .position(|option| option.value().ends_with(&material.to_string()))
+                .unwrap(),
+            select.style().popup_padding,
+            select.style().option_height,
+        )
+    });
+    let popup = fixture
+        .app
+        .declarative
+        .runtime()
+        .scene()
+        .overlay_manager()
+        .entries()
+        .iter()
+        .find(|entry| entry.owner == select_id)
+        .unwrap()
+        .bounds;
+    input.pointer_moved(Vec2::new(
+        (popup.min.x + popup.max.x) * 0.5,
+        popup.min.y + padding.y + row_height * (index as f32 + 0.5),
+    ));
+    input.primary_pressed();
+    real_material_input(&mut fixture.app, &input.next_frame_with_delta(None, 0.));
+    // Change the author target while the option press is still held. A late Up must not
+    // acquire this new entity, but the user must subsequently be able to use the keyboard.
+    let selected = fixture
+        .app
+        .project_controller
+        .select_scene_entity(fixture.second);
+    fixture.app.apply_project_outcome(selected);
+    assert!(!read_material_select(&fixture.app, eui::Select::is_open));
+    input.primary_released();
+    real_material_input(&mut fixture.app, &input.next_frame_with_delta(None, 0.));
+    assert_eq!(
+        revision(&fixture.app),
+        before,
+        "the invalidated release must not publish"
+    );
+    assert!(
+        slots(&fixture.app, fixture.first)
+            .iter()
+            .chain(slots(&fixture.app, fixture.second).iter())
+            .all(|slot| slot.value == SceneMaterialValue::Inherit)
+    );
+    assert_eq!(
+        fixture.app.declarative.runtime().scene().focused_widget(),
+        Some(select_id)
+    );
+
+    // No fresh pointer press occurs from here. Space opens the still-focused control;
+    // independent physical Down/Return events must commit to the newly displayed entity.
+    input.key_input(UiInputKey::Space, true, false);
+    real_material_input(&mut fixture.app, &input.next_frame_with_delta(None, 0.));
+    input.key_input(UiInputKey::Space, false, false);
+    real_material_input(&mut fixture.app, &input.next_frame_with_delta(None, 0.));
+    assert!(read_material_select(&fixture.app, eui::Select::is_open));
+    for _ in 0..index {
+        input.key_input(UiInputKey::ArrowDown, true, false);
+        real_material_input(&mut fixture.app, &input.next_frame_with_delta(None, 0.));
+        input.key_input(UiInputKey::ArrowDown, false, false);
+        real_material_input(&mut fixture.app, &input.next_frame_with_delta(None, 0.));
+    }
+    input.key_input(UiInputKey::Enter, true, false);
+    let (actions, trace) =
+        real_material_input(&mut fixture.app, &input.next_frame_with_delta(None, 0.));
+    input.key_input(UiInputKey::Enter, false, false);
+    real_material_input(&mut fixture.app, &input.next_frame_with_delta(None, 0.));
+    settle(&mut fixture.app, None);
+    assert_eq!(
+        slots(&fixture.app, fixture.second)[0].value,
+        SceneMaterialValue::Material(AssetRef {
+            asset: material,
+            revision: None
+        }),
+        "fresh keyboard must not remain blocked after mouse release; actions={actions:?}; events={trace}"
+    );
+    assert_eq!(revision(&fixture.app), before + 1);
+    assert!(
+        slots(&fixture.app, fixture.first)
+            .iter()
+            .all(|slot| slot.value == SceneMaterialValue::Inherit)
+    );
+}

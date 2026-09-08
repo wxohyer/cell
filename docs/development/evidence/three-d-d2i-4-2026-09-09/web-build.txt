@@ -1,0 +1,21 @@
+    Blocking waiting for file lock on build directory
+   Compiling db v0.1.0 (/Volumes/App/Cell/db)
+   Compiling eui v0.1.0 (/Volumes/App/Cell/eui)
+   Compiling cell_3d v0.1.0 (/Volumes/App/Cell/three_d)
+   Compiling cell_project v0.1.0 (/Volumes/App/Cell/project)
+   Compiling eui_components v0.1.0 (/Volumes/App/Cell/eui_components)
+   Compiling render v0.1.0 (/Volumes/App/Cell/render)
+   Compiling cell_3d_tools v0.1.0 (/Volumes/App/Cell/three_d_tools)
+   Compiling editor v0.1.0 (/Volumes/App/Cell/editor)
+   Compiling eui_project v0.1.0 (/Volumes/App/Cell/eui_project)
+   Compiling ui_editor v0.1.0 (/Volumes/App/Cell/ui_editor)
+   Compiling scene_editor v0.1.0 (/Volumes/App/Cell/scene_editor)
+   Compiling eui_winit v0.1.0 (/Volumes/App/Cell/eui_winit)
+   Compiling cell_editor v0.1.0 (/Volumes/App/Cell/app/cell_editor)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2m 44s
+    Blocking waiting for file lock on build directory
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 6.72s
+   Compiling cell_editor v0.1.0 (/Volumes/App/Cell/app/cell_editor)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 30.16s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.34s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.31s

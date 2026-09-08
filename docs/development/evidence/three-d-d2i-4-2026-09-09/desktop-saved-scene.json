@@ -1,0 +1,129 @@
+{
+  "schema_version": 2,
+  "name": "Scene",
+  "roots": [
+    "sceneentity:01a0828a-cca9-73c1-a879-ac56b66b8d2f",
+    "sceneentity:01a0828a-cda1-7973-86bb-58bb20548a90"
+  ],
+  "entities": {
+    "sceneentity:01a0828a-cca9-73c1-a879-ac56b66b8d2f": {
+      "id": "sceneentity:01a0828a-cca9-73c1-a879-ac56b66b8d2f",
+      "name": "Cube Left",
+      "active": true,
+      "parent": null,
+      "children": [],
+      "components": [
+        "scenecomponent:01a0828a-cca9-73c1-a879-ac6f11dc2882",
+        "scenecomponent:01a0828a-cca9-73c1-a879-ac8e5a94326a"
+      ],
+      "prefab_source": {
+        "prefab": "asset:d2399f4f-f043-5ecb-9030-3e2dd181712a",
+        "instance": "prefabinstance:01a0828a-cca9-73c1-a879-ac7eddd2cedb",
+        "local_key": "root"
+      }
+    },
+    "sceneentity:01a0828a-cda1-7973-86bb-58bb20548a90": {
+      "id": "sceneentity:01a0828a-cda1-7973-86bb-58bb20548a90",
+      "name": "Cube Right",
+      "active": true,
+      "parent": null,
+      "children": [],
+      "components": [
+        "scenecomponent:01a0828a-cda1-7973-86bb-58cfa78f56d3",
+        "scenecomponent:01a0828a-cda1-7973-86bb-58eed6438db0"
+      ],
+      "prefab_source": {
+        "prefab": "asset:d2399f4f-f043-5ecb-9030-3e2dd181712a",
+        "instance": "prefabinstance:01a0828a-cda1-7973-86bb-58d2a9a706ef",
+        "local_key": "root"
+      }
+    }
+  },
+  "components": {
+    "scenecomponent:01a0828a-cca9-73c1-a879-ac6f11dc2882": {
+      "id": "scenecomponent:01a0828a-cca9-73c1-a879-ac6f11dc2882",
+      "entity": "sceneentity:01a0828a-cca9-73c1-a879-ac56b66b8d2f",
+      "kind": {
+        "component": "transform",
+        "translation": [
+          -1.7,
+          0.0,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    "scenecomponent:01a0828a-cca9-73c1-a879-ac8e5a94326a": {
+      "id": "scenecomponent:01a0828a-cca9-73c1-a879-ac8e5a94326a",
+      "entity": "sceneentity:01a0828a-cca9-73c1-a879-ac56b66b8d2f",
+      "kind": {
+        "component": "prefab_instance",
+        "prefab": "asset:d2399f4f-f043-5ecb-9030-3e2dd181712a",
+        "instance": "prefabinstance:01a0828a-cca9-73c1-a879-ac7eddd2cedb",
+        "local_to_entity": {
+          "root": "sceneentity:01a0828a-cca9-73c1-a879-ac56b66b8d2f"
+        },
+        "overrides": [],
+        "material_bindings": [
+          {
+            "prefab": "asset:d2399f4f-f043-5ecb-9030-3e2dd181712a",
+            "entity": "sceneentity:492e1b77-2a3e-57b3-8daf-0e7d97828992",
+            "component": "scenecomponent:412e2552-52a6-5b90-8dc7-d5af2e563e83",
+            "model": "asset:c96d412e-84f9-55b6-927e-99150a28e8b1",
+            "slot": "01a0828a-cadd-74e1-a411-759248fb938c",
+            "material": {
+              "asset": "asset:eb1fefb7-1c6c-53b4-b2b3-e8aa22f1616e",
+              "revision": "revision:263afd2a-658b-5978-a5e1-0ae52013b83d"
+            }
+          }
+        ]
+      }
+    },
+    "scenecomponent:01a0828a-cda1-7973-86bb-58cfa78f56d3": {
+      "id": "scenecomponent:01a0828a-cda1-7973-86bb-58cfa78f56d3",
+      "entity": "sceneentity:01a0828a-cda1-7973-86bb-58bb20548a90",
+      "kind": {
+        "component": "transform",
+        "translation": [
+          1.7,
+          0.0,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    },
+    "scenecomponent:01a0828a-cda1-7973-86bb-58eed6438db0": {
+      "id": "scenecomponent:01a0828a-cda1-7973-86bb-58eed6438db0",
+      "entity": "sceneentity:01a0828a-cda1-7973-86bb-58bb20548a90",
+      "kind": {
+        "component": "prefab_instance",
+        "prefab": "asset:d2399f4f-f043-5ecb-9030-3e2dd181712a",
+        "instance": "prefabinstance:01a0828a-cda1-7973-86bb-58d2a9a706ef",
+        "local_to_entity": {
+          "root": "sceneentity:01a0828a-cda1-7973-86bb-58bb20548a90"
+        },
+        "overrides": []
+      }
+    }
+  }
+}

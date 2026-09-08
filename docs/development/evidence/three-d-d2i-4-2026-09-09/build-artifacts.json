@@ -1,0 +1,30 @@
+{
+  "app/cell_editor/ui/cell_editor.eui.xml": {
+    "bytes": 11045,
+    "sha256": "e668d8a3481fee6afd21a1bb53b3610d3786de84905b375112172d0836474527",
+    "mtime_unix": 1788896935.2587485
+  },
+  "app/cell_editor/ui/cell_editor.eui.css": {
+    "bytes": 5828,
+    "sha256": "35f9b737964b156a2aec029ce86d37e245a4101c740741e61f4143b9031ba5d3",
+    "mtime_unix": 1788896935.2604492
+  },
+  "target/debug/cell_editor_desktop": {
+    "bytes": 105123688,
+    "sha256": "85dc0d882319977bea7eb435b0e8ed88cf536cb09115c366e405e545c382f092",
+    "mtime_unix": 1788897604.8765855,
+    "stage": "Final native binary including late-filled option navigation correction; running GUI window was built earlier."
+  },
+  "/private/tmp/cell-d2i-4-web-dist/cell_editor-e37a2ca16a86d776_bg.wasm": {
+    "bytes": 84896235,
+    "sha256": "5ef4d0703d97d2dd5f04e919200d271d8d347af8b439a9153ea2c74032b1d911",
+    "mtime_unix": 1788897333.9733746
+  },
+  "local_server": {
+    "address": "127.0.0.1:8114",
+    "pid": 55490,
+    "listening_verified": true,
+    "page_access": "blocked by browser policy verification"
+  },
+  "web_stage": "Trunk artifact includes final vertical form but precedes last empty-option keyboard fix; final source verified by wasm-check.txt."
+}

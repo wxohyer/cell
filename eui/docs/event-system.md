@@ -73,6 +73,8 @@ TextInput 在 Cancel 和失焦时终止拖选，下一次 Down 重新建立选�
 - `input::UiInputFrame` 把 Tab / Shift+Tab 转换为向前/向后的焦点导航，不把原始
   `WindowEvent` 暴露给 EUI 或应用控件。
 - 左右方向键和上下方向键均保留为语义 `UiKey`；纵向导航控件不需要访问 Winit key code。
+- 已展开且持有焦点的 Select 使用上下方向键、Home/End 移动高亮，跳过过滤掉和禁用的选项；
+  导航不改变值，Enter 才提交，连续按键在列表边界停止。
 - `FocusManager` 统一维护逻辑焦点、来源、`focus_visible`、导航请求和 FocusScope：指针
   点击可以建立文本编辑焦点，只有键盘顺序导航显示焦点视觉；Modal 打开时 Tab 在其
   子树循环，并自动选择 scope 内第一个可聚焦节点，关闭后在同一帧恢复此前的稳定焦点。

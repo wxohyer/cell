@@ -737,6 +737,12 @@ impl SceneUi {
         // in this frame can change selection. A blur action must not acquire a new owner.
         self.frame_position = self.presented_position;
         self.frame_material = self.presented_material.clone();
+        // Reject the whole release frame of an invalidated pointer gesture, including any
+        // queued action in it. Once that gesture has ended, fresh keyboard input is independent
+        // and must not require another pointer press to become editable.
+        if !self.pointer_down && !input.pointer_down() && !input.pointer_released() {
+            self.material_gesture_blocked = false;
+        }
         self.pointer_down = input.pointer_down();
         if input.pointer_pressed() {
             self.position_gesture_blocked = false;
@@ -958,8 +964,10 @@ fn selection_key(action: &UiAction) -> Option<&str> {
     }
 }
 
-fn short_id(id: impl std::fmt::Display) -> String {
-    id.to_string().chars().take(8).collect()
+fn short_id(id: impl cell_id::TypedCellId) -> String {
+    // Typed Display starts with a kind prefix; UUID suffixes also distinguish nearby versions.
+    let raw = id.as_raw().to_string();
+    raw[raw.len() - 8..].to_owned()
 }
 
 fn material_name(reference: Option<AssetRef>, options: &[MaterialOption]) -> String {
@@ -1002,5 +1010,22 @@ pub(crate) fn status(message: impl Into<String>) -> ProjectControllerOutcome {
     ProjectControllerOutcome {
         status: message.into(),
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::short_id;
+
+    #[test]
+    fn short_revision_labels_distinguish_adjacent_ids_with_the_same_prefix() {
+        let first: db::AssetRevisionId = "revision:01900000-0000-7000-8000-000000000001"
+            .parse()
+            .unwrap();
+        let second: db::AssetRevisionId = "revision:01900000-0000-7000-8000-000000000002"
+            .parse()
+            .unwrap();
+        assert_eq!(short_id(first), "00000001");
+        assert_eq!(short_id(second), "00000002");
     }
 }

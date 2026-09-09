@@ -1,0 +1,679 @@
+//! UI authoring owns transient selection only; all document changes use ProjectSession.
+use super::*;
+use cell_id::IdGeneratorExt;
+use cell_project::{ProjectAuthorDocumentRequest, ProjectRevision};
+use cell_semantics::{
+    SemanticActionRequest, SemanticName, SemanticPath, SemanticRef, SemanticValue,
+};
+use std::collections::BTreeMap;
+use ui_editor::{
+    UiNodeId,
+    layout_document::{LayoutBudget, LayoutDocument, StoredSlot},
+};
+
+#[derive(Clone, Debug)]
+pub struct UiAuthorSnapshot {
+    pub project: ProjectId,
+    pub asset: AssetId,
+    pub project_revision: ProjectRevision,
+    pub document_revision: u64,
+    pub document: Option<LayoutDocument>,
+    pub dirty: bool,
+    pub migration_required: bool,
+}
+#[derive(Default)]
+pub(super) struct UiControllerState {
+    pub asset: Option<AssetId>,
+    selected: Option<UiNodeId>,
+    selected_nodes: Vec<UiNodeId>,
+    snapshot: Option<Arc<UiAuthorSnapshot>>,
+    error: Option<String>,
+    generation: Arc<AtomicU64>,
+    pub(super) refresh_requested: bool,
+    pending: Option<UiRequestKey>,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct UiRequestKey {
+    project: ProjectId,
+    asset: AssetId,
+    generation: u64,
+}
+pub(super) enum UiTaskEvent {
+    Loaded {
+        key: UiRequestKey,
+        result: Result<Arc<UiAuthorSnapshot>, ProjectSessionPortError>,
+    },
+    Edited {
+        key: UiRequestKey,
+        label: String,
+        result: Result<cell_project::ProjectCommandResult, ProjectSessionPortError>,
+    },
+}
+fn name(value: &str) -> SemanticName {
+    SemanticName::new(value).expect("static UI semantic name")
+}
+fn failure(code: ProjectSessionErrorCode, message: impl Into<String>) -> ProjectSessionPortError {
+    ProjectSessionPortError::new(code, "UI author", message)
+}
+impl ProjectController {
+    pub fn ui_editor_active(&self) -> bool {
+        self.active_editor == EditorKind::Ui
+    }
+    pub fn active_ui_asset(&self) -> Option<AssetId> {
+        self.ui_editor_active()
+            .then_some(self.ui_author.asset)
+            .flatten()
+    }
+    pub fn ui_snapshot(&self) -> Option<&UiAuthorSnapshot> {
+        self.ui_author
+            .snapshot
+            .as_deref()
+            .filter(|s| Some(s.asset) == self.active_ui_asset())
+    }
+    pub fn ui_selected_node(&self) -> Option<UiNodeId> {
+        self.active_ui_asset().and(self.ui_author.selected)
+    }
+    pub fn ui_error(&self) -> Option<&str> {
+        self.ui_author.error.as_deref()
+    }
+    pub fn ui_status(&self) -> String {
+        if let Some(error) = self.ui_error() {
+            return error.into();
+        }
+        match self.ui_snapshot() {
+            Some(s) if s.migration_required => "旧版 UI：请明确迁移到容器布局后编辑".into(),
+            Some(s) => format!(
+                "UI · Revision {}{}",
+                s.project_revision.value(),
+                if s.dirty {
+                    " · 未保存"
+                } else {
+                    " · 已保存"
+                }
+            ),
+            None => "请从 Project 打开 UI 资源".into(),
+        }
+    }
+    fn current_ui_snapshot(&self) -> Result<&UiAuthorSnapshot, ProjectControllerOutcome> {
+        if self.ui_author.error.is_some() {
+            return Err(scene_controller_error(
+                ProjectSessionErrorCode::RevisionConflict,
+                self.ui_status(),
+            ));
+        }
+        let s = self.ui_snapshot().ok_or_else(|| {
+            scene_controller_error(ProjectSessionErrorCode::NotFound, "UI 快照尚未加载")
+        })?;
+        let session = self.session.as_ref().ok_or_else(|| {
+            scene_controller_error(ProjectSessionErrorCode::InvalidTarget, "未打开项目")
+        })?;
+        let current = session
+            .current_explorer_snapshot()
+            .map_err(scene_port_outcome)?;
+        if s.project != session.manifest().project_id
+            || current.project_id != s.project
+            || current.generation != s.project_revision.value()
+        {
+            return Err(scene_controller_error(
+                ProjectSessionErrorCode::RevisionConflict,
+                "UI 快照已过期，请刷新",
+            ));
+        }
+        Ok(s)
+    }
+    pub fn ui_clear_selection(&mut self) -> ProjectControllerOutcome {
+        self.ui_author.selected = None;
+        self.ui_author.selected_nodes.clear();
+        outcome("已清除 UI 选择")
+    }
+    pub fn ui_select_node(&mut self, node: UiNodeId) -> ProjectControllerOutcome {
+        let snapshot = match self.current_ui_snapshot() {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        if !snapshot
+            .document
+            .as_ref()
+            .is_some_and(|d| d.nodes.contains_key(&node))
+        {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "UI 节点不属于当前文档",
+            );
+        }
+        self.ui_author.selected = Some(node);
+        self.ui_author.selected_nodes = vec![node];
+        outcome("已选择 UI 节点")
+    }
+    pub fn ui_selected_nodes(&self) -> &[UiNodeId] {
+        if self.active_ui_asset().is_some() {
+            &self.ui_author.selected_nodes
+        } else {
+            &[]
+        }
+    }
+    pub fn ui_select_nodes(
+        &mut self,
+        primary: Option<UiNodeId>,
+        mut nodes: Vec<UiNodeId>,
+    ) -> ProjectControllerOutcome {
+        let snapshot = match self.current_ui_snapshot() {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        nodes.sort();
+        nodes.dedup();
+        if primary.is_some_and(|id| !nodes.contains(&id))
+            || primary.is_none() != nodes.is_empty()
+            || !snapshot
+                .document
+                .as_ref()
+                .is_some_and(|doc| nodes.iter().all(|id| doc.nodes.contains_key(id)))
+        {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "UI 选择与当前文档不一致",
+            );
+        }
+        self.ui_author.selected = primary;
+        self.ui_author.selected_nodes = nodes;
+        outcome("已更新 UI 选择")
+    }
+    fn ui_node_reference(&self, node: UiNodeId) -> Option<SemanticValue> {
+        Some(SemanticValue::Reference(Box::new(
+            SemanticRef::document_path(
+                name("ui.widget"),
+                self.active_ui_asset()?.into_raw(),
+                SemanticPath::new(format!("ui/widget/{node}")).ok()?,
+            ),
+        )))
+    }
+    pub fn ui_set_layouts(
+        &mut self,
+        edits: Vec<(UiNodeId, StoredSlot)>,
+    ) -> ProjectControllerOutcome {
+        let Some(target) = edits.first().map(|edit| edit.0) else {
+            return scene_controller_error(ProjectSessionErrorCode::InvalidRequest, "布局编辑为空");
+        };
+        let mut values = Vec::new();
+        for (node, slot) in edits {
+            let Some(reference) = self.ui_node_reference(node) else {
+                return scene_controller_error(
+                    ProjectSessionErrorCode::InvalidTarget,
+                    "未打开 UI 资源",
+                );
+            };
+            let slot = match ui_editor::UiProjectAdapter::slot_value(&slot) {
+                Ok(v) => v,
+                Err(e) => {
+                    return scene_controller_error(
+                        ProjectSessionErrorCode::InvalidRequest,
+                        e.to_string(),
+                    );
+                }
+            };
+            values.push(SemanticValue::Object(BTreeMap::from([
+                (name("ui.node"), reference),
+                (name("ui.slot"), slot),
+            ])));
+        }
+        self.ui_action(
+            "ui.layout_set",
+            Some(target),
+            BTreeMap::from([(name("ui.edits"), SemanticValue::List(values))]),
+        )
+    }
+    pub fn ui_delete_nodes(&mut self, nodes: Vec<UiNodeId>) -> ProjectControllerOutcome {
+        let Some(target) = nodes.first().copied() else {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "请先选择 UI 节点",
+            );
+        };
+        let values = nodes
+            .into_iter()
+            .filter_map(|node| self.ui_node_reference(node))
+            .collect();
+        self.ui_action(
+            "ui.widget_delete",
+            Some(target),
+            BTreeMap::from([(name("ui.nodes"), SemanticValue::List(values))]),
+        )
+    }
+    pub fn ui_create_widget(
+        &mut self,
+        tag: &str,
+        parent: Option<UiNodeId>,
+    ) -> ProjectControllerOutcome {
+        let kind = match tag {
+            "AnchorPanel" => "anchor_panel",
+            "OverlayPanel" => "overlay_panel",
+            "Canvas" => "canvas",
+            "Panel" => "panel",
+            "VBox" => "vbox",
+            "HBox" => "hbox",
+            "Label" => "label",
+            "Button" => "button",
+            "TextInput" => "text_input",
+            "Slider" => "slider",
+            v => v,
+        };
+        self.ui_action(
+            "ui.widget_create",
+            parent,
+            BTreeMap::from([(name("ui.widget_kind"), SemanticValue::Text(kind.into()))]),
+        )
+    }
+    pub fn ui_delete_selected(&mut self) -> ProjectControllerOutcome {
+        self.ui_delete_nodes(self.ui_selected_nodes().to_vec())
+    }
+
+    pub fn ui_set_layout(&mut self, slot: StoredSlot) -> ProjectControllerOutcome {
+        let Some(node) = self.ui_selected_node() else {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "请先选择 UI 节点",
+            );
+        };
+        let value = match ui_editor::UiProjectAdapter::slot_value(&slot) {
+            Ok(value) => value,
+            Err(e) => {
+                return scene_controller_error(
+                    ProjectSessionErrorCode::InvalidRequest,
+                    e.to_string(),
+                );
+            }
+        };
+        self.ui_action(
+            "ui.layout_set",
+            Some(node),
+            BTreeMap::from([(name("ui.slot"), value)]),
+        )
+    }
+    pub fn ui_set_property(
+        &mut self,
+        property: &str,
+        value: SemanticValue,
+    ) -> ProjectControllerOutcome {
+        let Some(node) = self.ui_selected_node() else {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "请先选择 UI 节点",
+            );
+        };
+        self.ui_action(
+            "ui.property_set",
+            Some(node),
+            BTreeMap::from([
+                (
+                    name("ui.property_name"),
+                    SemanticValue::Text(property.into()),
+                ),
+                (name("ui.property_value"), value),
+            ]),
+        )
+    }
+    fn ui_action(
+        &mut self,
+        operation: &str,
+        node: Option<UiNodeId>,
+        arguments: BTreeMap<SemanticName, SemanticValue>,
+    ) -> ProjectControllerOutcome {
+        if self.has_pending_operation() {
+            return scene_controller_error(
+                ProjectSessionErrorCode::Busy,
+                "项目操作正在进行，请稍候",
+            );
+        }
+        let s = match self.current_ui_snapshot() {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        let Some(d) = &s.document else {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidRequest,
+                "请先显式迁移旧版 UI",
+            );
+        };
+        let node = node.unwrap_or(d.root);
+        if !d.nodes.contains_key(&node) {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "UI 节点不属于当前资源",
+            );
+        }
+        let command = ProjectCommand::ApplySemanticAction {
+            asset: s.asset,
+            request: SemanticActionRequest {
+                request_id: cell_id::SystemIdGenerator.generate(),
+                target: SemanticRef::document_path(
+                    name("ui.widget"),
+                    s.asset.into_raw(),
+                    SemanticPath::new(format!("ui/widget/{node}")).expect("UI path"),
+                ),
+                operation: name(operation),
+                arguments,
+                expected_revision: Some(s.document_revision),
+                dry_run: false,
+            },
+        };
+        self.execute_ui_command(command, "编辑 UI")
+    }
+    pub fn ui_save(&mut self) -> ProjectControllerOutcome {
+        let s = match self.current_ui_snapshot() {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        if s.migration_required {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidRequest,
+                "请先显式迁移旧版 UI",
+            );
+        }
+        if !s.dirty {
+            return outcome("UI 已保存");
+        }
+        self.execute_ui_command(
+            ProjectCommand::CommitWorkingCopy {
+                asset: s.asset,
+                message: "Save UI layout".into(),
+            },
+            "保存 UI",
+        )
+    }
+    pub fn ui_migrate_layout(&mut self) -> ProjectControllerOutcome {
+        let s = match self.current_ui_snapshot() {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        if !s.migration_required {
+            return outcome("UI 已使用容器布局");
+        }
+        self.execute_ui_command(
+            ProjectCommand::MigrateDomains {
+                assets: vec![s.asset],
+            },
+            "迁移 UI 容器布局",
+        )
+    }
+    fn execute_ui_command(
+        &mut self,
+        command: ProjectCommand,
+        label: &str,
+    ) -> ProjectControllerOutcome {
+        if self.has_pending_operation() {
+            return scene_controller_error(
+                ProjectSessionErrorCode::Busy,
+                "项目操作正在进行，请稍候",
+            );
+        }
+        if !self.can_modify_project() {
+            return scene_controller_error(ProjectSessionErrorCode::ReadOnly, "项目不可写");
+        }
+        let revision = match self.current_ui_snapshot() {
+            Ok(s) => s.project_revision,
+            Err(e) => return e,
+        };
+        let key = self.ui_request_key().expect("validated UI target");
+        let generation = self.ui_author.generation.clone();
+        let session = self.session.as_ref().unwrap().clone();
+        let label = label.to_owned();
+        self.ui_author.pending = Some(key);
+        self.ui_author.error = Some(format!("{label}…"));
+        let result = self.dispatch_task(
+            move || async move {
+                let result = async {
+                    let check = || {
+                        if generation.load(Ordering::Acquire) == key.generation {
+                            Ok(())
+                        } else {
+                            Err(failure(
+                                ProjectSessionErrorCode::Cancelled,
+                                "UI 资源已切换，取消未发布操作",
+                            ))
+                        }
+                    };
+                    check()?;
+                    // Domain migrations have a dedicated backup/archive protocol behind
+                    // execute_command; the port does not expose a prepared migration token.
+                    if matches!(command, ProjectCommand::MigrateDomains { .. }) {
+                        let current = session.current_explorer_snapshot()?;
+                        if current.project_id != key.project
+                            || current.generation != revision.value()
+                        {
+                            return Err(failure(
+                                ProjectSessionErrorCode::RevisionConflict,
+                                "UI 迁移输入已过期",
+                            ));
+                        }
+                        check()?;
+                        return session.execute_command(command, label.clone()).await;
+                    }
+                    let prepared = session
+                        .prepare_command(command, label.clone(), revision)
+                        .await?;
+                    check()?;
+                    session.apply_prepared(prepared).await
+                }
+                .await;
+                ProjectTaskEvent::Ui(UiTaskEvent::Edited { key, label, result })
+            },
+            "正在更新 UI…".into(),
+        );
+        if result.error_code.is_some() {
+            self.ui_author.pending = None;
+            self.ui_author.error = Some(result.status.clone());
+        }
+        result
+    }
+    fn ui_request_key(&self) -> Option<UiRequestKey> {
+        Some(UiRequestKey {
+            project: self.session.as_ref()?.manifest().project_id,
+            asset: self.active_ui_asset()?,
+            generation: self.ui_author.generation.load(Ordering::Acquire),
+        })
+    }
+    pub(super) fn reset_ui_state(&mut self) {
+        self.ui_author.generation.fetch_add(1, Ordering::AcqRel);
+        self.ui_author = UiControllerState {
+            generation: self.ui_author.generation.clone(),
+            ..Default::default()
+        };
+    }
+    pub(super) fn invalidate_ui_snapshot(&mut self) {
+        self.ui_author.generation.fetch_add(1, Ordering::AcqRel);
+        self.ui_author.refresh_requested =
+            self.active_ui_asset().is_some() && self.session.is_some();
+        self.ui_author.error = self
+            .ui_author
+            .refresh_requested
+            .then(|| "正在读取 UI…".into());
+    }
+    pub fn ui_refresh(&mut self) -> ProjectControllerOutcome {
+        self.invalidate_ui_snapshot();
+        self.start_ui_refresh()
+            .unwrap_or_else(|| outcome(self.ui_status()))
+    }
+    pub(super) fn start_ui_refresh(&mut self) -> Option<ProjectControllerOutcome> {
+        if !self.ui_author.refresh_requested || self.tasks.is_pending() {
+            return None;
+        }
+        self.ui_author.refresh_requested = false;
+        let key = self.ui_request_key()?;
+        let session = self.session.as_ref()?.clone();
+        let current = match session.current_explorer_snapshot() {
+            Ok(s) => s,
+            Err(e) => {
+                self.ui_author.error = Some(e.to_string());
+                return Some(scene_port_outcome(e));
+            }
+        };
+        if current.project_id != key.project
+            || !current.entries.iter().any(|e| {
+                e.key == (ProjectEntryRef::Asset { id: key.asset })
+                    && e.kind
+                        == (ProjectEntryKind::Asset {
+                            asset_kind: AssetKind::Custom("ui".into()),
+                        })
+            })
+        {
+            self.ui_author.snapshot = None;
+            self.ui_author.asset = None;
+            self.ui_author.selected = None;
+            self.ui_author.error = Some("打开的 UI 资源已不存在".into());
+            return Some(scene_controller_error(
+                ProjectSessionErrorCode::NotFound,
+                "打开的 UI 资源已不存在",
+            ));
+        }
+        self.ui_author.pending = Some(key);
+        let result = self.dispatch_task(
+            move || async move {
+                let result = async {
+                    let revision = ProjectRevision::new(current.generation);
+                    let author = session
+                        .read_author_document(
+                            ProjectAuthorDocumentRequest {
+                                project: key.project,
+                                asset: key.asset,
+                                expected_project_revision: revision,
+                                max_bytes: LayoutBudget::default().max_bytes as u64,
+                            },
+                            OperationContext::default(),
+                        )
+                        .await?;
+                    if author.project != key.project
+                        || author.asset != key.asset
+                        || author.project_revision != revision
+                        || author.document.domain != "cell.ui"
+                    {
+                        return Err(failure(
+                            ProjectSessionErrorCode::InvalidTarget,
+                            "UI 快照身份不一致",
+                        ));
+                    }
+                    let adapter = ui_editor::UiProjectAdapter::new();
+                    let schema: serde_json::Value = serde_json::from_slice(&author.document.bytes)
+                        .map_err(|e| {
+                            failure(ProjectSessionErrorCode::InvalidRequest, e.to_string())
+                        })?;
+                    let legacy = schema["schema_version"].as_u64() == Some(2);
+                    let document = if legacy {
+                        adapter.decode(&author.document.bytes).map_err(|e| {
+                            failure(ProjectSessionErrorCode::InvalidRequest, e.to_string())
+                        })?;
+                        None
+                    } else {
+                        Some(adapter.decode_layout(&author.document.bytes).map_err(|e| {
+                            failure(ProjectSessionErrorCode::InvalidRequest, e.to_string())
+                        })?)
+                    };
+                    Ok(Arc::new(UiAuthorSnapshot {
+                        project: key.project,
+                        asset: key.asset,
+                        project_revision: revision,
+                        document_revision: author.document.revision,
+                        document,
+                        dirty: author.document.dirty,
+                        migration_required: legacy,
+                    }))
+                }
+                .await;
+                ProjectTaskEvent::Ui(UiTaskEvent::Loaded { key, result })
+            },
+            "正在读取 UI…".into(),
+        );
+        if result.error_code.is_some() {
+            self.ui_author.pending = None;
+            self.ui_author.error = Some(result.status.clone());
+        }
+        Some(result)
+    }
+    pub(super) fn apply_ui_event(&mut self, event: UiTaskEvent) -> ProjectControllerOutcome {
+        match event {
+            UiTaskEvent::Loaded { key, result } => {
+                if self.ui_author.pending == Some(key) {
+                    self.ui_author.pending = None;
+                }
+                if self.ui_request_key() != Some(key) {
+                    return outcome(self.ui_status());
+                }
+                match result {
+                    Ok(s) => {
+                        let current =
+                            match self.session.as_ref().unwrap().current_explorer_snapshot() {
+                                Ok(v) => v,
+                                Err(e) => {
+                                    self.ui_author.error = Some(e.to_string());
+                                    return scene_port_outcome(e);
+                                }
+                            };
+                        if s.project != key.project
+                            || s.asset != key.asset
+                            || current.project_id != key.project
+                            || current.generation != s.project_revision.value()
+                        {
+                            self.invalidate_ui_snapshot();
+                            return outcome("UI 版本已变化，正在重新读取…");
+                        }
+                        if self.ui_author.selected.is_some_and(|id| {
+                            !s.document
+                                .as_ref()
+                                .is_some_and(|d| d.nodes.contains_key(&id))
+                        }) {
+                            self.ui_author.selected = None;
+                        }
+                        self.ui_author.selected_nodes.retain(|id| {
+                            s.document
+                                .as_ref()
+                                .is_some_and(|d| d.nodes.contains_key(id))
+                        });
+                        if self.ui_author.selected.is_none() {
+                            self.ui_author.selected =
+                                self.ui_author.selected_nodes.first().copied();
+                        }
+                        self.ui_author.snapshot = Some(s);
+                        self.ui_author.error = None;
+                        outcome(self.ui_status())
+                    }
+                    Err(e) => {
+                        self.ui_author.error = Some(e.to_string());
+                        scene_port_outcome(e)
+                    }
+                }
+            }
+            UiTaskEvent::Edited { key, label, result } => {
+                if self.ui_author.pending == Some(key) {
+                    self.ui_author.pending = None;
+                }
+                let current = self.ui_request_key() == Some(key);
+                match result {
+                    Ok(result)
+                        if self
+                            .session
+                            .as_ref()
+                            .is_some_and(|s| s.manifest().project_id == key.project) =>
+                    {
+                        self.apply_task_event(ProjectTaskEvent::CommandCompleted {
+                            result,
+                            label,
+                            effects: CommandCompletionEffects::default(),
+                        })
+                    }
+                    Ok(_) => outcome("原项目 UI 操作已完成"),
+                    Err(e) if current => {
+                        self.invalidate_ui_snapshot();
+                        self.ui_author.error = Some(e.to_string());
+                        scene_port_outcome(e)
+                    }
+                    Err(_) => outcome(self.ui_status()),
+                }
+            }
+        }
+    }
+    pub(super) fn ui_task_failed(&mut self) {
+        if self.ui_author.pending.take().is_some() {
+            self.invalidate_ui_snapshot();
+        }
+    }
+}

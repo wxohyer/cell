@@ -11,6 +11,8 @@ mod scene_file_picker;
 mod scene_preview;
 mod scene_ui;
 mod ui;
+mod ui_author_preview;
+mod ui_author_view;
 
 use eui_winit::{PlatformCapabilities, WindowSpec, run_app};
 pub use ui::CellEditor;

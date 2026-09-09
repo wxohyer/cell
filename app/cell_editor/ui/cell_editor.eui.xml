@@ -42,6 +42,7 @@
         <SideBarHost id="primary-side-bar" selected-key="editor-structure">
           <SideBarPage key="editor-structure" title="编辑器结构" icon-ref="cell/editor/hierarchy">
             <TabView id="scene-structure-tabs" tab-bar="hidden" selected-key="scene" class="ce-scene-tabs">
+              <Tab key="ui" title="UI 层级"><UiAuthorHierarchy id="ui-author-hierarchy"/></Tab>
               <Tab key="scene" title="场景层级"><TreeView id="scene-hierarchy"/></Tab>
               <Tab key="other" title="编辑器结构"><Frame class="ce-side-page"><VBox class="ce-side-content">
                 <Label class="ce-primary-structure-title" text="当前编辑器"/>
@@ -57,8 +58,8 @@
             <Top size="66" min-size="0"><VBox class="ce-editor-workspace">
               <Label class="ce-editor-caption" bind="editor.workspace-caption"/>
               <HBox class="ce-editor-toolbar">
-                <Button class="ce-editor-action" text="Blueprint" on-click="editor-blueprint"/>
-                <Button class="ce-editor-action" text="UI" on-click="editor-ui"/>
+                <Button id="editor-blueprint-button" class="ce-editor-action" text="Blueprint" on-click="editor-blueprint"/>
+                <Button id="editor-ui-button" class="ce-editor-action" text="UI" on-click="editor-ui"/>
                 <Button id="editor-scene-button" class="ce-editor-action primary" text="Scene" on-click="editor-scene"/>
               </HBox>
             </VBox></Top>
@@ -74,7 +75,21 @@
                   <Button id="scene-save-button" class="ce-scene-action" text="保存场景" on-click="scene-save"/>
                 </WrapBox></Top>
                 <Bottom size="38" min-size="0"><Label class="ce-scene-status" bind="scene.status"/></Bottom>
-                <Center><ImageViewport id="scene-viewport" alt="三维场景：左键旋转、右键平移、滚轮缩放"/></Center>
+                <Center><ViewportTools id="scene-viewport-tools">
+                  <Content><ImageViewport id="scene-viewport" alt="三维场景：左键旋转、右键平移、滚轮缩放"/></Content>
+                  <Tools><HBox padding="6" spacing="4">
+                    <Button class="ce-scene-action" text="适应场景" on-click="scene-fit"/>
+                    <Button class="ce-scene-action" text="重置位置" on-click="scene-tools-reset"/>
+                  </HBox></Tools>
+                </ViewportTools></Center>
+              </DockPanel></Tab>
+              <Tab key="ui" title="UI 编辑器"><DockPanel>
+                <Top size="46"><HBox padding="6" spacing="6"><Label bind="ui.author-status"/>
+                  <Button id="ui-author-save" text="保存" on-click="ui-author-save"/>
+                  <Button id="ui-author-refresh" text="刷新" on-click="ui-author-refresh"/>
+                  <Button id="ui-author-migrate" text="迁移旧布局" on-click="ui-author-migrate"/>
+                </HBox></Top>
+                <Center><UiAuthorCanvas id="ui-author-canvas"/></Center>
               </DockPanel></Tab>
               <Tab key="other" title="编辑器"><Label class="ce-editor-status" bind="editor.active-status"/></Tab>
             </TabView></Center>
@@ -85,6 +100,7 @@
         <SideBarHost id="secondary-side-bar" selected-key="properties">
           <SideBarPage key="properties" title="属性" icon-ref="cell/editor/properties">
             <TabView id="scene-properties-tabs" tab-bar="hidden" selected-key="other" class="ce-scene-tabs">
+              <Tab key="ui" title="UI 属性"><UiAuthorInspector id="ui-author-inspector"/></Tab>
               <Tab key="other" title="资源属性"><Frame class="ce-side-page"><VBox class="ce-side-content">
                 <Label class="ce-muted" bind="editor.properties-empty"/>
               </VBox></Frame></Tab>

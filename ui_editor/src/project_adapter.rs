@@ -14,14 +14,28 @@ use serde::{Deserialize, Serialize};
 
 use crate::{EditorDocument, NodeId, UiNode, WidgetKind};
 
+#[path = "layout_adapter.rs"]
+mod layout_adapter;
+#[path = "layout_migration.rs"]
+mod layout_migration;
+
 const UI_DOCUMENT_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Default)]
-pub struct UiProjectAdapter;
+pub struct UiProjectAdapter {
+    create_layout: bool,
+}
 
 impl UiProjectAdapter {
     pub fn new() -> Self {
-        Self
+        Self::default()
+    }
+
+    /// Opt in for hosts that can edit schema-3 documents. Existing codecs stay unchanged.
+    pub fn layout_authoring() -> Self {
+        Self {
+            create_layout: true,
+        }
     }
 
     pub fn initial_root(asset: AssetId) -> NodeId {
@@ -55,6 +69,9 @@ impl UiProjectAdapter {
     }
 
     pub fn decode(&self, bytes: &[u8]) -> Result<EditorDocument, ProjectCommandError> {
+        if bytes.len() > crate::layout_document::LayoutBudget::default().max_bytes {
+            return Err(adapter_failure("legacy UI document byte budget exceeded"));
+        }
         let stored: StoredUiDocument = serde_json::from_slice(bytes).map_err(adapter_error)?;
         if stored.schema_version != UI_DOCUMENT_SCHEMA_VERSION {
             return Err(adapter_failure(format!(
@@ -63,6 +80,9 @@ impl UiProjectAdapter {
             )));
         }
         let count = stored.nodes.len();
+        if count > crate::layout_document::LayoutBudget::default().max_nodes {
+            return Err(adapter_failure("legacy UI node budget exceeded"));
+        }
         let nodes = stored
             .nodes
             .into_iter()
@@ -119,7 +139,13 @@ impl UiProjectAdapter {
 
 impl ProjectDomainAdapter for UiProjectAdapter {
     fn operation_schema(&self) -> Result<cell_project::ProjectDomainSchema, ProjectCommandError> {
-        Ok(crate::discovery::schema())
+        let mut schema = crate::discovery::schema();
+        if !self.create_layout {
+            schema
+                .operations
+                .retain(|op| op.action.operation.as_str() != "ui.layout_set");
+        }
+        Ok(schema)
     }
     fn query_snapshot(
         &self,
@@ -127,6 +153,9 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         bytes: &[u8],
         revision: u64,
     ) -> Result<SemanticSnapshot, ProjectCommandError> {
+        if layout_adapter::is_layout(bytes)? {
+            return layout_adapter::snapshot(asset, revision, &self.decode_layout(bytes)?);
+        }
         let document = self.decode(bytes)?;
         let mut snapshot = self.snapshot(asset, revision, &document);
         for node in &mut snapshot.nodes {
@@ -139,6 +168,7 @@ impl ProjectDomainAdapter for UiProjectAdapter {
                         id != document.root
                     }
                     "ui.widget_create" => document.nodes[&id].kind.is_container(),
+                    "ui.layout_set" => false,
                     _ => true,
                 })
                 .map(|op| op.action)
@@ -160,6 +190,9 @@ impl ProjectDomainAdapter for UiProjectAdapter {
     }
 
     fn create_document(&self, asset: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
+        if self.create_layout {
+            return self.create_layout_document(asset);
+        }
         let root = Self::initial_root(asset);
         self.encode(&EditorDocument::empty_with_root("UI Document", root))
     }
@@ -172,6 +205,18 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         request: &SemanticActionRequest,
     ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
         cell_project::validate_domain_request(&crate::discovery::schema(), request)?;
+        if layout_adapter::is_layout(bytes)? {
+            return layout_adapter::apply(self, asset, bytes, revision, request);
+        }
+        if request.arguments.contains_key(&name("ui.slot"))
+            || request.arguments.contains_key(&name("ui.layout_policy"))
+            || request.arguments.contains_key(&name("ui.nodes"))
+            || request.arguments.contains_key(&name("ui.edits"))
+        {
+            return Err(invalid(
+                "typed layout arguments require explicit schema-3 migration",
+            ));
+        }
         if request
             .expected_revision
             .is_some_and(|value| value != revision)
@@ -222,6 +267,9 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         bytes: &[u8],
         _assets: &BTreeMap<AssetId, AssetId>,
     ) -> Result<Vec<u8>, ProjectCommandError> {
+        if layout_adapter::is_layout(bytes)? {
+            return layout_adapter::duplicate(self, destination, bytes);
+        }
         let document = self.decode(bytes)?;
         let ids = cell_id::NamespacedIdGenerator::new(*destination.as_raw());
         let mapping: BTreeMap<NodeId, NodeId> = document
@@ -252,8 +300,15 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         asset: AssetId,
         bytes: &[u8],
     ) -> Result<Option<cell_project::ProjectDomainMigration>, ProjectCommandError> {
+        if layout_adapter::is_layout(bytes)? {
+            self.decode_layout(bytes)?;
+            return Ok(None);
+        }
         let mut value: serde_json::Value = serde_json::from_slice(bytes).map_err(adapter_error)?;
         if value["schema_version"].as_u64() == Some(2) {
+            if self.create_layout {
+                return layout_migration::migrate(self, asset, bytes).map(Some);
+            }
             self.decode(bytes)?;
             return Ok(None);
         }
@@ -313,10 +368,16 @@ impl ProjectDomainAdapter for UiProjectAdapter {
     }
 
     fn validate_document(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
+        if layout_adapter::is_layout(bytes)? {
+            return self.decode_layout(bytes).map(|_| ());
+        }
         self.decode(bytes).map(|_| ())
     }
 
     fn validate_commit(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
+        if layout_adapter::is_layout(bytes)? {
+            return self.decode_layout(bytes).map(|_| ());
+        }
         let document = self.decode(bytes)?;
         eui::UiDocument::parse(&document.to_xml()).map_err(adapter_error)?;
         eui::StyleSheet::parse(&document.stylesheet).map_err(adapter_error)?;
@@ -493,8 +554,11 @@ fn semantic_node(asset: AssetId, document: &EditorDocument, node: &UiNode) -> Se
 
 fn validate_hierarchy(document: &EditorDocument) -> Result<(), ProjectCommandError> {
     let mut seen = BTreeSet::new();
-    let mut stack = vec![document.root];
-    while let Some(id) = stack.pop() {
+    let mut stack = vec![(document.root, 0usize)];
+    while let Some((id, depth)) = stack.pop() {
+        if depth > crate::layout_document::LayoutBudget::default().max_depth {
+            return Err(adapter_failure("legacy UI depth budget exceeded"));
+        }
         if !seen.insert(id) {
             return Err(adapter_failure(
                 "UI hierarchy contains a cycle or duplicate child",
@@ -503,7 +567,7 @@ fn validate_hierarchy(document: &EditorDocument) -> Result<(), ProjectCommandErr
         let node = document
             .node(id)
             .ok_or_else(|| adapter_failure(format!("UI hierarchy is missing node {id}")))?;
-        stack.extend(node.children.iter().copied());
+        stack.extend(node.children.iter().map(|id| (*id, depth + 1)));
     }
     if seen.len() != document.nodes.len() {
         return Err(adapter_failure("UI document contains unreachable nodes"));
@@ -680,7 +744,33 @@ struct StoredUiNode {
     size: [f32; 2],
     visible: bool,
     children: Vec<NodeId>,
+    #[serde(deserialize_with = "unique_legacy_attributes")]
     attributes: BTreeMap<String, String>,
+}
+
+fn unique_legacy_attributes<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<String, String>, D::Error> {
+    struct Unique;
+    impl<'de> serde::de::Visitor<'de> for Unique {
+        type Value = BTreeMap<String, String>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("unique legacy attribute names")
+        }
+        fn visit_map<M: serde::de::MapAccess<'de>>(
+            self,
+            mut map: M,
+        ) -> Result<Self::Value, M::Error> {
+            let mut result = BTreeMap::new();
+            while let Some((key, value)) = map.next_entry::<String, String>()? {
+                if result.insert(key, value).is_some() {
+                    return Err(serde::de::Error::custom("duplicate legacy attribute"));
+                }
+            }
+            Ok(result)
+        }
+    }
+    deserializer.deserialize_map(Unique)
 }
 
 #[cfg(test)]
@@ -725,6 +815,35 @@ mod contract_tests {
         assert!(adapter.apply_action(asset, &bytes, 0, &action).is_err());
         assert_eq!(adapter.encode(&document).unwrap(), bytes);
     }
+    #[test]
+    fn legacy_delete_rejects_batch_arguments_instead_of_deleting_only_one_node() {
+        let mut ids = SequenceIdGenerator::new(99);
+        let asset = ids.generate();
+        let adapter = UiProjectAdapter::new();
+        let mut document = EditorDocument::empty("legacy");
+        let a = document
+            .add_node(document.root, WidgetKind::Button)
+            .unwrap();
+        let b = document
+            .add_node(document.root, WidgetKind::Button)
+            .unwrap();
+        let bytes = adapter.encode(&document).unwrap();
+        let action = request(
+            &mut ids,
+            widget_ref(asset, a),
+            "ui.widget_delete",
+            vec![(
+                "ui.nodes",
+                SemanticValue::List(vec![
+                    SemanticValue::Reference(Box::new(widget_ref(asset, a))),
+                    SemanticValue::Reference(Box::new(widget_ref(asset, b))),
+                ]),
+            )],
+        );
+        assert!(adapter.apply_action(asset, &bytes, 0, &action).is_err());
+        assert_eq!(adapter.encode(&document).unwrap(), bytes);
+    }
+
     #[test]
     fn absolute_reorder_and_arbitrary_attribute_keys_have_diffs() {
         let mut ids = SequenceIdGenerator::new(100);

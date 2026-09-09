@@ -67,6 +67,8 @@ enum ProjectBrowserShortcut {
 
 pub struct CellEditor {
     declarative: DeclarativeUi,
+    author_views: crate::ui_author_view::UiAuthorViews,
+    author_view_key: Option<(db::ProjectId, db::AssetId, u64)>,
     ids: CellEditorIds,
     platform: PlatformCapabilities,
     project_controller: ProjectController,
@@ -75,6 +77,7 @@ pub struct CellEditor {
     pending_preview_status: Option<String>,
     scene_glb_picker: crate::scene_file_picker::GlbPicker,
     scene_drop_configuration: Option<(String, math::Rect)>,
+    scene_tools_project: Option<db::ProjectId>,
     #[cfg(feature = "scene-demo")]
     scene_demo_request: Option<cell_project::ProjectCreateRequest>,
     inspector_owner: InspectorOwner,
@@ -114,6 +117,10 @@ impl CellEditor {
         let mut factories = WidgetFactoryRegistry::new();
         register_declarative_factories(&mut factories)
             .expect("failed to register Cell Editor factories");
+        let author_views = crate::ui_author_view::UiAuthorViews::new();
+        author_views
+            .register_factories(&mut factories)
+            .expect("UI author view factories");
         let theme = ThemeDefinition::dark()
             .resolve()
             .expect("Cell Editor theme must remain valid");
@@ -161,6 +168,10 @@ impl CellEditor {
             .runtime_mut()
             .scene_mut()
             .set_icon_resources(eui::IconResourceContext::shared(icons));
+        author_views.set_resources(
+            declarative.runtime().scene().font_atlas(),
+            declarative.runtime().scene().image_atlas(),
+        );
         let ids = CellEditorIds::from_output(declarative.output())
             .expect("Cell Editor layout is missing required ids");
         let project_controller = ProjectController::new();
@@ -189,6 +200,8 @@ impl CellEditor {
             .expect("Cell Editor Scene layout must have stable ids");
         let mut app = Self {
             declarative,
+            author_views,
+            author_view_key: None,
             ids,
             platform,
             project_controller,
@@ -197,6 +210,7 @@ impl CellEditor {
             pending_preview_status: None,
             scene_glb_picker: crate::scene_file_picker::GlbPicker::default(),
             scene_drop_configuration: None,
+            scene_tools_project: None,
             #[cfg(feature = "scene-demo")]
             scene_demo_request: crate::scene_demo::startup_request(),
             inspector_owner: InspectorOwner::Editor,
@@ -224,6 +238,7 @@ impl CellEditor {
                 workbench.set_panel_maximized(state.maximized);
             }
         });
+        app.restore_scene_tool_state();
         app.sync_primary_structure();
         app.refresh_inspector_binding();
         app.sync_command_states();
@@ -401,6 +416,7 @@ impl CellEditor {
         // Publish its bindings now instead of waiting for another user input.
         self.declarative.apply_bindings();
         if outcome.restore_browser_state {
+            self.restore_scene_tool_state();
             self.persist_browser_state();
         }
     }
@@ -412,6 +428,205 @@ impl CellEditor {
         );
     }
 
+    fn refresh_author_ui(&mut self) {
+        let active = self.project_controller.ui_editor_active();
+        let palette = self.declarative.runtime().scene().theme().palette;
+        let active_button = if active {
+            "editor-ui-button"
+        } else if self.project_controller.scene_editor_active() {
+            "editor-scene-button"
+        } else {
+            "editor-blueprint-button"
+        };
+        for name in [
+            "editor-ui-button",
+            "editor-scene-button",
+            "editor-blueprint-button",
+        ] {
+            if let Some(id) = self.declarative.output().id(name) {
+                self.declarative
+                    .runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut_preserving_structure(id, |widget| {
+                        let button = widget.as_any_mut().downcast_mut::<eui::Button>().unwrap();
+                        let background = if name == active_button {
+                            palette.accent
+                        } else {
+                            palette.field
+                        };
+                        let foreground = if name == active_button {
+                            palette.canvas
+                        } else {
+                            palette.text
+                        };
+                        if button.style().normal.background != background
+                            || button.style().normal.text_color != foreground
+                        {
+                            let style = button.style_mut();
+                            style.normal.background = background;
+                            style.normal.text_color = foreground;
+                        }
+                    });
+            }
+        }
+
+        let snapshot: Option<&crate::project_controller::UiAuthorSnapshot> =
+            self.project_controller.ui_snapshot();
+        let key = snapshot.map(|s| (s.project, s.asset, s.document_revision));
+        if key != self.author_view_key {
+            self.author_view_key = key;
+            self.author_views.set_document(
+                snapshot
+                    .and_then(|s| s.document.clone())
+                    .map(std::sync::Arc::new),
+                snapshot.map_or(0, |s| s.document_revision),
+            );
+        }
+        let writable = self.project_controller.can_modify_project()
+            && !self.project_controller.has_pending_operation();
+        let save_enabled = writable && snapshot.is_some_and(|s| s.dirty && !s.migration_required);
+        let migrate_enabled = writable && snapshot.is_some_and(|s| s.migration_required);
+        let refresh_enabled =
+            snapshot.is_some() && !self.project_controller.has_pending_operation();
+        for (name, enabled) in [
+            ("ui-author-save", save_enabled),
+            ("ui-author-migrate", migrate_enabled),
+            ("ui-author-refresh", refresh_enabled),
+        ] {
+            if let Some(id) = self.declarative.output().id(name) {
+                self.declarative
+                    .runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut_preserving_structure(id, |widget| {
+                        widget
+                            .as_any_mut()
+                            .downcast_mut::<eui::Button>()
+                            .unwrap()
+                            .set_enabled(enabled);
+                    });
+            }
+        }
+        self.author_views.set_selections(
+            self.project_controller.ui_selected_node(),
+            self.project_controller.ui_selected_nodes().to_vec(),
+        );
+        self.author_views
+            .set_read_only(!self.project_controller.can_modify_project());
+        self.author_views
+            .set_busy(self.project_controller.has_pending_operation());
+        self.author_views
+            .set_error(self.project_controller.ui_error().map(str::to_owned));
+        self.author_views
+            .invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
+        self.declarative.view_model_mut().insert(
+            "ui.author-status".into(),
+            UiValue::Text(self.project_controller.ui_status()),
+        );
+        if active {
+            for name in [
+                "scene-editor-tabs",
+                "scene-structure-tabs",
+                "scene-properties-tabs",
+            ] {
+                if name == "scene-properties-tabs"
+                    && !matches!(self.inspector_owner, InspectorOwner::Editor)
+                {
+                    continue;
+                }
+                if let Some(id) = self.declarative.output().id(name) {
+                    self.declarative
+                        .runtime_mut()
+                        .scene_mut()
+                        .with_widget_mut(id, |widget| {
+                            widget
+                                .as_any_mut()
+                                .downcast_mut::<eui::TabView>()
+                                .unwrap()
+                                .set_active_key("ui");
+                        });
+                }
+            }
+        }
+    }
+
+    fn process_author_actions(&mut self) -> bool {
+        use crate::ui_author_view::UiAuthorAction;
+        let actions = self.author_views.drain_actions();
+        let changed = !actions.is_empty();
+        for action in actions {
+            self.inspector_owner = InspectorOwner::Editor;
+            let valid = |node, revision| {
+                self.project_controller.ui_snapshot().is_some_and(|s| {
+                    s.document_revision == revision
+                        && s.document
+                            .as_ref()
+                            .is_some_and(|d| d.nodes.contains_key(&node))
+                })
+            };
+            let outcome = match action {
+                UiAuthorAction::SelectMany { primary, nodes } => {
+                    self.project_controller.ui_select_nodes(primary, nodes)
+                }
+                UiAuthorAction::SetSlots {
+                    edits,
+                    revision,
+                    generation,
+                } if !edits.is_empty()
+                    && edits.iter().all(|(node, _)| valid(*node, revision))
+                    && generation
+                        .is_none_or(|g| self.author_views.geometry_generation() == Some(g)) =>
+                {
+                    self.project_controller.ui_set_layouts(edits)
+                }
+                UiAuthorAction::DeleteMany { nodes, revision }
+                    if !nodes.is_empty() && nodes.iter().all(|node| valid(*node, revision)) =>
+                {
+                    self.project_controller.ui_delete_nodes(nodes)
+                }
+                UiAuthorAction::Select(Some(node)) => self.project_controller.ui_select_node(node),
+                UiAuthorAction::Select(None) => self.project_controller.ui_clear_selection(),
+                UiAuthorAction::Create {
+                    parent,
+                    tag,
+                    revision,
+                } if valid(parent, revision) => {
+                    self.project_controller.ui_create_widget(&tag, Some(parent))
+                }
+                UiAuthorAction::Delete { node, revision } if valid(node, revision) => {
+                    self.project_controller.ui_select_node(node);
+                    self.project_controller.ui_delete_selected()
+                }
+                UiAuthorAction::Save { root, revision } if valid(root, revision) => {
+                    self.project_controller.ui_save()
+                }
+                UiAuthorAction::SetProperty {
+                    node,
+                    revision,
+                    property,
+                    value,
+                } if valid(node, revision) => {
+                    self.project_controller.ui_select_node(node);
+                    self.project_controller.ui_set_property(&property, value)
+                }
+                UiAuthorAction::SetSlot {
+                    node,
+                    revision,
+                    generation,
+                    slot,
+                } if valid(node, revision)
+                    && generation
+                        .is_none_or(|g| self.author_views.geometry_generation() == Some(g)) =>
+                {
+                    self.project_controller.ui_select_node(node);
+                    self.project_controller.ui_set_layout(slot)
+                }
+                _ => crate::scene_ui::status("UI 文档或布局已变化，请重新操作"),
+            };
+            self.apply_project_outcome(outcome);
+        }
+        changed
+    }
+
     fn refresh_scene_ui(&mut self) {
         self.scene_ui.sync(
             &mut self.declarative,
@@ -419,6 +634,7 @@ impl CellEditor {
             matches!(self.inspector_owner, InspectorOwner::Editor),
             self.preview_error.as_deref(),
         );
+        self.refresh_author_ui();
         self.refresh_scene_drop_target();
     }
 
@@ -557,6 +773,56 @@ impl CellEditor {
         self.declarative.apply_bindings();
     }
 
+    fn restore_scene_tool_state(&mut self) {
+        self.scene_tools_project = self.project_controller.current_project_id();
+        let state = self
+            .project_controller
+            .restored_scene_tool_state()
+            .unwrap_or_default();
+        if let Some(id) = self.declarative.output().id("scene-viewport-tools") {
+            self.declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut(id, |widget| {
+                    if let Some(tools) = widget
+                        .as_any_mut()
+                        .downcast_mut::<eui_components::ViewportTools>()
+                    {
+                        let _ = tools.restore(&state);
+                    }
+                });
+        }
+    }
+
+    fn persist_scene_tool_state(&mut self) {
+        let Some(project) = self.scene_tools_project else {
+            return;
+        };
+        let state = self
+            .declarative
+            .output()
+            .id("scene-viewport-tools")
+            .and_then(|id| {
+                self.declarative
+                    .runtime()
+                    .scene()
+                    .with_widget(id, |widget| {
+                        widget
+                            .as_any()
+                            .downcast_ref::<eui_components::ViewportTools>()
+                            .map(|tools| tools.snapshot())
+                    })
+                    .flatten()
+            });
+        if let Some(state) = state
+            && let Some(outcome) = self
+                .project_controller
+                .persist_scene_tool_state(project, &state)
+        {
+            self.apply_project_outcome(outcome);
+        }
+    }
+
     fn handle_scene_command(&mut self, command: &str) {
         self.inspector_owner = InspectorOwner::Editor;
         if matches!(
@@ -570,6 +836,23 @@ impl CellEditor {
             return;
         }
         let outcome = match command {
+            "scene-tools-reset" => {
+                if let Some(id) = self.declarative.output().id("scene-viewport-tools") {
+                    self.declarative
+                        .runtime_mut()
+                        .scene_mut()
+                        .with_widget_mut(id, |widget| {
+                            if let Some(tools) = widget
+                                .as_any_mut()
+                                .downcast_mut::<eui_components::ViewportTools>()
+                            {
+                                tools.reset();
+                            }
+                        });
+                }
+                self.persist_scene_tool_state();
+                crate::scene_ui::status("已重置工具位置")
+            }
             "scene-fit" => {
                 self.scene_ui.fit();
                 crate::scene_ui::status("已适应场景")
@@ -890,6 +1173,15 @@ impl CellEditor {
     ) -> bool {
         self.commands
             .is_enabled(command, context, &self.project_controller)
+            && !(self.text_editor_focused()
+                && matches!(
+                    command,
+                    CellEditorCommand::Undo
+                        | CellEditorCommand::Redo
+                        | CellEditorCommand::Cut
+                        | CellEditorCommand::Copy
+                        | CellEditorCommand::Paste
+                ))
             && (!matches!(
                 command,
                 CellEditorCommand::Cut | CellEditorCommand::Copy | CellEditorCommand::Paste
@@ -938,7 +1230,9 @@ impl CellEditor {
     fn text_editor_focused(&self) -> bool {
         let scene = self.declarative.runtime().scene();
         let focused = scene.focused_widget();
-        focused == Some(self.ids.project_name_input)
+        scene.clipboard_offer().is_some()
+            || self.author_views.clipboard_context().is_some()
+            || focused == Some(self.ids.project_name_input)
             || scene
                 .with_widget(self.ids.project_browser, |widget| {
                     widget
@@ -1260,6 +1554,31 @@ impl EuiApplication for CellEditor {
         self.execute_command_id(command)
     }
 
+    fn clipboard_context(
+        &self,
+    ) -> Option<(
+        eui::ClipboardSessionId,
+        eui::ClipboardTarget,
+        eui::ClipboardSnapshot,
+    )> {
+        self.author_views.clipboard_context().or_else(|| {
+            let scene = self.declarative.runtime().scene();
+            scene
+                .clipboard_offer()
+                .map(|(target, snapshot)| (scene.clipboard_session(), target, snapshot))
+        })
+    }
+    fn complete_clipboard(&mut self, completion: eui::ClipboardCompletion) {
+        if completion.session == self.declarative.runtime().scene().clipboard_session() {
+            self.declarative
+                .runtime_mut()
+                .scene_mut()
+                .complete_clipboard(completion);
+        } else {
+            self.author_views.complete_clipboard(completion);
+        }
+    }
+
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
         self.scene_ui.begin_input(input);
         if let Some(status) = self.pending_preview_status.take() {
@@ -1340,14 +1659,52 @@ impl EuiApplication for CellEditor {
                 });
             }
         }
-        self.declarative
+        let mut frame = self
+            .declarative
             .runtime_mut()
-            .update_with_input(size, input)
+            .update_with_input(size, input);
+        self.author_views.merge_platform_frame(&mut frame);
+        self.author_views
+            .invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
+        frame
     }
 
     fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> FrameOutput {
         let mut changed = self.declarative.capture_bindings(&frame);
+        changed |= self.process_author_actions();
         for action in &frame.actions {
+            let tool_action = self
+                .declarative
+                .output()
+                .id("scene-viewport-tools")
+                .and_then(|id| {
+                    self.declarative
+                        .runtime()
+                        .scene()
+                        .with_widget(id, |widget| {
+                            widget
+                                .as_any()
+                                .downcast_ref::<eui_components::ViewportTools>()
+                                .and_then(|tools| {
+                                    eui_components::FloatingToolPanelAction::from_ui(
+                                        action,
+                                        tools.panel_id(),
+                                    )
+                                })
+                        })
+                        .flatten()
+                });
+            if let Some(tool_action) = tool_action {
+                if matches!(
+                    tool_action,
+                    eui_components::FloatingToolPanelAction::Committed(_)
+                ) {
+                    self.persist_scene_tool_state();
+                }
+                changed = true;
+                continue;
+            }
+
             if self
                 .scene_ui
                 .position_action(action, &self.project_controller)
@@ -1379,6 +1736,23 @@ impl EuiApplication for CellEditor {
                     Ok(false) => {}
                     Err(error) => self.apply_project_outcome(crate::scene_ui::status(error)),
                 }
+                changed = true;
+                continue;
+            }
+            if action.kind == UiActionKind::Activated
+                && let Some(command) = self
+                    .declarative
+                    .command_for(action.source)
+                    .map(str::to_owned)
+                && command.starts_with("ui-author-")
+            {
+                let outcome = match command.as_str() {
+                    "ui-author-migrate" => self.project_controller.ui_migrate_layout(),
+                    "ui-author-save" => self.project_controller.ui_save(),
+                    "ui-author-refresh" => self.project_controller.ui_refresh(),
+                    _ => continue,
+                };
+                self.apply_project_outcome(outcome);
                 changed = true;
                 continue;
             }
@@ -1539,6 +1913,28 @@ mod scene_drop_tests;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn any_retained_text_input_blocks_project_edit_shortcuts() {
+        use eui::Widget;
+        let mut app = CellEditor::new();
+        let input = TextInput::new();
+        let id = input.id();
+        assert_ne!(id, app.ids.project_name_input);
+        let mut scene = eui::UiScene::new(input);
+        scene.request_focus(id);
+        scene.update(Vec2::new(200., 50.), eui::UiInput::default());
+        *app.declarative.runtime_mut().scene_mut() = scene;
+        assert!(app.text_editor_focused());
+        for command in [
+            CellEditorCommand::Undo,
+            CellEditorCommand::Redo,
+            CellEditorCommand::Cut,
+            CellEditorCommand::Copy,
+            CellEditorCommand::Paste,
+        ] {
+            assert!(!app.command_enabled(command, &CellEditorCommandContext::default()));
+        }
+    }
     use super::*;
     use crate::command::ProjectSelection;
     use crate::project_picker::{FixedProjectPicker, ProjectSelectionResult};

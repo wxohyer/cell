@@ -3,6 +3,12 @@
 //! The crate root and prelude both consume this module so their public widget
 //! surface cannot drift through two independently maintained lists.
 
+pub use crate::layout::{
+    Align, AnchorAxis, AnchorPanel, AnchorSlot, Insets, ItemLayout, LayoutError, LayoutLength,
+    LayoutSize, LayoutSupport, LinearDistribution, LinearSlot, MeasureInput, OverlayPanel,
+    OverlaySlot, SizeLimits, Visibility,
+};
+
 pub use crate::widgets::{
     ApplicationLayerHost, AutoComplete, AutoCompleteOption, AutoCompleteStyle, Badge,
     BadgeIndicator, BadgeRibbon, BadgeRibbonPlacement, BadgeRibbonStyle, BadgeSize, BadgeStatus,
@@ -16,8 +22,8 @@ pub use crate::widgets::{
     Drawer, DrawerCloseSource, DrawerEvent, DrawerPlacement, DrawerStyle, Dropdown, DropdownEvent,
     DropdownOpenSource, DropdownPlacement, DropdownStyle, DropdownTrigger, EventContext,
     EventState, ExternalImage, FocusManager, FocusOrigin, FocusPolicy, FrameClip, FrameContainer,
-    GridPanel, HBox, Icon, IconStyle, Image, ImageAlignment, ImageDrawType, ImageFill,
-    ImageFillDirection, ImageFit, ImageNineSlice, ImageSource, ImageStyle, ImageTiling,
+    GridPanel, HBox, HitTestBehavior, Icon, IconStyle, Image, ImageAlignment, ImageDrawType,
+    ImageFill, ImageFillDirection, ImageFit, ImageNineSlice, ImageSource, ImageStyle, ImageTiling,
     InputNumber, InputNumberEvent, InputNumberStyle, Inspector, InspectorCategory, InspectorEvent,
     InspectorFilter, InspectorProperty, InspectorResponse, InspectorStyle, InspectorValue, Label,
     LabelStyle, LayoutConstraints, LayoutParticipation, ListItem, ListItemId, ListView,

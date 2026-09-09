@@ -1,0 +1,1093 @@
+//! Schema-3 project integration. The legacy public codec remains schema-2 only.
+use super::*;
+use crate::layout_document::{
+    LayoutBudget, LayoutDocument, ReparentLayout, StoredSlot, UiLayoutNode,
+};
+use eui::WidgetFactoryRegistry;
+
+pub(super) fn is_layout(bytes: &[u8]) -> Result<bool, ProjectCommandError> {
+    if bytes.len() > LayoutBudget::default().max_bytes {
+        return Err(adapter_failure("UI document byte budget exceeded"));
+    }
+    let value: serde_json::Value = serde_json::from_slice(bytes).map_err(adapter_error)?;
+    Ok(value["schema_version"].as_u64() == Some(3))
+}
+
+impl UiProjectAdapter {
+    /// Typed Slot action value. Every nested object key uses the semantic ui. namespace.
+    pub fn slot_value(slot: &StoredSlot) -> Result<SemanticValue, ProjectCommandError> {
+        slot.validate().map_err(adapter_error)?;
+        typed_semantic(serde_json::to_value(slot).map_err(adapter_error)?)
+    }
+    /// Explicit schema-3 creation; existing hosts retain their schema-2 creation path.
+    pub fn create_layout_document(&self, asset: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
+        let mut root = UiLayoutNode::new("AnchorPanel");
+        root.id = Self::initial_root(asset);
+        root.name = "root".into();
+        self.encode_layout(&LayoutDocument::new("UI Document", root))
+    }
+    pub fn decode_layout(&self, bytes: &[u8]) -> Result<LayoutDocument, ProjectCommandError> {
+        let registry = WidgetFactoryRegistry::default();
+        let document = LayoutDocument::decode(bytes, &registry, LayoutBudget::default())
+            .map_err(adapter_error)?;
+        validate_build(&document, &registry)?;
+        Ok(document)
+    }
+    pub fn encode_layout(&self, document: &LayoutDocument) -> Result<Vec<u8>, ProjectCommandError> {
+        let registry = WidgetFactoryRegistry::default();
+        validate_build(document, &registry)?;
+        document
+            .encode(&registry, LayoutBudget::default())
+            .map_err(adapter_error)
+    }
+}
+
+fn validate_build(
+    document: &LayoutDocument,
+    registry: &WidgetFactoryRegistry,
+) -> Result<(), ProjectCommandError> {
+    let lowered = document
+        .to_ir(registry, LayoutBudget::default())
+        .map_err(adapter_error)?;
+    let styles = eui::StyleSheet::parse(&document.stylesheet).map_err(adapter_error)?;
+    let built = lowered
+        .document
+        .build(&styles, registry)
+        .map_err(adapter_error)?;
+    if !built.style_diagnostics().is_empty() || !built.binding_diagnostics().is_empty() {
+        return Err(adapter_failure(
+            "UI document has unresolved style or binding diagnostics",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_ref(
+    asset: AssetId,
+    document: &LayoutDocument,
+    reference: &SemanticRef,
+) -> Result<(), ProjectCommandError> {
+    let id = reference_widget(reference)?;
+    if *reference != widget_ref(asset, id) || !document.nodes.contains_key(&id) {
+        return Err(invalid(
+            "UI reference must identify an existing widget in the current document",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn snapshot(
+    asset: AssetId,
+    revision: u64,
+    document: &LayoutDocument,
+) -> Result<SemanticSnapshot, ProjectCommandError> {
+    let registry = WidgetFactoryRegistry::default();
+    let mut snapshot = SemanticSnapshot::new(name("cell.ui"), revision);
+    for node in document.nodes.values() {
+        let reference = widget_ref(asset, node.id);
+        let mut properties = BTreeMap::from([
+            property("ui.name", SemanticValue::Text(node.name.clone())),
+            property("ui.text", SemanticValue::Text(node.text.clone())),
+            property("ui.tag", SemanticValue::Text(node.tag.clone())),
+            property("ui.visible", SemanticValue::Bool(node.visible)),
+            property(
+                "ui.attributes",
+                json_semantic(serde_json::to_value(&node.attributes).map_err(adapter_error)?)?,
+            ),
+            property(
+                "ui.children",
+                SemanticValue::List(
+                    node.children
+                        .iter()
+                        .map(|link| {
+                            SemanticValue::Reference(Box::new(widget_ref(asset, link.child)))
+                        })
+                        .collect(),
+                ),
+            ),
+            // Complete ordered edges include every Slot field, including explicit defaults.
+            property(
+                "ui.child_links",
+                json_semantic(serde_json::to_value(&node.children).map_err(adapter_error)?)?,
+            ),
+        ]);
+        if node.id == document.root {
+            properties.extend([
+                property(
+                    "ui.document_title",
+                    SemanticValue::Text(document.title.clone()),
+                ),
+                property(
+                    "ui.stylesheet",
+                    SemanticValue::Text(document.stylesheet.clone()),
+                ),
+                property("ui.schema_version", SemanticValue::Integer(3)),
+            ]);
+        }
+        if let Some(slot) = document.layout(node.id) {
+            properties.insert(
+                name("ui.slot"),
+                property("ui.slot", UiProjectAdapter::slot_value(slot)?).1,
+            );
+        }
+        let relations = document
+            .parent_of(node.id)
+            .map(|parent| SemanticRelation {
+                kind: name("semantic.contained_by"),
+                source: reference.clone(),
+                target: widget_ref(asset, parent),
+                label: None,
+            })
+            .into_iter()
+            .collect();
+        let affordances = crate::discovery::schema()
+            .operations
+            .into_iter()
+            .filter(|op| match op.action.operation.as_str() {
+                "ui.widget_delete" | "ui.widget_clone" | "ui.widget_reorder"
+                | "ui.widget_reparent" | "ui.layout_set" => node.id != document.root,
+                "ui.widget_create" => document.default_slot(node.id, &registry).is_ok(),
+                _ => true,
+            })
+            .map(|op| op.action)
+            .collect();
+        snapshot.nodes.push(SemanticNode {
+            reference,
+            kind: name("ui.widget.layout"),
+            label: node.name.clone(),
+            description: Some(node.tag.clone()),
+            state: SemanticState {
+                enabled: node.visible,
+                ..Default::default()
+            },
+            properties,
+            relations,
+            affordances,
+            origin: Some(SemanticOrigin {
+                source_kind: name("ui.editor_widget"),
+                document: Some(asset.into_raw()),
+                path: Some(format!("ui/widget/{}", node.id)),
+                span: None,
+            }),
+        });
+    }
+    snapshot.canonicalize();
+    Ok(snapshot)
+}
+
+pub(super) fn apply(
+    adapter: &UiProjectAdapter,
+    asset: AssetId,
+    bytes: &[u8],
+    revision: u64,
+    request: &SemanticActionRequest,
+) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+    if request.expected_revision != Some(revision) {
+        return Err(ProjectCommandError::new(
+            ProjectErrorCode::RevisionConflict,
+            "schema-3 UI writes require the current expected_revision",
+        ));
+    }
+    if request.dry_run {
+        return Err(invalid(
+            "semantic dry-run must use ProjectCommandRequest.dry_run",
+        ));
+    }
+    let mut document = adapter.decode_layout(bytes)?;
+    validate_ref(asset, &document, &request.target)?;
+    let mut pending: Vec<_> = request.arguments.values().collect();
+    while let Some(value) = pending.pop() {
+        match value {
+            SemanticValue::Reference(r) => validate_ref(asset, &document, r)?,
+            SemanticValue::List(v) => pending.extend(v),
+            SemanticValue::Object(v) => pending.extend(v.values()),
+            _ => {}
+        }
+    }
+    let before = snapshot(asset, revision, &document)?;
+    let registry = WidgetFactoryRegistry::default();
+    let budget = LayoutBudget::default();
+    let target = target_widget(request)?;
+    match request.operation.as_str() {
+        "ui.layout_set" => {
+            let edits = match request.arguments.get(&name("ui.edits")) {
+                None => vec![(target, argument_slot(request)?)],
+                Some(SemanticValue::List(values))
+                    if !request.arguments.contains_key(&name("ui.slot")) =>
+                {
+                    values
+                        .iter()
+                        .map(|value| {
+                            let SemanticValue::Object(fields) = value else {
+                                return Err(invalid("ui.edits entries must be objects"));
+                            };
+                            if fields.len() != 2 {
+                                return Err(invalid(
+                                    "each edit requires exactly ui.node and ui.slot",
+                                ));
+                            }
+                            let Some(SemanticValue::Reference(reference)) =
+                                fields.get(&name("ui.node"))
+                            else {
+                                return Err(invalid("edit requires ui.node reference"));
+                            };
+                            let slot = fields
+                                .get(&name("ui.slot"))
+                                .ok_or_else(|| invalid("edit requires ui.slot"))?;
+                            Ok((
+                                reference_widget(reference)?,
+                                serde_json::from_value(semantic_json(slot)?)
+                                    .map_err(adapter_error)?,
+                            ))
+                        })
+                        .collect::<Result<Vec<_>, ProjectCommandError>>()?
+                }
+                _ => {
+                    return Err(invalid(
+                        "ui.edits must be a list and is exclusive with ui.slot",
+                    ));
+                }
+            };
+            document
+                .set_layouts(edits, &registry, budget)
+                .map_err(adapter_error)?;
+        }
+        "ui.widget_create" => {
+            let tag = crate::layout_document::author_widget_tag(
+                &registry,
+                argument_text(request, "ui.widget_kind")?,
+            )
+            .ok_or_else(|| invalid("widget type is not supported by the author Palette"))?;
+            let mut node = UiLayoutNode::new(&tag);
+            node.name = unique_author_name(&document, &tag.to_ascii_lowercase(), None);
+            node.text = match tag.as_str() {
+                "Button" => "按钮",
+                "Label" => "标签",
+                "Typography" => "段落文本",
+                _ => "",
+            }
+            .into();
+            if let Some(SemanticValue::Text(value)) = request.arguments.get(&name("ui.name")) {
+                node.name = value.clone();
+            }
+            let parent = &document.nodes[&target];
+            let slot = if request.arguments.contains_key(&name("ui.slot")) {
+                argument_slot(request)?
+            } else {
+                document
+                    .default_slot(target, &registry)
+                    .map_err(adapter_error)?
+            };
+            let index = parent.children.len();
+            if registry
+                .descriptor(&tag)
+                .is_some_and(|d| d.child_policy == eui::declarative::WidgetChildPolicy::Single)
+            {
+                let mut content = UiLayoutNode::new("AnchorPanel");
+                content.name = unique_author_name(&document, "content", Some(&node.name));
+                document
+                    .add_node_with_content(target, index, node, content, slot, &registry, budget)
+                    .map_err(adapter_error)?;
+            } else {
+                document
+                    .add_node(target, index, node, slot, &registry, budget)
+                    .map_err(adapter_error)?;
+            }
+        }
+        "ui.widget_delete" => {
+            let nodes = match request.arguments.get(&name("ui.nodes")) {
+                None => vec![target],
+                Some(SemanticValue::List(values)) => values
+                    .iter()
+                    .map(|value| {
+                        let SemanticValue::Reference(reference) = value else {
+                            return Err(invalid("ui.nodes requires widget references"));
+                        };
+                        reference_widget(reference)
+                    })
+                    .collect::<Result<Vec<_>, ProjectCommandError>>()?,
+                _ => return Err(invalid("ui.nodes must be a list")),
+            };
+            document
+                .delete_subtrees(nodes, &registry, budget)
+                .map_err(adapter_error)?;
+        }
+        "ui.widget_clone" => {
+            let parent = document
+                .parent_of(target)
+                .ok_or_else(|| invalid("cannot clone root"))?;
+            let index = document.nodes[&parent]
+                .children
+                .iter()
+                .position(|link| link.child == target)
+                .expect("validated parent")
+                + 1;
+            let previous = *document.layout(target).expect("non-root placement");
+            let policy = match previous {
+                StoredSlot::Grid {
+                    item,
+                    horizontal,
+                    vertical,
+                    ..
+                } => {
+                    let StoredSlot::Grid { row, column, .. } = document
+                        .default_slot(parent, &registry)
+                        .map_err(adapter_error)?
+                    else {
+                        unreachable!("validated Grid parent")
+                    };
+                    ReparentLayout::Explicit(StoredSlot::Grid {
+                        row,
+                        column,
+                        item,
+                        horizontal,
+                        vertical,
+                    })
+                }
+                StoredSlot::Dock {
+                    item,
+                    horizontal,
+                    vertical,
+                    ..
+                } => {
+                    let mut slot = document
+                        .default_slot(parent, &registry)
+                        .map_err(adapter_error)?;
+                    let StoredSlot::Dock {
+                        item: next_item,
+                        horizontal: next_horizontal,
+                        vertical: next_vertical,
+                        ..
+                    } = &mut slot
+                    else {
+                        unreachable!("validated Dock parent")
+                    };
+                    *next_item = item;
+                    *next_horizontal = horizontal;
+                    *next_vertical = vertical;
+                    ReparentLayout::Explicit(slot)
+                }
+                _ => ReparentLayout::Preserve,
+            };
+            document
+                .clone_subtree(target, parent, index, policy, &registry, budget)
+                .map_err(adapter_error)?;
+        }
+        "ui.widget_reorder" => document
+            .reorder(target, index(request)?, &registry, budget)
+            .map_err(adapter_error)?,
+        "ui.widget_reparent" => {
+            let parent = reference_widget(argument_reference(request, "ui.parent")?)?;
+            let policy = match request.arguments.get(&name("ui.layout_policy")) {
+                None => ReparentLayout::Preserve,
+                Some(SemanticValue::Text(v)) if v == "preserve" => ReparentLayout::Preserve,
+                Some(SemanticValue::Text(v)) if v == "reset" => ReparentLayout::Reset,
+                Some(SemanticValue::Text(v)) if v == "explicit" => {
+                    ReparentLayout::Explicit(argument_slot(request)?)
+                }
+                _ => return Err(invalid("layout policy must be preserve, reset or explicit")),
+            };
+            if request.arguments.contains_key(&name("ui.slot"))
+                && !matches!(policy, ReparentLayout::Explicit(_))
+            {
+                return Err(invalid("ui.slot requires explicit layout policy"));
+            }
+            document
+                .reparent(target, parent, index(request)?, policy, &registry, budget)
+                .map_err(adapter_error)?;
+        }
+        "ui.property_set" => {
+            let node = document.nodes.get_mut(&target).expect("validated target");
+            let key = argument_text(request, "ui.property_name")?;
+            let value = argument(request, "ui.property_value")?;
+            match key {
+                "name" => node.name = text(value)?.into(),
+                "text" => node.text = text(value)?.into(),
+                "visible" => node.visible = boolean(value)?,
+                key if key.starts_with("attribute.") => {
+                    let attribute = key.strip_prefix("attribute.").expect("checked prefix");
+                    if value == &SemanticValue::Null {
+                        node.attributes.remove(attribute);
+                    } else {
+                        node.attributes
+                            .insert(attribute.into(), text(value)?.into());
+                    }
+                }
+                _ => {
+                    return Err(invalid(
+                        "schema-3 external placement must use ui.layout_set",
+                    ));
+                }
+            }
+        }
+        "ui.binding_set" => {
+            let node = document.nodes.get_mut(&target).expect("validated target");
+            node.attributes.insert(
+                "bind".into(),
+                argument_text(request, "ui.binding_path")?.into(),
+            );
+            node.attributes.insert(
+                "bind-property".into(),
+                argument_text(request, "ui.binding_property")?.into(),
+            );
+        }
+        _ => return Err(invalid("unsupported schema-3 UI operation")),
+    }
+    let output = adapter.encode_layout(&document)?;
+    let next = revision
+        .checked_add(1)
+        .ok_or_else(|| invalid("UI revision exhausted"))?;
+    let after = snapshot(asset, next, &document)?;
+    Ok(ProjectDomainApplyResult {
+        bytes: output,
+        diff: cell_semantics::diff_complete_snapshots(&before, &after).map_err(adapter_error)?,
+        reverse_diff: cell_semantics::diff_complete_snapshots(&after, &before)
+            .map_err(adapter_error)?,
+    })
+}
+fn unique_author_name(document: &LayoutDocument, base: &str, reserved: Option<&str>) -> String {
+    let used: BTreeSet<&str> = document
+        .nodes
+        .values()
+        .map(|node| node.name.as_str())
+        .chain(reserved)
+        .collect();
+    if !used.contains(base) {
+        return base.into();
+    }
+    for suffix in 2.. {
+        let candidate = format!("{base}_{suffix}");
+        if !used.contains(candidate.as_str()) {
+            return candidate;
+        }
+    }
+    unreachable!("document node budget bounds occupied names")
+}
+
+fn index(request: &SemanticActionRequest) -> Result<usize, ProjectCommandError> {
+    usize::try_from(argument_integer(request, "ui.index")?)
+        .map_err(|_| invalid("index must be nonnegative"))
+}
+fn argument_slot(request: &SemanticActionRequest) -> Result<StoredSlot, ProjectCommandError> {
+    serde_json::from_value(semantic_json(argument(request, "ui.slot")?)?).map_err(adapter_error)
+}
+
+pub(super) fn duplicate(
+    adapter: &UiProjectAdapter,
+    destination: AssetId,
+    bytes: &[u8],
+) -> Result<Vec<u8>, ProjectCommandError> {
+    let mut document = adapter.decode_layout(bytes)?;
+    let ids = cell_id::NamespacedIdGenerator::new(*destination.as_raw());
+    let mapping: BTreeMap<NodeId, NodeId> = document
+        .nodes
+        .keys()
+        .map(|id| (*id, ids.derive(format!("ui/copy/{id}"))))
+        .collect();
+    document.root = mapping[&document.root];
+    document.nodes = document
+        .nodes
+        .into_values()
+        .map(|mut node| {
+            node.id = mapping[&node.id];
+            for link in &mut node.children {
+                link.child = mapping[&link.child];
+            }
+            (node.id, node)
+        })
+        .collect();
+    adapter.encode_layout(&document)
+}
+
+// JSON field names are encoded as list pairs when they are arbitrary user keys.
+// Typed Slot fields themselves use valid semantic identifiers and retain their shape.
+fn json_semantic(value: serde_json::Value) -> Result<SemanticValue, ProjectCommandError> {
+    use serde_json::Value;
+    Ok(match value {
+        Value::Null => SemanticValue::Null,
+        Value::Bool(v) => SemanticValue::Bool(v),
+        Value::Number(v) => {
+            SemanticValue::Number(v.as_f64().ok_or_else(|| invalid("invalid number"))?)
+        }
+        Value::String(v) => SemanticValue::Text(v),
+        Value::Array(v) => {
+            SemanticValue::List(v.into_iter().map(json_semantic).collect::<Result<_, _>>()?)
+        }
+        Value::Object(v) => SemanticValue::List(
+            v.into_iter()
+                .map(|(k, v)| {
+                    Ok(SemanticValue::List(vec![
+                        SemanticValue::Text(k),
+                        json_semantic(v)?,
+                    ]))
+                })
+                .collect::<Result<_, ProjectCommandError>>()?,
+        ),
+    })
+}
+fn typed_semantic(value: serde_json::Value) -> Result<SemanticValue, ProjectCommandError> {
+    match value {
+        serde_json::Value::Number(ref value) if value.is_i64() => Ok(SemanticValue::Integer(
+            value.as_i64().expect("integer number"),
+        )),
+        serde_json::Value::Object(v) => Ok(SemanticValue::Object(
+            v.into_iter()
+                .map(|(k, v)| {
+                    Ok((
+                        SemanticName::new(format!("ui.{k}")).map_err(adapter_error)?,
+                        typed_semantic(v)?,
+                    ))
+                })
+                .collect::<Result<_, ProjectCommandError>>()?,
+        )),
+        serde_json::Value::Array(v) => Ok(SemanticValue::List(
+            v.into_iter()
+                .map(typed_semantic)
+                .collect::<Result<_, _>>()?,
+        )),
+        v => json_semantic(v),
+    }
+}
+fn semantic_json(value: &SemanticValue) -> Result<serde_json::Value, ProjectCommandError> {
+    Ok(match value {
+        SemanticValue::Null => serde_json::Value::Null,
+        SemanticValue::Bool(v) => (*v).into(),
+        SemanticValue::Text(v) => v.clone().into(),
+        SemanticValue::Integer(v) => (*v).into(),
+        SemanticValue::Number(v) => serde_json::Number::from_f64(*v)
+            .ok_or_else(|| invalid("nonfinite Slot number"))?
+            .into(),
+        SemanticValue::List(v) => {
+            serde_json::Value::Array(v.iter().map(semantic_json).collect::<Result<_, _>>()?)
+        }
+        SemanticValue::Object(v) => serde_json::Value::Object(
+            v.iter()
+                .map(|(k, v)| {
+                    Ok((
+                        k.as_str()
+                            .strip_prefix("ui.")
+                            .ok_or_else(|| invalid("Slot object keys must use the ui. namespace"))?
+                            .to_owned(),
+                        semantic_json(v)?,
+                    ))
+                })
+                .collect::<Result<_, ProjectCommandError>>()?,
+        ),
+        _ => return Err(invalid("Slot cannot contain references or opaque values")),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+    fn value(v: serde_json::Value) -> SemanticValue {
+        match v {
+            serde_json::Value::Object(v) => SemanticValue::Object(
+                v.into_iter()
+                    .map(|(k, v)| (name(&format!("ui.{k}")), value(v)))
+                    .collect(),
+            ),
+            serde_json::Value::Array(v) => SemanticValue::List(v.into_iter().map(value).collect()),
+            v => json_semantic(v).unwrap(),
+        }
+    }
+    fn request(
+        asset: AssetId,
+        id: NodeId,
+        op: &str,
+        args: Vec<(&str, SemanticValue)>,
+    ) -> SemanticActionRequest {
+        SemanticActionRequest {
+            request_id: SequenceIdGenerator::new(900).generate(),
+            target: widget_ref(asset, id),
+            operation: name(op),
+            arguments: args.into_iter().map(|(k, v)| (name(k), v)).collect(),
+            expected_revision: Some(0),
+            dry_run: false,
+        }
+    }
+    fn fixture() -> (UiProjectAdapter, AssetId, LayoutDocument, NodeId) {
+        let adapter = UiProjectAdapter::new();
+        let asset = SequenceIdGenerator::new(70).generate();
+        let mut doc = adapter
+            .decode_layout(&adapter.create_layout_document(asset).unwrap())
+            .unwrap();
+        let node = UiLayoutNode::new("Button");
+        let child = node.id;
+        doc.add_node(
+            doc.root,
+            0,
+            node,
+            eui::AnchorSlot::default().into(),
+            &WidgetFactoryRegistry::default(),
+            LayoutBudget::default(),
+        )
+        .unwrap();
+        (adapter, asset, doc, child)
+    }
+    #[test]
+    fn removing_grid_cell_size_override_revalidates_percent_children_atomically() {
+        use crate::layout_document::StoredLength;
+        let (adapter, asset, mut doc, child) = fixture();
+        doc.nodes.get_mut(&doc.root).unwrap().tag = "GridPanel".into();
+        doc.nodes
+            .get_mut(&doc.root)
+            .unwrap()
+            .attributes
+            .insert("cell-size".into(), "120 80".into());
+        doc.nodes.get_mut(&doc.root).unwrap().children[0].slot = StoredSlot::grid(0, 0);
+        let remove = request(
+            asset,
+            doc.root,
+            "ui.property_set",
+            vec![
+                (
+                    "ui.property_name",
+                    SemanticValue::Text("attribute.cell-size".into()),
+                ),
+                ("ui.property_value", SemanticValue::Null),
+            ],
+        );
+        let bytes = adapter.encode_layout(&doc).unwrap();
+        let removed = adapter.apply_action(asset, &bytes, 0, &remove).unwrap();
+        assert!(
+            !adapter.decode_layout(&removed.bytes).unwrap().nodes[&doc.root]
+                .attributes
+                .contains_key("cell-size")
+        );
+        assert!(!removed.diff.changes.is_empty());
+        let mut slot = StoredSlot::grid(0, 0);
+        if let StoredSlot::Grid { item, .. } = &mut slot {
+            item.width = StoredLength::Percent(0.5);
+        }
+        doc.set_layout(child, slot, &Default::default(), Default::default())
+            .unwrap();
+        let bytes = adapter.encode_layout(&doc).unwrap();
+        assert!(adapter.apply_action(asset, &bytes, 0, &remove).is_err());
+        assert_eq!(adapter.encode_layout(&doc).unwrap(), bytes);
+        let mut wrong_revision = remove;
+        wrong_revision.expected_revision = Some(1);
+        assert!(
+            adapter
+                .apply_action(asset, &bytes, 0, &wrong_revision)
+                .is_err()
+        );
+    }
+    #[test]
+    fn layout_transaction_projects_every_slot_and_requires_revision_and_identity() {
+        let (adapter, asset, doc, child) = fixture();
+        let bytes = adapter.encode_layout(&doc).unwrap();
+        let mut slot = *doc.layout(child).unwrap();
+        if let StoredSlot::Anchor {
+            ref mut x,
+            ref mut item,
+            ..
+        } = slot
+        {
+            *x = crate::layout_document::StoredAnchorAxis::Point {
+                at: 0.5,
+                offset: 12.75,
+            };
+            item.width = crate::layout_document::StoredLength::Pixels(83.5);
+        }
+        let mut action = request(
+            asset,
+            child,
+            "ui.layout_set",
+            vec![("ui.slot", value(serde_json::to_value(slot).unwrap()))],
+        );
+        let applied = adapter.apply_action(asset, &bytes, 0, &action).unwrap();
+        assert_eq!(
+            adapter.decode_layout(&applied.bytes).unwrap().layout(child),
+            Some(&slot)
+        );
+        assert!(!applied.diff.changes.is_empty());
+        assert!(!applied.reverse_diff.changes.is_empty());
+        assert!(adapter.validate_document(&applied.bytes).is_ok());
+        assert!(adapter.validate_commit(&applied.bytes).is_ok());
+        action.expected_revision = None;
+        assert!(adapter.apply_action(asset, &bytes, 0, &action).is_err());
+        action.expected_revision = Some(0);
+        action.target.kind = name("scene.entity");
+        assert!(adapter.apply_action(asset, &bytes, 0, &action).is_err());
+        assert_eq!(adapter.encode_layout(&doc).unwrap(), bytes);
+    }
+    #[test]
+    fn schema_three_property_bypass_and_invalid_visual_value_are_atomic() {
+        let (adapter, asset, doc, child) = fixture();
+        let bytes = adapter.encode_layout(&doc).unwrap();
+        for (key, v) in [
+            ("attribute.slot-width", "25px"),
+            ("attribute.width", "25"),
+            ("attribute.font-size", "broken"),
+        ] {
+            let action = request(
+                asset,
+                child,
+                "ui.property_set",
+                vec![
+                    ("ui.property_name", SemanticValue::Text(key.into())),
+                    ("ui.property_value", SemanticValue::Text(v.into())),
+                ],
+            );
+            assert!(
+                adapter.apply_action(asset, &bytes, 0, &action).is_err(),
+                "{key}"
+            );
+        }
+        assert_eq!(adapter.encode_layout(&doc).unwrap(), bytes);
+    }
+    #[test]
+    fn copies_remap_identity_and_preserve_internal_slots() {
+        let (adapter, asset, doc, _) = fixture();
+        let bytes = adapter.encode_layout(&doc).unwrap();
+        let destination = SequenceIdGenerator::new(99).generate();
+        let copied = adapter
+            .duplicate_document(asset, destination, &bytes, &BTreeMap::new())
+            .unwrap();
+        let copy = adapter.decode_layout(&copied).unwrap();
+        assert!(copy.nodes.keys().all(|id| !doc.nodes.contains_key(id)));
+        assert_eq!(
+            copy.nodes[&copy.root].children[0].slot,
+            doc.nodes[&doc.root].children[0].slot
+        );
+        assert_eq!(
+            copied,
+            adapter
+                .duplicate_document(asset, destination, &bytes, &BTreeMap::new())
+                .unwrap()
+        );
+    }
+    #[test]
+    fn default_names_and_text_are_readable_unique_and_separate_from_identity() {
+        let (adapter, asset, mut doc, _) = fixture();
+        let mut identities = BTreeSet::new();
+        for (kind, expected_name, expected_text, explicit) in [
+            ("Button", "button", "按钮", None),
+            ("Button", "button_2", "按钮", None),
+            ("Label", "label", "标签", None),
+            ("Typography", "typography", "段落文本", None),
+            ("TextInput", "textinput", "", None),
+            ("Frame", "content", "", Some("content")),
+            ("Frame", "frame", "", None),
+        ] {
+            let mut arguments = vec![("ui.widget_kind", SemanticValue::Text(kind.into()))];
+            if let Some(explicit) = explicit {
+                arguments.push(("ui.name", SemanticValue::Text(explicit.into())));
+            }
+            let action = request(asset, doc.root, "ui.widget_create", arguments);
+            let applied = adapter
+                .apply_action(asset, &adapter.encode_layout(&doc).unwrap(), 0, &action)
+                .unwrap();
+            let next = adapter.decode_layout(&applied.bytes).unwrap();
+            let id = next.nodes[&next.root].children.last().unwrap().child;
+            assert!(identities.insert(id));
+            assert!(!doc.nodes.contains_key(&id));
+            assert_eq!(next.nodes[&id].name, expected_name);
+            assert_eq!(next.nodes[&id].text, expected_text);
+            assert!(!expected_name.contains(&id.to_string()));
+            if kind == "Frame" {
+                let child = next.nodes[&id].children[0].child;
+                assert_eq!(
+                    next.nodes[&child].name,
+                    if explicit.is_some() {
+                        "content_2"
+                    } else {
+                        "content_3"
+                    }
+                );
+            }
+            doc = next;
+        }
+        let all_names: BTreeSet<_> = doc.nodes.values().map(|node| &node.name).collect();
+        assert_eq!(all_names.len(), doc.nodes.len());
+        let target = doc.nodes[&doc.root].children[1].child;
+        let rename = request(
+            asset,
+            target,
+            "ui.property_set",
+            vec![
+                ("ui.property_name", SemanticValue::Text("name".into())),
+                ("ui.property_value", SemanticValue::Text("renamed".into())),
+            ],
+        );
+        let renamed = adapter
+            .apply_action(asset, &adapter.encode_layout(&doc).unwrap(), 0, &rename)
+            .unwrap();
+        let renamed = adapter.decode_layout(&renamed.bytes).unwrap();
+        assert_eq!(renamed.nodes[&target].id, target);
+        assert_eq!(renamed.nodes[&target].name, "renamed");
+    }
+
+    #[test]
+    fn every_palette_tag_is_discoverable_and_creates_a_valid_document() {
+        let (adapter, asset, doc, _) = fixture();
+        let bytes = adapter.encode_layout(&doc).unwrap();
+        let registry = WidgetFactoryRegistry::default();
+        let tags = crate::layout_document::author_widget_tags(&registry);
+        assert!(!tags.iter().any(|tag| tag == "ApplicationLayerHost"));
+        for expected in [
+            "Frame",
+            "Visibility",
+            "SizeBox",
+            "ScrollView",
+            "Typography",
+            "GridPanel",
+            "UniformGridPanel",
+            "WrapBox",
+            "DockPanel",
+        ] {
+            assert!(tags.iter().any(|tag| tag == expected), "missing {expected}");
+        }
+        let schema = crate::discovery::schema();
+        let allowed = &schema
+            .operations
+            .iter()
+            .find(|op| op.action.operation.as_str() == "ui.widget_create")
+            .unwrap()
+            .action
+            .parameters
+            .iter()
+            .find(|p| p.name.as_str() == "ui.widget_kind")
+            .unwrap()
+            .schema
+            .allowed;
+        for tag in tags {
+            assert!(
+                allowed.contains(&SemanticValue::Text(tag.clone())),
+                "undiscoverable {tag}"
+            );
+            let action = request(
+                asset,
+                doc.root,
+                "ui.widget_create",
+                vec![("ui.widget_kind", SemanticValue::Text(tag.clone()))],
+            );
+            let result = adapter
+                .apply_action(asset, &bytes, 0, &action)
+                .unwrap_or_else(|error| panic!("{tag}: {error:?}"));
+            let created = adapter.decode_layout(&result.bytes).unwrap();
+            let id = created.nodes[&doc.root].children.last().unwrap().child;
+            assert_eq!(created.nodes[&id].tag, tag);
+            if registry.descriptor(&tag).unwrap().child_policy
+                == eui::declarative::WidgetChildPolicy::Single
+            {
+                assert_eq!(created.nodes[&id].children.len(), 1);
+                let link = &created.nodes[&id].children[0];
+                assert_eq!(link.slot, StoredSlot::Content {});
+                assert_eq!(created.nodes[&link.child].tag, "AnchorPanel");
+            }
+        }
+        for alias in [
+            "text_input",
+            "hbox",
+            "vbox",
+            "anchor_panel",
+            "overlay_panel",
+            "panel",
+        ] {
+            assert!(allowed.contains(&SemanticValue::Text(alias.into())));
+            assert!(crate::layout_document::author_widget_tag(&registry, alias).is_some());
+        }
+    }
+    #[test]
+    fn single_container_create_includes_content_and_failed_parent_keeps_bytes() {
+        let (adapter, asset, doc, leaf) = fixture();
+        let bytes = adapter.encode_layout(&doc).unwrap();
+        for kind in ["frame", "visibility"] {
+            let action = request(
+                asset,
+                doc.root,
+                "ui.widget_create",
+                vec![("ui.widget_kind", SemanticValue::Text(kind.into()))],
+            );
+            let applied = adapter.apply_action(asset, &bytes, 0, &action).unwrap();
+            let result = adapter.decode_layout(&applied.bytes).unwrap();
+            assert_eq!(result.nodes.len(), doc.nodes.len() + 2);
+            let container = result.nodes[&doc.root].children.last().unwrap().child;
+            let link = &result.nodes[&container].children[0];
+            assert_eq!(link.slot, StoredSlot::Content {});
+            assert_eq!(result.nodes[&link.child].tag, "AnchorPanel");
+            assert!(!applied.diff.changes.is_empty());
+            let mut invalid = action;
+            invalid.target = widget_ref(asset, leaf);
+            assert!(adapter.apply_action(asset, &bytes, 0, &invalid).is_err());
+        }
+        assert_eq!(adapter.encode_layout(&doc).unwrap(), bytes);
+    }
+    #[test]
+    fn legacy_codec_and_normal_write_do_not_migrate() {
+        let adapter = UiProjectAdapter::new();
+        let asset = SequenceIdGenerator::new(101).generate();
+        let bytes = adapter.create_document(asset).unwrap();
+        let doc = adapter.decode(&bytes).unwrap();
+        assert!(adapter.decode_layout(&bytes).is_err());
+        let action = request(
+            asset,
+            doc.root,
+            "ui.property_set",
+            vec![
+                ("ui.property_name", SemanticValue::Text("text".into())),
+                ("ui.property_value", SemanticValue::Text("legacy".into())),
+            ],
+        );
+        let output = adapter.apply_action(asset, &bytes, 0, &action).unwrap();
+        assert!(adapter.decode(&output.bytes).is_ok());
+        assert!(adapter.decode_layout(&output.bytes).is_err());
+    }
+    #[test]
+    fn batch_layout_validates_every_reference_and_rejects_partial_edits() {
+        let (adapter, asset, mut doc, first) = fixture();
+        let second_node = UiLayoutNode::new("Button");
+        let second = second_node.id;
+        doc.add_node(
+            doc.root,
+            1,
+            second_node,
+            eui::AnchorSlot::default().into(),
+            &WidgetFactoryRegistry::default(),
+            LayoutBudget::default(),
+        )
+        .unwrap();
+        let bytes = adapter.encode_layout(&doc).unwrap();
+        let mut first_slot = *doc.layout(first).unwrap();
+        let mut second_slot = *doc.layout(second).unwrap();
+        if let StoredSlot::Anchor { item, .. } = &mut first_slot {
+            item.width = crate::layout_document::StoredLength::Pixels(80.);
+        }
+        if let StoredSlot::Anchor { item, .. } = &mut second_slot {
+            item.width = crate::layout_document::StoredLength::Pixels(120.);
+        }
+        let edit = |id, slot| {
+            SemanticValue::Object(BTreeMap::from([
+                (
+                    name("ui.node"),
+                    SemanticValue::Reference(Box::new(widget_ref(asset, id))),
+                ),
+                (
+                    name("ui.slot"),
+                    UiProjectAdapter::slot_value(&slot).unwrap(),
+                ),
+            ]))
+        };
+        let edits = vec![edit(first, first_slot), edit(second, second_slot)];
+        let mut action = request(
+            asset,
+            first,
+            "ui.layout_set",
+            vec![("ui.edits", SemanticValue::List(edits.clone()))],
+        );
+        let applied = adapter.apply_action(asset, &bytes, 0, &action).unwrap();
+        let after = adapter.decode_layout(&applied.bytes).unwrap();
+        assert_eq!(after.layout(first), Some(&first_slot));
+        assert_eq!(after.layout(second), Some(&second_slot));
+        assert!(adapter.validate_commit(&applied.bytes).is_ok());
+        action.arguments.insert(
+            name("ui.slot"),
+            UiProjectAdapter::slot_value(&first_slot).unwrap(),
+        );
+        assert!(adapter.apply_action(asset, &bytes, 0, &action).is_err());
+        action.arguments.remove(&name("ui.slot"));
+        action.arguments.insert(
+            name("ui.edits"),
+            SemanticValue::List(vec![edits[0].clone(), edits[0].clone()]),
+        );
+        assert!(adapter.apply_action(asset, &bytes, 0, &action).is_err());
+        let mut foreign = edits[1].clone();
+        if let SemanticValue::Object(fields) = &mut foreign {
+            let SemanticValue::Reference(reference) = fields.get_mut(&name("ui.node")).unwrap()
+            else {
+                panic!()
+            };
+            reference.kind = name("scene.entity");
+        }
+        action.arguments.insert(
+            name("ui.edits"),
+            SemanticValue::List(vec![edits[0].clone(), foreign]),
+        );
+        assert!(adapter.apply_action(asset, &bytes, 0, &action).is_err());
+        let mut invalid = second_slot;
+        if let StoredSlot::Anchor { item, .. } = &mut invalid {
+            item.min[0] = -1.;
+        }
+        assert!(
+            doc.set_layouts(
+                vec![(first, first_slot), (second, invalid)],
+                &WidgetFactoryRegistry::default(),
+                LayoutBudget::default()
+            )
+            .is_err()
+        );
+        assert_eq!(adapter.encode_layout(&doc).unwrap(), bytes);
+        let delete = request(
+            asset,
+            first,
+            "ui.widget_delete",
+            vec![(
+                "ui.nodes",
+                SemanticValue::List(vec![
+                    SemanticValue::Reference(Box::new(widget_ref(asset, first))),
+                    SemanticValue::Reference(Box::new(widget_ref(asset, second))),
+                ]),
+            )],
+        );
+        let removed = adapter.apply_action(asset, &bytes, 0, &delete).unwrap();
+        assert_eq!(
+            adapter.decode_layout(&removed.bytes).unwrap().nodes.len(),
+            1
+        );
+    }
+    #[test]
+    fn overlapping_batch_delete_removes_each_subtree_once_and_root_rejection_is_atomic() {
+        let (adapter, asset, mut doc, child) = fixture();
+        let node = UiLayoutNode::new("AnchorPanel");
+        let parent = node.id;
+        let registry = WidgetFactoryRegistry::new();
+        doc.add_node(
+            doc.root,
+            1,
+            node,
+            eui::AnchorSlot::default().into(),
+            &registry,
+            LayoutBudget::default(),
+        )
+        .unwrap();
+        doc.reparent(
+            child,
+            parent,
+            0,
+            ReparentLayout::Preserve,
+            &registry,
+            LayoutBudget::default(),
+        )
+        .unwrap();
+        let bytes = adapter.encode_layout(&doc).unwrap();
+        let nodes = |ids: &[NodeId]| {
+            SemanticValue::List(
+                ids.iter()
+                    .map(|id| SemanticValue::Reference(Box::new(widget_ref(asset, *id))))
+                    .collect(),
+            )
+        };
+        let action = request(
+            asset,
+            child,
+            "ui.widget_delete",
+            vec![("ui.nodes", nodes(&[parent, child]))],
+        );
+        let applied = adapter.apply_action(asset, &bytes, 0, &action).unwrap();
+        assert_eq!(
+            adapter.decode_layout(&applied.bytes).unwrap().nodes.len(),
+            1
+        );
+        let action = request(
+            asset,
+            child,
+            "ui.widget_delete",
+            vec![("ui.nodes", nodes(&[child, doc.root]))],
+        );
+        assert!(adapter.apply_action(asset, &bytes, 0, &action).is_err());
+        assert_eq!(adapter.encode_layout(&doc).unwrap(), bytes);
+    }
+}

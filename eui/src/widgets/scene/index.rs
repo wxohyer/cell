@@ -23,6 +23,7 @@ impl WidgetTreeIndex {
             index: &mut WidgetTreeIndex,
             ancestors_visible: bool,
             ancestors_enabled: bool,
+            ancestors_pointer: bool,
         ) {
             let mut state = widget.widget_state();
             if !state.visibility.participates_in_layout() {
@@ -31,6 +32,12 @@ impl WidgetTreeIndex {
             let visible = ancestors_visible && state.visibility.is_visible();
             state.enabled &= ancestors_enabled;
             let enabled = state.enabled;
+            let children_pointer = ancestors_pointer
+                && state.hit_test_visible
+                && widget.hit_test_behavior() != crate::HitTestBehavior::None;
+            state.hit_test_visible = children_pointer
+                && widget.hit_test_behavior() != crate::HitTestBehavior::ChildrenOnly;
+
             if !visible {
                 state.visibility = crate::widgets::widget::WidgetVisibility::Hidden;
             }
@@ -45,7 +52,15 @@ impl WidgetTreeIndex {
                 index.duplicates.insert(widget.id());
             }
             widget.visit_children(&mut |child| {
-                collect_active(child, path, next_order, index, visible, enabled)
+                collect_active(
+                    child,
+                    path,
+                    next_order,
+                    index,
+                    visible,
+                    enabled,
+                    children_pointer,
+                )
             });
             path.pop();
         }
@@ -60,7 +75,7 @@ impl WidgetTreeIndex {
         }
 
         let mut index = Self::default();
-        collect_active(root, &mut Vec::new(), &mut 0, &mut index, true, true);
+        collect_active(root, &mut Vec::new(), &mut 0, &mut index, true, true, true);
         collect_all(root, &mut Vec::new(), &mut index);
         index
     }

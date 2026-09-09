@@ -4,7 +4,7 @@ use math::{Rect, Vec2};
 use uuid::Uuid;
 
 use crate::{
-    layout::metrics,
+    layout::{LayoutSupport, MeasureInput, metrics},
     renderer::Renderer,
     widgets::widget::{LayoutConstraints, Widget, WidgetId, WidgetRef},
 };
@@ -152,6 +152,44 @@ impl SizeBox {
         };
         requested.clamp(lower, upper).min(available)
     }
+
+    // Slot limits apply to the content box. Unlike the legacy resolver they may
+    // require a child larger than the allocated outer box; the wrapper itself
+    // still honors its parent's final rectangle.
+    fn resolve_slot_dimension(
+        preferred: f32,
+        specified: Option<f32>,
+        min: Option<f32>,
+        max: Option<f32>,
+    ) -> f32 {
+        let lower = min.unwrap_or(0.0);
+        let upper = max.unwrap_or(f32::INFINITY).max(lower);
+        specified.unwrap_or(preferred).max(lower).min(upper)
+    }
+
+    fn slot_content_input(&self, input: MeasureInput) -> MeasureInput {
+        let available = input.constraints.deflate(self.padding);
+        let specified = [self.width, self.height];
+        let minimum = [self.min_width, self.min_height];
+        let maximum = [self.max_width, self.max_height];
+        let mut child_input = MeasureInput::loose(available.max);
+        for axis in 0..2 {
+            let known =
+                input.known_outer_size[axis].map(|size| (size - self.padding[axis] * 2.0).max(0.0));
+            let lower = minimum[axis].unwrap_or(0.0);
+            let upper = maximum[axis].unwrap_or(f32::INFINITY).max(lower);
+            if let Some(size) = specified[axis].or(known) {
+                let size = size.clamp(lower, upper);
+                child_input.constraints.min[axis] = size;
+                child_input.constraints.max[axis] = size;
+                child_input.known_outer_size[axis] = Some(size);
+            } else {
+                child_input.constraints.min[axis] = lower;
+                child_input.constraints.max[axis] = available.max[axis].min(upper).max(lower);
+            }
+        }
+        child_input
+    }
 }
 
 impl Default for SizeBox {
@@ -244,6 +282,67 @@ impl Widget for SizeBox {
         self.dirty = false;
     }
 
+    fn layout_support(&self) -> LayoutSupport {
+        LayoutSupport::Slot
+    }
+
+    fn measure_with(&self, input: MeasureInput) -> Vec2 {
+        if input.validate().is_err() {
+            return Vec2::ZERO;
+        }
+        let child_input = self.slot_content_input(input);
+        let preferred = self
+            .child
+            .as_ref()
+            .filter(|child| child.visibility().participates_in_layout())
+            .map(|child| child.measure_with(child_input))
+            .unwrap_or(Vec2::ZERO);
+        let content = Vec2::new(
+            Self::resolve_slot_dimension(preferred.x, self.width, self.min_width, self.max_width),
+            Self::resolve_slot_dimension(
+                preferred.y,
+                self.height,
+                self.min_height,
+                self.max_height,
+            ),
+        );
+        let desired = content + self.padding * 2.0;
+        Vec2::new(
+            input.known_outer_size[0]
+                .unwrap_or(desired.x)
+                .max(input.constraints.min.x),
+            input.known_outer_size[1]
+                .unwrap_or(desired.y)
+                .max(input.constraints.min.y),
+        )
+    }
+
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.bounds = rect;
+        let available = Vec2::new(
+            (rect.width() - self.padding.x * 2.0).max(0.0),
+            (rect.height() - self.padding.y * 2.0).max(0.0),
+        );
+        let size = Vec2::new(
+            Self::resolve_slot_dimension(available.x, self.width, self.min_width, self.max_width),
+            Self::resolve_slot_dimension(
+                available.y,
+                self.height,
+                self.min_height,
+                self.max_height,
+            ),
+        );
+        if let Some(child) = self
+            .child
+            .as_mut()
+            .filter(|child| child.visibility().participates_in_layout())
+        {
+            let origin = rect.min + self.padding;
+            child.arrange_in_slot(Rect::from_min_max(origin, origin + size));
+        }
+        self.dirty = false;
+    }
+
     fn bounds(&self) -> Rect {
         self.bounds
     }
@@ -301,5 +400,42 @@ impl Widget for SizeBox {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Button;
+
+    #[test]
+    fn slot_minimum_overflows_content_without_resizing_the_parent_allocated_box() {
+        let mut size_box = SizeBox::new().with_child(Button::new("OK"));
+        size_box.set_min_width(Some(200.0));
+        let available = Vec2::new(100.0, 80.0);
+        let legacy_size = size_box.measure(LayoutConstraints::loose(available));
+        assert_eq!(
+            size_box.measure(LayoutConstraints::loose(available)).x,
+            100.0
+        );
+        assert_eq!(
+            size_box.measure_with(MeasureInput::loose(available)).x,
+            216.0
+        );
+
+        let slot = Rect::from_min_max(Vec2::new(10.0, 20.0), Vec2::new(110.0, 100.0));
+        size_box.arrange_in_slot(slot);
+        assert_eq!(size_box.bounds(), slot);
+        let child = size_box.child().unwrap();
+        assert_eq!(child.bounds().min, slot.min + Vec2::splat(8.0));
+        assert_eq!(child.bounds().width(), 200.0);
+        assert!(child.bounds().max.x > slot.max.x);
+
+        size_box.layout(slot.min, available);
+        assert_eq!(
+            size_box.bounds(),
+            Rect::from_min_max(slot.min, slot.min + legacy_size)
+        );
+        assert_eq!(size_box.child().unwrap().bounds().width(), 72.0);
     }
 }

@@ -1,4 +1,5 @@
 mod discovery;
+pub mod layout_document;
 use std::{collections::BTreeMap, fmt::Write as _, fs, path::Path};
 
 use math::{Rect, Vec2};

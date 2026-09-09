@@ -284,7 +284,6 @@ fn secondary_release_does_not_complete_a_primary_press() {
     let mut input = UiInputCollector::default();
     input.pointer_moved(point);
     input.primary_pressed();
-    input.secondary_pressed();
     input.secondary_released();
     assert!(
         runtime
@@ -292,6 +291,37 @@ fn secondary_release_does_not_complete_a_primary_press() {
             .actions
             .is_empty()
     );
+    input.primary_released();
+    assert_activation(
+        runtime.update_with_input(SIZE, &input.next_frame_with_delta(None, 0.0)),
+        id,
+        0,
+        "root",
+    );
+}
+
+#[test]
+fn another_button_down_cancels_the_old_press_and_a_fresh_click_still_works() {
+    let (mut runtime, id) = setup(vec![item("root", "Root")]);
+    let point = bounds(&runtime, id, 0).min + Vec2::new(5.0, 5.0);
+    let mut input = UiInputCollector::default();
+    input.pointer_moved(point);
+    input.primary_pressed();
+    input.secondary_pressed();
+    input.secondary_released();
+    let frame = runtime.update_with_input(SIZE, &input.next_frame_with_delta(None, 0.0));
+    assert!(frame.actions.is_empty());
+    assert!(frame.ui_events.iter().any(|record| record.widget == id
+        && matches!(record.event.kind,
+        UiEventKind::Pointer(pointer) if pointer.kind==PointerEventKind::Cancel)));
+    input.primary_released();
+    assert!(
+        runtime
+            .update_with_input(SIZE, &input.next_frame_with_delta(None, 0.0))
+            .actions
+            .is_empty()
+    );
+    input.primary_pressed();
     input.primary_released();
     assert_activation(
         runtime.update_with_input(SIZE, &input.next_frame_with_delta(None, 0.0)),

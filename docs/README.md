@@ -45,6 +45,7 @@
 - [核心数据流](architecture/data-flow.md)
 - [平台模型](architecture/platform-model.md)
 - [UI 分层与组合控件边界](architecture/ui-layering.md)
+- [EUI 统一布局契约与编辑器接入详细设计（提案）](architecture/eui-layout-system.md)
 - [Cell 语义系统](architecture/semantic-system.md)
 
 ## 开发
@@ -56,6 +57,7 @@
 - [调试与现场证据](development/debugging.md)
 - [性能基准测试](development/performance-benchmarking.md)
 - [系统改进计划与实施方案（提案）](development/system-improvement-plan.md)
+- [EUI 通用布局能力实施方案（提案）](development/eui-layout-implementation-plan.md)
 - [项目会话与 Explorer 实施计划](development/project-session-explorer-implementation-plan.md)
 - [图标资源管理首期实施与验收方案](development/icon-resource-management-plan.md)
 - [图标资源管理实际验证记录](development/icon-resource-management-validation.md)

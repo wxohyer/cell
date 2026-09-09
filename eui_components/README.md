@@ -35,6 +35,12 @@
 - `SideBarHost`：由稳定 key 驱动的可折叠页面宿主，默认隐藏 `TabView` 并保留页面状态；
   `Workbench` 会显式启用紧凑单行页签。
 
+`FloatingToolPanel` 提供把手、方向、四角偏好、拖动暂态及单次提交/取消动作；方向改变把手位置，
+内容横排/竖排由宿主决定。`ViewportTools` 组合内容和独立工具层，保留内容 WidgetId，
+自动同步视口基准与 Anchor Slot。两者都是普通子树，不替代全局 OverlayManager。
+组件不持久化偏好或操作相机；宿主只消费提交动作保存用户状态。声明式组合使用
+`<ViewportTools><Content>…</Content><Tools>…</Tools></ViewportTools>`。
+
 ## 边界
 
 `eui_components` 负责：

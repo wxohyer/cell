@@ -20,6 +20,7 @@ pub(super) struct FactoryRegistration {
     pub(super) descriptor: WidgetDescriptor,
     pub(super) binding: Option<WidgetBindingAdapter>,
     pub(super) style: Option<WidgetStyleAdapter>,
+    pub(super) layout: WidgetLayoutDescriptor,
 }
 
 /// Declarative child topology accepted by a widget descriptor.
@@ -30,6 +31,90 @@ pub enum WidgetChildPolicy {
     OptionalSingle,
     Multiple,
     KeyedMultiple,
+}
+
+/// Exact arrangement support declared without calling a widget factory.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum WidgetLayoutCapability {
+    /// Custom factories have no layout contract until explicitly registered.
+    #[default]
+    Unknown,
+    LegacyIntrinsic,
+    Slot,
+}
+
+/// The incoming slot schema a parent offers to its direct widget children.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SlotParentKind {
+    #[default]
+    None,
+    Anchor,
+    Overlay,
+    HorizontalLinear,
+    VerticalLinear,
+    /// Overlay Slots inside explicitly sized or intrinsic grid cells.
+    Grid,
+    /// Overlay Slots inside allocated Dock regions.
+    Dock,
+    /// Common ItemLayout fields inside wrapping flow.
+    Wrap,
+    /// Reserved for containers without an implemented typed Slot path.
+    Unsupported,
+}
+
+/// How XML children relate to widgets. Data rows are not widget factories.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum LayoutChildTopology {
+    #[default]
+    Widgets,
+    Data,
+    /// Each named wrapper holds exactly one widget, for example TabView/Tab.
+    SingleContentRegions(&'static [&'static str]),
+    /// ApplicationLayerHost's Content and optional GlobalOverlays regions.
+    ApplicationRegions,
+}
+
+/// Layout-only schema, kept separate so existing WidgetDescriptor literals work.
+///
+/// This does not declare a validator for arbitrary widget properties or bindings.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct WidgetLayoutDescriptor {
+    pub capability: WidgetLayoutCapability,
+    pub child_slot: SlotParentKind,
+    pub child_topology: LayoutChildTopology,
+    /// None means a custom factory has not declared its participation contract.
+    pub participation: Option<LayoutParticipation>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SlotFieldType {
+    Length,
+    Pixels,
+    Insets,
+    Alignment,
+    AnchorAxis,
+    Fraction,
+    Weight,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LayoutUnit {
+    Unitless,
+    LogicalPixels,
+    Percent,
+}
+
+/// Queryable field contract shared by authoring tools and the pure validator.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SlotFieldDescriptor {
+    pub name: &'static str,
+    pub value_type: SlotFieldType,
+    pub units: &'static [LayoutUnit],
+    /// None denotes an absent optional maximum, not an accepted "none" literal.
+    pub default_value: Option<&'static str>,
+    pub parents: &'static [SlotParentKind],
+    /// Supports theme-token binding through the owning parent Slot.
+    pub bindable: bool,
 }
 
 /// Restricted recursive build access supplied to registered composite widgets.
@@ -227,6 +312,7 @@ impl WidgetFactoryRegistry {
                 build: RegisteredFactory::Custom(Arc::new(factory)),
                 descriptor,
                 binding: None,
+                layout: WidgetLayoutDescriptor::default(),
             },
         );
         Ok(())
@@ -255,6 +341,7 @@ impl WidgetFactoryRegistry {
                 build: RegisteredFactory::Custom(Arc::new(factory)),
                 descriptor,
                 binding: Some(binding),
+                layout: WidgetLayoutDescriptor::default(),
             },
         );
         Ok(())
@@ -318,6 +405,7 @@ impl WidgetFactoryRegistry {
                 build: RegisteredFactory::Custom(Arc::new(factory)),
                 descriptor,
                 binding,
+                layout: WidgetLayoutDescriptor::default(),
             },
         );
         Ok(())
@@ -358,6 +446,43 @@ impl WidgetFactoryRegistry {
             .collect::<Vec<_>>();
         descriptors.sort_by(|left, right| left.tag.cmp(&right.tag));
         descriptors
+    }
+
+    /// Returns the registered layout contract without instantiating a widget.
+    pub fn layout_descriptor(&self, tag: &str) -> Option<&WidgetLayoutDescriptor> {
+        self.registrations.get(tag).map(|entry| &entry.layout)
+    }
+
+    /// Declares a custom factory's layout contract. The factory must honor it.
+    /// Built-in contracts are maintained with their implementation and immutable here.
+    pub fn register_layout_descriptor(
+        &mut self,
+        tag: &str,
+        descriptor: WidgetLayoutDescriptor,
+    ) -> Result<(), DeclarativeError> {
+        let entry = self
+            .registrations
+            .get_mut(tag)
+            .ok_or_else(|| DeclarativeError::UnknownWidget(tag.to_owned()))?;
+        if entry.descriptor.builtin {
+            return Err(DeclarativeError::InvalidWidgetDescriptor {
+                tag: tag.to_owned(),
+                message: "built-in layout contracts cannot be replaced".into(),
+            });
+        }
+        entry.layout = descriptor;
+        Ok(())
+    }
+
+    /// Fields applicable to children of this registered parent, in stable order.
+    pub fn slot_fields(&self, parent_tag: &str) -> Vec<&'static SlotFieldDescriptor> {
+        let Some(parent) = self.layout_descriptor(parent_tag) else {
+            return Vec::new();
+        };
+        SLOT_FIELDS
+            .iter()
+            .filter(|field| field.parents.contains(&parent.child_slot))
+            .collect()
     }
 
     pub(super) fn registration(&self, tag: &str) -> Option<FactoryRegistration> {
@@ -408,6 +533,7 @@ impl WidgetFactoryRegistry {
             descriptor.tag.clone(),
             FactoryRegistration {
                 style: styles::adapter(&descriptor.tag),
+                layout: builtin_layout_descriptor(&descriptor),
                 build: RegisteredFactory::Builtin(build),
                 descriptor,
                 binding,
@@ -460,6 +586,34 @@ impl WidgetFactoryRegistry {
         );
 
         builtin!(
+            "Visibility",
+            None,
+            None,
+            build_visibility,
+            &["state"],
+            &[],
+            Single
+        );
+        builtin!(
+            "AnchorPanel",
+            None,
+            None,
+            build_anchor_panel,
+            &["padding"],
+            &[],
+            Multiple
+        );
+        builtin!(
+            "OverlayPanel",
+            None,
+            None,
+            build_overlay_panel,
+            &["padding"],
+            &[],
+            Multiple
+        );
+
+        builtin!(
             "Panel",
             None,
             None,
@@ -500,7 +654,7 @@ impl WidgetFactoryRegistry {
             None,
             None,
             build_wrap_box,
-            flow_properties,
+            &["padding", "spacing", "gap"],
             &[],
             Multiple
         );
@@ -509,7 +663,7 @@ impl WidgetFactoryRegistry {
             None,
             None,
             build_grid,
-            flow_properties,
+            &["padding", "spacing", "gap", "cell-size", "row", "column"],
             &[],
             Multiple
         );
@@ -518,7 +672,15 @@ impl WidgetFactoryRegistry {
             None,
             None,
             build_uniform_grid,
-            flow_properties,
+            &[
+                "padding",
+                "spacing",
+                "gap",
+                "cell-size",
+                "row",
+                "column",
+                "columns"
+            ],
             &[],
             Multiple
         );
@@ -1062,6 +1224,188 @@ impl WidgetFactoryRegistry {
         );
     }
 }
+
+fn builtin_layout_descriptor(descriptor: &WidgetDescriptor) -> WidgetLayoutDescriptor {
+    let tag = descriptor.tag.as_str();
+    let capability = match tag {
+        "Visibility"
+        | "AnchorPanel"
+        | "OverlayPanel"
+        | "HBox"
+        | "VBox"
+        | "GridPanel"
+        | "UniformGridPanel"
+        | "DockPanel"
+        | "WrapBox"
+        | "SizeBox"
+        | "Frame"
+        | "FrameContainer"
+        | "ScrollView"
+        | "Canvas"
+        | "ApplicationLayerHost"
+        | "Button"
+        | "Label"
+        | "TextInput"
+        | "Slider"
+        | "Typography" => WidgetLayoutCapability::Slot,
+        _ => WidgetLayoutCapability::LegacyIntrinsic,
+    };
+    let child_slot = match tag {
+        "AnchorPanel" => SlotParentKind::Anchor,
+        "OverlayPanel" => SlotParentKind::Overlay,
+        "HBox" => SlotParentKind::HorizontalLinear,
+        "VBox" => SlotParentKind::VerticalLinear,
+        "GridPanel" | "UniformGridPanel" => SlotParentKind::Grid,
+        "DockPanel" => SlotParentKind::Dock,
+        "WrapBox" => SlotParentKind::Wrap,
+        _ => SlotParentKind::None,
+    };
+    let child_topology = match tag {
+        "ApplicationLayerHost" => LayoutChildTopology::ApplicationRegions,
+        "DockPanel" => {
+            LayoutChildTopology::SingleContentRegions(&["Top", "Bottom", "Left", "Right", "Center"])
+        }
+        "TabView" => LayoutChildTopology::SingleContentRegions(&["Tab"]),
+        "Collapse" => LayoutChildTopology::SingleContentRegions(&["CollapseItem"]),
+        _ if descriptor.child_policy == WidgetChildPolicy::KeyedMultiple => {
+            LayoutChildTopology::Data
+        }
+        _ => LayoutChildTopology::Widgets,
+    };
+    WidgetLayoutDescriptor {
+        capability,
+        child_slot,
+        child_topology,
+        participation: Some(match tag {
+            "Window" | "Modal" | "Drawer" => LayoutParticipation::Overlay,
+            _ => LayoutParticipation::Flow,
+        }),
+    }
+}
+
+const ALL_SLOT_PARENTS: &[SlotParentKind] = &[
+    SlotParentKind::Anchor,
+    SlotParentKind::Overlay,
+    SlotParentKind::HorizontalLinear,
+    SlotParentKind::VerticalLinear,
+    SlotParentKind::Grid,
+    SlotParentKind::Dock,
+    SlotParentKind::Wrap,
+];
+const ANCHOR_PARENTS: &[SlotParentKind] = &[SlotParentKind::Anchor];
+const OVERLAY_PARENTS: &[SlotParentKind] = &[
+    SlotParentKind::Overlay,
+    SlotParentKind::Grid,
+    SlotParentKind::Dock,
+];
+const LINEAR_PARENTS: &[SlotParentKind] = &[
+    SlotParentKind::HorizontalLinear,
+    SlotParentKind::VerticalLinear,
+];
+const PIXELS: &[LayoutUnit] = &[LayoutUnit::LogicalPixels, LayoutUnit::Unitless];
+const LENGTH_UNITS: &[LayoutUnit] = &[
+    LayoutUnit::LogicalPixels,
+    LayoutUnit::Unitless,
+    LayoutUnit::Percent,
+];
+const UNITLESS: &[LayoutUnit] = &[LayoutUnit::Unitless];
+
+macro_rules! slot_field {
+    ($name:literal, $type:ident, $units:ident, $default:expr, $parents:ident) => {
+        SlotFieldDescriptor {
+            name: $name,
+            value_type: SlotFieldType::$type,
+            units: $units,
+            default_value: $default,
+            parents: $parents,
+            bindable: true,
+        }
+    };
+}
+
+static SLOT_FIELDS: &[SlotFieldDescriptor] = &[
+    slot_field!(
+        "slot-width",
+        Length,
+        LENGTH_UNITS,
+        Some("auto"),
+        ALL_SLOT_PARENTS
+    ),
+    slot_field!(
+        "slot-height",
+        Length,
+        LENGTH_UNITS,
+        Some("auto"),
+        ALL_SLOT_PARENTS
+    ),
+    slot_field!(
+        "slot-min-width",
+        Pixels,
+        PIXELS,
+        Some("0px"),
+        ALL_SLOT_PARENTS
+    ),
+    slot_field!(
+        "slot-min-height",
+        Pixels,
+        PIXELS,
+        Some("0px"),
+        ALL_SLOT_PARENTS
+    ),
+    slot_field!("slot-max-width", Pixels, PIXELS, None, ALL_SLOT_PARENTS),
+    slot_field!("slot-max-height", Pixels, PIXELS, None, ALL_SLOT_PARENTS),
+    slot_field!("slot-margin", Insets, PIXELS, Some("0px"), ALL_SLOT_PARENTS),
+    slot_field!(
+        "slot-align-x",
+        Alignment,
+        UNITLESS,
+        Some("start"),
+        OVERLAY_PARENTS
+    ),
+    slot_field!(
+        "slot-align-y",
+        Alignment,
+        UNITLESS,
+        Some("start"),
+        OVERLAY_PARENTS
+    ),
+    slot_field!(
+        "slot-x",
+        AnchorAxis,
+        PIXELS,
+        Some("point(0, 0px)"),
+        ANCHOR_PARENTS
+    ),
+    slot_field!(
+        "slot-y",
+        AnchorAxis,
+        PIXELS,
+        Some("point(0, 0px)"),
+        ANCHOR_PARENTS
+    ),
+    slot_field!(
+        "slot-pivot-x",
+        Fraction,
+        UNITLESS,
+        Some("0"),
+        ANCHOR_PARENTS
+    ),
+    slot_field!(
+        "slot-pivot-y",
+        Fraction,
+        UNITLESS,
+        Some("0"),
+        ANCHOR_PARENTS
+    ),
+    slot_field!("slot-grow", Weight, UNITLESS, Some("0"), LINEAR_PARENTS),
+    slot_field!(
+        "slot-cross-align",
+        Alignment,
+        UNITLESS,
+        Some("start"),
+        LINEAR_PARENTS
+    ),
+];
 
 fn builtin_descriptor(
     tag: &str,

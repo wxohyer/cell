@@ -1,8 +1,38 @@
 # ui_editor
 
-`ui_editor` 是 UI 无关的 EUI 作者文档模型与项目适配层。它从旧
+`ui_editor` 是 EUI 作者文档模型与项目适配层，不持有窗口或运行时 Widget。它从旧
 `app/cell_ui_editor` 提升而来，拥有稳定 `NodeId`、层级、属性、布局、绑定和 XML/CSS 编码；窗口、
 Workbench 布局和 GPU 预览仍属于应用层。
+
+## 容器布局文档
+
+`layout_document` 提供 schema 3：节点保存内容和容器属性，有序 `ChildLink` 唯一保存
+`StoredSlot`，不再重复保存位置与尺寸。作者支持 Anchor、Overlay、Linear、Grid（含
+UniformGrid）、Dock、Wrap 和单内容边；Palette、创建参数与校验由同一注册表能力筛选。
+新增 Slot kind 是 schema 3 的严格扩展；旧读取器会拒绝不认识的 kind，不会静默丢失参数。
+
+Grid 每格一个子项，行列坐标由父边唯一持有；重排不会改变显式坐标。
+UniformGrid 的 `columns` 决定新建、重置时查找空位的行宽，不重排已有坐标。
+百分比要求明确的 `cell-size`。Dock 每区域一个子项，`fr` 保持逐步剩余区域比例；
+Center 固定剩余区域，持久参数为 size=0、min=0、max=None、resizable=false。
+容器 `attribute.*` 可用 Null 删除覆盖值，但删除后整个文档仍须合法。
+
+`UiProjectAdapter::layout_authoring()` 启用新建 schema 3 和显式 schema 2→3 迁移。
+`new/default` 及原 `encode/decode` 保持旧 schema 2 API；普通保存不切换格式。
+编码、重开和提交均校验预算、身份、树、Slot、CSS 与实际 builtin 构建参数。
+自定义作者控件尚未提供完整属性 schema 时拒绝写入。
+
+批量 `ui.layout_set` 的 `ui.edits` 与单项 `ui.slot` 互斥，批量删除使用 `ui.nodes`。
+所有目标必须属于同一文档并带当前 revision，一次批量修改只生成一条历史；失败保留原字节。
+`ui.widget_clone` 复制完整子树，重新生成持久 ID 并分配全文件唯一的 `_copy` 名称；
+Grid 与 Dock 的新父边使用空单元/区域，内部子树的 Slot 保持。旧 schema 2 的发现结果
+不发布该操作。复制、重排和重设父级的正式应用入口见 [Cell Editor](../app/cell_editor/README.md)。
+来源 key 与 XML id/name 分离，`to_ir` 直接生成声明式树及 NodeId 来源映射。
+实际预览和几何租约由 [正式应用预览宿主](../app/cell_editor/src/ui_author_preview.rs)持有。
+
+迁移复用项目的保存/草稿双镜像、备份和历史屏障。Canvas 增加稳定身份的单一内容容器，
+Panel 转为 AnchorPanel。原 ID、名称、样式来源和小数保留；无法等价的 Panel 装饰、
+Canvas 动态参数、外部尺寸冲突或新增包装节点的样式污染返回具体字段诊断，不覆盖原资源。
 
 ## 项目事务边界
 
@@ -21,8 +51,8 @@ Workbench 布局和 GPU 预览仍属于应用层。
 运行验证：
 
 ```bash
-cargo test -p ui_editor
-cargo check -p ui_editor --target wasm32-unknown-unknown
+cargo test --locked -p ui_editor
+cargo check --locked -p ui_editor --target wasm32-unknown-unknown
 ```
 
 授权查询和审阅后应用使用[项目领域发现端口](../docs/architecture/project-domain-discovery.md)，

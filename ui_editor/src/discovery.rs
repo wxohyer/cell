@@ -16,16 +16,27 @@ pub(crate) fn schema() -> ProjectDomainSchema {
                         "ui.widget_kind",
                         Some(Text),
                         true,
-                        "canvas, panel, vbox, hbox, label, button, text_input or slider",
+                        "Canonical author Palette tag or compatible lowercase/underscore alias",
                     ),
                     p("ui.name", Some(Text), false, "Optional author name"),
+                    p(
+                        "ui.slot",
+                        Some(Object),
+                        false,
+                        "Schema 3 typed incoming Slot; omitted uses parent default",
+                    ),
                 ],
             ),
             op(
                 "ui.widget_delete",
                 target,
-                "Delete a non-root subtree.",
-                vec![],
+                "Delete non-root subtrees atomically, including overlapping selections.",
+                vec![p(
+                    "ui.nodes",
+                    Some(List),
+                    false,
+                    "Schema 3 optional list of full widget references; omitted deletes target",
+                )],
             ),
             op(
                 "ui.widget_reparent",
@@ -39,7 +50,25 @@ pub(crate) fn schema() -> ProjectDomainSchema {
                         "Current widget reference in this asset",
                     ),
                     index(),
+                    p(
+                        "ui.layout_policy",
+                        Some(Text),
+                        false,
+                        "Schema 3: preserve (default), reset, or explicit",
+                    ),
+                    p(
+                        "ui.slot",
+                        Some(Object),
+                        false,
+                        "Complete typed Slot for explicit reparent",
+                    ),
                 ],
+            ),
+            op(
+                "ui.widget_clone",
+                target,
+                "Schema 3 only: copy a non-root subtree immediately after it, generating fresh identities; Grid and Dock choose a free cell or region while retaining item layout and alignment.",
+                vec![],
             ),
             op(
                 "ui.widget_reorder",
@@ -57,7 +86,26 @@ pub(crate) fn schema() -> ProjectDomainSchema {
                         "ui.property_value",
                         None,
                         true,
-                        "Text, boolean or finite numeric value matching the property",
+                        "Text, boolean or finite numeric value matching the property; schema 3 attribute.* accepts null to remove an override",
+                    ),
+                ],
+            ),
+            op(
+                "ui.layout_set",
+                target,
+                "Schema 3 only: atomically replace incoming typed Slot; expected_revision required.",
+                vec![
+                    p(
+                        "ui.slot",
+                        Some(Object),
+                        false,
+                        "Complete StoredSlot object (content, anchor, overlay, linear, grid, wrap, dock); exclusive with ui.edits",
+                    ),
+                    p(
+                        "ui.edits",
+                        Some(List),
+                        false,
+                        "Nonempty list of objects containing ui.node full Reference and ui.slot; atomic batch, exclusive with ui.slot",
                     ),
                 ],
             ),
@@ -75,18 +123,11 @@ pub(crate) fn schema() -> ProjectDomainSchema {
     for op in &mut schema.operations {
         for parameter in &mut op.action.parameters {
             if parameter.name.as_str() == "ui.widget_kind" {
-                parameter.schema.allowed = [
-                    "canvas",
-                    "panel",
-                    "vbox",
-                    "hbox",
-                    "label",
-                    "button",
-                    "text_input",
-                    "slider",
-                ]
+                parameter.schema.allowed = crate::layout_document::author_widget_kind_values(
+                    &eui::WidgetFactoryRegistry::default(),
+                )
                 .into_iter()
-                .map(|value| cell_semantics::SemanticValue::Text(value.into()))
+                .map(cell_semantics::SemanticValue::Text)
                 .collect();
             }
         }

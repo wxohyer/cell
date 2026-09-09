@@ -61,9 +61,12 @@ pub mod widgets;
 /// 声明式 UI 的常用入口。
 pub use declarative::{
     BindingProperty, BuildOutput, CommandMap, DeclarativeBuildStage, DeclarativeError,
-    DeclarativeImageResource, DeclarativeUi, DeclarativeUiResources, ResolvedStyle, StyleSheet,
-    UiBinding, UiDocument, UiElement, UiValue, WidgetBindingAdapter, WidgetBuildContext,
-    WidgetChildPolicy, WidgetDescriptor, WidgetFactoryRegistry,
+    DeclarativeImageResource, DeclarativeUi, DeclarativeUiResources, LayoutChildTopology,
+    LayoutDiagnostic, LayoutUnit, LayoutValidationReport, ResolvedStyle, SlotFieldDescriptor,
+    SlotFieldType, SlotParentKind, SourceElementKey, StyleSheet, UiBinding, UiDocument, UiElement,
+    UiValue, ValidatedLayoutNode, ValidatedSlot, WidgetBindingAdapter, WidgetBuildContext,
+    WidgetChildPolicy, WidgetDescriptor, WidgetFactoryRegistry, WidgetLayoutCapability,
+    WidgetLayoutDescriptor, validate_layout_document,
 };
 pub use export::{UiAtlasPixels, UiGltfExport, UiMeshNode, UiMeshSnapshot};
 /// 字体资源相关的核心类型。

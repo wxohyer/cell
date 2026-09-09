@@ -1,6 +1,7 @@
 //! A focusable, captured-input surface over a host-owned image. No camera or resource ownership.
 
 use cell_graphics::paint_image::ExternalImageId;
+use eui::layout::{LayoutSupport, MeasureInput};
 use eui::widgets::UiPropertyValue;
 use eui::{
     EventContext, ExternalImage, FocusPolicy, LayoutConstraints, PointerButton, PointerEventKind,
@@ -171,6 +172,15 @@ impl Widget for ImageViewport {
     fn arrange(&mut self, rect: Rect) {
         self.image.arrange(rect);
     }
+    fn layout_support(&self) -> LayoutSupport {
+        self.image.layout_support()
+    }
+    fn measure_with(&self, input: MeasureInput) -> Vec2 {
+        self.image.measure_with(input)
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.image.arrange_in_slot(rect);
+    }
     fn bounds(&self) -> Rect {
         self.image.bounds()
     }
@@ -303,6 +313,21 @@ mod tests {
     use math::Color32;
 
     const SIZE: Vec2 = Vec2::new(100., 80.);
+
+    #[test]
+    fn slot_viewport_preserves_image_identity_and_exact_interaction_bounds() {
+        let source = ExternalImageId::new();
+        let mut viewport = ImageViewport::new(source);
+        let id = viewport.id();
+        let size = Vec2::new(480.0, 320.0);
+        assert_eq!(viewport.measure_with(MeasureInput::tight(size)), size);
+        let slot = Rect::from_min_max(Vec2::new(24.0, 36.0), Vec2::new(24.0, 36.0) + size);
+        viewport.arrange_in_slot(slot);
+        assert_eq!(viewport.bounds(), slot);
+        assert_eq!(viewport.id(), id);
+        assert_eq!(viewport.image_id(), source);
+        assert_eq!(viewport.layout_support(), LayoutSupport::Slot);
+    }
     fn pointer(position: Vec2, pressed: bool, released: bool) -> UiInput {
         UiInput {
             pointer: Some(PointerState {

@@ -104,6 +104,16 @@ pub enum WidgetInvalidation {
     Layout,
 }
 
+/// Whether an inline surface or only its descendants participate in hit testing.
+/// This is independent of visibility and enabled state.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HitTestBehavior {
+    #[default]
+    SelfAndChildren,
+    ChildrenOnly,
+    None,
+}
+
 impl WidgetInvalidation {
     pub fn needs_paint(self) -> bool {
         self >= Self::Paint
@@ -148,6 +158,24 @@ pub trait Widget: Any {
     /// Measures desired size without assigning final coordinates.
     fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
         constraints.constrain(self.preferred_size())
+    }
+    /// Explicit opt-in to exact slot arrangement. Legacy widgets retain their
+    /// intrinsic layout behavior until they implement this contract.
+    fn layout_support(&self) -> crate::layout::LayoutSupport {
+        crate::layout::LayoutSupport::LegacyIntrinsic
+    }
+    /// Measures using known dimensions supplied by the parent slot resolver.
+    /// Parents validate the context before calling this method.
+    fn measure_with(&self, input: crate::layout::MeasureInput) -> Vec2 {
+        if input.validate().is_err() {
+            return Vec2::ZERO;
+        }
+        self.measure(input.constraints)
+    }
+    /// Assigns a resolved slot rectangle. Slot-capable implementations must
+    /// retain this rectangle as their actual bounds, including hit geometry.
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.arrange(rect);
     }
     /// 根据父布局给出的矩形重新计算自身与子控件位置。
     fn layout(&mut self, origin: Vec2, max_size: Vec2);
@@ -244,6 +272,14 @@ pub trait Widget: Any {
     fn hit_test_visible(&self) -> bool {
         true
     }
+    fn hit_test_behavior(&self) -> HitTestBehavior {
+        HitTestBehavior::SelfAndChildren
+    }
+    /// New local tool layers may block disabled controls without dispatching
+    /// input to them. Legacy trees keep their previous pass-through behavior.
+    fn blocks_disabled_descendants(&self) -> bool {
+        false
+    }
     /// Returns platform-neutral accessibility information for this widget.
     fn semantics(&self) -> WidgetSemantics {
         WidgetSemantics::default()
@@ -260,6 +296,11 @@ pub trait Widget: Any {
         _target: WidgetId,
         _action: &crate::SemanticsAction,
     ) -> Option<WidgetUpdate> {
+        None
+    }
+    /// Optional retained descendant that receives focus after this owner's semantic
+    /// action. Scene validates visibility, enabled state, ancestry and focus scope.
+    fn semantics_focus_target(&self) -> Option<WidgetId> {
         None
     }
     /// Returns the common state consumed by scene services without downcasting.

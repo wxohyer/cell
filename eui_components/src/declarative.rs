@@ -36,6 +36,56 @@ pub fn register_declarative_factories(
         viewport.set_alt(element.attribute("alt").unwrap_or("图像视口"));
         Ok(Box::new(viewport))
     })?;
+    let mut tools_descriptor = WidgetDescriptor::custom("ViewportTools");
+    tools_descriptor.child_policy = WidgetChildPolicy::Multiple;
+    registry.register_composite_descriptor(tools_descriptor, |context, element, _style| {
+        let mut content = None;
+        let mut tools = None;
+        for region in &element.children {
+            if region.children.len() != 1 {
+                return Err(build_error(
+                    region,
+                    "viewport region requires exactly one child",
+                ));
+            }
+            match region.tag.as_str() {
+                "Content" if content.is_none() => {
+                    content = Some(context.build_widget(&region.children[0])?)
+                }
+                "Tools" if tools.is_none() => {
+                    tools = Some(context.build_widget(&region.children[0])?)
+                }
+                _ => {
+                    return Err(build_error(
+                        region,
+                        "ViewportTools requires one Content and one Tools region",
+                    ));
+                }
+            }
+        }
+        let content = content.ok_or_else(|| build_error(element, "missing Content region"))?;
+        let tools = tools.ok_or_else(|| build_error(element, "missing Tools region"))?;
+        crate::ViewportTools::new(content, tools)
+            .map(|widget| Box::new(widget) as Box<dyn Widget>)
+            .map_err(|error| build_error(element, error.to_string()))
+    })?;
+    registry.register_layout_descriptor(
+        "ImageViewport",
+        eui::WidgetLayoutDescriptor {
+            capability: eui::WidgetLayoutCapability::Slot,
+            participation: Some(eui::LayoutParticipation::Flow),
+            ..Default::default()
+        },
+    )?;
+    registry.register_layout_descriptor(
+        "ViewportTools",
+        eui::WidgetLayoutDescriptor {
+            capability: eui::WidgetLayoutCapability::Slot,
+            child_topology: eui::LayoutChildTopology::SingleContentRegions(&["Content", "Tools"]),
+            participation: Some(eui::LayoutParticipation::Flow),
+            ..Default::default()
+        },
+    )?;
     let mut browser_descriptor = WidgetDescriptor::custom("ProjectBrowser");
     browser_descriptor.properties = [
         "state",
@@ -1361,6 +1411,7 @@ fn patch_adapter<W: Widget + PatchOwner<P>, P: PatchFields + Clone + 'static>(
                     message: "style adapter target mismatch".into(),
                 })?;
         let element = UiElement {
+            source_key: None,
             tag: tag.into(),
             attributes: Default::default(),
             children: Vec::new(),

@@ -321,6 +321,28 @@ pub trait EuiApplication: 'static {
         None
     }
 
+    /// Publishes the active retained editor's browser clipboard offer.
+    /// Embedded scenes keep their own session and target identities.
+    fn clipboard_context(
+        &self,
+    ) -> Option<(
+        eui::ClipboardSessionId,
+        eui::ClipboardTarget,
+        eui::ClipboardSnapshot,
+    )> {
+        let scene = self.runtime().scene();
+        scene
+            .clipboard_offer()
+            .map(|(target, snapshot)| (scene.clipboard_session(), target, snapshot))
+    }
+
+    /// Routes acknowledgements to the scene that issued the request.
+    fn complete_clipboard(&mut self, completion: eui::ClipboardCompletion) {
+        self.runtime_mut()
+            .scene_mut()
+            .complete_clipboard(completion);
+    }
+
     /// Describes application-owned commands that should appear in the native
     /// menu bar. The Web host ignores this platform capability.
     fn native_menu_groups(&self) -> Vec<NativeMenuGroup> {
@@ -942,6 +964,20 @@ impl<U: MultiWindowEuiApplication> EuiApplication for WebMultiWindowApplication<
 
     fn take_clipboard_text(&mut self) -> Option<String> {
         self.app.take_clipboard_text()
+    }
+
+    fn clipboard_context(
+        &self,
+    ) -> Option<(
+        eui::ClipboardSessionId,
+        eui::ClipboardTarget,
+        eui::ClipboardSnapshot,
+    )> {
+        self.app.clipboard_context()
+    }
+
+    fn complete_clipboard(&mut self, completion: eui::ClipboardCompletion) {
+        self.app.complete_clipboard(completion);
     }
 
     fn update(&mut self, input: &UiInputFrame, size: Vec2) -> UiFrame {
@@ -1602,10 +1638,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
 
     fn update_ui(&mut self, input: &InputFrame) {
         for completion in self.clipboard.take_completions() {
-            self.app
-                .runtime_mut()
-                .scene_mut()
-                .complete_clipboard(completion);
+            self.app.complete_clipboard(completion);
         }
         self.app.process_input(input, self.logical_size);
         if let Some(text) = self.app.take_clipboard_text() {
@@ -1640,7 +1673,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         }
         let output = self.app.process_frame(frame, self.logical_size);
         log::debug!(target: "cell_host_trace", "window={:?} update_ui input_events={} mesh_changed={} vertices={} indices={} glyphs={}", self.window.id(), input.ui().events().len(), output.mesh_changed, output.mesh.vertices.len(), output.mesh.indices.len(), output.mesh.glyphs.len());
-        self.clipboard.publish(self.app.runtime().scene());
+        self.clipboard.publish(self.app.clipboard_context());
         self.accessibility
             .publish(self.app.runtime().scene(), output.mesh_changed);
         // `process_frame` may mutate widgets after `frame.animations_active`
@@ -1790,6 +1823,62 @@ fn map_cursor(icon: CursorIcon) -> WinitCursorIcon {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
+    #[test]
+    fn default_clipboard_hooks_preserve_outer_scene_session_and_completion() {
+        use eui::Widget;
+        struct App(UiRuntime);
+        impl EuiApplication for App {
+            fn init() -> Self {
+                let mut input = eui::TextInput::new();
+                input.set_text("old");
+                input.select_all();
+                let id = input.id();
+                let mut scene = eui::UiScene::new(input);
+                scene.request_focus(id);
+                scene.update(Vec2::new(200., 50.), eui::UiInput::default());
+                Self(UiRuntime::new(scene))
+            }
+            fn runtime(&self) -> &UiRuntime {
+                &self.0
+            }
+            fn runtime_mut(&mut self) -> &mut UiRuntime {
+                &mut self.0
+            }
+            fn process_frame(&mut self, frame: UiFrame, _: Vec2) -> FrameOutput {
+                FrameOutput {
+                    mesh: frame.mesh,
+                    mesh_changed: frame.mesh_changed,
+                }
+            }
+        }
+        let mut app = App::init();
+        let context = app.clipboard_context().unwrap();
+        assert_eq!(context.0, app.runtime().scene().clipboard_session());
+        assert_eq!(context.2.selected_text.as_deref(), Some("old"));
+        let mut frame = app.runtime_mut().scene_mut().update_with_event(
+            Vec2::new(200., 50.),
+            eui::UiInput::default(),
+            eui::UiEventKind::Command(eui::UiCommandEvent {
+                command: eui::UiCommand::Paste,
+                text: None,
+            }),
+        );
+        let request = frame.clipboard_requests.remove(0);
+        app.complete_clipboard(request.completion(Ok(Some("new".into()))));
+        app.runtime_mut()
+            .scene_mut()
+            .update(Vec2::new(200., 50.), eui::UiInput::default());
+        assert_eq!(
+            app.runtime()
+                .scene()
+                .root()
+                .as_any()
+                .downcast_ref::<eui::TextInput>()
+                .unwrap()
+                .text(),
+            "new"
+        );
+    }
     use super::*;
 
     #[test]

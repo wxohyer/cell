@@ -4,8 +4,8 @@ use math::{Rect, Vec2};
 use uuid::Uuid;
 
 use crate::{
-    layout::metrics,
     layout::panel::{PanelStyle, ScrollAxis, ScrollMetrics, ScrollbarPress, ScrollbarState},
+    layout::{LayoutSupport, MeasureInput, metrics},
     renderer::{Renderer, StrokeStyle},
     style::Theme,
     widgets::widget::{
@@ -256,6 +256,31 @@ impl ScrollView {
         ));
     }
 
+    fn slot_content_input(&self, available: Vec2, known: [Option<f32>; 2]) -> MeasureInput {
+        let mut input = MeasureInput::loose(available);
+        for (axis, scrolls) in [self.allow_hscroll, self.allow_vscroll]
+            .into_iter()
+            .enumerate()
+        {
+            if scrolls {
+                input.constraints.max[axis] = f32::INFINITY;
+            } else if let Some(size) = known[axis] {
+                input.constraints.min[axis] = size;
+                input.constraints.max[axis] = size;
+                input.known_outer_size[axis] = Some(size);
+            }
+        }
+        input
+    }
+
+    fn slot_content_size(&self, input: MeasureInput) -> Vec2 {
+        self.content
+            .as_ref()
+            .filter(|content| content.visibility().participates_in_layout())
+            .map(|content| content.measure_with(input))
+            .unwrap_or(Vec2::ZERO)
+    }
+
     fn sync_scrollbar_thumb(&mut self, axis: ScrollAxis) {
         let (track, viewport_extent, content_extent, metrics) = match axis {
             ScrollAxis::Horizontal => (
@@ -465,6 +490,109 @@ impl ScrollView {
         }
     }
 
+    fn layout_scrollbars(&mut self) {
+        let viewport_width = self.viewport.width();
+        let viewport_height = self.viewport.height();
+        let viewport_min = self.viewport.min;
+        let viewport_max = self.viewport.max;
+        let needs_vertical = self.allow_vscroll && self.vertical.max_scroll > f32::EPSILON;
+        let needs_horizontal = self.allow_hscroll && self.horizontal.max_scroll > f32::EPSILON;
+
+        if needs_vertical && viewport_height > f32::EPSILON {
+            let (track_min, track_max) = if self.style.scrollbar.overlay {
+                let max_x = (viewport_max.x - self.style.scrollbar.padding).max(viewport_min.x);
+                let min_y = (viewport_min.y + self.style.scrollbar.padding).min(viewport_max.y);
+                let max_y = (viewport_max.y
+                    - self.style.scrollbar.padding
+                    - if needs_horizontal {
+                        self.style.scrollbar.thickness
+                    } else {
+                        0.0
+                    })
+                .max(min_y);
+                (
+                    Vec2::new(
+                        (max_x - self.style.scrollbar.thickness).max(viewport_min.x),
+                        min_y,
+                    ),
+                    Vec2::new(max_x, max_y),
+                )
+            } else {
+                let track_min = Vec2::new(
+                    viewport_max.x + self.style.scrollbar.padding,
+                    viewport_min.y,
+                );
+                (
+                    track_min,
+                    Vec2::new(
+                        track_min.x + self.style.scrollbar.thickness,
+                        viewport_min.y + viewport_height,
+                    ),
+                )
+            };
+            let track = Rect::from_min_max(track_min, track_max);
+            if self.vertical_scrollbar.layout(
+                ScrollAxis::Vertical,
+                track,
+                viewport_height,
+                self.content_size.y,
+                self.vertical,
+                self.style.scrollbar.min_thumb_size,
+            ) {
+                self.dirty = true;
+            }
+        } else if self.vertical_scrollbar.hide() {
+            self.dirty = true;
+        }
+
+        if needs_horizontal && viewport_width > f32::EPSILON {
+            let (track_min, track_max) = if self.style.scrollbar.overlay {
+                let min_x = (viewport_min.x + self.style.scrollbar.padding).min(viewport_max.x);
+                let max_x = (viewport_max.x
+                    - self.style.scrollbar.padding
+                    - if needs_vertical {
+                        self.style.scrollbar.thickness
+                    } else {
+                        0.0
+                    })
+                .max(min_x);
+                let max_y = (viewport_max.y - self.style.scrollbar.padding).max(viewport_min.y);
+                (
+                    Vec2::new(
+                        min_x,
+                        (max_y - self.style.scrollbar.thickness).max(viewport_min.y),
+                    ),
+                    Vec2::new(max_x, max_y),
+                )
+            } else {
+                let track_min = Vec2::new(
+                    viewport_min.x,
+                    viewport_max.y + self.style.scrollbar.padding,
+                );
+                (
+                    track_min,
+                    Vec2::new(
+                        viewport_min.x + viewport_width,
+                        track_min.y + self.style.scrollbar.thickness,
+                    ),
+                )
+            };
+            let track = Rect::from_min_max(track_min, track_max);
+            if self.horizontal_scrollbar.layout(
+                ScrollAxis::Horizontal,
+                track,
+                viewport_width,
+                self.content_size.x,
+                self.horizontal,
+                self.style.scrollbar.min_thumb_size,
+            ) {
+                self.dirty = true;
+            }
+        } else if self.horizontal_scrollbar.hide() {
+            self.dirty = true;
+        }
+    }
+
     fn render_scrollbar(&self, renderer: &mut Renderer, state: &ScrollbarState) {
         if !state.is_visible() {
             return;
@@ -541,6 +669,113 @@ impl Widget for ScrollView {
             None => Vec2::new(self.padding.x * 2.0, self.padding.y * 2.0),
         };
         constraints.constrain(desired)
+    }
+
+    fn layout_support(&self) -> LayoutSupport {
+        LayoutSupport::Slot
+    }
+
+    fn measure_with(&self, input: MeasureInput) -> Vec2 {
+        if input.validate().is_err() {
+            return Vec2::ZERO;
+        }
+        let available = input.constraints.deflate(self.padding).max;
+        let known = [
+            input.known_outer_size[0].map(|size| (size - self.padding.x * 2.0).max(0.0)),
+            input.known_outer_size[1].map(|size| (size - self.padding.y * 2.0).max(0.0)),
+        ];
+        let content = self.slot_content_size(self.slot_content_input(available, known));
+        let desired = content + self.padding * 2.0;
+        input.constraints.constrain(Vec2::new(
+            input.known_outer_size[0].unwrap_or(desired.x),
+            input.known_outer_size[1].unwrap_or(desired.y),
+        ))
+    }
+
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        if self.in_layout {
+            return;
+        }
+        self.in_layout = true;
+        self.style.normalize_layout_metrics();
+        let padded = metrics::inset_size(rect.size(), self.padding);
+        let scrollbar_space = if self.style.scrollbar.overlay {
+            0.0
+        } else {
+            self.style.scrollbar.padding + self.style.scrollbar.thickness
+        };
+        let mut reserved = [false, false];
+        let mut viewport_size = padded;
+        let mut desired = Vec2::ZERO;
+        // Each scrollbar can reserve space only once in this arrangement. A
+        // width-dependent child is remeasured at the reduced viewport width.
+        for _ in 0..3 {
+            viewport_size = Vec2::new(
+                (padded.x - if reserved[1] { scrollbar_space } else { 0.0 }).max(0.0),
+                (padded.y - if reserved[0] { scrollbar_space } else { 0.0 }).max(0.0),
+            );
+            desired = self.slot_content_size(self.slot_content_input(
+                viewport_size,
+                [Some(viewport_size.x), Some(viewport_size.y)],
+            ));
+            let next = [
+                reserved[0] || (self.allow_hscroll && desired.x > viewport_size.x + f32::EPSILON),
+                reserved[1] || (self.allow_vscroll && desired.y > viewport_size.y + f32::EPSILON),
+            ];
+            if next == reserved {
+                break;
+            }
+            reserved = next;
+        }
+        let viewport_min = rect.min + self.padding;
+        let viewport = Rect::from_min_max(viewport_min, viewport_min + viewport_size);
+        let layout_size = Vec2::new(
+            if self.allow_hscroll {
+                desired.x.max(viewport_size.x)
+            } else {
+                viewport_size.x
+            },
+            if self.allow_vscroll {
+                desired.y.max(viewport_size.y)
+            } else {
+                viewport_size.y
+            },
+        );
+        let actual = if let Some(content) = self
+            .content
+            .as_mut()
+            .filter(|content| content.visibility().participates_in_layout())
+        {
+            content.arrange_in_slot(Rect::from_min_max(viewport_min, viewport_min + layout_size));
+            let size = content.bounds().size();
+            Vec2::new(size.x.max(0.0), size.y.max(0.0))
+        } else {
+            Vec2::ZERO
+        };
+        if self.bounds != rect || self.viewport != viewport || self.content_size != actual {
+            self.dirty = true;
+        }
+        self.bounds = rect;
+        self.viewport = viewport;
+        self.content_size = actual;
+        self.content_layout_size = layout_size;
+        self.horizontal.max_scroll = if self.allow_hscroll {
+            (actual.x - viewport_size.x).max(0.0)
+        } else {
+            0.0
+        };
+        self.vertical.max_scroll = if self.allow_vscroll {
+            (actual.y - viewport_size.y).max(0.0)
+        } else {
+            0.0
+        };
+        let old_offset = Vec2::new(self.horizontal.offset, self.vertical.offset);
+        self.horizontal.clamp_offset();
+        self.vertical.clamp_offset();
+        self.dirty |= old_offset != Vec2::new(self.horizontal.offset, self.vertical.offset);
+        self.layout_scrollbars();
+        self.layout_dirty = false;
+        self.in_layout = false;
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
@@ -756,102 +991,7 @@ impl Widget for ScrollView {
         );
         self.arrange_content();
 
-        let needs_vertical = self.allow_vscroll && self.vertical.max_scroll > f32::EPSILON;
-        let needs_horizontal = self.allow_hscroll && self.horizontal.max_scroll > f32::EPSILON;
-
-        if needs_vertical && viewport_height > f32::EPSILON {
-            let (track_min, track_max) = if self.style.scrollbar.overlay {
-                let max_x = (viewport_max.x - self.style.scrollbar.padding).max(viewport_min.x);
-                let min_y = (viewport_min.y + self.style.scrollbar.padding).min(viewport_max.y);
-                let max_y = (viewport_max.y
-                    - self.style.scrollbar.padding
-                    - if needs_horizontal {
-                        self.style.scrollbar.thickness
-                    } else {
-                        0.0
-                    })
-                .max(min_y);
-                (
-                    Vec2::new(
-                        (max_x - self.style.scrollbar.thickness).max(viewport_min.x),
-                        min_y,
-                    ),
-                    Vec2::new(max_x, max_y),
-                )
-            } else {
-                let track_min = Vec2::new(
-                    viewport_max.x + self.style.scrollbar.padding,
-                    viewport_min.y,
-                );
-                (
-                    track_min,
-                    Vec2::new(
-                        track_min.x + self.style.scrollbar.thickness,
-                        viewport_min.y + viewport_height,
-                    ),
-                )
-            };
-            let track = Rect::from_min_max(track_min, track_max);
-            if self.vertical_scrollbar.layout(
-                ScrollAxis::Vertical,
-                track,
-                viewport_height,
-                self.content_size.y,
-                self.vertical,
-                self.style.scrollbar.min_thumb_size,
-            ) {
-                self.dirty = true;
-            }
-        } else if self.vertical_scrollbar.hide() {
-            self.dirty = true;
-        }
-
-        if needs_horizontal && viewport_width > f32::EPSILON {
-            let (track_min, track_max) = if self.style.scrollbar.overlay {
-                let min_x = (viewport_min.x + self.style.scrollbar.padding).min(viewport_max.x);
-                let max_x = (viewport_max.x
-                    - self.style.scrollbar.padding
-                    - if needs_vertical {
-                        self.style.scrollbar.thickness
-                    } else {
-                        0.0
-                    })
-                .max(min_x);
-                let max_y = (viewport_max.y - self.style.scrollbar.padding).max(viewport_min.y);
-                (
-                    Vec2::new(
-                        min_x,
-                        (max_y - self.style.scrollbar.thickness).max(viewport_min.y),
-                    ),
-                    Vec2::new(max_x, max_y),
-                )
-            } else {
-                let track_min = Vec2::new(
-                    viewport_min.x,
-                    viewport_max.y + self.style.scrollbar.padding,
-                );
-                (
-                    track_min,
-                    Vec2::new(
-                        viewport_min.x + viewport_width,
-                        track_min.y + self.style.scrollbar.thickness,
-                    ),
-                )
-            };
-            let track = Rect::from_min_max(track_min, track_max);
-            if self.horizontal_scrollbar.layout(
-                ScrollAxis::Horizontal,
-                track,
-                viewport_width,
-                self.content_size.x,
-                self.horizontal,
-                self.style.scrollbar.min_thumb_size,
-            ) {
-                self.dirty = true;
-            }
-        } else if self.horizontal_scrollbar.hide() {
-            self.dirty = true;
-        }
+        self.layout_scrollbars();
 
         self.in_layout = false;
     }
@@ -1017,6 +1157,7 @@ mod tests {
         id: WidgetId,
         bounds: Rect,
         layouts: Rc<RefCell<Vec<Rect>>>,
+        measures: Rc<RefCell<Vec<MeasureInput>>>,
     }
 
     impl LayoutProbe {
@@ -1025,6 +1166,7 @@ mod tests {
                 id: Uuid::new_v4(),
                 bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
                 layouts,
+                measures: Rc::new(RefCell::new(Vec::new())),
             }
         }
     }
@@ -1036,6 +1178,11 @@ mod tests {
 
         fn preferred_size(&self) -> Vec2 {
             Vec2::new(240.0, 480.0)
+        }
+
+        fn measure_with(&self, input: MeasureInput) -> Vec2 {
+            self.measures.borrow_mut().push(input);
+            input.constraints.constrain(self.preferred_size())
         }
 
         fn layout(&mut self, origin: Vec2, max_size: Vec2) {
@@ -1062,6 +1209,51 @@ mod tests {
         fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
             self
         }
+    }
+
+    #[test]
+    fn slot_scroll_remeasures_reserved_width_and_keeps_the_scrolling_axis_indefinite() {
+        let layouts = Rc::new(RefCell::new(Vec::new()));
+        let probe = LayoutProbe::new(layouts.clone());
+        let measures = probe.measures.clone();
+        let mut view = ScrollView::with_content(Box::new(probe));
+        view.set_padding(Vec2::splat(10.0));
+        view.set_allow_horizontal_scroll(false);
+        view.style_mut().scrollbar.overlay = false;
+        view.measure_with(MeasureInput::loose(Vec2::new(300.0, 200.0)));
+        assert_eq!(measures.borrow()[0].known_outer_size, [None, None]);
+        assert_eq!(
+            measures.borrow()[0].constraints.max,
+            Vec2::new(280.0, f32::INFINITY)
+        );
+        measures.borrow_mut().clear();
+
+        let slot = Rect::from_min_max(Vec2::new(12.0, 18.0), Vec2::new(312.0, 218.0));
+        view.arrange_in_slot(slot);
+        assert_eq!(view.bounds(), slot);
+        assert!(view.viewport.width() < 280.0);
+        let records = measures.borrow();
+        assert!(records.len() <= 3);
+        assert_eq!(
+            records.last().unwrap().known_outer_size,
+            [Some(view.viewport.width()), None]
+        );
+        assert!(
+            records
+                .iter()
+                .all(|input| input.constraints.max.y == f32::INFINITY)
+        );
+        drop(records);
+        assert_eq!(
+            view.content().unwrap().bounds().width(),
+            view.viewport.width()
+        );
+        measures.borrow_mut().clear();
+        layouts.borrow_mut().clear();
+        view.set_scroll_offset(Vec2::new(0.0, 60.0));
+        assert!(measures.borrow().is_empty());
+        assert!(layouts.borrow().is_empty());
+        assert_eq!(view.children_translation(), Vec2::new(0.0, -60.0));
     }
 
     #[test]

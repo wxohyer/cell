@@ -3,6 +3,7 @@
 use math::{Rect, Vec2};
 use uuid::Uuid;
 
+use crate::layout::{LayoutSupport, MeasureInput};
 use crate::renderer::Renderer;
 
 use super::{
@@ -67,6 +68,27 @@ impl Widget for ApplicationLayerHost {
 
     fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
         self.content.measure(constraints)
+    }
+
+    fn layout_support(&self) -> LayoutSupport {
+        LayoutSupport::Slot
+    }
+
+    fn measure_with(&self, input: MeasureInput) -> Vec2 {
+        self.content.measure_with(input)
+    }
+
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.content.arrange_in_slot(rect);
+        for overlay in &mut self.overlays {
+            if overlay.visibility().participates_in_layout() {
+                overlay.arrange_in_slot(rect);
+            }
+        }
+        if self.bounds != rect {
+            self.bounds = rect;
+            self.dirty = true;
+        }
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
@@ -169,6 +191,59 @@ impl Widget for ApplicationLayerHost {
 mod tests {
     use super::*;
     use crate::{Button, Modal, Panel};
+
+    #[test]
+    fn slot_percentage_uses_content_after_nested_frame_and_size_box_padding() {
+        use crate::layout::{
+            ItemLayout, LayoutLength, LayoutSize, OverlayPanel, OverlaySlot, SizeBox,
+        };
+        use crate::{Frame, FrameContainer, Margin};
+
+        let mut overlay = OverlayPanel::new();
+        overlay
+            .push(
+                Button::new("Half width"),
+                OverlaySlot {
+                    item: ItemLayout {
+                        size: LayoutSize {
+                            width: LayoutLength::Percent(0.5),
+                            height: LayoutLength::Pixels(24.0),
+                        },
+                        ..ItemLayout::default()
+                    },
+                    ..OverlaySlot::default()
+                },
+            )
+            .unwrap();
+        let mut sized = SizeBox::new().with_child(overlay);
+        sized.set_padding(Vec2::splat(5.0));
+        let frame = FrameContainer::new(
+            Frame::none().with_inner_margin(Margin::same(10.0)),
+            Box::new(sized),
+        );
+        let mut host = ApplicationLayerHost::new(Box::new(frame));
+        let slot = Rect::from_min_max(Vec2::new(20.0, 30.0), Vec2::new(520.0, 230.0));
+        host.arrange_in_slot(slot);
+        let frame = host
+            .content()
+            .as_any()
+            .downcast_ref::<FrameContainer>()
+            .unwrap();
+        let sized = frame.content().as_any().downcast_ref::<SizeBox>().unwrap();
+        let overlay = sized
+            .child()
+            .unwrap()
+            .as_any()
+            .downcast_ref::<OverlayPanel>()
+            .unwrap();
+        let button = overlay.children().next().unwrap();
+        assert_eq!(host.bounds(), slot);
+        assert_eq!(frame.bounds(), slot);
+        assert_eq!(overlay.bounds().width(), 470.0);
+        assert_eq!(button.bounds().width(), 235.0);
+        assert_eq!(button.bounds().height(), 24.0);
+        assert_eq!(button.bounds().min, slot.min + Vec2::splat(15.0));
+    }
 
     #[test]
     fn content_fills_viewport_and_global_overlay_does_not_change_measurement() {

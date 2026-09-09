@@ -38,21 +38,31 @@ use crate::{
     },
 };
 
+use super::document::{MAX_DOCUMENT_DEPTH, MAX_DOCUMENT_NODES};
 use super::{
-    DeclarativeError, PreparedWidgetStyle, ResolvedStyle, StyleSheet, StyleSource, UiDocument,
-    UiElement, WidgetStyleAdapter,
+    DeclarativeError, PreparedWidgetStyle, ResolvedStyle, SourceElementKey, StyleSheet,
+    StyleSource, UiDocument, UiElement, WidgetStyleAdapter,
 };
 
 mod bindings;
 mod builtins;
 mod frame_style;
+mod layout_slots;
+mod slot_style_bindings;
+use slot_style_bindings::{PreparedThemeStyles, SlotStyleBinding};
+mod layout_validation;
 mod registry;
 mod styles;
 use bindings::*;
+pub use layout_validation::{
+    LayoutDiagnostic, LayoutValidationReport, ValidatedLayoutNode, ValidatedSlot,
+    validate_layout_document,
+};
 use registry::*;
 pub use registry::{
-    DeclarativeImageResource, WidgetBindingAdapter, WidgetBuildContext, WidgetChildPolicy,
-    WidgetDescriptor, WidgetFactoryRegistry,
+    DeclarativeImageResource, LayoutChildTopology, LayoutUnit, SlotFieldDescriptor, SlotFieldType,
+    SlotParentKind, WidgetBindingAdapter, WidgetBuildContext, WidgetChildPolicy, WidgetDescriptor,
+    WidgetFactoryRegistry, WidgetLayoutCapability, WidgetLayoutDescriptor,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,11 +150,14 @@ struct BindingValidation {
 pub struct BuildOutput {
     root: Option<WidgetRef>,
     ids: HashMap<String, WidgetId>,
+    source_widgets: HashMap<SourceElementKey, WidgetId>,
     bindings: Vec<UiBinding>,
     binding_adapters: HashMap<WidgetId, WidgetBindingAdapter>,
     style_bindings: HashMap<WidgetId, ThemeStyleBinding>,
+    slot_style_bindings: HashMap<WidgetId, SlotStyleBinding>,
     style_diagnostics: Vec<String>,
     binding_validation: RefCell<BTreeMap<WidgetId, BindingValidation>>,
+    slot_style_diagnostics: RefCell<BTreeMap<WidgetId, String>>,
     commands: CommandMap,
 }
 
@@ -172,6 +185,11 @@ impl BuildOutput {
         self.style_bindings
             .get(&widget)
             .and_then(|binding| binding.sources.get(field))
+            .or_else(|| {
+                self.slot_style_bindings
+                    .get(&widget)
+                    .and_then(|binding| binding.sources.get(field))
+            })
             .cloned()
             .unwrap_or_default()
     }
@@ -180,7 +198,7 @@ impl BuildOutput {
         &self,
         scene: &UiScene,
         theme: &Theme,
-    ) -> Result<Vec<(WidgetId, PreparedWidgetStyle)>, DeclarativeError> {
+    ) -> Result<PreparedThemeStyles, DeclarativeError> {
         let mut prepared = Vec::new();
         for (id, binding) in &self.style_bindings {
             if binding.sources.is_empty() {
@@ -206,15 +224,19 @@ impl BuildOutput {
                 prepared.push((*id, patch?));
             }
         }
-        Ok(prepared)
+        let slots = self.prepare_slot_styles(scene, theme)?;
+        Ok(PreparedThemeStyles {
+            widgets: prepared,
+            slots,
+        })
     }
 
     pub(crate) fn apply_theme_styles(
         &mut self,
         scene: &mut UiScene,
-        prepared: Vec<(WidgetId, PreparedWidgetStyle)>,
+        prepared: PreparedThemeStyles,
     ) {
-        for (id, patch) in prepared {
+        for (id, patch) in prepared.widgets {
             if let Some(state) =
                 scene.with_widget_mut_preserving_structure(id, |widget| patch.apply(widget))
                 && let Some(binding) = self.style_bindings.get_mut(&id)
@@ -222,6 +244,7 @@ impl BuildOutput {
                 binding.state = state;
             }
         }
+        self.apply_slot_styles(scene, prepared.slots);
     }
 
     pub fn take_root(&mut self) -> WidgetRef {
@@ -230,6 +253,18 @@ impl BuildOutput {
 
     pub fn id(&self, name: &str) -> Option<WidgetId> {
         self.ids.get(name).copied()
+    }
+
+    /// Finds a built widget without depending on its author name or XML id.
+    /// Structural elements consumed by a factory without building a widget have
+    /// no entry. The index remains available after `take_root`.
+    pub fn source_widget(&self, key: SourceElementKey) -> Option<WidgetId> {
+        self.source_widgets.get(&key).copied()
+    }
+
+    /// Includes generated fallback keys for elements built without an explicit key.
+    pub fn source_widgets(&self) -> &HashMap<SourceElementKey, WidgetId> {
+        &self.source_widgets
     }
 
     pub fn bindings(&self) -> &[UiBinding] {
@@ -360,19 +395,34 @@ impl UiDocument {
             factories,
             theme,
             ids: HashMap::new(),
+            source_widgets: HashMap::new(),
+            source_keys: SourceKeys::default(),
             bindings: Vec::new(),
             binding_adapters: HashMap::new(),
             style_bindings: HashMap::new(),
+            slot_style_bindings: HashMap::new(),
             style_diagnostics: Vec::new(),
             commands: CommandMap::default(),
         };
-        let root = builder.build_element(&self.root)?;
+        let source_root = builder.source_keys.prepare(&self.root)?;
+        let resolved_root = builder.resolve_layout_attributes(&source_root)?;
+        if resolved_root
+            .attributes
+            .keys()
+            .any(|name| name.starts_with("slot-"))
+        {
+            return Err(build_error(&self.root, "document root has no parent Slot"));
+        }
+        let root = builder.build_element(&source_root)?;
         Ok(BuildOutput {
             root: Some(root),
             ids: builder.ids,
+            source_widgets: builder.source_widgets,
             bindings: builder.bindings,
             binding_adapters: builder.binding_adapters,
             style_bindings: builder.style_bindings,
+            slot_style_bindings: builder.slot_style_bindings,
+            slot_style_diagnostics: RefCell::new(BTreeMap::new()),
             style_diagnostics: builder.style_diagnostics,
             binding_validation: RefCell::new(BTreeMap::new()),
             commands: builder.commands,
@@ -385,21 +435,127 @@ struct Builder<'a> {
     factories: &'a WidgetFactoryRegistry,
     theme: &'a Theme,
     ids: HashMap<String, WidgetId>,
+    source_widgets: HashMap<SourceElementKey, WidgetId>,
+    source_keys: SourceKeys,
     bindings: Vec<UiBinding>,
     binding_adapters: HashMap<WidgetId, WidgetBindingAdapter>,
     style_bindings: HashMap<WidgetId, ThemeStyleBinding>,
+    slot_style_bindings: HashMap<WidgetId, SlotStyleBinding>,
     style_diagnostics: Vec<String>,
     commands: CommandMap,
 }
 
 impl WidgetBuildContext for Builder<'_> {
     fn build_widget(&mut self, element: &UiElement) -> Result<WidgetRef, DeclarativeError> {
-        self.build_element(element)
+        // Composite factories may clone source elements or synthesize new
+        // subtrees. Preserve explicit keys and assign missing ones before any
+        // nested factory is called.
+        let element = self.source_keys.prepare(element)?;
+        self.build_element(&element)
+    }
+}
+
+#[derive(Default)]
+struct SourceKeys {
+    reserved: HashSet<SourceElementKey>,
+    next: u64,
+}
+
+impl SourceKeys {
+    fn allocate(&mut self) -> Result<SourceElementKey, DeclarativeError> {
+        loop {
+            let key = SourceElementKey::new(self.next);
+            if self.reserved.insert(key) {
+                return Ok(key);
+            }
+            self.next = self
+                .next
+                .checked_add(1)
+                .ok_or_else(|| DeclarativeError::Build {
+                    tag: "SourceElementKey".into(),
+                    message: "source element key space exhausted".into(),
+                })?;
+        }
+    }
+
+    fn prepare<'a>(
+        &mut self,
+        root: &'a UiElement,
+    ) -> Result<std::borrow::Cow<'a, UiElement>, DeclarativeError> {
+        let mut seen = HashSet::new();
+        let mut pending = vec![(root, 0usize)];
+        let mut count = 0usize;
+        let mut has_missing = false;
+        while let Some((element, depth)) = pending.pop() {
+            if count >= MAX_DOCUMENT_NODES || depth > MAX_DOCUMENT_DEPTH {
+                return Err(build_error(
+                    root,
+                    "source element node/depth budget exceeded",
+                ));
+            }
+            count += 1;
+            if element.children.len() > MAX_DOCUMENT_NODES - count - pending.len() {
+                return Err(build_error(
+                    root,
+                    "source element node/depth budget exceeded",
+                ));
+            }
+            if let Some(key) = element.source_key {
+                if !seen.insert(key) {
+                    return Err(DeclarativeError::DuplicateSourceKey(key));
+                }
+            } else {
+                has_missing = true;
+            }
+            pending.extend(
+                element
+                    .children
+                    .iter()
+                    .rev()
+                    .map(|child| (child, depth + 1)),
+            );
+        }
+        // Reserve even structural elements which a factory does not instantiate.
+        // Clones of an existing source tree can legitimately repeat reserved
+        // keys; registering two different widgets for one key is checked below.
+        self.reserved.extend(seen);
+        if !has_missing {
+            return Ok(std::borrow::Cow::Borrowed(root));
+        }
+        let mut root = root.clone();
+        let mut pending = vec![&mut root];
+        while let Some(element) = pending.pop() {
+            if element.source_key.is_none() {
+                element.source_key = Some(self.allocate()?);
+            }
+            pending.extend(element.children.iter_mut().rev());
+        }
+        Ok(std::borrow::Cow::Owned(root))
     }
 }
 
 impl Builder<'_> {
+    /// Resolve parent-owned fields before the child factory consumes its own fields.
+    fn resolve_layout_attributes(
+        &self,
+        element: &UiElement,
+    ) -> Result<UiElement, DeclarativeError> {
+        let (mut resolved, _, _) = layout_validation::resolve_layout(
+            element,
+            self.styles,
+            self.theme,
+            self.factories.descriptor(&element.tag).as_ref(),
+        )?;
+        resolved.children = element.children.clone();
+        resolved.text = element.text.clone();
+        Ok(resolved)
+    }
+
     fn build_element(&mut self, element: &UiElement) -> Result<WidgetRef, DeclarativeError> {
+        let source_key = match element.source_key {
+            Some(key) => key,
+            None => self.source_keys.allocate()?,
+        };
         // 先解析 CSS，再按标签选择内置构造器或应用注册的自定义工厂。
         let mut style = self.styles.resolve_with_theme(element, self.theme)?;
         let registration = self
@@ -407,6 +563,32 @@ impl Builder<'_> {
             .registration(&element.tag)
             .ok_or_else(|| DeclarativeError::UnknownWidget(element.tag.clone()))?;
         validate_child_count(element, registration.descriptor.child_policy)?;
+        if !matches!(
+            element.tag.as_str(),
+            "AnchorPanel"
+                | "OverlayPanel"
+                | "HBox"
+                | "VBox"
+                | "GridPanel"
+                | "UniformGridPanel"
+                | "DockPanel"
+                | "WrapBox"
+        ) {
+            for child in &element.children {
+                let resolved = self.resolve_layout_attributes(child)?;
+                if resolved
+                    .attributes
+                    .keys()
+                    .any(|name| name.starts_with("slot-"))
+                {
+                    return Err(build_error(
+                        child,
+                        format!("parent <{}> does not support Slot attributes", element.tag),
+                    ));
+                }
+            }
+        }
+
         let mut resolved_element = std::borrow::Cow::Borrowed(element);
         for (name, value) in &element.attributes {
             if registration.descriptor.style_properties.contains(name)
@@ -427,7 +609,11 @@ impl Builder<'_> {
         }
         let element = &resolved_element;
         let mut binding_sources = style.sources().clone();
+        binding_sources.retain(|field, _| !field.starts_with("slot-"));
         for (field, source) in style.sources() {
+            if field.starts_with("slot-") {
+                continue;
+            }
             if !matches!(source, StyleSource::ThemeToken(_)) {
                 continue;
             }
@@ -478,6 +664,14 @@ impl Builder<'_> {
             &registration.descriptor,
             registration.binding,
         )?;
+        if self
+            .source_widgets
+            .get(&source_key)
+            .is_some_and(|previous| *previous != widget.id())
+        {
+            return Err(DeclarativeError::DuplicateSourceKey(source_key));
+        }
+        self.source_widgets.insert(source_key, widget.id());
         Ok(widget)
     }
 
@@ -1432,3 +1626,11 @@ fn escape_xml_attribute(value: &str) -> String {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "builder/source_keys_tests.rs"]
+mod source_keys_tests;
+
+#[cfg(test)]
+#[path = "builder/container_slot_tests.rs"]
+mod container_slot_tests;

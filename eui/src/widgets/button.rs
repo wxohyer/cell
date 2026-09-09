@@ -183,6 +183,20 @@ impl Button {
     fn measure_label(&self) -> Vec2 {
         estimate_text_size(&self.label, self.style.font_size)
     }
+
+    fn set_layout_rect(&mut self, rect: Rect, text_area_size: Vec2) {
+        if self.bounds != rect {
+            self.bounds = rect;
+            self.dirty = true;
+        }
+        let text_size = self.measure_label();
+        let new_origin = rect.min + (text_area_size - text_size) * 0.5;
+        if self.text_origin != new_origin {
+            self.text_origin = new_origin;
+            self.dirty = true;
+        }
+        self.layout_dirty = false;
+    }
 }
 
 impl Widget for Button {
@@ -236,23 +250,16 @@ impl Widget for Button {
         let preferred = self.preferred_size();
         let width = preferred.x.min(max_size.x.max(preferred.x));
         let height = preferred.y;
-        let min = origin;
-        let max = Vec2::new(origin.x + width, origin.y + height);
-        let new_bounds = Rect::from_min_max(min, max);
-        if self.bounds.min != new_bounds.min || self.bounds.max != new_bounds.max {
-            self.bounds = new_bounds;
-            self.dirty = true;
-        }
+        let size = Vec2::new(width, height);
+        self.set_layout_rect(Rect::from_min_max(origin, origin + size), size);
+    }
 
-        let text_size = self.measure_label();
-        let text_x = self.bounds.min.x + (width - text_size.x) * 0.5;
-        let text_y = self.bounds.min.y + (height - text_size.y) * 0.5;
-        let new_origin = Vec2::new(text_x, text_y);
-        if self.text_origin != new_origin {
-            self.text_origin = new_origin;
-            self.dirty = true;
-        }
-        self.layout_dirty = false;
+    fn layout_support(&self) -> crate::layout::LayoutSupport {
+        crate::layout::LayoutSupport::Slot
+    }
+
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.set_layout_rect(rect, rect.size());
     }
 
     fn bounds(&self) -> Rect {
@@ -475,6 +482,33 @@ impl Button {
 mod tests {
     use super::*;
     use math::Vec2;
+
+    #[test]
+    fn slot_arrangement_expands_button_and_recenters_text_without_changing_legacy_size() {
+        let mut button = Button::new("OK");
+        let preferred = button.preferred_size();
+        let style = button.style.clone();
+        let id = button.id();
+        let origin = Vec2::new(12.0, 18.0);
+        button.layout(origin, Vec2::new(400.0, 120.0));
+        assert_eq!(button.bounds().size(), preferred);
+        button.layout(origin, Vec2::new(1.0, 1.0));
+        assert_eq!(button.bounds().size(), preferred);
+
+        let slot = Rect::from_min_max(origin, origin + Vec2::new(400.0, 120.0));
+        button.arrange_in_slot(slot);
+        assert_eq!(button.bounds(), slot);
+        assert_eq!(
+            button.text_origin,
+            slot.min + (slot.size() - button.measure_label()) * 0.5
+        );
+        assert_eq!(button.id(), id);
+        assert_eq!(button.style, style);
+        assert_eq!(button.layout_support(), crate::layout::LayoutSupport::Slot);
+        button.mark_clean();
+        button.arrange_in_slot(slot);
+        assert_eq!(button.invalidation(), WidgetInvalidation::Clean);
+    }
 
     #[test]
     fn button_preferred_and_layout_and_interaction() {

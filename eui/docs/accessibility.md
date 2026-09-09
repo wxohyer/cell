@@ -28,5 +28,10 @@ Focus/Activate 自动尝试滚动至可见区域，也可显式请求 ScrollInto
 文本选择协议使用 UTF-8 字节偏移，控件验证边界；平台适配器负责转换其字符索引。
 AutoComplete 等输入包装器通过后代编辑通知同步值，每层只发一次 ValueChanged。
 
+复合控件的虚拟字段可用 `Widget::semantics_focus_target` 指定保留后代作为动作后的
+编辑焦点。Scene 在执行动作后重新校验该后代是否存在、可见、启用且属于当前焦点域，
+不允许借此跳转到无关控件，也不在目标无效时回落到 owner。这样字段入口可以启用
+并聚焦同一个真实 TextInput，无需维护另一份文字缓冲。
+
 平台桥与支持范围见 [eui_winit](../../eui_winit/README.md#无障碍)。其它控件已有只读
 语义快照不代表完整操作支持；自定义控件需声明 actions 并实现对应入口。

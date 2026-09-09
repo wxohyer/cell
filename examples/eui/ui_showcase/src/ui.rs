@@ -587,7 +587,7 @@ impl UiShowcase {
         }
         let sidebar_group = match page {
             0 | 1 => Some("library"),
-            2..=7 => Some("components"),
+            2..=7 | 12 => Some("components"),
             8 => Some("composites"),
             _ => None,
         };
@@ -761,6 +761,7 @@ impl UiShowcase {
             "nav-diagnostics" => self.navigate(9, "Diagnostics"),
             "nav-icons" => self.navigate(10, "图标资源"),
             "nav-vectors" => self.navigate(11, "二维图形"),
+            "nav-slot-layout" => self.navigate(12, "Slot · 自适应布局"),
             "button-primary" => {
                 self.set_status("Button::Clicked · General / Primary");
                 true
@@ -826,6 +827,10 @@ impl UiShowcase {
                     .unwrap_or(false);
                 self.set_status("Drawer::Closed · Content action");
                 changed
+            }
+            "slot-scene-click" => {
+                self.set_status("工具层空白穿透 · 场景内容收到点击");
+                true
             }
             "layout-add-item" => {
                 self.layout_item_serial += 1;
@@ -1008,6 +1013,7 @@ impl EuiApplication for UiShowcase {
                 "diagnostics" => Some((9, "Diagnostics")),
                 "icons" => Some((10, "图标资源")),
                 "vectors" => Some((11, "二维图形")),
+                "slot-layout" => Some((12, "Slot · 自适应布局")),
                 _ => None,
             };
             if let Some((index, label)) = route {
@@ -1333,6 +1339,7 @@ fn search_route(query: &str) -> Option<(usize, &'static str)> {
     const ROUTES: &[(usize, &str, &[&str])] = &[
         (10, "图标资源", &["icons", "图标", "图标资源"]),
         (11, "二维图形", &["vectors", "vector", "二维图形", "矢量"]),
+        (12, "Slot · 自适应布局", &["slot", "锚点", "自适应布局"]),
         (
             1,
             "Foundations",
@@ -1659,7 +1666,7 @@ mod tests {
             })
             .flatten()
             .unwrap();
-        assert_eq!(page_count, 12);
+        assert_eq!(page_count, 13);
         let inspector_id = showcase
             .declarative
             .output()
@@ -1769,6 +1776,65 @@ mod tests {
             showcase.declarative.view_model().get("status.text"),
             Some(&UiValue::Text("未找到组件 · 不存在的组件".into()))
         );
+    }
+
+    #[test]
+    fn slot_stage_fills_available_width_and_keeps_anchors_after_resize() {
+        let mut showcase = UiShowcase::build();
+        showcase.execute("nav-slot-layout");
+        let surface = showcase
+            .declarative
+            .output()
+            .id("slot-scene-surface")
+            .unwrap();
+        let corner = showcase
+            .declarative
+            .output()
+            .id("slot-corner-tool")
+            .unwrap();
+        let bottom = showcase
+            .declarative
+            .output()
+            .id("slot-bottom-tool")
+            .unwrap();
+        for size in [Vec2::new(1600.0, 1000.0), Vec2::new(1180.0, 720.0)] {
+            showcase.declarative.runtime_mut().render(size);
+            let scene = showcase.declarative.runtime().scene();
+            let surface = scene.with_widget(surface, |w| w.bounds()).unwrap();
+            let corner = scene.with_widget(corner, |w| w.bounds()).unwrap();
+            let bottom = scene.with_widget(bottom, |w| w.bounds()).unwrap();
+            assert!(
+                surface.width() > 300.0,
+                "stage must not collapse to the label width"
+            );
+            let clip = scene
+                .with_widget(
+                    showcase
+                        .declarative
+                        .output()
+                        .id("slot-page-scroll")
+                        .unwrap(),
+                    |w| w.hit_test_children_clip().unwrap(),
+                )
+                .unwrap();
+            assert!(surface.max.x <= clip.max.x && surface.min.x >= clip.min.x);
+            let host_clip = scene
+                .with_widget(
+                    showcase
+                        .declarative
+                        .output()
+                        .id("showcase-content-host")
+                        .unwrap(),
+                    |w| w.hit_test_children_clip().unwrap(),
+                )
+                .unwrap();
+            assert!(
+                surface.max.x <= host_clip.max.x && surface.min.x >= host_clip.min.x,
+                "hidden tab labels must not widen the document host"
+            );
+            assert!((corner.max.x - (surface.max.x - 16.0)).abs() < 0.01);
+            assert!((bottom.width() - surface.width() * 0.5).abs() < 0.01);
+        }
     }
 
     #[test]

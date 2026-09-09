@@ -1,6 +1,10 @@
+mod ui_author;
+pub use ui_author::UiAuthorSnapshot;
+use ui_author::{UiControllerState, UiTaskEvent};
+
 use eui_components::{
-    ProjectBrowserEntryRef, ProjectBrowserState, ProjectExplorerAction, ProjectExplorerModel,
-    ProjectExplorerState,
+    FloatingToolPanelState, ProjectBrowserEntryRef, ProjectBrowserState, ProjectExplorerAction,
+    ProjectExplorerModel, ProjectExplorerState,
 };
 use eui_project::{entry_key, explorer_model};
 
@@ -31,6 +35,8 @@ use crate::command::ProjectSelection;
 use crate::editor_registry::{EditorKind, EditorRegistry};
 use cell_project::task_host::{ProjectTaskDispatch, ProjectTaskHost};
 
+const SCENE_TOOL_STATE_KEY: &str = "scene-viewport-tools-v1";
+
 const PROJECT_BROWSER_VIEW_STATE_KEY: &str = "project-browser-view-v2";
 const PROJECT_BROWSER_VIEW_STATE_SCHEMA_VERSION: u32 = 1;
 const PROJECT_BROWSER_SOURCE_ID: &str = "project";
@@ -52,6 +58,7 @@ pub struct ProjectController {
     browser_state_warnings: VecDeque<ProjectControllerOutcome>,
     browser_state_poll_pending: bool,
     restored_browser_state: Option<ProjectBrowserState>,
+    restored_scene_tool_state: Option<FloatingToolPanelState>,
     browser_projection: BrowserProjection,
     #[cfg(target_arch = "wasm32")]
     web: WebProjectRuntime,
@@ -60,6 +67,7 @@ pub struct ProjectController {
     clipboard: Option<ProjectClipboard>,
     clipboard_generation: u64,
     scene: SceneControllerState,
+    ui_author: UiControllerState,
 }
 
 /// Transient editor selection and immutable display input. The project port owns all author data.
@@ -149,6 +157,7 @@ struct WebProjectRuntime {
 
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 enum ProjectTaskEvent {
+    Ui(UiTaskEvent),
     #[cfg(feature = "scene-demo")]
     SceneDemoReady {
         demo: crate::scene_demo::DemoScene,
@@ -163,6 +172,8 @@ enum ProjectTaskEvent {
         projects: Vec<ProjectStoreRecord>,
         label: String,
         browser_state: Option<ProjectBrowserState>,
+        scene_tool_state: Option<FloatingToolPanelState>,
+        scene_tool_warning: Option<String>,
     },
     CommandCompleted {
         result: cell_project::ProjectCommandResult,
@@ -209,12 +220,14 @@ impl ProjectController {
                 browser_state_warnings: VecDeque::new(),
                 browser_state_poll_pending: false,
                 restored_browser_state: None,
+                restored_scene_tool_state: None,
                 browser_projection: BrowserProjection::Full,
                 editor_registry: EditorRegistry::new(),
                 active_editor: EditorKind::Scene,
                 clipboard: None,
                 clipboard_generation: 0,
                 scene: SceneControllerState::default(),
+                ui_author: UiControllerState::default(),
             };
             let _ = controller.apply_startup(DesktopProjectStartup::from_environment());
             controller
@@ -230,6 +243,7 @@ impl ProjectController {
                 browser_state_warnings: VecDeque::new(),
                 browser_state_poll_pending: false,
                 restored_browser_state: None,
+                restored_scene_tool_state: None,
                 browser_projection: BrowserProjection::Full,
                 web: WebProjectRuntime::new(),
                 editor_registry: EditorRegistry::new(),
@@ -237,6 +251,7 @@ impl ProjectController {
                 clipboard: None,
                 clipboard_generation: 0,
                 scene: SceneControllerState::default(),
+                ui_author: UiControllerState::default(),
             };
             controller.start_web_registry();
             controller
@@ -322,12 +337,13 @@ impl ProjectController {
     }
 
     pub fn has_pending_operation(&self) -> bool {
-        self.tasks.is_pending() || self.scene.refresh_requested
+        self.tasks.is_pending() || self.scene.refresh_requested || self.ui_author.refresh_requested
     }
 
     pub fn needs_background_poll(&self) -> bool {
         self.tasks.is_pending()
             || self.scene.refresh_requested
+            || self.ui_author.refresh_requested
             || !self.browser_state_writer.is_idle()
             || !self.browser_state_warnings.is_empty()
             || self.browser_state_poll_pending
@@ -819,6 +835,7 @@ impl ProjectController {
         self.session = None;
         self.model = ProjectExplorerModel::default();
         self.restored_browser_state = None;
+        self.restored_scene_tool_state = None;
         self.browser_projection = BrowserProjection::Full;
         self.clear_clipboard();
         ProjectControllerOutcome {
@@ -889,6 +906,7 @@ impl ProjectController {
     }
 
     fn reset_scene_state(&mut self) {
+        self.reset_ui_state();
         // Keep the old token alive and invalidated for any completion still held by a caller.
         self.scene.generation.fetch_add(1, Ordering::AcqRel);
         self.scene = SceneControllerState {
@@ -898,6 +916,7 @@ impl ProjectController {
     }
 
     fn invalidate_scene_snapshot(&mut self) {
+        self.invalidate_ui_snapshot();
         self.scene.generation.fetch_add(1, Ordering::AcqRel);
         self.scene.refresh_requested =
             self.active_scene_asset().is_some() && self.session.is_some();
@@ -1011,6 +1030,9 @@ impl ProjectController {
 
     /// At most one coalesced snapshot request waits behind the shared project task host.
     fn start_scene_refresh(&mut self) -> Option<ProjectControllerOutcome> {
+        if let Some(result) = self.start_ui_refresh() {
+            return Some(result);
+        }
         if !self.scene.refresh_requested || self.tasks.is_pending() {
             return None;
         }
@@ -1120,6 +1142,8 @@ impl ProjectController {
                             session,
                             projects: Vec::new(),
                             browser_state: None,
+                            scene_tool_state: None,
+                            scene_tool_warning: None,
                         },
                         Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Store(error)),
                     }
@@ -1212,11 +1236,15 @@ impl ProjectController {
                             .ok()
                             .flatten()
                             .and_then(|bytes| decode_browser_state(&bytes));
+                        let (scene_tool_state, scene_tool_warning) =
+                            read_scene_tool_state(&provider, project).await;
                         ProjectTaskEvent::ProjectOpened {
                             label: format!("{label} · {}", session.manifest().name),
                             session,
                             projects: Vec::new(),
                             browser_state,
+                            scene_tool_state,
+                            scene_tool_warning,
                         }
                     }
                     Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Store(error)),
@@ -1363,6 +1391,50 @@ impl ProjectController {
         self.restored_browser_state.clone()
     }
 
+    /// Restored workspace preference; absent/invalid data uses the component default.
+    pub fn restored_scene_tool_state(&self) -> Option<FloatingToolPanelState> {
+        self.restored_scene_tool_state
+    }
+
+    /// Call only after a committed drag, reset, or explicit orientation change.
+    /// Bind expected_project when restoring the view, so delayed actions cannot cross projects.
+    /// Read-only author sessions may still save personal UI preferences, as with Browser state.
+    pub fn persist_scene_tool_state(
+        &mut self,
+        expected_project: ProjectId,
+        state: &FloatingToolPanelState,
+    ) -> Option<ProjectControllerOutcome> {
+        if self.current_project_id() != Some(expected_project) {
+            return Some(controller_error(
+                ProjectControllerErrorCode::StaleSource,
+                "场景工具偏好所属项目已变化，未保存旧视图状态",
+            ));
+        }
+        let Some(provider) = self.provider.clone() else {
+            return Some(controller_error(
+                ProjectControllerErrorCode::Internal,
+                "项目存储服务未就绪，场景工具偏好未保存",
+            ));
+        };
+        let bytes = match encode_scene_tool_state(state) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                return Some(controller_error(
+                    ProjectControllerErrorCode::Internal,
+                    format!("场景工具偏好无法编码：{error}"),
+                ));
+            }
+        };
+        let key = ProjectUserStateKey::new(expected_project, SCENE_TOOL_STATE_KEY);
+        match self.browser_state_writer.queue(provider, key, bytes) {
+            Ok(_) => {
+                self.browser_state_poll_pending = true;
+                None
+            }
+            Err(error) => Some(scene_tool_write_warning(error)),
+        }
+    }
+
     pub fn save_browser_state(
         &mut self,
         state: &ProjectBrowserState,
@@ -1416,6 +1488,12 @@ impl ProjectController {
         self.scene.browser_selection = Some(id);
         self.scene.selected_prefab = (asset.kind == AssetKind::Prefab).then_some(id);
         self.active_editor = descriptor.kind;
+        if descriptor.kind == EditorKind::Ui {
+            if self.ui_author.asset != Some(id) {
+                self.reset_ui_state();
+            }
+            self.ui_author.asset = Some(id);
+        }
         if descriptor.kind == EditorKind::Scene {
             if self.scene.asset != Some(id) {
                 self.scene.selected_entity = None;
@@ -1959,6 +2037,7 @@ impl ProjectController {
 
     fn apply_task_event(&mut self, event: ProjectTaskEvent) -> ProjectControllerOutcome {
         match event {
+            ProjectTaskEvent::Ui(event) => self.apply_ui_event(event),
             #[cfg(feature = "scene-demo")]
             ProjectTaskEvent::SceneDemoReady { demo, projects } => {
                 let scene = demo.scene;
@@ -1967,6 +2046,8 @@ impl ProjectController {
                     projects,
                     label: "已保存独立三维验收工程".into(),
                     browser_state: None,
+                    scene_tool_state: None,
+                    scene_tool_warning: None,
                 });
                 if result.error_code.is_none() {
                     let opened = self.handle(
@@ -1999,6 +2080,8 @@ impl ProjectController {
                 projects,
                 label,
                 browser_state,
+                scene_tool_state,
+                scene_tool_warning,
             } => {
                 let already_open = self.session.as_ref().is_some_and(|current| {
                     current.manifest().project_id == session.manifest().project_id
@@ -2020,6 +2103,13 @@ impl ProjectController {
                     let _ = projects;
                 }
                 self.restored_browser_state = browser_state;
+                self.restored_scene_tool_state = scene_tool_state;
+                if let Some(warning) = scene_tool_warning {
+                    self.browser_state_warnings.push_back(controller_error(
+                        ProjectControllerErrorCode::Internal,
+                        warning,
+                    ));
+                }
                 self.browser_projection = BrowserProjection::Full;
                 self.clear_clipboard();
                 self.refresh();
@@ -2276,6 +2366,7 @@ impl ProjectController {
             let mut result = match event {
                 Ok(event) => self.apply_task_event(event),
                 Err(error) => {
+                    self.ui_task_failed();
                     if self.scene.pending.take().is_some() {
                         self.refresh();
                         self.invalidate_scene_snapshot();
@@ -2298,11 +2389,12 @@ impl ProjectController {
     fn collect_browser_state_completions(&mut self) {
         while let Some(completion) = self.browser_state_writer.poll_completed() {
             if let Err(error) = completion.result {
-                self.browser_state_warnings
-                    .push_back(browser_state_write_warning(
-                        Some(completion.generation),
-                        error,
-                    ));
+                let warning = if completion.key.state_key == SCENE_TOOL_STATE_KEY {
+                    scene_tool_write_warning(error)
+                } else {
+                    browser_state_write_warning(Some(completion.generation), error)
+                };
+                self.browser_state_warnings.push_back(warning);
             }
         }
         if self.browser_state_writer.is_idle() {
@@ -2369,6 +2461,8 @@ impl ProjectController {
                             ProjectTaskEvent::ProjectOpened {
                                 label,
                                 browser_state: None,
+                                scene_tool_state: None,
+                                scene_tool_warning: None,
                                 session,
                                 projects,
                             }
@@ -2411,12 +2505,16 @@ impl ProjectController {
                                 .ok()
                                 .flatten()
                                 .and_then(|bytes| decode_browser_state(&bytes));
+                            let (scene_tool_state, scene_tool_warning) =
+                                read_scene_tool_state(&provider, project).await;
                             let label = format!("打开项目 · {}", session.manifest().name);
                             ProjectTaskEvent::ProjectOpened {
                                 label,
                                 session,
                                 projects,
                                 browser_state,
+                                scene_tool_state,
+                                scene_tool_warning,
                             }
                         }
                         Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Store(error)),
@@ -2515,7 +2613,7 @@ fn register_session_adapters(session: &dyn ProjectSessionPort) -> Result<(), Str
     };
     let adapters: Vec<Arc<dyn cell_project::ProjectDomainAdapter>> = vec![
         Arc::new(editor::BlueprintProjectAdapter::new()),
-        Arc::new(ui_editor::UiProjectAdapter::new()),
+        Arc::new(ui_editor::UiProjectAdapter::layout_authoring()),
         Arc::new(scene_editor::SceneProjectAdapter::new()),
         Arc::new(scene_editor::PrefabProjectAdapter::new()),
         Arc::new(scene_editor::ThreeDResourceAdapter::new()),
@@ -2581,6 +2679,64 @@ fn model_from_project_snapshot(
         }
     }
     Ok(model)
+}
+
+#[derive(Serialize, Deserialize)]
+struct StoredSceneToolState {
+    schema_version: u32,
+    state: FloatingToolPanelState,
+}
+
+fn encode_scene_tool_state(state: &FloatingToolPanelState) -> Result<Vec<u8>, String> {
+    state.validate().map_err(|error| error.to_string())?;
+    serde_json::to_vec(&StoredSceneToolState {
+        schema_version: 1,
+        state: *state,
+    })
+    .map_err(|error| error.to_string())
+}
+
+fn decode_scene_tool_state(bytes: &[u8]) -> Result<FloatingToolPanelState, String> {
+    if bytes.len() > 16 * 1024 {
+        return Err("偏好数据超过大小限制".into());
+    }
+    let stored: StoredSceneToolState =
+        serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+    if stored.schema_version != 1 {
+        return Err("不支持的偏好版本".into());
+    }
+    stored.state.validate().map_err(|error| error.to_string())?;
+    Ok(stored.state)
+}
+
+async fn read_scene_tool_state(
+    provider: &ProjectStoreProviderHandle,
+    project: ProjectId,
+) -> (Option<FloatingToolPanelState>, Option<String>) {
+    match provider
+        .read_user_state(project, SCENE_TOOL_STATE_KEY)
+        .await
+    {
+        Ok(None) => (None, None),
+        Ok(Some(bytes)) => match decode_scene_tool_state(&bytes) {
+            Ok(state) => (Some(state), None),
+            Err(error) => (
+                None,
+                Some(format!("场景工具偏好无效，使用默认布局：{error}")),
+            ),
+        },
+        Err(error) => (
+            None,
+            Some(format!("场景工具偏好读取失败，使用默认布局：{error}")),
+        ),
+    }
+}
+
+fn scene_tool_write_warning(error: ProjectStoreError) -> ProjectControllerOutcome {
+    controller_error(
+        ProjectControllerErrorCode::Store(error.code()),
+        format!("场景工具偏好保存失败：{error}"),
+    )
 }
 
 #[derive(Serialize, Deserialize)]
@@ -2906,12 +3062,14 @@ mod tests {
             browser_state_warnings: VecDeque::new(),
             browser_state_poll_pending: false,
             restored_browser_state: None,
+            restored_scene_tool_state: None,
             browser_projection: BrowserProjection::Full,
             editor_registry: EditorRegistry::new(),
             active_editor: EditorKind::Scene,
             clipboard: None,
             clipboard_generation: 0,
             scene: SceneControllerState::default(),
+            ui_author: UiControllerState::default(),
         };
         (temporary, project, provider, controller)
     }
@@ -2922,6 +3080,159 @@ mod tests {
             asset_scroll_offset: [marker + 2.0, marker + 3.0],
             ..ProjectBrowserState::default()
         }
+    }
+
+    #[test]
+    fn scene_tool_preferences_restore_on_read_only_open_and_do_not_change_history() {
+        let (temporary, project, provider, mut owner) =
+            browser_state_controller("ToolsReadOnly", Duration::ZERO);
+        let state = FloatingToolPanelState {
+            offset: [64.0, 24.0],
+            ..Default::default()
+        };
+        let history = owner.session.as_ref().unwrap().history_state().unwrap();
+        assert!(owner.persist_scene_tool_state(project, &state).is_none());
+        assert!(
+            owner
+                .browser_state_writer
+                .flush_blocking(Duration::from_secs(2))
+        );
+        assert_eq!(
+            owner.session.as_ref().unwrap().history_state().unwrap(),
+            history
+        );
+        drop(owner);
+        let mut reader = ProjectController::new();
+        reader.provider = Some(provider.clone());
+        let initial = reader.open_project_path_with_access(
+            &temporary.path().join("ToolsReadOnly.cell"),
+            "打开",
+            ProjectAccessMode::ReadOnly,
+        );
+        let completed = complete_task(&mut reader, initial);
+        assert!(completed.error_code.is_none(), "{}", completed.status);
+        assert_eq!(reader.restored_scene_tool_state(), Some(state));
+        assert!(!reader.can_modify_project());
+        let changed = FloatingToolPanelState {
+            offset: [72.0, 36.0],
+            ..state
+        };
+        assert!(reader.persist_scene_tool_state(project, &changed).is_none());
+        assert!(
+            reader
+                .browser_state_writer
+                .flush_blocking(Duration::from_secs(2))
+        );
+        let bytes = pollster::block_on(provider.read_user_state(project, SCENE_TOOL_STATE_KEY))
+            .unwrap()
+            .unwrap();
+        assert_eq!(decode_scene_tool_state(&bytes).unwrap(), changed);
+    }
+
+    #[test]
+    fn scene_tool_old_project_action_cannot_write_new_project_and_browser_stream_survives() {
+        let (temporary, old_project, provider, mut controller) =
+            browser_state_controller("ToolsOld", Duration::from_secs(60));
+        let state = FloatingToolPanelState {
+            offset: [32.0, 20.0],
+            ..Default::default()
+        };
+        assert!(
+            controller
+                .persist_scene_tool_state(old_project, &state)
+                .is_none()
+        );
+        assert!(controller.save_browser_state(&browser_state(7.0)).is_none());
+        let next = pollster::block_on(provider.create_project(ProjectCreateRequest {
+            name: "ToolsNew".into(),
+            locator: Some(ProjectLocator::DesktopPath(
+                temporary.path().join("ToolsNew.cell"),
+            )),
+        }))
+        .unwrap();
+        let new_project = next.manifest().project_id;
+        controller.apply_task_event(ProjectTaskEvent::ProjectOpened {
+            session: next,
+            projects: Vec::new(),
+            label: "new".into(),
+            browser_state: None,
+            scene_tool_state: None,
+            scene_tool_warning: None,
+        });
+        let rejected = controller
+            .persist_scene_tool_state(old_project, &state)
+            .unwrap();
+        assert_eq!(
+            rejected.error_code,
+            Some(ProjectControllerErrorCode::StaleSource)
+        );
+        assert!(
+            controller
+                .browser_state_writer
+                .flush_blocking(Duration::from_secs(2))
+        );
+        assert!(
+            pollster::block_on(provider.read_user_state(new_project, SCENE_TOOL_STATE_KEY))
+                .unwrap()
+                .is_none()
+        );
+        let old = pollster::block_on(provider.read_user_state(old_project, SCENE_TOOL_STATE_KEY))
+            .unwrap()
+            .unwrap();
+        assert_eq!(decode_scene_tool_state(&old).unwrap(), state);
+        let browser = pollster::block_on(
+            provider.read_user_state(old_project, PROJECT_BROWSER_VIEW_STATE_KEY),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            decode_browser_state(&browser).unwrap().source_scroll_offset,
+            [7.0, 8.0]
+        );
+        assert_eq!(controller.restored_scene_tool_state(), None);
+    }
+
+    #[test]
+    fn scene_tool_invalid_preferences_fall_back_and_write_failures_are_visible() {
+        let (_temporary, project, provider, mut controller) =
+            browser_state_controller("ToolsInvalid", Duration::ZERO);
+        for bytes in [
+            br#"{"schema_version":2,"state":{}}"#.to_vec(),
+            br#"not json"#.to_vec(),
+            vec![b' '; 16385],
+        ] {
+            pollster::block_on(provider.write_user_state(project, SCENE_TOOL_STATE_KEY, bytes))
+                .unwrap();
+            let (state, warning) = pollster::block_on(read_scene_tool_state(&provider, project));
+            assert_eq!(state, None);
+            assert!(warning.unwrap().contains("使用默认布局"));
+        }
+        let invalid = FloatingToolPanelState {
+            offset: [f32::NAN, 0.0],
+            ..Default::default()
+        };
+        assert!(
+            controller
+                .persist_scene_tool_state(project, &invalid)
+                .unwrap()
+                .error_code
+                .is_some()
+        );
+        controller.provider = Some(Arc::new(FailingUserStateProvider));
+        assert!(
+            controller
+                .persist_scene_tool_state(project, &FloatingToolPanelState::default())
+                .is_none()
+        );
+        assert!(
+            controller
+                .browser_state_writer
+                .flush_blocking(Duration::from_secs(2))
+        );
+        let warning = controller.poll_async().unwrap();
+        assert!(warning.status.contains("场景工具偏好保存失败"));
+        assert!(!warning.model_changed);
+        assert_eq!(controller.model.state, ProjectExplorerState::Ready);
     }
 
     #[test]
@@ -3189,12 +3500,14 @@ mod tests {
             browser_state_warnings: VecDeque::new(),
             browser_state_poll_pending: false,
             restored_browser_state: None,
+            restored_scene_tool_state: None,
             browser_projection: BrowserProjection::Full,
             editor_registry: EditorRegistry::new(),
             active_editor: EditorKind::Scene,
             clipboard: None,
             clipboard_generation: 0,
             scene: SceneControllerState::default(),
+            ui_author: UiControllerState::default(),
         };
         controller.activate_editor("editor-blueprint");
         assert_eq!(controller.active_editor, EditorKind::Blueprint);
@@ -4195,5 +4508,527 @@ mod tests {
                 .is_some()
         );
         assert_eq!(scene_revision(&controller), revision);
+    }
+
+    fn open_ui_for_test(controller: &mut ProjectController, asset: AssetId) {
+        let initial = controller.handle(
+            PROJECT_BROWSER_SOURCE_ID,
+            ProjectExplorerAction::OpenPreview {
+                key: asset.to_string(),
+            },
+        );
+        let outcomes = drain_scene_tasks(controller, initial);
+        assert!(
+            outcomes.iter().all(|o| o.error_code.is_none()),
+            "{outcomes:?}"
+        );
+        assert_eq!(controller.active_ui_asset(), Some(asset));
+        assert!(controller.ui_snapshot().unwrap().document.is_some());
+    }
+
+    #[test]
+    fn ui_author_layout_uses_project_history_and_saved_asset_identity() {
+        let (temporary, mut controller) = controller_fixture("UiAuthorHistory");
+        let first: AssetId = create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Ui)
+            .parse()
+            .unwrap();
+        let second: AssetId =
+            create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Ui)
+                .parse()
+                .unwrap();
+        open_ui_for_test(&mut controller, first);
+        let initial = controller.ui_create_widget("Button", None);
+        let outcomes = drain_scene_tasks(&mut controller, initial);
+        assert!(
+            outcomes.iter().all(|o| o.error_code.is_none()),
+            "{outcomes:?}"
+        );
+        let doc = controller.ui_snapshot().unwrap().document.as_ref().unwrap();
+        let child = doc.nodes[&doc.root].children[0].child;
+        assert!(controller.ui_select_node(child).error_code.is_none());
+        let initial = controller.ui_set_property(
+            "text",
+            cell_semantics::SemanticValue::Text("Saved UI".into()),
+        );
+        drain_scene_tasks(&mut controller, initial);
+        let initial = controller.handle(PROJECT_BROWSER_SOURCE_ID, ProjectExplorerAction::Undo);
+        drain_scene_tasks(&mut controller, initial);
+        assert_ne!(
+            controller
+                .ui_snapshot()
+                .unwrap()
+                .document
+                .as_ref()
+                .unwrap()
+                .nodes[&child]
+                .text,
+            "Saved UI"
+        );
+        let initial = controller.handle(PROJECT_BROWSER_SOURCE_ID, ProjectExplorerAction::Redo);
+        drain_scene_tasks(&mut controller, initial);
+        assert_eq!(
+            controller
+                .ui_snapshot()
+                .unwrap()
+                .document
+                .as_ref()
+                .unwrap()
+                .nodes[&child]
+                .text,
+            "Saved UI"
+        );
+        let initial = controller.ui_save();
+        drain_scene_tasks(&mut controller, initial);
+        assert!(!controller.ui_snapshot().unwrap().dirty);
+        open_ui_for_test(&mut controller, second);
+        assert!(controller.ui_select_node(child).error_code.is_some());
+        assert_eq!(
+            controller
+                .ui_snapshot()
+                .unwrap()
+                .document
+                .as_ref()
+                .unwrap()
+                .nodes
+                .len(),
+            1
+        );
+        assert!(controller.close_project().error_code.is_none());
+        let path = temporary.path().join("UiAuthorHistory.cell");
+        let initial = controller.open_project(ProjectSelection::NativePath(
+            path.to_string_lossy().into_owned(),
+        ));
+        complete_task(&mut controller, initial);
+        open_ui_for_test(&mut controller, first);
+        assert_eq!(
+            controller
+                .ui_snapshot()
+                .unwrap()
+                .document
+                .as_ref()
+                .unwrap()
+                .nodes[&child]
+                .text,
+            "Saved UI"
+        );
+    }
+
+    #[test]
+    fn ui_author_switch_cancels_unpublished_edit_and_rejects_busy_input() {
+        let (_temporary, mut controller) = controller_fixture("UiAuthorCancel");
+        let first: AssetId = create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Ui)
+            .parse()
+            .unwrap();
+        let second: AssetId =
+            create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Ui)
+                .parse()
+                .unwrap();
+        open_ui_for_test(&mut controller, first);
+        let revision = scene_revision(&controller);
+        let gate = gate_next_project_worker(&mut controller);
+        assert!(
+            controller
+                .ui_create_widget("Button", None)
+                .error_code
+                .is_none()
+        );
+        assert_eq!(
+            controller.ui_create_widget("Button", None).error_code,
+            Some(ProjectControllerErrorCode::Session(
+                ProjectSessionErrorCode::Busy
+            ))
+        );
+        let changed = controller.handle(
+            PROJECT_BROWSER_SOURCE_ID,
+            ProjectExplorerAction::OpenPreview {
+                key: second.to_string(),
+            },
+        );
+        gate.wait();
+        while controller.tasks.is_pending() {
+            if let Some(event) = controller.tasks.poll() {
+                controller.apply_task_event(event.unwrap());
+            }
+            std::thread::yield_now();
+        }
+        controller.tasks = ProjectTaskHost::new();
+        drain_scene_tasks(&mut controller, changed);
+        assert_eq!(scene_revision(&controller), revision);
+        assert_eq!(controller.active_ui_asset(), Some(second));
+        assert_eq!(
+            controller
+                .ui_snapshot()
+                .unwrap()
+                .document
+                .as_ref()
+                .unwrap()
+                .nodes
+                .len(),
+            1
+        );
+        open_ui_for_test(&mut controller, first);
+        assert_eq!(
+            controller
+                .ui_snapshot()
+                .unwrap()
+                .document
+                .as_ref()
+                .unwrap()
+                .nodes
+                .len(),
+            1
+        );
+    }
+    #[test]
+    fn ui_author_structure_commands_preserve_identity_history_and_saved_tree() {
+        let (temporary, mut controller) = controller_fixture("UiStructure");
+        let asset = create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Ui)
+            .parse()
+            .unwrap();
+        open_ui_for_test(&mut controller, asset);
+        let initial = controller.ui_create_widget("VBox", None);
+        assert!(
+            drain_scene_tasks(&mut controller, initial)
+                .iter()
+                .all(|o| o.error_code.is_none())
+        );
+        let doc = controller.ui_snapshot().unwrap().document.as_ref().unwrap();
+        let root = doc.root;
+        let group = doc.nodes[&root].children[0].child;
+        let initial = controller.ui_create_widget("Label", Some(group));
+        drain_scene_tasks(&mut controller, initial);
+        let before = controller
+            .ui_snapshot()
+            .unwrap()
+            .document
+            .as_ref()
+            .unwrap()
+            .clone();
+        let leaf = before.nodes[&group].children[0].child;
+        let initial = controller.ui_clone_node(group);
+        assert!(
+            drain_scene_tasks(&mut controller, initial)
+                .iter()
+                .all(|o| o.error_code.is_none())
+        );
+        let cloned = controller
+            .ui_snapshot()
+            .unwrap()
+            .document
+            .as_ref()
+            .unwrap()
+            .clone();
+        let copy = cloned.nodes[&root].children[1].child;
+        let copy_leaf = cloned.nodes[&copy].children[0].child;
+        assert_ne!(copy, group);
+        assert_ne!(copy_leaf, leaf);
+        assert_eq!(cloned.layout(copy), before.layout(group));
+        assert_eq!(cloned.layout(copy_leaf), before.layout(leaf));
+        let initial = controller.ui_reorder_node(copy, 0);
+        assert!(
+            drain_scene_tasks(&mut controller, initial)
+                .iter()
+                .all(|o| o.error_code.is_none())
+        );
+        assert_eq!(
+            controller
+                .ui_snapshot()
+                .unwrap()
+                .document
+                .as_ref()
+                .unwrap()
+                .nodes[&root]
+                .children[0]
+                .child,
+            copy
+        );
+        let initial = controller.ui_reparent_node(leaf, copy, 1, false);
+        assert!(
+            drain_scene_tasks(&mut controller, initial)
+                .iter()
+                .all(|o| o.error_code.is_none())
+        );
+        let expected = controller
+            .ui_snapshot()
+            .unwrap()
+            .document
+            .as_ref()
+            .unwrap()
+            .clone();
+        assert_eq!(expected.parent_of(leaf), Some(copy));
+        let initial = controller.handle(PROJECT_BROWSER_SOURCE_ID, ProjectExplorerAction::Undo);
+        drain_scene_tasks(&mut controller, initial);
+        assert_eq!(
+            controller
+                .ui_snapshot()
+                .unwrap()
+                .document
+                .as_ref()
+                .unwrap()
+                .parent_of(leaf),
+            Some(group)
+        );
+        let initial = controller.handle(PROJECT_BROWSER_SOURCE_ID, ProjectExplorerAction::Redo);
+        drain_scene_tasks(&mut controller, initial);
+        assert_eq!(
+            controller.ui_snapshot().unwrap().document.as_ref().unwrap(),
+            &expected
+        );
+        let initial = controller.ui_save();
+        assert!(
+            drain_scene_tasks(&mut controller, initial)
+                .iter()
+                .all(|o| o.error_code.is_none())
+        );
+        assert!(controller.close_project().error_code.is_none());
+        let initial = controller.open_project(ProjectSelection::NativePath(
+            temporary
+                .path()
+                .join("UiStructure.cell")
+                .to_string_lossy()
+                .into_owned(),
+        ));
+        complete_task(&mut controller, initial);
+        open_ui_for_test(&mut controller, asset);
+        assert_eq!(
+            controller.ui_snapshot().unwrap().document.as_ref().unwrap(),
+            &expected
+        );
+    }
+
+    #[test]
+    fn ui_author_structure_rejects_invalid_targets_stale_readonly_and_busy_atomically() {
+        let (temporary, mut controller) = controller_fixture("UiStructureRejected");
+        let asset = create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Ui)
+            .parse()
+            .unwrap();
+        let other = create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Ui)
+            .parse()
+            .unwrap();
+        open_ui_for_test(&mut controller, other);
+        let foreign = controller
+            .ui_snapshot()
+            .unwrap()
+            .document
+            .as_ref()
+            .unwrap()
+            .root;
+        open_ui_for_test(&mut controller, asset);
+        let initial = controller.ui_create_widget("VBox", None);
+        drain_scene_tasks(&mut controller, initial);
+        let doc = controller
+            .ui_snapshot()
+            .unwrap()
+            .document
+            .as_ref()
+            .unwrap()
+            .clone();
+        let root = doc.root;
+        let group = doc.nodes[&root].children[0].child;
+        let initial = controller.ui_create_widget("VBox", Some(group));
+        drain_scene_tasks(&mut controller, initial);
+        let doc = controller
+            .ui_snapshot()
+            .unwrap()
+            .document
+            .as_ref()
+            .unwrap()
+            .clone();
+        let descendant = doc.nodes[&group].children[0].child;
+        for operation in 0..6 {
+            let revision = scene_revision(&controller);
+            let initial = match operation {
+                0 => controller.ui_clone_node(root),
+                1 => controller.ui_reorder_node(root, 0),
+                2 => controller.ui_reparent_node(group, foreign, 0, true),
+                3 => controller.ui_reparent_node(group, group, 0, true),
+                4 => controller.ui_reparent_node(root, group, 0, true),
+                _ => controller.ui_reparent_node(group, descendant, 0, true),
+            };
+            assert!(
+                drain_scene_tasks(&mut controller, initial)
+                    .iter()
+                    .any(|o| o.error_code.is_some())
+            );
+            let initial = controller.ui_refresh();
+            drain_scene_tasks(&mut controller, initial);
+            assert_eq!(scene_revision(&controller), revision);
+            assert_eq!(
+                controller.ui_snapshot().unwrap().document.as_ref().unwrap(),
+                &doc
+            );
+        }
+        let initial = controller.ui_save();
+        drain_scene_tasks(&mut controller, initial);
+        let mut reader = ProjectController::new();
+        let initial = reader
+            .apply_startup(DesktopProjectStartup::parse(
+                Some(
+                    temporary
+                        .path()
+                        .join("UiStructureRejected.cell")
+                        .as_os_str(),
+                ),
+                Some(std::ffi::OsStr::new("read-only")),
+            ))
+            .unwrap();
+        complete_task(&mut reader, initial);
+        open_ui_for_test(&mut reader, asset);
+        for initial in [
+            reader.ui_clone_node(group),
+            reader.ui_reorder_node(group, 0),
+            reader.ui_reparent_node(group, root, 0, true),
+        ] {
+            assert_eq!(
+                initial.error_code,
+                Some(ProjectControllerErrorCode::Session(
+                    ProjectSessionErrorCode::ReadOnly
+                ))
+            );
+        }
+        let gate = gate_next_project_worker(&mut controller);
+        assert!(controller.ui_clone_node(group).error_code.is_none());
+        for initial in [
+            controller.ui_clone_node(group),
+            controller.ui_reorder_node(group, 0),
+            controller.ui_reparent_node(group, root, 0, true),
+        ] {
+            assert_eq!(
+                initial.error_code,
+                Some(ProjectControllerErrorCode::Session(
+                    ProjectSessionErrorCode::Busy
+                ))
+            );
+        }
+        gate.wait();
+        drain_scene_tasks(&mut controller, outcome("wait"));
+        // A cached document cannot initiate a command after an external project revision changes.
+        let stale = controller.ui_snapshot().unwrap().clone();
+        let initial = controller.ui_create_widget("Label", None);
+        drain_scene_tasks(&mut controller, initial);
+        controller.ui_author.set_test_snapshot(stale);
+        for initial in [
+            controller.ui_clone_node(group),
+            controller.ui_reorder_node(group, 0),
+            controller.ui_reparent_node(group, root, 0, true),
+        ] {
+            assert_eq!(
+                initial.error_code,
+                Some(ProjectControllerErrorCode::Session(
+                    ProjectSessionErrorCode::RevisionConflict
+                ))
+            );
+        }
+    }
+    #[test]
+    fn ui_author_clone_allocates_grid_cells_and_dock_regions_atomically() {
+        use ui_editor::layout_document::StoredSlot;
+        let (_temporary, mut controller) = controller_fixture("UiCloneSlots");
+        let asset = create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Ui)
+            .parse()
+            .unwrap();
+        open_ui_for_test(&mut controller, asset);
+        for tag in ["GridPanel", "UniformGridPanel", "DockPanel"] {
+            let initial = controller.ui_create_widget(tag, None);
+            assert!(
+                drain_scene_tasks(&mut controller, initial)
+                    .iter()
+                    .all(|o| o.error_code.is_none())
+            );
+            let doc = controller.ui_snapshot().unwrap().document.as_ref().unwrap();
+            let parent = doc.nodes[&doc.root].children.last().unwrap().child;
+            let initial = controller.ui_create_widget("Label", Some(parent));
+            drain_scene_tasks(&mut controller, initial);
+            let source = controller
+                .ui_snapshot()
+                .unwrap()
+                .document
+                .as_ref()
+                .unwrap()
+                .nodes[&parent]
+                .children[0]
+                .child;
+            let count = if tag == "DockPanel" { 4 } else { 1 };
+            for _ in 0..count {
+                let initial = controller.ui_clone_node(source);
+                assert!(
+                    drain_scene_tasks(&mut controller, initial)
+                        .iter()
+                        .all(|o| o.error_code.is_none())
+                );
+                let doc = controller.ui_snapshot().unwrap().document.as_ref().unwrap();
+                let copy = doc.nodes[&parent].children[1].child;
+                match (doc.layout(source).unwrap(), doc.layout(copy).unwrap()) {
+                    (
+                        StoredSlot::Grid {
+                            row: a,
+                            column: b,
+                            item,
+                            horizontal,
+                            vertical,
+                        },
+                        StoredSlot::Grid {
+                            row: c,
+                            column: d,
+                            item: item2,
+                            horizontal: horizontal2,
+                            vertical: vertical2,
+                        },
+                    ) => {
+                        assert_ne!((a, b), (c, d));
+                        assert_eq!(
+                            (item, horizontal, vertical),
+                            (item2, horizontal2, vertical2)
+                        );
+                    }
+                    (
+                        StoredSlot::Dock {
+                            region,
+                            item,
+                            horizontal,
+                            vertical,
+                            ..
+                        },
+                        StoredSlot::Dock {
+                            region: region2,
+                            item: item2,
+                            horizontal: horizontal2,
+                            vertical: vertical2,
+                            ..
+                        },
+                    ) => {
+                        assert_ne!(region, region2);
+                        assert_eq!(
+                            (item, horizontal, vertical),
+                            (item2, horizontal2, vertical2)
+                        );
+                    }
+                    _ => panic!("unexpected clone placement"),
+                }
+            }
+            if tag == "DockPanel" {
+                let before = controller
+                    .ui_snapshot()
+                    .unwrap()
+                    .document
+                    .as_ref()
+                    .unwrap()
+                    .clone();
+                let revision = scene_revision(&controller);
+                let initial = controller.ui_clone_node(source);
+                assert!(
+                    drain_scene_tasks(&mut controller, initial)
+                        .iter()
+                        .any(|o| o.error_code.is_some())
+                );
+                let initial = controller.ui_refresh();
+                drain_scene_tasks(&mut controller, initial);
+                assert_eq!(scene_revision(&controller), revision);
+                assert_eq!(
+                    controller.ui_snapshot().unwrap().document.as_ref().unwrap(),
+                    &before
+                );
+            }
+        }
     }
 }

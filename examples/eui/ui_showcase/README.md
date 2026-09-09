@@ -146,3 +146,10 @@ GPU 诊断来自真实宿主帧统计，显示累计矢量准备次数、累计�
 
 定向回归：`cargo test --locked -p ui_showcase vector_lab::tests`。实际桌面与 Web 的
 边缘质量、旋转、裁剪和交互仍须运行本页单独验证；测试通过不等同于视觉验收。
+
+## Slot 布局验收
+
+独立 Slot 分类提供 AnchorPanel / OverlayPanel 舞台（`UI_SHOWCASE_PAGE=slot-layout`）：父级 Slot 提供全部宽度与固定高度，
+右上工具保持 16px 角落偏移，底部工具使用 50% 内容宽度。工具层空白点击更新场景状态，
+工具自身点击独立命中。两种窗口尺寸的实际 bounds 有回归覆盖。
+完整尺寸、主题 Slot 及兼容规则见 [EUI Slot 布局](../../../eui/docs/slot-layout.md)。

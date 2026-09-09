@@ -99,6 +99,17 @@ impl OrbitCamera {
         Ok(())
     }
     pub fn camera(&self, viewport: Vec2) -> Result<StaticCamera, StaticRenderError> {
+        self.camera_with_minimum_far(viewport, 0.)
+    }
+    /// Extends the clip volume for editor guides without changing observation or author state.
+    pub fn camera_with_minimum_far(
+        &self,
+        viewport: Vec2,
+        minimum_far: f64,
+    ) -> Result<StaticCamera, StaticRenderError> {
+        if !minimum_far.is_finite() || !(0. ..=1e12).contains(&minimum_far) {
+            return Err(StaticRenderError::NonFinite);
+        }
         let aspect = aspect(viewport)? as f32;
         let (sy, cy) = self.yaw.sin_cos();
         let (sp, cp) = self.pitch.sin_cos();
@@ -113,8 +124,9 @@ impl OrbitCamera {
         let center_distance = center_offset[0]
             .hypot(center_offset[1])
             .hypot(center_offset[2]);
-        let far = (center_distance + self.distance + self.scene_radius * 4.).max(near as f64 * 10.)
-            as f32;
+        let far = (center_distance + self.distance + self.scene_radius * 4.)
+            .max(near as f64 * 10.)
+            .max(minimum_far) as f32;
         if !far.is_finite() {
             return Err(StaticRenderError::NonFinite);
         }

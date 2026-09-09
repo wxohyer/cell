@@ -4,8 +4,8 @@ use cell_graphics::paint_image::ExternalImageId;
 use eui_winit::UiGpuFrame;
 use math::Vec2;
 use render::three_d::{
-    OrbitCamera, SceneRenderSource, StaticSceneLimits, StaticSceneRenderer, StaticSceneView,
-    StaticViewLimits,
+    OrbitCamera, SceneRenderSource, StaticEnvironment, StaticSceneLimits, StaticSceneRenderer,
+    StaticSceneView, StaticViewLimits,
 };
 use scene_editor::SceneResourceSnapshot;
 use std::sync::Arc;
@@ -84,7 +84,11 @@ impl ScenePreview {
                 .map_err(|e| e.to_string())?;
             self.fit_requested = false;
         }
-        let camera = self.orbit.camera(size).map_err(|e| e.to_string())?;
+        let environment = StaticEnvironment::editor(size, self.orbit.distance());
+        let camera = self
+            .orbit
+            .camera_with_minimum_far(size, (environment.fade_distance * 1.2).min(1e12))
+            .map_err(|e| e.to_string())?;
         let width = (size.x * frame.scale_factor).ceil().clamp(1., 4096.) as u32;
         let height = (size.y * frame.scale_factor).ceil().clamp(1., 4096.) as u32;
         let target = match frame.images.get(image) {
@@ -95,12 +99,13 @@ impl ScenePreview {
                 .map_err(|e| e.to_string())?,
         };
         gpu.renderer
-            .encode(
+            .encode_with_environment(
                 &mut gpu.view,
                 frame.encoder,
                 &target,
                 camera,
                 [0.018, 0.021, 0.028, 1.],
+                &environment,
             )
             .map_err(|e| e.to_string())
     }

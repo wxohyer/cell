@@ -53,6 +53,21 @@ camera origin 再转 f32，保留大世界下的局部精度；不可表示的�
 
 ## 限制与统计
 
+### 编辑环境
+
+`encode_with_environment` 可选绘制程序化天空与参考网格；旧 `encode` 保持无环境行为。
+`StaticEnvironment` 不读作者文档，网格支持 XZ/XY/YZ 参考平面；`editor` 按观察距离和逻辑视口
+选择间距。天空不是 IBL，参考网格不是不透明地板。绘制顺序为天空、opaque/mask、深度测试但不写
+深度的网格、原有排序 Blend；相交透明模型仍采用已有近似排序合同。
+
+环境 uniform 独立于模型相机，使用 encoder 顺序上传；`StaticViewStats` 的
+`environment_draw_calls` / `environment_upload_bytes` 单独计账，模型实例、三角形与资源上传计数
+不包含 fullscreen 环境三角形。有限 far 内完成网格渐隐；无限远投影不直接逆投影 z=1。
+相位在 CPU f64 中约减，shader 不把巨大世界原点加回局部坐标。实现与验证见
+[Scene 视口实施记录](../../docs/development/scene-viewport-implementation.md)。
+
+### 资源预算
+
 默认 Scene 上限：20 万 draw、16,384 几何、16,384 材质、4096 纹理、256 MiB 几何、
 128 MiB 纹理和一次更新累积 128 MiB 解码输出。设备实际 buffer/纹理上限同样检查。
 固定内置白纹理 4 字节、材质每项 64 字节和管线开销不计入 geometry/texture byte 字段；

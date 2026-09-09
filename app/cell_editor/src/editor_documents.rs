@@ -27,6 +27,7 @@ pub struct SceneCanvasIds {
     pub tools: WidgetId,
     pub import_button: WidgetId,
     pub write_buttons: [WidgetId; 4],
+    pub transform_tools: WidgetId,
 }
 
 enum Surface {
@@ -145,11 +146,13 @@ impl EditorDocuments {
                         toolbar.push(reset);
                         let toolbar = crate::editor_toolbar::EditorToolbar::new(Box::new(toolbar));
                         let toolbar_id = toolbar.id();
-                        let tools = eui_components::ViewportTools::new(
+                        let mut tools = eui_components::ViewportTools::new(
                             Box::new(viewport),
                             Box::new(toolbar),
                         )
                         .expect("valid scene tools");
+                        let transform_tools =
+                            crate::scene_tools::add_strips(&mut tools, &mut commands);
                         let ids = SceneCanvasIds {
                             viewport: viewport_id,
                             tools: tools.id(),
@@ -160,6 +163,7 @@ impl EditorDocuments {
                                 commands[5].0,
                                 commands[6].0,
                             ],
+                            transform_tools,
                         };
                         (
                             Box::new(tools),
@@ -510,7 +514,7 @@ impl EditorDocuments {
                         && point.y >= r.min.y
                         && point.y < r.max.y
                 };
-                contains(w.bounds()) && !contains(tools.panel().bounds())
+                contains(w.bounds()) && !tools.tool_region_bounds().into_iter().any(contains)
             })
             .unwrap_or(false)
     }
@@ -610,6 +614,12 @@ impl EditorDocuments {
                 .scene()
                 .with_widget(record.root, |w| w.bounds().width())
                 .unwrap_or(0.);
+            let available = if matches!(&record.surface, Surface::Scene { .. }) {
+                // Leave room for the right-top view navigation region.
+                width - 142.
+            } else {
+                width - 28.
+            };
             ui.runtime_mut()
                 .scene_mut()
                 .with_widget_mut_preserving_structure(toolbar, |widget| {
@@ -617,8 +627,30 @@ impl EditorDocuments {
                         .as_any_mut()
                         .downcast_mut::<crate::editor_toolbar::EditorToolbar>()
                         .unwrap()
-                        .set_width((width - 28.).max(0.).min(720.));
+                        .set_width(available.max(0.).min(720.));
                 });
+            if let Surface::Scene { ids, .. } = &record.surface {
+                let toolbar_height = ui
+                    .runtime()
+                    .scene()
+                    .with_widget(toolbar, |w| w.bounds().height())
+                    .unwrap_or(0.);
+                let slot = crate::scene_tools::fixed_slot(
+                    Vec2::new(44., 180.),
+                    false,
+                    (toolbar_height + 24.).max(64.),
+                );
+                ui.runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut_preserving_structure(ids.tools, |widget| {
+                        changed |= widget
+                            .as_any_mut()
+                            .downcast_mut::<eui_components::ViewportTools>()
+                            .unwrap()
+                            .set_tool_slot(ids.transform_tools, slot)
+                            .unwrap_or(false);
+                    });
+            }
         }
         changed
     }

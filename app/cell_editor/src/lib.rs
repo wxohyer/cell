@@ -18,6 +18,7 @@ mod project_picker;
 mod scene_demo;
 mod scene_file_picker;
 mod scene_preview;
+mod scene_tools;
 mod scene_ui;
 mod ui;
 mod ui_author_preview;

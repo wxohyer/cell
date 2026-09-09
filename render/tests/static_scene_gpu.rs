@@ -1112,6 +1112,127 @@ fn rejected_view_inputs_preserve_prior_stats_and_target_pixels_native() {
     pollster::block_on(rejected_view_inputs_preserve_prior_stats_and_target_pixels());
 }
 
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn editor_environment_empty_grid_depth_and_encoder_order_have_real_pixels() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+    let a = target(&ctx);
+    let b = target(&ctx);
+    let c = target(&ctx);
+    let size = math::Vec2::new(WIDTH as f32, HEIGHT as f32);
+    let orbit = OrbitCamera::default();
+    let camera = orbit.camera_with_minimum_far(size, 250.).unwrap();
+    let settings = StaticEnvironment::editor(size, orbit.distance());
+    let mut sky = settings;
+    sky.grid = false;
+    let mut commands = encoder(&ctx);
+    renderer
+        .encode_with_environment(&mut view, &mut commands, &a, camera, [0.; 4], &settings)
+        .unwrap();
+    assert_eq!(view.stats().instances, 0);
+    assert_eq!(view.stats().environment_draw_calls, 2);
+    let grid = copy(&ctx, &mut commands, &a);
+    renderer
+        .encode_with_environment(&mut view, &mut commands, &b, camera, [0.; 4], &sky)
+        .unwrap();
+    let sky_pixels = copy(&ctx, &mut commands, &b);
+    renderer
+        .encode(&mut view, &mut commands, &c, camera, [0.; 4])
+        .unwrap();
+    assert_eq!(view.stats().environment_draw_calls, 0);
+    let clear = copy(&ctx, &mut commands, &c);
+    ctx.queue().submit(Some(commands.finish()));
+    let grid = read(&ctx, grid).await;
+    let sky_pixels = read(&ctx, sky_pixels).await;
+    assert!(read(&ctx, clear).await.iter().all(|&v| v == 0));
+    assert!(grid.chunks_exact(4).all(|p| p[3] == 255));
+    assert_ne!(at(&sky_pixels, 32, 2), at(&sky_pixels, 32, 60));
+    let differences = grid
+        .chunks_exact(4)
+        .zip(sky_pixels.chunks_exact(4))
+        .filter(|(a, b)| a != b)
+        .count();
+    assert!(
+        differences > 60,
+        "grid must produce visible pixels: {differences}"
+    );
+
+    // A large finite/infinite-far matrix must not unproject z=1 into a NaN sky.
+    let matrix = math::core::Mat4::perspective_rh(0.8, 1., 0.1, 1e8).mul_mat4(
+        &math::core::Mat4::look_at_rh(
+            math::Point3::new(3., 3., 3.),
+            math::Point3::new(0., 0., 0.),
+            math::Vec3::Y,
+        ),
+    );
+    let huge_far = StaticCamera {
+        view_projection: matrix.to_cols_array_2d(),
+        ..camera
+    };
+    let mut commands = encoder(&ctx);
+    renderer
+        .encode_with_environment(&mut view, &mut commands, &a, huge_far, [0.; 4], &settings)
+        .unwrap();
+    let huge = copy(&ctx, &mut commands, &a);
+    let old_stats = view.stats();
+    let invalid = StaticEnvironment {
+        spacing: 0.,
+        ..settings
+    };
+    assert!(
+        renderer
+            .encode_with_environment(&mut view, &mut commands, &a, camera, [0.; 4], &invalid)
+            .is_err()
+    );
+    assert_eq!(view.stats(), old_stats);
+    let after = copy(&ctx, &mut commands, &a);
+    ctx.queue().submit(Some(commands.finish()));
+    let huge = read(&ctx, huge).await;
+    assert_eq!(huge, read(&ctx, after).await);
+    assert!(
+        huge.chunks_exact(4)
+            .all(|p| p[3] == 255 && p.iter().take(3).any(|&v| v > 10))
+    );
+
+    // Opaque geometry in front of the reference plane must cover grid lines at its center.
+    let mut fixture = Fixture::new(1);
+    fixture.projection.draws[0].world = world([1.; 3], [0., 0., 1.]);
+    renderer
+        .update(&fixture.projection, &fixture.source)
+        .unwrap();
+    let camera = StaticCamera {
+        view_projection: [
+            [1., 0., 0., 0.],
+            [0., 1., 0., 0.],
+            [0., 0., -0.4, 0.],
+            [0., 0., 0.5, 1.],
+        ],
+        origin: [0.; 3],
+        forward: [0., 0., -1.],
+    };
+    let settings = StaticEnvironment {
+        plane: GridPlane::Xy,
+        spacing: 0.5,
+        fade_distance: 10.,
+        ..settings
+    };
+    let mut commands = encoder(&ctx);
+    renderer
+        .encode_with_environment(&mut view, &mut commands, &a, camera, [0.; 4], &settings)
+        .unwrap();
+    let front = copy(&ctx, &mut commands, &a);
+    ctx.queue().submit(Some(commands.finish()));
+    near(at(&read(&ctx, front).await, 32, 32), [255, 0, 0, 255]);
+    validation(scope).await;
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn editor_environment_empty_grid_depth_and_encoder_order_have_real_pixels_native() {
+    pollster::block_on(editor_environment_empty_grid_depth_and_encoder_order_have_real_pixels());
+}
+
 /// Exercise document-owned bindings through the real projector before GPU preparation.
 /// The original fixtures above intentionally test the renderer's lower-level draw contract.
 mod material_bindings_gpu {

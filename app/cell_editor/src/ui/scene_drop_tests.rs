@@ -485,6 +485,108 @@ fn list_pointer_drop_places_dragged_prefab_with_one_undo_and_survives_reopen() {
 }
 
 #[test]
+fn prefab_drop_on_any_floating_or_anchored_tool_region_does_not_create_an_instance() {
+    let mut fixture = Fixture::new("SceneToolRegionDrop", ProjectBrowserViewMode::Tiles);
+    let ids = fixture.app.editor_documents.active_scene_ids().unwrap();
+    let regions = fixture
+        .app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(ids.tools, |w| {
+            w.as_any()
+                .downcast_ref::<eui_components::ViewportTools>()
+                .unwrap()
+                .tool_region_bounds()
+        })
+        .unwrap();
+    assert_eq!(regions.len(), 3);
+    let before = revision(&fixture.app);
+    for bounds in regions {
+        let mut input = begin_drag(&mut fixture.app, fixture.second_prefab);
+        let frame = release_frame(&mut fixture.app, &mut input, center(bounds));
+        fixture.app.process_frame(frame, SIZE);
+        settle(&mut fixture.app, None);
+        assert_eq!(revision(&fixture.app), before);
+        assert!(
+            fixture
+                .app
+                .project_controller
+                .scene_snapshot()
+                .unwrap()
+                .scene
+                .roots
+                .is_empty()
+        );
+    }
+}
+
+#[test]
+fn moving_command_toolbar_to_bottom_keeps_fixed_transform_tools_visible() {
+    let mut fixture = Fixture::new("SceneFixedTools", ProjectBrowserViewMode::Tiles);
+    let ids = fixture.app.editor_documents.active_scene_ids().unwrap();
+    let original = fixture
+        .app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(ids.transform_tools, |w| w.bounds())
+        .unwrap();
+    let viewport = fixture.app.scene_viewport_bounds().unwrap();
+    fixture
+        .app
+        .declarative
+        .runtime_mut()
+        .scene_mut()
+        .with_widget_mut_preserving_structure(ids.tools, |w| {
+            let tools = w
+                .as_any_mut()
+                .downcast_mut::<eui_components::ViewportTools>()
+                .unwrap();
+            let mut state = tools.snapshot();
+            state.offset = [12., (viewport.height() - 90.).max(12.)];
+            tools.restore(&state).unwrap();
+        });
+    for _ in 0..3 {
+        let frame = fixture.app.update(&Default::default(), SIZE);
+        fixture.app.process_frame(frame, SIZE);
+    }
+    let moved = fixture
+        .app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(ids.transform_tools, |w| w.bounds())
+        .unwrap();
+    assert_eq!(moved, original);
+    assert!(moved.max.y < viewport.max.y);
+    fixture
+        .app
+        .declarative
+        .runtime_mut()
+        .scene_mut()
+        .with_widget_mut_preserving_structure(ids.tools, |w| {
+            w.as_any_mut()
+                .downcast_mut::<eui_components::ViewportTools>()
+                .unwrap()
+                .reset();
+        });
+    for _ in 0..3 {
+        let frame = fixture.app.update(&Default::default(), SIZE);
+        fixture.app.process_frame(frame, SIZE);
+    }
+    assert_eq!(
+        fixture
+            .app
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(ids.transform_tools, |w| w.bounds()),
+        Some(original)
+    );
+}
+
+#[test]
 fn queued_drop_rejects_changed_scene_and_busy_author_transaction() {
     let mut fixture = Fixture::new("SceneStaleDrop", ProjectBrowserViewMode::Tiles);
     let paths = resource_paths(&fixture.app);

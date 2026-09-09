@@ -38,6 +38,8 @@
 `FloatingToolPanel` 提供把手、方向、四角偏好、拖动暂态及单次提交/取消动作；方向改变把手位置，
 内容横排/竖排由宿主决定。`ViewportTools` 组合内容和独立工具层，保留内容 WidgetId，
 自动同步视口基准与 Anchor Slot。两者都是普通子树，不替代全局 OverlayManager。
+`add_anchored_tool` / `set_tool_slot` 可在同一 AnchorPanel 增加和调整多个固定工具区；
+原主工具条的拖动、ID 与偏好合同不变。工具区阻断输入，透明空白保持内容交互。
 组件不持久化偏好或操作相机；宿主只消费提交动作保存用户状态。声明式组合使用
 `<ViewportTools><Content>…</Content><Tools>…</Tools></ViewportTools>`。
 

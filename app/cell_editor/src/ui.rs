@@ -1064,7 +1064,12 @@ impl CellEditor {
                 && position.y >= bounds.min.y
                 && position.y < bounds.max.y
         });
-        if !visible_target || keys.len() != 1 {
+        if !visible_target
+            || keys.len() != 1
+            || !self
+                .editor_documents
+                .canvas_point_available(&self.declarative, position)
+        {
             self.apply_project_outcome(crate::scene_ui::status(
                 "请将单个 Prefab 拖入当前可编辑的场景视口",
             ));

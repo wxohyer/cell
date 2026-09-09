@@ -146,6 +146,11 @@ Scene 使用独立 `ViewportTools` 普通子树，工具拖动不发送相机操
 工具偏好通过项目用户状态队列保存，只有提交/重置写入，预览移动不写入 Scene 历史。
 恢复、缩窗和取消保留期望偏移；过期项目动作不会把偏好写到新项目。
 
+Scene 默认显示 GPU 程序化天空与自适应 XZ 地面网格，视口仍铺满父容器。环境是临时观察设置，
+不创建作者实体、不写入 Scene。左侧变换和右侧视图工具采用 AnchorPanel 固定工具区；
+尚未接入的按钮明确禁用并提供说明。分阶段能力与实际验证见
+[Scene 视口实施记录](../../docs/development/scene-viewport-implementation.md)。
+
 Inspector 使用真实 TextInput；Preview 的剪贴板请求和完成按原会话转交窗口宿主，
 失焦或重建后的旧请求不会改写新目标。光标与 IME 位置按画布变换转交，用户文档命令不解释为
 宿主项目命令。Grid/Dock/Wrap 的作者持久 Slot 类型仍未开放。运行布局的完整 API 与限制见 [EUI Slot](../../eui/docs/slot-layout.md)。

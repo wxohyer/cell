@@ -43,6 +43,22 @@ pub enum UiAuthorAction {
         tag: String,
         revision: u64,
     },
+    Clone {
+        node: UiNodeId,
+        revision: u64,
+    },
+    Reorder {
+        node: UiNodeId,
+        index: usize,
+        revision: u64,
+    },
+    Reparent {
+        node: UiNodeId,
+        parent: UiNodeId,
+        index: usize,
+        revision: u64,
+        reset_layout: bool,
+    },
     Delete {
         node: UiNodeId,
         revision: u64,
@@ -426,7 +442,6 @@ struct AuthorView {
     scroll: f32,
     keyboard_row: usize,
     keyboard_revision: Option<u64>,
-    semantic_ids: RefCell<std::collections::BTreeMap<String, WidgetId>>,
     field_lease: Option<(UiNodeId, u64)>,
     field_geometry: Option<PreviewGeneration>,
     field_selection: Vec<UiNodeId>,
@@ -460,10 +475,16 @@ impl AuthorView {
             scroll: 0.,
             keyboard_row: 0,
             keyboard_revision: None,
-            semantic_ids: RefCell::new(Default::default()),
         }
     }
     fn begin_field(&mut self, s: &mut State, row: usize, ctx: &mut EventContext<'_>) {
+        self.activate_field(s, row);
+        ctx.request_layout();
+        if self.field.is_some() {
+            ctx.request_focus_for(self.field_input.id());
+        }
+    }
+    fn activate_field(&mut self, s: &mut State, row: usize) {
         self.keyboard_row = row;
         self.field = inspector_fields(s)
             .get(row as usize)
@@ -474,7 +495,11 @@ impl AuthorView {
             self.field = None;
             s.epoch = s.epoch.wrapping_add(1);
         }
-        if self.field.as_ref().is_some_and(|key| key == "布局工具") {
+        if self
+            .field
+            .as_ref()
+            .is_some_and(|key| matches!(key.as_str(), "布局工具" | "移入规则"))
+        {
             self.field = None;
         }
         self.field_lease = s.selected.map(|id| (id, s.revision));
@@ -506,8 +531,6 @@ impl AuthorView {
                 Vec2::new(self.bounds.min.x + 102., y),
                 Vec2::new((self.bounds.size().x - 110.).max(0.), 24.),
             );
-            ctx.request_layout();
-            ctx.request_focus_for(self.field_input.id());
         } else {
             self.field_input.set_enabled(false);
         }
@@ -707,6 +730,75 @@ fn cycle_viewport(s: &mut State) {
     s.preview_pointer = None;
     s.epoch = s.epoch.wrapping_add(1);
 }
+const AUTHOR_COMMANDS: [&str; 3] = ["复制选中节点", "上移节点", "下移节点"];
+fn hierarchy_command(s: &State, command: usize) -> Option<UiAuthorAction> {
+    if s.read_only || s.busy || s.selected_nodes.len() != 1 {
+        return None;
+    }
+    let node = s.selected?;
+    let doc = s.document.as_ref()?;
+    let parent = doc.parent_of(node)?;
+    let siblings = &doc.nodes.get(&parent)?.children;
+    let old = siblings.iter().position(|link| link.child == node)?;
+    let revision = s.revision;
+    match command {
+        0 => Some(UiAuthorAction::Clone { node, revision }),
+        1 if old > 0 => Some(UiAuthorAction::Reorder {
+            node,
+            index: old - 1,
+            revision,
+        }),
+        2 if old + 1 < siblings.len() => Some(UiAuthorAction::Reorder {
+            node,
+            index: old + 1,
+            revision,
+        }),
+        _ => None,
+    }
+}
+fn reparent_command(s: &State, name: &str) -> Result<UiAuthorAction, String> {
+    if s.read_only || s.busy || s.selected_nodes.len() != 1 {
+        return Err("仅可在可写状态移动一个选中节点".into());
+    }
+    let node = s.selected.ok_or("未选择节点")?;
+    let doc = s.document.as_ref().ok_or("未打开文档")?;
+    let matches: Vec<_> = doc
+        .nodes
+        .values()
+        .filter(|n| n.name == name.trim())
+        .collect();
+    let [parent] = matches.as_slice() else {
+        return Err("父容器名称必须唯一且存在".into());
+    };
+    if s.registry
+        .descriptor(&parent.tag)
+        .is_none_or(|d| d.child_policy == eui::WidgetChildPolicy::None)
+    {
+        return Err("目标不是可接收子节点的容器".into());
+    }
+    if doc.parent_of(node) == Some(parent.id) {
+        return Err("目标已经是当前父容器".into());
+    }
+    let index = parent.children.len();
+    let mut draft = (**doc).clone();
+    draft
+        .reparent(
+            node,
+            parent.id,
+            index,
+            ui_editor::layout_document::ReparentLayout::Reset,
+            &s.registry,
+            LayoutBudget::default(),
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(UiAuthorAction::Reparent {
+        node,
+        parent: parent.id,
+        index,
+        revision: s.revision,
+        reset_layout: true,
+    })
+}
 fn inspector_fields(s: &State) -> Vec<(String, String)> {
     let Some(node) = s
         .selected
@@ -725,6 +817,15 @@ fn inspector_fields(s: &State) -> Vec<(String, String)> {
     if s.selected_nodes.len() > 1 {
         rows.clear();
     } else {
+        if let Some(parent) = s
+            .document
+            .as_ref()
+            .and_then(|d| d.parent_of(node.id))
+            .and_then(|id| s.document.as_ref()?.nodes.get(&id))
+        {
+            rows.push(("父容器".into(), parent.name.clone()));
+            rows.push(("移入规则".into(), "唯一名称 · 重置布局".into()));
+        }
         if matches!(node.tag.as_str(), "GridPanel" | "UniformGridPanel") {
             rows.push((
                 "单元尺寸".into(),
@@ -1445,7 +1546,7 @@ impl Widget for AuthorView {
     }
     fn semantics_children(&self) -> Vec<eui::SemanticsNode> {
         let s = self.state.borrow();
-        let rows: Vec<_> = match self.kind {
+        let mut rows: Vec<_> = match self.kind {
             Kind::Hierarchy => self
                 .rows(&s)
                 .into_iter()
@@ -1474,14 +1575,28 @@ impl Widget for AuthorView {
                 .collect(),
             Kind::Canvas => Vec::new(),
         };
-        let mut ids = self.semantic_ids.borrow_mut();
-        ids.retain(|key, _| rows.iter().any(|row| &row.0 == key));
+        let node_rows = rows.len();
+        if matches!(self.kind, Kind::Hierarchy) {
+            rows.extend(AUTHOR_COMMANDS.iter().enumerate().map(|(index, label)| {
+                (
+                    format!("command:{:?}:{}:{index}", s.selected, s.revision),
+                    (*label).into(),
+                    None,
+                    self.keyboard_row == node_rows + index,
+                    eui::SemanticsRole::Button,
+                )
+            }));
+        }
         rows.into_iter()
             .enumerate()
             .map(|(index, (key, label, value, selected, role))| {
-                let id = *ids.entry(key).or_insert_with(WidgetId::new_v4);
+                let id = eui::virtual_semantics_id(self.id, &key);
                 let y = self.bounds.min.y + 42. + index as f32 * 26. - self.scroll;
-                let interactive = matches!(self.kind, Kind::Hierarchy);
+                let interactive = if matches!(self.kind, Kind::Hierarchy) {
+                    index < node_rows || hierarchy_command(&s, index - node_rows).is_some()
+                } else {
+                    !s.read_only && !s.busy && !matches!(label.as_str(), "布局工具" | "移入规则")
+                };
                 eui::SemanticsNode {
                     id,
                     owner: self.id,
@@ -1490,7 +1605,7 @@ impl Widget for AuthorView {
                         Vec2::new(self.bounds.min.x, y),
                         Vec2::new(self.bounds.max.x, y + 26.),
                     ),
-                    enabled: interactive || (!s.read_only && !s.busy),
+                    enabled: interactive,
                     focused: selected,
                     semantics: eui::WidgetSemantics {
                         role,
@@ -1518,28 +1633,43 @@ impl Widget for AuthorView {
         target: WidgetId,
         action: &eui::SemanticsAction,
     ) -> Option<eui::WidgetUpdate> {
-        if !matches!(self.kind, Kind::Hierarchy)
-            || !matches!(
-                action,
-                eui::SemanticsAction::Focus | eui::SemanticsAction::Activate
-            )
-        {
+        if !matches!(
+            action,
+            eui::SemanticsAction::Focus | eui::SemanticsAction::Activate
+        ) {
             return None;
         }
+        self.cancel_stale_field();
         let index = self
             .semantics_children()
             .iter()
-            .position(|node| node.id == target)?;
+            .position(|node| node.id == target && node.enabled)?;
         let state = self.state.clone();
         let mut s = state.borrow_mut();
-        let (_, node) = self.rows(&s).get(index).cloned()?;
-        Self::select(&mut s, node, Default::default());
+        match self.kind {
+            Kind::Hierarchy => {
+                let rows = self.rows(&s);
+                self.keyboard_row = index;
+                if let Some((_, node)) = rows.get(index) {
+                    Self::select(&mut s, *node, Default::default());
+                } else if *action == eui::SemanticsAction::Activate {
+                    let action = hierarchy_command(&s, index - rows.len())?;
+                    s.actions.push(action);
+                }
+            }
+            Kind::Inspector if !s.read_only && !s.busy => self.activate_field(&mut s, index),
+            _ => return None,
+        }
         s.epoch = s.epoch.wrapping_add(1);
         self.reveal_row(index);
         Some(eui::WidgetUpdate {
             focus_requested: true,
+            layout_requested: true,
             ..Default::default()
         })
+    }
+    fn semantics_focus_target(&self) -> Option<WidgetId> {
+        matches!(self.kind, Kind::Inspector).then_some(self.field_input.id())
     }
     fn is_focusable(&self) -> bool {
         true
@@ -1704,9 +1834,17 @@ impl Widget for AuthorView {
                     );
                 }
                 let n = rows.len();
-                draw_row(r, n, "组件库 · 点击添加到选中容器", false);
+                for (index, label) in AUTHOR_COMMANDS.iter().enumerate() {
+                    let label = if hierarchy_command(&s, index).is_some() {
+                        (*label).to_owned()
+                    } else {
+                        format!("{label} · 不可用")
+                    };
+                    draw_row(r, n + index, &label, self.keyboard_row == n + index);
+                }
+                draw_row(r, n + 3, "组件库 · 点击添加到选中容器", false);
                 for (i, tag) in s.palette.iter().enumerate() {
-                    draw_row(r, n + 1 + i, &format!("＋ {tag}"), false);
+                    draw_row(r, n + 4 + i, &format!("＋ {tag}"), false);
                 }
             }
             Kind::Inspector => {
@@ -1759,7 +1897,16 @@ impl Widget for AuthorView {
                         |r| r.render_widget(p.scene().root()),
                     );
                     if let Some(g) = p.geometry() {
-                        for n in s.selected_nodes.iter().filter_map(|id| g.nodes.get(id)) {
+                        for n in s
+                            .selected_nodes
+                            .iter()
+                            .filter_map(|id| g.nodes.get(id))
+                            .filter(|node| node.visible)
+                        {
+                            r.push_clip(Rect::from_min_max(
+                                viewport.min + s.pan + n.clip_rect.min * s.zoom,
+                                viewport.min + s.pan + n.clip_rect.max * s.zoom,
+                            ));
                             let b = Rect::from_min_max(
                                 viewport.min + s.pan + n.actual_bounds.min * s.zoom,
                                 viewport.min + s.pan + n.actual_bounds.max * s.zoom,
@@ -1777,6 +1924,7 @@ impl Widget for AuthorView {
                                 Some(Color32::from_rgb(86, 157, 255)),
                                 None,
                             );
+                            r.pop_clip();
                         }
                     }
                 } else {
@@ -1995,14 +2143,16 @@ impl AuthorView {
         if let UiEventKind::Key(k) = &event.kind {
             if self.field.is_none() && !matches!(self.kind, Kind::Canvas) {
                 let count = match self.kind {
-                    Kind::Hierarchy => self.rows(&s).len(),
+                    Kind::Hierarchy => self.rows(&s).len() + 3,
                     _ => inspector_fields(&s).len(),
                 };
-                let current = if matches!(self.kind, Kind::Hierarchy) {
+                let current = if matches!(self.kind, Kind::Hierarchy)
+                    && self.keyboard_row < count.saturating_sub(3)
+                {
                     self.rows(&s)
                         .iter()
-                        .position(|(_, id)| *id == s.selected)
-                        .unwrap_or(0)
+                        .position(|(_, node)| *node == s.selected)
+                        .unwrap_or(self.keyboard_row)
                 } else {
                     self.keyboard_row
                 };
@@ -2017,10 +2167,23 @@ impl AuthorView {
                     self.keyboard_row = row;
                     self.keyboard_revision = Some(s.revision);
                     if matches!(self.kind, Kind::Hierarchy) {
-                        let node = self.rows(&s)[row].1;
-                        Self::select(&mut s, node, k.modifiers);
+                        if let Some((_, node)) = self.rows(&s).get(row) {
+                            Self::select(&mut s, *node, k.modifiers);
+                        }
                     }
                     self.reveal_row(row);
+                    ctx.stop_propagation();
+                    return;
+                }
+                if k.key == UiKey::Enter
+                    && matches!(self.kind, Kind::Hierarchy)
+                    && self.keyboard_revision == Some(s.revision)
+                {
+                    if let Some(index) = self.keyboard_row.checked_sub(self.rows(&s).len()) {
+                        if let Some(action) = hierarchy_command(&s, index) {
+                            s.actions.push(action);
+                        }
+                    }
                     ctx.stop_propagation();
                     return;
                 }
@@ -2052,7 +2215,13 @@ impl AuthorView {
                     self.field_input
                         .update_interaction(eui::EventState::default());
                     self.field_input.set_enabled(false);
-                    if matches!(key.as_str(), "锚点预设" | "宽度单位" | "高度单位") {
+                    if key == "父容器" {
+                        match reparent_command(&s, &value) {
+                            Ok(action) => s.actions.push(action),
+                            Err(error) => s.error = Some(error),
+                        }
+                    } else if matches!(key.as_str(), "锚点预设" | "宽度单位" | "高度单位")
+                    {
                         self.drag = None;
                         self.transient = None;
                         match lower_layout_tool(&s, &key, &value, self.field_geometry) {
@@ -2132,13 +2301,19 @@ impl AuthorView {
                 Kind::Hierarchy => {
                     if row >= 0 {
                         let rows = self.rows(&s);
+                        self.keyboard_row = row as usize;
+                        self.keyboard_revision = Some(s.revision);
                         if let Some((_, id)) = rows.get(row as usize) {
                             Self::select(&mut s, *id, p.modifiers);
                         } else if !s.read_only && !s.busy {
                             let index = row as usize;
-                            if index > rows.len() {
+                            if index < rows.len() + 3 {
+                                if let Some(action) = hierarchy_command(&s, index - rows.len()) {
+                                    s.actions.push(action);
+                                }
+                            } else if index > rows.len() + 3 {
                                 if let (Some(tag), Some(parent)) = (
-                                    s.palette.get(index - rows.len() - 1).cloned(),
+                                    s.palette.get(index - rows.len() - 4).cloned(),
                                     s.selected.or_else(|| s.document.as_ref().map(|d| d.root)),
                                 ) {
                                     let revision = s.revision;
@@ -2193,13 +2368,7 @@ impl AuthorView {
                                 .iter()
                                 .rev()
                                 .filter_map(|(_, id)| id.and_then(|id| g.nodes.get(&id)))
-                                .find(|n| {
-                                    n.visible
-                                        && point.x >= n.actual_bounds.min.x
-                                        && point.y >= n.actual_bounds.min.y
-                                        && point.x <= n.actual_bounds.max.x
-                                        && point.y <= n.actual_bounds.max.y
-                                })
+                                .find(|n| n.contains_visible_point(point))
                                 .map(|n| (n.node, n.actual_bounds, g.generation))
                         });
                         Self::select(&mut s, hit.map(|h| h.0), p.modifiers);
@@ -2315,16 +2484,26 @@ impl AuthorView {
                         self.transient = None;
                         return;
                     }
-                    self.transient = LayoutPreview::build_with_shared_resources(
-                        &draft,
-                        s.revision,
-                        &s.registry,
-                        LayoutBudget::default(),
-                        s.font.clone(),
-                        s.images.clone(),
-                    )
-                    .ok()
-                    .and_then(|mut p| p.arrange(s.viewport).ok().map(|_| p));
+                    if let Some(preview) = &mut self.transient {
+                        if preview
+                            .apply_layout_slots(&d.group_current, s.viewport)
+                            .is_err()
+                        {
+                            self.transient = None;
+                        }
+                    }
+                    if self.transient.is_none() {
+                        self.transient = LayoutPreview::build_with_shared_resources(
+                            &draft,
+                            s.revision,
+                            &s.registry,
+                            LayoutBudget::default(),
+                            s.font.clone(),
+                            s.images.clone(),
+                        )
+                        .ok()
+                        .and_then(|mut p| p.arrange(s.viewport).ok().map(|_| p));
+                    }
                 }
             }
         }
@@ -2450,6 +2629,175 @@ mod tests {
                 .iter()
                 .all(|node| !node.enabled && node.semantics.read_only)
         );
+    }
+    #[test]
+    fn inspector_ax_activation_focuses_retained_input_and_rejects_old_or_readonly_targets() {
+        let (views, scene, _) = inspector_fixture();
+        let mut runtime = eui::UiRuntime::new(scene);
+        let field_id = |runtime: &eui::UiRuntime| {
+            runtime
+                .scene()
+                .semantics_tree()
+                .unwrap()
+                .children
+                .into_iter()
+                .find(|n| n.semantics.label.as_deref() == Some("名称"))
+                .unwrap()
+                .id
+        };
+        let target = field_id(&runtime);
+        runtime.perform_semantics_action(eui::SemanticsActionRequest {
+            target,
+            action: eui::SemanticsAction::Activate,
+        });
+        runtime.update(Vec2::new(360., 600.));
+        let view = runtime
+            .scene()
+            .root()
+            .as_any()
+            .downcast_ref::<AuthorView>()
+            .unwrap();
+        assert_eq!(view.field.as_deref(), Some("名称"));
+        assert_eq!(
+            runtime.scene().focused_widget(),
+            Some(view.field_input.id())
+        );
+        let doc = views.state.borrow().document.clone();
+        views.set_document(doc, 44);
+        views.invalidate_changed_views(runtime.scene_mut());
+        runtime.perform_semantics_action(eui::SemanticsActionRequest {
+            target,
+            action: eui::SemanticsAction::Activate,
+        });
+        runtime.update(Vec2::new(360., 600.));
+        assert!(
+            runtime
+                .scene()
+                .root()
+                .as_any()
+                .downcast_ref::<AuthorView>()
+                .unwrap()
+                .field
+                .is_none()
+        );
+        let target = field_id(&runtime);
+        views.set_read_only(true);
+        views.invalidate_changed_views(runtime.scene_mut());
+        runtime.perform_semantics_action(eui::SemanticsActionRequest {
+            target,
+            action: eui::SemanticsAction::Focus,
+        });
+        runtime.update(Vec2::new(360., 600.));
+        assert!(
+            runtime
+                .scene()
+                .root()
+                .as_any()
+                .downcast_ref::<AuthorView>()
+                .unwrap()
+                .field
+                .is_none()
+        );
+        assert!(views.drain_actions().is_empty());
+    }
+    #[test]
+    fn hierarchy_visible_clone_command_works_by_keyboard_and_accessibility_once() {
+        let (views, _, node) = canvas_fixture();
+        views.set_selection(Some(node));
+        let scene = eui::UiScene::new(AuthorView::new(Kind::Hierarchy, views.state.clone()));
+        let mut runtime = eui::UiRuntime::new(scene);
+        runtime.update(Vec2::new(300., 500.));
+        let clone_id = runtime
+            .scene()
+            .semantics_tree()
+            .unwrap()
+            .children
+            .into_iter()
+            .find(|n| n.semantics.label.as_deref() == Some("复制选中节点"))
+            .unwrap()
+            .id;
+        runtime.perform_semantics_action(eui::SemanticsActionRequest {
+            target: clone_id,
+            action: eui::SemanticsAction::Focus,
+        });
+        runtime.update(Vec2::new(300., 500.));
+        assert!(views.drain_actions().is_empty());
+        for key in [UiKey::End, UiKey::ArrowUp, UiKey::ArrowUp, UiKey::Enter] {
+            runtime.scene_mut().update_with_event(
+                Vec2::new(300., 500.),
+                Default::default(),
+                UiEventKind::Key(eui::UiKeyEvent {
+                    key,
+                    repeat_count: 1,
+                    modifiers: Default::default(),
+                }),
+            );
+        }
+        assert!(
+            matches!(views.drain_actions().as_slice(), [UiAuthorAction::Clone { node: actual, revision: 7 }] if *actual == node)
+        );
+        runtime.perform_semantics_action(eui::SemanticsActionRequest {
+            target: clone_id,
+            action: eui::SemanticsAction::Activate,
+        });
+        runtime.update(Vec2::new(300., 500.));
+        assert!(
+            matches!(views.drain_actions().as_slice(), [UiAuthorAction::Clone { node: actual, .. }] if *actual == node)
+        );
+        views.set_read_only(true);
+        runtime.perform_semantics_action(eui::SemanticsActionRequest {
+            target: clone_id,
+            action: eui::SemanticsAction::Activate,
+        });
+        runtime.update(Vec2::new(300., 500.));
+        assert!(views.drain_actions().is_empty());
+    }
+    #[test]
+    fn hierarchy_commands_and_reparent_validate_author_snapshot() {
+        let (views, _, node) = canvas_fixture();
+        views.set_selection(Some(node));
+        let root = views.state.borrow().document.as_ref().unwrap().root;
+        assert!(
+            matches!(hierarchy_command(&views.state.borrow(), 0), Some(UiAuthorAction::Clone { node: id, revision: 7 }) if id == node)
+        );
+        assert!(hierarchy_command(&views.state.borrow(), 1).is_none());
+        assert!(hierarchy_command(&views.state.borrow(), 2).is_none());
+        let mut doc = (**views.state.borrow().document.as_ref().unwrap()).clone();
+        let mut parent = ui_editor::layout_document::UiLayoutNode::new("AnchorPanel");
+        parent.name = "新父容器".into();
+        let parent_id = parent.id;
+        doc.nodes
+            .get_mut(&root)
+            .unwrap()
+            .children
+            .push(ui_editor::layout_document::ChildLink {
+                child: parent_id,
+                slot: StoredSlot::Anchor {
+                    item: Default::default(),
+                    x: Default::default(),
+                    y: Default::default(),
+                    pivot: [0., 0.],
+                },
+            });
+        doc.nodes.insert(parent_id, parent);
+        views.set_document(Some(Arc::new(doc)), 8);
+        views.set_selection(Some(node));
+        assert!(matches!(
+            hierarchy_command(&views.state.borrow(), 2),
+            Some(UiAuthorAction::Reorder { index: 1, .. })
+        ));
+        assert!(
+            matches!(reparent_command(&views.state.borrow(), "新父容器"), Ok(UiAuthorAction::Reparent { parent, index: 0, reset_layout: true, .. }) if parent == parent_id)
+        );
+        assert!(reparent_command(&views.state.borrow(), "不存在").is_err());
+        views.set_selection(Some(parent_id));
+        assert!(reparent_command(&views.state.borrow(), "新父容器").is_err());
+        views.set_selections(Some(node), vec![node, parent_id]);
+        assert!(hierarchy_command(&views.state.borrow(), 0).is_none());
+        assert!(reparent_command(&views.state.borrow(), "新父容器").is_err());
+        views.set_selection(Some(node));
+        views.set_read_only(true);
+        assert!(hierarchy_command(&views.state.borrow(), 0).is_none());
     }
     fn text_preview_fixture() -> (UiAuthorViews, eui::UiScene, UiNodeId) {
         let (views, mut scene, node) = canvas_fixture();
@@ -2943,7 +3291,30 @@ mod tests {
         let size = Vec2::new(600., 400.);
         scene.update(size, pointer(Vec2::new(40., 75.), true, false));
         views.drain_actions();
+        scene.update(size, pointer(Vec2::new(55., 80.), false, false));
+        let transient_ids = |scene: &eui::UiScene| {
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<AuthorView>()
+                .unwrap()
+                .transient
+                .as_ref()
+                .unwrap()
+                .geometry()
+                .unwrap()
+                .nodes
+                .values()
+                .map(|node| node.widget)
+                .collect::<Vec<_>>()
+        };
+        let first_ids = transient_ids(&scene);
         scene.update(size, pointer(Vec2::new(65., 90.), false, false));
+        assert_eq!(
+            transient_ids(&scene),
+            first_ids,
+            "subsequent drag moves retain the preview tree"
+        );
         assert!(views.drain_actions().is_empty());
         let original = *views
             .state
@@ -3127,10 +3498,10 @@ mod tests {
             ui_editor::layout_document::author_widget_tags(&WidgetFactoryRegistry::new())
         );
         let mut scene = eui::UiScene::new(AuthorView::new(Kind::Hierarchy, views.state.clone()));
-        // Two nodes, one palette heading, then first registry component.
+        // Two nodes, three author commands, one palette heading, then first registry component.
         scene.update(
             Vec2::new(260., 500.),
-            pointer(Vec2::new(20., 42. + 3. * 26. + 5.), true, false),
+            pointer(Vec2::new(20., 42. + 6. * 26. + 5.), true, false),
         );
         assert!(
             matches!(views.drain_actions().as_slice(),[UiAuthorAction::Create{parent,..}] if *parent==root)

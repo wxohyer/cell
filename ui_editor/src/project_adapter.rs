@@ -141,9 +141,12 @@ impl ProjectDomainAdapter for UiProjectAdapter {
     fn operation_schema(&self) -> Result<cell_project::ProjectDomainSchema, ProjectCommandError> {
         let mut schema = crate::discovery::schema();
         if !self.create_layout {
-            schema
-                .operations
-                .retain(|op| op.action.operation.as_str() != "ui.layout_set");
+            schema.operations.retain(|op| {
+                !matches!(
+                    op.action.operation.as_str(),
+                    "ui.layout_set" | "ui.widget_clone"
+                )
+            });
         }
         Ok(schema)
     }
@@ -168,7 +171,7 @@ impl ProjectDomainAdapter for UiProjectAdapter {
                         id != document.root
                     }
                     "ui.widget_create" => document.nodes[&id].kind.is_container(),
-                    "ui.layout_set" => false,
+                    "ui.layout_set" | "ui.widget_clone" => false,
                     _ => true,
                 })
                 .map(|op| op.action)

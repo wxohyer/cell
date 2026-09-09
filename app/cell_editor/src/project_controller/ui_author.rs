@@ -55,6 +55,12 @@ fn name(value: &str) -> SemanticName {
 fn failure(code: ProjectSessionErrorCode, message: impl Into<String>) -> ProjectSessionPortError {
     ProjectSessionPortError::new(code, "UI author", message)
 }
+#[cfg(test)]
+impl UiControllerState {
+    pub(super) fn set_test_snapshot(&mut self, snapshot: UiAuthorSnapshot) {
+        self.snapshot = Some(Arc::new(snapshot));
+    }
+}
 impl ProjectController {
     pub fn ui_editor_active(&self) -> bool {
         self.active_editor == EditorKind::Ui
@@ -262,6 +268,54 @@ impl ProjectController {
             "ui.widget_create",
             parent,
             BTreeMap::from([(name("ui.widget_kind"), SemanticValue::Text(kind.into()))]),
+        )
+    }
+    pub fn ui_clone_node(&mut self, node: UiNodeId) -> ProjectControllerOutcome {
+        self.ui_action("ui.widget_clone", Some(node), BTreeMap::new())
+    }
+    pub fn ui_reorder_node(&mut self, node: UiNodeId, index: usize) -> ProjectControllerOutcome {
+        let Ok(index) = i64::try_from(index) else {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidRequest,
+                "UI 顺序超出范围",
+            );
+        };
+        self.ui_action(
+            "ui.widget_reorder",
+            Some(node),
+            BTreeMap::from([(name("ui.index"), SemanticValue::Integer(index))]),
+        )
+    }
+    pub fn ui_reparent_node(
+        &mut self,
+        node: UiNodeId,
+        parent: UiNodeId,
+        index: usize,
+        reset_layout: bool,
+    ) -> ProjectControllerOutcome {
+        let Some(parent) = self.ui_node_reference(parent) else {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "未打开 UI 资源",
+            );
+        };
+        let Ok(index) = i64::try_from(index) else {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidRequest,
+                "UI 顺序超出范围",
+            );
+        };
+        self.ui_action(
+            "ui.widget_reparent",
+            Some(node),
+            BTreeMap::from([
+                (name("ui.parent"), parent),
+                (name("ui.index"), SemanticValue::Integer(index)),
+                (
+                    name("ui.layout_policy"),
+                    SemanticValue::Text(if reset_layout { "reset" } else { "preserve" }.into()),
+                ),
+            ]),
         )
     }
     pub fn ui_delete_selected(&mut self) -> ProjectControllerOutcome {

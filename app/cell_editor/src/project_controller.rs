@@ -4679,4 +4679,356 @@ mod tests {
             1
         );
     }
+    #[test]
+    fn ui_author_structure_commands_preserve_identity_history_and_saved_tree() {
+        let (temporary, mut controller) = controller_fixture("UiStructure");
+        let asset = create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Ui)
+            .parse()
+            .unwrap();
+        open_ui_for_test(&mut controller, asset);
+        let initial = controller.ui_create_widget("VBox", None);
+        assert!(
+            drain_scene_tasks(&mut controller, initial)
+                .iter()
+                .all(|o| o.error_code.is_none())
+        );
+        let doc = controller.ui_snapshot().unwrap().document.as_ref().unwrap();
+        let root = doc.root;
+        let group = doc.nodes[&root].children[0].child;
+        let initial = controller.ui_create_widget("Label", Some(group));
+        drain_scene_tasks(&mut controller, initial);
+        let before = controller
+            .ui_snapshot()
+            .unwrap()
+            .document
+            .as_ref()
+            .unwrap()
+            .clone();
+        let leaf = before.nodes[&group].children[0].child;
+        let initial = controller.ui_clone_node(group);
+        assert!(
+            drain_scene_tasks(&mut controller, initial)
+                .iter()
+                .all(|o| o.error_code.is_none())
+        );
+        let cloned = controller
+            .ui_snapshot()
+            .unwrap()
+            .document
+            .as_ref()
+            .unwrap()
+            .clone();
+        let copy = cloned.nodes[&root].children[1].child;
+        let copy_leaf = cloned.nodes[&copy].children[0].child;
+        assert_ne!(copy, group);
+        assert_ne!(copy_leaf, leaf);
+        assert_eq!(cloned.layout(copy), before.layout(group));
+        assert_eq!(cloned.layout(copy_leaf), before.layout(leaf));
+        let initial = controller.ui_reorder_node(copy, 0);
+        assert!(
+            drain_scene_tasks(&mut controller, initial)
+                .iter()
+                .all(|o| o.error_code.is_none())
+        );
+        assert_eq!(
+            controller
+                .ui_snapshot()
+                .unwrap()
+                .document
+                .as_ref()
+                .unwrap()
+                .nodes[&root]
+                .children[0]
+                .child,
+            copy
+        );
+        let initial = controller.ui_reparent_node(leaf, copy, 1, false);
+        assert!(
+            drain_scene_tasks(&mut controller, initial)
+                .iter()
+                .all(|o| o.error_code.is_none())
+        );
+        let expected = controller
+            .ui_snapshot()
+            .unwrap()
+            .document
+            .as_ref()
+            .unwrap()
+            .clone();
+        assert_eq!(expected.parent_of(leaf), Some(copy));
+        let initial = controller.handle(PROJECT_BROWSER_SOURCE_ID, ProjectExplorerAction::Undo);
+        drain_scene_tasks(&mut controller, initial);
+        assert_eq!(
+            controller
+                .ui_snapshot()
+                .unwrap()
+                .document
+                .as_ref()
+                .unwrap()
+                .parent_of(leaf),
+            Some(group)
+        );
+        let initial = controller.handle(PROJECT_BROWSER_SOURCE_ID, ProjectExplorerAction::Redo);
+        drain_scene_tasks(&mut controller, initial);
+        assert_eq!(
+            controller.ui_snapshot().unwrap().document.as_ref().unwrap(),
+            &expected
+        );
+        let initial = controller.ui_save();
+        assert!(
+            drain_scene_tasks(&mut controller, initial)
+                .iter()
+                .all(|o| o.error_code.is_none())
+        );
+        assert!(controller.close_project().error_code.is_none());
+        let initial = controller.open_project(ProjectSelection::NativePath(
+            temporary
+                .path()
+                .join("UiStructure.cell")
+                .to_string_lossy()
+                .into_owned(),
+        ));
+        complete_task(&mut controller, initial);
+        open_ui_for_test(&mut controller, asset);
+        assert_eq!(
+            controller.ui_snapshot().unwrap().document.as_ref().unwrap(),
+            &expected
+        );
+    }
+
+    #[test]
+    fn ui_author_structure_rejects_invalid_targets_stale_readonly_and_busy_atomically() {
+        let (temporary, mut controller) = controller_fixture("UiStructureRejected");
+        let asset = create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Ui)
+            .parse()
+            .unwrap();
+        let other = create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Ui)
+            .parse()
+            .unwrap();
+        open_ui_for_test(&mut controller, other);
+        let foreign = controller
+            .ui_snapshot()
+            .unwrap()
+            .document
+            .as_ref()
+            .unwrap()
+            .root;
+        open_ui_for_test(&mut controller, asset);
+        let initial = controller.ui_create_widget("VBox", None);
+        drain_scene_tasks(&mut controller, initial);
+        let doc = controller
+            .ui_snapshot()
+            .unwrap()
+            .document
+            .as_ref()
+            .unwrap()
+            .clone();
+        let root = doc.root;
+        let group = doc.nodes[&root].children[0].child;
+        let initial = controller.ui_create_widget("VBox", Some(group));
+        drain_scene_tasks(&mut controller, initial);
+        let doc = controller
+            .ui_snapshot()
+            .unwrap()
+            .document
+            .as_ref()
+            .unwrap()
+            .clone();
+        let descendant = doc.nodes[&group].children[0].child;
+        for operation in 0..6 {
+            let revision = scene_revision(&controller);
+            let initial = match operation {
+                0 => controller.ui_clone_node(root),
+                1 => controller.ui_reorder_node(root, 0),
+                2 => controller.ui_reparent_node(group, foreign, 0, true),
+                3 => controller.ui_reparent_node(group, group, 0, true),
+                4 => controller.ui_reparent_node(root, group, 0, true),
+                _ => controller.ui_reparent_node(group, descendant, 0, true),
+            };
+            assert!(
+                drain_scene_tasks(&mut controller, initial)
+                    .iter()
+                    .any(|o| o.error_code.is_some())
+            );
+            let initial = controller.ui_refresh();
+            drain_scene_tasks(&mut controller, initial);
+            assert_eq!(scene_revision(&controller), revision);
+            assert_eq!(
+                controller.ui_snapshot().unwrap().document.as_ref().unwrap(),
+                &doc
+            );
+        }
+        let initial = controller.ui_save();
+        drain_scene_tasks(&mut controller, initial);
+        let mut reader = ProjectController::new();
+        let initial = reader
+            .apply_startup(DesktopProjectStartup::parse(
+                Some(
+                    temporary
+                        .path()
+                        .join("UiStructureRejected.cell")
+                        .as_os_str(),
+                ),
+                Some(std::ffi::OsStr::new("read-only")),
+            ))
+            .unwrap();
+        complete_task(&mut reader, initial);
+        open_ui_for_test(&mut reader, asset);
+        for initial in [
+            reader.ui_clone_node(group),
+            reader.ui_reorder_node(group, 0),
+            reader.ui_reparent_node(group, root, 0, true),
+        ] {
+            assert_eq!(
+                initial.error_code,
+                Some(ProjectControllerErrorCode::Session(
+                    ProjectSessionErrorCode::ReadOnly
+                ))
+            );
+        }
+        let gate = gate_next_project_worker(&mut controller);
+        assert!(controller.ui_clone_node(group).error_code.is_none());
+        for initial in [
+            controller.ui_clone_node(group),
+            controller.ui_reorder_node(group, 0),
+            controller.ui_reparent_node(group, root, 0, true),
+        ] {
+            assert_eq!(
+                initial.error_code,
+                Some(ProjectControllerErrorCode::Session(
+                    ProjectSessionErrorCode::Busy
+                ))
+            );
+        }
+        gate.wait();
+        drain_scene_tasks(&mut controller, outcome("wait"));
+        // A cached document cannot initiate a command after an external project revision changes.
+        let stale = controller.ui_snapshot().unwrap().clone();
+        let initial = controller.ui_create_widget("Label", None);
+        drain_scene_tasks(&mut controller, initial);
+        controller.ui_author.set_test_snapshot(stale);
+        for initial in [
+            controller.ui_clone_node(group),
+            controller.ui_reorder_node(group, 0),
+            controller.ui_reparent_node(group, root, 0, true),
+        ] {
+            assert_eq!(
+                initial.error_code,
+                Some(ProjectControllerErrorCode::Session(
+                    ProjectSessionErrorCode::RevisionConflict
+                ))
+            );
+        }
+    }
+    #[test]
+    fn ui_author_clone_allocates_grid_cells_and_dock_regions_atomically() {
+        use ui_editor::layout_document::StoredSlot;
+        let (_temporary, mut controller) = controller_fixture("UiCloneSlots");
+        let asset = create_asset_for_test(&mut controller, None, ProjectAssetTemplate::Ui)
+            .parse()
+            .unwrap();
+        open_ui_for_test(&mut controller, asset);
+        for tag in ["GridPanel", "UniformGridPanel", "DockPanel"] {
+            let initial = controller.ui_create_widget(tag, None);
+            assert!(
+                drain_scene_tasks(&mut controller, initial)
+                    .iter()
+                    .all(|o| o.error_code.is_none())
+            );
+            let doc = controller.ui_snapshot().unwrap().document.as_ref().unwrap();
+            let parent = doc.nodes[&doc.root].children.last().unwrap().child;
+            let initial = controller.ui_create_widget("Label", Some(parent));
+            drain_scene_tasks(&mut controller, initial);
+            let source = controller
+                .ui_snapshot()
+                .unwrap()
+                .document
+                .as_ref()
+                .unwrap()
+                .nodes[&parent]
+                .children[0]
+                .child;
+            let count = if tag == "DockPanel" { 4 } else { 1 };
+            for _ in 0..count {
+                let initial = controller.ui_clone_node(source);
+                assert!(
+                    drain_scene_tasks(&mut controller, initial)
+                        .iter()
+                        .all(|o| o.error_code.is_none())
+                );
+                let doc = controller.ui_snapshot().unwrap().document.as_ref().unwrap();
+                let copy = doc.nodes[&parent].children[1].child;
+                match (doc.layout(source).unwrap(), doc.layout(copy).unwrap()) {
+                    (
+                        StoredSlot::Grid {
+                            row: a,
+                            column: b,
+                            item,
+                            horizontal,
+                            vertical,
+                        },
+                        StoredSlot::Grid {
+                            row: c,
+                            column: d,
+                            item: item2,
+                            horizontal: horizontal2,
+                            vertical: vertical2,
+                        },
+                    ) => {
+                        assert_ne!((a, b), (c, d));
+                        assert_eq!(
+                            (item, horizontal, vertical),
+                            (item2, horizontal2, vertical2)
+                        );
+                    }
+                    (
+                        StoredSlot::Dock {
+                            region,
+                            item,
+                            horizontal,
+                            vertical,
+                            ..
+                        },
+                        StoredSlot::Dock {
+                            region: region2,
+                            item: item2,
+                            horizontal: horizontal2,
+                            vertical: vertical2,
+                            ..
+                        },
+                    ) => {
+                        assert_ne!(region, region2);
+                        assert_eq!(
+                            (item, horizontal, vertical),
+                            (item2, horizontal2, vertical2)
+                        );
+                    }
+                    _ => panic!("unexpected clone placement"),
+                }
+            }
+            if tag == "DockPanel" {
+                let before = controller
+                    .ui_snapshot()
+                    .unwrap()
+                    .document
+                    .as_ref()
+                    .unwrap()
+                    .clone();
+                let revision = scene_revision(&controller);
+                let initial = controller.ui_clone_node(source);
+                assert!(
+                    drain_scene_tasks(&mut controller, initial)
+                        .iter()
+                        .any(|o| o.error_code.is_some())
+                );
+                let initial = controller.ui_refresh();
+                drain_scene_tasks(&mut controller, initial);
+                assert_eq!(scene_revision(&controller), revision);
+                assert_eq!(
+                    controller.ui_snapshot().unwrap().document.as_ref().unwrap(),
+                    &before
+                );
+            }
+        }
+    }
 }

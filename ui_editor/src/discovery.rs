@@ -65,6 +65,12 @@ pub(crate) fn schema() -> ProjectDomainSchema {
                 ],
             ),
             op(
+                "ui.widget_clone",
+                target,
+                "Schema 3 only: copy a non-root subtree immediately after it, generating fresh identities; Grid and Dock choose a free cell or region while retaining item layout and alignment.",
+                vec![],
+            ),
+            op(
                 "ui.widget_reorder",
                 target,
                 "Move a non-root widget to an absolute sibling index.",

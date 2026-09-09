@@ -592,6 +592,23 @@ impl CellEditor {
                 } if valid(parent, revision) => {
                     self.project_controller.ui_create_widget(&tag, Some(parent))
                 }
+                UiAuthorAction::Clone { node, revision } if valid(node, revision) => {
+                    self.project_controller.ui_clone_node(node)
+                }
+                UiAuthorAction::Reorder {
+                    node,
+                    index,
+                    revision,
+                } if valid(node, revision) => self.project_controller.ui_reorder_node(node, index),
+                UiAuthorAction::Reparent {
+                    node,
+                    parent,
+                    index,
+                    revision,
+                    reset_layout,
+                } if valid(node, revision) && valid(parent, revision) => self
+                    .project_controller
+                    .ui_reparent_node(node, parent, index, reset_layout),
                 UiAuthorAction::Delete { node, revision } if valid(node, revision) => {
                     self.project_controller.ui_select_node(node);
                     self.project_controller.ui_delete_selected()

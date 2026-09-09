@@ -663,3 +663,205 @@ fn remaining_layout_families_batch_history_and_save_reopen_keep_parent_edge_valu
         }
     });
 }
+
+#[test]
+fn l6_multi_child_canvas_migration_builds_hits_and_reopens_with_stable_sources() {
+    use eui::{PointerState, UiInput, UiScene};
+    use math::Vec2;
+    use ui_editor::{EditorDocument, WidgetKind, layout_document::LayoutBudget};
+
+    fn exercise(
+        document: &ui_editor::layout_document::LayoutDocument,
+        children: &[ui_editor::NodeId],
+    ) {
+        let registry = eui::WidgetFactoryRegistry::new();
+        let lowered = document.to_ir(&registry, LayoutBudget::default()).unwrap();
+        let mut output = lowered
+            .document
+            .build(
+                &eui::StyleSheet::parse(&document.stylesheet).unwrap(),
+                &registry,
+            )
+            .unwrap();
+        let sources: BTreeMap<_, _> = lowered
+            .sources
+            .iter()
+            .map(|(key, node)| (*node, output.source_widget(*key).unwrap()))
+            .collect();
+        let mut scene =
+            UiScene::from_boxed_with_font(output.take_root(), eui::FontAtlas::default());
+        scene.set_root_slot_layout(true);
+        let size = Vec2::new(800.0, 600.0);
+        let frame = scene.update(size, UiInput::default());
+        assert!(
+            !frame.mesh.vertices.is_empty(),
+            "the migrated document must actually render"
+        );
+        let expected = [
+            Vec2::new(28.5, 38.25),
+            Vec2::new(208.0, 58.0),
+            Vec2::new(368.0, 118.0),
+        ];
+        for (node, expected) in children.iter().zip(expected) {
+            let widget = sources[node];
+            let bounds = scene.with_widget(widget, |widget| widget.bounds()).unwrap();
+            assert_eq!(bounds.min, expected);
+            assert_eq!(bounds.size(), Vec2::new(120.0, 36.0));
+            let position = bounds.min + Vec2::new(12.0, 12.0);
+            scene.update(
+                size,
+                UiInput {
+                    pointer: Some(PointerState {
+                        position,
+                        pressed: true,
+                        released: false,
+                    }),
+                    pointer_pressed: true,
+                    ..Default::default()
+                },
+            );
+            scene.update(
+                size,
+                UiInput {
+                    pointer: Some(PointerState {
+                        position,
+                        pressed: false,
+                        released: true,
+                    }),
+                    ..Default::default()
+                },
+            );
+            assert_eq!(
+                scene.focused_widget(),
+                Some(widget),
+                "each migrated sibling must remain independently hittable"
+            );
+        }
+    }
+
+    pollster::block_on(async {
+        let mut f = Fixture::with_adapter(UiProjectAdapter::new()).await;
+        let legacy = UiProjectAdapter::new();
+        let mut old = EditorDocument::empty("Multiple legacy children");
+        let positions = [
+            Vec2::new(10.5, 20.25),
+            Vec2::new(190.0, 40.0),
+            Vec2::new(350.0, 100.0),
+        ];
+        let mut children = Vec::new();
+        for (index, position) in positions.into_iter().enumerate() {
+            let id = old.add_node(old.root, WidgetKind::Button).unwrap();
+            let node = old.node_mut(id).unwrap();
+            node.name = format!("legacy-button-{index}");
+            node.text = format!("Button {index}");
+            node.position = position;
+            node.size = Vec2::new(120.0, 36.0);
+            children.push(id);
+        }
+        let mut state = f.session.state().clone();
+        state.working_copies.insert(
+            f.asset,
+            cell_project::ProjectWorkingCopy {
+                domain: "cell.ui".into(),
+                revision: 0,
+                bytes: legacy.encode(&old).unwrap(),
+                dirty: true,
+            },
+        );
+        f.session = ProjectResourceSession::create(
+            MemoryStorage::default(),
+            state,
+            ProjectAccessMode::Writable,
+            SequenceIdGenerator::new(600_000),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        f.session.register_domain_adapter(Arc::new(legacy)).unwrap();
+        f.execute(ProjectCommand::CommitWorkingCopy {
+            asset: f.asset,
+            message: "legacy multi-child baseline".into(),
+        })
+        .await;
+        let revision = f.session.state().working_copies[&f.asset].revision;
+        let edit = f.action(
+            children[1],
+            "ui.property_set",
+            BTreeMap::from([
+                (name("ui.property_name"), SemanticValue::Text("text".into())),
+                (
+                    name("ui.property_value"),
+                    SemanticValue::Text("Unsaved second button".into()),
+                ),
+            ]),
+            revision,
+        );
+        f.execute(edit).await;
+        f.session = ProjectResourceSession::open(
+            f.session.into_storage(),
+            ProjectAccessMode::Writable,
+            SequenceIdGenerator::new(700_000),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        f.session
+            .register_domain_adapter(Arc::new(UiProjectAdapter::layout_authoring()))
+            .unwrap();
+        let plan = f
+            .session
+            .prepare_domain_migration(f.principal.clone(), &[f.asset])
+            .await
+            .unwrap();
+        assert_eq!(
+            plan.entries().len(),
+            2,
+            "both saved and dirty images must migrate"
+        );
+        let result = f.session.apply_domain_migration(plan).await;
+        assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
+        let adapter = UiProjectAdapter::layout_authoring();
+        let migrated = adapter
+            .decode_layout(&f.session.state().working_copies[&f.asset].bytes)
+            .unwrap();
+        assert_eq!(migrated.root, old.root);
+        assert_eq!(migrated.nodes[&old.root].children.len(), 1);
+        let wrapper = migrated.nodes[&old.root].children[0].child;
+        assert_eq!(
+            migrated.nodes[&wrapper]
+                .children
+                .iter()
+                .map(|edge| edge.child)
+                .collect::<Vec<_>>(),
+            children
+        );
+        assert_eq!(migrated.nodes[&children[1]].text, "Unsaved second button");
+        assert!(
+            !f.session.history_state().can_undo,
+            "migration installs a history barrier"
+        );
+        exercise(&migrated, &children);
+        f.execute(ProjectCommand::CommitWorkingCopy {
+            asset: f.asset,
+            message: "migrated multi-child layout".into(),
+        })
+        .await;
+        let mut reopened = ProjectResourceSession::open(
+            f.session.into_storage(),
+            ProjectAccessMode::Writable,
+            SequenceIdGenerator::new(800_000),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        reopened.register_domain_adapter(Arc::new(adapter)).unwrap();
+        let saved = &reopened.state().working_copies[&f.asset];
+        assert!(!saved.dirty);
+        let restored = UiProjectAdapter::layout_authoring()
+            .decode_layout(&saved.bytes)
+            .unwrap();
+        assert_eq!(restored, migrated);
+        assert_eq!(restored.nodes[&old.root].children[0].child, wrapper);
+        exercise(&restored, &children);
+    });
+}

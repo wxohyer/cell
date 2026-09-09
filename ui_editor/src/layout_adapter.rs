@@ -144,8 +144,8 @@ pub(super) fn snapshot(
             .operations
             .into_iter()
             .filter(|op| match op.action.operation.as_str() {
-                "ui.widget_delete" | "ui.widget_reorder" | "ui.widget_reparent"
-                | "ui.layout_set" => node.id != document.root,
+                "ui.widget_delete" | "ui.widget_clone" | "ui.widget_reorder"
+                | "ui.widget_reparent" | "ui.layout_set" => node.id != document.root,
                 "ui.widget_create" => document.default_slot(node.id, &registry).is_ok(),
                 _ => true,
             })
@@ -310,6 +310,67 @@ pub(super) fn apply(
             };
             document
                 .delete_subtrees(nodes, &registry, budget)
+                .map_err(adapter_error)?;
+        }
+        "ui.widget_clone" => {
+            let parent = document
+                .parent_of(target)
+                .ok_or_else(|| invalid("cannot clone root"))?;
+            let index = document.nodes[&parent]
+                .children
+                .iter()
+                .position(|link| link.child == target)
+                .expect("validated parent")
+                + 1;
+            let previous = *document.layout(target).expect("non-root placement");
+            let policy = match previous {
+                StoredSlot::Grid {
+                    item,
+                    horizontal,
+                    vertical,
+                    ..
+                } => {
+                    let StoredSlot::Grid { row, column, .. } = document
+                        .default_slot(parent, &registry)
+                        .map_err(adapter_error)?
+                    else {
+                        unreachable!("validated Grid parent")
+                    };
+                    ReparentLayout::Explicit(StoredSlot::Grid {
+                        row,
+                        column,
+                        item,
+                        horizontal,
+                        vertical,
+                    })
+                }
+                StoredSlot::Dock {
+                    item,
+                    horizontal,
+                    vertical,
+                    ..
+                } => {
+                    let mut slot = document
+                        .default_slot(parent, &registry)
+                        .map_err(adapter_error)?;
+                    let StoredSlot::Dock {
+                        item: next_item,
+                        horizontal: next_horizontal,
+                        vertical: next_vertical,
+                        ..
+                    } = &mut slot
+                    else {
+                        unreachable!("validated Dock parent")
+                    };
+                    *next_item = item;
+                    *next_horizontal = horizontal;
+                    *next_vertical = vertical;
+                    ReparentLayout::Explicit(slot)
+                }
+                _ => ReparentLayout::Preserve,
+            };
+            document
+                .clone_subtree(target, parent, index, policy, &registry, budget)
                 .map_err(adapter_error)?;
         }
         "ui.widget_reorder" => document

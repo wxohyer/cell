@@ -24,6 +24,9 @@ Center 固定剩余区域，持久参数为 size=0、min=0、max=None、resizabl
 
 批量 `ui.layout_set` 的 `ui.edits` 与单项 `ui.slot` 互斥，批量删除使用 `ui.nodes`。
 所有目标必须属于同一文档并带当前 revision，一次批量修改只生成一条历史；失败保留原字节。
+`ui.widget_clone` 复制完整子树，重新生成持久 ID 并分配全文件唯一的 `_copy` 名称；
+Grid 与 Dock 的新父边使用空单元/区域，内部子树的 Slot 保持。旧 schema 2 的发现结果
+不发布该操作。复制、重排和重设父级的正式应用入口见 [Cell Editor](../app/cell_editor/README.md)。
 来源 key 与 XML id/name 分离，`to_ir` 直接生成声明式树及 NodeId 来源映射。
 实际预览和几何租约由 [正式应用预览宿主](../app/cell_editor/src/ui_author_preview.rs)持有。
 

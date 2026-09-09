@@ -7,7 +7,7 @@ use math::{Rect, Vec2};
 use std::collections::BTreeMap;
 use ui_editor::{
     UiNodeId,
-    layout_document::{LayoutBudget, LayoutDocument, StoredDockRegion, StoredSlot},
+    layout_document::{EuiSlot, LayoutBudget, LayoutDocument, StoredDockRegion, StoredSlot},
 };
 
 /// Opaque geometry lease, unique across preview hosts as well as rebuilds.
@@ -21,11 +21,72 @@ pub struct PreviewNodeGeometry {
     pub node: UiNodeId,
     pub widget: WidgetId,
     pub actual_bounds: Rect,
+    /// Ancestor clipping in the same preview coordinates as actual_bounds.
+    pub clip_rect: Rect,
     /// Available only for containers exposing an authoritative content rectangle.
     pub parent_content_rect: Option<Rect>,
     /// Exact-slot widgets retain the parent allocation as their bounds.
     pub allocated_rect: Option<Rect>,
     pub visible: bool,
+}
+impl PreviewNodeGeometry {
+    pub fn contains_visible_point(&self, point: Vec2) -> bool {
+        self.visible
+            && [self.actual_bounds, self.clip_rect].iter().all(|rect| {
+                rect.width() > 0.0
+                    && rect.height() > 0.0
+                    && point.x >= rect.min.x
+                    && point.y >= rect.min.y
+                    && point.x <= rect.max.x
+                    && point.y <= rect.max.y
+            })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct DisplayContext {
+    widget: WidgetId,
+    bounds: Rect,
+    translation: Vec2,
+    clip: Rect,
+    visible: bool,
+}
+
+fn translated(rect: Rect, delta: Vec2) -> Rect {
+    Rect::from_min_max(rect.min + delta, rect.max + delta)
+}
+
+fn display_contexts(
+    widget: &dyn eui::Widget,
+    translation: Vec2,
+    clip: Rect,
+    ancestor_visible: bool,
+    output: &mut Vec<DisplayContext>,
+) {
+    let visible = ancestor_visible && widget.visibility().is_visible();
+    output.push(DisplayContext {
+        widget: widget.id(),
+        bounds: translated(widget.bounds(), translation),
+        translation,
+        clip,
+        visible,
+    });
+    let child_clip = widget.hit_test_children_clip().map_or(clip, |local_clip| {
+        let own_clip = translated(local_clip, translation);
+        let min = Vec2::new(
+            clip.min.x.max(own_clip.min.x),
+            clip.min.y.max(own_clip.min.y),
+        );
+        let max = Vec2::new(
+            clip.max.x.min(own_clip.max.x).max(min.x),
+            clip.max.y.min(own_clip.max.y).max(min.y),
+        );
+        Rect::from_min_max(min, max)
+    });
+    let child_translation = translation + widget.children_translation();
+    widget.visit_all_children(&mut |child| {
+        display_contexts(child, child_translation, child_clip, visible, output);
+    });
 }
 #[derive(Clone, Debug)]
 pub struct PreviewGeometry {
@@ -42,9 +103,13 @@ pub struct LayoutPreview {
     widgets: BTreeMap<UiNodeId, WidgetId>,
     parents: BTreeMap<UiNodeId, UiNodeId>,
     slots: BTreeMap<UiNodeId, StoredSlot>,
+    /// Actual child on each parent edge, including generated Visibility wrappers.
+    slot_widgets: BTreeMap<UiNodeId, WidgetId>,
     revision: u64,
     generation: PreviewGeneration,
     geometry: Option<PreviewGeometry>,
+    display_contexts: Vec<DisplayContext>,
+    scratch_display_contexts: Vec<DisplayContext>,
 }
 impl LayoutPreview {
     pub fn build(
@@ -90,7 +155,7 @@ impl LayoutPreview {
                     })
             })
             .collect::<Result<BTreeMap<_, _>, _>>()?;
-        let parents = document
+        let parents: BTreeMap<_, _> = document
             .nodes
             .values()
             .flat_map(|parent| {
@@ -107,18 +172,44 @@ impl LayoutPreview {
             .collect();
         let mut scene = UiScene::from_boxed_with_shared_resources(output.take_root(), font, images);
         scene.set_root_slot_layout(true);
+        let mut runtime_parents = BTreeMap::new();
+        fn collect_parents(widget: &dyn eui::Widget, parents: &mut BTreeMap<WidgetId, WidgetId>) {
+            widget.visit_all_children(&mut |child| {
+                parents.insert(child.id(), widget.id());
+                collect_parents(child, parents);
+            });
+        }
+        collect_parents(scene.root(), &mut runtime_parents);
+        let mut slot_widgets = BTreeMap::new();
+        for (node, parent) in &parents {
+            let mut child = widgets[node];
+            let parent = widgets[parent];
+            loop {
+                let owner = runtime_parents.get(&child).ok_or_else(|| {
+                    LayoutError::new("preview.slot", "source is not a descendant of its parent")
+                })?;
+                if *owner == parent {
+                    slot_widgets.insert(*node, child);
+                    break;
+                }
+                child = *owner;
+            }
+        }
         Ok(Self {
             scene,
             output,
             widgets,
             parents,
             slots,
+            slot_widgets,
             revision,
             generation: PreviewGeneration {
                 epoch: SystemIdGenerator.generate(),
                 sequence: 0,
             },
             geometry: None,
+            display_contexts: Vec::new(),
+            scratch_display_contexts: Vec::new(),
         })
     }
     /// Failed builds preserve the previously accepted scene and geometry.
@@ -138,6 +229,95 @@ impl LayoutPreview {
             self.scene.image_atlas(),
         )?;
         *self = replacement;
+        Ok(())
+    }
+    /// Apply a transient drag to the retained runtime without rebuilding widgets or atlases.
+    /// Structural changes (including Grid cells and Dock region configuration) require rebuild.
+    /// Every attempt expires existing geometry leases; failed batches restore prior slots/bounds.
+    pub fn apply_layout_slots(
+        &mut self,
+        edits: &[(UiNodeId, StoredSlot)],
+        viewport: Vec2,
+    ) -> Result<(), LayoutError> {
+        self.generation.sequence = self
+            .generation
+            .sequence
+            .checked_add(1)
+            .ok_or_else(|| LayoutError::new("generation", "exhausted"))?;
+        if let Some(geometry) = &mut self.geometry {
+            geometry.generation = self.generation;
+        }
+        if !viewport.x.is_finite()
+            || !viewport.y.is_finite()
+            || viewport.x < 0.0
+            || viewport.y < 0.0
+        {
+            return Err(LayoutError::new(
+                "viewport",
+                "requires finite nonnegative dimensions",
+            ));
+        }
+        let old_viewport = self.geometry.as_ref().map(|geometry| geometry.viewport);
+        let mut prepared = Vec::with_capacity(edits.len());
+        let mut seen = std::collections::BTreeSet::new();
+        for &(node, stored) in edits {
+            if !seen.insert(node) {
+                return Err(LayoutError::new("preview.slot", "duplicate node in batch"));
+            }
+            let old = *self
+                .slots
+                .get(&node)
+                .ok_or_else(|| LayoutError::new("preview.slot", "node has no parent slot"))?;
+            same_slot_structure(old, stored)?;
+            let slot = stored.to_eui()?;
+            let parent = self.widgets[&self.parents[&node]];
+            let child = self.slot_widgets[&node];
+            if stored != old {
+                prepared.push((node, parent, child, old, stored, slot));
+            }
+        }
+        let result = (|| {
+            for &(_, parent, child, _, _, slot) in &prepared {
+                self.scene
+                    .with_widget_mut_preserving_structure(parent, |widget| {
+                        set_runtime_slot(widget, child, slot)
+                    })
+                    .ok_or_else(|| {
+                        LayoutError::new("preview.slot", "parent widget is missing")
+                    })??;
+            }
+            for &(node, _, _, _, stored, _) in &prepared {
+                self.slots.insert(node, stored);
+            }
+            self.arrange(viewport)?;
+            runtime_layout_error(self.scene.root()).map_or(Ok(()), Err)
+        })();
+        if let Err(error) = result {
+            // Restoring all prepared slots also covers a setter failing halfway through a batch.
+            for &(node, parent, child, old, _, _) in &prepared {
+                self.scene
+                    .with_widget_mut_preserving_structure(parent, |widget| {
+                        set_runtime_slot(widget, child, old.to_eui()?)
+                    })
+                    .ok_or_else(|| {
+                        LayoutError::new("preview.rollback", "parent widget is missing")
+                    })??;
+                self.slots.insert(node, old);
+            }
+            self.geometry = None;
+            self.arrange(old_viewport.unwrap_or(viewport))?;
+            if let Some(rollback) = runtime_layout_error(self.scene.root()) {
+                self.geometry = None;
+                return Err(LayoutError::new(
+                    "preview.rollback",
+                    format!("{error}; rollback: {rollback}"),
+                ));
+            }
+            if old_viewport.is_none() {
+                self.geometry = None;
+            }
+            return Err(error);
+        }
         Ok(())
     }
     pub fn scene(&self) -> &UiScene {
@@ -187,12 +367,32 @@ impl LayoutPreview {
             Some(event) => self.scene.update_with_event(viewport, input, event),
             None => self.scene.update(viewport, input),
         };
-        // Idle paints preserve a drag's geometry lease. Actual layout passes,
-        // viewport changes and explicit runtime edits invalidate it.
-        let geometry_changed = previous
+        let viewport_changed = previous
             .as_ref()
-            .is_none_or(|geometry| geometry.viewport != viewport)
-            || frame.timings.layout_passes > 0;
+            .is_none_or(|geometry| geometry.viewport != viewport);
+        // Scrolling changes display coordinates without a layout pass. Reuse the
+        // observation buffers so ordinary hover paints do not allocate a new map
+        // or invalidate leases when the displayed geometry did not change.
+        let mut display_changed = false;
+        if viewport_changed || frame.mesh_changed || frame.timings.layout_passes > 0 {
+            self.scratch_display_contexts.clear();
+            display_contexts(
+                self.scene.root(),
+                Vec2::ZERO,
+                Rect::from_min_max(Vec2::ZERO, viewport),
+                true,
+                &mut self.scratch_display_contexts,
+            );
+            if self.display_contexts != self.scratch_display_contexts {
+                std::mem::swap(
+                    &mut self.display_contexts,
+                    &mut self.scratch_display_contexts,
+                );
+                display_changed = true;
+            }
+        }
+        let geometry_changed =
+            viewport_changed || display_changed || frame.timings.layout_passes > 0;
         if !geometry_changed {
             self.geometry = previous;
             return Ok(frame);
@@ -204,18 +404,17 @@ impl LayoutPreview {
                 .checked_add(1)
                 .ok_or_else(|| LayoutError::new("generation", "exhausted"))?;
         }
-        let mut visible = BTreeMap::new();
-        fn visit(widget: &dyn eui::Widget, ancestor: bool, result: &mut BTreeMap<WidgetId, bool>) {
-            let active = ancestor && widget.visibility().is_visible();
-            result.insert(widget.id(), active);
-            widget.visit_all_children(&mut |child| visit(child, active, result));
-        }
-        visit(self.scene.root(), true, &mut visible);
+        let display: BTreeMap<_, _> = self
+            .display_contexts
+            .iter()
+            .map(|context| (context.widget, *context))
+            .collect();
         let nodes = self
             .widgets
             .iter()
             .filter_map(|(node, widget)| {
                 self.scene.with_widget(*widget, |runtime| {
+                    let context = display[widget];
                     let parent_content_rect = self
                         .parents
                         .get(node)
@@ -270,17 +469,19 @@ impl LayoutPreview {
                                         })
                                 })
                                 .flatten()
+                                .map(|rect| translated(rect, display[parent].translation))
                         });
                     (
                         *node,
                         PreviewNodeGeometry {
                             node: *node,
                             widget: *widget,
-                            actual_bounds: runtime.bounds(),
+                            actual_bounds: context.bounds,
+                            clip_rect: context.clip,
                             parent_content_rect,
                             allocated_rect: (runtime.layout_support() == LayoutSupport::Slot)
-                                .then(|| runtime.bounds()),
-                            visible: visible.get(widget).copied().unwrap_or(false),
+                                .then_some(context.bounds),
+                            visible: context.visible,
                         },
                     )
                 })
@@ -312,6 +513,160 @@ impl LayoutPreview {
             .get(&node)
             .ok_or_else(|| LayoutError::new("node", "not present in preview"))
     }
+}
+
+fn same_slot_structure(old: StoredSlot, new: StoredSlot) -> Result<(), LayoutError> {
+    let compatible = match (old, new) {
+        (StoredSlot::Anchor { .. }, StoredSlot::Anchor { .. })
+        | (StoredSlot::Overlay { .. }, StoredSlot::Overlay { .. })
+        | (StoredSlot::Linear { .. }, StoredSlot::Linear { .. })
+        | (StoredSlot::Wrap { .. }, StoredSlot::Wrap { .. }) => true,
+        (
+            StoredSlot::Grid {
+                row: a, column: b, ..
+            },
+            StoredSlot::Grid {
+                row: c, column: d, ..
+            },
+        ) => a == c && b == d,
+        (
+            StoredSlot::Dock {
+                region: a,
+                size: b,
+                min_size: c,
+                max_size: d,
+                resizable: e,
+                ..
+            },
+            StoredSlot::Dock {
+                region: f,
+                size: g,
+                min_size: h,
+                max_size: i,
+                resizable: j,
+                ..
+            },
+        ) => a == f && b == g && c == h && d == i && e == j,
+        _ => false,
+    };
+    if compatible {
+        Ok(())
+    } else {
+        Err(LayoutError::new(
+            "preview.structure",
+            "slot structure changed; rebuild required",
+        ))
+    }
+}
+
+fn set_runtime_slot(
+    widget: &mut dyn eui::Widget,
+    child: WidgetId,
+    slot: EuiSlot,
+) -> Result<(), LayoutError> {
+    let updated = match slot {
+        EuiSlot::Anchor(slot) => widget
+            .as_any_mut()
+            .downcast_mut::<AnchorPanel>()
+            .map(|p| p.set_slot(child, slot)),
+        EuiSlot::Overlay(slot) => widget
+            .as_any_mut()
+            .downcast_mut::<OverlayPanel>()
+            .map(|p| p.set_slot(child, slot)),
+        EuiSlot::Linear(slot) => {
+            if let Some(p) = widget.as_any_mut().downcast_mut::<eui::HBox>() {
+                Some(p.set_slot(child, slot))
+            } else {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::VBox>()
+                    .map(|p| p.set_slot(child, slot))
+            }
+        }
+        EuiSlot::Grid { slot, .. } => {
+            if let Some(p) = widget.as_any_mut().downcast_mut::<eui::layout::GridPanel>() {
+                Some(p.set_slot(child, slot))
+            } else {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::layout::UniformGridPanel>()
+                    .map(|p| p.set_slot(child, slot))
+            }
+        }
+        EuiSlot::Wrap(slot) => widget
+            .as_any_mut()
+            .downcast_mut::<eui::layout::WrapBox>()
+            .map(|p| p.set_slot(child, slot)),
+        EuiSlot::Dock { slot, .. } => widget
+            .as_any_mut()
+            .downcast_mut::<eui::layout::DockPanel>()
+            .map(|p| p.set_slot(child, slot)),
+        EuiSlot::Content => None,
+    }
+    .ok_or_else(|| {
+        LayoutError::new("preview.slot", "runtime parent does not support this slot")
+    })??;
+    if updated {
+        Ok(())
+    } else {
+        Err(LayoutError::new("preview.slot", "direct child is missing"))
+    }
+}
+
+fn runtime_layout_error(widget: &dyn eui::Widget) -> Option<LayoutError> {
+    let own = widget
+        .as_any()
+        .downcast_ref::<AnchorPanel>()
+        .and_then(|p| p.last_layout_error())
+        .or_else(|| {
+            widget
+                .as_any()
+                .downcast_ref::<OverlayPanel>()
+                .and_then(|p| p.last_layout_error())
+        })
+        .or_else(|| {
+            widget
+                .as_any()
+                .downcast_ref::<eui::HBox>()
+                .and_then(|p| p.last_layout_error())
+        })
+        .or_else(|| {
+            widget
+                .as_any()
+                .downcast_ref::<eui::VBox>()
+                .and_then(|p| p.last_layout_error())
+        })
+        .or_else(|| {
+            widget
+                .as_any()
+                .downcast_ref::<eui::layout::GridPanel>()
+                .and_then(|p| p.last_layout_error())
+        })
+        .or_else(|| {
+            widget
+                .as_any()
+                .downcast_ref::<eui::layout::UniformGridPanel>()
+                .and_then(|p| p.last_layout_error())
+        })
+        .or_else(|| {
+            widget
+                .as_any()
+                .downcast_ref::<eui::layout::WrapBox>()
+                .and_then(|p| p.last_layout_error())
+        })
+        .or_else(|| {
+            widget
+                .as_any()
+                .downcast_ref::<eui::layout::DockPanel>()
+                .and_then(|p| p.last_layout_error())
+        });
+    let mut error = own.cloned();
+    widget.visit_all_children(&mut |child| {
+        if error.is_none() {
+            error = runtime_layout_error(child);
+        }
+    });
+    error
 }
 
 #[cfg(test)]
@@ -532,3 +887,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "ui_author_preview/slot_update_tests.rs"]
+mod slot_update_tests;

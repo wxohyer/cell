@@ -647,10 +647,19 @@ impl LayoutDocument {
                 }
                 identities.insert(*id, fresh);
             }
+            let mut used_names: BTreeSet<String> =
+                doc.nodes.values().map(|node| node.name.clone()).collect();
             for id in ids {
                 let mut cloned = doc.nodes[&id].clone();
                 cloned.id = identities[&id];
-                cloned.name = format!("{}-copy-{}", cloned.name, cloned.id);
+                let base = format!("{}_copy", cloned.name);
+                let mut name = base.clone();
+                let mut suffix = 2;
+                while !used_names.insert(name.clone()) {
+                    name = format!("{base}_{suffix}");
+                    suffix += 1;
+                }
+                cloned.name = name;
                 for link in &mut cloned.children {
                     link.child = identities[&link.child];
                 }
@@ -1328,6 +1337,14 @@ mod tests {
         assert_ne!(cloned.root, group);
         assert_ne!(cloned.identities[&leaf], leaf);
         assert_eq!(
+            document.nodes[&cloned.root].name,
+            format!("{}_copy", document.nodes[&group].name)
+        );
+        assert_eq!(
+            document.nodes[&cloned.identities[&leaf]].name,
+            format!("{}_copy", document.nodes[&leaf].name)
+        );
+        assert_eq!(
             document.layout(cloned.identities[&leaf]),
             Some(&original_slot)
         );
@@ -1337,6 +1354,57 @@ mod tests {
             Some(cloned.root)
         );
         assert_eq!(document.parent_of(leaf), Some(group));
+    }
+    #[test]
+    fn cloning_uses_short_unique_names_across_existing_nodes_and_repeated_subtrees() {
+        let (mut document, registry, group, leaf) = fixture();
+        document.nodes.get_mut(&group).unwrap().name = "panel".into();
+        document.nodes.get_mut(&leaf).unwrap().name = "button".into();
+        for name in ["panel_copy", "button_copy", "button_copy_2"] {
+            let mut node = UiLayoutNode::new("Label");
+            node.name = name.into();
+            document
+                .add_node(
+                    document.root,
+                    document.nodes[&document.root].children.len(),
+                    node,
+                    AnchorSlot::default().into(),
+                    &registry,
+                    LayoutBudget::default(),
+                )
+                .unwrap();
+        }
+        let originals = document.nodes.clone();
+        for (group_name, leaf_name) in [
+            ("panel_copy_2", "button_copy_3"),
+            ("panel_copy_3", "button_copy_4"),
+        ] {
+            let cloned = document
+                .clone_subtree(
+                    group,
+                    document.root,
+                    1,
+                    ReparentLayout::Preserve,
+                    &registry,
+                    LayoutBudget::default(),
+                )
+                .unwrap();
+            assert_eq!(document.nodes[&cloned.root].name, group_name);
+            assert_eq!(document.nodes[&cloned.identities[&leaf]].name, leaf_name);
+            assert_ne!(cloned.root, group);
+            assert_ne!(cloned.identities[&leaf], leaf);
+            let names: BTreeSet<_> = document
+                .nodes
+                .values()
+                .map(|node| node.name.as_str())
+                .collect();
+            assert_eq!(names.len(), document.nodes.len());
+            for (id, original) in &originals {
+                // The root acquires the new child, but original names and identities stay unchanged.
+                assert_eq!(document.nodes[id].name, original.name);
+                assert_eq!(document.nodes[id].id, original.id);
+            }
+        }
     }
     #[test]
     fn same_validation_rejects_orphans_duplicate_parents_cycles_and_budgets() {

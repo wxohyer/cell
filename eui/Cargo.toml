@@ -37,3 +37,7 @@ harness = false
 [[bench]]
 name = "text_edit"
 harness = false
+
+[[bench]]
+name = "layout_slots"
+harness = false

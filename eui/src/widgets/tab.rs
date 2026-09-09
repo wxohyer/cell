@@ -1,6 +1,7 @@
 //! 标签页控件：维护页面集合和当前活动页面。
 
 use math::{Color32, CornerRadii, Rect, Vec2};
+use unicode_segmentation::UnicodeSegmentation;
 use uuid::Uuid;
 
 use crate::{
@@ -222,6 +223,8 @@ pub struct TabStyle {
     pub bar_content_gap: f32,
     pub font_size: f32,
     pub tab_min_width: f32,
+    /// Optional header width limit. The minimum width wins if the limits conflict.
+    pub tab_max_width: Option<f32>,
     pub tab_bar_height: f32,
     pub tab_vertical_inset: f32,
     pub tab_corner_radii: CornerRadii,
@@ -252,6 +255,14 @@ impl Default for TabStyle {
 }
 
 impl TabStyle {
+    fn constrain_tab_width(&self, width: f32) -> f32 {
+        let width = width.max(self.tab_min_width);
+        match self.tab_max_width.filter(|limit| limit.is_finite()) {
+            Some(limit) => width.min(limit.max(self.tab_min_width)),
+            None => width,
+        }
+    }
+
     pub fn from_theme(theme: &Theme) -> Self {
         let palette = theme.palette;
         Self {
@@ -263,6 +274,7 @@ impl TabStyle {
             bar_content_gap: 8.0,
             font_size: theme.typography.text.font_size,
             tab_min_width: 80.0,
+            tab_max_width: None,
             tab_bar_height: 36.0,
             tab_vertical_inset: 0.0,
             tab_corner_radii: CornerRadii::new(8.0, 8.0, 0.0, 0.0),
@@ -288,10 +300,38 @@ impl TabStyle {
     }
 }
 
+// Use the same font measurement context as layout, preserving the full page title.
+fn ellipsize_tab_title(title: &str, font_size: f32, width: f32) -> String {
+    if estimate_text_size(title, font_size).x <= width {
+        return title.to_owned();
+    }
+    if estimate_text_size("…", font_size).x > width {
+        return String::new();
+    }
+    let boundaries = title
+        .grapheme_indices(true)
+        .map(|(index, _)| index)
+        .chain([title.len()])
+        .collect::<Vec<_>>();
+    let mut low = 0;
+    let mut high = boundaries.len() - 1;
+    while low < high {
+        let middle = (low + high + 1) / 2;
+        let candidate = format!("{}…", &title[..boundaries[middle]]);
+        if estimate_text_size(&candidate, font_size).x <= width {
+            low = middle;
+        } else {
+            high = middle - 1;
+        }
+    }
+    format!("{}…", &title[..boundaries[low]])
+}
+
 struct TabLayout {
     bounds: Rect,
     icon_rect: Option<Rect>,
     text_origin: Vec2,
+    display_title: String,
     text_clip: Rect,
     close_rect: Option<Rect>,
 }
@@ -772,11 +812,12 @@ impl Widget for TabView {
                 } else {
                     0.0
                 };
-                let width_needed = (label_size.x
-                    + tab_icon_space(page)
-                    + self.style.tab_padding.x * 2.0
-                    + close_extra)
-                    .max(self.style.tab_min_width);
+                let width_needed = self.style.constrain_tab_width(
+                    label_size.x
+                        + tab_icon_space(page)
+                        + self.style.tab_padding.x * 2.0
+                        + close_extra,
+                );
                 tab_width += width_needed;
                 if index + 1 < self.pages.len() {
                     tab_width += self.style.tab_spacing;
@@ -855,8 +896,12 @@ impl Widget for TabView {
                 } else {
                     0.0
                 };
-                (label_size.x + tab_icon_space(page) + self.style.tab_padding.x * 2.0 + close_extra)
-                    .max(self.style.tab_min_width)
+                self.style.constrain_tab_width(
+                    label_size.x
+                        + tab_icon_space(page)
+                        + self.style.tab_padding.x * 2.0
+                        + close_extra,
+                )
             })
             .collect::<Vec<_>>();
         let active_end = self.active.map_or(0.0, |active| {
@@ -865,7 +910,6 @@ impl Widget for TabView {
         let scroll_offset = (active_end - self.tab_bar_bounds.width()).max(0.0);
         cursor_x = self.tab_bar_bounds.min.x - scroll_offset;
         for (index, page) in self.pages.iter().enumerate().take(label_sizes.len()) {
-            let label_size = label_sizes[index];
             let tab_width = tab_widths[index];
             let tab_max_x = cursor_x + tab_width;
             let vertical_inset = self
@@ -908,6 +952,9 @@ impl Widget for TabView {
                 None
             };
             let available_width = (text_area_max - text_area_min).max(0.0);
+            let display_title =
+                ellipsize_tab_title(&page.title, self.style.font_size, available_width);
+            let label_size = estimate_text_size(&display_title, self.style.font_size);
             let text_origin = Vec2::new(
                 text_area_min + (available_width - label_size.x).max(0.0) * 0.5,
                 tab_bounds.min.y + (tab_bounds.height() - label_size.y).max(0.0) * 0.5,
@@ -943,6 +990,7 @@ impl Widget for TabView {
                 bounds: tab_bounds,
                 icon_rect,
                 text_origin,
+                display_title,
                 text_clip,
                 close_rect,
             });
@@ -1060,13 +1108,11 @@ impl Widget for TabView {
             }
 
             if layout.text_clip.width() > 0.0 {
-                // A tab title is always a single line. Clip overflow instead of
-                // passing a wrap width to the text layout, which made the last
-                // word or character spill onto a second line in narrow panels.
+                // Keep titles on one line; the clip also handles partially scrolled tabs.
                 renderer.push_clip(layout.text_clip);
                 renderer.draw_text(
                     layout.text_origin,
-                    &page.title,
+                    &layout.display_title,
                     text_color,
                     self.style.font_size,
                     None,
@@ -1222,6 +1268,7 @@ impl TabStyle {
             && self.bar_content_gap == other.bar_content_gap
             && self.font_size == other.font_size
             && self.tab_min_width == other.tab_min_width
+            && self.tab_max_width == other.tab_max_width
             && self.tab_bar_height == other.tab_bar_height
             && self.tab_vertical_inset == other.tab_vertical_inset
             && self.tab_corner_radii == other.tab_corner_radii
@@ -1271,6 +1318,57 @@ mod tests {
     use crate::widgets::Label;
 
     use super::*;
+
+    #[test]
+    fn capped_title_preserves_scene_identity_icon_and_close_target() {
+        let title = "世界场景包含很多中文字符和一段很长的场景名称.scene";
+        let mut tabs = TabView::with_style(TabStyle {
+            tab_max_width: Some(180.0),
+            ..TabStyle::default()
+        });
+        let mut page = TabPage::new(title, Label::new("scene"))
+            .with_key("scene-identity")
+            .with_icon(IconRef::from_static("test/scene"));
+        page.set_closable(true);
+        let id = tabs.push_page(page);
+        tabs.layout(Vec2::ZERO, Vec2::new(600.0, 300.0));
+        let layout = &tabs.layouts[0];
+        assert_eq!(layout.bounds.width(), 180.0);
+        assert!(layout.display_title.ends_with('…'));
+        assert!(
+            estimate_text_size(&layout.display_title, tabs.style.font_size).x
+                <= layout.text_clip.width()
+        );
+        assert_eq!(tabs.pages()[0].title(), title);
+        assert_eq!(
+            tabs.semantics_children()[0].semantics.label.as_deref(),
+            Some(title)
+        );
+        assert_eq!(tabs.active_key(), Some("scene-identity"));
+        assert!(layout.icon_rect.is_some());
+        let close = layout.close_rect.unwrap();
+        assert_eq!(
+            tabs.close_button_at((close.min + close.max) * 0.5),
+            Some(id)
+        );
+        assert!(layout.text_clip.max.x <= close.min.x);
+    }
+
+    #[test]
+    fn title_width_limit_preserves_short_names_and_default_widths() {
+        assert_eq!(ellipsize_tab_title("Main.scene", 14.0, 180.0), "Main.scene");
+        assert_eq!(ellipsize_tab_title("中文", 14.0, 0.0), "");
+        let mut tabs = TabView::new();
+        let title = "A very long document name that exceeds the optional maximum width";
+        tabs.push_page(TabPage::new(title, Label::new("content")));
+        tabs.layout(Vec2::ZERO, Vec2::new(1000.0, 300.0));
+        assert!(tabs.layouts[0].bounds.width() > 180.0);
+        assert_eq!(tabs.layouts[0].display_title, title);
+        tabs.style_mut().tab_max_width = Some(180.0);
+        tabs.layout(Vec2::ZERO, Vec2::new(1000.0, 300.0));
+        assert_eq!(tabs.layouts[0].bounds.width(), 180.0);
+        assert!(tabs.layouts[0].display_title.ends_with('…'));
+    }
 
     #[test]
     fn theme_switch_updates_tab_container_with_its_icon_header() {

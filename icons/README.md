@@ -9,7 +9,7 @@
 EUI 只依赖机制；来源加载由 `IconPack::from_manifest` 的字节回调提供。
 
 原 `eui/assets/icons/` 的 40 个 SVG 已按类别迁入 `packs/cell/assets/`，包括 Cell 小图标
-系统 v1 的 39 个图标和公共项目身份缩略图。当前包有 51 个图标，其中 Project Browser
+系统 v1 的 39 个图标和公共项目身份缩略图。当前包有 98 个注册图标（含 4 个方向/收起状态引用），其中 Project Browser
 与 Hierarchy 的文件夹、展开文件夹、蓝图场景、UI 场景和 3D 场景提供专用尺寸变体。
 这里是运行时唯一正式源；
 [设计目录](../design/components/cell-icon-system/README.md)保存评审快照，应用不读取它。
@@ -37,6 +37,27 @@ let pixels = registry.prepare_raster(&icon, 32, 32, 16)?;
 
 这些 Symbolic 图标由消费者统一着色；树与列表使用 16，Asset View Tiles 使用 48。
 场景文件身份图标不替换领域子节点的实体、组件、Widget 或蓝图节点语义。
+
+## 编辑器设计资源
+
+[设计导入映射](packs/cell/design-imports.json)记录 UI V2、Scene、Blueprint 和三种 Hierarchy
+设计资源的稳定引用、来源包与导入源 SHA-256。保留 31 个既有 UI 引用；Scene 的 group 复用
+`cell/editor/hierarchy`，Blueprint 的 run/stop 复用 `cell/actions/play` 与 `cell/actions/stop`。
+UI 与 Blueprint 的事件共用 `cell/editor/event`，不创建重复语义身份。新增 43 个语义图标与
+4 个方向/收起状态引用，默认源为 24，附带设计交付中的 16/20 尺寸文件；这些文件中的描边
+补偿或同比缩放不等于逐图小尺寸光学校正。
+
+| 用途 | 稳定引用前缀与名称 | Rust 模块 |
+| --- | --- | --- |
+| 三种层级 | `cell/editor/scene-hierarchy`、`ui-hierarchy`、`blueprint-hierarchy` | `builtin::editor` |
+| 场景工具 | `cell/editor/move`、`rotate`、`scale`、`transform`、`wireframe`、`axis` | `builtin::editor` |
+| 三维对象与资源 | `cell/resources/camera`、`light`、`prefab`、`model`、`material`、`texture`、`animation`、`component` | `builtin::resources` |
+| 蓝图节点 | `cell/editor/event`、`branch`、`delay`、`function`、`boolean` | `builtin::editor` |
+| UI 控件 | `cell/widgets/canvas`、`panel`、`vbox`、`hbox`、`label`、`button`、`text-input`、`slider` | `builtin::widgets` |
+| 布局收起/展开 | `cell/navigation/sidebar-left-closed`、`sidebar-right-closed`、`panel-bottom-closed`、`chevron-down` | `builtin::navigation` |
+
+所有新源遵循 Cell-owned 许可与 Symbolic 着色；设计导入不代表对应交互功能已实现。
+运行时仍只从正式内置包加载，不读取设计交付目录。
 
 ## EUI 接入
 

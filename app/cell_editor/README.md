@@ -57,7 +57,7 @@ Primary Side Bar 回归当前编辑器的 Scene Hierarchy、UI Hierarchy 或 Blu
 Secondary Side Bar 用于 Inspector。三个 `SideBarHost` 仍组成统一的 Tool View 拖放域；Editor Area
 的文档/View Group 属于独立拖放域，不能移入 Tool View Host。
 
-Scene 双击/Enter 打开后，层级、实体坐标与静态基础颜色视口来自同一授权 Scene 快照。
+Scene 单击或 Enter 打开后，层级、实体坐标与静态基础颜色视口来自同一授权 Scene 快照。
 属性区支持静态 Renderer / Prefab 实例的稳定材质槽，显示继承来源、当前效果，并可选择
 继承、无材质或项目已保存 Material，以及固定精确版本。v1 显式启用后才开放覆盖，沿用
 Project 备份与历史归档。选项按快照身份缓存，旧下拉菜单与旧帧不会重定向到新对象；
@@ -78,6 +78,24 @@ Prefab 拖入当前可见场景视口，创建世界原点实例；目录内拖�
 Web 以 `trunk serve --features scene-demo` 启动并访问 `?cell-scene-demo=create`。
 每次带该参数的 Web 启动都会新建工程；重开测试应移除参数，再从项目对话框选择已有工程。
 普通构建不包含该启动入口；已有打开工程不会被替换，已存在 Desktop 路径不会被覆盖。
+
+## 文档编辑区与层级视图
+
+Editor Area 直接使用 `WorkbenchViewGrid`。Scene、UI 和 Blueprint 各自作为真实文档 View
+挂入当前组，标签显示资源名和资源图标，宽度最多 200 logical px，长名称以省略号显示，
+无障碍名称保留完整文本。重复打开激活已有 View，支持标签排序、跨组移动、四边分屏和关闭；
+关闭只移除视图，已确认的未保存修改仍留在同一 ProjectSession，重新打开可以恢复。
+每个 Scene 拥有独立相机、外部图像和授权快照，UI 与 Blueprint 各有独立画布状态。
+非活动文档保留最后一次授权快照，激活后刷新；持久内容及撤销历史不由 View 拥有。
+
+左侧有三个独立入口：Scene Hierarchy、UI Hierarchy、Blueprint Hierarchy，分别使用设计图标。
+打开文档会激活对应入口；“视图”菜单可以单独打开这些工具视图。UI Hierarchy 组内初始上下排列
+层级树和组件库，组件库可作为独立工具视图拖走。Project Browser 也参与 Workbench 工具视图拖放，
+文档分组与工具视图保持各自的拖放域。
+项目浏览器的最大化沿用底部 Panel 能力；停靠到侧栏时保留正常停靠布局。
+
+Blueprint 表面通过 ProjectSession 有预算地读取真实作者文档，显示节点、连接、层级选择和只读属性，
+支持画布平移与缩放；节点编辑和运行控制不在本版接入范围。未实现的设计稿功能不以假数据展示。
 
 ## UI 作者与视口工具
 
@@ -131,12 +149,15 @@ Conflict，不静默覆盖。
 ## 应用菜单
 
 - macOS 使用系统全局菜单栏；
-- Windows、Linux 和 Web 在 `TitleBar/LeadingSlot` 使用一个水平 `Menu`，其“文件 / 编辑 /
+- Windows、Linux 和 Web 在 `TitleBar/LeadingSlot` 使用一个水平 `Menu`，其“文件 / 编辑 / View /
   帮助”子菜单通过 EUI Popup Overlay 展开；
 - macOS 只移除 Leading 菜单；TitleBar 的中央区域、Trailing Slot 和三个内建布局按钮保持一致；
 - `BottomBar` 提供 Left/Center/Right Slot，当前未覆盖的区域继续显示 Workbench 默认状态文本；
 - `CellEditorCommandRegistry` 是命令定义和执行的权威入口；菜单只提交 command ID；
 - 两种菜单表现以及后续快捷键共享同一组命令，不直接包含项目业务逻辑。
+
+View 菜单提供 Scene Hierarchy、UI Hierarchy 和 Blueprint Hierarchy，显示对应的主侧栏结构视图；
+这些视图命令沿用 ActivityBar 和现有 Workbench，不创建新的窗口或项目会话。
 
 “创建项目 / 打开项目”命令接受平台项目选择；Desktop 菜单通过原生 Save/Folder Dialog 补全路径，
 再创建或打开真实 `.cell` 工作区。Web 使用 EUI 项目对话框和 IndexedDB 逻辑 `ProjectId`，通过
@@ -164,8 +185,8 @@ EUI Widget Tree 或 OverlayManager；首个可见 EUI Frame 提交后淡出并�
 `Cmd/Ctrl+X/C/V`。Blueprint、UI、Scene 使用 `Cmd/Ctrl+Alt+B/U/S`。命令没有有效上下文时菜单项
 显示为禁用；History 为空时撤销/恢复默认置灰，并在事务后实时刷新。
 
-Project Browser 的 Source Tree 和 Asset View 共用项目投影。单击 Blueprint/UI/Scene 或通用资源
-只更新选择并驱动 Inspector，双击或 Enter 才交给 EditorRegistry 打开对应编辑器。`cell_editor` 已
+Project Browser 的 Source Tree 和 Asset View 共用项目投影。单击 Blueprint/UI/Scene 即由
+EditorRegistry 打开对应文档，双击或 Enter 也复用同一入口；通用资源单击只更新资源 Inspector。`cell_editor` 已
 接通 Browser 内重命名输入、F2/菜单聚焦、取消与成功收起、两阶段删除确认和实际右键菜单；Duplicate
 以及程序化 Drop/Import Action 也可路由到 Controller。真实指针拖放、全局 DragPreview 和外部文件
 接收尚未实现。所有修改仍转换为 ProjectSession 命令。

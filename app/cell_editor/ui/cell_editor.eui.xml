@@ -22,6 +22,11 @@
               <MenuItem key="edit.copy" icon-ref="cell/actions/copy" label="复制" extra="Ctrl+C"/>
               <MenuItem key="edit.paste" icon-ref="cell/actions/paste" label="粘贴" extra="Ctrl+V"/>
             </SubMenu>
+            <SubMenu key="menu.view" label="视图">
+              <MenuItem key="view.scene-hierarchy" icon-ref="cell/editor/scene-hierarchy" label="场景层级"/>
+              <MenuItem key="view.ui-hierarchy" icon-ref="cell/editor/ui-hierarchy" label="UI 层级"/>
+              <MenuItem key="view.blueprint-hierarchy" icon-ref="cell/editor/blueprint-hierarchy" label="蓝图层级"/>
+            </SubMenu>
             <SubMenu key="menu.help" label="帮助">
               <MenuItem key="help.documentation" icon-ref="cell/status/info" label="Cell 文档"/>
               <MenuItem key="help.about" icon-ref="cell/status/info" label="关于 Cell Editor"/>
@@ -32,69 +37,32 @@
       <BottomBar/>
       <ActivityBarSlot>
         <ActivityBar id="activity-bar" class="ce-activity" selected-key="project">
-          <ActivityItem key="editor-structure" label="编辑器结构" icon-ref="cell/editor/hierarchy"/>
+          <ActivityItem key="scene-hierarchy-view" label="Scene Hierarchy" icon-ref="cell/editor/scene-hierarchy"/>
+          <ActivityItem key="ui-hierarchy-view" label="UI Hierarchy" icon-ref="cell/editor/ui-hierarchy"/>
+          <ActivityItem key="blueprint-hierarchy-view" label="Blueprint Hierarchy" icon-ref="cell/editor/blueprint-hierarchy"/>
           <ActivityItem key="project" label="项目资源" target="panel" icon-ref="cell/resources/project-identity-thumbnail"/>
           <ActivityItem key="user" label="用户" group="global" order="0" icon-ref="cell/navigation/user"/>
           <ActivityItem key="settings" label="设置" group="global" order="1" icon-ref="cell/editor/settings"/>
         </ActivityBar>
       </ActivityBarSlot>
       <PrimarySideBar>
-        <SideBarHost id="primary-side-bar" selected-key="editor-structure">
-          <SideBarPage key="editor-structure" title="编辑器结构" icon-ref="cell/editor/hierarchy">
-            <TabView id="scene-structure-tabs" tab-bar="hidden" selected-key="scene" class="ce-scene-tabs">
-              <Tab key="ui" title="UI 层级"><UiAuthorHierarchy id="ui-author-hierarchy"/></Tab>
-              <Tab key="scene" title="场景层级"><TreeView id="scene-hierarchy"/></Tab>
-              <Tab key="other" title="编辑器结构"><Frame class="ce-side-page"><VBox class="ce-side-content">
-                <Label class="ce-primary-structure-title" text="当前编辑器"/>
-                <Label class="ce-muted" bind="editor.primary-structure"/>
-              </VBox></Frame></Tab>
-            </TabView>
+        <SideBarHost id="primary-side-bar" selected-key="scene-hierarchy-view">
+          <SideBarPage key="scene-hierarchy-view" title="Scene Hierarchy" icon-ref="cell/editor/scene-hierarchy">
+            <TreeView id="scene-hierarchy"/>
+          </SideBarPage>
+          <SideBarPage key="ui-hierarchy-view" title="UI Hierarchy" icon-ref="cell/editor/ui-hierarchy">
+            <UiAuthorHierarchy id="ui-author-hierarchy"/>
+          </SideBarPage>
+          <SideBarPage key="ui-palette-view" title="组件库" icon-ref="cell/navigation/layout-grid">
+            <UiAuthorPalette id="ui-author-palette"/>
+          </SideBarPage>
+          <SideBarPage key="blueprint-hierarchy-view" title="Blueprint Hierarchy" icon-ref="cell/editor/blueprint-hierarchy">
+            <BlueprintHierarchy id="blueprint-hierarchy"/>
           </SideBarPage>
         </SideBarHost>
       </PrimarySideBar>
       <EditorArea>
-        <Frame id="editor-area" class="ce-empty-editor">
-          <DockPanel>
-            <Top size="66" min-size="0"><VBox class="ce-editor-workspace">
-              <Label class="ce-editor-caption" bind="editor.workspace-caption"/>
-              <HBox class="ce-editor-toolbar">
-                <Button id="editor-blueprint-button" class="ce-editor-action" text="Blueprint" on-click="editor-blueprint"/>
-                <Button id="editor-ui-button" class="ce-editor-action" text="UI" on-click="editor-ui"/>
-                <Button id="editor-scene-button" class="ce-editor-action primary" text="Scene" on-click="editor-scene"/>
-              </HBox>
-            </VBox></Top>
-            <Center><TabView id="scene-editor-tabs" tab-bar="hidden" selected-key="scene" class="ce-scene-tabs">
-              <Tab key="scene" title="三维场景"><DockPanel id="scene-editor-dock">
-                <Top size="72" min-size="0"><WrapBox class="ce-scene-toolbar">
-                  <Button id="scene-import-button" class="ce-scene-action" text="导入 GLB" on-click="scene-import"/>
-                  <Button id="scene-create-button" class="ce-scene-action" text="创建实体" on-click="scene-create"/>
-                  <Button id="scene-place-button" class="ce-scene-action" text="放置 Prefab" on-click="scene-place"/>
-                  <Button class="ce-scene-action" text="适应场景" on-click="scene-fit"/>
-                  <Button class="ce-scene-action" text="刷新" on-click="scene-refresh"/>
-                  <Button id="scene-delete-button" class="ce-scene-action danger" text="删除选中" on-click="scene-delete"/>
-                  <Button id="scene-save-button" class="ce-scene-action" text="保存场景" on-click="scene-save"/>
-                </WrapBox></Top>
-                <Bottom size="38" min-size="0"><Label class="ce-scene-status" bind="scene.status"/></Bottom>
-                <Center><ViewportTools id="scene-viewport-tools">
-                  <Content><ImageViewport id="scene-viewport" alt="三维场景：左键旋转、右键平移、滚轮缩放"/></Content>
-                  <Tools><HBox padding="6" spacing="4">
-                    <Button class="ce-scene-action" text="适应场景" on-click="scene-fit"/>
-                    <Button class="ce-scene-action" text="重置位置" on-click="scene-tools-reset"/>
-                  </HBox></Tools>
-                </ViewportTools></Center>
-              </DockPanel></Tab>
-              <Tab key="ui" title="UI 编辑器"><DockPanel>
-                <Top size="46"><HBox padding="6" spacing="6"><Label bind="ui.author-status"/>
-                  <Button id="ui-author-save" text="保存" on-click="ui-author-save"/>
-                  <Button id="ui-author-refresh" text="刷新" on-click="ui-author-refresh"/>
-                  <Button id="ui-author-migrate" text="迁移旧布局" on-click="ui-author-migrate"/>
-                </HBox></Top>
-                <Center><UiAuthorCanvas id="ui-author-canvas"/></Center>
-              </DockPanel></Tab>
-              <Tab key="other" title="编辑器"><Label class="ce-editor-status" bind="editor.active-status"/></Tab>
-            </TabView></Center>
-          </DockPanel>
-        </Frame>
+        <WorkbenchViewGrid id="editor-document-grid"><ViewGroup key="main"/></WorkbenchViewGrid>
       </EditorArea>
       <SecondarySideBar>
         <SideBarHost id="secondary-side-bar" selected-key="properties">
@@ -104,6 +72,7 @@
               <Tab key="other" title="资源属性"><Frame class="ce-side-page"><VBox class="ce-side-content">
                 <Label class="ce-muted" bind="editor.properties-empty"/>
               </VBox></Frame></Tab>
+              <Tab key="blueprint" title="Blueprint 属性"><BlueprintInspector id="blueprint-inspector"/></Tab>
               <Tab key="scene" title="场景属性"><ScrollView padding="0" horizontal-scroll="false"><Frame class="ce-side-page"><VBox class="ce-side-content">
                 <Label class="ce-primary-structure-title" bind="scene.selected-name"/>
                 <Label class="ce-muted" text="位置（米）"/>
@@ -137,7 +106,7 @@
       </SecondarySideBar>
       <PanelRegion>
         <SideBarHost id="panel-host" class="ce-project-panel" selected-key="project">
-          <SideBarPage key="project" title="PROJECT" movable="false" icon-ref="cell/resources/project-identity-thumbnail">
+          <SideBarPage key="project" title="PROJECT" movable="true" icon-ref="cell/resources/project-identity-thumbnail">
             <ProjectBrowser id="project-browser" class="ce-project-browser" state="no-project" title="PROJECT" message="尚未打开项目" view-mode="tiles" source-tree-visible="true" asset-view-visible="true"/>
           </SideBarPage>
         </SideBarHost>

@@ -324,11 +324,23 @@ fn escape_and_selection_changes_discard_the_rest_of_a_coordinate_gesture() {
     assert_eq!(revision(&fixture.app), before + 1);
 }
 
+fn button_id(app: &CellEditor, name: &str) -> WidgetId {
+    let ids = app.editor_documents.active_scene_ids().unwrap();
+    match name {
+        "scene-create-button" => ids.write_buttons[0],
+        "scene-place-button" => ids.write_buttons[1],
+        "scene-delete-button" => ids.write_buttons[2],
+        "scene-save-button" => ids.write_buttons[3],
+        "scene-import-button" => ids.import_button,
+        _ => app.declarative.output().id(name).unwrap(),
+    }
+}
+
 fn button_enabled(app: &CellEditor, name: &str) -> bool {
     app.declarative
         .runtime()
         .scene()
-        .with_widget(app.declarative.output().id(name).unwrap(), |widget| {
+        .with_widget(button_id(app, name), |widget| {
             widget
                 .as_any()
                 .downcast_ref::<eui::Button>()
@@ -381,7 +393,7 @@ fn preview_failure_cancels_captured_input_but_keeps_project_recovery_available()
         "scene-save-button",
     ] {
         queued.actions.push(UiAction::new(
-            fixture.app.declarative.output().id(name).unwrap(),
+            button_id(&fixture.app, name),
             UiActionKind::Activated,
         ));
     }
@@ -465,4 +477,43 @@ fn preview_failure_cancels_captured_input_but_keeps_project_recovery_available()
     assert_eq!(translation(&fixture.app, fixture.first), [4., 0., 0.]);
     assert_eq!(translation(&fixture.app, fixture.second), [100., 0., 0.]);
     assert_eq!(revision(&fixture.app), recovered_revision + 1);
+}
+
+#[test]
+fn independent_scene_hierarchy_survives_switching_to_ui_document() {
+    let mut fixture = Fixture::new("SceneIndependentHierarchy");
+    let created = fixture
+        .app
+        .project_controller
+        .create_asset(None, ProjectAssetTemplate::Ui);
+    settle(&mut fixture.app, Some(created));
+    let (asset, _, _) = fixture
+        .app
+        .project_controller
+        .document_catalog()
+        .unwrap()
+        .into_iter()
+        .find(|(_, _, kind)| *kind == crate::editor_registry::EditorKind::Ui)
+        .unwrap();
+    let project = fixture.app.project_controller.current_project_id().unwrap();
+    let opened = fixture.app.project_controller.open_document(project, asset);
+    settle(&mut fixture.app, Some(opened));
+    assert!(fixture.app.project_controller.ui_editor_active());
+    fixture
+        .app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(fixture.app.scene_ui.hierarchy, |widget| {
+            assert_eq!(
+                widget
+                    .as_any()
+                    .downcast_ref::<eui::TreeView>()
+                    .unwrap()
+                    .roots()
+                    .len(),
+                2
+            );
+        })
+        .unwrap();
 }

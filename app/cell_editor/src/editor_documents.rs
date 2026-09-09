@@ -1,0 +1,659 @@
+//! Real document views in the shared Workbench grid. ProjectSession owns all edits.
+use crate::{
+    blueprint_surface::BlueprintViews,
+    editor_registry::EditorKind,
+    project_controller::{ProjectController, ProjectControllerOutcome},
+    scene_preview::ScenePreview,
+    ui_author_view::UiAuthorViews,
+};
+use cell_graphics::paint_image::ExternalImageId;
+use db::{AssetId, ProjectId};
+use eui::{
+    DeclarativeUi, TabView, UiAction, UiActionKind, UiActionValue, UiSelectionKey, Widget,
+    WidgetId, WidgetRef,
+};
+use eui_components::{ImageViewport, ImageViewportAction, WorkbenchView, WorkbenchViewGrid};
+use math::Vec2;
+use std::{collections::BTreeMap, sync::Arc};
+
+struct Record {
+    asset: AssetId,
+    root: WidgetId,
+    surface: Surface,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct SceneCanvasIds {
+    pub viewport: WidgetId,
+    pub tools: WidgetId,
+    pub editor_dock: WidgetId,
+    pub import_button: WidgetId,
+    pub write_buttons: [WidgetId; 4],
+}
+
+enum Surface {
+    Scene {
+        image: ExternalImageId,
+        ids: SceneCanvasIds,
+        commands: Vec<(WidgetId, &'static str)>,
+        preview: ScenePreview,
+        snapshot: Option<Arc<scene_editor::SceneResourceSnapshot>>,
+    },
+    Ui {
+        views: UiAuthorViews,
+        revision: Option<u64>,
+    },
+    Blueprint(BlueprintViews),
+}
+pub struct EditorDocuments {
+    /// The real editor grid; retained name avoids changing unrelated application IDs.
+    pub tabs: WidgetId,
+    project: Option<ProjectId>,
+    active: Option<String>,
+    records: BTreeMap<String, Record>,
+}
+impl EditorDocuments {
+    pub fn new(tabs: WidgetId) -> Self {
+        Self {
+            tabs,
+            project: None,
+            active: None,
+            records: BTreeMap::new(),
+        }
+    }
+
+    pub fn sync(&mut self, ui: &mut DeclarativeUi, controller: &mut ProjectController) {
+        let project = controller.current_project_id();
+        if self.project != project {
+            let keys: Vec<_> = self.records.keys().cloned().collect();
+            ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut(self.tabs, |widget| {
+                    let grid = widget
+                        .as_any_mut()
+                        .downcast_mut::<WorkbenchViewGrid>()
+                        .unwrap();
+                    for key in keys {
+                        grid.close_view(&key);
+                    }
+                });
+            self.records.clear();
+            self.active = None;
+            self.project = project;
+        }
+        let (Some(project), Ok(catalog)) = (project, controller.document_catalog()) else {
+            return;
+        };
+        let obsolete: Vec<_> = self
+            .records
+            .iter()
+            .filter(|(_, record)| !catalog.iter().any(|(id, _, _)| *id == record.asset))
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in obsolete {
+            if let Some(record) = self.records.remove(&key) {
+                controller.close_document(record.asset);
+            }
+            ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut(self.tabs, |w| {
+                    w.as_any_mut()
+                        .downcast_mut::<WorkbenchViewGrid>()
+                        .unwrap()
+                        .close_view(&key);
+                });
+        }
+        let active = controller.active_document().and_then(|(asset, kind)| {
+            catalog
+                .iter()
+                .any(|(id, _, _)| *id == asset)
+                .then_some((asset, kind))
+        });
+        let active_key = active.map(|(asset, _)| format!("{project}/{asset}"));
+        if let Some((asset, kind)) = active {
+            let key = active_key.as_ref().unwrap();
+            if !self.records.contains_key(key) {
+                let (content, surface): (WidgetRef, Surface) = match kind {
+                    EditorKind::Scene => {
+                        let image = ExternalImageId::new();
+                        let viewport = ImageViewport::new(image);
+                        let mut dock = eui::DockPanel::new();
+                        let mut toolbar = eui::WrapBox::new();
+                        toolbar.set_spacing(Vec2::new(4., 4.));
+                        let mut commands = Vec::new();
+                        for (label, command, icon) in [
+                            ("导入 GLB", "scene-import", "cell/resources/model"),
+                            ("创建实体", "scene-create", "cell/actions/add"),
+                            ("放置 Prefab", "scene-place", "cell/resources/prefab"),
+                            ("适应场景", "scene-fit", "cell/editor/axis"),
+                            ("刷新", "scene-refresh", "cell/navigation/refresh"),
+                            ("删除选中", "scene-delete", "cell/actions/trash"),
+                            ("保存场景", "scene-save", "cell/actions/save"),
+                        ] {
+                            let button = eui::Button::new(label)
+                                .with_icon_ref(eui::IconRef::from_static(icon));
+                            commands.push((button.id(), command));
+                            toolbar.push(button);
+                        }
+                        let viewport_id = viewport.id();
+                        let mut tools_body = eui::HBox::new();
+                        for (label, command, icon) in [
+                            ("适应场景", "scene-fit", "cell/editor/axis"),
+                            ("重置位置", "scene-tools-reset", "cell/navigation/refresh"),
+                        ] {
+                            let button = eui::Button::new(label)
+                                .with_icon_ref(eui::IconRef::from_static(icon));
+                            commands.push((button.id(), command));
+                            tools_body.push(button);
+                        }
+                        let tools = eui_components::ViewportTools::new(
+                            Box::new(viewport),
+                            Box::new(tools_body),
+                        )
+                        .expect("valid scene viewport tools");
+                        let ids = SceneCanvasIds {
+                            viewport: viewport_id,
+                            tools: tools.id(),
+                            editor_dock: dock.id(),
+                            import_button: commands[0].0,
+                            write_buttons: [
+                                commands[1].0,
+                                commands[2].0,
+                                commands[5].0,
+                                commands[6].0,
+                            ],
+                        };
+                        dock.set_top(eui::DockItem::new(toolbar, eui::DockSize::Pixels(72.)));
+                        dock.set_center(tools);
+                        (
+                            Box::new(dock),
+                            Surface::Scene {
+                                image,
+                                ids,
+                                commands,
+                                preview: ScenePreview::default(),
+                                snapshot: None,
+                            },
+                        )
+                    }
+                    EditorKind::Ui => {
+                        let views = UiAuthorViews::new();
+                        views.set_resources(
+                            ui.runtime().scene().font_atlas(),
+                            ui.runtime().scene().image_atlas(),
+                        );
+                        (
+                            views.canvas_widget(),
+                            Surface::Ui {
+                                views,
+                                revision: None,
+                            },
+                        )
+                    }
+                    EditorKind::Blueprint => {
+                        let views = BlueprintViews::new();
+                        (views.canvas_widget(), Surface::Blueprint(views))
+                    }
+                    _ => return,
+                };
+                let root = content.id();
+                let title = catalog
+                    .iter()
+                    .find(|(id, _, _)| *id == asset)
+                    .unwrap()
+                    .1
+                    .clone();
+                let icon = match kind {
+                    EditorKind::Ui => cell_icons::builtin::resources::UI_SCENE,
+                    EditorKind::Blueprint => cell_icons::builtin::resources::BLUEPRINT_SCENE,
+                    _ => cell_icons::builtin::resources::SCENE_3D,
+                };
+                let inserted = ui
+                    .runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut(self.tabs, |widget| {
+                        let grid = widget
+                            .as_any_mut()
+                            .downcast_mut::<WorkbenchViewGrid>()
+                            .unwrap();
+                        let state = grid.snapshot();
+                        let group = state
+                            .active_group
+                            .or_else(|| state.groups.first().map(|g| g.key.clone()))
+                            .unwrap_or_else(|| "main".into());
+                        if grid.group_count() == 0 {
+                            grid.add_group(&group);
+                        }
+                        grid.add_view(
+                            &group,
+                            WorkbenchView::new(key, title, content)
+                                .with_icon(icon)
+                                .closable(true),
+                        )
+                    })
+                    .unwrap_or(false);
+                if inserted {
+                    self.records.insert(
+                        key.clone(),
+                        Record {
+                            asset,
+                            root,
+                            surface,
+                        },
+                    );
+                }
+            }
+        }
+        // Only an actual domain activation changes Grid focus; synchronization must not undo dragging.
+        let changed_active = self.active != active_key;
+        self.active = active_key.clone();
+        let theme = ui.runtime().scene().theme().clone();
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut(self.tabs, |widget| {
+                let grid = widget
+                    .as_any_mut()
+                    .downcast_mut::<WorkbenchViewGrid>()
+                    .unwrap();
+                if changed_active {
+                    if let Some(key) = &active_key {
+                        if let Some(group) = grid
+                            .snapshot()
+                            .groups
+                            .iter()
+                            .find(|g| g.view_order.contains(key))
+                        {
+                            grid.set_active_view(&group.key, key);
+                        }
+                    }
+                }
+                grid.visit_all_children_mut(&mut |child| {
+                    if let Some(tabs) = child.as_any_mut().downcast_mut::<TabView>() {
+                        let mut style =
+                            eui_components::WorkbenchViewGridStyle::from_theme(&theme).tabs;
+                        style.tab_max_width = Some(200.);
+                        style.tab_min_width = 100.;
+                        if *tabs.style() != style {
+                            tabs.set_style(style);
+                        }
+                        for page in tabs.pages_mut() {
+                            if let Some((_, title, _)) = catalog.iter().find(|(id, _, _)| {
+                                page.key() == Some(format!("{project}/{id}").as_str())
+                            }) {
+                                if page.title() != title {
+                                    page.set_title(title);
+                                }
+                            }
+                        }
+                    }
+                });
+            });
+        let writable = controller.can_modify_project();
+        let busy = controller.has_pending_operation();
+        for (key, record) in &mut self.records {
+            match &mut record.surface {
+                Surface::Scene { snapshot, .. } if Some(key) == active_key.as_ref() => {
+                    if let Some(current) = controller
+                        .scene_snapshot()
+                        .filter(|s| s.project == project && s.scene_asset == record.asset)
+                    {
+                        if snapshot.as_ref().is_none_or(|old| {
+                            old.project_revision != current.project_revision
+                                || old.author_revision != current.author_revision
+                        }) {
+                            *snapshot = Some(Arc::new(current.clone()));
+                        }
+                    }
+                }
+                Surface::Ui { views, revision } => {
+                    views.set_read_only(!writable || Some(key) != active_key.as_ref());
+                    views.set_busy(busy);
+                    if Some(key) == active_key.as_ref() {
+                        if let Some(snapshot) = controller
+                            .ui_snapshot()
+                            .filter(|s| s.project == project && s.asset == record.asset)
+                        {
+                            if *revision != Some(snapshot.document_revision) {
+                                views.set_document(
+                                    snapshot.document.clone().map(Arc::new),
+                                    snapshot.document_revision,
+                                );
+                                *revision = Some(snapshot.document_revision);
+                            }
+                            views.set_selections(
+                                controller.ui_selected_node(),
+                                controller.ui_selected_nodes().to_vec(),
+                            );
+                        }
+                        views.set_error(controller.ui_error().map(str::to_owned));
+                    }
+                    views.invalidate_changed_views(ui.runtime_mut().scene_mut());
+                }
+                Surface::Blueprint(views) if Some(key) == active_key.as_ref() => {
+                    if let Some(snapshot) = controller
+                        .blueprint_snapshot()
+                        .filter(|s| s.project == project && s.asset == record.asset)
+                    {
+                        views.sync(
+                            Some(snapshot.document.clone()),
+                            controller.blueprint_selected_node(),
+                            controller.blueprint_status(),
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub fn active_ui_views(&self) -> Option<UiAuthorViews> {
+        match &self.records.get(self.active.as_ref()?)?.surface {
+            Surface::Ui { views, .. } => Some(views.clone()),
+            _ => None,
+        }
+    }
+    pub fn active_blueprint_views(&self) -> Option<BlueprintViews> {
+        match &self.records.get(self.active.as_ref()?)?.surface {
+            Surface::Blueprint(views) => Some(views.clone()),
+            _ => None,
+        }
+    }
+    pub fn active_scene_ids(&self) -> Option<SceneCanvasIds> {
+        match &self.records.get(self.active.as_ref()?)?.surface {
+            Surface::Scene { ids, .. } => Some(*ids),
+            _ => None,
+        }
+    }
+    pub fn active_scene_viewport(&self) -> Option<WidgetId> {
+        self.active_scene_ids().map(|ids| ids.viewport)
+    }
+    pub fn command_for(&self, action: &UiAction) -> Option<(AssetId, &'static str)> {
+        if action.kind != UiActionKind::Activated {
+            return None;
+        }
+        self.records
+            .values()
+            .find_map(|record| match &record.surface {
+                Surface::Scene { commands, .. } => commands
+                    .iter()
+                    .find(|(id, _)| *id == action.source)
+                    .map(|(_, command)| (record.asset, *command)),
+                _ => None,
+            })
+    }
+
+    pub fn document_at(&self, ui: &DeclarativeUi, point: Vec2) -> Option<(ProjectId, AssetId)> {
+        let project = self.project?;
+        let visible = self.visible_keys(ui);
+        visible.into_iter().find_map(|key| {
+            let record = self.records.get(&key)?;
+            ui.runtime()
+                .scene()
+                .with_widget(record.root, |w| {
+                    let b = w.bounds();
+                    (b.width() > 0.
+                        && b.height() > 0.
+                        && point.x >= b.min.x
+                        && point.y >= b.min.y
+                        && point.x < b.max.x
+                        && point.y < b.max.y)
+                        .then_some((project, record.asset))
+                })
+                .flatten()
+        })
+    }
+    fn visible_keys(&self, ui: &DeclarativeUi) -> Vec<String> {
+        ui.runtime()
+            .scene()
+            .with_widget(self.tabs, |w| {
+                let grid = w.as_any().downcast_ref::<WorkbenchViewGrid>().unwrap();
+                grid.snapshot()
+                    .groups
+                    .into_iter()
+                    .filter(|g| {
+                        grid.group_bounds(&g.key)
+                            .is_some_and(|b| b.width() > 0. && b.height() > 0.)
+                    })
+                    .filter_map(|g| g.active_view)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+    pub fn camera_action(
+        &mut self,
+        ui: &DeclarativeUi,
+        action: &UiAction,
+    ) -> Option<Result<bool, String>> {
+        let visible = self.visible_keys(ui);
+        for key in visible {
+            let record = self.records.get_mut(&key)?;
+            if let Surface::Scene { preview, ids, .. } = &mut record.surface {
+                if let Some(action) = ImageViewportAction::from_ui(action, ids.viewport) {
+                    let size = ui
+                        .runtime()
+                        .scene()
+                        .with_widget(ids.viewport, |w| w.bounds().size())
+                        .unwrap_or(Vec2::splat(1.));
+                    let result = match action {
+                        ImageViewportAction::PrimaryDrag(delta) => preview.orbit.rotate(delta),
+                        ImageViewportAction::SecondaryDrag(delta) => preview.orbit.pan(delta, size),
+                        ImageViewportAction::Wheel(delta) => preview.orbit.zoom(delta.y),
+                        _ => Ok(()),
+                    };
+                    return Some(
+                        result
+                            .map(|_| matches!(action, ImageViewportAction::Activate(_)))
+                            .map_err(|e| e.to_string()),
+                    );
+                }
+            }
+        }
+        None
+    }
+    pub fn fit(&mut self) {
+        if let Some(record) = self
+            .active
+            .as_ref()
+            .and_then(|key| self.records.get_mut(key))
+        {
+            if let Surface::Scene { preview, .. } = &mut record.surface {
+                preview.fit_requested = true;
+            }
+        }
+    }
+    /// Measure each visible toolbar against its own split width.
+    pub fn reflow(&mut self, ui: &mut DeclarativeUi) -> bool {
+        let mut changed = false;
+        for key in self.visible_keys(ui) {
+            let Some(Record {
+                surface: Surface::Scene { ids, .. },
+                ..
+            }) = self.records.get(&key)
+            else {
+                continue;
+            };
+            ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut(ids.editor_dock, |widget| {
+                    let dock = widget
+                        .as_any_mut()
+                        .downcast_mut::<eui::DockPanel>()
+                        .unwrap();
+                    let width = dock.bounds().width();
+                    if width <= 0. {
+                        return;
+                    }
+                    let Some(top) = dock.top() else {
+                        return;
+                    };
+                    let height = top
+                        .measure(eui::LayoutConstraints::loose(Vec2::new(
+                            width,
+                            f32::INFINITY,
+                        )))
+                        .y
+                        .max(28.)
+                        + 8.;
+                    if (top.bounds().height() - height).abs() > 0.5 {
+                        if let Some(top) = dock.remove(eui::DockRegion::Top) {
+                            dock.set_top(
+                                eui::DockItem::with_widget(top, eui::DockSize::Pixels(height))
+                                    .min_size(0.),
+                            );
+                            changed = true;
+                        }
+                    }
+                });
+        }
+        changed
+    }
+
+    pub fn encode_gpu(
+        &mut self,
+        ui: &DeclarativeUi,
+        frame: &mut eui_winit::UiGpuFrame<'_>,
+    ) -> Result<bool, String> {
+        let mut encoded = false;
+        for key in self.visible_keys(ui) {
+            if let Some(record) = self.records.get_mut(&key) {
+                if let Surface::Scene {
+                    image,
+                    preview,
+                    snapshot,
+                    ids,
+                    ..
+                } = &mut record.surface
+                {
+                    let size = ui
+                        .runtime()
+                        .scene()
+                        .with_widget(ids.viewport, |w| w.bounds().size())
+                        .unwrap_or(Vec2::ZERO);
+                    if size.x > 0. && size.y > 0. {
+                        preview.encode(frame, *image, size, snapshot.as_deref())?;
+                        encoded = true;
+                    }
+                }
+            }
+        }
+        Ok(encoded)
+    }
+
+    pub fn action(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        controller: &mut ProjectController,
+        action: &UiAction,
+    ) -> Option<ProjectControllerOutcome> {
+        let project = self
+            .project
+            .filter(|p| Some(*p) == controller.current_project_id())?;
+        let moved = action.source == self.tabs && action.kind == UiActionKind::Moved;
+        let key = if moved {
+            ui.runtime()
+                .scene()
+                .with_widget(self.tabs, |w| {
+                    let state = w
+                        .as_any()
+                        .downcast_ref::<WorkbenchViewGrid>()
+                        .unwrap()
+                        .snapshot();
+                    state
+                        .groups
+                        .iter()
+                        .find(|g| Some(&g.key) == state.active_group.as_ref())
+                        .and_then(|g| g.active_view.clone())
+                })
+                .flatten()?
+        } else {
+            if !matches!(
+                action.kind,
+                UiActionKind::SelectionChanged | UiActionKind::CloseRequested
+            ) {
+                return None;
+            }
+            let UiActionValue::Selection {
+                key: Some(UiSelectionKey::Text(key)),
+                ..
+            } = &action.value
+            else {
+                return None;
+            };
+            let valid = ui
+                .runtime()
+                .scene()
+                .with_widget(self.tabs, |w| {
+                    let mut valid = false;
+                    w.visit_all_children(&mut |child| {
+                        if child.id() == action.source {
+                            if let Some(tabs) = child.as_any().downcast_ref::<TabView>() {
+                                valid = tabs.pages().iter().any(|p| p.key() == Some(key.as_str()));
+                            }
+                        }
+                    });
+                    valid
+                })
+                .unwrap_or(false);
+            if !valid {
+                return None;
+            }
+            key.clone()
+        };
+        let asset = self.records.get(&key)?.asset;
+        if controller.has_pending_operation() {
+            if let Some(active) = &self.active {
+                ui.runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut(self.tabs, |widget| {
+                        let grid = widget
+                            .as_any_mut()
+                            .downcast_mut::<WorkbenchViewGrid>()
+                            .unwrap();
+                        if let Some(group) = grid
+                            .snapshot()
+                            .groups
+                            .iter()
+                            .find(|g| g.view_order.contains(active))
+                        {
+                            grid.set_active_view(&group.key, active);
+                        }
+                    });
+            }
+            return Some(ProjectControllerOutcome {
+                status: "文档操作进行中，请稍候".into(),
+                ..Default::default()
+            });
+        }
+        if action.kind != UiActionKind::CloseRequested {
+            return Some(controller.open_document(project, asset));
+        }
+        let mut next = None;
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut(self.tabs, |w| {
+                let grid = w.as_any_mut().downcast_mut::<WorkbenchViewGrid>().unwrap();
+                grid.close_view(&key);
+                let state = grid.snapshot();
+                next = state
+                    .groups
+                    .iter()
+                    .find(|g| Some(&g.key) == state.active_group.as_ref())
+                    .and_then(|g| g.active_view.clone())
+                    .or_else(|| state.groups.iter().find_map(|g| g.active_view.clone()));
+            });
+        self.records.remove(&key);
+        if controller
+            .active_document()
+            .is_some_and(|(id, _)| id == asset)
+        {
+            controller.close_document(asset);
+            self.active = None;
+            if let Some(record) = next.as_ref().and_then(|key| self.records.get(key)) {
+                return Some(controller.open_document(project, record.asset));
+            }
+        }
+        Some(ProjectControllerOutcome {
+            status: "已关闭文档视图；修改保留在项目中".into(),
+            ..Default::default()
+        })
+    }
+}

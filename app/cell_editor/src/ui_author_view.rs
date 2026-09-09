@@ -1,5 +1,6 @@
 //! UI author projections. The controller exclusively owns document transactions.
 use crate::ui_author_preview::{LayoutPreview, PreviewGeneration};
+use cell_icons::{IconRef, builtin};
 use eui::layout::LayoutSupport;
 use eui::{
     DeclarativeError, EventContext, PointerEventKind, Renderer, StrokeStyle, UiEvent, UiEventKind,
@@ -168,12 +169,54 @@ impl UiAuthorViews {
             })),
         }
     }
+    pub fn canvas_widget(&self) -> eui::WidgetRef {
+        Box::new(AuthorView::new(Kind::Canvas, self.state.clone()))
+    }
+
+    pub fn rebind_sidebars(&self, scene: &mut eui::UiScene, ids: &[WidgetId]) {
+        let focused = scene.focused_widget();
+        for id in ids {
+            let focus_owner = scene
+                .with_widget_mut(*id, |widget| {
+                    let Some(view) = widget.as_any_mut().downcast_mut::<AuthorView>() else {
+                        return false;
+                    };
+                    if matches!(view.kind, Kind::Canvas) || Rc::ptr_eq(&view.state, &self.state) {
+                        return false;
+                    }
+                    let focus_owner = focused == Some(view.field_input.id());
+                    view.cancel_field();
+                    view.state.borrow_mut().view_ids.retain(|entry| entry != id);
+                    let bounds = view.bounds;
+                    let mut replacement = AuthorView::new(view.kind, self.state.clone());
+                    let generated_id = replacement.id;
+                    replacement.id = *id;
+                    replacement.bounds = bounds;
+                    {
+                        let mut state = self.state.borrow_mut();
+                        state
+                            .view_ids
+                            .retain(|entry| *entry != generated_id && entry != id);
+                        state.view_ids.push(*id);
+                        state.epoch = state.epoch.wrapping_add(1);
+                    }
+                    *view = replacement;
+                    focus_owner
+                })
+                .unwrap_or(false);
+            if focus_owner {
+                scene.request_focus(*id);
+            }
+        }
+    }
+
     pub fn register_factories(
         &self,
         registry: &mut WidgetFactoryRegistry,
     ) -> Result<(), DeclarativeError> {
         for (tag, kind) in [
             ("UiAuthorHierarchy", Kind::Hierarchy),
+            ("UiAuthorPalette", Kind::Palette),
             ("UiAuthorCanvas", Kind::Canvas),
             ("UiAuthorInspector", Kind::Inspector),
         ] {
@@ -415,6 +458,7 @@ impl UiAuthorViews {
 #[derive(Clone, Copy)]
 enum Kind {
     Hierarchy,
+    Palette,
     Canvas,
     Inspector,
 }
@@ -449,7 +493,76 @@ struct AuthorView {
     painted_epoch: u64,
     local_dirty: bool,
 }
+fn author_widget_icon(tag: &str) -> IconRef {
+    match tag {
+        "Canvas" | "CanvasPanel" => builtin::widgets::CANVAS,
+        "Frame" | "Panel" | "DockPanel" | "GridPanel" | "UniformGridPanel" => {
+            builtin::widgets::PANEL
+        }
+        "VBox" | "VerticalBox" => builtin::widgets::VBOX,
+        "HBox" | "HorizontalBox" => builtin::widgets::HBOX,
+        "Label" | "Text" => builtin::widgets::LABEL,
+        "Button" => builtin::widgets::BUTTON,
+        "TextInput" => builtin::widgets::TEXT_INPUT,
+        "Slider" => builtin::widgets::SLIDER,
+        _ => builtin::editor::NODE,
+    }
+}
+
 impl AuthorView {
+    fn hierarchy_row_icons(&self, state: &State) -> Vec<IconRef> {
+        if matches!(self.kind, Kind::Palette) {
+            return state
+                .palette
+                .iter()
+                .map(|tag| author_widget_icon(tag))
+                .collect();
+        }
+        if !matches!(self.kind, Kind::Hierarchy) {
+            return Vec::new();
+        }
+        let mut icons = self
+            .rows(state)
+            .iter()
+            .map(|(_, id)| {
+                id.and_then(|id| state.document.as_ref()?.nodes.get(&id))
+                    .map(|node| author_widget_icon(&node.tag))
+                    .unwrap_or(builtin::editor::NODE)
+            })
+            .collect::<Vec<_>>();
+        icons.extend([
+            builtin::actions::COPY,
+            builtin::navigation::UP,
+            builtin::navigation::CHEVRON_DOWN,
+        ]);
+
+        icons
+    }
+
+    fn row_icon_bounds(&self, index: usize) -> Rect {
+        let min = self.bounds.min + Vec2::new(12., 43. + index as f32 * 26. - self.scroll);
+        Rect::from_min_max(min, min + Vec2::splat(16.))
+    }
+
+    fn header_icons(&self) -> Vec<(IconRef, Rect)> {
+        let placements = match self.kind {
+            Kind::Canvas => vec![
+                (builtin::actions::SAVE, 113.),
+                (builtin::navigation::ZOOM_OUT, 177.),
+                (builtin::navigation::ZOOM_IN, 210.),
+            ],
+            Kind::Hierarchy => vec![(builtin::editor::UI_HIERARCHY, 12.)],
+            Kind::Palette => vec![(builtin::editor::NODE_ADD, 12.)],
+            Kind::Inspector => vec![(builtin::editor::PROPERTIES, 12.)],
+        };
+        placements
+            .into_iter()
+            .map(|(icon, x)| {
+                let min = self.bounds.min + Vec2::new(x, 9.);
+                (icon, Rect::from_min_max(min, min + Vec2::splat(16.)))
+            })
+            .collect()
+    }
     fn new(kind: Kind, state: Rc<RefCell<State>>) -> Self {
         let id = WidgetId::new_v4();
         state.borrow_mut().view_ids.push(id);
@@ -730,6 +843,20 @@ fn cycle_viewport(s: &mut State) {
     s.preview_pointer = None;
     s.epoch = s.epoch.wrapping_add(1);
 }
+fn palette_command(s: &State, index: usize) -> Option<UiAuthorAction> {
+    if s.read_only || s.busy {
+        return None;
+    }
+    let document = s.document.as_ref()?;
+    let parent = s.selected.unwrap_or(document.root);
+    document.nodes.get(&parent)?;
+    Some(UiAuthorAction::Create {
+        parent,
+        tag: s.palette.get(index)?.clone(),
+        revision: s.revision,
+    })
+}
+
 const AUTHOR_COMMANDS: [&str; 3] = ["复制选中节点", "上移节点", "下移节点"];
 fn hierarchy_command(s: &State, command: usize) -> Option<UiAuthorAction> {
     if s.read_only || s.busy || s.selected_nodes.len() != 1 {
@@ -1482,6 +1609,19 @@ fn edit_field(mut slot: StoredSlot, key: &str, value: &str) -> Option<StoredSlot
     Some(slot)
 }
 impl Widget for AuthorView {
+    fn collect_icon_requests(&self, collector: &mut eui::IconRequestCollector) {
+        for (icon, bounds) in self.header_icons() {
+            collector.request(&icon, bounds);
+        }
+        let state = self.state.borrow();
+        for (index, icon) in self.hierarchy_row_icons(&state).iter().enumerate() {
+            let bounds = self.row_icon_bounds(index);
+            if bounds.max.y > self.bounds.min.y + 36. && bounds.min.y < self.bounds.max.y {
+                collector.request(icon, bounds);
+            }
+        }
+    }
+
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -1529,6 +1669,11 @@ impl Widget for AuthorView {
                 "UI 层级",
                 "上下方向键选择节点；Home 和 End 选择首末节点",
             ),
+            Kind::Palette => (
+                eui::SemanticsRole::List,
+                "UI 组件库",
+                "上下方向键选择组件，Enter 添加到选中容器",
+            ),
             Kind::Inspector => (
                 eui::SemanticsRole::List,
                 "UI 属性",
@@ -1557,6 +1702,25 @@ impl Widget for AuthorView {
                         None,
                         node == s.selected,
                         eui::SemanticsRole::TreeItem,
+                    )
+                })
+                .collect(),
+            Kind::Palette => s
+                .palette
+                .iter()
+                .enumerate()
+                .map(|(index, tag)| {
+                    (
+                        format!(
+                            "palette:{:?}:{:?}:{}:{tag}",
+                            s.document.as_ref().map(|document| document.root),
+                            s.selected,
+                            s.revision
+                        ),
+                        tag.clone(),
+                        None,
+                        index == self.keyboard_row,
+                        eui::SemanticsRole::Button,
                     )
                 })
                 .collect(),
@@ -1594,6 +1758,8 @@ impl Widget for AuthorView {
                 let y = self.bounds.min.y + 42. + index as f32 * 26. - self.scroll;
                 let interactive = if matches!(self.kind, Kind::Hierarchy) {
                     index < node_rows || hierarchy_command(&s, index - node_rows).is_some()
+                } else if matches!(self.kind, Kind::Palette) {
+                    palette_command(&s, index).is_some()
                 } else {
                     !s.read_only && !s.busy && !matches!(label.as_str(), "布局工具" | "移入规则")
                 };
@@ -1655,6 +1821,14 @@ impl Widget for AuthorView {
                 } else if *action == eui::SemanticsAction::Activate {
                     let action = hierarchy_command(&s, index - rows.len())?;
                     s.actions.push(action);
+                }
+            }
+            Kind::Palette => {
+                self.keyboard_row = index;
+                self.keyboard_revision = Some(s.revision);
+                if *action == eui::SemanticsAction::Activate {
+                    let command = palette_command(&s, index)?;
+                    s.actions.push(command);
                 }
             }
             Kind::Inspector if !s.read_only && !s.busy => self.activate_field(&mut s, index),
@@ -1727,13 +1901,7 @@ impl Widget for AuthorView {
         r.draw_rect(self.bounds, Some(Color32::from_rgb(28, 30, 35)), None);
         r.push_clip(self.bounds);
         if matches!(self.kind, Kind::Canvas) {
-            for (x, label) in [
-                (12., "设计"),
-                (58., "预览"),
-                (113., "保存"),
-                (178., "−"),
-                (211., "+"),
-            ] {
+            for (x, label) in [(12., "设计"), (58., "预览"), (134., "保存")] {
                 r.draw_text(
                     self.bounds.min + Vec2::new(x, 9.),
                     label,
@@ -1774,6 +1942,8 @@ impl Widget for AuthorView {
         } else {
             let title = if matches!(self.kind, Kind::Hierarchy) {
                 "层级 · UI"
+            } else if matches!(self.kind, Kind::Palette) {
+                "组件库 · UI"
             } else {
                 "属性 · 布局"
             };
@@ -1785,13 +1955,17 @@ impl Widget for AuthorView {
                 title.into()
             };
             r.draw_text(
-                self.bounds.min + Vec2::new(12., 9.),
+                self.bounds.min + Vec2::new(34., 9.),
                 &title,
                 Color32::from_rgb(225, 228, 235),
                 13.,
                 None,
             );
         }
+        for (icon, bounds) in self.header_icons() {
+            r.draw_icon(&icon, bounds, Color32::from_rgb(187, 194, 206));
+        }
+        let row_icons = self.hierarchy_row_icons(&s);
         let draw_row = |r: &mut Renderer, index: usize, label: &str, selected: bool| {
             let y = self.bounds.min.y + 42. + index as f32 * 26. - self.scroll;
             let top = (y - 3.).max(self.bounds.min.y + 36.);
@@ -1813,8 +1987,19 @@ impl Widget for AuthorView {
                     None,
                 );
             }
+            let icon = row_icons.get(index);
+            if let Some(icon) = icon {
+                r.draw_icon(
+                    icon,
+                    self.row_icon_bounds(index),
+                    Color32::from_rgb(187, 194, 206),
+                );
+            }
             r.draw_text(
-                Vec2::new(self.bounds.min.x + 12., y),
+                Vec2::new(
+                    self.bounds.min.x + if icon.is_some() { 34. } else { 12. },
+                    y,
+                ),
                 &label.replace(['\n', '\r'], " "),
                 Color32::from_rgb(187, 194, 206),
                 12.,
@@ -1842,9 +2027,10 @@ impl Widget for AuthorView {
                     };
                     draw_row(r, n + index, &label, self.keyboard_row == n + index);
                 }
-                draw_row(r, n + 3, "组件库 · 点击添加到选中容器", false);
+            }
+            Kind::Palette => {
                 for (i, tag) in s.palette.iter().enumerate() {
-                    draw_row(r, n + 4 + i, &format!("＋ {tag}"), false);
+                    draw_row(r, i, tag, self.keyboard_row == i);
                 }
             }
             Kind::Inspector => {
@@ -2144,6 +2330,7 @@ impl AuthorView {
             if self.field.is_none() && !matches!(self.kind, Kind::Canvas) {
                 let count = match self.kind {
                     Kind::Hierarchy => self.rows(&s).len() + 3,
+                    Kind::Palette => s.palette.len(),
                     _ => inspector_fields(&s).len(),
                 };
                 let current = if matches!(self.kind, Kind::Hierarchy)
@@ -2183,6 +2370,16 @@ impl AuthorView {
                         if let Some(action) = hierarchy_command(&s, index) {
                             s.actions.push(action);
                         }
+                    }
+                    ctx.stop_propagation();
+                    return;
+                }
+                if k.key == UiKey::Enter
+                    && matches!(self.kind, Kind::Palette)
+                    && self.keyboard_revision == Some(s.revision)
+                {
+                    if let Some(action) = palette_command(&s, self.keyboard_row) {
+                        s.actions.push(action);
                     }
                     ctx.stop_propagation();
                     return;
@@ -2311,19 +2508,16 @@ impl AuthorView {
                                 if let Some(action) = hierarchy_command(&s, index - rows.len()) {
                                     s.actions.push(action);
                                 }
-                            } else if index > rows.len() + 3 {
-                                if let (Some(tag), Some(parent)) = (
-                                    s.palette.get(index - rows.len() - 4).cloned(),
-                                    s.selected.or_else(|| s.document.as_ref().map(|d| d.root)),
-                                ) {
-                                    let revision = s.revision;
-                                    s.actions.push(UiAuthorAction::Create {
-                                        parent,
-                                        tag,
-                                        revision,
-                                    });
-                                }
                             }
+                        }
+                    }
+                }
+                Kind::Palette => {
+                    if row >= 0 {
+                        self.keyboard_row = row as usize;
+                        self.keyboard_revision = Some(s.revision);
+                        if let Some(action) = palette_command(&s, row as usize) {
+                            s.actions.push(action);
                         }
                     }
                 }
@@ -3490,6 +3684,65 @@ mod tests {
         assert_eq!(views.state.borrow().viewport, Vec2::new(1024., 768.));
     }
     #[test]
+    fn palette_is_a_separate_accessible_view_and_rebind_discards_old_input() {
+        let (views, _, _) = canvas_fixture();
+        let palette = AuthorView::new(Kind::Palette, views.state.clone());
+        let hierarchy = AuthorView::new(Kind::Hierarchy, views.state.clone());
+        assert_eq!(
+            palette.semantics_children().len(),
+            views.state.borrow().palette.len()
+        );
+        assert_eq!(
+            hierarchy.semantics_children().len(),
+            hierarchy.rows(&views.state.borrow()).len() + 3
+        );
+        let mut inspector = AuthorView::new(Kind::Inspector, views.state.clone());
+        let id = inspector.id;
+        let old_input = inspector.field_input.id();
+        inspector.field = Some("old draft".into());
+        inspector.keyboard_revision = Some(views.state.borrow().revision);
+        let mut scene = eui::UiScene::new(inspector);
+        let (next, _, _) = canvas_fixture();
+        let old_palette_target = palette.semantics_children()[0].id;
+        let mut next_palette = AuthorView::new(Kind::Palette, next.state.clone());
+        next_palette.id = palette.id;
+        assert!(
+            next_palette
+                .perform_semantics_action(old_palette_target, &eui::SemanticsAction::Activate)
+                .is_none()
+        );
+        next.rebind_sidebars(&mut scene, &[id]);
+        scene
+            .with_widget(id, |widget| {
+                let view = widget.as_any().downcast_ref::<AuthorView>().unwrap();
+                assert!(Rc::ptr_eq(&view.state, &next.state));
+                assert!(view.field.is_none());
+                assert!(view.keyboard_revision.is_none());
+                assert_ne!(view.field_input.id(), old_input);
+            })
+            .unwrap();
+        assert!(!views.state.borrow().view_ids.contains(&id));
+        assert_eq!(
+            next.state
+                .borrow()
+                .view_ids
+                .iter()
+                .filter(|candidate| **candidate == id)
+                .count(),
+            1
+        );
+        let canvas = next.canvas_widget();
+        assert!(matches!(
+            canvas.as_any().downcast_ref::<AuthorView>().unwrap().kind,
+            Kind::Canvas
+        ));
+        assert!(Rc::ptr_eq(
+            &canvas.as_any().downcast_ref::<AuthorView>().unwrap().state,
+            &next.state
+        ));
+    }
+
+    #[test]
     fn palette_uses_author_registry_and_defaults_to_root() {
         let (views, _, _) = canvas_fixture();
         let root = views.state.borrow().document.as_ref().unwrap().root;
@@ -3497,11 +3750,11 @@ mod tests {
             views.state.borrow().palette,
             ui_editor::layout_document::author_widget_tags(&WidgetFactoryRegistry::new())
         );
-        let mut scene = eui::UiScene::new(AuthorView::new(Kind::Hierarchy, views.state.clone()));
-        // Two nodes, three author commands, one palette heading, then first registry component.
+        let mut scene = eui::UiScene::new(AuthorView::new(Kind::Palette, views.state.clone()));
+        // Independent Palette starts with its first registry component.
         scene.update(
             Vec2::new(260., 500.),
-            pointer(Vec2::new(20., 42. + 6. * 26. + 5.), true, false),
+            pointer(Vec2::new(20., 42. + 5.), true, false),
         );
         assert!(
             matches!(views.drain_actions().as_slice(),[UiAuthorAction::Create{parent,..}] if *parent==root)

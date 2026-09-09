@@ -2,8 +2,11 @@
 use crate::{IconError, IconPack, IconRef};
 pub mod actions {
     use super::IconRef;
+    pub const ADD: IconRef = IconRef::from_static("cell/actions/add");
+    pub const CLOSE: IconRef = IconRef::from_static("cell/actions/close");
     pub const COMPILE: IconRef = IconRef::from_static("cell/actions/compile");
     pub const COPY: IconRef = IconRef::from_static("cell/actions/copy");
+    pub const CUT: IconRef = IconRef::from_static("cell/actions/cut");
     pub const FILE_NEW: IconRef = IconRef::from_static("cell/actions/file-new");
     pub const HIDDEN: IconRef = IconRef::from_static("cell/actions/hidden");
     pub const LOCK: IconRef = IconRef::from_static("cell/actions/lock");
@@ -22,29 +25,60 @@ pub mod actions {
 pub mod editor {
     use super::IconRef;
     pub const AUTO_LAYOUT: IconRef = IconRef::from_static("cell/editor/auto-layout");
+    pub const AXIS: IconRef = IconRef::from_static("cell/editor/axis");
+    pub const BINDING_LINK: IconRef = IconRef::from_static("cell/editor/binding-link");
+    pub const BLUEPRINT_HIERARCHY: IconRef =
+        IconRef::from_static("cell/editor/blueprint-hierarchy");
+    pub const BOOLEAN: IconRef = IconRef::from_static("cell/editor/boolean");
+    pub const BRANCH: IconRef = IconRef::from_static("cell/editor/branch");
+    pub const DELAY: IconRef = IconRef::from_static("cell/editor/delay");
+    pub const DESKTOP: IconRef = IconRef::from_static("cell/editor/desktop");
     pub const DETAILS: IconRef = IconRef::from_static("cell/editor/details");
+    pub const EVENT: IconRef = IconRef::from_static("cell/editor/event");
+    pub const FUNCTION: IconRef = IconRef::from_static("cell/editor/function");
     pub const HIERARCHY: IconRef = IconRef::from_static("cell/editor/hierarchy");
+    pub const MOVE: IconRef = IconRef::from_static("cell/editor/move");
     pub const NODE: IconRef = IconRef::from_static("cell/editor/node");
     pub const NODE_ADD: IconRef = IconRef::from_static("cell/editor/node-add");
+    pub const PAN: IconRef = IconRef::from_static("cell/editor/pan");
     pub const PIN_CONNECT: IconRef = IconRef::from_static("cell/editor/pin-connect");
     pub const PIN_DISCONNECT: IconRef = IconRef::from_static("cell/editor/pin-disconnect");
+    pub const PREVIEW: IconRef = IconRef::from_static("cell/editor/preview");
     pub const PROPERTIES: IconRef = IconRef::from_static("cell/editor/properties");
+    pub const ROTATE: IconRef = IconRef::from_static("cell/editor/rotate");
+    pub const SCALE: IconRef = IconRef::from_static("cell/editor/scale");
+    pub const SCENE_HIERARCHY: IconRef = IconRef::from_static("cell/editor/scene-hierarchy");
+    pub const SELECT: IconRef = IconRef::from_static("cell/editor/select");
     pub const SETTINGS: IconRef = IconRef::from_static("cell/editor/settings");
+    pub const SNAP: IconRef = IconRef::from_static("cell/editor/snap");
+    pub const TRANSFORM: IconRef = IconRef::from_static("cell/editor/transform");
+    pub const UI_HIERARCHY: IconRef = IconRef::from_static("cell/editor/ui-hierarchy");
+    pub const WIREFRAME: IconRef = IconRef::from_static("cell/editor/wireframe");
 }
 pub mod navigation {
     use super::IconRef;
     pub const BACK: IconRef = IconRef::from_static("cell/navigation/back");
+    pub const CHEVRON: IconRef = IconRef::from_static("cell/navigation/chevron");
+    pub const CHEVRON_DOWN: IconRef = IconRef::from_static("cell/navigation/chevron-down");
     pub const FIT_VIEW: IconRef = IconRef::from_static("cell/navigation/fit-view");
     pub const FOLDER: IconRef = IconRef::from_static("cell/navigation/folder");
     pub const FOLDER_OPEN: IconRef = IconRef::from_static("cell/navigation/folder-open");
     pub const FORWARD: IconRef = IconRef::from_static("cell/navigation/forward");
     pub const FULLSCREEN: IconRef = IconRef::from_static("cell/navigation/fullscreen");
     pub const LAYOUT_GRID: IconRef = IconRef::from_static("cell/navigation/layout-grid");
+    pub const LIST_VIEW: IconRef = IconRef::from_static("cell/navigation/list-view");
+    pub const MORE: IconRef = IconRef::from_static("cell/navigation/more");
     pub const PANEL_BOTTOM: IconRef = IconRef::from_static("cell/navigation/panel-bottom");
+    pub const PANEL_BOTTOM_CLOSED: IconRef =
+        IconRef::from_static("cell/navigation/panel-bottom-closed");
     pub const REFRESH: IconRef = IconRef::from_static("cell/navigation/refresh");
     pub const SEARCH: IconRef = IconRef::from_static("cell/navigation/search");
     pub const SIDEBAR_LEFT: IconRef = IconRef::from_static("cell/navigation/sidebar-left");
+    pub const SIDEBAR_LEFT_CLOSED: IconRef =
+        IconRef::from_static("cell/navigation/sidebar-left-closed");
     pub const SIDEBAR_RIGHT: IconRef = IconRef::from_static("cell/navigation/sidebar-right");
+    pub const SIDEBAR_RIGHT_CLOSED: IconRef =
+        IconRef::from_static("cell/navigation/sidebar-right-closed");
     pub const UP: IconRef = IconRef::from_static("cell/navigation/up");
     pub const USER: IconRef = IconRef::from_static("cell/navigation/user");
     pub const ZOOM_IN: IconRef = IconRef::from_static("cell/navigation/zoom-in");
@@ -52,30 +86,56 @@ pub mod navigation {
 }
 pub mod resources {
     use super::IconRef;
+    pub const ANIMATION: IconRef = IconRef::from_static("cell/resources/animation");
     pub const BLUEPRINT_SCENE: IconRef = IconRef::from_static("cell/resources/blueprint-scene");
+    pub const CAMERA: IconRef = IconRef::from_static("cell/resources/camera");
+    pub const COMPONENT: IconRef = IconRef::from_static("cell/resources/component");
+    pub const LIGHT: IconRef = IconRef::from_static("cell/resources/light");
+    pub const MATERIAL: IconRef = IconRef::from_static("cell/resources/material");
+    pub const MODEL: IconRef = IconRef::from_static("cell/resources/model");
+    pub const PREFAB: IconRef = IconRef::from_static("cell/resources/prefab");
     pub const PROJECT_IDENTITY_THUMBNAIL: IconRef =
         IconRef::from_static("cell/resources/project-identity-thumbnail");
     pub const SCENE_3D: IconRef = IconRef::from_static("cell/resources/scene-3d");
+    pub const TEXTURE: IconRef = IconRef::from_static("cell/resources/texture");
     pub const UI_SCENE: IconRef = IconRef::from_static("cell/resources/ui-scene");
 }
 pub mod status {
     use super::IconRef;
     pub const BREAKPOINT: IconRef = IconRef::from_static("cell/status/breakpoint");
     pub const BUG: IconRef = IconRef::from_static("cell/status/bug");
+    pub const CHECK: IconRef = IconRef::from_static("cell/status/check");
     pub const ERROR: IconRef = IconRef::from_static("cell/status/error");
     pub const INFO: IconRef = IconRef::from_static("cell/status/info");
     pub const SUCCESS: IconRef = IconRef::from_static("cell/status/success");
     pub const WARNING: IconRef = IconRef::from_static("cell/status/warning");
 }
+pub mod widgets {
+    use super::IconRef;
+    pub const BUTTON: IconRef = IconRef::from_static("cell/widgets/button");
+    pub const CANVAS: IconRef = IconRef::from_static("cell/widgets/canvas");
+    pub const HBOX: IconRef = IconRef::from_static("cell/widgets/hbox");
+    pub const LABEL: IconRef = IconRef::from_static("cell/widgets/label");
+    pub const PANEL: IconRef = IconRef::from_static("cell/widgets/panel");
+    pub const SLIDER: IconRef = IconRef::from_static("cell/widgets/slider");
+    pub const TEXT_INPUT: IconRef = IconRef::from_static("cell/widgets/text-input");
+    pub const VBOX: IconRef = IconRef::from_static("cell/widgets/vbox");
+}
 pub fn pack() -> Result<IconPack, IconError> {
     IconPack::from_manifest(include_str!("../packs/cell/manifest.json"), |path| {
         let bytes: &[u8] = match path {
+            // sha256: 6a735bfe2ce6736d23c19daa73cccfab8e49f328041de54266e8362c8ca5b92c
+            "assets/actions/add.svg" => include_bytes!("../packs/cell/assets/actions/add.svg"),
+            // sha256: cdba6d8cab170e511a1e9bbc403a9a2c7f0c0328cba74461ab296f750400032c
+            "assets/actions/close.svg" => include_bytes!("../packs/cell/assets/actions/close.svg"),
             // sha256: b23e8ad67a531affe9f354dd7f6e6eb739ca38107451f6881d57081890731d26
             "assets/actions/compile.svg" => {
                 include_bytes!("../packs/cell/assets/actions/compile.svg")
             }
             // sha256: 071a708a3ec7f23d0aee66ace6558dace52bf3f6f8fa152312578738a8e17779
             "assets/actions/copy.svg" => include_bytes!("../packs/cell/assets/actions/copy.svg"),
+            // sha256: 31e90837cea7b9fb0fb236370ba80b829d3797aea8d8240da717187da526d2ad
+            "assets/actions/cut.svg" => include_bytes!("../packs/cell/assets/actions/cut.svg"),
             // sha256: f7a5773cbab9b1dc9c79bf3c5335274522cfd37f5ab91be0ae986b7335011570
             "assets/actions/file-new.svg" => {
                 include_bytes!("../packs/cell/assets/actions/file-new.svg")
@@ -110,6 +170,30 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/actions/unlock.svg" => {
                 include_bytes!("../packs/cell/assets/actions/unlock.svg")
             }
+            // sha256: 2d00b9ab6dda2bdd9d262f8d9a48a324a70f43c8b4710915f1d06bd1fcae1a7d
+            "assets/actions/variants/16/add.svg" => {
+                include_bytes!("../packs/cell/assets/actions/variants/16/add.svg")
+            }
+            // sha256: 95ea3106b2bea62f47ea9f78c9ee1a34b315abd7ab18c2dac18c6c810b87007a
+            "assets/actions/variants/16/close.svg" => {
+                include_bytes!("../packs/cell/assets/actions/variants/16/close.svg")
+            }
+            // sha256: 047c5198927113cb672188ac93500f9fc767aa9b5eaf9e02f6fdc74bfd964876
+            "assets/actions/variants/16/cut.svg" => {
+                include_bytes!("../packs/cell/assets/actions/variants/16/cut.svg")
+            }
+            // sha256: 916150f64743a3983712d1ebaa8f888ec1bbef383b5848d170ffb6fc35e01940
+            "assets/actions/variants/20/add.svg" => {
+                include_bytes!("../packs/cell/assets/actions/variants/20/add.svg")
+            }
+            // sha256: 73079a7d2017d84244fa2f28ca4e8c170a611e84ce0d9b86db5f20a5baf2d2b7
+            "assets/actions/variants/20/close.svg" => {
+                include_bytes!("../packs/cell/assets/actions/variants/20/close.svg")
+            }
+            // sha256: 26f6caeb63362f7320b1ed88cbdf7c8d2a264a6b2c1922ad8053d263b44a9b26
+            "assets/actions/variants/20/cut.svg" => {
+                include_bytes!("../packs/cell/assets/actions/variants/20/cut.svg")
+            }
             // sha256: 239e813e1744bea82e1fcaf9f5baec17d174decabaee717ef1e099f6c4d47983
             "assets/actions/visibility.svg" => {
                 include_bytes!("../packs/cell/assets/actions/visibility.svg")
@@ -118,20 +202,52 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/editor/auto-layout.svg" => {
                 include_bytes!("../packs/cell/assets/editor/auto-layout.svg")
             }
+            // sha256: 5359a265549e165988fff826ba510e65253559b8719da0eb6453d693a025882e
+            "assets/editor/axis.svg" => include_bytes!("../packs/cell/assets/editor/axis.svg"),
+            // sha256: 86b54fe2d8bdb0e5d9fd2994ba58dd391a211cf33010f4700c14887a80210b9b
+            "assets/editor/binding-link.svg" => {
+                include_bytes!("../packs/cell/assets/editor/binding-link.svg")
+            }
+            // sha256: 3d811e8397c6ade86e90013625b7d5db1f0c1f95d63033a92448daf1c2b7c3e5
+            "assets/editor/blueprint-hierarchy.svg" => {
+                include_bytes!("../packs/cell/assets/editor/blueprint-hierarchy.svg")
+            }
+            // sha256: ae30e4ac2f2947913f29293619c749af88f7cc8e2047e7e8504cc6d1de569280
+            "assets/editor/boolean.svg" => {
+                include_bytes!("../packs/cell/assets/editor/boolean.svg")
+            }
+            // sha256: 35ad85b294a60c5ba68bc31ccee597074540691ea6cfae80ebfe392a1454464f
+            "assets/editor/branch.svg" => include_bytes!("../packs/cell/assets/editor/branch.svg"),
+            // sha256: a56b8aa459ac67e133678593fc715d3a9e437fea2a825cd5df29c3af389b3033
+            "assets/editor/delay.svg" => include_bytes!("../packs/cell/assets/editor/delay.svg"),
+            // sha256: 211351ec4b8bc27adf8a3e92b0aacfa5b803937a566bf771235c1ca8ac18be55
+            "assets/editor/desktop.svg" => {
+                include_bytes!("../packs/cell/assets/editor/desktop.svg")
+            }
             // sha256: a600087fa5a277267baaeb0a8e86cce2b6823336ec8824c6d81d0d017be0751f
             "assets/editor/details.svg" => {
                 include_bytes!("../packs/cell/assets/editor/details.svg")
+            }
+            // sha256: 16138775a01490c80b46fa26f66db058b8179eac9798b2ada01c3b687d464c86
+            "assets/editor/event.svg" => include_bytes!("../packs/cell/assets/editor/event.svg"),
+            // sha256: 2a5237709f41ed647b94a5753c87c524ace873d20b6158f0b9dbebee1a98b1a8
+            "assets/editor/function.svg" => {
+                include_bytes!("../packs/cell/assets/editor/function.svg")
             }
             // sha256: 590bbe514ebf735e214cff3de95e335f2412cbbd0df9915ab04b1023bc5c726e
             "assets/editor/hierarchy.svg" => {
                 include_bytes!("../packs/cell/assets/editor/hierarchy.svg")
             }
+            // sha256: ba8de30dadcc8bab9acc33138cbdf96191187b817d84baa82a647ff565936cbe
+            "assets/editor/move.svg" => include_bytes!("../packs/cell/assets/editor/move.svg"),
             // sha256: 43733825b658b54f11b75045414447cbd5bd6abdcf9733afb42a1cd6128f1acc
             "assets/editor/node-add.svg" => {
                 include_bytes!("../packs/cell/assets/editor/node-add.svg")
             }
             // sha256: a79458e6d4715ffe8ecddef9d140a67c9b3a72cf304c11622126c7fe2b67e42a
             "assets/editor/node.svg" => include_bytes!("../packs/cell/assets/editor/node.svg"),
+            // sha256: df006d08a11fb7fcb767bebb044c460dce158b3020ed7ad869c52e042551505c
+            "assets/editor/pan.svg" => include_bytes!("../packs/cell/assets/editor/pan.svg"),
             // sha256: 92d46ea93640f9b805e957c60b3364df6d7deb5d13383482f96e91e7d9d5acf1
             "assets/editor/pin-connect.svg" => {
                 include_bytes!("../packs/cell/assets/editor/pin-connect.svg")
@@ -140,17 +256,213 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/editor/pin-disconnect.svg" => {
                 include_bytes!("../packs/cell/assets/editor/pin-disconnect.svg")
             }
+            // sha256: 4508422fd652016445f7d7a9c8f3221a7c3ce0f09b6415e76cf9f56d34449ccf
+            "assets/editor/preview.svg" => {
+                include_bytes!("../packs/cell/assets/editor/preview.svg")
+            }
             // sha256: ed4a57829a88757a001654fe235d27c5d45c2a32b6239b2b81e481b78eededc8
             "assets/editor/properties.svg" => {
                 include_bytes!("../packs/cell/assets/editor/properties.svg")
             }
+            // sha256: a98bba76679b5232166b0fcc701cb3c37a305697d2b0ad48c1b8d0f9c051a1b1
+            "assets/editor/rotate.svg" => include_bytes!("../packs/cell/assets/editor/rotate.svg"),
+            // sha256: 8230d24272db7f1fcbeebb3a215462febf8820be58d9383440a04e84f227cbf3
+            "assets/editor/scale.svg" => include_bytes!("../packs/cell/assets/editor/scale.svg"),
+            // sha256: 300cebf7bdf52500c81d6cc40ff7fe5e4cc635ca4735bc84d7299bda3c8d901a
+            "assets/editor/scene-hierarchy.svg" => {
+                include_bytes!("../packs/cell/assets/editor/scene-hierarchy.svg")
+            }
+            // sha256: d698a00b20651c48c17c1c5b2b05aaf92a637d4e74efe60f348487b8adbbbd45
+            "assets/editor/select.svg" => include_bytes!("../packs/cell/assets/editor/select.svg"),
             // sha256: 6516658c046bcad14e7c1d3fdbcb19297c2763e29280d31861887b39838ea7ec
             "assets/editor/settings.svg" => {
                 include_bytes!("../packs/cell/assets/editor/settings.svg")
             }
+            // sha256: c7b43c7d03eaf30e1e04f4d17057a881276f1ae2d8fd265dc7f6fe6af271645e
+            "assets/editor/snap.svg" => include_bytes!("../packs/cell/assets/editor/snap.svg"),
+            // sha256: 0fb50cdf20c38c2568e677cbb03e6e0df1ea48675b442bf336172255fdf75cc7
+            "assets/editor/transform.svg" => {
+                include_bytes!("../packs/cell/assets/editor/transform.svg")
+            }
+            // sha256: caf0a1ecc423945257909e29db2bcc533322c26b9336ae7b887fd93d226e5f1c
+            "assets/editor/ui-hierarchy.svg" => {
+                include_bytes!("../packs/cell/assets/editor/ui-hierarchy.svg")
+            }
+            // sha256: 5ee12e1e66bd92cf97a40ad568705c86cc4dc639b404021fb5846d3f53e3ff75
+            "assets/editor/variants/16/axis.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/axis.svg")
+            }
+            // sha256: 611960fcc6df2cf52f1942715d1a0a0f04fe21d24972c23083b2888a77b9c5ae
+            "assets/editor/variants/16/binding-link.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/binding-link.svg")
+            }
+            // sha256: d158fb3cf82fe73feb0cc87d2d9bc4ef71264093338d3e53c664b662a93f9d8d
+            "assets/editor/variants/16/blueprint-hierarchy.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/blueprint-hierarchy.svg")
+            }
+            // sha256: 855c851c107716befee2e036b8d9afa6f5935202b2f9192a14dc11ec0714805f
+            "assets/editor/variants/16/boolean.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/boolean.svg")
+            }
+            // sha256: 706648e26013de7fb389a42f73d32981f4d017c72ddeb8cf9989870cff65035a
+            "assets/editor/variants/16/branch.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/branch.svg")
+            }
+            // sha256: 1aee076925a3018c528423eb83761e0681c5ec9754a43f8ed6c7f092f904adb6
+            "assets/editor/variants/16/delay.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/delay.svg")
+            }
+            // sha256: 1b4a9f658f03c47beb0308b7b7bab26ddc75dce101f3b84447c98d6544bd65f1
+            "assets/editor/variants/16/desktop.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/desktop.svg")
+            }
+            // sha256: 1488b85348af8e1f9a0dcd34dcdede59be18bc366fdc33c6cab5c2b1545ba713
+            "assets/editor/variants/16/event.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/event.svg")
+            }
+            // sha256: ca9c18efd2930bfe5ce453cab32de4eb86295cc5bfcb8a5cc3605a8cf055ba62
+            "assets/editor/variants/16/function.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/function.svg")
+            }
+            // sha256: 717a00a682ac8c572d5fa78072a61cfa43bf0ba0ec9bcef312afc007533f17a3
+            "assets/editor/variants/16/move.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/move.svg")
+            }
+            // sha256: bc9e96f33ddbc4827fa022864ae3c346276bc8453d6a90b2af42f5d794f88ef2
+            "assets/editor/variants/16/pan.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/pan.svg")
+            }
+            // sha256: 09882f45e6cca8ced7ad5bb08ed30e60fc716b47c664b00d9dcd630c828487fe
+            "assets/editor/variants/16/preview.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/preview.svg")
+            }
+            // sha256: b21a4bebdc00b929ccc9c53a12e7fe960548211c3fe49bfd6e90419e573b5aa3
+            "assets/editor/variants/16/rotate.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/rotate.svg")
+            }
+            // sha256: 4780159f689401934096ab28943faaf842233063463e868c8a2822e3543e86fd
+            "assets/editor/variants/16/scale.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/scale.svg")
+            }
+            // sha256: 70d0ba8d10f0cad55f542d2fcc16083cb240ed38013e8fc226bf004cf84a0cf7
+            "assets/editor/variants/16/scene-hierarchy.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/scene-hierarchy.svg")
+            }
+            // sha256: 448c9117eb7040ca5cb83e44c3ef5c297044a1a9e7c1d78225922b79b86785d9
+            "assets/editor/variants/16/select.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/select.svg")
+            }
+            // sha256: 75b74a2b171fee655b2f85fb9b915f382a86a05bad6ece2c554f474f8a09edb9
+            "assets/editor/variants/16/snap.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/snap.svg")
+            }
+            // sha256: 2c5ef123b5abe8b91c8c64f2ee3c1732310f503dcff9fbb6fa79b3a018435f5a
+            "assets/editor/variants/16/transform.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/transform.svg")
+            }
+            // sha256: 2967c876e04520d99fcb714ebfb1ec3c74222ee78c7b7721fb6f90329edde8e4
+            "assets/editor/variants/16/ui-hierarchy.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/ui-hierarchy.svg")
+            }
+            // sha256: 17a84764c791316a28a7b27fe749653c0506ac0ad1abeaf2c742f0de39786ca2
+            "assets/editor/variants/16/wireframe.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/16/wireframe.svg")
+            }
+            // sha256: 57c8065904d648511e84112102ebab3eb1af9fecb62cb9ecf81ae9770ab6e74d
+            "assets/editor/variants/20/axis.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/20/axis.svg")
+            }
+            // sha256: 4b49ca31abd56201956ce5b1bfd04878fc8257b76635a505456640ff798762a9
+            "assets/editor/variants/20/binding-link.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/20/binding-link.svg")
+            }
+            // sha256: e3ed45372683100c079bf5730cda98a172e34bb4d34560846b1ebd4ab16d24bc
+            "assets/editor/variants/20/blueprint-hierarchy.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/20/blueprint-hierarchy.svg")
+            }
+            // sha256: ef778839a1562697411a806e02c5103ee753ff8f69f17441da6136018736f556
+            "assets/editor/variants/20/boolean.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/20/boolean.svg")
+            }
+            // sha256: 0c550e261247b974ab6a1b488b68d861ee1919d69ed0c81d43bcb420e8d47b9d
+            "assets/editor/variants/20/branch.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/20/branch.svg")
+            }
+            // sha256: 48ad4e6e58ef517a9ebcc8de4bc7a5d56c3ba22d4477a46ceb4d9b98ba84a396
+            "assets/editor/variants/20/delay.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/20/delay.svg")
+            }
+            // sha256: 19b970fd661f5bd1d078f2ca0a4605c1556881706340d91496c111b300297a6d
+            "assets/editor/variants/20/desktop.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/20/desktop.svg")
+            }
+            // sha256: 9a4dc0f011e67dadff7aaf9d62d515af8832993ab08fcf6531306661f5fc8738
+            "assets/editor/variants/20/event.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/20/event.svg")
+            }
+            // sha256: 6b95fbaf890b8c7d9066815f57e01b4ab3b4cd38848a4c397fb3e4b750a612ed
+            "assets/editor/variants/20/function.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/20/function.svg")
+            }
+            // sha256: 841cca96d5f864a09ea8f6647fb01ebf2d095d04980a7faefc89e765b60ff28e
+            "assets/editor/variants/20/move.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/20/move.svg")
+            }
+            // sha256: fa9487f93dc9cbc2fd08d475e434bf6571ff03fd96674b7da5e313a47572e344
+            "assets/editor/variants/20/pan.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/20/pan.svg")
+            }
+            // sha256: 0eb17b562f4c7afb5eccd105e7d40b32f802ff9d0edd86bda6f255a343535751
+            "assets/editor/variants/20/preview.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/20/preview.svg")
+            }
+            // sha256: 4b53e303c28c067c082bfd3e8932a0b43ae59e1a560bf59adfa1d2012beca550
+            "assets/editor/variants/20/rotate.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/20/rotate.svg")
+            }
+            // sha256: b591529e15ce6525d18caf93b166c5480c394a4035b32ad58587b05dc65fc15f
+            "assets/editor/variants/20/scale.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/20/scale.svg")
+            }
+            // sha256: ceb377067119b6d4f3b3125c50999068f0899987ec33024ad1baf01f64e56db7
+            "assets/editor/variants/20/scene-hierarchy.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/20/scene-hierarchy.svg")
+            }
+            // sha256: 7c080a03b1a166572497482038339f83fcca3b6a9f1f70e79dbef01a99f5af0b
+            "assets/editor/variants/20/select.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/20/select.svg")
+            }
+            // sha256: 966f0b1c321e2bce5bf186d5b6c095425669cbfc2a0d4303381d533c98e2f2a4
+            "assets/editor/variants/20/snap.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/20/snap.svg")
+            }
+            // sha256: 21e2219084d5bd35af584ddf1bc46b9d425822d7a2e793c9f79f9cda9491ef53
+            "assets/editor/variants/20/transform.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/20/transform.svg")
+            }
+            // sha256: ee044ba110efc0fbc6c03bf6035d9cdc57b21f05c0fbbc77f7fb9c877ad322c3
+            "assets/editor/variants/20/ui-hierarchy.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/20/ui-hierarchy.svg")
+            }
+            // sha256: 41d5a446e4f3f2a60b979b14d893a1ab78f6ea34c5c2c59ecd1c850d47946f72
+            "assets/editor/variants/20/wireframe.svg" => {
+                include_bytes!("../packs/cell/assets/editor/variants/20/wireframe.svg")
+            }
+            // sha256: 8d5ef949b9052e857ca9df85b986b5103dce45ccf650035c78c25305a9622726
+            "assets/editor/wireframe.svg" => {
+                include_bytes!("../packs/cell/assets/editor/wireframe.svg")
+            }
             // sha256: 0ae7e25c6dd950fb903ab6b7b48a43274ce5fd42f8f134bcf18a86ce84b3b307
             "assets/navigation/back.svg" => {
                 include_bytes!("../packs/cell/assets/navigation/back.svg")
+            }
+            // sha256: 0acd9e6fe3030d0715775d671903cef837a0736b17c89548e8811db78d676e1d
+            "assets/navigation/chevron-down.svg" => {
+                include_bytes!("../packs/cell/assets/navigation/chevron-down.svg")
+            }
+            // sha256: 944bfdf5a3e5b779a3896366e7f75ac332c0ffcc8e720ceaa4a5f63762446ffa
+            "assets/navigation/chevron.svg" => {
+                include_bytes!("../packs/cell/assets/navigation/chevron.svg")
             }
             // sha256: 0c84de5208838bef3c679af25e31c3a68a69b79b757a65c0b3df48bbbc7ddde2
             "assets/navigation/fit-view.svg" => {
@@ -208,6 +520,18 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/navigation/layout-grid.svg" => {
                 include_bytes!("../packs/cell/assets/navigation/layout-grid.svg")
             }
+            // sha256: 15a40e2332b3772f9d2cd03021400177f88be4a17b0cd857ad3b3991f41d0091
+            "assets/navigation/list-view.svg" => {
+                include_bytes!("../packs/cell/assets/navigation/list-view.svg")
+            }
+            // sha256: 9a124c600a67570b03ff3341998f3acef26b89c4ed710155c153e1e43676de83
+            "assets/navigation/more.svg" => {
+                include_bytes!("../packs/cell/assets/navigation/more.svg")
+            }
+            // sha256: 251481e699732ecb6f96c5a6c7c24396c1bf73b59f4cba9bc5cf0b078e24202c
+            "assets/navigation/panel-bottom-closed.svg" => {
+                include_bytes!("../packs/cell/assets/navigation/panel-bottom-closed.svg")
+            }
             // sha256: 2b0f60ec695d94fe7f40d1156d0268a301e02559d3360349993ab64193e842f1
             "assets/navigation/panel-bottom.svg" => {
                 include_bytes!("../packs/cell/assets/navigation/panel-bottom.svg")
@@ -220,9 +544,17 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/navigation/search.svg" => {
                 include_bytes!("../packs/cell/assets/navigation/search.svg")
             }
+            // sha256: 35d097da3bbf779b31f6279fd528e8964bbb6808ea7e8db6f2a8ca998cfaede0
+            "assets/navigation/sidebar-left-closed.svg" => {
+                include_bytes!("../packs/cell/assets/navigation/sidebar-left-closed.svg")
+            }
             // sha256: 8a71b698b1439d354b3a412a7c2819f6a9ad9194d00daf294ee733258e93e040
             "assets/navigation/sidebar-left.svg" => {
                 include_bytes!("../packs/cell/assets/navigation/sidebar-left.svg")
+            }
+            // sha256: 3f12c72b25e46662f36a5fa254b1932627a05bed2206d2bb85432ee7baffedf5
+            "assets/navigation/sidebar-right-closed.svg" => {
+                include_bytes!("../packs/cell/assets/navigation/sidebar-right-closed.svg")
             }
             // sha256: ed991f3b0a5c77a8817afd15ccbedb29aa6a649ca9960ce67eb51323322536b3
             "assets/navigation/sidebar-right.svg" => {
@@ -234,6 +566,62 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/navigation/user.svg" => {
                 include_bytes!("../packs/cell/assets/navigation/user.svg")
             }
+            // sha256: 852d91b0c75c9fafad3cdfa1a57122e9b2ef3487f1c93c72613df240e0deafd4
+            "assets/navigation/variants/16/chevron-down.svg" => {
+                include_bytes!("../packs/cell/assets/navigation/variants/16/chevron-down.svg")
+            }
+            // sha256: fa96a567dea1d4398d8874f53ba3d42e0d488278e9a4c7de79df9db9d4664098
+            "assets/navigation/variants/16/chevron.svg" => {
+                include_bytes!("../packs/cell/assets/navigation/variants/16/chevron.svg")
+            }
+            // sha256: ecb601e292747b70c6bd213bbd80726dc5745d8ca2ff6d5972114990b99ec74b
+            "assets/navigation/variants/16/list-view.svg" => {
+                include_bytes!("../packs/cell/assets/navigation/variants/16/list-view.svg")
+            }
+            // sha256: d85c46cb7aa6a875c5b1a6ee5730d41f9a5c08c3e0779a76ef9b851530aa338b
+            "assets/navigation/variants/16/more.svg" => {
+                include_bytes!("../packs/cell/assets/navigation/variants/16/more.svg")
+            }
+            // sha256: bbb45164095bbcd5a58954bb9e4bfb41732a55b32df4a28dc4bd2b242925c526
+            "assets/navigation/variants/16/panel-bottom-closed.svg" => include_bytes!(
+                "../packs/cell/assets/navigation/variants/16/panel-bottom-closed.svg"
+            ),
+            // sha256: 31a167ec46add841b66ffa730a9dfc14a2d5a42ecf020ee179baa062e87819a9
+            "assets/navigation/variants/16/sidebar-left-closed.svg" => include_bytes!(
+                "../packs/cell/assets/navigation/variants/16/sidebar-left-closed.svg"
+            ),
+            // sha256: 7cf5c2114f87f2fd422deff3382a94ef65ba3dc9da5b13c1efd6ba41b75613db
+            "assets/navigation/variants/16/sidebar-right-closed.svg" => include_bytes!(
+                "../packs/cell/assets/navigation/variants/16/sidebar-right-closed.svg"
+            ),
+            // sha256: 27653659cd6af9619befd340756bbc14f82e3ba883ddd73c68b8ac8f95f79afe
+            "assets/navigation/variants/20/chevron-down.svg" => {
+                include_bytes!("../packs/cell/assets/navigation/variants/20/chevron-down.svg")
+            }
+            // sha256: 0a53c989d902c4b477854fa526d3d73f8b8e3d8f07e0db2cd8e0f47cb8d38e37
+            "assets/navigation/variants/20/chevron.svg" => {
+                include_bytes!("../packs/cell/assets/navigation/variants/20/chevron.svg")
+            }
+            // sha256: f3df1041b87d428719b22a6d21cba295fd828d047d94616addc7920241067ce1
+            "assets/navigation/variants/20/list-view.svg" => {
+                include_bytes!("../packs/cell/assets/navigation/variants/20/list-view.svg")
+            }
+            // sha256: 2a9811fa823d253037571cfcb7cbc33ab51a7523b9a0776a2d2c9024a0d6dc4e
+            "assets/navigation/variants/20/more.svg" => {
+                include_bytes!("../packs/cell/assets/navigation/variants/20/more.svg")
+            }
+            // sha256: 058a8ab6b87d9ffb189991fa093a92bb490d532c545f9dbd9ac0638d3d7bb755
+            "assets/navigation/variants/20/panel-bottom-closed.svg" => include_bytes!(
+                "../packs/cell/assets/navigation/variants/20/panel-bottom-closed.svg"
+            ),
+            // sha256: 7628f172ac33686792b861ff6360da79e1377ed825d95bf85086352ad7a95021
+            "assets/navigation/variants/20/sidebar-left-closed.svg" => include_bytes!(
+                "../packs/cell/assets/navigation/variants/20/sidebar-left-closed.svg"
+            ),
+            // sha256: e7e63a4213e2beec8374634fc0dcdee5fe0ca023a285839c5bb0100277f5be14
+            "assets/navigation/variants/20/sidebar-right-closed.svg" => include_bytes!(
+                "../packs/cell/assets/navigation/variants/20/sidebar-right-closed.svg"
+            ),
             // sha256: b91d6c0d7e62ba3b931f97427011458797b8e262a25f433473f76013c3c67b38
             "assets/navigation/zoom-in.svg" => {
                 include_bytes!("../packs/cell/assets/navigation/zoom-in.svg")
@@ -241,6 +629,10 @@ pub fn pack() -> Result<IconPack, IconError> {
             // sha256: 017dfbaf43b627f610951c837576063d065b11607606a478890cebbf826fdaae
             "assets/navigation/zoom-out.svg" => {
                 include_bytes!("../packs/cell/assets/navigation/zoom-out.svg")
+            }
+            // sha256: 0f0de8ad3b2cbce3a76f8dae6fbf3ea9885b96900b5cc747a5d40da6112aaaca
+            "assets/resources/animation.svg" => {
+                include_bytes!("../packs/cell/assets/resources/animation.svg")
             }
             // sha256: 8213c1cb7512eb28c5a7d8301a6fdb1b25b991f2b43060dfec022741098b2cc5
             "assets/resources/blueprint-scene-16.svg" => {
@@ -261,6 +653,30 @@ pub fn pack() -> Result<IconPack, IconError> {
             // sha256: 6b2c3f56f339d034a95c61e2dcd90178b08ce70f11bd1bfae66e23ed2cd855a6
             "assets/resources/blueprint-scene.svg" => {
                 include_bytes!("../packs/cell/assets/resources/blueprint-scene.svg")
+            }
+            // sha256: c39549cec16b7d474e1da819bd4ebf2d46785899054aeac8488d86519ab1e8f3
+            "assets/resources/camera.svg" => {
+                include_bytes!("../packs/cell/assets/resources/camera.svg")
+            }
+            // sha256: 771a975cabafa10947e8818b6659c087456485379b90789d748f93f6fc2a973b
+            "assets/resources/component.svg" => {
+                include_bytes!("../packs/cell/assets/resources/component.svg")
+            }
+            // sha256: 2222754e7b8e6862c1343ea45db98af874101d0c3217b1aa60e1f84fcacd27be
+            "assets/resources/light.svg" => {
+                include_bytes!("../packs/cell/assets/resources/light.svg")
+            }
+            // sha256: dfd97bf6cb1c5a3bceaf955aa2ba505bb1400266be733a1da94d384da0ab88f1
+            "assets/resources/material.svg" => {
+                include_bytes!("../packs/cell/assets/resources/material.svg")
+            }
+            // sha256: c0961435eb28d388c0c68dc465e68cf8292b05ee72600c1a33a90df909faee19
+            "assets/resources/model.svg" => {
+                include_bytes!("../packs/cell/assets/resources/model.svg")
+            }
+            // sha256: 1030bbd88858089d73cf4b91c6f14e0dfb910e7c7ac04b0a1dd2dee27cb8de48
+            "assets/resources/prefab.svg" => {
+                include_bytes!("../packs/cell/assets/resources/prefab.svg")
             }
             // sha256: 7406d83771db9ac22eec7693966ddec04435f76e55a455a511b2793e722857d7
             "assets/resources/project-identity-thumbnail.svg" => {
@@ -286,6 +702,10 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/resources/scene-3d.svg" => {
                 include_bytes!("../packs/cell/assets/resources/scene-3d.svg")
             }
+            // sha256: ed21cef0aaea149113111b991567d52f23b5b4927aba5dee3e8a5bb6fb99d669
+            "assets/resources/texture.svg" => {
+                include_bytes!("../packs/cell/assets/resources/texture.svg")
+            }
             // sha256: e2fda8c682220984b17a5b58ca025f063ce0f85a92e347414cf69ae069833c02
             "assets/resources/ui-scene-16.svg" => {
                 include_bytes!("../packs/cell/assets/resources/ui-scene-16.svg")
@@ -306,12 +726,78 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/resources/ui-scene.svg" => {
                 include_bytes!("../packs/cell/assets/resources/ui-scene.svg")
             }
+            // sha256: efe2743706db984fa1433ba19696693fd1ed1db87d1a768ef59eb4139376f42e
+            "assets/resources/variants/16/animation.svg" => {
+                include_bytes!("../packs/cell/assets/resources/variants/16/animation.svg")
+            }
+            // sha256: 8045517f490edc7297b45905ed87688939d5810f474cf602b436febd74eaeb1d
+            "assets/resources/variants/16/camera.svg" => {
+                include_bytes!("../packs/cell/assets/resources/variants/16/camera.svg")
+            }
+            // sha256: 27b408da0056ccc5a69643dad53d118422ed4d0aea2b10d64a8c955f66e6716c
+            "assets/resources/variants/16/component.svg" => {
+                include_bytes!("../packs/cell/assets/resources/variants/16/component.svg")
+            }
+            // sha256: 28c1c705a380eac967365ca1db56ec44b9422b2ae12afcb39cabff901c2bb37d
+            "assets/resources/variants/16/light.svg" => {
+                include_bytes!("../packs/cell/assets/resources/variants/16/light.svg")
+            }
+            // sha256: 7be9840bac3e68410a1e40a97e22bb08cfc93f1a800c18b3f864a2f55f2e447e
+            "assets/resources/variants/16/material.svg" => {
+                include_bytes!("../packs/cell/assets/resources/variants/16/material.svg")
+            }
+            // sha256: 8db75cfcac481b8c51cf2a3606c5ec8bafd7d8e714a28f31d99d786aacf43053
+            "assets/resources/variants/16/model.svg" => {
+                include_bytes!("../packs/cell/assets/resources/variants/16/model.svg")
+            }
+            // sha256: a32c4b48a35268beefcef513837f7f75908a5b56e32591da048f629b7be79841
+            "assets/resources/variants/16/prefab.svg" => {
+                include_bytes!("../packs/cell/assets/resources/variants/16/prefab.svg")
+            }
+            // sha256: 96b6644524e6dcfce1e23c83aad5c0609b6a84378ab1a98b531efe178bb8bade
+            "assets/resources/variants/16/texture.svg" => {
+                include_bytes!("../packs/cell/assets/resources/variants/16/texture.svg")
+            }
+            // sha256: 1e884c50bb74731c0f8ac913d56e1a978b3d046f83a72c8249891cde97739ab0
+            "assets/resources/variants/20/animation.svg" => {
+                include_bytes!("../packs/cell/assets/resources/variants/20/animation.svg")
+            }
+            // sha256: cbc786064d4db65707fc973e0696f17c5fa67ea0a25ee4f56f2ceb7f8f414cc7
+            "assets/resources/variants/20/camera.svg" => {
+                include_bytes!("../packs/cell/assets/resources/variants/20/camera.svg")
+            }
+            // sha256: d9b78a8d572273a2911ccd77ac56b8952288f9b5f595a5557790c96cf2c0fcf5
+            "assets/resources/variants/20/component.svg" => {
+                include_bytes!("../packs/cell/assets/resources/variants/20/component.svg")
+            }
+            // sha256: 2a0e91019580f4e747f0d690120f21d790020ec1847d1bc4e26a0444b6d170cd
+            "assets/resources/variants/20/light.svg" => {
+                include_bytes!("../packs/cell/assets/resources/variants/20/light.svg")
+            }
+            // sha256: f1336271831352f7ada8fa37b4d15b8a9a2127d2d8678f3185215d9f0485318b
+            "assets/resources/variants/20/material.svg" => {
+                include_bytes!("../packs/cell/assets/resources/variants/20/material.svg")
+            }
+            // sha256: 5161bffb8d7dbc739cfd14f6ab9e3e06eb3136d55d285f3de1f0c8f5375403f3
+            "assets/resources/variants/20/model.svg" => {
+                include_bytes!("../packs/cell/assets/resources/variants/20/model.svg")
+            }
+            // sha256: 310ed573d5923db9e1ccf73265555b0e2aad1529525c16278e856ce233b124e8
+            "assets/resources/variants/20/prefab.svg" => {
+                include_bytes!("../packs/cell/assets/resources/variants/20/prefab.svg")
+            }
+            // sha256: cd77508cdd23bad34f6dd406cdc1c61f4313d5e09003f3ac7d8335efb8abef8c
+            "assets/resources/variants/20/texture.svg" => {
+                include_bytes!("../packs/cell/assets/resources/variants/20/texture.svg")
+            }
             // sha256: 321ae0ff8d453f4d006a83d52ae39c91667e26e06f469cdea3450dec973726d2
             "assets/status/breakpoint.svg" => {
                 include_bytes!("../packs/cell/assets/status/breakpoint.svg")
             }
             // sha256: a54fe9a7e91f0ee3a5006d36ce72b920a85b2819e79859d69cafb143470ff3f5
             "assets/status/bug.svg" => include_bytes!("../packs/cell/assets/status/bug.svg"),
+            // sha256: 7ed3c34600b1316b41840266faefb74f6d4c4bf93a72b765323d1f6b2642d371
+            "assets/status/check.svg" => include_bytes!("../packs/cell/assets/status/check.svg"),
             // sha256: c9ac005ea266b65c732bc4ee96bcf29a5769e5a17cdfd12b090bffef917d6300
             "assets/status/error.svg" => include_bytes!("../packs/cell/assets/status/error.svg"),
             // sha256: f3bd292a6cdaabfa329b5fe96546e63df78c5b30d13aeed5f5eab2846b21f91a
@@ -320,10 +806,106 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/status/success.svg" => {
                 include_bytes!("../packs/cell/assets/status/success.svg")
             }
+            // sha256: 1388e7f52fcaefd042d6c9840a4e5b4acce2b680da9507effdaf3916df6da79c
+            "assets/status/variants/16/check.svg" => {
+                include_bytes!("../packs/cell/assets/status/variants/16/check.svg")
+            }
+            // sha256: 795e699c1ad2223076964f4ed6889f4eac8602632907374cf4b70e6cca4e77ed
+            "assets/status/variants/20/check.svg" => {
+                include_bytes!("../packs/cell/assets/status/variants/20/check.svg")
+            }
             // sha256: 95b2e9ad1bd41e4a3801e599c9da32ae9cea5938855878aee2b50a4db3ac7b5c
             "assets/status/warning.svg" => {
                 include_bytes!("../packs/cell/assets/status/warning.svg")
             }
+            // sha256: a3ea397242f161e91e02e39b58c1adc2d79e8325f97149c2d90f4eefe7ce5c6e
+            "assets/widgets/button.svg" => {
+                include_bytes!("../packs/cell/assets/widgets/button.svg")
+            }
+            // sha256: 3e291f920f418b423bfd221df35c30e99b18cced7e0798fae89fffa8658381ab
+            "assets/widgets/canvas.svg" => {
+                include_bytes!("../packs/cell/assets/widgets/canvas.svg")
+            }
+            // sha256: 02c698b539e187d2d75cc57bc2be87af63119bd140c4e7ef738aa7e2ecd9fe50
+            "assets/widgets/hbox.svg" => include_bytes!("../packs/cell/assets/widgets/hbox.svg"),
+            // sha256: 1f47e5ba5fe0a3e0935716d241f82f3910500ba4616af52d224fd4993871b66d
+            "assets/widgets/label.svg" => include_bytes!("../packs/cell/assets/widgets/label.svg"),
+            // sha256: e5812ce554d637e405cbcdf5a0fdea46c0f8fa0cca62036d6978994e6b6db1b0
+            "assets/widgets/panel.svg" => include_bytes!("../packs/cell/assets/widgets/panel.svg"),
+            // sha256: 17342d232918b39bdc4ec02fce9478540902b914a13d3b59c61227ce3a474415
+            "assets/widgets/slider.svg" => {
+                include_bytes!("../packs/cell/assets/widgets/slider.svg")
+            }
+            // sha256: 19b04019945ebe40097c1f820f9642634fa3ffdb4b1dc65b343639c02a8d525e
+            "assets/widgets/text-input.svg" => {
+                include_bytes!("../packs/cell/assets/widgets/text-input.svg")
+            }
+            // sha256: af3786386a2b1cc39f61ca3fcbcccdf59a9713c0d71989dfe0c806a29cc87e21
+            "assets/widgets/variants/16/button.svg" => {
+                include_bytes!("../packs/cell/assets/widgets/variants/16/button.svg")
+            }
+            // sha256: c9195b26e8ed0693308cabd74f8e4f23ecc6cd760093636ff5e574356e3e468a
+            "assets/widgets/variants/16/canvas.svg" => {
+                include_bytes!("../packs/cell/assets/widgets/variants/16/canvas.svg")
+            }
+            // sha256: 633e06c9b245cb8c6a642c4f50a3d1e730f57ca95ced38a26a5353d8a6709bbb
+            "assets/widgets/variants/16/hbox.svg" => {
+                include_bytes!("../packs/cell/assets/widgets/variants/16/hbox.svg")
+            }
+            // sha256: a069a287d019999e57bf6f4b20cf185f62d1febb3b5c29e062ad787ac772b33b
+            "assets/widgets/variants/16/label.svg" => {
+                include_bytes!("../packs/cell/assets/widgets/variants/16/label.svg")
+            }
+            // sha256: c89f9aff12e377ff7f6bf4ee38a045c0181e9f20c2b27c8ed88303b914fdc74f
+            "assets/widgets/variants/16/panel.svg" => {
+                include_bytes!("../packs/cell/assets/widgets/variants/16/panel.svg")
+            }
+            // sha256: 1ba05724f2e98a88ab3cdbaab407b353513af5eec14be146c4039b439101a166
+            "assets/widgets/variants/16/slider.svg" => {
+                include_bytes!("../packs/cell/assets/widgets/variants/16/slider.svg")
+            }
+            // sha256: caec524d8d7cb1e8cce2f75f8a9fcdccdc3dacd451b74abb41c3fa8d216e74a3
+            "assets/widgets/variants/16/text-input.svg" => {
+                include_bytes!("../packs/cell/assets/widgets/variants/16/text-input.svg")
+            }
+            // sha256: c48249833931669594989f9526331f4cb5659b01eee5b58dcd07531a0b604afc
+            "assets/widgets/variants/16/vbox.svg" => {
+                include_bytes!("../packs/cell/assets/widgets/variants/16/vbox.svg")
+            }
+            // sha256: 93fcaf17f1b891efa9e7523a5b9fe72d836d7da4ea11f376c465f2e962de3461
+            "assets/widgets/variants/20/button.svg" => {
+                include_bytes!("../packs/cell/assets/widgets/variants/20/button.svg")
+            }
+            // sha256: c7b7b0363c81bb344d2588d2b863748c9d6e9e0d5d8bf463e80ef36656e859b1
+            "assets/widgets/variants/20/canvas.svg" => {
+                include_bytes!("../packs/cell/assets/widgets/variants/20/canvas.svg")
+            }
+            // sha256: 72c4fb50b071d34544a2684b248ea6265008d5bae6854ec254dada98b58aa320
+            "assets/widgets/variants/20/hbox.svg" => {
+                include_bytes!("../packs/cell/assets/widgets/variants/20/hbox.svg")
+            }
+            // sha256: ff0b2fbda0eeb18475aabe637747a6c31b3bcf4b3a522d0bd60466981092d029
+            "assets/widgets/variants/20/label.svg" => {
+                include_bytes!("../packs/cell/assets/widgets/variants/20/label.svg")
+            }
+            // sha256: a7c3e90d2cafae66dbc8fcd90a7a08e4e4eafdd15fc393c887a65205246bab28
+            "assets/widgets/variants/20/panel.svg" => {
+                include_bytes!("../packs/cell/assets/widgets/variants/20/panel.svg")
+            }
+            // sha256: 48b3cde254472ec1515744e2c9534fe595e40e3c8c8843ccae317ea367eb9bec
+            "assets/widgets/variants/20/slider.svg" => {
+                include_bytes!("../packs/cell/assets/widgets/variants/20/slider.svg")
+            }
+            // sha256: 6b859410c072b00a9f3791ce3c267ce0385a0cadc3c53b7c4c9ea17822ef3d26
+            "assets/widgets/variants/20/text-input.svg" => {
+                include_bytes!("../packs/cell/assets/widgets/variants/20/text-input.svg")
+            }
+            // sha256: 9a272b99de52aaeadc8027e1dd376a921de7d2c601cffa91c80a1311975a8ab8
+            "assets/widgets/variants/20/vbox.svg" => {
+                include_bytes!("../packs/cell/assets/widgets/variants/20/vbox.svg")
+            }
+            // sha256: 7f1f1e052c89bc1133ee2d4a668f7b5685ff65b49e173130beca20732dd6dfdf
+            "assets/widgets/vbox.svg" => include_bytes!("../packs/cell/assets/widgets/vbox.svg"),
             _ => {
                 return Err(IconError::Invalid(format!(
                     "unknown embedded source {path}"

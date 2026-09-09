@@ -1,5 +1,7 @@
 //! 按钮控件：维护 hover、focus、pressed 状态并产生点击事件。
 
+use crate::IconRequestCollector;
+use cell_icons::IconRef;
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
@@ -35,6 +37,8 @@ pub enum ButtonEvent {
 pub struct Button {
     id: WidgetId,
     label: String,
+    icon: Option<IconRef>,
+    icon_bounds: Rect,
     style: ButtonStyle,
     bounds: Rect,
     text_origin: Vec2,
@@ -52,6 +56,8 @@ impl Button {
         Self {
             id: Uuid::new_v4(),
             label: label.into(),
+            icon: None,
+            icon_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             style: ButtonStyle::from_theme(&Theme::default()),
             bounds: Rect::from_min_max(Vec2::new(0.0, 0.0), Vec2::new(0.0, 0.0)),
             text_origin: Vec2::new(0.0, 0.0),
@@ -70,6 +76,32 @@ impl Button {
         self.theme_managed = false;
         self.declarative_managed = false;
         self
+    }
+
+    /// Add an optional leading symbolic icon from the scene icon registry.
+    pub fn with_icon_ref(mut self, icon: IconRef) -> Self {
+        self.set_icon_ref(Some(icon));
+        self
+    }
+
+    pub fn icon_ref(&self) -> Option<&IconRef> {
+        self.icon.as_ref()
+    }
+
+    pub fn set_icon_ref(&mut self, icon: Option<IconRef>) {
+        if self.icon != icon {
+            self.icon = icon;
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
+    }
+
+    fn icon_width(&self) -> f32 {
+        if self.icon.is_some() {
+            16. + if self.label.is_empty() { 0. } else { 6. }
+        } else {
+            0.
+        }
     }
 
     pub fn label(&self) -> &str {
@@ -190,7 +222,15 @@ impl Button {
             self.dirty = true;
         }
         let text_size = self.measure_label();
-        let new_origin = rect.min + (text_area_size - text_size) * 0.5;
+        let icon_width = self.icon_width();
+        let content_width = text_size.x + icon_width;
+        let start_x = rect.min.x + (text_area_size.x - content_width) * 0.5;
+        let new_origin = Vec2::new(
+            start_x + icon_width,
+            rect.min.y + (text_area_size.y - text_size.y) * 0.5,
+        );
+        let icon_origin = Vec2::new(start_x, rect.min.y + (text_area_size.y - 16.) * 0.5);
+        self.icon_bounds = Rect::from_min_max(icon_origin, icon_origin + Vec2::splat(16.));
         if self.text_origin != new_origin {
             self.text_origin = new_origin;
             self.dirty = true;
@@ -200,6 +240,12 @@ impl Button {
 }
 
 impl Widget for Button {
+    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
+        if let Some(icon) = &self.icon {
+            collector.request(icon, self.icon_bounds);
+        }
+    }
+
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -241,8 +287,11 @@ impl Widget for Button {
     fn preferred_size(&self) -> Vec2 {
         let text_size = self.measure_label();
         Vec2::new(
-            (text_size.x + self.style.padding.x * 2.0).max(self.style.min_size.x),
-            (text_size.y + self.style.padding.y * 2.0).max(self.style.min_size.y),
+            (text_size.x + self.icon_width() + self.style.padding.x * 2.0)
+                .max(self.style.min_size.x),
+            (text_size.y.max(if self.icon.is_some() { 16. } else { 0. })
+                + self.style.padding.y * 2.0)
+                .max(self.style.min_size.y),
         )
     }
 
@@ -287,6 +336,9 @@ impl Widget for Button {
                 .map(|color| StrokeStyle::new(color, self.style.border_width)),
             self.style.shadow,
         );
+        if let Some(icon) = &self.icon {
+            renderer.draw_icon(icon, self.icon_bounds, visual.text_color);
+        }
         renderer.draw_text(
             self.text_origin,
             &self.label,
@@ -482,6 +534,33 @@ impl Button {
 mod tests {
     use super::*;
     use math::Vec2;
+
+    #[test]
+    fn leading_icon_reserves_space_and_collects_only_when_present() {
+        let mut plain = Button::new("A sufficiently long label");
+        let mut button = plain
+            .clone()
+            .with_icon_ref(IconRef::from_static("cell/actions/save"));
+        assert_eq!(button.preferred_size().x, plain.preferred_size().x + 22.);
+        let slot = Rect::from_min_max(Vec2::ZERO, Vec2::new(400., 40.));
+        button.arrange_in_slot(slot);
+        plain.arrange_in_slot(slot);
+        assert_eq!(button.text_origin.x, plain.text_origin.x + 11.);
+        assert_eq!(button.icon_bounds.max.x + 6., button.text_origin.x);
+        let mut collector = IconRequestCollector::new(slot, 2.);
+        button.collect_icon_requests(&mut collector);
+        assert_eq!(collector.len(), 1);
+        button.mark_clean();
+        button.set_icon_ref(None);
+        assert_eq!(button.invalidation(), WidgetInvalidation::Layout);
+        button.arrange_in_slot(slot);
+        assert_eq!(button.text_origin, plain.text_origin);
+        let mut collector = IconRequestCollector::new(slot, 1.);
+        button.collect_icon_requests(&mut collector);
+        assert!(collector.is_empty());
+        let only_icon = Button::new("").with_icon_ref(IconRef::from_static("cell/actions/save"));
+        assert_eq!(only_icon.icon_width(), 16.);
+    }
 
     #[test]
     fn slot_arrangement_expands_button_and_recenters_text_without_changing_legacy_size() {

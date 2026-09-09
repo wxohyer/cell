@@ -1,0 +1,545 @@
+{
+  "description": "Approved Cell Editor design exports imported by runtime pack maintenance workflow. Reused icons preserve existing stable identities. Event is shared across UI and Blueprint; Run and Stop reuse existing runtime actions.",
+  "license": "Cell-owned",
+  "icons": [
+    {
+      "design_bundle": "cell-hierarchy-icons",
+      "design_name": "scene-hierarchy",
+      "icon_ref": "cell/editor/scene-hierarchy",
+      "imported_source": "assets/editor/scene-hierarchy.svg",
+      "source_sha256": "300cebf7bdf52500c81d6cc40ff7fe5e4cc635ca4735bc84d7299bda3c8d901a"
+    },
+    {
+      "design_bundle": "cell-hierarchy-icons",
+      "design_name": "ui-hierarchy",
+      "icon_ref": "cell/editor/ui-hierarchy",
+      "imported_source": "assets/editor/ui-hierarchy.svg",
+      "source_sha256": "caf0a1ecc423945257909e29db2bcc533322c26b9336ae7b887fd93d226e5f1c"
+    },
+    {
+      "design_bundle": "cell-hierarchy-icons",
+      "design_name": "blueprint-hierarchy",
+      "icon_ref": "cell/editor/blueprint-hierarchy",
+      "imported_source": "assets/editor/blueprint-hierarchy.svg",
+      "source_sha256": "3d811e8397c6ade86e90013625b7d5db1f0c1f95d63033a92448daf1c2b7c3e5"
+    },
+    {
+      "design_bundle": "cell-scene-icons",
+      "design_name": "move",
+      "icon_ref": "cell/editor/move",
+      "imported_source": "assets/editor/move.svg",
+      "source_sha256": "ba8de30dadcc8bab9acc33138cbdf96191187b817d84baa82a647ff565936cbe"
+    },
+    {
+      "design_bundle": "cell-scene-icons",
+      "design_name": "rotate",
+      "icon_ref": "cell/editor/rotate",
+      "imported_source": "assets/editor/rotate.svg",
+      "source_sha256": "a98bba76679b5232166b0fcc701cb3c37a305697d2b0ad48c1b8d0f9c051a1b1"
+    },
+    {
+      "design_bundle": "cell-scene-icons",
+      "design_name": "scale",
+      "icon_ref": "cell/editor/scale",
+      "imported_source": "assets/editor/scale.svg",
+      "source_sha256": "8230d24272db7f1fcbeebb3a215462febf8820be58d9383440a04e84f227cbf3"
+    },
+    {
+      "design_bundle": "cell-scene-icons",
+      "design_name": "transform",
+      "icon_ref": "cell/editor/transform",
+      "imported_source": "assets/editor/transform.svg",
+      "source_sha256": "0fb50cdf20c38c2568e677cbb03e6e0df1ea48675b442bf336172255fdf75cc7"
+    },
+    {
+      "design_bundle": "cell-scene-icons",
+      "design_name": "wireframe",
+      "icon_ref": "cell/editor/wireframe",
+      "imported_source": "assets/editor/wireframe.svg",
+      "source_sha256": "8d5ef949b9052e857ca9df85b986b5103dce45ccf650035c78c25305a9622726"
+    },
+    {
+      "design_bundle": "cell-scene-icons",
+      "design_name": "axis",
+      "icon_ref": "cell/editor/axis",
+      "imported_source": "assets/editor/axis.svg",
+      "source_sha256": "5359a265549e165988fff826ba510e65253559b8719da0eb6453d693a025882e"
+    },
+    {
+      "design_bundle": "cell-scene-icons",
+      "design_name": "camera",
+      "icon_ref": "cell/resources/camera",
+      "imported_source": "assets/resources/camera.svg",
+      "source_sha256": "c39549cec16b7d474e1da819bd4ebf2d46785899054aeac8488d86519ab1e8f3"
+    },
+    {
+      "design_bundle": "cell-scene-icons",
+      "design_name": "light",
+      "icon_ref": "cell/resources/light",
+      "imported_source": "assets/resources/light.svg",
+      "source_sha256": "2222754e7b8e6862c1343ea45db98af874101d0c3217b1aa60e1f84fcacd27be"
+    },
+    {
+      "design_bundle": "cell-scene-icons",
+      "design_name": "prefab",
+      "icon_ref": "cell/resources/prefab",
+      "imported_source": "assets/resources/prefab.svg",
+      "source_sha256": "1030bbd88858089d73cf4b91c6f14e0dfb910e7c7ac04b0a1dd2dee27cb8de48"
+    },
+    {
+      "design_bundle": "cell-scene-icons",
+      "design_name": "model",
+      "icon_ref": "cell/resources/model",
+      "imported_source": "assets/resources/model.svg",
+      "source_sha256": "c0961435eb28d388c0c68dc465e68cf8292b05ee72600c1a33a90df909faee19"
+    },
+    {
+      "design_bundle": "cell-scene-icons",
+      "design_name": "material",
+      "icon_ref": "cell/resources/material",
+      "imported_source": "assets/resources/material.svg",
+      "source_sha256": "dfd97bf6cb1c5a3bceaf955aa2ba505bb1400266be733a1da94d384da0ab88f1"
+    },
+    {
+      "design_bundle": "cell-scene-icons",
+      "design_name": "texture",
+      "icon_ref": "cell/resources/texture",
+      "imported_source": "assets/resources/texture.svg",
+      "source_sha256": "ed21cef0aaea149113111b991567d52f23b5b4927aba5dee3e8a5bb6fb99d669"
+    },
+    {
+      "design_bundle": "cell-scene-icons",
+      "design_name": "animation",
+      "icon_ref": "cell/resources/animation",
+      "imported_source": "assets/resources/animation.svg",
+      "source_sha256": "0f0de8ad3b2cbce3a76f8dae6fbf3ea9885b96900b5cc747a5d40da6112aaaca"
+    },
+    {
+      "design_bundle": "cell-scene-icons",
+      "design_name": "component",
+      "icon_ref": "cell/resources/component",
+      "imported_source": "assets/resources/component.svg",
+      "source_sha256": "771a975cabafa10947e8818b6659c087456485379b90789d748f93f6fc2a973b"
+    },
+    {
+      "design_bundle": "cell-blueprint-icons",
+      "design_name": "event",
+      "icon_ref": "cell/editor/event",
+      "imported_source": "assets/editor/event.svg",
+      "source_sha256": "16138775a01490c80b46fa26f66db058b8179eac9798b2ada01c3b687d464c86"
+    },
+    {
+      "design_bundle": "cell-blueprint-icons",
+      "design_name": "branch",
+      "icon_ref": "cell/editor/branch",
+      "imported_source": "assets/editor/branch.svg",
+      "source_sha256": "35ad85b294a60c5ba68bc31ccee597074540691ea6cfae80ebfe392a1454464f"
+    },
+    {
+      "design_bundle": "cell-blueprint-icons",
+      "design_name": "delay",
+      "icon_ref": "cell/editor/delay",
+      "imported_source": "assets/editor/delay.svg",
+      "source_sha256": "a56b8aa459ac67e133678593fc715d3a9e437fea2a825cd5df29c3af389b3033"
+    },
+    {
+      "design_bundle": "cell-blueprint-icons",
+      "design_name": "function",
+      "icon_ref": "cell/editor/function",
+      "imported_source": "assets/editor/function.svg",
+      "source_sha256": "2a5237709f41ed647b94a5753c87c524ace873d20b6158f0b9dbebee1a98b1a8"
+    },
+    {
+      "design_bundle": "cell-blueprint-icons",
+      "design_name": "boolean",
+      "icon_ref": "cell/editor/boolean",
+      "imported_source": "assets/editor/boolean.svg",
+      "source_sha256": "ae30e4ac2f2947913f29293619c749af88f7cc8e2047e7e8504cc6d1de569280"
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "hierarchy",
+      "icon_ref": "cell/editor/hierarchy",
+      "reuse": true
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "project-identity-thumbnail",
+      "icon_ref": "cell/resources/project-identity-thumbnail",
+      "reuse": true
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "user",
+      "icon_ref": "cell/navigation/user",
+      "reuse": true
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "settings",
+      "icon_ref": "cell/editor/settings",
+      "reuse": true
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "sidebar-left",
+      "icon_ref": "cell/navigation/sidebar-left",
+      "reuse": true
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "panel-bottom",
+      "icon_ref": "cell/navigation/panel-bottom",
+      "reuse": true
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "sidebar-right",
+      "icon_ref": "cell/navigation/sidebar-right",
+      "reuse": true
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "properties",
+      "icon_ref": "cell/editor/properties",
+      "reuse": true
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "ui-scene",
+      "icon_ref": "cell/resources/ui-scene",
+      "reuse": true
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "save",
+      "icon_ref": "cell/actions/save",
+      "reuse": true
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "undo",
+      "icon_ref": "cell/actions/undo",
+      "reuse": true
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "redo",
+      "icon_ref": "cell/actions/redo",
+      "reuse": true
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "search",
+      "icon_ref": "cell/navigation/search",
+      "reuse": true
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "trash",
+      "icon_ref": "cell/actions/trash",
+      "reuse": true
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "add",
+      "icon_ref": "cell/actions/add",
+      "imported_source": "assets/actions/add.svg",
+      "source_sha256": "6a735bfe2ce6736d23c19daa73cccfab8e49f328041de54266e8362c8ca5b92c"
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "widget-canvas",
+      "icon_ref": "cell/widgets/canvas",
+      "imported_source": "assets/widgets/canvas.svg",
+      "source_sha256": "3e291f920f418b423bfd221df35c30e99b18cced7e0798fae89fffa8658381ab"
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "widget-panel",
+      "icon_ref": "cell/widgets/panel",
+      "imported_source": "assets/widgets/panel.svg",
+      "source_sha256": "e5812ce554d637e405cbcdf5a0fdea46c0f8fa0cca62036d6978994e6b6db1b0"
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "widget-vbox",
+      "icon_ref": "cell/widgets/vbox",
+      "imported_source": "assets/widgets/vbox.svg",
+      "source_sha256": "7f1f1e052c89bc1133ee2d4a668f7b5685ff65b49e173130beca20732dd6dfdf"
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "widget-hbox",
+      "icon_ref": "cell/widgets/hbox",
+      "imported_source": "assets/widgets/hbox.svg",
+      "source_sha256": "02c698b539e187d2d75cc57bc2be87af63119bd140c4e7ef738aa7e2ecd9fe50"
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "widget-label",
+      "icon_ref": "cell/widgets/label",
+      "imported_source": "assets/widgets/label.svg",
+      "source_sha256": "1f47e5ba5fe0a3e0935716d241f82f3910500ba4616af52d224fd4993871b66d"
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "widget-button",
+      "icon_ref": "cell/widgets/button",
+      "imported_source": "assets/widgets/button.svg",
+      "source_sha256": "a3ea397242f161e91e02e39b58c1adc2d79e8325f97149c2d90f4eefe7ce5c6e"
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "widget-text-input",
+      "icon_ref": "cell/widgets/text-input",
+      "imported_source": "assets/widgets/text-input.svg",
+      "source_sha256": "19b04019945ebe40097c1f820f9642634fa3ffdb4b1dc65b343639c02a8d525e"
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "widget-slider",
+      "icon_ref": "cell/widgets/slider",
+      "imported_source": "assets/widgets/slider.svg",
+      "source_sha256": "17342d232918b39bdc4ec02fce9478540902b914a13d3b59c61227ce3a474415"
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "fit-view",
+      "icon_ref": "cell/navigation/fit-view",
+      "reuse": true
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "zoom-in",
+      "icon_ref": "cell/navigation/zoom-in",
+      "reuse": true
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "zoom-out",
+      "icon_ref": "cell/navigation/zoom-out",
+      "reuse": true
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "select",
+      "icon_ref": "cell/editor/select",
+      "imported_source": "assets/editor/select.svg",
+      "source_sha256": "d698a00b20651c48c17c1c5b2b05aaf92a637d4e74efe60f348487b8adbbbd45"
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "pan",
+      "icon_ref": "cell/editor/pan",
+      "imported_source": "assets/editor/pan.svg",
+      "source_sha256": "df006d08a11fb7fcb767bebb044c460dce158b3020ed7ad869c52e042551505c"
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "preview",
+      "icon_ref": "cell/editor/preview",
+      "imported_source": "assets/editor/preview.svg",
+      "source_sha256": "4508422fd652016445f7d7a9c8f3221a7c3ce0f09b6415e76cf9f56d34449ccf"
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "visibility",
+      "icon_ref": "cell/actions/visibility",
+      "reuse": true
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "hidden",
+      "icon_ref": "cell/actions/hidden",
+      "reuse": true
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "chevron",
+      "icon_ref": "cell/navigation/chevron",
+      "imported_source": "assets/navigation/chevron.svg",
+      "source_sha256": "944bfdf5a3e5b779a3896366e7f75ac332c0ffcc8e720ceaa4a5f63762446ffa"
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "folder",
+      "icon_ref": "cell/navigation/folder",
+      "reuse": true
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "folder-open",
+      "icon_ref": "cell/navigation/folder-open",
+      "reuse": true
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "back",
+      "icon_ref": "cell/navigation/back",
+      "reuse": true
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "forward",
+      "icon_ref": "cell/navigation/forward",
+      "reuse": true
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "layout-grid",
+      "icon_ref": "cell/navigation/layout-grid",
+      "reuse": true
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "fullscreen",
+      "icon_ref": "cell/navigation/fullscreen",
+      "reuse": true
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "list-view",
+      "icon_ref": "cell/navigation/list-view",
+      "imported_source": "assets/navigation/list-view.svg",
+      "source_sha256": "15a40e2332b3772f9d2cd03021400177f88be4a17b0cd857ad3b3991f41d0091"
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "binding-link",
+      "icon_ref": "cell/editor/binding-link",
+      "imported_source": "assets/editor/binding-link.svg",
+      "source_sha256": "86b54fe2d8bdb0e5d9fd2994ba58dd391a211cf33010f4700c14887a80210b9b"
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "file-new",
+      "icon_ref": "cell/actions/file-new",
+      "reuse": true
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "copy",
+      "icon_ref": "cell/actions/copy",
+      "reuse": true
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "paste",
+      "icon_ref": "cell/actions/paste",
+      "reuse": true
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "info",
+      "icon_ref": "cell/status/info",
+      "reuse": true
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "blueprint-scene",
+      "icon_ref": "cell/resources/blueprint-scene",
+      "reuse": true
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "scene-3d",
+      "icon_ref": "cell/resources/scene-3d",
+      "reuse": true
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "cut",
+      "icon_ref": "cell/actions/cut",
+      "imported_source": "assets/actions/cut.svg",
+      "source_sha256": "31e90837cea7b9fb0fb236370ba80b829d3797aea8d8240da717187da526d2ad"
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "close",
+      "icon_ref": "cell/actions/close",
+      "imported_source": "assets/actions/close.svg",
+      "source_sha256": "cdba6d8cab170e511a1e9bbc403a9a2c7f0c0328cba74461ab296f750400032c"
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "desktop",
+      "icon_ref": "cell/editor/desktop",
+      "imported_source": "assets/editor/desktop.svg",
+      "source_sha256": "211351ec4b8bc27adf8a3e92b0aacfa5b803937a566bf771235c1ca8ac18be55"
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "snap",
+      "icon_ref": "cell/editor/snap",
+      "imported_source": "assets/editor/snap.svg",
+      "source_sha256": "c7b43c7d03eaf30e1e04f4d17057a881276f1ae2d8fd265dc7f6fe6af271645e"
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "more",
+      "icon_ref": "cell/navigation/more",
+      "imported_source": "assets/navigation/more.svg",
+      "source_sha256": "9a124c600a67570b03ff3341998f3acef26b89c4ed710155c153e1e43676de83"
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "event",
+      "icon_ref": "cell/editor/event",
+      "reuse": true
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "check",
+      "icon_ref": "cell/status/check",
+      "imported_source": "assets/status/check.svg",
+      "source_sha256": "7ed3c34600b1316b41840266faefb74f6d4c4bf93a72b765323d1f6b2642d371"
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "chevron-down",
+      "icon_ref": "cell/navigation/chevron-down",
+      "imported_source": "assets/navigation/chevron-down.svg",
+      "source_sha256": "0acd9e6fe3030d0715775d671903cef837a0736b17c89548e8811db78d676e1d"
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "sidebar-left-closed",
+      "icon_ref": "cell/navigation/sidebar-left-closed",
+      "imported_source": "assets/navigation/sidebar-left-closed.svg",
+      "source_sha256": "35d097da3bbf779b31f6279fd528e8964bbb6808ea7e8db6f2a8ca998cfaede0"
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "sidebar-right-closed",
+      "icon_ref": "cell/navigation/sidebar-right-closed",
+      "imported_source": "assets/navigation/sidebar-right-closed.svg",
+      "source_sha256": "3f12c72b25e46662f36a5fa254b1932627a05bed2206d2bb85432ee7baffedf5"
+    },
+    {
+      "design_bundle": "cell-ui-v2-icons",
+      "design_name": "panel-bottom-closed",
+      "icon_ref": "cell/navigation/panel-bottom-closed",
+      "imported_source": "assets/navigation/panel-bottom-closed.svg",
+      "source_sha256": "251481e699732ecb6f96c5a6c7c24396c1bf73b59f4cba9bc5cf0b078e24202c"
+    },
+    {
+      "design_bundle": "cell-scene-icons",
+      "design_name": "group",
+      "icon_ref": "cell/editor/hierarchy",
+      "reuse": true
+    },
+    {
+      "design_bundle": "cell-blueprint-icons",
+      "design_name": "run",
+      "icon_ref": "cell/actions/play",
+      "reuse": true
+    },
+    {
+      "design_bundle": "cell-blueprint-icons",
+      "design_name": "stop",
+      "icon_ref": "cell/actions/stop",
+      "reuse": true
+    }
+  ]
+}

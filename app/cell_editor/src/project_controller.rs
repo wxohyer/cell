@@ -1,3 +1,5 @@
+mod blueprint_author;
+use blueprint_author::{BlueprintControllerState, BlueprintTaskEvent};
 mod ui_author;
 pub use ui_author::UiAuthorSnapshot;
 use ui_author::{UiControllerState, UiTaskEvent};
@@ -64,10 +66,14 @@ pub struct ProjectController {
     web: WebProjectRuntime,
     editor_registry: EditorRegistry,
     active_editor: EditorKind,
+    active_document: Option<(AssetId, EditorKind)>,
+    document_metadata: Vec<(AssetId, String, EditorKind)>,
+    document_revision: Option<cell_project::ProjectRevision>,
     clipboard: Option<ProjectClipboard>,
     clipboard_generation: u64,
     scene: SceneControllerState,
     ui_author: UiControllerState,
+    blueprint_author: BlueprintControllerState,
 }
 
 /// Transient editor selection and immutable display input. The project port owns all author data.
@@ -157,6 +163,7 @@ struct WebProjectRuntime {
 
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 enum ProjectTaskEvent {
+    Blueprint(BlueprintTaskEvent),
     Ui(UiTaskEvent),
     #[cfg(feature = "scene-demo")]
     SceneDemoReady {
@@ -224,10 +231,14 @@ impl ProjectController {
                 browser_projection: BrowserProjection::Full,
                 editor_registry: EditorRegistry::new(),
                 active_editor: EditorKind::Scene,
+                active_document: None,
+                document_metadata: Vec::new(),
+                document_revision: None,
                 clipboard: None,
                 clipboard_generation: 0,
                 scene: SceneControllerState::default(),
                 ui_author: UiControllerState::default(),
+                blueprint_author: BlueprintControllerState::default(),
             };
             let _ = controller.apply_startup(DesktopProjectStartup::from_environment());
             controller
@@ -248,10 +259,14 @@ impl ProjectController {
                 web: WebProjectRuntime::new(),
                 editor_registry: EditorRegistry::new(),
                 active_editor: EditorKind::Scene,
+                active_document: None,
+                document_metadata: Vec::new(),
+                document_revision: None,
                 clipboard: None,
                 clipboard_generation: 0,
                 scene: SceneControllerState::default(),
                 ui_author: UiControllerState::default(),
+                blueprint_author: BlueprintControllerState::default(),
             };
             controller.start_web_registry();
             controller
@@ -386,6 +401,11 @@ impl ProjectController {
         };
         if self.active_editor != editor {
             self.active_editor = editor;
+            self.active_document = match editor {
+                EditorKind::Scene => self.scene.asset.map(|asset| (asset, editor)),
+                EditorKind::Ui => self.ui_author.asset.map(|asset| (asset, editor)),
+                _ => None,
+            };
             self.invalidate_scene_snapshot();
             self.start_scene_refresh();
         }
@@ -400,6 +420,60 @@ impl ProjectController {
         self.scene_editor_active()
             .then_some(self.scene.asset)
             .flatten()
+    }
+
+    /// Metadata for document tabs comes from the full authorized catalog, not Browser paging.
+    pub fn document_catalog(&self) -> Result<Vec<(AssetId, String, EditorKind)>, String> {
+        if self.session.is_none() {
+            return Err("未打开项目".into());
+        }
+        Ok(self.document_metadata.clone())
+    }
+
+    pub fn open_document(
+        &mut self,
+        project: ProjectId,
+        asset: AssetId,
+    ) -> ProjectControllerOutcome {
+        if self.current_project_id() != Some(project) {
+            return outcome("项目已改变，忽略旧场景标签");
+        }
+        self.open_asset(
+            &browser_entry(PROJECT_BROWSER_SOURCE_ID, asset.to_string()),
+            true,
+        )
+    }
+
+    pub fn active_document(&self) -> Option<(AssetId, EditorKind)> {
+        self.active_document
+    }
+
+    pub fn document_for_entry(&self, source: &str, key: &str) -> Option<(AssetId, EditorKind)> {
+        let ProjectEntryRef::Asset { id } = self.resolve_entry(&browser_entry(source, key)).ok()?
+        else {
+            return None;
+        };
+        self.document_catalog()
+            .ok()?
+            .into_iter()
+            .find(|(asset, _, _)| *asset == id)
+            .map(|(id, _, kind)| (id, kind))
+    }
+
+    pub fn close_document(&mut self, asset: AssetId) {
+        if self.active_document.is_some_and(|(id, _)| id == asset) {
+            self.active_document = None;
+        }
+        if self.ui_author.asset == Some(asset) {
+            self.reset_ui_state();
+        }
+
+        if self.scene.asset == Some(asset) {
+            self.scene.asset = None;
+            self.scene.selected_entity = None;
+            self.scene.snapshot = None;
+            self.invalidate_scene_snapshot();
+        }
     }
 
     pub fn scene_selected_entity(&self) -> Option<SceneEntityId> {
@@ -906,6 +980,10 @@ impl ProjectController {
     }
 
     fn reset_scene_state(&mut self) {
+        self.active_document = None;
+        self.document_metadata.clear();
+        self.document_revision = None;
+        self.blueprint_author = BlueprintControllerState::default();
         self.reset_ui_state();
         // Keep the old token alive and invalidated for any completion still held by a caller.
         self.scene.generation.fetch_add(1, Ordering::AcqRel);
@@ -933,6 +1011,10 @@ impl ProjectController {
                     return error;
                 }
             };
+        if matches!(&snapshot.kind, ProjectEntryKind::Asset { asset_kind } if matches!(self.editor_registry.route(asset_kind).kind, EditorKind::Scene | EditorKind::Ui | EditorKind::Blueprint))
+        {
+            return self.open_asset(entry, true);
+        }
         self.scene.browser_selection = match &snapshot.key {
             ProjectEntryRef::Asset { id } => Some(*id),
             _ => None,
@@ -1030,6 +1112,9 @@ impl ProjectController {
 
     /// At most one coalesced snapshot request waits behind the shared project task host.
     fn start_scene_refresh(&mut self) -> Option<ProjectControllerOutcome> {
+        if let Some(result) = self.start_blueprint_refresh() {
+            return Some(result);
+        }
         if let Some(result) = self.start_ui_refresh() {
             return Some(result);
         }
@@ -1487,7 +1572,13 @@ impl ProjectController {
         let name = asset.display_name.clone();
         self.scene.browser_selection = Some(id);
         self.scene.selected_prefab = (asset.kind == AssetKind::Prefab).then_some(id);
+        if self.active_document == Some((id, descriptor.kind))
+            && self.active_editor == descriptor.kind
+        {
+            return outcome(format!("已激活 {name}"));
+        }
         self.active_editor = descriptor.kind;
+        self.active_document = Some((id, descriptor.kind));
         if descriptor.kind == EditorKind::Ui {
             if self.ui_author.asset != Some(id) {
                 self.reset_ui_state();
@@ -1766,6 +1857,31 @@ impl ProjectController {
 
     fn refresh(&mut self) {
         if let Some(session) = &self.session {
+            if !self.tasks.is_pending() {
+                if let Ok(snapshot) = session.current_explorer_snapshot() {
+                    self.document_revision =
+                        Some(cell_project::ProjectRevision::new(snapshot.generation));
+                    self.document_metadata = snapshot
+                        .entries
+                        .iter()
+                        .filter_map(|entry| {
+                            let ProjectEntryRef::Asset { id } = entry.key else {
+                                return None;
+                            };
+                            let ProjectEntryKind::Asset { asset_kind } = &entry.kind else {
+                                return None;
+                            };
+                            let kind = self.editor_registry.route(asset_kind).kind;
+                            matches!(
+                                kind,
+                                EditorKind::Scene | EditorKind::Ui | EditorKind::Blueprint
+                            )
+                            .then(|| (id, entry.display_name.clone(), kind))
+                        })
+                        .collect();
+                }
+            }
+
             let mut snapshot =
                 snapshot_from_session_projection(session.as_ref(), &self.browser_projection);
             if matches!(
@@ -2037,6 +2153,7 @@ impl ProjectController {
 
     fn apply_task_event(&mut self, event: ProjectTaskEvent) -> ProjectControllerOutcome {
         match event {
+            ProjectTaskEvent::Blueprint(event) => self.apply_blueprint_event(event),
             ProjectTaskEvent::Ui(event) => self.apply_ui_event(event),
             #[cfg(feature = "scene-demo")]
             ProjectTaskEvent::SceneDemoReady { demo, projects } => {
@@ -3066,10 +3183,14 @@ mod tests {
             browser_projection: BrowserProjection::Full,
             editor_registry: EditorRegistry::new(),
             active_editor: EditorKind::Scene,
+            active_document: None,
+            document_metadata: Vec::new(),
+            document_revision: None,
             clipboard: None,
             clipboard_generation: 0,
             scene: SceneControllerState::default(),
             ui_author: UiControllerState::default(),
+            blueprint_author: BlueprintControllerState::default(),
         };
         (temporary, project, provider, controller)
     }
@@ -3504,10 +3625,14 @@ mod tests {
             browser_projection: BrowserProjection::Full,
             editor_registry: EditorRegistry::new(),
             active_editor: EditorKind::Scene,
+            active_document: None,
+            document_metadata: Vec::new(),
+            document_revision: None,
             clipboard: None,
             clipboard_generation: 0,
             scene: SceneControllerState::default(),
             ui_author: UiControllerState::default(),
+            blueprint_author: BlueprintControllerState::default(),
         };
         controller.activate_editor("editor-blueprint");
         assert_eq!(controller.active_editor, EditorKind::Blueprint);
@@ -4023,7 +4148,7 @@ mod tests {
     fn scene_identity_requires_open_and_wrong_editor_or_entity_never_mutates() {
         let (_temporary, mut controller, first, second) = scene_fixture("SceneIdentity");
         let original_revision = scene_revision(&controller);
-        controller.handle(
+        let opening = controller.handle(
             PROJECT_BROWSER_SOURCE_ID,
             ProjectExplorerAction::Select {
                 key: first.to_string(),
@@ -4032,12 +4157,16 @@ mod tests {
         assert_eq!(controller.scene.browser_selection, Some(first));
         assert_eq!(
             controller.active_scene_asset(),
-            None,
-            "single Browser selection does not open an editor"
+            Some(first),
+            "single Browser selection opens the Scene editor"
         );
         assert!(controller.scene_create_entity().error_code.is_some());
+        let outcomes = drain_scene_tasks(&mut controller, opening);
+        assert!(
+            outcomes.iter().all(|outcome| outcome.error_code.is_none()),
+            "{outcomes:?}"
+        );
         assert_eq!(scene_revision(&controller), original_revision);
-        open_scene_for_test(&mut controller, first);
         let entity = create_scene_entity_for_test(&mut controller);
         open_scene_for_test(&mut controller, second);
         let revision = scene_revision(&controller);

@@ -1,6 +1,8 @@
 //! Unified Cell editor composition root with one project session and Explorer.
 
+mod blueprint_surface;
 mod command;
+mod editor_documents;
 mod editor_registry;
 mod project_controller;
 #[cfg(not(target_arch = "wasm32"))]

@@ -11,12 +11,9 @@ use eui::{
     BuildOutput, DeclarativeError, DeclarativeUi, UiAction, UiActionKind, UiActionValue,
     UiSelectionKey, UiValue, WidgetId,
 };
-use eui_components::{ImageViewport, ImageViewportAction};
-use math::Vec2;
 use scene_editor::{SceneMaterialTarget, SceneMaterialValue, SceneResourceSnapshot};
 
 use crate::project_controller::{ProjectController, ProjectControllerOutcome};
-use crate::scene_preview::ScenePreview;
 
 type Version = (db::ProjectId, db::AssetId, ProjectRevision, u64);
 const MAX_MATERIAL_SLOTS: usize = 1024;
@@ -133,8 +130,6 @@ pub struct SceneUi {
     pub viewport: WidgetId,
     pub hierarchy: WidgetId,
     positions: [WidgetId; 3],
-    editor_tabs: WidgetId,
-    structure_tabs: WidgetId,
     properties_tabs: WidgetId,
     editor_dock: WidgetId,
     write_buttons: [WidgetId; 4],
@@ -151,7 +146,6 @@ pub struct SceneUi {
     frame_material: Option<Arc<MaterialPresentation>>,
     material_generation: u64,
     material_gesture_blocked: bool,
-    preview: ScenePreview,
     hierarchy_version: Option<Version>,
     position_draft: Option<PositionDraft>,
     presented_position: Option<PositionDraft>,
@@ -171,24 +165,22 @@ impl SceneUi {
             })
         };
         Ok(Self {
-            viewport: id("scene-viewport")?,
+            viewport: WidgetId::new_v4(),
             hierarchy: id("scene-hierarchy")?,
             positions: [
                 id("scene-position-x")?,
                 id("scene-position-y")?,
                 id("scene-position-z")?,
             ],
-            editor_tabs: id("scene-editor-tabs")?,
-            structure_tabs: id("scene-structure-tabs")?,
             properties_tabs: id("scene-properties-tabs")?,
-            editor_dock: id("scene-editor-dock")?,
+            editor_dock: WidgetId::new_v4(),
             write_buttons: [
-                id("scene-create-button")?,
-                id("scene-place-button")?,
-                id("scene-delete-button")?,
-                id("scene-save-button")?,
+                WidgetId::new_v4(),
+                WidgetId::new_v4(),
+                WidgetId::new_v4(),
+                WidgetId::new_v4(),
             ],
-            import_button: id("scene-import-button")?,
+            import_button: WidgetId::new_v4(),
             material_tabs: id("scene-material-tabs")?,
             material_slot: id("scene-material-slot")?,
             material_select: id("scene-material-select")?,
@@ -201,7 +193,6 @@ impl SceneUi {
             frame_material: None,
             material_generation: 0,
             material_gesture_blocked: false,
-            preview: ScenePreview::default(),
             hierarchy_version: None,
             position_draft: None,
             presented_position: None,
@@ -211,6 +202,13 @@ impl SceneUi {
             position_gesture_blocked: false,
             preview_blocked: false,
         })
+    }
+
+    pub fn set_canvas_ids(&mut self, ids: crate::editor_documents::SceneCanvasIds) {
+        self.viewport = ids.viewport;
+        self.editor_dock = ids.editor_dock;
+        self.import_button = ids.import_button;
+        self.write_buttons = ids.write_buttons;
     }
 
     pub fn sync(
@@ -232,7 +230,7 @@ impl SceneUi {
             self.frame_material = None;
             self.material_gesture_blocked |= self.pointer_down;
         }
-        let active = controller.scene_editor_active();
+        let active = controller.active_scene_asset().is_some();
         let current = controller.scene_snapshot().filter(|snapshot| {
             active
                 && controller.scene_error().is_none()
@@ -254,11 +252,7 @@ impl SceneUi {
         {
             self.position_draft = None;
         }
-        for (id, scene) in [
-            (self.editor_tabs, active),
-            (self.structure_tabs, active),
-            (self.properties_tabs, active && inspector_is_editor),
-        ] {
+        for (id, scene) in [(self.properties_tabs, active && inspector_is_editor)] {
             ui.runtime_mut().scene_mut().with_widget_mut(id, |widget| {
                 widget
                     .as_any_mut()
@@ -267,29 +261,40 @@ impl SceneUi {
                     .set_active_key(if scene { "scene" } else { "other" });
             });
         }
-        let roots = (self.hierarchy_version != version).then(|| {
-            current
-                .map(|s| {
-                    s.scene
-                        .roots
-                        .iter()
-                        .map(|id| hierarchy_node(&s.scene, *id))
-                        .collect()
-                })
-                .unwrap_or_default()
-        });
-        self.hierarchy_version = version;
-        ui.runtime_mut()
-            .scene_mut()
-            .with_widget_mut(self.hierarchy, |widget| {
-                let tree = widget.as_any_mut().downcast_mut::<eui::TreeView>().unwrap();
-                let mut state = tree.state();
-                state.selected_key = selected.map(|id| id.to_string());
-                if let Some(roots) = roots {
-                    tree.set_roots(roots);
-                }
-                tree.restore_state(&state);
+        let previous_scene_exists = self
+            .hierarchy_version
+            .is_some_and(|(project, asset, _, _)| {
+                controller.current_project_id() == Some(project)
+                    && controller
+                        .document_catalog()
+                        .is_ok_and(|entries| entries.iter().any(|(id, _, _)| *id == asset))
             });
+        // Other editor types must not erase this independent tool view's last Scene.
+        if controller.scene_editor_active() || !previous_scene_exists {
+            let roots = (self.hierarchy_version != version).then(|| {
+                current
+                    .map(|s| {
+                        s.scene
+                            .roots
+                            .iter()
+                            .map(|id| hierarchy_node(&s.scene, *id))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            });
+            self.hierarchy_version = version;
+            ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut(self.hierarchy, |widget| {
+                    let tree = widget.as_any_mut().downcast_mut::<eui::TreeView>().unwrap();
+                    let mut state = tree.state();
+                    state.selected_key = selected.map(|id| id.to_string());
+                    if let Some(roots) = roots {
+                        tree.set_roots(roots);
+                    }
+                    tree.restore_state(&state);
+                });
+        }
         let transform = current.and_then(|s| selected.and_then(|id| s.scene.transform(id)));
         let ready = current.is_some()
             && controller.can_modify_project()
@@ -757,52 +762,6 @@ impl SceneUi {
         }
     }
 
-    pub fn reflow(&mut self, ui: &mut DeclarativeUi, size: Vec2) -> bool {
-        // Wrap at the available editor width. Keep stable widget identities while replacing
-        // only the Dock item's size; the nested toolbar remains the same retained subtree.
-        let height = ui
-            .runtime()
-            .scene()
-            .with_widget(self.editor_dock, |widget| {
-                let dock = widget.as_any().downcast_ref::<eui::DockPanel>().unwrap();
-                let top = dock.top()?;
-                if widget.bounds().width() <= 0. {
-                    return None;
-                }
-                let height = top
-                    .measure(eui::LayoutConstraints::loose(Vec2::new(
-                        widget.bounds().width(),
-                        f32::INFINITY,
-                    )))
-                    .y
-                    .max(28.)
-                    + 8.;
-                ((top.bounds().height() - height).abs() > 0.5).then_some(height)
-            })
-            .flatten();
-        if let Some(height) = height {
-            ui.runtime_mut()
-                .scene_mut()
-                .with_widget_mut(self.editor_dock, |widget| {
-                    let dock = widget
-                        .as_any_mut()
-                        .downcast_mut::<eui::DockPanel>()
-                        .unwrap();
-                    if let Some(top) = dock.remove(eui::DockRegion::Top) {
-                        dock.set_top(
-                            eui::DockItem::with_widget(top, eui::DockSize::Pixels(height))
-                                .min_size(0.),
-                        );
-                    }
-                });
-            ui.runtime_mut().render(size);
-            return true;
-        }
-        false
-    }
-
-    /// Collect only the latest value while dragging. The author transaction is submitted once
-    /// after release, bound to the exact entity and snapshot that started the local draft.
     pub fn position_action(&mut self, action: &UiAction, _controller: &ProjectController) -> bool {
         let Some(axis) = self.positions.iter().position(|id| *id == action.source) else {
             return false;
@@ -890,63 +849,6 @@ impl SceneUi {
         } else {
             None
         }
-    }
-
-    pub fn camera_action(
-        &mut self,
-        ui: &DeclarativeUi,
-        action: &UiAction,
-    ) -> Option<Result<bool, String>> {
-        let action = ImageViewportAction::from_ui(action, self.viewport)?;
-        let size = ui
-            .runtime()
-            .scene()
-            .with_widget(self.viewport, |w| w.bounds().size())
-            .unwrap_or(Vec2::new(1., 1.));
-        let active = matches!(action, ImageViewportAction::Activate(_));
-        let result = match action {
-            ImageViewportAction::PrimaryDrag(delta) => self.preview.orbit.rotate(delta),
-            ImageViewportAction::SecondaryDrag(delta) => self.preview.orbit.pan(delta, size),
-            ImageViewportAction::Wheel(delta) => self.preview.orbit.zoom(delta.y),
-            _ => Ok(()),
-        };
-        Some(result.map(|_| active).map_err(|e| e.to_string()))
-    }
-
-    pub fn fit(&mut self) {
-        self.preview.fit_requested = true;
-    }
-
-    pub fn encode(
-        &mut self,
-        ui: &DeclarativeUi,
-        controller: &ProjectController,
-        frame: &mut eui_winit::UiGpuFrame<'_>,
-    ) -> Result<bool, String> {
-        if !controller.scene_editor_active() {
-            return Ok(false);
-        }
-        let image = ui.runtime().scene().with_widget(self.viewport, |w| {
-            let viewport = w.as_any().downcast_ref::<ImageViewport>().unwrap();
-            (viewport.image_id(), w.bounds().size())
-        });
-        if let Some((image, size)) = image
-            && size.x > 0.
-            && size.y > 0.
-        {
-            let snapshot = controller.scene_snapshot();
-            self.preview.encode(frame, image, size, snapshot)?;
-            // Rendering an empty view or a retained older Scene is not recovery of the
-            // active author's input. Its normal loading/error state must settle first.
-            return Ok(snapshot.is_some_and(|snapshot| {
-                Some(snapshot.project) == controller.current_project_id()
-                    && Some(snapshot.scene_asset) == controller.active_scene_asset()
-                    && controller.scene_error().is_none()
-                    && !controller.has_pending_operation()
-            }));
-        }
-        // A hidden view has not proven that its failed GPU input can now be rendered.
-        Ok(false)
     }
 }
 

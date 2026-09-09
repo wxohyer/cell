@@ -757,6 +757,9 @@ impl Builder<'_> {
         } else {
             Button::new(element_text(element))
         };
+        if let Some(value) = property(element, style, "icon-ref") {
+            button.set_icon_ref(parse_icon_reference(value, element, "icon-ref")?);
+        }
         button.set_enabled(bool_property(element, style, "enabled")?.unwrap_or(true));
         Ok(button)
     }

@@ -741,7 +741,7 @@ impl WidgetFactoryRegistry {
             Some(Text),
             Some(button_binding()),
             build_button,
-            &["text", "enabled", "bind", "on-click"],
+            &["text", "enabled", "bind", "on-click", "icon-ref"],
             &[Activated],
             NoChildren
         );

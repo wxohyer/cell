@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use eui_components::{ProjectBrowserEntryRef, ProjectExplorerAction};
 use input::{InputConfig, InputFrame};
 
+use crate::editor_registry::EditorKind;
 use crate::project_controller::{
     ProjectAssetTemplate, ProjectController, ProjectControllerOutcome,
 };
@@ -30,6 +31,9 @@ pub enum CellEditorCommand {
     Cut,
     Copy,
     Paste,
+    SceneHierarchy,
+    UiHierarchy,
+    BlueprintHierarchy,
     Documentation,
     About,
 }
@@ -48,6 +52,9 @@ impl CellEditorCommand {
             Self::Cut => "edit.cut",
             Self::Copy => "edit.copy",
             Self::Paste => "edit.paste",
+            Self::SceneHierarchy => "view.scene-hierarchy",
+            Self::UiHierarchy => "view.ui-hierarchy",
+            Self::BlueprintHierarchy => "view.blueprint-hierarchy",
             Self::Documentation => "help.documentation",
             Self::About => "help.about",
         }
@@ -66,6 +73,9 @@ impl CellEditorCommand {
             Self::Cut => "剪切",
             Self::Copy => "复制",
             Self::Paste => "粘贴",
+            Self::SceneHierarchy => "场景层级",
+            Self::UiHierarchy => "UI 层级",
+            Self::BlueprintHierarchy => "蓝图层级",
             Self::Documentation => "Cell 文档",
             Self::About => "关于 Cell Editor",
         }
@@ -84,7 +94,11 @@ impl CellEditorCommand {
             Self::Cut => Some("CmdOrCtrl+X"),
             Self::Copy => Some("CmdOrCtrl+C"),
             Self::Paste => Some("CmdOrCtrl+V"),
-            Self::Documentation | Self::About => None,
+            Self::SceneHierarchy
+            | Self::UiHierarchy
+            | Self::BlueprintHierarchy
+            | Self::Documentation
+            | Self::About => None,
         }
     }
 
@@ -101,7 +115,11 @@ impl CellEditorCommand {
             Self::Cut => Some("Ctrl+X"),
             Self::Copy => Some("Ctrl+C"),
             Self::Paste => Some("Ctrl+V"),
-            Self::Documentation | Self::About => None,
+            Self::SceneHierarchy
+            | Self::UiHierarchy
+            | Self::BlueprintHierarchy
+            | Self::Documentation
+            | Self::About => None,
         }
     }
 }
@@ -123,6 +141,12 @@ pub const EDIT_COMMANDS: &[CellEditorCommand] = &[
     CellEditorCommand::Paste,
 ];
 
+pub const VIEW_COMMANDS: &[CellEditorCommand] = &[
+    CellEditorCommand::SceneHierarchy,
+    CellEditorCommand::UiHierarchy,
+    CellEditorCommand::BlueprintHierarchy,
+];
+
 pub const HELP_COMMANDS: &[CellEditorCommand] =
     &[CellEditorCommand::Documentation, CellEditorCommand::About];
 
@@ -140,6 +164,10 @@ pub const COMMAND_GROUPS: &[CellEditorCommandGroup] = &[
     CellEditorCommandGroup {
         title: "编辑",
         commands: EDIT_COMMANDS,
+    },
+    CellEditorCommandGroup {
+        title: "视图",
+        commands: VIEW_COMMANDS,
     },
     CellEditorCommandGroup {
         title: "帮助",
@@ -165,6 +193,7 @@ pub enum ProjectSelectionPurpose {
 pub enum CellEditorCommandExecution {
     Completed(ProjectControllerOutcome),
     NeedsProjectSelection(ProjectSelectionPurpose),
+    OpenHierarchy(EditorKind),
 }
 
 pub struct CellEditorCommandRegistry {
@@ -296,7 +325,11 @@ impl CellEditorCommandRegistry {
         match command {
             CellEditorCommand::NewProject => project.can_select_project(),
             CellEditorCommand::OpenProject => project.can_open_project(),
-            CellEditorCommand::Documentation | CellEditorCommand::About => true,
+            CellEditorCommand::SceneHierarchy
+            | CellEditorCommand::UiHierarchy
+            | CellEditorCommand::BlueprintHierarchy
+            | CellEditorCommand::Documentation
+            | CellEditorCommand::About => true,
             CellEditorCommand::SaveProject
             | CellEditorCommand::NewBlueprint
             | CellEditorCommand::NewUi
@@ -350,6 +383,15 @@ impl CellEditorCommandRegistry {
             CellEditorCommand::Cut => project.copy_entries(context.selected_entries, true),
             CellEditorCommand::Copy => project.copy_entries(context.selected_entries, false),
             CellEditorCommand::Paste => project.paste_entries(context.destination.as_ref()),
+            CellEditorCommand::SceneHierarchy => {
+                return CellEditorCommandExecution::OpenHierarchy(EditorKind::Scene);
+            }
+            CellEditorCommand::UiHierarchy => {
+                return CellEditorCommandExecution::OpenHierarchy(EditorKind::Ui);
+            }
+            CellEditorCommand::BlueprintHierarchy => {
+                return CellEditorCommandExecution::OpenHierarchy(EditorKind::Blueprint);
+            }
             CellEditorCommand::Documentation => status("Cell 文档：docs/README.md"),
             CellEditorCommand::About => {
                 status("Cell Editor · Blueprint / UI / Scene Unified Workbench")
@@ -409,6 +451,32 @@ mod tests {
             Some("CmdOrCtrl+Shift+N")
         );
         assert_eq!(CellEditorCommand::Redo.title_shortcut(), Some("Ctrl+Y"));
+    }
+
+    #[test]
+    fn view_commands_open_the_requested_hierarchy_without_a_project() {
+        let registry = CellEditorCommandRegistry::new();
+        let mut project = ProjectController::new();
+        assert_eq!(
+            registry
+                .groups()
+                .iter()
+                .map(|group| group.title)
+                .collect::<Vec<_>>(),
+            vec!["文件", "编辑", "视图", "帮助"]
+        );
+        for (command, kind) in [
+            (CellEditorCommand::SceneHierarchy, EditorKind::Scene),
+            (CellEditorCommand::UiHierarchy, EditorKind::Ui),
+            (CellEditorCommand::BlueprintHierarchy, EditorKind::Blueprint),
+        ] {
+            let context = CellEditorCommandContext::default();
+            assert!(registry.is_enabled(command, &context, &project));
+            assert_eq!(
+                registry.execute(command, context, &mut project),
+                CellEditorCommandExecution::OpenHierarchy(kind)
+            );
+        }
     }
 
     #[test]

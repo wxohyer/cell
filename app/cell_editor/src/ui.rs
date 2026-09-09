@@ -68,11 +68,20 @@ enum ProjectBrowserShortcut {
 pub struct CellEditor {
     declarative: DeclarativeUi,
     author_views: crate::ui_author_view::UiAuthorViews,
+    blueprint_views: crate::blueprint_surface::BlueprintViews,
+    blueprint_view_key: Option<(db::ProjectId, db::AssetId)>,
     author_view_key: Option<(db::ProjectId, db::AssetId, u64)>,
     ids: CellEditorIds,
     platform: PlatformCapabilities,
     project_controller: ProjectController,
     scene_ui: crate::scene_ui::SceneUi,
+    editor_documents: crate::editor_documents::EditorDocuments,
+    structure_editor: Option<crate::editor_registry::EditorKind>,
+    presented_document: Option<(
+        db::ProjectId,
+        db::AssetId,
+        crate::editor_registry::EditorKind,
+    )>,
     preview_error: Option<String>,
     pending_preview_status: Option<String>,
     scene_glb_picker: crate::scene_file_picker::GlbPicker,
@@ -121,6 +130,10 @@ impl CellEditor {
         author_views
             .register_factories(&mut factories)
             .expect("UI author view factories");
+        let blueprint_views = crate::blueprint_surface::BlueprintViews::new();
+        blueprint_views
+            .register_factories(&mut factories)
+            .expect("Blueprint view factories");
         let theme = ThemeDefinition::dark()
             .resolve()
             .expect("Cell Editor theme must remain valid");
@@ -198,14 +211,25 @@ impl CellEditor {
             });
         let scene_ui = crate::scene_ui::SceneUi::new(declarative.output())
             .expect("Cell Editor Scene layout must have stable ids");
+        let editor_documents = crate::editor_documents::EditorDocuments::new(
+            declarative
+                .output()
+                .id("editor-document-grid")
+                .expect("document tabs"),
+        );
         let mut app = Self {
             declarative,
             author_views,
+            blueprint_views,
+            blueprint_view_key: None,
             author_view_key: None,
             ids,
             platform,
             project_controller,
             scene_ui,
+            editor_documents,
+            structure_editor: None,
+            presented_document: None,
             preview_error: None,
             pending_preview_status: None,
             scene_glb_picker: crate::scene_file_picker::GlbPicker::default(),
@@ -238,6 +262,22 @@ impl CellEditor {
                 workbench.set_panel_maximized(state.maximized);
             }
         });
+        app.declarative.runtime_mut().scene_mut().with_widget_mut(
+            app.ids.primary_side_bar,
+            |widget| {
+                let host = widget
+                    .as_any_mut()
+                    .downcast_mut::<eui_components::SideBarHost>()
+                    .unwrap();
+                if let Some(palette) = host.take_page("ui-palette-view") {
+                    host.merge_page_into(
+                        "ui-hierarchy-view",
+                        palette,
+                        eui_components::SideBarViewPlacement::Bottom,
+                    );
+                }
+            },
+        );
         app.restore_scene_tool_state();
         app.sync_primary_structure();
         app.refresh_inspector_binding();
@@ -262,6 +302,10 @@ impl CellEditor {
     }
 
     fn reset_global_activity(&mut self) -> bool {
+        let key = Self::hierarchy_key(
+            self.structure_editor
+                .unwrap_or(crate::editor_registry::EditorKind::Scene),
+        );
         self.declarative
             .runtime_mut()
             .scene_mut()
@@ -269,7 +313,7 @@ impl CellEditor {
                 widget
                     .as_any_mut()
                     .downcast_mut::<ActivityBar>()
-                    .is_some_and(|activity| activity.set_active_key(Some("editor-structure")))
+                    .is_some_and(|activity| activity.set_active_key(Some(key)))
             })
             .unwrap_or(false)
     }
@@ -333,6 +377,27 @@ impl CellEditor {
                 }
             }
             ProjectBrowserAction::MaximizeRequested { maximized } => {
+                if maximized
+                    && self
+                        .tool_view_owner("project")
+                        .is_some_and(|(region, _, _)| region != WorkbenchRegion::Panel)
+                {
+                    self.declarative.runtime_mut().scene_mut().with_widget_mut(
+                        self.ids.project_browser,
+                        |widget| {
+                            widget
+                                .as_any_mut()
+                                .downcast_mut::<ProjectBrowser>()
+                                .unwrap()
+                                .set_maximized(false);
+                        },
+                    );
+                    self.with_workbench_mut(|workbench| {
+                        workbench.chrome_mut().status_left =
+                            "将项目浏览器停靠到底部后可最大化".into();
+                    });
+                    return;
+                }
                 let mut applied = maximized;
                 self.with_workbench_mut(|workbench| {
                     workbench.set_panel_maximized(maximized);
@@ -355,7 +420,21 @@ impl CellEditor {
     }
 
     fn handle_explorer_action(&mut self, source_id: &str, action: ProjectExplorerAction) {
+        let document = match &action {
+            ProjectExplorerAction::Select { key }
+            | ProjectExplorerAction::OpenPreview { key }
+            | ProjectExplorerAction::OpenPinned { key } => {
+                self.project_controller.document_for_entry(source_id, key)
+            }
+            _ => None,
+        };
         let outcome = self.project_controller.handle(source_id, action);
+        if let Some((asset, kind)) = document {
+            if self.project_controller.active_document() == Some((asset, kind)) {
+                self.inspector_owner = InspectorOwner::Editor;
+                self.show_hierarchy(kind);
+            }
+        }
         self.apply_project_outcome(outcome);
         #[cfg(all(test, not(target_arch = "wasm32")))]
         self.wait_for_project_task_for_test();
@@ -429,7 +508,22 @@ impl CellEditor {
     }
 
     fn refresh_author_ui(&mut self) {
-        let active = self.project_controller.ui_editor_active();
+        let active = self.project_controller.ui_editor_active()
+            && self.project_controller.active_document().is_some();
+        if !active {
+            if self.author_view_key.is_some_and(|(project, asset, _)| {
+                self.project_controller.current_project_id() != Some(project)
+                    || self
+                        .project_controller
+                        .document_catalog()
+                        .is_ok_and(|items| !items.iter().any(|(id, _, _)| *id == asset))
+            }) {
+                self.author_views.set_document(None, 0);
+                self.author_view_key = None;
+            }
+            self.author_views.set_read_only(true);
+            return;
+        }
         let palette = self.declarative.runtime().scene().theme().palette;
         let active_button = if active {
             "editor-ui-button"
@@ -473,7 +567,7 @@ impl CellEditor {
         let snapshot: Option<&crate::project_controller::UiAuthorSnapshot> =
             self.project_controller.ui_snapshot();
         let key = snapshot.map(|s| (s.project, s.asset, s.document_revision));
-        if key != self.author_view_key {
+        if key.is_some() && key != self.author_view_key {
             self.author_view_key = key;
             self.author_views.set_document(
                 snapshot
@@ -523,11 +617,7 @@ impl CellEditor {
             UiValue::Text(self.project_controller.ui_status()),
         );
         if active {
-            for name in [
-                "scene-editor-tabs",
-                "scene-structure-tabs",
-                "scene-properties-tabs",
-            ] {
+            for name in ["scene-properties-tabs"] {
                 if name == "scene-properties-tabs"
                     && !matches!(self.inspector_owner, InspectorOwner::Editor)
                 {
@@ -644,7 +734,132 @@ impl CellEditor {
         changed
     }
 
+    fn hierarchy_key(kind: crate::editor_registry::EditorKind) -> &'static str {
+        match kind {
+            crate::editor_registry::EditorKind::Scene => "scene-hierarchy-view",
+            crate::editor_registry::EditorKind::Ui => "ui-hierarchy-view",
+            _ => "blueprint-hierarchy-view",
+        }
+    }
+
+    fn tool_view_owner(&self, key: &str) -> Option<(WorkbenchRegion, WidgetId, String)> {
+        for (region, id) in [
+            (WorkbenchRegion::PrimarySideBar, self.ids.primary_side_bar),
+            (
+                WorkbenchRegion::SecondarySideBar,
+                self.ids.secondary_side_bar,
+            ),
+            (WorkbenchRegion::Panel, self.ids.panel),
+        ] {
+            let container = self
+                .declarative
+                .runtime()
+                .scene()
+                .with_widget(id, |widget| {
+                    let host = widget
+                        .as_any()
+                        .downcast_ref::<eui_components::SideBarHost>()?;
+                    host.pages()
+                        .iter()
+                        .find(|page| {
+                            host.view_keys(&page.key)
+                                .is_some_and(|keys| keys.contains(&key))
+                        })
+                        .map(|page| page.key.clone())
+                })
+                .flatten();
+            if let Some(container) = container {
+                return Some((region, id, container));
+            }
+        }
+        None
+    }
+
+    fn show_hierarchy(&mut self, kind: crate::editor_registry::EditorKind) {
+        self.structure_editor = Some(kind);
+        let key = Self::hierarchy_key(kind);
+        if let Some((region, host_id, container)) = self.tool_view_owner(key) {
+            self.declarative.runtime_mut().scene_mut().with_widget_mut(
+                self.ids.activity_bar,
+                |widget| {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<ActivityBar>()
+                        .unwrap()
+                        .set_active_key(Some(&container));
+                },
+            );
+            self.declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut(host_id, |widget| {
+                    let host = widget
+                        .as_any_mut()
+                        .downcast_mut::<eui_components::SideBarHost>()
+                        .unwrap();
+                    host.set_active_key(&container);
+                    host.set_view_expanded(&container, key, true);
+                });
+            self.with_workbench_mut(|workbench| workbench.set_region_visible(region, true));
+        }
+    }
+
     fn refresh_scene_ui(&mut self) {
+        self.editor_documents
+            .sync(&mut self.declarative, &mut self.project_controller);
+        if let Some(ids) = self.editor_documents.active_scene_ids() {
+            self.scene_ui.set_canvas_ids(ids);
+        }
+        if let Some(views) = self.editor_documents.active_ui_views() {
+            let ids: Vec<_> = [
+                "ui-author-hierarchy",
+                "ui-author-palette",
+                "ui-author-inspector",
+            ]
+            .into_iter()
+            .filter_map(|name| self.declarative.output().id(name))
+            .collect();
+            views.rebind_sidebars(self.declarative.runtime_mut().scene_mut(), &ids);
+            self.author_views = views;
+        }
+        if let Some(views) = self.editor_documents.active_blueprint_views() {
+            let ids: Vec<_> = ["blueprint-hierarchy", "blueprint-inspector"]
+                .into_iter()
+                .filter_map(|name| self.declarative.output().id(name))
+                .collect();
+            views.rebind_sidebars(self.declarative.runtime_mut().scene_mut(), &ids);
+            self.blueprint_views = views;
+            self.blueprint_view_key = self
+                .project_controller
+                .current_project_id()
+                .zip(self.project_controller.active_document().map(|(id, _)| id));
+        }
+        if self.blueprint_view_key.is_some_and(|(project, asset)| {
+            self.project_controller.current_project_id() != Some(project)
+                || self
+                    .project_controller
+                    .document_catalog()
+                    .is_ok_and(|items| !items.iter().any(|(id, _, _)| *id == asset))
+        }) {
+            self.blueprint_views
+                .sync(None, None, "从 Projects 打开 Blueprint 资源".into());
+            self.blueprint_view_key = None;
+        }
+
+        let document = self
+            .project_controller
+            .current_project_id()
+            .zip(self.project_controller.active_document())
+            .map(|(project, (asset, kind))| (project, asset, kind));
+        if self.presented_document != document {
+            self.presented_document = document;
+            if let Some((_, _, kind)) = document {
+                self.show_hierarchy(kind);
+                if kind == crate::editor_registry::EditorKind::Scene {
+                    self.restore_scene_tool_state();
+                }
+            }
+        }
         self.scene_ui.sync(
             &mut self.declarative,
             &self.project_controller,
@@ -652,7 +867,42 @@ impl CellEditor {
             self.preview_error.as_deref(),
         );
         self.refresh_author_ui();
+        if self
+            .project_controller
+            .active_document()
+            .is_some_and(|(_, kind)| kind == crate::editor_registry::EditorKind::Blueprint)
+        {
+            for name in ["scene-properties-tabs"] {
+                if name == "scene-properties-tabs" && self.inspector_owner != InspectorOwner::Editor
+                {
+                    continue;
+                }
+                if let Some(id) = self.declarative.output().id(name) {
+                    self.declarative
+                        .runtime_mut()
+                        .scene_mut()
+                        .with_widget_mut(id, |w| {
+                            w.as_any_mut()
+                                .downcast_mut::<eui::TabView>()
+                                .unwrap()
+                                .set_active_key("blueprint");
+                        });
+                }
+            }
+        }
         self.refresh_scene_drop_target();
+    }
+
+    fn editor_area_visible(&self) -> bool {
+        self.declarative
+            .runtime()
+            .scene()
+            .with_widget(self.ids.workbench, |widget| {
+                let w = widget.as_any().downcast_ref::<Workbench>().unwrap();
+                let bounds = w.region_bounds(WorkbenchRegion::Editor);
+                !w.layout_state().panel_maximized && bounds.width() > 0. && bounds.height() > 0.
+            })
+            .unwrap_or(false)
     }
 
     fn scene_drop_bounds(&self) -> Option<math::Rect> {
@@ -796,7 +1046,11 @@ impl CellEditor {
             .project_controller
             .restored_scene_tool_state()
             .unwrap_or_default();
-        if let Some(id) = self.declarative.output().id("scene-viewport-tools") {
+        if let Some(id) = self
+            .editor_documents
+            .active_scene_ids()
+            .map(|ids| ids.tools)
+        {
             self.declarative
                 .runtime_mut()
                 .scene_mut()
@@ -816,9 +1070,9 @@ impl CellEditor {
             return;
         };
         let state = self
-            .declarative
-            .output()
-            .id("scene-viewport-tools")
+            .editor_documents
+            .active_scene_ids()
+            .map(|ids| ids.tools)
             .and_then(|id| {
                 self.declarative
                     .runtime()
@@ -854,7 +1108,11 @@ impl CellEditor {
         }
         let outcome = match command {
             "scene-tools-reset" => {
-                if let Some(id) = self.declarative.output().id("scene-viewport-tools") {
+                if let Some(id) = self
+                    .editor_documents
+                    .active_scene_ids()
+                    .map(|ids| ids.tools)
+                {
                     self.declarative
                         .runtime_mut()
                         .scene_mut()
@@ -871,7 +1129,7 @@ impl CellEditor {
                 crate::scene_ui::status("已重置工具位置")
             }
             "scene-fit" => {
-                self.scene_ui.fit();
+                self.editor_documents.fit();
                 crate::scene_ui::status("已适应场景")
             }
             "scene-refresh" => self.project_controller.scene_refresh(),
@@ -1012,9 +1270,11 @@ impl CellEditor {
                 true
             }
             UiActionKind::Collapsed if self.inspector_owner == InspectorOwner::Editor => {
-                self.with_workbench_mut(|workbench| {
-                    workbench.set_region_visible(WorkbenchRegion::Panel, true);
-                });
+                if let Some((region, _, _)) = self.tool_view_owner("project") {
+                    self.with_workbench_mut(|workbench| {
+                        workbench.set_region_visible(region, true);
+                    });
+                }
                 self.focus_project_browser_inspector();
                 self.request_project_browser_focus();
                 true
@@ -1024,20 +1284,40 @@ impl CellEditor {
     }
 
     fn project_browser_project_owner_visible(&self) -> bool {
+        let Some((region, host_id, container)) = self.tool_view_owner("project") else {
+            return false;
+        };
         let scene = self.declarative.runtime().scene();
-        let panel_visible = scene
+        let visible = scene
             .with_widget(self.ids.workbench, |widget| {
-                widget
+                let state = widget
                     .as_any()
                     .downcast_ref::<Workbench>()
-                    .is_some_and(|workbench| workbench.layout_state().panel_visible)
+                    .unwrap()
+                    .layout_state();
+                if state.panel_maximized {
+                    return region == WorkbenchRegion::Panel;
+                }
+                match region {
+                    WorkbenchRegion::PrimarySideBar => state.primary_side_bar_visible,
+                    WorkbenchRegion::SecondarySideBar => state.secondary_side_bar_visible,
+                    WorkbenchRegion::Panel => state.panel_visible,
+                    _ => false,
+                }
             })
             .unwrap_or(false);
-        panel_visible
-            && matches!(
-                &self.inspector_owner,
-                InspectorOwner::Project(entry) if entry.source_id == "project"
-            )
+        visible
+            && scene
+                .with_widget(host_id, |widget| {
+                    let host = widget
+                        .as_any()
+                        .downcast_ref::<eui_components::SideBarHost>()
+                        .unwrap();
+                    host.active_key() == Some(container.as_str())
+                        && host.view_expanded(&container, "project") == Some(true)
+                })
+                .unwrap_or(false)
+            && matches!(&self.inspector_owner, InspectorOwner::Project(entry) if entry.source_id == "project")
     }
 
     fn project_browser_write_context_active(&self) -> bool {
@@ -1173,6 +1453,11 @@ impl CellEditor {
                     });
                 }
             }
+        }
+        if let CellEditorCommandExecution::OpenHierarchy(kind) = execution {
+            self.show_hierarchy(kind);
+            self.refresh_scene_ui();
+            return true;
         }
         let CellEditorCommandExecution::Completed(outcome) = execution else {
             unreachable!("project path picker must resolve or cancel the command")
@@ -1597,6 +1882,22 @@ impl EuiApplication for CellEditor {
     }
 
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
+        if input.pointer_pressed() && self.editor_area_visible() {
+            if let Some((project, asset)) = input
+                .pointer_position()
+                .and_then(|point| self.editor_documents.document_at(&self.declarative, point))
+            {
+                if self
+                    .project_controller
+                    .active_document()
+                    .is_none_or(|(id, _)| id != asset)
+                {
+                    let outcome = self.project_controller.open_document(project, asset);
+                    self.inspector_owner = InspectorOwner::Editor;
+                    self.apply_project_outcome(outcome);
+                }
+            }
+        }
         self.scene_ui.begin_input(input);
         if let Some(status) = self.pending_preview_status.take() {
             self.apply_project_outcome(crate::scene_ui::status(status));
@@ -1689,11 +1990,17 @@ impl EuiApplication for CellEditor {
     fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> FrameOutput {
         let mut changed = self.declarative.capture_bindings(&frame);
         changed |= self.process_author_actions();
+        for node in self.blueprint_views.take_actions() {
+            self.inspector_owner = InspectorOwner::Editor;
+            let outcome = self.project_controller.blueprint_select_node(node);
+            self.apply_project_outcome(outcome);
+            changed = true;
+        }
         for action in &frame.actions {
             let tool_action = self
-                .declarative
-                .output()
-                .id("scene-viewport-tools")
+                .editor_documents
+                .active_scene_ids()
+                .map(|ids| ids.tools)
                 .and_then(|id| {
                     self.declarative
                         .runtime()
@@ -1722,6 +2029,20 @@ impl EuiApplication for CellEditor {
                 continue;
             }
 
+            if let Some(outcome) = self.editor_documents.action(
+                &mut self.declarative,
+                &mut self.project_controller,
+                action,
+            ) {
+                self.inspector_owner = InspectorOwner::Editor;
+                if let Some((_, kind)) = self.project_controller.active_document() {
+                    self.show_hierarchy(kind);
+                }
+                self.apply_project_outcome(outcome);
+                changed = true;
+                continue;
+            }
+
             if self
                 .scene_ui
                 .position_action(action, &self.project_controller)
@@ -1744,7 +2065,21 @@ impl EuiApplication for CellEditor {
                 changed = true;
                 continue;
             }
-            if let Some(result) = self.scene_ui.camera_action(&self.declarative, action) {
+            if let Some((asset, command)) = self.editor_documents.command_for(action) {
+                if self
+                    .project_controller
+                    .active_document()
+                    .is_some_and(|(id, _)| id == asset)
+                {
+                    self.handle_scene_command(command);
+                }
+                changed = true;
+                continue;
+            }
+            if let Some(result) = self
+                .editor_documents
+                .camera_action(&self.declarative, action)
+            {
                 match result {
                     Ok(true) => {
                         self.inspector_owner = InspectorOwner::Editor;
@@ -1833,6 +2168,19 @@ impl EuiApplication for CellEditor {
                     ..
                 } = &action.value
             {
+                if matches!(
+                    action.kind,
+                    UiActionKind::SelectionChanged | UiActionKind::Expanded
+                ) {
+                    self.structure_editor = match value.as_str() {
+                        "scene-hierarchy-view" => Some(crate::editor_registry::EditorKind::Scene),
+                        "ui-hierarchy-view" => Some(crate::editor_registry::EditorKind::Ui),
+                        "blueprint-hierarchy-view" => {
+                            Some(crate::editor_registry::EditorKind::Blueprint)
+                        }
+                        _ => self.structure_editor,
+                    };
+                }
                 if value == "project"
                     && matches!(
                         action.kind,
@@ -1856,7 +2204,7 @@ impl EuiApplication for CellEditor {
             self.apply_project_outcome(result);
             changed = true;
         }
-        changed |= self.scene_ui.reflow(&mut self.declarative, size);
+        changed |= self.editor_documents.reflow(&mut self.declarative);
         self.refresh_scene_drop_target();
         let mesh_changed = changed || frame.mesh_changed;
         let mesh = if changed {
@@ -1877,15 +2225,10 @@ impl EuiApplication for CellEditor {
     }
 
     fn encode_gpu_frame(&mut self, frame: &mut eui_winit::UiGpuFrame<'_>) {
-        if self.scene_viewport_bounds().is_none() {
-            // A maximized Browser may retain a hidden child widget's old geometry.
-            // Hidden content is neither a drop target nor proof of preview recovery.
+        if !self.editor_area_visible() {
             return;
         }
-        match self
-            .scene_ui
-            .encode(&self.declarative, &self.project_controller, frame)
-        {
+        match self.editor_documents.encode_gpu(&self.declarative, frame) {
             Ok(true) => self.set_scene_preview_error(None),
             Ok(false) => {}
             Err(error) => self.set_scene_preview_error(Some(error)),
@@ -1909,7 +2252,7 @@ impl CellEditorIds {
             secondary_side_bar: id("secondary-side-bar")?,
             panel: id("panel-host")?,
             project_browser: id("project-browser")?,
-            editor_focus_target: id("editor-scene-button")?,
+            editor_focus_target: id("editor-document-grid")?,
             title_menu: id("title-menu")?,
             project_modal: id("project-modal")?,
             project_name_input: id("project-name-input")?,
@@ -1923,6 +2266,10 @@ impl CellEditorIds {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/scene_tests.rs"]
 mod scene_tests;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "ui/document_tabs_tests.rs"]
+mod document_tabs_tests;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/scene_drop_tests.rs"]
@@ -2074,9 +2421,19 @@ mod tests {
             activity,
             vec![
                 (
-                    "editor-structure".into(),
+                    "scene-hierarchy-view".into(),
                     ActivityGroup::Primary,
                     ActivityTarget::PrimarySideBar,
+                ),
+                (
+                    "ui-hierarchy-view".into(),
+                    ActivityGroup::Primary,
+                    ActivityTarget::PrimarySideBar
+                ),
+                (
+                    "blueprint-hierarchy-view".into(),
+                    ActivityGroup::Primary,
+                    ActivityTarget::PrimarySideBar
                 ),
                 (
                     "project".into(),
@@ -2119,8 +2476,26 @@ mod tests {
                     .collect::<Vec<_>>()
             })
             .unwrap();
-        assert_eq!(primary, vec!["editor-structure".to_owned()]);
+        assert_eq!(
+            primary,
+            vec![
+                "scene-hierarchy-view",
+                "ui-hierarchy-view",
+                "blueprint-hierarchy-view"
+            ]
+        );
         assert_eq!(secondary, vec!["properties".to_owned()]);
+        scene
+            .with_widget(app.ids.primary_side_bar, |w| {
+                assert_eq!(
+                    w.as_any()
+                        .downcast_ref::<SideBarHost>()
+                        .unwrap()
+                        .view_count("ui-hierarchy-view"),
+                    Some(2)
+                );
+            })
+            .unwrap();
         assert!(
             scene
                 .with_widget(app.ids.project_browser, |widget| {
@@ -2139,7 +2514,7 @@ mod tests {
                                 .iter()
                                 .map(|page| page.key.as_str())
                                 .eq(["project"])
-                                && !host.page_is_movable("project")
+                                && host.page_is_movable("project")
                         })
                 })
                 .unwrap()
@@ -2306,6 +2681,92 @@ mod tests {
     }
 
     #[test]
+    fn moved_tool_views_keep_browser_shortcuts_and_menu_activation() {
+        let mut app = CellEditor::new();
+        install_selected_project_asset(&mut app);
+        let scene = app.declarative.runtime_mut().scene_mut();
+        let project = scene
+            .with_widget_mut(app.ids.panel, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<SideBarHost>()
+                    .unwrap()
+                    .take_page("project")
+                    .unwrap()
+            })
+            .unwrap();
+        scene.with_widget_mut(app.ids.secondary_side_bar, |widget| {
+            let host = widget.as_any_mut().downcast_mut::<SideBarHost>().unwrap();
+            assert!(host.insert_page(1, project));
+            host.set_active_key("project");
+        });
+        app.with_workbench_mut(|w| w.set_region_visible(WorkbenchRegion::Panel, false));
+        app.request_project_browser_focus();
+        app.update(&eui::UiInputFrame::default(), Vec2::new(1200., 800.));
+        assert!(app.project_browser_write_context_active());
+        app.handle_browser_action(ProjectBrowserAction::MaximizeRequested { maximized: true });
+        app.declarative
+            .runtime()
+            .scene()
+            .with_widget(app.ids.workbench, |widget| {
+                assert!(
+                    !widget
+                        .as_any()
+                        .downcast_ref::<Workbench>()
+                        .unwrap()
+                        .layout_state()
+                        .panel_maximized
+                );
+            })
+            .unwrap();
+        let page = app
+            .declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(app.ids.primary_side_bar, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<SideBarHost>()
+                    .unwrap()
+                    .take_page("ui-hierarchy-view")
+                    .unwrap()
+            })
+            .unwrap();
+        app.declarative.runtime_mut().scene_mut().with_widget_mut(
+            app.ids.secondary_side_bar,
+            |widget| {
+                assert!(
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<SideBarHost>()
+                        .unwrap()
+                        .insert_page(2, page)
+                );
+            },
+        );
+        app.with_workbench_mut(|w| w.set_region_visible(WorkbenchRegion::PrimarySideBar, false));
+        assert!(app.execute_command_id("view.ui-hierarchy"));
+        assert_eq!(
+            app.tool_view_owner("ui-hierarchy-view").unwrap().0,
+            WorkbenchRegion::SecondarySideBar
+        );
+        app.declarative
+            .runtime()
+            .scene()
+            .with_widget(app.ids.secondary_side_bar, |widget| {
+                assert_eq!(
+                    widget
+                        .as_any()
+                        .downcast_ref::<SideBarHost>()
+                        .unwrap()
+                        .active_key(),
+                    Some("ui-hierarchy-view")
+                );
+            })
+            .unwrap();
+    }
+
+    #[test]
     fn editor_area_focus_blocks_resource_rename_duplicate_and_delete_shortcuts() {
         let mut app = CellEditor::new();
         let size = Vec2::new(1200.0, 800.0);
@@ -2343,6 +2804,25 @@ mod tests {
                     .downcast_mut::<ProjectBrowser>()
                     .unwrap()
                     .cancel_rename();
+            },
+        );
+        let content = eui::Button::new("Editor content");
+        app.ids.editor_focus_target = eui::Widget::id(&content);
+        app.declarative.runtime_mut().scene_mut().with_widget_mut(
+            app.editor_documents.tabs,
+            |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui_components::WorkbenchViewGrid>()
+                    .unwrap()
+                    .add_view(
+                        "main",
+                        eui_components::WorkbenchView::new(
+                            "focus-test",
+                            "Editor",
+                            Box::new(content),
+                        ),
+                    );
             },
         );
         app.declarative
@@ -2407,11 +2887,12 @@ mod tests {
                 .iter()
                 .map(|group| group.title.as_str())
                 .collect::<Vec<_>>(),
-            vec!["文件", "编辑", "帮助"]
+            vec!["文件", "编辑", "视图", "帮助"]
         );
         assert_eq!(groups[0].items.len(), 6);
         assert_eq!(groups[1].items.len(), 5);
-        assert_eq!(groups[2].items.len(), 2);
+        assert_eq!(groups[2].items.len(), 3);
+        assert_eq!(groups[3].items.len(), 2);
         let save = groups[0]
             .items
             .iter()
@@ -2583,7 +3064,24 @@ mod tests {
         assert!(frame.actions.is_empty());
         app.process_frame(frame, size);
         let tree = app.declarative.runtime().scene().semantics_tree().unwrap();
-        assert!(contains_label(&tree, "Acceptance.eui · Custom"));
+        assert!(contains_label(&tree, "Acceptance.eui"));
+        assert_eq!(app.inspector_owner, InspectorOwner::Editor);
+        app.declarative
+            .runtime()
+            .scene()
+            .with_widget(app.editor_documents.tabs, |w| {
+                let mut found = false;
+                w.visit_all_children(&mut |group| {
+                    if let Some(tabs) = group.as_any().downcast_ref::<eui::TabView>() {
+                        found |= tabs
+                            .pages()
+                            .iter()
+                            .any(|page| page.title() == "Acceptance.eui");
+                    }
+                });
+                assert!(found);
+            })
+            .unwrap();
         assert!(!contains_label(&tree, "New UI.eui · Custom"));
     }
 

@@ -3,6 +3,82 @@
   "namespace": "cell",
   "icons": [
     {
+      "name": "actions/add",
+      "category": "actions",
+      "tags": [
+        "add",
+        "ui-v2"
+      ],
+      "description": "Add",
+      "source": {
+        "kind": "svg",
+        "path": "assets/actions/add.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/actions/variants/16/add.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/actions/variants/20/add.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "actions/close",
+      "category": "actions",
+      "tags": [
+        "close",
+        "ui-v2"
+      ],
+      "description": "Close",
+      "source": {
+        "kind": "svg",
+        "path": "assets/actions/close.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/actions/variants/16/close.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/actions/variants/20/close.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
       "name": "actions/compile",
       "category": "actions",
       "tags": [
@@ -46,6 +122,44 @@
         24
       ],
       "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "actions/cut",
+      "category": "actions",
+      "tags": [
+        "cut",
+        "ui-v2"
+      ],
+      "description": "Cut",
+      "source": {
+        "kind": "svg",
+        "path": "assets/actions/cut.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/actions/variants/16/cut.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/actions/variants/20/cut.svg"
+          }
+        }
+      ],
       "license": "Cell-owned"
     },
     {
@@ -394,6 +508,272 @@
       "license": "Cell-owned"
     },
     {
+      "name": "editor/axis",
+      "category": "editor",
+      "tags": [
+        "axis",
+        "scene"
+      ],
+      "description": "Axis",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/axis.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/axis.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/20/axis.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/binding-link",
+      "category": "editor",
+      "tags": [
+        "binding-link",
+        "ui-v2"
+      ],
+      "description": "Binding Link",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/binding-link.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/binding-link.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/20/binding-link.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/blueprint-hierarchy",
+      "category": "editor",
+      "tags": [
+        "blueprint-hierarchy",
+        "hierarchy"
+      ],
+      "description": "Blueprint Hierarchy",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/blueprint-hierarchy.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/blueprint-hierarchy.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/20/blueprint-hierarchy.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/boolean",
+      "category": "editor",
+      "tags": [
+        "boolean",
+        "blueprint"
+      ],
+      "description": "Boolean",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/boolean.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/boolean.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/20/boolean.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/branch",
+      "category": "editor",
+      "tags": [
+        "branch",
+        "blueprint"
+      ],
+      "description": "Branch",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/branch.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/branch.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/20/branch.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/delay",
+      "category": "editor",
+      "tags": [
+        "delay",
+        "blueprint"
+      ],
+      "description": "Delay",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/delay.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/delay.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/20/delay.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/desktop",
+      "category": "editor",
+      "tags": [
+        "desktop",
+        "ui-v2"
+      ],
+      "description": "Desktop",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/desktop.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/desktop.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/20/desktop.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
       "name": "editor/details",
       "category": "editor",
       "tags": [
@@ -417,6 +797,82 @@
       "license": "Cell-owned"
     },
     {
+      "name": "editor/event",
+      "category": "editor",
+      "tags": [
+        "event",
+        "blueprint"
+      ],
+      "description": "Event",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/event.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/event.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/20/event.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/function",
+      "category": "editor",
+      "tags": [
+        "function",
+        "blueprint"
+      ],
+      "description": "Function",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/function.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/function.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/20/function.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
       "name": "editor/hierarchy",
       "category": "editor",
       "tags": [
@@ -437,6 +893,44 @@
         24
       ],
       "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/move",
+      "category": "editor",
+      "tags": [
+        "move",
+        "scene"
+      ],
+      "description": "Move",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/move.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/move.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/20/move.svg"
+          }
+        }
+      ],
       "license": "Cell-owned"
     },
     {
@@ -486,6 +980,44 @@
       "license": "Cell-owned"
     },
     {
+      "name": "editor/pan",
+      "category": "editor",
+      "tags": [
+        "pan",
+        "ui-v2"
+      ],
+      "description": "Pan",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/pan.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/pan.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/20/pan.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
       "name": "editor/pin-connect",
       "category": "editor",
       "tags": [
@@ -532,6 +1064,44 @@
       "license": "Cell-owned"
     },
     {
+      "name": "editor/preview",
+      "category": "editor",
+      "tags": [
+        "preview",
+        "ui-v2"
+      ],
+      "description": "Preview",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/preview.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/preview.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/20/preview.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
       "name": "editor/properties",
       "category": "editor",
       "tags": [
@@ -552,6 +1122,158 @@
         24
       ],
       "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/rotate",
+      "category": "editor",
+      "tags": [
+        "rotate",
+        "scene"
+      ],
+      "description": "Rotate",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/rotate.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/rotate.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/20/rotate.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/scale",
+      "category": "editor",
+      "tags": [
+        "scale",
+        "scene"
+      ],
+      "description": "Scale",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/scale.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/scale.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/20/scale.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/scene-hierarchy",
+      "category": "editor",
+      "tags": [
+        "scene-hierarchy",
+        "hierarchy"
+      ],
+      "description": "Scene Hierarchy",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/scene-hierarchy.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/scene-hierarchy.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/20/scene-hierarchy.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/select",
+      "category": "editor",
+      "tags": [
+        "select",
+        "ui-v2"
+      ],
+      "description": "Select",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/select.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/select.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/20/select.svg"
+          }
+        }
+      ],
       "license": "Cell-owned"
     },
     {
@@ -578,6 +1300,158 @@
       "license": "Cell-owned"
     },
     {
+      "name": "editor/snap",
+      "category": "editor",
+      "tags": [
+        "snap",
+        "ui-v2"
+      ],
+      "description": "Snap",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/snap.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/snap.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/20/snap.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/transform",
+      "category": "editor",
+      "tags": [
+        "transform",
+        "scene"
+      ],
+      "description": "Transform",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/transform.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/transform.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/20/transform.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/ui-hierarchy",
+      "category": "editor",
+      "tags": [
+        "ui-hierarchy",
+        "hierarchy"
+      ],
+      "description": "Ui Hierarchy",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/ui-hierarchy.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/ui-hierarchy.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/20/ui-hierarchy.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/wireframe",
+      "category": "editor",
+      "tags": [
+        "wireframe",
+        "scene"
+      ],
+      "description": "Wireframe",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/wireframe.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/wireframe.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/20/wireframe.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
       "name": "navigation/back",
       "category": "navigation",
       "tags": [
@@ -598,6 +1472,82 @@
         24
       ],
       "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "navigation/chevron",
+      "category": "navigation",
+      "tags": [
+        "chevron",
+        "ui-v2"
+      ],
+      "description": "Chevron",
+      "source": {
+        "kind": "svg",
+        "path": "assets/navigation/chevron.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/navigation/variants/16/chevron.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/navigation/variants/20/chevron.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "navigation/chevron-down",
+      "category": "navigation",
+      "tags": [
+        "chevron-down",
+        "ui-v2"
+      ],
+      "description": "Chevron Down",
+      "source": {
+        "kind": "svg",
+        "path": "assets/navigation/chevron-down.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/navigation/variants/16/chevron-down.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/navigation/variants/20/chevron-down.svg"
+          }
+        }
+      ],
       "license": "Cell-owned"
     },
     {
@@ -801,6 +1751,82 @@
       "license": "Cell-owned"
     },
     {
+      "name": "navigation/list-view",
+      "category": "navigation",
+      "tags": [
+        "list-view",
+        "ui-v2"
+      ],
+      "description": "List View",
+      "source": {
+        "kind": "svg",
+        "path": "assets/navigation/list-view.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/navigation/variants/16/list-view.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/navigation/variants/20/list-view.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "navigation/more",
+      "category": "navigation",
+      "tags": [
+        "more",
+        "ui-v2"
+      ],
+      "description": "More",
+      "source": {
+        "kind": "svg",
+        "path": "assets/navigation/more.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/navigation/variants/16/more.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/navigation/variants/20/more.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
       "name": "navigation/panel-bottom",
       "category": "navigation",
       "tags": [
@@ -821,6 +1847,44 @@
         24
       ],
       "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "navigation/panel-bottom-closed",
+      "category": "navigation",
+      "tags": [
+        "panel-bottom-closed",
+        "ui-v2"
+      ],
+      "description": "Panel Bottom Closed",
+      "source": {
+        "kind": "svg",
+        "path": "assets/navigation/panel-bottom-closed.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/navigation/variants/16/panel-bottom-closed.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/navigation/variants/20/panel-bottom-closed.svg"
+          }
+        }
+      ],
       "license": "Cell-owned"
     },
     {
@@ -893,6 +1957,44 @@
       "license": "Cell-owned"
     },
     {
+      "name": "navigation/sidebar-left-closed",
+      "category": "navigation",
+      "tags": [
+        "sidebar-left-closed",
+        "ui-v2"
+      ],
+      "description": "Sidebar Left Closed",
+      "source": {
+        "kind": "svg",
+        "path": "assets/navigation/sidebar-left-closed.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/navigation/variants/16/sidebar-left-closed.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/navigation/variants/20/sidebar-left-closed.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
       "name": "navigation/sidebar-right",
       "category": "navigation",
       "tags": [
@@ -913,6 +2015,44 @@
         24
       ],
       "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "navigation/sidebar-right-closed",
+      "category": "navigation",
+      "tags": [
+        "sidebar-right-closed",
+        "ui-v2"
+      ],
+      "description": "Sidebar Right Closed",
+      "source": {
+        "kind": "svg",
+        "path": "assets/navigation/sidebar-right-closed.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/navigation/variants/16/sidebar-right-closed.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/navigation/variants/20/sidebar-right-closed.svg"
+          }
+        }
+      ],
       "license": "Cell-owned"
     },
     {
@@ -1008,6 +2148,44 @@
       "license": "Cell-owned"
     },
     {
+      "name": "resources/animation",
+      "category": "resources",
+      "tags": [
+        "animation",
+        "scene"
+      ],
+      "description": "Animation",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/animation.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/variants/16/animation.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/variants/20/animation.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
       "name": "resources/blueprint-scene",
       "category": "resources",
       "tags": [
@@ -1056,6 +2234,234 @@
           "source": {
             "kind": "svg",
             "path": "assets/resources/blueprint-scene-48.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "resources/camera",
+      "category": "resources",
+      "tags": [
+        "camera",
+        "scene"
+      ],
+      "description": "Camera",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/camera.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/variants/16/camera.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/variants/20/camera.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "resources/component",
+      "category": "resources",
+      "tags": [
+        "component",
+        "scene"
+      ],
+      "description": "Component",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/component.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/variants/16/component.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/variants/20/component.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "resources/light",
+      "category": "resources",
+      "tags": [
+        "light",
+        "scene"
+      ],
+      "description": "Light",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/light.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/variants/16/light.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/variants/20/light.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "resources/material",
+      "category": "resources",
+      "tags": [
+        "material",
+        "scene"
+      ],
+      "description": "Material",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/material.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/variants/16/material.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/variants/20/material.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "resources/model",
+      "category": "resources",
+      "tags": [
+        "model",
+        "scene"
+      ],
+      "description": "Model",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/model.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/variants/16/model.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/variants/20/model.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "resources/prefab",
+      "category": "resources",
+      "tags": [
+        "prefab",
+        "scene"
+      ],
+      "description": "Prefab",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/prefab.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/variants/16/prefab.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/variants/20/prefab.svg"
           }
         }
       ],
@@ -1133,6 +2539,44 @@
           "source": {
             "kind": "svg",
             "path": "assets/resources/scene-3d-48.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "resources/texture",
+      "category": "resources",
+      "tags": [
+        "texture",
+        "scene"
+      ],
+      "description": "Texture",
+      "source": {
+        "kind": "svg",
+        "path": "assets/resources/texture.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/variants/16/texture.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/resources/variants/20/texture.svg"
           }
         }
       ],
@@ -1239,6 +2683,44 @@
       "license": "Cell-owned"
     },
     {
+      "name": "status/check",
+      "category": "status",
+      "tags": [
+        "check",
+        "ui-v2"
+      ],
+      "description": "Check",
+      "source": {
+        "kind": "svg",
+        "path": "assets/status/check.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/status/variants/16/check.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/status/variants/20/check.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
       "name": "status/error",
       "category": "status",
       "tags": [
@@ -1328,6 +2810,310 @@
         24
       ],
       "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "widgets/button",
+      "category": "widgets",
+      "tags": [
+        "widget-button",
+        "ui-v2"
+      ],
+      "description": "Widget Button",
+      "source": {
+        "kind": "svg",
+        "path": "assets/widgets/button.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/widgets/variants/16/button.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/widgets/variants/20/button.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "widgets/canvas",
+      "category": "widgets",
+      "tags": [
+        "widget-canvas",
+        "ui-v2"
+      ],
+      "description": "Widget Canvas",
+      "source": {
+        "kind": "svg",
+        "path": "assets/widgets/canvas.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/widgets/variants/16/canvas.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/widgets/variants/20/canvas.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "widgets/hbox",
+      "category": "widgets",
+      "tags": [
+        "widget-hbox",
+        "ui-v2"
+      ],
+      "description": "Widget Hbox",
+      "source": {
+        "kind": "svg",
+        "path": "assets/widgets/hbox.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/widgets/variants/16/hbox.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/widgets/variants/20/hbox.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "widgets/label",
+      "category": "widgets",
+      "tags": [
+        "widget-label",
+        "ui-v2"
+      ],
+      "description": "Widget Label",
+      "source": {
+        "kind": "svg",
+        "path": "assets/widgets/label.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/widgets/variants/16/label.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/widgets/variants/20/label.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "widgets/panel",
+      "category": "widgets",
+      "tags": [
+        "widget-panel",
+        "ui-v2"
+      ],
+      "description": "Widget Panel",
+      "source": {
+        "kind": "svg",
+        "path": "assets/widgets/panel.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/widgets/variants/16/panel.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/widgets/variants/20/panel.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "widgets/slider",
+      "category": "widgets",
+      "tags": [
+        "widget-slider",
+        "ui-v2"
+      ],
+      "description": "Widget Slider",
+      "source": {
+        "kind": "svg",
+        "path": "assets/widgets/slider.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/widgets/variants/16/slider.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/widgets/variants/20/slider.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "widgets/text-input",
+      "category": "widgets",
+      "tags": [
+        "widget-text-input",
+        "ui-v2"
+      ],
+      "description": "Widget Text Input",
+      "source": {
+        "kind": "svg",
+        "path": "assets/widgets/text-input.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/widgets/variants/16/text-input.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/widgets/variants/20/text-input.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "widgets/vbox",
+      "category": "widgets",
+      "tags": [
+        "widget-vbox",
+        "ui-v2"
+      ],
+      "description": "Widget Vbox",
+      "source": {
+        "kind": "svg",
+        "path": "assets/widgets/vbox.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/widgets/variants/16/vbox.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/widgets/variants/20/vbox.svg"
+          }
+        }
+      ],
       "license": "Cell-owned"
     }
   ]

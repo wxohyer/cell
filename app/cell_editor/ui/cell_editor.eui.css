@@ -31,7 +31,7 @@ Label { font-family: system-ui, sans-serif; }
 .ce-muted, .ce-editor-caption { color: token(color.muted); font-size: 11; }
 .ce-muted { padding: 8 0; }
 .ce-primary-structure-title { color: token(color.text); font-size: 11; font-weight: 600; }
-.ce-empty-editor { padding: 14 16; background: token(color.canvas); border-color: none; }
+.ce-empty-editor { padding: 0; background: token(color.canvas); border-color: none; }
 .ce-editor-caption { padding: 0; }
 .ce-editor-workspace { spacing: 12; }
 .ce-editor-toolbar { spacing: 8; }

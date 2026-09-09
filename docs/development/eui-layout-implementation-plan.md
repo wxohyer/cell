@@ -1,12 +1,12 @@
 # EUI 通用布局能力实施方案
 
-状态：已进入实施与验收；当前交付与剩余验证见下方实施记录。日期：2026-09-09。
+状态：L0–L6 已完成本轮约定验收；平台与测量范围见 [L6 验收](eui-layout-l6-acceptance.md)。日期：2026-09-09。
 
 本方案覆盖 EUI 布局、声明式构建、UI 作者文档和编辑器视口工具的接入。
 目标是一次明确完整契约，分阶段交付可验收能力；不重写 EUI，不实现浏览器级 CSS 引擎。
-详细规则以[统一布局契约与编辑器接入详细设计](../architecture/eui-layout-system.md)为本提案的单一来源。
-新增类型与属性名为设计名称，最终签名在首阶段通过兼容夹具固定。
-工作包批准实施后拆入 Issue / milestone 跟踪，本文不冒充实现进度。
+详细规则见[统一布局契约与编辑器接入详细设计](../architecture/eui-layout-system.md)；
+最终 API 与兼容行为已由源码和回归固定。本文保留原阶段安排供追溯，
+当前交付以下方实施记录和 [L6 验收](eui-layout-l6-acceptance.md)为准。
 
 
 ## 实施记录（2026-09-09）
@@ -22,7 +22,7 @@
 | L3 | Linear/Grid/UniformGrid/Wrap/Dock 的运行 Slot、静态 XML/CSS、动态主题事务、类型元数据、纯校验及 SourceElementKey |
 | L4 | FloatingToolPanel/ViewportTools、真实场景接入、按项目用户偏好保存与恢复 |
 | L5 | schema 3 有序边、原子批量操作、完整 Diff、显式迁移、正式层级/画布/Inspector、多选、预设/单位转换及真实文本输入 |
-| L6 | 受影响包全目标测试、workspace 全目标编译、wasm 检查、Desktop/Web 实际运行；证据与限制见下 |
+| L6 | 综合矩阵、100/1000 子项 Release 基线、Desktop/Web 保存重开、真实 IME 与作者无障碍验收完成；见 [L6 记录](eui-layout-l6-acceptance.md) |
 
 作者 schema 3 已持久化 Anchor、Overlay、Linear、Grid（含 UniformGrid）、Dock、Wrap 和 Content 关系。
 新增容器的 Palette、属性和 Slot 由同一能力筛选及整体校验覆盖；字段边界见 [ui_editor](../../ui_editor/README.md)。
@@ -37,12 +37,15 @@
 - Desktop 实际观察到锚点/百分比舞台、空白点击穿透和独立工具命中；正式 Scene 工具拖动未改变相机。
 - Web 实际运行 Showcase 与正式 Editor；创建 UI、修改文字、设为 35%、保存、刷新应用、重新打开
   同一工程后，文字及 35% 属性保留。预览尺寸改为 1024×768 后控件随百分比变宽，文档保持已保存。
-- EUI 字体和本轮运行图标均已实体化。完整环境脚本仍报告其他历史图片/证据 LFS 指针，
-  不将完整环境检查写为通过。真实系统 IME 候选窗、辅助技术操作仍需独立人工验收。
+- L6 已从本地缓存实体化全部 185 个 LFS 对象，完整环境检查通过。真实系统 IME 候选窗、
+  确认和取消已实际观察；VoiceOver 的朗读与字段激活由用户实测确认。
+- 最终受影响包结果合计 1084 passed，3 个常规忽略项另有明确用途；作者 Release 夹具已
+  显式运行。复制、重排、重设父级、无障碍入口及滚动坐标的补缺与回归见 [L6 验收](eui-layout-l6-acceptance.md)。
 
 性能记录来自 Debug 构建，不等同发布帧率：Showcase 稳定帧约 12.26µs，完全静置帧约 0.55µs。
 冷态抽屉十二帧基准约 1.05s，包含首次布局/字体等工作；修正基准后不再把整个宿主析构计入帧段，
-该结果仅记录本机 Debug 冷态成本，不据此声明 Release 或大文档交互的帧率达标。
+该结果仅记录本机 Debug 冷态成本。L6 另提供固定 100/1000 子项的 Release 排列、文字、绘制、
+分配和作者预览更新基线，不将 CPU 耗时解释为 GPU 帧率。
 
 
 ## 1. 交付目标与范围

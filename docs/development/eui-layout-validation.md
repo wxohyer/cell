@@ -3,6 +3,8 @@
 日期：2026-09-09。基线：`b92ba915`。分支：`codex/eui-layout-foundation`。
 范围与剩余边界见[实施方案](eui-layout-implementation-plan.md)。
 
+最新状态：**L6 已完成本轮约定验收**，见 [L6 综合验收](eui-layout-l6-acceptance.md)。下文保留各批次当时的结果与限制。
+
 ## 自动验证
 
 | 检查 | 结果 |
@@ -92,3 +94,10 @@ cargo test --locked -p cell_editor --all-targets
 cargo check --locked -p cell_editor --target wasm32-unknown-unknown
 cargo build --locked -p cell_editor --bin cell_editor_desktop --features scene-demo
 ```
+
+## L6 收尾
+
+完整环境检查通过；受影响包最终结果合计 1084 passed、3 ignored，显式 Release 作者性能夹具另行通过。
+补齐正式复制/重排/重设父级、作者无障碍入口、原位拖动，以及真实滚动 IME 和作者显示坐标修复。
+Web Wrap 换行、保存重开及视口切换已实际验证；用户已确认 VoiceOver 朗读和字段激活正常。
+详细矩阵、Release 数值、命令、日志和平台边界统一记录在 [L6 综合验收](eui-layout-l6-acceptance.md)。

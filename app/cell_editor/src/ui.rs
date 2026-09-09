@@ -856,8 +856,11 @@ impl CellEditor {
     }
 
     fn refresh_scene_ui(&mut self) {
-        self.editor_documents
-            .sync(&mut self.declarative, &mut self.project_controller);
+        self.editor_documents.sync(
+            &mut self.declarative,
+            &mut self.project_controller,
+            self.preview_error.is_some(),
+        );
         if let Some(ids) = self.editor_documents.active_scene_ids() {
             self.scene_ui.set_canvas_ids(ids);
         }
@@ -926,7 +929,15 @@ impl CellEditor {
             self.scene_ui
                 .show_viewport_draft(&mut self.declarative, draft);
         }
-        if let Some(hint) = self.editor_documents.scene_gizmo_hint() {
+        let hint = self.editor_documents.scene_gizmo_hint();
+        self.declarative.view_model_mut().insert(
+            "scene.transform-hint".into(),
+            UiValue::Text(
+                hint.clone()
+                    .unwrap_or_else(|| "松开提交 · Enter 确认 · Esc 取消".into()),
+            ),
+        );
+        if let Some(hint) = hint {
             self.declarative
                 .view_model_mut()
                 .insert("scene.status".into(), UiValue::Text(hint));
@@ -1180,9 +1191,23 @@ impl CellEditor {
             return;
         }
         let outcome = match command {
-            "scene-tool-move" => {
-                self.editor_documents.cancel_scene_gestures();
-                crate::scene_ui::status("平移 · 局部坐标：拖动箭头或平面方块，松开提交")
+            "scene-tool-move"
+            | "scene-tool-rotate"
+            | "scene-tool-scale"
+            | "scene-tool-universal" => {
+                use crate::scene_gizmo::Tool;
+                let (tool, hint) = match command {
+                    "scene-tool-rotate" => (Tool::Rotate, "旋转 · 局部坐标：拖动轴环，松开提交"),
+                    "scene-tool-scale" => {
+                        (Tool::Scale, "缩放 · 局部坐标：拖动轴端或中心方块，松开提交")
+                    }
+                    "scene-tool-universal" => {
+                        (Tool::Universal, "通用变换 · 箭头平移、轴环旋转、方块缩放")
+                    }
+                    _ => (Tool::Move, "平移 · 局部坐标：拖动箭头或平面方块，松开提交"),
+                };
+                self.editor_documents.set_scene_tool(tool);
+                crate::scene_ui::status(hint)
             }
             "scene-tools-reset" => {
                 if let Some(id) = self

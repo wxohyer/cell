@@ -927,3 +927,522 @@ fn viewport_empty_drag_keeps_rotating_across_rendered_camera_changes() {
     assert_ne!(first, f.app.editor_documents.scene_camera_for_test());
     assert!(f.app.editor_documents.scene_draft().is_none());
 }
+
+fn transform_tool_button(app: &CellEditor, label: &str) -> WidgetId {
+    let strip = app
+        .editor_documents
+        .active_scene_ids()
+        .unwrap()
+        .transform_tools;
+    app.declarative
+        .runtime()
+        .scene()
+        .with_widget(strip, |widget| {
+            let mut result = None;
+            widget.visit_children(&mut |child| {
+                if child.semantics().label.as_deref() == Some(label) {
+                    result = Some(child.id());
+                }
+            });
+            result.expect("transform tool button")
+        })
+        .unwrap()
+}
+
+fn selected_transform_tool(app: &CellEditor, label: &str) -> bool {
+    let id = transform_tool_button(app, label);
+    app.declarative
+        .runtime()
+        .scene()
+        .with_widget(id, |w| w.semantics().selected == Some(true))
+        .unwrap()
+}
+
+fn assert_visible_gizmo_hint(app: &CellEditor, required: &str) {
+    let expected = app
+        .editor_documents
+        .scene_gizmo_hint()
+        .expect("active Gizmo hint");
+    assert!(expected.contains(required), "{expected}");
+    assert_eq!(
+        app.declarative.view_model().get("scene.transform-hint"),
+        Some(&UiValue::Text(expected.clone()))
+    );
+    let id = app.declarative.output().id("scene-transform-hint").unwrap();
+    app.declarative
+        .runtime()
+        .scene()
+        .with_widget(id, |widget| {
+            assert_eq!(
+                widget.as_any().downcast_ref::<eui::Label>().unwrap().text(),
+                expected
+            );
+            assert!(widget.bounds().width() > 0. && widget.bounds().height() > 0.);
+        })
+        .unwrap();
+}
+
+fn verify_transform_tool_release(
+    command: &str,
+    label: &str,
+    handle: Option<crate::scene_gizmo::Handle>,
+) {
+    use crate::scene_gizmo::Handle;
+    use eui_components::{ImageViewportAction as A, ImageViewportGestureAction as G};
+    let mut f = Fixture::new(&format!("Gizmo{label}Release"));
+    f.app.handle_scene_command(command);
+    assert!(selected_transform_tool(&f.app, label));
+    let point = match handle {
+        Some(handle) => f
+            .app
+            .editor_documents
+            .prepare_gizmo_handle_for_test(&f.app.declarative, handle),
+        None => f
+            .app
+            .editor_documents
+            .prepare_gizmo_for_test(&f.app.declarative),
+    };
+    let before = revision(&f.app);
+    let original = transform(&f.app, f.first);
+    let unrelated = transform(&f.app, f.second);
+    let camera = f.app.editor_documents.scene_camera_for_test();
+    gizmo_frame(&mut f.app, G::Hover(point));
+    assert!(
+        f.app
+            .editor_documents
+            .scene_gizmo_hint()
+            .is_some_and(|hint| hint.contains(label))
+    );
+    assert_visible_gizmo_hint(&f.app, label);
+    gizmo_frame(
+        &mut f.app,
+        G::Begin {
+            button: eui::PointerButton::Primary,
+            position: point,
+        },
+    );
+    for delta in [Vec2::new(8., 3.), Vec2::new(18., 6.)] {
+        let actions = vec![
+            gizmo_action(
+                &f.app,
+                G::Update {
+                    button: eui::PointerButton::Primary,
+                    position: point + delta,
+                },
+            ),
+            A::PrimaryDrag(delta).to_ui(f.app.scene_ui.viewport),
+        ];
+        queue_frame(&mut f.app, &eui::UiInputFrame::default(), actions);
+        assert_eq!(revision(&f.app), before, "{command}");
+        assert_eq!(transform(&f.app, f.first), original, "{command}");
+        assert!(f.app.editor_documents.scene_draft().is_some(), "{command}");
+        assert_eq!(
+            f.app.editor_documents.scene_camera_for_test(),
+            camera,
+            "{command}"
+        );
+        assert_visible_gizmo_hint(&f.app, "松开提交，Esc 取消");
+    }
+    let draft = f.app.editor_documents.scene_draft().unwrap();
+    assert_ne!(draft, original, "{command} must produce an actual draft");
+    // Preserve ImageViewport's actual Up ordering: final old delta, End, then any activation.
+    let actions = vec![
+        A::PrimaryDrag(Vec2::new(7., 2.)).to_ui(f.app.scene_ui.viewport),
+        gizmo_action(
+            &f.app,
+            G::End {
+                button: eui::PointerButton::Primary,
+                position: point + Vec2::new(25., 8.),
+            },
+        ),
+        A::Activate(point).to_ui(f.app.scene_ui.viewport),
+    ];
+    queue_frame(&mut f.app, &eui::UiInputFrame::default(), actions);
+    settle(&mut f.app, None);
+    let final_value = transform(&f.app, f.first);
+    assert_eq!(revision(&f.app), before + 1, "{command}");
+    assert_ne!(
+        final_value, draft,
+        "the final release coordinate must be applied"
+    );
+    match (command, handle) {
+        ("scene-tool-rotate", _) | (_, Some(Handle::RotateAxis(_))) => {
+            assert_ne!(final_value.rotation, original.rotation);
+            assert_eq!(final_value.translation, original.translation);
+            assert_eq!(final_value.scale, original.scale);
+        }
+        ("scene-tool-scale", _) | (_, Some(Handle::ScaleAxis(_))) => {
+            assert_ne!(final_value.scale[0], original.scale[0]);
+            assert_eq!(final_value.scale[1..], original.scale[1..]);
+            assert_eq!(final_value.translation, original.translation);
+            assert_eq!(final_value.rotation, original.rotation);
+        }
+        _ => {
+            assert_ne!(final_value.translation, original.translation);
+            assert_eq!(final_value.rotation, original.rotation);
+            assert_eq!(final_value.scale, original.scale);
+        }
+    }
+    assert_eq!(transform(&f.app, f.second), unrelated);
+    assert_eq!(f.app.editor_documents.scene_camera_for_test(), camera);
+    assert!(f.app.editor_documents.scene_draft().is_none());
+    // A late duplicate End is harmless and never creates a second transaction.
+    gizmo_frame(
+        &mut f.app,
+        G::End {
+            button: eui::PointerButton::Primary,
+            position: point + Vec2::new(30., 10.),
+        },
+    );
+    settle(&mut f.app, None);
+    assert_eq!(revision(&f.app), before + 1);
+    undo(&mut f.app);
+    assert_eq!(
+        transform(&f.app, f.first),
+        original,
+        "one Undo restores all components"
+    );
+}
+
+#[test]
+fn viewport_gizmo_rotate_release_commits_once_and_undo_restores_exact_trs() {
+    verify_transform_tool_release("scene-tool-rotate", "旋转", None);
+}
+
+#[test]
+fn viewport_gizmo_scale_release_commits_once_and_undo_restores_exact_trs() {
+    verify_transform_tool_release("scene-tool-scale", "缩放", None);
+}
+
+#[test]
+fn viewport_gizmo_universal_release_commits_once_and_undo_restores_exact_trs() {
+    verify_transform_tool_release("scene-tool-universal", "通用变换", None);
+}
+
+#[test]
+fn viewport_gizmo_universal_rotate_release_commits_once_and_undo_restores_exact_trs() {
+    verify_transform_tool_release(
+        "scene-tool-universal",
+        "通用变换",
+        Some(crate::scene_gizmo::Handle::RotateAxis(0)),
+    );
+}
+
+#[test]
+fn viewport_gizmo_universal_scale_release_commits_once_and_undo_restores_exact_trs() {
+    verify_transform_tool_release(
+        "scene-tool-universal",
+        "通用变换",
+        Some(crate::scene_gizmo::Handle::ScaleAxis(0)),
+    );
+}
+
+#[test]
+fn viewport_gizmo_tool_switch_cancels_draft_and_old_release_cannot_edit() {
+    use eui_components::{ImageViewportAction as A, ImageViewportGestureAction as G};
+    let mut f = Fixture::new("GizmoToolSwitch");
+    let before = revision(&f.app);
+    let original = transform(&f.app, f.first);
+    let camera = f.app.editor_documents.scene_camera_for_test();
+    for (from, to) in [
+        ("rotate", "scale"),
+        ("scale", "universal"),
+        ("universal", "move"),
+    ] {
+        f.app.handle_scene_command(&format!("scene-tool-{from}"));
+        let point = f
+            .app
+            .editor_documents
+            .prepare_gizmo_for_test(&f.app.declarative);
+        gizmo_frame(
+            &mut f.app,
+            G::Begin {
+                button: eui::PointerButton::Primary,
+                position: point,
+            },
+        );
+        gizmo_frame(
+            &mut f.app,
+            G::Update {
+                button: eui::PointerButton::Primary,
+                position: point + Vec2::new(18., 6.),
+            },
+        );
+        assert!(f.app.editor_documents.scene_draft().is_some());
+        f.app.handle_scene_command(&format!("scene-tool-{to}"));
+        assert!(f.app.editor_documents.scene_draft().is_none());
+        f.app
+            .editor_documents
+            .prepare_gizmo_for_test(&f.app.declarative);
+        let actions = vec![
+            A::PrimaryDrag(Vec2::new(20., 10.)).to_ui(f.app.scene_ui.viewport),
+            gizmo_action(
+                &f.app,
+                G::End {
+                    button: eui::PointerButton::Primary,
+                    position: point + Vec2::new(40., 16.),
+                },
+            ),
+        ];
+        queue_frame(&mut f.app, &eui::UiInputFrame::default(), actions);
+        settle(&mut f.app, None);
+        assert_eq!(revision(&f.app), before, "{from} -> {to}");
+        assert_eq!(transform(&f.app, f.first), original);
+        assert_eq!(f.app.editor_documents.scene_camera_for_test(), camera);
+    }
+}
+
+#[test]
+fn viewport_gizmo_actual_toolbar_click_routes_tool_without_viewport_press() {
+    use eui_components::ImageViewportGestureAction as G;
+    let mut f = Fixture::new("GizmoToolPointer");
+    let before = revision(&f.app);
+    let camera = f.app.editor_documents.scene_camera_for_test();
+    let mut input = UiInputCollector::default();
+    for label in ["旋转", "缩放", "通用变换", "平移"] {
+        let id = transform_tool_button(&f.app, label);
+        let point = f
+            .app
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(id, |w| {
+                assert!(w.is_enabled());
+                (w.bounds().min + w.bounds().max) * 0.5
+            })
+            .unwrap();
+        input.pointer_moved(point);
+        input.primary_pressed();
+        let down = f.app.update(&input.next_frame_with_delta(None, 0.), SIZE);
+        assert!(!down.actions.iter().any(|a| matches!(
+            G::from_ui(a, f.app.scene_ui.viewport),
+            Some(G::Begin { .. })
+        )));
+        f.app.process_frame(down, SIZE);
+        input.primary_released();
+        let up = f.app.update(&input.next_frame_with_delta(None, 0.), SIZE);
+        assert!(
+            up.actions
+                .iter()
+                .any(|a| a.source == id && a.kind == UiActionKind::Activated),
+            "{label}: {:?}",
+            up.actions
+        );
+        f.app.process_frame(up, SIZE);
+        assert!(selected_transform_tool(&f.app, label), "{label}");
+    }
+    assert_eq!(revision(&f.app), before);
+    assert_eq!(f.app.editor_documents.scene_camera_for_test(), camera);
+}
+
+#[test]
+fn viewport_gizmo_tools_stay_with_each_document_and_switch_cancels_old_draft() {
+    use eui_components::ImageViewportGestureAction as G;
+    let mut f = Fixture::new("GizmoDocumentTools");
+    let project = f.app.project_controller.current_project_id().unwrap();
+    let first_asset = f.app.project_controller.active_scene_asset().unwrap();
+    f.app.handle_scene_command("scene-tool-rotate");
+    let first_viewport = f.app.scene_ui.viewport;
+    let p = f
+        .app
+        .editor_documents
+        .prepare_gizmo_for_test(&f.app.declarative);
+    gizmo_frame(
+        &mut f.app,
+        G::Begin {
+            button: eui::PointerButton::Primary,
+            position: p,
+        },
+    );
+    gizmo_frame(
+        &mut f.app,
+        G::Update {
+            button: eui::PointerButton::Primary,
+            position: p + Vec2::new(18., 6.),
+        },
+    );
+    let original = transform(&f.app, f.first);
+    let catalog = f.app.project_controller.current_catalog_for_test().unwrap();
+    let created = f
+        .app
+        .project_controller
+        .create_asset(None, ProjectAssetTemplate::Scene);
+    settle(&mut f.app, Some(created));
+    let second_asset = f
+        .app
+        .project_controller
+        .current_catalog_for_test()
+        .unwrap()
+        .assets
+        .values()
+        .find(|a| a.kind == db::AssetKind::Scene && !catalog.assets.contains_key(&a.id))
+        .unwrap()
+        .id;
+    let opened = f
+        .app
+        .project_controller
+        .open_document(project, second_asset);
+    settle(&mut f.app, Some(opened));
+    create_entity(&mut f.app, [2., 0., 0.]);
+    queue_frame(&mut f.app, &eui::UiInputFrame::default(), vec![]);
+    assert_ne!(f.app.scene_ui.viewport, first_viewport);
+    assert!(selected_transform_tool(&f.app, "平移"));
+    f.app.handle_scene_command("scene-tool-scale");
+    let revision_after_create = revision(&f.app);
+    let late = G::End {
+        button: eui::PointerButton::Primary,
+        position: p + Vec2::new(40., 16.),
+    }
+    .to_ui(first_viewport);
+    queue_frame(&mut f.app, &eui::UiInputFrame::default(), vec![late]);
+    settle(&mut f.app, None);
+    assert_eq!(revision(&f.app), revision_after_create);
+    let opened = f.app.project_controller.open_document(project, first_asset);
+    settle(&mut f.app, Some(opened));
+    queue_frame(&mut f.app, &eui::UiInputFrame::default(), vec![]);
+    assert_eq!(f.app.scene_ui.viewport, first_viewport);
+    assert!(selected_transform_tool(&f.app, "旋转"));
+    assert!(f.app.editor_documents.scene_draft().is_none());
+    assert_eq!(transform(&f.app, f.first), original);
+    let opened = f
+        .app
+        .project_controller
+        .open_document(project, second_asset);
+    settle(&mut f.app, Some(opened));
+    queue_frame(&mut f.app, &eui::UiInputFrame::default(), vec![]);
+    assert!(selected_transform_tool(&f.app, "缩放"));
+}
+
+#[test]
+fn viewport_gizmo_readonly_buttons_and_stale_gestures_cannot_write() {
+    use eui_components::ImageViewportGestureAction as G;
+    let name = "GizmoReadonly";
+    let mut f = Fixture::new(name);
+    f.app.handle_scene_command("scene-tool-scale");
+    let point = f
+        .app
+        .editor_documents
+        .prepare_gizmo_for_test(&f.app.declarative);
+    let scene = f.app.project_controller.active_scene_asset().unwrap();
+    let saved = f.app.project_controller.scene_save();
+    settle(&mut f.app, Some(saved));
+    let closed = f.app.project_controller.close_project();
+    settle(&mut f.app, Some(closed));
+    let opened = f.app.project_controller.open_project_path_with_access(
+        &f._temporary.path().join(format!("{name}.cell")),
+        "只读 Gizmo 回归",
+        cell_project::ProjectAccessMode::ReadOnly,
+    );
+    settle(&mut f.app, Some(opened));
+    let opened = f.app.project_controller.handle(
+        "project",
+        ProjectExplorerAction::OpenPinned {
+            key: scene.to_string(),
+        },
+    );
+    settle(&mut f.app, Some(opened));
+    let selected = f.app.project_controller.select_scene_entity(f.first);
+    settle(&mut f.app, Some(selected));
+    queue_frame(&mut f.app, &eui::UiInputFrame::default(), vec![]);
+    let before = revision(&f.app);
+    let original = transform(&f.app, f.first);
+    for label in ["平移", "旋转", "缩放", "通用变换"] {
+        let id = transform_tool_button(&f.app, label);
+        assert_eq!(
+            f.app
+                .declarative
+                .runtime()
+                .scene()
+                .with_widget(id, |w| w.is_enabled()),
+            Some(false),
+            "{label}"
+        );
+    }
+    let id = transform_tool_button(&f.app, "旋转");
+    let button_point = f
+        .app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(id, |w| (w.bounds().min + w.bounds().max) * 0.5)
+        .unwrap();
+    let mut input = UiInputCollector::default();
+    input.pointer_moved(button_point);
+    input.primary_pressed();
+    let down = f.app.update(&input.next_frame_with_delta(None, 0.), SIZE);
+    f.app.process_frame(down, SIZE);
+    input.primary_released();
+    let up = f.app.update(&input.next_frame_with_delta(None, 0.), SIZE);
+    assert!(
+        !up.actions
+            .iter()
+            .any(|a| a.source == id && a.kind == UiActionKind::Activated)
+    );
+    f.app.process_frame(up, SIZE);
+    let actions = vec![
+        gizmo_action(
+            &f.app,
+            G::Begin {
+                button: eui::PointerButton::Primary,
+                position: point,
+            },
+        ),
+        gizmo_action(
+            &f.app,
+            G::Update {
+                button: eui::PointerButton::Primary,
+                position: point + Vec2::new(30., 10.),
+            },
+        ),
+        gizmo_action(
+            &f.app,
+            G::End {
+                button: eui::PointerButton::Primary,
+                position: point + Vec2::new(40., 15.),
+            },
+        ),
+    ];
+    queue_frame(&mut f.app, &eui::UiInputFrame::default(), actions);
+    settle(&mut f.app, None);
+    assert_eq!(revision(&f.app), before);
+    assert_eq!(transform(&f.app, f.first), original);
+    assert!(f.app.editor_documents.scene_draft().is_none());
+    assert!(f.app.editor_documents.scene_gizmo_hint().is_none());
+}
+
+#[test]
+fn viewport_gizmo_preview_failure_disables_tools_and_recovery_preserves_selection() {
+    let mut f = Fixture::new("GizmoPreviewToolReadiness");
+    f.app.handle_scene_command("scene-tool-rotate");
+    let before = revision(&f.app);
+    f.app
+        .set_scene_preview_error(Some("injected preview failure".into()));
+    for label in ["平移", "旋转", "缩放", "通用变换"] {
+        let id = transform_tool_button(&f.app, label);
+        assert_eq!(
+            f.app
+                .declarative
+                .runtime()
+                .scene()
+                .with_widget(id, |w| w.is_enabled()),
+            Some(false),
+            "{label}"
+        );
+    }
+    assert!(selected_transform_tool(&f.app, "旋转"));
+    f.app.set_scene_preview_error(None);
+    for label in ["平移", "旋转", "缩放", "通用变换"] {
+        let id = transform_tool_button(&f.app, label);
+        assert_eq!(
+            f.app
+                .declarative
+                .runtime()
+                .scene()
+                .with_widget(id, |w| w.is_enabled()),
+            Some(true),
+            "{label}"
+        );
+    }
+    assert!(selected_transform_tool(&f.app, "旋转"));
+    assert_eq!(revision(&f.app), before);
+}

@@ -1,5 +1,5 @@
 //! Unpublished, per-viewport transform gesture. ProjectSession remains the only author.
-use crate::scene_gizmo::{Geometry, Handle, Tool, TranslationDrag};
+use crate::scene_gizmo::{Geometry, Handle, Tool, TransformDrag};
 use cell_3d::{
     document::{SceneEntityId, SceneTransform},
     projection::DrawIdentity,
@@ -38,14 +38,14 @@ struct Presented {
     camera: StaticCamera,
 }
 struct Drag {
-    solver: TranslationDrag,
+    solver: TransformDrag,
     handle: Handle,
     value: Option<SceneTransform>,
 }
 #[derive(Default)]
 pub(crate) struct SceneInteraction {
     pub owner: Option<Lease>,
-    pub tool: Tool,
+    tool: Tool,
     unavailable: Option<String>,
     presented: Option<Presented>,
     drag: Option<Drag>,
@@ -58,6 +58,16 @@ pub(crate) struct SceneInteraction {
     pub mesh: GizmoMesh,
 }
 impl SceneInteraction {
+    pub fn tool(&self) -> Tool {
+        self.tool
+    }
+    pub fn set_tool(&mut self, tool: Tool) {
+        if self.tool != tool {
+            self.cancel();
+            self.presented = None;
+            self.tool = tool;
+        }
+    }
     pub fn begin_frame(&mut self) {
         self.suppress_activation = false;
     }
@@ -122,7 +132,7 @@ impl SceneInteraction {
                     Some(Presented {
                         lease,
                         snapshot: Arc::clone(snapshot),
-                        geometry,
+                        geometry: geometry.with_tool(self.tool),
                         bounds,
                         scale,
                         camera,
@@ -137,7 +147,7 @@ impl SceneInteraction {
         self.mesh = if let Some(p) = &self.presented {
             let active = self.drag.as_ref().map(|d| d.handle);
             if let Some(value) = self.draft() {
-                p.geometry.with_translation(value)?.mesh(self.hover, active)
+                p.geometry.with_transform(value)?.mesh(self.hover, active)
             } else {
                 p.geometry.mesh(self.hover, active)
             }
@@ -162,11 +172,17 @@ impl SceneInteraction {
         if let Some(error) = &self.unavailable {
             return Some(error.clone());
         }
-        let handle = self.drag.as_ref().map(|d| d.handle).or(self.hover)?;
+        if let Some(drag) = &self.drag {
+            return Some(format!("{} · 松开提交，Esc 取消", drag.solver.feedback()));
+        }
+        let handle = self.hover?;
         Some(format!(
             "{} · 局部 {} · {}",
             match self.tool {
                 Tool::Move => "平移",
+                Tool::Rotate => "旋转",
+                Tool::Scale => "缩放",
+                Tool::Universal => "通用变换",
             },
             handle.label(),
             if self.drag.is_some() {
@@ -233,11 +249,19 @@ impl SceneInteraction {
     }
     #[cfg(test)]
     pub fn test_axis_point(&self) -> Option<Vec2> {
+        self.test_handle_point(match self.tool {
+            Tool::Move | Tool::Universal => Handle::Axis(0),
+            Tool::Rotate => Handle::RotateAxis(0),
+            Tool::Scale => Handle::ScaleAxis(0),
+        })
+    }
+    #[cfg(test)]
+    pub fn test_handle_point(&self, handle: Handle) -> Option<Vec2> {
         let p = self.presented.as_ref()?;
         for y in (0..p.bounds.height() as i32).step_by(3) {
             for x in (0..p.bounds.width() as i32).step_by(3) {
                 let point = Vec2::new(x as f32, y as f32);
-                if p.geometry.hit(point) == Some(Handle::Axis(0)) {
+                if p.geometry.hit(point) == Some(handle) {
                     return Some(point);
                 }
             }

@@ -428,6 +428,61 @@ fn capture_scene_viewport_environment_gpu() {
         app.editor_documents.cancel_scene_gestures();
         app.refresh_scene_ui();
         capture(&mut app, &ctx, &info, "/tmp/cell-scene-viewport-cancel", "Cancel restores the accepted placement transform without replacing geometry or textures.", true).await;
+        for (command, name) in [
+            ("scene-tool-rotate", "rotate"),
+            ("scene-tool-scale", "scale"),
+            ("scene-tool-universal", "universal"),
+        ] {
+            app.handle_scene_command(command);
+            settle(&mut app, None);
+            capture(
+                &mut app,
+                &ctx,
+                &info,
+                &format!("/tmp/cell-scene-viewport-{name}"),
+                "Selected local transform tool rendered by the actual ScenePreview.",
+                true,
+            )
+            .await;
+            let point = app
+                .editor_documents
+                .presented_gizmo_point_for_test()
+                .expect("visible tool handle");
+            for gesture in [
+                G::Begin {
+                    button: eui::PointerButton::Primary,
+                    position: point,
+                },
+                G::Update {
+                    button: eui::PointerButton::Primary,
+                    position: point + Vec2::new(22., -18.),
+                },
+            ] {
+                let outcome = app
+                    .editor_documents
+                    .scene_gesture_action(
+                        &app.declarative,
+                        &mut app.project_controller,
+                        &gesture.to_ui(viewport),
+                        false,
+                    )
+                    .unwrap();
+                app.apply_project_outcome(outcome);
+            }
+            assert!(app.editor_documents.scene_draft().is_some(), "{name}");
+            capture(
+                &mut app,
+                &ctx,
+                &info,
+                &format!("/tmp/cell-scene-viewport-{name}-drag"),
+                "Unpublished transform: Gizmo, model and Inspector show the same local TRS draft.",
+                true,
+            )
+            .await;
+            app.editor_documents.cancel_scene_gestures();
+            app.refresh_scene_ui();
+        }
+
         assert_eq!(
             app.project_controller
                 .scene_snapshot()

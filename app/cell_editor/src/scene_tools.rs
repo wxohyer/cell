@@ -12,6 +12,7 @@ struct ToolButton {
     label: &'static str,
     icon: eui::IconRef,
     icon_size: f32,
+    selected: bool,
 }
 impl ToolButton {
     fn icon_rect(&self) -> Rect {
@@ -43,6 +44,21 @@ impl Widget for ToolButton {
     }
     fn render(&self, renderer: &mut Renderer) {
         self.button.render(renderer);
+        if self.selected {
+            renderer.draw_rounded_rect(
+                self.bounds(),
+                CornerRadii::same(4.),
+                Some(Color32::from_rgba_unmultiplied(40, 117, 150, 90)),
+                Some(StrokeStyle::new(
+                    self.button
+                        .style()
+                        .focus
+                        .border_color
+                        .unwrap_or(self.button.style().normal.text_color),
+                    2.,
+                )),
+            );
+        }
         let visual = if self.button.is_enabled() {
             self.button.style().normal
         } else {
@@ -65,6 +81,7 @@ impl Widget for ToolButton {
     fn semantics(&self) -> WidgetSemantics {
         let mut semantics = self.button.semantics();
         semantics.label = Some(self.label.into());
+        semantics.selected = Some(self.selected);
         semantics
     }
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
@@ -103,10 +120,18 @@ pub struct SceneToolStrip {
     dirty: bool,
 }
 impl SceneToolStrip {
-    pub fn set_move_enabled(&mut self, enabled: bool) {
-        if let Some(first) = self.buttons.first_mut() {
-            if first.button.is_enabled() != enabled {
-                first.button.set_enabled(enabled);
+    pub(crate) fn set_transform_state(&mut self, enabled: bool, tool: crate::scene_gizmo::Tool) {
+        use crate::scene_gizmo::Tool;
+        let selected = match tool {
+            Tool::Move => 0,
+            Tool::Rotate => 1,
+            Tool::Scale => 2,
+            Tool::Universal => 3,
+        };
+        for (i, button) in self.buttons.iter_mut().enumerate() {
+            if button.button.is_enabled() != enabled || button.selected != (i == selected) {
+                button.button.set_enabled(enabled);
+                button.selected = i == selected;
                 self.dirty = true;
             }
         }
@@ -127,6 +152,7 @@ impl SceneToolStrip {
                 commands.push((button.id(), command));
                 ToolButton {
                     button,
+                    selected: false,
                     label,
                     icon: eui::IconRef::from_static(icon),
                     icon_size: if size.x > 40. { 26. } else { 20. },
@@ -152,7 +178,15 @@ impl SceneToolStrip {
         let label = if button.is_enabled() {
             button.label.to_owned()
         } else {
-            format!("{} · 暂未接入", button.label)
+            format!(
+                "{} · {}",
+                button.label,
+                if self.size.x > 40. {
+                    "请选择可编辑对象"
+                } else {
+                    "暂未接入"
+                }
+            )
         };
         let width = (label.chars().count() as f32 * 12. + 20.).min(280.);
         let height = 32.;
@@ -418,7 +452,7 @@ mod tests {
                     .map(|(_, text)| text)
             })
             .flatten();
-        assert_eq!(tooltip.as_deref(), Some("平移 · 暂未接入"));
+        assert_eq!(tooltip.as_deref(), Some("平移 · 请选择可编辑对象"));
         let first = scene.update(
             size,
             UiInput {

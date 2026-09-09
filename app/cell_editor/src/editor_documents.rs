@@ -68,7 +68,12 @@ impl EditorDocuments {
         }
     }
 
-    pub fn sync(&mut self, ui: &mut DeclarativeUi, controller: &mut ProjectController) {
+    pub fn sync(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        controller: &mut ProjectController,
+        preview_blocked: bool,
+    ) {
         let project = controller.current_project_id();
         if self.project != project {
             let keys: Vec<_> = self.records.keys().cloned().collect();
@@ -367,7 +372,11 @@ impl EditorDocuments {
                             *snapshot = Some(Arc::new(current.clone()));
                         }
                     }
-                    let owner = if active && writable && !busy && controller.scene_error().is_none()
+                    let owner = if active
+                        && writable
+                        && !busy
+                        && !preview_blocked
+                        && controller.scene_error().is_none()
                     {
                         snapshot
                             .as_ref()
@@ -383,7 +392,7 @@ impl EditorDocuments {
                             w.as_any_mut()
                                 .downcast_mut::<crate::scene_tools::SceneToolStrip>()
                                 .unwrap()
-                                .set_move_enabled(owner.is_some());
+                                .set_transform_state(owner.is_some(), preview.interaction.tool());
                         });
                 }
                 Surface::Ui { views, revision } => {
@@ -608,6 +617,17 @@ impl EditorDocuments {
             }
         }
     }
+    pub fn set_scene_tool(&mut self, tool: crate::scene_gizmo::Tool) {
+        if let Some(record) = self
+            .active
+            .as_ref()
+            .and_then(|key| self.records.get_mut(key))
+        {
+            if let Surface::Scene { preview, .. } = &mut record.surface {
+                preview.interaction.set_tool(tool);
+            }
+        }
+    }
     pub fn scene_gizmo_hint(&self) -> Option<String> {
         let record = self.records.get(self.active.as_ref()?)?;
         if let Surface::Scene { preview, .. } = &record.surface {
@@ -713,6 +733,22 @@ impl EditorDocuments {
             .interaction
             .test_axis_point()
             .expect("visible X handle")
+    }
+    #[cfg(test)]
+    pub(crate) fn prepare_gizmo_handle_for_test(
+        &mut self,
+        ui: &DeclarativeUi,
+        handle: crate::scene_gizmo::Handle,
+    ) -> Vec2 {
+        self.prepare_gizmo_for_test(ui);
+        let record = self.records.get(self.active.as_ref().unwrap()).unwrap();
+        let Surface::Scene { preview, .. } = &record.surface else {
+            panic!("Scene")
+        };
+        preview
+            .interaction
+            .test_handle_point(handle)
+            .expect("visible requested handle")
     }
     #[cfg(test)]
     pub(crate) fn presented_gizmo_point_for_test(&self) -> Option<Vec2> {

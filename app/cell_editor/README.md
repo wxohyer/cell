@@ -244,7 +244,9 @@ Desktop 启动打开共用 `cell_project::DesktopProjectStartup`；`CELL_PROJECT
 该设置仅作用于启动时的 `CELL_PROJECT_PATH`，不改变之后的菜单打开或 Web 行为；写租约冲突不会
 自动降级为只读。
 
-Scene 平移 Gizmo 由每文档 `SceneInteraction` 持有未发布草稿，轴/平面解算在 `scene_gizmo` 中进行。
+Scene 平移、旋转、缩放与通用 Gizmo 由每文档 `SceneInteraction` 持有未发布草稿，轴/平面/环解算在 `scene_gizmo` 中进行。
+工具选择按文档独立保存于会话内；切换工具取消未发布拖动。旋转连续累计角度，缩放保持原始符号，
+通用工具按中心方块、轴端方块、平面、箭头、旋转环的顺序仲裁重叠命中。
 一次指针手势冻结完整文档身份、Revision、对象、相机、布局与 DPR；拖动只覆盖渲染矩阵并显示
 Inspector 草稿，松开经完整 TRS prepared 请求提交一次。Esc、失焦、选择/文档/版本、布局/DPR
 变化和预览失败取消草稿。已命中 Gizmo 的旧相机动作被拦截；空白视口仍旋转/平移相机。

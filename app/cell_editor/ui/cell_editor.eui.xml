@@ -90,7 +90,7 @@
                 <HBox class="ce-transform-row"><Label text="X"/><InputNumber class="ce-transform-input" id="scene-scale-x" value="1" step="0.1"/></HBox>
                 <HBox class="ce-transform-row"><Label text="Y"/><InputNumber class="ce-transform-input" id="scene-scale-y" value="1" step="0.1"/></HBox>
                 <HBox class="ce-transform-row"><Label text="Z"/><InputNumber class="ce-transform-input" id="scene-scale-z" value="1" step="0.1"/></HBox>
-                <Label class="ce-muted" text="松开提交 · Enter 确认 · Esc 取消"/>
+                <Label id="scene-transform-hint" class="ce-muted" bind="scene.transform-hint"/>
                 <Label class="ce-material-heading" text="材质绑定"/>
                 <Label class="ce-material-state" bind="scene.material-state"/>
                 <SizeBox height="270" padding="0"><TabView id="scene-material-tabs" class="ce-material-tabs" tab-bar="hidden" selected-key="empty">

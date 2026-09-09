@@ -7,7 +7,7 @@ use math::{Rect, Vec2};
 use std::collections::BTreeMap;
 use ui_editor::{
     UiNodeId,
-    layout_document::{LayoutBudget, LayoutDocument},
+    layout_document::{LayoutBudget, LayoutDocument, StoredDockRegion, StoredSlot},
 };
 
 /// Opaque geometry lease, unique across preview hosts as well as rebuilds.
@@ -41,6 +41,7 @@ pub struct LayoutPreview {
     output: BuildOutput,
     widgets: BTreeMap<UiNodeId, WidgetId>,
     parents: BTreeMap<UiNodeId, UiNodeId>,
+    slots: BTreeMap<UiNodeId, StoredSlot>,
     revision: u64,
     generation: PreviewGeneration,
     geometry: Option<PreviewGeometry>,
@@ -99,6 +100,11 @@ impl LayoutPreview {
                     .map(move |link| (link.child, parent.id))
             })
             .collect();
+        let slots = document
+            .nodes
+            .values()
+            .flat_map(|parent| parent.children.iter().map(|link| (link.child, link.slot)))
+            .collect();
         let mut scene = UiScene::from_boxed_with_shared_resources(output.take_root(), font, images);
         scene.set_root_slot_layout(true);
         Ok(Self {
@@ -106,6 +112,7 @@ impl LayoutPreview {
             output,
             widgets,
             parents,
+            slots,
             revision,
             generation: PreviewGeneration {
                 epoch: SystemIdGenerator.generate(),
@@ -216,6 +223,29 @@ impl LayoutPreview {
                         .and_then(|parent| {
                             self.scene
                                 .with_widget(*parent, |p| {
+                                    match self.slots.get(node) {
+                                        Some(StoredSlot::Grid { row, column, .. }) => {
+                                            return p.as_any().downcast_ref::<eui::layout::GridPanel>()
+                                                .and_then(|p| p.cell_rect(*row as usize, *column as usize))
+                                                .or_else(|| p.as_any().downcast_ref::<eui::layout::UniformGridPanel>()
+                                                    .and_then(|p| p.cell_rect(*row as usize, *column as usize)));
+                                        }
+                                        Some(StoredSlot::Dock { region, .. }) => {
+                                            return p.as_any().downcast_ref::<eui::layout::DockPanel>()
+                                                .and_then(|p| p.region_rect(match region {
+                                                    StoredDockRegion::Top => eui::layout::DockRegion::Top,
+                                                    StoredDockRegion::Bottom => eui::layout::DockRegion::Bottom,
+                                                    StoredDockRegion::Left => eui::layout::DockRegion::Left,
+                                                    StoredDockRegion::Right => eui::layout::DockRegion::Right,
+                                                    StoredDockRegion::Center => eui::layout::DockRegion::Center,
+                                                }));
+                                        }
+                                        Some(StoredSlot::Wrap { .. }) => {
+                                            return p.as_any().downcast_ref::<eui::layout::WrapBox>()
+                                                .and_then(|p| p.content_rect());
+                                        }
+                                        _ => {}
+                                    }
                                     p.as_any()
                                         .downcast_ref::<AnchorPanel>()
                                         .map(|p| p.content_rect())
@@ -376,5 +406,129 @@ mod tests {
         preview.with_scene_mut(|_| ());
         assert!(preview.node_geometry(generation, doc.root).is_err());
         assert!(preview.arrange(Vec2::new(f32::NAN, 80.0)).is_err());
+    }
+    #[test]
+    fn grid_geometry_uses_explicit_cell_and_keeps_hidden_source_identity() {
+        use ui_editor::layout_document::{StoredAlign, StoredItemLayout, StoredLength, StoredSlot};
+        let registry = WidgetFactoryRegistry::new();
+        let budget = LayoutBudget::default();
+        for tag in ["GridPanel", "UniformGridPanel"] {
+            let mut root = UiLayoutNode::new(tag);
+            root.attributes.insert("cell-size".into(), "200 100".into());
+            let mut doc = LayoutDocument::new("Cells", root);
+            let mut button = UiLayoutNode::new("Button");
+            button.visible = false;
+            let id = doc
+                .add_node(
+                    doc.root,
+                    0,
+                    button,
+                    StoredSlot::Grid {
+                        row: 1,
+                        column: 2,
+                        item: StoredItemLayout {
+                            width: StoredLength::Percent(0.5),
+                            height: StoredLength::Percent(0.5),
+                            ..Default::default()
+                        },
+                        horizontal: StoredAlign::Start,
+                        vertical: StoredAlign::Start,
+                    },
+                    &registry,
+                    budget,
+                )
+                .unwrap();
+            let mut preview = LayoutPreview::build(&doc, 42, &registry, budget).unwrap();
+            preview.arrange(Vec2::new(900., 600.)).unwrap();
+            let geometry = preview.geometry().unwrap();
+            let first = geometry.generation;
+            let node = &geometry.nodes[&id];
+            assert_eq!(
+                node.parent_content_rect.unwrap().size(),
+                Vec2::new(200., 100.)
+            );
+            assert_eq!(node.actual_bounds.size(), Vec2::new(100., 50.));
+            assert!(!node.visible);
+            preview.arrange(Vec2::new(700., 400.)).unwrap();
+            assert!(preview.node_geometry(first, id).is_err());
+            assert_eq!(
+                preview.geometry().unwrap().nodes[&id]
+                    .parent_content_rect
+                    .unwrap()
+                    .size(),
+                Vec2::new(200., 100.)
+            );
+            let mut slot = *doc.layout(id).unwrap();
+            if let StoredSlot::Grid { item, .. } = &mut slot {
+                item.width = StoredLength::Pixels(100.);
+                item.height = StoredLength::Pixels(50.);
+            }
+            doc.set_layouts(vec![(id, slot)], &registry, budget)
+                .unwrap();
+            doc.nodes
+                .get_mut(&doc.root)
+                .unwrap()
+                .attributes
+                .remove("cell-size");
+
+            preview.rebuild(&doc, 43, &registry, budget).unwrap();
+            preview.arrange(Vec2::new(700., 400.)).unwrap();
+            assert!(
+                preview.geometry().unwrap().nodes[&id]
+                    .parent_content_rect
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn wrap_and_dock_geometry_use_authoritative_container_allocations() {
+        use ui_editor::layout_document::{
+            StoredAlign, StoredDockSize, StoredItemLayout, StoredLength,
+        };
+        let registry = WidgetFactoryRegistry::new();
+        let budget = LayoutBudget::default();
+        for tag in ["WrapBox", "DockPanel"] {
+            let mut root = UiLayoutNode::new(tag);
+            if tag == "WrapBox" {
+                root.attributes.insert("padding".into(), "10".into());
+            }
+            let mut doc = LayoutDocument::new("Allocation", root);
+            let item = StoredItemLayout {
+                width: StoredLength::Percent(0.5),
+                height: StoredLength::Pixels(30.),
+                ..Default::default()
+            };
+            let slot = if tag == "WrapBox" {
+                StoredSlot::Wrap { item }
+            } else {
+                StoredSlot::Dock {
+                    region: StoredDockRegion::Left,
+                    size: StoredDockSize::Pixels(120.),
+                    min_size: 0.,
+                    max_size: None,
+                    resizable: false,
+                    item,
+                    horizontal: StoredAlign::Start,
+                    vertical: StoredAlign::Start,
+                }
+            };
+            let id = doc
+                .add_node(
+                    doc.root,
+                    0,
+                    UiLayoutNode::new("Button"),
+                    slot,
+                    &registry,
+                    budget,
+                )
+                .unwrap();
+            let mut preview = LayoutPreview::build(&doc, 1, &registry, budget).unwrap();
+            preview.arrange(Vec2::new(600., 400.)).unwrap();
+            let node = &preview.geometry().unwrap().nodes[&id];
+            let basis = node.parent_content_rect.unwrap();
+            assert_eq!(basis.width(), if tag == "WrapBox" { 580. } else { 120. });
+            assert_eq!(node.actual_bounds.width(), basis.width() * 0.5);
+        }
     }
 }

@@ -562,6 +562,17 @@ impl DockPanel {
         self.right.as_ref().map(|child| child.widget())
     }
 
+    /// Returns the last region allocation, before applying the child's slot.
+    pub fn region_rect(&self, region: DockRegion) -> Option<Rect> {
+        match region {
+            DockRegion::Top => self.top.as_ref().map(|child| child.region_bounds),
+            DockRegion::Bottom => self.bottom.as_ref().map(|child| child.region_bounds),
+            DockRegion::Left => self.left.as_ref().map(|child| child.region_bounds),
+            DockRegion::Right => self.right.as_ref().map(|child| child.region_bounds),
+            DockRegion::Center => self.center.as_ref().map(|_| self.content_bounds),
+        }
+    }
+
     pub fn center(&self) -> Option<&dyn Widget> {
         self.center.as_ref().map(|child| child.as_ref())
     }
@@ -1848,8 +1859,15 @@ mod tests {
             Vec2::new(80.0, 400.0)
         );
         assert_eq!(panel.center().unwrap().bounds().width(), 238.0);
+        assert_eq!(panel.region_rect(DockRegion::Left).unwrap().width(), 160.0);
+        assert_eq!(
+            panel.region_rect(DockRegion::Center).unwrap().width(),
+            476.0
+        );
+        assert_eq!(panel.region_rect(DockRegion::Top), None);
         assert!(panel.apply_splitter_delta(0, 240.0));
         assert_eq!(panel.left().unwrap().bounds().width(), 120.0);
+        assert_eq!(panel.region_rect(DockRegion::Left).unwrap().width(), 240.0);
         let old_splitter = panel.splitters[0].visual;
         let mut slot = half_slot();
         slot.horizontal = Align::Start;

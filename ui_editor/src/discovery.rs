@@ -80,7 +80,7 @@ pub(crate) fn schema() -> ProjectDomainSchema {
                         "ui.property_value",
                         None,
                         true,
-                        "Text, boolean or finite numeric value matching the property",
+                        "Text, boolean or finite numeric value matching the property; schema 3 attribute.* accepts null to remove an override",
                     ),
                 ],
             ),
@@ -93,7 +93,7 @@ pub(crate) fn schema() -> ProjectDomainSchema {
                         "ui.slot",
                         Some(Object),
                         false,
-                        "Complete StoredSlot object; exclusive with ui.edits",
+                        "Complete StoredSlot object (content, anchor, overlay, linear, grid, wrap, dock); exclusive with ui.edits",
                     ),
                     p(
                         "ui.edits",

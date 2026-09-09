@@ -146,9 +146,7 @@ pub(super) fn snapshot(
             .filter(|op| match op.action.operation.as_str() {
                 "ui.widget_delete" | "ui.widget_reorder" | "ui.widget_reparent"
                 | "ui.layout_set" => node.id != document.root,
-                "ui.widget_create" => {
-                    crate::layout_document::default_slot(&registry, &node.tag).is_ok()
-                }
+                "ui.widget_create" => document.default_slot(node.id, &registry).is_ok(),
                 _ => true,
             })
             .map(|op| op.action)
@@ -276,7 +274,8 @@ pub(super) fn apply(
             let slot = if request.arguments.contains_key(&name("ui.slot")) {
                 argument_slot(request)?
             } else {
-                crate::layout_document::default_slot(&registry, &parent.tag)
+                document
+                    .default_slot(target, &registry)
                     .map_err(adapter_error)?
             };
             let index = parent.children.len();
@@ -345,10 +344,13 @@ pub(super) fn apply(
                 "text" => node.text = text(value)?.into(),
                 "visible" => node.visible = boolean(value)?,
                 key if key.starts_with("attribute.") => {
-                    node.attributes.insert(
-                        key.trim_start_matches("attribute.").into(),
-                        text(value)?.into(),
-                    );
+                    let attribute = key.strip_prefix("attribute.").expect("checked prefix");
+                    if value == &SemanticValue::Null {
+                        node.attributes.remove(attribute);
+                    } else {
+                        node.attributes
+                            .insert(attribute.into(), text(value)?.into());
+                    }
                 }
                 _ => {
                     return Err(invalid(
@@ -464,6 +466,9 @@ fn json_semantic(value: serde_json::Value) -> Result<SemanticValue, ProjectComma
 }
 fn typed_semantic(value: serde_json::Value) -> Result<SemanticValue, ProjectCommandError> {
     match value {
+        serde_json::Value::Number(ref value) if value.is_i64() => Ok(SemanticValue::Integer(
+            value.as_i64().expect("integer number"),
+        )),
         serde_json::Value::Object(v) => Ok(SemanticValue::Object(
             v.into_iter()
                 .map(|(k, v)| {
@@ -559,6 +564,54 @@ mod tests {
         )
         .unwrap();
         (adapter, asset, doc, child)
+    }
+    #[test]
+    fn removing_grid_cell_size_override_revalidates_percent_children_atomically() {
+        use crate::layout_document::StoredLength;
+        let (adapter, asset, mut doc, child) = fixture();
+        doc.nodes.get_mut(&doc.root).unwrap().tag = "GridPanel".into();
+        doc.nodes
+            .get_mut(&doc.root)
+            .unwrap()
+            .attributes
+            .insert("cell-size".into(), "120 80".into());
+        doc.nodes.get_mut(&doc.root).unwrap().children[0].slot = StoredSlot::grid(0, 0);
+        let remove = request(
+            asset,
+            doc.root,
+            "ui.property_set",
+            vec![
+                (
+                    "ui.property_name",
+                    SemanticValue::Text("attribute.cell-size".into()),
+                ),
+                ("ui.property_value", SemanticValue::Null),
+            ],
+        );
+        let bytes = adapter.encode_layout(&doc).unwrap();
+        let removed = adapter.apply_action(asset, &bytes, 0, &remove).unwrap();
+        assert!(
+            !adapter.decode_layout(&removed.bytes).unwrap().nodes[&doc.root]
+                .attributes
+                .contains_key("cell-size")
+        );
+        assert!(!removed.diff.changes.is_empty());
+        let mut slot = StoredSlot::grid(0, 0);
+        if let StoredSlot::Grid { item, .. } = &mut slot {
+            item.width = StoredLength::Percent(0.5);
+        }
+        doc.set_layout(child, slot, &Default::default(), Default::default())
+            .unwrap();
+        let bytes = adapter.encode_layout(&doc).unwrap();
+        assert!(adapter.apply_action(asset, &bytes, 0, &remove).is_err());
+        assert_eq!(adapter.encode_layout(&doc).unwrap(), bytes);
+        let mut wrong_revision = remove;
+        wrong_revision.expected_revision = Some(1);
+        assert!(
+            adapter
+                .apply_action(asset, &bytes, 0, &wrong_revision)
+                .is_err()
+        );
     }
     #[test]
     fn layout_transaction_projects_every_slot_and_requires_revision_and_identity() {
@@ -713,7 +766,17 @@ mod tests {
         let registry = WidgetFactoryRegistry::default();
         let tags = crate::layout_document::author_widget_tags(&registry);
         assert!(!tags.iter().any(|tag| tag == "ApplicationLayerHost"));
-        for expected in ["Frame", "Visibility", "SizeBox", "ScrollView", "Typography"] {
+        for expected in [
+            "Frame",
+            "Visibility",
+            "SizeBox",
+            "ScrollView",
+            "Typography",
+            "GridPanel",
+            "UniformGridPanel",
+            "WrapBox",
+            "DockPanel",
+        ] {
             assert!(tags.iter().any(|tag| tag == expected), "missing {expected}");
         }
         let schema = crate::discovery::schema();

@@ -142,6 +142,11 @@ impl WrapBox {
         Ok(())
     }
 
+    /// Returns the current content allocation inside padding.
+    pub fn content_rect(&self) -> Option<Rect> {
+        self.padding_insets().inset_rect(self.bounds).ok()
+    }
+
     pub fn padding_insets(&self) -> Insets {
         self.slot_padding.unwrap_or(Insets {
             left: self.padding.x,
@@ -807,6 +812,13 @@ mod tests {
         let rect = Rect::from_min_max(Vec2::new(100.0, 200.0), Vec2::new(340.0, 300.0));
         wrap.arrange_checked(rect).unwrap();
         assert_eq!(wrap.bounds(), rect);
+        assert_eq!(
+            wrap.content_rect(),
+            Some(Rect::from_min_max(
+                Vec2::new(110.0, 205.0),
+                Vec2::new(310.0, 293.0)
+            ))
+        );
         assert_eq!(
             wrap.children()[0].bounds(),
             Rect::from_min_max(Vec2::new(112.0, 206.0), Vec2::new(212.0, 226.0))

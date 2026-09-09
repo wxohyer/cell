@@ -5,7 +5,10 @@
 use self::slot_geometry::{desired, resolve, validate_support};
 use super::{Insets, LayoutError, LayoutSupport, MeasureInput, OverlaySlot};
 
-use std::slice::{Iter, IterMut};
+use std::{
+    collections::BTreeMap,
+    slice::{Iter, IterMut},
+};
 
 use math::{Rect, Vec2};
 use uuid::Uuid;
@@ -66,6 +69,7 @@ pub struct GridPanel {
     padding: Vec2,
     padding_insets: Option<Insets>,
     cell_size: Option<Vec2>,
+    arranged_cells: BTreeMap<(usize, usize), Rect>,
     last_error: Option<LayoutError>,
     spacing: Vec2,
     bounds: Rect,
@@ -80,6 +84,7 @@ impl GridPanel {
             padding: Vec2::splat(12.0),
             padding_insets: None,
             cell_size: None,
+            arranged_cells: BTreeMap::new(),
             last_error: None,
             spacing: Vec2::new(12.0, 12.0),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
@@ -208,6 +213,13 @@ impl GridPanel {
     }
 
     /// Explicit cells provide a percentage basis. None retains intrinsic tracks.
+    /// Returns the last arranged cell allocation for an explicit-size grid.
+    /// Intrinsic cells cannot serve as a percentage basis.
+    pub fn cell_rect(&self, row: usize, column: usize) -> Option<Rect> {
+        self.cell_size?;
+        self.arranged_cells.get(&(row, column)).copied()
+    }
+
     pub fn cell_size(&self) -> Option<Vec2> {
         self.cell_size
     }
@@ -317,6 +329,7 @@ impl GridPanel {
         let column_offsets = offsets(&widths, gaps.x);
         let row_offsets = offsets(&heights, gaps.y);
         let mut positions = Vec::with_capacity(self.children.len());
+        let mut arranged_cells = BTreeMap::new();
         for child in &self.children {
             if !child.widget.visibility().participates_in_layout() {
                 positions.push(None);
@@ -332,6 +345,7 @@ impl GridPanel {
                 position,
                 position + Vec2::new(widths[child.column], heights[child.row]),
             );
+            arranged_cells.insert((child.row, child.column), cell);
             let bounds = match child.slot.as_ref() {
                 Some(slot) => resolve(child.widget.as_ref(), slot, cell)?,
                 None => cell,
@@ -347,6 +361,7 @@ impl GridPanel {
                 }
             }
         }
+        self.arranged_cells = arranged_cells;
         self.bounds = rect;
         self.dirty = false;
         self.last_error = None;
@@ -921,12 +936,24 @@ mod slot_tests {
                 grid.arrange_checked(rect).unwrap();
                 assert_eq!(grid.bounds(), rect);
                 assert_eq!(
+                    grid.cell_rect(0, 1),
+                    Some(Rect::from_min_max(
+                        Vec2::new(240.0, 45.0),
+                        Vec2::new(440.0, 145.0)
+                    ))
+                );
+                assert_eq!(grid.cell_rect(9, 9), None);
+                assert_eq!(
                     grid.child_mut(id).unwrap().bounds(),
                     Rect::from_min_max(Vec2::new(340.0, 85.0), Vec2::new(440.0, 105.0))
                 );
                 grid.set_cell_size(Some(Vec2::new(300.0, 120.0))).unwrap();
                 grid.arrange_checked(rect).unwrap();
                 assert_eq!(grid.child_mut(id).unwrap().bounds().width(), 150.0);
+                assert_eq!(
+                    grid.cell_rect(0, 1).unwrap().size(),
+                    Vec2::new(300.0, 120.0)
+                );
                 let old = *grid.slot(id).unwrap();
                 slot.item.limits.max[0] = Some(-1.0);
                 assert!(grid.set_slot(id, slot).is_err());

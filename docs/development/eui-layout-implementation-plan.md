@@ -1,6 +1,6 @@
 # EUI 通用布局能力实施方案
 
-状态：实施提案，尚未实施。日期：2026-09-09。
+状态：已进入实施与验收；当前交付与剩余验证见下方实施记录。日期：2026-09-09。
 
 本方案覆盖 EUI 布局、声明式构建、UI 作者文档和编辑器视口工具的接入。
 目标是一次明确完整契约，分阶段交付可验收能力；不重写 EUI，不实现浏览器级 CSS 引擎。
@@ -24,8 +24,8 @@
 | L5 | schema 3 有序边、原子批量操作、完整 Diff、显式迁移、正式层级/画布/Inspector、多选、预设/单位转换及真实文本输入 |
 | L6 | 受影响包全目标测试、workspace 全目标编译、wasm 检查、Desktop/Web 实际运行；证据与限制见下 |
 
-作者 schema 3 当前持久化 Anchor、Overlay、Linear 和 Content 关系。运行层 Grid/Dock/Wrap
-已支持 Rust/XML，但其作者持久 Slot 类型尚未开放，Palette 通过同一能力筛选避免列出不可编辑项。
+作者 schema 3 已持久化 Anchor、Overlay、Linear、Grid（含 UniformGrid）、Dock、Wrap 和 Content 关系。
+新增容器的 Palette、属性和 Slot 由同一能力筛选及整体校验覆盖；字段边界见 [ui_editor](../../ui_editor/README.md)。
 自定义作者控件缺少完整属性 schema 时拒绝保存。不能等价的旧格式迁移按具体字段阻断并保留原文。
 
 验证证据：

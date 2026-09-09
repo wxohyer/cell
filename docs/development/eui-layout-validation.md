@@ -52,3 +52,43 @@ git diff --check
 Breadcrumb 的原异键释放测试在 `b92ba915` 独立复现失败；同基线捕获合同测试明确要求
 另一按键 Down 先 Cancel 旧捕获。现将“仅异键 Up”和“异键 Down 交接”拆开验证，
 未改变捕获规则。声明式 10,000 节点基准现在把根也计入总数，符合明确的文档预算。
+
+## L5 余下容器作者接入（2026-09-09）
+
+本轮基线 `76a2610`。补齐 Grid/UniformGrid、Wrap、Dock 的持久 Slot、发现与创建、
+Inspector、单位转换和真实预览几何；父边唯一拥有网格坐标及 Dock 区域参数。
+新增字段与兼容边界见 [ui_editor README](../../ui_editor/README.md)。
+
+- 自动验证：EUI 全 targets 589 passed、2 ignored，15 个基准冒烟通过；
+  ui_editor 全 targets 53 passed；最终 Cell Editor 全 targets 109 passed。
+  合计 751 项测试通过，忽略项仍为上文既有人工/release 基线。
+- 新增回归覆盖四类容器真实 IR 构建、隐藏节点来源身份、批量修改的一次 Undo/Redo、
+  保存重开、重复区域/单元与无基准百分比拒绝、非法删除覆盖时保留旧字节。
+  作者视图专项 36 passed，包含真实 TextInput、多选逐项补丁、陈旧几何租约、
+  Auto 单元转 px/Auto，以及 Dock Center 切四边后的实际非零矩形。
+- 整合过程中两项新增测试先失败：一项先删除百分比基准而造出非法旧文档，
+  一项点击在缩放手柄边界之外。修正测试事务顺序与基于实际矩形的命中坐标后通过，
+  未移除合法性、几何或最终提交断言。
+- 修复真实问题：Slot 语义参数保留整数，避免 Grid 行列被浮点化而无法回读；
+  Auto 网格的 px/Auto 转换不再错误要求百分比基准；Dock Center 切边区恢复默认区域尺寸。
+- 编译：最终 Cell Editor wasm32 检查、桌面 scene-demo 构建通过；workspace 格式、
+  文档与差异空白检查通过。本轮未重复前一轮 workspace 全 targets 编译。
+- 桌面实际验收：独立工程新建 Grid，设置 `cell-size=200 100`、容器 `500×300`，
+  按钮宽度设 `50%`，列号从 0 改 1；Undo 回到第一列，Redo 恢复第二列。
+  保存后在新应用实例经正式打开项目入口重开同一路径、同一 UI，50% 与列号 1 保留，
+  状态为已保存。随后新增 `500×200` Dock，其中心按钮切换 Left 后保持可见，
+  Inspector 显示默认区域尺寸 120px，再次保存成功。
+- 本轮未单独手工验收 UniformGrid/Wrap 的完整交互和新增容器的 Web 界面；它们的真实
+  Widget 构建、几何与保存重开由回归覆盖，Web 结论限于最终编译。
+  真实系统 IME、辅助技术操作与 Release 大文档性能仍保留前述验收边界。
+
+本机日志位于 `target/layout-validation/2026-09-09/remaining-slots`。
+EUI/ui_editor 结果来自首次整合命令；应用修正后另跑最终全 targets，未将首次失败记为通过。
+
+```bash
+cargo test --locked -p eui -p ui_editor -p cell_editor --all-targets --no-fail-fast
+cargo test --locked -p cell_editor --lib ui_author_
+cargo test --locked -p cell_editor --all-targets
+cargo check --locked -p cell_editor --target wasm32-unknown-unknown
+cargo build --locked -p cell_editor --bin cell_editor_desktop --features scene-demo
+```

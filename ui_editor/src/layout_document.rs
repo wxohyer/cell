@@ -5,9 +5,12 @@
 
 #[cfg(test)]
 mod content_tests;
+#[cfg(test)]
+mod remaining_tests;
 mod slot;
 pub use slot::{
-    EuiSlot, StoredAlign, StoredAnchorAxis, StoredItemLayout, StoredLength, StoredSlot,
+    EuiSlot, StoredAlign, StoredAnchorAxis, StoredDockRegion, StoredDockSize, StoredItemLayout,
+    StoredLength, StoredSlot,
 };
 
 use crate::UiNodeId;
@@ -206,7 +209,9 @@ impl LayoutDocument {
                     format!("{} has no exact author layout contract", node.tag),
                 ));
             }
-            if layout.child_topology != LayoutChildTopology::Widgets {
+            if layout.child_topology != LayoutChildTopology::Widgets
+                && layout.child_slot != SlotParentKind::Dock
+            {
                 return Err(error(
                     "node.children",
                     "data/region topology is not representable by schema-3 widget links",
@@ -230,7 +235,7 @@ impl LayoutDocument {
                 WidgetChildPolicy::OptionalSingle if node.children.len() > 1 => {
                     return Err(error("node.children", "at most one child allowed"));
                 }
-                WidgetChildPolicy::KeyedMultiple => {
+                WidgetChildPolicy::KeyedMultiple if layout.child_slot != SlotParentKind::Dock => {
                     return Err(error("node.children", "keyed data topology is unsupported"));
                 }
                 _ => {}
@@ -258,7 +263,33 @@ impl LayoutDocument {
             if edge_count >= self.nodes.len() {
                 return Err(error("children", "too many edges for a single rooted tree"));
             }
+            let mut regions = BTreeSet::new();
+            let mut cells = BTreeSet::new();
+            if node.tag == "UniformGridPanel" {
+                if node
+                    .attributes
+                    .get("columns")
+                    .is_some_and(|raw| raw.parse::<u32>().map_or(true, |n| n == 0 || n > 65536))
+                {
+                    return Err(error("columns", "UniformGrid columns must be 1..=65536"));
+                }
+            }
             for link in &node.children {
+                match link.slot {
+                    StoredSlot::Dock { region, .. } if !regions.insert(region) => {
+                        return Err(error(
+                            "dock.region",
+                            "each Dock region can contain only one child",
+                        ));
+                    }
+                    StoredSlot::Grid { row, column, .. } if !cells.insert((row, column)) => {
+                        return Err(error(
+                            "grid.cell",
+                            "each author grid cell can contain only one child",
+                        ));
+                    }
+                    _ => {}
+                }
                 if link.child == self.root {
                     return Err(error("root", "root cannot have an incoming slot"));
                 }
@@ -647,7 +678,7 @@ impl LayoutDocument {
         }
         result
     }
-    fn default_slot(
+    pub fn default_slot(
         &self,
         parent: UiNodeId,
         registry: &WidgetFactoryRegistry,
@@ -656,7 +687,54 @@ impl LayoutDocument {
             .nodes
             .get(&parent)
             .ok_or_else(|| error("parent", "missing destination"))?;
-        default_slot(registry, &node.tag)
+        match registry.layout_descriptor(&node.tag).map(|d| d.child_slot) {
+            Some(SlotParentKind::Dock) => {
+                for region in [
+                    StoredDockRegion::Center,
+                    StoredDockRegion::Top,
+                    StoredDockRegion::Bottom,
+                    StoredDockRegion::Left,
+                    StoredDockRegion::Right,
+                ] {
+                    if !node.children.iter().any(|link| matches!(link.slot, StoredSlot::Dock { region: occupied, .. } if region == occupied)) { return Ok(StoredSlot::dock(region)); }
+                }
+                Err(error("dock.region", "all five Dock regions are occupied"))
+            }
+            Some(SlotParentKind::Grid) => {
+                let columns = if node.tag == "UniformGridPanel" {
+                    node.attributes
+                        .get("columns")
+                        .and_then(|v| v.parse::<u32>().ok())
+                        .unwrap_or(1)
+                } else {
+                    1
+                };
+                if !(1..=65536).contains(&columns) {
+                    return Err(error("columns", "columns must be 1..=65536"));
+                }
+                let occupied: BTreeSet<_> = node
+                    .children
+                    .iter()
+                    .filter_map(|link| match link.slot {
+                        StoredSlot::Grid { row, column, .. } => Some((row, column)),
+                        _ => None,
+                    })
+                    .collect();
+                // At most n+1 candidates are needed for n occupied positions.
+                for index in 0..=node.children.len() as u32 {
+                    let row = index / columns;
+                    if row > u16::MAX as u32 {
+                        break;
+                    }
+                    let position = (row as u16, (index % columns) as u16);
+                    if !occupied.contains(&position) {
+                        return Ok(StoredSlot::grid(position.0, position.1));
+                    }
+                }
+                Err(error("grid.cell", "no available default grid position"))
+            }
+            _ => default_slot(registry, &node.tag),
+        }
     }
     fn destination_slot(
         &self,
@@ -704,7 +782,19 @@ impl LayoutDocument {
                     let mut element: UiElement =
                         elements.remove(&link.child).expect("validated child");
                     element.attributes.extend(link.slot.to_attributes());
-                    element
+                    if let StoredSlot::Dock { region, .. } = link.slot {
+                        UiElement {
+                            source_key: Some(SourceElementKey::new(
+                                2 * self.nodes.len() as u64 + keys[&link.child].value(),
+                            )),
+                            tag: region.tag().into(),
+                            attributes: link.slot.dock_region_attributes(),
+                            children: vec![element],
+                            text: String::new(),
+                        }
+                    } else {
+                        element
+                    }
                 })
                 .collect();
             let element = UiElement {
@@ -808,7 +898,8 @@ pub fn author_widget_tags(registry: &WidgetFactoryRegistry) -> Vec<String> {
                 return false;
             };
             if layout.capability != WidgetLayoutCapability::Slot
-                || layout.child_topology != LayoutChildTopology::Widgets
+                || (layout.child_topology != LayoutChildTopology::Widgets
+                    && layout.child_slot != SlotParentKind::Dock)
                 || layout.participation != Some(eui::LayoutParticipation::Flow)
             {
                 return false;
@@ -819,7 +910,7 @@ pub fn author_widget_tags(registry: &WidgetFactoryRegistry) -> Vec<String> {
                     layout.child_slot == SlotParentKind::None
                 }
                 WidgetChildPolicy::Multiple => default_slot(registry, &descriptor.tag).is_ok(),
-                WidgetChildPolicy::KeyedMultiple => false,
+                WidgetChildPolicy::KeyedMultiple => layout.child_slot == SlotParentKind::Dock,
             }
         })
         .map(|descriptor| descriptor.tag)
@@ -873,6 +964,11 @@ pub fn default_slot(
         .layout_descriptor(parent_tag)
         .ok_or_else(|| error("parent", "unregistered parent"))?;
     match parent.child_slot {
+        SlotParentKind::Grid => Ok(StoredSlot::grid(0, 0)),
+        SlotParentKind::Wrap => Ok(StoredSlot::Wrap {
+            item: StoredItemLayout::default(),
+        }),
+        SlotParentKind::Dock => Ok(StoredSlot::dock(StoredDockRegion::Center)),
         SlotParentKind::Anchor => Ok(AnchorSlot::default().into()),
         SlotParentKind::Overlay => Ok(OverlaySlot::default().into()),
         SlotParentKind::HorizontalLinear | SlotParentKind::VerticalLinear => {
@@ -918,7 +1014,10 @@ pub fn validate_slot_parent(
             descriptor.child_policy,
             WidgetChildPolicy::Single | WidgetChildPolicy::OptionalSingle
         ),
-        (SlotParentKind::Anchor, EuiSlot::Anchor(_))
+        (SlotParentKind::Grid, EuiSlot::Grid { .. })
+        | (SlotParentKind::Wrap, EuiSlot::Wrap(_))
+        | (SlotParentKind::Dock, EuiSlot::Dock { .. })
+        | (SlotParentKind::Anchor, EuiSlot::Anchor(_))
         | (SlotParentKind::Overlay, EuiSlot::Overlay(_)) => true,
         (SlotParentKind::HorizontalLinear, EuiSlot::Linear(value)) => {
             value.grow == 0.0 || value.item.size.width == LayoutLength::Auto
@@ -944,7 +1043,13 @@ fn layout_bypass(key: &str) -> bool {
     key.starts_with("slot-")
         || matches!(
             key.as_str(),
-            "x" | "y"
+            "row"
+                | "column"
+                | "min-size"
+                | "max-size"
+                | "resizable"
+                | "x"
+                | "y"
                 | "position"
                 | "size"
                 | "bounds"

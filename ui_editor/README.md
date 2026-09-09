@@ -7,9 +7,15 @@ Workbench 布局和 GPU 预览仍属于应用层。
 ## 容器布局文档
 
 `layout_document` 提供 schema 3：节点保存内容和容器属性，有序 `ChildLink` 唯一保存
-`StoredSlot`，不再重复保存位置与尺寸。当前作者支持 Anchor、Overlay、Linear 和单内容边；
-Palette、创建参数与校验由同一注册表能力筛选。Grid、Dock、Wrap 的运行时 XML/Rust Slot
-已由 EUI 提供，但尚未加入作者文档的持久 Slot 类型。
+`StoredSlot`，不再重复保存位置与尺寸。作者支持 Anchor、Overlay、Linear、Grid（含
+UniformGrid）、Dock、Wrap 和单内容边；Palette、创建参数与校验由同一注册表能力筛选。
+新增 Slot kind 是 schema 3 的严格扩展；旧读取器会拒绝不认识的 kind，不会静默丢失参数。
+
+Grid 每格一个子项，行列坐标由父边唯一持有；重排不会改变显式坐标。
+UniformGrid 的 `columns` 决定新建、重置时查找空位的行宽，不重排已有坐标。
+百分比要求明确的 `cell-size`。Dock 每区域一个子项，`fr` 保持逐步剩余区域比例；
+Center 固定剩余区域，持久参数为 size=0、min=0、max=None、resizable=false。
+容器 `attribute.*` 可用 Null 删除覆盖值，但删除后整个文档仍须合法。
 
 `UiProjectAdapter::layout_authoring()` 启用新建 schema 3 和显式 schema 2→3 迁移。
 `new/default` 及原 `encode/decode` 保持旧 schema 2 API；普通保存不切换格式。

@@ -560,3 +560,106 @@ fn batch_layout_and_delete_are_single_history_steps_and_failed_batch_preserves_s
         }
     });
 }
+
+#[test]
+fn remaining_layout_families_batch_history_and_save_reopen_keep_parent_edge_values() {
+    pollster::block_on(async {
+        use ui_editor::layout_document::{StoredLength, StoredSlot};
+        for tag in ["GridPanel", "UniformGridPanel", "WrapBox", "DockPanel"] {
+            let mut f = Fixture::new().await;
+            let adapter = UiProjectAdapter::layout_authoring();
+            let root = UiProjectAdapter::initial_root(f.asset);
+            let create = f.action(
+                root,
+                "ui.widget_create",
+                BTreeMap::from([(name("ui.widget_kind"), SemanticValue::Text(tag.into()))]),
+                0,
+            );
+            f.execute(create).await;
+            let doc = adapter
+                .decode_layout(&f.session.state().working_copies[&f.asset].bytes)
+                .unwrap();
+            let parent = doc.nodes[&root].children[0].child;
+            for revision in 1..3 {
+                let add = f.action(
+                    parent,
+                    "ui.widget_create",
+                    BTreeMap::from([(
+                        name("ui.widget_kind"),
+                        SemanticValue::Text("Button".into()),
+                    )]),
+                    revision,
+                );
+                f.execute(add).await;
+            }
+            let before = f.session.state().working_copies[&f.asset].bytes.clone();
+            let doc = adapter.decode_layout(&before).unwrap();
+            let mut changes = Vec::new();
+            for (index, link) in doc.nodes[&parent].children.iter().enumerate() {
+                let mut slot = link.slot;
+                match &mut slot {
+                    StoredSlot::Grid { item, .. }
+                    | StoredSlot::Dock { item, .. }
+                    | StoredSlot::Wrap { item } => {
+                        item.width = StoredLength::Pixels(80.5 + index as f32)
+                    }
+                    _ => unreachable!(),
+                }
+                changes.push((link.child, slot));
+            }
+            let edits = changes
+                .iter()
+                .map(|(child, slot)| {
+                    SemanticValue::Object(BTreeMap::from([
+                        (
+                            name("ui.node"),
+                            SemanticValue::Reference(Box::new(widget_ref(f.asset, *child))),
+                        ),
+                        (name("ui.slot"), UiProjectAdapter::slot_value(slot).unwrap()),
+                    ]))
+                })
+                .collect();
+            let edit = f.action(
+                changes[0].0,
+                "ui.layout_set",
+                BTreeMap::from([(name("ui.edits"), SemanticValue::List(edits))]),
+                3,
+            );
+            f.execute(edit).await;
+            let edited = f.session.state().working_copies[&f.asset].bytes.clone();
+            assert_ne!(before, edited);
+            f.execute(ProjectCommand::Undo).await;
+            assert_eq!(f.session.state().working_copies[&f.asset].bytes, before);
+            f.execute(ProjectCommand::Redo).await;
+            assert_eq!(f.session.state().working_copies[&f.asset].bytes, edited);
+            f.execute(ProjectCommand::CommitWorkingCopy {
+                asset: f.asset,
+                message: tag.into(),
+            })
+            .await;
+            let mut reopened = ProjectResourceSession::open(
+                f.session.into_storage(),
+                ProjectAccessMode::Writable,
+                SequenceIdGenerator::new(95000),
+                Default::default(),
+            )
+            .await
+            .unwrap();
+            reopened
+                .register_domain_adapter(Arc::new(UiProjectAdapter::layout_authoring()))
+                .unwrap();
+            let saved = &reopened.state().working_copies[&f.asset];
+            assert!(!saved.dirty);
+            let document = adapter.decode_layout(&saved.bytes).unwrap();
+            for (child, slot) in changes {
+                assert_eq!(document.layout(child), Some(&slot));
+            }
+            document
+                .to_ir(&Default::default(), Default::default())
+                .unwrap()
+                .document
+                .build(&Default::default(), &Default::default())
+                .unwrap();
+        }
+    });
+}

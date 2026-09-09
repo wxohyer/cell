@@ -3,7 +3,10 @@
 use super::grid::slot_geometry::{desired, resolve, validate_support};
 use super::{Insets, LayoutError, LayoutSupport, MeasureInput, OverlaySlot};
 
-use std::slice::{Iter, IterMut};
+use std::{
+    collections::BTreeMap,
+    slice::{Iter, IterMut},
+};
 
 use math::{Rect, Vec2};
 use uuid::Uuid;
@@ -64,6 +67,7 @@ pub struct UniformGridPanel {
     padding: Vec2,
     padding_insets: Option<Insets>,
     cell_size: Option<Vec2>,
+    arranged_cells: BTreeMap<(usize, usize), Rect>,
     last_error: Option<LayoutError>,
     spacing: Vec2,
     bounds: Rect,
@@ -78,6 +82,7 @@ impl UniformGridPanel {
             padding: Vec2::splat(12.0),
             padding_insets: None,
             cell_size: None,
+            arranged_cells: BTreeMap::new(),
             last_error: None,
             spacing: Vec2::new(12.0, 12.0),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
@@ -206,6 +211,13 @@ impl UniformGridPanel {
     }
 
     /// Explicit cells provide a percentage basis. None retains intrinsic tracks.
+    /// Returns the last arranged cell allocation for an explicit-size grid.
+    /// Intrinsic cells cannot serve as a percentage basis.
+    pub fn cell_rect(&self, row: usize, column: usize) -> Option<Rect> {
+        self.cell_size?;
+        self.arranged_cells.get(&(row, column)).copied()
+    }
+
     pub fn cell_size(&self) -> Option<Vec2> {
         self.cell_size
     }
@@ -320,6 +332,7 @@ impl UniformGridPanel {
         let column_offsets = offsets(&widths, gaps.x);
         let row_offsets = offsets(&heights, gaps.y);
         let mut positions = Vec::with_capacity(self.children.len());
+        let mut arranged_cells = BTreeMap::new();
         for child in &self.children {
             if !child.widget.visibility().participates_in_layout() {
                 positions.push(None);
@@ -335,6 +348,7 @@ impl UniformGridPanel {
                 position,
                 position + Vec2::new(widths[child.column], heights[child.row]),
             );
+            arranged_cells.insert((child.row, child.column), cell);
             let bounds = match child.slot.as_ref() {
                 Some(slot) => resolve(child.widget.as_ref(), slot, cell)?,
                 None => cell,
@@ -350,6 +364,7 @@ impl UniformGridPanel {
                 }
             }
         }
+        self.arranged_cells = arranged_cells;
         self.bounds = rect;
         self.dirty = false;
         self.last_error = None;

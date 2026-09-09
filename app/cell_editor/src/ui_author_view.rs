@@ -11,8 +11,8 @@ use std::{cell::RefCell, rc::Rc, sync::Arc};
 use ui_editor::{
     UiNodeId,
     layout_document::{
-        LayoutBudget, LayoutDocument, StoredAlign, StoredAnchorAxis, StoredItemLayout,
-        StoredLength, StoredSlot,
+        LayoutBudget, LayoutDocument, StoredAlign, StoredAnchorAxis, StoredDockRegion,
+        StoredDockSize, StoredItemLayout, StoredLength, StoredSlot,
     },
 };
 
@@ -657,6 +657,25 @@ fn inspector_fields(s: &State) -> Vec<(String, String)> {
     ];
     if s.selected_nodes.len() > 1 {
         rows.clear();
+    } else {
+        if matches!(node.tag.as_str(), "GridPanel" | "UniformGridPanel") {
+            rows.push((
+                "单元尺寸".into(),
+                node.attributes
+                    .get("cell-size")
+                    .cloned()
+                    .unwrap_or("Auto".into()),
+            ));
+        }
+        if node.tag == "UniformGridPanel" {
+            rows.push((
+                "容器列数".into(),
+                node.attributes
+                    .get("columns")
+                    .cloned()
+                    .unwrap_or("1".into()),
+            ));
+        }
     }
     if let Some(slot) = incoming(s) {
         let mut slot_fields = fields(slot);
@@ -700,7 +719,16 @@ fn inspector_fields(s: &State) -> Vec<(String, String)> {
                 ),
             ]);
         } else {
-            rows.push(("布局工具".into(), "锚点预设仅支持 Anchor 父容器".into()));
+            rows.push((
+                "布局工具".into(),
+                match slot {
+                    StoredSlot::Grid { .. } => "网格位置由行列控制；画布支持尺寸调整",
+                    StoredSlot::Dock { .. } => "停靠位置由区域控制；画布支持内容尺寸调整",
+                    StoredSlot::Wrap { .. } => "位置由自动换行决定；画布支持尺寸调整",
+                    _ => "锚点预设仅支持 Anchor 父容器",
+                }
+                .into(),
+            ));
         }
         if s.selected_nodes.iter().all(|id| {
             s.document
@@ -763,20 +791,21 @@ fn lower_layout_tool(
             .get(id)
             .filter(|node| node.visible)
             .ok_or_else(fail)?;
-        let parent = node.parent_content_rect.ok_or_else(fail)?;
+        let parent = node.parent_content_rect;
         let bounds = node.actual_bounds;
-        if ![
-            parent.width(),
-            parent.height(),
-            bounds.width(),
-            bounds.height(),
-        ]
-        .iter()
-        .all(|v| v.is_finite() && *v >= 0.)
+        if ![bounds.width(), bounds.height()]
+            .iter()
+            .all(|v| v.is_finite() && *v >= 0.)
+            || parent.is_some_and(|rect| {
+                ![rect.width(), rect.height()]
+                    .iter()
+                    .all(|v| v.is_finite() && *v >= 0.)
+            })
         {
             return Err(fail());
         }
         if key == "锚点预设" {
+            let parent = parent.ok_or_else(fail)?;
             let StoredSlot::Anchor { item, x, y, pivot } = &mut slot else {
                 return Err("锚点预设仅支持 Anchor 父容器".into());
             };
@@ -858,14 +887,24 @@ fn lower_layout_tool(
             let item =
                 item_mut(&mut slot).ok_or_else(|| "Content Slot 没有可转换尺寸".to_string())?;
             let (length, size, basis) = if width {
-                (&mut item.width, bounds.width(), parent.width())
+                (
+                    &mut item.width,
+                    bounds.width(),
+                    parent.map(|rect| rect.width()),
+                )
             } else {
-                (&mut item.height, bounds.height(), parent.height())
+                (
+                    &mut item.height,
+                    bounds.height(),
+                    parent.map(|rect| rect.height()),
+                )
             };
             *length = match value.trim().to_ascii_lowercase().as_str() {
                 "auto" => StoredLength::Auto,
-                "px" if basis > 0. => StoredLength::Pixels(size),
-                "%" if basis > 0. => StoredLength::Percent(size / basis),
+                "px" => StoredLength::Pixels(size),
+                "%" => StoredLength::Percent(
+                    size / basis.filter(|basis| *basis > 0.).ok_or_else(fail)?,
+                ),
                 _ => return Err("单位必须是 px、% 或 Auto；零或未定父基准无法转换".into()),
             };
         }
@@ -909,6 +948,35 @@ fn property_edit(key: &str, value: &str) -> Option<(String, cell_semantics::Sema
     Some(match key {
         "名称" => ("name".into(), SemanticValue::Text(value.into())),
         "文本" => ("text".into(), SemanticValue::Text(value.into())),
+        "单元尺寸" => {
+            let raw = value.trim();
+            if raw.eq_ignore_ascii_case("auto") {
+                ("attribute.cell-size".into(), SemanticValue::Null)
+            } else {
+                let parts = raw
+                    .split_whitespace()
+                    .map(str::parse::<f32>)
+                    .collect::<Result<Vec<_>, _>>()
+                    .ok()?;
+                if parts.len() != 2 || !parts.iter().all(|v| v.is_finite() && *v >= 0.) {
+                    return None;
+                }
+                (
+                    "attribute.cell-size".into(),
+                    SemanticValue::Text(format!("{} {}", parts[0], parts[1])),
+                )
+            }
+        }
+        "容器列数" => {
+            let columns = value.trim().parse::<u32>().ok()?;
+            if !(1..=65536).contains(&columns) {
+                return None;
+            }
+            (
+                "attribute.columns".into(),
+                SemanticValue::Text(columns.to_string()),
+            )
+        }
         "可见" => (
             "visible".into(),
             SemanticValue::Bool(match value.trim() {
@@ -936,7 +1004,10 @@ fn item_mut(slot: &mut StoredSlot) -> Option<&mut StoredItemLayout> {
         StoredSlot::Content {} => None,
         StoredSlot::Anchor { item, .. }
         | StoredSlot::Overlay { item, .. }
-        | StoredSlot::Linear { item, .. } => Some(item),
+        | StoredSlot::Linear { item, .. }
+        | StoredSlot::Grid { item, .. }
+        | StoredSlot::Wrap { item }
+        | StoredSlot::Dock { item, .. } => Some(item),
     }
 }
 fn length(v: StoredLength) -> String {
@@ -1020,9 +1091,59 @@ fn fields(slot: StoredSlot) -> Vec<(String, String)> {
             out.push(("水平对齐".into(), align_name(horizontal).into()));
             out.push(("垂直对齐".into(), align_name(vertical).into()));
         }
+        StoredSlot::Grid {
+            row,
+            column,
+            horizontal,
+            vertical,
+            ..
+        } => {
+            out.push(("行".into(), row.to_string()));
+            out.push(("列".into(), column.to_string()));
+            out.push(("水平对齐".into(), align_name(horizontal).into()));
+            out.push(("垂直对齐".into(), align_name(vertical).into()));
+        }
+        StoredSlot::Dock {
+            region,
+            size,
+            min_size,
+            max_size,
+            resizable,
+            horizontal,
+            vertical,
+            ..
+        } => {
+            out.push(("停靠区域".into(), dock_region_name(region).into()));
+            if region != StoredDockRegion::Center {
+                out.push((
+                    "区域尺寸".into(),
+                    match size {
+                        StoredDockSize::Pixels(v) => format!("{v}px"),
+                        StoredDockSize::Fraction(v) => format!("{v}fr"),
+                    },
+                ));
+                out.push(("区域最小尺寸".into(), min_size.to_string()));
+                out.push((
+                    "区域最大尺寸".into(),
+                    max_size.map(|v| v.to_string()).unwrap_or("Auto".into()),
+                ));
+                out.push(("区域可调整".into(), resizable.to_string()));
+            }
+            out.push(("水平对齐".into(), align_name(horizontal).into()));
+            out.push(("垂直对齐".into(), align_name(vertical).into()));
+        }
         _ => {}
     }
     out
+}
+fn dock_region_name(region: StoredDockRegion) -> &'static str {
+    match region {
+        StoredDockRegion::Top => "Top",
+        StoredDockRegion::Bottom => "Bottom",
+        StoredDockRegion::Left => "Left",
+        StoredDockRegion::Right => "Right",
+        StoredDockRegion::Center => "Center",
+    }
 }
 fn align_name(v: StoredAlign) -> &'static str {
     match v {
@@ -1097,6 +1218,84 @@ fn edit_field(mut slot: StoredSlot, key: &str, value: &str) -> Option<StoredSlot
             } => match key {
                 "扩展权重" => *grow = number()?,
                 "交叉对齐" => *cross_align = align()?,
+                _ => return None,
+            },
+            StoredSlot::Grid {
+                row,
+                column,
+                horizontal,
+                vertical,
+                ..
+            } => match key {
+                "行" => *row = value.trim().parse().ok()?,
+                "列" => *column = value.trim().parse().ok()?,
+                "水平对齐" => *horizontal = align()?,
+                "垂直对齐" => *vertical = align()?,
+                _ => return None,
+            },
+            StoredSlot::Dock {
+                region,
+                size,
+                min_size,
+                max_size,
+                resizable,
+                horizontal,
+                vertical,
+                ..
+            } => match key {
+                "停靠区域" => {
+                    let old_region = *region;
+                    *region = match value.trim().to_ascii_lowercase().as_str() {
+                        "top" => StoredDockRegion::Top,
+                        "bottom" => StoredDockRegion::Bottom,
+                        "left" => StoredDockRegion::Left,
+                        "right" => StoredDockRegion::Right,
+                        "center" => StoredDockRegion::Center,
+                        _ => return None,
+                    };
+                    if *region == StoredDockRegion::Center || old_region == StoredDockRegion::Center
+                    {
+                        let StoredSlot::Dock {
+                            size: default_size,
+                            min_size: default_min,
+                            max_size: default_max,
+                            resizable: default_resizable,
+                            ..
+                        } = StoredSlot::dock(*region)
+                        else {
+                            return None;
+                        };
+                        *size = default_size;
+                        *min_size = default_min;
+                        *max_size = default_max;
+                        *resizable = default_resizable;
+                    }
+                }
+                "区域尺寸" => {
+                    let raw = value.trim();
+                    *size = if let Some(fr) = raw.strip_suffix("fr") {
+                        StoredDockSize::Fraction(fr.parse().ok()?)
+                    } else {
+                        StoredDockSize::Pixels(raw.strip_suffix("px").unwrap_or(raw).parse().ok()?)
+                    };
+                }
+                "区域最小尺寸" => *min_size = number()?,
+                "区域最大尺寸" => {
+                    *max_size = if value.trim().eq_ignore_ascii_case("auto") {
+                        None
+                    } else {
+                        Some(number()?)
+                    }
+                }
+                "区域可调整" => {
+                    *resizable = match value.trim() {
+                        "true" | "是" => true,
+                        "false" | "否" => false,
+                        _ => return None,
+                    }
+                }
+                "水平对齐" => *horizontal = align()?,
+                "垂直对齐" => *vertical = align()?,
                 _ => return None,
             },
             StoredSlot::Overlay {
@@ -3047,5 +3246,366 @@ mod tests {
                 .layout(child),
             Some(&child_slot)
         );
+    }
+    #[test]
+    fn remaining_slot_fields_validate_and_preserve_independent_values() {
+        let item = StoredItemLayout {
+            margin: [1., 2., 3., 4.],
+            ..Default::default()
+        };
+        let grid = StoredSlot::Grid {
+            row: 2,
+            column: 3,
+            item,
+            horizontal: StoredAlign::End,
+            vertical: StoredAlign::Center,
+        };
+        assert!(matches!(
+            edit_field(grid, "行", "5"),
+            Some(StoredSlot::Grid {
+                row: 5,
+                column: 3,
+                horizontal: StoredAlign::End,
+                vertical: StoredAlign::Center,
+                ..
+            })
+        ));
+        assert!(edit_field(grid, "列", "65536").is_none());
+        assert!(edit_field(grid, "行", "-1").is_none());
+        assert!(edit_field(grid, "水平对齐", "Center").is_some());
+        let wrap = StoredSlot::Wrap { item };
+        assert_eq!(
+            edit_field(wrap, "宽度", "35%")
+                .unwrap()
+                .item()
+                .unwrap()
+                .margin,
+            item.margin
+        );
+        let dock = StoredSlot::Dock {
+            region: StoredDockRegion::Left,
+            size: StoredDockSize::Pixels(100.),
+            min_size: 20.,
+            max_size: Some(300.),
+            resizable: true,
+            item,
+            horizontal: StoredAlign::End,
+            vertical: StoredAlign::Center,
+        };
+        assert!(matches!(
+            edit_field(dock, "区域尺寸", "0.5fr"),
+            Some(StoredSlot::Dock {
+                size: StoredDockSize::Fraction(0.5),
+                min_size: 20.,
+                max_size: Some(300.),
+                resizable: true,
+                ..
+            })
+        ));
+        assert!(edit_field(dock, "区域尺寸", "NaNfr").is_none());
+        assert!(edit_field(dock, "区域最大尺寸", "10").is_none());
+        let center = edit_field(dock, "停靠区域", "Center").unwrap();
+        assert!(matches!(
+            center,
+            StoredSlot::Dock {
+                region: StoredDockRegion::Center,
+                size: StoredDockSize::Pixels(0.),
+                min_size: 0.,
+                max_size: None,
+                resizable: false,
+                ..
+            }
+        ));
+        assert_eq!(center.item(), Some(item));
+        assert!(!fields(center).iter().any(|(key, _)| key == "区域尺寸"));
+        for region in ["Top", "Bottom", "Left", "Right"] {
+            let edge = edit_field(center, "停靠区域", region).unwrap();
+            assert!(matches!(
+                edge,
+                StoredSlot::Dock {
+                    size: StoredDockSize::Pixels(120.),
+                    min_size: 0.,
+                    max_size: None,
+                    resizable: false,
+                    horizontal: StoredAlign::End,
+                    vertical: StoredAlign::Center,
+                    ..
+                }
+            ));
+            assert_eq!(edge.item(), Some(item));
+        }
+        assert!(matches!(
+            edit_field(dock, "停靠区域", "Right"),
+            Some(StoredSlot::Dock {
+                size: StoredDockSize::Pixels(100.),
+                min_size: 20.,
+                max_size: Some(300.),
+                resizable: true,
+                ..
+            })
+        ));
+    }
+
+    fn remaining_grid_document() -> (LayoutDocument, Vec<UiNodeId>) {
+        use ui_editor::layout_document::UiLayoutNode;
+        let mut root = UiLayoutNode::new("UniformGridPanel");
+        root.attributes.insert("cell-size".into(), "200 100".into());
+        root.attributes.insert("columns".into(), "2".into());
+        let mut doc = LayoutDocument::new("Grid fields", root);
+        let mut ids = Vec::new();
+        for column in 0..2 {
+            let id = doc
+                .add_node(
+                    doc.root,
+                    column as usize,
+                    UiLayoutNode::new("Button"),
+                    StoredSlot::Grid {
+                        row: 0,
+                        column,
+                        item: StoredItemLayout {
+                            width: StoredLength::Pixels(80.),
+                            height: StoredLength::Pixels(30.),
+                            margin: [column as f32, 0., 0., 0.],
+                            ..Default::default()
+                        },
+                        horizontal: if column == 0 {
+                            StoredAlign::Start
+                        } else {
+                            StoredAlign::End
+                        },
+                        vertical: StoredAlign::Start,
+                    },
+                    &WidgetFactoryRegistry::new(),
+                    LayoutBudget::default(),
+                )
+                .unwrap();
+            ids.push(id);
+        }
+        (doc, ids)
+    }
+
+    fn submit_field_text(scene: &mut eui::UiScene, text: &str) {
+        scene.update(
+            Vec2::new(360., 600.),
+            eui::UiInput {
+                text_edit: Some(eui::TextEditState {
+                    insert: Some(text.into()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        );
+        scene.update(
+            Vec2::new(360., 600.),
+            eui::UiInput {
+                text_edit: Some(eui::TextEditState {
+                    submit: true,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        );
+    }
+
+    #[test]
+    fn grid_multiselection_text_input_emits_one_atomic_batch_preserving_each_slot() {
+        let (doc, ids) = remaining_grid_document();
+        let views = UiAuthorViews::new();
+        views.set_document(Some(Arc::new(doc.clone())), 12);
+        views.set_selections(Some(ids[0]), ids.clone());
+        let mut scene = eui::UiScene::new(AuthorView::new(Kind::Inspector, views.state.clone()));
+        scene.update(Vec2::new(360., 600.), eui::UiInput::default());
+        views.drain_actions();
+        begin_field(&views, &mut scene, "宽度");
+        submit_field_text(&mut scene, "60px");
+        let actions = views.drain_actions();
+        let [
+            UiAuthorAction::SetSlots {
+                edits,
+                revision: 12,
+                generation: None,
+            },
+        ] = actions.as_slice()
+        else {
+            panic!("{actions:?}")
+        };
+        assert_eq!(edits.len(), 2);
+        for (id, slot) in edits {
+            assert_eq!(
+                *slot,
+                edit_field(*doc.layout(*id).unwrap(), "宽度", "60px").unwrap()
+            );
+        }
+        begin_field(&views, &mut scene, "宽度");
+        submit_field_text(&mut scene, "NaN");
+        assert!(views.drain_actions().is_empty());
+        for id in ids {
+            assert_eq!(
+                views.state.borrow().document.as_ref().unwrap().layout(id),
+                doc.layout(id)
+            );
+        }
+    }
+
+    #[test]
+    fn grid_container_properties_use_existing_attribute_transaction_and_validate() {
+        let (doc, _) = remaining_grid_document();
+        let root = doc.root;
+        let views = UiAuthorViews::new();
+        views.set_document(Some(Arc::new(doc)), 13);
+        views.set_selection(Some(root));
+        let mut scene = eui::UiScene::new(AuthorView::new(Kind::Inspector, views.state.clone()));
+        scene.update(Vec2::new(360., 600.), eui::UiInput::default());
+        views.drain_actions();
+        begin_field(&views, &mut scene, "单元尺寸");
+        submit_field_text(&mut scene, "140 75");
+        assert!(
+            matches!(views.drain_actions().as_slice(), [UiAuthorAction::SetProperty { node, property, value: cell_semantics::SemanticValue::Text(value), revision: 13 }] if *node == root && property == "attribute.cell-size" && value == "140 75")
+        );
+        assert_eq!(
+            property_edit("单元尺寸", "Auto"),
+            Some((
+                "attribute.cell-size".into(),
+                cell_semantics::SemanticValue::Null
+            ))
+        );
+        assert!(property_edit("单元尺寸", "NaN 4").is_none());
+        assert!(property_edit("单元尺寸", "100").is_none());
+        assert!(property_edit("容器列数", "65536").is_some());
+        assert!(property_edit("容器列数", "65537").is_none());
+        assert!(property_edit("容器列数", "0").is_none());
+    }
+    #[test]
+    fn grid_conversion_uses_cell_basis_and_rejects_auto_and_old_viewport() {
+        let (doc, ids) = remaining_grid_document();
+        let views = UiAuthorViews::new();
+        views.set_document(Some(Arc::new(doc.clone())), 12);
+        views.set_selection(Some(ids[0]));
+        let lease = views.geometry_generation().unwrap();
+        let edits = lower_layout_tool(&views.state.borrow(), "宽度单位", "%", Some(lease)).unwrap();
+        assert_eq!(edits[0].1.item().unwrap().width, StoredLength::Percent(0.4));
+        cycle_viewport(&mut views.state.borrow_mut());
+        assert!(lower_layout_tool(&views.state.borrow(), "宽度单位", "%", Some(lease)).is_err());
+        let mut auto = doc;
+        auto.nodes
+            .get_mut(&auto.root)
+            .unwrap()
+            .attributes
+            .remove("cell-size");
+        views.set_document(Some(Arc::new(auto)), 13);
+        let generation = views.geometry_generation();
+        assert_eq!(
+            lower_layout_tool(&views.state.borrow(), "宽度单位", "Auto", generation).unwrap()[0]
+                .1
+                .item()
+                .unwrap()
+                .width,
+            StoredLength::Auto
+        );
+        assert_eq!(
+            lower_layout_tool(&views.state.borrow(), "宽度单位", "px", generation).unwrap()[0]
+                .1
+                .item()
+                .unwrap()
+                .width,
+            StoredLength::Pixels(80.)
+        );
+        assert!(lower_layout_tool(&views.state.borrow(), "宽度单位", "px", Some(lease)).is_err());
+        assert!(lower_layout_tool(&views.state.borrow(), "宽度单位", "Auto", Some(lease)).is_err());
+        assert!(
+            lower_layout_tool(
+                &views.state.borrow(),
+                "宽度单位",
+                "%",
+                views.geometry_generation()
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn grid_canvas_requires_cell_coordinates_for_moves_but_supports_resize() {
+        let (doc, ids) = remaining_grid_document();
+        let views = UiAuthorViews::new();
+        views.set_document(Some(Arc::new(doc)), 12);
+        let mut scene = eui::UiScene::new(AuthorView::new(Kind::Canvas, views.state.clone()));
+        let size = Vec2::new(600., 400.);
+        scene.update(size, eui::UiInput::default());
+        let (bounds, origin) = {
+            let state = views.state.borrow();
+            (
+                state.preview.as_ref().unwrap().geometry().unwrap().nodes[&ids[0]].actual_bounds,
+                state.pan + Vec2::new(0., 36.),
+            )
+        };
+        assert_eq!(bounds.size(), Vec2::new(80., 30.));
+        let interior = origin + bounds.min + Vec2::new(20., 10.);
+        scene.update(size, pointer(interior, true, false));
+        assert_eq!(views.state.borrow().selected, Some(ids[0]));
+        views.drain_actions();
+        assert!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<AuthorView>()
+                .unwrap()
+                .drag
+                .is_none()
+        );
+        scene.update(size, pointer(interior + Vec2::new(20., 10.), false, true));
+        assert!(views.drain_actions().is_empty());
+        let handle = origin + bounds.max - Vec2::new(1., 1.);
+        scene.update(size, pointer(handle, true, false));
+        assert_eq!(views.state.borrow().selected, Some(ids[0]));
+        views.drain_actions();
+        assert!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<AuthorView>()
+                .unwrap()
+                .drag
+                .as_ref()
+                .is_some_and(|drag| drag.resize)
+        );
+        scene.update(size, pointer(handle + Vec2::new(10., 10.), false, false));
+        scene.update(size, pointer(handle + Vec2::new(10., 10.), false, true));
+        assert!(
+            matches!(views.drain_actions().as_slice(), [UiAuthorAction::SetSlot { node, slot: StoredSlot::Grid { row: 0, column: 0, item: StoredItemLayout { width: StoredLength::Pixels(90.), height: StoredLength::Pixels(40.), .. }, .. }, .. }] if *node == ids[0])
+        );
+    }
+    #[test]
+    fn dock_center_to_edge_default_remains_visible_in_real_preview() {
+        use ui_editor::layout_document::UiLayoutNode;
+        let registry = WidgetFactoryRegistry::new();
+        for region in ["Top", "Bottom", "Left", "Right"] {
+            let mut doc = LayoutDocument::new("Dock region edit", UiLayoutNode::new("DockPanel"));
+            let slot = edit_field(
+                StoredSlot::dock(StoredDockRegion::Center),
+                "停靠区域",
+                region,
+            )
+            .unwrap();
+            let id = doc
+                .add_node(
+                    doc.root,
+                    0,
+                    UiLayoutNode::new("Button"),
+                    slot,
+                    &registry,
+                    LayoutBudget::default(),
+                )
+                .unwrap();
+            let mut preview =
+                LayoutPreview::build(&doc, 1, &registry, LayoutBudget::default()).unwrap();
+            preview.arrange(Vec2::new(600., 400.)).unwrap();
+            let geometry = &preview.geometry().unwrap().nodes[&id];
+            assert!(geometry.visible);
+            assert!(
+                geometry.actual_bounds.width() > 0. && geometry.actual_bounds.height() > 0.,
+                "{region}: {:?}",
+                geometry.actual_bounds
+            );
+        }
     }
 }

@@ -231,6 +231,12 @@ impl CellEditorCommandRegistry {
                     priority: 1000,
                     enabled: true,
                     actions: [
+                        (name: "blueprint.canvas.pan_pixel_scroll", kind: axis2_d, bindings: [(type: "pointer_scroll", unit: "pixel", sensitivity: 1.0)]),
+                        (name: "blueprint.canvas.pan_trackpad", kind: axis2_d, bindings: [(type: "touchpad_swipe", sensitivity: 1.0)]),
+                        (name: "blueprint.canvas.zoom_wheel", kind: axis1_d, bindings: [(type: "pointer_scroll", unit: "line", sensitivity: 1.0)]),
+                        (name: "blueprint.canvas.zoom_pinch", kind: axis1_d, bindings: [(type: "touchpad_pinch", sensitivity: 1.0)]),
+                        (name: "blueprint.run", bindings: [(type: "keyboard", key: "Space")]),
+                        (name: "blueprint.reset_view", bindings: [(type: "keyboard", key: "Digit0")]),
                         (name: "shortcut.command", bindings: [
                             (type: "keyboard", key: "SuperLeft"),
                             (type: "keyboard", key: "SuperRight"),

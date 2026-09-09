@@ -1,0 +1,106 @@
+//! Canvas-scoped presentation of standard EUI messages in the global overlay layer.
+use eui::{Message, Widget, WidgetId};
+use math::{Rect, Vec2};
+
+pub struct BlueprintMessages {
+    pub message: Message,
+    pub viewport: Option<Rect>,
+}
+impl BlueprintMessages {
+    pub fn register(
+        registry: &mut eui::WidgetFactoryRegistry,
+    ) -> Result<(), eui::DeclarativeError> {
+        registry.register("BlueprintMessages", |_, _| {
+            let mut message = Message::new();
+            message.set_max_count(8);
+            message.set_top(12.);
+            Ok(Box::new(Self {
+                message,
+                viewport: None,
+            }))
+        })?;
+        registry.register_layout_descriptor(
+            "BlueprintMessages",
+            eui::WidgetLayoutDescriptor {
+                participation: Some(eui::LayoutParticipation::Overlay),
+                ..Default::default()
+            },
+        )?;
+        Ok(())
+    }
+}
+impl Widget for BlueprintMessages {
+    fn id(&self) -> WidgetId {
+        self.message.id()
+    }
+    fn bounds(&self) -> Rect {
+        self.message.bounds()
+    }
+    fn preferred_size(&self) -> Vec2 {
+        Vec2::ZERO
+    }
+    fn layout_participation(&self) -> eui::LayoutParticipation {
+        eui::LayoutParticipation::Overlay
+    }
+    fn layout(&mut self, _: Vec2, _: Vec2) {}
+    fn render(&self, _: &mut eui::Renderer) {}
+    fn apply_theme(&mut self, theme: &eui::Theme) {
+        self.message.apply_theme(theme);
+    }
+    fn semantics(&self) -> eui::WidgetSemantics {
+        self.message.semantics()
+    }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        self.message.invalidation()
+    }
+    fn is_dirty(&self) -> bool {
+        self.message.is_dirty()
+    }
+    fn mark_clean(&mut self) {
+        self.message.mark_clean();
+    }
+    fn needs_frame(&self) -> bool {
+        self.message.needs_frame()
+    }
+    fn update_frame(&mut self, delta: f32, theme: eui::MotionTheme) -> eui::WidgetUpdate {
+        self.message.update_frame(delta, theme)
+    }
+    fn apply_event_state(
+        &mut self,
+        state: eui::EventState,
+        delta: f32,
+        theme: eui::MotionTheme,
+    ) -> eui::WidgetUpdate {
+        self.message.apply_event_state(state, delta, theme)
+    }
+    fn overlay_descriptor(&self) -> Option<eui::OverlayDescriptor> {
+        self.message.overlay_descriptor()
+    }
+    fn prepare_overlay(&mut self, viewport: Rect) {
+        if let Some(bounds) = self.viewport {
+            let min = Vec2::new(
+                bounds.min.x.max(viewport.min.x),
+                bounds.min.y.max(viewport.min.y),
+            );
+            let max = Vec2::new(
+                bounds.max.x.min(viewport.max.x),
+                bounds.max.y.min(viewport.max.y),
+            );
+            if max.x > min.x && max.y > min.y {
+                self.message
+                    .set_available_bounds(Rect::from_min_max(min, max));
+                return;
+            }
+        }
+        self.message.destroy(None);
+    }
+    fn render_overlay(&self, renderer: &mut eui::Renderer) {
+        self.message.render_overlay(renderer);
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}

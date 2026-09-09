@@ -1,0 +1,518 @@
+//! Real CellEditor input, project transactions, persisted graphs, and runtime presentation.
+use super::*;
+use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
+use crate::command::ProjectSelection;
+use crate::editor_registry::EditorKind;
+use crate::project_controller::ProjectAssetTemplate;
+use cell_semantics::SemanticValue;
+use editor::{NodeId, NodeTemplate};
+use eui::{SemanticsNode, UiAction};
+use eui_winit::PlatformKind;
+use input::UiInputCollector;
+
+const SIZE: Vec2 = Vec2::new(1440., 1000.);
+
+fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutcome>) {
+    if let Some(outcome) = initial {
+        assert!(outcome.error_code.is_none(), "{outcome:?}");
+        app.apply_project_outcome(outcome);
+    }
+    for _ in 0..24 {
+        if app.project_controller.has_pending_operation() {
+            let outcome = app
+                .project_controller
+                .complete_pending_for_test(Default::default());
+            assert!(outcome.error_code.is_none(), "{outcome:?}");
+            app.apply_project_outcome(outcome);
+        }
+        let frame = app.update(&Default::default(), SIZE);
+        app.process_frame(frame, SIZE);
+        if !app.project_controller.has_pending_operation() {
+            // Establish final geometry and palette lease after asynchronous snapshot installation.
+            let frame = app.update(&Default::default(), SIZE);
+            app.process_frame(frame, SIZE);
+            if !app.project_controller.has_pending_operation() {
+                return;
+            }
+        }
+    }
+    panic!("Blueprint project did not settle");
+}
+
+fn app(temporary: &tempfile::TempDir) -> CellEditor {
+    let mut app =
+        CellEditor::new_with_platform(PlatformCapabilities::for_platform(PlatformKind::Windows));
+    app.project_controller
+        .set_user_state_root_for_test(temporary.path().join("user-state"));
+    app
+}
+
+fn fixture() -> (tempfile::TempDir, CellEditor, db::AssetId) {
+    let temporary = tempfile::tempdir().unwrap();
+    let mut app = app(&temporary);
+    let outcome = app
+        .project_controller
+        .create_project(ProjectSelection::NativePath(
+            temporary
+                .path()
+                .join("blueprint.cell")
+                .to_string_lossy()
+                .into_owned(),
+        ));
+    settle(&mut app, Some(outcome));
+    let asset = create_asset(&mut app, ProjectAssetTemplate::Blueprint);
+    open(&mut app, asset);
+    (temporary, app, asset)
+}
+
+fn create_asset(app: &mut CellEditor, template: ProjectAssetTemplate) -> db::AssetId {
+    let before: Vec<_> = app
+        .project_controller
+        .document_catalog()
+        .unwrap()
+        .into_iter()
+        .map(|(id, _, _)| id)
+        .collect();
+    let outcome = app.project_controller.create_asset(None, template);
+    settle(app, Some(outcome));
+    app.project_controller
+        .document_catalog()
+        .unwrap()
+        .into_iter()
+        .find(|(id, _, _)| !before.contains(id))
+        .unwrap()
+        .0
+}
+
+fn open(app: &mut CellEditor, asset: db::AssetId) {
+    app.handle_browser_action(ProjectBrowserAction::Explorer {
+        source_id: "project".into(),
+        action: ProjectExplorerAction::Select {
+            key: asset.to_string(),
+        },
+    });
+    settle(app, None);
+}
+
+fn edit(app: &mut CellEditor, kind: BlueprintEditKind) {
+    let context = app.project_controller.blueprint_edit_context().unwrap();
+    app.apply_blueprint_action(BlueprintEditAction { context, kind });
+    settle(app, None);
+}
+
+fn nodes(app: &CellEditor) -> Vec<NodeId> {
+    app.project_controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document
+        .nodes
+        .iter()
+        .map(|n| n.id)
+        .collect()
+}
+
+fn create_node(app: &mut CellEditor, template: NodeTemplate) -> NodeId {
+    let before = nodes(app);
+    edit(
+        app,
+        BlueprintEditKind::Create {
+            template,
+            position: Vec2::new(100., 100.),
+        },
+    );
+    nodes(app)
+        .into_iter()
+        .find(|id| !before.contains(id))
+        .unwrap()
+}
+
+fn connect(app: &mut CellEditor, from: NodeId, index: usize, to: NodeId) {
+    let graph = &app
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document;
+    let from_pin = graph.node(from).unwrap().pin_id(index).unwrap();
+    let to_pin = graph.node(to).unwrap().pin_id(0).unwrap();
+    edit(
+        app,
+        BlueprintEditKind::Connect {
+            from_node: from,
+            from_pin,
+            to_node: to,
+            to_pin,
+        },
+    );
+}
+
+fn property(app: &mut CellEditor, node: NodeId, name: &str, value: SemanticValue) {
+    edit(
+        app,
+        BlueprintEditKind::SetProperty {
+            node,
+            name: name.into(),
+            value,
+        },
+    );
+}
+
+fn message_texts(app: &CellEditor) -> Vec<String> {
+    let id = app.declarative.output().id("blueprint-messages").unwrap();
+    app.declarative
+        .runtime()
+        .scene()
+        .with_widget(id, |w| {
+            w.as_any()
+                .downcast_ref::<crate::blueprint_messages::BlueprintMessages>()
+                .unwrap()
+                .message
+                .items()
+                .iter()
+                .map(|m| m.content().to_owned())
+                .collect()
+        })
+        .unwrap()
+}
+
+fn semantic_point(app: &CellEditor, label: &str) -> Vec2 {
+    fn find<'a>(node: &'a SemanticsNode, label: &str) -> Option<&'a SemanticsNode> {
+        if node.semantics.label.as_deref() == Some(label)
+            && node.bounds.width() > 0.
+            && node.bounds.height() > 0.
+        {
+            return Some(node);
+        }
+        node.children.iter().find_map(|child| find(child, label))
+    }
+    let tree = app.declarative.runtime().scene().semantics_tree().unwrap();
+    let node =
+        find(&tree, label).unwrap_or_else(|| panic!("visible semantic control missing: {label}"));
+    assert!(node.enabled, "disabled semantic control: {label}");
+    (node.bounds.min + node.bounds.max) * 0.5
+}
+
+fn input(app: &mut CellEditor, collector: &mut UiInputCollector) {
+    let frame = app.update(&collector.next_frame_with_delta(None, 0.), SIZE);
+    app.process_frame(frame, SIZE);
+}
+
+fn click(app: &mut CellEditor, label: &str) {
+    let point = semantic_point(app, label);
+    let mut collector = UiInputCollector::default();
+    collector.pointer_moved(point);
+    collector.primary_pressed();
+    input(app, &mut collector);
+    collector.primary_released();
+    input(app, &mut collector);
+    settle(app, None);
+}
+
+fn drag_start(app: &mut CellEditor, template: NodeTemplate) -> UiInputCollector {
+    let point = semantic_point(app, &format!("添加 {}", template.title()));
+    let mut collector = UiInputCollector::default();
+    collector.pointer_moved(point);
+    collector.primary_pressed();
+    input(app, &mut collector);
+    collector.pointer_moved(point + Vec2::new(10., 0.));
+    input(app, &mut collector);
+    collector
+}
+
+fn drag_finish(app: &mut CellEditor, collector: &mut UiInputCollector, point: Vec2) {
+    collector.pointer_moved(point);
+    input(app, collector);
+    collector.primary_released();
+    input(app, collector);
+    settle(app, None);
+}
+
+fn drag_create(app: &mut CellEditor, template: NodeTemplate) -> NodeId {
+    let before = nodes(app);
+    let geometry = app.blueprint_views.canvas_geometry().unwrap();
+    let target = geometry.bounds.min + (geometry.bounds.max - geometry.bounds.min) * 0.6;
+    let expected = geometry.screen_to_document(target).unwrap();
+    let mut collector = drag_start(app, template);
+    drag_finish(app, &mut collector, target);
+    let id = nodes(app)
+        .into_iter()
+        .find(|id| !before.contains(id))
+        .expect("real palette drag must create a node");
+    let graph = &app
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document;
+    let node = graph.node(id).unwrap();
+    assert_eq!(node.template, template);
+    assert!(
+        (node.position - expected).length() < 0.1,
+        "screen/document mapping: {:?} != {expected:?}",
+        node.position
+    );
+    id
+}
+
+#[test]
+fn palette_drag_toolbar_history_run_and_save_reopen_use_the_same_author_graph() {
+    let (temporary, mut editor, asset) = fixture();
+    assert!(nodes(&editor).is_empty());
+    let begin = drag_create(&mut editor, NodeTemplate::BeginPlay);
+    click(&mut editor, "撤销");
+    assert!(nodes(&editor).is_empty());
+    click(&mut editor, "重做");
+    assert_eq!(nodes(&editor), vec![begin]);
+    let print = drag_create(&mut editor, NodeTemplate::PrintString);
+    property(
+        &mut editor,
+        print,
+        "blueprint.value",
+        SemanticValue::Text("Saved author output".into()),
+    );
+    connect(&mut editor, begin, 0, print);
+    click(&mut editor, "执行");
+    assert!(!editor.blueprint_run.is_running());
+    assert_eq!(message_texts(&editor), ["Saved author output"]);
+    editor.handle_blueprint_command("blueprint-save");
+    settle(&mut editor, None);
+    assert!(
+        !editor
+            .project_controller
+            .blueprint_snapshot()
+            .unwrap()
+            .dirty
+    );
+    drop(editor);
+    let mut reopened = app(&temporary);
+    let outcome = reopened
+        .project_controller
+        .open_project(ProjectSelection::NativePath(
+            temporary
+                .path()
+                .join("blueprint.cell")
+                .to_string_lossy()
+                .into_owned(),
+        ));
+    settle(&mut reopened, Some(outcome));
+    open(&mut reopened, asset);
+    assert_eq!(nodes(&reopened), [begin, print]);
+    assert_eq!(
+        reopened
+            .project_controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .connections
+            .len(),
+        1
+    );
+    click(&mut reopened, "执行");
+    assert_eq!(message_texts(&reopened), ["Saved author output"]);
+}
+
+#[test]
+fn real_run_stop_and_author_or_document_change_cancel_delayed_output() {
+    let (_temporary, mut editor, asset) = fixture();
+    let other = create_asset(&mut editor, ProjectAssetTemplate::Blueprint);
+    open(&mut editor, asset);
+    let begin = create_node(&mut editor, NodeTemplate::BeginPlay);
+    let delay = create_node(&mut editor, NodeTemplate::Delay);
+    let print = create_node(&mut editor, NodeTemplate::PrintString);
+    property(
+        &mut editor,
+        delay,
+        "blueprint.value",
+        SemanticValue::Number(5.),
+    );
+    property(
+        &mut editor,
+        print,
+        "blueprint.value",
+        SemanticValue::Text("delayed author output".into()),
+    );
+    connect(&mut editor, begin, 0, delay);
+    connect(&mut editor, delay, 2, print);
+    click(&mut editor, "执行");
+    assert!(editor.blueprint_run.is_running());
+    assert!(message_texts(&editor).is_empty());
+    click(&mut editor, "终止");
+    editor.sync_blueprint_runtime(6.);
+    assert!(!editor.blueprint_run.is_running());
+    assert!(message_texts(&editor).is_empty());
+    click(&mut editor, "执行");
+    property(
+        &mut editor,
+        print,
+        "blueprint.value",
+        SemanticValue::Text("edited output".into()),
+    );
+    editor.sync_blueprint_runtime(6.);
+    assert!(!editor.blueprint_run.is_running());
+    assert!(message_texts(&editor).is_empty());
+    click(&mut editor, "执行");
+    open(&mut editor, other);
+    editor.sync_blueprint_runtime(6.);
+    assert!(!editor.blueprint_run.is_running());
+    assert!(message_texts(&editor).is_empty());
+    open(&mut editor, asset);
+    click(&mut editor, "执行");
+    editor.sync_blueprint_runtime(6.);
+    assert_eq!(message_texts(&editor), ["edited output"]);
+    open(&mut editor, other);
+    assert!(
+        message_texts(&editor).is_empty(),
+        "completed output must not leak across documents"
+    );
+}
+
+#[test]
+fn split_palette_drop_rejects_other_document_old_revision_and_library_coordinates() {
+    let (_temporary, mut editor, first) = fixture();
+    let second = create_asset(&mut editor, ProjectAssetTemplate::Blueprint);
+    open(&mut editor, second);
+    let key = format!(
+        "{}/{second}",
+        editor.project_controller.current_project_id().unwrap()
+    );
+    editor
+        .declarative
+        .runtime_mut()
+        .scene_mut()
+        .with_widget_mut(editor.editor_documents.tabs, |widget| {
+            let grid = widget
+                .as_any_mut()
+                .downcast_mut::<eui_components::WorkbenchViewGrid>()
+                .unwrap();
+            let source = grid
+                .snapshot()
+                .groups
+                .iter()
+                .find(|g| g.view_order.contains(&key))
+                .unwrap()
+                .key
+                .clone();
+            assert!(grid.split_group(
+                &source,
+                "blueprint-right",
+                eui_components::ViewDropDirection::Right,
+                0.5
+            ));
+            assert!(grid.move_view(&key, "blueprint-right", 0));
+        });
+    let mut frame = editor.update(&Default::default(), SIZE);
+    frame.actions = vec![
+        UiAction::new(editor.editor_documents.tabs, UiActionKind::Moved)
+            .with_value(UiActionValue::Text("blueprint-right".into())),
+    ];
+    editor.process_frame(frame, SIZE);
+    settle(&mut editor, None);
+    assert_eq!(
+        editor.project_controller.active_document(),
+        Some((second, EditorKind::Blueprint))
+    );
+    let first_key = format!(
+        "{}/{first}",
+        editor.project_controller.current_project_id().unwrap()
+    );
+    let wrong_point = editor
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(editor.editor_documents.tabs, |widget| {
+            let mut point = None;
+            widget.visit_all_children(&mut |child| {
+                if let Some(tabs) = child.as_any().downcast_ref::<eui::TabView>() {
+                    if let Some(page) = tabs.pages().iter().find(|p| p.key() == Some(&first_key)) {
+                        let bounds = page.content().bounds();
+                        assert!(bounds.width() > 0. && bounds.height() > 0.);
+                        point = Some((bounds.min + bounds.max) * 0.5);
+                    }
+                }
+            });
+            point.unwrap()
+        })
+        .unwrap();
+    let current = editor.blueprint_views.canvas_geometry().unwrap();
+    assert!(
+        current.screen_to_document(wrong_point).is_none(),
+        "split canvases must be distinct"
+    );
+    let mut collector = drag_start(&mut editor, NodeTemplate::BeginPlay);
+    drag_finish(&mut editor, &mut collector, wrong_point);
+    assert!(nodes(&editor).is_empty());
+    assert_eq!(
+        editor.project_controller.active_document(),
+        Some((second, EditorKind::Blueprint))
+    );
+
+    let source = semantic_point(&editor, "添加 Event BeginPlay");
+    let mut collector = drag_start(&mut editor, NodeTemplate::BeginPlay);
+    drag_finish(&mut editor, &mut collector, source + Vec2::new(15., 0.));
+    assert!(
+        nodes(&editor).is_empty(),
+        "library screen coordinates are outside the canvas"
+    );
+
+    let old_context = editor.project_controller.blueprint_edit_context().unwrap();
+    let mut collector = drag_start(&mut editor, NodeTemplate::BeginPlay);
+    create_node(&mut editor, NodeTemplate::Boolean);
+    assert_ne!(
+        editor.project_controller.blueprint_edit_context(),
+        Some(old_context)
+    );
+    let current = editor.blueprint_views.canvas_geometry().unwrap();
+    drag_finish(
+        &mut editor,
+        &mut collector,
+        (current.bounds.min + current.bounds.max) * 0.5,
+    );
+    assert_eq!(
+        nodes(&editor).len(),
+        1,
+        "old pressed revision cannot create after a transaction"
+    );
+    open(&mut editor, first);
+    assert!(
+        nodes(&editor).is_empty(),
+        "drop must not silently route to the other split document"
+    );
+}
+
+#[test]
+fn semantic_trackpad_pan_and_pinch_do_not_double_zoom_or_edit_the_graph() {
+    let (_temporary, mut app, _) = fixture();
+    let before = app.blueprint_views.canvas_geometry().unwrap();
+    let point = (before.bounds.min + before.bounds.max) * 0.5;
+    let mut manager = input::InputManager::new();
+    manager
+        .apply_config(CellEditorCommandRegistry::new().input_config())
+        .unwrap();
+    manager.handle_window_event(&winit::event::WindowEvent::CursorMoved {
+        device_id: winit::event::DeviceId::dummy(),
+        position: winit::dpi::PhysicalPosition::new(f64::from(point.x), f64::from(point.y)),
+    });
+    manager.handle_window_event(&winit::event::WindowEvent::MouseWheel {
+        device_id: winit::event::DeviceId::dummy(),
+        delta: winit::event::MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(
+            24., -18.,
+        )),
+        phase: winit::event::TouchPhase::Moved,
+    });
+    let frame = manager.next_frame();
+    app.process_input(&frame, SIZE);
+    let ui = app.update(frame.ui(), SIZE);
+    app.process_frame(ui, SIZE);
+    let panned = app.blueprint_views.canvas_geometry().unwrap();
+    assert!((panned.scale - before.scale).abs() < 0.001);
+    assert!((panned.origin - before.origin - Vec2::new(24., -18.)).length() < 0.01);
+    manager.handle_input_event(input::InputEvent::TouchpadPinch(0.2));
+    let frame = manager.next_frame();
+    let anchored = panned.screen_to_document(point).unwrap();
+    app.process_input(&frame, SIZE);
+    let ui = app.update(frame.ui(), SIZE);
+    app.process_frame(ui, SIZE);
+    let zoomed = app.blueprint_views.canvas_geometry().unwrap();
+    assert!((zoomed.scale - panned.scale * 1.2).abs() < 0.001);
+    assert!((zoomed.screen_to_document(point).unwrap() - anchored).length() < 0.01);
+    assert_eq!(zoomed.context, before.context);
+    assert!(nodes(&app).is_empty());
+}

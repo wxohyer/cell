@@ -1,3 +1,8 @@
+#[path = "ui/blueprint.rs"]
+mod blueprint;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "ui/blueprint_tests.rs"]
+mod blueprint_tests;
 use std::collections::BTreeMap;
 
 use eui::{
@@ -69,6 +74,8 @@ pub struct CellEditor {
     declarative: DeclarativeUi,
     author_views: crate::ui_author_view::UiAuthorViews,
     blueprint_views: crate::blueprint_surface::BlueprintViews,
+    blueprint_palette: crate::blueprint_palette::BlueprintPalette,
+    blueprint_run: crate::blueprint_runtime::BlueprintRunState,
     blueprint_view_key: Option<(db::ProjectId, db::AssetId)>,
     author_view_key: Option<(db::ProjectId, db::AssetId, u64)>,
     ids: CellEditorIds,
@@ -130,6 +137,12 @@ impl CellEditor {
         author_views
             .register_factories(&mut factories)
             .expect("UI author view factories");
+        crate::blueprint_messages::BlueprintMessages::register(&mut factories)
+            .expect("Blueprint message overlay");
+        let blueprint_palette = crate::blueprint_palette::BlueprintPalette::new();
+        blueprint_palette
+            .register_factories(&mut factories)
+            .expect("Blueprint node library factory");
         let blueprint_views = crate::blueprint_surface::BlueprintViews::new();
         blueprint_views
             .register_factories(&mut factories)
@@ -221,6 +234,8 @@ impl CellEditor {
             declarative,
             author_views,
             blueprint_views,
+            blueprint_palette,
+            blueprint_run: crate::blueprint_runtime::BlueprintRunState::default(),
             blueprint_view_key: None,
             author_view_key: None,
             ids,
@@ -273,6 +288,22 @@ impl CellEditor {
                     host.merge_page_into(
                         "ui-hierarchy-view",
                         palette,
+                        eui_components::SideBarViewPlacement::Bottom,
+                    );
+                }
+            },
+        );
+        app.declarative.runtime_mut().scene_mut().with_widget_mut(
+            app.ids.primary_side_bar,
+            |widget| {
+                let host = widget
+                    .as_any_mut()
+                    .downcast_mut::<eui_components::SideBarHost>()
+                    .unwrap();
+                if let Some(library) = host.take_page("blueprint-library-view") {
+                    host.merge_page_into(
+                        "blueprint-hierarchy-view",
+                        library,
                         eui_components::SideBarViewPlacement::Bottom,
                     );
                 }
@@ -890,6 +921,8 @@ impl CellEditor {
                 }
             }
         }
+        self.sync_blueprint_palette();
+        self.sync_blueprint_runtime(0.);
         self.refresh_scene_drop_target();
     }
 
@@ -1796,6 +1829,7 @@ impl EuiApplication for CellEditor {
     }
 
     fn process_input(&mut self, input: &InputFrame, _size: Vec2) {
+        self.process_blueprint_navigation(input);
         let Some(command) = self.commands.triggered_command(input) else {
             return;
         };
@@ -1822,7 +1856,8 @@ impl EuiApplication for CellEditor {
     }
 
     fn needs_continuous_redraw(&self) -> bool {
-        self.project_controller.needs_background_poll()
+        self.blueprint_run.is_running()
+            || self.project_controller.needs_background_poll()
             || self.pending_preview_status.is_some()
             || self.scene_glb_picker.is_pending()
     }
@@ -1898,6 +1933,10 @@ impl EuiApplication for CellEditor {
                 }
             }
         }
+        if input.cancel_requested() || input.window_focused() == Some(false) {
+            self.blueprint_palette.cancel();
+        }
+        self.sync_blueprint_runtime(f64::from(input.delta_seconds()));
         self.scene_ui.begin_input(input);
         if let Some(status) = self.pending_preview_status.take() {
             self.apply_project_outcome(crate::scene_ui::status(status));
@@ -1990,6 +2029,31 @@ impl EuiApplication for CellEditor {
     fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> FrameOutput {
         let mut changed = self.declarative.capture_bindings(&frame);
         changed |= self.process_author_actions();
+        for edit in self.blueprint_views.take_edit_actions() {
+            self.apply_blueprint_action(edit);
+            changed = true;
+        }
+        for drop in self.blueprint_palette.take_drops() {
+            let current = self.blueprint_views.canvas_geometry();
+            if self.editor_area_visible()
+                && current == Some(drop.geometry)
+                && self.project_controller.blueprint_edit_context() == Some(drop.context)
+            {
+                let point = drop
+                    .point
+                    .unwrap_or_else(|| (drop.geometry.bounds.min + drop.geometry.bounds.max) * 0.5);
+                if let Some(position) = drop.geometry.screen_to_document(point) {
+                    self.apply_blueprint_action(crate::blueprint_actions::BlueprintEditAction {
+                        context: drop.context,
+                        kind: crate::blueprint_actions::BlueprintEditKind::Create {
+                            template: drop.template,
+                            position,
+                        },
+                    });
+                    changed = true;
+                }
+            }
+        }
         for node in self.blueprint_views.take_actions() {
             self.inspector_owner = InspectorOwner::Editor;
             let outcome = self.project_controller.blueprint_select_node(node);
@@ -1997,6 +2061,14 @@ impl EuiApplication for CellEditor {
             changed = true;
         }
         for action in &frame.actions {
+            if self
+                .blueprint_palette
+                .handle_action(action, self.declarative.runtime_mut().scene_mut())
+            {
+                changed = true;
+                continue;
+            }
+
             let tool_action = self
                 .editor_documents
                 .active_scene_ids()
@@ -2071,7 +2143,11 @@ impl EuiApplication for CellEditor {
                     .active_document()
                     .is_some_and(|(id, _)| id == asset)
                 {
-                    self.handle_scene_command(command);
+                    if command.starts_with("blueprint-") {
+                        self.handle_blueprint_command(command);
+                    } else {
+                        self.handle_scene_command(command);
+                    }
                 }
                 changed = true;
                 continue;
@@ -2213,6 +2289,7 @@ impl EuiApplication for CellEditor {
         } else {
             frame.mesh
         };
+        self.sync_blueprint_palette();
         FrameOutput::new(mesh, mesh_changed)
     }
 
@@ -2394,7 +2471,7 @@ mod tests {
                     .downcast_ref::<ApplicationLayerHost>()
                     .expect("application-layers must reference ApplicationLayerHost");
                 assert_eq!(host.content().id(), app.ids.workbench);
-                assert_eq!(host.global_overlays().len(), 1);
+                assert_eq!(host.global_overlays().len(), 2);
                 assert_eq!(host.global_overlays()[0].id(), app.ids.project_modal);
             })
             .unwrap();

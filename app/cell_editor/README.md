@@ -94,8 +94,24 @@ Editor Area 直接使用 `WorkbenchViewGrid`。Scene、UI 和 Blueprint 各自�
 文档分组与工具视图保持各自的拖放域。
 项目浏览器的最大化沿用底部 Panel 能力；停靠到侧栏时保留正常停靠布局。
 
-Blueprint 表面通过 ProjectSession 有预算地读取真实作者文档，显示节点、连接、层级选择和只读属性，
-支持画布平移与缩放；节点编辑和运行控制不在本版接入范围。未实现的设计稿功能不以假数据展示。
+Blueprint 通过 ProjectSession 有预算地读取真实作者文档。节点库与 Blueprint Hierarchy 初始上下
+同组停靠；节点库是可独立移动的 Tool View，使用真实 TextInput 搜索和 Collapse 分组，分类按
+[蓝图视觉稿](https://mastergo.com/file/203945659843418?page_id=5%3A5457) 的常用、数据、数学、工具组织。
+搜索同时匹配节点名称、描述和模板名，清空搜索恢复折叠状态；节点可拖入当前蓝图画布，或通过
+节点库激活操作添加。拖放冻结完整文档身份与可见画布几何，旧修订、其他分屏文档及无效落点被拒绝。
+
+画布支持选择、节点移动、类型化 Pin 拖连、Alt 点击断线和 Delete 删除。Inspector 使用真实
+TextInput 编辑名称、启用状态、位置和节点属性，包括 PrintString 的完整配置与 FormatText 参数数。
+手势结束才提交，Escape/失焦/切换文档取消草稿。创建、移动、连线、断线、属性和删除经同一
+ProjectSession 的准备/发布入口，一次操作对应一次全局历史；保存仍沿用作者文档及运行图校验，
+不另建本地 Undo 栈或存储目录。未完成连线可留在项目草稿中，保存时缺少必需执行输出仍会拒绝。
+
+工具栏提供保存、撤销、重做、执行、终止和适应视图。触控板像素滚动和双指滑动平移画布，
+捏合按指针锚点缩放，鼠标滚轮缩放；输入经过同一语义映射并抑制重复 Wheel。
+画布聚焦时 Space 执行、0 适应视图，文本输入和模态框保留自己的输入范围。
+执行只编译当前授权快照；Delay 非阻塞推进，
+PrintString 沿用屏幕消息、日志、颜色、持续时间和 key 更新语义。图修改、目标关闭或切换会取消旧
+执行并清理消息，运行状态不会写回作者文档。所有上层组合都在 Cell Editor 内，模型与语义复用 `editor`/`blueprint`，修改与恢复复用 ProjectSession。
 
 ## UI 作者与视口工具
 
@@ -149,14 +165,14 @@ Conflict，不静默覆盖。
 ## 应用菜单
 
 - macOS 使用系统全局菜单栏；
-- Windows、Linux 和 Web 在 `TitleBar/LeadingSlot` 使用一个水平 `Menu`，其“文件 / 编辑 / View /
+- Windows、Linux 和 Web 在 `TitleBar/LeadingSlot` 使用一个水平 `Menu`，其“文件 / 编辑 / 视图 /
   帮助”子菜单通过 EUI Popup Overlay 展开；
 - macOS 只移除 Leading 菜单；TitleBar 的中央区域、Trailing Slot 和三个内建布局按钮保持一致；
 - `BottomBar` 提供 Left/Center/Right Slot，当前未覆盖的区域继续显示 Workbench 默认状态文本；
 - `CellEditorCommandRegistry` 是命令定义和执行的权威入口；菜单只提交 command ID；
 - 两种菜单表现以及后续快捷键共享同一组命令，不直接包含项目业务逻辑。
 
-View 菜单提供 Scene Hierarchy、UI Hierarchy 和 Blueprint Hierarchy，显示对应的主侧栏结构视图；
+“视图”菜单提供场景层级、UI 层级和蓝图层级，显示对应的主侧栏结构视图；
 这些视图命令沿用 ActivityBar 和现有 Workbench，不创建新的窗口或项目会话。
 
 “创建项目 / 打开项目”命令接受平台项目选择；Desktop 菜单通过原生 Save/Folder Dialog 补全路径，

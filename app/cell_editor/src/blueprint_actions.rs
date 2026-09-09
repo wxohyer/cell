@@ -1,0 +1,51 @@
+//! Identity-bound author intents shared by the Blueprint palette, canvas and project controller.
+use cell_project::ProjectRevision;
+use cell_semantics::SemanticValue;
+use db::{AssetId, ProjectId};
+use editor::{BlueprintPinId, NodeId, NodeTemplate};
+use math::Vec2;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlueprintEditContext {
+    pub project: ProjectId,
+    pub asset: AssetId,
+    pub project_revision: ProjectRevision,
+    pub document_revision: u64,
+}
+
+#[derive(Clone, Debug)]
+pub struct BlueprintEditAction {
+    pub context: BlueprintEditContext,
+    pub kind: BlueprintEditKind,
+}
+
+#[derive(Clone, Debug)]
+pub enum BlueprintEditKind {
+    Create {
+        template: NodeTemplate,
+        position: Vec2,
+    },
+    Move {
+        node: NodeId,
+        position: Vec2,
+    },
+    Delete {
+        node: NodeId,
+    },
+    Connect {
+        from_node: NodeId,
+        from_pin: BlueprintPinId,
+        to_node: NodeId,
+        to_pin: BlueprintPinId,
+    },
+    Disconnect {
+        node: NodeId,
+        pin: BlueprintPinId,
+    },
+    SetProperty {
+        node: NodeId,
+        name: String,
+        value: SemanticValue,
+    },
+    Save,
+}

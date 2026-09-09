@@ -443,6 +443,27 @@ pub(crate) fn apply_semantic_request(
             let node = target_node(request)?;
             let property = argument_text(request, "blueprint.property_name")?;
             let value = argument(request, "blueprint.property_value")?;
+            if property == "blueprint.arguments" {
+                let count = match value {
+                    SemanticValue::Number(number)
+                        if number.is_finite()
+                            && number.fract() == 0.
+                            && (1.0..=8.0).contains(number) =>
+                    {
+                        *number as usize
+                    }
+                    SemanticValue::Integer(number) if (1..=8).contains(number) => *number as usize,
+                    _ => {
+                        return Err(invalid_request(
+                            "Format Text arguments must be an integer from 1 to 8",
+                        ));
+                    }
+                };
+                if !editor.set_format_text_arguments(node, count) {
+                    return Err(invalid_request("arguments require a Format Text node"));
+                }
+                return Ok(());
+            }
             let node = editor
                 .node_mut(node)
                 .ok_or_else(|| invalid_request("Blueprint node does not exist"))?;
@@ -450,8 +471,56 @@ pub(crate) fn apply_semantic_request(
                 "blueprint.title" => node.title = text_value(value)?.to_owned(),
                 "blueprint.enabled" => node.enabled = bool_value(value)?,
                 "blueprint.value" => set_node_value(&mut node.property, value)?,
+                "blueprint.print_to_screen"
+                | "blueprint.print_to_log"
+                | "blueprint.duration"
+                | "blueprint.text_color"
+                | "blueprint.key"
+                | "blueprint.text" => {
+                    let NodeProperty::PrintString(settings) = &mut node.property else {
+                        return Err(invalid_request("property requires a Print String node"));
+                    };
+                    match property {
+                        "blueprint.print_to_screen" => {
+                            settings.print_to_screen = bool_value(value)?
+                        }
+                        "blueprint.print_to_log" => settings.print_to_log = bool_value(value)?,
+                        "blueprint.key" => settings.key = text_value(value)?.into(),
+                        "blueprint.text" => settings.text = text_value(value)?.into(),
+                        "blueprint.duration" => {
+                            let duration = match value {
+                                SemanticValue::Number(n) => *n,
+                                _ => return Err(invalid_request("duration must be a number")),
+                            };
+                            blueprint::execution::checked_duration(duration)
+                                .map_err(|_| invalid_request("invalid duration"))?;
+                            settings.duration = duration;
+                        }
+                        "blueprint.text_color" => {
+                            settings.color = match text_value(value)? {
+                                "cyan" => crate::PrintStringColor::Cyan,
+                                "yellow" => crate::PrintStringColor::Yellow,
+                                "red" => crate::PrintStringColor::Red,
+                                "white" => crate::PrintStringColor::White,
+                                _ => {
+                                    return Err(invalid_request(
+                                        "color must be cyan, yellow, red, or white",
+                                    ));
+                                }
+                            }
+                        }
+                        _ => unreachable!(),
+                    }
+                }
                 _ => return Err(invalid_request(format!("unsupported property {property}"))),
             }
+        }
+        "blueprint.pin_disconnect" => {
+            let (node, key) = target_pin(request)?;
+            let pin = pin_index(editor, node, &key)?;
+            editor
+                .disconnect_pin(node, pin)
+                .map_err(|error| invalid_request(format!("disconnect rejected: {error:?}")))?;
         }
         "blueprint.pin_connect" => {
             let (from_node, from_key) = target_pin(request)?;
@@ -531,6 +600,11 @@ fn set_node_value(
         (NodeProperty::Float(_), SemanticValue::Number(value)) => NodeProperty::Float(*value),
         (NodeProperty::Duration(_), SemanticValue::Number(value)) => NodeProperty::Duration(*value),
         (NodeProperty::Integer(_), SemanticValue::Integer(value)) => NodeProperty::Integer(*value),
+        (NodeProperty::PrintString(settings), SemanticValue::Text(value)) => {
+            let mut settings = settings.clone();
+            settings.text = value.clone();
+            NodeProperty::PrintString(settings)
+        }
         (NodeProperty::Text(_), SemanticValue::Text(value)) => NodeProperty::Text(value.clone()),
         (NodeProperty::Object(_), SemanticValue::Text(value)) => {
             NodeProperty::Object(value.clone())

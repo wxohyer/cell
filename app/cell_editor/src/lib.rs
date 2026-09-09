@@ -1,5 +1,9 @@
 //! Unified Cell editor composition root with one project session and Explorer.
 
+mod blueprint_actions;
+mod blueprint_messages;
+mod blueprint_palette;
+mod blueprint_runtime;
 mod blueprint_surface;
 mod command;
 mod editor_documents;

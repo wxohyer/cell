@@ -99,3 +99,10 @@ math 不重导出 graphics，不存在反向依赖。G1 保留旧行为，SVG �
 `scene_editor → cell_3d` 消费纯文档与校验，保留 Project Adapter/语义 Action/项目错误映射。
 cell_3d 不依赖 project、editor、UI 或 render；通用 storage/project 不反向依赖三维格式。
 详见[三维内核](../../three_d/README.md)和[模块边界](module-boundaries.md)。
+
+## Cell Editor 蓝图运行接入
+
+`cell_editor → blueprint` 由正式应用组合根持有当前授权蓝图编译后的执行状态，沿用
+运行时的步数、深度和内存预算及非阻塞 Delay。运行目标绑定项目、资源和修订；
+作者修改继续通过 `editor → cell_project` 的领域 Adapter、事务和共享历史发布，
+运行器不读取 Widget 状态，也不增加独立的资源仓库或撤销栈。

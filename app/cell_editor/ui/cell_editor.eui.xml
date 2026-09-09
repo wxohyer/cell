@@ -59,6 +59,9 @@
           <SideBarPage key="blueprint-hierarchy-view" title="Blueprint Hierarchy" icon-ref="cell/editor/blueprint-hierarchy">
             <BlueprintHierarchy id="blueprint-hierarchy"/>
           </SideBarPage>
+          <SideBarPage key="blueprint-library-view" title="节点库" icon-ref="cell/navigation/layout-grid">
+            <BlueprintNodeLibrary id="blueprint-node-library"/>
+          </SideBarPage>
         </SideBarHost>
       </PrimarySideBar>
       <EditorArea>
@@ -135,5 +138,6 @@
         </Frame>
       </SizeBox>
     </Modal>
+    <BlueprintMessages id="blueprint-messages"/>
   </GlobalOverlays>
 </ApplicationLayerHost>

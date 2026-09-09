@@ -400,6 +400,7 @@ impl ProjectController {
             _ => return outcome(format!("未知编辑器命令 {command}")),
         };
         if self.active_editor != editor {
+            self.invalidate_blueprint_work();
             self.active_editor = editor;
             self.active_document = match editor {
                 EditorKind::Scene => self.scene.asset.map(|asset| (asset, editor)),
@@ -462,6 +463,7 @@ impl ProjectController {
 
     pub fn close_document(&mut self, asset: AssetId) {
         if self.active_document.is_some_and(|(id, _)| id == asset) {
+            self.invalidate_blueprint_work();
             self.active_document = None;
         }
         if self.ui_author.asset == Some(asset) {
@@ -980,6 +982,7 @@ impl ProjectController {
     }
 
     fn reset_scene_state(&mut self) {
+        self.invalidate_blueprint_work();
         self.active_document = None;
         self.document_metadata.clear();
         self.document_revision = None;
@@ -1577,6 +1580,7 @@ impl ProjectController {
         {
             return outcome(format!("已激活 {name}"));
         }
+        self.invalidate_blueprint_work();
         self.active_editor = descriptor.kind;
         self.active_document = Some((id, descriptor.kind));
         if descriptor.kind == EditorKind::Ui {
@@ -2484,6 +2488,7 @@ impl ProjectController {
                 Ok(event) => self.apply_task_event(event),
                 Err(error) => {
                     self.ui_task_failed();
+                    self.blueprint_task_failed();
                     if self.scene.pending.take().is_some() {
                         self.refresh();
                         self.invalidate_scene_snapshot();

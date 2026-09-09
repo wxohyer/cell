@@ -1,4 +1,5 @@
-//! Read-only Blueprint canvas, hierarchy and inspector sharing transient selection.
+//! Blueprint document views emit revision-bound edit intents; ProjectSession owns edits.
+use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditContext, BlueprintEditKind};
 use editor::{BlueprintEditor, BlueprintNode, NodeId, PinDirection};
 use eui::{
     DeclarativeError, EventContext, PointerEventKind, Renderer, StrokeStyle, UiEvent, UiEventKind,
@@ -14,6 +15,14 @@ struct State {
     actions: Vec<Option<NodeId>>,
     status: String,
     epoch: u64,
+    context: Option<BlueprintEditContext>,
+    read_only: bool,
+    busy: bool,
+    edits: Vec<BlueprintEditAction>,
+    geometry: Option<CanvasGeometry>,
+    geometry_lease: u64,
+    view_ids: Vec<WidgetId>,
+    suppress_wheel: bool,
 }
 #[derive(Clone, Default)]
 pub struct BlueprintViews {
@@ -78,16 +87,377 @@ impl BlueprintViews {
         }
         if !same {
             s.actions.clear();
+            s.edits.clear();
+            s.geometry = None;
         }
         s.document = document;
         s.selected = selected;
         s.status = status;
         s.epoch = s.epoch.wrapping_add(1);
     }
+    pub fn set_edit_context(
+        &self,
+        context: Option<BlueprintEditContext>,
+        read_only: bool,
+        busy: bool,
+    ) {
+        let mut s = self.state.borrow_mut();
+        if s.context != context || s.read_only != read_only || s.busy != busy {
+            s.edits.clear();
+            s.suppress_wheel = false;
+            if s.context != context {
+                s.geometry = None;
+            }
+            s.context = context;
+            s.read_only = read_only;
+            s.busy = busy;
+            s.epoch = s.epoch.wrapping_add(1);
+        }
+    }
+    pub fn begin_navigation_frame(&self) {
+        self.state.borrow_mut().suppress_wheel = false;
+    }
+    pub fn navigate_canvas(
+        &self,
+        scene: &mut eui::UiScene,
+        point: Vec2,
+        pan: Vec2,
+        zoom_factor: f32,
+        suppress_wheel: bool,
+    ) -> bool {
+        if !point.x.is_finite()
+            || !point.y.is_finite()
+            || !pan.x.is_finite()
+            || !pan.y.is_finite()
+            || !zoom_factor.is_finite()
+            || zoom_factor <= 0.
+        {
+            return false;
+        }
+        let Some(geometry) = self.canvas_hit(point) else {
+            return false;
+        };
+        fn visible(widget: &dyn Widget, target: WidgetId) -> bool {
+            if widget.id() == target {
+                return widget.bounds().width() > 0. && widget.bounds().height() > 0.;
+            }
+            let mut found = false;
+            widget.visit_children(&mut |child| {
+                if !found {
+                    found = visible(child, target);
+                }
+            });
+            found
+        }
+        if !visible(scene.root(), geometry.widget) {
+            return false;
+        }
+        scene
+            .with_widget_mut_preserving_structure(geometry.widget, |widget| {
+                let Some(view) = widget.as_any_mut().downcast_mut::<View>() else {
+                    return false;
+                };
+                if !matches!(view.kind, Kind::Canvas) || view.bounds != geometry.bounds {
+                    return false;
+                }
+                let Some(document) = view.state.borrow().document.clone() else {
+                    return false;
+                };
+                view.release_pointer_pending |= view.gesture.is_some() || view.drag.is_some();
+                view.gesture = None;
+                view.drag = None;
+                view.zoom_by(point, zoom_factor, &document);
+                view.pan += pan;
+                view.dirty = true;
+                if suppress_wheel {
+                    view.state.borrow_mut().suppress_wheel = true;
+                }
+                true
+            })
+            .unwrap_or(false)
+    }
+    pub fn invalidate_changed_views(&self, scene: &mut eui::UiScene) {
+        let ids = self.state.borrow().view_ids.clone();
+        for id in ids {
+            if scene
+                .with_widget(id, |widget| widget.is_dirty())
+                .unwrap_or(false)
+            {
+                scene.with_widget_mut_preserving_structure(id, |widget| {
+                    if let Some(view) = widget.as_any_mut().downcast_mut::<View>() {
+                        view.cancel_stale();
+                    }
+                });
+            }
+        }
+    }
+    pub fn fit_canvas(&self, scene: &mut eui::UiScene) {
+        let ids = self.state.borrow().view_ids.clone();
+        for id in ids {
+            scene.with_widget_mut_preserving_structure(id, |widget| {
+                if let Some(view) = widget.as_any_mut().downcast_mut::<View>() {
+                    if matches!(view.kind, Kind::Canvas) {
+                        view.pan = Vec2::ZERO;
+                        view.zoom = 1.;
+                        view.fitted.set(None);
+                        view.gesture = None;
+                        view.drag = None;
+                        view.dirty = true;
+                        view.state.borrow_mut().geometry = None;
+                    }
+                }
+            });
+        }
+    }
+    pub fn take_edit_actions(&self) -> Vec<BlueprintEditAction> {
+        std::mem::take(&mut self.state.borrow_mut().edits)
+    }
+    pub fn canvas_hit(&self, point: Vec2) -> Option<CanvasGeometry> {
+        self.state
+            .borrow()
+            .geometry
+            .filter(|g| g.screen_to_document(point).is_some())
+    }
+    pub fn canvas_geometry(&self) -> Option<CanvasGeometry> {
+        self.state.borrow().geometry
+    }
     pub fn take_actions(&self) -> Vec<Option<NodeId>> {
         std::mem::take(&mut self.state.borrow_mut().actions)
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CanvasGeometry {
+    pub widget: WidgetId,
+    pub bounds: Rect,
+    pub origin: Vec2,
+    pub scale: f32,
+    pub context: BlueprintEditContext,
+    pub lease: u64,
+}
+impl CanvasGeometry {
+    pub fn screen_to_document(self, point: Vec2) -> Option<Vec2> {
+        (self.bounds.width() > 0.
+            && self.bounds.height() > 0.
+            && contains(self.bounds, point)
+            && self.scale.is_finite()
+            && self.scale > 0.)
+            .then(|| (point - self.origin) / self.scale)
+            .filter(|p| p.x.is_finite() && p.y.is_finite())
+    }
+}
+#[derive(Clone, Debug)]
+enum Gesture {
+    Node {
+        context: BlueprintEditContext,
+        node: NodeId,
+        start: Vec2,
+        position: Vec2,
+        pointer: Vec2,
+        origin: Vec2,
+        scale: f32,
+    },
+    Wire {
+        context: BlueprintEditContext,
+        node: NodeId,
+        pin: usize,
+        pointer: Vec2,
+        origin: Vec2,
+        scale: f32,
+    },
+    Disconnect {
+        context: BlueprintEditContext,
+        node: NodeId,
+        pin: usize,
+    },
+}
+impl Gesture {
+    fn context(&self) -> BlueprintEditContext {
+        match self {
+            Self::Node { context, .. }
+            | Self::Wire { context, .. }
+            | Self::Disconnect { context, .. } => *context,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Field {
+    Title,
+    Enabled,
+    X,
+    Y,
+    Arguments,
+    Value,
+    PrintText,
+    PrintScreen,
+    PrintLog,
+    PrintColor,
+    PrintDuration,
+    PrintKey,
+}
+#[derive(Clone, Copy)]
+struct FieldLease {
+    context: BlueprintEditContext,
+    node: NodeId,
+    field: Field,
+}
+fn fields(node: &BlueprintNode) -> Vec<(Field, &'static str, String)> {
+    let mut result = vec![
+        (Field::Title, "名称", node.title.clone()),
+        (Field::Enabled, "启用", node.enabled.to_string()),
+        (Field::X, "位置 X", node.position.x.to_string()),
+        (Field::Y, "位置 Y", node.position.y.to_string()),
+    ];
+    if node.template == editor::NodeTemplate::FormatText {
+        result.push((
+            Field::Arguments,
+            "参数数量",
+            node.format_text_arguments.to_string(),
+        ));
+    }
+    match &node.property {
+        editor::NodeProperty::None => {}
+        editor::NodeProperty::PrintString(p) => result.extend([
+            (Field::PrintText, "文本", p.text.clone()),
+            (
+                Field::PrintScreen,
+                "屏幕输出",
+                p.print_to_screen.to_string(),
+            ),
+            (Field::PrintLog, "日志输出", p.print_to_log.to_string()),
+            (Field::PrintColor, "颜色", format!("{:?}", p.color)),
+            (Field::PrintDuration, "持续秒数", p.duration.to_string()),
+            (Field::PrintKey, "键", p.key.clone()),
+        ]),
+        value => {
+            let value = match value {
+                editor::NodeProperty::Color(v) => v
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                editor::NodeProperty::Vector(v) => v
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                editor::NodeProperty::Text(v) | editor::NodeProperty::Object(v) => v.clone(),
+                editor::NodeProperty::Boolean(v) => v.to_string(),
+                editor::NodeProperty::Float(v) | editor::NodeProperty::Duration(v) => v.to_string(),
+                editor::NodeProperty::Integer(v) => v.to_string(),
+                _ => value.display_value(),
+            };
+            result.push((Field::Value, "值", value));
+        }
+    }
+    result
+}
+fn parse_field(
+    node: &BlueprintNode,
+    field: Field,
+    value: &str,
+) -> Result<BlueprintEditKind, String> {
+    use cell_semantics::SemanticValue as V;
+    use editor::NodeProperty as P;
+    let error = || "字段格式无效，未修改文档".to_owned();
+    let number = |text: &str| {
+        text.trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .ok_or_else(error)
+    };
+    let boolean = |text: &str| match text.trim().to_ascii_lowercase().as_str() {
+        "true" | "1" | "是" => Ok(true),
+        "false" | "0" | "否" => Ok(false),
+        _ => Err(error()),
+    };
+    let (name, value) = match field {
+        Field::Title => {
+            if value.trim().is_empty() {
+                return Err("名称不能为空".into());
+            }
+            ("blueprint.title", V::Text(value.into()))
+        }
+        Field::Enabled => ("blueprint.enabled", V::Bool(boolean(value)?)),
+        Field::X | Field::Y => {
+            let mut position = node.position;
+            let v = number(value)? as f32;
+            if !v.is_finite() {
+                return Err(error());
+            }
+            if field == Field::X {
+                position.x = v;
+            } else {
+                position.y = v;
+            }
+            return Ok(BlueprintEditKind::Move {
+                node: node.id,
+                position,
+            });
+        }
+        Field::Arguments => {
+            let count = number(value)?;
+            if count.fract() != 0. || !(1. ..=8.).contains(&count) {
+                return Err("参数数量应为 1 至 8 的整数".into());
+            }
+            ("blueprint.arguments", V::Number(count))
+        }
+        Field::Value => (
+            "blueprint.value",
+            match &node.property {
+                P::Float(_) => V::Number(number(value)?),
+                P::Integer(_) => V::Integer(value.trim().parse().map_err(|_| error())?),
+                P::Text(_) | P::Object(_) => V::Text(value.into()),
+                P::Boolean(_) => V::Bool(boolean(value)?),
+                P::Duration(_) => {
+                    let v = number(value)?;
+                    if v < 0. {
+                        return Err(error());
+                    }
+                    V::Number(v)
+                }
+                P::Vector(_) | P::Color(_) => {
+                    let parts = value
+                        .split(',')
+                        .map(number)
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let color = matches!(node.property, P::Color(_));
+                    if parts.len() != if color { 4 } else { 3 }
+                        || color && parts.iter().any(|v| !(0. ..=1.).contains(v))
+                    {
+                        return Err(error());
+                    }
+                    V::List(parts.into_iter().map(V::Number).collect())
+                }
+                _ => return Err(error()),
+            },
+        ),
+        Field::PrintText => ("blueprint.value", V::Text(value.into())),
+        Field::PrintScreen => ("blueprint.print_to_screen", V::Bool(boolean(value)?)),
+        Field::PrintLog => ("blueprint.print_to_log", V::Bool(boolean(value)?)),
+        Field::PrintKey => ("blueprint.key", V::Text(value.into())),
+        Field::PrintDuration => {
+            let v = number(value)?;
+            if v < 0. {
+                return Err(error());
+            }
+            ("blueprint.duration", V::Number(v))
+        }
+        Field::PrintColor => {
+            let color = value.trim().to_ascii_lowercase();
+            if !matches!(color.as_str(), "cyan" | "yellow" | "red" | "white") {
+                return Err("颜色使用 Cyan、Yellow、Red 或 White".into());
+            }
+            ("blueprint.text_color", V::Text(color))
+        }
+    };
+    Ok(BlueprintEditKind::SetProperty {
+        node: node.id,
+        name: name.into(),
+        value,
+    })
+}
+
 #[derive(Clone, Copy)]
 enum Kind {
     Canvas,
@@ -104,12 +474,26 @@ struct View {
     scroll: f32,
     pan: Vec2,
     zoom: f32,
+    fitted: std::cell::Cell<Option<(Vec2, f32, Vec2)>>,
     drag: Option<Vec2>,
+    gesture: Option<Gesture>,
+    gesture_geometry: Option<CanvasGeometry>,
+    release_pointer_pending: bool,
+    field_input: eui::TextInput,
+    field: Option<FieldLease>,
+    field_error: Option<String>,
 }
 impl View {
     fn new(kind: Kind, state: Rc<RefCell<State>>) -> Self {
+        let mut field_input = eui::TextInput::new();
+        field_input.set_enabled(false);
+        field_input.style_mut().font_size = 13.;
+        field_input.style_mut().padding = Vec2::new(4., 2.);
+        field_input.style_mut().min_size = Vec2::new(20., 24.);
+        let id = WidgetId::new_v4();
+        state.borrow_mut().view_ids.push(id);
         Self {
-            id: WidgetId::new_v4(),
+            id,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             kind,
             state,
@@ -118,23 +502,262 @@ impl View {
             scroll: 0.,
             pan: Vec2::ZERO,
             zoom: 1.,
+            fitted: std::cell::Cell::new(None),
             drag: None,
+            gesture: None,
+            gesture_geometry: None,
+            release_pointer_pending: false,
+            field_input,
+            field: None,
+            field_error: None,
         }
     }
     fn rebind(&mut self, state: Rc<RefCell<State>>) {
         if Rc::ptr_eq(&self.state, &state) {
             return;
         }
-        self.state.borrow_mut().actions.clear();
-        state.borrow_mut().actions.clear();
+        {
+            let mut old = self.state.borrow_mut();
+            old.actions.clear();
+            old.edits.clear();
+            old.view_ids.retain(|id| *id != self.id);
+        }
+        {
+            let mut new = state.borrow_mut();
+            new.actions.clear();
+            new.edits.clear();
+            if !new.view_ids.contains(&self.id) {
+                new.view_ids.push(self.id);
+            }
+        }
         self.state = state;
         self.scroll = 0.;
         self.drag = None;
+        self.gesture = None;
+        self.cancel_field();
         self.dirty = true;
     }
+    fn editable(&self, context: BlueprintEditContext) -> bool {
+        let s = self.state.borrow();
+        s.context == Some(context) && !s.read_only && !s.busy
+    }
+    fn cancel_field(&mut self) {
+        self.field = None;
+        self.field_input
+            .update_interaction(eui::EventState::default());
+        self.field_input.set_enabled(false);
+        self.field_input.set_text("");
+        self.field_input.layout(self.bounds.min, Vec2::ZERO);
+        self.dirty = true;
+    }
+    fn gesture_valid(&self) -> bool {
+        let Some(gesture) = &self.gesture else {
+            return false;
+        };
+        if !self.editable(gesture.context()) {
+            return false;
+        }
+        let state = self.state.borrow();
+        self.gesture_geometry
+            .is_some_and(|frozen| state.geometry.is_some_and(|current| current == frozen))
+    }
+    fn gesture_at_presented_bounds(&self) -> bool {
+        self.gesture_valid()
+            && self
+                .gesture_geometry
+                .is_some_and(|geometry| geometry.bounds == self.bounds)
+    }
+    fn cancel_stale(&mut self) {
+        if self.gesture.is_some() && !self.gesture_valid() {
+            self.gesture = None;
+            self.dirty = true;
+        }
+        if self.field.is_some_and(|f| {
+            !self.editable(f.context) || self.state.borrow().selected != Some(f.node)
+        }) {
+            self.cancel_field();
+        }
+    }
+    fn arrange_field(&mut self) {
+        let field = self.field;
+        let row = field.and_then(|field| {
+            let s = self.state.borrow();
+            fields(s.document.as_ref()?.node(field.node)?)
+                .iter()
+                .position(|(key, _, _)| *key == field.field)
+        });
+        if let Some(row) = row {
+            self.field_input.layout(
+                self.bounds.min + Vec2::new(92., 76. + row as f32 * 32. - self.scroll),
+                Vec2::new((self.bounds.width() - 104.).max(0.), 26.),
+            );
+        } else {
+            self.field_input.layout(self.bounds.min, Vec2::ZERO);
+        }
+    }
+    fn begin_field(&mut self, row: usize, ctx: &mut EventContext<'_>) {
+        let data = {
+            let s = self.state.borrow();
+            s.context
+                .filter(|_| !s.read_only && !s.busy)
+                .and_then(|context| {
+                    let node = s.selected?;
+                    let (field, _, value) =
+                        fields(s.document.as_ref()?.node(node)?).get(row)?.clone();
+                    Some((
+                        FieldLease {
+                            context,
+                            node,
+                            field,
+                        },
+                        value,
+                    ))
+                })
+        };
+        if let Some((lease, value)) = data {
+            self.cancel_field();
+            self.field = Some(lease);
+            self.field_error = None;
+            self.field_input.set_text(value);
+            self.field_input.select_all();
+            self.field_input.set_enabled(true);
+            self.arrange_field();
+            ctx.request_layout();
+            ctx.request_focus_for(self.field_input.id());
+        }
+    }
+    fn commit_field(&mut self) {
+        let Some(field) = self.field else {
+            return;
+        };
+        if !self.editable(field.context) {
+            self.cancel_field();
+            return;
+        }
+        let result = {
+            let s = self.state.borrow();
+            s.document
+                .as_ref()
+                .and_then(|d| d.node(field.node))
+                .ok_or_else(|| "节点已变化".to_owned())
+                .and_then(|node| parse_field(node, field.field, self.field_input.text()))
+        };
+        match result {
+            Ok(kind) => {
+                self.state.borrow_mut().edits.push(BlueprintEditAction {
+                    context: field.context,
+                    kind,
+                });
+                self.cancel_field();
+                self.field_error = None;
+            }
+            Err(error) => {
+                self.field_error = Some(error);
+                self.dirty = true;
+            }
+        }
+    }
+    fn publish_geometry(&self) {
+        if !matches!(self.kind, Kind::Canvas) {
+            return;
+        }
+        let data = {
+            let s = self.state.borrow();
+            s.context.zip(s.document.clone())
+        };
+        let Some((context, document)) = data else {
+            return;
+        };
+        // Only the final paint commits an auto-fit basis. Provisional measurement
+        // rectangles never replace the previously presented camera or geometry lease.
+        if self
+            .fitted
+            .get()
+            .is_none_or(|(_, _, size)| size != self.bounds.size())
+        {
+            let (origin, scale) = self.transform(&document);
+            self.fitted.set(Some((
+                (origin - self.bounds.min - self.pan) / self.zoom,
+                scale / self.zoom,
+                self.bounds.size(),
+            )));
+        }
+        let (origin, scale) = self.transform(&document);
+        let mut s = self.state.borrow_mut();
+        let same = s.geometry.is_some_and(|g| {
+            g.widget == self.id
+                && g.bounds == self.bounds
+                && g.origin == origin
+                && g.scale == scale
+                && g.context == context
+        });
+        if !same {
+            s.geometry_lease = s.geometry_lease.wrapping_add(1);
+            s.geometry = Some(CanvasGeometry {
+                widget: self.id,
+                bounds: self.bounds,
+                origin,
+                scale,
+                context,
+                lease: s.geometry_lease,
+            });
+        }
+    }
+    fn node_position(&self, node: &BlueprintNode) -> Vec2 {
+        if let Some(Gesture::Node {
+            context,
+            node: id,
+            position,
+            ..
+        }) = &self.gesture
+        {
+            if *id == node.id && self.editable(*context) && self.gesture_at_presented_bounds() {
+                return *position;
+            }
+        }
+        node.position
+    }
+    fn pin_position(&self, node: &BlueprintNode, pin: usize, origin: Vec2, scale: f32) -> Vec2 {
+        origin
+            + (self.node_position(node)
+                + Vec2::new(
+                    if node
+                        .pin(pin)
+                        .is_some_and(|p| p.direction == PinDirection::Output)
+                    {
+                        node.size.x
+                    } else {
+                        0.
+                    },
+                    48. + pin as f32 * 22.,
+                ))
+                * scale
+    }
+    fn hit_pin(
+        &self,
+        document: &BlueprintEditor,
+        point: Vec2,
+        origin: Vec2,
+        scale: f32,
+    ) -> Option<(NodeId, usize)> {
+        if !contains(self.bounds, point) {
+            return None;
+        }
+        document.nodes.iter().rev().find_map(|node| {
+            (0..node.pin_count())
+                .find(|pin| {
+                    (self.pin_position(node, *pin, origin, scale) - point).length_squared()
+                        <= 9_f32.powi(2)
+                })
+                .map(|pin| (node.id, pin))
+        })
+    }
     fn zoom_at(&mut self, point: Vec2, delta: f32, d: &BlueprintEditor) {
+        self.zoom_by(point, (delta * 0.002).exp(), d);
+    }
+    fn zoom_by(&mut self, point: Vec2, factor: f32, d: &BlueprintEditor) {
         let (old_origin, old_scale) = self.transform(d);
-        self.zoom = (self.zoom * (delta * 0.002).exp()).clamp(0.1, 8.);
+        self.zoom = (self.zoom * factor).clamp(0.1, 8.);
         let (new_origin, new_scale) = self.transform(d);
         self.pan += point - new_origin - (point - old_origin) * (new_scale / old_scale);
         self.dirty = true;
@@ -174,30 +797,59 @@ impl View {
         icons
     }
     fn transform(&self, d: &BlueprintEditor) -> (Vec2, f32) {
-        let mut min = Vec2::new(f32::INFINITY, f32::INFINITY);
-        let mut max = Vec2::new(f32::NEG_INFINITY, f32::NEG_INFINITY);
-        for n in &d.nodes {
-            min.x = min.x.min(n.position.x);
-            min.y = min.y.min(n.position.y);
-            max.x = max.x.max(n.position.x + n.size.x);
-            max.y = max.y.max(n.position.y + n.size.y);
+        if let Some(
+            Gesture::Node {
+                context,
+                origin,
+                scale,
+                ..
+            }
+            | Gesture::Wire {
+                context,
+                origin,
+                scale,
+                ..
+            },
+        ) = &self.gesture
+        {
+            if self.editable(*context) && self.gesture_at_presented_bounds() {
+                return (*origin, *scale);
+            }
         }
-        if d.nodes.is_empty() {
-            return (self.bounds.min + self.pan, self.zoom);
+        let size = self.bounds.size();
+        if let Some((origin, scale, fitted_size)) = self.fitted.get() {
+            if size == fitted_size {
+                return (
+                    self.bounds.min + origin * self.zoom + self.pan,
+                    scale * self.zoom,
+                );
+            }
         }
-        let size = self.bounds.max - self.bounds.min;
-        let scale = ((size.x - 64.) / (max.x - min.x).max(1.))
-            .min((size.y - 100.) / (max.y - min.y).max(1.))
-            .clamp(0.05, 1.);
+        let (origin, scale) = if d.nodes.is_empty() {
+            (Vec2::ZERO, 1.)
+        } else {
+            let mut min = Vec2::new(f32::INFINITY, f32::INFINITY);
+            let mut max = Vec2::new(f32::NEG_INFINITY, f32::NEG_INFINITY);
+            for n in &d.nodes {
+                min.x = min.x.min(n.position.x);
+                min.y = min.y.min(n.position.y);
+                max.x = max.x.max(n.position.x + n.size.x);
+                max.y = max.y.max(n.position.y + n.size.y);
+            }
+            let scale = ((size.x - 64.) / (max.x - min.x).max(1.))
+                .min((size.y - 100.) / (max.y - min.y).max(1.))
+                .clamp(0.05, 1.);
+            (Vec2::new(32., 64.) - min * scale, scale)
+        };
         (
-            self.bounds.min + Vec2::new(32., 64.) - min * scale * self.zoom + self.pan,
+            self.bounds.min + origin * self.zoom + self.pan,
             scale * self.zoom,
         )
     }
     fn node_rect(&self, n: &BlueprintNode, origin: Vec2, scale: f32) -> Rect {
         Rect::from_min_max(
-            origin + n.position * scale,
-            origin + (n.position + n.size) * scale,
+            origin + self.node_position(n) * scale,
+            origin + (self.node_position(n) + n.size) * scale,
         )
     }
 }
@@ -253,6 +905,7 @@ impl Widget for View {
             self.bounds = rect;
             self.dirty = true;
         }
+        self.arrange_field();
     }
     fn is_dirty(&self) -> bool {
         self.dirty || self.painted != self.state.borrow().epoch
@@ -281,7 +934,10 @@ impl Widget for View {
                 }
                 .into(),
             ),
-            read_only: true,
+            read_only: {
+                let s = self.state.borrow();
+                s.read_only || s.busy || s.context.is_none()
+            },
             ..Default::default()
         }
     }
@@ -291,6 +947,7 @@ impl Widget for View {
         }
     }
     fn render(&self, r: &mut Renderer) {
+        self.publish_geometry();
         let s = self.state.borrow();
         r.push_clip(self.bounds);
         r.draw_rect(self.bounds, Some(Color32::from_rgb(24, 27, 33)), None);
@@ -341,22 +998,35 @@ impl Widget for View {
                 }
                 Kind::Inspector => {
                     if let Some(n) = s.selected.and_then(|id| d.node(id)) {
-                        for (i, line) in [
-                            n.title.clone(),
-                            format!("分类  {}", n.template.category().label()),
-                            format!("状态  {}", if n.enabled { "启用" } else { "禁用" }),
-                            format!("引脚  {}", n.pin_count()),
-                            format!("值  {}", n.property.display_value()),
-                        ]
-                        .iter()
-                        .enumerate()
-                        {
-                            text(
-                                r,
-                                p + Vec2::new(if i == 0 { 38. } else { 16. }, 48. + i as f32 * 32.),
-                                line,
-                                13.,
-                            );
+                        text(r, p + Vec2::new(38., 48.), &n.title, 13.);
+                        for (row, (field, label, value)) in fields(n).iter().enumerate() {
+                            let y = 76. + row as f32 * 32. - self.scroll;
+                            if y < 72. || p.y + y + 26. > self.bounds.max.y {
+                                continue;
+                            }
+                            text(r, p + Vec2::new(12., y + 6.), label, 12.);
+                            if self.field.is_some_and(|f| {
+                                f.node == n.id && f.field == *field && s.context == Some(f.context)
+                            }) {
+                                r.render_widget(&self.field_input);
+                            } else {
+                                let rect = Rect::from_min_max(
+                                    p + Vec2::new(92., y),
+                                    Vec2::new(self.bounds.max.x - 12., p.y + y + 26.),
+                                );
+                                r.draw_rounded_rect(
+                                    rect,
+                                    3.,
+                                    Some(Color32::from_rgb(35, 41, 51)),
+                                    Some(stroke(Color32::from_rgb(60, 70, 86), 1.)),
+                                );
+                                r.push_clip(rect);
+                                text(r, rect.min + Vec2::new(4., 6.), value, 12.);
+                                r.pop_clip();
+                            }
+                        }
+                        if let Some(error) = &self.field_error {
+                            text(r, Vec2::new(p.x + 12., self.bounds.max.y - 22.), error, 11.);
                         }
                     } else {
                         text(r, p + Vec2::new(16., 50.), "选择节点查看属性", 13.);
@@ -365,18 +1035,7 @@ impl Widget for View {
                 Kind::Canvas => {
                     let (origin, scale) = self.transform(d);
                     let pin_position = |n: &BlueprintNode, index: usize| {
-                        let pin = n.pin(index);
-                        origin
-                            + (n.position
-                                + Vec2::new(
-                                    if pin.is_some_and(|p| p.direction == PinDirection::Output) {
-                                        n.size.x
-                                    } else {
-                                        0.
-                                    },
-                                    48. + index as f32 * 22.,
-                                ))
-                                * scale
+                        self.pin_position(n, index, origin, scale)
                     };
                     for c in &d.connections {
                         if let (Some(a), Some(b)) = (d.node(c.from_node), d.node(c.to_node)) {
@@ -399,6 +1058,27 @@ impl Widget for View {
                                 &points,
                                 stroke(Color32::from_rgb(129, 170, 222), 2.),
                             );
+                        }
+                    }
+                    if let Some(Gesture::Wire {
+                        context,
+                        node,
+                        pin,
+                        pointer,
+                        ..
+                    }) = &self.gesture
+                    {
+                        if s.context == Some(*context)
+                            && !s.read_only
+                            && !s.busy
+                            && self.gesture_at_presented_bounds()
+                        {
+                            if let Some(node) = d.node(*node) {
+                                r.draw_polyline_aa(
+                                    &[pin_position(node, *pin), *pointer],
+                                    stroke(Color32::from_rgb(110, 190, 255), 2.),
+                                );
+                            }
                         }
                     }
                     for n in &d.nodes {
@@ -460,127 +1140,407 @@ impl Widget for View {
         r.pop_clip();
     }
     fn is_focusable(&self) -> bool {
-        !matches!(self.kind, Kind::Inspector)
+        true
+    }
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        if matches!(self.kind, Kind::Inspector) && self.field.is_some() {
+            visitor(&self.field_input);
+        }
+    }
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        if matches!(self.kind, Kind::Inspector) && self.field.is_some() {
+            visitor(&mut self.field_input);
+        }
+    }
+    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        if matches!(self.kind, Kind::Inspector) {
+            visitor(&self.field_input);
+        }
+    }
+    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        if matches!(self.kind, Kind::Inspector) {
+            visitor(&mut self.field_input);
+        }
     }
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
-        if ctx.phase() != UiEventPhase::Target {
+        if ctx.current_target() != self.id {
             return;
         }
-        if matches!(self.kind, Kind::Canvas) {
-            if let UiEventKind::Wheel(wheel) = &event.kind {
-                let document = self.state.borrow().document.clone();
-                if let Some(d) = document {
-                    self.zoom_at(wheel.position, wheel.delta.y, &d);
-                    ctx.request_paint();
-                    ctx.stop_propagation();
-                }
+        if self.release_pointer_pending {
+            self.release_pointer_pending = false;
+            ctx.release_pointer();
+        }
+        let was_gesture = self.gesture.is_some();
+        self.cancel_stale();
+        if self.gesture.is_some() && !self.gesture_at_presented_bounds() {
+            self.gesture = None;
+            self.dirty = true;
+        }
+        if was_gesture && self.gesture.is_none() {
+            ctx.release_pointer();
+            ctx.request_paint();
+        }
+        if ctx.target() == self.field_input.id() {
+            if ctx.phase() == UiEventPhase::Bubble
+                && matches!(&event.kind, UiEventKind::Focus(f) if f.kind == eui::UiFocusEventKind::Out)
+            {
+                self.cancel_field();
+                ctx.request_layout();
                 return;
             }
-            if let UiEventKind::Pointer(pointer) = &event.kind {
-                match pointer.kind {
-                    PointerEventKind::Move if self.drag.is_some() => {
-                        let previous = self.drag.replace(pointer.position).unwrap();
-                        self.pan += pointer.position - previous;
-                        self.dirty = true;
-                        ctx.request_paint();
-                        ctx.stop_propagation();
-                        return;
-                    }
-                    PointerEventKind::Up | PointerEventKind::Cancel => {
-                        if self.drag.take().is_some() {
-                            ctx.release_pointer();
-                            ctx.stop_propagation();
-                        }
-                        return;
-                    }
-                    _ => {}
-                }
+            if ctx.phase() != UiEventPhase::Capture {
+                return;
             }
-        }
-        if matches!(self.kind, Kind::Hierarchy) {
-            if let UiEventKind::Wheel(wheel) = &event.kind {
-                let count = self
-                    .state
-                    .borrow()
-                    .document
-                    .as_ref()
-                    .map_or(0, |d| d.nodes.len());
-                self.scroll = (self.scroll - wheel.delta.y).clamp(
-                    0.,
-                    (count as f32 * 28. - self.bounds.height() + 44.).max(0.),
-                );
-                self.dirty = true;
-                ctx.request_paint();
+            if self.field.is_none() {
                 ctx.stop_propagation();
                 return;
             }
             if let UiEventKind::Key(key) = &event.kind {
-                let mut s = self.state.borrow_mut();
-                let Some(d) = &s.document else {
-                    return;
-                };
-                if d.nodes.is_empty() {
+                if key.key == eui::UiKey::Enter {
+                    self.commit_field();
+                    ctx.request_layout();
+                    ctx.stop_propagation();
                     return;
                 }
-                let current = d
+                if key.key == eui::UiKey::Escape {
+                    self.cancel_field();
+                    ctx.request_layout();
+                    ctx.request_focus();
+                    ctx.stop_propagation();
+                    return;
+                }
+            }
+            return;
+        }
+        if ctx.phase() != UiEventPhase::Target {
+            return;
+        }
+        if matches!(&event.kind, UiEventKind::Focus(f) if f.kind == eui::UiFocusEventKind::Out) {
+            self.gesture = None;
+            self.drag = None;
+            self.cancel_field();
+            ctx.release_pointer();
+            ctx.request_paint();
+            return;
+        }
+        let document = self.state.borrow().document.clone();
+        let Some(document) = document else {
+            return;
+        };
+        if let UiEventKind::Key(key) = &event.kind {
+            if key.key == eui::UiKey::Escape {
+                self.gesture = None;
+                self.drag = None;
+                self.cancel_field();
+                ctx.release_pointer();
+                ctx.request_layout();
+                ctx.stop_propagation();
+                return;
+            }
+            if matches!(self.kind, Kind::Canvas | Kind::Hierarchy)
+                && matches!(key.key, eui::UiKey::Delete | eui::UiKey::Backspace)
+            {
+                let mut s = self.state.borrow_mut();
+                if !s.read_only && !s.busy {
+                    if let (Some(context), Some(node)) = (s.context, s.selected) {
+                        s.edits.push(BlueprintEditAction {
+                            context,
+                            kind: BlueprintEditKind::Delete { node },
+                        });
+                    }
+                }
+                ctx.stop_propagation();
+                return;
+            }
+            if matches!(self.kind, Kind::Hierarchy) {
+                let mut s = self.state.borrow_mut();
+                let count = document.nodes.len();
+                if count == 0 {
+                    return;
+                }
+                let current = document
                     .nodes
                     .iter()
                     .position(|n| Some(n.id) == s.selected)
                     .unwrap_or(0);
                 let index = match key.key {
                     eui::UiKey::ArrowUp => current.saturating_sub(1),
-                    eui::UiKey::ArrowDown => (current + 1).min(d.nodes.len() - 1),
+                    eui::UiKey::ArrowDown => (current + 1).min(count - 1),
                     eui::UiKey::Home => 0,
-                    eui::UiKey::End => d.nodes.len() - 1,
+                    eui::UiKey::End => count - 1,
                     _ => return,
                 };
-                let selected = Some(d.nodes[index].id);
-                s.selected = selected;
+                s.selected = Some(document.nodes[index].id);
+                let selected = s.selected;
                 s.actions.push(selected);
                 s.epoch = s.epoch.wrapping_add(1);
-                let y = index as f32 * 28.;
-                if y < self.scroll {
-                    self.scroll = y;
-                } else if y > self.scroll + self.bounds.height() - 72. {
-                    self.scroll = (y - self.bounds.height() + 72.).max(0.);
-                }
+                self.scroll = (index as f32 * 28. - (self.bounds.height() - 72.).max(0.)).max(0.);
                 ctx.request_paint();
                 ctx.stop_propagation();
                 return;
             }
+            if matches!(self.kind, Kind::Inspector) && key.key == eui::UiKey::Enter {
+                self.begin_field(0, ctx);
+                ctx.stop_propagation();
+                return;
+            }
+        }
+        if let UiEventKind::Wheel(wheel) = &event.kind {
+            if matches!(self.kind, Kind::Canvas) && self.state.borrow().suppress_wheel {
+                ctx.stop_propagation();
+                return;
+            }
+            if matches!(self.kind, Kind::Canvas) {
+                self.gesture = None;
+                self.drag = None;
+                ctx.release_pointer();
+                self.zoom_at(wheel.position, wheel.delta.y, &document);
+            } else {
+                let count = if matches!(self.kind, Kind::Inspector) {
+                    self.state
+                        .borrow()
+                        .selected
+                        .and_then(|id| document.node(id))
+                        .map_or(0, |n| fields(n).len())
+                } else {
+                    document.nodes.len()
+                };
+                let row = if matches!(self.kind, Kind::Inspector) {
+                    32.
+                } else {
+                    28.
+                };
+                self.scroll = (self.scroll - wheel.delta.y).clamp(
+                    0.,
+                    (count as f32 * row - self.bounds.height() + 110.).max(0.),
+                );
+                self.arrange_field();
+            }
+            self.dirty = true;
+            ctx.request_layout();
+            ctx.stop_propagation();
+            return;
         }
         let UiEventKind::Pointer(pointer) = &event.kind else {
             return;
         };
+        if matches!(self.kind, Kind::Inspector) {
+            if pointer.kind == PointerEventKind::Down
+                && pointer.button == eui::PointerButton::Primary
+            {
+                let y = pointer.position.y - self.bounds.min.y - 76. + self.scroll;
+                if y >= 0. && pointer.position.x >= self.bounds.min.x + 88. {
+                    self.begin_field((y / 32.) as usize, ctx);
+                    ctx.stop_propagation();
+                }
+            }
+            return;
+        }
+        if matches!(self.kind, Kind::Canvas) {
+            match pointer.kind {
+                PointerEventKind::Cancel => {
+                    self.gesture = None;
+                    self.drag = None;
+                    self.dirty = true;
+                    ctx.release_pointer();
+                    ctx.request_paint();
+                    ctx.stop_propagation();
+                    return;
+                }
+                PointerEventKind::Move => {
+                    if let Some(previous) = self.drag {
+                        self.drag = Some(pointer.position);
+                        self.pan += pointer.position - previous;
+                        self.dirty = true;
+                        ctx.request_paint();
+                        ctx.stop_propagation();
+                        return;
+                    }
+                    self.drag = None;
+                    if let Some(gesture) = &mut self.gesture {
+                        match gesture {
+                            Gesture::Node {
+                                start,
+                                position,
+                                pointer: down,
+                                scale,
+                                ..
+                            } => {
+                                if (pointer.position - *down).length_squared() >= 16. {
+                                    *position = *start + (pointer.position - *down) / *scale;
+                                }
+                            }
+                            Gesture::Wire { pointer: end, .. } => *end = pointer.position,
+                            Gesture::Disconnect { .. } => {}
+                        }
+                        self.dirty = true;
+                        ctx.request_paint();
+                        ctx.stop_propagation();
+                    }
+                    return;
+                }
+                PointerEventKind::Up => {
+                    if self.drag.take().is_some() {
+                        ctx.release_pointer();
+                        ctx.stop_propagation();
+                        return;
+                    }
+                    if let Some(gesture) = self.gesture.take() {
+                        let context = gesture.context();
+                        if self.editable(context) {
+                            let kind = match gesture {
+                                Gesture::Node {
+                                    node,
+                                    start,
+                                    pointer: down,
+                                    scale,
+                                    ..
+                                } => {
+                                    let position = start + (pointer.position - down) / scale;
+                                    ((pointer.position - down).length_squared() >= 16.
+                                        && position.x.is_finite()
+                                        && position.y.is_finite())
+                                    .then_some(BlueprintEditKind::Move { node, position })
+                                }
+                                Gesture::Wire {
+                                    node,
+                                    pin,
+                                    origin,
+                                    scale,
+                                    ..
+                                } => self
+                                    .hit_pin(&document, pointer.position, origin, scale)
+                                    .and_then(|(other, other_pin)| {
+                                        let first = document.node(node)?;
+                                        let second = document.node(other)?;
+                                        let a = first.pin(pin)?;
+                                        let b = second.pin(other_pin)?;
+                                        if node == other || a.direction == b.direction {
+                                            return None;
+                                        }
+                                        let (from, fp, to, tp) =
+                                            if a.direction == PinDirection::Output {
+                                                (first, pin, second, other_pin)
+                                            } else {
+                                                (second, other_pin, first, pin)
+                                            };
+                                        if !to.pin(tp)?.data_type.accepts(from.pin(fp)?.data_type) {
+                                            return None;
+                                        }
+                                        Some(BlueprintEditKind::Connect {
+                                            from_node: from.id,
+                                            from_pin: from.pin_id(fp)?,
+                                            to_node: to.id,
+                                            to_pin: to.pin_id(tp)?,
+                                        })
+                                    }),
+                                Gesture::Disconnect { node, pin, .. } => {
+                                    let (origin, scale) = self.transform(&document);
+                                    (self.hit_pin(&document, pointer.position, origin, scale)
+                                        == Some((node, pin)))
+                                    .then(|| {
+                                        document
+                                            .node(node)?
+                                            .pin_id(pin)
+                                            .map(|pin| BlueprintEditKind::Disconnect { node, pin })
+                                    })
+                                    .flatten()
+                                }
+                            };
+                            if let Some(kind) = kind {
+                                self.state
+                                    .borrow_mut()
+                                    .edits
+                                    .push(BlueprintEditAction { context, kind });
+                            }
+                        }
+                        self.dirty = true;
+                        ctx.release_pointer();
+                        ctx.request_paint();
+                        ctx.stop_propagation();
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
         if pointer.kind != PointerEventKind::Down {
             return;
         }
-        let mut s = self.state.borrow_mut();
-        let Some(d) = &s.document else {
+        if matches!(self.kind, Kind::Canvas) && pointer.button != eui::PointerButton::Primary {
+            self.drag = Some(pointer.position);
+            self.gesture = None;
+            ctx.capture_pointer();
+            ctx.request_focus();
+            ctx.stop_propagation();
             return;
-        };
+        }
+        if pointer.button != eui::PointerButton::Primary {
+            return;
+        }
         let selected = match self.kind {
             Kind::Canvas => {
-                let (origin, scale) = self.transform(d);
-                d.nodes
-                    .iter()
-                    .rev()
-                    .find(|n| contains(self.node_rect(n, origin, scale), pointer.position))
-                    .map(|n| n.id)
+                let (origin, scale) = self.transform(&document);
+                let hit_pin = self.hit_pin(&document, pointer.position, origin, scale);
+                let selected = hit_pin.map(|(node, _)| node).or_else(|| {
+                    document
+                        .nodes
+                        .iter()
+                        .rev()
+                        .find(|node| {
+                            contains(self.node_rect(node, origin, scale), pointer.position)
+                        })
+                        .map(|node| node.id)
+                });
+                let context = {
+                    let s = self.state.borrow();
+                    s.context.filter(|_| !s.read_only && !s.busy)
+                };
+                if let Some(context) = context {
+                    if let Some((node, pin)) = hit_pin {
+                        self.gesture = Some(if pointer.modifiers.alt {
+                            Gesture::Disconnect { context, node, pin }
+                        } else {
+                            Gesture::Wire {
+                                context,
+                                node,
+                                pin,
+                                pointer: pointer.position,
+                                origin,
+                                scale,
+                            }
+                        });
+                    } else if let Some(node) = selected.and_then(|id| document.node(id)) {
+                        self.gesture = Some(Gesture::Node {
+                            context,
+                            node: node.id,
+                            start: node.position,
+                            position: node.position,
+                            pointer: pointer.position,
+                            origin,
+                            scale,
+                        });
+                    }
+                }
+                if self.gesture.is_some() {
+                    self.gesture_geometry = self.state.borrow().geometry;
+                    ctx.capture_pointer();
+                } else if selected.is_none() {
+                    self.drag = Some(pointer.position);
+                    ctx.capture_pointer();
+                }
+                selected
             }
             Kind::Hierarchy => {
                 let y = pointer.position.y - self.bounds.min.y - 39. + self.scroll;
                 if y < 0. {
                     return;
                 }
-                d.nodes.get((y / 28.) as usize).map(|n| n.id)
+                document.nodes.get((y / 28.) as usize).map(|n| n.id)
             }
             Kind::Inspector => return,
         };
-        if matches!(self.kind, Kind::Canvas) && selected.is_none() {
-            self.drag = Some(pointer.position);
-            ctx.capture_pointer();
-        }
+        let mut s = self.state.borrow_mut();
         s.selected = selected;
         s.actions.push(selected);
         s.epoch = s.epoch.wrapping_add(1);
@@ -593,6 +1553,436 @@ impl Widget for View {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn edit_context() -> BlueprintEditContext {
+        use cell_id::IdGeneratorExt;
+        BlueprintEditContext {
+            project: cell_id::SystemIdGenerator.generate(),
+            asset: cell_id::SystemIdGenerator.generate(),
+            project_revision: cell_project::ProjectRevision::new(1),
+            document_revision: 1,
+        }
+    }
+    fn editable_fixture(
+        kind: Kind,
+    ) -> (
+        BlueprintViews,
+        eui::UiScene,
+        Arc<BlueprintEditor>,
+        NodeId,
+        NodeId,
+    ) {
+        let mut graph = BlueprintEditor::new();
+        let first = graph.add_node(editor::NodeTemplate::Float, Vec2::new(40., 40.));
+        let second = graph.add_node(editor::NodeTemplate::Add, Vec2::new(400., 80.));
+        let graph = Arc::new(graph);
+        let views = BlueprintViews::new();
+        views.sync(Some(graph.clone()), Some(first), "test".into());
+        views.set_edit_context(Some(edit_context()), false, false);
+        let mut scene = eui::UiScene::new(View::new(kind, views.state.clone()));
+        scene.update(Vec2::new(800., 600.), Default::default());
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .publish_geometry();
+        (views, scene, graph, first, second)
+    }
+    fn pointer_event(scene: &mut eui::UiScene, position: Vec2, kind: PointerEventKind, alt: bool) {
+        scene.update_with_event(
+            Vec2::new(800., 600.),
+            eui::UiInput::default(),
+            UiEventKind::Pointer(eui::PointerEvent {
+                kind,
+                button: eui::PointerButton::Primary,
+                position,
+                pressed: !matches!(kind, PointerEventKind::Up | PointerEventKind::Cancel),
+                modifiers: input::UiModifiers {
+                    alt,
+                    ..Default::default()
+                },
+            }),
+        );
+    }
+    fn key_event(scene: &mut eui::UiScene, key: eui::UiKey) {
+        scene.update_with_event(
+            Vec2::new(800., 600.),
+            Default::default(),
+            UiEventKind::Key(eui::UiKeyEvent {
+                key,
+                repeat_count: 1,
+                modifiers: Default::default(),
+            }),
+        );
+    }
+    #[test]
+    fn node_drag_emits_only_at_release_and_cancel_restores_snapshot() {
+        let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+        let geometry = views.canvas_geometry().unwrap();
+        let start = geometry.origin
+            + (graph.node(first).unwrap().position + Vec2::new(30., 14.)) * geometry.scale;
+        pointer_event(&mut scene, start, PointerEventKind::Down, false);
+        pointer_event(
+            &mut scene,
+            start + Vec2::new(42., 16.),
+            PointerEventKind::Move,
+            false,
+        );
+        assert!(views.take_edit_actions().is_empty());
+        assert_eq!(graph.node(first).unwrap().position, Vec2::new(40., 40.));
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        assert_ne!(
+            view.node_position(graph.node(first).unwrap()),
+            graph.node(first).unwrap().position
+        );
+        pointer_event(
+            &mut scene,
+            start + Vec2::new(42., 16.),
+            PointerEventKind::Up,
+            false,
+        );
+        let actions = views.take_edit_actions();
+        assert_eq!(actions.len(), 1);
+        assert!(
+            matches!(actions[0].kind, BlueprintEditKind::Move { node, position } if node == first && (position - (Vec2::new(40.,40.) + Vec2::new(42.,16.) / geometry.scale)).length() < 0.01)
+        );
+        pointer_event(&mut scene, start, PointerEventKind::Down, false);
+        pointer_event(
+            &mut scene,
+            start + Vec2::new(90., 0.),
+            PointerEventKind::Move,
+            false,
+        );
+        key_event(&mut scene, eui::UiKey::Escape);
+        pointer_event(
+            &mut scene,
+            start + Vec2::new(90., 0.),
+            PointerEventKind::Up,
+            false,
+        );
+        assert!(views.take_edit_actions().is_empty());
+        assert_eq!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .node_position(graph.node(first).unwrap()),
+            Vec2::new(40., 40.)
+        );
+    }
+    #[test]
+    fn committed_positions_keep_the_drop_transform_and_zero_bounds_are_not_targets() {
+        let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+        let before = views.canvas_geometry().unwrap();
+        let mut committed = graph.as_ref().clone();
+        committed.move_node(first, Vec2::new(-900., 1200.));
+        views.sync(Some(Arc::new(committed)), Some(first), "committed".into());
+        let mut context = before.context;
+        context.document_revision += 1;
+        views.set_edit_context(Some(context), false, false);
+        views.invalidate_changed_views(&mut scene);
+        scene.update(Vec2::new(800., 600.), Default::default());
+        eui::UiRuntime::new(scene).render(Vec2::new(800., 600.));
+        let after = views.canvas_geometry().unwrap();
+        assert_eq!((after.origin, after.scale), (before.origin, before.scale));
+        assert_ne!(after.context, before.context);
+        let point = after.origin + Vec2::new(100., 100.) * after.scale;
+        assert_eq!(
+            views.canvas_hit(point).unwrap().screen_to_document(point),
+            Some(Vec2::new(100., 100.))
+        );
+        let zero = CanvasGeometry {
+            bounds: Rect::from_min_max(point, point),
+            ..after
+        };
+        assert!(zero.screen_to_document(point).is_none());
+    }
+    #[test]
+    fn deletion_is_an_intent_and_inspector_old_revision_cannot_submit() {
+        let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+        let geometry = views.canvas_geometry().unwrap();
+        let p = geometry.origin
+            + (graph.node(first).unwrap().position + Vec2::new(30., 14.)) * geometry.scale;
+        pointer_event(&mut scene, p, PointerEventKind::Down, false);
+        pointer_event(&mut scene, p, PointerEventKind::Up, false);
+        key_event(&mut scene, eui::UiKey::Delete);
+        let edits = views.take_edit_actions();
+        assert_eq!(edits.len(), 1);
+        assert!(matches!(edits[0].kind,BlueprintEditKind::Delete { node } if node==first));
+        assert!(graph.node(first).is_some());
+        let (views, mut scene, _, _, _) = editable_fixture(Kind::Inspector);
+        pointer_event(
+            &mut scene,
+            Vec2::new(120., 86.),
+            PointerEventKind::Down,
+            false,
+        );
+        let mut context = views.state.borrow().context.unwrap();
+        context.document_revision += 1;
+        views.set_edit_context(Some(context), false, false);
+        key_event(&mut scene, eui::UiKey::Enter);
+        assert!(views.take_edit_actions().is_empty());
+    }
+    #[test]
+    fn provisional_layout_preserves_lease_and_drag_but_presented_resize_cancels() {
+        let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+        let original = views.canvas_geometry().unwrap();
+        let point = original.origin
+            + (graph.node(first).unwrap().position + Vec2::new(30., 14.)) * original.scale;
+        pointer_event(&mut scene, point, PointerEventKind::Down, false);
+        scene.with_widget_mut(original.widget, |widget| {
+            let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+            view.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::ZERO));
+            let _measurement_transform = view.transform(&graph);
+            assert_eq!(views.canvas_geometry(), Some(original));
+            assert!(view.gesture.is_some());
+            view.arrange_in_slot(original.bounds);
+            view.publish_geometry(); // Same call used at the start of the final paint.
+        });
+        assert_eq!(views.canvas_geometry(), Some(original));
+        pointer_event(
+            &mut scene,
+            point + Vec2::new(30., 20.),
+            PointerEventKind::Move,
+            false,
+        );
+        assert!(views.take_edit_actions().is_empty());
+        pointer_event(
+            &mut scene,
+            point + Vec2::new(30., 20.),
+            PointerEventKind::Up,
+            false,
+        );
+        assert!(
+            matches!(views.take_edit_actions().as_slice(), [BlueprintEditAction { kind: BlueprintEditKind::Move { node, .. }, .. }] if *node==first)
+        );
+        pointer_event(&mut scene, point, PointerEventKind::Down, false);
+        scene.with_widget_mut(original.widget, |widget| {
+            let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+            view.arrange_in_slot(Rect::from_min_max(
+                original.bounds.min,
+                original.bounds.max - Vec2::new(90., 0.),
+            ));
+            view.publish_geometry();
+        });
+        assert_ne!(views.canvas_geometry().unwrap().lease, original.lease);
+        pointer_event(
+            &mut scene,
+            point + Vec2::new(30., 20.),
+            PointerEventKind::Up,
+            false,
+        );
+        assert!(views.take_edit_actions().is_empty());
+        assert!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .gesture
+                .is_none()
+        );
+    }
+    #[test]
+    fn semantic_navigation_anchors_zoom_preserves_document_and_suppresses_duplicate_wheel() {
+        let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+        let geometry = views.canvas_geometry().unwrap();
+        let point = geometry.origin
+            + (graph.node(first).unwrap().position + Vec2::new(30., 14.)) * geometry.scale;
+        let anchor = geometry.screen_to_document(point).unwrap();
+        pointer_event(&mut scene, point, PointerEventKind::Down, false);
+        assert!(views.navigate_canvas(&mut scene, point, Vec2::ZERO, 1.25, true));
+        let transform = |scene: &eui::UiScene| {
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .transform(&graph)
+        };
+        let (origin, scale) = transform(&scene);
+        assert!((origin + anchor * scale - point).length() < 0.001);
+        assert!((scale / geometry.scale - 1.25).abs() < 0.001);
+        scene.update_with_event(
+            Vec2::new(800., 600.),
+            Default::default(),
+            UiEventKind::Wheel(eui::UiWheelEvent {
+                position: point,
+                delta: Vec2::new(0., 120.),
+            }),
+        );
+        assert_eq!(transform(&scene), (origin, scale));
+        pointer_event(
+            &mut scene,
+            point + Vec2::new(80., 0.),
+            PointerEventKind::Up,
+            false,
+        );
+        assert!(views.take_edit_actions().is_empty());
+        assert_eq!(graph.node(first).unwrap().position, Vec2::new(40., 40.));
+        views.begin_navigation_frame();
+        scene.update_with_event(
+            Vec2::new(800., 600.),
+            Default::default(),
+            UiEventKind::Wheel(eui::UiWheelEvent {
+                position: point,
+                delta: Vec2::new(0., 120.),
+            }),
+        );
+        assert!(
+            transform(&scene).1 > scale,
+            "standalone EUI wheel fallback remains available next frame"
+        );
+    }
+    #[test]
+    fn semantic_pan_is_transient_and_navigation_rejects_nonvisible_canvas() {
+        let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+        let geometry = views.canvas_geometry().unwrap();
+        let point = geometry.bounds.min + Vec2::new(200., 200.);
+        let pan = Vec2::new(18., -24.);
+        assert!(views.navigate_canvas(&mut scene, point, pan, 1., true));
+        let (origin, scale) = scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .transform(&graph);
+        assert_eq!(origin, geometry.origin + pan);
+        assert_eq!(scale, geometry.scale);
+        assert!(views.take_edit_actions().is_empty());
+        assert_eq!(graph.node(first).unwrap().position, Vec2::new(40., 40.));
+        assert!(views.state.borrow().suppress_wheel);
+        let mut context = geometry.context;
+        context.project_revision = cell_project::ProjectRevision::new(2);
+        views.set_edit_context(Some(context), false, false);
+        assert!(!views.state.borrow().suppress_wheel);
+        scene.with_widget_mut(geometry.widget, |widget| {
+            widget.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::ZERO))
+        });
+        assert!(!views.navigate_canvas(&mut scene, point, pan, 1.2, true));
+        assert!(!views.navigate_canvas(&mut scene, point, pan, f32::NAN, true));
+    }
+    #[test]
+    fn stale_revision_and_readonly_cannot_commit_node_gestures() {
+        let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+        let geometry = views.canvas_geometry().unwrap();
+        let point = geometry.origin
+            + (graph.node(first).unwrap().position + Vec2::new(30., 14.)) * geometry.scale;
+        pointer_event(&mut scene, point, PointerEventKind::Down, false);
+        let mut context = geometry.context;
+        context.document_revision += 1;
+        views.set_edit_context(Some(context), false, false);
+        pointer_event(
+            &mut scene,
+            point + Vec2::new(40., 0.),
+            PointerEventKind::Up,
+            false,
+        );
+        assert!(views.take_edit_actions().is_empty());
+        views.set_edit_context(Some(context), true, false);
+        pointer_event(&mut scene, point, PointerEventKind::Down, false);
+        pointer_event(
+            &mut scene,
+            point + Vec2::new(40., 0.),
+            PointerEventKind::Up,
+            false,
+        );
+        key_event(&mut scene, eui::UiKey::Delete);
+        assert!(views.take_edit_actions().is_empty());
+    }
+    #[test]
+    fn pin_drag_and_alt_disconnect_emit_stable_pin_identities_on_release() {
+        let (views, mut scene, graph, first, second) = editable_fixture(Kind::Canvas);
+        let (a, b) = {
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            let (origin, scale) = view.transform(&graph);
+            (
+                view.pin_position(graph.node(first).unwrap(), 0, origin, scale),
+                view.pin_position(graph.node(second).unwrap(), 0, origin, scale),
+            )
+        };
+        pointer_event(&mut scene, a, PointerEventKind::Down, false);
+        pointer_event(&mut scene, b, PointerEventKind::Move, false);
+        assert!(views.take_edit_actions().is_empty());
+        pointer_event(&mut scene, b, PointerEventKind::Up, false);
+        let actions = views.take_edit_actions();
+        assert_eq!(actions.len(), 1);
+        assert!(
+            matches!(actions[0].kind, BlueprintEditKind::Connect { from_node,from_pin,to_node,to_pin } if from_node==first && to_node==second && from_pin==graph.node(first).unwrap().pin_id(0).unwrap() && to_pin==graph.node(second).unwrap().pin_id(0).unwrap())
+        );
+        assert!(graph.connections.is_empty());
+        pointer_event(&mut scene, a, PointerEventKind::Down, true);
+        assert!(views.take_edit_actions().is_empty());
+        pointer_event(&mut scene, a, PointerEventKind::Up, true);
+        assert!(
+            matches!(views.take_edit_actions()[0].kind, BlueprintEditKind::Disconnect { node,pin } if node==first && pin==graph.node(first).unwrap().pin_id(0).unwrap())
+        );
+    }
+    #[test]
+    fn inspector_uses_real_text_input_and_enter_emits_property_without_mutating_snapshot() {
+        let (views, mut scene, graph, first, _) = editable_fixture(Kind::Inspector);
+        pointer_event(
+            &mut scene,
+            Vec2::new(120., 86.),
+            PointerEventKind::Down,
+            false,
+        );
+        pointer_event(
+            &mut scene,
+            Vec2::new(120., 86.),
+            PointerEventKind::Up,
+            false,
+        );
+        let input_id = scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .field_input
+            .id();
+        assert_eq!(scene.focused_widget(), Some(input_id));
+        scene.update_with_event(
+            Vec2::new(800., 600.),
+            Default::default(),
+            UiEventKind::Text(eui::UiTextEvent {
+                text: "Renamed node".into(),
+            }),
+        );
+        assert!(views.take_edit_actions().is_empty());
+        key_event(&mut scene, eui::UiKey::Enter);
+        let actions = views.take_edit_actions();
+        assert_eq!(actions.len(), 1);
+        assert!(
+            matches!(&actions[0].kind, BlueprintEditKind::SetProperty { node,name,value:cell_semantics::SemanticValue::Text(value) } if *node==first && name=="blueprint.title" && value=="Renamed node")
+        );
+        assert_eq!(
+            graph.node(first).unwrap().title,
+            editor::NodeTemplate::Float.title()
+        );
+        pointer_event(
+            &mut scene,
+            Vec2::new(120., 86.),
+            PointerEventKind::Down,
+            false,
+        );
+        key_event(&mut scene, eui::UiKey::Escape);
+        assert!(views.take_edit_actions().is_empty());
+    }
+    #[test]
+    fn field_validation_rejects_nonfinite_numbers_and_maps_advanced_fields() {
+        let mut graph = BlueprintEditor::new();
+        let id = graph.add_node(editor::NodeTemplate::Float, Vec2::ZERO);
+        assert!(parse_field(graph.node(id).unwrap(), Field::Value, "NaN").is_err());
+        assert!(parse_field(graph.node(id).unwrap(), Field::X, "1e100").is_err());
+        let print = graph.add_node(editor::NodeTemplate::PrintString, Vec2::ZERO);
+        assert!(
+            matches!(parse_field(graph.node(print).unwrap(), Field::PrintColor, "Yellow").unwrap(), BlueprintEditKind::SetProperty { name, value:cell_semantics::SemanticValue::Text(value), .. } if name=="blueprint.text_color" && value=="yellow")
+        );
+        let format = graph.add_node(editor::NodeTemplate::FormatText, Vec2::ZERO);
+        assert!(parse_field(graph.node(format).unwrap(), Field::Arguments, "9").is_err());
+        assert!(parse_field(graph.node(format).unwrap(), Field::Arguments, "2").is_ok());
+    }
     #[test]
     fn replacing_document_discards_previous_document_selection_actions() {
         let views = BlueprintViews::new();

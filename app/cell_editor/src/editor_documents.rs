@@ -42,7 +42,11 @@ enum Surface {
         views: UiAuthorViews,
         revision: Option<u64>,
     },
-    Blueprint(BlueprintViews),
+    Blueprint {
+        views: BlueprintViews,
+        commands: Vec<(WidgetId, &'static str)>,
+        status: WidgetId,
+    },
 }
 pub struct EditorDocuments {
     /// The real editor grid; retained name avoids changing unrelated application IDs.
@@ -191,7 +195,38 @@ impl EditorDocuments {
                     }
                     EditorKind::Blueprint => {
                         let views = BlueprintViews::new();
-                        (views.canvas_widget(), Surface::Blueprint(views))
+                        let mut toolbar = eui::WrapBox::new();
+                        toolbar.set_spacing(Vec2::new(4., 4.));
+                        let mut commands = Vec::new();
+                        for (label, command, icon) in [
+                            ("保存", "blueprint-save", "cell/actions/save"),
+                            ("撤销", "blueprint-undo", "cell/actions/undo"),
+                            ("重做", "blueprint-redo", "cell/actions/redo"),
+                            ("执行", "blueprint-run", "cell/actions/play"),
+                            ("终止", "blueprint-stop", "cell/actions/stop"),
+                            ("适应视图", "blueprint-fit", "cell/editor/axis"),
+                        ] {
+                            let mut button = eui::Button::new(label)
+                                .with_icon_ref(eui::IconRef::from_static(icon));
+                            let style = button.style_mut();
+                            style.font_size = 11.;
+                            commands.push((button.id(), command));
+                            toolbar.push(button);
+                        }
+                        let status = eui::Label::new("未运行");
+                        let status_id = status.id();
+                        let mut dock = eui::DockPanel::new();
+                        dock.set_top(eui::DockItem::new(toolbar, eui::DockSize::Pixels(36.)));
+                        dock.set_bottom(eui::DockItem::new(status, eui::DockSize::Pixels(24.)));
+                        dock.set_center_widget(views.canvas_widget());
+                        (
+                            Box::new(dock),
+                            Surface::Blueprint {
+                                views,
+                                commands,
+                                status: status_id,
+                            },
+                        )
                     }
                     _ => return,
                 };
@@ -328,10 +363,20 @@ impl EditorDocuments {
                     }
                     views.invalidate_changed_views(ui.runtime_mut().scene_mut());
                 }
-                Surface::Blueprint(views) if Some(key) == active_key.as_ref() => {
+                Surface::Blueprint { views, .. } => {
+                    let active = Some(key) == active_key.as_ref();
+                    views.set_edit_context(
+                        if active {
+                            controller.blueprint_edit_context()
+                        } else {
+                            None
+                        },
+                        !writable || !active,
+                        busy,
+                    );
                     if let Some(snapshot) = controller
                         .blueprint_snapshot()
-                        .filter(|s| s.project == project && s.asset == record.asset)
+                        .filter(|s| active && s.project == project && s.asset == record.asset)
                     {
                         views.sync(
                             Some(snapshot.document.clone()),
@@ -339,9 +384,72 @@ impl EditorDocuments {
                             controller.blueprint_status(),
                         );
                     }
+                    views.invalidate_changed_views(ui.runtime_mut().scene_mut());
                 }
                 _ => {}
             }
+        }
+    }
+
+    pub fn sync_blueprint_toolbar(
+        &self,
+        ui: &mut DeclarativeUi,
+        controller: &ProjectController,
+        run: &crate::blueprint_runtime::BlueprintRunState,
+    ) {
+        for record in self.records.values() {
+            let Surface::Blueprint {
+                commands, status, ..
+            } = &record.surface
+            else {
+                continue;
+            };
+            let active = controller
+                .active_document()
+                .is_some_and(|(id, _)| id == record.asset);
+            let ready = active
+                && controller.blueprint_snapshot().is_some()
+                && !controller.has_pending_operation();
+            for &(id, command) in commands {
+                let enabled = match command {
+                    "blueprint-fit" => true,
+                    "blueprint-run" => ready && !run.is_running(),
+                    "blueprint-stop" => active && run.is_running(),
+                    "blueprint-save" => {
+                        ready
+                            && controller.can_modify_project()
+                            && controller.blueprint_snapshot().is_some_and(|s| s.dirty)
+                    }
+                    "blueprint-undo" => {
+                        ready && controller.can_modify_project() && controller.can_undo()
+                    }
+                    "blueprint-redo" => {
+                        ready && controller.can_modify_project() && controller.can_redo()
+                    }
+                    _ => false,
+                };
+                ui.runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut_preserving_structure(id, |w| {
+                        let button = w.as_any_mut().downcast_mut::<eui::Button>().unwrap();
+                        if button.is_enabled() != enabled {
+                            button.set_enabled(enabled);
+                        }
+                    });
+            }
+            let text = if active && !run.status().is_empty() {
+                run.status().to_owned()
+            } else {
+                "未运行".into()
+            };
+            ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(*status, |w| {
+                    w.as_any_mut()
+                        .downcast_mut::<eui::Label>()
+                        .unwrap()
+                        .set_text(text);
+                });
         }
     }
 
@@ -353,7 +461,7 @@ impl EditorDocuments {
     }
     pub fn active_blueprint_views(&self) -> Option<BlueprintViews> {
         match &self.records.get(self.active.as_ref()?)?.surface {
-            Surface::Blueprint(views) => Some(views.clone()),
+            Surface::Blueprint { views, .. } => Some(views.clone()),
             _ => None,
         }
     }
@@ -373,7 +481,7 @@ impl EditorDocuments {
         self.records
             .values()
             .find_map(|record| match &record.surface {
-                Surface::Scene { commands, .. } => commands
+                Surface::Scene { commands, .. } | Surface::Blueprint { commands, .. } => commands
                     .iter()
                     .find(|(id, _)| *id == action.source)
                     .map(|(_, command)| (record.asset, *command)),
@@ -464,16 +572,17 @@ impl EditorDocuments {
     pub fn reflow(&mut self, ui: &mut DeclarativeUi) -> bool {
         let mut changed = false;
         for key in self.visible_keys(ui) {
-            let Some(Record {
-                surface: Surface::Scene { ids, .. },
-                ..
-            }) = self.records.get(&key)
-            else {
+            let Some(record) = self.records.get(&key) else {
                 continue;
+            };
+            let dock_id = match &record.surface {
+                Surface::Scene { ids, .. } => ids.editor_dock,
+                Surface::Blueprint { .. } => record.root,
+                _ => continue,
             };
             ui.runtime_mut()
                 .scene_mut()
-                .with_widget_mut(ids.editor_dock, |widget| {
+                .with_widget_mut(dock_id, |widget| {
                     let dock = widget
                         .as_any_mut()
                         .downcast_mut::<eui::DockPanel>()

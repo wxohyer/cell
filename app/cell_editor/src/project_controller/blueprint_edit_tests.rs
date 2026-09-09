@@ -1,0 +1,496 @@
+use super::*;
+
+fn settle(controller: &mut ProjectController) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(result) = controller.poll_async() {
+            assert!(result.error_code.is_none(), "{}", result.status);
+        }
+        if !controller.has_pending_operation()
+            && (controller.active_document().is_none() || controller.blueprint_snapshot().is_some())
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "Blueprint task timed out: {}",
+            controller.blueprint_status()
+        );
+        std::thread::yield_now();
+    }
+}
+fn fixture() -> (tempfile::TempDir, ProjectController, AssetId) {
+    let temp = tempfile::tempdir().unwrap();
+    let mut controller = ProjectController::new();
+    let result = controller.create_project(ProjectSelection::NativePath(
+        temp.path()
+            .join("Blueprint.cell")
+            .to_string_lossy()
+            .into_owned(),
+    ));
+    assert!(result.error_code.is_none(), "{}", result.status);
+    settle(&mut controller);
+    let result = controller.create_asset(None, ProjectAssetTemplate::Blueprint);
+    assert!(result.error_code.is_none(), "{}", result.status);
+    settle(&mut controller);
+    let asset = controller
+        .document_catalog()
+        .unwrap()
+        .into_iter()
+        .find(|(_, _, kind)| *kind == EditorKind::Blueprint)
+        .unwrap()
+        .0;
+    controller.open_document(controller.current_project_id().unwrap(), asset);
+    settle(&mut controller);
+    (temp, controller, asset)
+}
+fn semantic(
+    controller: &mut ProjectController,
+    kind: &str,
+    path: String,
+    operation: &str,
+    args: Vec<(&str, SemanticValue)>,
+) {
+    let snapshot = controller.blueprint_snapshot().unwrap();
+    let command = ProjectCommand::ApplySemanticAction {
+        asset: snapshot.asset,
+        request: SemanticActionRequest {
+            request_id: cell_id::SystemIdGenerator.generate(),
+            target: blueprint_ref(snapshot.asset, kind, path),
+            operation: blueprint_name(operation),
+            arguments: args
+                .into_iter()
+                .map(|(key, value)| (blueprint_name(key), value))
+                .collect(),
+            expected_revision: Some(snapshot.document_revision),
+            dry_run: false,
+        },
+    };
+    let result = controller.execute_blueprint_command(command, operation);
+    assert!(result.error_code.is_none(), "{}", result.status);
+    settle(controller);
+}
+fn create(controller: &mut ProjectController, template: editor::NodeTemplate) -> NodeId {
+    let before: Vec<_> = controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document
+        .nodes
+        .iter()
+        .map(|n| n.id)
+        .collect();
+    semantic(
+        controller,
+        "blueprint.graph",
+        "graph/main".into(),
+        "blueprint.node_create",
+        vec![
+            (
+                "blueprint.node_kind",
+                SemanticValue::Text(
+                    editor::BlueprintNodeRegistry::new()
+                        .definition(template)
+                        .kind
+                        .to_string(),
+                ),
+            ),
+            ("blueprint.position_x", SemanticValue::Number(20.)),
+            ("blueprint.position_y", SemanticValue::Number(30.)),
+        ],
+    );
+    controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document
+        .nodes
+        .iter()
+        .find(|n| !before.contains(&n.id))
+        .unwrap()
+        .id
+}
+#[test]
+fn author_create_move_property_delete_and_shared_undo_redo() {
+    let (_temp, mut controller, _asset) = fixture();
+    let node = create(&mut controller, editor::NodeTemplate::Float);
+    semantic(
+        &mut controller,
+        "blueprint.node",
+        format!("graph/main/node/{node}"),
+        "blueprint.node_move",
+        vec![
+            ("blueprint.position_x", SemanticValue::Number(125.)),
+            ("blueprint.position_y", SemanticValue::Number(240.)),
+        ],
+    );
+    assert_eq!(
+        controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .node(node)
+            .unwrap()
+            .position,
+        math::Vec2::new(125., 240.)
+    );
+    semantic(
+        &mut controller,
+        "blueprint.node",
+        format!("graph/main/node/{node}"),
+        "blueprint.property_set",
+        vec![
+            (
+                "blueprint.property_name",
+                SemanticValue::Text("blueprint.value".into()),
+            ),
+            ("blueprint.property_value", SemanticValue::Number(42.)),
+        ],
+    );
+    assert_eq!(
+        controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .node(node)
+            .unwrap()
+            .property,
+        editor::NodeProperty::Float(42.)
+    );
+    semantic(
+        &mut controller,
+        "blueprint.node",
+        format!("graph/main/node/{node}"),
+        "blueprint.node_delete",
+        vec![],
+    );
+    assert!(
+        controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .node(node)
+            .is_none()
+    );
+    let result = controller.handle(PROJECT_BROWSER_SOURCE_ID, ProjectExplorerAction::Undo);
+    assert!(result.error_code.is_none());
+    settle(&mut controller);
+    assert!(
+        controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .node(node)
+            .is_some()
+    );
+    let result = controller.handle(PROJECT_BROWSER_SOURCE_ID, ProjectExplorerAction::Redo);
+    assert!(result.error_code.is_none());
+    settle(&mut controller);
+    assert!(
+        controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .node(node)
+            .is_none()
+    );
+}
+#[test]
+fn author_connect_save_and_reopen_keeps_persistent_pin_identity() {
+    let (temp, mut controller, asset) = fixture();
+    let source = create(&mut controller, editor::NodeTemplate::BeginPlay);
+    let target = create(&mut controller, editor::NodeTemplate::PrintString);
+    let s = controller.blueprint_snapshot().unwrap();
+    let from = s.document.node(source).unwrap().pin_id(0).unwrap();
+    let to = s.document.node(target).unwrap().pin_id(0).unwrap();
+    let target_ref = blueprint_ref(
+        asset,
+        "blueprint.pin",
+        format!("graph/main/node/{target}/pin/{to}"),
+    );
+    semantic(
+        &mut controller,
+        "blueprint.pin",
+        format!("graph/main/node/{source}/pin/{from}"),
+        "blueprint.pin_connect",
+        vec![(
+            "blueprint.target_pin",
+            SemanticValue::Reference(Box::new(target_ref)),
+        )],
+    );
+    assert_eq!(
+        controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .connections
+            .len(),
+        1
+    );
+    let result = controller.execute_blueprint_command(
+        ProjectCommand::CommitWorkingCopy {
+            asset,
+            message: "Save Blueprint".into(),
+        },
+        "保存蓝图",
+    );
+    assert!(result.error_code.is_none());
+    settle(&mut controller);
+    assert!(!controller.blueprint_snapshot().unwrap().dirty);
+    controller.close_document(asset);
+    drop(controller);
+    let mut reopened = ProjectController::new();
+    let result = reopened.open_project_path(&temp.path().join("Blueprint.cell"), "重开");
+    assert!(result.error_code.is_none());
+    settle(&mut reopened);
+    reopened.open_document(reopened.current_project_id().unwrap(), asset);
+    settle(&mut reopened);
+    let s = reopened.blueprint_snapshot().unwrap();
+    assert_eq!(s.document.connections.len(), 1);
+    assert_eq!(s.document.node(source).unwrap().pin_id(0), Some(from));
+}
+
+#[test]
+fn identity_bound_actions_reject_old_revision_and_other_asset() {
+    let (_temp, mut controller, _asset) = fixture();
+    let context = controller.blueprint_edit_context().unwrap();
+    let node = create(&mut controller, editor::NodeTemplate::Float);
+    let rejected = controller.apply_blueprint_edit(BlueprintEditAction {
+        context,
+        kind: BlueprintEditKind::Delete { node },
+    });
+    assert_eq!(
+        rejected.error_code,
+        Some(ProjectControllerErrorCode::Session(
+            ProjectSessionErrorCode::RevisionConflict
+        ))
+    );
+    assert!(
+        controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .node(node)
+            .is_some()
+    );
+    let mut context = controller.blueprint_edit_context().unwrap();
+    context.asset = cell_id::SystemIdGenerator.generate();
+    let rejected = controller.apply_blueprint_edit(BlueprintEditAction {
+        context,
+        kind: BlueprintEditKind::Delete { node },
+    });
+    assert_eq!(
+        rejected.error_code,
+        Some(ProjectControllerErrorCode::Session(
+            ProjectSessionErrorCode::RevisionConflict
+        ))
+    );
+    assert!(!controller.has_pending_operation());
+}
+#[test]
+fn switched_document_cancels_unpublished_command_and_busy_does_not_queue() {
+    let (_temp, mut controller, asset) = fixture();
+    let context = controller.blueprint_edit_context().unwrap();
+    let gate = Arc::new(std::sync::Barrier::new(2));
+    let worker_gate = gate.clone();
+    controller.tasks = ProjectTaskHost::with_spawner(Arc::new(move |_, task| {
+        let gate = worker_gate.clone();
+        std::thread::spawn(move || {
+            gate.wait();
+            task();
+        });
+        Ok(())
+    }));
+    let action = BlueprintEditAction {
+        context,
+        kind: BlueprintEditKind::Create {
+            template: editor::NodeTemplate::Float,
+            position: math::Vec2::ZERO,
+        },
+    };
+    assert!(
+        controller
+            .apply_blueprint_edit(action.clone())
+            .error_code
+            .is_none()
+    );
+    assert_eq!(
+        controller.apply_blueprint_edit(action).error_code,
+        Some(ProjectControllerErrorCode::Session(
+            ProjectSessionErrorCode::Busy
+        ))
+    );
+    controller.invalidate_blueprint_work();
+    controller.active_document = None;
+    gate.wait();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while controller.tasks.is_pending() {
+        if let Some(event) = controller.tasks.poll() {
+            controller.apply_task_event(event.unwrap());
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    controller.tasks = ProjectTaskHost::new();
+    controller.open_document(context.project, asset);
+    settle(&mut controller);
+    assert_eq!(
+        controller
+            .blueprint_edit_context()
+            .unwrap()
+            .project_revision,
+        context.project_revision
+    );
+    assert!(
+        controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .nodes
+            .is_empty()
+    );
+}
+#[test]
+fn readonly_project_rejects_blueprint_write_before_dispatch() {
+    let (temp, mut controller, asset) = fixture();
+    controller.close_document(asset);
+    drop(controller);
+    let mut controller = ProjectController::new();
+    let opened = controller.open_project_path_with_access(
+        &temp.path().join("Blueprint.cell"),
+        "只读",
+        ProjectAccessMode::ReadOnly,
+    );
+    assert!(opened.error_code.is_none());
+    settle(&mut controller);
+    controller.open_document(controller.current_project_id().unwrap(), asset);
+    settle(&mut controller);
+    let rejected = controller.apply_blueprint_edit(BlueprintEditAction {
+        context: controller.blueprint_edit_context().unwrap(),
+        kind: BlueprintEditKind::Create {
+            template: editor::NodeTemplate::Float,
+            position: math::Vec2::ZERO,
+        },
+    });
+    assert_eq!(
+        rejected.error_code,
+        Some(ProjectControllerErrorCode::Session(
+            ProjectSessionErrorCode::ReadOnly
+        ))
+    );
+    assert!(!controller.has_pending_operation());
+    assert!(
+        controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .nodes
+            .is_empty()
+    );
+}
+
+fn edit(controller: &mut ProjectController, kind: BlueprintEditKind) {
+    let context = controller.blueprint_edit_context().unwrap();
+    let result = controller.apply_blueprint_edit(BlueprintEditAction { context, kind });
+    assert!(result.error_code.is_none(), "{}", result.status);
+    settle(controller);
+}
+#[test]
+fn disconnect_and_special_properties_use_domain_transactions() {
+    let (_temp, mut controller, _asset) = fixture();
+    let source = create(&mut controller, editor::NodeTemplate::BeginPlay);
+    let target = create(&mut controller, editor::NodeTemplate::PrintString);
+    let graph = &controller.blueprint_snapshot().unwrap().document;
+    let from_pin = graph.node(source).unwrap().pin_id(0).unwrap();
+    let to_pin = graph.node(target).unwrap().pin_id(0).unwrap();
+    edit(
+        &mut controller,
+        BlueprintEditKind::Connect {
+            from_node: source,
+            from_pin,
+            to_node: target,
+            to_pin,
+        },
+    );
+    assert_eq!(
+        controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .connections
+            .len(),
+        1
+    );
+    edit(
+        &mut controller,
+        BlueprintEditKind::Disconnect {
+            node: source,
+            pin: from_pin,
+        },
+    );
+    assert!(
+        controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .connections
+            .is_empty()
+    );
+    edit(
+        &mut controller,
+        BlueprintEditKind::SetProperty {
+            node: target,
+            name: "blueprint.duration".into(),
+            value: SemanticValue::Number(6.),
+        },
+    );
+    edit(
+        &mut controller,
+        BlueprintEditKind::SetProperty {
+            node: target,
+            name: "blueprint.value".into(),
+            value: SemanticValue::Text("Hello".into()),
+        },
+    );
+    let graph = &controller.blueprint_snapshot().unwrap().document;
+    let editor::NodeProperty::PrintString(settings) = &graph.node(target).unwrap().property else {
+        panic!("Print settings missing")
+    };
+    assert_eq!(settings.duration, 6.);
+    assert_eq!(settings.text, "Hello");
+    let format = create(&mut controller, editor::NodeTemplate::FormatText);
+    let original_pins: Vec<_> = (0..controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document
+        .node(format)
+        .unwrap()
+        .pin_count())
+        .map(|index| {
+            controller
+                .blueprint_snapshot()
+                .unwrap()
+                .document
+                .node(format)
+                .unwrap()
+                .pin_id(index)
+                .unwrap()
+        })
+        .collect();
+    edit(
+        &mut controller,
+        BlueprintEditKind::SetProperty {
+            node: format,
+            name: "blueprint.arguments".into(),
+            value: SemanticValue::Number(3.),
+        },
+    );
+    let node = controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document
+        .node(format)
+        .unwrap();
+    assert_eq!(node.format_text_arguments, 3);
+    for pin in original_pins {
+        assert!(node.pin_index(pin).is_some());
+    }
+}

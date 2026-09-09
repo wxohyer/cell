@@ -399,6 +399,31 @@ impl<'a> BlueprintSemanticAdapter<'a> {
                 false,
             ),
         ]);
+        if node.template == NodeTemplate::FormatText {
+            properties.insert(
+                semantic_name("blueprint.arguments"),
+                SemanticProperty {
+                    value: SemanticValue::Integer(node.format_text_arguments as i64),
+                    mutable: true,
+                    sensitive: false,
+                },
+            );
+        }
+        if matches!(&node.property, NodeProperty::PrintString(_)) {
+            let SemanticValue::Object(values) = node_property_value(&node.property) else {
+                unreachable!()
+            };
+            for (key, value) in values {
+                properties.insert(
+                    key,
+                    SemanticProperty {
+                        value,
+                        mutable: true,
+                        sensitive: false,
+                    },
+                );
+            }
+        }
         properties.insert(
             semantic_name("blueprint.value"),
             SemanticProperty {
@@ -514,9 +539,9 @@ impl<'a> BlueprintSemanticAdapter<'a> {
             ]),
             relations,
             affordances: if port.direction == PinDirection::Output {
-                vec![connect_port_action()]
+                vec![connect_port_action(), disconnect_port_action()]
             } else {
-                Vec::new()
+                vec![disconnect_port_action()]
             },
             origin: Some(SemanticOrigin {
                 source_kind: semantic_name("editor.blueprint_pin"),
@@ -762,6 +787,16 @@ fn delete_node_action() -> SemanticActionDescriptor {
     )
 }
 
+fn disconnect_port_action() -> SemanticActionDescriptor {
+    action(
+        "blueprint.pin_disconnect",
+        "断开全部连接",
+        ActionRisk::Reversible,
+        true,
+        Vec::new(),
+    )
+}
+
 fn connect_port_action() -> SemanticActionDescriptor {
     action(
         "blueprint.pin_connect",
@@ -965,6 +1000,22 @@ fn node_property_value(property: &NodeProperty) -> SemanticValue {
                 SemanticValue::Bool(settings.print_to_log),
             ),
             (
+                semantic_name("blueprint.key"),
+                SemanticValue::Text(settings.key.clone()),
+            ),
+            (
+                semantic_name("blueprint.text_color"),
+                SemanticValue::Text(
+                    match settings.color {
+                        crate::PrintStringColor::Cyan => "cyan",
+                        crate::PrintStringColor::Yellow => "yellow",
+                        crate::PrintStringColor::Red => "red",
+                        crate::PrintStringColor::White => "white",
+                    }
+                    .into(),
+                ),
+            ),
+            (
                 semantic_name("blueprint.duration"),
                 SemanticValue::Number(settings.duration),
             ),
@@ -1013,13 +1064,13 @@ impl IntoSemanticValue for &str {
 
 pub(crate) fn project_operation_schema() -> cell_project::ProjectDomainSchema {
     let operations = [(create_node_action(), "blueprint.graph"), (move_node_action(), "blueprint.node"),
-        (set_property_action(), "blueprint.node"), (delete_node_action(), "blueprint.node"), (connect_port_action(), "blueprint.pin")]
+        (set_property_action(), "blueprint.node"), (delete_node_action(), "blueprint.node"), (connect_port_action(), "blueprint.pin"), (disconnect_port_action(), "blueprint.pin")]
         .into_iter().map(|(mut action, kind)| {
             for parameter in &mut action.parameters {
                 if parameter.name.as_str() == "blueprint.node_kind" {
                     parameter.schema.allowed = BlueprintNodeRegistry::new().definitions().iter().map(|definition| SemanticValue::Text(definition.kind.to_string())).collect();
                 } else if parameter.name.as_str() == "blueprint.property_name" {
-                    parameter.schema.allowed = ["blueprint.title", "blueprint.enabled", "blueprint.value"].into_iter().map(|name| SemanticValue::Text(name.into())).collect();
+                    parameter.schema.allowed = ["blueprint.title", "blueprint.enabled", "blueprint.value", "blueprint.text", "blueprint.print_to_screen", "blueprint.print_to_log", "blueprint.duration", "blueprint.text_color", "blueprint.key", "blueprint.arguments"].into_iter().map(|name| SemanticValue::Text(name.into())).collect();
                 }
             }
             action.permission = Some(semantic_name("project.domain.edit"));

@@ -795,6 +795,35 @@ impl BlueprintEditor {
         true
     }
 
+    /// Resize Format Text inputs while retaining surviving pin identities and the output pin.
+    pub fn set_format_text_arguments(&mut self, id: NodeId, count: usize) -> bool {
+        let Some(node) = self.node(id) else {
+            return false;
+        };
+        if node.template != NodeTemplate::FormatText || !(1..=8).contains(&count) {
+            return false;
+        }
+        let old = node.format_text_arguments;
+        if count >= old {
+            for _ in old..count {
+                self.add_format_text_argument(id);
+            }
+            return true;
+        }
+        self.connections
+            .retain(|edge| !(edge.to_node == id && edge.to_pin > count && edge.to_pin <= old));
+        for edge in &mut self.connections {
+            if edge.from_node == id && edge.from_pin == old + 1 {
+                edge.from_pin = count + 1;
+            }
+        }
+        let node = self.node_mut(id).expect("validated node");
+        node.pin_ids.drain(count + 1..old + 1);
+        node.format_text_arguments = count;
+        node.size.y -= (old - count) as f32 * 28.;
+        true
+    }
+
     pub fn node(&self, id: NodeId) -> Option<&BlueprintNode> {
         self.nodes.iter().find(|node| node.id == id)
     }

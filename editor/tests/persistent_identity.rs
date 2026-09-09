@@ -82,3 +82,86 @@ fn legacy_nodes_and_wires_migrate_deterministically_and_copy_remaps_all_pins() {
         }
     }
 }
+
+#[test]
+fn semantic_argument_resize_preserves_output_and_rejects_removed_or_foreign_pins() {
+    use cell_semantics::{
+        SemanticActionRequest, SemanticName, SemanticPath, SemanticRef, SemanticValue,
+    };
+    let mut ids = SequenceIdGenerator::new(70_000);
+    let asset: db::AssetId = ids.generate();
+    let adapter = BlueprintProjectAdapter::new();
+    let mut graph = BlueprintEditor::new();
+    let begin = graph.add_node(NodeTemplate::BeginPlay, Vec2::ZERO);
+    let format = graph.add_node(NodeTemplate::FormatText, Vec2::ZERO);
+    let print = graph.add_node(NodeTemplate::PrintString, Vec2::ZERO);
+    graph.add_format_text_argument(format);
+    let removed_pin = graph.node(format).unwrap().pin_id(2).unwrap();
+    let output_pin = graph.node(format).unwrap().pin_id(3).unwrap();
+    graph.connect(format, 3, print, 1).unwrap();
+    let text = graph.add_node(NodeTemplate::String, Vec2::ZERO);
+    graph.connect(text, 0, format, 2).unwrap();
+    let name = |value: &str| SemanticName::new(value).unwrap();
+    let target = |document: db::AssetId, kind: &str, path: String| {
+        SemanticRef::document_path(
+            name(kind),
+            document.into_raw(),
+            SemanticPath::new(path).unwrap(),
+        )
+    };
+    let request = SemanticActionRequest {
+        request_id: ids.generate(),
+        target: target(asset, "blueprint.node", format!("graph/main/node/{format}")),
+        operation: name("blueprint.property_set"),
+        arguments: [
+            (
+                name("blueprint.property_name"),
+                SemanticValue::Text("blueprint.arguments".into()),
+            ),
+            (name("blueprint.property_value"), SemanticValue::Number(1.)),
+        ]
+        .into(),
+        expected_revision: Some(0),
+        dry_run: false,
+    };
+    let bytes = adapter.encode(&graph).unwrap();
+    let result = adapter.apply_action(asset, &bytes, 0, &request).unwrap();
+    assert!(!result.diff.changes.is_empty());
+    assert!(!result.reverse_diff.changes.is_empty());
+    let changed = adapter.decode(&result.bytes).unwrap();
+    assert_eq!(changed.node(format).unwrap().pin_id(2), Some(output_pin));
+    assert_eq!(changed.connections.len(), 1);
+    assert_eq!(changed.connections[0].from_pin, 2);
+    let mut savable = changed.clone();
+    savable.connect(begin, 0, print, 0).unwrap();
+    adapter
+        .validate_commit(&adapter.encode(&savable).unwrap())
+        .unwrap();
+    for (document, pin) in [(asset, removed_pin), (ids.generate(), output_pin)] {
+        let invalid = SemanticActionRequest {
+            target: target(
+                document,
+                "blueprint.pin",
+                format!("graph/main/node/{format}/pin/{pin}"),
+            ),
+            operation: name("blueprint.pin_disconnect"),
+            arguments: Default::default(),
+            expected_revision: Some(1),
+            ..request.clone()
+        };
+        assert!(
+            adapter
+                .apply_action(asset, &result.bytes, 1, &invalid)
+                .is_err()
+        );
+    }
+    let mut invalid = request.clone();
+    invalid
+        .arguments
+        .insert(name("blueprint.property_value"), SemanticValue::Number(1.5));
+    assert!(adapter.apply_action(asset, &bytes, 0, &invalid).is_err());
+    let mut grown = changed.clone();
+    assert!(grown.set_format_text_arguments(format, 2));
+    assert_ne!(grown.node(format).unwrap().pin_id(2), Some(removed_pin));
+    assert_eq!(grown.node(format).unwrap().pin_id(3), Some(output_pin));
+}

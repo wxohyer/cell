@@ -583,7 +583,7 @@ fn blueprint_discovery_exposes_only_dispatchable_actions_and_current_preview() {
         let mut f = Fixture::new().await;
         let query = ProjectDomainQuery::new(f.asset);
         let before = f.session.query_domain(&f.principal, &query).await.unwrap();
-        assert_eq!(before.schema.operations.len(), 5);
+        assert_eq!(before.schema.operations.len(), 6);
         assert!(
             !before
                 .schema
@@ -671,5 +671,171 @@ fn blueprint_discovery_exposes_only_dispatchable_actions_and_current_preview() {
                 .len(),
             after.snapshot.nodes.len()
         );
+    });
+}
+
+#[test]
+fn advanced_properties_and_pin_disconnect_share_project_history_and_save() {
+    pollster::block_on(async {
+        let mut fixture = Fixture::new().await;
+        let adapter = BlueprintProjectAdapter::new();
+        let mut revision = 0;
+        for kind in [
+            "blueprint.event.begin_play",
+            "blueprint.output.print_string",
+        ] {
+            let command = fixture.semantic_request(
+                reference(fixture.asset, "blueprint.graph", "graph/main"),
+                "blueprint.node_create",
+                BTreeMap::from([
+                    (
+                        name("blueprint.node_kind"),
+                        SemanticValue::Text(kind.into()),
+                    ),
+                    (name("blueprint.position_x"), SemanticValue::Number(0.)),
+                    (name("blueprint.position_y"), SemanticValue::Number(0.)),
+                ]),
+                revision,
+            );
+            fixture.execute(command).await;
+            revision += 1;
+        }
+        let graph = adapter
+            .decode(&fixture.session.state().working_copies[&fixture.asset].bytes)
+            .unwrap();
+        let print = graph
+            .nodes
+            .iter()
+            .find(|node| node.template == editor::NodeTemplate::PrintString)
+            .unwrap();
+        let print_id = print.id;
+        let print_ref = reference(
+            fixture.asset,
+            "blueprint.node",
+            &format!("graph/main/node/{print_id}"),
+        );
+        for (property, value) in [
+            ("blueprint.print_to_screen", SemanticValue::Bool(false)),
+            ("blueprint.print_to_log", SemanticValue::Bool(false)),
+            ("blueprint.duration", SemanticValue::Number(4.5)),
+            ("blueprint.text_color", SemanticValue::Text("red".into())),
+            ("blueprint.key", SemanticValue::Text("message-slot".into())),
+            ("blueprint.value", SemanticValue::Text("persist me".into())),
+        ] {
+            let command = fixture.semantic_request(
+                print_ref.clone(),
+                "blueprint.property_set",
+                BTreeMap::from([
+                    (
+                        name("blueprint.property_name"),
+                        SemanticValue::Text(property.into()),
+                    ),
+                    (name("blueprint.property_value"), value),
+                ]),
+                revision,
+            );
+            fixture.execute(command).await;
+            revision += 1;
+        }
+        let begin = graph
+            .nodes
+            .iter()
+            .find(|node| node.template == editor::NodeTemplate::BeginPlay)
+            .unwrap();
+        let pin = reference(
+            fixture.asset,
+            "blueprint.pin",
+            &format!(
+                "graph/main/node/{}/pin/{}",
+                begin.id,
+                begin.pin_id(0).unwrap()
+            ),
+        );
+        let input = reference(
+            fixture.asset,
+            "blueprint.pin",
+            &format!(
+                "graph/main/node/{}/pin/{}",
+                print.id,
+                print.pin_id(0).unwrap()
+            ),
+        );
+        let command = fixture.semantic_request(
+            pin.clone(),
+            "blueprint.pin_connect",
+            BTreeMap::from([(
+                name("blueprint.target_pin"),
+                SemanticValue::Reference(Box::new(input)),
+            )]),
+            revision,
+        );
+        fixture.execute(command).await;
+        revision += 1;
+        let command =
+            fixture.semantic_request(pin, "blueprint.pin_disconnect", BTreeMap::new(), revision);
+        fixture.execute(command).await;
+        assert!(
+            adapter
+                .decode(&fixture.session.state().working_copies[&fixture.asset].bytes)
+                .unwrap()
+                .connections
+                .is_empty()
+        );
+        fixture.execute(ProjectCommand::Undo).await;
+        assert_eq!(
+            adapter
+                .decode(&fixture.session.state().working_copies[&fixture.asset].bytes)
+                .unwrap()
+                .connections
+                .len(),
+            1
+        );
+        fixture.execute(ProjectCommand::Redo).await;
+        assert!(
+            adapter
+                .decode(&fixture.session.state().working_copies[&fixture.asset].bytes)
+                .unwrap()
+                .connections
+                .is_empty()
+        );
+        // A disconnected required execution output is valid draft state but not savable.
+        use cell_project::ProjectDomainAdapter;
+        assert!(
+            adapter
+                .validate_commit(&fixture.session.state().working_copies[&fixture.asset].bytes)
+                .is_err()
+        );
+        fixture.execute(ProjectCommand::Undo).await;
+        fixture
+            .execute(ProjectCommand::CommitWorkingCopy {
+                asset: fixture.asset,
+                message: "Advanced Blueprint fields".into(),
+            })
+            .await;
+        let storage = fixture.session.into_storage();
+        let mut reopened = ProjectResourceSession::open(
+            storage,
+            ProjectAccessMode::Writable,
+            SequenceIdGenerator::new(30_000),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        reopened
+            .register_domain_adapter(Arc::new(BlueprintProjectAdapter::new()))
+            .unwrap();
+        let graph = adapter
+            .decode(&reopened.state().working_copies[&fixture.asset].bytes)
+            .unwrap();
+        let editor::NodeProperty::PrintString(settings) = &graph.node(print_id).unwrap().property
+        else {
+            panic!("Print String properties missing")
+        };
+        assert!(!settings.print_to_screen && !settings.print_to_log);
+        assert_eq!(settings.duration, 4.5);
+        assert_eq!(settings.color, editor::PrintStringColor::Red);
+        assert_eq!(settings.key, "message-slot");
+        assert_eq!(settings.text, "persist me");
+        assert_eq!(graph.connections.len(), 1);
     });
 }

@@ -1,12 +1,19 @@
-//! Read-only Blueprint projections loaded through the project author-document boundary.
+//! Blueprint authoring uses ProjectSession transactions; the controller owns transient selection only.
 use super::*;
+use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditContext, BlueprintEditKind};
+use cell_id::IdGeneratorExt;
 use cell_project::{ProjectAuthorDocumentRequest, ProjectRevision};
+use cell_semantics::{
+    SemanticActionRequest, SemanticName, SemanticPath, SemanticRef, SemanticValue,
+};
 use editor::{BlueprintEditor, BlueprintProjectAdapter, NodeId};
+use std::collections::BTreeMap;
 
 pub struct BlueprintAuthorSnapshot {
     pub project: ProjectId,
     pub asset: AssetId,
     pub project_revision: ProjectRevision,
+    pub document_revision: u64,
     pub document: Arc<BlueprintEditor>,
     pub dirty: bool,
 }
@@ -16,10 +23,20 @@ pub(super) struct BlueprintControllerState {
     selected: Option<NodeId>,
     attempted: Option<(ProjectId, AssetId, u64)>,
     error: Option<String>,
+    generation: Arc<AtomicU64>,
+    pending_edit: bool,
 }
-pub(super) struct BlueprintTaskEvent {
-    key: (ProjectId, AssetId, u64),
-    result: Result<Arc<BlueprintAuthorSnapshot>, ProjectSessionPortError>,
+pub(super) enum BlueprintTaskEvent {
+    Loaded {
+        key: (ProjectId, AssetId, u64),
+        result: Result<Arc<BlueprintAuthorSnapshot>, ProjectSessionPortError>,
+    },
+    Edited {
+        key: (ProjectId, AssetId, u64),
+        generation: u64,
+        label: String,
+        result: Result<cell_project::ProjectCommandResult, ProjectSessionPortError>,
+    },
 }
 impl ProjectController {
     fn blueprint_key(&self) -> Option<(ProjectId, AssetId, u64)> {
@@ -82,7 +99,14 @@ impl ProjectController {
         let session = self.session.as_ref()?.clone();
         self.blueprint_author.attempted = Some(key);
         self.blueprint_author.error = None;
-        self.blueprint_author.selected = None;
+        if !self
+            .blueprint_author
+            .snapshot
+            .as_ref()
+            .is_some_and(|s| s.project == key.0 && s.asset == key.1)
+        {
+            self.blueprint_author.selected = None;
+        }
         let result = self.dispatch_task(
             move || async move {
                 let result = async {
@@ -121,12 +145,13 @@ impl ProjectController {
                         project: key.0,
                         asset: key.1,
                         project_revision: author.project_revision,
+                        document_revision: author.document.revision,
                         document: Arc::new(document),
                         dirty: author.document.dirty,
                     }))
                 }
                 .await;
-                ProjectTaskEvent::Blueprint(BlueprintTaskEvent { key, result })
+                ProjectTaskEvent::Blueprint(BlueprintTaskEvent::Loaded { key, result })
             },
             "正在读取 Blueprint…".into(),
         );
@@ -139,13 +164,48 @@ impl ProjectController {
         &mut self,
         event: BlueprintTaskEvent,
     ) -> ProjectControllerOutcome {
-        if self.blueprint_key() != Some(event.key) {
+        let (key, result) = match event {
+            BlueprintTaskEvent::Loaded { key, result } => (key, result),
+            BlueprintTaskEvent::Edited {
+                key,
+                generation,
+                label,
+                result,
+            } => {
+                let current = self.blueprint_key() == Some(key)
+                    && self.blueprint_author.generation.load(Ordering::Acquire) == generation;
+                self.blueprint_author.pending_edit = false;
+                self.blueprint_author.attempted = None;
+                return match result {
+                    Ok(result) if self.current_project_id() == Some(key.0) => self
+                        .apply_task_event(ProjectTaskEvent::CommandCompleted {
+                            result,
+                            label,
+                            effects: CommandCompletionEffects::default(),
+                        }),
+                    Ok(_) => outcome("原项目蓝图操作已完成"),
+                    Err(error) if current => {
+                        self.blueprint_author.error = Some(error.to_string());
+                        scene_port_outcome(error)
+                    }
+                    Err(_) => outcome("蓝图操作目标已切换"),
+                };
+            }
+        };
+        if self.blueprint_key() != Some(key) {
             // A tab/project change invalidates the old in-flight document.
             self.blueprint_author.attempted = None;
             return outcome("蓝图文档已切换");
         }
-        match event.result {
+        match result {
             Ok(snapshot) => {
+                if self
+                    .blueprint_author
+                    .selected
+                    .is_some_and(|id| snapshot.document.node(id).is_none())
+                {
+                    self.blueprint_author.selected = None;
+                }
                 self.blueprint_author.snapshot = Some(snapshot);
                 self.blueprint_author.error = None;
             }
@@ -155,6 +215,284 @@ impl ProjectController {
             }
         }
         outcome(self.blueprint_status())
+    }
+}
+
+fn blueprint_name(value: &str) -> SemanticName {
+    SemanticName::new(value).expect("static Blueprint name")
+}
+fn blueprint_failure(
+    code: ProjectSessionErrorCode,
+    message: impl Into<String>,
+) -> ProjectSessionPortError {
+    ProjectSessionPortError::new(code, "Blueprint author", message)
+}
+fn blueprint_ref(asset: AssetId, kind: &str, path: String) -> SemanticRef {
+    SemanticRef::document_path(
+        blueprint_name(kind),
+        asset.into_raw(),
+        SemanticPath::new(path).expect("Blueprint identity path"),
+    )
+}
+impl ProjectController {
+    pub fn blueprint_edit_context(&self) -> Option<BlueprintEditContext> {
+        self.blueprint_snapshot().map(|s| BlueprintEditContext {
+            project: s.project,
+            asset: s.asset,
+            project_revision: s.project_revision,
+            document_revision: s.document_revision,
+        })
+    }
+    pub fn apply_blueprint_edit(
+        &mut self,
+        action: BlueprintEditAction,
+    ) -> ProjectControllerOutcome {
+        let snapshot = match self.current_blueprint_author() {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        if self.blueprint_edit_context() != Some(action.context) {
+            return scene_controller_error(
+                ProjectSessionErrorCode::RevisionConflict,
+                "蓝图编辑上下文已改变，忽略旧操作",
+            );
+        }
+        let asset = snapshot.asset;
+        let node_ref = |node: NodeId| {
+            blueprint_ref(asset, "blueprint.node", format!("graph/main/node/{node}"))
+        };
+        let pin_ref = |node: NodeId, pin: editor::BlueprintPinId| {
+            blueprint_ref(
+                asset,
+                "blueprint.pin",
+                format!("graph/main/node/{node}/pin/{pin}"),
+            )
+        };
+        let position_valid = |p: math::Vec2| {
+            p.x.is_finite()
+                && p.y.is_finite()
+                && p.x.abs() <= 10_000_000.
+                && p.y.abs() <= 10_000_000.
+        };
+        let mut arguments = BTreeMap::new();
+        let (target, operation, label) = match action.kind {
+            BlueprintEditKind::Create { template, position } => {
+                if !position_valid(position) || snapshot.document.nodes.len() >= 4096 {
+                    return scene_controller_error(
+                        ProjectSessionErrorCode::InvalidRequest,
+                        "节点位置无效或已超过节点预算",
+                    );
+                }
+                arguments.insert(
+                    blueprint_name("blueprint.node_kind"),
+                    SemanticValue::Text(
+                        editor::BlueprintNodeRegistry::new()
+                            .definition(template)
+                            .kind
+                            .to_string(),
+                    ),
+                );
+                arguments.insert(
+                    blueprint_name("blueprint.position_x"),
+                    SemanticValue::Number(position.x as f64),
+                );
+                arguments.insert(
+                    blueprint_name("blueprint.position_y"),
+                    SemanticValue::Number(position.y as f64),
+                );
+                (
+                    blueprint_ref(asset, "blueprint.graph", "graph/main".into()),
+                    "blueprint.node_create",
+                    "创建蓝图节点",
+                )
+            }
+            BlueprintEditKind::Move { node, position } => {
+                if !position_valid(position) {
+                    return scene_controller_error(
+                        ProjectSessionErrorCode::InvalidRequest,
+                        "节点位置无效",
+                    );
+                }
+                arguments.insert(
+                    blueprint_name("blueprint.position_x"),
+                    SemanticValue::Number(position.x as f64),
+                );
+                arguments.insert(
+                    blueprint_name("blueprint.position_y"),
+                    SemanticValue::Number(position.y as f64),
+                );
+                (node_ref(node), "blueprint.node_move", "移动蓝图节点")
+            }
+            BlueprintEditKind::Delete { node } => {
+                (node_ref(node), "blueprint.node_delete", "删除蓝图节点")
+            }
+            BlueprintEditKind::Connect {
+                from_node,
+                from_pin,
+                to_node,
+                to_pin,
+            } => {
+                if snapshot.document.connections.len() >= 16384 {
+                    return scene_controller_error(
+                        ProjectSessionErrorCode::InvalidRequest,
+                        "已超过蓝图连线预算",
+                    );
+                }
+                arguments.insert(
+                    blueprint_name("blueprint.target_pin"),
+                    SemanticValue::Reference(Box::new(pin_ref(to_node, to_pin))),
+                );
+                (
+                    pin_ref(from_node, from_pin),
+                    "blueprint.pin_connect",
+                    "连接蓝图引脚",
+                )
+            }
+            BlueprintEditKind::Disconnect { node, pin } => (
+                pin_ref(node, pin),
+                "blueprint.pin_disconnect",
+                "断开蓝图引脚",
+            ),
+            BlueprintEditKind::SetProperty { node, name, value } => {
+                arguments.insert(
+                    blueprint_name("blueprint.property_name"),
+                    SemanticValue::Text(name),
+                );
+                arguments.insert(blueprint_name("blueprint.property_value"), value);
+                (node_ref(node), "blueprint.property_set", "修改蓝图属性")
+            }
+            BlueprintEditKind::Save => {
+                if !snapshot.dirty {
+                    return outcome("蓝图已保存");
+                }
+                return self.execute_blueprint_command(
+                    ProjectCommand::CommitWorkingCopy {
+                        asset,
+                        message: "Save Blueprint".into(),
+                    },
+                    "保存蓝图",
+                );
+            }
+        };
+        self.execute_blueprint_command(
+            ProjectCommand::ApplySemanticAction {
+                asset,
+                request: SemanticActionRequest {
+                    request_id: cell_id::SystemIdGenerator.generate(),
+                    target,
+                    operation: blueprint_name(operation),
+                    arguments,
+                    expected_revision: Some(action.context.document_revision),
+                    dry_run: false,
+                },
+            },
+            label,
+        )
+    }
+    pub(super) fn invalidate_blueprint_work(&mut self) {
+        self.blueprint_author
+            .generation
+            .fetch_add(1, Ordering::AcqRel);
+        self.blueprint_author.attempted = None;
+        self.blueprint_author.error = None;
+    }
+    pub(super) fn blueprint_task_failed(&mut self) {
+        if self.blueprint_author.pending_edit {
+            self.blueprint_author.pending_edit = false;
+            self.invalidate_blueprint_work();
+        }
+    }
+    fn current_blueprint_author(
+        &self,
+    ) -> Result<&BlueprintAuthorSnapshot, ProjectControllerOutcome> {
+        if self.has_pending_operation() {
+            return Err(scene_controller_error(
+                ProjectSessionErrorCode::Busy,
+                "项目操作正在进行，请稍候",
+            ));
+        }
+        if !self.can_modify_project() {
+            return Err(scene_controller_error(
+                ProjectSessionErrorCode::ReadOnly,
+                "项目不可写",
+            ));
+        }
+        let s = self.blueprint_snapshot().ok_or_else(|| {
+            scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "蓝图作者文档尚未加载",
+            )
+        })?;
+        let current = self
+            .session
+            .as_ref()
+            .ok_or_else(|| {
+                scene_controller_error(ProjectSessionErrorCode::InvalidTarget, "未打开项目")
+            })?
+            .current_explorer_snapshot()
+            .map_err(scene_port_outcome)?;
+        if current.project_id != s.project || current.generation != s.project_revision.value() {
+            return Err(scene_controller_error(
+                ProjectSessionErrorCode::RevisionConflict,
+                "蓝图快照已过期，请刷新",
+            ));
+        }
+        Ok(s)
+    }
+    fn execute_blueprint_command(
+        &mut self,
+        command: ProjectCommand,
+        label: &str,
+    ) -> ProjectControllerOutcome {
+        let snapshot = match self.current_blueprint_author() {
+            Ok(s) => s,
+            Err(e) => return e,
+        };
+        let key = (
+            snapshot.project,
+            snapshot.asset,
+            snapshot.project_revision.value(),
+        );
+        let revision = snapshot.project_revision;
+        let generation = self.blueprint_author.generation.load(Ordering::Acquire);
+        let guard = self.blueprint_author.generation.clone();
+        let session = self.session.as_ref().unwrap().clone();
+        let label = label.to_owned();
+        self.blueprint_author.pending_edit = true;
+        let outcome = self.dispatch_task(
+            move || async move {
+                let result = async {
+                    let check = || {
+                        if guard.load(Ordering::Acquire) == generation {
+                            Ok(())
+                        } else {
+                            Err(blueprint_failure(
+                                ProjectSessionErrorCode::Cancelled,
+                                "蓝图文档已切换，取消未发布操作",
+                            ))
+                        }
+                    };
+                    check()?;
+                    let prepared = session
+                        .prepare_command(command, label.clone(), revision)
+                        .await?;
+                    check()?;
+                    session.apply_prepared(prepared).await
+                }
+                .await;
+                ProjectTaskEvent::Blueprint(BlueprintTaskEvent::Edited {
+                    key,
+                    generation,
+                    label,
+                    result,
+                })
+            },
+            "正在更新 Blueprint…".into(),
+        );
+        if outcome.error_code.is_some() {
+            self.blueprint_author.pending_edit = false;
+        }
+        outcome
     }
 }
 
@@ -170,12 +508,13 @@ mod tests {
         let asset: AssetId = cell_id::SystemIdGenerator.generate();
         let key = (project, asset, 4);
         controller.blueprint_author.attempted = Some(key);
-        controller.apply_blueprint_event(BlueprintTaskEvent {
+        controller.apply_blueprint_event(BlueprintTaskEvent::Loaded {
             key,
             result: Ok(Arc::new(BlueprintAuthorSnapshot {
                 project,
                 asset,
                 project_revision: ProjectRevision::new(4),
+                document_revision: 0,
                 document: Arc::new(BlueprintEditor::new()),
                 dirty: false,
             })),
@@ -192,3 +531,7 @@ mod tests {
         assert_eq!(controller.blueprint_author.selected, None);
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "blueprint_edit_tests.rs"]
+mod edit_tests;

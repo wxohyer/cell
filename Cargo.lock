@@ -571,6 +571,7 @@ name = "cell_editor"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "blueprint",
  "cell_3d",
  "cell_graphics",
  "cell_icons",

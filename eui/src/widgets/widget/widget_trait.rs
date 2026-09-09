@@ -298,6 +298,11 @@ pub trait Widget: Any {
     ) -> Option<WidgetUpdate> {
         None
     }
+    /// Optional retained descendant that receives focus after this owner's semantic
+    /// action. Scene validates visibility, enabled state, ancestry and focus scope.
+    fn semantics_focus_target(&self) -> Option<WidgetId> {
+        None
+    }
     /// Returns the common state consumed by scene services without downcasting.
     fn widget_state(&self) -> WidgetState {
         WidgetState {

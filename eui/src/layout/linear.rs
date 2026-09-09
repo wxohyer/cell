@@ -995,6 +995,39 @@ mod slot_tests {
     }
 
     #[test]
+    fn l6_equal_growth_redistributes_space_after_a_child_reaches_its_maximum() {
+        let mut panel = HBox::new();
+        panel.set_padding(Vec2::ZERO);
+        panel.set_spacing(8.0);
+        let slot = LinearSlot {
+            grow: 1.0,
+            ..Default::default()
+        };
+        let first = panel
+            .add_child_with_slot(Box::new(Probe::new(20.0, 24.0)), slot)
+            .unwrap();
+        let second = panel
+            .add_child_with_slot(Box::new(Probe::new(20.0, 24.0)), slot)
+            .unwrap();
+        panel.arrange_checked(rect(600.0, 40.0)).unwrap();
+        assert_eq!(panel.children()[0].bounds().width(), 296.0);
+        assert_eq!(panel.children()[1].bounds().width(), 296.0);
+        assert_eq!(panel.children()[1].bounds().min.x, 304.0);
+        let mut capped = slot;
+        capped.item.limits.max[0] = Some(120.0);
+        panel.set_slot(first, capped).unwrap();
+        panel.arrange_checked(rect(600.0, 40.0)).unwrap();
+        assert_eq!(panel.children()[0].bounds().width(), 120.0);
+        assert_eq!(panel.children()[1].bounds().width(), 472.0);
+        assert_eq!(panel.children()[1].bounds().min.x, 128.0);
+        assert_eq!(panel.children()[1].bounds().max.x, 600.0);
+        assert_eq!(
+            (panel.children()[0].id(), panel.children()[1].id()),
+            (first, second)
+        );
+    }
+
+    #[test]
     fn vertical_growth_obeys_the_same_main_axis_contract() {
         let mut panel = VBox::new();
         panel.set_padding(Vec2::ZERO);

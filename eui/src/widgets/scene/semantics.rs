@@ -98,13 +98,18 @@ impl UiScene {
                 return;
             }
         }
+        let redirected_focus = visit_widget_mut_on_path(self.root.as_mut(), &path, |widget| {
+            widget.semantics_focus_target()
+        })
+        .flatten();
         if matches!(
             request.action,
             SemanticsAction::Focus
                 | SemanticsAction::Activate
                 | SemanticsAction::SetValue(_)
                 | SemanticsAction::SetTextSelection { .. }
-        ) {
+        ) && redirected_focus.is_none()
+        {
             frame.event_focus_request = Some(node.owner);
             self.dirty |= commit_event_focus_request(
                 self.root.as_mut(),
@@ -121,6 +126,19 @@ impl UiScene {
         .flatten();
         if let Some(output) = output {
             merge_widget_update(frame, output, node.owner);
+            if let Some(target) = redirected_focus {
+                // Enabling a retained input and focusing it is one semantic action.
+                self.rebuild_widget_index();
+                frame.event_focus_request = self
+                    .widget_index
+                    .active_path(target)
+                    .filter(|target_path| target_path.starts_with(&path))
+                    .filter(|target_path| self.focus.accepts_path(target_path))
+                    .and_then(|_| self.widget_index.active_state(target))
+                    .filter(|state| state.accepts_programmatic_focus())
+                    .map(|_| target);
+            }
+
             if matches!(request.action, SemanticsAction::SetValue(_)) {
                 for len in (1..path.len()).rev() {
                     if let Some(output) =
@@ -229,5 +247,107 @@ fn translate_virtual(
     node.focused &= owner_focused && node.enabled;
     for child in &mut node.children {
         translate_virtual(child, translation, node.enabled, owner_focused);
+    }
+}
+
+#[cfg(test)]
+mod redirect_tests {
+    use crate::*;
+    use math::{Rect, Vec2};
+
+    struct RedirectOwner {
+        id: WidgetId,
+        child: TextInput,
+        target: WidgetId,
+        enable_child: bool,
+        bounds: Rect,
+    }
+    impl Widget for RedirectOwner {
+        fn id(&self) -> WidgetId {
+            self.id
+        }
+        fn preferred_size(&self) -> Vec2 {
+            Vec2::new(200., 40.)
+        }
+        fn layout(&mut self, origin: Vec2, size: Vec2) {
+            self.bounds = Rect::from_min_max(origin, origin + size);
+            self.child.layout(origin, size);
+        }
+        fn bounds(&self) -> Rect {
+            self.bounds
+        }
+        fn render(&self, _: &mut Renderer) {}
+        fn is_dirty(&self) -> bool {
+            false
+        }
+        fn mark_clean(&mut self) {}
+        fn is_focusable(&self) -> bool {
+            true
+        }
+        fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+            visitor(&self.child);
+        }
+        fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+            visitor(&mut self.child);
+        }
+        fn semantics(&self) -> WidgetSemantics {
+            WidgetSemantics {
+                actions: vec![SemanticsActionKind::Activate],
+                ..Default::default()
+            }
+        }
+        fn semantics_focus_target(&self) -> Option<WidgetId> {
+            Some(self.target)
+        }
+        fn perform_semantics_action(
+            &mut self,
+            _: WidgetId,
+            _: &SemanticsAction,
+        ) -> Option<WidgetUpdate> {
+            self.child.set_enabled(self.enable_child);
+            Some(WidgetUpdate {
+                focus_requested: true,
+                layout_requested: true,
+                ..Default::default()
+            })
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+    #[test]
+    fn semantic_focus_redirect_accepts_enabled_descendant_and_rejects_disabled_or_unrelated() {
+        for mode in 0..3 {
+            let mut child = TextInput::new();
+            child.set_enabled(false);
+            let child_id = child.id();
+            let sibling = Button::new("Unrelated");
+            let sibling_id = sibling.id();
+            let owner = RedirectOwner {
+                id: WidgetId::new_v4(),
+                child,
+                target: if mode == 2 { sibling_id } else { child_id },
+                enable_child: mode != 1,
+                bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            };
+            let owner_id = owner.id;
+            let mut root = Panel::new();
+            root.push(owner);
+            root.push(sibling);
+            let mut runtime = UiRuntime::new(UiScene::new(root));
+            runtime.update(Vec2::new(400., 200.));
+            runtime.perform_semantics_action(SemanticsActionRequest {
+                target: owner_id,
+                action: SemanticsAction::Activate,
+            });
+            runtime.update(Vec2::new(400., 200.));
+            assert_eq!(
+                runtime.scene().focused_widget(),
+                if mode == 0 { Some(child_id) } else { None }
+            );
+        }
     }
 }

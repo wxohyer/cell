@@ -1368,8 +1368,32 @@ impl UiScene {
 
     fn focused_text_input_caret_position(&self) -> Option<Vec2> {
         let focused = self.focus.current()?;
-        self.with_widget(focused, |widget| widget.ime_cursor_rect())?
-            .map(|rect| Vec2::new(rect.min.x, rect.max.y))
+        let path = self.widget_index.active_path(focused)?;
+        fn caret_on_path(
+            widget: &dyn Widget,
+            path: &[WidgetId],
+            translation: Vec2,
+        ) -> Option<Vec2> {
+            if path.first() != Some(&widget.id()) {
+                return None;
+            }
+            if path.len() == 1 {
+                return widget
+                    .ime_cursor_rect()
+                    .map(|rect| Vec2::new(rect.min.x, rect.max.y) + translation);
+            }
+            // Scroll containers translate their retained children when painting and
+            // routing input. The platform candidate window uses that same space.
+            let child_translation = translation + widget.children_translation();
+            let mut caret = None;
+            widget.visit_children(&mut |child| {
+                if child.id() == path[1] {
+                    caret = caret_on_path(child, &path[1..], child_translation);
+                }
+            });
+            caret
+        }
+        caret_on_path(self.root(), path, Vec2::ZERO)
     }
 }
 

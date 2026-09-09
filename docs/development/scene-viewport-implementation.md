@@ -7,7 +7,7 @@
 | --- | --- | --- |
 | 1 | GPU 天空、地面网格、多工具区域及图标 | 已完成 |
 | 2 | 六方向导航与正交/透视 | 已完成；原生交互待解锁补验 |
-| 3 | 完整 TRS prepared 编辑与 Inspector | 待实现 |
+| 3 | 完整 TRS prepared 编辑与 Inspector | 已完成；原生交互待解锁补验 |
 | 4 | 平移 Gizmo 与事务手势 | 待实现 |
 | 5 | 旋转、缩放和通用工具 | 待实现 |
 | 6 | 跨平台与状态验收、Web 构建与 Sites 发布 | 待实现 |
@@ -76,3 +76,34 @@ cargo test --locked -p cell_editor capture_scene_viewport_environment_gpu -- --i
 - 生成物/日志位于 `target/scene-viewport-validation/2026-09-10/p2/`。第二阶段独立原生应用已启动，
   但 CUA 返回原始错误 “The Mac is locked and automatic unlock could not unlock it.”；已请求用户解锁，
   尚未完成本阶段真实窗口导航操作，不以离屏或测试结果替代。后续解锁后补验。
+
+## 阶段 3
+
+`SceneEditRequest::SetTransform` 与 controller 入口复用正式 `scene.transform_set`，保持既有
+Project/Scene/Entity/Revision、权限、prepared、事务和恢复边界。完整局部 TRS 精确 no-op 不创建历史；
+非法四元数、非有限值和零缩放拒绝，负缩放保留。Prefab placement root 修改不会写回源或另一实例。
+
+Inspector 增加局部旋转 XYZ（度）和缩放，九个字段共享完整 Transform 草稿与一次结束提交。
+平移/缩放不重算原始四元数；重新输入当前显示旋转或恢复原角度也保留原值。旧目标、取消和
+预览失败保护覆盖所有字段。输入行保留当前深色样式并压缩间距，明确设置宽高。
+
+数学层统一内禀 XYZ（qX × qY × qZ）正反转换，f64 helper 与既有 f32 API 共享实现，修复原
+`from_euler_xyz` / `to_euler_xyz` 顺序不一致。正负极点选择 Z=0；近极点使用矩阵余弦避免过早
+退化，负微小角度不因正余数舍入而丢失。无需数据迁移或依赖变更。
+
+### 验证记录
+
+2026-09-10：
+
+- math 81 项通过；scene_editor 86 项通过（含完整 TRS、旧计划 Conflict、权限、无变化、
+  非法输入、两个 Prefab 实例隔离、Undo/Redo、保存重开）；app 全库 193 项通过、3 项显式忽略。
+- 最后布局修复后 Scene 输入/材质回归 15 项通过，含新增九个输入框实际尺寸检查。
+- `cargo check --locked -p cell_editor --lib --target wasm32-unknown-unknown` 通过；
+  `cargo check --locked -p scene_editor --test web_editing --target wasm32-unknown-unknown` 通过。
+  现有 Web 持久化回归已加入旋转/负缩放与另一实例不变的断言，浏览器执行留到最终阶段。
+- 一次扩大到 app `--tests` 的 wasm 检查遇到现有原生测试 `ui.rs` 导入 `project_picker` 的 E0432；
+  该模块在 wasm 被 cfg 移除。未用原生测试模块冒充 Web 测试，正式应用与 Web 领域测试入口单独通过。
+- Desktop scene-demo 构建通过；完整 CellEditor GPU 离屏捕获通过并查看最终图像，九个字段显示正常。
+  捕获曾发现只设 height 导致宽度为零，已修复并保留真实布局回归。
+- 生成物和日志位于 `target/scene-viewport-validation/2026-09-10/p3/`；fmt、242 份 Markdown、
+  workspace 依赖和 diff 检查通过。电脑尚未回复解锁，未声称真实窗口 TRS 操作通过。

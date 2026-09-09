@@ -57,7 +57,9 @@ Primary Side Bar 回归当前编辑器的 Scene Hierarchy、UI Hierarchy 或 Blu
 Secondary Side Bar 用于 Inspector。三个 `SideBarHost` 仍组成统一的 Tool View 拖放域；Editor Area
 的文档/View Group 属于独立拖放域，不能移入 Tool View Host。
 
-Scene 单击或 Enter 打开后，层级、实体坐标与静态基础颜色视口来自同一授权 Scene 快照。
+Scene 单击或 Enter 打开后，层级、实体局部 TRS 与静态基础颜色视口来自同一授权 Scene 快照。
+Inspector 的位置、XYZ 欧拉旋转（度）和缩放共享完整变换草稿，松开或 Enter 后提交一次 prepared 编辑。
+XYZ 采用 qX × qY × qZ，极点显示选择确定分支；只改位置/缩放保留原始 f64 四元数，负缩放合法、零缩放拒绝。
 属性区支持静态 Renderer / Prefab 实例的稳定材质槽，显示继承来源、当前效果，并可选择
 继承、无材质或项目已保存 Material，以及固定精确版本。v1 显式启用后才开放覆盖，沿用
 Project 备份与历史归档。选项按快照身份缓存，旧下拉菜单与旧帧不会重定向到新对象；

@@ -672,6 +672,30 @@ impl ProjectController {
         )
     }
 
+    /// Complete local TRS for the selected Scene author entity (including placement roots).
+    pub fn scene_set_transform(
+        &mut self,
+        transform: cell_3d::document::SceneTransform,
+    ) -> ProjectControllerOutcome {
+        if let Err(error) = transform.validate() {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidRequest,
+                format!("变换无效：{error}"),
+            );
+        }
+        let Some(entity) = self.scene_selected_entity() else {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "请先选择当前 Scene 的实体",
+            );
+        };
+        self.execute_scene_edit(
+            SceneEditRequest::SetTransform { entity, transform },
+            "设置实体变换",
+            false,
+        )
+    }
+
     pub fn scene_set_translation(&mut self, translation: [f64; 3]) -> ProjectControllerOutcome {
         if !translation.iter().all(|value| value.is_finite()) {
             return scene_controller_error(ProjectSessionErrorCode::InvalidRequest, "平移数值无效");

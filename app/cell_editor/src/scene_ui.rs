@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use cell_3d::{
     asset::AssetRef,
-    document::{SceneDocument, SceneEntityId},
+    document::{SceneDocument, SceneEntityId, SceneTransform},
     projection::{MaterialBindingSource, ResolvedMaterialBinding},
 };
 use cell_project::ProjectRevision;
@@ -120,16 +120,62 @@ impl MaterialPresentation {
 }
 
 #[derive(Clone, Copy)]
-struct PositionDraft {
+struct TransformDraft {
     version: Version,
     entity: SceneEntityId,
-    translation: [f64; 3],
+    transform: SceneTransform,
+    original: SceneTransform,
+    rotation_degrees: [f64; 3],
+    original_rotation_degrees: [f64; 3],
+}
+impl TransformDraft {
+    fn new(version: Version, entity: SceneEntityId, transform: SceneTransform) -> Self {
+        let rotation_degrees = math::core::quaternion_to_euler_xyz_f64(transform.rotation)
+            .unwrap_or([0.; 3])
+            .map(f64::to_degrees);
+        Self {
+            version,
+            entity,
+            transform,
+            original: transform,
+            rotation_degrees,
+            original_rotation_degrees: rotation_degrees,
+        }
+    }
+    fn value(&self, index: usize) -> f64 {
+        match index {
+            0..=2 => self.transform.translation[index],
+            3..=5 => self.rotation_degrees[index - 3],
+            _ => self.transform.scale[index - 6],
+        }
+    }
+    fn set_value(&mut self, index: usize, value: f64) {
+        match index {
+            0..=2 => self.transform.translation[index] = value,
+            3..=5 => {
+                if self.rotation_degrees[index - 3] == value {
+                    return;
+                }
+                self.rotation_degrees[index - 3] = value;
+                self.transform.rotation = if self.rotation_degrees == self.original_rotation_degrees
+                {
+                    self.original.rotation
+                } else {
+                    math::core::quaternion_from_euler_xyz_f64(
+                        self.rotation_degrees.map(|v| (v % 360.).to_radians()),
+                    )
+                    .expect("finite UI angles")
+                };
+            }
+            _ => self.transform.scale[index - 6] = value,
+        }
+    }
 }
 
 pub struct SceneUi {
     pub viewport: WidgetId,
     pub hierarchy: WidgetId,
-    positions: [WidgetId; 3],
+    transform_inputs: [WidgetId; 9],
     properties_tabs: WidgetId,
     write_buttons: [WidgetId; 4],
     import_button: WidgetId,
@@ -145,12 +191,12 @@ pub struct SceneUi {
     frame_material: Option<Arc<MaterialPresentation>>,
     material_generation: u64,
     material_gesture_blocked: bool,
-    position_draft: Option<PositionDraft>,
-    presented_position: Option<PositionDraft>,
-    frame_position: Option<PositionDraft>,
+    transform_draft: Option<TransformDraft>,
+    presented_transform: Option<TransformDraft>,
+    frame_transform: Option<TransformDraft>,
     pointer_down: bool,
     cancelled: bool,
-    position_gesture_blocked: bool,
+    transform_gesture_blocked: bool,
     preview_blocked: bool,
 }
 
@@ -165,10 +211,16 @@ impl SceneUi {
         Ok(Self {
             viewport: WidgetId::new_v4(),
             hierarchy: id("scene-hierarchy")?,
-            positions: [
+            transform_inputs: [
                 id("scene-position-x")?,
                 id("scene-position-y")?,
                 id("scene-position-z")?,
+                id("scene-rotation-x")?,
+                id("scene-rotation-y")?,
+                id("scene-rotation-z")?,
+                id("scene-scale-x")?,
+                id("scene-scale-y")?,
+                id("scene-scale-z")?,
             ],
             properties_tabs: id("scene-properties-tabs")?,
             write_buttons: [
@@ -190,12 +242,12 @@ impl SceneUi {
             frame_material: None,
             material_generation: 0,
             material_gesture_blocked: false,
-            position_draft: None,
-            presented_position: None,
-            frame_position: None,
+            transform_draft: None,
+            presented_transform: None,
+            frame_transform: None,
             pointer_down: false,
             cancelled: false,
-            position_gesture_blocked: false,
+            transform_gesture_blocked: false,
             preview_blocked: false,
         })
     }
@@ -217,10 +269,10 @@ impl SceneUi {
         if self.preview_blocked {
             // GPU completion can arrive after begin_input captured this frame's owner.
             // None of the old input state may survive a failed preview or its recovery.
-            self.position_draft = None;
-            self.presented_position = None;
-            self.frame_position = None;
-            self.position_gesture_blocked |= self.pointer_down;
+            self.transform_draft = None;
+            self.presented_transform = None;
+            self.frame_transform = None;
+            self.transform_gesture_blocked |= self.pointer_down;
             self.presented_material = None;
             self.frame_material = None;
             self.material_gesture_blocked |= self.pointer_down;
@@ -241,11 +293,11 @@ impl SceneUi {
         });
         let selected = controller.scene_selected_entity();
         if self
-            .position_draft
+            .transform_draft
             .as_ref()
             .is_some_and(|draft| Some(draft.version) != version || Some(draft.entity) != selected)
         {
-            self.position_draft = None;
+            self.transform_draft = None;
         }
         for (id, scene) in [(self.properties_tabs, active && inspector_is_editor)] {
             ui.runtime_mut().scene_mut().with_widget_mut(id, |widget| {
@@ -265,22 +317,30 @@ impl SceneUi {
             version
                 .zip(selected)
                 .zip(transform)
-                .map(|((version, entity), transform)| PositionDraft {
-                    version,
-                    entity,
-                    translation: transform.translation,
+                .map(|((version, entity), transform)| {
+                    TransformDraft::new(version, entity, *transform)
                 })
         } else {
             None
         };
-        let identity_changed = self.presented_position.map(|p| (p.version, p.entity))
+        let identity_changed = self.presented_transform.map(|p| (p.version, p.entity))
             != presented.map(|p| (p.version, p.entity));
         if identity_changed && self.pointer_down {
-            self.position_gesture_blocked = true;
+            self.transform_gesture_blocked = true;
         }
-        self.presented_position = presented;
-        for (axis, id) in self.positions.into_iter().enumerate() {
-            let draft = self.position_draft.as_ref().map(|d| d.translation[axis]);
+        self.presented_transform = presented;
+        for (axis, id) in self.transform_inputs.into_iter().enumerate() {
+            let value =
+                self.transform_draft
+                    .or_else(|| {
+                        version.zip(selected).zip(transform).map(
+                            |((version, entity), transform)| {
+                                TransformDraft::new(version, entity, *transform)
+                            },
+                        )
+                    })
+                    .map(|d| d.value(axis))
+                    .unwrap_or(if axis >= 6 { 1. } else { 0. });
             ui.runtime_mut().scene_mut().with_widget_mut(id, |widget| {
                 let input = widget
                     .as_any_mut()
@@ -292,9 +352,7 @@ impl SceneUi {
                     input.set_enabled(false);
                 }
                 input.set_enabled(ready && transform.is_some());
-                input.set_value(
-                    draft.unwrap_or_else(|| transform.map_or(0., |t| t.translation[axis])),
-                );
+                input.set_value(value);
             });
         }
         for (index, id) in self.write_buttons.into_iter().enumerate() {
@@ -701,7 +759,7 @@ impl SceneUi {
     pub fn begin_input(&mut self, input: &eui::UiInputFrame) {
         // Capture what the user actually saw before asynchronous completion or another action
         // in this frame can change selection. A blur action must not acquire a new owner.
-        self.frame_position = self.presented_position;
+        self.frame_transform = self.presented_transform;
         self.frame_material = self.presented_material.clone();
         // Reject the whole release frame of an invalidated pointer gesture, including any
         // queued action in it. Once that gesture has ended, fresh keyboard input is independent
@@ -711,20 +769,24 @@ impl SceneUi {
         }
         self.pointer_down = input.pointer_down();
         if input.pointer_pressed() {
-            self.position_gesture_blocked = false;
+            self.transform_gesture_blocked = false;
             self.material_gesture_blocked = false;
         }
         self.cancelled = input.cancel_requested() || input.window_focused() == Some(false);
         if self.cancelled {
-            self.position_draft = None;
-            self.position_gesture_blocked = self.pointer_down;
+            self.transform_draft = None;
+            self.transform_gesture_blocked = self.pointer_down;
             self.frame_material = None;
             self.material_gesture_blocked = self.pointer_down;
         }
     }
 
-    pub fn position_action(&mut self, action: &UiAction, _controller: &ProjectController) -> bool {
-        let Some(axis) = self.positions.iter().position(|id| *id == action.source) else {
+    pub fn transform_action(&mut self, action: &UiAction, _controller: &ProjectController) -> bool {
+        let Some(axis) = self
+            .transform_inputs
+            .iter()
+            .position(|id| *id == action.source)
+        else {
             return false;
         };
         if !matches!(
@@ -733,51 +795,45 @@ impl SceneUi {
         ) {
             return false;
         }
-        if self.preview_blocked || self.cancelled || self.position_gesture_blocked {
+        if self.preview_blocked || self.cancelled || self.transform_gesture_blocked {
             return true;
         }
         if let UiActionValue::Number(value) = action.value
             && value.is_finite()
-            && let Some(frame_position) = self.frame_position
+            && let Some(frame_transform) = self.frame_transform
         {
-            let version = frame_position.version;
-            let entity = frame_position.entity;
-            let mut translation = self
-                .position_draft
-                .as_ref()
+            let version = frame_transform.version;
+            let entity = frame_transform.entity;
+            let mut draft = self
+                .transform_draft
                 .filter(|draft| draft.version == version && draft.entity == entity)
-                .map(|draft| draft.translation)
-                .unwrap_or(frame_position.translation);
-            translation[axis] = value;
-            self.position_draft = Some(PositionDraft {
-                version,
-                entity,
-                translation,
-            });
+                .unwrap_or(frame_transform);
+            draft.set_value(axis, value);
+            self.transform_draft = Some(draft);
         }
         true
     }
 
-    pub fn finish_positions(
+    pub fn finish_transform(
         &mut self,
         controller: &mut ProjectController,
     ) -> Option<ProjectControllerOutcome> {
         if self.preview_blocked {
-            self.position_draft = None;
-            self.frame_position = None;
+            self.transform_draft = None;
+            self.frame_transform = None;
             return None;
         }
-        if self.position_gesture_blocked {
-            self.position_draft = None;
+        if self.transform_gesture_blocked {
+            self.transform_draft = None;
             if !self.pointer_down {
-                self.position_gesture_blocked = false;
+                self.transform_gesture_blocked = false;
             }
             return None;
         }
         if self.pointer_down || self.cancelled {
             return None;
         }
-        let draft = self.position_draft.take()?;
+        let draft = self.transform_draft.take()?;
         let current = controller.scene_snapshot().map(|s| {
             (
                 s.project,
@@ -792,9 +848,9 @@ impl SceneUi {
             || controller.scene_error().is_some()
             || controller.active_scene_asset() != Some(draft.version.1)
         {
-            return Some(status("场景或选择已改变，请重新输入坐标"));
+            return Some(status("场景或选择已改变，请重新输入变换"));
         }
-        Some(controller.scene_set_translation(draft.translation))
+        Some(controller.scene_set_transform(draft.transform))
     }
 
     pub fn hierarchy_action(&self, action: &UiAction) -> Option<SceneEntityId> {

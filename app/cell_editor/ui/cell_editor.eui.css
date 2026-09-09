@@ -101,3 +101,7 @@ Label { font-family: system-ui, sans-serif; }
   background: token(color.accent); background-hover: token(color.elevated);
   border-color: token(color.accent); color: token(color.text);
 }
+
+.ce-transform-heading { color: token(color.muted); font-size: 11; padding: 3 0; }
+.ce-transform-row { padding: 0; spacing: 8; }
+.ce-transform-input { width: 220; height: 26; padding: 3 6; font-size: 12; }

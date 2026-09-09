@@ -1068,3 +1068,166 @@ fn created_entity_requires_applied_status_exact_scene_identity_and_one_unique_en
         );
     });
 }
+
+#[test]
+fn complete_trs_is_atomic_isolates_prefab_instances_and_survives_reopen() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let mut instances = Vec::new();
+        for name in ["First", "Second"] {
+            let result = f
+                .apply(SceneEditRequest::InstantiatePrefab {
+                    parent: None,
+                    prefab: f.prefab,
+                    name: name.into(),
+                })
+                .await;
+            instances.push(created_scene_entity(&result, f.scene).unwrap());
+        }
+        let prefab_before = author(&f.session, f.prefab).await;
+        let before = f.document().await;
+        let expected = SceneTransform {
+            translation: [1e12 + 0.125, -2.75, 3.5],
+            rotation: [0.2, 0.4, 0.4, 0.8],
+            scale: [-2., 0.5, -3.],
+        };
+        let history = f.session.history_state();
+        f.apply(SceneEditRequest::SetTransform {
+            entity: instances[0],
+            transform: expected,
+        })
+        .await;
+        let after = f.document().await;
+        assert_eq!(*after.transform(instances[0]).unwrap(), expected);
+        assert_eq!(
+            after.transform(instances[1]),
+            before.transform(instances[1])
+        );
+        assert_eq!(
+            author(&f.session, f.prefab).await.document,
+            prefab_before.document
+        );
+        assert_eq!(f.session.history_state().undo_len, history.undo_len + 1);
+        assert!(
+            f.prepare(SceneEditRequest::SetTransform {
+                entity: instances[0],
+                transform: expected
+            })
+            .await
+            .is_none()
+        );
+        execute(&f.session, ProjectCommand::Undo);
+        assert_eq!(f.document().await, before);
+        execute(&f.session, ProjectCommand::Redo);
+        assert_eq!(f.document().await, after);
+        let stale = f
+            .prepare(SceneEditRequest::SetTransform {
+                entity: instances[0],
+                transform: SceneTransform::default(),
+            })
+            .await
+            .unwrap();
+        f.apply(SceneEditRequest::SetTranslation {
+            entity: instances[1],
+            translation: [8., 9., 10.],
+        })
+        .await;
+        let latest = f.document().await;
+        assert_eq!(
+            f.session.apply_prepared(stale).await.unwrap().status,
+            ProjectCommandStatus::Conflict
+        );
+        assert_eq!(f.document().await, latest);
+        f.apply(SceneEditRequest::Save {
+            message: "Save complete TRS".into(),
+        })
+        .await;
+        let saved = author(&f.session, f.scene).await;
+        let root = f.session.root().to_owned();
+        drop(f.session);
+        let reopened = DesktopProjectSession::open(&root, ProjectAccessMode::ReadOnly)
+            .await
+            .unwrap();
+        register_adapters(&reopened);
+        assert_eq!(
+            author(&reopened, f.scene).await.document.bytes,
+            saved.document.bytes
+        );
+        let error = prepare_scene_edit(
+            &reopened,
+            SceneEditTarget {
+                project: reopened.manifest().project_id,
+                scene: f.scene,
+                expected_project_revision: reopened.revision(),
+            },
+            SceneEditRequest::SetTransform {
+                entity: instances[0],
+                transform: SceneTransform::default(),
+            },
+            "ReadOnly TRS",
+            &mut f.ids,
+            OperationContext::default(),
+        )
+        .await
+        .err()
+        .unwrap();
+        assert_eq!(error.code(), Code::ReadOnly);
+    });
+}
+
+#[test]
+fn complete_trs_rejects_invalid_scale_rotation_and_missing_identity_without_mutation() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let entity = f.create(None, "TRS validation").await;
+        for invalid in [
+            SceneTransform {
+                scale: [0., 1., 1.],
+                ..Default::default()
+            },
+            SceneTransform {
+                scale: [1., -0., 1.],
+                ..Default::default()
+            },
+            SceneTransform {
+                rotation: [0.; 4],
+                ..Default::default()
+            },
+            SceneTransform {
+                rotation: [0., 0., 0., 2.],
+                ..Default::default()
+            },
+            SceneTransform {
+                translation: [f64::NAN, 0., 0.],
+                ..Default::default()
+            },
+        ] {
+            let error = f
+                .prepare_at(
+                    f.target(),
+                    SceneEditRequest::SetTransform {
+                        entity,
+                        transform: invalid,
+                    },
+                    OperationContext::default(),
+                )
+                .await
+                .err()
+                .unwrap();
+            assert_eq!(error.code(), Code::InvalidRequest);
+        }
+        let missing = f.ids.generate();
+        assert!(
+            f.prepare_at(
+                f.target(),
+                SceneEditRequest::SetTransform {
+                    entity: missing,
+                    transform: SceneTransform::default()
+                },
+                OperationContext::default()
+            )
+            .await
+            .is_err()
+        );
+    });
+}

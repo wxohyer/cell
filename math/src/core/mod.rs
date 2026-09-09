@@ -29,7 +29,7 @@ pub use mat4::Mat4;
 pub use plane::Plane;
 pub use point2::Point2;
 pub use point3::Point3;
-pub use quaternion::Quat;
+pub use quaternion::{Quat, quaternion_from_euler_xyz_f64, quaternion_to_euler_xyz_f64};
 pub use ray3::Ray3;
 pub use size::Size;
 pub use transform::Transform3;

@@ -517,3 +517,199 @@ fn independent_scene_hierarchy_survives_switching_to_ui_document() {
         })
         .unwrap();
 }
+
+fn transform_value(app: &CellEditor, name: &str, value: f64) -> UiAction {
+    UiAction::new(
+        app.declarative.output().id(name).unwrap(),
+        UiActionKind::ValueChanged,
+    )
+    .with_value(UiActionValue::Number(value))
+}
+fn transform(app: &CellEditor, entity: SceneEntityId) -> cell_3d::document::SceneTransform {
+    *app.project_controller
+        .scene_snapshot()
+        .unwrap()
+        .scene
+        .transform(entity)
+        .unwrap()
+}
+#[test]
+fn full_trs_inspector_commits_mixed_fields_once_and_preserves_unedited_quaternion() {
+    let mut fixture = Fixture::new("SceneFullTrs");
+    let original = cell_3d::document::SceneTransform {
+        translation: [1., 2., 3.],
+        rotation: [0., 0.6, 0., 0.8],
+        scale: [-2., 3., 0.5],
+    };
+    let outcome = fixture.app.project_controller.scene_set_transform(original);
+    settle(&mut fixture.app, Some(outcome));
+    let before = revision(&fixture.app);
+    let actions = vec![
+        position(&fixture.app, 1, 8.),
+        transform_value(&fixture.app, "scene-scale-z", -4.),
+    ];
+    queue_frame(&mut fixture.app, &eui::UiInputFrame::default(), actions);
+    settle(&mut fixture.app, None);
+    let edited = transform(&fixture.app, fixture.first);
+    assert_eq!(edited.rotation, original.rotation);
+    assert_eq!(edited.translation, [1., 8., 3.]);
+    assert_eq!(edited.scale, [-2., 3., -4.]);
+    assert_eq!(revision(&fixture.app), before + 1);
+    let before = revision(&fixture.app);
+    let displayed = fixture
+        .app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(
+            fixture
+                .app
+                .declarative
+                .output()
+                .id("scene-rotation-y")
+                .unwrap(),
+            |w| {
+                w.as_any()
+                    .downcast_ref::<eui::InputNumber>()
+                    .unwrap()
+                    .value()
+            },
+        )
+        .unwrap();
+    let action = transform_value(&fixture.app, "scene-rotation-y", displayed);
+    queue_frame(
+        &mut fixture.app,
+        &eui::UiInputFrame::default(),
+        vec![action],
+    );
+    settle(&mut fixture.app, None);
+    assert_eq!(revision(&fixture.app), before);
+    assert_eq!(transform(&fixture.app, fixture.first), edited);
+    let actions = vec![
+        position(&fixture.app, 0, -7.),
+        transform_value(&fixture.app, "scene-rotation-x", 30.),
+        transform_value(&fixture.app, "scene-rotation-y", 40.),
+        transform_value(&fixture.app, "scene-rotation-z", 50.),
+        transform_value(&fixture.app, "scene-scale-y", 0.25),
+    ];
+    queue_frame(&mut fixture.app, &eui::UiInputFrame::default(), actions);
+    settle(&mut fixture.app, None);
+    assert_eq!(revision(&fixture.app), before + 1);
+    let final_trs = transform(&fixture.app, fixture.first);
+    assert_eq!(final_trs.translation, [-7., 8., 3.]);
+    assert_eq!(final_trs.scale, [-2., 0.25, -4.]);
+    let expected =
+        math::core::quaternion_from_euler_xyz_f64([30., 40., 50.].map(f64::to_radians)).unwrap();
+    for i in 0..4 {
+        assert!((final_trs.rotation[i] - expected[i]).abs() < 1e-12);
+    }
+    undo(&mut fixture.app);
+    assert_eq!(transform(&fixture.app, fixture.first), edited);
+    let outcome = fixture
+        .app
+        .project_controller
+        .handle("project", ProjectExplorerAction::Redo);
+    settle(&mut fixture.app, Some(outcome));
+    assert_eq!(transform(&fixture.app, fixture.first), final_trs);
+    let before = revision(&fixture.app);
+    let invalid = transform_value(&fixture.app, "scene-scale-x", 0.);
+    queue_frame(
+        &mut fixture.app,
+        &eui::UiInputFrame::default(),
+        vec![invalid],
+    );
+    settle(&mut fixture.app, None);
+    assert_eq!(revision(&fixture.app), before);
+    assert_eq!(transform(&fixture.app, fixture.first), final_trs);
+}
+#[test]
+fn rotation_and_scale_queued_input_cannot_retarget_on_selection_or_cancel() {
+    for name in [
+        "scene-rotation-x",
+        "scene-rotation-y",
+        "scene-rotation-z",
+        "scene-scale-x",
+        "scene-scale-y",
+        "scene-scale-z",
+    ] {
+        let mut fixture = Fixture::new(name);
+        let before = revision(&fixture.app);
+        let original = transform(&fixture.app, fixture.first);
+        let actions = vec![
+            selection(&fixture.app, fixture.second),
+            transform_value(&fixture.app, name, 35.),
+        ];
+        queue_frame(&mut fixture.app, &eui::UiInputFrame::default(), actions);
+        settle(&mut fixture.app, None);
+        assert_eq!(revision(&fixture.app), before);
+        assert_eq!(transform(&fixture.app, fixture.first), original);
+        assert_eq!(
+            transform(&fixture.app, fixture.second).rotation,
+            [0., 0., 0., 1.]
+        );
+        assert_eq!(transform(&fixture.app, fixture.second).scale, [1.; 3]);
+        let outcome = fixture
+            .app
+            .project_controller
+            .select_scene_entity(fixture.first);
+        settle(&mut fixture.app, Some(outcome));
+        let mut input = UiInputCollector::default();
+        input.primary_pressed();
+        let action = transform_value(&fixture.app, name, 12.);
+        queue_frame(
+            &mut fixture.app,
+            &input.next_frame_with_delta(None, 0.),
+            vec![action],
+        );
+        assert_eq!(revision(&fixture.app), before);
+        input.key_input(UiInputKey::Escape, true, false);
+        queue_frame(
+            &mut fixture.app,
+            &input.next_frame_with_delta(None, 0.),
+            vec![],
+        );
+        input.primary_released();
+        queue_frame(
+            &mut fixture.app,
+            &input.next_frame_with_delta(None, 0.),
+            vec![],
+        );
+        settle(&mut fixture.app, None);
+        assert_eq!(transform(&fixture.app, fixture.first), original);
+        assert_eq!(revision(&fixture.app), before);
+    }
+}
+
+#[test]
+fn all_nine_transform_inputs_have_usable_arranged_geometry() {
+    let mut fixture = Fixture::new("SceneTransformLayout");
+    queue_frame(&mut fixture.app, &eui::UiInputFrame::default(), vec![]);
+    for name in [
+        "scene-position-x",
+        "scene-position-y",
+        "scene-position-z",
+        "scene-rotation-x",
+        "scene-rotation-y",
+        "scene-rotation-z",
+        "scene-scale-x",
+        "scene-scale-y",
+        "scene-scale-z",
+    ] {
+        let id = fixture.app.declarative.output().id(name).unwrap();
+        let bounds = fixture
+            .app
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(id, |w| w.bounds())
+            .unwrap();
+        assert!(
+            bounds.width() >= 180. && bounds.height() >= 26.,
+            "{name}: {bounds:?}"
+        );
+        assert!(
+            bounds.max.x <= SIZE.x && bounds.max.y < SIZE.y - 30.,
+            "{name}: {bounds:?}"
+        );
+    }
+}

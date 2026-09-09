@@ -2160,7 +2160,7 @@ impl EuiApplication for CellEditor {
 
             if self
                 .scene_ui
-                .position_action(action, &self.project_controller)
+                .transform_action(action, &self.project_controller)
             {
                 changed = true;
                 continue;
@@ -2319,7 +2319,7 @@ impl EuiApplication for CellEditor {
             }
         }
         changed |= self.process_hierarchy_actions();
-        if let Some(result) = self.scene_ui.finish_positions(&mut self.project_controller) {
+        if let Some(result) = self.scene_ui.finish_transform(&mut self.project_controller) {
             self.inspector_owner = InspectorOwner::Editor;
             self.apply_project_outcome(result);
             changed = true;

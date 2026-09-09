@@ -176,3 +176,67 @@ Inspector 九个输入显示同一完整 TRS 草稿；提示行实际绑定角�
 - 最终 Desktop scene-demo 构建和 wasm32 应用检查通过。fmt、文档、依赖政策与 diff 检查通过。
 - 日志和图像保存在 `target/scene-viewport-validation/2026-09-10/p5/`。
   浏览器实际运行与发布单列于阶段 6。
+
+## 阶段 6
+
+### 浏览器领域与 GPU
+
+2026-09-10，Chrome `152.0.7977.76`，真实 WebGPU `BrowserWebGpu` 后端，Apple / metal-3，
+`isFallbackAdapter=false`。使用与 Cargo.lock 匹配的临时 `wasm-bindgen-test-runner 0.2.128`，
+未更换本机已有全局 runner。
+
+- `scene_editor --test web_editing`：3 passed，0 failed，9.03 秒。覆盖导入、共享模型、
+  多实例完整 TRS（旋转与负缩放）、Undo/Redo、保存后 ReadOnly 重开、旧 prepared 防覆盖和取消。
+  保存与重开在同一浏览器上下文内执行，IndexedDB 实际读写；不是对原生存储测试的替代描述。
+- `render --test static_scene_gpu` 的 `editor_` 过滤：3 passed，0 failed，8 filtered，1.70 秒。
+  覆盖空场景环境/网格深度/顺序、临时覆盖恢复/失败原子性/同 view 顺序，以及镜像与透明排序。
+- 两个 wasm 测试构建均使用 `--locked`，浏览器无 pageerror。完整命令与 JSON/PNG 证据在
+  `target/scene-viewport-validation/2026-09-10/p6/`。
+
+### 原生运行
+
+阶段 5 验证后的 Desktop scene-demo 二进制已启动，通过正式 Provider 在独立临时工程生成并保存
+`Main.scene`、Model、两个 Material 和 Prefab。进程采样确认进入 winit / EUI 布局与渲染循环。
+锁屏期间没有取得实际窗口截图与人工手势验收；不将生成的工程或离屏捕获描述为窗口交互通过。
+
+### Web 应用与发布
+
+发布使用实际 `cell_editor` release wasm，启用已有 `scene-demo` 验收入口；工程保存在访问者的
+浏览器 IndexedDB，不上传个人工程。普通根 URL 打开完整编辑器；`?cell-scene-demo=create`
+每次启动创建一个独立示例工程，重开已保存工程时应移除参数。
+新增可选只读 WebMCP `get_editor_startup_status` 仅报告与启动画面相同的就绪/错误状态，
+不暴露工程内容，不模拟 Scene 编辑或持久提交；不支持该 API 的浏览器正常启动编辑器。
+
+实际应用（非测试页）以最终 release wasm 在 Chrome 运行并完成：
+
+- Hierarchy 选择对象，平移 X 临时预览与松手提交；旋转 X 到约 -35.5567°，预览与提交位置一致。
+- 编辑菜单一次 Undo 恢复原角度，再 Redo 恢复旋转。确认异步命令与后续快照加载完成后再读取画面，
+  不以立即截图误判事务结果。快速合成 Ctrl/Meta 按键未作为快捷键验收证据，Undo/Redo 使用真实菜单。
+- 中心等比缩放到 `1.3864585836671233`，保存后刷新页面、从正式项目对话框重开工程和 Scene，
+  旋转四元数 `[-0.3053355652747232, 0, 0, 0.9522448175644568]` 与三个缩放值保持一致。
+  另一实例仍为原始位置、单位旋转和单位缩放。已直接读取该测试工程的 IndexedDB 保存字节核对。
+- 通用工具中心缩放产生临时倍率，Esc 后恢复已保存状态；顶视图/右视图切换、1200×800 与
+  1600×1000 视口调整正常，工具条保持锚定，标题命令在窄画布换行。导航前后 HEAD 完全一致。
+- 修复实际浏览器捕获发现的长提示截断：数值反馈与“松开提交，Esc 取消”分行，平移只显示活动轴。
+  修复后 19 条数学测试、旋转手势/真实 Label 回归、Desktop 构建和最终 release 构建均通过。
+- 最终压缩版实际启动成功，`data-eui-ready=true`、BrowserWebGpu，页面无错误。当前 Chrome
+  未提供 `document.modelContext`，可选只读 WebMCP 的真实注册/调用验证保留为未覆盖，不阻断发布。
+
+公开静态托管有[单文件 25 MiB 限制](https://developers.cloudflare.com/workers/platform/limits/)。
+Trunk 采用 Binaryen `-Oz`，再使用[传输适配脚本](../../scripts/prepare_cell_editor_sites.py)将完整 wasm
+从 27,125,377 字节无损压缩到 11,997,687 字节。浏览器下载使用 SHA-384 校验，流式解压后交给原
+wasm-bindgen 初始化，不改变 wasm 内容或另写简化编辑器。压缩往返、重复执行拒绝、未知 bootstrap
+保持原文件、所有内联脚本语法与资源大小检查通过。浏览器已实测压缩文件加载；无需服务端解压。
+
+### 公开交付
+
+Sites 已返回生产部署成功，访问级别为 Public：
+
+- [Cell Editor Web](https://cell-scene-editor.wangxing2025.chatgpt.site)
+- [新建可操作的 Scene 示例](https://cell-scene-editor.wangxing2025.chatgpt.site/?cell-scene-demo=create)
+
+新建的无登录 Chrome 上下文已从该公网地址实际启动示例工程，两个模型正常显示，
+BrowserWebGpu 就绪且无 pageerror。线上再验证平移提交；以 150ms 按键节奏执行 Ctrl+Z / Ctrl+Y，
+位置分别恢复与重做，快捷键操作通过。公开版本与已验证的本地静态目录使用同一源版本和传输文件；
+上传归档仅含 8 个必要文件，已移除 macOS AppleDouble 元数据。Site 源码提交、保存版本与生产
+部署的对应记录位于 `target/scene-viewport-validation/2026-09-10/p6/sites-publication.json`。

@@ -895,14 +895,17 @@ impl TransformDrag {
 
     pub(crate) fn feedback(&self) -> String {
         match self.handle {
-            Handle::Axis(_) | Handle::Plane(..) => {
+            Handle::Axis(axis) => {
+                let delta = self.value.translation[axis] - self.original.translation[axis];
+                format!("平移 {} · Δ {:+.3}", self.handle.label(), delta)
+            }
+            Handle::Plane(a, b) => {
                 let delta = sub(self.value.translation, self.original.translation);
                 format!(
-                    "平移 {} · Δ [{:+.3}, {:+.3}, {:+.3}]",
+                    "平移 {} · Δ [{:+.3}, {:+.3}]",
                     self.handle.label(),
-                    delta[0],
-                    delta[1],
-                    delta[2]
+                    delta[a],
+                    delta[b]
                 )
             }
             Handle::RotateAxis(_) => format!(

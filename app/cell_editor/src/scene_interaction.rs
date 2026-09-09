@@ -173,7 +173,7 @@ impl SceneInteraction {
             return Some(error.clone());
         }
         if let Some(drag) = &self.drag {
-            return Some(format!("{} · 松开提交，Esc 取消", drag.solver.feedback()));
+            return Some(format!("{}\n松开提交，Esc 取消", drag.solver.feedback()));
         }
         let handle = self.hover?;
         Some(format!(

@@ -252,3 +252,13 @@ Inspector 草稿，松开经完整 TRS prepared 请求提交一次。Esc、失�
 变化和预览失败取消草稿。已命中 Gizmo 的旧相机动作被拦截；空白视口仍旋转/平移相机。
 几何和纹理沿用权威资源版本，不为草稿增加作者 Revision。渲染覆盖接口见
 [静态场景预览](../../render/docs/static-scene-preview.md)。
+
+### Sites 静态发布
+
+保留正常 Trunk 开发流程；公开站点使用 `trunk build --release --locked --features scene-demo`
+生成完整应用，再以 `python3 scripts/prepare_cell_editor_sites.py <dist绝对路径>` 适配生成物。
+该脚本对 wasm 做无损 gzip 传输，并让浏览器以 `DecompressionStream` 还原后初始化；下载带
+SHA-384 完整性校验，文件均小于静态托管的单文件限制。脚本只处理可重新构建的 Trunk 输出，
+不改变项目格式、渲染代码或权限。Site 自身的 Git 根与 `.openai/hosting.json` 位于独立发布目录，
+避免把整个 Cell 源码树作为静态站点上传。发布验收与链接见
+[Scene 视口实施记录](../../docs/development/scene-viewport-implementation.md)。

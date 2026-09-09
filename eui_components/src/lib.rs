@@ -9,6 +9,7 @@ mod command_input;
 mod console_drawer;
 mod declarative;
 mod editor_workspace;
+mod floating_tool_panel;
 mod image_viewport;
 mod log_view;
 mod project_browser;
@@ -18,6 +19,7 @@ mod side_bar_host;
 mod stat_overlay;
 mod theme;
 mod view_grid;
+mod viewport_tools;
 mod workbench;
 mod workbench_bar;
 
@@ -30,6 +32,10 @@ pub use console_drawer::{ConsoleDrawer, ConsoleDrawerIds, ConsoleDrawerStyle};
 pub use declarative::register_declarative_factories;
 pub use editor_workspace::{
     EditorWorkspaceShell, EditorWorkspaceShellStyle, WorkspaceChrome, WorkspacePane,
+};
+pub use floating_tool_panel::{
+    FloatingToolCorner, FloatingToolDirection, FloatingToolPanel, FloatingToolPanelAction,
+    FloatingToolPanelState,
 };
 pub use image_viewport::{ImageViewport, ImageViewportAction};
 pub use log_view::{LogEntry, LogKind, LogView, LogViewStyle, LogViewStylePatch};
@@ -57,6 +63,7 @@ pub use view_grid::{
     WorkbenchSplitViewStyle, WorkbenchView, WorkbenchViewGrid, WorkbenchViewGridState,
     WorkbenchViewGridStyle,
 };
+pub use viewport_tools::ViewportTools;
 pub use workbench::{
     Workbench, WorkbenchChrome, WorkbenchLayoutState, WorkbenchPanelPosition, WorkbenchRegion,
     WorkbenchSide, WorkbenchStyle, WorkbenchStylePatch,

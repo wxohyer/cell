@@ -401,6 +401,25 @@ impl SceneUi {
         self.sync_materials(ui, controller, current, version, inspector_is_editor, ready);
     }
 
+    /// Display a viewport-owned unpublished draft; input widgets are read-only for this gesture.
+    pub fn show_viewport_draft(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        transform: cell_3d::document::SceneTransform,
+    ) {
+        let Some(presented) = self.presented_transform else {
+            return;
+        };
+        let draft = TransformDraft::new(presented.version, presented.entity, transform);
+        for (axis, id) in self.transform_inputs.into_iter().enumerate() {
+            ui.runtime_mut().scene_mut().with_widget_mut(id, |w| {
+                let input = w.as_any_mut().downcast_mut::<eui::InputNumber>().unwrap();
+                input.set_enabled(false);
+                input.set_value(draft.value(axis));
+            });
+        }
+    }
+
     fn sync_materials(
         &mut self,
         ui: &mut DeclarativeUi,

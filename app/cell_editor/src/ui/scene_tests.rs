@@ -713,3 +713,217 @@ fn all_nine_transform_inputs_have_usable_arranged_geometry() {
         );
     }
 }
+
+fn gizmo_action(app: &CellEditor, gesture: eui_components::ImageViewportGestureAction) -> UiAction {
+    gesture.to_ui(app.scene_ui.viewport)
+}
+fn gizmo_frame(app: &mut CellEditor, gesture: eui_components::ImageViewportGestureAction) {
+    let action = gizmo_action(app, gesture);
+    queue_frame(app, &eui::UiInputFrame::default(), vec![action]);
+}
+
+#[test]
+fn viewport_gizmo_draft_is_transient_and_release_commits_once_without_camera_motion() {
+    use eui_components::{ImageViewportAction, ImageViewportGestureAction as G};
+    let mut fixture = Fixture::new("GizmoRelease");
+    let point = fixture
+        .app
+        .editor_documents
+        .prepare_gizmo_for_test(&fixture.app.declarative);
+    let before = revision(&fixture.app);
+    let camera = fixture.app.editor_documents.scene_camera_for_test();
+    gizmo_frame(
+        &mut fixture.app,
+        G::Begin {
+            button: eui::PointerButton::Primary,
+            position: point,
+        },
+    );
+    for delta in [10., 20., 35.] {
+        gizmo_frame(
+            &mut fixture.app,
+            G::Update {
+                button: eui::PointerButton::Primary,
+                position: point + Vec2::new(delta, 0.),
+            },
+        );
+        let legacy = ImageViewportAction::PrimaryDrag(Vec2::new(10., 0.))
+            .to_ui(fixture.app.scene_ui.viewport);
+        queue_frame(
+            &mut fixture.app,
+            &eui::UiInputFrame::default(),
+            vec![legacy],
+        );
+        assert_eq!(revision(&fixture.app), before);
+        assert_eq!(translation(&fixture.app, fixture.first), [1., 0., 0.]);
+        assert!(fixture.app.editor_documents.scene_draft().is_some());
+        assert_eq!(fixture.app.editor_documents.scene_camera_for_test(), camera);
+    }
+    gizmo_frame(
+        &mut fixture.app,
+        G::End {
+            button: eui::PointerButton::Primary,
+            position: point + Vec2::new(45., 0.),
+        },
+    );
+    settle(&mut fixture.app, None);
+    assert_eq!(revision(&fixture.app), before + 1);
+    let moved = translation(&fixture.app, fixture.first);
+    assert_ne!(moved, [1., 0., 0.]);
+    assert!(moved[1].abs() < 1e-9 && moved[2].abs() < 1e-9);
+    assert_eq!(translation(&fixture.app, fixture.second), [100., 0., 0.]);
+    assert!(fixture.app.editor_documents.scene_draft().is_none());
+    undo(&mut fixture.app);
+    assert_eq!(translation(&fixture.app, fixture.first), [1., 0., 0.]);
+}
+
+#[test]
+fn viewport_gizmo_cancel_and_owner_changes_reject_late_release() {
+    use eui_components::{ImageViewportAction, ImageViewportGestureAction as G};
+    for cause in [
+        "escape",
+        "selection",
+        "revision",
+        "layout",
+        "dpr",
+        "failure",
+    ] {
+        let mut f = Fixture::new(&format!("GizmoCancel{cause}"));
+        let p = f
+            .app
+            .editor_documents
+            .prepare_gizmo_for_test(&f.app.declarative);
+        let before = revision(&f.app);
+        let camera = f.app.editor_documents.scene_camera_for_test();
+        gizmo_frame(
+            &mut f.app,
+            G::Begin {
+                button: eui::PointerButton::Primary,
+                position: p,
+            },
+        );
+        gizmo_frame(
+            &mut f.app,
+            G::Update {
+                button: eui::PointerButton::Primary,
+                position: p + Vec2::new(30., 0.),
+            },
+        );
+        match cause {
+            "escape" => gizmo_frame(&mut f.app, G::Cancel),
+            "selection" => {
+                let outcome = f.app.project_controller.select_scene_entity(f.second);
+                settle(&mut f.app, Some(outcome));
+            }
+            "revision" => {
+                let outcome = f.app.project_controller.scene_set_translation([2., 0., 0.]);
+                settle(&mut f.app, Some(outcome));
+            }
+            "layout" => {
+                f.app
+                    .update(&eui::UiInputFrame::default(), SIZE + Vec2::new(100., 0.));
+            }
+            "dpr" => {
+                f.app.declarative.runtime_mut().set_scale_factor(2.);
+            }
+            "failure" => f
+                .app
+                .set_scene_preview_error(Some("injected GPU failure".into())),
+            _ => unreachable!(),
+        }
+        let legacy =
+            ImageViewportAction::PrimaryDrag(Vec2::new(40., 0.)).to_ui(f.app.scene_ui.viewport);
+        queue_frame(&mut f.app, &eui::UiInputFrame::default(), vec![legacy]);
+        gizmo_frame(
+            &mut f.app,
+            G::End {
+                button: eui::PointerButton::Primary,
+                position: p + Vec2::new(80., 0.),
+            },
+        );
+        settle(&mut f.app, None);
+        assert_eq!(
+            revision(&f.app),
+            before + u64::from(cause == "revision"),
+            "{cause}"
+        );
+        assert_eq!(
+            translation(&f.app, f.first),
+            if cause == "revision" {
+                [2., 0., 0.]
+            } else {
+                [1., 0., 0.]
+            },
+            "{cause}"
+        );
+        assert_eq!(translation(&f.app, f.second), [100., 0., 0.], "{cause}");
+        assert_eq!(
+            f.app.editor_documents.scene_camera_for_test(),
+            camera,
+            "{cause}"
+        );
+        assert!(f.app.editor_documents.scene_draft().is_none());
+    }
+}
+
+#[test]
+fn viewport_gizmo_click_without_motion_has_no_history_and_readonly_has_no_owner() {
+    use eui_components::ImageViewportGestureAction as G;
+    let mut f = Fixture::new("GizmoNoop");
+    let p = f
+        .app
+        .editor_documents
+        .prepare_gizmo_for_test(&f.app.declarative);
+    let before = revision(&f.app);
+    gizmo_frame(
+        &mut f.app,
+        G::Begin {
+            button: eui::PointerButton::Primary,
+            position: p,
+        },
+    );
+    gizmo_frame(
+        &mut f.app,
+        G::End {
+            button: eui::PointerButton::Primary,
+            position: p,
+        },
+    );
+    settle(&mut f.app, None);
+    assert_eq!(revision(&f.app), before);
+    assert_eq!(translation(&f.app, f.first), [1., 0., 0.]);
+    f.app.editor_documents.validate_scene_gestures(
+        &f.app.declarative,
+        &f.app.project_controller,
+        true,
+    );
+    assert!(f.app.editor_documents.scene_draft().is_none());
+}
+
+#[test]
+fn viewport_empty_drag_keeps_rotating_across_rendered_camera_changes() {
+    use eui_components::{ImageViewportAction as A, ImageViewportGestureAction as G};
+    let mut f = Fixture::new("GizmoCamera");
+    f.app
+        .editor_documents
+        .prepare_gizmo_for_test(&f.app.declarative);
+    gizmo_frame(
+        &mut f.app,
+        G::Begin {
+            button: eui::PointerButton::Primary,
+            position: Vec2::new(20., 200.),
+        },
+    );
+    let before = f.app.editor_documents.scene_camera_for_test();
+    let action = A::PrimaryDrag(Vec2::new(10., 0.)).to_ui(f.app.scene_ui.viewport);
+    queue_frame(&mut f.app, &eui::UiInputFrame::default(), vec![action]);
+    let first = f.app.editor_documents.scene_camera_for_test();
+    assert_ne!(before, first);
+    f.app
+        .editor_documents
+        .prepare_gizmo_for_test(&f.app.declarative);
+    let action = A::PrimaryDrag(Vec2::new(10., 0.)).to_ui(f.app.scene_ui.viewport);
+    queue_frame(&mut f.app, &eui::UiInputFrame::default(), vec![action]);
+    assert_ne!(first, f.app.editor_documents.scene_camera_for_test());
+    assert!(f.app.editor_documents.scene_draft().is_none());
+}

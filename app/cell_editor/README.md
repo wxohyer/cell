@@ -243,3 +243,10 @@ Desktop 启动打开共用 `cell_project::DesktopProjectStartup`；`CELL_PROJECT
 `writable`（缺省）或 `read-only`。非法值（包括空值）显示错误并阻止启动打开，不会静默变成可写。
 该设置仅作用于启动时的 `CELL_PROJECT_PATH`，不改变之后的菜单打开或 Web 行为；写租约冲突不会
 自动降级为只读。
+
+Scene 平移 Gizmo 由每文档 `SceneInteraction` 持有未发布草稿，轴/平面解算在 `scene_gizmo` 中进行。
+一次指针手势冻结完整文档身份、Revision、对象、相机、布局与 DPR；拖动只覆盖渲染矩阵并显示
+Inspector 草稿，松开经完整 TRS prepared 请求提交一次。Esc、失焦、选择/文档/版本、布局/DPR
+变化和预览失败取消草稿。已命中 Gizmo 的旧相机动作被拦截；空白视口仍旋转/平移相机。
+几何和纹理沿用权威资源版本，不为草稿增加作者 Revision。渲染覆盖接口见
+[静态场景预览](../../render/docs/static-scene-preview.md)。

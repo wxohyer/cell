@@ -917,6 +917,20 @@ impl CellEditor {
             matches!(self.inspector_owner, InspectorOwner::Editor),
             self.preview_error.as_deref(),
         );
+        self.editor_documents.validate_scene_gestures(
+            &self.declarative,
+            &self.project_controller,
+            self.preview_error.is_some(),
+        );
+        if let Some(draft) = self.editor_documents.scene_draft() {
+            self.scene_ui
+                .show_viewport_draft(&mut self.declarative, draft);
+        }
+        if let Some(hint) = self.editor_documents.scene_gizmo_hint() {
+            self.declarative
+                .view_model_mut()
+                .insert("scene.status".into(), UiValue::Text(hint));
+        }
         self.refresh_author_ui();
         if self
             .project_controller
@@ -1166,6 +1180,10 @@ impl CellEditor {
             return;
         }
         let outcome = match command {
+            "scene-tool-move" => {
+                self.editor_documents.cancel_scene_gestures();
+                crate::scene_ui::status("平移 · 局部坐标：拖动箭头或平面方块，松开提交")
+            }
             "scene-tools-reset" => {
                 if let Some(id) = self
                     .editor_documents
@@ -1943,6 +1961,7 @@ impl EuiApplication for CellEditor {
     }
 
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
+        self.editor_documents.begin_scene_input();
         if input.pointer_pressed() && self.editor_area_visible() {
             if let Some((project, asset)) = input
                 .pointer_position()
@@ -1961,6 +1980,7 @@ impl EuiApplication for CellEditor {
         }
         if input.cancel_requested() || input.window_focused() == Some(false) {
             self.blueprint_palette.cancel();
+            self.editor_documents.cancel_scene_gestures();
             self.hierarchy_views
                 .cancel(self.declarative.runtime_mut().scene_mut());
         }
@@ -2048,6 +2068,11 @@ impl EuiApplication for CellEditor {
             .declarative
             .runtime_mut()
             .update_with_input(size, input);
+        self.editor_documents.validate_scene_gestures(
+            &self.declarative,
+            &self.project_controller,
+            self.preview_error.is_some(),
+        );
         self.author_views.merge_platform_frame(&mut frame);
         self.author_views
             .invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
@@ -2191,6 +2216,20 @@ impl EuiApplication for CellEditor {
                     } else {
                         self.handle_scene_command(command);
                     }
+                }
+                changed = true;
+                continue;
+            }
+            if let Some(outcome) = self.editor_documents.scene_gesture_action(
+                &self.declarative,
+                &mut self.project_controller,
+                action,
+                self.preview_error.is_some(),
+            ) {
+                if outcome == ProjectControllerOutcome::default() {
+                    self.refresh_scene_ui();
+                } else {
+                    self.apply_project_outcome(outcome);
                 }
                 changed = true;
                 continue;

@@ -2007,3 +2007,199 @@ async fn six_orthographic_views_render_matching_grid_planes() {
 fn six_orthographic_views_render_matching_grid_planes_native() {
     pollster::block_on(six_orthographic_views_render_matching_grid_planes());
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn editor_overlay_pixels_restore_resources_and_keep_encoder_order() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let fixture = Fixture::new(1);
+    let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    renderer
+        .update(&fixture.projection, &fixture.source)
+        .unwrap();
+    let resource_stats = renderer.stats();
+    let source_reads = fixture.source.reads.get();
+    let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+    let a = target(&ctx);
+    let b = target(&ctx);
+    let mut environment = StaticEnvironment::editor(math::Vec2::new(64., 64.), 5.);
+    environment.sky = false;
+    environment.grid = false;
+    let transforms = BTreeMap::from([(
+        fixture.projection.draws[0].id.clone(),
+        world([1.; 3], [3., 0., 0.5]),
+    )]);
+    let empty = BTreeMap::new();
+    let mesh = |color| GizmoMesh {
+        vertices: [[16., 16.], [48., 16.], [32., 48.]]
+            .map(|position| GizmoVertex { position, color })
+            .to_vec(),
+    };
+    let green = mesh([0., 1., 0., 1.]);
+    let blue = mesh([0., 0., 1., 1.]);
+    let mut commands = encoder(&ctx);
+    renderer
+        .encode_with_editor_overlay(
+            &mut view,
+            &mut commands,
+            &a,
+            camera(),
+            [0.; 4],
+            &environment,
+            &StaticEditorOverlay {
+                transforms: &transforms,
+                gizmo: Some(&green),
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        (view.stats().gizmo_draw_calls, view.stats().gizmo_triangles),
+        (1, 1)
+    );
+    assert_eq!(view.stats().gizmo_upload_bytes, 72);
+    let first = copy(&ctx, &mut commands, &a);
+    // Same view/buffer, a later upload, and an opaque model: gizmos still draw last.
+    renderer
+        .encode_with_editor_overlay(
+            &mut view,
+            &mut commands,
+            &b,
+            camera(),
+            [0.; 4],
+            &environment,
+            &StaticEditorOverlay {
+                transforms: &empty,
+                gizmo: Some(&blue),
+            },
+        )
+        .unwrap();
+    let second = copy(&ctx, &mut commands, &b);
+    ctx.queue().submit(Some(commands.finish()));
+    near(at(&read(&ctx, first).await, 32, 32), [0, 255, 0, 255]);
+    let prior = read(&ctx, second).await;
+    near(at(&prior, 32, 32), [0, 0, 255, 255]);
+    let stats = view.stats();
+    for case in 0..4 {
+        let mut invalid_transforms = transforms.clone();
+        let mut invalid_mesh = green.clone();
+        match case {
+            0 => invalid_transforms
+                .keys()
+                .next()
+                .cloned()
+                .map(|key| {
+                    let value = invalid_transforms.remove(&key).unwrap();
+                    let mut wrong = key;
+                    wrong.node = local("unknown-draw");
+                    invalid_transforms.insert(wrong, value);
+                })
+                .unwrap(),
+            1 => invalid_transforms
+                .values_mut()
+                .for_each(|value| *value = world([f64::NAN, 1., 1.], [0.; 3])),
+            2 => invalid_mesh.vertices[0].position[0] = f32::INFINITY,
+            _ => invalid_mesh.vertices.push(invalid_mesh.vertices[0]),
+        }
+        let mut commands = encoder(&ctx);
+        assert!(
+            renderer
+                .encode_with_editor_overlay(
+                    &mut view,
+                    &mut commands,
+                    &b,
+                    camera(),
+                    [0.; 4],
+                    &environment,
+                    &StaticEditorOverlay {
+                        transforms: &invalid_transforms,
+                        gizmo: Some(&invalid_mesh)
+                    }
+                )
+                .is_err()
+        );
+        assert_eq!(view.stats(), stats);
+        let after = copy(&ctx, &mut commands, &b);
+        ctx.queue().submit(Some(commands.finish()));
+        assert_eq!(
+            read(&ctx, after).await,
+            prior,
+            "invalid overlay case {case} changed the target"
+        );
+    }
+    let restored = pixels(&ctx, &renderer, &mut view, &b, camera()).await;
+    near(at(&restored, 32, 32), [255, 0, 0, 255]);
+    assert_eq!(view.stats().gizmo_draw_calls, 0);
+    assert_eq!(view.stats().gizmo_upload_bytes, 0);
+    assert_eq!(
+        view.stats().gizmo_bytes,
+        72,
+        "capacity stays reusable until release"
+    );
+    assert_eq!(renderer.stats(), resource_stats);
+    assert_eq!(fixture.source.reads.get(), source_reads);
+    view.release_targets();
+    assert_eq!(view.stats().gizmo_bytes, 0);
+    validation(scope).await;
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn editor_overlay_pixels_restore_resources_and_keep_encoder_order_native() {
+    pollster::block_on(editor_overlay_pixels_restore_resources_and_keep_encoder_order());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn editor_transform_overrides_update_mirror_and_transparent_order() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut fixture = Fixture::new(2);
+    let red = fixture.add_material(unlit([1., 0., 0., 0.5], AlphaMode::Blend));
+    let blue = fixture.add_material(unlit([0., 0., 1., 0.5], AlphaMode::Blend));
+    fixture.projection.draws[0].material = Some(reference(red));
+    fixture.projection.draws[0].world = world([1.; 3], [0., 0., 0.2]);
+    fixture.projection.draws[1].material = Some(reference(blue));
+    fixture.projection.draws[1].world = world([1.; 3], [0., 0., 0.4]);
+    let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    renderer
+        .update(&fixture.projection, &fixture.source)
+        .unwrap();
+    let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+    let output = target(&ctx);
+    let before = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
+    near(at(&before, 32, 32), [188, 0, 137, 191]);
+    let mut environment = StaticEnvironment::editor(math::Vec2::new(64., 64.), 5.);
+    environment.sky = false;
+    environment.grid = false;
+    // Move red behind blue while mirroring it. A stale sort or stale winding loses this result.
+    let transforms = BTreeMap::from([(
+        fixture.projection.draws[0].id.clone(),
+        world([-1., 1., 1.], [0., 0., 0.8]),
+    )]);
+    let mut commands = encoder(&ctx);
+    renderer
+        .encode_with_editor_overlay(
+            &mut view,
+            &mut commands,
+            &output,
+            camera(),
+            [0.; 4],
+            &environment,
+            &StaticEditorOverlay {
+                transforms: &transforms,
+                gizmo: None,
+            },
+        )
+        .unwrap();
+    let buffer = copy(&ctx, &mut commands, &output);
+    ctx.queue().submit(Some(commands.finish()));
+    near(at(&read(&ctx, buffer).await, 32, 32), [137, 0, 188, 191]);
+    assert_eq!(
+        pixels(&ctx, &renderer, &mut view, &output, camera()).await,
+        before
+    );
+    validation(scope).await;
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn editor_transform_overrides_update_mirror_and_transparent_order_native() {
+    pollster::block_on(editor_transform_overrides_update_mirror_and_transparent_order());
+}

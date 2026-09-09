@@ -382,6 +382,59 @@ fn capture_scene_viewport_environment_gpu() {
         app.refresh_scene_ui();
         settle(&mut app, None);
         capture(&mut app, &ctx, &info, "/tmp/cell-scene-viewport-model", "Imported cube above editor grid, real ProjectSession, ScenePreview and full Workbench.", true).await;
+        use eui_components::ImageViewportGestureAction as G;
+        let point = app
+            .editor_documents
+            .presented_gizmo_point_for_test()
+            .expect("selected placement has X handle");
+        let before = app
+            .project_controller
+            .scene_snapshot()
+            .unwrap()
+            .author_revision;
+        let viewport = app.scene_ui.viewport;
+        for gesture in [
+            G::Begin {
+                button: eui::PointerButton::Primary,
+                position: point,
+            },
+            G::Update {
+                button: eui::PointerButton::Primary,
+                position: point + Vec2::new(45., 0.),
+            },
+        ] {
+            let action = gesture.to_ui(viewport);
+            let outcome = app
+                .editor_documents
+                .scene_gesture_action(
+                    &app.declarative,
+                    &mut app.project_controller,
+                    &action,
+                    false,
+                )
+                .unwrap();
+            app.apply_project_outcome(outcome);
+        }
+        assert!(app.editor_documents.scene_draft().is_some());
+        assert_eq!(
+            app.project_controller
+                .scene_snapshot()
+                .unwrap()
+                .author_revision,
+            before
+        );
+        capture(&mut app, &ctx, &info, "/tmp/cell-scene-viewport-drag", "Unpublished local X drag: selected placement, its Gizmo and Inspector follow the draft; author revision unchanged.", true).await;
+        assert!(app.editor_documents.scene_draft().is_some());
+        app.editor_documents.cancel_scene_gestures();
+        app.refresh_scene_ui();
+        capture(&mut app, &ctx, &info, "/tmp/cell-scene-viewport-cancel", "Cancel restores the accepted placement transform without replacing geometry or textures.", true).await;
+        assert_eq!(
+            app.project_controller
+                .scene_snapshot()
+                .unwrap()
+                .author_revision,
+            before
+        );
     });
 }
 

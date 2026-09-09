@@ -103,6 +103,15 @@ pub struct SceneToolStrip {
     dirty: bool,
 }
 impl SceneToolStrip {
+    pub fn set_move_enabled(&mut self, enabled: bool) {
+        if let Some(first) = self.buttons.first_mut() {
+            if first.button.is_enabled() != enabled {
+                first.button.set_enabled(enabled);
+                self.dirty = true;
+            }
+        }
+    }
+
     fn new(
         entries: &[(&'static str, &'static str, &'static str)],
         size: Vec2,

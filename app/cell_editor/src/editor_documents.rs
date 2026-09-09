@@ -122,7 +122,8 @@ impl EditorDocuments {
                 let (content, surface): (WidgetRef, Surface) = match kind {
                     EditorKind::Scene => {
                         let image = ExternalImageId::new();
-                        let viewport = ImageViewport::new(image);
+                        let mut viewport = ImageViewport::new(image);
+                        viewport.set_emit_gestures(true);
                         let mut toolbar = eui::WrapBox::new();
                         toolbar.set_spacing(Vec2::new(4., 4.));
                         toolbar.set_padding(Vec2::new(4., 4.));
@@ -348,10 +349,16 @@ impl EditorDocuments {
         let busy = controller.has_pending_operation();
         for (key, record) in &mut self.records {
             match &mut record.surface {
-                Surface::Scene { snapshot, .. } if Some(key) == active_key.as_ref() => {
+                Surface::Scene {
+                    snapshot,
+                    preview,
+                    ids,
+                    ..
+                } => {
+                    let active = Some(key) == active_key.as_ref();
                     if let Some(current) = controller
                         .scene_snapshot()
-                        .filter(|s| s.project == project && s.scene_asset == record.asset)
+                        .filter(|s| active && s.project == project && s.scene_asset == record.asset)
                     {
                         if snapshot.as_ref().is_none_or(|old| {
                             old.project_revision != current.project_revision
@@ -360,6 +367,24 @@ impl EditorDocuments {
                             *snapshot = Some(Arc::new(current.clone()));
                         }
                     }
+                    let owner = if active && writable && !busy && controller.scene_error().is_none()
+                    {
+                        snapshot
+                            .as_ref()
+                            .zip(controller.scene_selected_entity())
+                            .map(|(s, e)| crate::scene_interaction::Lease::new(s, e))
+                    } else {
+                        None
+                    };
+                    preview.interaction.configure(owner);
+                    ui.runtime_mut()
+                        .scene_mut()
+                        .with_widget_mut_preserving_structure(ids.transform_tools, |w| {
+                            w.as_any_mut()
+                                .downcast_mut::<crate::scene_tools::SceneToolStrip>()
+                                .unwrap()
+                                .set_move_enabled(owner.is_some());
+                        });
                 }
                 Surface::Ui { views, revision } => {
                     views.set_read_only(!writable || Some(key) != active_key.as_ref());
@@ -569,6 +594,144 @@ impl EditorDocuments {
             })
             .unwrap_or_default()
     }
+    pub fn begin_scene_input(&mut self) {
+        for record in self.records.values_mut() {
+            if let Surface::Scene { preview, .. } = &mut record.surface {
+                preview.interaction.begin_frame();
+            }
+        }
+    }
+    pub fn cancel_scene_gestures(&mut self) {
+        for record in self.records.values_mut() {
+            if let Surface::Scene { preview, .. } = &mut record.surface {
+                preview.interaction.cancel();
+            }
+        }
+    }
+    pub fn scene_gizmo_hint(&self) -> Option<String> {
+        let record = self.records.get(self.active.as_ref()?)?;
+        if let Surface::Scene { preview, .. } = &record.surface {
+            preview.interaction.hint()
+        } else {
+            None
+        }
+    }
+    pub fn scene_draft(&self) -> Option<cell_3d::document::SceneTransform> {
+        let record = self.records.get(self.active.as_ref()?)?;
+        if let Surface::Scene { preview, .. } = &record.surface {
+            preview.interaction.draft()
+        } else {
+            None
+        }
+    }
+    pub fn validate_scene_gestures(
+        &mut self,
+        ui: &DeclarativeUi,
+        controller: &ProjectController,
+        blocked: bool,
+    ) {
+        for record in self.records.values_mut() {
+            if let Surface::Scene { preview, ids, .. } = &mut record.surface {
+                let owner = if !blocked
+                    && controller.can_modify_project()
+                    && !controller.has_pending_operation()
+                    && controller.scene_error().is_none()
+                {
+                    controller
+                        .scene_snapshot()
+                        .filter(|s| {
+                            s.scene_asset == record.asset
+                                && controller.active_scene_asset() == Some(record.asset)
+                        })
+                        .zip(controller.scene_selected_entity())
+                        .map(|(s, e)| crate::scene_interaction::Lease::new(s, e))
+                } else {
+                    None
+                };
+                preview.interaction.configure(owner);
+                let bounds = ui
+                    .runtime()
+                    .scene()
+                    .with_widget(ids.viewport, |w| w.bounds())
+                    .unwrap_or(math::Rect::from_min_max(Vec2::ZERO, Vec2::ZERO));
+                preview.interaction.validate_layout(bounds);
+                preview
+                    .interaction
+                    .validate_scale(ui.runtime().scene().scale_factor());
+            }
+        }
+    }
+    pub fn scene_gesture_action(
+        &mut self,
+        ui: &DeclarativeUi,
+        controller: &mut ProjectController,
+        action: &UiAction,
+        blocked: bool,
+    ) -> Option<ProjectControllerOutcome> {
+        self.validate_scene_gestures(ui, controller, blocked);
+        for record in self.records.values_mut() {
+            if let Surface::Scene { preview, ids, .. } = &mut record.surface {
+                if let Some(gesture) =
+                    eui_components::ImageViewportGestureAction::from_ui(action, ids.viewport)
+                {
+                    return Some(match preview.interaction.gesture(gesture) {
+                        Ok(Some((lease, value))) if preview.interaction.owner == Some(lease) => {
+                            controller.scene_set_transform(value)
+                        }
+                        Ok(_) => ProjectControllerOutcome::default(),
+                        Err(error) => crate::scene_ui::status(error),
+                    });
+                }
+            }
+        }
+        None
+    }
+
+    #[cfg(test)]
+    pub(crate) fn prepare_gizmo_for_test(&mut self, ui: &DeclarativeUi) -> Vec2 {
+        let record = self.records.get_mut(self.active.as_ref().unwrap()).unwrap();
+        let Surface::Scene {
+            preview,
+            ids,
+            snapshot,
+            ..
+        } = &mut record.surface
+        else {
+            panic!("Scene")
+        };
+        let bounds = ui
+            .runtime()
+            .scene()
+            .with_widget(ids.viewport, |w| w.bounds())
+            .unwrap();
+        let camera = preview.orbit.camera(bounds.size()).unwrap();
+        preview
+            .interaction
+            .prepare(snapshot.as_ref(), camera, bounds, 1.)
+            .unwrap();
+        preview
+            .interaction
+            .test_axis_point()
+            .expect("visible X handle")
+    }
+    #[cfg(test)]
+    pub(crate) fn presented_gizmo_point_for_test(&self) -> Option<Vec2> {
+        let record = self.records.get(self.active.as_ref()?)?;
+        if let Surface::Scene { preview, .. } = &record.surface {
+            preview.interaction.test_axis_point()
+        } else {
+            None
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn scene_camera_for_test(&self) -> render::three_d::OrbitCamera {
+        let record = self.records.get(self.active.as_ref().unwrap()).unwrap();
+        let Surface::Scene { preview, .. } = &record.surface else {
+            panic!("Scene")
+        };
+        preview.orbit.clone()
+    }
+
     pub fn camera_action(
         &mut self,
         ui: &mut DeclarativeUi,
@@ -589,11 +752,15 @@ impl EditorDocuments {
                     })
                     .flatten();
                 if let Some(navigation) = navigation {
+                    preview.interaction.cancel();
                     crate::scene_tools::navigate(&mut preview.orbit, navigation);
                     sync_navigation(ui, ids.navigation, &preview.orbit);
                     return Some(Ok(false));
                 }
                 if let Some(action) = ImageViewportAction::from_ui(action, ids.viewport) {
+                    if preview.interaction.blocks_camera(action) {
+                        return Some(Ok(false));
+                    }
                     let size = ui
                         .runtime()
                         .scene()
@@ -623,6 +790,7 @@ impl EditorDocuments {
             .and_then(|key| self.records.get_mut(key))
         {
             if let Surface::Scene { preview, .. } = &mut record.surface {
+                preview.interaction.cancel();
                 preview.fit_requested = true;
             }
         }
@@ -703,13 +871,13 @@ impl EditorDocuments {
                     ..
                 } = &mut record.surface
                 {
-                    let size = ui
+                    let bounds = ui
                         .runtime()
                         .scene()
-                        .with_widget(ids.viewport, |w| w.bounds().size())
-                        .unwrap_or(Vec2::ZERO);
-                    if size.x > 0. && size.y > 0. {
-                        preview.encode(frame, *image, size, snapshot.as_deref())?;
+                        .with_widget(ids.viewport, |w| w.bounds())
+                        .unwrap_or(math::Rect::from_min_max(Vec2::ZERO, Vec2::ZERO));
+                    if bounds.width() > 0. && bounds.height() > 0. {
+                        preview.encode(frame, *image, bounds, snapshot.as_ref())?;
                         encoded = true;
                     }
                 }

@@ -8,7 +8,7 @@
 | 1 | GPU 天空、地面网格、多工具区域及图标 | 已完成 |
 | 2 | 六方向导航与正交/透视 | 已完成；原生交互待解锁补验 |
 | 3 | 完整 TRS prepared 编辑与 Inspector | 已完成；原生交互待解锁补验 |
-| 4 | 平移 Gizmo 与事务手势 | 待实现 |
+| 4 | 平移 Gizmo 与事务手势 | 已完成；原生交互待解锁补验 |
 | 5 | 旋转、缩放和通用工具 | 待实现 |
 | 6 | 跨平台与状态验收、Web 构建与 Sites 发布 | 待实现 |
 
@@ -107,3 +107,46 @@ Inspector 增加局部旋转 XYZ（度）和缩放，九个字段共享完整 Tr
   捕获曾发现只设 height 导致宽度为零，已修复并保留真实布局回归。
 - 生成物和日志位于 `target/scene-viewport-validation/2026-09-10/p3/`；fmt、242 份 Markdown、
   workspace 依赖和 diff 检查通过。电脑尚未回复解锁，未声称真实窗口 TRS 操作通过。
+
+
+## 阶段 4
+
+`ImageViewport` 增加 opt-in 详细 Hover/Begin/Update/End/Cancel 协议，坐标为视口局部逻辑像素。
+旧 Action 与 4px slop 保留。Begin 即时捕获，End 包含最终坐标；非匹配释放不结束捕获，移出视口
+只清空未按压 hover。宿主按整次按压仲裁 Gizmo 与相机，取消后保留指针阻断，下一帧键盘激活仍可用。
+
+`SceneInteraction` 每文档独立，冻结 Project/Scene/Entity、项目/作者 Revision、真实相机、视口 Rect
+与 DPR。拖动期间仅持有完整 TRS 草稿和临时 draw 矩阵，Inspector 暂时只读显示草稿。松开调用
+阶段 3 的 prepared `SetTransform` 一次；零移动不产生历史。Esc、失焦、选择/文档/版本变化、Busy、
+预览失败和布局/DPR 变化均在发布前取消未完成草稿，已经应用的事务不被回滚。
+
+局部 X/Y/Z 箭头、XY/XZ/YZ 平面按相机投影绘制，手柄基准为 90 逻辑像素，命中范围宽于墨迹。
+亮色模型上使用细暗边保持辨识度；悬停/拖动加亮并显示轴名，其他手柄在拖动时降低明度。
+轴与射线求最近点、平面求交，父线性逆变换将世界增量映回作者局部坐标；非均匀/负父缩放不做
+TRS 近似分解。近平行、近奇异、非有限输入明确拒绝。Prefab placement 根仍是可编辑作者实体，
+不能凭 `prefab_source` 非空误判为只读展开节点。
+
+render 接收一次 encode 的 draw identity 矩阵覆盖与有界 `GizmoMesh`。覆盖矩阵同时影响实例位置、
+镜像绕序与透明排序；Gizmo 在场景之后绘制，Always 深度测试且不写深度。几何/纹理资源不重传；
+当前 renderer 每次 encode 仍上传所有实例矩阵，不声称仅上传变化实例。子树变换保留 Prefab 与
+Model 节点偏移，纯平移使用 f64 增量路径，避免大世界原点的逆矩阵相消。
+
+### 验证记录
+
+- `cargo test --locked -p cell_editor --lib -- --test-threads=4`：207 passed，3 ignored。
+  新增数学 8 项、事务/取消/相机回归及键盘激活协议回归。最初默认高并发全包运行中，两个已有
+  材质测试触发 5 秒任务等待时限；降低测试线程后的同一全包全部通过，没有修改该等待器。
+- `cargo test --locked -p eui_components --lib --quiet`：208 passed；随后追加无按压 Leave 回归，
+  `image_viewport` 聚焦 12 项全部通过。共享组件 wasm 检查通过。
+- render 检查与 1 条 CPU mesh 验证、2 条真实 Metal GPU 回归通过：覆盖像素、失败原子性、资源
+  不变、同 view encoder 顺序、镜像及透明排序。WebGPU 浏览器执行留到阶段 6。
+- `cargo test --locked -p cell_editor --lib capture_scene_viewport_environment_gpu -- --ignored --nocapture`：
+  实际应用离屏捕获 1 项通过，生成空场景、模型、临时拖动和取消恢复四幅完整 Workbench 图。
+  最终模型/拖动图已检查，Gizmo 跟随对象，Inspector 显示草稿，作者 Revision 不变。
+- 最后视觉描边调整后，数学 8 项和完整应用 GPU 捕获再次通过；Desktop scene-demo 构建、
+  `cargo check --locked -p cell_editor --lib --target wasm32-unknown-unknown` 均通过。
+- fmt、文档、依赖政策与 diff 检查通过。日志与四幅 PNG 在
+  `target/scene-viewport-validation/2026-09-10/p4/`。
+- 原生交互仍受环境限制：本阶段再次检查桌面返回
+  `The Mac is locked and automatic unlock could not unlock it`；浏览器控制同时返回
+  `codex app-server exited before returning initialize`。没有将离屏测试冒充窗口或浏览器手动验收。

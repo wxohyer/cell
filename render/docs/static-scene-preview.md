@@ -85,3 +85,30 @@ camera origin 再转 f32，保留大世界下的局部精度；不可表示的�
 Scene stats 的上传字段属于最近一次成功 update；View stats 属于最近一次成功 encode。
 提交 draw/实例/三角形计数不是可见数、GPU 完成耗时或帧率保证。
 平台真实结果及当前编辑器接入状态见[实施记录](../../docs/development/three-d-implementation-progress.md)。
+
+## 临时编辑覆盖与 Gizmo
+
+`encode_with_editor_overlay` 在环境参数后接收 `StaticEditorOverlay`。其 `transforms`
+借用 `DrawIdentity → Affine3d` 映射，只覆盖这一次编码中的既有 draw；同一有效矩阵同时用于
+相机重基、镜像绕序与透明深度排序。映射不能引入新的 draw、资源或作者状态，未知身份和
+无效/溢出矩阵在更改 view 或 encoder 前拒绝。下一次不带覆盖的编码直接恢复接受的资源快照，
+不需要重新调用 `update`，不读取来源块，也不重传几何或纹理。调用方负责用绑定完整
+Project/Scene/Revision/实体的手势草稿生成覆盖，并在取消、目标变化或失败时清除它。
+
+`GizmoMesh` 是非索引三角形列表，`GizmoVertex.position` 使用视口左上为原点的逻辑像素，
+逻辑尺寸与本次 `StaticEnvironment.logical_size` 相同；目标实际尺寸自然处理 DPR 和尺寸钳制。
+`color` 是线性预乘 RGBA，要求 `0 ≤ RGB ≤ alpha ≤ 1`。每份最多 49,152 顶点
+（16,384 三角形、1,179,648 字节），不完整三角形和非有限值明确拒绝。GPU 将手柄绘制在
+所有模型（含 Blend）之后，始终通过深度测试、不写深度，不产生场景实体或几何缓存条目。
+
+每 view 复用 Gizmo 顶点容量，每次编码按 encoder 顺序复制本帧数据；同 view 在一次提交中
+编码不同手柄不会相互覆盖。`release_targets` 同时释放这份容量。独立统计为
+`gizmo_draw_calls`、`gizmo_triangles`、`gizmo_bytes`（驻留容量）与 `gizmo_upload_bytes`；
+它们不混入模型 draw/实例统计。现有模型矩阵仍按每实例 64 字节在每次 encode 上传，
+不能把 CPU 只修改子树外推为 GPU 只上传该子树。旧 `encode` 和 `encode_with_environment`
+不绘制手柄，既有调用方保持原行为。
+
+真实像素回归 `editor_overlay_pixels_restore_resources_and_keep_encoder_order` 与
+`editor_transform_overrides_update_mirror_and_transparent_order` 位于
+[`static_scene_gpu.rs`](../tests/static_scene_gpu.rs)，覆盖失败原子性、恢复、资源复用、末尾覆盖、
+同视图顺序，以及镜像变换后的透明排序；测试源码同时提供 Native 和浏览器入口。

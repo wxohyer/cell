@@ -1,0 +1,606 @@
+//! Hierarchy input and floating viewport tools exercised against real project sessions.
+use super::*;
+use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditKind};
+use crate::command::ProjectSelection;
+use crate::hierarchy_views::HierarchyKind;
+use crate::project_controller::ProjectAssetTemplate;
+use eui::{TreeNode, TreeView};
+use eui_winit::PlatformKind;
+use input::UiInputCollector;
+use math::Rect;
+
+const SIZE: Vec2 = Vec2::new(1440., 1000.);
+
+fn app(temp: &tempfile::TempDir) -> CellEditor {
+    let mut app =
+        CellEditor::new_with_platform(PlatformCapabilities::for_platform(PlatformKind::Windows));
+    app.project_controller
+        .set_user_state_root_for_test(temp.path().join("user-state"));
+    app
+}
+fn settle(app: &mut CellEditor, outcome: Option<ProjectControllerOutcome>) {
+    if let Some(outcome) = outcome {
+        assert!(outcome.error_code.is_none(), "{outcome:?}");
+        app.apply_project_outcome(outcome);
+    }
+    for _ in 0..24 {
+        if app.project_controller.has_pending_operation() {
+            let outcome = app
+                .project_controller
+                .complete_pending_for_test(Default::default());
+            assert!(outcome.error_code.is_none(), "{outcome:?}");
+            app.apply_project_outcome(outcome);
+        }
+        for _ in 0..2 {
+            let frame = app.update(&Default::default(), SIZE);
+            app.process_frame(frame, SIZE);
+        }
+        if !app.project_controller.has_pending_operation() {
+            return;
+        }
+    }
+    panic!("hierarchy project operation did not settle");
+}
+fn fixture(template: ProjectAssetTemplate) -> (tempfile::TempDir, CellEditor, db::AssetId) {
+    let temp = tempfile::tempdir().unwrap();
+    let mut app = app(&temp);
+    let outcome = app
+        .project_controller
+        .create_project(ProjectSelection::NativePath(
+            temp.path()
+                .join("hierarchy.cell")
+                .to_string_lossy()
+                .into_owned(),
+        ));
+    settle(&mut app, Some(outcome));
+    let asset = create_asset(&mut app, template);
+    open(&mut app, asset);
+    (temp, app, asset)
+}
+fn create_asset(app: &mut CellEditor, template: ProjectAssetTemplate) -> db::AssetId {
+    let before: Vec<_> = app
+        .project_controller
+        .document_catalog()
+        .unwrap()
+        .into_iter()
+        .map(|(id, _, _)| id)
+        .collect();
+    let outcome = app.project_controller.create_asset(None, template);
+    settle(app, Some(outcome));
+    app.project_controller
+        .document_catalog()
+        .unwrap()
+        .into_iter()
+        .find(|(id, _, _)| !before.contains(id))
+        .unwrap()
+        .0
+}
+fn open(app: &mut CellEditor, asset: db::AssetId) {
+    app.handle_browser_action(ProjectBrowserAction::Explorer {
+        source_id: "project".into(),
+        action: ProjectExplorerAction::Select {
+            key: asset.to_string(),
+        },
+    });
+    settle(app, None);
+}
+fn tree<R>(app: &CellEditor, kind: HierarchyKind, f: impl FnOnce(&TreeView) -> R) -> R {
+    let id = app
+        .hierarchy_views
+        .tree_id(kind)
+        .expect("retained TreeView ID");
+    app.declarative
+        .runtime()
+        .scene()
+        .with_widget(id, |w| {
+            f(w.as_any()
+                .downcast_ref::<TreeView>()
+                .expect("real TreeView, not custom painted rows"))
+        })
+        .unwrap()
+}
+fn node<'a>(roots: &'a [TreeNode], key: &str) -> Option<&'a TreeNode> {
+    roots.iter().find_map(|n| {
+        if n.key == key {
+            Some(n)
+        } else {
+            node(&n.children, key)
+        }
+    })
+}
+fn tree_point(app: &CellEditor, kind: HierarchyKind, key: &str, fraction: f32) -> Vec2 {
+    let id = tree(app, kind, |tree| {
+        node(tree.roots(), key).expect("source node").id
+    });
+    let semantics = app.declarative.runtime().scene().semantics_tree().unwrap();
+    let row = semantics.find(id).unwrap_or_else(|| {
+        panic!(
+            "visible {kind:?} TreeItem semantics for {key}; roots={:?}",
+            tree(app, kind, |t| t.roots().to_vec())
+        )
+    });
+    assert_eq!(row.semantics.role, eui::SemanticsRole::TreeItem);
+    assert!(row.bounds.width() > 0. && row.bounds.height() > 0.);
+    Vec2::new(
+        row.bounds.min.x + row.bounds.width().min(180.) * 0.7,
+        row.bounds.min.y + row.bounds.height() * fraction,
+    )
+}
+fn expand_all(app: &mut CellEditor, kind: HierarchyKind) {
+    fn ids(nodes: &[TreeNode], output: &mut Vec<WidgetId>) {
+        for node in nodes {
+            output.push(node.id);
+            ids(&node.children, output);
+        }
+    }
+    let mut expanded = Vec::new();
+    tree(app, kind, |t| ids(t.roots(), &mut expanded));
+    let tree_id = app.hierarchy_views.tree_id(kind).unwrap();
+    app.declarative
+        .runtime_mut()
+        .scene_mut()
+        .with_widget_mut(tree_id, |w| {
+            let tree = w.as_any_mut().downcast_mut::<TreeView>().unwrap();
+            for id in expanded {
+                tree.set_node_expanded(id, true);
+            }
+        });
+    settle(app, None);
+}
+fn input(app: &mut CellEditor, collector: &mut UiInputCollector) {
+    let frame = app.update(&collector.next_frame_with_delta(None, 0.), SIZE);
+    app.process_frame(frame, SIZE);
+}
+fn begin_drag(app: &mut CellEditor, kind: HierarchyKind, source: &str) -> UiInputCollector {
+    let point = tree_point(app, kind, source, 0.5);
+    let mut input_state = UiInputCollector::default();
+    input_state.pointer_moved(point);
+    input_state.primary_pressed();
+    input(app, &mut input_state);
+    input_state.pointer_moved(point + Vec2::new(10., 0.));
+    input(app, &mut input_state);
+    input_state
+}
+fn finish_drag(app: &mut CellEditor, collector: &mut UiInputCollector, point: Vec2) {
+    collector.pointer_moved(point);
+    input(app, collector);
+    collector.primary_released();
+    input(app, collector);
+    settle(app, None);
+}
+fn drag(app: &mut CellEditor, kind: HierarchyKind, source: &str, target: &str, fraction: f32) {
+    let point = tree_point(app, kind, target, fraction);
+    let mut collector = begin_drag(app, kind, source);
+    finish_drag(app, &mut collector, point);
+}
+fn history(app: &mut CellEditor, command: &str) {
+    assert!(app.execute_command_id(command));
+    settle(app, None);
+}
+fn scene_entity(app: &mut CellEditor) -> cell_3d::document::SceneEntityId {
+    let outcome = app.project_controller.scene_create_entity();
+    settle(app, Some(outcome));
+    app.project_controller.scene_selected_entity().unwrap()
+}
+fn ui_node(
+    app: &mut CellEditor,
+    tag: &str,
+    parent: Option<ui_editor::UiNodeId>,
+) -> ui_editor::UiNodeId {
+    let before: Vec<_> = app
+        .project_controller
+        .ui_snapshot()
+        .unwrap()
+        .document
+        .as_ref()
+        .unwrap()
+        .nodes
+        .keys()
+        .copied()
+        .collect();
+    let outcome = app.project_controller.ui_create_widget(tag, parent);
+    settle(app, Some(outcome));
+    *app.project_controller
+        .ui_snapshot()
+        .unwrap()
+        .document
+        .as_ref()
+        .unwrap()
+        .nodes
+        .keys()
+        .find(|id| !before.contains(id))
+        .unwrap()
+}
+
+#[test]
+fn scene_tree_pointer_reparents_reorders_and_cancels_stale_or_readonly_drag() {
+    let (temp, mut editor, asset) = fixture(ProjectAssetTemplate::Scene);
+    let parent = scene_entity(&mut editor);
+    let first = scene_entity(&mut editor);
+    let last = scene_entity(&mut editor);
+    let outcome = editor.project_controller.select_scene_entity(first);
+    settle(&mut editor, Some(outcome));
+    let outcome = editor
+        .project_controller
+        .scene_set_translation([4., -3., 9.]);
+    settle(&mut editor, Some(outcome));
+    let before = editor
+        .project_controller
+        .scene_snapshot()
+        .unwrap()
+        .scene
+        .clone();
+    let tree_id = editor
+        .hierarchy_views
+        .tree_id(HierarchyKind::Scene)
+        .unwrap();
+    drag(
+        &mut editor,
+        HierarchyKind::Scene,
+        &first.to_string(),
+        &parent.to_string(),
+        0.5,
+    );
+    let reparented = editor
+        .project_controller
+        .scene_snapshot()
+        .unwrap()
+        .scene
+        .clone();
+    assert_eq!(reparented.entities[&first].parent, Some(parent));
+    assert_eq!(reparented.entities[&parent].children, vec![first]);
+    assert_eq!(reparented.transform(first), before.transform(first));
+    history(&mut editor, "edit.undo");
+    assert_eq!(
+        editor.project_controller.scene_snapshot().unwrap().scene,
+        before
+    );
+    history(&mut editor, "edit.redo");
+    assert_eq!(
+        editor.project_controller.scene_snapshot().unwrap().scene,
+        reparented
+    );
+    drag(
+        &mut editor,
+        HierarchyKind::Scene,
+        &first.to_string(),
+        &last.to_string(),
+        0.9,
+    );
+    assert_eq!(
+        editor
+            .project_controller
+            .scene_snapshot()
+            .unwrap()
+            .scene
+            .roots,
+        vec![parent, last, first]
+    );
+    drag(
+        &mut editor,
+        HierarchyKind::Scene,
+        &first.to_string(),
+        &parent.to_string(),
+        0.1,
+    );
+    assert_eq!(
+        editor
+            .project_controller
+            .scene_snapshot()
+            .unwrap()
+            .scene
+            .roots,
+        vec![first, parent, last]
+    );
+    assert_eq!(
+        editor.hierarchy_views.tree_id(HierarchyKind::Scene),
+        Some(tree_id)
+    );
+
+    let mut collector = begin_drag(&mut editor, HierarchyKind::Scene, &last.to_string());
+    let old = editor
+        .project_controller
+        .scene_snapshot()
+        .unwrap()
+        .project_revision;
+    let outcome = editor
+        .project_controller
+        .scene_set_translation([10., 11., 12.]);
+    settle(&mut editor, Some(outcome));
+    assert_ne!(
+        editor
+            .project_controller
+            .scene_snapshot()
+            .unwrap()
+            .project_revision,
+        old
+    );
+    let point = tree_point(&editor, HierarchyKind::Scene, &parent.to_string(), 0.5);
+    finish_drag(&mut editor, &mut collector, point);
+    assert_eq!(
+        editor
+            .project_controller
+            .scene_snapshot()
+            .unwrap()
+            .scene
+            .entities[&last]
+            .parent,
+        None
+    );
+
+    let outcome = editor.project_controller.scene_save();
+    settle(&mut editor, Some(outcome));
+    let saved = editor
+        .project_controller
+        .scene_snapshot()
+        .unwrap()
+        .scene
+        .clone();
+    drop(editor);
+    let mut readonly = app(&temp);
+    let outcome = readonly.project_controller.open_project_path_with_access(
+        &temp.path().join("hierarchy.cell"),
+        "只读层级",
+        cell_project::ProjectAccessMode::ReadOnly,
+    );
+    settle(&mut readonly, Some(outcome));
+    open(&mut readonly, asset);
+    assert!(!readonly.project_controller.can_modify_project());
+    drag(
+        &mut readonly,
+        HierarchyKind::Scene,
+        &last.to_string(),
+        &parent.to_string(),
+        0.5,
+    );
+    assert_eq!(
+        readonly.project_controller.scene_snapshot().unwrap().scene,
+        saved
+    );
+}
+
+#[test]
+fn ui_tree_pointer_moves_use_project_history_and_keep_tree_identity_and_expansion() {
+    let (_temp, mut editor, _) = fixture(ProjectAssetTemplate::Ui);
+    let left = ui_node(&mut editor, "VBox", None);
+    let right = ui_node(&mut editor, "VBox", None);
+    let first = ui_node(&mut editor, "Label", Some(left));
+    let last = ui_node(&mut editor, "Button", Some(right));
+    // New container branches start collapsed; explicitly disclose the source and destination.
+    expand_all(&mut editor, HierarchyKind::Ui);
+    let tree_id = editor.hierarchy_views.tree_id(HierarchyKind::Ui).unwrap();
+    let before = editor
+        .project_controller
+        .ui_snapshot()
+        .unwrap()
+        .document
+        .as_ref()
+        .unwrap()
+        .clone();
+    drag(
+        &mut editor,
+        HierarchyKind::Ui,
+        &first.to_string(),
+        &right.to_string(),
+        0.5,
+    );
+    let reparented = editor
+        .project_controller
+        .ui_snapshot()
+        .unwrap()
+        .document
+        .as_ref()
+        .unwrap()
+        .clone();
+    assert_eq!(reparented.parent_of(first), Some(right));
+    assert_eq!(
+        reparented.nodes[&right]
+            .children
+            .iter()
+            .map(|c| c.child)
+            .collect::<Vec<_>>(),
+        vec![last, first]
+    );
+    history(&mut editor, "edit.undo");
+    assert_eq!(
+        editor
+            .project_controller
+            .ui_snapshot()
+            .unwrap()
+            .document
+            .as_ref()
+            .unwrap(),
+        &before
+    );
+    history(&mut editor, "edit.redo");
+    drag(
+        &mut editor,
+        HierarchyKind::Ui,
+        &first.to_string(),
+        &last.to_string(),
+        0.1,
+    );
+    assert_eq!(
+        editor
+            .project_controller
+            .ui_snapshot()
+            .unwrap()
+            .document
+            .as_ref()
+            .unwrap()
+            .nodes[&right]
+            .children
+            .iter()
+            .map(|c| c.child)
+            .collect::<Vec<_>>(),
+        vec![first, last]
+    );
+    assert_eq!(
+        editor.hierarchy_views.tree_id(HierarchyKind::Ui),
+        Some(tree_id)
+    );
+    let right_id = tree(&editor, HierarchyKind::Ui, |t| {
+        node(t.roots(), &right.to_string()).unwrap().id
+    });
+    editor
+        .declarative
+        .runtime_mut()
+        .scene_mut()
+        .with_widget_mut(tree_id, |w| {
+            w.as_any_mut()
+                .downcast_mut::<TreeView>()
+                .unwrap()
+                .set_node_expanded(right_id, false)
+        });
+    editor.sync_hierarchy_trees();
+    settle(&mut editor, None);
+    let outcome = editor.project_controller.ui_reorder_node(last, 0);
+    settle(&mut editor, Some(outcome));
+    tree(&editor, HierarchyKind::Ui, |t| {
+        let branch = node(t.roots(), &right.to_string()).unwrap();
+        assert_eq!(branch.id, right_id);
+        assert!(
+            !branch.expanded,
+            "same-document refresh after a transaction must preserve user collapse"
+        );
+    });
+}
+
+#[test]
+fn blueprint_tree_drop_only_locates_existing_node_without_author_changes() {
+    let (_temp, mut editor, _) = fixture(ProjectAssetTemplate::Blueprint);
+    let context = editor.project_controller.blueprint_edit_context().unwrap();
+    editor.apply_blueprint_action(BlueprintEditAction {
+        context,
+        kind: BlueprintEditKind::Create {
+            template: editor::NodeTemplate::BeginPlay,
+            position: Vec2::new(1400., 900.),
+        },
+    });
+    settle(&mut editor, None);
+    let outcome = editor.project_controller.blueprint_select_node(None);
+    settle(&mut editor, Some(outcome));
+    let snapshot = editor.project_controller.blueprint_snapshot().unwrap();
+    let document = snapshot.document.clone();
+    let project_revision = snapshot.project_revision;
+    let revision = snapshot.document_revision;
+    let id = document.nodes[0].id;
+    let tree_id = editor
+        .hierarchy_views
+        .tree_id(HierarchyKind::Blueprint)
+        .unwrap();
+    let geometry = editor.blueprint_views.canvas_geometry().unwrap();
+    let mut collector = begin_drag(&mut editor, HierarchyKind::Blueprint, &id.to_string());
+    finish_drag(
+        &mut editor,
+        &mut collector,
+        (geometry.bounds.min + geometry.bounds.max) * 0.5,
+    );
+    assert_eq!(
+        editor.project_controller.blueprint_selected_node(),
+        Some(id)
+    );
+    let after = editor.project_controller.blueprint_snapshot().unwrap();
+    assert_eq!(after.project_revision, project_revision);
+    assert_eq!(after.document_revision, revision);
+    assert_eq!(after.document.nodes.len(), document.nodes.len());
+    assert_eq!(
+        after.document.node(id).unwrap().position,
+        document.node(id).unwrap().position
+    );
+    assert_eq!(
+        editor.hierarchy_views.tree_id(HierarchyKind::Blueprint),
+        Some(tree_id)
+    );
+    let geometry = editor.blueprint_views.canvas_geometry().unwrap();
+    let screen = geometry.origin + document.node(id).unwrap().position * geometry.scale;
+    assert!(
+        screen.x >= geometry.bounds.min.x
+            && screen.x <= geometry.bounds.max.x
+            && screen.y >= geometry.bounds.min.y
+            && screen.y <= geometry.bounds.max.y,
+        "locate must actually bring the existing node into its canvas"
+    );
+}
+
+fn content_tools(app: &CellEditor, asset: db::AssetId) -> (WidgetId, WidgetId, Rect) {
+    let key = format!(
+        "{}/{asset}",
+        app.project_controller.current_project_id().unwrap()
+    );
+    app.declarative.runtime().scene().with_widget(app.editor_documents.tabs, |w| {
+        let mut result = None;
+        w.visit_all_children(&mut |child| {
+            if let Some(tabs) = child.as_any().downcast_ref::<eui::TabView>() {
+                if let Some(page) = tabs.pages().iter().find(|p| p.key() == Some(&key)) {
+                    let tools = page.content().as_any().downcast_ref::<eui_components::ViewportTools>().expect("document root must be ViewportTools without an outer DockPanel gutter");
+                    result = Some((page.content().id(), tools.content_id(), page.content().bounds()));
+                }
+            }
+        });
+        result.unwrap()
+    }).unwrap()
+}
+
+#[test]
+fn every_canvas_fills_its_viewport_and_floating_toolbar_input_does_not_reach_canvas() {
+    let (_temp, mut editor, scene) = fixture(ProjectAssetTemplate::Scene);
+    let ui = create_asset(&mut editor, ProjectAssetTemplate::Ui);
+    let blueprint = create_asset(&mut editor, ProjectAssetTemplate::Blueprint);
+    for (asset, kind, label) in [
+        (scene, HierarchyKind::Scene, "适应场景"),
+        (ui, HierarchyKind::Ui, "放大"),
+        (blueprint, HierarchyKind::Blueprint, "适应视图"),
+    ] {
+        open(&mut editor, asset);
+        tree(&editor, kind, |_| ());
+        let (_, canvas, bounds) = content_tools(&editor, asset);
+        let canvas_bounds = editor
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(canvas, |w| w.bounds())
+            .unwrap();
+        assert!(bounds.width() > 0. && bounds.height() > 0.);
+        assert_eq!(
+            canvas_bounds, bounds,
+            "{kind:?} canvas must fill the complete viewport root"
+        );
+        fn find<'a>(node: &'a eui::SemanticsNode, label: &str) -> Option<&'a eui::SemanticsNode> {
+            if node.semantics.label.as_deref() == Some(label) {
+                return Some(node);
+            }
+            node.children.iter().find_map(|n| find(n, label))
+        }
+        let semantic_tree = editor
+            .declarative
+            .runtime()
+            .scene()
+            .semantics_tree()
+            .unwrap();
+        let control = find(&semantic_tree, label).expect("visible floating toolbar action");
+        let tool_owner = control.owner;
+        let point = (control.bounds.min + control.bounds.max) * 0.5;
+        assert!(
+            point.x >= bounds.min.x
+                && point.x <= bounds.max.x
+                && point.y >= bounds.min.y
+                && point.y <= bounds.max.y,
+            "toolbar must float inside viewport"
+        );
+        let mut collector = UiInputCollector::default();
+        collector.pointer_moved(point);
+        collector.primary_pressed();
+        for release in [false, true] {
+            if release {
+                collector.primary_released();
+            }
+            let frame = editor.update(&collector.next_frame_with_delta(None, 0.), SIZE);
+            assert!(frame.ui_events.iter().any(|r| r.phase == eui::UiEventPhase::Target && r.widget == tool_owner && matches!(r.event.kind, eui::UiEventKind::Pointer(p) if p.kind == if release { eui::PointerEventKind::Up } else { eui::PointerEventKind::Down })), "pointer must actually reach floating {kind:?} tool");
+            assert!(!frame.ui_events.iter().any(|r| r.phase == eui::UiEventPhase::Target && r.widget == canvas && matches!(r.event.kind, eui::UiEventKind::Pointer(p) if matches!(p.kind, eui::PointerEventKind::Down | eui::PointerEventKind::Up))), "floating tool click reached {kind:?} canvas");
+            editor.process_frame(frame, SIZE);
+        }
+        settle(&mut editor, None);
+        assert!(!editor.project_controller.has_pending_operation());
+    }
+}

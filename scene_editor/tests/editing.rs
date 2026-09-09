@@ -366,6 +366,230 @@ fn unchanged_translation_and_clean_save_do_not_create_commands_or_history() {
 }
 
 #[test]
+fn hierarchy_moves_preserve_local_transform_and_form_single_history_steps_then_reopen() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let left = f.create(None, "Left parent").await;
+        let right = f.create(None, "Right parent").await;
+        let child = f.create(Some(left), "Moved child").await;
+        let sibling = f.create(Some(right), "Existing sibling").await;
+        let transform = SceneTransform {
+            translation: [3., -4., 8.],
+            rotation: [0., 0.6, 0., 0.8],
+            scale: [-2., 3., 0.5],
+        };
+        f.set_transform(child, transform).await;
+        f.set_transform(
+            right,
+            SceneTransform {
+                translation: [100., 200., 300.],
+                ..Default::default()
+            },
+        )
+        .await;
+        let before = f.document().await;
+        let history = f.session.history_state();
+        f.apply(SceneEditRequest::ReparentEntity {
+            entity: child,
+            parent: Some(right),
+            index: 0,
+        })
+        .await;
+        let reparented = f.document().await;
+        assert_eq!(reparented.roots, vec![left, right]);
+        assert!(reparented.entities[&left].children.is_empty());
+        assert_eq!(reparented.entities[&right].children, vec![child, sibling]);
+        assert_eq!(reparented.entities[&child].parent, Some(right));
+        assert_eq!(*reparented.transform(child).unwrap(), transform);
+        assert_eq!(f.session.history_state().undo_len, history.undo_len + 1);
+        execute(&f.session, ProjectCommand::Undo);
+        assert_eq!(f.document().await, before);
+        execute(&f.session, ProjectCommand::Redo);
+        assert_eq!(f.document().await, reparented);
+
+        let history = f.session.history_state();
+        f.apply(SceneEditRequest::ReorderEntity {
+            entity: child,
+            index: 1,
+        })
+        .await;
+        let reordered = f.document().await;
+        assert_eq!(reordered.entities[&right].children, vec![sibling, child]);
+        assert_eq!(*reordered.transform(child).unwrap(), transform);
+        assert_eq!(f.session.history_state().undo_len, history.undo_len + 1);
+        execute(&f.session, ProjectCommand::Undo);
+        assert_eq!(f.document().await, reparented);
+        execute(&f.session, ProjectCommand::Redo);
+        assert_eq!(f.document().await, reordered);
+
+        f.apply(SceneEditRequest::ReparentEntity {
+            entity: child,
+            parent: None,
+            index: 1,
+        })
+        .await;
+        let roots = f.document().await;
+        assert_eq!(roots.roots, vec![left, child, right]);
+        assert_eq!(roots.entities[&right].children, vec![sibling]);
+        assert_eq!(roots.entities[&child].parent, None);
+        assert_eq!(*roots.transform(child).unwrap(), transform);
+        f.apply(SceneEditRequest::ReorderEntity {
+            entity: right,
+            index: 0,
+        })
+        .await;
+        let saved = f.document().await;
+        assert_eq!(saved.roots, vec![right, left, child]);
+        saved.validate().unwrap();
+        f.apply(SceneEditRequest::Save {
+            message: "Save hierarchy".into(),
+        })
+        .await;
+        let saved_author = author(&f.session, f.scene).await;
+        assert!(!saved_author.document.dirty);
+        let root = f.session.root().to_owned();
+        drop(f.session);
+        let reopened = DesktopProjectSession::open(&root, ProjectAccessMode::ReadOnly)
+            .await
+            .unwrap();
+        register_adapters(&reopened);
+        let actual = author(&reopened, f.scene).await;
+        assert_eq!(actual.document.bytes, saved_author.document.bytes);
+        let actual = SceneProjectAdapter::new()
+            .decode(&actual.document.bytes)
+            .unwrap();
+        assert_eq!(actual, saved);
+    });
+}
+
+#[test]
+fn hierarchy_noops_and_clamped_end_indices_do_not_add_history() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let first = f.create(None, "First").await;
+        let last = f.create(None, "Last").await;
+        let child = f.create(Some(first), "Child").await;
+        let before = author(&f.session, f.scene).await;
+        let history = f.session.history_state();
+        for request in [
+            SceneEditRequest::ReorderEntity {
+                entity: first,
+                index: 0,
+            },
+            SceneEditRequest::ReorderEntity {
+                entity: last,
+                index: 999,
+            },
+            SceneEditRequest::ReparentEntity {
+                entity: last,
+                parent: None,
+                index: 999,
+            },
+            SceneEditRequest::ReorderEntity {
+                entity: child,
+                index: 999,
+            },
+            SceneEditRequest::ReparentEntity {
+                entity: child,
+                parent: Some(first),
+                index: 0,
+            },
+        ] {
+            assert!(f.prepare(request).await.is_none());
+        }
+        assert_eq!(f.session.history_state(), history);
+        assert_eq!(author(&f.session, f.scene).await, before);
+        f.apply(SceneEditRequest::ReorderEntity {
+            entity: first,
+            index: 999,
+        })
+        .await;
+        assert_eq!(f.document().await.roots, vec![last, first]);
+        assert_eq!(f.session.history_state().undo_len, history.undo_len + 1);
+    });
+}
+
+#[test]
+fn hierarchy_moves_reject_missing_identities_cycles_integer_overflow_and_stale_targets() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let root = f.create(None, "Root").await;
+        let child = f.create(Some(root), "Child").await;
+        let missing = f.ids.generate();
+        let before = author(&f.session, f.scene).await;
+        let history = f.session.history_state();
+        let mut requests = vec![
+            SceneEditRequest::ReparentEntity {
+                entity: missing,
+                parent: None,
+                index: 0,
+            },
+            SceneEditRequest::ReorderEntity {
+                entity: missing,
+                index: 0,
+            },
+            SceneEditRequest::ReparentEntity {
+                entity: child,
+                parent: Some(missing),
+                index: 0,
+            },
+            SceneEditRequest::ReparentEntity {
+                entity: root,
+                parent: Some(root),
+                index: 0,
+            },
+            SceneEditRequest::ReparentEntity {
+                entity: root,
+                parent: Some(child),
+                index: 0,
+            },
+        ];
+        if i64::try_from(usize::MAX).is_err() {
+            requests.extend([
+                SceneEditRequest::ReorderEntity {
+                    entity: root,
+                    index: usize::MAX,
+                },
+                SceneEditRequest::ReparentEntity {
+                    entity: child,
+                    parent: None,
+                    index: usize::MAX,
+                },
+            ]);
+        }
+        for request in requests {
+            let target = f.target();
+            let error = f
+                .prepare_at(target, request, OperationContext::default())
+                .await
+                .err()
+                .expect("invalid hierarchy request");
+            assert_eq!(error.code(), Code::InvalidRequest);
+        }
+        assert_eq!(author(&f.session, f.scene).await, before);
+        assert_eq!(f.session.history_state(), history);
+
+        let target = f.target();
+        f.create(None, "Revision change").await;
+        let error = f
+            .prepare_at(
+                target,
+                SceneEditRequest::ReparentEntity {
+                    entity: child,
+                    parent: None,
+                    index: 1,
+                },
+                OperationContext::default(),
+            )
+            .await
+            .err()
+            .expect("old target must be rejected");
+        assert_eq!(error.code(), Code::RevisionConflict);
+        assert_eq!(f.document().await.entities[&child].parent, Some(root));
+    });
+}
+
+#[test]
 fn saved_scene_reopens_read_only_with_exact_author_content_and_rejects_editing() {
     pollster::block_on(async {
         let mut f = Fixture::new().await;

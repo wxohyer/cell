@@ -46,6 +46,12 @@ impl CellEditor {
         {
             return;
         }
+        if !self
+            .editor_documents
+            .canvas_point_available(&self.declarative, point)
+        {
+            return;
+        }
         let pixel = input.axis2d("blueprint.canvas.pan_pixel_scroll");
         let pan = pixel + input.axis2d("blueprint.canvas.pan_trackpad");
         let wheel = input.axis1d("blueprint.canvas.zoom_wheel");

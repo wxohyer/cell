@@ -692,6 +692,28 @@ impl ProjectController {
         )
     }
 
+    pub fn scene_move_entity(
+        &mut self,
+        entity: SceneEntityId,
+        parent: Option<SceneEntityId>,
+        index: usize,
+        same_parent: bool,
+    ) -> ProjectControllerOutcome {
+        self.execute_scene_edit(
+            if same_parent {
+                SceneEditRequest::ReorderEntity { entity, index }
+            } else {
+                SceneEditRequest::ReparentEntity {
+                    entity,
+                    parent,
+                    index,
+                }
+            },
+            "调整场景层级",
+            false,
+        )
+    }
+
     pub fn scene_create_entity(&mut self) -> ProjectControllerOutcome {
         self.execute_scene_edit(
             SceneEditRequest::CreateEntity {

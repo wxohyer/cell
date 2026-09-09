@@ -46,6 +46,18 @@ pub enum SceneEditRequest {
     DeleteEntity {
         entity: SceneEntityId,
     },
+    /// Preserve local Transform and move to a new parent's children, or the Scene roots.
+    /// Index is measured after removing the entity; the existing domain clamps it to the end.
+    ReparentEntity {
+        entity: SceneEntityId,
+        parent: Option<SceneEntityId>,
+        index: usize,
+    },
+    /// Move within the current siblings, using the same post-removal index as reparent.
+    ReorderEntity {
+        entity: SceneEntityId,
+        index: usize,
+    },
     /// Preserve both other translation axes, the complete rotation and the complete scale.
     SetTranslationAxis {
         entity: SceneEntityId,
@@ -73,7 +85,7 @@ pub enum SceneEditRequest {
 
 /// Read authorized current author input and prepare the existing Scene/Project operation.
 ///
-/// `None` means the selected axis already equals `value`, or the Scene is already clean.
+/// `None` means the requested author state already matches, or the Scene is already clean.
 /// It does not create an Undo entry or allocate an entity. Each author document is bounded to
 /// 16 MiB; the optional context byte budget additionally bounds their cumulative input bytes.
 /// Prefab instantiation reads the explicitly requested Prefab at the same project revision.
@@ -127,6 +139,57 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
                 entity_ref(target.scene, entity),
                 "scene.entity_delete",
                 BTreeMap::new(),
+            )
+        }
+        SceneEditRequest::ReparentEntity {
+            entity,
+            parent,
+            index,
+        } => {
+            require_entity(&scene, entity)?;
+            let parent = match parent {
+                Some(parent) => {
+                    require_entity(&scene, parent)?;
+                    Some(parent)
+                }
+                None => None,
+            };
+            let semantic_index = hierarchy_index(index)?;
+            let mut candidate = scene.clone();
+            candidate
+                .reparent(entity, parent, index)
+                .map_err(|failure| error(Code::InvalidRequest, failure.to_string()))?;
+            if candidate == scene {
+                return Ok(None);
+            }
+            (
+                entity_ref(target.scene, entity),
+                "scene.entity_reparent",
+                BTreeMap::from([
+                    (
+                        semantic_name("scene.parent"),
+                        parent.map_or(SemanticValue::Null, |parent| {
+                            SemanticValue::Reference(Box::new(entity_ref(target.scene, parent)))
+                        }),
+                    ),
+                    (semantic_name("scene.index"), semantic_index),
+                ]),
+            )
+        }
+        SceneEditRequest::ReorderEntity { entity, index } => {
+            require_entity(&scene, entity)?;
+            let semantic_index = hierarchy_index(index)?;
+            let mut candidate = scene.clone();
+            candidate
+                .reorder(entity, index)
+                .map_err(|failure| error(Code::InvalidRequest, failure.to_string()))?;
+            if candidate == scene {
+                return Ok(None);
+            }
+            (
+                entity_ref(target.scene, entity),
+                "scene.entity_reorder",
+                BTreeMap::from([(semantic_name("scene.index"), semantic_index)]),
             )
         }
         SceneEditRequest::SetTranslationAxis {
@@ -409,6 +472,17 @@ fn require_entity(scene: &SceneDocument, entity: SceneEntityId) -> Result<(), Er
     } else {
         Err(error(Code::InvalidRequest, "Scene entity does not exist"))
     }
+}
+
+fn hierarchy_index(index: usize) -> Result<SemanticValue, Error> {
+    i64::try_from(index)
+        .map(SemanticValue::Integer)
+        .map_err(|_| {
+            error(
+                Code::InvalidRequest,
+                "Scene hierarchy index exceeds the semantic integer range",
+            )
+        })
 }
 
 fn transform_arguments(transform: SceneTransform) -> BTreeMap<SemanticName, SemanticValue> {

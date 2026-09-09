@@ -1,0 +1,668 @@
+//! UI component library composed from retained TextInput, ScrollView, and Collapse.
+use super::*;
+use eui::widgets::ScrollView;
+use eui::{Collapse, CollapseItem, CollapseStyle, TextInput};
+
+fn rect() -> Rect {
+    Rect::from_min_max(Vec2::ZERO, Vec2::ZERO)
+}
+fn muted() -> Color32 {
+    Color32::from_rgb(143, 153, 171)
+}
+
+pub(super) struct UiWidgetPalette {
+    id: WidgetId,
+    bounds: Rect,
+    search: TextInput,
+    scroll: ScrollView,
+    state: Rc<RefCell<State>>,
+    query: String,
+    expanded: Vec<String>,
+    dirty: bool,
+}
+impl UiWidgetPalette {
+    pub(super) fn new(state: Rc<RefCell<State>>) -> Self {
+        let mut search = TextInput::new();
+        search.set_placeholder("搜索组件…");
+        search.style_mut().font_size = 12.;
+        search.style_mut().min_size = Vec2::new(120., 30.);
+        search.style_mut().padding = Vec2::new(26., 5.);
+        let mut scroll = ScrollView::new();
+        scroll.set_padding(Vec2::ZERO);
+        scroll.set_allow_horizontal_scroll(false);
+        scroll.style_mut().background = Some(Color32::from_rgba_unmultiplied(0, 0, 0, 0));
+        scroll.style_mut().border_color = None;
+        scroll.style_mut().border_width = 0.;
+        scroll.style_mut().shadow = None;
+        let mut result = Self {
+            id: WidgetId::new_v4(),
+            bounds: rect(),
+            search,
+            scroll,
+            state,
+            query: String::new(),
+            expanded: vec!["布局".into(), "基础控件".into()],
+            dirty: true,
+        };
+        result.rebuild();
+        result
+    }
+    pub(super) fn input_id(&self) -> WidgetId {
+        self.search.id()
+    }
+    fn rebuild(&mut self) {
+        let mut style = CollapseStyle::default();
+        style.min_width = self.bounds.width().max(120.);
+        style.header_height = 32.;
+        style.arrow_size = 14.;
+        style.header_padding = Vec2::new(8., 4.);
+        style.body_padding = Vec2::new(12., 0.);
+        style.font_size = 11.;
+        style.extra_font_size = 11.;
+        style.border_width = 0.;
+        style.background = Color32::from_rgba_unmultiplied(0, 0, 0, 0);
+        style.body_background = style.background;
+        style.header_background = style.background;
+        style.text_color = muted();
+        style.arrow_color = muted();
+        style.header_hover_background = Color32::from_rgb(36, 42, 52);
+        let mut collapse = Collapse::with_style(style);
+        let tags = self.state.borrow().palette.clone();
+        for (name, tags) in groups(&tags) {
+            let rows: Vec<_> = tags
+                .into_iter()
+                .filter(|tag| {
+                    format!("{} {}", tag.to_lowercase(), description(tag)).contains(&self.query)
+                })
+                .map(|tag| PaletteRow::new(tag, self.state.clone()))
+                .collect();
+            if rows.is_empty() {
+                continue;
+            }
+            let count = rows.len();
+            let mut item = CollapseItem::new(
+                name,
+                name,
+                PaletteRows {
+                    id: WidgetId::new_v4(),
+                    bounds: rect(),
+                    rows,
+                    dirty: true,
+                },
+            )
+            .with_expanded(!self.query.is_empty() || self.expanded.iter().any(|key| key == name));
+            item.set_extra(count.to_string());
+            collapse.add_item(item).expect("unique UI palette group");
+        }
+        self.scroll.set_content(Box::new(collapse));
+    }
+    fn filter(&mut self) -> bool {
+        let query = self.search.text().trim().to_lowercase();
+        if query == self.query {
+            return false;
+        }
+        if self.query.is_empty() {
+            self.expanded = self
+                .scroll
+                .content()
+                .unwrap()
+                .as_any()
+                .downcast_ref::<Collapse>()
+                .unwrap()
+                .active_keys()
+                .iter()
+                .map(|key| key.to_string())
+                .collect();
+        }
+        self.query = query;
+        self.rebuild();
+        self.scroll.set_scroll_offset(Vec2::ZERO);
+        self.dirty = true;
+        true
+    }
+}
+// Product groups are populated from the approved design; registry supplies creation eligibility.
+fn groups(tags: &[String]) -> Vec<(&'static str, Vec<String>)> {
+    let layout = [
+        "Canvas",
+        "AnchorPanel",
+        "VBox",
+        "HBox",
+        "Frame",
+        "DockPanel",
+        "GridPanel",
+        "UniformGridPanel",
+        "WrapBox",
+        "ScrollView",
+        "FrameContainer",
+        "OverlayPanel",
+        "SizeBox",
+        "Visibility",
+    ];
+    let basic = ["Label", "Button", "TextInput", "Slider"];
+    let mut containers = Vec::new();
+    let mut controls = Vec::new();
+    for tag in layout {
+        if tags.iter().any(|value| value == tag) {
+            containers.push(tag.to_owned());
+        }
+    }
+    for tag in basic {
+        if tags.iter().any(|value| value == tag) {
+            controls.push(tag.to_owned());
+        }
+    }
+    for tag in tags {
+        if !containers.contains(tag) && !controls.contains(tag) {
+            controls.push(tag.clone());
+        }
+    }
+    vec![("基础控件", controls), ("布局", containers)]
+}
+fn description(tag: &str) -> &str {
+    match tag {
+        "Canvas" => "自由画布",
+        "AnchorPanel" => "锚点容器",
+        "VBox" => "垂直布局",
+        "HBox" => "水平布局",
+        "Label" => "文本标签",
+        "Button" => "按钮",
+        "TextInput" => "文本输入",
+        "Slider" => "滑块",
+        "Frame" => "边框容器",
+        "DockPanel" => "停靠布局",
+        "GridPanel" => "网格布局",
+        "UniformGridPanel" => "均匀网格",
+        "WrapBox" => "自动换行",
+        "ScrollView" => "滚动容器",
+        "Checkbox" => "复选框",
+        "RadioButton" => "单选按钮",
+        "FrameContainer" => "容器",
+        "OverlayPanel" => "叠层布局",
+        "SizeBox" => "尺寸容器",
+        "Visibility" => "显隐容器",
+        "Typography" => "排版文本",
+        _ => "基础控件",
+    }
+}
+
+impl Widget for UiWidgetPalette {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+    fn preferred_size(&self) -> Vec2 {
+        Vec2::new(240., 400.)
+    }
+    fn layout_support(&self) -> LayoutSupport {
+        LayoutSupport::Slot
+    }
+    fn layout(&mut self, p: Vec2, size: Vec2) {
+        self.arrange_in_slot(Rect::from_min_max(p, p + size));
+    }
+    fn arrange_in_slot(&mut self, r: Rect) {
+        self.bounds = r;
+        self.search.arrange_in_slot(Rect::from_min_max(
+            r.min + Vec2::new(12., 8.),
+            Vec2::new((r.max.x - 12.).max(r.min.x + 12.), r.min.y + 38.),
+        ));
+        if let Some(c) = self
+            .scroll
+            .content_mut()
+            .and_then(|w| w.as_any_mut().downcast_mut::<Collapse>())
+        {
+            c.style_mut().min_width = r.width().max(0.);
+            for item in c.items_mut() {
+                if let Some(rows) = item
+                    .content_mut()
+                    .as_any_mut()
+                    .downcast_mut::<PaletteRows>()
+                {
+                    rows.bounds.max.x = rows.bounds.min.x + (r.width() - 24.).max(0.);
+                }
+            }
+        }
+        self.scroll.layout(
+            r.min + Vec2::new(0., 44.),
+            Vec2::new(r.width(), (r.height() - 44.).max(0.)),
+        );
+        self.dirty = true;
+    }
+    fn visit_children(&self, v: &mut dyn FnMut(&dyn Widget)) {
+        v(&self.search);
+        v(&self.scroll);
+    }
+    fn visit_children_mut(&mut self, v: &mut dyn FnMut(&mut dyn Widget)) {
+        v(&mut self.search);
+        v(&mut self.scroll);
+    }
+    fn hit_test_children_clip(&self) -> Option<Rect> {
+        Some(self.bounds)
+    }
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, _: &UiEvent) {
+        if ctx.phase() == UiEventPhase::Bubble && self.filter() {
+            ctx.request_layout();
+        }
+    }
+    fn update_frame(&mut self, _: f32, _: eui::MotionTheme) -> eui::WidgetUpdate {
+        eui::WidgetUpdate {
+            layout_requested: self.filter(),
+            ..Default::default()
+        }
+    }
+    fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn collect_icon_requests(&self, c: &mut eui::IconRequestCollector) {
+        c.request(
+            &builtin::navigation::SEARCH,
+            Rect::from_min_max(
+                self.bounds.min + Vec2::new(20., 15.),
+                self.bounds.min + Vec2::new(36., 31.),
+            ),
+        );
+    }
+    fn render(&self, r: &mut Renderer) {
+        r.push_clip(self.bounds);
+        r.render_widget(&self.search);
+        r.render_widget(&self.scroll);
+        r.draw_icon(
+            &builtin::navigation::SEARCH,
+            Rect::from_min_max(
+                self.bounds.min + Vec2::new(20., 15.),
+                self.bounds.min + Vec2::new(36., 31.),
+            ),
+            muted(),
+        );
+        r.pop_clip();
+    }
+}
+struct PaletteRows {
+    id: WidgetId,
+    bounds: Rect,
+    rows: Vec<PaletteRow>,
+    dirty: bool,
+}
+impl Widget for PaletteRows {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+    fn preferred_size(&self) -> Vec2 {
+        Vec2::new(
+            236.,
+            self.rows
+                .len()
+                .div_ceil(if self.bounds.width() >= 236. { 2 } else { 1 }) as f32
+                * 48.,
+        )
+    }
+    fn measure(&self, c: eui::LayoutConstraints) -> Vec2 {
+        let columns = if c.max.x >= 236. { 2 } else { 1 };
+        Vec2::new(
+            c.max.x.min(236.),
+            self.rows.len().div_ceil(columns) as f32 * 48.,
+        )
+    }
+    fn layout(&mut self, p: Vec2, size: Vec2) {
+        self.bounds = Rect::from_min_max(p, p + size);
+        let columns = if size.x >= 236. { 2 } else { 1 };
+        for (i, row) in self.rows.iter_mut().enumerate() {
+            row.layout(
+                p + Vec2::new((i % columns) as f32 * 120., (i / columns) as f32 * 48.),
+                Vec2::new(size.x.min(116.), 40.),
+            );
+        }
+        self.dirty = true;
+    }
+    fn visit_children(&self, v: &mut dyn FnMut(&dyn Widget)) {
+        for row in &self.rows {
+            v(row);
+        }
+    }
+    fn visit_children_mut(&mut self, v: &mut dyn FnMut(&mut dyn Widget)) {
+        for row in &mut self.rows {
+            v(row);
+        }
+    }
+    fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn render(&self, r: &mut Renderer) {
+        for row in &self.rows {
+            r.render_widget(row);
+        }
+    }
+}
+#[derive(Clone, Copy, PartialEq)]
+struct Lease {
+    root: UiNodeId,
+    parent: UiNodeId,
+    revision: u64,
+    epoch: u64,
+}
+struct PaletteRow {
+    id: WidgetId,
+    bounds: Rect,
+    tag: String,
+    state: Rc<RefCell<State>>,
+    press: Option<Lease>,
+    dirty: bool,
+    painted: u64,
+    background: Color32,
+}
+impl PaletteRow {
+    fn new(tag: String, state: Rc<RefCell<State>>) -> Self {
+        Self {
+            id: WidgetId::new_v4(),
+            bounds: rect(),
+            tag,
+            state,
+            press: None,
+            dirty: true,
+            painted: 0,
+            background: eui::Theme::default().palette.elevated,
+        }
+    }
+    fn lease(&self) -> Option<Lease> {
+        let s = self.state.borrow();
+        if s.read_only || s.busy {
+            return None;
+        }
+        let d = s.document.as_ref()?;
+        let parent = s.selected.unwrap_or(d.root);
+        d.nodes.get(&parent)?;
+        Some(Lease {
+            root: d.root,
+            parent,
+            revision: s.revision,
+            epoch: s.epoch,
+        })
+    }
+    fn activate(&self, lease: Lease) {
+        if self.lease() != Some(lease) {
+            return;
+        }
+        self.state
+            .borrow_mut()
+            .actions
+            .push(UiAuthorAction::Create {
+                parent: lease.parent,
+                tag: self.tag.clone(),
+                revision: lease.revision,
+            });
+    }
+    fn icon_rect(&self) -> Rect {
+        Rect::from_min_max(
+            self.bounds.min + Vec2::new(10., 10.),
+            self.bounds.min + Vec2::new(30., 30.),
+        )
+    }
+}
+impl Widget for PaletteRow {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+    fn preferred_size(&self) -> Vec2 {
+        Vec2::new(180., 34.)
+    }
+    fn layout(&mut self, p: Vec2, size: Vec2) {
+        self.bounds = Rect::from_min_max(p, p + size);
+        self.dirty = true;
+    }
+    fn is_focusable(&self) -> bool {
+        self.lease().is_some()
+    }
+    fn is_enabled(&self) -> bool {
+        self.lease().is_some()
+    }
+    fn semantics(&self) -> eui::WidgetSemantics {
+        eui::WidgetSemantics {
+            role: eui::SemanticsRole::Group,
+            ..Default::default()
+        }
+    }
+    fn semantics_children(&self) -> Vec<eui::SemanticsNode> {
+        let lease = self.lease();
+        let identity = format!(
+            "{}:{:?}",
+            self.tag,
+            lease.map(|l| (l.root, l.parent, l.revision, l.epoch))
+        );
+        vec![eui::SemanticsNode {
+            id: eui::virtual_semantics_id(self.id, &identity),
+            owner: self.id,
+            bounds: self.bounds,
+            enabled: lease.is_some(),
+            focused: false,
+            clips_children: false,
+            semantics: eui::WidgetSemantics {
+                role: eui::SemanticsRole::Button,
+                label: Some(format!("{} · {}", self.tag, description(&self.tag))),
+                actions: if lease.is_some() {
+                    vec![eui::SemanticsActionKind::Activate]
+                } else {
+                    vec![]
+                },
+                ..Default::default()
+            },
+            children: vec![],
+        }]
+    }
+    fn perform_semantics_action(
+        &mut self,
+        target: WidgetId,
+        a: &eui::SemanticsAction,
+    ) -> Option<eui::WidgetUpdate> {
+        if target != self.semantics_children()[0].id || *a != eui::SemanticsAction::Activate {
+            return None;
+        }
+        self.activate(self.lease()?);
+        Some(Default::default())
+    }
+    fn apply_theme(&mut self, theme: &eui::Theme) {
+        self.background = theme.palette.elevated;
+        self.dirty = true;
+    }
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if ctx.phase() != UiEventPhase::Target {
+            return;
+        }
+        match &event.kind {
+            UiEventKind::Pointer(p) => match p.kind {
+                PointerEventKind::Down => {
+                    self.press = self.lease();
+                    ctx.capture_pointer();
+                    ctx.request_focus();
+                }
+                PointerEventKind::Up => {
+                    if let Some(lease) = self.press.take() {
+                        if p.position.x >= self.bounds.min.x
+                            && p.position.x <= self.bounds.max.x
+                            && p.position.y >= self.bounds.min.y
+                            && p.position.y <= self.bounds.max.y
+                        {
+                            self.activate(lease);
+                        }
+                    }
+                    ctx.release_pointer();
+                }
+                PointerEventKind::Cancel => {
+                    self.press = None;
+                    ctx.release_pointer();
+                }
+                _ => {}
+            },
+            UiEventKind::Key(k) if matches!(k.key, UiKey::Enter | UiKey::Space) => {
+                if let Some(lease) = self.lease() {
+                    self.activate(lease);
+                }
+                ctx.stop_propagation();
+            }
+            _ => {}
+        }
+    }
+    fn is_dirty(&self) -> bool {
+        self.dirty || self.painted != self.state.borrow().epoch
+    }
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        self.painted = self.state.borrow().epoch;
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn collect_icon_requests(&self, c: &mut eui::IconRequestCollector) {
+        c.request(&author_widget_icon(&self.tag), self.icon_rect());
+    }
+    fn render(&self, r: &mut Renderer) {
+        r.draw_rounded_rect(self.bounds, 5., Some(self.background), None);
+        r.push_clip(self.bounds);
+        let color = if self.lease().is_some() {
+            Color32::from_rgb(211, 219, 232)
+        } else {
+            muted()
+        };
+        r.draw_icon(&author_widget_icon(&self.tag), self.icon_rect(), color);
+        r.draw_text(
+            self.bounds.min + Vec2::new(38., 6.),
+            &self.tag,
+            color,
+            12.,
+            None,
+        );
+        r.draw_text(
+            self.bounds.min + Vec2::new(38., 23.),
+            description(&self.tag),
+            muted(),
+            10.,
+            None,
+        );
+        r.pop_clip();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn fixture() -> UiAuthorViews {
+        let views = UiAuthorViews::new();
+        let document = LayoutDocument::new(
+            "Palette",
+            ui_editor::layout_document::UiLayoutNode::new("AnchorPanel"),
+        );
+        views.set_document(Some(Arc::new(document)), 4);
+        views
+    }
+    #[test]
+    fn collapse_groups_keep_all_registry_tags_and_reflow_cards() {
+        let views = fixture();
+        let tags = views.state.borrow().palette.clone();
+        let groups = groups(&tags);
+        assert_eq!(
+            groups.iter().map(|g| g.0).collect::<Vec<_>>(),
+            vec!["基础控件", "布局"]
+        );
+        let mut flattened = groups.iter().flat_map(|g| g.1.clone()).collect::<Vec<_>>();
+        flattened.sort();
+        let mut expected = tags;
+        expected.sort();
+        assert_eq!(flattened, expected);
+
+        let mut palette = UiWidgetPalette::new(views.state.clone());
+        for (width, columns) in [(260., 2), (210., 1)] {
+            palette.layout(Vec2::ZERO, Vec2::new(width, 500.));
+            let collapse = palette
+                .scroll
+                .content()
+                .unwrap()
+                .as_any()
+                .downcast_ref::<Collapse>()
+                .unwrap();
+            assert_eq!(collapse.active_keys(), vec!["基础控件", "布局"]);
+            let rows = collapse.items()[0]
+                .content()
+                .as_any()
+                .downcast_ref::<PaletteRows>()
+                .unwrap();
+            assert_eq!(rows.rows[0].bounds.size(), Vec2::new(116., 40.));
+            assert_eq!(
+                rows.preferred_size().y,
+                rows.rows.len().div_ceil(columns) as f32 * 48.
+            );
+            if columns == 2 {
+                assert_eq!(rows.rows[1].bounds.min.x - rows.rows[0].bounds.min.x, 120.);
+            } else {
+                assert_eq!(rows.rows[1].bounds.min.y - rows.rows[0].bounds.min.y, 48.);
+            }
+        }
+        palette.search.set_text("滑块");
+        assert!(palette.filter());
+        let collapse = palette
+            .scroll
+            .content()
+            .unwrap()
+            .as_any()
+            .downcast_ref::<Collapse>()
+            .unwrap();
+        assert_eq!(collapse.items().len(), 1);
+        let rows = collapse.items()[0]
+            .content()
+            .as_any()
+            .downcast_ref::<PaletteRows>()
+            .unwrap();
+        assert_eq!(rows.rows.len(), 1);
+        assert_eq!(rows.rows[0].tag, "Slider");
+    }
+    #[test]
+    fn card_actions_reject_old_document_revision_and_busy_context() {
+        let views = fixture();
+        let mut row = PaletteRow::new("Button".into(), views.state.clone());
+        let lease = row.lease().unwrap();
+        let target = row.semantics_children()[0].id;
+        views.set_busy(true);
+        row.activate(lease);
+        assert!(views.drain_actions().is_empty());
+        views.set_busy(false);
+        row.activate(lease);
+        assert!(views.drain_actions().is_empty());
+        assert!(
+            row.perform_semantics_action(target, &eui::SemanticsAction::Activate)
+                .is_none()
+        );
+        let target = row.semantics_children()[0].id;
+        row.perform_semantics_action(target, &eui::SemanticsAction::Activate)
+            .unwrap();
+        assert!(
+            matches!(views.drain_actions().as_slice(),[UiAuthorAction::Create{tag,..}] if tag=="Button")
+        );
+    }
+}

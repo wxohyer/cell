@@ -25,7 +25,6 @@ struct Record {
 pub struct SceneCanvasIds {
     pub viewport: WidgetId,
     pub tools: WidgetId,
-    pub editor_dock: WidgetId,
     pub import_button: WidgetId,
     pub write_buttons: [WidgetId; 4],
 }
@@ -35,6 +34,7 @@ enum Surface {
         image: ExternalImageId,
         ids: SceneCanvasIds,
         commands: Vec<(WidgetId, &'static str)>,
+        toolbar: WidgetId,
         preview: ScenePreview,
         snapshot: Option<Arc<scene_editor::SceneResourceSnapshot>>,
     },
@@ -46,6 +46,7 @@ enum Surface {
         views: BlueprintViews,
         commands: Vec<(WidgetId, &'static str)>,
         status: WidgetId,
+        toolbar: WidgetId,
     },
 }
 pub struct EditorDocuments {
@@ -120,9 +121,9 @@ impl EditorDocuments {
                     EditorKind::Scene => {
                         let image = ExternalImageId::new();
                         let viewport = ImageViewport::new(image);
-                        let mut dock = eui::DockPanel::new();
                         let mut toolbar = eui::WrapBox::new();
                         toolbar.set_spacing(Vec2::new(4., 4.));
+                        toolbar.set_padding(Vec2::new(4., 4.));
                         let mut commands = Vec::new();
                         for (label, command, icon) in [
                             ("导入 GLB", "scene-import", "cell/resources/model"),
@@ -133,31 +134,25 @@ impl EditorDocuments {
                             ("删除选中", "scene-delete", "cell/actions/trash"),
                             ("保存场景", "scene-save", "cell/actions/save"),
                         ] {
-                            let button = eui::Button::new(label)
-                                .with_icon_ref(eui::IconRef::from_static(icon));
+                            let button = crate::editor_toolbar::button(label, icon);
                             commands.push((button.id(), command));
                             toolbar.push(button);
                         }
                         let viewport_id = viewport.id();
-                        let mut tools_body = eui::HBox::new();
-                        for (label, command, icon) in [
-                            ("适应场景", "scene-fit", "cell/editor/axis"),
-                            ("重置位置", "scene-tools-reset", "cell/navigation/refresh"),
-                        ] {
-                            let button = eui::Button::new(label)
-                                .with_icon_ref(eui::IconRef::from_static(icon));
-                            commands.push((button.id(), command));
-                            tools_body.push(button);
-                        }
+                        let reset =
+                            crate::editor_toolbar::button("重置位置", "cell/navigation/refresh");
+                        commands.push((reset.id(), "scene-tools-reset"));
+                        toolbar.push(reset);
+                        let toolbar = crate::editor_toolbar::EditorToolbar::new(Box::new(toolbar));
+                        let toolbar_id = toolbar.id();
                         let tools = eui_components::ViewportTools::new(
                             Box::new(viewport),
-                            Box::new(tools_body),
+                            Box::new(toolbar),
                         )
-                        .expect("valid scene viewport tools");
+                        .expect("valid scene tools");
                         let ids = SceneCanvasIds {
                             viewport: viewport_id,
                             tools: tools.id(),
-                            editor_dock: dock.id(),
                             import_button: commands[0].0,
                             write_buttons: [
                                 commands[1].0,
@@ -166,14 +161,13 @@ impl EditorDocuments {
                                 commands[6].0,
                             ],
                         };
-                        dock.set_top(eui::DockItem::new(toolbar, eui::DockSize::Pixels(72.)));
-                        dock.set_center(tools);
                         (
-                            Box::new(dock),
+                            Box::new(tools),
                             Surface::Scene {
                                 image,
                                 ids,
                                 commands,
+                                toolbar: toolbar_id,
                                 preview: ScenePreview::default(),
                                 snapshot: None,
                             },
@@ -186,7 +180,13 @@ impl EditorDocuments {
                             ui.runtime().scene().image_atlas(),
                         );
                         (
-                            views.canvas_widget(),
+                            Box::new(
+                                eui_components::ViewportTools::new(
+                                    views.canvas_widget(),
+                                    views.canvas_toolbar_widget(),
+                                )
+                                .expect("UI toolbar"),
+                            ),
                             Surface::Ui {
                                 views,
                                 revision: None,
@@ -197,6 +197,7 @@ impl EditorDocuments {
                         let views = BlueprintViews::new();
                         let mut toolbar = eui::WrapBox::new();
                         toolbar.set_spacing(Vec2::new(4., 4.));
+                        toolbar.set_padding(Vec2::new(4., 4.));
                         let mut commands = Vec::new();
                         for (label, command, icon) in [
                             ("保存", "blueprint-save", "cell/actions/save"),
@@ -206,8 +207,7 @@ impl EditorDocuments {
                             ("终止", "blueprint-stop", "cell/actions/stop"),
                             ("适应视图", "blueprint-fit", "cell/editor/axis"),
                         ] {
-                            let mut button = eui::Button::new(label)
-                                .with_icon_ref(eui::IconRef::from_static(icon));
+                            let mut button = crate::editor_toolbar::button(label, icon);
                             let style = button.style_mut();
                             style.font_size = 11.;
                             commands.push((button.id(), command));
@@ -215,16 +215,21 @@ impl EditorDocuments {
                         }
                         let status = eui::Label::new("未运行");
                         let status_id = status.id();
-                        let mut dock = eui::DockPanel::new();
-                        dock.set_top(eui::DockItem::new(toolbar, eui::DockSize::Pixels(36.)));
-                        dock.set_bottom(eui::DockItem::new(status, eui::DockSize::Pixels(24.)));
-                        dock.set_center_widget(views.canvas_widget());
+                        toolbar.push(status);
+                        let toolbar = crate::editor_toolbar::EditorToolbar::new(Box::new(toolbar));
+                        let toolbar_id = toolbar.id();
+                        let tools = eui_components::ViewportTools::new(
+                            views.canvas_widget(),
+                            Box::new(toolbar),
+                        )
+                        .expect("Blueprint toolbar");
                         (
-                            Box::new(dock),
+                            Box::new(tools),
                             Surface::Blueprint {
                                 views,
                                 commands,
                                 status: status_id,
+                                toolbar: toolbar_id,
                             },
                         )
                     }
@@ -489,6 +494,27 @@ impl EditorDocuments {
             })
     }
 
+    pub fn canvas_point_available(&self, ui: &DeclarativeUi, point: Vec2) -> bool {
+        let Some(record) = self.active.as_ref().and_then(|key| self.records.get(key)) else {
+            return false;
+        };
+        ui.runtime()
+            .scene()
+            .with_widget(record.root, |w| {
+                let Some(tools) = w.as_any().downcast_ref::<eui_components::ViewportTools>() else {
+                    return false;
+                };
+                let contains = |r: math::Rect| {
+                    point.x >= r.min.x
+                        && point.x < r.max.x
+                        && point.y >= r.min.y
+                        && point.y < r.max.y
+                };
+                contains(w.bounds()) && !contains(tools.panel().bounds())
+            })
+            .unwrap_or(false)
+    }
+
     pub fn document_at(&self, ui: &DeclarativeUi, point: Vec2) -> Option<(ProjectId, AssetId)> {
         let project = self.project?;
         let visible = self.visible_keys(ui);
@@ -575,42 +601,23 @@ impl EditorDocuments {
             let Some(record) = self.records.get(&key) else {
                 continue;
             };
-            let dock_id = match &record.surface {
-                Surface::Scene { ids, .. } => ids.editor_dock,
-                Surface::Blueprint { .. } => record.root,
+            let toolbar = match &record.surface {
+                Surface::Scene { toolbar, .. } | Surface::Blueprint { toolbar, .. } => *toolbar,
                 _ => continue,
             };
+            let width = ui
+                .runtime()
+                .scene()
+                .with_widget(record.root, |w| w.bounds().width())
+                .unwrap_or(0.);
             ui.runtime_mut()
                 .scene_mut()
-                .with_widget_mut(dock_id, |widget| {
-                    let dock = widget
+                .with_widget_mut_preserving_structure(toolbar, |widget| {
+                    changed |= widget
                         .as_any_mut()
-                        .downcast_mut::<eui::DockPanel>()
-                        .unwrap();
-                    let width = dock.bounds().width();
-                    if width <= 0. {
-                        return;
-                    }
-                    let Some(top) = dock.top() else {
-                        return;
-                    };
-                    let height = top
-                        .measure(eui::LayoutConstraints::loose(Vec2::new(
-                            width,
-                            f32::INFINITY,
-                        )))
-                        .y
-                        .max(28.)
-                        + 8.;
-                    if (top.bounds().height() - height).abs() > 0.5 {
-                        if let Some(top) = dock.remove(eui::DockRegion::Top) {
-                            dock.set_top(
-                                eui::DockItem::with_widget(top, eui::DockSize::Pixels(height))
-                                    .min_size(0.),
-                            );
-                            changed = true;
-                        }
-                    }
+                        .downcast_mut::<crate::editor_toolbar::EditorToolbar>()
+                        .unwrap()
+                        .set_width((width - 28.).max(0.).min(720.));
                 });
         }
         changed
@@ -624,6 +631,9 @@ impl EditorDocuments {
         let mut encoded = false;
         for key in self.visible_keys(ui) {
             if let Some(record) = self.records.get_mut(&key) {
+                if let Surface::Blueprint { views, .. } = &record.surface {
+                    views.encode_grid(ui.runtime().scene(), frame)?;
+                }
                 if let Surface::Scene {
                     image,
                     preview,

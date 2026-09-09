@@ -48,16 +48,16 @@
       <PrimarySideBar>
         <SideBarHost id="primary-side-bar" selected-key="scene-hierarchy-view">
           <SideBarPage key="scene-hierarchy-view" title="Scene Hierarchy" icon-ref="cell/editor/scene-hierarchy">
-            <TreeView id="scene-hierarchy"/>
+            <SceneHierarchyTree id="scene-hierarchy"/>
           </SideBarPage>
           <SideBarPage key="ui-hierarchy-view" title="UI Hierarchy" icon-ref="cell/editor/ui-hierarchy">
-            <UiAuthorHierarchy id="ui-author-hierarchy"/>
+            <UiHierarchyTree id="ui-author-hierarchy"/>
           </SideBarPage>
           <SideBarPage key="ui-palette-view" title="组件库" icon-ref="cell/navigation/layout-grid">
             <UiAuthorPalette id="ui-author-palette"/>
           </SideBarPage>
           <SideBarPage key="blueprint-hierarchy-view" title="Blueprint Hierarchy" icon-ref="cell/editor/blueprint-hierarchy">
-            <BlueprintHierarchy id="blueprint-hierarchy"/>
+            <BlueprintHierarchyTree id="blueprint-hierarchy"/>
           </SideBarPage>
           <SideBarPage key="blueprint-library-view" title="节点库" icon-ref="cell/navigation/layout-grid">
             <BlueprintNodeLibrary id="blueprint-node-library"/>

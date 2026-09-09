@@ -3,6 +3,14 @@ mod blueprint;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/blueprint_tests.rs"]
 mod blueprint_tests;
+#[path = "ui/hierarchy.rs"]
+mod hierarchy;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "ui/hierarchy_tests.rs"]
+mod hierarchy_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "ui/visual_regression.rs"]
+mod visual_regression;
 use std::collections::BTreeMap;
 
 use eui::{
@@ -74,6 +82,8 @@ pub struct CellEditor {
     declarative: DeclarativeUi,
     author_views: crate::ui_author_view::UiAuthorViews,
     blueprint_views: crate::blueprint_surface::BlueprintViews,
+    hierarchy_views: crate::hierarchy_views::HierarchyViews,
+    hierarchy_sources: [Option<(db::ProjectId, db::AssetId)>; 3],
     blueprint_palette: crate::blueprint_palette::BlueprintPalette,
     blueprint_run: crate::blueprint_runtime::BlueprintRunState,
     blueprint_view_key: Option<(db::ProjectId, db::AssetId)>,
@@ -133,6 +143,10 @@ impl CellEditor {
         let mut factories = WidgetFactoryRegistry::new();
         register_declarative_factories(&mut factories)
             .expect("failed to register Cell Editor factories");
+        let hierarchy_views = crate::hierarchy_views::HierarchyViews::new();
+        hierarchy_views
+            .register_factories(&mut factories)
+            .expect("Hierarchy TreeView factories");
         let author_views = crate::ui_author_view::UiAuthorViews::new();
         author_views
             .register_factories(&mut factories)
@@ -234,6 +248,8 @@ impl CellEditor {
             declarative,
             author_views,
             blueprint_views,
+            hierarchy_views,
+            hierarchy_sources: [None; 3],
             blueprint_palette,
             blueprint_run: crate::blueprint_runtime::BlueprintRunState::default(),
             blueprint_view_key: None,
@@ -309,6 +325,10 @@ impl CellEditor {
                 }
             },
         );
+        app.scene_ui.hierarchy = app
+            .hierarchy_views
+            .tree_id(crate::hierarchy_views::HierarchyKind::Scene)
+            .expect("scene tree");
         app.restore_scene_tool_state();
         app.sync_primary_structure();
         app.refresh_inspector_binding();
@@ -921,6 +941,7 @@ impl CellEditor {
                 }
             }
         }
+        self.sync_hierarchy_trees();
         self.sync_blueprint_palette();
         self.sync_blueprint_runtime(0.);
         self.refresh_scene_drop_target();
@@ -1935,6 +1956,8 @@ impl EuiApplication for CellEditor {
         }
         if input.cancel_requested() || input.window_focused() == Some(false) {
             self.blueprint_palette.cancel();
+            self.hierarchy_views
+                .cancel(self.declarative.runtime_mut().scene_mut());
         }
         self.sync_blueprint_runtime(f64::from(input.delta_seconds()));
         self.scene_ui.begin_input(input);
@@ -2042,6 +2065,12 @@ impl EuiApplication for CellEditor {
                 let point = drop
                     .point
                     .unwrap_or_else(|| (drop.geometry.bounds.min + drop.geometry.bounds.max) * 0.5);
+                if !self
+                    .editor_documents
+                    .canvas_point_available(&self.declarative, point)
+                {
+                    continue;
+                }
                 if let Some(position) = drop.geometry.screen_to_document(point) {
                     self.apply_blueprint_action(crate::blueprint_actions::BlueprintEditAction {
                         context: drop.context,
@@ -2061,6 +2090,15 @@ impl EuiApplication for CellEditor {
             changed = true;
         }
         for action in &frame.actions {
+            if self
+                .hierarchy_views
+                .handle_action(action, self.declarative.runtime().scene())
+            {
+                changed |= self.process_hierarchy_actions();
+                changed = true;
+                continue;
+            }
+
             if self
                 .blueprint_palette
                 .handle_action(action, self.declarative.runtime_mut().scene_mut())
@@ -2275,6 +2313,7 @@ impl EuiApplication for CellEditor {
                 }
             }
         }
+        changed |= self.process_hierarchy_actions();
         if let Some(result) = self.scene_ui.finish_positions(&mut self.project_controller) {
             self.inspector_owner = InspectorOwner::Editor;
             self.apply_project_outcome(result);

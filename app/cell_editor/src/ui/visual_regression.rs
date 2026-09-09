@@ -1,0 +1,360 @@
+//! Explicit opt-in artifact capture through the real project, retained UI and GPU pipeline.
+//! Run with --ignored; this is an offscreen GPU image, not a window interaction test.
+use super::*;
+use crate::{
+    blueprint_actions::{BlueprintEditAction, BlueprintEditKind},
+    command::ProjectSelection,
+    project_controller::ProjectAssetTemplate,
+};
+use editor::{NodeId, NodeTemplate};
+use std::{io::Write, sync::Arc, time::Duration};
+
+const WIDTH: u32 = 1600;
+const HEIGHT: u32 = 1000;
+const SIZE: Vec2 = Vec2::new(WIDTH as f32, HEIGHT as f32);
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+
+fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutcome>) {
+    if let Some(outcome) = initial {
+        assert!(outcome.error_code.is_none(), "{outcome:?}");
+        app.apply_project_outcome(outcome);
+    }
+    for _ in 0..32 {
+        if app.project_controller.has_pending_operation() {
+            let outcome = app
+                .project_controller
+                .complete_pending_for_test(Default::default());
+            assert!(outcome.error_code.is_none(), "{outcome:?}");
+            app.apply_project_outcome(outcome);
+        }
+        let frame = app.update(&Default::default(), SIZE);
+        app.process_frame(frame, SIZE);
+        if !app.project_controller.has_pending_operation() {
+            let frame = app.update(&Default::default(), SIZE);
+            app.process_frame(frame, SIZE);
+            if !app.project_controller.has_pending_operation() {
+                return;
+            }
+        }
+    }
+    panic!("visual fixture project operations did not settle");
+}
+fn edit(app: &mut CellEditor, kind: BlueprintEditKind) {
+    let context = app.project_controller.blueprint_edit_context().unwrap();
+    app.apply_blueprint_action(BlueprintEditAction { context, kind });
+    settle(app, None);
+}
+fn create_node(app: &mut CellEditor, template: NodeTemplate, position: Vec2) -> NodeId {
+    let old: Vec<_> = app
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document
+        .nodes
+        .iter()
+        .map(|node| node.id)
+        .collect();
+    edit(app, BlueprintEditKind::Create { template, position });
+    app.project_controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document
+        .nodes
+        .iter()
+        .find(|node| !old.contains(&node.id))
+        .unwrap()
+        .id
+}
+fn connect(app: &mut CellEditor, from: NodeId, from_index: usize, to: NodeId, to_index: usize) {
+    let graph = &app
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document;
+    let kind = BlueprintEditKind::Connect {
+        from_node: from,
+        from_pin: graph.node(from).unwrap().pin_id(from_index).unwrap(),
+        to_node: to,
+        to_pin: graph.node(to).unwrap().pin_id(to_index).unwrap(),
+    };
+    edit(app, kind);
+}
+fn fixture() -> (tempfile::TempDir, CellEditor) {
+    let temporary = tempfile::tempdir().unwrap();
+    let mut app = CellEditor::new_with_platform(PlatformCapabilities::for_platform(
+        eui_winit::PlatformKind::Windows,
+    ));
+    app.project_controller
+        .set_user_state_root_for_test(temporary.path().join("user-state"));
+    let outcome = app
+        .project_controller
+        .create_project(ProjectSelection::NativePath(
+            temporary
+                .path()
+                .join("visual-blueprint.cell")
+                .to_string_lossy()
+                .into_owned(),
+        ));
+    settle(&mut app, Some(outcome));
+    let outcome = app
+        .project_controller
+        .create_asset(None, ProjectAssetTemplate::Blueprint);
+    settle(&mut app, Some(outcome));
+    let asset = app
+        .project_controller
+        .document_catalog()
+        .unwrap()
+        .into_iter()
+        .find(|(_, _, kind)| *kind == crate::editor_registry::EditorKind::Blueprint)
+        .unwrap()
+        .0;
+    app.handle_browser_action(ProjectBrowserAction::Explorer {
+        source_id: "project".into(),
+        action: ProjectExplorerAction::Select {
+            key: asset.to_string(),
+        },
+    });
+    settle(&mut app, None);
+    let begin = create_node(&mut app, NodeTemplate::BeginPlay, Vec2::new(30., 40.));
+    let branch = create_node(&mut app, NodeTemplate::Branch, Vec2::new(340., 40.));
+    let delay = create_node(&mut app, NodeTemplate::Delay, Vec2::new(660., 40.));
+    let print = create_node(&mut app, NodeTemplate::PrintString, Vec2::new(980., 40.));
+    let boolean = create_node(&mut app, NodeTemplate::Boolean, Vec2::new(30., 310.));
+    let format = create_node(&mut app, NodeTemplate::FormatText, Vec2::new(640., 310.));
+    connect(&mut app, begin, 0, branch, 0);
+    connect(&mut app, boolean, 0, branch, 1);
+    connect(&mut app, branch, 2, delay, 0);
+    connect(&mut app, delay, 2, print, 0);
+    connect(&mut app, format, 2, print, 1);
+    let outcome = app.project_controller.blueprint_select_node(Some(branch));
+    settle(&mut app, Some(outcome));
+    app.blueprint_views
+        .fit_canvas(app.declarative.runtime_mut().scene_mut());
+    let frame = app.update(&Default::default(), SIZE);
+    app.process_frame(frame, SIZE);
+    assert_eq!(
+        app.project_controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .nodes
+            .len(),
+        6
+    );
+    assert_eq!(
+        app.project_controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .connections
+            .len(),
+        5
+    );
+    (temporary, app)
+}
+
+async fn capture(
+    app: &mut CellEditor,
+    ctx: &render::RenderContext<'_>,
+    adapter_info: &wgpu::AdapterInfo,
+    prefix: &str,
+    scene_description: &str,
+    require_grid: bool,
+) {
+    let validation = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let frame = app.update(&Default::default(), SIZE);
+    let output = app.process_frame(frame, SIZE);
+    let mut gpu = render::UiMeshRenderer::new_with_format(ctx, FORMAT);
+    gpu.update_viewport(ctx, WIDTH, HEIGHT);
+    gpu.update_font_atlas(ctx, &app.declarative.runtime().scene().font_atlas());
+    gpu.update_image_atlas(ctx, &app.declarative.runtime().scene().image_atlas());
+    gpu.upload_mesh(ctx, &output.mesh);
+    assert!(gpu.vector_errors().is_empty(), "{:?}", gpu.vector_errors());
+    let extent = wgpu::Extent3d {
+        width: WIDTH,
+        height: HEIGHT,
+        depth_or_array_layers: 1,
+    };
+    let target = ctx.device().create_texture(&wgpu::TextureDescriptor {
+        label: Some("CellEditor full UI visual capture"),
+        size: extent,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let row_bytes = WIDTH * 4;
+    let padded_row =
+        row_bytes.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let readback = ctx.device().create_buffer(&wgpu::BufferDescriptor {
+        label: Some("CellEditor visual pixel readback"),
+        size: u64::from(padded_row) * u64::from(HEIGHT),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = ctx
+        .device()
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("CellEditor grid, full UI, readback"),
+        });
+    app.encode_gpu_frame(&mut eui_winit::UiGpuFrame {
+        context: ctx,
+        encoder: &mut encoder,
+        images: gpu.external_images_mut(),
+        logical_size: SIZE,
+        physical_size: (WIDTH, HEIGHT),
+        scale_factor: 1.,
+    });
+    let external = gpu.external_images().stats();
+    if require_grid {
+        assert!(
+            external.images > 0,
+            "Blueprint grid did not register its GPU image"
+        );
+    }
+    gpu.encode_to_view_with_grid(
+        &mut encoder,
+        &target.create_view(&Default::default()),
+        wgpu::Color::BLACK,
+        None,
+    );
+    encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture: &target,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &readback,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(padded_row),
+                rows_per_image: Some(HEIGHT),
+            },
+        },
+        extent,
+    );
+    ctx.queue().submit(Some(encoder.finish()));
+    let (tx, rx) = std::sync::mpsc::channel();
+    readback
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, move |result| {
+            let _ = tx.send(result);
+        });
+    ctx.device()
+        .poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(Duration::from_secs(20)),
+        })
+        .expect("GPU readback timed out");
+    rx.recv_timeout(Duration::from_secs(20))
+        .expect("GPU map callback missing")
+        .expect("GPU mapping failed");
+    let mapped = readback.slice(..).get_mapped_range();
+    let mut rgba = Vec::with_capacity((WIDTH * HEIGHT * 4) as usize);
+    for row in mapped
+        .chunks_exact(padded_row as usize)
+        .take(HEIGHT as usize)
+    {
+        rgba.extend_from_slice(&row[..row_bytes as usize]);
+    }
+    drop(mapped);
+    readback.unmap();
+    let error = validation.pop().await;
+    assert!(error.is_none(), "GPU validation error: {error:?}");
+    let colors: std::collections::HashSet<_> = rgba
+        .chunks_exact(4)
+        .map(|pixel| [pixel[0], pixel[1], pixel[2]])
+        .collect();
+    assert!(
+        colors.len() > 64,
+        "capture looks blank: {} distinct colors",
+        colors.len()
+    );
+    std::fs::write(format!("{prefix}.rgba"), &rgba).unwrap();
+    let mut ppm = std::io::BufWriter::new(std::fs::File::create(format!("{prefix}.ppm")).unwrap());
+    write!(ppm, "P6\n{WIDTH} {HEIGHT}\n255\n").unwrap();
+    for pixel in rgba.chunks_exact(4) {
+        ppm.write_all(&pixel[..3]).unwrap();
+    }
+    ppm.flush().unwrap();
+    let description = format!(
+        "{scene_description}\nRGBA8 sRGB, tightly packed, top-to-bottom rows.\nwidth={WIDTH}\nheight={HEIGHT}\nrow_bytes={row_bytes}\nscale_factor=1\nexternal_images={}\nexternal_bytes={}\ndistinct_rgb_colors={}\nadapter={adapter_info:?}\nGPU validation: passed\n",
+        external.images,
+        external.bytes,
+        colors.len()
+    );
+    std::fs::write(format!("{prefix}.size.txt"), &description).unwrap();
+    eprintln!("{description}\nArtifacts: {prefix}.rgba and {prefix}.ppm");
+}
+
+#[test]
+#[ignore = "requires a real GPU; writes explicit visual-review artifacts under /tmp"]
+fn capture_full_cell_editor_blueprint_gpu() {
+    pollster::block_on(async {
+        let (_temporary, mut app) = fixture();
+        let instance = Arc::new(wgpu::Instance::new(
+            wgpu::InstanceDescriptor::new_without_display_handle(),
+        ));
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions::default())
+            .await
+            .expect("visual capture requires an actual GPU adapter");
+        let adapter_info = adapter.get_info();
+        eprintln!("CellEditor visual capture GPU: {adapter_info:?}");
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                required_limits: wgpu::Limits::downlevel_defaults()
+                    .using_resolution(adapter.limits()),
+                ..Default::default()
+            })
+            .await
+            .expect("visual capture requires a GPU device");
+        // No native surface is created. The format configuration supplies the same attachment
+        // contract used by UiGridRenderer while all passes target offscreen textures.
+        let ctx = render::RenderContext::new(
+            instance,
+            Arc::new(device),
+            Arc::new(queue),
+            None,
+            Some(wgpu::SurfaceConfiguration {
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                format: FORMAT,
+                width: WIDTH,
+                height: HEIGHT,
+                present_mode: wgpu::PresentMode::Fifo,
+                desired_maximum_frame_latency: 2,
+                alpha_mode: wgpu::CompositeAlphaMode::Opaque,
+                view_formats: vec![],
+            }),
+        );
+        capture(&mut app, &ctx, &adapter_info, "/tmp/cell-editor-visual-adjust", "Full CellEditor, real ProjectSession Blueprint: 6 nodes, 5 connections, selected Branch.", true).await;
+        let outcome = app
+            .project_controller
+            .create_asset(None, ProjectAssetTemplate::Ui);
+        settle(&mut app, Some(outcome));
+        let asset = app
+            .project_controller
+            .document_catalog()
+            .unwrap()
+            .into_iter()
+            .find(|(_, _, kind)| *kind == crate::editor_registry::EditorKind::Ui)
+            .unwrap()
+            .0;
+        app.handle_browser_action(ProjectBrowserAction::Explorer {
+            source_id: "project".into(),
+            action: ProjectExplorerAction::Select {
+                key: asset.to_string(),
+            },
+        });
+        settle(&mut app, None);
+        assert!(
+            app.project_controller.ui_snapshot().is_some(),
+            "UI editor must display its authorized document"
+        );
+        capture(&mut app, &ctx, &adapter_info, "/tmp/cell-editor-visual-adjust-ui", "Full CellEditor, real ProjectSession UI document: basic widgets above layouts in Collapse card palette; floating UI toolbar and full-size canvas.", false).await;
+    });
+}

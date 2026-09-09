@@ -131,7 +131,6 @@ pub struct SceneUi {
     pub hierarchy: WidgetId,
     positions: [WidgetId; 3],
     properties_tabs: WidgetId,
-    editor_dock: WidgetId,
     write_buttons: [WidgetId; 4],
     import_button: WidgetId,
     material_tabs: WidgetId,
@@ -146,7 +145,6 @@ pub struct SceneUi {
     frame_material: Option<Arc<MaterialPresentation>>,
     material_generation: u64,
     material_gesture_blocked: bool,
-    hierarchy_version: Option<Version>,
     position_draft: Option<PositionDraft>,
     presented_position: Option<PositionDraft>,
     frame_position: Option<PositionDraft>,
@@ -173,7 +171,6 @@ impl SceneUi {
                 id("scene-position-z")?,
             ],
             properties_tabs: id("scene-properties-tabs")?,
-            editor_dock: WidgetId::new_v4(),
             write_buttons: [
                 WidgetId::new_v4(),
                 WidgetId::new_v4(),
@@ -193,7 +190,6 @@ impl SceneUi {
             frame_material: None,
             material_generation: 0,
             material_gesture_blocked: false,
-            hierarchy_version: None,
             position_draft: None,
             presented_position: None,
             frame_position: None,
@@ -206,7 +202,6 @@ impl SceneUi {
 
     pub fn set_canvas_ids(&mut self, ids: crate::editor_documents::SceneCanvasIds) {
         self.viewport = ids.viewport;
-        self.editor_dock = ids.editor_dock;
         self.import_button = ids.import_button;
         self.write_buttons = ids.write_buttons;
     }
@@ -260,40 +255,6 @@ impl SceneUi {
                     .unwrap()
                     .set_active_key(if scene { "scene" } else { "other" });
             });
-        }
-        let previous_scene_exists = self
-            .hierarchy_version
-            .is_some_and(|(project, asset, _, _)| {
-                controller.current_project_id() == Some(project)
-                    && controller
-                        .document_catalog()
-                        .is_ok_and(|entries| entries.iter().any(|(id, _, _)| *id == asset))
-            });
-        // Other editor types must not erase this independent tool view's last Scene.
-        if controller.scene_editor_active() || !previous_scene_exists {
-            let roots = (self.hierarchy_version != version).then(|| {
-                current
-                    .map(|s| {
-                        s.scene
-                            .roots
-                            .iter()
-                            .map(|id| hierarchy_node(&s.scene, *id))
-                            .collect()
-                    })
-                    .unwrap_or_default()
-            });
-            self.hierarchy_version = version;
-            ui.runtime_mut()
-                .scene_mut()
-                .with_widget_mut(self.hierarchy, |widget| {
-                    let tree = widget.as_any_mut().downcast_mut::<eui::TreeView>().unwrap();
-                    let mut state = tree.state();
-                    state.selected_key = selected.map(|id| id.to_string());
-                    if let Some(roots) = roots {
-                        tree.set_roots(roots);
-                    }
-                    tree.restore_state(&state);
-                });
         }
         let transform = current.and_then(|s| selected.and_then(|id| s.scene.transform(id)));
         let ready = current.is_some()

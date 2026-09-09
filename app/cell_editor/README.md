@@ -86,11 +86,17 @@ Editor Area 直接使用 `WorkbenchViewGrid`。Scene、UI 和 Blueprint 各自�
 无障碍名称保留完整文本。重复打开激活已有 View，支持标签排序、跨组移动、四边分屏和关闭；
 关闭只移除视图，已确认的未保存修改仍留在同一 ProjectSession，重新打开可以恢复。
 每个 Scene 拥有独立相机、外部图像和授权快照，UI 与 Blueprint 各有独立画布状态。
+三种文档画布直接铺满各自 View 的内容范围，无额外容器描边和留白；工具栏通过
+`ViewportTools` 悬浮在画布上，不占用固定的顶部或底部布局区域。
 非活动文档保留最后一次授权快照，激活后刷新；持久内容及撤销历史不由 View 拥有。
 
-左侧有三个独立入口：Scene Hierarchy、UI Hierarchy、Blueprint Hierarchy，分别使用设计图标。
+左侧有三个独立入口：Scene Hierarchy、UI Hierarchy、Blueprint Hierarchy，分别使用设计图标，
+内部均为真实 `TreeView`，保持稳定节点身份、选择和展开态。UI/Scene 支持拖动调整父子关系
+及同级顺序，修改进入原有 ProjectSession 事务与全局历史；Scene 保留本地 Transform。
+Blueprint 层级节点拖入当前画布只定位并选择已有节点，不创建新节点或改变执行关系。
 打开文档会激活对应入口；“视图”菜单可以单独打开这些工具视图。UI Hierarchy 组内初始上下排列
-层级树和组件库，组件库可作为独立工具视图拖走。Project Browser 也参与 Workbench 工具视图拖放，
+层级树和组件库，组件库可作为独立工具视图拖走。组件库使用 `Collapse`，基础控件在上、布局
+在下，默认展开；保持设计稿两列图标卡片，窄区域切换一列。Project Browser 也参与 Workbench 工具视图拖放，
 文档分组与工具视图保持各自的拖放域。
 项目浏览器的最大化沿用底部 Panel 能力；停靠到侧栏时保留正常停靠布局。
 
@@ -100,6 +106,8 @@ Blueprint 通过 ProjectSession 有预算地读取真实作者文档。节点库
 搜索同时匹配节点名称、描述和模板名，清空搜索恢复折叠状态；节点可拖入当前蓝图画布，或通过
 节点库激活操作添加。拖放冻结完整文档身份与可见画布几何，旧修订、其他分屏文档及无效落点被拒绝。
 
+蓝图执行引脚、节点及选中态、连线采样/线芯/渐变羽化均沿用 `cell_blueprint` 的绘制算法，
+网格直接复用同一个 `UiGridRenderer` 和 WGSL 的分级网格参数；绘制与命中共用引脚几何。
 画布支持选择、节点移动、类型化 Pin 拖连、Alt 点击断线和 Delete 删除。Inspector 使用真实
 TextInput 编辑名称、启用状态、位置和节点属性，包括 PrintString 的完整配置与 FormatText 参数数。
 手势结束才提交，Escape/失焦/切换文档取消草稿。创建、移动、连线、断线、属性和删除经同一

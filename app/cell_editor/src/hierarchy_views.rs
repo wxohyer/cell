@@ -1,0 +1,905 @@
+//! Retained TreeView adapters. Domain mutations belong to ProjectSession controllers.
+use cell_project::ProjectRevision;
+use db::{AssetId, ProjectId};
+use eui::widgets::ScrollView;
+use eui::{
+    DeclarativeError, EventContext, PointerEventKind, Renderer, TreeNode, TreeView, UiAction,
+    UiActionKind, UiActionValue, UiEvent, UiEventKind, UiEventPhase, Widget, WidgetDescriptor,
+    WidgetFactoryRegistry, WidgetId,
+};
+use math::{Color32, Rect, Vec2};
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HierarchyKind {
+    Scene,
+    Ui,
+    Blueprint,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HierarchyContext {
+    pub project: ProjectId,
+    pub asset: AssetId,
+    pub project_revision: ProjectRevision,
+    pub document_revision: u64,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HierarchyPlacement {
+    Inside,
+    Before,
+    After,
+}
+#[derive(Clone, Debug)]
+pub enum HierarchyAction {
+    Select {
+        kind: HierarchyKind,
+        context: HierarchyContext,
+        key: Option<String>,
+    },
+    TreeDrop {
+        kind: HierarchyKind,
+        context: HierarchyContext,
+        source: String,
+        target: String,
+        placement: HierarchyPlacement,
+        point: Vec2,
+    },
+    LocateCanvas {
+        context: HierarchyContext,
+        key: String,
+        point: Vec2,
+    },
+}
+#[derive(Default)]
+struct Shared {
+    views: Vec<(HierarchyKind, WidgetId, WidgetId)>,
+    actions: Vec<HierarchyAction>,
+}
+#[derive(Clone, Default)]
+pub struct HierarchyViews {
+    shared: Rc<RefCell<Shared>>,
+}
+impl HierarchyViews {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn register_factories(
+        &self,
+        registry: &mut WidgetFactoryRegistry,
+    ) -> Result<(), DeclarativeError> {
+        for (tag, kind) in [
+            ("SceneHierarchyTree", HierarchyKind::Scene),
+            ("UiHierarchyTree", HierarchyKind::Ui),
+            ("BlueprintHierarchyTree", HierarchyKind::Blueprint),
+        ] {
+            let shared = self.shared.clone();
+            registry
+                .register_composite_descriptor(WidgetDescriptor::custom(tag), move |_, _, _| {
+                    Ok(Box::new(Hierarchy::new(kind, shared.clone())))
+                })?;
+            registry.register_layout_descriptor(
+                tag,
+                eui::WidgetLayoutDescriptor {
+                    capability: eui::WidgetLayoutCapability::Slot,
+                    ..Default::default()
+                },
+            )?;
+        }
+        Ok(())
+    }
+    pub fn tree_id(&self, kind: HierarchyKind) -> Option<WidgetId> {
+        self.shared
+            .borrow()
+            .views
+            .iter()
+            .find(|(k, _, _)| *k == kind)
+            .map(|(_, _, id)| *id)
+    }
+    pub fn widget(&self, kind: HierarchyKind) -> eui::WidgetRef {
+        Box::new(Hierarchy::new(kind, self.shared.clone()))
+    }
+    pub fn sync(
+        &self,
+        scene: &mut eui::UiScene,
+        kind: HierarchyKind,
+        context: Option<HierarchyContext>,
+        roots: Vec<TreeNode>,
+        selected_key: Option<&str>,
+        writable: bool,
+    ) {
+        let ids: Vec<_> = self
+            .shared
+            .borrow()
+            .views
+            .iter()
+            .filter(|(k, _, _)| *k == kind)
+            .map(|(_, id, _)| *id)
+            .collect();
+        for id in ids {
+            let changed = scene
+                .with_widget(id, |w| {
+                    w.as_any().downcast_ref::<Hierarchy>().is_some_and(|v| {
+                        v.context != context
+                            || v.writable != writable
+                            || !same_roots(v.tree().roots(), &roots)
+                            || v.tree().state().selected_key.as_deref() != selected_key
+                    })
+                })
+                .unwrap_or(false);
+            if !changed {
+                continue;
+            }
+            scene.with_widget_mut_preserving_structure(id, |w| {
+                if let Some(view) = w.as_any_mut().downcast_mut::<Hierarchy>() {
+                    view.sync(context, &roots, selected_key, writable);
+                }
+            });
+        }
+    }
+    pub fn handle_action(&self, action: &UiAction, scene: &eui::UiScene) -> bool {
+        if action.kind != UiActionKind::SelectionChanged && action.kind != UiActionKind::Activated {
+            return false;
+        }
+        let item = self
+            .shared
+            .borrow()
+            .views
+            .iter()
+            .find(|(_, _, tree)| *tree == action.source)
+            .copied();
+        let Some((kind, root, _)) = item else {
+            return false;
+        };
+        let UiActionValue::Selection { key, .. } = &action.value else {
+            return false;
+        };
+        let key = match key {
+            Some(eui::UiSelectionKey::Text(key)) => Some(key.clone()),
+            None => None,
+            _ => return false,
+        };
+        if let Some(Some(context)) = scene.with_widget(root, |w| {
+            w.as_any().downcast_ref::<Hierarchy>().and_then(|v| {
+                v.context.filter(|context| {
+                    v.event_context.is_none_or(|input| input == *context)
+                        && key
+                            .as_deref()
+                            .is_none_or(|key| node_by_key(v.tree().roots(), key).is_some())
+                })
+            })
+        }) {
+            self.shared
+                .borrow_mut()
+                .actions
+                .push(HierarchyAction::Select { kind, context, key });
+        }
+        true
+    }
+    pub fn take_actions(&self) -> Vec<HierarchyAction> {
+        std::mem::take(&mut self.shared.borrow_mut().actions)
+    }
+    pub fn cancel(&self, scene: &mut eui::UiScene) {
+        let ids: Vec<_> = self
+            .shared
+            .borrow()
+            .views
+            .iter()
+            .map(|(_, id, _)| *id)
+            .collect();
+        self.shared.borrow_mut().actions.clear();
+        for id in ids {
+            scene.with_widget_mut_preserving_structure(id, |w| {
+                if let Some(v) = w.as_any_mut().downcast_mut::<Hierarchy>() {
+                    v.cancel();
+                }
+            });
+        }
+    }
+}
+fn zero() -> Rect {
+    Rect::from_min_max(Vec2::ZERO, Vec2::ZERO)
+}
+fn contains(rect: Rect, p: Vec2) -> bool {
+    p.x >= rect.min.x && p.x <= rect.max.x && p.y >= rect.min.y && p.y <= rect.max.y
+}
+fn node_by_key<'a>(roots: &'a [TreeNode], key: &str) -> Option<&'a TreeNode> {
+    for node in roots {
+        if node.key == key {
+            return Some(node);
+        }
+        if let Some(n) = node_by_key(&node.children, key) {
+            return Some(n);
+        }
+    }
+    None
+}
+fn same_roots(a: &[TreeNode], b: &[TreeNode]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(a, b)| {
+            a.key == b.key
+                && a.label == b.label
+                && a.secondary == b.secondary
+                && a.badge == b.badge
+                && a.tooltip == b.tooltip
+                && a.enabled == b.enabled
+                && format!("{:?}", a.icon) == format!("{:?}", b.icon)
+                && same_roots(&a.children, &b.children)
+        })
+}
+fn stable_ids(roots: &mut [TreeNode], ids: &mut BTreeMap<String, WidgetId>) {
+    for n in roots {
+        n.id = *ids.entry(n.key.clone()).or_insert_with(WidgetId::new_v4);
+        stable_ids(&mut n.children, ids);
+    }
+}
+#[derive(Clone)]
+struct Drag {
+    context: HierarchyContext,
+    key: String,
+    start: Vec2,
+    active: bool,
+}
+#[derive(Clone)]
+struct Target {
+    key: String,
+    placement: HierarchyPlacement,
+    bounds: Rect,
+}
+struct Hierarchy {
+    id: WidgetId,
+    kind: HierarchyKind,
+    scroll: ScrollView,
+    bounds: Rect,
+    context: Option<HierarchyContext>,
+    event_context: Option<HierarchyContext>,
+    writable: bool,
+    ids: BTreeMap<String, WidgetId>,
+    shared: Rc<RefCell<Shared>>,
+    drag: Option<Drag>,
+    target: Option<Target>,
+    release_pending: bool,
+    pressed: bool,
+    suppress_pointer: bool,
+    dirty: bool,
+}
+impl Hierarchy {
+    fn new(kind: HierarchyKind, shared: Rc<RefCell<Shared>>) -> Self {
+        let mut tree = TreeView::new();
+        {
+            let s = tree.style_mut();
+            s.background = None;
+            s.border_color = None;
+            s.border_width = 0.;
+            s.padding = Vec2::new(6., 6.);
+            s.row_height = 28.;
+            s.row_spacing = 0.;
+            s.font_size = 12.;
+            s.secondary_font_size = 10.;
+        }
+        let id = WidgetId::new_v4();
+        shared.borrow_mut().views.push((kind, id, tree.id()));
+        let mut scroll = ScrollView::with_content(Box::new(tree));
+        scroll.set_padding(Vec2::ZERO);
+        scroll.set_allow_horizontal_scroll(false);
+        scroll.style_mut().background = None;
+        scroll.style_mut().border_color = None;
+        scroll.style_mut().border_width = 0.;
+        scroll.style_mut().shadow = None;
+        Self {
+            id,
+            kind,
+            scroll,
+            bounds: zero(),
+            context: None,
+            event_context: None,
+            writable: false,
+            ids: BTreeMap::new(),
+            shared,
+            drag: None,
+            target: None,
+            release_pending: false,
+            pressed: false,
+            suppress_pointer: false,
+            dirty: true,
+        }
+    }
+    fn tree(&self) -> &TreeView {
+        self.scroll
+            .content()
+            .unwrap()
+            .as_any()
+            .downcast_ref::<TreeView>()
+            .unwrap()
+    }
+    fn tree_mut(&mut self) -> &mut TreeView {
+        self.scroll
+            .content_mut_preserving_layout()
+            .unwrap()
+            .as_any_mut()
+            .downcast_mut::<TreeView>()
+            .unwrap()
+    }
+    fn cancel(&mut self) {
+        self.suppress_pointer |= self.pressed;
+        self.drag = None;
+        self.target = None;
+        self.release_pending = true;
+        self.tree_mut().cancel_pointer_interaction();
+        self.dirty = true;
+    }
+    fn sync(
+        &mut self,
+        context: Option<HierarchyContext>,
+        roots: &[TreeNode],
+        selected: Option<&str>,
+        writable: bool,
+    ) {
+        let same_document = self.context.is_none() && context.is_none()
+            || matches!((self.context,context),(Some(a),Some(b)) if a.project==b.project&&a.asset==b.asset);
+        if self.context != context || self.writable != writable {
+            self.cancel();
+        }
+        let changed = !same_document || !same_roots(self.tree().roots(), roots);
+        if changed {
+            self.cancel();
+            let state = self.tree().state();
+            if !same_document {
+                self.ids.clear();
+                self.scroll.set_scroll_offset(Vec2::ZERO);
+            }
+            let mut roots = roots.to_vec();
+            stable_ids(&mut roots, &mut self.ids);
+            self.tree_mut().set_roots(roots);
+            if same_document {
+                self.tree_mut().restore_state(&state);
+            }
+            self.scroll.invalidate_content_layout();
+            self.dirty = true;
+        }
+        let selected = selected
+            .and_then(|key| node_by_key(self.tree().roots(), key))
+            .map(|n| n.id);
+        if self.tree().selected() != selected {
+            self.tree_mut().set_selected(selected);
+            self.dirty = true;
+        }
+        self.context = context;
+        self.writable = writable;
+    }
+    fn tree_point(&self, point: Vec2) -> Vec2 {
+        point + self.scroll.scroll_offset()
+    }
+    fn target_at(&self, point: Vec2, source: &str) -> Option<Target> {
+        if !contains(self.scroll.viewport_rect(), point) {
+            return None;
+        }
+        let local = self.tree_point(point);
+        let key = self.tree().key_at(local)?;
+        // Domain controllers still revalidate topology. Prevent obvious self/cycle hints here.
+        let source_node = node_by_key(self.tree().roots(), source)?;
+        if key == source || node_by_key(&source_node.children, key).is_some() {
+            return None;
+        }
+        let row = self.tree().row_bounds_for_key(key)?;
+        let relative = (local.y - row.min.y) / row.height().max(1.);
+        let placement = if relative < 0.25 {
+            HierarchyPlacement::Before
+        } else if relative > 0.75 {
+            HierarchyPlacement::After
+        } else {
+            HierarchyPlacement::Inside
+        };
+        Some(Target {
+            key: key.to_owned(),
+            placement,
+            bounds: Rect::from_min_max(
+                row.min - self.scroll.scroll_offset(),
+                row.max - self.scroll.scroll_offset(),
+            ),
+        })
+    }
+    fn pointer(&mut self, ctx: &mut EventContext<'_>, pointer: eui::PointerEvent) {
+        let point = pointer.position;
+        if self.suppress_pointer {
+            if matches!(
+                pointer.kind,
+                PointerEventKind::Up | PointerEventKind::Cancel
+            ) {
+                self.suppress_pointer = false;
+                self.pressed = false;
+            }
+            ctx.release_pointer();
+            ctx.stop_propagation();
+            return;
+        }
+        match pointer.kind {
+            PointerEventKind::Down => self.pressed = true,
+            PointerEventKind::Up | PointerEventKind::Cancel => self.pressed = false,
+            _ => {}
+        }
+        match pointer.kind {
+            PointerEventKind::Down if pointer.button == eui::PointerButton::Primary => {
+                if self.context.is_some()
+                    && (self.writable || self.kind == HierarchyKind::Blueprint)
+                    && contains(self.scroll.viewport_rect(), point)
+                {
+                    if let Some(key) = self
+                        .tree()
+                        .key_at(self.tree_point(point))
+                        .map(str::to_owned)
+                    {
+                        self.drag = Some(Drag {
+                            context: self.context.unwrap(),
+                            key,
+                            start: point,
+                            active: false,
+                        });
+                    }
+                }
+            }
+            PointerEventKind::Move => {
+                let Some(mut drag) = self.drag.clone() else {
+                    return;
+                };
+                if self.context != Some(drag.context) {
+                    self.cancel();
+                    ctx.release_pointer();
+                    return;
+                }
+                if !drag.active && (point - drag.start).length_squared() > 16. {
+                    drag.active = true;
+                    self.tree_mut().cancel_pointer_interaction();
+                    ctx.capture_pointer();
+                    let selected = node_by_key(self.tree().roots(), &drag.key).map(|n| n.id);
+                    self.tree_mut().set_selected(selected);
+                    self.shared
+                        .borrow_mut()
+                        .actions
+                        .push(HierarchyAction::Select {
+                            kind: self.kind,
+                            context: drag.context,
+                            key: Some(drag.key.clone()),
+                        });
+                }
+                if drag.active {
+                    self.target = if self.kind == HierarchyKind::Blueprint {
+                        None
+                    } else {
+                        self.target_at(point, &drag.key)
+                    };
+                    self.dirty = true;
+                    ctx.request_paint();
+                    ctx.stop_propagation();
+                }
+                self.drag = Some(drag);
+            }
+            PointerEventKind::Up => {
+                let Some(drag) = self.drag.take() else {
+                    if self.release_pending {
+                        ctx.release_pointer();
+                    }
+                    return;
+                };
+                if drag.active {
+                    if self.context == Some(drag.context) {
+                        if self.kind == HierarchyKind::Blueprint {
+                            self.shared
+                                .borrow_mut()
+                                .actions
+                                .push(HierarchyAction::LocateCanvas {
+                                    context: drag.context,
+                                    key: drag.key,
+                                    point,
+                                });
+                        } else if self.writable {
+                            if let Some(target) = self.target_at(point, &drag.key) {
+                                self.shared
+                                    .borrow_mut()
+                                    .actions
+                                    .push(HierarchyAction::TreeDrop {
+                                        kind: self.kind,
+                                        context: drag.context,
+                                        source: drag.key,
+                                        target: target.key,
+                                        placement: target.placement,
+                                        point,
+                                    });
+                            }
+                        }
+                    }
+                    self.tree_mut().cancel_pointer_interaction();
+                    ctx.release_pointer();
+                    ctx.stop_propagation();
+                }
+                self.target = None;
+                self.dirty = true;
+                ctx.request_paint();
+            }
+            PointerEventKind::Cancel => {
+                self.cancel();
+                ctx.release_pointer();
+            }
+            _ => {}
+        }
+    }
+}
+impl Drop for Hierarchy {
+    fn drop(&mut self) {
+        self.shared
+            .borrow_mut()
+            .views
+            .retain(|(_, id, _)| *id != self.id);
+    }
+}
+impl Widget for Hierarchy {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+    fn preferred_size(&self) -> Vec2 {
+        Vec2::new(250., 480.)
+    }
+    fn layout_support(&self) -> eui::layout::LayoutSupport {
+        eui::layout::LayoutSupport::Slot
+    }
+    fn layout(&mut self, p: Vec2, size: Vec2) {
+        self.arrange_in_slot(Rect::from_min_max(p, p + size));
+    }
+    fn arrange_in_slot(&mut self, r: Rect) {
+        if self.bounds != r {
+            self.cancel();
+            self.bounds = r;
+        }
+        self.scroll.layout(r.min, r.size());
+        self.dirty = true;
+    }
+    fn visit_children(&self, v: &mut dyn FnMut(&dyn Widget)) {
+        v(&self.scroll);
+    }
+    fn visit_children_mut(&mut self, v: &mut dyn FnMut(&mut dyn Widget)) {
+        v(&mut self.scroll);
+    }
+    fn hit_test_children_clip(&self) -> Option<Rect> {
+        Some(self.bounds)
+    }
+    fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+    fn render(&self, r: &mut Renderer) {
+        self.scroll.render(r);
+        if let Some(target) = &self.target {
+            r.push_clip(self.scroll.viewport_rect());
+            let blue = Color32::from_rgb(76, 151, 240);
+            match target.placement {
+                HierarchyPlacement::Inside => r.draw_rect(
+                    target.bounds,
+                    Some(Color32::from_rgba_unmultiplied(76, 151, 240, 35)),
+                    Some(eui::StrokeStyle::new(blue, 1.)),
+                ),
+                side => {
+                    let y = if side == HierarchyPlacement::Before {
+                        target.bounds.min.y
+                    } else {
+                        target.bounds.max.y
+                    };
+                    r.draw_polyline(
+                        &[
+                            Vec2::new(target.bounds.min.x, y),
+                            Vec2::new(target.bounds.max.x, y),
+                        ],
+                        eui::StrokeStyle::new(blue, 2.),
+                        false,
+                    );
+                }
+            }
+            r.pop_clip();
+        }
+    }
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if ctx.phase() == UiEventPhase::Bubble {
+            return;
+        }
+        self.event_context = self.context;
+        if self.release_pending {
+            ctx.release_pointer();
+            self.release_pending = false;
+        }
+        match &event.kind {
+            UiEventKind::Pointer(pointer) => self.pointer(ctx, *pointer),
+            UiEventKind::Key(key) if key.key == eui::UiKey::Escape => {
+                self.cancel();
+                ctx.release_pointer();
+            }
+            UiEventKind::Focus(f)
+                if f.kind == eui::UiFocusEventKind::Out
+                    && self.drag.as_ref().is_some_and(|d| d.active) =>
+            {
+                self.cancel();
+                ctx.release_pointer();
+            }
+            _ => {}
+        }
+    }
+}
+
+pub fn blueprint_roots(document: &editor::BlueprintEditor) -> Vec<TreeNode> {
+    document
+        .nodes
+        .iter()
+        .map(|n| {
+            TreeNode::new(&n.title)
+                .with_key(n.id.to_string())
+                .with_secondary(n.template.category().label())
+                .with_icon(eui::TreeNodeIcon::reference(match n.template {
+                    editor::NodeTemplate::BeginPlay => cell_icons::builtin::editor::EVENT,
+                    editor::NodeTemplate::Branch => cell_icons::builtin::editor::BRANCH,
+                    editor::NodeTemplate::Delay => cell_icons::builtin::editor::DELAY,
+                    editor::NodeTemplate::Boolean => cell_icons::builtin::editor::BOOLEAN,
+                    _ => cell_icons::builtin::editor::FUNCTION,
+                }))
+        })
+        .collect()
+}
+pub fn scene_roots(document: &cell_3d::document::SceneDocument) -> Vec<TreeNode> {
+    let mut stack: Vec<_> = document.roots.iter().rev().map(|id| (*id, false)).collect();
+    let mut visited = std::collections::BTreeSet::new();
+    let mut built = BTreeMap::new();
+    while let Some((id, exit)) = stack.pop() {
+        let Some(entity) = document.entities.get(&id) else {
+            continue;
+        };
+        if exit {
+            let mut node = TreeNode::new(&entity.name)
+                .with_key(id.to_string())
+                .with_icon(eui::TreeNodeIcon::reference(
+                    cell_icons::builtin::resources::COMPONENT,
+                ));
+            node.children = entity
+                .children
+                .iter()
+                .filter_map(|id| built.remove(id))
+                .collect();
+            built.insert(id, node);
+        } else if visited.insert(id) {
+            stack.push((id, true));
+            stack.extend(entity.children.iter().rev().map(|id| (*id, false)));
+        }
+    }
+    document
+        .roots
+        .iter()
+        .filter_map(|id| built.remove(id))
+        .collect()
+}
+pub fn ui_roots(document: &ui_editor::layout_document::LayoutDocument) -> Vec<TreeNode> {
+    fn build(
+        d: &ui_editor::layout_document::LayoutDocument,
+        id: ui_editor::UiNodeId,
+        depth: usize,
+    ) -> Option<TreeNode> {
+        if depth > 128 {
+            return None;
+        }
+        let n = d.nodes.get(&id)?;
+        let mut node = TreeNode::new(if n.name.is_empty() { &n.tag } else { &n.name })
+            .with_key(id.to_string())
+            .with_secondary(&n.tag)
+            .with_icon(eui::TreeNodeIcon::reference(
+                cell_icons::builtin::resources::COMPONENT,
+            ));
+        node.children = n
+            .children
+            .iter()
+            .filter_map(|link| build(d, link.child, depth + 1))
+            .collect();
+        Some(node)
+    }
+    build(document, document.root, 0).into_iter().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cell_id::IdGeneratorExt;
+    fn context() -> HierarchyContext {
+        HierarchyContext {
+            project: cell_id::SystemIdGenerator.generate(),
+            asset: cell_id::SystemIdGenerator.generate(),
+            project_revision: ProjectRevision::new(1),
+            document_revision: 1,
+        }
+    }
+    fn roots() -> Vec<TreeNode> {
+        let mut a = TreeNode::new("A").with_key("a");
+        a.children.push(TreeNode::new("Child").with_key("child"));
+        vec![
+            a,
+            TreeNode::new("B").with_key("b"),
+            TreeNode::new("C").with_key("c"),
+        ]
+    }
+    fn fixture(kind: HierarchyKind) -> (HierarchyViews, eui::UiScene, HierarchyContext) {
+        let views = HierarchyViews::new();
+        let mut widget = Hierarchy::new(kind, views.shared.clone());
+        let context = context();
+        widget.sync(Some(context), &roots(), None, true);
+        let mut scene = eui::UiScene::new(widget);
+        scene.update(Vec2::new(240., 280.), Default::default());
+        (views, scene, context)
+    }
+    fn point(scene: &eui::UiScene, key: &str, fraction: f32) -> Vec2 {
+        let w = scene.root().as_any().downcast_ref::<Hierarchy>().unwrap();
+        let r = w.tree().row_bounds_for_key(key).unwrap();
+        Vec2::new(r.min.x + 80., r.min.y + r.height() * fraction) - w.scroll.scroll_offset()
+    }
+    fn pointer(
+        views: &HierarchyViews,
+        scene: &mut eui::UiScene,
+        position: Vec2,
+        down: bool,
+        up: bool,
+    ) {
+        let frame = scene.update(
+            Vec2::new(240., 280.),
+            eui::UiInput {
+                pointer: Some(eui::PointerState {
+                    position,
+                    pressed: !up,
+                    released: up,
+                }),
+                pointer_pressed: down,
+                ..Default::default()
+            },
+        );
+        for action in frame.actions {
+            views.handle_action(&action, scene);
+        }
+    }
+    #[test]
+    fn real_tree_selection_and_expansion_survive_same_snapshot_sync() {
+        let (views, mut scene, context) = fixture(HierarchyKind::Ui);
+        let tree_id = scene
+            .root()
+            .as_any()
+            .downcast_ref::<Hierarchy>()
+            .unwrap()
+            .tree()
+            .id();
+        let p = point(&scene, "b", 0.5);
+        pointer(&views, &mut scene, p, true, false);
+        views.sync(
+            &mut scene,
+            HierarchyKind::Ui,
+            Some(context),
+            roots(),
+            None,
+            true,
+        );
+        pointer(&views, &mut scene, p, false, true);
+        assert!(
+            views
+                .take_actions()
+                .iter()
+                .any(|a| matches!(a,HierarchyAction::Select{key:Some(key),..}if key=="b"))
+        );
+        let root = scene.root().id();
+        scene.with_widget_mut_preserving_structure(root, |w| {
+            let w = w.as_any_mut().downcast_mut::<Hierarchy>().unwrap();
+            let a = node_by_key(w.tree().roots(), "a").unwrap().id;
+            w.tree_mut().set_node_expanded(a, false);
+        });
+        views.sync(
+            &mut scene,
+            HierarchyKind::Ui,
+            Some(context),
+            roots(),
+            Some("b"),
+            true,
+        );
+        let w = scene.root().as_any().downcast_ref::<Hierarchy>().unwrap();
+        assert_eq!(w.tree().id(), tree_id);
+        assert!(!node_by_key(w.tree().roots(), "a").unwrap().expanded);
+        assert_eq!(w.tree().state().selected_key.as_deref(), Some("b"));
+    }
+    #[test]
+    fn tree_drag_emits_exact_placement_with_frozen_context() {
+        for (fraction, expected) in [
+            (0.1, HierarchyPlacement::Before),
+            (0.5, HierarchyPlacement::Inside),
+            (0.9, HierarchyPlacement::After),
+        ] {
+            let (views, mut scene, context) = fixture(HierarchyKind::Scene);
+            let start = point(&scene, "b", 0.5);
+            let target = point(&scene, "a", fraction);
+            pointer(&views, &mut scene, start, true, false);
+            pointer(&views, &mut scene, target, false, false);
+            assert!(
+                scene
+                    .root()
+                    .as_any()
+                    .downcast_ref::<Hierarchy>()
+                    .unwrap()
+                    .target
+                    .is_some()
+            );
+            pointer(&views, &mut scene, target, false, true);
+            assert!(views.take_actions().iter().any(|a|matches!(a,HierarchyAction::TreeDrop{source,target,placement,context:c,..}if source=="b"&&target=="a"&&*placement==expected&&*c==context)));
+        }
+    }
+    #[test]
+    fn blueprint_drag_locates_existing_key_without_reparenting() {
+        let (views, mut scene, context) = fixture(HierarchyKind::Blueprint);
+        let start = point(&scene, "b", 0.5);
+        let target = Vec2::new(500., 100.);
+        pointer(&views, &mut scene, start, true, false);
+        pointer(&views, &mut scene, target, false, false);
+        pointer(&views, &mut scene, target, false, true);
+        let actions = views.take_actions();
+        assert!(actions.iter().any(|a|matches!(a,HierarchyAction::LocateCanvas{context:c,key,point}if *c==context&&key=="b"&&*point==target)));
+        assert!(
+            !actions
+                .iter()
+                .any(|a| matches!(a, HierarchyAction::TreeDrop { .. }))
+        );
+        assert!(same_roots(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<Hierarchy>()
+                .unwrap()
+                .tree()
+                .roots(),
+            &roots()
+        ));
+    }
+    #[test]
+    fn context_switch_and_readonly_cancel_tree_mutation_drag() {
+        let (views, mut scene, mut context) = fixture(HierarchyKind::Ui);
+        let start = point(&scene, "b", 0.5);
+        let target = point(&scene, "a", 0.5);
+        pointer(&views, &mut scene, start, true, false);
+        pointer(&views, &mut scene, target, false, false);
+        views.take_actions();
+        context.document_revision += 1;
+        views.sync(
+            &mut scene,
+            HierarchyKind::Ui,
+            Some(context),
+            roots(),
+            Some("b"),
+            false,
+        );
+        pointer(&views, &mut scene, target, false, true);
+        assert!(views.take_actions().iter().all(|a| !matches!(
+            a,
+            HierarchyAction::TreeDrop { .. } | HierarchyAction::LocateCanvas { .. }
+        )));
+        pointer(&views, &mut scene, start, true, false);
+        pointer(&views, &mut scene, target, false, false);
+        pointer(&views, &mut scene, target, false, true);
+        assert!(
+            views
+                .take_actions()
+                .iter()
+                .all(|a| !matches!(a, HierarchyAction::TreeDrop { .. }))
+        );
+    }
+    #[test]
+    fn descendant_cannot_be_drop_target_for_its_ancestor() {
+        let (_views, scene, _) = fixture(HierarchyKind::Scene);
+        let p = point(&scene, "child", 0.5);
+        let w = scene.root().as_any().downcast_ref::<Hierarchy>().unwrap();
+        assert!(w.target_at(p, "a").is_none());
+    }
+}

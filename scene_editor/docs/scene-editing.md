@@ -11,14 +11,24 @@
 返回的 `ProjectPreparedCommand` 只能通过原会话 `apply_prepared` 应用；旧计划不能覆盖后续修改。
 这也适用于 Save：准备后出现新编辑时，旧 Save 不会顺带保存用户尚未审阅的新内容。
 
-支持显式 parent 的创建、显式实体删除、单轴或完整 XYZ 平移、显式 Prefab 实例化与保存。
-平移保留完整旋转和缩放；未变化的坐标与干净 Scene 保存返回 `None`，不产生历史。
+支持显式 parent 的创建、显式实体删除、层级换父级与兄弟重排、单轴或完整 XYZ 平移、显式 Prefab 实例化与保存。
+平移保留完整旋转和缩放；未变化的坐标、层级顺序与干净 Scene 保存返回 `None`，不产生历史。
 作者文档各自最多 16 MiB；传入的 OperationContext 还约束累计读取字节与取消。
 Prefab 在同一项目 Revision 下经独立授权读取，不能以 UI 缓存代替。
 
 应用必须把输入草稿绑定到用户所见的 Project/Scene/实体/Revision。完整 XYZ 在手势结束时
 一次提交；切换目标、失焦与取消不能把旧输入重定向到新实体。异步读取完成时再次校验目标代次。
 已发布结果即使随后切换 Scene，也必须消费其项目 Diff/历史；只限制自动选择不能跳到新 Scene。
+
+`ReparentEntity { entity, parent, index }` 与 `ReorderEntity { entity, index }` 分别准备已有
+`scene.entity_reparent` / `scene.entity_reorder`。实体与父级必须存在于目标 Scene，不能将实体
+移入自身或后代；`parent: None` 表示 Scene 根列表。两者都完整保留本地 Transform，
+换父级后世界空间效果按新层级求值，不自动换算坐标。
+
+`index` 沿用领域内核约定：先移除被移动实体，再按剩余兄弟列表的位置插入；超出列表末尾
+按末尾处理。准备入口使用有检查的 `usize` 到语义 `i64` 转换，不截断或绕回索引。
+同父级同位置及夹到末尾后仍未变化的请求返回 `None`。一次实际移动只有一个项目事务，
+Undo/Redo 恢复完整父子关系、兄弟顺序和原持久身份；保存与重开沿用相同层级校验。
 
 ## 稳定材质编辑
 

@@ -2,12 +2,15 @@
 
 mod blueprint_actions;
 mod blueprint_messages;
+mod blueprint_paint;
 mod blueprint_palette;
 mod blueprint_runtime;
 mod blueprint_surface;
 mod command;
 mod editor_documents;
 mod editor_registry;
+mod editor_toolbar;
+mod hierarchy_views;
 mod project_controller;
 #[cfg(not(target_arch = "wasm32"))]
 mod project_picker;

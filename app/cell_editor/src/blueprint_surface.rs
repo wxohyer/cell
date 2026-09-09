@@ -1,5 +1,6 @@
 //! Blueprint document views emit revision-bound edit intents; ProjectSession owns edits.
 use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditContext, BlueprintEditKind};
+use crate::blueprint_paint::{BlueprintGrid, BlueprintPaint};
 use editor::{BlueprintEditor, BlueprintNode, NodeId, PinDirection};
 use eui::{
     DeclarativeError, EventContext, PointerEventKind, Renderer, StrokeStyle, UiEvent, UiEventKind,
@@ -20,8 +21,10 @@ struct State {
     busy: bool,
     edits: Vec<BlueprintEditAction>,
     geometry: Option<CanvasGeometry>,
+    painted_canvas: Option<PaintedCanvas>,
     geometry_lease: u64,
     view_ids: Vec<WidgetId>,
+    grid: BlueprintGrid,
     suppress_wheel: bool,
 }
 #[derive(Clone, Default)]
@@ -209,6 +212,84 @@ impl BlueprintViews {
             });
         }
     }
+    /// Reveal an existing node by moving only this document's transient camera.
+    pub fn focus_node(&self, scene: &mut eui::UiScene, node: NodeId) -> bool {
+        let (document, ids) = {
+            let s = self.state.borrow();
+            (s.document.clone(), s.view_ids.clone())
+        };
+        let Some(document) = document else {
+            return false;
+        };
+        let Some(target) = document.node(node) else {
+            return false;
+        };
+        let center = target.position + target.size * 0.5;
+        let mut focused = false;
+        for id in ids {
+            scene.with_widget_mut_preserving_structure(id, |widget| {
+                let Some(view) = widget.as_any_mut().downcast_mut::<View>() else {
+                    return;
+                };
+                if !matches!(view.kind, Kind::Canvas)
+                    || view.bounds.width() <= 0.
+                    || view.bounds.height() <= 0.
+                {
+                    return;
+                }
+                view.release_pointer_pending |= view.gesture.is_some() || view.drag.is_some();
+                view.gesture = None;
+                view.drag = None;
+                let (origin, scale) = view.transform(&document);
+                view.pan += (view.bounds.min + view.bounds.max) * 0.5 - (origin + center * scale);
+                view.dirty = true;
+                focused = true;
+            });
+        }
+        if focused {
+            let mut s = self.state.borrow_mut();
+            s.selected = Some(node);
+            s.actions.push(Some(node));
+            s.geometry = None;
+            s.epoch = s.epoch.wrapping_add(1);
+        }
+        focused
+    }
+    pub fn encode_grid(
+        &self,
+        scene: &eui::UiScene,
+        frame: &mut eui_winit::UiGpuFrame<'_>,
+    ) -> Result<bool, String> {
+        let Some(geometry) = self.state.borrow().painted_canvas else {
+            return Ok(false);
+        };
+        fn visible(widget: &dyn Widget, id: WidgetId) -> bool {
+            if widget.id() == id {
+                return widget.bounds().width() > 0. && widget.bounds().height() > 0.;
+            }
+            let mut found = false;
+            widget.visit_children(&mut |child| {
+                if !found {
+                    found = visible(child, id);
+                }
+            });
+            found
+        }
+        if !visible(scene.root(), geometry.widget)
+            || !scene
+                .with_widget(geometry.widget, |widget| widget.bounds() == geometry.bounds)
+                .unwrap_or(false)
+        {
+            return Ok(false);
+        }
+        self.state.borrow_mut().grid.encode(
+            frame,
+            geometry.bounds,
+            geometry.origin,
+            geometry.scale,
+        )?;
+        Ok(true)
+    }
     pub fn take_edit_actions(&self) -> Vec<BlueprintEditAction> {
         std::mem::take(&mut self.state.borrow_mut().edits)
     }
@@ -225,6 +306,14 @@ impl BlueprintViews {
         std::mem::take(&mut self.state.borrow_mut().actions)
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PaintedCanvas {
+    widget: WidgetId,
+    bounds: Rect,
+    origin: Vec2,
+    scale: f32,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CanvasGeometry {
     pub widget: WidgetId,
@@ -661,11 +750,14 @@ impl View {
         if !matches!(self.kind, Kind::Canvas) {
             return;
         }
-        let data = {
+        let (context, document) = {
             let s = self.state.borrow();
-            s.context.zip(s.document.clone())
+            (s.context, s.document.clone())
         };
-        let Some((context, document)) = data else {
+        let Some(document) = document else {
+            let mut s = self.state.borrow_mut();
+            s.painted_canvas = None;
+            s.geometry = None;
             return;
         };
         // Only the final paint commits an auto-fit basis. Provisional measurement
@@ -684,6 +776,16 @@ impl View {
         }
         let (origin, scale) = self.transform(&document);
         let mut s = self.state.borrow_mut();
+        s.painted_canvas = Some(PaintedCanvas {
+            widget: self.id,
+            bounds: self.bounds,
+            origin,
+            scale,
+        });
+        let Some(context) = context else {
+            s.geometry = None;
+            return;
+        };
         let same = s.geometry.is_some_and(|g| {
             g.widget == self.id
                 && g.bounds == self.bounds
@@ -718,21 +820,10 @@ impl View {
         node.position
     }
     fn pin_position(&self, node: &BlueprintNode, pin: usize, origin: Vec2, scale: f32) -> Vec2 {
-        origin
-            + (self.node_position(node)
-                + Vec2::new(
-                    if node
-                        .pin(pin)
-                        .is_some_and(|p| p.direction == PinDirection::Output)
-                    {
-                        node.size.x
-                    } else {
-                        0.
-                    },
-                    48. + pin as f32 * 22.,
-                ))
-                * scale
+        BlueprintPaint::pin_screen_position(node, self.node_position(node), pin, origin, scale)
+            .unwrap_or(origin)
     }
+
     fn hit_pin(
         &self,
         document: &BlueprintEditor,
@@ -747,7 +838,7 @@ impl View {
             (0..node.pin_count())
                 .find(|pin| {
                     (self.pin_position(node, *pin, origin, scale) - point).length_squared()
-                        <= 9_f32.powi(2)
+                        <= 12_f32.powi(2)
                 })
                 .map(|pin| (node.id, pin))
         })
@@ -768,9 +859,14 @@ impl View {
         if let Some(d) = &s.document {
             let (origin, scale) = self.transform(d);
             for (i, n) in d.nodes.iter().enumerate() {
+                if matches!(self.kind, Kind::Canvas)
+                    && n.template != editor::NodeTemplate::BeginPlay
+                {
+                    continue;
+                }
                 let (min, size) = match self.kind {
                     Kind::Canvas => (
-                        self.node_rect(n, origin, scale).min + Vec2::new(8., 7.) * scale,
+                        self.node_rect(n, origin, scale).min + Vec2::new(11., 10.) * scale,
                         16. * scale,
                     ),
                     Kind::Hierarchy => {
@@ -788,9 +884,21 @@ impl View {
                     }
                 };
                 icons.push((
-                    node_icon(n.template),
+                    if matches!(self.kind, Kind::Canvas) {
+                        cell_icons::builtin::editor::NODE
+                    } else {
+                        node_icon(n.template)
+                    },
                     Rect::from_min_max(min, min + Vec2::new(size, size)),
-                    Color32::from_rgb(220, 229, 244),
+                    if matches!(self.kind, Kind::Canvas) {
+                        if n.enabled {
+                            Color32::white()
+                        } else {
+                            Color32::from_rgb(156, 160, 168)
+                        }
+                    } else {
+                        Color32::from_rgb(220, 229, 244)
+                    },
                 ));
             }
         }
@@ -864,15 +972,6 @@ fn node_icon(template: editor::NodeTemplate) -> eui::IconRef {
         editor::NodeTemplate::Delay => icons::DELAY,
         editor::NodeTemplate::Boolean => icons::BOOLEAN,
         _ => icons::FUNCTION,
-    }
-}
-fn node_color(template: editor::NodeTemplate) -> Color32 {
-    match template.category() {
-        editor::NodeCategory::Events => Color32::from_rgb(116, 46, 58),
-        editor::NodeCategory::Flow => Color32::from_rgb(72, 76, 86),
-        editor::NodeCategory::Data => Color32::from_rgb(50, 91, 89),
-        editor::NodeCategory::Math => Color32::from_rgb(55, 90, 120),
-        editor::NodeCategory::Utilities => Color32::from_rgb(82, 64, 115),
     }
 }
 fn color() -> Color32 {
@@ -950,28 +1049,20 @@ impl Widget for View {
         self.publish_geometry();
         let s = self.state.borrow();
         r.push_clip(self.bounds);
-        r.draw_rect(self.bounds, Some(Color32::from_rgb(24, 27, 33)), None);
-        let p = self.bounds.min;
         if matches!(self.kind, Kind::Canvas) {
-            let size = self.bounds.max - p;
-            for i in 0..((size.x / 24.).ceil() as usize).min(512) {
-                let x = p.x + i as f32 * 24.;
-                r.draw_polyline(
-                    &[Vec2::new(x, p.y), Vec2::new(x, self.bounds.max.y)],
-                    stroke(Color32::from_rgb(33, 37, 44), 1.),
-                    false,
-                );
-            }
-            for i in 0..((size.y / 24.).ceil() as usize).min(512) {
-                let y = p.y + i as f32 * 24.;
-                r.draw_polyline(
-                    &[Vec2::new(p.x, y), Vec2::new(self.bounds.max.x, y)],
-                    stroke(Color32::from_rgb(33, 37, 44), 1.),
-                    false,
-                );
-            }
+            r.draw_rect(
+                self.bounds,
+                Some(crate::blueprint_paint::grid_style().background),
+                None,
+            );
+            r.draw_external_image(s.grid.image, self.bounds, Color32::white());
+        } else {
+            r.draw_rect(self.bounds, Some(Color32::from_rgb(24, 27, 33)), None);
         }
-        text(r, p + Vec2::new(14., 12.), &s.status, 12.);
+        let p = self.bounds.min;
+        if !matches!(self.kind, Kind::Canvas) {
+            text(r, p + Vec2::new(14., 12.), &s.status, 12.);
+        }
         if let Some(d) = &s.document {
             match self.kind {
                 Kind::Hierarchy => {
@@ -1034,108 +1125,63 @@ impl Widget for View {
                 }
                 Kind::Canvas => {
                     let (origin, scale) = self.transform(d);
-                    let pin_position = |n: &BlueprintNode, index: usize| {
-                        self.pin_position(n, index, origin, scale)
-                    };
-                    for c in &d.connections {
-                        if let (Some(a), Some(b)) = (d.node(c.from_node), d.node(c.to_node)) {
-                            let a = pin_position(a, c.from_pin);
-                            let b = pin_position(b, c.to_pin);
-                            let bend = (b.x - a.x).abs().max(80.) * 0.5;
-                            let c1 = a + Vec2::new(bend, 0.);
-                            let c2 = b - Vec2::new(bend, 0.);
-                            let points: Vec<_> = (0..=24)
-                                .map(|i| {
-                                    let t = i as f32 / 24.;
-                                    let u = 1. - t;
-                                    a * (u * u * u)
-                                        + c1 * (3. * u * u * t)
-                                        + c2 * (3. * u * t * t)
-                                        + b * (t * t * t)
-                                })
-                                .collect();
-                            r.draw_polyline_aa(
-                                &points,
-                                stroke(Color32::from_rgb(129, 170, 222), 2.),
+                    for connection in &d.connections {
+                        if let (Some(from), Some(to)) =
+                            (d.node(connection.from_node), d.node(connection.to_node))
+                        {
+                            BlueprintPaint::draw_wire(
+                                r,
+                                self.pin_position(from, connection.from_pin, origin, scale),
+                                self.pin_position(to, connection.to_pin, origin, scale),
+                                connection.data_type,
+                                1.,
                             );
                         }
                     }
                     if let Some(Gesture::Wire {
-                        context,
-                        node,
-                        pin,
-                        pointer,
-                        ..
+                        node, pin, pointer, ..
                     }) = &self.gesture
                     {
-                        if s.context == Some(*context)
-                            && !s.read_only
-                            && !s.busy
-                            && self.gesture_at_presented_bounds()
-                        {
+                        if self.gesture_at_presented_bounds() {
                             if let Some(node) = d.node(*node) {
-                                r.draw_polyline_aa(
-                                    &[pin_position(node, *pin), *pointer],
-                                    stroke(Color32::from_rgb(110, 190, 255), 2.),
-                                );
+                                if let Some(definition) = node.pin(*pin) {
+                                    let fixed = self.pin_position(node, *pin, origin, scale);
+                                    let (from, to) = if definition.direction == PinDirection::Output
+                                    {
+                                        (fixed, *pointer)
+                                    } else {
+                                        (*pointer, fixed)
+                                    };
+                                    BlueprintPaint::draw_wire(
+                                        r,
+                                        from,
+                                        to,
+                                        definition.data_type,
+                                        0.78,
+                                    );
+                                }
                             }
                         }
                     }
-                    for n in &d.nodes {
-                        let rect = self.node_rect(n, origin, scale);
-                        r.draw_rounded_rect(
-                            rect,
-                            5.,
-                            Some(Color32::from_rgb(37, 43, 54)),
-                            Some(stroke(
-                                if s.selected == Some(n.id) {
-                                    Color32::from_rgb(80, 158, 255)
-                                } else {
-                                    Color32::from_rgb(69, 80, 98)
-                                },
-                                if s.selected == Some(n.id) { 2. } else { 1. },
-                            )),
-                        );
-                        r.push_clip(rect);
-                        r.draw_rect(
-                            Rect::from_min_max(
-                                rect.min,
-                                Vec2::new(rect.max.x, rect.min.y + 30. * scale),
-                            ),
-                            Some(node_color(n.template)),
-                            None,
-                        );
-                        text(
+                    for node in &d.nodes {
+                        BlueprintPaint::draw_node(
                             r,
-                            rect.min + Vec2::new(30., 8.) * scale,
-                            &n.title,
-                            13. * scale,
+                            d,
+                            self.bounds,
+                            node,
+                            s.selected == Some(node.id),
+                            self.node_position(node),
+                            origin,
+                            scale,
                         );
-                        for (i, pin) in n.pins().iter().enumerate() {
-                            let q = pin_position(n, i);
-                            r.draw_circle(
-                                q,
-                                3.5 * scale,
-                                Some(Color32::from_rgb(139, 185, 236)),
-                                None,
-                            );
-                            text(
-                                r,
-                                Vec2::new(rect.min.x + 12. * scale, q.y - 6. * scale),
-                                pin.label,
-                                11. * scale,
-                            );
-                        }
-                        r.pop_clip();
-                    }
-                    if d.nodes.is_empty() {
-                        text(r, p + Vec2::new(32., 72.), "此 Blueprint 还没有节点", 14.);
                     }
                 }
             }
         }
-        for (icon, rect, tint) in self.icons(&s) {
-            r.draw_icon(&icon, rect, tint);
+        if !matches!(self.kind, Kind::Canvas) {
+            for (icon, rect, tint) in self.icons(&s) {
+                r.draw_icon(&icon, rect, tint);
+            }
         }
         r.pop_clip();
     }
@@ -1862,6 +1908,68 @@ mod tests {
         });
         assert!(!views.navigate_canvas(&mut scene, point, pan, 1.2, true));
         assert!(!views.navigate_canvas(&mut scene, point, pan, f32::NAN, true));
+    }
+    #[test]
+    fn execution_pin_paint_and_hit_use_separate_directional_rows_at_every_zoom() {
+        let views = BlueprintViews::new();
+        let mut graph = BlueprintEditor::new();
+        let id = graph.add_node(editor::NodeTemplate::Branch, Vec2::new(30., 40.));
+        let node = graph.node(id).unwrap();
+        let mut view = View::new(Kind::Canvas, views.state.clone());
+        view.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::new(2000., 1600.)));
+        let origin = Vec2::new(80., 120.);
+        for scale in [0.5, 1., 2.] {
+            let expected = [
+                Vec2::new(0., 58.),
+                Vec2::new(0., 86.),
+                Vec2::new(node.size.x, 58.),
+                Vec2::new(node.size.x, 86.),
+            ];
+            for (index, offset) in expected.into_iter().enumerate() {
+                let point = origin + (node.position + offset) * scale;
+                assert_eq!(view.pin_position(node, index, origin, scale), point);
+                assert_eq!(
+                    view.hit_pin(&graph, point, origin, scale),
+                    Some((id, index))
+                );
+            }
+        }
+    }
+    #[test]
+    fn inactive_canvas_keeps_painted_grid_geometry_without_an_edit_lease() {
+        let (views, scene, _, _, _) = editable_fixture(Kind::Canvas);
+        let painted = views.state.borrow().painted_canvas.unwrap();
+        views.set_edit_context(None, true, false);
+        assert!(views.canvas_geometry().is_none());
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .publish_geometry();
+        assert_eq!(views.state.borrow().painted_canvas, Some(painted));
+        assert!(
+            views
+                .canvas_hit((painted.bounds.min + painted.bounds.max) * 0.5)
+                .is_none()
+        );
+        assert!(views.take_edit_actions().is_empty());
+    }
+    #[test]
+    fn hierarchy_focus_centers_and_selects_existing_node_without_editing_it() {
+        let (views, mut scene, graph, first, second) = editable_fixture(Kind::Canvas);
+        let first_position = graph.node(first).unwrap().position;
+        let second_position = graph.node(second).unwrap().position;
+        assert!(views.focus_node(&mut scene, second));
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        let (origin, scale) = view.transform(&graph);
+        let node = graph.node(second).unwrap();
+        let projected = origin + (node.position + node.size * 0.5) * scale;
+        assert!((projected - (view.bounds.min + view.bounds.max) * 0.5).length() < 0.001);
+        assert_eq!(views.take_actions(), vec![Some(second)]);
+        assert!(views.take_edit_actions().is_empty());
+        assert_eq!(graph.node(first).unwrap().position, first_position);
+        assert_eq!(graph.node(second).unwrap().position, second_position);
     }
     #[test]
     fn stale_revision_and_readonly_cannot_commit_node_gestures() {

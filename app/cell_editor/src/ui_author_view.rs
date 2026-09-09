@@ -1,4 +1,8 @@
 //! UI author projections. The controller exclusively owns document transactions.
+#[path = "ui_widget_palette.rs"]
+mod widget_palette;
+use widget_palette::UiWidgetPalette;
+
 use crate::ui_author_preview::{LayoutPreview, PreviewGeneration};
 use cell_icons::{IconRef, builtin};
 use eui::layout::LayoutSupport;
@@ -173,6 +177,10 @@ impl UiAuthorViews {
         Box::new(AuthorView::new(Kind::Canvas, self.state.clone()))
     }
 
+    pub fn canvas_toolbar_widget(&self) -> eui::WidgetRef {
+        Box::new(AuthorView::new(Kind::Toolbar, self.state.clone()))
+    }
+
     pub fn rebind_sidebars(&self, scene: &mut eui::UiScene, ids: &[WidgetId]) {
         let focused = scene.focused_widget();
         for id in ids {
@@ -181,10 +189,16 @@ impl UiAuthorViews {
                     let Some(view) = widget.as_any_mut().downcast_mut::<AuthorView>() else {
                         return false;
                     };
-                    if matches!(view.kind, Kind::Canvas) || Rc::ptr_eq(&view.state, &self.state) {
+                    if matches!(view.kind, Kind::Canvas | Kind::Toolbar)
+                        || Rc::ptr_eq(&view.state, &self.state)
+                    {
                         return false;
                     }
-                    let focus_owner = focused == Some(view.field_input.id());
+                    let focus_owner = focused == Some(view.field_input.id())
+                        || view
+                            .palette_controls
+                            .as_ref()
+                            .is_some_and(|palette| focused == Some(palette.input_id()));
                     view.cancel_field();
                     view.state.borrow_mut().view_ids.retain(|entry| entry != id);
                     let bounds = view.bounds;
@@ -433,7 +447,7 @@ impl UiAuthorViews {
             frame.ime_position = s
                 .platform
                 .ime_position
-                .map(|point| s.canvas_origin + Vec2::new(0., 36.) + s.pan + point * s.zoom);
+                .map(|point| s.canvas_origin + s.pan + point * s.zoom);
         }
     }
     pub fn drain_actions(&self) -> Vec<UiAuthorAction> {
@@ -460,12 +474,15 @@ enum Kind {
     Hierarchy,
     Palette,
     Canvas,
+    Toolbar,
     Inspector,
 }
 struct Drag {
     node: UiNodeId,
     revision: u64,
     generation: PreviewGeneration,
+    view_pan: Vec2,
+    view_zoom: f32,
     start: Vec2,
     bounds: Rect,
     slot: StoredSlot,
@@ -483,6 +500,7 @@ struct AuthorView {
     drag: Option<Drag>,
     field: Option<String>,
     field_input: eui::TextInput,
+    palette_controls: Option<UiWidgetPalette>,
     scroll: f32,
     keyboard_row: usize,
     keyboard_revision: Option<u64>,
@@ -496,12 +514,11 @@ struct AuthorView {
 fn author_widget_icon(tag: &str) -> IconRef {
     match tag {
         "Canvas" | "CanvasPanel" => builtin::widgets::CANVAS,
-        "Frame" | "Panel" | "DockPanel" | "GridPanel" | "UniformGridPanel" => {
-            builtin::widgets::PANEL
-        }
+        "Frame" | "AnchorPanel" | "FrameContainer" | "OverlayPanel" | "SizeBox" | "Visibility"
+        | "Panel" | "DockPanel" | "GridPanel" | "UniformGridPanel" => builtin::widgets::PANEL,
         "VBox" | "VerticalBox" => builtin::widgets::VBOX,
         "HBox" | "HorizontalBox" => builtin::widgets::HBOX,
-        "Label" | "Text" => builtin::widgets::LABEL,
+        "Label" | "Text" | "Typography" => builtin::widgets::LABEL,
         "Button" => builtin::widgets::BUTTON,
         "TextInput" => builtin::widgets::TEXT_INPUT,
         "Slider" => builtin::widgets::SLIDER,
@@ -544,13 +561,76 @@ impl AuthorView {
         Rect::from_min_max(min, min + Vec2::splat(16.))
     }
 
+    fn toolbar_rect(&self, index: usize) -> Rect {
+        let width = self.bounds.width().max(0.);
+        let (start, end) = if width < 420. {
+            (index as f32 * width / 6., (index + 1) as f32 * width / 6.)
+        } else {
+            let positions = [0., 56., 112., 172., 204., 236., width];
+            (positions[index], positions[index + 1])
+        };
+        Rect::from_min_max(
+            self.bounds.min + Vec2::new(start, 0.),
+            self.bounds.min + Vec2::new(end, self.bounds.height()),
+        )
+    }
+    fn toolbar_icon(&self, index: usize) -> IconRef {
+        [
+            builtin::editor::SELECT,
+            builtin::editor::PREVIEW,
+            builtin::actions::SAVE,
+            builtin::navigation::ZOOM_OUT,
+            builtin::navigation::ZOOM_IN,
+            builtin::editor::DESKTOP,
+        ][index]
+            .clone()
+    }
+    fn toolbar_icon_rect(&self, index: usize) -> Rect {
+        let cell = self.toolbar_rect(index);
+        let x = if self.bounds.width() < 420. || matches!(index, 3 | 4) {
+            (cell.width() - 16.) * 0.5
+        } else {
+            4.
+        };
+        let min = cell.min + Vec2::new(x.max(0.), ((cell.height() - 16.) * 0.5).max(0.));
+        Rect::from_min_max(min, min + Vec2::splat(16.))
+    }
+    fn activate_toolbar(s: &mut State, index: usize) {
+        match index {
+            0 => {
+                s.mode = UiAuthorMode::Design;
+                s.preview_focused = false;
+                if let Some(preview) = &mut s.preview {
+                    preview.with_scene_mut(|scene| scene.reset_clipboard_session());
+                }
+            }
+            1 => {
+                s.mode = UiAuthorMode::Preview;
+                s.preview_focused = true;
+            }
+            2 => {
+                if !s.read_only && !s.busy {
+                    if let Some(root) = s.document.as_ref().map(|d| d.root) {
+                        let revision = s.revision;
+                        s.actions.push(UiAuthorAction::Save { root, revision });
+                    }
+                }
+            }
+            3 => s.zoom = (s.zoom / 1.25).max(0.25),
+            4 => s.zoom = (s.zoom * 1.25).min(4.),
+            5 => cycle_viewport(s),
+            _ => {}
+        }
+        s.epoch = s.epoch.wrapping_add(1);
+    }
     fn header_icons(&self) -> Vec<(IconRef, Rect)> {
         let placements = match self.kind {
-            Kind::Canvas => vec![
-                (builtin::actions::SAVE, 113.),
-                (builtin::navigation::ZOOM_OUT, 177.),
-                (builtin::navigation::ZOOM_IN, 210.),
-            ],
+            Kind::Canvas => Vec::new(),
+            Kind::Toolbar => {
+                return (0..6)
+                    .map(|index| (self.toolbar_icon(index), self.toolbar_icon_rect(index)))
+                    .collect();
+            }
             Kind::Hierarchy => vec![(builtin::editor::UI_HIERARCHY, 12.)],
             Kind::Palette => vec![(builtin::editor::NODE_ADD, 12.)],
             Kind::Inspector => vec![(builtin::editor::PROPERTIES, 12.)],
@@ -575,10 +655,12 @@ impl AuthorView {
             id,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             kind,
-            state,
+            state: state.clone(),
             drag: None,
             field: None,
             field_input,
+            palette_controls: matches!(kind, Kind::Palette)
+                .then(|| UiWidgetPalette::new(state.clone())),
             field_lease: None,
             field_geometry: None,
             field_selection: vec![],
@@ -725,7 +807,7 @@ impl AuthorView {
         rows
     }
     fn point(&self, p: Vec2, s: &State) -> Vec2 {
-        (p - self.bounds.min - Vec2::new(0., 36.) - s.pan) / s.zoom
+        (p - self.bounds.min - s.pan) / s.zoom
     }
     fn select(s: &mut State, id: Option<UiNodeId>, modifiers: input::UiModifiers) {
         let mut nodes = s.selected_nodes.clone();
@@ -757,9 +839,12 @@ impl AuthorView {
             .push(UiAuthorAction::SelectMany { primary, nodes });
     }
     fn valid_drag(s: &State, d: &Drag) -> bool {
-        !s.read_only
+        s.mode == UiAuthorMode::Design
+            && !s.read_only
             && !s.busy
             && s.revision == d.revision
+            && s.pan == d.view_pan
+            && s.zoom == d.view_zoom
             && s.selected == Some(d.node)
             && s.selected_nodes == d.selection
             && s.document
@@ -1610,6 +1695,9 @@ fn edit_field(mut slot: StoredSlot, key: &str, value: &str) -> Option<StoredSlot
 }
 impl Widget for AuthorView {
     fn collect_icon_requests(&self, collector: &mut eui::IconRequestCollector) {
+        if self.palette_controls.is_some() {
+            return;
+        }
         for (icon, bounds) in self.header_icons() {
             collector.request(&icon, bounds);
         }
@@ -1626,7 +1714,11 @@ impl Widget for AuthorView {
         self.id
     }
     fn preferred_size(&self) -> Vec2 {
-        Vec2::new(260., 500.)
+        if matches!(self.kind, Kind::Toolbar) {
+            Vec2::new(450., 36.)
+        } else {
+            Vec2::new(260., 500.)
+        }
     }
     fn bounds(&self) -> Rect {
         self.bounds
@@ -1642,6 +1734,9 @@ impl Widget for AuthorView {
             self.bounds = rect;
             self.local_dirty = true;
         }
+        if let Some(palette) = &mut self.palette_controls {
+            palette.arrange_in_slot(rect);
+        }
         self.cancel_stale_field();
         self.arrange_field();
         if matches!(self.kind, Kind::Canvas) {
@@ -1649,11 +1744,17 @@ impl Widget for AuthorView {
         }
     }
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        if let Some(palette) = &self.palette_controls {
+            visitor(palette);
+        }
         if matches!(self.kind, Kind::Inspector) {
             visitor(&self.field_input);
         }
     }
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        if let Some(palette) = &mut self.palette_controls {
+            visitor(palette);
+        }
         if matches!(self.kind, Kind::Inspector) {
             visitor(&mut self.field_input);
         }
@@ -1680,6 +1781,11 @@ impl Widget for AuthorView {
                 "上下方向键选择字段，Enter 编辑；Enter 提交，Escape 取消",
             ),
             Kind::Canvas => (eui::SemanticsRole::Group, "UI 画布", "UI 作者画布"),
+            Kind::Toolbar => (
+                eui::SemanticsRole::Group,
+                "UI 画布工具",
+                "设计、预览、保存、缩放和尺寸预设",
+            ),
         };
         eui::WidgetSemantics {
             role,
@@ -1690,6 +1796,53 @@ impl Widget for AuthorView {
         }
     }
     fn semantics_children(&self) -> Vec<eui::SemanticsNode> {
+        if matches!(self.kind, Kind::Toolbar) {
+            let state = self.state.borrow();
+            return [
+                "设计模式",
+                "预览模式",
+                "保存 UI",
+                "缩小",
+                "放大",
+                "切换画布尺寸",
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(index, label)| {
+                let enabled =
+                    index != 2 || (!state.read_only && !state.busy && state.document.is_some());
+                eui::SemanticsNode {
+                    id: eui::virtual_semantics_id(
+                        self.id,
+                        &format!(
+                            "tool:{:?}:{}:{index}",
+                            state.document.as_ref().map(|d| d.root),
+                            state.revision
+                        ),
+                    ),
+                    owner: self.id,
+                    bounds: self.toolbar_rect(index),
+                    enabled,
+                    focused: false,
+                    clips_children: false,
+                    semantics: eui::WidgetSemantics {
+                        role: eui::SemanticsRole::Button,
+                        label: Some(label.into()),
+                        actions: if enabled {
+                            vec![eui::SemanticsActionKind::Activate]
+                        } else {
+                            vec![]
+                        },
+                        ..Default::default()
+                    },
+                    children: vec![],
+                }
+            })
+            .collect();
+        }
+        if self.palette_controls.is_some() {
+            return Vec::new();
+        }
         let s = self.state.borrow();
         let mut rows: Vec<_> = match self.kind {
             Kind::Hierarchy => self
@@ -1737,7 +1890,7 @@ impl Widget for AuthorView {
                     )
                 })
                 .collect(),
-            Kind::Canvas => Vec::new(),
+            Kind::Canvas | Kind::Toolbar => Vec::new(),
         };
         let node_rows = rows.len();
         if matches!(self.kind, Kind::Hierarchy) {
@@ -1831,11 +1984,18 @@ impl Widget for AuthorView {
                     s.actions.push(command);
                 }
             }
+            Kind::Toolbar => {
+                if *action == eui::SemanticsAction::Activate {
+                    Self::activate_toolbar(&mut s, index);
+                }
+            }
             Kind::Inspector if !s.read_only && !s.busy => self.activate_field(&mut s, index),
             _ => return None,
         }
         s.epoch = s.epoch.wrapping_add(1);
-        self.reveal_row(index);
+        if !matches!(self.kind, Kind::Toolbar) {
+            self.reveal_row(index);
+        }
         Some(eui::WidgetUpdate {
             focus_requested: true,
             layout_requested: true,
@@ -1869,6 +2029,15 @@ impl Widget for AuthorView {
             && s.preview.as_ref().is_some_and(|p| p.scene().needs_frame())
     }
     fn update_frame(&mut self, delta_seconds: f32, _: eui::MotionTheme) -> eui::WidgetUpdate {
+        if self
+            .drag
+            .as_ref()
+            .is_some_and(|drag| !Self::valid_drag(&self.state.borrow(), drag))
+        {
+            self.drag = None;
+            self.transient = None;
+            self.local_dirty = true;
+        }
         if self.needs_frame() {
             let mut s = self.state.borrow_mut();
             let viewport = s.viewport;
@@ -1897,49 +2066,53 @@ impl Widget for AuthorView {
         self
     }
     fn render(&self, r: &mut Renderer) {
+        if let Some(palette) = &self.palette_controls {
+            r.render_widget(palette);
+            return;
+        }
         let s = self.state.borrow();
         r.draw_rect(self.bounds, Some(Color32::from_rgb(28, 30, 35)), None);
         r.push_clip(self.bounds);
-        if matches!(self.kind, Kind::Canvas) {
-            for (x, label) in [(12., "设计"), (58., "预览"), (134., "保存")] {
-                r.draw_text(
-                    self.bounds.min + Vec2::new(x, 9.),
-                    label,
-                    Color32::from_rgb(225, 228, 235),
-                    13.,
-                    None,
+        if matches!(self.kind, Kind::Toolbar) {
+            let compact = self.bounds.width() < 420.;
+            for index in 0..6 {
+                let cell = self.toolbar_rect(index);
+                let enabled = index != 2 || (!s.read_only && !s.busy && s.document.is_some());
+                let tint = if enabled {
+                    Color32::from_rgb(211, 219, 232)
+                } else {
+                    Color32::from_rgb(107, 118, 135)
+                };
+                r.push_clip(cell);
+                r.draw_icon(
+                    &self.toolbar_icon(index),
+                    self.toolbar_icon_rect(index),
+                    tint,
                 );
+                if !compact && !matches!(index, 3 | 4) {
+                    let label = match index {
+                        0 => "设计".into(),
+                        1 => "预览".into(),
+                        2 => "保存".into(),
+                        _ => format!("{}×{} ▾", s.viewport.x as u32, s.viewport.y as u32),
+                    };
+                    r.draw_text(cell.min + Vec2::new(26., 9.), &label, tint, 12., None);
+                }
+                if index == if s.mode == UiAuthorMode::Design { 0 } else { 1 } {
+                    r.draw_rect(
+                        Rect::from_min_max(
+                            Vec2::new(cell.min.x + 4., cell.max.y - 2.),
+                            Vec2::new((cell.max.x - 4.).max(cell.min.x + 4.), cell.max.y),
+                        ),
+                        Some(Color32::from_rgb(86, 157, 255)),
+                        None,
+                    );
+                }
+                r.pop_clip();
             }
-            r.draw_text(
-                self.bounds.min + Vec2::new(244., 9.),
-                &format!("{}×{} ▾", s.viewport.x as u32, s.viewport.y as u32),
-                Color32::from_rgb(187, 194, 206),
-                13.,
-                None,
-            );
-            if s.busy || s.read_only {
-                r.draw_text(
-                    self.bounds.min + Vec2::new(376., 9.),
-                    if s.busy { "处理中" } else { "只读" },
-                    Color32::from_rgb(187, 194, 206),
-                    12.,
-                    None,
-                );
-            }
-            let x = if s.mode == UiAuthorMode::Design {
-                8.
-            } else {
-                54.
-            };
-            r.draw_rect(
-                Rect::from_min_max(
-                    self.bounds.min + Vec2::new(x, 32.),
-                    self.bounds.min + Vec2::new(x + 40., 34.),
-                ),
-                Some(Color32::from_rgb(86, 157, 255)),
-                None,
-            );
-        } else {
+            r.pop_clip();
+            return;
+        } else if !matches!(self.kind, Kind::Canvas) {
             let title = if matches!(self.kind, Kind::Hierarchy) {
                 "层级 · UI"
             } else if matches!(self.kind, Kind::Palette) {
@@ -1964,6 +2137,10 @@ impl Widget for AuthorView {
         }
         for (icon, bounds) in self.header_icons() {
             r.draw_icon(&icon, bounds, Color32::from_rgb(187, 194, 206));
+        }
+        if matches!(self.kind, Kind::Toolbar) {
+            r.pop_clip();
+            return;
         }
         let row_icons = self.hierarchy_row_icons(&s);
         let draw_row = |r: &mut Renderer, index: usize, label: &str, selected: bool| {
@@ -2008,6 +2185,7 @@ impl Widget for AuthorView {
             r.pop_clip();
         };
         match self.kind {
+            Kind::Toolbar => {}
             Kind::Hierarchy => {
                 let rows = self.rows(&s);
                 for (i, (label, id)) in rows.iter().enumerate() {
@@ -2068,8 +2246,7 @@ impl Widget for AuthorView {
                 }
             }
             Kind::Canvas => {
-                let viewport =
-                    Rect::from_min_max(self.bounds.min + Vec2::new(0., 36.), self.bounds.max);
+                let viewport = self.bounds;
                 let displayed = self
                     .transient
                     .as_ref()
@@ -2124,6 +2301,9 @@ impl Widget for AuthorView {
         r.pop_clip();
     }
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if self.palette_controls.is_some() {
+            return;
+        }
         let before = {
             let s = self.state.borrow();
             (
@@ -2213,9 +2393,25 @@ impl AuthorView {
         }
         let shared = self.state.clone();
         let mut s = shared.borrow_mut();
-        let preview_event = matches!(self.kind, Kind::Canvas)
-            && s.mode == UiAuthorMode::Preview
-            && !matches!(&event.kind,UiEventKind::Pointer(p) if p.position.y < self.bounds.min.y+36.);
+        if matches!(self.kind, Kind::Toolbar) {
+            if let UiEventKind::Pointer(p) = &event.kind {
+                if p.kind == PointerEventKind::Down {
+                    let index = (0..6).find(|index| {
+                        let rect = self.toolbar_rect(*index);
+                        p.position.x >= rect.min.x
+                            && p.position.x < rect.max.x
+                            && p.position.y >= rect.min.y
+                            && p.position.y < rect.max.y
+                    });
+                    if let Some(index) = index {
+                        Self::activate_toolbar(&mut s, index);
+                    }
+                    ctx.stop_propagation();
+                }
+            }
+            return;
+        }
+        let preview_event = matches!(self.kind, Kind::Canvas) && s.mode == UiAuthorMode::Preview;
         if preview_event {
             s.canvas_origin = self.bounds.min;
             if let UiEventKind::Focus(f) = &event.kind {
@@ -2526,35 +2722,9 @@ impl AuthorView {
                         self.begin_field(&mut s, row as usize, ctx);
                     }
                 }
+                Kind::Toolbar => {}
                 Kind::Canvas => {
-                    if local.y < 36. {
-                        if local.x < 50. {
-                            s.mode = UiAuthorMode::Design;
-                            s.preview_focused = false;
-                            if let Some(preview) = &mut s.preview {
-                                preview.with_scene_mut(|scene| scene.reset_clipboard_session());
-                            }
-                        } else if local.x < 105. {
-                            s.mode = UiAuthorMode::Preview;
-                            s.preview_focused = true;
-                        } else if local.x < 165. {
-                            if !s.read_only && !s.busy {
-                                if let Some(root) = s.document.as_ref().map(|d| d.root) {
-                                    let revision = s.revision;
-                                    s.actions.push(UiAuthorAction::Save { root, revision });
-                                }
-                            }
-                        } else if local.x < 200. {
-                            s.zoom = (s.zoom / 1.25).max(0.25);
-                        } else if local.x < 235. {
-                            s.zoom = (s.zoom * 1.25).min(4.);
-                        } else if local.x < 370. {
-                            cycle_viewport(&mut s);
-                        }
-                        ctx.release_pointer();
-                        self.drag = None;
-                        self.transient = None;
-                    } else if s.mode == UiAuthorMode::Design {
+                    if s.mode == UiAuthorMode::Design {
                         let point = self.point(p.position, &s);
                         let hit = s.preview.as_ref().and_then(|p| p.geometry()).and_then(|g| {
                             let order = self.rows(&s);
@@ -2584,6 +2754,8 @@ impl AuthorView {
                                             node,
                                             revision: s.revision,
                                             generation,
+                                            view_pan: s.pan,
+                                            view_zoom: s.zoom,
                                             start: point,
                                             bounds,
                                             slot,
@@ -3002,11 +3174,11 @@ mod tests {
         views.state.borrow_mut().mode = UiAuthorMode::Preview;
         scene.update(
             Vec2::new(600., 400.),
-            pointer(Vec2::new(40., 75.), true, false),
+            pointer(Vec2::new(40., 39.), true, false),
         );
         scene.update(
             Vec2::new(600., 400.),
-            pointer(Vec2::new(40., 75.), false, true),
+            pointer(Vec2::new(40., 39.), false, true),
         );
         (views, scene, node)
     }
@@ -3107,11 +3279,11 @@ mod tests {
         // Re-focus the new runtime and verify local caret to host coordinate mapping.
         scene.update(
             Vec2::new(600., 400.),
-            pointer(Vec2::new(40., 75.), true, false),
+            pointer(Vec2::new(40., 39.), true, false),
         );
         scene.update(
             Vec2::new(600., 400.),
-            pointer(Vec2::new(40., 75.), false, true),
+            pointer(Vec2::new(40., 39.), false, true),
         );
         let mut frame = scene.update_with_event(
             Vec2::new(600., 400.),
@@ -3128,7 +3300,7 @@ mod tests {
             s.zoom = 1.75;
         }
         views.merge_platform_frame(&mut frame);
-        assert_eq!(frame.ime_position, Some(Vec2::new(51., 55.) + local * 1.75));
+        assert_eq!(frame.ime_position, Some(Vec2::new(51., 19.) + local * 1.75));
     }
     fn inspector_fixture() -> (UiAuthorViews, eui::UiScene, UiNodeId) {
         let (views, _, node) = canvas_fixture();
@@ -3483,9 +3655,9 @@ mod tests {
     fn drag_submits_once_on_release_and_keeps_snapshot_immutable() {
         let (views, mut scene, id) = canvas_fixture();
         let size = Vec2::new(600., 400.);
-        scene.update(size, pointer(Vec2::new(40., 75.), true, false));
+        scene.update(size, pointer(Vec2::new(40., 39.), true, false));
         views.drain_actions();
-        scene.update(size, pointer(Vec2::new(55., 80.), false, false));
+        scene.update(size, pointer(Vec2::new(55., 44.), false, false));
         let transient_ids = |scene: &eui::UiScene| {
             scene
                 .root()
@@ -3503,7 +3675,7 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let first_ids = transient_ids(&scene);
-        scene.update(size, pointer(Vec2::new(65., 90.), false, false));
+        scene.update(size, pointer(Vec2::new(65., 54.), false, false));
         assert_eq!(
             transient_ids(&scene),
             first_ids,
@@ -3518,13 +3690,13 @@ mod tests {
             .unwrap()
             .layout(id)
             .unwrap();
-        scene.update(size, pointer(Vec2::new(65., 90.), false, true));
+        scene.update(size, pointer(Vec2::new(65., 54.), false, true));
         let actions = views.drain_actions();
         assert_eq!(actions.len(), 1);
         assert!(
             matches!(&actions[0],UiAuthorAction::SetSlot{node,revision:7,generation:Some(_),slot:StoredSlot::Anchor{x:StoredAnchorAxis::Point{offset:25.,..},y:StoredAnchorAxis::Point{offset:15.,..},..}} if *node==id)
         );
-        scene.update(size, pointer(Vec2::new(65., 90.), false, true));
+        scene.update(size, pointer(Vec2::new(65., 54.), false, true));
         assert!(views.drain_actions().is_empty());
         assert_eq!(
             *views
@@ -3543,9 +3715,9 @@ mod tests {
         for cancel in [true, false] {
             let (views, mut scene, _) = canvas_fixture();
             let size = Vec2::new(600., 400.);
-            scene.update(size, pointer(Vec2::new(40., 75.), true, false));
+            scene.update(size, pointer(Vec2::new(40., 39.), true, false));
             views.drain_actions();
-            scene.update(size, pointer(Vec2::new(65., 90.), false, false));
+            scene.update(size, pointer(Vec2::new(65., 54.), false, false));
             if cancel {
                 scene.update(
                     size,
@@ -3557,7 +3729,7 @@ mod tests {
             } else {
                 views.set_read_only(true);
             }
-            scene.update(size, pointer(Vec2::new(65., 90.), false, true));
+            scene.update(size, pointer(Vec2::new(65., 54.), false, true));
             assert!(views.drain_actions().is_empty());
         }
     }
@@ -3597,8 +3769,8 @@ mod tests {
         views.set_resources(font.clone(), images.clone());
         assert_eq!(epoch, views.state.borrow().epoch);
         let size = Vec2::new(600., 400.);
-        scene.update(size, pointer(Vec2::new(40., 75.), true, false));
-        scene.update(size, pointer(Vec2::new(65., 90.), false, false));
+        scene.update(size, pointer(Vec2::new(40., 39.), true, false));
+        scene.update(size, pointer(Vec2::new(65., 54.), false, false));
         let view = scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
         let p = view.transient.as_ref().unwrap();
         assert!(Rc::ptr_eq(&font, &p.scene().font_atlas()));
@@ -3624,7 +3796,7 @@ mod tests {
         let (views, mut scene, _) = canvas_fixture();
         views.state.borrow_mut().mode = UiAuthorMode::Preview;
         let size = Vec2::new(600., 400.);
-        scene.update(size, pointer(Vec2::new(40., 75.), true, false));
+        scene.update(size, pointer(Vec2::new(40., 39.), true, false));
         let expected = views.state.borrow().preview_pointer.unwrap();
         assert!(expected.pressed);
         scene
@@ -3634,18 +3806,52 @@ mod tests {
         assert_eq!(expected.position, after.position);
         assert!(after.pressed);
         assert!(!after.released);
-        scene.update(size, pointer(Vec2::new(40., 75.), false, true));
+        scene.update(size, pointer(Vec2::new(40., 39.), false, true));
         assert!(!views.state.borrow().preview_pointer.unwrap().pressed);
     }
+    #[test]
+    fn floating_toolbar_compacts_without_losing_actions_and_canvas_uses_full_origin() {
+        let (views, _, _) = canvas_fixture();
+        let mut toolbar = AuthorView::new(Kind::Toolbar, views.state.clone());
+        for width in [450., 240., 150.] {
+            toolbar.arrange_in_slot(Rect::from_min_max(
+                Vec2::new(30., 20.),
+                Vec2::new(30. + width, 56.),
+            ));
+            let nodes = toolbar.semantics_children();
+            assert_eq!(nodes.len(), 6);
+            for node in nodes {
+                assert!(node.bounds.min.x >= 30. && node.bounds.max.x <= 30. + width);
+            }
+            let zoom = toolbar.semantics_children()[4].id;
+            let before = views.state.borrow().zoom;
+            toolbar
+                .perform_semantics_action(zoom, &eui::SemanticsAction::Activate)
+                .unwrap();
+            assert!(views.state.borrow().zoom > before);
+        }
+        let mut canvas = AuthorView::new(Kind::Canvas, views.state.clone());
+        canvas.arrange_in_slot(Rect::from_min_max(
+            Vec2::new(20., 50.),
+            Vec2::new(620., 450.),
+        ));
+        let state = views.state.borrow();
+        assert_eq!(
+            canvas.point(canvas.bounds.min + state.pan, &state),
+            Vec2::ZERO
+        );
+        assert_eq!(state.canvas_origin, canvas.bounds.min);
+    }
+
     #[test]
     fn viewport_preset_arranges_preview_and_invalidates_drag_lease_without_document_edit() {
         let (views, mut scene, id) = canvas_fixture();
         let size = Vec2::new(600., 400.);
         let old = views.geometry_generation().unwrap();
         let original = views.state.borrow().document.clone().unwrap();
-        scene.update(size, pointer(Vec2::new(40., 75.), true, false));
+        scene.update(size, pointer(Vec2::new(40., 39.), true, false));
         views.drain_actions();
-        scene.update(size, pointer(Vec2::new(65., 90.), false, false));
+        scene.update(size, pointer(Vec2::new(65., 54.), false, false));
         assert!(
             scene
                 .root()
@@ -3655,7 +3861,13 @@ mod tests {
                 .drag
                 .is_some()
         );
-        scene.update(size, pointer(Vec2::new(270., 18.), true, false));
+        let mut tools = eui::UiScene::new(AuthorView::new(Kind::Toolbar, views.state.clone()));
+        tools.update(
+            Vec2::new(450., 36.),
+            pointer(Vec2::new(270., 18.), true, false),
+        );
+        views.invalidate_changed_views(&mut scene);
+        scene.update(size, eui::UiInput::default());
         assert!(
             scene
                 .root()
@@ -3676,10 +3888,16 @@ mod tests {
             assert!(Arc::ptr_eq(&original, s.document.as_ref().unwrap()));
             assert_eq!(s.document.as_ref().unwrap().layout(id), original.layout(id));
         }
-        scene.update(size, pointer(Vec2::new(270., 18.), false, true));
+        tools.update(
+            Vec2::new(450., 36.),
+            pointer(Vec2::new(270., 18.), false, true),
+        );
         assert!(views.drain_actions().is_empty());
         let lease = views.geometry_generation();
-        scene.update(size, pointer(Vec2::new(214., 18.), true, false));
+        tools.update(
+            Vec2::new(450., 36.),
+            pointer(Vec2::new(214., 18.), true, false),
+        );
         assert_eq!(views.geometry_generation(), lease);
         assert_eq!(views.state.borrow().viewport, Vec2::new(1024., 768.));
     }
@@ -3688,10 +3906,7 @@ mod tests {
         let (views, _, _) = canvas_fixture();
         let palette = AuthorView::new(Kind::Palette, views.state.clone());
         let hierarchy = AuthorView::new(Kind::Hierarchy, views.state.clone());
-        assert_eq!(
-            palette.semantics_children().len(),
-            views.state.borrow().palette.len()
-        );
+        assert_eq!(palette.semantics_children().len(), 0);
         assert_eq!(
             hierarchy.semantics_children().len(),
             hierarchy.rows(&views.state.borrow()).len() + 3
@@ -3703,7 +3918,7 @@ mod tests {
         inspector.keyboard_revision = Some(views.state.borrow().revision);
         let mut scene = eui::UiScene::new(inspector);
         let (next, _, _) = canvas_fixture();
-        let old_palette_target = palette.semantics_children()[0].id;
+        let old_palette_target = palette.palette_controls.as_ref().unwrap().id();
         let mut next_palette = AuthorView::new(Kind::Palette, next.state.clone());
         next_palette.id = palette.id;
         assert!(
@@ -3751,10 +3966,14 @@ mod tests {
             ui_editor::layout_document::author_widget_tags(&WidgetFactoryRegistry::new())
         );
         let mut scene = eui::UiScene::new(AuthorView::new(Kind::Palette, views.state.clone()));
-        // Independent Palette starts with its first registry component.
+        // First card below search and first Collapse heading.
         scene.update(
             Vec2::new(260., 500.),
-            pointer(Vec2::new(20., 42. + 5.), true, false),
+            pointer(Vec2::new(30., 94.), true, false),
+        );
+        scene.update(
+            Vec2::new(260., 500.),
+            pointer(Vec2::new(30., 94.), false, true),
         );
         assert!(
             matches!(views.drain_actions().as_slice(),[UiAuthorAction::Create{parent,..}] if *parent==root)
@@ -4035,11 +4254,11 @@ mod tests {
         views.set_document(Some(Arc::new(doc)), 8);
         views.set_selections(Some(first), vec![first, second]);
         let size = Vec2::new(600., 400.);
-        scene.update(size, pointer(Vec2::new(40., 75.), true, false));
+        scene.update(size, pointer(Vec2::new(40., 39.), true, false));
         views.drain_actions();
-        scene.update(size, pointer(Vec2::new(65., 90.), false, false));
+        scene.update(size, pointer(Vec2::new(65., 54.), false, false));
         assert!(views.drain_actions().is_empty());
-        scene.update(size, pointer(Vec2::new(65., 90.), false, true));
+        scene.update(size, pointer(Vec2::new(65., 54.), false, true));
         let actions = views.drain_actions();
         let [
             UiAuthorAction::SetSlots {
@@ -4110,10 +4329,10 @@ mod tests {
         views.set_document(Some(Arc::new(doc)), 8);
         views.set_selections(Some(child), vec![child, parent]);
         let size = Vec2::new(600., 400.);
-        scene.update(size, pointer(Vec2::new(40., 75.), true, false));
+        scene.update(size, pointer(Vec2::new(40., 39.), true, false));
         views.drain_actions();
-        scene.update(size, pointer(Vec2::new(65., 90.), false, false));
-        scene.update(size, pointer(Vec2::new(65., 90.), false, true));
+        scene.update(size, pointer(Vec2::new(65., 54.), false, false));
+        scene.update(size, pointer(Vec2::new(65., 54.), false, true));
         let actions = views.drain_actions();
         let [UiAuthorAction::SetSlots { edits, .. }] = actions.as_slice() else {
             panic!("{actions:?}");
@@ -4421,7 +4640,7 @@ mod tests {
             let state = views.state.borrow();
             (
                 state.preview.as_ref().unwrap().geometry().unwrap().nodes[&ids[0]].actual_bounds,
-                state.pan + Vec2::new(0., 36.),
+                state.pan,
             )
         };
         assert_eq!(bounds.size(), Vec2::new(80., 30.));

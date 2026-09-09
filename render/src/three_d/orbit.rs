@@ -1,11 +1,69 @@
 //! Transient editor camera controls. They never edit a Scene author document.
 use super::{StaticCamera, StaticRenderError};
 use cell_3d::projection::WorldBounds;
-use math::{Point3, Vec2, Vec3, core::Mat4};
+use math::{Vec2, Vec4, core::Mat4};
 
 const MIN_DISTANCE: f64 = 1e-4;
 const MAX_DISTANCE: f64 = 1e9;
 const FOV: f64 = 50. * std::f64::consts::PI / 180.;
+
+/// Projection is observation state, never a Scene author property.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CameraProjection {
+    #[default]
+    Perspective,
+    Orthographic,
+}
+
+/// Right-handed, Y-up standard views; names describe the side of the object facing the eye.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StandardView {
+    Top,
+    Bottom,
+    Right,
+    Left,
+    Front,
+    Back,
+}
+impl StandardView {
+    pub const ALL: [Self; 6] = [
+        Self::Right,
+        Self::Left,
+        Self::Top,
+        Self::Bottom,
+        Self::Front,
+        Self::Back,
+    ];
+    pub fn opposite(self) -> Self {
+        match self {
+            Self::Top => Self::Bottom,
+            Self::Bottom => Self::Top,
+            Self::Right => Self::Left,
+            Self::Left => Self::Right,
+            Self::Front => Self::Back,
+            Self::Back => Self::Front,
+        }
+    }
+    fn angles(self) -> (f64, f64) {
+        use std::f64::consts::{FRAC_PI_2, PI};
+        match self {
+            Self::Top => (0., FRAC_PI_2),
+            Self::Bottom => (0., -FRAC_PI_2),
+            Self::Right => (FRAC_PI_2, 0.),
+            Self::Left => (-FRAC_PI_2, 0.),
+            Self::Front => (0., 0.),
+            Self::Back => (PI, 0.),
+        }
+    }
+}
+
+/// World-space unit vectors. Back points from focus toward the eye.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CameraBasis {
+    pub right: [f64; 3],
+    pub up: [f64; 3],
+    pub back: [f64; 3],
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OrbitCamera {
@@ -15,6 +73,8 @@ pub struct OrbitCamera {
     distance: f64,
     scene_radius: f64,
     scene_center: [f64; 3],
+    projection: CameraProjection,
+    standard: Option<StandardView>,
 }
 impl Default for OrbitCamera {
     fn default() -> Self {
@@ -25,6 +85,8 @@ impl Default for OrbitCamera {
             distance: 5.,
             scene_radius: 1.,
             scene_center: [0.; 3],
+            projection: CameraProjection::Perspective,
+            standard: None,
         }
     }
 }
@@ -36,6 +98,48 @@ impl OrbitCamera {
         self.distance
     }
 
+    pub fn projection(&self) -> CameraProjection {
+        self.projection
+    }
+    pub fn standard_view(&self) -> Option<StandardView> {
+        self.standard
+    }
+    pub fn set_standard_view(&mut self, view: StandardView) {
+        (self.yaw, self.pitch) = view.angles();
+        self.standard = Some(view);
+        self.projection = CameraProjection::Orthographic;
+    }
+    /// Preserve focus and the visible height at the focus plane across projection changes.
+    pub fn toggle_projection(&mut self) {
+        self.projection = match self.projection {
+            CameraProjection::Perspective => CameraProjection::Orthographic,
+            CameraProjection::Orthographic => CameraProjection::Perspective,
+        };
+    }
+    pub fn visible_height(&self) -> f64 {
+        self.distance * 2. * (FOV * 0.5).tan()
+    }
+    pub fn basis(&self) -> CameraBasis {
+        if let Some(view) = self.standard {
+            let (right, up, back) = match view {
+                StandardView::Top => ([1., 0., 0.], [0., 0., -1.], [0., 1., 0.]),
+                StandardView::Bottom => ([1., 0., 0.], [0., 0., 1.], [0., -1., 0.]),
+                StandardView::Right => ([0., 0., -1.], [0., 1., 0.], [1., 0., 0.]),
+                StandardView::Left => ([0., 0., 1.], [0., 1., 0.], [-1., 0., 0.]),
+                StandardView::Front => ([1., 0., 0.], [0., 1., 0.], [0., 0., 1.]),
+                StandardView::Back => ([-1., 0., 0.], [0., 1., 0.], [0., 0., -1.]),
+            };
+            return CameraBasis { right, up, back };
+        }
+        let (sy, cy) = self.yaw.sin_cos();
+        let (sp, cp) = self.pitch.sin_cos();
+        CameraBasis {
+            right: [cy, 0., -sy],
+            up: [-sy * sp, cp, -cy * sp],
+            back: [sy * cp, sp, cy * cp],
+        }
+    }
+
     /// Fits the bounding sphere inside both field-of-view axes. Oversized or malformed bounds
     /// fail without changing the previous camera. Large origins with small extents remain valid.
     pub fn fit(
@@ -45,7 +149,10 @@ impl OrbitCamera {
     ) -> Result<(), StaticRenderError> {
         let aspect = aspect(viewport)?;
         let Some(bounds) = bounds else {
-            *self = Self::default();
+            self.focus = [0.; 3];
+            self.distance = 5.;
+            self.scene_radius = 1.;
+            self.scene_center = [0.; 3];
             return Ok(());
         };
         if !(0..3).all(|i| {
@@ -57,7 +164,12 @@ impl OrbitCamera {
         let extent: [f64; 3] = std::array::from_fn(|i| (bounds.max[i] - bounds.min[i]) * 0.5);
         let radius = extent[0].hypot(extent[1]).hypot(extent[2]).max(1e-4);
         let angle = (FOV * 0.5).min(((FOV * 0.5).tan() * aspect).atan());
-        let distance = radius / angle.sin() * 1.15;
+        let distance = radius
+            / match self.projection {
+                CameraProjection::Perspective => angle.sin(),
+                CameraProjection::Orthographic => (FOV * 0.5).tan() * aspect.min(1.),
+            }
+            * 1.15;
         if !distance.is_finite() || distance > MAX_DISTANCE {
             return Err(StaticRenderError::Budget("orbit camera scene extent"));
         }
@@ -69,8 +181,16 @@ impl OrbitCamera {
     }
     pub fn rotate(&mut self, delta: Vec2) -> Result<(), StaticRenderError> {
         finite_delta(delta)?;
+        if delta == Vec2::ZERO {
+            return Ok(());
+        }
+        self.standard = None;
+        self.projection = CameraProjection::Perspective;
         self.yaw = (self.yaw - f64::from(delta.x) * 0.008).rem_euclid(std::f64::consts::TAU);
-        self.pitch = (self.pitch + f64::from(delta.y) * 0.008).clamp(-1.55, 1.55);
+        self.pitch = (self.pitch + f64::from(delta.y) * 0.008).clamp(
+            -std::f64::consts::FRAC_PI_2 + 1e-6,
+            std::f64::consts::FRAC_PI_2 - 1e-6,
+        );
         Ok(())
     }
     pub fn zoom(&mut self, logical_delta: f32) -> Result<(), StaticRenderError> {
@@ -84,11 +204,8 @@ impl OrbitCamera {
     pub fn pan(&mut self, delta: Vec2, viewport: Vec2) -> Result<(), StaticRenderError> {
         finite_delta(delta)?;
         aspect(viewport)?;
-        let (sy, cy) = self.yaw.sin_cos();
-        let (sp, cp) = self.pitch.sin_cos();
-        let right = [cy, 0., -sy];
-        let up = [-sy * sp, cp, -cy * sp];
-        let units = self.distance * 2. * (FOV * 0.5).tan() / f64::from(viewport.y);
+        let CameraBasis { right, up, .. } = self.basis();
+        let units = self.visible_height() / f64::from(viewport.y);
         let focus = std::array::from_fn(|i| {
             self.focus[i] + (-f64::from(delta.x) * right[i] + f64::from(delta.y) * up[i]) * units
         });
@@ -111,14 +228,11 @@ impl OrbitCamera {
             return Err(StaticRenderError::NonFinite);
         }
         let aspect = aspect(viewport)? as f32;
-        let (sy, cy) = self.yaw.sin_cos();
-        let (sp, cp) = self.pitch.sin_cos();
-        let offset = [sy * cp, sp, cy * cp];
-        let eye = Point3::new(
-            (offset[0] * self.distance) as f32,
-            (offset[1] * self.distance) as f32,
-            (offset[2] * self.distance) as f32,
-        );
+        let CameraBasis {
+            right,
+            up,
+            back: offset,
+        } = self.basis();
         let near = (self.distance * 1e-4).max(1e-5) as f32;
         let center_offset: [f64; 3] = std::array::from_fn(|i| self.scene_center[i] - self.focus[i]);
         let center_distance = center_offset[0]
@@ -130,8 +244,29 @@ impl OrbitCamera {
         if !far.is_finite() {
             return Err(StaticRenderError::NonFinite);
         }
-        let matrix = Mat4::perspective_rh(FOV as f32, aspect, near, far)
-            .mul_mat4(&Mat4::look_at_rh(eye, Point3::new(0., 0., 0.), Vec3::Y));
+        // Build from the authoritative basis, including exact pole views. Translation is
+        // rebased at focus, so neither large world origins nor near-pole look-at degrade it.
+        let view = Mat4::from_cols(
+            Vec4::new(right[0] as f32, up[0] as f32, offset[0] as f32, 0.),
+            Vec4::new(right[1] as f32, up[1] as f32, offset[1] as f32, 0.),
+            Vec4::new(right[2] as f32, up[2] as f32, offset[2] as f32, 0.),
+            Vec4::new(0., 0., -self.distance as f32, 1.),
+        );
+        let projection = match self.projection {
+            CameraProjection::Perspective => Mat4::perspective_rh(FOV as f32, aspect, near, far),
+            CameraProjection::Orthographic => {
+                let half_height = (self.visible_height() * 0.5) as f32;
+                Mat4::orthographic_rh(
+                    -half_height * aspect,
+                    half_height * aspect,
+                    -half_height,
+                    half_height,
+                    near,
+                    far,
+                )
+            }
+        };
+        let matrix = projection.mul_mat4(&view);
         if !matrix.is_finite() {
             return Err(StaticRenderError::NonFinite);
         }
@@ -165,6 +300,129 @@ fn aspect(viewport: Vec2) -> Result<f64, StaticRenderError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn clip(camera: StaticCamera, point: [f64; 3]) -> [f32; 3] {
+        let world = [point[0] as f32, point[1] as f32, point[2] as f32, 1.];
+        let c: [f32; 4] = std::array::from_fn(|r| {
+            (0..4)
+                .map(|i| camera.view_projection[i][r] * world[i])
+                .sum()
+        });
+        [c[0] / c[3], c[1] / c[3], c[2] / c[3]]
+    }
+    #[test]
+    fn six_standard_views_have_exact_basis_and_continuous_projection_scale() {
+        let size = Vec2::new(800., 600.);
+        for view in StandardView::ALL {
+            let mut orbit = OrbitCamera::default();
+            orbit.set_standard_view(view);
+            let basis = orbit.basis();
+            let ortho = orbit.camera(size).unwrap();
+            let center = clip(ortho, [0.; 3]);
+            assert!(
+                center[0].abs() < 1e-6 && center[1].abs() < 1e-6 && (0. ..=1.).contains(&center[2])
+            );
+            let right = clip(ortho, basis.right);
+            let up = clip(ortho, basis.up);
+            assert!(right[0] > 0. && right[1].abs() < 1e-6 && up[1] > 0. && up[0].abs() < 1e-6);
+            orbit.toggle_projection();
+            let perspective = orbit.camera(size).unwrap();
+            for point in [basis.right, basis.up] {
+                let a = clip(ortho, point);
+                let b = clip(perspective, point);
+                assert!((a[0] - b[0]).abs() < 1e-6 && (a[1] - b[1]).abs() < 1e-6);
+            }
+            orbit.toggle_projection();
+            let before = orbit;
+            orbit.rotate(Vec2::ZERO).unwrap();
+            assert_eq!(orbit, before);
+            assert!(orbit.rotate(Vec2::new(f32::NAN, 0.)).is_err());
+            assert_eq!(orbit, before);
+            orbit.pan(Vec2::new(20., -30.), size).unwrap();
+            let units = before.visible_height() / f64::from(size.y);
+            for i in 0..3 {
+                assert!(
+                    (orbit.focus[i] - (-20. * basis.right[i] - 30. * basis.up[i]) * units).abs()
+                        < 1e-9
+                );
+            }
+            let height = orbit.visible_height();
+            orbit.zoom(120.).unwrap();
+            assert!(orbit.visible_height() < height);
+            orbit
+                .fit(
+                    Some(WorldBounds {
+                        min: [-2.; 3],
+                        max: [2.; 3],
+                    }),
+                    size,
+                )
+                .unwrap();
+            assert_eq!(orbit.standard_view(), Some(view));
+            assert_eq!(orbit.projection(), CameraProjection::Orthographic);
+            orbit.fit(None, size).unwrap();
+            assert_eq!(orbit.standard_view(), Some(view));
+            let focus = orbit.focus();
+            let distance = orbit.distance();
+            orbit.rotate(Vec2::new(1., 1.)).unwrap();
+            assert_eq!(orbit.projection(), CameraProjection::Perspective);
+            assert_eq!(orbit.standard_view(), None);
+            assert_eq!(orbit.focus(), focus);
+            assert_eq!(orbit.distance(), distance);
+            assert!(orbit.camera(size).is_ok());
+            for i in 0..3 {
+                assert!((orbit.basis().back[i] - basis.back[i]).abs() < 0.02);
+            }
+        }
+    }
+    #[test]
+    fn large_orthographic_camera_supports_grid_inverse_and_parallel_rays() {
+        let size = Vec2::new(800., 600.);
+        for view in StandardView::ALL {
+            let mut orbit = OrbitCamera::default();
+            orbit.set_standard_view(view);
+            orbit
+                .fit(
+                    Some(WorldBounds {
+                        min: [1e12 - 1.; 3],
+                        max: [1e12 + 1.; 3],
+                    }),
+                    size,
+                )
+                .unwrap();
+            orbit.zoom(-1e6).unwrap();
+            for _ in 0..10 {
+                orbit.zoom(-1e6).unwrap();
+            }
+            let camera = orbit.camera_with_minimum_far(size, 4e10).unwrap();
+            let mut environment = super::super::StaticEnvironment::editor(size, orbit.distance());
+            environment.plane = match view {
+                StandardView::Top | StandardView::Bottom => super::super::GridPlane::Xz,
+                StandardView::Left | StandardView::Right => super::super::GridPlane::Yz,
+                _ => super::super::GridPlane::Xy,
+            };
+            assert!(environment.prepare(camera, (800, 600)).is_ok());
+            let cols = camera
+                .view_projection
+                .map(|v| Vec4::new(v[0], v[1], v[2], v[3]));
+            let inverse = Mat4::from_cols(cols[0], cols[1], cols[2], cols[3])
+                .try_inverse()
+                .unwrap();
+            for (x, y) in [(-1., -1.), (0., 0.), (1., 1.)] {
+                let a = inverse.mul_vec4(Vec4::new(x, y, 0., 1.));
+                let b = inverse.mul_vec4(Vec4::new(x, y, 0.999, 1.));
+                let delta = [
+                    f64::from(b.x - a.x),
+                    f64::from(b.y - a.y),
+                    f64::from(b.z - a.z),
+                ];
+                let length = delta[0].hypot(delta[1]).hypot(delta[2]);
+                for i in 0..3 {
+                    assert!((delta[i] / length - camera.forward[i]).abs() < 1e-6);
+                }
+            }
+        }
+    }
+
     #[test]
     fn fit_rebases_large_world_and_keeps_all_corners_inside_both_aspects() {
         let bounds = WorldBounds {

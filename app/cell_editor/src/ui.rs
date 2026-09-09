@@ -2197,7 +2197,7 @@ impl EuiApplication for CellEditor {
             }
             if let Some(result) = self
                 .editor_documents
-                .camera_action(&self.declarative, action)
+                .camera_action(&mut self.declarative, action)
             {
                 match result {
                     Ok(true) => {

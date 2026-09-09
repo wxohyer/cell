@@ -9,7 +9,7 @@ mod scene;
 mod view;
 
 pub use environment::{GridPlane, StaticEnvironment};
-pub use orbit::OrbitCamera;
+pub use orbit::{CameraBasis, CameraProjection, OrbitCamera, StandardView};
 pub use scene::{PreviewDiagnostic, StaticSceneRenderer, StaticSceneStats};
 pub use view::{StaticCamera, StaticSceneView, StaticViewLimits, StaticViewStats};
 

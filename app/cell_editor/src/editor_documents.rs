@@ -28,6 +28,7 @@ pub struct SceneCanvasIds {
     pub import_button: WidgetId,
     pub write_buttons: [WidgetId; 4],
     pub transform_tools: WidgetId,
+    pub navigation: WidgetId,
 }
 
 enum Surface {
@@ -153,6 +154,17 @@ impl EditorDocuments {
                         .expect("valid scene tools");
                         let transform_tools =
                             crate::scene_tools::add_strips(&mut tools, &mut commands);
+                        let navigation = eui_components::ViewNavigation::new(
+                            crate::scene_tools::navigation_model(
+                                &render::three_d::OrbitCamera::default(),
+                            ),
+                        );
+                        let navigation = tools
+                            .add_anchored_tool(
+                                Box::new(navigation),
+                                crate::scene_tools::fixed_slot(Vec2::splat(104.), true, 14.),
+                            )
+                            .expect("valid navigation region");
                         let ids = SceneCanvasIds {
                             viewport: viewport_id,
                             tools: tools.id(),
@@ -164,6 +176,7 @@ impl EditorDocuments {
                                 commands[6].0,
                             ],
                             transform_tools,
+                            navigation,
                         };
                         (
                             Box::new(tools),
@@ -558,13 +571,28 @@ impl EditorDocuments {
     }
     pub fn camera_action(
         &mut self,
-        ui: &DeclarativeUi,
+        ui: &mut DeclarativeUi,
         action: &UiAction,
     ) -> Option<Result<bool, String>> {
         let visible = self.visible_keys(ui);
         for key in visible {
             let record = self.records.get_mut(&key)?;
             if let Surface::Scene { preview, ids, .. } = &mut record.surface {
+                let navigation = ui
+                    .runtime()
+                    .scene()
+                    .with_widget(ids.navigation, |w| {
+                        w.as_any()
+                            .downcast_ref::<eui_components::ViewNavigation>()
+                            .unwrap()
+                            .action(action)
+                    })
+                    .flatten();
+                if let Some(navigation) = navigation {
+                    crate::scene_tools::navigate(&mut preview.orbit, navigation);
+                    sync_navigation(ui, ids.navigation, &preview.orbit);
+                    return Some(Ok(false));
+                }
                 if let Some(action) = ImageViewportAction::from_ui(action, ids.viewport) {
                     let size = ui
                         .runtime()
@@ -577,6 +605,7 @@ impl EditorDocuments {
                         ImageViewportAction::Wheel(delta) => preview.orbit.zoom(delta.y),
                         _ => Ok(()),
                     };
+                    sync_navigation(ui, ids.navigation, &preview.orbit);
                     return Some(
                         result
                             .map(|_| matches!(action, ImageViewportAction::Activate(_)))
@@ -807,4 +836,13 @@ impl EditorDocuments {
             ..Default::default()
         })
     }
+}
+
+fn sync_navigation(ui: &mut DeclarativeUi, id: WidgetId, orbit: &render::three_d::OrbitCamera) {
+    ui.runtime_mut().scene_mut().with_widget_mut(id, |w| {
+        w.as_any_mut()
+            .downcast_mut::<eui_components::ViewNavigation>()
+            .unwrap()
+            .set_model(crate::scene_tools::navigation_model(orbit));
+    });
 }

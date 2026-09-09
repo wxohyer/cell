@@ -20,6 +20,8 @@ cargo clippy -p math --all-targets -- -D warnings
 ```
 
 矩阵和线段基础回归使用手算结果及几何性质，不依赖第三方数学库作为测试基准。
+`Mat4::orthographic_rh` 使用右手坐标与 0–1 深度；`try_inverse` 使用 f64 消元和相对行尺度选主元，
+支持大正交视域，奇异或无法以有限 f32 表示逆矩阵时返回 None。
 
 二维布尔运算可额外使用 `cargo test -p math --features clipper-calibration` 与 `clipper2` 对照校准。
 

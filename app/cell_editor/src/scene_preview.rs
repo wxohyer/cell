@@ -84,7 +84,13 @@ impl ScenePreview {
                 .map_err(|e| e.to_string())?;
             self.fit_requested = false;
         }
-        let environment = StaticEnvironment::editor(size, self.orbit.distance());
+        let mut environment = StaticEnvironment::editor(size, self.orbit.distance());
+        use render::three_d::{GridPlane, StandardView};
+        environment.plane = match self.orbit.standard_view() {
+            Some(StandardView::Front | StandardView::Back) => GridPlane::Xy,
+            Some(StandardView::Left | StandardView::Right) => GridPlane::Yz,
+            _ => GridPlane::Xz,
+        };
         let camera = self
             .orbit
             .camera_with_minimum_far(size, (environment.fade_distance * 1.2).min(1e12))

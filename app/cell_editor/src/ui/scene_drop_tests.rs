@@ -500,7 +500,7 @@ fn prefab_drop_on_any_floating_or_anchored_tool_region_does_not_create_an_instan
                 .tool_region_bounds()
         })
         .unwrap();
-    assert_eq!(regions.len(), 3);
+    assert_eq!(regions.len(), 4);
     let before = revision(&fixture.app);
     for bounds in regions {
         let mut input = begin_drag(&mut fixture.app, fixture.second_prefab);

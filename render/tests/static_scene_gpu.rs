@@ -1952,3 +1952,58 @@ mod material_bindings_gpu {
         );
     }
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn six_orthographic_views_render_matching_grid_planes() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+    let a = target(&ctx);
+    let b = target(&ctx);
+    let size = math::Vec2::new(WIDTH as f32, HEIGHT as f32);
+    for standard in StandardView::ALL {
+        let mut orbit = OrbitCamera::default();
+        orbit.set_standard_view(standard);
+        let camera = orbit.camera_with_minimum_far(size, 250.).unwrap();
+        let mut settings = StaticEnvironment::editor(size, orbit.distance());
+        settings.spacing = 0.5;
+        settings.plane = match standard {
+            StandardView::Top | StandardView::Bottom => GridPlane::Xz,
+            StandardView::Front | StandardView::Back => GridPlane::Xy,
+            _ => GridPlane::Yz,
+        };
+        let mut sky = settings;
+        sky.grid = false;
+        let mut commands = encoder(&ctx);
+        renderer
+            .encode_with_environment(&mut view, &mut commands, &a, camera, [0.; 4], &settings)
+            .unwrap();
+        let grid = copy(&ctx, &mut commands, &a);
+        renderer
+            .encode_with_environment(&mut view, &mut commands, &b, camera, [0.; 4], &sky)
+            .unwrap();
+        let sky = copy(&ctx, &mut commands, &b);
+        ctx.queue().submit(Some(commands.finish()));
+        let grid = read(&ctx, grid).await;
+        let sky = read(&ctx, sky).await;
+        assert!(grid.chunks_exact(4).all(|p| p[3] == 255));
+        let differences = grid
+            .chunks_exact(4)
+            .zip(sky.chunks_exact(4))
+            .filter(|(a, b)| a != b)
+            .count();
+        assert!(
+            differences > 200,
+            "{standard:?} missing reference grid: {differences}"
+        );
+        // Parallel orthographic rays give a spatially constant sky in each standard view.
+        assert_eq!(at(&sky, 2, 2), at(&sky, 60, 60));
+    }
+    validation(scope).await;
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn six_orthographic_views_render_matching_grid_planes_native() {
+    pollster::block_on(six_orthographic_views_render_matching_grid_planes());
+}

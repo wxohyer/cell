@@ -19,6 +19,7 @@ mod side_bar_host;
 mod stat_overlay;
 mod theme;
 mod view_grid;
+mod view_navigation;
 mod viewport_tools;
 mod workbench;
 mod workbench_bar;
@@ -62,6 +63,9 @@ pub use view_grid::{
     ViewSplitState, ViewTransferKind, ViewTransferRequest, WorkbenchSplitView,
     WorkbenchSplitViewStyle, WorkbenchView, WorkbenchViewGrid, WorkbenchViewGridState,
     WorkbenchViewGridStyle,
+};
+pub use view_navigation::{
+    NavigationAxis, ViewNavigation, ViewNavigationAction, ViewNavigationModel,
 };
 pub use viewport_tools::ViewportTools;
 pub use workbench::{

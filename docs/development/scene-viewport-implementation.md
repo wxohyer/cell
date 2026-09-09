@@ -6,7 +6,7 @@
 | 阶段 | 内容 | 状态 |
 | --- | --- | --- |
 | 1 | GPU 天空、地面网格、多工具区域及图标 | 已完成 |
-| 2 | 六方向导航与正交/透视 | 待实现 |
+| 2 | 六方向导航与正交/透视 | 已完成；原生交互待解锁补验 |
 | 3 | 完整 TRS prepared 编辑与 Inspector | 待实现 |
 | 4 | 平移 Gizmo 与事务手势 | 待实现 |
 | 5 | 旋转、缩放和通用工具 | 待实现 |
@@ -48,3 +48,31 @@ cargo test --locked -p render --test static_scene_gpu
 cargo test --locked -p eui_components viewport_tools::tests
 cargo test --locked -p cell_editor capture_scene_viewport_environment_gpu -- --ignored --nocapture
 ```
+
+## 阶段 2
+
+每个 Scene 的 `OrbitCamera` 独立拥有投影模式、标准方向和观察尺度。六视图采用精确基向量，
+顶/底视图分别使用 -Z/+Z 为上方。透视与正交切换保持焦点平面尺寸；平移、缩放、适应场景保留
+方向和模式，有效自由旋转返回透视，零/非法输入不会切换。参考网格跟随标准方向选择 XZ/XY/YZ。
+
+新增 `ViewNavigation` 是不依赖 render 的展示控件；六轴原生按钮具备标签、键盘操作、Tooltip，
+远端先画、近端先命中，正轴实心、负轴空心。重叠端点通过再次点击当前方向反向，键盘仍可逐个
+访问六方向。导航动作按所属可见文档路由。模型改变深度次序时，宿主使用会失效索引的 Widget 更新。
+
+`Mat4` 补齐 RH 0–1 正交投影；逆矩阵采用 f64 消元、按相对行尺度选择主元并检查 f32 输出，
+避免旧绝对阈值误拒绝大尺度正交矩阵。没有新增依赖、作者数据字段或迁移。
+
+### 验证记录
+
+2026-09-10，macOS，Apple M4 / Metal：
+
+- 库测试 516 项通过：cell_editor 191、eui_components 204、math 80、render 41；5 项显式忽略。
+- 9 项真实 GPU 回读通过，新增用例逐一验证六个正交方向都有可见参考网格、天空射线一致与有效 alpha。
+- 相机测试覆盖六视图无镜像、透视/正交焦点尺度连续、顶底平移、缩放/适应、空场景、非法输入、
+  大原点/大视域、网格矩阵可逆和正交射线平行。数学测试覆盖 0–1 深度、clip 往返、奇异和逆值溢出。
+- 原生 UI 路由测试覆盖默认前后轴遮挡优先级、六按钮键盘操作、Tooltip、动画续帧、缩窗定位和相机输入隔离。
+- 真实项目分屏测试覆盖非活动 Scene 导航、反向切换、独立投影、自由旋转和两个场景 author_revision 不变。
+- Desktop scene-demo 构建、wasm32 检查通过；完整 CellEditor 离屏捕获 1 项通过，并人工查看生成的 Workbench 图。
+- 生成物/日志位于 `target/scene-viewport-validation/2026-09-10/p2/`。第二阶段独立原生应用已启动，
+  但 CUA 返回原始错误 “The Mac is locked and automatic unlock could not unlock it.”；已请求用户解锁，
+  尚未完成本阶段真实窗口导航操作，不以离屏或测试结果替代。后续解锁后补验。

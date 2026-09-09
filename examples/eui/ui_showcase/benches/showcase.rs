@@ -27,19 +27,20 @@ fn bench_showcase(criterion: &mut Criterion) {
     });
 
     group.bench_function("drawer_animation_12_frames", |bencher| {
-        bencher.iter_batched(
+        // Exclude heavyweight host destruction from the twelve-frame measurement.
+        bencher.iter_batched_ref(
             || {
                 let mut showcase = UiShowcase::new();
                 black_box(showcase.benchmark_frame(0.0));
                 showcase.benchmark_set_drawer_open(true);
                 showcase
             },
-            |mut showcase| {
+            |showcase| {
                 for _ in 0..12 {
                     black_box(showcase.benchmark_frame(1.0 / 60.0));
                 }
             },
-            BatchSize::SmallInput,
+            BatchSize::PerIteration,
         );
     });
 

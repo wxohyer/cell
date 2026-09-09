@@ -53,7 +53,7 @@
                 <Button class="nav-button" text="Foundations" on-click="nav-foundations"/>
               </VBox>
             </CollapseItem>
-            <CollapseItem key="components" label="EUI COMPONENTS" extra="6">
+            <CollapseItem key="components" label="EUI COMPONENTS" extra="7">
               <VBox class="nav-group">
                 <Button class="nav-button" text="General · 7" on-click="nav-general"/>
                 <Button class="nav-button" text="Navigation · 6" on-click="nav-navigation"/>
@@ -61,6 +61,7 @@
                 <Button class="nav-button" text="Data Display · 7" on-click="nav-data-display"/>
                 <Button class="nav-button" text="Feedback &amp; Overlay · 5" on-click="nav-feedback"/>
                 <Button class="nav-button" text="Layout &amp; Container · 13" on-click="nav-layout"/>
+                <Button class="nav-button" text="Slot · 自适应布局" on-click="nav-slot-layout"/>
               </VBox>
             </CollapseItem>
             <CollapseItem key="composites" label="COMPOSITES" extra="7">
@@ -132,8 +133,8 @@
       </Frame>
     </Right>
     <Center>
-      <Panel class="content-host">
-        <TabView id="page-tabs" class="page-tabs" selected="0">
+      <Panel id="showcase-content-host" class="content-host">
+        <TabView id="page-tabs" class="page-tabs" selected="0" tab-bar="hidden">
           <Tab title="Overview"><Panel class="page-scroll"><VBox class="page">
             <Frame class="hero"><VBox class="hero-content">
               <Label class="eyebrow">CELL DESIGN SYSTEM · MACOS / WEB</Label>
@@ -315,6 +316,23 @@
             <Label class="hero-subtitle">同源 SVG：缩放、旋转与平移对照。沿用顶部 Dark / Light 切换主题。</Label>
             <VectorLab id="vector-lab"/>
           </VBox></Panel></Tab>
+          <Tab title="Slot 布局"><ScrollView id="slot-page-scroll" padding="0" horizontal-scroll="false"><VBox class="page">
+            <Label class="eyebrow">SLOT LAYOUT</Label>
+            <Label class="hero-title small-title">自适应布局</Label>
+            <Frame class="preview-card" slot-width="100%"><VBox class="preview-content">
+              <Label class="page-title">AnchorPanel / OverlayPanel</Label>
+              <Label class="muted">右上角锚点、底部百分比宽度；工具层空白处可点击下方场景。</Label>
+              <OverlayPanel slot-width="100%" slot-height="260px" padding="8">
+                  <Button id="slot-scene-surface" text="场景内容 · 点击测试" slot-width="100%" slot-height="100%" on-click="slot-scene-click"/>
+                  <AnchorPanel slot-width="100%" slot-height="100%">
+                    <Button id="slot-corner-tool" text="右上工具" slot-width="104px" slot-height="56px"
+                            slot-x="point(1, -16px)" slot-y="point(0, 16px)" slot-pivot-x="1"/>
+                    <Button id="slot-bottom-tool" text="50% 宽度" slot-width="50%" slot-height="36px"
+                            slot-x="point(0.5, 0px)" slot-y="point(1, -16px)" slot-pivot-x="0.5" slot-pivot-y="1"/>
+                  </AnchorPanel>
+              </OverlayPanel>
+            </VBox></Frame>
+          </VBox></ScrollView></Tab>
         </TabView>
         <Message id="feedback-message" class="message-host" duration="3" max-count="5" top="24"/>
       </Panel>

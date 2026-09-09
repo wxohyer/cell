@@ -8,6 +8,43 @@
 新增类型与属性名为设计名称，最终签名在首阶段通过兼容夹具固定。
 工作包批准实施后拆入 Issue / milestone 跟踪，本文不冒充实现进度。
 
+
+## 实施记录（2026-09-09）
+
+实施分支：`codex/eui-layout-foundation`，开始基线 `b92ba915`。
+[ADR-0028](../adr/0028-eui-slot-layout.md)记录采纳决定和兼容边界。
+
+| 阶段 | 当前交付 |
+| --- | --- |
+| L0 | 契约、预算、兼容边界与可执行回归已固定 |
+| L1 | 纯几何、确定轴、精确排列、叶子/包装器、统一根入口；旧 Scene 根默认保持旧行为 |
+| L2 | AnchorPanel、OverlayPanel、ChildrenOnly、禁用阻断、捕获取消与裁剪 |
+| L3 | Linear/Grid/UniformGrid/Wrap/Dock 的运行 Slot、静态 XML/CSS、动态主题事务、类型元数据、纯校验及 SourceElementKey |
+| L4 | FloatingToolPanel/ViewportTools、真实场景接入、按项目用户偏好保存与恢复 |
+| L5 | schema 3 有序边、原子批量操作、完整 Diff、显式迁移、正式层级/画布/Inspector、多选、预设/单位转换及真实文本输入 |
+| L6 | 受影响包全目标测试、workspace 全目标编译、wasm 检查、Desktop/Web 实际运行；证据与限制见下 |
+
+作者 schema 3 当前持久化 Anchor、Overlay、Linear 和 Content 关系。运行层 Grid/Dock/Wrap
+已支持 Rust/XML，但其作者持久 Slot 类型尚未开放，Palette 通过同一能力筛选避免列出不可编辑项。
+自定义作者控件缺少完整属性 schema 时拒绝保存。不能等价的旧格式迁移按具体字段阻断并保留原文。
+
+验证证据：
+
+- 受影响七包的 `--all-targets` 检查覆盖单元、集成与基准冒烟；结果与本机日志位置见[验收记录](eui-layout-validation.md)。
+- `cargo check --locked --workspace --all-targets` 通过；Cell Editor / Showcase 及依赖 wasm 检查通过。
+- 原 Breadcrumb 异键释放测试在 `b92ba915` 同样失败；已按既有“另一按键 Down 先 Cancel”契约
+  拆分测试，未改原捕获规则。10,000 节点基准现明确包含根节点，符合新增预算。
+- Desktop 实际观察到锚点/百分比舞台、空白点击穿透和独立工具命中；正式 Scene 工具拖动未改变相机。
+- Web 实际运行 Showcase 与正式 Editor；创建 UI、修改文字、设为 35%、保存、刷新应用、重新打开
+  同一工程后，文字及 35% 属性保留。预览尺寸改为 1024×768 后控件随百分比变宽，文档保持已保存。
+- EUI 字体和本轮运行图标均已实体化。完整环境脚本仍报告其他历史图片/证据 LFS 指针，
+  不将完整环境检查写为通过。真实系统 IME 候选窗、辅助技术操作仍需独立人工验收。
+
+性能记录来自 Debug 构建，不等同发布帧率：Showcase 稳定帧约 12.26µs，完全静置帧约 0.55µs。
+冷态抽屉十二帧基准约 1.05s，包含首次布局/字体等工作；修正基准后不再把整个宿主析构计入帧段，
+该结果仅记录本机 Debug 冷态成本，不据此声明 Release 或大文档交互的帧率达标。
+
+
 ## 1. 交付目标与范围
 
 完成后应能用同一套布局能力表达：

@@ -5,11 +5,14 @@ pub(super) fn rect_contains(rect: Rect, point: Vec2) -> bool {
 }
 
 pub(super) fn pointer_event_path(root: &dyn Widget, position: Vec2) -> Vec<WidgetId> {
-    let mut path = hit_test_path(root, position).unwrap_or_else(|| vec![root.id()]);
-    if path.is_empty() {
-        path.push(root.id());
+    match hit_result(root, position, Vec2::ZERO, false, false) {
+        HitResult::Target(path) => path,
+        HitResult::Blocked => Vec::new(),
+        HitResult::Miss if root.hit_test_behavior() == crate::HitTestBehavior::SelfAndChildren => {
+            vec![root.id()]
+        }
+        HitResult::Miss => Vec::new(),
     }
-    path
 }
 
 pub(super) fn dispatch_pointer_event_on_path(
@@ -21,6 +24,11 @@ pub(super) fn dispatch_pointer_event_on_path(
     modifiers: UiModifiers,
     frame: &mut UiFrame,
 ) {
+    let Some(&target) = path.last() else {
+        // A disabled surface in an opted-in local layer blocks the gesture
+        // without delivering capture/bubble events to a camera ancestor.
+        return;
+    };
     let event = UiEvent {
         kind: UiEventKind::Pointer(PointerEvent {
             kind,
@@ -29,7 +37,7 @@ pub(super) fn dispatch_pointer_event_on_path(
             pressed: pointer.pressed,
             modifiers,
         }),
-        target: *path.last().expect("pointer path always contains the root"),
+        target,
     };
 
     dispatch_event_along_path(root, path, &event, frame);
@@ -498,6 +506,8 @@ pub(super) struct InteractionState {
     visibility: crate::widgets::widget::WidgetVisibility,
     enabled: bool,
     hit_test_visible: bool,
+    hit_test_behavior: crate::HitTestBehavior,
+    blocks_disabled_descendants: bool,
     focus_policy: crate::widgets::widget::FocusPolicy,
     tab_index: i32,
 }
@@ -510,6 +520,8 @@ pub(super) fn interaction_signature(widget: &dyn Widget) -> Vec<InteractionState
             visibility: widget.visibility(),
             enabled: widget.is_enabled(),
             hit_test_visible: widget.hit_test_visible(),
+            hit_test_behavior: widget.hit_test_behavior(),
+            blocks_disabled_descendants: widget.blocks_disabled_descendants(),
             focus_policy: widget.focus_policy(),
             tab_index: widget.tab_index(),
         });
@@ -584,34 +596,75 @@ pub(super) fn hit_test_path_with_translation(
     position: Vec2,
     translation: Vec2,
 ) -> Option<Vec<WidgetId>> {
+    match hit_result(widget, position, translation, false, false) {
+        HitResult::Target(path) => Some(path),
+        HitResult::Blocked | HitResult::Miss => None,
+    }
+}
+
+enum HitResult {
+    Miss,
+    Target(Vec<WidgetId>),
+    Blocked,
+}
+
+fn hit_result(
+    widget: &dyn Widget,
+    position: Vec2,
+    translation: Vec2,
+    block_disabled: bool,
+    ancestor_disabled: bool,
+) -> HitResult {
     let state = widget.widget_state();
     let local_position = position - translation;
-    if !state.accepts_pointer() || !rect_contains(state.bounds, local_position) {
-        return None;
+    let behavior = widget.hit_test_behavior();
+    if !state.visibility.is_visible()
+        || !state.hit_test_visible
+        || behavior == crate::HitTestBehavior::None
+        || !rect_contains(state.bounds, local_position)
+    {
+        return HitResult::Miss;
+    }
+    let block_disabled = block_disabled || widget.blocks_disabled_descendants();
+    let disabled = ancestor_disabled || !state.enabled;
+    if disabled && !block_disabled {
+        return HitResult::Miss;
+    }
+    if disabled && behavior == crate::HitTestBehavior::SelfAndChildren {
+        return HitResult::Blocked;
     }
     if widget.captures_pointer_before_children(local_position) {
-        return Some(vec![widget.id()]);
+        return HitResult::Target(vec![widget.id()]);
     }
 
-    let mut child_path = None;
+    let mut result = HitResult::Miss;
     if widget
         .hit_test_children_clip()
         .is_none_or(|clip| rect_contains(clip, local_position))
     {
         let child_translation = translation + widget.children_translation();
-        widget.visit_children(&mut |child| {
-            if let Some(mut path) =
-                hit_test_path_with_translation(child, position, child_translation)
-            {
+        widget.visit_children(&mut |child| match hit_result(
+            child,
+            position,
+            child_translation,
+            block_disabled,
+            disabled,
+        ) {
+            HitResult::Target(mut path) => {
                 path.insert(0, widget.id());
-                // Children are visited in paint order, so the last hit is topmost.
-                child_path = Some(path);
+                result = HitResult::Target(path);
             }
+            HitResult::Blocked => result = HitResult::Blocked,
+            HitResult::Miss => {}
         });
     }
-    if child_path.is_some() {
-        return child_path;
+    if !matches!(result, HitResult::Miss) {
+        return result;
     }
 
-    Some(vec![widget.id()])
+    if behavior == crate::HitTestBehavior::ChildrenOnly {
+        HitResult::Miss
+    } else {
+        HitResult::Target(vec![widget.id()])
+    }
 }

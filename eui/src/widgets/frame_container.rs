@@ -5,6 +5,7 @@ use uuid::Uuid;
 
 use crate::{
     frame::{Frame, FrameBrush, FrameRole, Margin, Shadow},
+    layout::{LayoutSupport, MeasureInput},
     renderer::{Renderer, StrokeStyle},
     style::{StyleOverride, Theme},
     widgets::widget::{LayoutConstraints, Widget, WidgetId, WidgetRef},
@@ -240,6 +241,34 @@ impl FrameContainer {
         let margin = self.frame.total_margin();
         Vec2::new(margin.horizontal(), margin.vertical())
     }
+
+    fn layout_rect(&mut self, bounds: Rect, slot: bool) {
+        if self.bounds != bounds {
+            self.bounds = bounds;
+            self.dirty = true;
+        }
+        let rects = self.frame.layout_rects(bounds);
+        let content_rect = rects.content;
+        let size = Vec2::new(
+            content_rect.width().max(0.0),
+            content_rect.height().max(0.0),
+        );
+        let assigned = Rect::from_min_max(content_rect.min, content_rect.min + size);
+        if slot {
+            self.content.arrange_in_slot(assigned);
+        } else {
+            self.content.arrange(assigned);
+        }
+        if self.content_rect != content_rect {
+            self.content_rect = content_rect;
+            self.dirty = true;
+        }
+        if self.fill_rect != rects.fill {
+            self.fill_rect = rects.fill;
+            self.dirty = true;
+        }
+        self.layout_dirty = false;
+    }
 }
 
 impl Widget for FrameContainer {
@@ -268,35 +297,32 @@ impl Widget for FrameContainer {
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
-        let new_bounds = Rect::from_min_max(
-            origin,
-            Vec2::new(origin.x + max_size.x, origin.y + max_size.y),
-        );
+        self.layout_rect(Rect::from_min_max(origin, origin + max_size), false);
+    }
 
-        if self.bounds.min != new_bounds.min || self.bounds.max != new_bounds.max {
-            self.bounds = new_bounds;
-            self.dirty = true;
-        }
+    fn layout_support(&self) -> LayoutSupport {
+        LayoutSupport::Slot
+    }
 
-        let rects = self.frame.layout_rects(new_bounds);
-        let content_rect = rects.content;
-        let size = Vec2::new(
-            (content_rect.width()).max(0.0),
-            (content_rect.height()).max(0.0),
-        );
-        self.content.arrange(Rect::from_min_max(
-            content_rect.min,
-            content_rect.min + size,
-        ));
-        if self.content_rect.min != content_rect.min || self.content_rect.max != content_rect.max {
-            self.content_rect = content_rect;
-            self.dirty = true;
+    fn measure_with(&self, input: MeasureInput) -> Vec2 {
+        if input.validate().is_err() {
+            return Vec2::ZERO;
         }
-        if self.fill_rect != rects.fill {
-            self.fill_rect = rects.fill;
-            self.dirty = true;
-        }
-        self.layout_dirty = false;
+        let margin = self.total_margin_size();
+        let constraints = input.constraints.deflate(margin * 0.5);
+        let child_input = MeasureInput {
+            constraints,
+            known_outer_size: [
+                input.known_outer_size[0].map(|width| (width - margin.x).max(0.0)),
+                input.known_outer_size[1].map(|height| (height - margin.y).max(0.0)),
+            ],
+        };
+        let content = self.content.measure_with(child_input);
+        input.constraints.constrain(content + margin)
+    }
+
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.layout_rect(rect, true);
     }
 
     fn bounds(&self) -> Rect {
@@ -463,6 +489,71 @@ mod tests {
     use super::*;
     use crate::widgets::{Label, Typography, TypographyEllipsis, WidgetInvalidation};
     use crate::{FontAtlas, NineSlice, NineSliceBrush, SdfBrush, SdfGlow, UiTextureAtlas};
+    use std::{cell::RefCell, rc::Rc};
+
+    struct MeasureProbe {
+        id: WidgetId,
+        inputs: Rc<RefCell<Vec<MeasureInput>>>,
+        bounds: Rect,
+    }
+
+    impl Widget for MeasureProbe {
+        fn id(&self) -> WidgetId {
+            self.id
+        }
+        fn preferred_size(&self) -> Vec2 {
+            Vec2::new(80.0, 24.0)
+        }
+        fn measure_with(&self, input: MeasureInput) -> Vec2 {
+            self.inputs.borrow_mut().push(input);
+            input.constraints.constrain(self.preferred_size())
+        }
+        fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+            self.bounds = Rect::from_min_max(origin, origin + max_size);
+        }
+        fn bounds(&self) -> Rect {
+            self.bounds
+        }
+        fn render(&self, _: &mut Renderer) {}
+        fn is_dirty(&self) -> bool {
+            false
+        }
+        fn mark_clean(&mut self) {}
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
+    #[test]
+    fn slot_measure_preserves_known_axes_through_host_frame_and_size_box() {
+        use crate::{ApplicationLayerHost, SizeBox};
+
+        let inputs = Rc::new(RefCell::new(Vec::new()));
+        let mut sized = SizeBox::new().with_child(MeasureProbe {
+            id: Uuid::new_v4(),
+            inputs: inputs.clone(),
+            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+        });
+        sized.set_padding(Vec2::splat(5.0));
+        let frame = FrameContainer::new(
+            Frame::none().with_inner_margin(Margin::same(10.0)),
+            Box::new(sized),
+        );
+        let host = ApplicationLayerHost::new(Box::new(frame));
+        let input = MeasureInput {
+            constraints: LayoutConstraints::new(Vec2::new(200.0, 0.0), Vec2::new(200.0, 400.0)),
+            known_outer_size: [Some(200.0), None],
+        };
+        assert_eq!(host.measure_with(input), Vec2::new(200.0, 54.0));
+        let inputs = inputs.borrow();
+        assert_eq!(inputs.len(), 1);
+        assert_eq!(inputs[0].known_outer_size, [Some(170.0), None]);
+        assert_eq!(inputs[0].constraints.max, Vec2::new(170.0, 370.0));
+        assert_eq!(inputs[0].constraints.min, Vec2::new(170.0, 0.0));
+    }
 
     #[test]
     fn paint_only_frame_changes_do_not_request_layout() {

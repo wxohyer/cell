@@ -36,6 +36,8 @@
 - Frame 默认保持 analytic SDF；复杂皮肤可选命名 atlas 资源驱动的 16 顶点 NineSlice Brush。
 - SDF NineSlice 是显式 opt-in 路径，atlas metadata、UI shader 和 CPU glTF 烘焙共享距离解码语义。
 
+Slot 尺寸、锚点与局部叠放接口见 [Slot 布局](docs/slot-layout.md)。
+
 ## 设计边界
 
 - 布局容器只负责测量和放置；背景、描边和阴影由 Frame 组合提供。

@@ -69,6 +69,7 @@ pub struct UiScene {
     active_widgets: HashSet<WidgetId>,
     dirty: bool,
     last_size: Option<Vec2>,
+    root_slot_layout: bool,
     last_pointer_position: Option<Vec2>,
     pointer_capture: Option<Vec<WidgetId>>,
     pointer_capture_button: PointerButton,
@@ -265,6 +266,7 @@ impl UiScene {
             active_widgets: HashSet::new(),
             dirty: true,
             last_size: None,
+            root_slot_layout: false,
             last_pointer_position: None,
             pointer_capture: None,
             pointer_capture_button: PointerButton::Primary,
@@ -277,6 +279,16 @@ impl UiScene {
         apply_theme_to_tree(scene.root.as_mut(), &theme);
         scene.rebuild_widget_index();
         scene
+    }
+
+    /// Opt in to allocating the viewport exactly to a Slot-capable root.
+    /// Existing scenes retain their root's legacy intrinsic arrangement.
+    pub fn set_root_slot_layout(&mut self, enabled: bool) {
+        if self.root_slot_layout != enabled {
+            self.root_slot_layout = enabled;
+            self.last_size = None;
+            self.dirty = true;
+        }
     }
 
     pub fn root(&self) -> &dyn Widget {
@@ -535,6 +547,22 @@ impl UiScene {
         )
     }
 
+    /// Delivers one already normalized semantic event to an embedded scene.
+    /// Pointer and window state still use the ordinary input transaction.
+    pub fn update_with_event(&mut self, size: Vec2, input: UiInput, event: UiEventKind) -> UiFrame {
+        let delta_seconds = input.delta_seconds;
+        self.update_transactions(
+            size,
+            vec![UiInputTransaction {
+                accessibility: None,
+                input,
+                focus: None,
+                semantic: Some(vec![event]),
+            }],
+            delta_seconds,
+        )
+    }
+
     pub(crate) fn update_transactions(
         &mut self,
         size: Vec2,
@@ -622,7 +650,7 @@ impl UiScene {
         if needs_layout {
             let font = self.font.clone();
             super::widget::with_font_measurement_context(&font, || {
-                self.root.arrange(Rect::from_min_max(Vec2::ZERO, size));
+                self.arrange_root(size);
             });
             let viewport = Rect::from_min_max(Vec2::ZERO, size);
             prepare_overlays(self.root.as_mut(), viewport, viewport);
@@ -1063,22 +1091,27 @@ impl UiScene {
                     } else {
                         frame.blocking_overlay_path.clone()
                     };
-                    let target = *path.last().expect("wheel path always contains the root");
-                    let event = UiEvent {
-                        kind: UiEventKind::Wheel(UiWheelEvent {
-                            position,
-                            delta: input.scroll_delta,
-                        }),
-                        target,
-                    };
-                    let stopped =
-                        dispatch_event_along_path(self.root_mut(), &path, &event, &mut frame);
-                    if !stopped {
-                        scroll_along_path(self.root_mut(), &path, input.scroll_delta);
+                    if let Some(&target) = path.last() {
+                        let event = UiEvent {
+                            kind: UiEventKind::Wheel(UiWheelEvent {
+                                position,
+                                delta: input.scroll_delta,
+                            }),
+                            target,
+                        };
+                        let stopped =
+                            dispatch_event_along_path(self.root_mut(), &path, &event, &mut frame);
+                        if !stopped {
+                            scroll_along_path(self.root_mut(), &path, input.scroll_delta);
+                        }
                     }
                 }
             }
 
+            // A pointer handler can enable a child and focus it atomically.
+            if frame.post_interaction_layout && frame.event_focus_request.is_some() {
+                self.rebuild_widget_index();
+            }
             self.dirty |= commit_event_focus_request(
                 self.root.as_mut(),
                 &self.widget_index,
@@ -1147,6 +1180,12 @@ impl UiScene {
                 );
             }
 
+            // Event handlers may enable an existing child or create a popup and
+            // request its focus in the same transaction. Validate its current state.
+            if frame.post_interaction_layout && frame.event_focus_request.is_some() {
+                self.rebuild_widget_index();
+            }
+
             self.dirty |= commit_event_focus_request(
                 self.root.as_mut(),
                 &self.widget_index,
@@ -1167,7 +1206,7 @@ impl UiScene {
             if frame.post_interaction_layout {
                 let font = self.font.clone();
                 super::widget::with_font_measurement_context(&font, || {
-                    self.root.arrange(Rect::from_min_max(Vec2::ZERO, size));
+                    self.arrange_root(size);
                 });
                 let viewport = Rect::from_min_max(Vec2::ZERO, size);
                 prepare_overlays(self.root.as_mut(), viewport, viewport);
@@ -1256,7 +1295,7 @@ impl UiScene {
         if frame.post_interaction_layout {
             let font = self.font.clone();
             super::widget::with_font_measurement_context(&font, || {
-                self.root.arrange(Rect::from_min_max(Vec2::ZERO, size));
+                self.arrange_root(size);
             });
             let viewport = Rect::from_min_max(Vec2::ZERO, size);
             prepare_overlays(self.root.as_mut(), viewport, viewport);
@@ -1624,3 +1663,26 @@ mod overlay_viewport_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod root_slot_compatibility {
+    use super::*;
+    #[test]
+    fn legacy_root_size_is_preserved_until_viewport_slot_is_requested() {
+        let button = crate::Button::new("Root");
+        let mut scene = UiScene::new(button);
+        let viewport = Vec2::new(800.0, 600.0);
+        scene.update(viewport, UiInput::default());
+        let intrinsic = scene.root().bounds();
+        assert!(intrinsic.width() < viewport.x && intrinsic.height() < viewport.y);
+        scene.set_root_slot_layout(true);
+        scene.update(viewport, UiInput::default());
+        assert_eq!(scene.root().bounds().size(), viewport);
+        scene.set_root_slot_layout(false);
+        scene.update(viewport, UiInput::default());
+        assert_eq!(scene.root().bounds(), intrinsic);
+    }
+}
+
+#[cfg(test)]
+mod focus_activation_tests;

@@ -139,8 +139,8 @@ pub use typography::{
     TypographyStyle, TypographyTone, TypographyVariant,
 };
 pub use widget::{
-    CheckedState, FocusPolicy, SemanticsNode, SemanticsRole, WidgetSemantics, WidgetState,
-    WidgetVisibility,
+    CheckedState, FocusPolicy, HitTestBehavior, SemanticsNode, SemanticsRole, WidgetSemantics,
+    WidgetState, WidgetVisibility,
 };
 pub use widget::{
     EventContext, EventState, LayoutConstraints, LayoutParticipation, PointerButton,

@@ -9,11 +9,15 @@ pub mod dock;
 pub mod grid;
 pub mod hbox;
 pub mod linear;
+pub mod linear_slot;
 pub(crate) mod metrics;
 pub mod panel;
+pub mod positioned;
 pub mod size_box;
+pub mod slot;
 pub mod uniform_grid;
 pub mod vbox;
+pub mod visibility;
 pub mod wrap_box;
 
 pub use canvas::{Canvas, CanvasTransform};
@@ -21,8 +25,15 @@ pub use container::ContainerStyle;
 pub use dock::{DockItem, DockPanel, DockPanelStyle, DockRegion, DockSize};
 pub use grid::{GridChildren, GridChildrenMut, GridPanel};
 pub use hbox::HBox;
+pub use linear_slot::{LinearDistribution, LinearSlot};
 pub use panel::{Panel, PanelStyle};
+pub use positioned::{AnchorPanel, OverlayPanel};
 pub use size_box::SizeBox;
+pub use slot::{
+    Align, AnchorAxis, AnchorSlot, Insets, ItemLayout, LayoutError, LayoutLength, LayoutSize,
+    LayoutSupport, MeasureInput, OverlaySlot, SizeLimits,
+};
 pub use uniform_grid::{UniformGridChildren, UniformGridChildrenMut, UniformGridPanel};
 pub use vbox::VBox;
+pub use visibility::Visibility;
 pub use wrap_box::WrapBox;

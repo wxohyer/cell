@@ -35,4 +35,4 @@ pub use ui_event::{
     UiKey, UiKeyEvent, UiTextEvent, UiWheelEvent,
 };
 pub use widget_id::WidgetId;
-pub use widget_trait::{LayoutConstraints, Widget, WidgetInvalidation, WidgetRef};
+pub use widget_trait::{HitTestBehavior, LayoutConstraints, Widget, WidgetInvalidation, WidgetRef};

@@ -5,6 +5,9 @@ use std::{collections::BTreeMap, fs, path::Path};
 use quick_xml::{Reader, XmlVersion, events::Event};
 use thiserror::Error;
 
+pub(super) const MAX_DOCUMENT_NODES: usize = 10_000;
+pub(super) const MAX_DOCUMENT_DEPTH: usize = 128;
+
 /// 声明式 UI 在读取、解析或构建阶段产生的错误。
 #[derive(Debug, Error)]
 pub enum DeclarativeError {
@@ -18,6 +21,8 @@ pub enum DeclarativeError {
     Build { tag: String, message: String },
     #[error("duplicate widget id '{0}'")]
     DuplicateId(String),
+    #[error("duplicate source element key {0:?}")]
+    DuplicateSourceKey(SourceElementKey),
     #[error("unknown widget type <{0}>")]
     UnknownWidget(String),
     #[error("widget descriptor <{0}> is already registered")]
@@ -26,9 +31,28 @@ pub enum DeclarativeError {
     InvalidWidgetDescriptor { tag: String, message: String },
 }
 
+/// Opaque element identity within a source document and its builds.
+///
+/// XML parsing assigns traversal-order keys; authoring adapters may assign their
+/// own values. A key is not an XML id or a persistent domain object identity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SourceElementKey(u64);
+
+impl SourceElementKey {
+    pub const fn new(value: u64) -> Self {
+        Self(value)
+    }
+
+    pub const fn value(self) -> u64 {
+        self.0
+    }
+}
+
 /// 与具体 Widget 实现无关的 XML 元素节点。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UiElement {
+    /// Build provenance, kept separate from author names and XML attributes.
+    pub source_key: Option<SourceElementKey>,
     pub tag: String,
     pub attributes: BTreeMap<String, String>,
     pub children: Vec<UiElement>,
@@ -64,13 +88,18 @@ impl UiDocument {
         reader.config_mut().trim_text(false);
         let mut stack = Vec::<UiElement>::new();
         let mut root = None;
+        let mut element_count = 0usize;
 
         loop {
             match reader.read_event() {
                 Ok(Event::Start(event)) => {
+                    check_parse_budget(element_count, stack.len())?;
+                    element_count += 1;
                     stack.push(parse_element(&reader, &event)?);
                 }
                 Ok(Event::Empty(event)) => {
+                    check_parse_budget(element_count, stack.len())?;
+                    element_count += 1;
                     let element = parse_element(&reader, &event)?;
                     append_element(&mut stack, &mut root, element)?;
                 }
@@ -113,13 +142,32 @@ impl UiDocument {
         if !stack.is_empty() {
             return Err(DeclarativeError::Xml("unclosed element".into()));
         }
-        root.map(|root| Self { root })
-            .ok_or_else(|| DeclarativeError::Xml("document has no root element".into()))
+        let mut root =
+            root.ok_or_else(|| DeclarativeError::Xml("document has no root element".into()))?;
+        let mut next_key = 0u64;
+        let mut pending = vec![&mut root];
+        while let Some(element) = pending.pop() {
+            element.source_key = Some(SourceElementKey::new(next_key));
+            next_key = next_key.checked_add(1).ok_or_else(|| {
+                DeclarativeError::Xml("source element key space exhausted".into())
+            })?;
+            pending.extend(element.children.iter_mut().rev());
+        }
+        Ok(Self { root })
     }
 
     pub fn load(path: impl AsRef<Path>) -> Result<Self, DeclarativeError> {
         Self::parse(&fs::read_to_string(path)?)
     }
+}
+
+fn check_parse_budget(count: usize, depth: usize) -> Result<(), DeclarativeError> {
+    if count >= MAX_DOCUMENT_NODES || depth > MAX_DOCUMENT_DEPTH {
+        return Err(DeclarativeError::Xml(
+            "document node/depth budget exceeded".into(),
+        ));
+    }
+    Ok(())
 }
 
 fn parse_element(
@@ -138,6 +186,7 @@ fn parse_element(
         attributes.insert(key, value);
     }
     Ok(UiElement {
+        source_key: None,
         tag,
         attributes,
         children: Vec::new(),

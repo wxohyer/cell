@@ -502,6 +502,15 @@ impl Typography {
     }
 
     fn compute_layout(&self, origin: Vec2, max_size: Vec2) -> TypographyLayout {
+        self.compute_layout_with_width(origin, max_size, false)
+    }
+
+    fn compute_layout_with_width(
+        &self,
+        origin: Vec2,
+        max_size: Vec2,
+        exact_width: bool,
+    ) -> TypographyLayout {
         const ACTION_GAP: f32 = 2.0;
 
         let padding = self.effective_padding();
@@ -579,7 +588,7 @@ impl Typography {
             &display_text,
             (wraps && text_width.is_finite()).then_some(text_width),
         );
-        let width = if self.variant.is_block() && finite_width {
+        let width = if (self.variant.is_block() || exact_width) && finite_width {
             max_size.x
         } else {
             (measured.x + padding.x * 2.0 + total_action_width).min(max_size.x)
@@ -621,6 +630,16 @@ impl Typography {
             ellipsized,
             action_bounds,
         }
+    }
+
+    fn apply_layout(&mut self, bounds: Rect, layout: TypographyLayout) {
+        self.bounds = bounds;
+        self.content_bounds = layout.content_bounds;
+        self.display_text = layout.display_text;
+        self.ellipsized = layout.ellipsized;
+        self.action_bounds = layout.action_bounds;
+        self.dirty = true;
+        self.layout_dirty = false;
     }
 
     fn action_at(&self, position: Vec2) -> Option<TypographyAction> {
@@ -771,13 +790,30 @@ impl Widget for Typography {
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
         let layout = self.compute_layout(origin, max_size);
-        self.bounds = Rect::from_min_max(origin, origin + layout.size);
-        self.content_bounds = layout.content_bounds;
-        self.display_text = layout.display_text;
-        self.ellipsized = layout.ellipsized;
-        self.action_bounds = layout.action_bounds;
-        self.dirty = true;
-        self.layout_dirty = false;
+        self.apply_layout(Rect::from_min_max(origin, origin + layout.size), layout);
+    }
+
+    fn layout_support(&self) -> crate::layout::LayoutSupport {
+        crate::layout::LayoutSupport::Slot
+    }
+
+    fn measure_with(&self, input: crate::layout::MeasureInput) -> Vec2 {
+        let available = Vec2::new(
+            input.known_outer_size[0].unwrap_or(input.constraints.max.x),
+            input.known_outer_size[1].unwrap_or(input.constraints.max.y),
+        );
+        let mut size = self
+            .compute_layout_with_width(Vec2::ZERO, available, input.known_outer_size[0].is_some())
+            .size;
+        size.x = input.known_outer_size[0].unwrap_or(size.x);
+        size.y = input.known_outer_size[1].unwrap_or(size.y);
+        input.constraints.constrain(size)
+    }
+
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        let layout = self.compute_layout_with_width(rect.min, rect.size(), true);
+        self.apply_layout(rect, layout);
+        self.caret_rect.set(None);
     }
 
     fn bounds(&self) -> Rect {
@@ -1281,6 +1317,57 @@ mod tests {
         UiScene, UiTextEvent,
     };
     use input::UiModifiers;
+
+    #[test]
+    fn slot_inline_typography_moves_actions_to_the_assigned_edge() {
+        let mut text = Typography::text("Copy me");
+        text.set_copyable(Some(TypographyCopyable::default()));
+        let preferred = text.preferred_size();
+        let origin = Vec2::new(10.0, 20.0);
+        text.layout(origin, Vec2::new(400.0, 120.0));
+        assert_eq!(
+            text.bounds(),
+            Rect::from_min_max(origin, origin + preferred)
+        );
+        let old_action = text.action_bounds[0].1;
+
+        let slot = Rect::from_min_max(origin, origin + Vec2::new(400.0, 120.0));
+        text.arrange_in_slot(slot);
+        assert_eq!(text.bounds(), slot);
+        let action = text.action_bounds[0].1;
+        assert!(action.min.x > old_action.min.x);
+        assert_eq!(action.max.x, slot.max.x - text.effective_padding().x - 4.0);
+        assert_eq!(
+            text.content_bounds.min.x,
+            origin.x + text.effective_padding().x
+        );
+        assert_eq!(text.preferred_size(), preferred);
+        assert_eq!(text.layout_support(), crate::layout::LayoutSupport::Slot);
+    }
+
+    #[test]
+    fn slot_paragraph_measurement_and_arrangement_use_the_same_wrapping_width() {
+        let mut text = Typography::paragraph(
+            "The paragraph must measure its automatic height using its final assigned width.",
+        );
+        let measure = |width| {
+            text.measure_with(crate::layout::MeasureInput {
+                constraints: LayoutConstraints::new(
+                    Vec2::new(width, 0.0),
+                    Vec2::new(width, f32::INFINITY),
+                ),
+                known_outer_size: [Some(width), None],
+            })
+        };
+        let narrow = measure(120.0);
+        let wide = measure(600.0);
+        assert!(narrow.y > wide.y);
+        let slot = Rect::from_min_max(Vec2::new(10.0, 15.0), Vec2::new(10.0, 15.0) + narrow);
+        text.arrange_in_slot(slot);
+        assert_eq!(text.bounds(), slot);
+        assert_eq!(text.content_bounds.width(), narrow.x);
+        assert!((text.content_bounds.height() - narrow.y).abs() < 0.001);
+    }
 
     fn pointer_event(id: WidgetId, kind: PointerEventKind, position: Vec2) -> UiEvent {
         UiEvent {

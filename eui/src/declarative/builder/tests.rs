@@ -101,7 +101,7 @@ fn label_accepts_css_font_family_fallback_stack() {
 fn registry_exposes_complete_deterministic_builtin_schema() {
     let registry = WidgetFactoryRegistry::new();
     let descriptors = registry.descriptors();
-    assert_eq!(descriptors.len(), 53);
+    assert_eq!(descriptors.len(), 56);
     assert!(descriptors.windows(2).all(|pair| pair[0].tag < pair[1].tag));
     assert!(descriptors.iter().all(|descriptor| descriptor.builtin));
     assert!(
@@ -1766,4 +1766,83 @@ fn registered_header_icons_reject_ambiguous_and_invalid_sources() {
             "unexpectedly accepted {source}"
         );
     }
+}
+
+#[test]
+fn slot_panels_build_css_percentage_and_anchor_geometry() {
+    let document = UiDocument::parse(
+        r#"<OverlayPanel padding="8">
+        <AnchorPanel id="tools" slot-width="100%" slot-height="100%">
+            <Button id="tool" class="anchored" text="Tool" slot-height="40px"
+                slot-x="point(1, -12px)" slot-pivot-x="1"/>
+        </AnchorPanel>
+    </OverlayPanel>"#,
+    )
+    .unwrap();
+    let styles = StyleSheet::parse(".anchored { slot-width: 50%; }").unwrap();
+    let mut output = document
+        .build(&styles, &WidgetFactoryRegistry::new())
+        .unwrap();
+    let id = output.id("tool").unwrap();
+    let mut root = output.take_root();
+    root.arrange_in_slot(math::Rect::from_min_max(
+        Vec2::ZERO,
+        Vec2::new(416.0, 216.0),
+    ));
+    let panel = root.as_any().downcast_ref::<crate::OverlayPanel>().unwrap();
+    let tools = panel
+        .children()
+        .next()
+        .unwrap()
+        .as_any()
+        .downcast_ref::<crate::AnchorPanel>()
+        .unwrap();
+    let tool = tools.children().find(|widget| widget.id() == id).unwrap();
+    assert_eq!(
+        tool.bounds(),
+        math::Rect::from_min_max(Vec2::new(196.0, 8.0), Vec2::new(396.0, 48.0))
+    );
+}
+
+#[test]
+fn slot_configuration_rejects_unsupported_parents_and_legacy_geometry_conflicts() {
+    for source in [
+        r#"<Button slot-width="100px"/>"#,
+        r#"<Panel><Button slot-width="100px"/></Panel>"#,
+        r#"<AnchorPanel><Button slot-align-x="center"/></AnchorPanel>"#,
+        r#"<OverlayPanel><Button slot-width="100px" width="80"/></OverlayPanel>"#,
+        r#"<OverlayPanel><Checkbox slot-width="100px"/></OverlayPanel>"#,
+    ] {
+        assert!(
+            UiDocument::parse(source)
+                .unwrap()
+                .build(&StyleSheet::default(), &WidgetFactoryRegistry::new())
+                .is_err(),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn linear_four_sided_padding_and_growth_share_the_content_basis() {
+    let mut output = build(
+        r#"<HBox padding="10 20 30 40" spacing="0">
+        <Button text="First" slot-grow="1" slot-height="24px"/>
+        <Button text="Second" slot-grow="1" slot-height="24px"/>
+    </HBox>"#,
+    );
+    let mut root = output.take_root();
+    root.arrange_in_slot(math::Rect::from_min_max(
+        Vec2::ZERO,
+        Vec2::new(260.0, 100.0),
+    ));
+    let row = root.as_any().downcast_ref::<HBox>().unwrap();
+    assert_eq!(
+        row.children()[0].bounds(),
+        math::Rect::from_min_max(Vec2::new(40.0, 10.0), Vec2::new(140.0, 34.0))
+    );
+    assert_eq!(
+        row.children()[1].bounds(),
+        math::Rect::from_min_max(Vec2::new(140.0, 10.0), Vec2::new(240.0, 34.0))
+    );
 }

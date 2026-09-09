@@ -125,6 +125,15 @@ impl Widget for ExternalImage {
         }
     }
 
+    fn layout_support(&self) -> crate::layout::LayoutSupport {
+        crate::layout::LayoutSupport::Slot
+    }
+
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.arrange(rect);
+        self.layout_dirty = false;
+    }
+
     fn bounds(&self) -> Rect {
         self.bounds
     }
@@ -188,6 +197,25 @@ mod tests {
         let mut renderer = Renderer::new(&mut font, None);
         widget.render(&mut renderer);
         renderer.into_mesh()
+    }
+
+    #[test]
+    fn slot_image_fills_the_slot_while_legacy_layout_keeps_desired_size() {
+        let source = ExternalImageId::new();
+        let mut image = ExternalImage::new(source);
+        let desired = Vec2::new(32.0, 16.0);
+        image.set_desired_size(Some(desired));
+        image.layout(Vec2::ZERO, Vec2::new(300.0, 200.0));
+        assert_eq!(image.bounds().size(), desired);
+        let slot = Rect::from_min_max(Vec2::new(12.0, 20.0), Vec2::new(312.0, 220.0));
+        image.arrange_in_slot(slot);
+        assert_eq!(image.bounds(), slot);
+        assert_eq!(image.preferred_size(), desired);
+        assert_eq!(image.image_id(), source);
+        let mesh = paint(&image);
+        assert_eq!(mesh.vertices[0].pos, slot.min);
+        assert_eq!(mesh.vertices[2].pos, slot.max);
+        assert_eq!(image.layout_support(), crate::layout::LayoutSupport::Slot);
     }
 
     #[test]

@@ -238,6 +238,62 @@ impl<'a> Renderer<'a> {
         self.clip_stack.pop();
     }
 
+    /// Paints source coordinates through a positive uniform zoom and translation:
+    /// `destination = source * scale + delta`. Clips and analytic shape dimensions
+    /// follow the transform; texture and glyph sampling coordinates stay intact.
+    /// Invalid parameters skip `paint`; unrepresentable output discards that pass.
+    pub fn render_scaled_translated_clipped(
+        &mut self,
+        viewport: Rect,
+        delta: Vec2,
+        scale: f32,
+        paint: impl FnOnce(&mut Self),
+    ) -> Result<(), crate::layout::LayoutError> {
+        let invalid = |reason| crate::layout::LayoutError::new("paint.transform", reason);
+        if !scale.is_finite()
+            || scale <= 0.0
+            || !finite_paint_point(delta)
+            || !finite_paint_point(viewport.min)
+            || !finite_paint_point(viewport.max)
+            || viewport.min.x > viewport.max.x
+            || viewport.min.y > viewport.max.y
+        {
+            return Err(invalid(
+                "requires positive finite scale and finite ordered viewport",
+            ));
+        }
+        let destination_clip = self
+            .current_clip()
+            .map(|current| intersect_rect(current, viewport))
+            .unwrap_or(viewport);
+        let source_clip = Rect::from_min_max(
+            (destination_clip.min - delta) / scale,
+            (destination_clip.max - delta) / scale,
+        );
+        if !finite_paint_point(source_clip.min) || !finite_paint_point(source_clip.max) {
+            return Err(invalid("inverse source clip is not representable"));
+        }
+        let checkpoint = self.builder.checkpoint();
+        let widget_capture = self.widget_capture.clone();
+        let clip_depth = self.clip_stack.len();
+        self.clip_stack.push(source_clip);
+        let capture = self.begin_capture();
+        paint(self);
+        self.clip_stack.truncate(clip_depth);
+        if let Err(reason) = self.builder.scale_translate_since(
+            capture.vertex_start,
+            capture.glyph_start,
+            delta,
+            scale,
+            Some(destination_clip),
+        ) {
+            self.builder.truncate(checkpoint);
+            self.widget_capture = widget_capture;
+            return Err(invalid(reason));
+        }
+        Ok(())
+    }
+
     pub fn mesh_is_reusable(&self, mesh: &UiMesh) -> bool {
         validate_mesh(
             mesh,
@@ -1081,6 +1137,10 @@ fn intersect_rect(a: Rect, b: Rect) -> Rect {
     Rect::from_min_max(min, max)
 }
 
+fn finite_paint_point(value: Vec2) -> bool {
+    value.x.is_finite() && value.y.is_finite()
+}
+
 fn clip_bounds(clip: Option<Rect>) -> (Vec2, Vec2) {
     match clip {
         Some(rect) => (rect.min, rect.max),
@@ -1099,6 +1159,84 @@ mod tests {
     use crate::font::FontAtlas;
     use crate::frame::Shadow;
     use math::{Color32, Rect, Vec2};
+
+    #[test]
+    fn scaled_paint_uses_inverse_clip_and_restores_ancestor_clip() {
+        let mut font = FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        let ancestor = Rect::from_min_max(Vec2::new(25.0, 30.0), Vec2::new(100.0, 110.0));
+        renderer.push_clip(ancestor);
+        let viewport = Rect::from_min_max(Vec2::new(10.0, 20.0), Vec2::new(90.0, 100.0));
+        let delta = Vec2::new(5.0, 10.0);
+        renderer
+            .render_scaled_translated_clipped(viewport, delta, 2.0, |renderer| {
+                assert_eq!(
+                    renderer.clip_rect(),
+                    Some(Rect::from_min_max(
+                        Vec2::new(10.0, 10.0),
+                        Vec2::new(42.5, 45.0)
+                    ))
+                );
+                renderer.push_clip(Rect::from_min_max(
+                    Vec2::new(15.0, 15.0),
+                    Vec2::new(60.0, 60.0),
+                ));
+                renderer.draw_image_quad(
+                    Rect::from_min_max(Vec2::new(20.0, 20.0), Vec2::new(30.0, 30.0)),
+                    Vec2::ZERO,
+                    Vec2::splat(1.0),
+                    Color32::white(),
+                );
+                renderer.pop_clip();
+            })
+            .unwrap();
+        assert_eq!(renderer.clip_rect(), Some(ancestor));
+        let mesh = renderer.into_mesh();
+        assert_eq!(mesh.vertices[0].pos, Vec2::new(45.0, 50.0));
+        assert!(
+            mesh.vertices.iter().all(
+                |v| v.clip_min == Vec2::new(35.0, 40.0) && v.clip_max == Vec2::new(90.0, 100.0)
+            )
+        );
+        assert_eq!(mesh.vertices[0].uv, Vec2::ZERO);
+    }
+
+    #[test]
+    fn invalid_scaled_paint_skips_callback_and_overflow_rolls_back_output() {
+        let mut font = FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        let viewport = Rect::from_min_max(Vec2::ZERO, Vec2::splat(100.0));
+        renderer.draw_image_quad(viewport, Vec2::ZERO, Vec2::splat(1.0), Color32::white());
+        let before = renderer.builder.vertex_count();
+        for scale in [0.0, -1.0, f32::INFINITY, f32::NAN] {
+            assert!(
+                renderer
+                    .render_scaled_translated_clipped(viewport, Vec2::ZERO, scale, |_| panic!(
+                        "invalid transform must not paint"
+                    ))
+                    .is_err()
+            );
+            assert_eq!(renderer.builder.vertex_count(), before);
+            assert_eq!(renderer.clip_rect(), None);
+        }
+        assert!(
+            renderer
+                .render_scaled_translated_clipped(viewport, Vec2::ZERO, 2.0, |renderer| {
+                    renderer.draw_image_quad(
+                        Rect::from_min_max(Vec2::ZERO, Vec2::splat(f32::MAX)),
+                        Vec2::ZERO,
+                        Vec2::splat(1.0),
+                        Color32::white(),
+                    );
+                })
+                .is_err()
+        );
+        assert_eq!(renderer.builder.vertex_count(), before);
+        assert_eq!(renderer.clip_rect(), None);
+        let mesh = renderer.into_mesh();
+        assert_eq!(mesh.indices.len(), 6);
+        assert_eq!(mesh.draw_ranges[0].count, 6);
+    }
 
     #[test]
     fn external_images_use_the_current_clip_and_stay_between_surrounding_paint_operations() {

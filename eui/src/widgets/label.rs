@@ -84,6 +84,15 @@ impl Label {
             self.layout_dirty = true;
         }
     }
+
+    fn set_layout_rect(&mut self, rect: Rect) {
+        if self.bounds != rect {
+            self.bounds = rect;
+            self.dirty = true;
+            self.layout_dirty = true;
+        }
+        self.update_text_origin();
+    }
 }
 
 impl Widget for Label {
@@ -134,14 +143,16 @@ impl Widget for Label {
             self.preferred_size().x.min(max_size.x),
             self.preferred_size().y.min(max_size.y),
         );
-        let new_bounds =
-            Rect::from_min_max(origin, Vec2::new(origin.x + size.x, origin.y + size.y));
-        if self.bounds.min != new_bounds.min || self.bounds.max != new_bounds.max {
-            self.bounds = new_bounds;
-            self.dirty = true;
-            self.layout_dirty = true;
-        }
-        self.update_text_origin();
+        self.set_layout_rect(Rect::from_min_max(origin, origin + size));
+    }
+
+    fn layout_support(&self) -> crate::layout::LayoutSupport {
+        crate::layout::LayoutSupport::Slot
+    }
+
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.set_layout_rect(rect);
+        self.layout_dirty = false;
     }
 
     fn bounds(&self) -> Rect {
@@ -290,6 +301,30 @@ impl Label {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slot_label_keeps_padding_and_honors_external_size_without_changing_legacy_layout() {
+        let mut label = Label::new("Label");
+        label.style_mut().padding = Vec2::new(7.0, 9.0);
+        let style = label.style.clone();
+        let origin = Vec2::new(20.0, 30.0);
+        let preferred = label.preferred_size();
+        label.layout(origin, preferred + Vec2::splat(100.0));
+        assert_eq!(
+            label.bounds(),
+            Rect::from_min_max(origin, origin + preferred)
+        );
+
+        let slot = Rect::from_min_max(origin, origin + preferred + Vec2::splat(100.0));
+        label.arrange_in_slot(slot);
+        assert_eq!(label.bounds(), slot);
+        assert_eq!(label.text_origin, origin + style.padding);
+        assert_eq!(label.style, style);
+        assert_eq!(label.layout_support(), crate::layout::LayoutSupport::Slot);
+        label.mark_clean();
+        label.arrange_in_slot(slot);
+        assert_eq!(label.invalidation(), crate::WidgetInvalidation::Clean);
+    }
 
     #[test]
     fn managed_label_tracks_theme_while_explicit_style_is_preserved() {

@@ -3,7 +3,11 @@
 use math::{Rect, Vec2};
 
 use crate::{
-    layout::linear::{LinearPanel, Orientation},
+    layout::{
+        linear::{LinearPanel, Orientation},
+        linear_slot::{LinearDistribution, LinearSlot},
+        slot::{LayoutError, LayoutSupport, MeasureInput},
+    },
     renderer::Renderer,
     widgets::widget::{LayoutConstraints, Widget, WidgetId, WidgetRef},
 };
@@ -26,6 +30,39 @@ impl VBox {
 
     pub fn add_child(&mut self, widget: WidgetRef) -> WidgetId {
         self.inner.add_child(widget)
+    }
+
+    /// Adds a child with validated parent-owned flow policy.
+    pub fn add_child_with_slot(
+        &mut self,
+        widget: WidgetRef,
+        slot: LinearSlot,
+    ) -> Result<WidgetId, LayoutError> {
+        self.inner.add_child_with_slot(widget, slot)
+    }
+
+    pub fn set_slot(&mut self, id: WidgetId, slot: LinearSlot) -> Result<bool, LayoutError> {
+        self.inner.set_slot(id, slot)
+    }
+
+    pub fn slot(&self, id: WidgetId) -> Option<&LinearSlot> {
+        self.inner.slot(id)
+    }
+
+    pub fn set_distribution(&mut self, distribution: LinearDistribution) {
+        self.inner.set_distribution(distribution);
+    }
+
+    pub fn distribution(&self) -> LinearDistribution {
+        self.inner.distribution()
+    }
+
+    pub fn arrange_checked(&mut self, rect: Rect) -> Result<(), LayoutError> {
+        self.inner.arrange_checked(rect)
+    }
+
+    pub fn last_layout_error(&self) -> Option<&LayoutError> {
+        self.inner.last_layout_error()
     }
 
     pub fn children(&self) -> &[WidgetRef] {
@@ -56,8 +93,28 @@ impl VBox {
         self.inner.set_padding(padding);
     }
 
+    /// Explicit four-sided padding activates the Slot layout path.
+    pub fn set_padding_insets(&mut self, padding: crate::Insets) -> Result<(), crate::LayoutError> {
+        self.inner.set_padding_insets(padding)
+    }
+
+    pub fn padding_insets(&self) -> crate::Insets {
+        self.inner.padding_insets()
+    }
+
     pub fn spacing(&self) -> f32 {
         self.inner.spacing()
+    }
+
+    pub fn set_gap(&mut self, gap: f32) -> Result<(), crate::LayoutError> {
+        if !gap.is_finite() || gap < 0.0 {
+            return Err(crate::LayoutError::new(
+                "gap",
+                "must be finite and nonnegative",
+            ));
+        }
+        self.inner.set_spacing(gap);
+        Ok(())
     }
 
     pub fn set_spacing(&mut self, spacing: f32) {
@@ -86,6 +143,18 @@ impl Widget for VBox {
 
     fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
         self.inner.measure(constraints)
+    }
+
+    fn measure_with(&self, input: MeasureInput) -> Vec2 {
+        self.inner.measure_with(input)
+    }
+
+    fn layout_support(&self) -> LayoutSupport {
+        LayoutSupport::Slot
+    }
+
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.inner.arrange_in_slot(rect);
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {

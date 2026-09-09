@@ -4,6 +4,7 @@ use crate::{ImageStyle, MenuStyle, TextInputStyle};
 
 fn element(tag: &str) -> UiElement {
     UiElement {
+        source_key: None,
         tag: tag.into(),
         attributes: BTreeMap::new(),
         children: Vec::new(),
@@ -1536,7 +1537,11 @@ pub(super) fn apply_dock_style(
     style: &ResolvedStyle,
     target: &mut crate::DockPanelStyle,
 ) -> Result<(), DeclarativeError> {
-    if let Some(value) = vector(element, style, "padding")? {
+    // Four-sided padding is owned by DockPanel's validated Insets override.
+    // Keep the legacy one/two-value style path for symmetric padding.
+    if !property(element, style, "padding").is_some_and(|raw| raw.split_whitespace().count() == 4)
+        && let Some(value) = vector(element, style, "padding")?
+    {
         target.padding = value;
     }
     if let Some(value) = color(element, style, "background")? {

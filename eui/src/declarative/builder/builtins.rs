@@ -1,6 +1,83 @@
 use super::*;
 
 impl Builder<'_> {
+    pub(super) fn build_visibility(
+        &mut self,
+        element: &UiElement,
+        _style: &ResolvedStyle,
+    ) -> Result<crate::Visibility, DeclarativeError> {
+        let state = match element.attribute("state").unwrap_or("visible") {
+            "visible" => crate::WidgetVisibility::Visible,
+            "hidden" => crate::WidgetVisibility::Hidden,
+            "collapsed" => crate::WidgetVisibility::Collapsed,
+            _ => {
+                return Err(build_error(
+                    element,
+                    "state must be visible, hidden or collapsed",
+                ));
+            }
+        };
+        let mut visibility = crate::Visibility::new(state);
+        visibility.set_child(self.build_element(only_child(element)?)?);
+        Ok(visibility)
+    }
+
+    pub(super) fn build_anchor_panel(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<crate::AnchorPanel, DeclarativeError> {
+        let mut panel = crate::AnchorPanel::new();
+        if let Some(value) = property(element, style, "padding") {
+            panel
+                .set_padding(layout_slots::parse_insets(element, "padding", value)?)
+                .map_err(|error| build_error(element, error.to_string()))?;
+        }
+        for source_child in &element.children {
+            let child = self.resolve_layout_attributes(source_child)?;
+            let slot = layout_slots::parse_anchor_slot(&child)?;
+            let widget = self.build_element(source_child)?;
+            self.register_slot_style(
+                source_child,
+                panel.id(),
+                widget.as_ref(),
+                SlotParentKind::Anchor,
+            )?;
+            panel
+                .add_child(widget, slot)
+                .map_err(|error| build_error(&child, error.to_string()))?;
+        }
+        Ok(panel)
+    }
+
+    pub(super) fn build_overlay_panel(
+        &mut self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<crate::OverlayPanel, DeclarativeError> {
+        let mut panel = crate::OverlayPanel::new();
+        if let Some(value) = property(element, style, "padding") {
+            panel
+                .set_padding(layout_slots::parse_insets(element, "padding", value)?)
+                .map_err(|error| build_error(element, error.to_string()))?;
+        }
+        for source_child in &element.children {
+            let child = self.resolve_layout_attributes(source_child)?;
+            let slot = layout_slots::parse_overlay_slot(&child)?;
+            let widget = self.build_element(source_child)?;
+            self.register_slot_style(
+                source_child,
+                panel.id(),
+                widget.as_ref(),
+                SlotParentKind::Overlay,
+            )?;
+            panel
+                .add_child(widget, slot)
+                .map_err(|error| build_error(&child, error.to_string()))?;
+        }
+        Ok(panel)
+    }
+
     pub(super) fn build_application_layer_host(
         &mut self,
         element: &UiElement,
@@ -129,30 +206,79 @@ impl Builder<'_> {
             styles::apply_dock_style(element, style, dock.style_mut())?;
         }
 
+        if let Some(padding) = layout_slots::container_padding(element, style)?
+            && property(element, style, "padding")
+                .is_some_and(|raw| raw.split_whitespace().count() == 4)
+        {
+            dock.set_padding(padding)
+                .map_err(|error| build_error(element, error.to_string()))?;
+        }
         for region in &element.children {
-            let child = only_child(region)?;
-            let widget = self.build_element(child)?;
-            match region.tag.as_str() {
-                "Top" => {
-                    dock.set_top(build_dock_item(region, widget)?);
-                }
-                "Bottom" => {
-                    dock.set_bottom(build_dock_item(region, widget)?);
-                }
-                "Left" => {
-                    dock.set_left(build_dock_item(region, widget)?);
-                }
-                "Right" => {
-                    dock.set_right(build_dock_item(region, widget)?);
-                }
-                "Center" => {
-                    dock.set_center_widget(widget);
-                }
+            let resolved_region = self.resolve_layout_attributes(region)?;
+            if resolved_region
+                .attributes
+                .keys()
+                .any(|field| field.starts_with("slot-"))
+            {
+                return Err(build_error(
+                    region,
+                    "Slot fields belong to the region's child widget, not the structural Dock region",
+                ));
+            }
+            let dock_region = match region.tag.as_str() {
+                "Top" => crate::DockRegion::Top,
+                "Bottom" => crate::DockRegion::Bottom,
+                "Left" => crate::DockRegion::Left,
+                "Right" => crate::DockRegion::Right,
+                "Center" => crate::DockRegion::Center,
                 tag => {
                     return Err(build_error(
                         element,
                         format!("DockPanel child must be Top/Bottom/Left/Right/Center, got {tag}"),
                     ));
+                }
+            };
+            let child = only_child(region)?;
+            let resolved = self.resolve_layout_attributes(child)?;
+            let widget = self.build_element(child)?;
+            let slot = if resolved
+                .attributes
+                .keys()
+                .any(|field| field.starts_with("slot-"))
+            {
+                self.register_slot_style(child, dock.id(), widget.as_ref(), SlotParentKind::Dock)?;
+                Some(layout_slots::parse_overlay_slot(&resolved)?)
+            } else {
+                None
+            };
+            if dock_region == crate::DockRegion::Center {
+                if let Some(slot) = slot {
+                    dock.set_center_widget_with_slot(widget, slot)
+                        .map_err(|error| build_error(child, error.to_string()))?;
+                } else {
+                    dock.set_center_widget(widget);
+                }
+            } else {
+                let item = build_dock_item(region, widget)?;
+                if let Some(slot) = slot {
+                    dock.set_item_with_slot(dock_region, item, slot)
+                        .map_err(|error| build_error(child, error.to_string()))?;
+                } else {
+                    match dock_region {
+                        crate::DockRegion::Top => {
+                            dock.set_top(item);
+                        }
+                        crate::DockRegion::Bottom => {
+                            dock.set_bottom(item);
+                        }
+                        crate::DockRegion::Left => {
+                            dock.set_left(item);
+                        }
+                        crate::DockRegion::Right => {
+                            dock.set_right(item);
+                        }
+                        crate::DockRegion::Center => unreachable!(),
+                    }
                 }
             }
         }
@@ -165,10 +291,66 @@ impl Builder<'_> {
         style: &ResolvedStyle,
     ) -> Result<VBox, DeclarativeError> {
         let mut box_layout = VBox::new();
-        box_layout.set_padding(vector(element, style, "padding")?.unwrap_or(Vec2::splat(12.0)));
-        box_layout.set_spacing(number(element, style, "spacing")?.unwrap_or(8.0));
-        for child in &element.children {
-            box_layout.add_child(self.build_element(child)?);
+        if let Some(value) = property(element, style, "padding")
+            && value.split_whitespace().count() == 4
+        {
+            box_layout
+                .set_padding_insets(layout_slots::parse_insets(element, "padding", value)?)
+                .map_err(|error| build_error(element, error.to_string()))?;
+        } else {
+            box_layout.set_padding(vector(element, style, "padding")?.unwrap_or(Vec2::splat(12.0)));
+        }
+        if property(element, style, "gap").is_some()
+            && property(element, style, "spacing").is_some()
+        {
+            return Err(build_error(
+                element,
+                "gap and spacing cannot both be specified",
+            ));
+        }
+        if let Some(gap) = number(element, style, "gap")? {
+            box_layout
+                .set_gap(gap)
+                .map_err(|error| build_error(element, error.to_string()))?;
+        } else {
+            box_layout.set_spacing(number(element, style, "spacing")?.unwrap_or(8.0));
+        }
+        if let Some(value) = property(element, style, "distribution") {
+            let distribution = match value {
+                "start" => crate::LinearDistribution::Start,
+                "center" => crate::LinearDistribution::Center,
+                "end" => crate::LinearDistribution::End,
+                "space-between" => crate::LinearDistribution::SpaceBetween,
+                _ => {
+                    return Err(build_error(
+                        element,
+                        "distribution must be start, center, end or space-between",
+                    ));
+                }
+            };
+            box_layout.set_distribution(distribution);
+        }
+        for source_child in &element.children {
+            let child = self.resolve_layout_attributes(source_child)?;
+            let widget = self.build_element(source_child)?;
+            if child
+                .attributes
+                .keys()
+                .any(|name| name.starts_with("slot-"))
+            {
+                let slot = layout_slots::parse_linear_slot(&child)?;
+                self.register_slot_style(
+                    source_child,
+                    box_layout.id(),
+                    widget.as_ref(),
+                    SlotParentKind::VerticalLinear,
+                )?;
+                box_layout
+                    .add_child_with_slot(widget, slot)
+                    .map_err(|error| build_error(&child, error.to_string()))?;
+            } else {
+                box_layout.add_child(widget);
+            }
         }
         Ok(box_layout)
     }
@@ -179,10 +361,66 @@ impl Builder<'_> {
         style: &ResolvedStyle,
     ) -> Result<HBox, DeclarativeError> {
         let mut box_layout = HBox::new();
-        box_layout.set_padding(vector(element, style, "padding")?.unwrap_or(Vec2::splat(12.0)));
-        box_layout.set_spacing(number(element, style, "spacing")?.unwrap_or(8.0));
-        for child in &element.children {
-            box_layout.add_child(self.build_element(child)?);
+        if let Some(value) = property(element, style, "padding")
+            && value.split_whitespace().count() == 4
+        {
+            box_layout
+                .set_padding_insets(layout_slots::parse_insets(element, "padding", value)?)
+                .map_err(|error| build_error(element, error.to_string()))?;
+        } else {
+            box_layout.set_padding(vector(element, style, "padding")?.unwrap_or(Vec2::splat(12.0)));
+        }
+        if property(element, style, "gap").is_some()
+            && property(element, style, "spacing").is_some()
+        {
+            return Err(build_error(
+                element,
+                "gap and spacing cannot both be specified",
+            ));
+        }
+        if let Some(gap) = number(element, style, "gap")? {
+            box_layout
+                .set_gap(gap)
+                .map_err(|error| build_error(element, error.to_string()))?;
+        } else {
+            box_layout.set_spacing(number(element, style, "spacing")?.unwrap_or(8.0));
+        }
+        if let Some(value) = property(element, style, "distribution") {
+            let distribution = match value {
+                "start" => crate::LinearDistribution::Start,
+                "center" => crate::LinearDistribution::Center,
+                "end" => crate::LinearDistribution::End,
+                "space-between" => crate::LinearDistribution::SpaceBetween,
+                _ => {
+                    return Err(build_error(
+                        element,
+                        "distribution must be start, center, end or space-between",
+                    ));
+                }
+            };
+            box_layout.set_distribution(distribution);
+        }
+        for source_child in &element.children {
+            let child = self.resolve_layout_attributes(source_child)?;
+            let widget = self.build_element(source_child)?;
+            if child
+                .attributes
+                .keys()
+                .any(|name| name.starts_with("slot-"))
+            {
+                let slot = layout_slots::parse_linear_slot(&child)?;
+                self.register_slot_style(
+                    source_child,
+                    box_layout.id(),
+                    widget.as_ref(),
+                    SlotParentKind::HorizontalLinear,
+                )?;
+                box_layout
+                    .add_child_with_slot(widget, slot)
+                    .map_err(|error| build_error(&child, error.to_string()))?;
+            } else {
+                box_layout.add_child(widget);
+            }
         }
         Ok(box_layout)
     }
@@ -193,11 +431,39 @@ impl Builder<'_> {
         style: &ResolvedStyle,
     ) -> Result<WrapBox, DeclarativeError> {
         let mut wrap = WrapBox::new();
-        wrap.set_padding(vector(element, style, "padding")?.unwrap_or(Vec2::splat(12.0)));
-        let spacing = vector(element, style, "spacing")?.unwrap_or(Vec2::splat(8.0));
-        wrap.set_spacing(spacing);
+        if let Some(padding) = layout_slots::container_padding(element, style)?
+            && property(element, style, "padding")
+                .is_some_and(|raw| raw.split_whitespace().count() == 4)
+        {
+            wrap.set_padding_insets(padding)
+                .map_err(|error| build_error(element, error.to_string()))?;
+        } else {
+            wrap.set_padding(vector(element, style, "padding")?.unwrap_or(Vec2::splat(12.0)));
+        }
+        if let Some(gap) = layout_slots::container_gap(element, style)? {
+            wrap.set_gap(gap)
+                .map_err(|error| build_error(element, error.to_string()))?;
+        } else {
+            wrap.set_spacing(
+                layout_slots::nonnegative_vector(element, style, "spacing")?
+                    .unwrap_or(Vec2::splat(8.0)),
+            );
+        }
         for child in &element.children {
-            wrap.add_child(self.build_element(child)?);
+            let resolved = self.resolve_layout_attributes(child)?;
+            let widget = self.build_element(child)?;
+            if resolved
+                .attributes
+                .keys()
+                .any(|field| field.starts_with("slot-"))
+            {
+                let slot = layout_slots::parse_item_slot(&resolved)?;
+                self.register_slot_style(child, wrap.id(), widget.as_ref(), SlotParentKind::Wrap)?;
+                wrap.add_child_with_slot(widget, slot)
+                    .map_err(|error| build_error(child, error.to_string()))?;
+            } else {
+                wrap.add_child(widget);
+            }
         }
         Ok(wrap)
     }
@@ -208,12 +474,45 @@ impl Builder<'_> {
         style: &ResolvedStyle,
     ) -> Result<GridPanel, DeclarativeError> {
         let mut grid = GridPanel::new();
-        grid.set_padding(vector(element, style, "padding")?.unwrap_or(Vec2::splat(12.0)));
-        grid.set_spacing(vector(element, style, "spacing")?.unwrap_or(Vec2::splat(12.0)));
+        if let Some(padding) = layout_slots::container_padding(element, style)?
+            && property(element, style, "padding")
+                .is_some_and(|raw| raw.split_whitespace().count() == 4)
+        {
+            grid.set_padding_insets(padding)
+                .map_err(|error| build_error(element, error.to_string()))?;
+        } else {
+            grid.set_padding(vector(element, style, "padding")?.unwrap_or(Vec2::splat(12.0)));
+        }
+        let gap = layout_slots::container_gap(element, style)?;
+        grid.set_spacing(
+            gap.or(layout_slots::nonnegative_vector(element, style, "spacing")?)
+                .unwrap_or(Vec2::splat(12.0)),
+        );
+        grid.set_cell_size(layout_slots::nonnegative_vector(
+            element,
+            style,
+            "cell-size",
+        )?)
+        .map_err(|error| build_error(element, error.to_string()))?;
         for child in &element.children {
+            layout_slots::validate_grid_indices(child)?;
             let row = usize_attribute(child, "row")?.unwrap_or(0);
             let column = usize_attribute(child, "column")?.unwrap_or(0);
-            grid.add_child_box(self.build_element(child)?, row, column);
+            let resolved = self.resolve_layout_attributes(child)?;
+            let widget = self.build_element(child)?;
+            if resolved
+                .attributes
+                .keys()
+                .any(|field| field.starts_with("slot-"))
+            {
+                let slot = layout_slots::parse_overlay_slot(&resolved)?;
+                layout_slots::validate_grid_slot_basis(&resolved, &slot, grid.cell_size())?;
+                self.register_slot_style(child, grid.id(), widget.as_ref(), SlotParentKind::Grid)?;
+                grid.add_child_box_with_slot(widget, row, column, slot)
+                    .map_err(|error| build_error(child, error.to_string()))?;
+            } else {
+                grid.add_child_box(widget, row, column);
+            }
         }
         Ok(grid)
     }
@@ -224,13 +523,46 @@ impl Builder<'_> {
         style: &ResolvedStyle,
     ) -> Result<UniformGridPanel, DeclarativeError> {
         let mut grid = UniformGridPanel::new();
-        grid.set_padding(vector(element, style, "padding")?.unwrap_or(Vec2::splat(12.0)));
-        grid.set_spacing(vector(element, style, "spacing")?.unwrap_or(Vec2::splat(12.0)));
-        let columns = usize_attribute(element, "columns")?.unwrap_or(1).max(1);
+        if let Some(padding) = layout_slots::container_padding(element, style)?
+            && property(element, style, "padding")
+                .is_some_and(|raw| raw.split_whitespace().count() == 4)
+        {
+            grid.set_padding_insets(padding)
+                .map_err(|error| build_error(element, error.to_string()))?;
+        } else {
+            grid.set_padding(vector(element, style, "padding")?.unwrap_or(Vec2::splat(12.0)));
+        }
+        let gap = layout_slots::container_gap(element, style)?;
+        grid.set_spacing(
+            gap.or(layout_slots::nonnegative_vector(element, style, "spacing")?)
+                .unwrap_or(Vec2::splat(12.0)),
+        );
+        grid.set_cell_size(layout_slots::nonnegative_vector(
+            element,
+            style,
+            "cell-size",
+        )?)
+        .map_err(|error| build_error(element, error.to_string()))?;
+        let columns = layout_slots::uniform_columns(element)?;
         for (index, child) in element.children.iter().enumerate() {
+            layout_slots::validate_grid_indices(child)?;
             let row = usize_attribute(child, "row")?.unwrap_or(index / columns);
             let column = usize_attribute(child, "column")?.unwrap_or(index % columns);
-            grid.add_child_box(self.build_element(child)?, row, column);
+            let resolved = self.resolve_layout_attributes(child)?;
+            let widget = self.build_element(child)?;
+            if resolved
+                .attributes
+                .keys()
+                .any(|field| field.starts_with("slot-"))
+            {
+                let slot = layout_slots::parse_overlay_slot(&resolved)?;
+                layout_slots::validate_grid_slot_basis(&resolved, &slot, grid.cell_size())?;
+                self.register_slot_style(child, grid.id(), widget.as_ref(), SlotParentKind::Grid)?;
+                grid.add_child_box_with_slot(widget, row, column, slot)
+                    .map_err(|error| build_error(child, error.to_string()))?;
+            } else {
+                grid.add_child_box(widget, row, column);
+            }
         }
         Ok(grid)
     }

@@ -3,6 +3,7 @@
 use math::{Rect, Vec2};
 use uuid::Uuid;
 
+use crate::layout::{LayoutSupport, MeasureInput};
 use crate::renderer::Renderer;
 use crate::widgets::widget::{
     EventContext, LayoutConstraints, PointerEvent, PointerEventKind, UiEvent, UiEventKind,
@@ -74,6 +75,7 @@ pub struct Canvas {
     padding: Vec2,
     dirty: bool,
     in_layout: bool,
+    slot_layout: bool,
     panning: bool,
     last_pointer_position: Vec2,
 }
@@ -102,6 +104,7 @@ impl Canvas {
             padding: Vec2::splat(12.0),
             dirty: true,
             in_layout: false,
+            slot_layout: false,
             panning: false,
             last_pointer_position: Vec2::ZERO,
         }
@@ -312,9 +315,120 @@ impl Canvas {
         }
         let size = self.bounds.size();
         if size.x > 0.0 && size.y > 0.0 {
-            let origin = self.bounds.min;
-            self.layout(origin, size);
+            if self.slot_layout {
+                self.arrange_in_slot(self.bounds);
+            } else {
+                self.layout(self.bounds.min, size);
+            }
         }
+    }
+
+    fn content_measure_input(&self) -> MeasureInput {
+        // The virtual document has its own coordinate space. A definite viewport
+        // does not turn an unconstrained virtual content axis into a percentage basis.
+        self.explicit_content_size.map_or_else(
+            || MeasureInput::loose(Vec2::splat(f32::INFINITY)),
+            MeasureInput::tight,
+        )
+    }
+
+    fn layout_rect(&mut self, new_bounds: Rect, slot: bool) {
+        self.slot_layout = slot;
+        self.in_layout = true;
+
+        if self.bounds.min != new_bounds.min || self.bounds.max != new_bounds.max {
+            self.bounds = new_bounds;
+            self.dirty = true;
+        }
+
+        let viewport_min = Vec2::new(
+            self.bounds.min.x + self.padding.x,
+            self.bounds.min.y + self.padding.y,
+        );
+        let viewport_max = Vec2::new(
+            self.bounds.max.x - self.padding.x,
+            self.bounds.max.y - self.padding.y,
+        );
+        let viewport_width = (viewport_max.x - viewport_min.x).max(0.0);
+        let viewport_height = (viewport_max.y - viewport_min.y).max(0.0);
+        let viewport = Rect::from_min_max(
+            viewport_min,
+            Vec2::new(
+                viewport_min.x + viewport_width,
+                viewport_min.y + viewport_height,
+            ),
+        );
+        if self.viewport.min != viewport.min || self.viewport.max != viewport.max {
+            self.viewport = viewport;
+            self.dirty = true;
+        }
+
+        let child_preferred = self
+            .content
+            .as_ref()
+            .map(|child| {
+                if slot {
+                    child.measure_with(self.content_measure_input())
+                } else {
+                    child.measure(LayoutConstraints::loose(Vec2::splat(f32::INFINITY)))
+                }
+            })
+            .unwrap_or(Vec2::ZERO);
+        let normalized_preferred =
+            Vec2::new(child_preferred.x.max(0.0), child_preferred.y.max(0.0));
+        if (self.auto_content_size - normalized_preferred).length_squared() > f32::EPSILON {
+            self.auto_content_size = normalized_preferred;
+            self.dirty = true;
+        }
+
+        self.clamp_view_origin_in_place();
+
+        let effective_content = self.effective_content_size();
+        let zoom = self.current_zoom();
+        let scaled_size = effective_content * zoom;
+        let content_origin = Vec2::new(
+            self.viewport.min.x - self.view_origin.x * zoom,
+            self.viewport.min.y - self.view_origin.y * zoom,
+        );
+
+        if let Some(content) = &mut self.content {
+            let assigned = Rect::from_min_max(content_origin, content_origin + scaled_size);
+            if slot {
+                content.arrange_in_slot(assigned);
+            } else {
+                content.arrange(assigned);
+            }
+            let bounds = content.bounds();
+            self.content_rect = bounds;
+            let natural_size = bounds.size() / zoom.max(f32::EPSILON);
+            if !slot && (self.auto_content_size - natural_size).length_squared() > f32::EPSILON {
+                self.auto_content_size =
+                    Vec2::new(natural_size.x.max(0.0), natural_size.y.max(0.0));
+                self.dirty = true;
+                if self.explicit_content_size.is_none() {
+                    self.clamp_view_origin_in_place();
+                }
+            }
+        } else {
+            let rect = Rect::from_min_max(
+                content_origin,
+                Vec2::new(
+                    content_origin.x + scaled_size.x,
+                    content_origin.y + scaled_size.y,
+                ),
+            );
+            self.content_rect = rect;
+            if !slot && self.explicit_content_size.is_none() {
+                let natural = scaled_size / zoom.max(f32::EPSILON);
+                if (self.auto_content_size - natural).length_squared() > f32::EPSILON {
+                    self.auto_content_size = Vec2::new(natural.x.max(0.0), natural.y.max(0.0));
+                    self.dirty = true;
+                    self.clamp_view_origin_in_place();
+                }
+            }
+        }
+
+        self.in_layout = false;
     }
 
     fn handle_pointer_event(&mut self, pointer: PointerEvent) -> bool {
@@ -383,94 +497,33 @@ impl Widget for Canvas {
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
-        self.in_layout = true;
+        self.layout_rect(Rect::from_min_max(origin, origin + max_size), false);
+    }
 
-        let new_bounds = Rect::from_min_max(origin, origin + max_size);
-        if self.bounds.min != new_bounds.min || self.bounds.max != new_bounds.max {
-            self.bounds = new_bounds;
-            self.dirty = true;
+    fn layout_support(&self) -> LayoutSupport {
+        LayoutSupport::Slot
+    }
+
+    fn measure_with(&self, input: MeasureInput) -> Vec2 {
+        if input.validate().is_err() {
+            return Vec2::ZERO;
         }
-
-        let viewport_min = Vec2::new(
-            self.bounds.min.x + self.padding.x,
-            self.bounds.min.y + self.padding.y,
-        );
-        let viewport_max = Vec2::new(
-            self.bounds.max.x - self.padding.x,
-            self.bounds.max.y - self.padding.y,
-        );
-        let viewport_width = (viewport_max.x - viewport_min.x).max(0.0);
-        let viewport_height = (viewport_max.y - viewport_min.y).max(0.0);
-        let viewport = Rect::from_min_max(
-            viewport_min,
-            Vec2::new(
-                viewport_min.x + viewport_width,
-                viewport_min.y + viewport_height,
-            ),
-        );
-        if self.viewport.min != viewport.min || self.viewport.max != viewport.max {
-            self.viewport = viewport;
-            self.dirty = true;
-        }
-
-        let child_preferred = self
+        let intrinsic = self
             .content
             .as_ref()
-            .map(|child| child.measure(LayoutConstraints::loose(Vec2::splat(f32::INFINITY))))
-            .unwrap_or(Vec2::ZERO);
-        let normalized_preferred =
-            Vec2::new(child_preferred.x.max(0.0), child_preferred.y.max(0.0));
-        if (self.auto_content_size - normalized_preferred).length_squared() > f32::EPSILON {
-            self.auto_content_size = normalized_preferred;
-            self.dirty = true;
-        }
+            .map_or(Vec2::new(320.0, 240.0), |child| {
+                child.measure_with(self.content_measure_input())
+            });
+        let content = self.explicit_content_size.unwrap_or(intrinsic);
+        let desired = content * self.current_zoom() + self.padding * 2.0;
+        input.constraints.constrain(Vec2::new(
+            input.known_outer_size[0].unwrap_or(desired.x),
+            input.known_outer_size[1].unwrap_or(desired.y),
+        ))
+    }
 
-        self.clamp_view_origin_in_place();
-
-        let effective_content = self.effective_content_size();
-        let zoom = self.current_zoom();
-        let scaled_size = effective_content * zoom;
-        let content_origin = Vec2::new(
-            self.viewport.min.x - self.view_origin.x * zoom,
-            self.viewport.min.y - self.view_origin.y * zoom,
-        );
-
-        if let Some(content) = &mut self.content {
-            content.arrange(Rect::from_min_max(
-                content_origin,
-                content_origin + scaled_size,
-            ));
-            let bounds = content.bounds();
-            self.content_rect = bounds;
-            let natural_size = bounds.size() / zoom.max(f32::EPSILON);
-            if (self.auto_content_size - natural_size).length_squared() > f32::EPSILON {
-                self.auto_content_size =
-                    Vec2::new(natural_size.x.max(0.0), natural_size.y.max(0.0));
-                self.dirty = true;
-                if self.explicit_content_size.is_none() {
-                    self.clamp_view_origin_in_place();
-                }
-            }
-        } else {
-            let rect = Rect::from_min_max(
-                content_origin,
-                Vec2::new(
-                    content_origin.x + scaled_size.x,
-                    content_origin.y + scaled_size.y,
-                ),
-            );
-            self.content_rect = rect;
-            if self.explicit_content_size.is_none() {
-                let natural = scaled_size / zoom.max(f32::EPSILON);
-                if (self.auto_content_size - natural).length_squared() > f32::EPSILON {
-                    self.auto_content_size = Vec2::new(natural.x.max(0.0), natural.y.max(0.0));
-                    self.dirty = true;
-                    self.clamp_view_origin_in_place();
-                }
-            }
-        }
-
-        self.in_layout = false;
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.layout_rect(rect, true);
     }
 
     fn bounds(&self) -> Rect {
@@ -576,6 +629,60 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slot_canvas_uses_virtual_content_extent_and_keeps_slot_path_after_zoom_changes() {
+        use crate::Button;
+        use crate::layout::{AnchorPanel, AnchorSlot, ItemLayout, LayoutLength, LayoutSize};
+
+        let mut content = AnchorPanel::new();
+        content
+            .push(
+                Button::new("Half of virtual content"),
+                AnchorSlot {
+                    item: ItemLayout {
+                        size: LayoutSize {
+                            width: LayoutLength::Percent(0.5),
+                            height: LayoutLength::Pixels(24.0),
+                        },
+                        ..ItemLayout::default()
+                    },
+                    ..AnchorSlot::default()
+                },
+            )
+            .unwrap();
+        let mut canvas = Canvas::with_content(Box::new(content));
+        canvas.set_padding(Vec2::ZERO);
+        canvas.set_content_size(Vec2::new(1000.0, 800.0));
+        let slot = Rect::from_min_max(Vec2::new(10.0, 20.0), Vec2::new(410.0, 320.0));
+        canvas.arrange_in_slot(slot);
+        let child_width = |canvas: &Canvas| {
+            canvas
+                .content()
+                .unwrap()
+                .as_any()
+                .downcast_ref::<AnchorPanel>()
+                .unwrap()
+                .children()
+                .next()
+                .unwrap()
+                .bounds()
+                .width()
+        };
+        assert_eq!(canvas.bounds(), slot);
+        assert_eq!(child_width(&canvas), 500.0);
+        canvas.set_view_zoom(2.0);
+        assert_eq!(canvas.bounds(), slot);
+        assert_eq!(canvas.content_size(), Vec2::new(1000.0, 800.0));
+        assert_eq!(child_width(&canvas), 1000.0);
+        canvas.set_view_origin(Vec2::new(100.0, 50.0));
+        assert_eq!(child_width(&canvas), 1000.0);
+        assert_eq!(canvas.viewport_rect(), slot);
+        assert_eq!(
+            canvas.content_rect().min,
+            slot.min - Vec2::new(200.0, 100.0)
+        );
+    }
 
     struct TestWidget {
         id: WidgetId,

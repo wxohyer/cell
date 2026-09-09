@@ -11,10 +11,12 @@ mod style_sheet;
 pub use style_adapter::{PreparedWidgetStyle, WidgetStyleAdapter};
 
 pub use builder::{
-    BindingProperty, BuildOutput, CommandMap, DeclarativeImageResource, UiBinding, UiValue,
-    WidgetBindingAdapter, WidgetBuildContext, WidgetChildPolicy, WidgetDescriptor,
-    WidgetFactoryRegistry,
+    BindingProperty, BuildOutput, CommandMap, DeclarativeImageResource, LayoutChildTopology,
+    LayoutDiagnostic, LayoutUnit, LayoutValidationReport, SlotFieldDescriptor, SlotFieldType,
+    SlotParentKind, UiBinding, UiValue, ValidatedLayoutNode, ValidatedSlot, WidgetBindingAdapter,
+    WidgetBuildContext, WidgetChildPolicy, WidgetDescriptor, WidgetFactoryRegistry,
+    WidgetLayoutCapability, WidgetLayoutDescriptor, validate_layout_document,
 };
-pub use document::{DeclarativeError, UiDocument, UiElement};
+pub use document::{DeclarativeError, SourceElementKey, UiDocument, UiElement};
 pub use runtime::{DeclarativeBuildStage, DeclarativeUi, DeclarativeUiResources};
 pub use style_sheet::{ResolvedStyle, StyleSheet, StyleSource};

@@ -41,10 +41,17 @@ impl HostClipboard {
         #[cfg(target_arch = "wasm32")]
         self.web.observe_input(event);
     }
-    pub fn publish(&mut self, scene: &eui::UiScene) {
-        let _ = scene;
+    pub fn publish(
+        &mut self,
+        context: Option<(
+            eui::ClipboardSessionId,
+            eui::ClipboardTarget,
+            eui::ClipboardSnapshot,
+        )>,
+    ) {
+        let _ = &context;
         #[cfg(target_arch = "wasm32")]
-        self.web.publish(scene);
+        self.web.publish(context);
     }
     pub fn execute(&mut self, request: ClipboardRequest, window: &Arc<Window>) {
         #[cfg(not(target_arch = "wasm32"))]
@@ -199,9 +206,16 @@ mod web {
                 command_modifier: false,
             }
         }
-        pub fn publish(&mut self, scene: &eui::UiScene) {
-            *self.offer.borrow_mut() = scene.clipboard_offer().map(|(target, snapshot)| Offer {
-                session: scene.clipboard_session(),
+        pub fn publish(
+            &mut self,
+            context: Option<(
+                eui::ClipboardSessionId,
+                eui::ClipboardTarget,
+                eui::ClipboardSnapshot,
+            )>,
+        ) {
+            *self.offer.borrow_mut() = context.map(|(session, target, snapshot)| Offer {
+                session,
                 target,
                 snapshot,
             });

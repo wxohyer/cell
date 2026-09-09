@@ -285,6 +285,24 @@ impl TextInput {
         }
     }
 
+    fn set_layout_rect(&mut self, rect: Rect, field_height: f32) {
+        if self.bounds != rect {
+            self.bounds = rect;
+            self.dirty = true;
+        }
+        let field = Rect::from_min_max(rect.min, Vec2::new(rect.max.x, rect.min.y + field_height));
+        if self.field_bounds != field {
+            self.field_bounds = field;
+            self.dirty = true;
+        }
+        let clamped = self.cursor.min(self.text.len());
+        if self.cursor != clamped {
+            self.cursor = clamped;
+            self.dirty = true;
+        }
+        self.layout_dirty = false;
+    }
+
     pub fn update_interaction(&mut self, interaction: EventState) -> TextInputEvent {
         let before = (
             self.cursor,
@@ -855,27 +873,44 @@ impl Widget for TextInput {
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
         let preferred = self.preferred_size();
         let size = Vec2::new(preferred.x.min(max_size.x), preferred.y.min(max_size.y));
-        let new_bounds =
-            Rect::from_min_max(origin, Vec2::new(origin.x + size.x, origin.y + size.y));
-        if self.bounds.min != new_bounds.min || self.bounds.max != new_bounds.max {
-            self.bounds = new_bounds;
-            self.dirty = true;
-        }
-        let field_height = self.style.min_size.y.min(size.y);
-        let new_field_bounds = Rect::from_min_max(
-            origin,
-            Vec2::new(origin.x + size.x, origin.y + field_height),
+        self.set_layout_rect(
+            Rect::from_min_max(origin, origin + size),
+            self.style.min_size.y.min(size.y),
         );
-        if self.field_bounds != new_field_bounds {
-            self.field_bounds = new_field_bounds;
-            self.dirty = true;
+    }
+
+    fn layout_support(&self) -> crate::layout::LayoutSupport {
+        crate::layout::LayoutSupport::Slot
+    }
+
+    fn measure_with(&self, input: crate::layout::MeasureInput) -> Vec2 {
+        let mut size = self.preferred_size();
+        if self.multiline
+            && let Some(width) = input.known_outer_size[0]
+        {
+            let content_width = (width - self.style.padding.x * 2.0).max(1.0);
+            let text = super::widget::editing_text_layout(
+                &self.text,
+                self.style.font_size,
+                Some(content_width),
+            );
+            let field_height =
+                (text.bounds.height() + self.style.padding.y * 2.0).max(self.style.min_size.y);
+            size.y = field_height + self.error_height();
         }
-        let clamped = self.cursor.min(self.text.len());
-        if self.cursor != clamped {
-            self.cursor = clamped;
-            self.dirty = true;
+        size.x = input.known_outer_size[0].unwrap_or(size.x);
+        size.y = input.known_outer_size[1].unwrap_or(size.y);
+        input.constraints.constrain(size)
+    }
+
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        let previous_field = self.field_bounds;
+        self.set_layout_rect(rect, (rect.height() - self.error_height()).max(0.0));
+        // A caret produced for the previous field must not survive a layout change
+        // until render refreshes its scrolled text geometry.
+        if self.field_bounds != previous_field {
+            self.caret_rect.set(None);
         }
-        self.layout_dirty = false;
     }
 
     fn bounds(&self) -> Rect {
@@ -1308,6 +1343,56 @@ mod tests {
         font::FontAtlas,
         widgets::{EventState, PointerState, TextEditState},
     };
+
+    #[test]
+    fn slot_input_expands_its_field_and_repositions_text_without_changing_legacy_size() {
+        let mut input = TextInput::new();
+        input.set_text("hello");
+        input.set_error("An error");
+        let preferred = input.preferred_size();
+        input.layout(Vec2::ZERO, Vec2::new(480.0, 180.0));
+        assert_eq!(input.bounds().size(), preferred);
+        assert_eq!(input.field_bounds.height(), input.style.min_size.y);
+        let (_, old_text_origin) = input.geometry();
+
+        let slot = Rect::from_min_max(Vec2::new(30.0, 40.0), Vec2::new(510.0, 220.0));
+        input.arrange_in_slot(slot);
+        assert_eq!(input.bounds(), slot);
+        assert_eq!(input.field_bounds.min, slot.min);
+        assert_eq!(input.field_bounds.max.x, slot.max.x);
+        assert!(
+            (input.field_bounds.height() - (slot.height() - input.error_height())).abs() < 0.001
+        );
+        let (_, text_origin) = input.geometry();
+        assert_eq!(text_origin.x, slot.min.x + input.style.padding.x);
+        assert!(text_origin.y > old_text_origin.y + slot.min.y);
+        assert_eq!(input.preferred_size(), preferred);
+        assert_eq!(input.layout_support(), crate::layout::LayoutSupport::Slot);
+    }
+
+    #[test]
+    fn slot_multiline_measure_uses_known_width_for_auto_height() {
+        let mut input = TextInput::new();
+        input.set_multiline(true);
+        input.set_text("A long editable paragraph wraps to several lines when its slot is narrow.");
+        let measure = |width| {
+            input.measure_with(crate::layout::MeasureInput {
+                constraints: crate::LayoutConstraints::new(
+                    Vec2::new(width, 0.0),
+                    Vec2::new(width, f32::INFINITY),
+                ),
+                known_outer_size: [Some(width), None],
+            })
+        };
+        let narrow = measure(100.0);
+        let wide = measure(600.0);
+        assert_eq!(narrow.x, 100.0);
+        assert!(narrow.y > wide.y);
+        assert_eq!(input.preferred_size().y, input.style.min_size.y);
+        let slot = Rect::from_min_max(Vec2::ZERO, narrow);
+        input.arrange_in_slot(slot);
+        assert_eq!(input.field_bounds, slot);
+    }
 
     #[test]
     fn selected_text_is_replaced_by_insert() {

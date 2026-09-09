@@ -709,6 +709,57 @@ impl UiMeshBuilder {
         }
     }
 
+    /// Transforms only appended geometry with `p * scale + delta`. Analytic
+    /// rounded primitives carry pixel-space UV/data, while sampled images and
+    /// glyphs keep their sampling coordinates. Invalid input or overflow leaves
+    /// the entire mesh unchanged.
+    pub fn scale_translate_since(
+        &mut self,
+        vertex_start: usize,
+        glyph_start: usize,
+        delta: Vec2,
+        scale: f32,
+        destination_clip: Option<Rect>,
+    ) -> Result<(), &'static str> {
+        if !scale.is_finite() || scale <= 0.0 || !finite_paint_point(delta) {
+            return Err("transform requires a finite positive scale and finite translation");
+        }
+        if vertex_start > self.mesh.vertices.len() || glyph_start > self.mesh.glyphs.len() {
+            return Err("transform checkpoint exceeds mesh bounds");
+        }
+        if destination_clip.is_some_and(|clip| {
+            !finite_paint_point(clip.min)
+                || !finite_paint_point(clip.max)
+                || clip.min.x > clip.max.x
+                || clip.min.y > clip.max.y
+        }) {
+            return Err("destination clip must be finite and ordered");
+        }
+        // Check every result before mutating so even numeric overflow is atomic.
+        for vertex in &self.mesh.vertices[vertex_start..] {
+            scaled_vertex(*vertex, delta, scale, destination_clip)?;
+        }
+        for glyph in &self.mesh.glyphs[glyph_start..] {
+            scaled_glyph(*glyph, delta, scale, destination_clip)?;
+        }
+        for vertex in &mut self.mesh.vertices[vertex_start..] {
+            *vertex = scaled_vertex(*vertex, delta, scale, destination_clip)?;
+        }
+        for glyph in &mut self.mesh.glyphs[glyph_start..] {
+            *glyph = scaled_glyph(*glyph, delta, scale, destination_clip)?;
+        }
+        Ok(())
+    }
+
+    /// Saves all append-only paint buffers, including merged draw-range tails.
+    pub fn checkpoint(&self) -> UiMeshCheckpoint {
+        self.mesh.checkpoint()
+    }
+
+    pub fn truncate(&mut self, checkpoint: UiMeshCheckpoint) {
+        self.mesh.truncate(checkpoint);
+    }
+
     pub fn split_since(
         &mut self,
         vertex_start: usize,
@@ -1818,6 +1869,98 @@ impl UiMeshBuilder {
     }
 }
 
+fn finite_paint_point(value: Vec2) -> bool {
+    value.x.is_finite() && value.y.is_finite()
+}
+
+fn scaled_vertex(
+    mut vertex: Vertex,
+    delta: Vec2,
+    scale: f32,
+    destination_clip: Option<Rect>,
+) -> Result<Vertex, &'static str> {
+    vertex.pos = vertex.pos * scale + delta;
+    if !finite_paint_point(vertex.pos) {
+        return Err("transformed vertex is not finite");
+    }
+    if vertex.mode < -0.5 {
+        // ui.wgsl analytic modes: UV is local distance from the shape center;
+        // data is half-size, radius, and stroke width / shadow blur in pixels.
+        vertex.uv *= scale;
+        for value in &mut vertex.data {
+            *value *= scale;
+        }
+        if !finite_paint_point(vertex.uv) || vertex.data.iter().any(|value| !value.is_finite()) {
+            return Err("transformed analytic dimensions are not finite");
+        }
+    } else if vertex.mode > 5.5 && vertex.mode <= 8.5 {
+        // Texture SDF keeps atlas UVs; distance range and effect width use the
+        // transformed pixel units. Prepared image indices (modes 9+) stay intact.
+        vertex.data[0] *= scale;
+        vertex.data[1] *= scale;
+        if !vertex.data[0].is_finite() || !vertex.data[1].is_finite() {
+            return Err("transformed SDF dimensions are not finite");
+        }
+    }
+    (vertex.clip_min, vertex.clip_max) = scaled_subtree_clip(
+        vertex.clip_min,
+        vertex.clip_max,
+        delta,
+        scale,
+        destination_clip,
+    )?;
+    Ok(vertex)
+}
+
+fn scaled_glyph(
+    mut glyph: GlyphQuad,
+    delta: Vec2,
+    scale: f32,
+    destination_clip: Option<Rect>,
+) -> Result<GlyphQuad, &'static str> {
+    glyph.min = glyph.min * scale + delta;
+    glyph.max = glyph.max * scale + delta;
+    if !finite_paint_point(glyph.min) || !finite_paint_point(glyph.max) {
+        return Err("transformed glyph is not finite");
+    }
+    (glyph.clip_min, glyph.clip_max) = scaled_subtree_clip(
+        glyph.clip_min,
+        glyph.clip_max,
+        delta,
+        scale,
+        destination_clip,
+    )?;
+    Ok(glyph)
+}
+
+fn scaled_subtree_clip(
+    min: Vec2,
+    max: Vec2,
+    delta: Vec2,
+    scale: f32,
+    destination_clip: Option<Rect>,
+) -> Result<(Vec2, Vec2), &'static str> {
+    let scaled_min = min * scale;
+    let scaled_max = max * scale;
+    for (before, after) in [
+        (min.x, scaled_min.x + delta.x),
+        (min.y, scaled_min.y + delta.y),
+        (max.x, scaled_max.x + delta.x),
+        (max.y, scaled_max.y + delta.y),
+    ] {
+        // Infinity is the established sentinel for an unbounded source clip.
+        if after.is_nan() || (before.is_finite() && !after.is_finite()) {
+            return Err("transformed clip is not representable");
+        }
+    }
+    Ok(translate_subtree_clip(
+        scaled_min,
+        scaled_max,
+        delta,
+        destination_clip,
+    ))
+}
+
 fn translate_subtree_clip(
     min: Vec2,
     max: Vec2,
@@ -1917,6 +2060,139 @@ mod tests {
         mesh.write_obj(path).expect("write rect obj");
         assert_eq!(mesh.vertices.len(), 4);
         assert_eq!(mesh.indices.len(), 6);
+    }
+
+    #[test]
+    fn subtree_zoom_preserves_image_sampling_and_glyphs_and_old_geometry() {
+        let mut builder = UiMeshBuilder::new();
+        let rect = Rect::from_min_max(Vec2::new(10.0, 20.0), Vec2::new(30.0, 40.0));
+        builder.add_rect(rect, Some(Color32::white()), None);
+        let prefix = builder.mesh.vertices.clone();
+        let start = builder.vertex_count();
+        // Prepared images encode a resource index in data[0], never a length.
+        for mode in [1.0, 2.0, 3.0, 4.0, 5.0, 9.0, 10.0, 11.0] {
+            builder.add_quad_with_attributes(
+                rect,
+                Color32::white(),
+                Vec2::new(0.2, 0.3),
+                Vec2::new(0.7, 0.8),
+                mode,
+                [3.0, 0.4, 0.5, 0.6],
+                None,
+            );
+        }
+        let original = builder.mesh.vertices[start..].to_vec();
+        let glyph = GlyphQuad {
+            min: rect.min,
+            max: rect.max,
+            uv_min: Vec2::new(20.0, 30.0),
+            uv_max: Vec2::new(40.0, 60.0),
+            color: Color32::white(),
+            clip_min: Vec2::splat(f32::NEG_INFINITY),
+            clip_max: Vec2::splat(f32::INFINITY),
+        };
+        builder.add_text_quad(glyph);
+        let viewport = Rect::from_min_max(Vec2::ZERO, Vec2::splat(200.0));
+        let delta = Vec2::new(5.0, -2.0);
+        builder
+            .scale_translate_since(start, 0, delta, 2.0, Some(viewport))
+            .unwrap();
+        assert_eq!(&builder.mesh.vertices[..start], prefix);
+        for (before, after) in original.iter().zip(&builder.mesh.vertices[start..]) {
+            assert_eq!(after.pos, before.pos * 2.0 + delta);
+            assert_eq!(after.uv, before.uv);
+            assert_eq!(after.data, before.data);
+            assert_eq!(after.clip_min, viewport.min);
+            assert_eq!(after.clip_max, viewport.max);
+        }
+        let transformed = builder.mesh.glyphs[0];
+        assert_eq!(transformed.min, glyph.min * 2.0 + delta);
+        assert_eq!(transformed.max, glyph.max * 2.0 + delta);
+        assert_eq!(transformed.uv_min, glyph.uv_min);
+        assert_eq!(transformed.uv_max, glyph.uv_max);
+        assert_eq!(transformed.clip_min, viewport.min);
+        assert_eq!(transformed.clip_max, viewport.max);
+    }
+
+    #[test]
+    fn subtree_zoom_scales_analytic_and_texture_sdf_distances() {
+        let mut builder = UiMeshBuilder::new();
+        let rect = Rect::from_min_max(Vec2::new(10.0, 20.0), Vec2::new(60.0, 80.0));
+        builder.add_analytic_rounded_rect_with_clip(
+            rect,
+            6.0,
+            1.0,
+            Some(Color32::white()),
+            Some(Stroke::new(2.0, Color32::black())),
+            None,
+        );
+        builder.add_analytic_rounded_rect_shadow_with_clip(
+            RoundedRect::new(rect, 6.0_f32),
+            Vec2::new(2.0, 3.0),
+            1.0,
+            4.0,
+            Color32::black(),
+            None,
+        );
+        for mode in [6.0, 7.0, 8.0] {
+            builder.add_quad_with_attributes(
+                rect,
+                Color32::white(),
+                Vec2::ZERO,
+                Vec2::splat(1.0),
+                mode,
+                [12.0, 3.0, 0.0, 0.0],
+                None,
+            );
+        }
+        let before = builder.mesh.vertices.clone();
+        builder
+            .scale_translate_since(0, 0, Vec2::new(4.0, 6.0), 0.5, None)
+            .unwrap();
+        for (old, new) in before.iter().zip(&builder.mesh.vertices) {
+            assert_eq!(new.pos, old.pos * 0.5 + Vec2::new(4.0, 6.0));
+            if old.mode < -0.5 {
+                assert_eq!(new.uv, old.uv * 0.5);
+                for index in 0..4 {
+                    assert_eq!(new.data[index], old.data[index] * 0.5);
+                }
+            } else {
+                assert_eq!(new.uv, old.uv);
+                assert_eq!(new.data, [6.0, 1.5, 0.0, 0.0]);
+            }
+        }
+    }
+
+    #[test]
+    fn invalid_subtree_zoom_is_atomic_and_identity_zoom_still_clips() {
+        let mut builder = UiMeshBuilder::new();
+        builder.add_rect(
+            Rect::from_min_max(Vec2::ZERO, Vec2::splat(20.0)),
+            Some(Color32::white()),
+            None,
+        );
+        let before = builder.mesh.clone();
+        for scale in [0.0, -1.0, f32::NAN, f32::INFINITY, f32::MAX] {
+            assert!(
+                builder
+                    .scale_translate_since(0, 0, Vec2::ZERO, scale, None)
+                    .is_err()
+            );
+            assert_eq!(builder.mesh.vertices, before.vertices);
+            assert_eq!(builder.mesh.indices, before.indices);
+            assert_eq!(builder.mesh.draw_ranges, before.draw_ranges);
+        }
+        let clip = Rect::from_min_max(Vec2::splat(2.0), Vec2::splat(10.0));
+        builder
+            .scale_translate_since(0, 0, Vec2::ZERO, 1.0, Some(clip))
+            .unwrap();
+        assert!(
+            builder
+                .mesh
+                .vertices
+                .iter()
+                .all(|v| v.clip_min == clip.min && v.clip_max == clip.max)
+        );
     }
 
     #[test]

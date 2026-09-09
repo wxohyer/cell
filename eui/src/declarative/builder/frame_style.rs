@@ -16,6 +16,7 @@ pub(super) fn adapter() -> WidgetStyleAdapter {
                 message: "style adapter widget type mismatch".into(),
             })?;
         let element = UiElement {
+            source_key: None,
             tag: "Frame".into(),
             attributes: BTreeMap::new(),
             children: Vec::new(),

@@ -186,6 +186,17 @@ pub(super) fn overlay_owner_hit_path(
 }
 
 impl UiScene {
+    /// Keep all root entry points on the same compatibility boundary.
+    pub(super) fn arrange_root(&mut self, size: Vec2) {
+        let rect = Rect::from_min_max(Vec2::ZERO, size);
+        match self.root.layout_support() {
+            crate::layout::LayoutSupport::Slot if self.root_slot_layout => {
+                self.root.arrange_in_slot(rect)
+            }
+            _ => self.root.arrange(rect),
+        }
+    }
+
     /// 运行一次布局，并返回最终合成好的 Mesh
     pub fn render(&mut self, size: Vec2) -> SharedUiMesh {
         self.refresh_resource_dirtiness();
@@ -207,7 +218,7 @@ impl UiScene {
         if needs_layout {
             let font = self.font.clone();
             crate::widgets::widget::with_font_measurement_context(&font, || {
-                self.root.arrange(Rect::from_min_max(Vec2::ZERO, size));
+                self.arrange_root(size);
             });
             let viewport = Rect::from_min_max(Vec2::ZERO, size);
             prepare_overlays(self.root.as_mut(), viewport, viewport);
@@ -236,7 +247,7 @@ impl UiScene {
         if size_changed || tree_invalidation(self.root.as_ref()).needs_layout() {
             let font = self.font.clone();
             crate::widgets::widget::with_font_measurement_context(&font, || {
-                self.root.arrange(Rect::from_min_max(Vec2::ZERO, size));
+                self.arrange_root(size);
             });
             let viewport = Rect::from_min_max(Vec2::ZERO, size);
             prepare_overlays(self.root.as_mut(), viewport, viewport);

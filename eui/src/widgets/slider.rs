@@ -163,6 +163,14 @@ impl Slider {
         )
     }
 
+    fn set_layout_rect(&mut self, rect: Rect) {
+        if self.bounds != rect {
+            self.bounds = rect;
+            self.dirty = true;
+        }
+        self.layout_dirty = false;
+    }
+
     fn handle_center(&self, track: Rect) -> Vec2 {
         let t = self.normalized();
         let track_width = track.max.x - track.min.x;
@@ -338,13 +346,15 @@ impl Widget for Slider {
             self.style.preferred_size.x.min(max_size.x),
             self.style.preferred_size.y.min(max_size.y),
         );
-        let new_bounds =
-            Rect::from_min_max(origin, Vec2::new(origin.x + size.x, origin.y + size.y));
-        if self.bounds.min != new_bounds.min || self.bounds.max != new_bounds.max {
-            self.bounds = new_bounds;
-            self.dirty = true;
-        }
-        self.layout_dirty = false;
+        self.set_layout_rect(Rect::from_min_max(origin, origin + size));
+    }
+
+    fn layout_support(&self) -> crate::layout::LayoutSupport {
+        crate::layout::LayoutSupport::Slot
+    }
+
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.set_layout_rect(rect);
     }
 
     fn bounds(&self) -> Rect {
@@ -662,6 +672,31 @@ impl Slider {
 mod tests {
     use super::*;
     use crate::{font::FontAtlas, widgets::PointerState};
+
+    #[test]
+    fn slot_slider_uses_external_track_geometry_and_keeps_legacy_preferred_size() {
+        let mut slider = Slider::new(0.0, 100.0);
+        let preferred = slider.preferred_size();
+        let origin = Vec2::new(20.0, 40.0);
+        let size = Vec2::new(400.0, 80.0);
+        slider.layout(origin, size);
+        assert_eq!(slider.bounds().size(), preferred);
+
+        let slot = Rect::from_min_max(origin, origin + size);
+        slider.arrange_in_slot(slot);
+        assert_eq!(slider.bounds(), slot);
+        assert_eq!(slider.preferred_size(), preferred);
+        let track = slider.track_rect();
+        assert_eq!(track.min.x, slot.min.x + slider.style.padding.x);
+        assert_eq!(track.max.x, slot.max.x - slider.style.padding.x);
+        assert_eq!(
+            (track.min.y + track.max.y) * 0.5,
+            (slot.min.y + slot.max.y) * 0.5
+        );
+        slider.update_from_pointer(Vec2::new(track.min.x + track.width() * 0.75, track.min.y));
+        assert!((slider.value() - 75.0).abs() < 0.01);
+        assert_eq!(slider.layout_support(), crate::layout::LayoutSupport::Slot);
+    }
 
     #[test]
     fn slider_uses_design_metrics_motion_and_aa_geometry() {

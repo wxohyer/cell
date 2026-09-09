@@ -1,5 +1,8 @@
 //! 等尺寸网格布局，适合素材卡片、图标面板等重复单元。
 
+use super::grid::slot_geometry::{desired, resolve, validate_support};
+use super::{Insets, LayoutError, LayoutSupport, MeasureInput, OverlaySlot};
+
 use std::slice::{Iter, IterMut};
 
 use math::{Rect, Vec2};
@@ -15,6 +18,7 @@ pub struct UniformGridChild {
     widget: WidgetRef,
     row: usize,
     column: usize,
+    slot: Option<OverlaySlot>,
 }
 
 pub struct UniformGridChildren<'a> {
@@ -58,6 +62,9 @@ pub struct UniformGridPanel {
     id: WidgetId,
     children: Vec<UniformGridChild>,
     padding: Vec2,
+    padding_insets: Option<Insets>,
+    cell_size: Option<Vec2>,
+    last_error: Option<LayoutError>,
     spacing: Vec2,
     bounds: Rect,
     dirty: bool,
@@ -69,6 +76,9 @@ impl UniformGridPanel {
             id: Uuid::new_v4(),
             children: Vec::new(),
             padding: Vec2::splat(12.0),
+            padding_insets: None,
+            cell_size: None,
+            last_error: None,
             spacing: Vec2::new(12.0, 12.0),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             dirty: true,
@@ -82,10 +92,15 @@ impl UniformGridPanel {
         column: usize,
     ) -> WidgetId {
         let id = widget.id();
+        if self.children.iter().any(|child| child.widget.id() == id) {
+            self.last_error = Some(LayoutError::new("child", "duplicate widget ID"));
+            return id;
+        }
         self.children.push(UniformGridChild {
             widget: Box::new(widget),
             row,
             column,
+            slot: None,
         });
         self.dirty = true;
         id
@@ -93,13 +108,252 @@ impl UniformGridPanel {
 
     pub fn add_child_box(&mut self, widget: WidgetRef, row: usize, column: usize) -> WidgetId {
         let id = widget.id();
+        if self.children.iter().any(|child| child.widget.id() == id) {
+            self.last_error = Some(LayoutError::new("child", "duplicate widget ID"));
+            return id;
+        }
         self.children.push(UniformGridChild {
             widget,
             row,
             column,
+            slot: None,
         });
         self.dirty = true;
         id
+    }
+
+    /// Opts a child into exact layout inside its parent-owned grid cell.
+    pub fn add_child_with_slot<W: Widget + 'static>(
+        &mut self,
+        widget: W,
+        row: usize,
+        column: usize,
+        slot: OverlaySlot,
+    ) -> Result<WidgetId, LayoutError> {
+        self.add_child_box_with_slot(Box::new(widget), row, column, slot)
+    }
+
+    pub fn add_child_box_with_slot(
+        &mut self,
+        widget: WidgetRef,
+        row: usize,
+        column: usize,
+        slot: OverlaySlot,
+    ) -> Result<WidgetId, LayoutError> {
+        slot.validate()?;
+        validate_support(widget.as_ref(), &slot)?;
+        if row > 65535 || column > 65535 {
+            return Err(LayoutError::new(
+                "cell",
+                "row and column must be at most 65535",
+            ));
+        }
+        let id = widget.id();
+        if self.children.iter().any(|child| child.widget.id() == id) {
+            return Err(LayoutError::new("child", "duplicate widget ID"));
+        }
+        self.children.push(UniformGridChild {
+            widget,
+            row,
+            column,
+            slot: Some(slot),
+        });
+        self.dirty = true;
+        Ok(id)
+    }
+
+    pub fn slot(&self, id: WidgetId) -> Option<&OverlaySlot> {
+        self.children
+            .iter()
+            .find(|child| child.widget.id() == id)
+            .and_then(|child| child.slot.as_ref())
+    }
+
+    pub fn set_slot(&mut self, id: WidgetId, slot: OverlaySlot) -> Result<bool, LayoutError> {
+        slot.validate()?;
+        let Some(child) = self
+            .children
+            .iter_mut()
+            .find(|child| child.widget.id() == id)
+        else {
+            return Ok(false);
+        };
+        validate_support(child.widget.as_ref(), &slot)?;
+        child.slot = Some(slot);
+        self.dirty = true;
+        Ok(true)
+    }
+
+    pub fn reorder_child(&mut self, id: WidgetId, index: usize) -> bool {
+        let Some(previous) = self
+            .children
+            .iter()
+            .position(|child| child.widget.id() == id)
+        else {
+            return false;
+        };
+        let child = self.children.remove(previous);
+        self.children.insert(index.min(self.children.len()), child);
+        self.dirty = true;
+        true
+    }
+
+    pub fn set_padding_insets(&mut self, padding: Insets) -> Result<(), LayoutError> {
+        padding.validate()?;
+        self.padding_insets = Some(padding);
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// Explicit cells provide a percentage basis. None retains intrinsic tracks.
+    pub fn cell_size(&self) -> Option<Vec2> {
+        self.cell_size
+    }
+
+    pub fn set_cell_size(&mut self, size: Option<Vec2>) -> Result<(), LayoutError> {
+        if size.is_some_and(|size| {
+            !size.x.is_finite() || !size.y.is_finite() || size.x < 0.0 || size.y < 0.0
+        }) {
+            return Err(LayoutError::new(
+                "cell_size",
+                "must be finite and nonnegative",
+            ));
+        }
+        self.cell_size = size;
+        self.dirty = true;
+        Ok(())
+    }
+
+    pub fn last_layout_error(&self) -> Option<&LayoutError> {
+        self.last_error.as_ref()
+    }
+
+    fn insets(&self) -> Insets {
+        self.padding_insets.unwrap_or(Insets {
+            left: self.padding.x,
+            right: self.padding.x,
+            top: self.padding.y,
+            bottom: self.padding.y,
+        })
+    }
+
+    fn tracks(&self, max: Vec2) -> Result<(Vec<f32>, Vec<f32>), LayoutError> {
+        let (rows, columns) = self.row_column_count();
+        let mut widths = vec![self.cell_size.map_or(0.0, |s| s.x); columns];
+        let mut heights = vec![self.cell_size.map_or(0.0, |s| s.y); rows];
+        for child in &self.children {
+            if !child.widget.visibility().participates_in_layout()
+                || child.widget.layout_participation() == LayoutParticipation::Overlay
+            {
+                continue;
+            }
+            let size = desired(
+                child.widget.as_ref(),
+                child.slot.as_ref(),
+                max,
+                self.cell_size,
+            )?;
+            if self.cell_size.is_none() {
+                widths[child.column] = widths[child.column].max(size.x);
+                heights[child.row] = heights[child.row].max(size.y);
+            }
+        }
+        if self.cell_size.is_none() {
+            let width = widths.iter().copied().fold(0.0_f32, f32::max);
+            let height = heights.iter().copied().fold(0.0_f32, f32::max);
+            widths.fill(width);
+            heights.fill(height);
+        }
+        Ok((widths, heights))
+    }
+
+    pub fn measure_checked(&self, input: MeasureInput) -> Result<Vec2, LayoutError> {
+        input.validate()?;
+        let pad = self.insets().total();
+        let max = Vec2::new(
+            (input.constraints.max.x - pad.x).max(0.0),
+            (input.constraints.max.y - pad.y).max(0.0),
+        );
+        let (widths, heights) = self.tracks(max)?;
+        let desired = Vec2::new(
+            widths.iter().sum::<f32>() + self.spacing.x * widths.len().saturating_sub(1) as f32,
+            heights.iter().sum::<f32>() + self.spacing.y * heights.len().saturating_sub(1) as f32,
+        ) + pad;
+        Ok(input.constraints.constrain(Vec2::new(
+            input.known_outer_size[0].unwrap_or(desired.x),
+            input.known_outer_size[1].unwrap_or(desired.y),
+        )))
+    }
+
+    pub fn arrange_checked(&mut self, rect: Rect) -> Result<(), LayoutError> {
+        let content = self.insets().inset_rect(rect)?;
+        let (mut widths, mut heights) = self.tracks(content.size())?;
+        let mut gaps = self.spacing;
+        for (axis, tracks) in [(0, &mut widths), (1, &mut heights)] {
+            let count = tracks.len().saturating_sub(1) as f32;
+            gaps[axis] = if count > 0.0 {
+                gaps[axis].min(content.size()[axis] / count)
+            } else {
+                0.0
+            };
+            if self.cell_size.is_none() {
+                let total: f32 = tracks.iter().sum();
+                let available = (content.size()[axis] - gaps[axis] * count).max(0.0);
+                if total > available && total > 0.0 {
+                    for track in tracks {
+                        *track *= available / total;
+                    }
+                }
+            }
+        }
+        let offsets = |tracks: &[f32], gap: f32| {
+            let mut offset = 0.0;
+            tracks
+                .iter()
+                .map(|extent| {
+                    let current = offset;
+                    offset += extent + gap;
+                    current
+                })
+                .collect::<Vec<_>>()
+        };
+        let column_offsets = offsets(&widths, gaps.x);
+        let row_offsets = offsets(&heights, gaps.y);
+        let mut positions = Vec::with_capacity(self.children.len());
+        for child in &self.children {
+            if !child.widget.visibility().participates_in_layout() {
+                positions.push(None);
+                continue;
+            }
+            if child.widget.layout_participation() == LayoutParticipation::Overlay {
+                positions.push(Some((rect, false)));
+                continue;
+            }
+            let position =
+                content.min + Vec2::new(column_offsets[child.column], row_offsets[child.row]);
+            let cell = Rect::from_min_max(
+                position,
+                position + Vec2::new(widths[child.column], heights[child.row]),
+            );
+            let bounds = match child.slot.as_ref() {
+                Some(slot) => resolve(child.widget.as_ref(), slot, cell)?,
+                None => cell,
+            };
+            positions.push(Some((bounds, child.slot.is_some())));
+        }
+        for (child, position) in self.children.iter_mut().zip(positions) {
+            if let Some((bounds, exact)) = position {
+                if exact {
+                    child.widget.arrange_in_slot(bounds);
+                } else {
+                    child.widget.arrange(bounds);
+                }
+            }
+        }
+        self.bounds = rect;
+        self.dirty = false;
+        self.last_error = None;
+        Ok(())
     }
 
     pub fn children(&self) -> UniformGridChildren<'_> {
@@ -140,6 +394,8 @@ impl UniformGridPanel {
     }
 
     pub fn set_padding(&mut self, padding: Vec2) {
+        self.padding_insets = None;
+        self.dirty = true;
         let padding = metrics::size(padding);
         if (self.padding.x - padding.x).abs() > f32::EPSILON
             || (self.padding.y - padding.y).abs() > f32::EPSILON
@@ -196,7 +452,28 @@ impl Widget for UniformGridPanel {
         self.measure(LayoutConstraints::loose(Vec2::splat(f32::INFINITY)))
     }
 
+    fn layout_support(&self) -> LayoutSupport {
+        LayoutSupport::Slot
+    }
+    fn measure_with(&self, input: MeasureInput) -> Vec2 {
+        self.measure_checked(input).unwrap_or(Vec2::ZERO)
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        if let Err(error) = self.arrange_checked(rect) {
+            self.last_error = Some(error);
+        }
+    }
+
     fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
+        if self.padding_insets.is_some()
+            || self.cell_size.is_some()
+            || self.children.iter().any(|child| child.slot.is_some())
+        {
+            return self.measure_with(MeasureInput {
+                constraints,
+                known_outer_size: [None, None],
+            });
+        }
         let (rows, columns) = self.row_column_count();
         if rows == 0 || columns == 0 {
             return constraints.constrain(Vec2::new(self.padding.x * 2.0, self.padding.y * 2.0));
@@ -225,6 +502,13 @@ impl Widget for UniformGridPanel {
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
+        if self.padding_insets.is_some()
+            || self.cell_size.is_some()
+            || self.children.iter().any(|child| child.slot.is_some())
+        {
+            self.arrange_in_slot(Rect::from_min_max(origin, origin + metrics::size(max_size)));
+            return;
+        }
         let max_size = metrics::size(max_size);
         let (rows, columns) = self.row_column_count();
         let content_origin = Vec2::new(origin.x + self.padding.x, origin.y + self.padding.y);

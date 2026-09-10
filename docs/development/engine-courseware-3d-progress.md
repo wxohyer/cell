@@ -2,14 +2,14 @@
 
 依据[八步实施计划](engine-courseware-3d-plan.md)。2026-09-10 用户批准开始实施，最后统一验收。
 验证范围为 macOS + Metal，以及 WebGPU/wasm32。两端共用 `render::three_d` wgpu 渲染代码。
-当前源码基线为 `d7e89d8`，此前 S1 基础提交为 `26fd3e0`。
+当前源码基线为 `fad285f`，此前 S1/S2 基础提交为 `26fd3e0`、`d7e89d8`。
 
 | 阶段 | 实现 | 自动化 | 原生运行/画面 |
 | --- | --- | --- | --- |
 | S1 导入与测试底座 | 已接入 | `cell_3d`、`cell_3d_tools`、`cell_project`、`db`、`scene_editor` 相关回归通过；S1 生成器通过保存重开与缺依赖保护 | 已生成真实项目；Cell Editor 已打开项目并看到 `Main.scene`；Metal 导入像素仍标为待验收 |
 | S2 灯光与显示基础 | 已接入 | 物理灯光 5/5；Metal `static_scene_gpu` 11/11；`cell_editor` 库测试 230 通过、3 个显式 GPU/性能用例忽略；render wasm32 编译与 WebGPU 测试二进制生成通过 | Apple M4 / Metal 已取得 GPU 回读；WebGPU wasm 实际运行受本机 wasm-bindgen CLI 版本阻塞 |
-| S3 PBR 与环境照明 | 基础贴图接入 | 共享 wgpu 材质绑定已覆盖 baseColor、metallic-roughness、normal、occlusion、emissive；固定 Metal 回归通过 | IBL/HDR 预过滤与 BoomBox 五贴图实际案例待继续验收 |
-| S4 MatCap | 已接入 | MatCap 视空间法线采样加入 `static_scene_gpu`，与 PBR 切换回归通过 | Apple M4 / Metal 画面已验证；WebGPU 需浏览器运行门禁 |
+| S3 PBR 与环境照明 | 基础贴图接入 | 共享 wgpu 材质绑定已覆盖 baseColor、metallic-roughness、normal、occlusion、emissive；固定 Metal 回归通过；wasm32 编译通过 | IBL/HDR 预过滤与 BoomBox 五贴图实际案例待继续验收 |
+| S4 MatCap | 已接入 | MatCap 视空间法线采样加入 `static_scene_gpu`，与 PBR 切换回归通过 | Apple M4 / Metal 画面已验证；WebGPU 测试二进制可生成，浏览器执行受 runner 版本阻塞 |
 | S5 节点动画 | 未开始 | 待验 | 待验 |
 | S6 骨骼动画 | 未开始 | 待验 | 待验 |
 | S7 机械预演 | 未开始 | 待验 | 待验 |

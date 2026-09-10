@@ -41,6 +41,21 @@ pub(super) struct Vertex {
 }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
+pub(super) struct SkinVertex {
+    /// Each lane stores a 16-bit joint index and a 16-bit normalized weight.
+    pub influences: [u32; 4],
+}
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct SkinPaletteUniform {
+    matrices: [[[f32; 4]; 4]; cell_3d::skinning::MAX_JOINTS],
+}
+pub(super) struct SkinPalette {
+    _uniform: wgpu::Buffer,
+    pub bind_group: wgpu::BindGroup,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
 struct MaterialUniform {
     color: [f32; 4],
     offset_scale: [f32; 4],
@@ -53,6 +68,7 @@ struct MaterialUniform {
 }
 pub(super) struct Geometry {
     pub vertices: wgpu::Buffer,
+    pub skin_vertices: wgpu::Buffer,
     pub indices: wgpu::Buffer,
     pub index_count: u32,
     pub uv_sets: usize,
@@ -83,17 +99,19 @@ pub struct StaticSceneRenderer {
     limits: StaticSceneLimits,
     pub(super) view_layout: wgpu::BindGroupLayout,
     pub(super) hdr_layout: wgpu::BindGroupLayout,
+    pub(super) skin_layout: wgpu::BindGroupLayout,
     pub(super) tonemap: wgpu::RenderPipeline,
     pub(super) lights: Vec<cell_3d::projection::ProjectedLight>,
     material_layout: wgpu::BindGroupLayout,
     pub(super) pipelines: Vec<wgpu::RenderPipeline>,
     pub(super) environment: super::environment::EnvironmentRenderer,
     pub(super) gizmo_pipeline: wgpu::RenderPipeline,
+    identity_skin: Arc<SkinPalette>,
     white: Texture,
     pub(super) geometries: BTreeMap<PrimitiveKey, Arc<Geometry>>,
     pub(super) materials: BTreeMap<Option<ResourceVersion>, Arc<Material>>,
     textures: BTreeMap<ResourceVersion, Arc<Texture>>,
-    pub(super) draws: Vec<(StaticDraw, Option<ResourceVersion>)>,
+    pub(super) draws: Vec<(StaticDraw, Option<ResourceVersion>, Arc<SkinPalette>)>,
     stats: StaticSceneStats,
     diagnostics: Vec<PreviewDiagnostic>,
 }
@@ -212,8 +230,17 @@ impl StaticSceneRenderer {
                 count: None,
             }],
         });
+        let skin_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("render.three_d.skin.layout"),
+            entries: &[uniform_entry(
+                0,
+                wgpu::ShaderStages::VERTEX,
+                std::mem::size_of::<SkinPaletteUniform>() as u64,
+            )],
+        });
         let tonemap = super::view::tonemap_pipeline(&device, &view_layout, &hdr_layout);
-        let pipelines = super::view::pipelines(&device, &view_layout, &material_layout);
+        let pipelines =
+            super::view::pipelines(&device, &view_layout, &material_layout, &skin_layout);
         let environment = super::environment::EnvironmentRenderer::new(&device);
         let gizmo_pipeline = super::gizmo::pipeline(&device);
         let white = upload_texture(
@@ -225,18 +252,50 @@ impl StaticSceneRenderer {
                 rgba8: vec![255; 4],
             }],
         );
+        let identity = SkinPaletteUniform {
+            matrices: std::array::from_fn(|index| {
+                if index == 0 {
+                    [
+                        [1., 0., 0., 0.],
+                        [0., 1., 0., 0.],
+                        [0., 0., 1., 0.],
+                        [0., 0., 0., 1.],
+                    ]
+                } else {
+                    [[0.; 4]; 4]
+                }
+            }),
+        };
+        let identity_uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("render.three_d.skin.identity"),
+            contents: bytemuck::bytes_of(&identity),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let identity_skin = Arc::new(SkinPalette {
+            bind_group: device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("render.three_d.skin.identity.binding"),
+                layout: &skin_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: identity_uniform.as_entire_binding(),
+                }],
+            }),
+            _uniform: identity_uniform,
+        });
         Self {
             device,
             queue,
             limits,
             view_layout,
             hdr_layout,
+            skin_layout,
             tonemap,
             lights: Vec::new(),
             material_layout,
             pipelines,
             environment,
             gizmo_pipeline,
+            identity_skin,
             white,
             geometries: BTreeMap::new(),
             materials: BTreeMap::new(),
@@ -286,6 +345,19 @@ impl StaticSceneRenderer {
             if !draw.world.is_finite() || !draw.world.determinant().is_finite() {
                 return Err(StaticRenderError::NonFinite);
             }
+            if let Some(palette) = &draw.skin_palette {
+                if palette.len() > cell_3d::skinning::MAX_JOINTS {
+                    return Err(StaticRenderError::Budget("skin palette"));
+                }
+                if palette
+                    .iter()
+                    .flatten()
+                    .flatten()
+                    .any(|value| !value.is_finite())
+                {
+                    return Err(StaticRenderError::NonFinite);
+                }
+            }
             let material = draw
                 .material
                 .as_ref()
@@ -332,6 +404,8 @@ impl StaticSceneRenderer {
                     + decoded.normals.as_ref().map_or(0, |v| v.len() as u64 * 12)
                     + decoded.tangents.as_ref().map_or(0, |v| v.len() as u64 * 16)
                     + decoded.colors.as_ref().map_or(0, |v| v.len() as u64 * 16)
+                    + decoded.joints.as_ref().map_or(0, |v| v.len() as u64 * 16)
+                    + decoded.weights.as_ref().map_or(0, |v| v.len() as u64 * 16)
                     + decoded
                         .texcoords
                         .iter()
@@ -344,7 +418,9 @@ impl StaticSceneRenderer {
                     "CPU decoded resources",
                 )?;
                 let bytes = (decoded.positions.len() as u64)
-                    .checked_mul(std::mem::size_of::<Vertex>() as u64)
+                    .checked_mul(
+                        (std::mem::size_of::<Vertex>() + std::mem::size_of::<SkinVertex>()) as u64,
+                    )
                     .and_then(|v| v.checked_add(decoded.indices.len() as u64 * 4))
                     .ok_or(StaticRenderError::Budget("geometry bytes"))?;
                 let center = std::array::from_fn(|i| {
@@ -493,6 +569,23 @@ impl StaticSceneRenderer {
             };
             materials.insert(key, material);
         }
+        let mut palette_cache = BTreeMap::<ResourceVersion, Arc<SkinPalette>>::new();
+        let draws = draws
+            .into_iter()
+            .map(|(draw, material)| {
+                let palette = if let Some(values) = &draw.skin_palette {
+                    palette_cache
+                        .entry(draw.geometry.model)
+                        .or_insert_with(|| {
+                            Arc::new(upload_skin_palette(&self.device, &self.skin_layout, values))
+                        })
+                        .clone()
+                } else {
+                    Arc::clone(&self.identity_skin)
+                };
+                (draw, material, palette)
+            })
+            .collect();
         stats.geometries = geometries.len();
         stats.materials = materials.len();
         stats.textures = textures.len();
@@ -822,10 +915,31 @@ fn upload_geometry(
             uv: std::array::from_fn(|set| decoded.texcoords.get(set).map_or([0.; 2], |uv| uv[i])),
         })
         .collect();
+    let skin_vertices: Vec<_> = decoded
+        .positions
+        .iter()
+        .enumerate()
+        .map(|(i, _)| {
+            let joints = decoded.joints.as_ref().map_or([0; 4], |v| v[i]);
+            let weights = decoded.weights.as_ref().map_or([1., 0., 0., 0.], |v| v[i]);
+            SkinVertex {
+                influences: std::array::from_fn(|lane| {
+                    let joint = u32::from(joints[lane]);
+                    let weight = (weights[lane].clamp(0., 1.) * 65535.).round() as u32;
+                    joint | (weight << 16)
+                }),
+            }
+        })
+        .collect();
     Geometry {
         vertices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("render.three_d.geometry.vertices"),
             contents: bytemuck::cast_slice(&vertices),
+            usage: wgpu::BufferUsages::VERTEX,
+        }),
+        skin_vertices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("render.three_d.geometry.skin-vertices"),
+            contents: bytemuck::cast_slice(&skin_vertices),
             usage: wgpu::BufferUsages::VERTEX,
         }),
         indices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -837,6 +951,31 @@ fn upload_geometry(
         uv_sets: decoded.texcoords.len(),
         center,
         bytes,
+    }
+}
+
+fn upload_skin_palette(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    values: &[[[f32; 4]; 4]],
+) -> SkinPalette {
+    let matrices = std::array::from_fn(|index| values.get(index).copied().unwrap_or([[0.; 4]; 4]));
+    let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("render.three_d.skin.palette"),
+        contents: bytemuck::bytes_of(&SkinPaletteUniform { matrices }),
+        usage: wgpu::BufferUsages::UNIFORM,
+    });
+    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("render.three_d.skin.palette.binding"),
+        layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: uniform.as_entire_binding(),
+        }],
+    });
+    SkinPalette {
+        _uniform: uniform,
+        bind_group,
     }
 }
 fn upload_texture(

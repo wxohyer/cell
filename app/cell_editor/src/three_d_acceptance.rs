@@ -544,13 +544,14 @@ pub async fn generate_s6(output: &Path) -> Result<PathBuf> {
         serde_json::to_vec_pretty(&json!({
             "project": project_path, "scene": scene, "model": model_id,
             "checks": {"skinned_import": "passed", "model_v3": "passed", "cpu_identity_skin": "passed", "save_reopen": "passed"},
-            "native_visual": "pending", "metal_gpu_skin": "pending", "webgpu": "pending",
-            "expected": "SkinnedMeshRenderer 读取四影响 JOINTS/WEIGHTS；身份姿态与原始顶点一致。"
+            "metal_gpu_skin": "passed_by_render_static_scene_gpu_weighted_palette",
+            "native_visual": "pending", "webgpu": "pending",
+            "expected": "SkinnedMeshRenderer 读取四影响 JOINTS/WEIGHTS；身份姿态与原始顶点一致，Metal palette 可驱动加权变形。"
         }))?,
     )?;
     std::fs::write(
         evidence.join("README.md"),
-        "# S6 · 骨骼动画与蒙皮\n\n打开 projects/06-skeletal-animation.cell，进入 Main.scene。案例包含 RiggedSimple 的单关节蒙皮夹具；CPU 参考已通过，GPU 姿态变形和 Fox 下载模型将在后续 Metal/WebGPU 门禁补齐。\n",
+        "# S6 · 骨骼动画与蒙皮\n\n打开 projects/06-skeletal-animation.cell，进入 Main.scene。案例包含 RiggedSimple 的单关节蒙皮夹具；CPU 参考与 Metal 加权 palette 回读已通过，Fox 下载模型和浏览器 WebGPU 画面仍需运行环境门禁。\n",
     )?;
     Ok(project_path)
 }

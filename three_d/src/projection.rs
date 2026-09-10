@@ -69,6 +69,10 @@ pub struct StaticDraw {
     pub material: Option<AssetRef>,
     pub cast_shadows: bool,
     pub receive_shadows: bool,
+    /// Optional joint palette used by the renderer for a skinned primitive. The matrices are
+    /// mesh-local (joint global * inverse bind, rebased by the mesh node inverse) and are
+    /// transient projection data; the author document remains the source of truth.
+    pub skin_palette: Option<Vec<[[f32; 4]; 4]>>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MaterialBindingSource {
@@ -287,6 +291,7 @@ struct ModelDraw {
     material: Option<AssetRef>,
     slot: Option<LocalId>,
     bounds: crate::asset::Bounds,
+    skin_palette: Option<Vec<[[f32; 4]; 4]>>,
 }
 struct PreparedModel {
     version: ResourceVersion,
@@ -376,6 +381,11 @@ fn prepare_model(
                 material,
                 slot: primitive.material_slot.clone(),
                 bounds: primitive.bounds,
+                skin_palette: document
+                    .skinning
+                    .as_ref()
+                    .map(|skinning| skin_palette_for(&worlds, node, skinning))
+                    .transpose()?,
             });
         }
     }
@@ -412,6 +422,53 @@ fn prepare_model(
             .map(|slot| slot.id.clone())
             .collect(),
     })
+}
+
+fn skin_palette_for(
+    worlds: &BTreeMap<LocalId, (Affine3d, usize)>,
+    mesh_node: &ModelNode,
+    skinning: &crate::skinning::SkinnedModel,
+) -> Result<Vec<[[f32; 4]; 4]>, ProjectionError> {
+    let binding = skinning
+        .bindings
+        .first()
+        .ok_or(ProjectionError::WorldOverflow)?;
+    let mesh_inverse = worlds
+        .get(&mesh_node.id)
+        .and_then(|(world, _)| world.try_inverse())
+        .ok_or(ProjectionError::WorldOverflow)?;
+    binding
+        .joint_nodes
+        .iter()
+        .zip(&binding.inverse_bind)
+        .map(|(joint, inverse_bind)| {
+            let joint_world = worlds
+                .get(joint)
+                .map(|(world, _)| *world)
+                .ok_or(ProjectionError::WorldOverflow)?;
+            let inverse_bind = Affine3d::from_columns([
+                [inverse_bind[0][0], inverse_bind[0][1], inverse_bind[0][2]],
+                [inverse_bind[1][0], inverse_bind[1][1], inverse_bind[1][2]],
+                [inverse_bind[2][0], inverse_bind[2][1], inverse_bind[2][2]],
+                [inverse_bind[3][0], inverse_bind[3][1], inverse_bind[3][2]],
+            ]);
+            let matrix = mesh_inverse * joint_world * inverse_bind;
+            let columns = matrix.columns();
+            let result = std::array::from_fn(|column| {
+                [
+                    columns[column][0] as f32,
+                    columns[column][1] as f32,
+                    columns[column][2] as f32,
+                    if column == 3 { 1. } else { 0. },
+                ]
+            });
+            if result.iter().flatten().all(|value| value.is_finite()) {
+                Ok(result)
+            } else {
+                Err(ProjectionError::WorldOverflow)
+            }
+        })
+        .collect()
 }
 
 fn ensure_model(
@@ -796,6 +853,7 @@ fn project_static_scene_internal(
                             .effective,
                             cast_shadows: *cast_shadows,
                             receive_shadows: *receive_shadows,
+                            skin_palette: draw.skin_palette.clone(),
                         });
                     }
                 }
@@ -892,6 +950,12 @@ pub fn apply_node_animation(
         draw.world = checked_world(
             draw.world * old.try_inverse().ok_or(ProjectionError::WorldOverflow)? * *new,
         )?;
+        if let Some(skinning) = &model.document.skinning {
+            let node = nodes
+                .get(&draw.id.node)
+                .ok_or(ProjectionError::WorldOverflow)?;
+            draw.skin_palette = Some(skin_palette_for_worlds(&animated_world, node, skinning)?);
+        }
     }
     result.bounds = None;
     for draw in &result.draws {
@@ -935,4 +999,47 @@ pub fn apply_node_animation(
         }
     }
     Ok(result)
+}
+
+fn skin_palette_for_worlds(
+    worlds: &BTreeMap<LocalId, Affine3d>,
+    mesh_node: &ModelNode,
+    skinning: &crate::skinning::SkinnedModel,
+) -> Result<Vec<[[f32; 4]; 4]>, ProjectionError> {
+    let binding = skinning
+        .bindings
+        .first()
+        .ok_or(ProjectionError::WorldOverflow)?;
+    let mesh_inverse = worlds
+        .get(&mesh_node.id)
+        .and_then(|world| world.try_inverse())
+        .ok_or(ProjectionError::WorldOverflow)?;
+    binding
+        .joint_nodes
+        .iter()
+        .zip(&binding.inverse_bind)
+        .map(|(joint, inverse_bind)| {
+            let joint_world = *worlds.get(joint).ok_or(ProjectionError::WorldOverflow)?;
+            let inverse_bind = Affine3d::from_columns([
+                [inverse_bind[0][0], inverse_bind[0][1], inverse_bind[0][2]],
+                [inverse_bind[1][0], inverse_bind[1][1], inverse_bind[1][2]],
+                [inverse_bind[2][0], inverse_bind[2][1], inverse_bind[2][2]],
+                [inverse_bind[3][0], inverse_bind[3][1], inverse_bind[3][2]],
+            ]);
+            let columns = (mesh_inverse * joint_world * inverse_bind).columns();
+            let matrix = std::array::from_fn(|column| {
+                [
+                    columns[column][0] as f32,
+                    columns[column][1] as f32,
+                    columns[column][2] as f32,
+                    if column == 3 { 1. } else { 0. },
+                ]
+            });
+            if matrix.iter().flatten().all(|value| value.is_finite()) {
+                Ok(matrix)
+            } else {
+                Err(ProjectionError::WorldOverflow)
+            }
+        })
+        .collect()
 }

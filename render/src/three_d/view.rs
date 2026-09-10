@@ -1,5 +1,5 @@
 use super::lighting::{CAMERA_BYTES, Instance, camera_uniform};
-use super::scene::Vertex;
+use super::scene::{SkinVertex, Vertex};
 use super::*;
 use cell_3d::projection::PrimitiveKey;
 use std::{collections::BTreeMap, sync::Arc};
@@ -163,6 +163,7 @@ struct BatchKey {
     geometry: PrimitiveKey,
     material: Option<ResourceVersion>,
     pipeline: usize,
+    skin: usize,
 }
 struct Batch {
     key: BatchKey,
@@ -281,7 +282,7 @@ impl StaticSceneRenderer {
                 return Err(StaticRenderError::Missing("editor transform draw identity"));
             }
             let mut remaining: std::collections::BTreeSet<_> = overlay.transforms.keys().collect();
-            for (draw, _) in &self.draws {
+            for (draw, _, _) in &self.draws {
                 remaining.remove(&draw.id);
             }
             if !remaining.is_empty() {
@@ -309,18 +310,22 @@ impl StaticSceneRenderer {
         }
         let mut opaque: BTreeMap<BatchKey, Vec<Instance>> = BTreeMap::new();
         let mut transparent = Vec::new();
-        for (draw, material_key) in &self.draws {
+        let mut palettes = BTreeMap::<usize, &super::scene::SkinPalette>::new();
+        for (draw, material_key, skin) in &self.draws {
             let material = &self.materials[material_key];
             let world = overlay
                 .and_then(|overlay| overlay.transforms.get(&draw.id))
                 .unwrap_or(&draw.world);
             let matrix = Instance::new(*world, camera.origin)?;
             let mirror = world.determinant() < 0.;
+            let skin_id = Arc::as_ptr(skin) as usize;
+            palettes.entry(skin_id).or_insert(skin.as_ref());
             let pipeline = pipeline_index(material.blend, material.double_sided, mirror);
             let key = BatchKey {
                 geometry: draw.geometry.clone(),
                 material: *material_key,
                 pipeline,
+                skin: skin_id,
             };
             if material.blend {
                 // Rebase translation before adding the local center, matching GPU conversion.
@@ -550,8 +555,10 @@ impl StaticSceneRenderer {
             pass.set_pipeline(&self.pipelines[batch.key.pipeline]);
             pass.set_bind_group(0, &view.bind_group, &[]);
             pass.set_bind_group(1, &self.materials[&batch.key.material].bind_group, &[]);
+            pass.set_bind_group(2, &palettes[&batch.key.skin].bind_group, &[]);
             pass.set_vertex_buffer(0, geometry.vertices.slice(..));
             pass.set_index_buffer(geometry.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.set_vertex_buffer(2, geometry.skin_vertices.slice(..));
             pass.draw_indexed(
                 0..geometry.index_count,
                 0,
@@ -649,6 +656,7 @@ pub(super) fn pipelines(
     device: &wgpu::Device,
     view: &wgpu::BindGroupLayout,
     material: &wgpu::BindGroupLayout,
+    skin: &wgpu::BindGroupLayout,
 ) -> Vec<wgpu::RenderPipeline> {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("render.three_d.static-preview.shader"),
@@ -663,7 +671,7 @@ pub(super) fn pipelines(
     });
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("render.three_d.static-preview.layout"),
-        bind_group_layouts: &[Some(view), Some(material)],
+        bind_group_layouts: &[Some(view), Some(material), Some(skin)],
         immediate_size: 0,
     });
     let mut result = Vec::with_capacity(8);
@@ -681,6 +689,11 @@ pub(super) fn pipelines(
                 array_stride: std::mem::size_of::<Instance>() as u64,
                 step_mode: wgpu::VertexStepMode::Instance,
                 attributes: &wgpu::vertex_attr_array![6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x4, 12 => Float32x4, 13 => Float32x4, 14 => Float32x4],
+            },
+            wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<SkinVertex>() as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &wgpu::vertex_attr_array![15 => Uint32x4],
             },
         ];
         let targets = [Some(wgpu::ColorTargetState {

@@ -158,6 +158,63 @@ fn triangle() -> (ModelAsset, Vec<u8>) {
     model.validate().unwrap();
     (model, bytes)
 }
+fn skinned_triangle() -> (ModelAsset, Vec<u8>, [[f32; 4]; 4]) {
+    let (mut model, mut bytes) = triangle();
+    let joints = append(
+        &mut bytes,
+        ElementFormat::U16x4,
+        [0_u16, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0]
+            .into_iter()
+            .flat_map(u16::to_le_bytes)
+            .collect(),
+    );
+    let weights = append(
+        &mut bytes,
+        ElementFormat::F32x4,
+        [0.5_f32, 0.5, 0., 0.]
+            .into_iter()
+            .cycle()
+            .take(12)
+            .flat_map(f32::to_le_bytes)
+            .collect(),
+    );
+    let blob = BlobId::for_bytes(&bytes);
+    model.blocks[0] = DataBlock {
+        role: "geometry".into(),
+        blob,
+        len: bytes.len() as u64,
+    };
+    model.meshes[0].primitives[0].joints = Some(joints);
+    model.meshes[0].primitives[0].weights = Some(weights);
+    model.nodes.push(ModelNode {
+        id: local("joint"),
+        name: "Joint".into(),
+        parent: None,
+        transform: Transform::default(),
+        mesh: None,
+    });
+    model.skinning = Some(cell_3d::skinning::SkinnedModel {
+        skeleton: cell_3d::skinning::Skeleton {
+            id: local("skeleton"),
+            joints: vec![local("node"), local("joint")],
+            parents: vec![None, None],
+            rest_pose: vec![cell_3d::document::SceneTransform::default(); 2],
+        },
+        bindings: vec![cell_3d::skinning::SkinBinding {
+            skeleton: local("skeleton"),
+            joint_nodes: vec![local("node"), local("joint")],
+            inverse_bind: vec![[[1., 0., 0., 0.]; 4]; 2],
+        }],
+    });
+    model.validate().unwrap();
+    let translate = [
+        [1., 0., 0., 0.],
+        [0., 1., 0., 0.],
+        [0., 0., 1., 0.],
+        [0.5, 0., 0., 1.],
+    ];
+    (model, bytes, translate)
+}
 fn texture(pixels: [u8; 16]) -> TextureAsset {
     TextureAsset {
         format: PixelFormat::Rgba8Unorm,
@@ -293,6 +350,7 @@ impl Fixture {
                 material: Some(reference(material)),
                 cast_shadows: false,
                 receive_shadows: false,
+                skin_palette: None,
             })
             .collect();
         Self {
@@ -431,12 +489,48 @@ async fn validation(scope: wgpu::ErrorScopeGuard) {
     assert!(error.is_none(), "GPU validation error: {error:?}");
 }
 
+async fn gpu_skin_palette_blends_joint_streams_and_deforms_geometry_native_async() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut fixture = Fixture::new(1);
+    let (model, bytes, translated_joint) = skinned_triangle();
+    fixture
+        .source
+        .blocks
+        .insert(BlobId::for_bytes(&bytes), bytes);
+    fixture.source.models.insert(fixture.model, model);
+    fixture.projection.draws[0].skin_palette = Some(vec![
+        [
+            [1., 0., 0., 0.],
+            [0., 1., 0., 0.],
+            [0., 0., 1., 0.],
+            [0., 0., 0., 1.],
+        ],
+        translated_joint,
+    ]);
+    let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    renderer
+        .update(&fixture.projection, &fixture.source)
+        .unwrap();
+    let output = target(&ctx);
+    let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+    let pixels = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
+    near(at(&pixels, 40, 32), [255, 0, 0, 255]);
+    assert_eq!(renderer.stats().draws, 1);
+    validation(scope).await;
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn gpu_skin_palette_blends_joint_streams_and_deforms_geometry_native() {
+    pollster::block_on(gpu_skin_palette_blends_joint_streams_and_deforms_geometry_native_async());
+}
+
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 async fn shared_instances_transform_updates_and_floating_texture_revision_have_real_pixels() {
     let ctx = context().await;
     let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
     let mut fixture = Fixture::new(1000);
-    let renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
     renderer
         .update(&fixture.projection, &fixture.source)
         .unwrap();

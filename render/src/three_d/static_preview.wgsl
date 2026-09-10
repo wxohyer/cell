@@ -19,6 +19,8 @@ struct Material {
 @group(1) @binding(8) var ao_sampler: sampler;
 @group(1) @binding(9) var emissive_texture: texture_2d<f32>;
 @group(1) @binding(10) var emissive_sampler: sampler;
+struct SkinPalette { matrices: array<mat4x4<f32>, 256> }
+@group(2) @binding(0) var<uniform> skin_palette: SkinPalette;
 struct VertexInput {
     @location(0) position: vec3<f32>,
     @location(1) color: vec4<f32>,
@@ -35,6 +37,7 @@ struct VertexInput {
     @location(12) normal0: vec4<f32>,
     @location(13) normal1: vec4<f32>,
     @location(14) normal2: vec4<f32>,
+    @location(15) influences: vec4<u32>,
 }
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
@@ -48,10 +51,19 @@ struct VertexOutput {
 @vertex fn vs_main(input: VertexInput) -> VertexOutput {
     var output: VertexOutput;
     let world = mat4x4<f32>(input.world0, input.world1, input.world2, input.world3);
-    output.position = camera.view_projection * world * vec4<f32>(input.position, 1.0);
-    output.world = (world * vec4<f32>(input.position, 1.0)).xyz;
-    output.normal = mat3x3<f32>(input.normal0.xyz,input.normal1.xyz,input.normal2.xyz) * input.normal;
-    output.tangent = vec4<f32>((world * vec4<f32>(input.tangent.xyz,0.0)).xyz, input.tangent.w * input.normal0.w);
+    let joints = input.influences & vec4<u32>(65535u);
+    let weights = vec4<f32>(input.influences >> vec4<u32>(16u)) / 65535.0;
+    let skin = skin_palette.matrices[joints.x] * weights.x
+        + skin_palette.matrices[joints.y] * weights.y
+        + skin_palette.matrices[joints.z] * weights.z
+        + skin_palette.matrices[joints.w] * weights.w;
+    let local_position = skin * vec4<f32>(input.position, 1.0);
+    let local_normal = mat3x3<f32>(skin[0].xyz, skin[1].xyz, skin[2].xyz) * input.normal;
+    let local_tangent = mat3x3<f32>(skin[0].xyz, skin[1].xyz, skin[2].xyz) * input.tangent.xyz;
+    output.position = camera.view_projection * world * local_position;
+    output.world = (world * local_position).xyz;
+    output.normal = mat3x3<f32>(input.normal0.xyz,input.normal1.xyz,input.normal2.xyz) * local_normal;
+    output.tangent = vec4<f32>((world * vec4<f32>(local_tangent,0.0)).xyz, input.tangent.w * input.normal0.w);
     output.color = input.color;
     output.uv01 = vec4<f32>(input.uv0, input.uv1);
     output.uv23 = vec4<f32>(input.uv2, input.uv3);

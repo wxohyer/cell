@@ -3,17 +3,14 @@
 use cell_3d::{
     animation::{AnimationChannel, AnimationClip, Interpolation, NodeAnimationTrack},
     asset::LocalId,
+    document::SceneTransform,
+    skinning::{Skeleton, SkinBinding},
 };
 use std::collections::BTreeMap;
 
 use crate::{ImportError, ImportResult};
 
 /// Decode node TRS animation channels from an embedded GLB.
-///
-/// Static model conversion still uses `import_static_gltf`; this focused decoder is shared by
-/// the upcoming animated import profile and intentionally rejects external buffers until the
-/// host resolver is threaded into its accessor reader. No source bytes or project state are
-/// mutated here.
 pub fn decode_glb_animations(bytes: &[u8]) -> ImportResult<Vec<AnimationClip>> {
     let gltf = gltf::Gltf::from_slice(bytes)
         .map_err(|error| ImportError::Invalid(format!("invalid animated GLB: {error}")))?;
@@ -22,6 +19,110 @@ pub fn decode_glb_animations(bytes: &[u8]) -> ImportResult<Vec<AnimationClip>> {
             "animated glTF requires an embedded GLB buffer in this profile".into(),
         )
     })?;
+    decode_document_animations(&gltf, &[blob])
+}
+
+/// Decode node TRS animations from either a GLB or a JSON glTF whose buffer payloads have
+/// already been authorized and loaded by the Host resolver.
+pub fn decode_animations_with_buffers(
+    bytes: &[u8],
+    buffers: &[&[u8]],
+) -> ImportResult<Vec<AnimationClip>> {
+    let gltf = gltf::Gltf::from_slice(bytes)
+        .map_err(|error| ImportError::Invalid(format!("invalid animated glTF: {error}")))?;
+    decode_document_animations(&gltf, buffers)
+}
+
+/// Decode glTF skin joint order, complete-node parent links and inverse-bind matrices from an
+/// authorized buffer set. Mesh JOINTS/WEIGHTS conversion is kept separate so invalid geometry
+/// cannot be silently accepted as a skeletal mesh.
+pub fn decode_skins_with_buffers(
+    bytes: &[u8],
+    buffers: &[&[u8]],
+) -> ImportResult<Vec<(Skeleton, SkinBinding)>> {
+    let gltf = gltf::Gltf::from_slice(bytes)
+        .map_err(|error| ImportError::Invalid(format!("invalid skinned glTF: {error}")))?;
+    let mut parent_by_node = std::collections::BTreeMap::new();
+    for parent in gltf.nodes() {
+        for child in parent.children() {
+            parent_by_node.insert(child.index(), parent.index());
+        }
+    }
+    let identity = [
+        [1., 0., 0., 0.],
+        [0., 1., 0., 0.],
+        [0., 0., 1., 0.],
+        [0., 0., 0., 1.],
+    ];
+    let mut result = Vec::new();
+    for skin in gltf.skins() {
+        let joints: Vec<_> = skin
+            .joints()
+            .map(|node| LocalId::new(format!("node/{}", node.index())))
+            .collect::<Result<_, _>>()
+            .map_err(|_| ImportError::Invalid("skin joint identity".into()))?;
+        let joint_indices: Vec<_> = skin.joints().map(|node| node.index()).collect();
+        let joint_set: std::collections::BTreeMap<_, _> = joint_indices
+            .iter()
+            .enumerate()
+            .map(|(index, node)| (*node, index))
+            .collect();
+        let parents = joint_indices
+            .iter()
+            .map(|node| {
+                parent_by_node
+                    .get(node)
+                    .and_then(|parent| joint_set.get(parent).copied())
+                    .and_then(|index| u16::try_from(index).ok())
+            })
+            .collect();
+        let rest_pose = skin
+            .joints()
+            .map(|node| {
+                let (translation, rotation, scale) = node.transform().decomposed();
+                SceneTransform {
+                    translation: translation.map(f64::from),
+                    rotation: rotation.map(f64::from),
+                    scale: scale.map(f64::from),
+                }
+            })
+            .collect();
+        let inverse_bind = if let Some(reader) = skin
+            .reader(|buffer| buffers.get(buffer.index()).copied())
+            .read_inverse_bind_matrices()
+        {
+            reader
+                .map(|matrix| matrix.map(|column| column.map(f64::from)))
+                .collect()
+        } else {
+            vec![identity; joints.len()]
+        };
+        let skeleton = Skeleton {
+            id: LocalId::new(format!("skin/{}/skeleton", skin.index())).unwrap(),
+            joints: joints.clone(),
+            parents,
+            rest_pose,
+        };
+        let binding = SkinBinding {
+            skeleton: skeleton.id.clone(),
+            joint_nodes: joints,
+            inverse_bind,
+        };
+        skeleton
+            .validate()
+            .map_err(|error| ImportError::Invalid(error.to_string()))?;
+        binding
+            .validate(&skeleton)
+            .map_err(|error| ImportError::Invalid(error.to_string()))?;
+        result.push((skeleton, binding));
+    }
+    Ok(result)
+}
+
+fn decode_document_animations(
+    gltf: &gltf::Gltf,
+    buffers: &[&[u8]],
+) -> ImportResult<Vec<AnimationClip>> {
     let mut clips = Vec::new();
     for animation in gltf.animations() {
         let mut tracks: BTreeMap<usize, NodeAnimationTrack> = BTreeMap::new();
@@ -31,7 +132,7 @@ pub fn decode_glb_animations(bytes: &[u8]) -> ImportResult<Vec<AnimationClip>> {
             let node_index = target.node().index();
             let node = LocalId::new(format!("node/{node_index}"))
                 .map_err(|_| ImportError::Invalid("animated node identity".into()))?;
-            let reader = channel.reader(|buffer| (buffer.index() == 0).then_some(blob));
+            let reader = channel.reader(|buffer| buffers.get(buffer.index()).copied());
             let times: Vec<f64> = reader
                 .read_inputs()
                 .ok_or_else(|| ImportError::Invalid("animation input accessor unavailable".into()))?
@@ -170,6 +271,19 @@ mod tests {
         ))
         .unwrap();
         assert!(clips.is_empty());
+        let glb = gltf::Gltf::from_slice(include_bytes!(
+            "../../app/cell_editor/fixtures/two-material-cube.glb"
+        ))
+        .unwrap();
+        let buffers = glb.blob.as_deref().map_or_else(Vec::new, |blob| vec![blob]);
+        assert!(
+            super::decode_skins_with_buffers(
+                include_bytes!("../../app/cell_editor/fixtures/two-material-cube.glb"),
+                &buffers
+            )
+            .unwrap()
+            .is_empty()
+        );
     }
 
     #[test]

@@ -81,6 +81,7 @@ pub enum AssetData {
     Model(ModelAsset),
     Material(MaterialAsset),
     Texture(TextureAsset),
+    Animation(crate::animation::AnimationAsset),
 }
 
 impl AssetDocument {
@@ -112,6 +113,7 @@ impl AssetDocument {
             AssetData::Model(_) => AssetKind::Model,
             AssetData::Material(_) => AssetKind::Material,
             AssetData::Texture(_) => AssetKind::Texture,
+            AssetData::Animation(_) => AssetKind::Animation,
         }
     }
     pub fn validate(&self) -> AssetResult<()> {
@@ -122,6 +124,7 @@ impl AssetDocument {
             AssetData::Model(v) => v.validate(),
             AssetData::Material(v) => v.validate(),
             AssetData::Texture(v) => v.validate(),
+            AssetData::Animation(v) => v.validate().map_err(|_| AssetError::Invalid("animation")),
         }
     }
     pub fn blobs(&self) -> &[DataBlock] {
@@ -129,6 +132,7 @@ impl AssetDocument {
             AssetData::Model(v) => &v.blocks,
             AssetData::Texture(v) => &v.blocks,
             AssetData::Material(_) => &[],
+            AssetData::Animation(_) => &[],
         }
     }
     /// Match exactly the Revision's auxiliary roles (the primary `content` is excluded).
@@ -180,6 +184,7 @@ impl AssetDocument {
                 .map(|b| (b.texture, AssetKind::Texture))
                 .collect(),
             AssetData::Texture(_) => Vec::new(),
+            AssetData::Animation(_) => Vec::new(),
         }
     }
     /// Slots are stable local IDs in the material slots or texture bindings, never array offsets.
@@ -203,6 +208,9 @@ impl AssetDocument {
             }
             AssetData::Texture(_) => {
                 return Err(AssetError::Invalid("texture has no asset binding"));
+            }
+            AssetData::Animation(_) => {
+                return Err(AssetError::Invalid("animation has no asset binding"));
             }
         }
         Ok(())
@@ -235,6 +243,7 @@ impl AssetDocument {
                 }
             }
             AssetData::Texture(_) => {}
+            AssetData::Animation(_) => {}
         }
         Ok(())
     }
@@ -243,6 +252,7 @@ impl AssetData {
     fn version(&self) -> u32 {
         match self {
             Self::Model(model) if model.lighting.is_some() => 2,
+            Self::Animation(_) => 1,
             _ => 1,
         }
     }
@@ -251,6 +261,7 @@ impl AssetData {
             Self::Model(_) => "cell.model",
             Self::Material(_) => "cell.material",
             Self::Texture(_) => "cell.texture",
+            Self::Animation(_) => "cell.animation",
         }
     }
 }

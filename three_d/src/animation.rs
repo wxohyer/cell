@@ -153,6 +153,20 @@ pub struct AnimationClip {
     pub tracks: Vec<NodeAnimationTrack>,
 }
 
+/// Canonical top-level animation resource. It owns no mesh or project references; a scene
+/// Animator binds the clip by AssetId and the runtime samples it against a Model node graph.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AnimationAsset {
+    pub clip: AnimationClip,
+}
+
+impl AnimationAsset {
+    pub fn validate(&self) -> Result<(), AnimationError> {
+        self.clip.validate()
+    }
+}
+
 impl AnimationClip {
     pub fn validate(&self) -> Result<(), AnimationError> {
         if self.name.trim().is_empty()

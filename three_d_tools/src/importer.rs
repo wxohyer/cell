@@ -23,12 +23,38 @@ pub async fn import_static_gltf<R: SourceResolver, S: BlobSink, G: IdGenerator>(
     ids: &mut G,
     control: &ImportControl<'_>,
 ) -> ImportResult<ImportDraft> {
+    import_gltf(root, options, resolver, sink, ids, control, false).await
+}
+
+/// Converts a GLB containing node TRS animation clips. Geometry remains the same canonical
+/// static Model profile; each decoded clip is emitted as a top-level Animation asset. Skinning
+/// and morph targets remain rejected until their dedicated profile is added.
+pub async fn import_animated_gltf<R: SourceResolver, S: BlobSink, G: IdGenerator>(
+    root: &[u8],
+    options: &ImportOptions,
+    resolver: &mut R,
+    sink: &mut S,
+    ids: &mut G,
+    control: &ImportControl<'_>,
+) -> ImportResult<ImportDraft> {
+    import_gltf(root, options, resolver, sink, ids, control, true).await
+}
+
+async fn import_gltf<R: SourceResolver, S: BlobSink, G: IdGenerator>(
+    root: &[u8],
+    options: &ImportOptions,
+    resolver: &mut R,
+    sink: &mut S,
+    ids: &mut G,
+    control: &ImportControl<'_>,
+    allow_node_animation: bool,
+) -> ImportResult<ImportDraft> {
     control.check()?;
     if options.limits.max_assets < 2 {
         return Err(ImportError::Budget("output assets"));
     }
     let mut meter = Meter::new(&options.limits, root.len())?;
-    let parsed = source::parse_root(root, &options.limits)?;
+    let parsed = source::parse_root(root, &options.limits, allow_node_animation)?;
     meter.reserve(
         (parsed.json_bytes as u64)
             .checked_mul(32)
@@ -259,6 +285,35 @@ pub async fn import_static_gltf<R: SourceResolver, S: BlobSink, G: IdGenerator>(
         document,
         bindings,
     });
+    if allow_node_animation {
+        let clips = crate::animation::decode_glb_animations(root)?;
+        if assets.len().saturating_add(clips.len()) + 1 > options.limits.max_assets {
+            return Err(ImportError::Budget("output assets"));
+        }
+        for (index, clip) in clips.into_iter().enumerate() {
+            let locator = format!("animation/{index}");
+            let key = table.key(&locator)?;
+            mapped(
+                &table,
+                &locator,
+                &key,
+                None,
+                Vec::new(),
+                &mut mappings,
+                &mut outcomes,
+            )?;
+            let document = ResourceImportDraft::new(ResourceDraftData::Animation(
+                cell_3d::animation::AnimationAsset { clip },
+            ));
+            document.encode()?;
+            assets.push(ImportedAsset {
+                key,
+                name: format!("Animation {index}"),
+                document,
+                bindings: BTreeMap::new(),
+            });
+        }
+    }
     // Sources outside the selected scene are retained and explicitly distinguished from converted assets.
     let selected_nodes: BTreeSet<_> = selected.nodes.iter().map(|(index, _)| *index).collect();
     for scene in parsed
@@ -423,7 +478,13 @@ pub async fn import_static_gltf<R: SourceResolver, S: BlobSink, G: IdGenerator>(
         importer: ImporterIdentity {
             name: "cell.gltf".into(),
             version: env!("CARGO_PKG_VERSION").into(),
-            profile: if has_lights {
+            profile: if allow_node_animation {
+                if has_lights {
+                    "cell.gltf-animated-punctual-v1"
+                } else {
+                    "cell.gltf-animated-v1"
+                }
+            } else if has_lights {
                 "cell.gltf-punctual-v1"
             } else {
                 "cell.static-gltf-v2"

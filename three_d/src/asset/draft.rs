@@ -69,6 +69,7 @@ pub enum ResourceDraftData {
     Model(ModelAsset),
     Material(MaterialDraft),
     Texture(TextureAsset),
+    Animation(crate::animation::AnimationAsset),
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -116,6 +117,9 @@ impl ResourceImportDraft {
             }
             ResourceDraftData::Texture(texture) => {
                 AssetDocument::new(AssetData::Texture(texture.clone()))
+            }
+            ResourceDraftData::Animation(animation) => {
+                AssetDocument::new(AssetData::Animation(animation.clone()))
             }
         };
         for (slot, target) in bindings {

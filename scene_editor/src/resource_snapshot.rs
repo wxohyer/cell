@@ -57,6 +57,7 @@ pub struct SceneResourceSnapshot {
     pub resources: SceneProjectionResources,
     pub materials: BTreeMap<ResourceVersion, Arc<MaterialAsset>>,
     pub textures: BTreeMap<ResourceVersion, Arc<TextureAsset>>,
+    pub animations: BTreeMap<ResourceVersion, Arc<cell_3d::animation::AnimationAsset>>,
     pub blocks: BTreeMap<BlobId, Arc<[u8]>>,
     pub current_versions: BTreeMap<AssetId, ResourceVersion>,
     pub projection: SceneProjection,
@@ -111,6 +112,7 @@ impl SceneResourceSnapshot {
             resources: SceneProjectionResources::default(),
             materials: BTreeMap::new(),
             textures: BTreeMap::new(),
+            animations: BTreeMap::new(),
             blocks: BTreeMap::new(),
             current_versions: BTreeMap::new(),
             projection: SceneProjection::default(),
@@ -213,6 +215,9 @@ impl SceneResourceSnapshot {
                 }
                 AssetData::Texture(texture) => {
                     snapshot.textures.insert(version, Arc::new(texture));
+                }
+                AssetData::Animation(animation) => {
+                    snapshot.animations.insert(version, Arc::new(animation));
                 }
             }
         }

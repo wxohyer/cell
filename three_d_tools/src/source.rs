@@ -17,7 +17,11 @@ pub(crate) struct Parsed {
     pub json_bytes: usize,
 }
 
-pub(crate) fn parse_root(bytes: &[u8], limits: &ImportLimits) -> ImportResult<Parsed> {
+pub(crate) fn parse_root(
+    bytes: &[u8],
+    limits: &ImportLimits,
+    allow_node_animation: bool,
+) -> ImportResult<Parsed> {
     let (json, bin) = if bytes.starts_with(b"glTF") {
         glb_ranges(bytes)?
     } else {
@@ -86,7 +90,7 @@ pub(crate) fn parse_root(bytes: &[u8], limits: &ImportLimits) -> ImportResult<Pa
     }
     let json: gltf::json::Root = serde_json::from_slice(&bytes[json])?;
     let document = gltf::Document::from_json(json).map_err(|e| invalid(e.to_string()))?;
-    if document.animations().len() != 0
+    if (!allow_node_animation && document.animations().len() != 0)
         || document.skins().len() != 0
         || document.nodes().any(|node| node.skin().is_some())
     {
@@ -886,6 +890,9 @@ impl IdentityTable {
         for image in parsed.document.images() {
             locators.insert(format!("image/{}", image.index()));
         }
+        for animation in parsed.document.animations() {
+            locators.insert(format!("animation/{}", animation.index()));
+        }
         for file in &inventory.files {
             locators.insert(format!("file/{}", file.path));
         }
@@ -895,10 +902,17 @@ impl IdentityTable {
             locators.insert(format!("generated/prefab/scene/{}", scene.index()));
         }
         let static_locators = locators.clone();
+        let has_animations = parsed.document.animations().next().is_some();
+        let has_lights = parsed
+            .document
+            .lights()
+            .is_some_and(|mut lights| lights.next().is_some());
         for light in parsed.document.lights().into_iter().flatten() {
             locators.insert(format!("light/{}", light.index()));
         }
-        let version = if locators.len() != static_locators.len() {
+        let version = if has_animations {
+            4
+        } else if has_lights {
             3
         } else {
             2

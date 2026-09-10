@@ -26,13 +26,34 @@ pub struct StaticGltfImport {
     revision: ProjectRevision,
     options: ImportOptions,
     context: OperationContext,
+    animated: bool,
 }
 impl StaticGltfImport {
     pub async fn begin<P: ProjectSessionCommandPort + ?Sized>(
         port: &P,
+        options: ImportOptions,
+        revision: ProjectRevision,
+        context: OperationContext,
+    ) -> Result<Self, ImportError> {
+        Self::begin_profile(port, options, revision, context, false).await
+    }
+
+    /// Begin an animated node-TRS import through the same staged ProjectSession protocol.
+    pub async fn begin_animated<P: ProjectSessionCommandPort + ?Sized>(
+        port: &P,
+        options: ImportOptions,
+        revision: ProjectRevision,
+        context: OperationContext,
+    ) -> Result<Self, ImportError> {
+        Self::begin_profile(port, options, revision, context, true).await
+    }
+
+    async fn begin_profile<P: ProjectSessionCommandPort + ?Sized>(
+        port: &P,
         mut options: ImportOptions,
         revision: ProjectRevision,
         context: OperationContext,
+        animated: bool,
     ) -> Result<Self, ImportError> {
         // The project graph also contains its retained ImportRecord.
         options.limits.max_assets = options
@@ -56,6 +77,7 @@ impl StaticGltfImport {
             revision,
             options,
             context,
+            animated,
         })
     }
     pub async fn cancel<P: ProjectSessionCommandPort + ?Sized>(
@@ -116,15 +138,27 @@ impl StaticGltfImport {
         };
         let cancelled = || self.context.cancellation.is_cancelled();
         let control = ImportControl::new(&cancelled);
-        let draft = cell_3d_tools::import_static_gltf(
-            root,
-            &self.options,
-            resolver,
-            &mut sink,
-            ids,
-            &control,
-        )
-        .await?;
+        let draft = if self.animated {
+            cell_3d_tools::import_animated_gltf(
+                root,
+                &self.options,
+                resolver,
+                &mut sink,
+                ids,
+                &control,
+            )
+            .await?
+        } else {
+            cell_3d_tools::import_static_gltf(
+                root,
+                &self.options,
+                resolver,
+                &mut sink,
+                ids,
+                &control,
+            )
+            .await?
+        };
         control.check()?;
         if draft.statistics.output_bytes != sink.bytes
             || draft.statistics.output_blobs != sink.chunks
@@ -252,6 +286,7 @@ fn candidate_graph(
             ResourceDraftData::Texture(value) => {
                 (AssetKind::Texture, "celltexture", value.blocks.as_slice())
             }
+            ResourceDraftData::Animation(_) => (AssetKind::Animation, "cellanimation", &[][..]),
         };
         let bindings = asset
             .bindings

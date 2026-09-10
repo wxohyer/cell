@@ -47,7 +47,7 @@ impl ProjectDomainAdapter for ThreeDResourceAdapter {
     fn supports(&self, kind: &AssetKind) -> bool {
         matches!(
             kind,
-            AssetKind::Model | AssetKind::Material | AssetKind::Texture
+            AssetKind::Model | AssetKind::Material | AssetKind::Texture | AssetKind::Animation
         )
     }
 

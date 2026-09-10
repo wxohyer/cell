@@ -1,12 +1,12 @@
 # 内燃机课件 3D 实施与验收记录
 
-依据[八步实施计划](engine-courseware-3d-plan.md)。2026-09-10 用户批准全部实施，最后统一验收。
-验证范围为 macOS + Metal。源码起点 `23cbed76693c2cf8eafae244925c10d8f2adaaa6`。
+依据[八步实施计划](engine-courseware-3d-plan.md)。2026-09-10 用户批准开始实施，最后统一验收。
+验证范围为 macOS + Metal。当前源码基线为 `d7e89d8`，此前 S1 基础提交为 `26fd3e0`。
 
 | 阶段 | 实现 | 自动化 | 原生运行/画面 |
 | --- | --- | --- | --- |
-| S1 导入与测试底座 | 已接入 | 四个受影响包 550 通过、0 失败、4 个显式性能/GPU用例忽略；另有聚焦回归 | 工程已生成、原生进程已启动；Mac 锁屏，交互与画面待补 |
-| S2 灯光与显示基础 | 未开始 | 待验 | 待验 |
+| S1 导入与测试底座 | 已接入 | `cell_3d`、`cell_3d_tools`、`cell_project`、`db`、`scene_editor` 相关回归通过；S1 生成器通过保存重开与缺依赖保护 | 已生成真实项目；Cell Editor 已打开项目并看到 `Main.scene`；Metal 导入像素仍标为待验收 |
+| S2 灯光与显示基础 | 已接入 | 物理灯光 5/5；Metal `static_scene_gpu` 11/11；`cell_editor` 库测试 230 通过、3 个显式 GPU/性能用例忽略 | Apple M4 / Metal 已取得 GPU 回读；方向光/点光与 HDR 画面可继续做人工验收 |
 | S3 PBR 与环境照明 | 未开始 | 待验 | 待验 |
 | S4 MatCap | 未开始 | 待验 | 待验 |
 | S5 节点动画 | 未开始 | 待验 | 待验 |
@@ -37,15 +37,16 @@ cargo run --locked -p cell_editor --features three-d-acceptance --bin cell_3d_ac
 产物位于 Git 忽略的 `exports/engine-courseware-acceptance/`：
 
 - `projects/01-gltf-import.cell/`：选择目录打开，再打开 `Main.scene`。
-- `sources/` 与 `asset-manifest.json`：六个官方 GLB、1K HDR、README/许可、固定版本和摘要。
+- `sources/`：S1 生成器产生的自有 glTF/GLB、外部 BIN 与 PNG。官方 GLB/HDR 下载清单已写入实施计划，二进制下载和固定 hash 在对应阶段执行。
 - `sources/CellImportFixture/`：自建 glTF/GLB、外部 BIN 与 PNG；无第三方模型版权内容。
 - `evidence/s1/`：项目检查、包级测试日志与后续原生运行证据。
 
 Khronos 来源固定 `90d7ede14c7e280af263824604b427a1ca02cb66`，下载脚本锁定每个文件 SHA256/字节数。
 来源准备通过有界下载、缓存复用、离线校验与异常保留回归；这些检查不等于 Khronos Validator 或 Cell 渲染验收。
 
-## S1 环境限制
+## S1 运行证据
 
-原生 `cell_editor_desktop` 已用验收工程启动。CUA 返回 `The Mac is locked and automatic unlock could not unlock it`，
-因此未声称原生窗口操作或目视通过。已通知用户解锁，期间继续后续实现；解锁后补齐该层证据。
+原生 `cell_editor_desktop` 已启动并通过项目选择器打开 `01-gltf-import.cell`，Project Browser 显示真实
+工程目录和 `Main.scene`。当前截图证明项目可打开、资源树可见和 Scene 入口可选；它不替代 Metal 像素回读、
+导入画面细节或完整交互验收。后续阶段继续按自动化、Metal、原生交互和目视四列补证据。
 文档检查改为检查 Git 管理和未忽略的新 Markdown，避免将下载资源的上游 README 相对链接当成本仓库文档错误。

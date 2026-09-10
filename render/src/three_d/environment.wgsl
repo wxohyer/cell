@@ -1,10 +1,12 @@
 struct Environment {
     inverse: mat4x4<f32>,
     view_projection: mat4x4<f32>,
+    plane_uv: array<vec4<f32>, 3>,
     grid: vec4<f32>,
     phase: vec4<f32>,
     axes: vec4<f32>,
     viewport: vec4<f32>,
+    grid_levels: array<vec4<f32>, 22>,
 };
 @group(0) @binding(0) var<uniform> env: Environment;
 @vertex fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
@@ -45,46 +47,129 @@ fn world(p: vec3<f32>) -> vec3<f32> {
     if env.grid.w < 1.5 { return p.xyz; }
     return p.zyx;
 }
-fn coverage(uv: vec2<f32>, footprint: vec2<f32>, step: f32, width: f32) -> f32 {
-    let cell = (uv + env.phase.xy) / step;
-    let pixels = abs(fract(cell - 0.5) - 0.5) * step / footprint;
-    let line = 1. - smoothstep(width * 0.4, width * 1.1, min(pixels.x, pixels.y));
-    let density = step / max(footprint.x, footprint.y);
-    return line * smoothstep(2., 10., density);
+// The projection of a square pixel onto a line normal is the sum of two uniform
+// distributions. Its CDF gives an analytic box-filtered line, including subpixel
+// widths: no minimum-width brightening and no phase-dependent loss of line energy.
+fn pixel_cdf(x: f32, minor_fraction: f32) -> f32 {
+    if minor_fraction < 0.0001 {
+        return clamp(x + 0.5, 0., 1.);
+    }
+    let half_support = (1. + minor_fraction) * 0.5;
+    let plateau = (1. - minor_fraction) * 0.5;
+    let distance = min(abs(x), half_support);
+    var tail = 0.5 - distance;
+    if distance > plateau {
+        let remaining = half_support - distance;
+        tail = 0.5 * remaining * remaining / minor_fraction;
+    }
+    return select(tail, 1. - tail, x >= 0.);
+}
+fn band_coverage(distance: f32, width: f32, dx: f32, dy: f32) -> f32 {
+    let major = max(max(abs(dx), abs(dy)), 1e-20);
+    let minor = min(abs(dx), abs(dy)) / major;
+    let center = distance / major;
+    let half_width = width * 0.5 / major;
+    return clamp(pixel_cdf(half_width - center, minor) - pixel_cdf(-half_width - center, minor), 0., 1.);
+}
+fn footprint(dx: vec2<f32>, dy: vec2<f32>) -> vec2<f32> {
+    // Per-family L2 gradient, with scaling to avoid overflow before density rejection.
+    let scale = max(max(abs(dx), abs(dy)), vec2<f32>(1e-20));
+    let x = dx / scale;
+    let y = dy / scale;
+    return scale * sqrt(x * x + y * y);
+}
+fn bands(distance: vec2<f32>, width: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec2<f32> {
+    return vec2<f32>(
+        band_coverage(distance.x, width.x, dx.x, dy.x),
+        band_coverage(distance.y, width.y, dx.y, dy.y)
+    );
+}
+fn grid_coverage(
+    uv: f32, axis_distance: f32, dx: f32, dy: f32,
+    physical: f32, logical: f32, level: vec4<f32>, phase_component: u32, width: f32
+) -> f32 {
+    let step = level.x;
+    // Each lattice owns its own CPU-reduced phase, including when B becomes A.
+    let cell = uv / step + level[phase_component];
+    let distance = abs(fract(cell + 0.5) - 0.5) * step;
+    let target_width = logical * width;
+    let filtered = band_coverage(distance, target_width, dx, dy);
+    let average = min(target_width / step, 1.);
+    let resolved = mix(filtered, average, smoothstep(0.5, 1., physical / step));
+    let density = smoothstep(3., 8., step / logical) * smoothstep(2., 4., step / physical);
+    let ordinary = select(1., 0., axis_distance < step * 0.5);
+    return resolved * density * ordinary;
+}
+fn grid_family(
+    uv: f32, axis_distance: f32, dx: f32, dy: f32,
+    physical: f32, logical: f32, phase_component: u32
+) -> f32 {
+    // The reference scale is only a lower bound. Coarsen locally before a remote
+    // secondary family is lost, then let the previous major lattice take its role.
+    // Directions adapt independently so a compressed v never deletes resolvable u.
+    let wanted = clamp(logical * 18., 1e-7, 1e12);
+    let local_lod = log2(wanted) * 0.3010299956639812 + 7.;
+    let lod = clamp(max(local_lod, env.phase.w), 0., 19.);
+    let index = u32(floor(lod));
+    let fraction = lod - f32(index);
+    let transition = fraction * fraction * (3. - 2. * fraction);
+    let a = env.grid_levels[index];
+    let b = env.grid_levels[index + 1u];
+    let c = env.grid_levels[index + 2u];
+    let fine = grid_coverage(uv, axis_distance, dx, dy, physical, logical, a, phase_component, 0.75);
+    let middle_major = grid_coverage(uv, axis_distance, dx, dy, physical, logical, b, phase_component, 1.1);
+    let middle_minor = grid_coverage(uv, axis_distance, dx, dy, physical, logical, b, phase_component, 0.75);
+    let coarse = grid_coverage(uv, axis_distance, dx, dy, physical, logical, c, phase_component, 1.1);
+    let lower_pair = max(fine * 0.32, middle_major * 0.56);
+    let upper_pair = max(middle_minor * 0.32, coarse * 0.56);
+    return mix(lower_pair, upper_pair, transition);
 }
 struct GridOutput { @location(0) color: vec4<f32>, @builtin(frag_depth) depth: f32 };
 @fragment fn grid_fs(@builtin(position) position: vec4<f32>) -> GridOutput {
-    let ray = ray_at(position);
-    let near = coordinates(ray.near);
-    let direction = coordinates(ray.far - ray.near);
-    let denom = select(-1., 1., direction.z >= 0.) * max(abs(direction.z), 0.00001);
-    let t = (env.phase.z - near.z) / denom;
-    let p = near + t * direction;
+    let ndc = vec3<f32>(position.x / env.viewport.x * 2. - 1., 1. - position.y / env.viewport.y * 2., 1.);
+    let homogeneous = vec3<f32>(
+        dot(env.plane_uv[0].xyz, ndc), dot(env.plane_uv[1].xyz, ndc), dot(env.plane_uv[2].xyz, ndc)
+    );
+    let divisor = select(-1., 1., homogeneous.z >= 0.) * max(abs(homogeneous.z), 1e-30);
+    // Saturation only bounds rejected horizon fragments, far outside the maximum
+    // supported 1e12 m fade distance. Valid projected plane coordinates stay continuous.
+    let uv = clamp(homogeneous.xy / divisor, vec2<f32>(-1e25), vec2<f32>(1e25));
+    let p = vec3<f32>(uv, env.phase.z);
+    // Derivatives of continuous, camera-relative coordinates are evaluated uniformly,
+    // before periodic wrapping, level selection or fragment rejection.
+    let dx = dpdx(uv);
+    let dy = dpdy(uv);
     let clip = env.view_projection * vec4<f32>(world(p), 1.);
-    let depth = clip.z / max(clip.w, 0.000001);
-    // Derivatives run uniformly before rejection, including horizon fragments.
-    let footprint = max(fwidth(p.xy), vec2<f32>(0.000001));
-    let width = max((env.viewport.z + env.viewport.w) * 0.5, 0.5);
-    let minor = coverage(p.xy, footprint, env.grid.x, width);
-    let major = coverage(p.xy, footprint, env.grid.x * 10., width);
-    let axis_distance = abs(p.xy - env.axes.xy) / footprint;
-    let axis = vec2<f32>(1.) - smoothstep(vec2<f32>(width * 0.6), vec2<f32>(width * 1.4), axis_distance);
+    let depth = clip.z / max(clip.w, 1e-30);
+    let ray = ray_at(position);
     let distance = length(ray.near - world(p));
-    let fade = 1. - smoothstep(env.grid.y * 0.25, env.grid.y, distance);
-    if env.grid.z < 0.5 || abs(direction.z) < 0.00001 || t < 0. || clip.w <= 0. || depth < 0. || depth > 1. {
+    // Derivatives are complete. Reject sky/out-of-range pixels before local LOD work.
+    if env.grid.z < 0.5 || abs(homogeneous.z) < 1e-30 || !(clip.w > 0. && depth >= 0. && depth <= 1. && distance < env.grid.y) {
         discard;
     }
-    var alpha = max(minor * 0.42, major * 0.66);
-    var color = mix(vec3<f32>(0.34, 0.39, 0.45), vec3<f32>(0.44, 0.49, 0.55), major);
-    let red = vec3<f32>(0.896, 0.467, 0.502);
-    let green = vec3<f32>(0.475, 0.78, 0.612);
-    let blue = vec3<f32>(0.475, 0.655, 0.91);
+    let physical = footprint(dx, dy);
+    let logical = footprint(dx * env.viewport.z, dy * env.viewport.w);
+    let axis_distance = abs(uv - env.axes.xy);
+    let families = vec2<f32>(
+        grid_family(uv.x, axis_distance.x, dx.x, dy.x, physical.x, logical.x, 1u),
+        grid_family(uv.y, axis_distance.y, dx.y, dy.y, physical.y, logical.y, 2u)
+    );
+    var alpha = families.x + families.y - families.x * families.y;
+    var premultiplied = linear(vec3<f32>(0.46, 0.51, 0.57)) * alpha;
+
+    let axes = bands(axis_distance, logical * 1.35, dx, dy) * 0.88;
+    let red = linear(vec3<f32>(0.896, 0.467, 0.502));
+    let green = linear(vec3<f32>(0.475, 0.78, 0.612));
+    let blue = linear(vec3<f32>(0.475, 0.655, 0.91));
     var u_color = red;
     var v_color = blue;
     if env.grid.w > 0.5 { v_color = green; }
     if env.grid.w > 1.5 { u_color = blue; }
-    color = mix(color, v_color, axis.x * 0.85);
-    color = mix(color, u_color, axis.y * 0.85);
-    alpha = max(alpha, max(axis.x, axis.y) * 0.8) * fade;
-    return GridOutput(vec4<f32>(linear(color) * alpha, alpha), depth);
+    premultiplied = v_color * axes.x + premultiplied * (1. - axes.x);
+    alpha = axes.x + alpha * (1. - axes.x);
+    premultiplied = u_color * axes.y + premultiplied * (1. - axes.y);
+    alpha = axes.y + alpha * (1. - axes.y);
+
+    let fade = 1. - smoothstep(env.grid.y * 0.25, env.grid.y, distance);
+    return GridOutput(vec4<f32>(premultiplied * fade, alpha * fade), depth);
 }

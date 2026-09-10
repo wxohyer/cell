@@ -15,7 +15,8 @@ pub enum GridPlane {
 }
 
 /// Sky and reference lines only: the grid is not an opaque floor or a Scene entity.
-/// Spacing and fade distance use world metres. Logical size controls line width at any DPR.
+/// `spacing` is the minimum continuous hierarchy scale in metres. Each line family can
+/// select coarser decimal levels from its projected footprint. Line widths use logical pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StaticEnvironment {
     pub sky: bool,
@@ -25,12 +26,14 @@ pub struct StaticEnvironment {
     pub fade_distance: f64,
     pub logical_size: Vec2,
 }
+const MIN_GRID_EXPONENT: i32 = -7;
+const GRID_LEVEL_COUNT: usize = 22; // -7..=14; a base level up to 12 can read two coarser levels.
+
 impl StaticEnvironment {
     pub fn editor(logical_size: Vec2, observation_distance: f64) -> Self {
         let units_per_pixel = observation_distance * 0.94 / f64::from(logical_size.y.max(1.));
-        let spacing = 10_f64
-            .powf((units_per_pixel * 18.).log10().ceil())
-            .clamp(1e-7, 1e12);
+        // Retain the fractional level so zooming can hand off three fixed world lattices.
+        let spacing = (units_per_pixel * 18.).clamp(1e-7, 1e12);
         Self {
             sky: true,
             grid: true,
@@ -89,12 +92,26 @@ impl StaticEnvironment {
         };
         // Phase is reduced in f64 before upload; adding a huge world origin in WGSL would
         // destroy local grid precision. Real coordinate axes must never repeat with phase.
-        let major = self.spacing * 10.;
+        let minimum_lod = self.spacing.log10() - f64::from(MIN_GRID_EXPONENT);
+        let grid_levels = std::array::from_fn(|index| {
+            let exponent = MIN_GRID_EXPONENT + index as i32;
+            let pitch = 10_f64.powi(exponent);
+            [
+                pitch as f32,
+                grid_phase(camera.origin[u], exponent),
+                grid_phase(camera.origin[v], exponent),
+                0.,
+            ]
+        });
         let plane_distance = -camera.origin[normal];
-        let grid_visible = self.grid && plane_distance.abs() <= 1e20;
+        let plane_uv = (plane_distance.abs() <= 1e20)
+            .then(|| plane_homography(camera.view_projection, u, v, normal, plane_distance))
+            .flatten();
+        let grid_visible = self.grid && plane_uv.is_some();
         let result = EnvironmentUniform {
             inverse: inverse.to_cols_array_2d(),
             view_projection: camera.view_projection,
+            plane_uv: plane_uv.unwrap_or([[0.; 4]; 3]),
             grid: [
                 self.spacing as f32,
                 fade as f32,
@@ -102,10 +119,10 @@ impl StaticEnvironment {
                 plane,
             ],
             phase: [
-                camera.origin[u].rem_euclid(major) as f32,
-                camera.origin[v].rem_euclid(major) as f32,
-                plane_distance.clamp(-1e20, 1e20) as f32,
                 0.,
+                0.,
+                plane_distance.clamp(-1e20, 1e20) as f32,
+                minimum_lod as f32,
             ],
             axes: [
                 (-camera.origin[u]).clamp(-1e20, 1e20) as f32,
@@ -119,6 +136,7 @@ impl StaticEnvironment {
                 size.0 as f32 / self.logical_size.x,
                 size.1 as f32 / self.logical_size.y,
             ],
+            grid_levels,
         };
         if !bytemuck::cast_slice::<EnvironmentUniform, f32>(&[result])
             .iter()
@@ -130,15 +148,67 @@ impl StaticEnvironment {
     }
 }
 
+/// Decimal subdivisions tile an integer metre exactly. Reduce the fractional metre
+/// before multiplying instead of fmod(huge_origin, inexact_0.01), which would amplify
+/// the divisor's binary rounding error into a visible fine-grid phase shift.
+fn grid_phase(origin: f64, exponent: i32) -> f32 {
+    if exponent < 0 {
+        (origin.fract() * 10_f64.powi(-exponent)).rem_euclid(1.) as f32
+    } else {
+        let pitch = 10_f64.powi(exponent);
+        (origin.rem_euclid(pitch) / pitch) as f32
+    }
+}
+
+/// Invert the reference plane's projective map directly in f64. Its three columns map
+/// (u, v, 1) to clip (x, y, w). The shared determinant cancels in u/w and v/w, so the
+/// normalized adjugate is sufficient. This does not subtract two nearly equal depth
+/// unprojections; grid location is independent of the camera's near/far conditioning.
+fn plane_homography(
+    matrix: [[f32; 4]; 4],
+    u: usize,
+    v: usize,
+    normal: usize,
+    offset: f64,
+) -> Option<[[f32; 4]; 3]> {
+    let a = [0, 1, 3].map(|row| f64::from(matrix[u][row]));
+    let b = [0, 1, 3].map(|row| f64::from(matrix[v][row]));
+    let c =
+        [0, 1, 3].map(|row| f64::from(matrix[normal][row]) * offset + f64::from(matrix[3][row]));
+    let cross = |a: [f64; 3], b: [f64; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let rows = [cross(b, c), cross(c, a), cross(a, b)];
+    let determinant: f64 = a.iter().zip(rows[0]).map(|(a, b)| a * b).sum();
+    let scale = rows.iter().flatten().map(|v| v.abs()).fold(0., f64::max);
+    if determinant == 0. || !determinant.is_finite() || scale == 0. || !scale.is_finite() {
+        return None; // A plane viewed exactly edge-on has no projected area.
+    }
+    Some(rows.map(|row| {
+        [
+            (row[0] / scale) as f32,
+            (row[1] / scale) as f32,
+            (row[2] / scale) as f32,
+            0.,
+        ]
+    }))
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(super) struct EnvironmentUniform {
     inverse: [[f32; 4]; 4],
     view_projection: [[f32; 4]; 4],
+    plane_uv: [[f32; 4]; 3],
     grid: [f32; 4],
     phase: [f32; 4],
     axes: [f32; 4],
     viewport: [f32; 4],
+    grid_levels: [[f32; 4]; GRID_LEVEL_COUNT],
 }
 pub(super) const UNIFORM_BYTES: u64 = std::mem::size_of::<EnvironmentUniform>() as u64;
 
@@ -230,12 +300,119 @@ mod tests {
         settings.spacing = 1.;
         camera.origin = [1e12 + 0.25, 0., -1e12 + 0.5];
         let u = settings.prepare(camera, (1600, 1200)).unwrap();
-        assert_eq!(&u.phase[..2], &[0.25, 0.5]);
+        assert_eq!(&u.grid_levels[7][1..3], &[0.25, 0.5]);
+        assert_eq!(u.grid_levels[7][0], 1.);
+        assert_eq!(UNIFORM_BYTES, 592);
         assert!(u.axes[0] < -1e11 && u.axes[1] > 1e11);
         assert_eq!(&u.viewport[2..], &[2., 2.]);
         camera.view_projection = [[0.; 4]; 4];
         assert!(settings.prepare(camera, (1600, 1200)).is_err());
     }
+    #[test]
+    fn hierarchy_reference_does_not_snap_at_decade_boundaries() {
+        let size = Vec2::new(800., 600.);
+        let camera = OrbitCamera::default().camera(size).unwrap();
+        for exponent in -6..=10 {
+            let crossing = 10_f64.powi(exponent);
+            let mut settings = StaticEnvironment::editor(size, 5.);
+            settings.spacing = crossing * (1. - 1e-4);
+            let before = settings.prepare(camera, (800, 600)).unwrap();
+            settings.spacing = crossing * (1. + 1e-4);
+            let after = settings.prepare(camera, (800, 600)).unwrap();
+            let ordinal = (exponent - MIN_GRID_EXPONENT) as f32;
+            assert!(before.phase[3] < ordinal && after.phase[3] > ordinal);
+            assert!(after.phase[3] - before.phase[3] < 0.001);
+            assert_eq!(before.grid_levels, after.grid_levels);
+        }
+    }
+
+    #[test]
+    fn decimal_subdivision_phases_preserve_large_origin_fraction() {
+        let small = 0.2501220703125;
+        for exponent in MIN_GRID_EXPONENT..=0 {
+            assert_eq!(
+                grid_phase(1e12 + small, exponent),
+                grid_phase(small, exponent)
+            );
+            assert_eq!(
+                grid_phase(-1e12 - small, exponent),
+                grid_phase(-small, exponent)
+            );
+        }
+        assert_eq!(grid_phase(1e12 + 0.25, -2), 0.);
+        assert_eq!(grid_phase(1e12 + 0.25, -1), 0.5);
+    }
+
+    #[test]
+    fn plane_projection_matches_source_points_across_projection_and_origin_changes() {
+        use crate::three_d::StandardView;
+        let size = Vec2::new(800., 600.);
+        for standard in std::iter::once(None).chain(StandardView::ALL.into_iter().map(Some)) {
+            let mut orbit = OrbitCamera::default();
+            if let Some(view) = standard {
+                orbit.set_standard_view(view);
+            }
+            let mut camera = orbit.camera_with_minimum_far(size, 1e10).unwrap();
+            for plane in [GridPlane::Xz, GridPlane::Xy, GridPlane::Yz] {
+                let (u, v, n) = match plane {
+                    GridPlane::Xz => (0, 2, 1),
+                    GridPlane::Xy => (0, 1, 2),
+                    GridPlane::Yz => (2, 1, 0),
+                };
+                for normal_origin in [-0.25, 0., 0.5] {
+                    camera.origin[n] = normal_origin;
+                    let Some(rows) =
+                        plane_homography(camera.view_projection, u, v, n, -normal_origin)
+                    else {
+                        continue;
+                    };
+                    let mut position = [0.; 4];
+                    position[u] = 0.37;
+                    position[v] = -0.64;
+                    position[n] = -normal_origin;
+                    position[3] = 1.;
+                    let clip: [f64; 4] = std::array::from_fn(|row| {
+                        (0..4)
+                            .map(|col| f64::from(camera.view_projection[col][row]) * position[col])
+                            .sum()
+                    });
+                    if clip[3].abs() < 1e-10 {
+                        continue;
+                    }
+                    let ndc = [clip[0] / clip[3], clip[1] / clip[3], 1.];
+                    let mapped: [f64; 3] =
+                        rows.map(|row| (0..3).map(|i| f64::from(row[i]) * ndc[i]).sum());
+                    assert!(
+                        (mapped[0] / mapped[2] - position[u]).abs() < 1e-5,
+                        "{standard:?} {plane:?}"
+                    );
+                    assert!(
+                        (mapped[1] / mapped[2] - position[v]).abs() < 1e-5,
+                        "{standard:?} {plane:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn edge_on_plane_disables_only_grid_and_preserves_valid_sky() {
+        let size = Vec2::new(800., 600.);
+        let camera = StaticCamera {
+            view_projection: Mat4::IDENTITY.to_cols_array_2d(),
+            origin: [0.; 3],
+            forward: [0., 0., -1.],
+        };
+        let settings = StaticEnvironment::editor(size, 5.);
+        let result = settings.prepare(camera, (800, 600)).unwrap();
+        assert_eq!(result.grid[2], 0.);
+        assert!(
+            bytemuck::cast_slice::<EnvironmentUniform, f32>(&[result])
+                .iter()
+                .all(|v| v.is_finite())
+        );
+    }
+
     #[test]
     fn invalid_environment_is_rejected_before_gpu_work() {
         let size = Vec2::new(800., 600.);

@@ -12,6 +12,9 @@
 - `frame_scheduler`、`surface_error`：重绘策略与 surface 错误处理。
 - `transform`：共享矩阵转换工具。
 
+Scene 的地面网格采用三档尺度交接、解析像素覆盖抗锯齿、逐方向密度淡出和独立世界轴；
+实现、参考与质量验收见[编辑器网格过滤](docs/editor-grid-filtering.md)。
+
 ## UI 使用契约
 
 `UiGridState::with_style(UiGridStyle { .. })` 配置背景、主次网格颜色与透明度、

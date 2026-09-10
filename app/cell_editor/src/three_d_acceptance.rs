@@ -267,6 +267,25 @@ pub async fn generate_model_library(output: &Path, source_root: &Path) -> Result
         return Err("1k 模型库没有形成完整的模型、材质、贴图和场景投影".into());
     }
     let blend_archive = source_root.join("wall_clock_1k.blend");
+    let retained = output.join("sources/UserProvidedModels");
+    std::fs::create_dir_all(&retained)?;
+    if blend_archive.is_file() {
+        std::fs::copy(&blend_archive, retained.join("wall_clock_1k.blend"))?;
+    }
+    let texture_root = source_root.join("textures");
+    if texture_root.is_dir() {
+        for entry in std::fs::read_dir(&texture_root)? {
+            let entry = entry?;
+            let path = entry.path();
+            if path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("wall_clock_"))
+            {
+                std::fs::copy(&path, retained.join(path.file_name().unwrap()))?;
+            }
+        }
+    }
     let evidence = output.join("evidence/s9");
     std::fs::create_dir_all(&evidence)?;
     std::fs::write(

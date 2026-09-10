@@ -78,7 +78,15 @@ fn brdf(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, base: vec3<f32>, metallic: f32
     var alpha = 1.0;
     if material.params.w == 2.0 { alpha = color.a; }
     var radiance = color.rgb;
-    if camera.settings.x > 0.0 && material.emission.w > 0.0 {
+    if material.emission.w == 2.0 {
+        var matcap_normal = geometric;
+        if dot(input.normal, input.normal) > 1e-20 {
+            matcap_normal = unit(input.normal, geometric);
+            if !front { matcap_normal = -matcap_normal; }
+        }
+        let matcap_uv = clamp(matcap_normal.xy * 0.5 + vec2<f32>(0.5), vec2<f32>(0.0), vec2<f32>(1.0));
+        radiance = textureSample(base_texture, base_sampler, matcap_uv).rgb * color.rgb;
+    } else if camera.settings.x > 0.0 && material.emission.w > 0.0 {
         var n = geometric;
         if dot(input.normal,input.normal) > 1e-20 { n = unit(input.normal,geometric); if !front { n = -n; } }
         var v = unit(-camera.forward.xyz,n);

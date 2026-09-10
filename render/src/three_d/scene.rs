@@ -468,6 +468,7 @@ impl CpuMaterial {
             return Ok(result);
         };
         document.validate()?;
+        let matcap = matches!(document.model, MaterialModel::MatCap { .. });
         let color = match document.model {
             MaterialModel::Pbr {
                 base_color,
@@ -496,10 +497,12 @@ impl CpuMaterial {
                 result.uniform.emission[3] = 0.;
                 color
             }
-            MaterialModel::MatCap { .. } => {
-                return Err(StaticRenderError::Unsupported(
-                    "MatCap requires the D3 shading profile",
-                ));
+            MaterialModel::MatCap { tint } => {
+                // MatCap is view-space normal shading and deliberately ignores scene lights.
+                // The mode is carried in the alpha lane of `emission`; it keeps the existing
+                // compact material bind group while making the distinction explicit in WGSL.
+                result.uniform.emission = [0., 0., 0., 2.];
+                tint
             }
         };
         result.uniform.color = color.map(|v| v as f32);
@@ -515,11 +518,14 @@ impl CpuMaterial {
                 result.blend = true;
             }
         }
-        if let Some(binding) = document
-            .textures
-            .iter()
-            .find(|t| t.usage == TextureUsage::BaseColor)
-        {
+        if let Some(binding) = document.textures.iter().find(|t| {
+            t.usage
+                == if matcap {
+                    TextureUsage::MatCap
+                } else {
+                    TextureUsage::BaseColor
+                }
+        }) {
             result.texture = Some(resolve(source, &binding.texture)?);
             result.sampler = Some(binding.sampler);
             result.uv_set = Some(binding.uv_set as usize);

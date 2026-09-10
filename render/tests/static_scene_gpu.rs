@@ -976,18 +976,15 @@ async fn linear_texture_alpha_depth_sort_and_mirror_contracts_match_pixels() {
         textures: vec![matcap_binding],
     });
     fixture.projection.draws[0].material = Some(reference(matcap));
-    assert!(matches!(
-        renderer.update(&fixture.projection, &fixture.source),
-        Err(StaticRenderError::Unsupported(_))
-    ));
-    assert_eq!(
-        renderer.diagnostics(),
-        &[PreviewDiagnostic::PbrBaseColorOnly(pbr)]
-    );
-    assert_eq!(
-        pixels(&ctx, &renderer, &mut view, &output, camera()).await,
-        pbr_pixels
-    );
+    renderer
+        .update(&fixture.projection, &fixture.source)
+        .unwrap();
+    assert!(renderer.diagnostics().is_empty());
+    // The fixture texture is solid red and the triangle normal points toward the center of
+    // the MatCap, so the view-space lookup is deterministic and independent of scene lights.
+    let matcap_pixels = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
+    near(at(&matcap_pixels, 32, 32), [255, 0, 0, 255]);
+    assert_ne!(matcap_pixels, pbr_pixels);
     validation(scope).await;
 }
 #[cfg(not(target_arch = "wasm32"))]

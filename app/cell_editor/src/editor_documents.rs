@@ -142,6 +142,9 @@ impl EditorDocuments {
                             ("刷新", "scene-refresh", "cell/navigation/refresh"),
                             ("删除选中", "scene-delete", "cell/actions/trash"),
                             ("保存场景", "scene-save", "cell/actions/save"),
+                            ("播放动画", "scene-play", "cell/actions/play"),
+                            ("暂停动画", "scene-pause", "cell/actions/pause"),
+                            ("动画单步", "scene-step", "cell/actions/step"),
                         ] {
                             let button = crate::editor_toolbar::button(label, icon);
                             commands.push((button.id(), command));
@@ -832,6 +835,57 @@ impl EditorDocuments {
             }
         }
     }
+    pub fn play_scene_animation(&mut self) -> Result<(), String> {
+        let Some(record) = self
+            .active
+            .as_ref()
+            .and_then(|key| self.records.get_mut(key))
+        else {
+            return Err("没有打开的 Scene".into());
+        };
+        let Surface::Scene {
+            preview, snapshot, ..
+        } = &mut record.surface
+        else {
+            return Err("当前文档不是 Scene".into());
+        };
+        let snapshot = snapshot.as_ref().ok_or("Scene 快照尚未就绪")?;
+        preview.ensure_first_animation(snapshot)?;
+        preview.play_animation();
+        Ok(())
+    }
+    pub fn pause_scene_animation(&mut self) -> Result<(), String> {
+        let Some(record) = self
+            .active
+            .as_ref()
+            .and_then(|key| self.records.get_mut(key))
+        else {
+            return Err("没有打开的 Scene".into());
+        };
+        let Surface::Scene { preview, .. } = &mut record.surface else {
+            return Err("当前文档不是 Scene".into());
+        };
+        preview.pause_animation();
+        Ok(())
+    }
+    pub fn step_scene_animation(&mut self) -> Result<(), String> {
+        let Some(record) = self
+            .active
+            .as_ref()
+            .and_then(|key| self.records.get_mut(key))
+        else {
+            return Err("没有打开的 Scene".into());
+        };
+        let Surface::Scene {
+            preview, snapshot, ..
+        } = &mut record.surface
+        else {
+            return Err("当前文档不是 Scene".into());
+        };
+        let snapshot = snapshot.as_ref().ok_or("Scene 快照尚未就绪")?;
+        preview.ensure_first_animation(snapshot)?;
+        preview.step_animation(snapshot)
+    }
     /// Measure each visible toolbar against its own split width.
     pub fn reflow(&mut self, ui: &mut DeclarativeUi) -> bool {
         let mut changed = false;
@@ -914,6 +968,11 @@ impl EditorDocuments {
                         .with_widget(ids.viewport, |w| w.bounds())
                         .unwrap_or(math::Rect::from_min_max(Vec2::ZERO, Vec2::ZERO));
                     if bounds.width() > 0. && bounds.height() > 0. {
+                        if let Some(snapshot) = snapshot.as_ref() {
+                            preview
+                                .update_animation(snapshot, 1. / 60.)
+                                .map_err(|error| error.to_string())?;
+                        }
                         preview.encode(frame, *image, bounds, snapshot.as_ref())?;
                         encoded = true;
                     }

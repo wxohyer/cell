@@ -1239,6 +1239,24 @@ impl CellEditor {
             "scene-place" => self.project_controller.scene_instantiate_selected_prefab(),
             "scene-delete" => self.project_controller.scene_delete_entity(),
             "scene-save" => self.project_controller.scene_save(),
+            "scene-play" => self
+                .editor_documents
+                .play_scene_animation()
+                .map_or_else(crate::scene_ui::status, |_| {
+                    crate::scene_ui::status("动画播放中")
+                }),
+            "scene-pause" => self
+                .editor_documents
+                .pause_scene_animation()
+                .map_or_else(crate::scene_ui::status, |_| {
+                    crate::scene_ui::status("动画已暂停")
+                }),
+            "scene-step" => self
+                .editor_documents
+                .step_scene_animation()
+                .map_or_else(crate::scene_ui::status, |_| {
+                    crate::scene_ui::status("动画已单步")
+                }),
             "scene-import-cancel" => self.project_controller.scene_cancel_import(),
             "scene-import" => {
                 self.import_scene_glb();

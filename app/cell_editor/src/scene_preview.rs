@@ -45,6 +45,21 @@ impl ScenePreview {
             playback.pause();
         }
     }
+    pub fn ensure_first_animation(
+        &mut self,
+        snapshot: &SceneResourceSnapshot,
+    ) -> Result<(), String> {
+        if self.playback_clip.is_none() {
+            let clip = snapshot
+                .animations
+                .keys()
+                .next()
+                .copied()
+                .ok_or("当前 Scene 没有 Animation 资源")?;
+            self.set_animation_clip(Some(clip));
+        }
+        Ok(())
+    }
     pub fn seek_animation(
         &mut self,
         snapshot: &SceneResourceSnapshot,
@@ -75,6 +90,18 @@ impl ScenePreview {
             .ok_or("animation clip is not in the snapshot")?;
         playback
             .update(&clip.clip, dt)
+            .map_err(|error| error.to_string())
+    }
+    pub fn step_animation(&mut self, snapshot: &SceneResourceSnapshot) -> Result<(), String> {
+        let Some((clip_version, playback)) = self.playback_clip.zip(self.playback.as_mut()) else {
+            return Ok(());
+        };
+        let clip = snapshot
+            .animations
+            .get(&clip_version)
+            .ok_or("animation clip is not in the snapshot")?;
+        playback
+            .step(&clip.clip, 1. / 60.)
             .map_err(|error| error.to_string())
     }
     pub fn encode(

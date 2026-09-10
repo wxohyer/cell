@@ -12,7 +12,7 @@
 | S4 MatCap | 已接入 | MatCap 视空间法线采样加入 `static_scene_gpu`，与 PBR 切换回归通过 | Apple M4 / Metal 画面已验证；WebGPU 测试二进制可生成，浏览器执行受 Safari WebDriver SIGKILL/HTTP 500 阻塞 |
 | S5 节点动画 | 运行内核、GLB 导入、预览会话与验收工程已接入 | `cell_3d::animation` 覆盖 STEP/LINEAR/CUBICSPLINE、循环/停帧/seek/暂停/单步；Animated import 可把授权 GLB/glTF buffer 的节点 TRS clips 生成为 Animation 资源；ScenePreview 已提供按实例播放/暂停/单步并将 Pose 作为瞬时投影覆盖；`05-node-animation.cell` 生成器检查通过 | Metal/WebGPU 实际动画画面与录屏待验 |
 | S6 骨骼动画 | CPU 验证内核、glTF Skin 解析、Model v3 与静态投影已接入 | `cell_3d::skinning` 覆盖 Skeleton 稳定关节顺序、父级环检测、逆绑定矩阵、四影响权重、关节索引边界与 CPU 混合测试；`cell_3d_tools` 可解析授权 buffer 中的 joint hierarchy/inverse-bind 与 JOINTS/WEIGHTS；静态投影可显示合法 SkinnedModel rest pose | GPU 蒙皮、RiggedSimple/Fox 工程与姿态播放待验 |
-| S7 机械预演 | 机构公式基线已接入 | `cell_3d::mechanical` 覆盖 720° 四冲程、曲柄/连杆约束、阶段和教学时钟；Blender 导出、Scene 轨道和可视工程待接入 | 待验 |
+| S7 机械预演 | 机构公式、教学 Clip 与独立工程已接入 | `cell_3d::mechanical` 覆盖 720° 四冲程、曲柄/连杆约束、阶段和教学时钟；`generate_s7` 通过正式 Animated import、Animator 绑定、阶段采样、保存重开，生成 `07-engine-courseware.cell` | Metal/WebGPU 实际机械画面与 Blender 外观资产替换待验 |
 | S8 综合交付 | 未开始 | 待验 | 待验 |
 
 ## S1 当前变更

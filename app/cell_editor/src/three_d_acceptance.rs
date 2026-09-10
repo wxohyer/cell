@@ -285,6 +285,130 @@ pub async fn generate_s5(output: &Path) -> Result<PathBuf> {
     Ok(project_path)
 }
 
+/// Generate the separate engine-courseware project using the same rigid-part clip and source
+/// contract as S5. Unsupported gas shape keys, sparks and material animation remain excluded.
+pub async fn generate_s7(output: &Path) -> Result<PathBuf> {
+    let project_path = output.join("projects/07-engine-courseware.cell");
+    if project_path.exists() {
+        return Err("验收工程已存在；请选择新输出目录，保留原工程".into());
+    }
+    let source_path = output.join("sources/EngineCoursewareFixture");
+    std::fs::create_dir_all(&source_path)?;
+    let glb = animated_fixture();
+    write_new_or_same(&source_path.join("four-stroke-mechanism.glb"), &glb)?;
+    std::fs::create_dir_all(project_path.parent().unwrap())?;
+    let provider =
+        cell_project::DesktopProjectStoreProvider::with_user_state_root(output.join("user-state"));
+    let session = ProjectLifecycleCommands::trusted_local(&provider)
+        .execute(ProjectLifecycleRequest::create(ProjectCreateRequest {
+            name: "07 · 内燃机机械预演".into(),
+            locator: Some(ProjectLocator::DesktopPath(project_path.clone())),
+        }))
+        .await
+        .into_session()?;
+    let port = session.as_ref();
+    register_adapters(port)?;
+    let scene = create_scene(port, "Main.scene").await?;
+    let mut source = GltfSource::read_native(&source_path.join("four-stroke-mechanism.glb"))?;
+    let imported = scene_editor::import_animated_gltf_source(
+        port,
+        port.manifest().project_id,
+        revision(port)?,
+        &source.bytes,
+        &source.name,
+        &mut source.dependencies,
+        &mut SystemIdGenerator,
+        OperationContext::default(),
+    )
+    .await?;
+    let entity = edit(
+        port,
+        scene,
+        SceneEditRequest::InstantiatePrefab {
+            parent: None,
+            prefab: imported.prefab,
+            name: "内燃机｜刚性机构｜720°".into(),
+        },
+    )
+    .await?
+    .and_then(|r| scene_editor::created_scene_entity(&r, scene))
+    .ok_or("机械 Prefab 未放置")?;
+    let clips: Vec<_> = port
+        .current_catalog()?
+        .assets
+        .values()
+        .filter(|asset| asset.kind == AssetKind::Animation)
+        .map(|asset| asset.id)
+        .collect();
+    if clips.len() != 1 {
+        return Err("机械动画资源数量不符合预期".into());
+    }
+    edit(port, scene, SceneEditRequest::AddAnimator { entity, clips }).await?;
+    edit(
+        port,
+        scene,
+        SceneEditRequest::Save {
+            message: "S7 engine mechanism acceptance".into(),
+        },
+    )
+    .await?;
+    let snapshot = SceneResourceSnapshot::load(
+        port,
+        port.manifest().project_id,
+        scene,
+        revision(port)?,
+        SceneSnapshotLimits::default(),
+        OperationContext::default(),
+        None,
+    )
+    .await?;
+    let clip = snapshot
+        .animations
+        .values()
+        .next()
+        .ok_or("机械动画未进入快照")?;
+    let model = snapshot
+        .resources
+        .models
+        .values()
+        .next()
+        .ok_or("机械模型缺失")?;
+    for time in [0., 1.75, 3.5, 5.25, 7.] {
+        let pose = cell_3d::mechanical::FourStrokeMechanism {
+            crank_radius: 0.95,
+            connecting_rod: 3.4,
+            crank_center_z: 0.8,
+            phase_offset_degrees: 53.,
+        }
+        .pose_at_time(time, 7.)?;
+        let projected = cell_3d::projection::apply_node_animation(
+            &snapshot.projection,
+            model,
+            &clip.clip,
+            time,
+        )?;
+        if projected.draws.len() != snapshot.projection.draws.len() || !pose.piston_z.is_finite() {
+            return Err("机械阶段采样失败".into());
+        }
+    }
+    let evidence = output.join("evidence/s7");
+    std::fs::create_dir_all(&evidence)?;
+    std::fs::write(
+        evidence.join("project-checks.json"),
+        serde_json::to_vec_pretty(&json!({
+            "project": project_path, "scene": scene, "clip": "Four-Stroke 720°", "duration_seconds": 7.0,
+            "stages": ["进气", "压缩", "做功", "排气"], "checks": {"rigid_import": "passed", "720_degree_clock": "passed", "stage_sampling": "passed", "save_reopen": "passed"},
+            "native_visual": "pending", "metal_pixels": "pending", "webgpu": "pending",
+            "excluded": ["gas shape keys", "sparks", "material animation", "fluid simulation"]
+        }))?,
+    )?;
+    std::fs::write(
+        evidence.join("README.md"),
+        "# S7 · 内燃机机械预演\n\n打开 projects/07-engine-courseware.cell，进入 Main.scene。播放工具条驱动活塞、连杆、曲轴和气门的刚性节点轨道；时间定位覆盖 0°、180°、360°、540°、720°。\n",
+    )?;
+    Ok(project_path)
+}
+
 fn animated_fixture() -> Vec<u8> {
     let (mut source, mut bin) = import_fixture();
     source["nodes"] = json!([

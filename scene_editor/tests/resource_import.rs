@@ -72,6 +72,7 @@ fn stream(format: ElementFormat, offset: u64, stride: u32) -> TypedStream {
 fn model(blob: &StagedBlob) -> AssetDocument {
     AssetDocument::new(AssetData::Model(ModelAsset {
         lighting: None,
+        skinning: None,
         coordinates: CoordinateSystem::RightHandedYUpMeters,
         blocks: vec![block("mesh/0", blob)],
         nodes: vec![ModelNode {

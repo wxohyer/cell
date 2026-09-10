@@ -81,6 +81,7 @@ pub struct ResourceImportDraft {
 impl ResourceImportDraft {
     pub fn new(data: ResourceDraftData) -> Self {
         let version = match &data {
+            ResourceDraftData::Model(model) if model.skinning.is_some() => 3,
             ResourceDraftData::Model(model) if model.lighting.is_some() => 2,
             _ => 1,
         };
@@ -130,6 +131,7 @@ impl ResourceImportDraft {
     }
     fn validate_profile(&self) -> AssetResult<()> {
         let version = match &self.data {
+            ResourceDraftData::Model(model) if model.skinning.is_some() => 3,
             ResourceDraftData::Model(model) if model.lighting.is_some() => 2,
             _ => 1,
         };

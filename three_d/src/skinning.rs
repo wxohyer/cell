@@ -62,6 +62,26 @@ pub struct SkinBinding {
     pub inverse_bind: Vec<[[f64; 4]; 4]>,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SkinnedModel {
+    pub skeleton: Skeleton,
+    pub bindings: Vec<SkinBinding>,
+}
+
+impl SkinnedModel {
+    pub fn validate(&self) -> AssetResult<()> {
+        self.skeleton.validate()?;
+        if self.bindings.is_empty() || self.bindings.len() > MAX_JOINTS {
+            return Err(crate::asset::AssetError::Invalid("skinned model bindings"));
+        }
+        for binding in &self.bindings {
+            binding.validate(&self.skeleton)?;
+        }
+        Ok(())
+    }
+}
+
 impl SkinBinding {
     pub fn validate(&self, skeleton: &Skeleton) -> AssetResult<()> {
         skeleton.validate()?;

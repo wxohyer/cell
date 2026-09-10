@@ -1762,6 +1762,7 @@ mod tests {
                 version: draw.geometry.model,
                 document: ModelAsset {
                     lighting: None,
+                    skinning: None,
                     coordinates: CoordinateSystem::RightHandedYUpMeters,
                     blocks: vec![],
                     meshes: vec![],

@@ -251,6 +251,7 @@ impl AssetDocument {
 impl AssetData {
     fn version(&self) -> u32 {
         match self {
+            Self::Model(model) if model.skinning.is_some() => 3,
             Self::Model(model) if model.lighting.is_some() => 2,
             Self::Animation(_) => 1,
             _ => 1,

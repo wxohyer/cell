@@ -120,6 +120,7 @@ fn triangle() -> (ModelAsset, Vec<u8>) {
     );
     let model = ModelAsset {
         lighting: None,
+        skinning: None,
         coordinates: CoordinateSystem::RightHandedYUpMeters,
         blocks: vec![DataBlock {
             role: "geometry".into(),

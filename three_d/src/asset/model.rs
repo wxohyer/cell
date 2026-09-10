@@ -105,6 +105,9 @@ pub struct ModelAsset {
         deserialize_with = "super::present"
     )]
     pub lighting: Option<crate::light::ModelLighting>,
+    /// Present only in Model v3. Mesh JOINTS/WEIGHTS are bound to this stable skeleton identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skinning: Option<crate::skinning::SkinnedModel>,
 }
 impl ModelAsset {
     pub fn validate(&self) -> AssetResult<()> {
@@ -151,6 +154,9 @@ impl ModelAsset {
                     "model light binding",
                 )?;
             }
+        }
+        if let Some(skinning) = &self.skinning {
+            skinning.validate()?;
         }
         let nodes: BTreeMap<_, _> = self.nodes.iter().map(|n| (&n.id, n)).collect();
         let meshes: BTreeSet<_> = self.meshes.iter().map(|m| &m.id).collect();

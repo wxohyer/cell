@@ -6,7 +6,8 @@ use std::{cell::Cell, collections::BTreeMap, rc::Rc, sync::Arc};
 use cell_3d::asset::{ElementFormat, ModelAsset, ResourceDraftData};
 use cell_3d_tools::{
     BlobSink, DependencyRequest, ImportControl, ImportDraft, ImportError, ImportFuture,
-    ImportOptions, ImportResult, SourceFile, SourceFileKind, SourceResolver, import_static_gltf,
+    ImportOptions, ImportResult, SourceFile, SourceFileKind, SourceResolver, import_animated_gltf,
+    import_static_gltf,
 };
 use cell_id::SequenceIdGenerator;
 use db::BlobId;
@@ -78,6 +79,22 @@ fn import(
     ))
 }
 
+fn import_animated(
+    root: &[u8],
+    options: &ImportOptions,
+    resolver: &mut MemoryResolver,
+    sink: &mut MemorySink,
+) -> ImportResult<ImportDraft> {
+    pollster::block_on(import_animated_gltf(
+        root,
+        options,
+        resolver,
+        sink,
+        &mut SequenceIdGenerator::new(7),
+        &ImportControl::default(),
+    ))
+}
+
 fn triangle() -> (Value, Vec<u8>) {
     let positions = [0_f32, 0., 0., 1., 0., 0., 0., 1., 0.];
     let mut bytes: Vec<u8> = positions.into_iter().flat_map(f32::to_le_bytes).collect();
@@ -120,6 +137,57 @@ fn glb(document: &Value, bin: &[u8]) -> Vec<u8> {
     result.extend_from_slice(bin);
     result.resize(total, 0);
     result
+}
+
+#[test]
+fn animated_glb_publishes_a_node_trs_animation_asset() {
+    let (mut document, mut bytes) = triangle();
+    while bytes.len() % 4 != 0 {
+        bytes.push(0);
+    }
+    let time_offset = bytes.len();
+    bytes.extend([0_f32, 1.].into_iter().flat_map(f32::to_le_bytes));
+    let value_offset = bytes.len();
+    bytes.extend(
+        [0_f32, 0., 0., 1., 2., 3.]
+            .into_iter()
+            .flat_map(f32::to_le_bytes),
+    );
+    document["bufferViews"] = json!([
+        { "buffer": 0, "byteOffset": 0, "byteLength": 36, "target": 34962 },
+        { "buffer": 0, "byteOffset": 36, "byteLength": 6, "target": 34963 },
+        { "buffer": 0, "byteOffset": time_offset, "byteLength": 8 },
+        { "buffer": 0, "byteOffset": value_offset, "byteLength": 24 }
+    ]);
+    document["accessors"] = json!([
+        { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0] },
+        { "bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR" },
+        { "bufferView": 2, "componentType": 5126, "count": 2, "type": "SCALAR", "min": [0], "max": [1] },
+        { "bufferView": 3, "componentType": 5126, "count": 2, "type": "VEC3", "min": [0, 0, 0], "max": [1, 2, 3] }
+    ]);
+    document["animations"] = json!([{"name":"Move","samplers":[{"input":2,"output":3,"interpolation":"LINEAR"}],"channels":[{"sampler":0,"target":{"node":0,"path":"translation"}}]}]);
+    document["buffers"][0]["byteLength"] = json!(bytes.len());
+    let root = glb(&document, &bytes);
+    let mut resolver = MemoryResolver::default();
+    let mut sink = MemorySink::default();
+    let draft = import_animated(
+        &root,
+        &ImportOptions::new("animated-test", "move.glb"),
+        &mut resolver,
+        &mut sink,
+    )
+    .unwrap();
+    let animation = draft
+        .assets
+        .iter()
+        .find_map(|asset| match &asset.document.data {
+            ResourceDraftData::Animation(animation) => Some(animation),
+            _ => None,
+        })
+        .expect("animation candidate");
+    assert_eq!(animation.clip.name, "Move");
+    assert_eq!(animation.clip.tracks.len(), 1);
+    assert_eq!(draft.importer.profile, "cell.gltf-animated-v1");
 }
 
 fn external(document: &mut Value, bin: Vec<u8>) -> (Vec<u8>, MemoryResolver) {

@@ -49,7 +49,12 @@ impl Bounds {
         )
     }
     fn contains(&self, value: &[f64]) -> bool {
-        (0..3).all(|i| value[i] >= self.min[i] && value[i] <= self.max[i])
+        // Positions are authored as f32 streams while bounds are serialized as f64. Allow the
+        // tiny decimal round-trip drift introduced by JSON without weakening real bounds checks.
+        (0..3).all(|i| {
+            let epsilon = 1e-12 * self.min[i].abs().max(self.max[i].abs()).max(1.);
+            value[i] >= self.min[i] - epsilon && value[i] <= self.max[i] + epsilon
+        })
     }
 }
 

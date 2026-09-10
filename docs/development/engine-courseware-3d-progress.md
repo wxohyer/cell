@@ -14,6 +14,7 @@
 | S6 骨骼动画 | CPU/GPU 蒙皮、glTF Skin 解析、Model v3 与静态投影已接入 | `cell_3d::skinning` 覆盖 Skeleton 稳定关节顺序、父级环检测、逆绑定矩阵、四影响权重、关节索引边界与 CPU 混合测试；`cell_3d_tools` 可解析授权 buffer 中的 joint hierarchy/inverse-bind 与 JOINTS/WEIGHTS；Metal 加权 palette 变形回读 1/1，静态 GPU 回归 12/12；`generate_s6` 已通过 `06-skeletal-animation.cell` 的 Model v3、rest pose、保存重开检查 | RiggedSimple/Fox 工程画面、浏览器 WebGPU 与姿态录屏待验 |
 | S7 机械预演 | 机构公式、教学 Clip 与独立工程已接入 | `cell_3d::mechanical` 覆盖 720° 四冲程、曲柄/连杆约束、阶段和教学时钟；`generate_s7` 已通过正式 Animated import、Animator 绑定、阶段采样、保存重开，生成 `07-engine-courseware.cell` | Metal/WebGPU 实际机械画面与 Blender 外观资产替换待验 |
 | S8 综合交付 | 核心代码与验收生成器已收敛，进入证据汇总 | macOS Metal 包级测试、加权 GPU 蒙皮回读、wasm32 编译、S5/S6/S7 生成器和静态 GPU 回读已通过；浏览器 WebGPU 执行与原生交互仍受外部运行条件限制 | 需补齐可运行环境后的画面、录屏和综合验收报告 |
+| S9 用户模型材质库 | 已接入用户提供的 1k glTF 测试模型 | `generate_model_library` 通过四个 glTF 的外部 BIN/JPEG 导入、材质/贴图资源发布、场景投影和保存；bounds 校验兼容 f32 顶点与 f64 JSON 往返误差 | Blender `.blend` 仅保留来源证据；原生/WebGPU 画面待验 |
 
 ## S1 当前变更
 
@@ -32,6 +33,7 @@
 python3 scripts/three_d_acceptance_assets.py
 python3 scripts/three_d_acceptance_assets.py --verify-only
 cargo run --locked -p cell_editor --features three-d-acceptance --bin cell_3d_acceptance -- s1 exports/engine-courseware-acceptance
+cargo run --locked -p cell_editor --features three-d-acceptance --bin cell_3d_acceptance -- s9 <output> <source-directory>
 ```
 
 最后一条仅用于不存在的项目目标；已有工程保留，可换新的输出根目录重新生成。
@@ -41,6 +43,8 @@ cargo run --locked -p cell_editor --features three-d-acceptance --bin cell_3d_ac
 - `sources/`：S1 生成器产生的自有 glTF/GLB、外部 BIN 与 PNG。官方 GLB/HDR 下载清单已写入实施计划，二进制下载和固定 hash 在对应阶段执行。
 - `sources/CellImportFixture/`：自建 glTF/GLB、外部 BIN 与 PNG；无第三方模型版权内容。
 - `evidence/s1/`：项目检查、包级测试日志与后续原生运行证据。
+- `projects/09-model-library.cell/`：用户提供的 Camera、Vintage Microscope、Chemistry Set、Mid-Century Lounge Chair 四个 1k glTF 模型。
+- `evidence/s9/`：用户模型导入、外部纹理、场景投影和保存检查；`wall_clock_1k.blend` 记录为待 Blender 适配来源。
 
 Khronos 来源固定 `90d7ede14c7e280af263824604b427a1ca02cb66`，下载脚本锁定每个文件 SHA256/字节数。
 来源准备通过有界下载、缓存复用、离线校验与异常保留回归；本次网络下载尝试因读取超时停止，

@@ -1,11 +1,19 @@
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    if args.len() != 2 || !matches!(args[0].as_str(), "s1" | "s5" | "s6" | "s7") {
-        return Err("usage: cell_3d_acceptance <s1|s5|s6|s7> <acceptance-output-directory>".into());
+    if (args.len() != 2 && args.len() != 3)
+        || !matches!(args[0].as_str(), "s1" | "s5" | "s6" | "s7" | "s9")
+        || (args[0] == "s9" && args.len() != 3)
+    {
+        return Err("usage: cell_3d_acceptance <s1|s5|s6|s7> <acceptance-output-directory> | s9 <acceptance-output-directory> <source-directory>".into());
     }
     let output = std::path::Path::new(&args[1]);
-    let path = if args[0] == "s7" {
+    let path = if args[0] == "s9" {
+        pollster::block_on(cell_editor::three_d_acceptance::generate_model_library(
+            output,
+            std::path::Path::new(&args[2]),
+        ))?
+    } else if args[0] == "s7" {
         pollster::block_on(cell_editor::three_d_acceptance::generate_s7(output))?
     } else if args[0] == "s6" {
         pollster::block_on(cell_editor::three_d_acceptance::generate_s6(output))?

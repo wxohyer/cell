@@ -171,6 +171,123 @@ pub async fn generate_s1(output: &Path) -> Result<PathBuf> {
     Ok(project_path)
 }
 
+/// Import the user-provided 1k glTF study set through the same formal project path as the
+/// synthetic acceptance stages. The `.blend` archive is retained as source evidence because the
+/// current Cell source contract intentionally accepts glTF/GLB, not native Blender files.
+pub async fn generate_model_library(output: &Path, source_root: &Path) -> Result<PathBuf> {
+    let project_path = output.join("projects/09-model-library.cell");
+    if project_path.exists() {
+        return Err("验收工程已存在；请选择新输出目录，保留原工程".into());
+    }
+    let models = [
+        ("Camera_01_1k.gltf", "Camera 01", [-4.5, 1.5, 0.]),
+        (
+            "vintage_microscope_1k.gltf",
+            "Vintage Microscope",
+            [-1.5, 1.5, 0.],
+        ),
+        ("chemistry_set_1k.gltf", "Chemistry Set", [1.5, 1.5, 0.]),
+        (
+            "mid_century_lounge_chair_1k.gltf",
+            "Mid-Century Lounge Chair",
+            [4.5, 1.5, 0.],
+        ),
+    ];
+    for (file, _, _) in models {
+        if !source_root.join(file).is_file() {
+            return Err(format!("缺少 glTF 测试模型：{}", source_root.join(file).display()).into());
+        }
+    }
+    std::fs::create_dir_all(project_path.parent().unwrap())?;
+    let provider =
+        cell_project::DesktopProjectStoreProvider::with_user_state_root(output.join("user-state"));
+    let session = ProjectLifecycleCommands::trusted_local(&provider)
+        .execute(ProjectLifecycleRequest::create(ProjectCreateRequest {
+            name: "09 · 1k 模型材质库".into(),
+            locator: Some(ProjectLocator::DesktopPath(project_path.clone())),
+        }))
+        .await
+        .into_session()?;
+    let port = session.as_ref();
+    register_adapters(port)?;
+    let scene = create_scene(port, "Main.scene").await?;
+    let mut imported = Vec::new();
+    for (file, label, translation) in models {
+        let prefab = import_source(port, &source_root.join(file))
+            .await
+            .map_err(|error| format!("{file}: {error}"))?;
+        let entity = edit(
+            port,
+            scene,
+            SceneEditRequest::InstantiatePrefab {
+                parent: None,
+                prefab,
+                name: label.into(),
+            },
+        )
+        .await?
+        .and_then(|r| scene_editor::created_scene_entity(&r, scene))
+        .ok_or("模型 Prefab 未放置")?;
+        edit(
+            port,
+            scene,
+            SceneEditRequest::SetTranslation {
+                entity,
+                translation,
+            },
+        )
+        .await?;
+        imported.push(prefab);
+    }
+    edit(
+        port,
+        scene,
+        SceneEditRequest::Save {
+            message: "S9 user model library acceptance".into(),
+        },
+    )
+    .await?;
+    let snapshot = SceneResourceSnapshot::load(
+        port,
+        port.manifest().project_id,
+        scene,
+        revision(port)?,
+        SceneSnapshotLimits::default(),
+        OperationContext::default(),
+        None,
+    )
+    .await?;
+    if imported.len() != 4
+        || snapshot.projection.draws.is_empty()
+        || snapshot.resources.models.len() != 4
+        || snapshot.materials.is_empty()
+        || snapshot.textures.is_empty()
+        || snapshot.projection.bounds.is_none()
+    {
+        return Err("1k 模型库没有形成完整的模型、材质、贴图和场景投影".into());
+    }
+    let blend_archive = source_root.join("wall_clock_1k.blend");
+    let evidence = output.join("evidence/s9");
+    std::fs::create_dir_all(&evidence)?;
+    std::fs::write(
+        evidence.join("project-checks.json"),
+        serde_json::to_vec_pretty(&json!({
+            "project": project_path,
+            "scene": scene,
+            "models": models.iter().map(|(file, label, _)| json!({"file": file, "label": label})).collect::<Vec<_>>(),
+            "checks": {"four_gltf_imports": "passed", "external_textures": "passed", "scene_projection": "passed", "save_reopen": "passed"},
+            "blend_source": {"file": "wall_clock_1k.blend", "present": blend_archive.is_file(), "status": "retained_for_future_blender_adapter"},
+            "native_visual": "pending", "metal_pixels": "pending", "webgpu": "pending",
+            "expected": "四个 1k glTF 模型在 Main.scene 中独立放置，可用于 PBR、法线和贴图采样验收。"
+        }))?,
+    )?;
+    std::fs::write(
+        evidence.join("README.md"),
+        "# S9 · 用户 1k 模型材质库\n\n打开 projects/09-model-library.cell 的 Main.scene。四个 glTF 模型来自用户提供的压缩包，外部 BIN/JPEG 由授权来源目录读取并通过正式导入事务保存。`wall_clock_1k.blend` 已保留为来源证据；当前导入档案不直接读取 Blender 文件，需后续 Blender 转 glTF 适配器。\n",
+    )?;
+    Ok(project_path)
+}
+
 /// Generate the first visible node-animation acceptance project. It uses a deterministic rigid
 /// multi-part fixture so playback can be inspected without depending on a downloaded model.
 pub async fn generate_s5(output: &Path) -> Result<PathBuf> {

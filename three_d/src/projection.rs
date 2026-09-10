@@ -460,6 +460,48 @@ pub fn project_static_scene(
     limits: ProjectionLimits,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<SceneProjection, ProjectionError> {
+    // A skinned Model's rest pose is geometrically identical to a MeshRenderer. Normalize the
+    // component only for this read-only static projection; playback later supplies a transient
+    // animated pose. The author document remains typed and unchanged.
+    if scene.components.values().any(|component| {
+        matches!(
+            component.kind,
+            SceneComponentKind::SkinnedMeshRenderer { .. }
+        )
+    }) {
+        let mut normalized = scene.clone();
+        for component in normalized.components.values_mut() {
+            if let SceneComponentKind::SkinnedMeshRenderer { model, .. } = &component.kind {
+                if resources
+                    .models
+                    .get(model)
+                    .and_then(|model| model.document.skinning.as_ref())
+                    .is_none()
+                {
+                    return Err(ProjectionError::SkinnedRenderer(
+                        ProjectedComponentId::Author(component.id),
+                    ));
+                }
+                component.kind = SceneComponentKind::MeshRenderer {
+                    model: *model,
+                    materials: Vec::new(),
+                    material_bindings: Vec::new(),
+                    cast_shadows: true,
+                    receive_shadows: true,
+                };
+            }
+        }
+        return project_static_scene_internal(&normalized, resources, limits, cancelled);
+    }
+    project_static_scene_internal(scene, resources, limits, cancelled)
+}
+
+fn project_static_scene_internal(
+    scene: &SceneDocument,
+    resources: &SceneProjectionResources,
+    limits: ProjectionLimits,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<SceneProjection, ProjectionError> {
     check_cancel(cancelled)?;
     check_document(scene, &limits)?;
     validate_static_instances(scene)?;

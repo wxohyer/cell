@@ -138,6 +138,14 @@ pub(crate) fn preflight(
                         (floats || normalized)
                             && matches!(attribute.dimensions(), Dimensions::Vec3 | Dimensions::Vec4)
                     }
+                    Semantic::Joints(0) => {
+                        !attribute.normalized()
+                            && matches!(attribute.data_type(), DataType::U8 | DataType::U16)
+                            && attribute.dimensions() == Dimensions::Vec4
+                    }
+                    Semantic::Weights(0) => {
+                        (floats || normalized) && attribute.dimensions() == Dimensions::Vec4
+                    }
                     _ => false,
                 };
                 if !supported {
@@ -434,6 +442,60 @@ pub(crate) async fn convert<S: BlobSink>(
             } else {
                 None
             };
+            let joints = if let Some(values) = reader.read_joints(0) {
+                Some(
+                    write_stream(
+                        values.into_u16(),
+                        count,
+                        ElementFormat::U16x4,
+                        |value, bytes| {
+                            bytes.extend(value.into_iter().flat_map(u16::to_le_bytes));
+                            Ok(())
+                        },
+                        &mut model.blocks,
+                        sink,
+                        meter,
+                        control,
+                    )
+                    .await?,
+                )
+            } else {
+                None
+            };
+            let weights = if let Some(values) = reader.read_weights(0) {
+                Some(
+                    write_stream(
+                        values.into_f32(),
+                        count,
+                        ElementFormat::F32x4,
+                        |value, bytes| {
+                            finite(&value)?;
+                            require(
+                                value.iter().all(|weight| *weight >= 0.),
+                                "negative skin weight",
+                            )?;
+                            require(
+                                (value.iter().map(|weight| *weight as f64).sum::<f64>() - 1.).abs()
+                                    <= 1e-3,
+                                "skin weights must sum to one",
+                            )?;
+                            pack(value, bytes);
+                            Ok(())
+                        },
+                        &mut model.blocks,
+                        sink,
+                        meter,
+                        control,
+                    )
+                    .await?,
+                )
+            } else {
+                None
+            };
+            require(
+                joints.is_some() == weights.is_some(),
+                "JOINTS_0 and WEIGHTS_0 must be paired",
+            )?;
             let index_count = primitive
                 .indices()
                 .map(|v| v.count() as u64)
@@ -472,6 +534,8 @@ pub(crate) async fn convert<S: BlobSink>(
                 tangents,
                 texcoords,
                 colors,
+                joints,
+                weights,
                 indices,
                 material_slot: primitive
                     .material()

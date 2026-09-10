@@ -78,6 +78,11 @@ pub struct MeshPrimitive {
     /// Consecutive UV sets starting at zero (at most four).
     pub texcoords: Vec<TypedStream>,
     pub colors: Option<TypedStream>,
+    /// Canonical JOINTS_0 and WEIGHTS_0 streams for a v3 skinned Model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joints: Option<TypedStream>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weights: Option<TypedStream>,
     /// Triangle-list indices, CCW front face, little-endian u32.
     pub indices: TypedStream,
     pub material_slot: Option<LocalId>,
@@ -218,6 +223,30 @@ impl ModelAsset {
                     primitive.tangents.is_none() || primitive.normals.is_some(),
                     "tangents require normals",
                 )?;
+                require(
+                    primitive.joints.is_some() == primitive.weights.is_some()
+                        && primitive
+                            .joints
+                            .as_ref()
+                            .is_none_or(|stream| stream.format == ElementFormat::U16x4)
+                        && primitive
+                            .weights
+                            .as_ref()
+                            .is_none_or(|stream| stream.format == ElementFormat::F32x4)
+                        && primitive
+                            .joints
+                            .as_ref()
+                            .is_none_or(|stream| stream.count == primitive.positions.count)
+                        && primitive
+                            .weights
+                            .as_ref()
+                            .is_none_or(|stream| stream.count == primitive.positions.count),
+                    "skinning stream format or count",
+                )?;
+                require(
+                    self.skinning.is_none() || primitive.joints.is_some(),
+                    "skinned model primitive lacks JOINTS/WEIGHTS",
+                )?;
                 for (stream, format) in primitive.attributes() {
                     require(
                         stream.format == format && stream.count == primitive.positions.count,
@@ -263,6 +292,20 @@ impl ModelAsset {
                             )?;
                             continue;
                         }
+                        if matches!(usage, Usage::Joints) {
+                            let joint_count = self
+                                .skinning
+                                .as_ref()
+                                .map_or(0, |skin| skin.skeleton.joints.len());
+                            for bytes in element.chunks_exact(2) {
+                                require(
+                                    usize::from(u16::from_le_bytes(bytes.try_into().unwrap()))
+                                        < joint_count,
+                                    "joint index",
+                                )?;
+                            }
+                            continue;
+                        }
                         let mut value = [0f64; 4];
                         for (i, component) in element.chunks_exact(4).enumerate() {
                             value[i] = f32::from_le_bytes(component.try_into().unwrap()) as f64;
@@ -284,6 +327,23 @@ impl ModelAsset {
                                 value.iter().all(|v| (0. ..=1.).contains(v)),
                                 "vertex color range",
                             )?,
+                            Usage::Joints => {
+                                let joint_count = self
+                                    .skinning
+                                    .as_ref()
+                                    .map_or(0, |skin| skin.skeleton.joints.len());
+                                for joint in value[..4].iter() {
+                                    require(
+                                        *joint >= 0. && (*joint as usize) < joint_count,
+                                        "joint index",
+                                    )?;
+                                }
+                            }
+                            Usage::Weights => require(
+                                (value.iter().sum::<f64>() - 1.).abs() <= 1e-3
+                                    && value.iter().all(|v| *v >= 0.),
+                                "skin weights",
+                            )?,
                             Usage::Uv | Usage::Index => {}
                         }
                     }
@@ -299,6 +359,8 @@ enum Usage {
     Tangent,
     Uv,
     Color,
+    Joints,
+    Weights,
     Index,
 }
 impl MeshPrimitive {
@@ -314,6 +376,12 @@ impl MeshPrimitive {
             result.push((v, ElementFormat::F32x2));
         }
         if let Some(v) = &self.colors {
+            result.push((v, ElementFormat::F32x4));
+        }
+        if let Some(v) = &self.joints {
+            result.push((v, ElementFormat::U16x4));
+        }
+        if let Some(v) = &self.weights {
             result.push((v, ElementFormat::F32x4));
         }
         result
@@ -339,6 +407,12 @@ impl MeshPrimitive {
         }
         if let Some(v) = &self.colors {
             result.push((v, Usage::Color));
+        }
+        if let Some(v) = &self.joints {
+            result.push((v, Usage::Joints));
+        }
+        if let Some(v) = &self.weights {
+            result.push((v, Usage::Weights));
         }
         result
     }

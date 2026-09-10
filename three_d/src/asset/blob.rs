@@ -73,6 +73,7 @@ pub enum ElementFormat {
     F32x3,
     F32x4,
     U32,
+    U16x4,
 }
 impl ElementFormat {
     pub fn size(self) -> u64 {
@@ -81,6 +82,7 @@ impl ElementFormat {
             Self::F32x3 => 12,
             Self::F32x4 => 16,
             Self::U32 => 4,
+            Self::U16x4 => 8,
         }
     }
 }

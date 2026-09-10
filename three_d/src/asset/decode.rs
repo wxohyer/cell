@@ -12,6 +12,8 @@ pub struct DecodedPrimitive {
     pub tangents: Option<Vec<[f32; 4]>>,
     pub texcoords: Vec<Vec<[f32; 2]>>,
     pub colors: Option<Vec<[f32; 4]>>,
+    pub joints: Option<Vec<[u16; 4]>>,
+    pub weights: Option<Vec<[f32; 4]>>,
     pub indices: Vec<u32>,
 }
 
@@ -80,6 +82,16 @@ impl ModelAsset {
                 .as_ref()
                 .map(|stream| float_stream(stream, &blocks))
                 .transpose()?,
+            joints: primitive
+                .joints
+                .as_ref()
+                .map(|stream| u16x4_stream(stream, &blocks))
+                .transpose()?,
+            weights: primitive
+                .weights
+                .as_ref()
+                .map(|stream| float_stream(stream, &blocks))
+                .transpose()?,
             indices: index_stream(&primitive.indices, &blocks)?,
         })
     }
@@ -133,7 +145,29 @@ fn primitive_streams(primitive: &MeshPrimitive) -> impl Iterator<Item = &TypedSt
         .chain(primitive.tangents.iter())
         .chain(primitive.texcoords.iter())
         .chain(primitive.colors.iter())
+        .chain(primitive.joints.iter())
+        .chain(primitive.weights.iter())
         .chain(std::iter::once(&primitive.indices))
+}
+
+fn u16x4_stream(
+    stream: &TypedStream,
+    blocks: &BTreeMap<&str, &[u8]>,
+) -> AssetResult<Vec<[u16; 4]>> {
+    require(stream.format == ElementFormat::U16x4, "decoded joint width")?;
+    let mut output = output_vec(stream.count)?;
+    for chunk in &stream.chunks {
+        let bytes = chunk_bytes(chunk, blocks)?;
+        let elements = bytes.chunks_exact(8);
+        require(elements.remainder().is_empty(), "split decoded joints")?;
+        for element in elements {
+            output.push(std::array::from_fn(|index| {
+                u16::from_le_bytes(element[index * 2..index * 2 + 2].try_into().unwrap())
+            }));
+        }
+    }
+    require(output.len() as u64 == stream.count, "decoded joint count")?;
+    Ok(output)
 }
 
 fn output_bytes(total: u64, count: u64, stride: u64, limit: u64) -> AssetResult<u64> {

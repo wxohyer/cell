@@ -190,6 +190,69 @@ fn animated_glb_publishes_a_node_trs_animation_asset() {
     assert_eq!(draft.importer.profile, "cell.gltf-animated-v1");
 }
 
+#[test]
+fn skinned_glb_publishes_model_v3_joint_and_weight_streams() {
+    let (mut document, mut bytes) = triangle();
+    while bytes.len() % 4 != 0 {
+        bytes.push(0);
+    }
+    let joints_offset = bytes.len();
+    for _ in 0..3 {
+        bytes.extend([0_u16, 0, 0, 0].into_iter().flat_map(u16::to_le_bytes));
+    }
+    let weights_offset = bytes.len();
+    for _ in 0..3 {
+        bytes.extend([1_f32, 0., 0., 0.].into_iter().flat_map(f32::to_le_bytes));
+    }
+    document["nodes"] = json!([{"name":"Mesh","mesh":0,"skin":0},{"name":"Joint"}]);
+    document["scenes"][0]["nodes"] = json!([0, 1]);
+    document["skins"] = json!([{"joints":[1]}]);
+    document["meshes"][0]["primitives"][0]["attributes"]["JOINTS_0"] = json!(2);
+    document["meshes"][0]["primitives"][0]["attributes"]["WEIGHTS_0"] = json!(3);
+    document["bufferViews"] = json!([
+        { "buffer": 0, "byteOffset": 0, "byteLength": 36, "target": 34962 },
+        { "buffer": 0, "byteOffset": 36, "byteLength": 6, "target": 34963 },
+        { "buffer": 0, "byteOffset": joints_offset, "byteLength": 24, "target": 34962 },
+        { "buffer": 0, "byteOffset": weights_offset, "byteLength": 48, "target": 34962 }
+    ]);
+    document["accessors"] = json!([
+        { "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0] },
+        { "bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR" },
+        { "bufferView": 2, "componentType": 5123, "count": 3, "type": "VEC4" },
+        { "bufferView": 3, "componentType": 5126, "count": 3, "type": "VEC4", "min": [0, 0, 0, 0], "max": [1, 0, 0, 0] }
+    ]);
+    document["buffers"][0]["byteLength"] = json!(bytes.len());
+    let root = glb(&document, &bytes);
+    let mut resolver = MemoryResolver::default();
+    let mut sink = MemorySink::default();
+    let draft = import_animated(
+        &root,
+        &ImportOptions::new("skin-test", "skin.glb"),
+        &mut resolver,
+        &mut sink,
+    )
+    .unwrap();
+    let model = model(&draft);
+    let skin = model.skinning.as_ref().expect("model v3 skin");
+    assert_eq!(skin.skeleton.joints.len(), 1);
+    assert_eq!(
+        model.meshes[0].primitives[0]
+            .joints
+            .as_ref()
+            .unwrap()
+            .format,
+        ElementFormat::U16x4
+    );
+    assert_eq!(
+        model.meshes[0].primitives[0]
+            .weights
+            .as_ref()
+            .unwrap()
+            .format,
+        ElementFormat::F32x4
+    );
+}
+
 fn external(document: &mut Value, bin: Vec<u8>) -> (Vec<u8>, MemoryResolver) {
     document["buffers"][0]["uri"] = json!("mesh.bin");
     let mut resolver = MemoryResolver::default();

@@ -187,6 +187,46 @@ async fn import_gltf<R: SourceResolver, S: BlobSink, G: IdGenerator>(
         &parsed, &inventory, &selected, &table, sink, &mut meter, control,
     )
     .await?;
+    if allow_node_animation && parsed.document.skins().len() > 0 {
+        let buffer_views: Vec<&[u8]> = inventory
+            .buffers
+            .iter()
+            .map(|location| inventory.bytes(*location))
+            .collect();
+        let mut skins = crate::animation::decode_skins_with_buffers(root, &buffer_views)?;
+        if skins.len() != 1 {
+            return Err(ImportError::Unsupported(
+                "animated import currently supports one Skin per Model".into(),
+            ));
+        }
+        let (mut skeleton, mut binding) = skins.pop().unwrap();
+        let skin_index = skeleton
+            .id
+            .as_str()
+            .strip_prefix("skin/")
+            .and_then(|value| value.strip_suffix("/skeleton"))
+            .ok_or_else(|| ImportError::Invalid("skin identity".into()))?;
+        skeleton.id = table.local(&format!("skin/{skin_index}/skeleton"))?;
+        for node in &mut skeleton.joints {
+            let index = node
+                .as_str()
+                .strip_prefix("node/")
+                .ok_or_else(|| ImportError::Invalid("skin joint identity".into()))?;
+            *node = table.local(&format!("node/{index}"))?;
+        }
+        binding.skeleton = skeleton.id.clone();
+        for node in &mut binding.joint_nodes {
+            let index = node
+                .as_str()
+                .strip_prefix("node/")
+                .ok_or_else(|| ImportError::Invalid("skin joint identity".into()))?;
+            *node = table.local(&format!("node/{index}"))?;
+        }
+        model.skinning = Some(cell_3d::skinning::SkinnedModel {
+            skeleton,
+            bindings: vec![binding],
+        });
+    }
     model.lighting = lighting;
     let selected_lights = crate::lighting::selected(&parsed, &selected);
     for light in parsed.document.lights().into_iter().flatten() {

@@ -90,9 +90,10 @@ pub(crate) fn parse_root(
     }
     let json: gltf::json::Root = serde_json::from_slice(&bytes[json])?;
     let document = gltf::Document::from_json(json).map_err(|e| invalid(e.to_string()))?;
-    if (!allow_node_animation && document.animations().len() != 0)
-        || document.skins().len() != 0
-        || document.nodes().any(|node| node.skin().is_some())
+    if !allow_node_animation
+        && (document.animations().len() != 0
+            || document.skins().len() != 0
+            || document.nodes().any(|node| node.skin().is_some()))
     {
         return Err(ImportError::Unsupported(
             "skin or animation requires a different import profile".into(),
@@ -893,6 +894,9 @@ impl IdentityTable {
         for animation in parsed.document.animations() {
             locators.insert(format!("animation/{}", animation.index()));
         }
+        for skin in parsed.document.skins() {
+            locators.insert(format!("skin/{}/skeleton", skin.index()));
+        }
         for file in &inventory.files {
             locators.insert(format!("file/{}", file.path));
         }
@@ -903,6 +907,7 @@ impl IdentityTable {
         }
         let static_locators = locators.clone();
         let has_animations = parsed.document.animations().next().is_some();
+        let has_skins = parsed.document.skins().next().is_some();
         let has_lights = parsed
             .document
             .lights()
@@ -910,7 +915,9 @@ impl IdentityTable {
         for light in parsed.document.lights().into_iter().flatten() {
             locators.insert(format!("light/{}", light.index()));
         }
-        let version = if has_animations {
+        let version = if has_skins {
+            5
+        } else if has_animations {
             4
         } else if has_lights {
             3

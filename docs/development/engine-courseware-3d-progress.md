@@ -2,7 +2,7 @@
 
 依据[八步实施计划](engine-courseware-3d-plan.md)。2026-09-10 用户批准开始实施，最后统一验收。
 验证范围为 macOS + Metal，以及 WebGPU/wasm32。两端共用 `render::three_d` wgpu 渲染代码。
-当前源码基线为 `fad285f`，此前 S1/S2 基础提交为 `26fd3e0`、`d7e89d8`。
+当前源码基线为 `9faeb2d`，此前 S1/S2/S4 基础提交为 `26fd3e0`、`d7e89d8`、`6132abe`。
 
 | 阶段 | 实现 | 自动化 | 原生运行/画面 |
 | --- | --- | --- | --- |

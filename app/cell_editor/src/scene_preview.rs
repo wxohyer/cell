@@ -16,6 +16,8 @@ pub struct ScenePreview {
     pub orbit: OrbitCamera,
     pub fit_requested: bool,
     pub interaction: crate::scene_interaction::SceneInteraction,
+    playback: Option<cell_3d::animation::PlaybackSession>,
+    playback_clip: Option<ResourceVersion>,
 }
 struct PreviewGpu {
     device: Arc<wgpu::Device>,
@@ -29,6 +31,52 @@ struct PreviewGpu {
     )>,
 }
 impl ScenePreview {
+    pub fn set_animation_clip(&mut self, clip: Option<ResourceVersion>) {
+        self.playback_clip = clip;
+        self.playback = clip.map(|_| Default::default());
+    }
+    pub fn play_animation(&mut self) {
+        if let Some(playback) = &mut self.playback {
+            playback.play();
+        }
+    }
+    pub fn pause_animation(&mut self) {
+        if let Some(playback) = &mut self.playback {
+            playback.pause();
+        }
+    }
+    pub fn seek_animation(
+        &mut self,
+        snapshot: &SceneResourceSnapshot,
+        time: f64,
+    ) -> Result<(), String> {
+        let Some((clip_version, playback)) = self.playback_clip.zip(self.playback.as_mut()) else {
+            return Ok(());
+        };
+        let clip = snapshot
+            .animations
+            .get(&clip_version)
+            .ok_or("animation clip is not in the snapshot")?;
+        playback
+            .seek(&clip.clip, time)
+            .map_err(|error| error.to_string())
+    }
+    pub fn update_animation(
+        &mut self,
+        snapshot: &SceneResourceSnapshot,
+        dt: f64,
+    ) -> Result<(), String> {
+        let Some((clip_version, playback)) = self.playback_clip.zip(self.playback.as_mut()) else {
+            return Ok(());
+        };
+        let clip = snapshot
+            .animations
+            .get(&clip_version)
+            .ok_or("animation clip is not in the snapshot")?;
+        playback
+            .update(&clip.clip, dt)
+            .map_err(|error| error.to_string())
+    }
     pub fn encode(
         &mut self,
         frame: &mut UiGpuFrame<'_>,
@@ -65,10 +113,33 @@ impl ScenePreview {
                 s.author_revision,
             )
         });
-        if gpu.version != version {
+        if gpu.version != version || self.playback.is_some() {
             if let Some(snapshot) = snapshot {
+                let projection = if let (Some(clip_version), Some(playback)) =
+                    (self.playback_clip, &self.playback)
+                {
+                    let clip = snapshot
+                        .animations
+                        .get(&clip_version)
+                        .ok_or("animation clip is not in the snapshot")?;
+                    let model = snapshot
+                        .projection
+                        .draws
+                        .iter()
+                        .find_map(|draw| snapshot.resources.models.get(&draw.geometry.model.asset))
+                        .ok_or("animation has no model draw")?;
+                    cell_3d::projection::apply_node_animation(
+                        &snapshot.projection,
+                        model,
+                        &clip.clip,
+                        playback.time,
+                    )
+                    .map_err(|error| error.to_string())?
+                } else {
+                    snapshot.projection.clone()
+                };
                 gpu.renderer
-                    .update(&snapshot.projection, &SnapshotSource(snapshot))
+                    .update(&projection, &SnapshotSource(snapshot))
                     .map_err(|e| e.to_string())?;
             } else {
                 gpu.renderer

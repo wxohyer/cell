@@ -203,6 +203,38 @@ fn near(actual: [f64; 3], expected: [f64; 3]) {
     }
 }
 
+#[test]
+fn node_animation_overlay_rebuilds_model_worlds_without_mutating_author_projection() {
+    let fixture = ModelFixture::new(triangle());
+    let projection = fixture.project();
+    let clip = cell_3d::animation::AnimationClip {
+        name: "slide".into(),
+        duration: 1.,
+        tracks: vec![cell_3d::animation::NodeAnimationTrack {
+            node: local("node:root"),
+            translation: Some(cell_3d::animation::AnimationChannel {
+                interpolation: cell_3d::animation::Interpolation::Linear,
+                components: 3,
+                times: vec![0., 1.],
+                values: vec![0., 0., 0., 2., 0., 0.],
+                in_tangents: None,
+                out_tangents: None,
+            }),
+            rotation: None,
+            scale: None,
+        }],
+    };
+    let animated = apply_node_animation(
+        &projection,
+        &fixture.resources.models[&fixture.model.asset],
+        &clip,
+        0.5,
+    )
+    .unwrap();
+    assert_eq!(projection.draws[0].world.columns()[3], [0., 0., 0.]);
+    near(animated.draws[0].world.columns()[3], [1., 0., 0.]);
+}
+
 fn projected_entity(projection: &SceneProjection, id: ProjectedEntityId) -> &ProjectedEntity {
     projection
         .entities

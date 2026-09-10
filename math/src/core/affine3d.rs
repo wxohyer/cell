@@ -78,6 +78,29 @@ impl Affine3d {
         a[0] * (b[1] * c[2] - b[2] * c[1]) - b[0] * (a[1] * c[2] - a[2] * c[1])
             + c[0] * (a[1] * b[2] - a[2] * b[1])
     }
+    /// Invert a finite affine transform without dropping the authored translation precision.
+    pub fn try_inverse(self) -> Option<Self> {
+        let [a, b, c, t] = self.columns;
+        let det = self.determinant();
+        if !det.is_finite() || det.abs() < 1e-15 {
+            return None;
+        }
+        let inv_det = 1. / det;
+        let cross = |u: [f64; 3], v: [f64; 3]| {
+            [
+                u[1] * v[2] - u[2] * v[1],
+                u[2] * v[0] - u[0] * v[2],
+                u[0] * v[1] - u[1] * v[0],
+            ]
+        };
+        let ia = cross(b, c).map(|v| v * inv_det);
+        let ib = cross(c, a).map(|v| v * inv_det);
+        let ic = cross(a, b).map(|v| v * inv_det);
+        let inverse = Self::from_columns([ia, ib, ic, [0.; 3]]);
+        let translation = inverse.transform_vector(t).map(|v| -v);
+        let inverse = Self::from_columns([ia, ib, ic, translation]);
+        inverse.is_finite().then_some(inverse)
+    }
 }
 impl Default for Affine3d {
     fn default() -> Self {
@@ -160,5 +183,15 @@ mod tests {
                 .relative_columns_f32([f64::NAN, 0., 0.])
                 .is_none()
         );
+        let transform = Affine3d::from_scale_rotation_translation(
+            [2., 3., 4.],
+            [0., 0., 0.382683432365, 0.923879532511],
+            [5., -2., 7.],
+        );
+        let inverse = transform.try_inverse().unwrap();
+        let identity = transform * inverse;
+        assert!((identity.transform_point([1., 2., 3.])[0] - 1.).abs() < 1e-9);
+        assert!((identity.transform_point([1., 2., 3.])[1] - 2.).abs() < 1e-9);
+        assert!((identity.transform_point([1., 2., 3.])[2] - 3.).abs() < 1e-9);
     }
 }

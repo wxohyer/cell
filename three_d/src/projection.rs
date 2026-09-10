@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::{
-    asset::{AssetRef, LocalId, ModelAsset},
+    asset::{AssetRef, LocalId, ModelAsset, ModelNode, Transform},
     document::*,
 };
 use db::{AssetId, AssetRevisionId};
@@ -183,6 +183,8 @@ pub enum ProjectionError {
     SkinnedRenderer(ProjectedComponentId),
     #[error("world transform or bounds overflow")]
     WorldOverflow,
+    #[error("invalid node animation: {0}")]
+    Animation(#[from] crate::animation::AnimationError),
 }
 fn check_cancel(cancelled: &dyn Fn() -> bool) -> Result<(), ProjectionError> {
     if cancelled() {
@@ -764,4 +766,131 @@ pub fn project_static_scene(
     }
     output.unique_primitives = unique_primitives.len();
     Ok(output)
+}
+
+/// Apply one node TRS clip as a transient projection overlay. The returned projection owns no
+/// author state; callers may discard it after the frame. Model hierarchy ancestors are evaluated
+/// in full, so non-joint parents and rest transforms remain part of the animated result.
+pub fn apply_node_animation(
+    projection: &SceneProjection,
+    model: &Versioned<ModelAsset>,
+    clip: &crate::animation::AnimationClip,
+    time: f64,
+) -> Result<SceneProjection, ProjectionError> {
+    let mut rest = BTreeMap::<LocalId, Transform>::new();
+    let mut nodes = BTreeMap::<LocalId, &ModelNode>::new();
+    for node in &model.document.nodes {
+        rest.insert(node.id.clone(), node.transform);
+        nodes.insert(node.id.clone(), node);
+    }
+    let mut rest_world = BTreeMap::new();
+    let mut animated_world = BTreeMap::new();
+    fn world(
+        id: &LocalId,
+        nodes: &BTreeMap<LocalId, &ModelNode>,
+        locals: &BTreeMap<LocalId, Transform>,
+        cache: &mut BTreeMap<LocalId, Affine3d>,
+    ) -> Result<Affine3d, ProjectionError> {
+        if let Some(value) = cache.get(id) {
+            return Ok(*value);
+        }
+        let node = nodes.get(id).ok_or(ProjectionError::WorldOverflow)?;
+        let parent = match &node.parent {
+            Some(parent) => world(parent, nodes, locals, cache)?,
+            None => Affine3d::IDENTITY,
+        };
+        let local = locals.get(id).ok_or(ProjectionError::WorldOverflow)?;
+        let value = checked_world(
+            parent
+                * author_matrix(&SceneTransform {
+                    translation: local.translation,
+                    rotation: local.rotation,
+                    scale: local.scale,
+                }),
+        )?;
+        cache.insert(id.clone(), value);
+        Ok(value)
+    }
+    for id in nodes.keys() {
+        world(id, &nodes, &rest, &mut rest_world)?;
+    }
+    let sampled = clip.sample(time, |id| {
+        let transform = rest[id];
+        SceneTransform {
+            translation: transform.translation,
+            rotation: transform.rotation,
+            scale: transform.scale,
+        }
+    })?;
+    let mut locals = rest.clone();
+    for sample in sampled {
+        locals.insert(
+            sample.node,
+            Transform {
+                translation: sample.transform.translation,
+                rotation: sample.transform.rotation,
+                scale: sample.transform.scale,
+            },
+        );
+    }
+    for id in nodes.keys() {
+        world(id, &nodes, &locals, &mut animated_world)?;
+    }
+    let mut result = projection.clone();
+    for draw in &mut result.draws {
+        if draw.geometry.model != model.version {
+            continue;
+        }
+        let old = rest_world
+            .get(&draw.id.node)
+            .ok_or(ProjectionError::WorldOverflow)?;
+        let new = animated_world
+            .get(&draw.id.node)
+            .ok_or(ProjectionError::WorldOverflow)?;
+        draw.world = checked_world(
+            draw.world * old.try_inverse().ok_or(ProjectionError::WorldOverflow)? * *new,
+        )?;
+    }
+    result.bounds = None;
+    for draw in &result.draws {
+        let model_node = model
+            .document
+            .nodes
+            .iter()
+            .find(|node| node.id == draw.id.node);
+        let primitive = model_node
+            .and_then(|node| node.mesh.as_ref())
+            .and_then(|mesh| {
+                model
+                    .document
+                    .meshes
+                    .iter()
+                    .find(|mesh_value| mesh_value.id == *mesh)
+            })
+            .and_then(|mesh| {
+                mesh.primitives
+                    .iter()
+                    .find(|primitive| primitive.id == draw.geometry.primitive)
+            });
+        if let Some(primitive) = primitive {
+            for corner in 0..8 {
+                let point = draw.world.transform_point(std::array::from_fn(|axis| {
+                    if corner & (1 << axis) == 0 {
+                        primitive.bounds.min[axis]
+                    } else {
+                        primitive.bounds.max[axis]
+                    }
+                }));
+                let bounds = result.bounds.get_or_insert(WorldBounds {
+                    min: point,
+                    max: point,
+                });
+                for (axis, value) in point.into_iter().enumerate() {
+                    bounds.min[axis] = bounds.min[axis].min(value);
+                    bounds.max[axis] = bounds.max[axis].max(value);
+                }
+            }
+        }
+    }
+    Ok(result)
 }

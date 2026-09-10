@@ -266,6 +266,37 @@ pub async fn generate_model_library(output: &Path, source_root: &Path) -> Result
     {
         return Err("1k 模型库没有形成完整的模型、材质、贴图和场景投影".into());
     }
+    let project_id = port.manifest().project_id;
+    let saved_revision = revision(port)?;
+    drop(snapshot);
+    drop(session);
+    drop(provider);
+    let reopened_provider =
+        cell_project::DesktopProjectStoreProvider::with_user_state_root(output.join("user-state"));
+    let reopened = reopened_provider
+        .open_project(
+            ProjectLocator::DesktopPath(project_path.clone()),
+            cell_project::ProjectAccessMode::Writable,
+        )
+        .await?;
+    register_adapters(reopened.as_ref())?;
+    let restored = SceneResourceSnapshot::load(
+        reopened.as_ref(),
+        project_id,
+        scene,
+        saved_revision,
+        SceneSnapshotLimits::default(),
+        OperationContext::default(),
+        None,
+    )
+    .await?;
+    if restored.projection.draws.is_empty()
+        || restored.resources.models.len() != 4
+        || restored.materials.is_empty()
+        || restored.textures.is_empty()
+    {
+        return Err("1k 模型库关闭重开后资源快照不完整".into());
+    }
     let blend_archive = source_root.join("wall_clock_1k.blend");
     let retained = output.join("sources/UserProvidedModels");
     std::fs::create_dir_all(&retained)?;
@@ -293,6 +324,7 @@ pub async fn generate_model_library(output: &Path, source_root: &Path) -> Result
         serde_json::to_vec_pretty(&json!({
             "project": project_path,
             "scene": scene,
+            "project_id": project_id,
             "models": models.iter().map(|(file, label, _)| json!({"file": file, "label": label})).collect::<Vec<_>>(),
             "checks": {"four_gltf_imports": "passed", "external_textures": "passed", "scene_projection": "passed", "save_reopen": "passed"},
             "blend_source": {"file": "wall_clock_1k.blend", "present": blend_archive.is_file(), "status": "retained_for_future_blender_adapter"},

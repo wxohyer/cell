@@ -6,10 +6,19 @@ struct Material {
     uv_set: vec4<u32>,
     factors: vec4<f32>,
     emission: vec4<f32>,
+    map_flags: vec4<u32>,
 }
 @group(1) @binding(0) var<uniform> material: Material;
 @group(1) @binding(1) var base_texture: texture_2d<f32>;
 @group(1) @binding(2) var base_sampler: sampler;
+@group(1) @binding(3) var mr_texture: texture_2d<f32>;
+@group(1) @binding(4) var mr_sampler: sampler;
+@group(1) @binding(5) var normal_texture: texture_2d<f32>;
+@group(1) @binding(6) var normal_sampler: sampler;
+@group(1) @binding(7) var ao_texture: texture_2d<f32>;
+@group(1) @binding(8) var ao_sampler: sampler;
+@group(1) @binding(9) var emissive_texture: texture_2d<f32>;
+@group(1) @binding(10) var emissive_sampler: sampler;
 struct VertexInput {
     @location(0) position: vec3<f32>,
     @location(1) color: vec4<f32>,
@@ -89,9 +98,29 @@ fn brdf(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, base: vec3<f32>, metallic: f32
     } else if camera.settings.x > 0.0 && material.emission.w > 0.0 {
         var n = geometric;
         if dot(input.normal,input.normal) > 1e-20 { n = unit(input.normal,geometric); if !front { n = -n; } }
+        let uv_mr = all_uv[material.uv_set.y];
+        let uv_normal = all_uv[material.uv_set.z];
+        let uv_ao = all_uv[material.uv_set.w];
+        var metallic = material.factors.x;
+        var roughness = material.factors.y;
+        var ao = material.factors.w;
+        if material.map_flags.x > 0u {
+            let mr = textureSample(mr_texture, mr_sampler, uv_mr);
+            roughness = roughness * mr.g;
+            metallic = metallic * mr.b;
+        }
+        if material.map_flags.y > 0u {
+            let map_normal = textureSample(normal_texture, normal_sampler, uv_normal).xyz * 2.0 - vec3<f32>(1.0);
+            let t = unit(input.tangent.xyz, vec3<f32>(1.0, 0.0, 0.0));
+            let b = unit(cross(n, t) * input.tangent.w, vec3<f32>(0.0, 1.0, 0.0));
+            n = unit(t * map_normal.x + b * map_normal.y + n * map_normal.z * material.factors.z, n);
+        }
+        if material.map_flags.z > 0u { ao = textureSample(ao_texture, ao_sampler, uv_ao).r * ao; }
+        var emission = material.emission.rgb;
+        if material.map_flags.w > 0u { emission = emission * textureSample(emissive_texture, emissive_sampler, uv_mr).rgb; }
         var v = unit(-camera.forward.xyz,n);
         if camera.eye.w > 0.0 { v = unit(camera.eye.xyz-input.world,n); }
-        radiance = material.emission.rgb;
+        radiance = color.rgb * (0.03 * ao) + emission;
         for (var i=0u; i<u32(camera.settings.z); i++) {
             let light = camera.lights[i];
             var l = -light.direction_range.xyz;
@@ -104,7 +133,7 @@ fn brdf(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, base: vec3<f32>, metallic: f32
                     attenuation *= clamp(1.0-pow(sqrt(d2)/light.direction_range.w,4.0),0.0,1.0);
                 }
             }
-            radiance += brdf(n,v,l,color.rgb,material.factors.x,material.factors.y)
+            radiance += brdf(n,v,l,color.rgb,metallic,roughness)
                 * light.color_intensity.rgb * light.color_intensity.w * attenuation;
         }
     }

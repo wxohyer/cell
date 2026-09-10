@@ -4,7 +4,8 @@
 源码核对基线：`codex/scene-viewport-gizmos@23cbed76693c2cf8eafae244925c10d8f2adaaa6`。
 用户已授权分阶段实现、下载测试资源、建立工程、运行验收和提交代码；不再逐阶段等待用户确认。
 实际进度与证据见[实施记录](engine-courseware-3d-progress.md)，以下清单不代表全部能力已经完成。
-**验证只安排 macOS + Metal，不安排 Web、Windows 或 Linux 验收。**
+**验证安排 macOS + Metal，以及 WebGPU/wasm32。** Windows 与 Linux 不在本轮验收范围。
+macOS 与 Web 共用 `render::three_d` 的 wgpu shader、材质绑定和场景代码；差异只留在设备、窗口和存储 Host。
 
 ## 1. 目标与交付顺序
 
@@ -331,8 +332,8 @@ git diff --check
 ```
 
 S5 若修改通用曲线再测 `animation`；新增跨 crate 边同步依赖理由与检查器，综合阶段按实际影响执行
-Mac workspace/all-targets 门禁。CPU 与 GPU 新用例在现有正式测试入口扩展，必要时分成有明确用途的新测试文件。
-本轮平台门禁以用户指定的 Mac 为准；共享模块仍遵守平台 Adapter 边界，未来其它平台状态明确标为未验。
+Mac workspace/all-targets 门禁，并增加 wasm32 编译与 WebGPU 测试入口。CPU 与 GPU 新用例在现有正式测试入口扩展，必要时分成有明确用途的新测试文件。
+本轮平台门禁覆盖 Mac Metal 与 WebGPU/wasm32；共享模块仍遵守平台 Adapter 边界，Windows/Linux 状态明确标为未验。
 
 参考语义：[glTF 2.0 规范](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html)、
 [KHR_lights_punctual](https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_lights_punctual/README.md)、

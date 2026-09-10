@@ -49,6 +49,7 @@ struct MaterialUniform {
     uv_set: [u32; 4],
     factors: [f32; 4],
     emission: [f32; 4],
+    map_flags: [u32; 4],
 }
 pub(super) struct Geometry {
     pub vertices: wgpu::Buffer,
@@ -71,6 +72,7 @@ pub(super) struct Material {
     pub double_sided: bool,
     pub uv_set: Option<usize>,
     texture: Option<ResourceVersion>,
+    maps: [Option<ResourceVersion>; 4],
 }
 
 /// One immutable host snapshot on one device. All camera views share this resource set.
@@ -127,6 +129,70 @@ impl StaticSceneRenderer {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 8,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 9,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 10,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
@@ -317,6 +383,9 @@ impl StaticSceneRenderer {
             if let Some(texture) = cpu.texture {
                 texture_keys.insert(texture);
             }
+            for texture in cpu.maps.into_iter().flatten() {
+                texture_keys.insert(texture);
+            }
             if let Some(diagnostic) = &cpu.diagnostic {
                 diagnostics.push(diagnostic.clone());
             }
@@ -406,7 +475,7 @@ impl StaticSceneRenderer {
             let material = if let Some(old) = self
                 .materials
                 .get(&key)
-                .filter(|old| old.texture == cpu.texture)
+                .filter(|old| old.texture == cpu.texture && old.maps == cpu.maps)
             {
                 Arc::clone(old)
             } else {
@@ -414,8 +483,13 @@ impl StaticSceneRenderer {
                     .texture
                     .map(|key| textures[&key].as_ref())
                     .unwrap_or(&self.white);
+                let maps = std::array::from_fn(|index| {
+                    cpu.maps[index]
+                        .map(|key| textures[&key].as_ref())
+                        .unwrap_or(&self.white)
+                });
                 stats.material_upload_bytes += std::mem::size_of::<MaterialUniform>() as u64;
-                Arc::new(cpu.upload(&self.device, &self.material_layout, texture))
+                Arc::new(cpu.upload(&self.device, &self.material_layout, texture, maps))
             };
             materials.insert(key, material);
         }
@@ -437,6 +511,8 @@ struct CpuMaterial {
     uniform: MaterialUniform,
     sampler: Option<Sampler>,
     texture: Option<ResourceVersion>,
+    maps: [Option<ResourceVersion>; 4],
+    map_samplers: [Option<Sampler>; 4],
     blend: bool,
     double_sided: bool,
     uv_set: Option<usize>,
@@ -456,9 +532,12 @@ impl CpuMaterial {
                 uv_set: [0; 4],
                 factors: [1.; 4],
                 emission: [0., 0., 0., 1.],
+                map_flags: [0; 4],
             },
             sampler: None,
             texture: None,
+            maps: [None; 4],
+            map_samplers: [None; 4],
             blend: false,
             double_sided: false,
             uv_set: None,
@@ -539,6 +618,26 @@ impl CpuMaterial {
             result.uniform.params[0] = binding.transform.rotation.cos() as f32;
             result.uniform.params[1] = binding.transform.rotation.sin() as f32;
         }
+        for (index, usage) in [
+            TextureUsage::MetallicRoughness,
+            TextureUsage::Normal,
+            TextureUsage::Occlusion,
+            TextureUsage::Emissive,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if let Some(binding) = document
+                .textures
+                .iter()
+                .find(|binding| binding.usage == usage)
+            {
+                result.maps[index] = Some(resolve(source, &binding.texture)?);
+                result.map_samplers[index] = Some(binding.sampler);
+                result.uniform.map_flags[index] = 1;
+                result.uniform.uv_set[index] = binding.uv_set as u32;
+            }
+        }
         if !result
             .uniform
             .offset_scale
@@ -558,6 +657,7 @@ impl CpuMaterial {
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
         texture: &Texture,
+        maps: [&Texture; 4],
     ) -> Material {
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("render.three_d.material"),
@@ -588,6 +688,32 @@ impl CpuMaterial {
             },
             ..Default::default()
         });
+        let map_samplers: [wgpu::Sampler; 4] = std::array::from_fn(|index| {
+            let sampler = self.map_samplers[index].unwrap_or(Sampler {
+                wrap_u: WrapMode::Repeat,
+                wrap_v: WrapMode::Repeat,
+                min: FilterMode::Linear,
+                mag: FilterMode::Linear,
+                mip: None,
+            });
+            device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("render.three_d.material.map-sampler"),
+                address_mode_u: wrap(sampler.wrap_u),
+                address_mode_v: wrap(sampler.wrap_v),
+                min_filter: filter(sampler.min),
+                mag_filter: filter(sampler.mag),
+                mipmap_filter: match sampler.mip {
+                    Some(FilterMode::Linear) => wgpu::MipmapFilterMode::Linear,
+                    _ => wgpu::MipmapFilterMode::Nearest,
+                },
+                lod_max_clamp: if sampler.mip.is_some() {
+                    (maps[index].mips - 1) as f32
+                } else {
+                    0.
+                },
+                ..Default::default()
+            })
+        });
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("render.three_d.material.bind-group"),
             layout,
@@ -604,6 +730,38 @@ impl CpuMaterial {
                     binding: 2,
                     resource: wgpu::BindingResource::Sampler(&sampler),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&maps[0].view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::Sampler(&map_samplers[0]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(&maps[1].view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::Sampler(&map_samplers[1]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::TextureView(&maps[2].view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: wgpu::BindingResource::Sampler(&map_samplers[2]),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: wgpu::BindingResource::TextureView(&maps[3].view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 10,
+                    resource: wgpu::BindingResource::Sampler(&map_samplers[3]),
+                },
             ],
         });
         Material {
@@ -613,6 +771,7 @@ impl CpuMaterial {
             double_sided: self.double_sided,
             uv_set: self.uv_set,
             texture: self.texture,
+            maps: self.maps,
         }
     }
 }

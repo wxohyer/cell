@@ -339,6 +339,159 @@ pub async fn generate_model_library(output: &Path, source_root: &Path) -> Result
     Ok(project_path)
 }
 
+/// Build the smallest interactive four-stroke teaching project from the supplied CELL engine
+/// export. The project keeps the five authored clips, but the MVP intentionally exposes only one
+/// Animator and a single Scene entity; stage labels and timing come from the source manifest.
+pub async fn generate_engine_mvp(output: &Path, source_root: &Path) -> Result<PathBuf> {
+    let project_path = output.join("projects/10-engine-four-stroke-mvp.cell");
+    if project_path.exists() {
+        return Err("验收工程已存在；请选择新输出目录，保留原工程".into());
+    }
+    let glb_path = source_root.join("CELL_Engine_Animated.glb");
+    if !glb_path.is_file() {
+        return Err(format!("缺少发动机动画 GLB：{}", glb_path.display()).into());
+    }
+    std::fs::create_dir_all(project_path.parent().unwrap())?;
+    let provider =
+        cell_project::DesktopProjectStoreProvider::with_user_state_root(output.join("user-state"));
+    let session = ProjectLifecycleCommands::trusted_local(&provider)
+        .execute(ProjectLifecycleRequest::create(ProjectCreateRequest {
+            name: "10 · 四冲程发动机教学 MVP".into(),
+            locator: Some(ProjectLocator::DesktopPath(project_path.clone())),
+        }))
+        .await
+        .into_session()?;
+    let port = session.as_ref();
+    register_adapters(port)?;
+    let scene = create_scene(port, "Main.scene").await?;
+    let mut source = GltfSource::read_native(&glb_path)?;
+    let sanitized_glb = sanitize_engine_mvp_glb(&source.bytes)?;
+    let imported = scene_editor::import_animated_gltf_source(
+        port,
+        port.manifest().project_id,
+        revision(port)?,
+        &sanitized_glb,
+        &source.name,
+        &mut source.dependencies,
+        &mut SystemIdGenerator,
+        OperationContext::default(),
+    )
+    .await?;
+    let entity = edit(
+        port,
+        scene,
+        SceneEditRequest::InstantiatePrefab {
+            parent: None,
+            prefab: imported.prefab,
+            name: "CELL Engine｜四冲程教学模型".into(),
+        },
+    )
+    .await?
+    .and_then(|r| scene_editor::created_scene_entity(&r, scene))
+    .ok_or("发动机 Prefab 未放置")?;
+    let clips: Vec<_> = port
+        .current_catalog()?
+        .assets
+        .values()
+        .filter(|asset| asset.kind == AssetKind::Animation)
+        .map(|asset| asset.id)
+        .collect();
+    if clips.len() != 5 {
+        return Err(format!("发动机动画片段数量不符合预期：{}", clips.len()).into());
+    }
+    edit(port, scene, SceneEditRequest::AddAnimator { entity, clips }).await?;
+    edit(
+        port,
+        scene,
+        SceneEditRequest::Save {
+            message: "S10 four-stroke engine MVP acceptance".into(),
+        },
+    )
+    .await?;
+    let snapshot = SceneResourceSnapshot::load(
+        port,
+        port.manifest().project_id,
+        scene,
+        revision(port)?,
+        SceneSnapshotLimits::default(),
+        OperationContext::default(),
+        None,
+    )
+    .await?;
+    let mut animation_names: Vec<_> = snapshot
+        .animations
+        .values()
+        .map(|animation| animation.clip.name.clone())
+        .collect();
+    animation_names.sort();
+    if snapshot.projection.draws.is_empty()
+        || snapshot.resources.models.len() != 1
+        || animation_names != ["Compression", "Cycle_720", "Exhaust", "Intake", "Power"]
+    {
+        return Err("发动机 MVP 快照缺少模型、动画或阶段片段".into());
+    }
+    let project_id = port.manifest().project_id;
+    let saved_revision = revision(port)?;
+    drop(snapshot);
+    drop(session);
+    drop(provider);
+    let reopened_provider =
+        cell_project::DesktopProjectStoreProvider::with_user_state_root(output.join("user-state"));
+    let reopened = reopened_provider
+        .open_project(
+            ProjectLocator::DesktopPath(project_path.clone()),
+            cell_project::ProjectAccessMode::Writable,
+        )
+        .await?;
+    register_adapters(reopened.as_ref())?;
+    let restored = SceneResourceSnapshot::load(
+        reopened.as_ref(),
+        project_id,
+        scene,
+        saved_revision,
+        SceneSnapshotLimits::default(),
+        OperationContext::default(),
+        None,
+    )
+    .await?;
+    if restored.projection.draws.is_empty() || restored.animations.len() != 5 {
+        return Err("发动机 MVP 关闭重开后快照不完整".into());
+    }
+    let retained = output.join("sources/EngineCellV3");
+    std::fs::create_dir_all(&retained)?;
+    for file in [
+        "CELL_Engine_Animated.glb",
+        "CELL_Engine_Animated.blend",
+        "CELL_Engine_Model.blend",
+        "animation_manifest.json",
+    ] {
+        let source = source_root.join(file);
+        if source.is_file() {
+            std::fs::copy(&source, retained.join(file))?;
+        }
+    }
+    std::fs::create_dir_all(output.join("evidence/s10"))?;
+    std::fs::write(
+        output.join("evidence/s10/project-checks.json"),
+        serde_json::to_vec_pretty(&json!({
+            "project": project_path,
+            "scene": scene,
+            "model": "CELL_Engine_Animated.glb",
+            "animations": animation_names,
+            "checks": {"animated_gltf_import": "passed", "five_stage_clips": "passed", "animator_binding": "passed", "save_reopen": "passed"},
+            "native_visual": "pending", "metal_pixels": "pending", "webgpu": "pending",
+            "mvp_scope": ["一个发动机模型", "五个阶段片段", "播放/暂停/单步/定位复用现有 Scene Preview", "阶段说明来自 animation_manifest.json"],
+            "excluded": ["Blender compositor effects", "gas/flame simulation", "CFD", "material animation", "zero-scale FX meshes"],
+            "source_conversion": "zero-scale and FX-only mesh nodes are normalized/hidden before the Cell MVP import"
+        }))?,
+    )?;
+    std::fs::write(
+        output.join("evidence/s10/README.md"),
+        "# S10 · 四冲程发动机教学 MVP\n\n打开 projects/10-engine-four-stroke-mvp.cell 的 Main.scene。选择发动机实体后，使用现有 Scene Preview 播放、暂停、单步和定位；动画片段包括 Cycle_720、Intake、Compression、Power、Exhaust。\n\n本 MVP 只组织模型、动画和阶段教学入口，保留 Blender 原始工程作为来源证据，不把 Blender 特效或流体效果假装成 Cell 已支持能力。\n",
+    )?;
+    Ok(project_path)
+}
+
 /// Generate the first visible node-animation acceptance project. It uses a deterministic rigid
 /// multi-part fixture so playback can be inspected without depending on a downloaded model.
 pub async fn generate_s5(output: &Path) -> Result<PathBuf> {
@@ -957,6 +1110,204 @@ fn import_fixture() -> (Value, Vec<u8>) {
     ]);
     source["buffers"][0]["byteLength"] = json!(bin.len());
     (source, bin)
+}
+
+fn sanitize_engine_mvp_glb(bytes: &[u8]) -> Result<Vec<u8>> {
+    if bytes.len() < 20
+        || &bytes[..4] != b"glTF"
+        || u32::from_le_bytes(bytes[4..8].try_into()?) != 2
+    {
+        return Err("发动机 GLB 头部无效".into());
+    }
+    let json_len = usize::try_from(u32::from_le_bytes(bytes[12..16].try_into()?))?;
+    let json_start: usize = 20;
+    let json_end = json_start
+        .checked_add(json_len)
+        .ok_or("发动机 GLB JSON 溢出")?;
+    if json_end + 8 > bytes.len() {
+        return Err("发动机 GLB JSON 截断".into());
+    }
+    let bin_len = usize::try_from(u32::from_le_bytes(
+        bytes[json_end..json_end + 4].try_into()?,
+    ))?;
+    let bin_start = json_end + 8;
+    let bin_end = bin_start
+        .checked_add(bin_len)
+        .ok_or("发动机 GLB BIN 溢出")?;
+    if bin_end > bytes.len() {
+        return Err("发动机 GLB BIN 截断".into());
+    }
+    let mut source: Value = serde_json::from_slice(&bytes[json_start..json_end])?;
+    let nodes = source
+        .get_mut("nodes")
+        .and_then(Value::as_array_mut)
+        .ok_or("发动机 GLB 缺少 nodes")?;
+    let base_nodes: std::collections::BTreeMap<String, usize> = nodes
+        .iter()
+        .enumerate()
+        .filter_map(|(index, node)| {
+            let name = node.get("name")?.as_str()?;
+            (!name.contains("::")).then(|| (name.to_owned(), index))
+        })
+        .collect();
+    for node in nodes {
+        let Some(object) = node.as_object_mut() else {
+            continue;
+        };
+        let hidden_name = object
+            .get("name")
+            .and_then(Value::as_str)
+            .is_some_and(|name| {
+                name.contains("FX_") || name.contains("Fluid_") || name.contains("Badge_")
+            });
+        let zero_scale = object
+            .get("scale")
+            .and_then(Value::as_array)
+            .is_some_and(|scale| {
+                scale.len() == 3 && scale.iter().all(|value| value.as_f64() == Some(0.))
+            });
+        if zero_scale {
+            object.insert("scale".into(), json!([1., 1., 1.]));
+        }
+        if hidden_name || zero_scale {
+            object.remove("mesh");
+        }
+    }
+    let animation_targets: std::collections::BTreeMap<usize, usize> = source
+        .get("nodes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter_map(|(source_index, node)| {
+            let name = node.get("name")?.as_str()?;
+            let target_name = name.rsplit("::").next().unwrap_or(name);
+            (target_name == "CTRL_EngineCycle" || target_name.starts_with("MECH_"))
+                .then(|| {
+                    base_nodes
+                        .get(target_name)
+                        .copied()
+                        .map(|index| (source_index, index))
+                })
+                .flatten()
+        })
+        .collect();
+    if let Some(animations) = source.get_mut("animations").and_then(Value::as_array_mut) {
+        for animation in animations {
+            let Some(channels) = animation.get_mut("channels").and_then(Value::as_array_mut) else {
+                continue;
+            };
+            channels.retain_mut(|channel| {
+                let Some(target) = channel.get_mut("target").and_then(Value::as_object_mut) else {
+                    return false;
+                };
+                let Some(source_index) = target.get("node").and_then(Value::as_u64) else {
+                    return false;
+                };
+                let Some(base_index) = animation_targets.get(&(source_index as usize)) else {
+                    return false;
+                };
+                target.insert("node".into(), json!(base_index));
+                true
+            });
+        }
+    }
+    let roots: Vec<usize> = source
+        .get("scenes")
+        .and_then(Value::as_array)
+        .and_then(|scenes| scenes.first())
+        .and_then(|scene| scene.get("nodes"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_u64)
+        .map(|index| index as usize)
+        .collect();
+    let all_nodes = source
+        .get("nodes")
+        .and_then(Value::as_array)
+        .ok_or("发动机 GLB nodes 丢失")?;
+    let mut keep = std::collections::BTreeSet::new();
+    let mut pending = roots.clone();
+    while let Some(index) = pending.pop() {
+        if !keep.insert(index) {
+            continue;
+        }
+        if let Some(children) = all_nodes[index].get("children").and_then(Value::as_array) {
+            pending.extend(
+                children
+                    .iter()
+                    .filter_map(Value::as_u64)
+                    .map(|child| child as usize),
+            );
+        }
+    }
+    let compact_nodes: std::collections::BTreeMap<usize, usize> = keep
+        .iter()
+        .enumerate()
+        .map(|(new, old)| (*old, new))
+        .collect();
+    let mut compact = Vec::with_capacity(keep.len());
+    for old in &keep {
+        let mut node = all_nodes[*old].clone();
+        if let Some(children) = node.get_mut("children").and_then(Value::as_array_mut) {
+            children.retain_mut(|child| {
+                let Some(old_child) = child.as_u64().map(|value| value as usize) else {
+                    return false;
+                };
+                let Some(new_child) = compact_nodes.get(&old_child) else {
+                    return false;
+                };
+                *child = json!(new_child);
+                true
+            });
+            if children.is_empty() {
+                node.as_object_mut().unwrap().remove("children");
+            }
+        }
+        compact.push(node);
+    }
+    source["nodes"] = Value::Array(compact);
+    if let Some(animations) = source.get_mut("animations").and_then(Value::as_array_mut) {
+        for animation in animations {
+            if let Some(channels) = animation.get_mut("channels").and_then(Value::as_array_mut) {
+                channels.retain_mut(|channel| {
+                    let Some(target) = channel.get_mut("target").and_then(Value::as_object_mut)
+                    else {
+                        return false;
+                    };
+                    let Some(old) = target
+                        .get("node")
+                        .and_then(Value::as_u64)
+                        .map(|value| value as usize)
+                    else {
+                        return false;
+                    };
+                    let Some(new) = compact_nodes.get(&old) else {
+                        return false;
+                    };
+                    target.insert("node".into(), json!(new));
+                    true
+                });
+            }
+        }
+    }
+    if let Some(scenes) = source.get_mut("scenes").and_then(Value::as_array_mut) {
+        scenes.truncate(1);
+        if let Some(scene) = scenes.first_mut().and_then(Value::as_object_mut) {
+            scene.insert(
+                "nodes".into(),
+                Value::Array(
+                    roots
+                        .iter()
+                        .filter_map(|root| compact_nodes.get(root).copied())
+                        .map(|root| json!(root))
+                        .collect(),
+                ),
+            );
+        }
+    }
+    Ok(encode_glb(&source, &bytes[bin_start..bin_end]))
 }
 
 fn encode_glb(source: &Value, bin: &[u8]) -> Vec<u8> {

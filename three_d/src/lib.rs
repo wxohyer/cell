@@ -2,6 +2,7 @@
 
 pub mod animation;
 pub mod document;
+pub mod skinning;
 
 pub mod asset;
 pub mod import_record;

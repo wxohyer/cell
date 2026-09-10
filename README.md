@@ -5,18 +5,26 @@ Cell 是一个以 Rust 构建的图形化编程语言与编辑器工作区，目
 
 ## 快速开始
 
-运行蓝图编辑器：
+使用仓库锁定的工具链和依赖；构建 EUI 应用前先确认 Git LFS 资源已实体化：
 
 ```bash
-cargo run -p cell_blueprint
+python3 scripts/check_environment.py
 ```
 
-运行三个 Arena Workbench 试炼应用：
+运行统一正式编辑器（Blueprint、UI、Scene 共用项目会话与历史）：
 
 ```bash
-cargo run -p cell_blueprint_workbench
-cargo run -p cell_ui_workbench
-cargo run -p cell_scene_workbench
+cargo run --locked -p cell_editor
+```
+
+产品入口和能力边界见 [Cell Editor](app/cell_editor/README.md)。
+独立蓝图画布应用与三个 Arena Workbench 用于专项开发、试炼和回归，不替代统一产品入口：
+
+```bash
+cargo run --locked -p cell_blueprint
+cargo run --locked -p cell_blueprint_workbench
+cargo run --locked -p cell_ui_workbench
+cargo run --locked -p cell_scene_workbench
 ```
 
 运行 EUI 验证程序：
@@ -28,11 +36,13 @@ cargo run --locked -p ui_showcase
 运行工作区测试：
 
 ```bash
-cargo test --workspace --all-targets
+cargo test --locked --workspace --all-targets
 ```
 
-桌面与 Web 目标的当前入口和验证方式见
-[开发指南](docs/development/desktop-and-web.md)。
+上述命令是验证入口，不表示当前提交已通过全部平台验收。普通测试不会执行被 `#[ignore]`
+标记的 GPU 截图测试；截图导出也不能代替窗口交互验收。
+桌面与 Web 目标的当前入口见[开发指南](docs/development/desktop-and-web.md)，
+环境前提、分层门禁和审查基线见[验证矩阵](docs/development/validation-matrix.md)。
 
 ## 工作区
 
@@ -91,6 +101,8 @@ cargo test --workspace --all-targets
 - [远程项目 Gateway 与会话协议](docs/architecture/remote-project-gateway.md)
 - [Cell Console 系统](docs/architecture/console-system.md)
 - [构建与测试](docs/development/build-and-test.md)
+- [验证矩阵与平台验收](docs/development/validation-matrix.md)
+- [2026-09-10 main 审查与优先事项](docs/development/cell-project-review-2026-09-10.md)
 - [性能基准测试](docs/development/performance-benchmarking.md)
 - [架构决策记录](docs/adr/README.md)
 - [Arena 演练场](arena/README.md)

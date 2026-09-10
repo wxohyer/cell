@@ -52,7 +52,8 @@
 
 - [构建与测试](development/build-and-test.md)
 - [验证矩阵与平台验收入口](development/validation-matrix.md)
-- [2026-09-07 项目结构与可靠性审查（问题与建议，非修复完成声明）](development/cell-project-review-2026-09-07.md)
+- [2026-09-10 main 全面审查（证据、风险与三项优先工作，非代码修复声明）](development/cell-project-review-2026-09-10.md)
+- [2026-09-07 项目结构与可靠性审查（历史基线，非修复完成声明）](development/cell-project-review-2026-09-07.md)
 - [桌面与 Web](development/desktop-and-web.md)
 - [调试与现场证据](development/debugging.md)
 - [性能基准测试](development/performance-benchmarking.md)

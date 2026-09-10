@@ -101,7 +101,7 @@ pub struct CellEditor {
     )>,
     preview_error: Option<String>,
     pending_preview_status: Option<String>,
-    scene_glb_picker: crate::scene_file_picker::GlbPicker,
+    scene_gltf_picker: crate::scene_file_picker::GltfPicker,
     scene_drop_configuration: Option<(String, math::Rect)>,
     scene_tools_project: Option<db::ProjectId>,
     #[cfg(feature = "scene-demo")]
@@ -263,7 +263,7 @@ impl CellEditor {
             presented_document: None,
             preview_error: None,
             pending_preview_status: None,
-            scene_glb_picker: crate::scene_file_picker::GlbPicker::default(),
+            scene_gltf_picker: crate::scene_file_picker::GltfPicker::default(),
             scene_drop_configuration: None,
             scene_tools_project: None,
             #[cfg(feature = "scene-demo")]
@@ -1239,6 +1239,7 @@ impl CellEditor {
             "scene-place" => self.project_controller.scene_instantiate_selected_prefab(),
             "scene-delete" => self.project_controller.scene_delete_entity(),
             "scene-save" => self.project_controller.scene_save(),
+            "scene-import-cancel" => self.project_controller.scene_cancel_import(),
             "scene-import" => {
                 self.import_scene_glb();
                 return;
@@ -1259,8 +1260,10 @@ impl CellEditor {
             self.apply_project_outcome(crate::scene_ui::status("请先打开项目"));
             return;
         };
-        if self.scene_glb_picker.pick(project) {
-            self.apply_project_outcome(crate::scene_ui::status("选择自包含的 GLB 模型"));
+        if self.scene_gltf_picker.pick(project) {
+            self.apply_project_outcome(crate::scene_ui::status(
+                "选择 glTF / GLB 模型及其同目录来源",
+            ));
         }
     }
 
@@ -1928,7 +1931,7 @@ impl EuiApplication for CellEditor {
         self.blueprint_run.is_running()
             || self.project_controller.needs_background_poll()
             || self.pending_preview_status.is_some()
-            || self.scene_glb_picker.is_pending()
+            || self.scene_gltf_picker.is_pending()
     }
 
     fn native_menu_groups(&self) -> Vec<NativeMenuGroup> {
@@ -2029,13 +2032,12 @@ impl EuiApplication for CellEditor {
             let outcome = self.project_controller.create_scene_demo(request);
             self.apply_project_outcome(outcome);
         }
-        if let Some(result) = self.scene_glb_picker.poll() {
+        if let Some(result) = self.scene_gltf_picker.poll() {
             let outcome = match result {
                 Ok(Some(file))
                     if self.project_controller.current_project_id() == Some(file.project) =>
                 {
-                    self.project_controller
-                        .scene_import_glb(file.bytes, file.source_name)
+                    self.project_controller.scene_import_source(file.source)
                 }
                 Ok(Some(_)) => crate::scene_ui::status("项目已改变，未导入此前选择的文件"),
                 Ok(None) => crate::scene_ui::status("已取消导入"),

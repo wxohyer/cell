@@ -66,6 +66,8 @@
 - [图标产品接入与原生/Web 验收](development/icon-resource-management-followup.md)
 - [可缩放 SVG 实施与验收（G0–G4 已实施，待用户验收）](development/canvas-svg-implementation-plan.md)
 - [Cell 3D / 3D Tools / 课件特效实施步骤（提案）](development/three-d-implementation-plan.md)
+- [内燃机课件准备：3D 实施与 Mac 验收计划（已批准，8 步）](development/engine-courseware-3d-plan.md)
+- [内燃机课件 3D 实施与验收记录](development/engine-courseware-3d-progress.md)
 - [三维与课件特效实施记录](development/three-d-implementation-progress.md)
 - [三维系统源码审计（2026-09-08）](history/three-d-system-audit-2026-09-08.md)
 - [图标、二维图形与三维资源总体路线（后续参考）](development/icon-and-graphics-implementation-plan.md)

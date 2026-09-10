@@ -66,6 +66,9 @@ Project 备份与历史归档。选项按快照身份缓存，旧下拉菜单与
 只读、忙碌与失败预览禁用写入。展开的材质下拉框支持方向键和 Home/End 移动高亮，
 Enter 提交；失效鼠标手势释放后可直接恢复键盘操作。材质标签与字段分行以适应窄属性区。设计见[材质绑定属性区](../../design/products/cell-editor-family/screens/scene-material-bindings-v1.md)。
 工具栏支持创建/删除实体、将 Browser 中选中的 Prefab 放置到原点、保存和有界自包含 GLB 导入。
+Mac“导入模型”现在也支持 `.gltf` 与包内相对 `.bin`/图片；来源根目录由已打开句柄绑定，
+拒绝目录外路径、符号链接和非普通文件。“取消导入”等待当前任务返回及清理，不丢弃已发布结果。
+项目创建与验收生成共用 `ProjectLifecycleCommands`；已创建但未打开的工程保留明确回执。
 导入只选择新 Prefab；放置是独立的显式操作。Project Browser 的 Tiles/List 或全文件树可将单个
 Prefab 拖入当前可见场景视口，创建世界原点实例；目录内拖动仍走资源移动。拖入使用按下时的
 资源身份，释放时重新检查项目、Scene、快照、可写状态与实际可见范围；取消、场景切换、忙碌、
@@ -80,6 +83,9 @@ Prefab 拖入当前可见场景视口，创建世界原点实例；目录内拖�
 Web 以 `trunk serve --features scene-demo` 启动并访问 `?cell-scene-demo=create`。
 每次带该参数的 Web 启动都会新建工程；重开测试应移除参数，再从项目对话框选择已有工程。
 普通构建不包含该启动入口；已有打开工程不会被替换，已存在 Desktop 路径不会被覆盖。
+
+`three-d-acceptance` feature 的原生 `cell_3d_acceptance` 工具通过相同正式命令创建可重开的验收工程，
+入口、已验范围与证据见[内燃机 3D 实施记录](../../docs/development/engine-courseware-3d-progress.md)。
 
 ## 文档编辑区与层级视图
 

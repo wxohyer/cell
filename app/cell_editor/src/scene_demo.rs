@@ -62,9 +62,10 @@ pub async fn create_demo(
     provider: &dyn ProjectStoreProvider,
     request: ProjectCreateRequest,
 ) -> Result<DemoScene, String> {
-    let session = provider
-        .create_project(request)
+    let session = cell_project::ProjectLifecycleCommands::trusted_local(provider)
+        .execute(cell_project::ProjectLifecycleRequest::create(request))
         .await
+        .into_session()
         .map_err(|error| error.to_string())?;
     let port = session.as_ref();
     for adapter in [

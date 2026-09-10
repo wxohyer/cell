@@ -17,16 +17,19 @@ SCHEME_RE = re.compile(r"^[a-z][a-z0-9+.-]*:", re.IGNORECASE)
 
 
 def markdown_files() -> list[Path]:
-    return sorted(
-        path
-        for path in ROOT.rglob("*.md")
-        if not any(part in {".git", "target"} for part in path.parts)
+    # Check tracked docs and new source docs, not ignored exports or vendored asset READMEs.
+    # Their original relative links belong to the upstream package, not this repository.
+    result = subprocess.run(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.md"],
+        cwd=ROOT, check=True, capture_output=True,
     )
+    return sorted({ROOT / name.decode("utf-8") for name in result.stdout.split(b"\0")
+                   if name and (ROOT / name.decode("utf-8")).is_file()})
 
 
 def check_package_readmes(errors: list[str]) -> None:
     result = subprocess.run(
-        ["cargo", "metadata", "--no-deps", "--format-version", "1"],
+        ["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"],
         cwd=ROOT,
         check=True,
         capture_output=True,

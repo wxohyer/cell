@@ -10,7 +10,7 @@ use cell_3d::{
     document::{PrefabDocument, SceneComponentKind},
     import_record::{ImportRecord, SourceFileKind},
 };
-use cell_3d_tools::ImportError;
+use cell_3d_tools::{DependencyRequest, ImportError, ImportFuture, SourceResolver};
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_project::{
     DesktopProjectSession, ImportBudget, ImportCandidateGraph, ImportRun, ProjectAccessMode,
@@ -27,7 +27,7 @@ use db::{
     ResourceRepository,
 };
 use scene_editor::{
-    GlbImportError, ImportRecordAdapter, ImportedScenePrefab, MAX_SELF_CONTAINED_GLB_BYTES,
+    GltfImportError, ImportRecordAdapter, ImportedScenePrefab, MAX_SELF_CONTAINED_GLB_BYTES,
     PrefabProjectAdapter, ThreeDResourceAdapter, import_self_contained_glb,
 };
 use serde_json::{Value, json};
@@ -148,7 +148,7 @@ async fn import(
     bytes: &[u8],
     ids: &mut SequenceIdGenerator,
     context: OperationContext,
-) -> Result<ImportedScenePrefab, GlbImportError> {
+) -> Result<ImportedScenePrefab, GltfImportError> {
     import_self_contained_glb(
         port,
         port.manifest().project_id,
@@ -533,6 +533,131 @@ fn repeated_source_names_publish_independent_prefabs_and_folders_in_one_transact
     });
 }
 
+struct TriangleSource {
+    bytes: Arc<[u8]>,
+    calls: usize,
+    missing: bool,
+}
+impl SourceResolver for TriangleSource {
+    fn resolve<'a>(&'a mut self, request: &'a DependencyRequest) -> ImportFuture<'a, Arc<[u8]>> {
+        Box::pin(async move {
+            self.calls += 1;
+            assert_eq!(request.path, "geometry/triangle.bin");
+            assert!(request.max_bytes >= self.bytes.len() as u64);
+            if self.missing {
+                return Err(ImportError::Resolver("missing triangle.bin".into()));
+            }
+            Ok(self.bytes.clone())
+        })
+    }
+}
+
+#[test]
+fn external_gltf_retains_sources_and_publishes_once_then_reopens() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let (mut document, bytes) = triangle();
+        document["buffers"][0]["uri"] = json!("geometry/triangle.bin");
+        let json = serde_json::to_vec(&document).unwrap();
+        let mut source = TriangleSource {
+            bytes: Arc::from(bytes.clone()),
+            calls: 0,
+            missing: false,
+        };
+        let probe = Probe::new(&f.session, Fault::None);
+        let imported = scene_editor::import_gltf_source(
+            &probe,
+            f.session.manifest().project_id,
+            f.session.revision(),
+            &json,
+            "triangle.gltf",
+            &mut source,
+            &mut f.ids,
+            OperationContext::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(source.calls, 1);
+        assert_eq!(probe.apply_calls.get(), 1);
+        assert_eq!(
+            f.session.history_state().undo_len,
+            probe.before.1.undo_len + 1
+        );
+        let catalog = f.session.current_catalog();
+        let record_id = catalog
+            .assets
+            .values()
+            .find(|a| matches!(a.kind, AssetKind::Custom(_)))
+            .unwrap()
+            .id;
+        let record = ImportRecord::decode(&content(&f.session, record_id).await).unwrap();
+        assert_eq!(record.recipe.root_name, "triangle.gltf");
+        let dependency = record
+            .sources
+            .iter()
+            .find(|s| s.kind == SourceFileKind::Dependency)
+            .unwrap();
+        assert_eq!(dependency.name, "geometry/triangle.bin");
+        assert_eq!(dependency.digest, BlobId::for_bytes(&bytes));
+        let before = content(&f.session, imported.prefab).await;
+        drop(probe);
+        let root = f._temp.path().join("GlbImport.cell");
+        drop(f.session);
+        let reopened = DesktopProjectSession::open(&root, ProjectAccessMode::Writable)
+            .await
+            .unwrap();
+        assert_eq!(content(&reopened, imported.prefab).await, before);
+        assert_eq!(reopened.current_catalog().assets, catalog.assets);
+    });
+}
+
+#[test]
+fn missing_or_outside_gltf_dependency_preserves_previous_success() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        import(
+            &f.session,
+            &triangle_glb(),
+            &mut f.ids,
+            OperationContext::default(),
+        )
+        .await
+        .unwrap();
+        let (mut document, bytes) = triangle();
+        for uri in [
+            "geometry/triangle.bin",
+            "../private.bin",
+            "https://example.com/model.bin",
+            "%2e%2e/private.bin",
+        ] {
+            document["buffers"][0]["uri"] = json!(uri);
+            let mut source = TriangleSource {
+                bytes: Arc::from(bytes.clone()),
+                calls: 0,
+                missing: true,
+            };
+            let probe = Probe::new(&f.session, Fault::None);
+            assert!(
+                scene_editor::import_gltf_source(
+                    &probe,
+                    f.session.manifest().project_id,
+                    f.session.revision(),
+                    &serde_json::to_vec(&document).unwrap(),
+                    "triangle.gltf",
+                    &mut source,
+                    &mut f.ids,
+                    OperationContext::default(),
+                )
+                .await
+                .is_err()
+            );
+            probe.assert_unpublished();
+            assert_eq!(probe.apply_calls.get(), 0);
+            assert_eq!(source.calls, usize::from(uri == "geometry/triangle.bin"));
+        }
+    });
+}
+
 #[test]
 fn invalid_oversized_and_external_inputs_never_publish_assets_folders_or_history() {
     pollster::block_on(async {
@@ -580,7 +705,7 @@ fn invalid_oversized_and_external_inputs_never_publish_assets_folders_or_history
                     OperationContext::default(),
                 )
                 .await,
-                Err(GlbImportError::InvalidInput(_))
+                Err(GltfImportError::InvalidInput(_))
             ));
             assert_eq!(probe.begin_calls.get(), 0);
             probe.assert_unpublished();
@@ -591,7 +716,7 @@ fn invalid_oversized_and_external_inputs_never_publish_assets_folders_or_history
         let probe = Probe::new(&f.session, Fault::None);
         assert!(matches!(
             import(&probe, &oversized, &mut f.ids, OperationContext::default()).await,
-            Err(GlbImportError::InvalidInput(_))
+            Err(GltfImportError::InvalidInput(_))
         ));
         assert_eq!(probe.begin_calls.get(), 0);
         probe.assert_unpublished();
@@ -641,7 +766,7 @@ fn stale_revision_and_cancelled_input_are_rejected_before_begin_import() {
         .await
         .unwrap_err();
         assert!(
-            matches!(error, GlbImportError::Session(error) if error.code() == Code::InvalidTarget)
+            matches!(error, GltfImportError::Session(error) if error.code() == Code::InvalidTarget)
         );
         assert_eq!(probe.begin_calls.get(), 0);
         probe.assert_unpublished();
@@ -657,7 +782,7 @@ fn stale_revision_and_cancelled_input_are_rejected_before_begin_import() {
         .await
         .unwrap_err();
         assert!(
-            matches!(error, GlbImportError::Session(error) if error.code() == Code::RevisionConflict)
+            matches!(error, GltfImportError::Session(error) if error.code() == Code::RevisionConflict)
         );
         assert_eq!(probe.begin_calls.get(), 0);
         probe.assert_unpublished();
@@ -666,7 +791,9 @@ fn stale_revision_and_cancelled_input_are_rejected_before_begin_import() {
         let error = import(&probe, &bytes, &mut f.ids, context)
             .await
             .unwrap_err();
-        assert!(matches!(error, GlbImportError::Session(error) if error.code() == Code::Cancelled));
+        assert!(
+            matches!(error, GltfImportError::Session(error) if error.code() == Code::Cancelled)
+        );
         assert_eq!(probe.begin_calls.get(), 0);
         probe.assert_unpublished();
     });
@@ -712,7 +839,7 @@ fn cancellation_at_apply_rejects_publication_and_cleans_the_prepared_run() {
         )
         .await
         .unwrap_err();
-        let GlbImportError::NotApplied(result) = error else {
+        let GltfImportError::NotApplied(result) = error else {
             panic!("expected a rejected apply result: {error:?}")
         };
         assert_ne!(result.status, ProjectCommandStatus::Applied);
@@ -760,7 +887,7 @@ fn rejected_apply_cleans_staging_and_cleanup_failure_preserves_both_errors() {
             .await
             .unwrap_err();
         assert!(
-            matches!(error, GlbImportError::NotApplied(result) if result.status == ProjectCommandStatus::Rejected)
+            matches!(error, GltfImportError::NotApplied(result) if result.status == ProjectCommandStatus::Rejected)
         );
         assert!(probe.cancel_calls.get() > 0);
         probe.assert_unpublished();
@@ -769,11 +896,11 @@ fn rejected_apply_cleans_staging_and_cleanup_failure_preserves_both_errors() {
         let error = import(&probe, &bytes, &mut f.ids, OperationContext::default())
             .await
             .unwrap_err();
-        let GlbImportError::Cleanup { error, cleanup } = error else {
+        let GltfImportError::Cleanup { error, cleanup } = error else {
             panic!("both errors must remain visible: {error:?}")
         };
         assert!(
-            matches!(*error, GlbImportError::NotApplied(result) if result.status == ProjectCommandStatus::Rejected)
+            matches!(*error, GltfImportError::NotApplied(result) if result.status == ProjectCommandStatus::Rejected)
         );
         assert!(
             matches!(cleanup, ImportError::Sink(message) if message.contains("injected cleanup unavailable"))

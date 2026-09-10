@@ -1,4 +1,4 @@
-//! Self-contained GLB import through one existing project session and its staging authority.
+//! Bounded glTF/GLB source import through the existing project staging authority.
 
 use std::{fmt, sync::Arc};
 
@@ -18,8 +18,10 @@ use crate::StaticGltfImport;
 
 /// Hosts must enforce this before allocating a selected source file's bytes.
 pub const MAX_SELF_CONTAINED_GLB_BYTES: u64 = 64 * 1024 * 1024;
+/// Maximum combined root and external source bytes in the interactive import profile.
+pub const MAX_GLTF_INPUT_BYTES: u64 = 128 * 1024 * 1024;
 const WORKING_BYTES: u64 = 128 * 1024 * 1024;
-const OPERATION: &str = "import self-contained GLB";
+const OPERATION: &str = "import glTF source";
 
 #[derive(Debug)]
 pub struct ImportedScenePrefab {
@@ -30,18 +32,18 @@ pub struct ImportedScenePrefab {
 }
 
 #[derive(Debug)]
-pub enum GlbImportError {
+pub enum GltfImportError {
     InvalidInput(String),
     Session(ProjectSessionPortError),
     Import(ImportError),
     NotApplied(ProjectCommandResult),
     Cleanup {
-        error: Box<GlbImportError>,
+        error: Box<GltfImportError>,
         cleanup: ImportError,
     },
 }
 
-impl fmt::Display for GlbImportError {
+impl fmt::Display for GltfImportError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidInput(message) => formatter.write_str(message),
@@ -50,10 +52,14 @@ impl fmt::Display for GlbImportError {
             Self::NotApplied(result) => match result.diagnostics.first() {
                 Some(diagnostic) => write!(
                     formatter,
-                    "GLB import was not applied: {}",
+                    "glTF import was not applied: {}",
                     diagnostic.message
                 ),
-                None => write!(formatter, "GLB import was not applied: {:?}", result.status),
+                None => write!(
+                    formatter,
+                    "glTF import was not applied: {:?}",
+                    result.status
+                ),
             },
             Self::Cleanup { error, cleanup } => {
                 write!(formatter, "{error}; staging cleanup failed: {cleanup}")
@@ -62,7 +68,7 @@ impl fmt::Display for GlbImportError {
     }
 }
 
-impl std::error::Error for GlbImportError {
+impl std::error::Error for GltfImportError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Session(error) => Some(error),
@@ -73,13 +79,13 @@ impl std::error::Error for GlbImportError {
     }
 }
 
-impl From<ProjectSessionPortError> for GlbImportError {
+impl From<ProjectSessionPortError> for GltfImportError {
     fn from(error: ProjectSessionPortError) -> Self {
         Self::Session(error)
     }
 }
 
-impl From<ImportError> for GlbImportError {
+impl From<ImportError> for GltfImportError {
     fn from(error: ImportError) -> Self {
         Self::Import(error)
     }
@@ -104,10 +110,65 @@ pub async fn import_self_contained_glb<G: IdGenerator>(
     source_name: &str,
     ids: &mut G,
     context: OperationContext,
-) -> Result<ImportedScenePrefab, GlbImportError> {
+) -> Result<ImportedScenePrefab, GltfImportError> {
+    validate_input(bytes, source_name, true)?;
+    import_gltf_inner(
+        port,
+        project,
+        revision,
+        bytes,
+        source_name,
+        &mut NoExternalDependencies,
+        MAX_SELF_CONTAINED_GLB_BYTES,
+        ids,
+        context,
+    )
+    .await
+}
+
+/// Import a bounded glTF/GLB source package. The resolver is an authorized Host capability;
+/// it must honor each request budget and may only read the selected package's dependencies.
+/// GUI, CLI and acceptance generators use this same preparation and atomic publication path.
+#[allow(clippy::too_many_arguments)]
+pub async fn import_gltf_source<G: IdGenerator, R: SourceResolver>(
+    port: &dyn ProjectSessionPort,
+    project: ProjectId,
+    revision: ProjectRevision,
+    bytes: &[u8],
+    source_name: &str,
+    resolver: &mut R,
+    ids: &mut G,
+    context: OperationContext,
+) -> Result<ImportedScenePrefab, GltfImportError> {
+    import_gltf_inner(
+        port,
+        project,
+        revision,
+        bytes,
+        source_name,
+        resolver,
+        MAX_GLTF_INPUT_BYTES,
+        ids,
+        context,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn import_gltf_inner<G: IdGenerator, R: SourceResolver>(
+    port: &dyn ProjectSessionPort,
+    project: ProjectId,
+    revision: ProjectRevision,
+    bytes: &[u8],
+    source_name: &str,
+    resolver: &mut R,
+    input_budget: u64,
+    ids: &mut G,
+    context: OperationContext,
+) -> Result<ImportedScenePrefab, GltfImportError> {
     check_context(&context, 0)?;
     check_project(port, project, revision)?;
-    validate_input(bytes, source_name)?;
+    validate_input(bytes, source_name, false)?;
     check_context(&context, bytes.len() as u64)?;
 
     let import_id = ids.generate::<SemanticRequestId>();
@@ -117,7 +178,7 @@ pub async fn import_self_contained_glb<G: IdGenerator>(
     };
     let mut options = ImportOptions::new(format!("{project}:{import_id}"), source_name);
     options.limits.max_root_bytes = MAX_SELF_CONTAINED_GLB_BYTES;
-    options.limits.max_input_bytes = MAX_SELF_CONTAINED_GLB_BYTES;
+    options.limits.max_input_bytes = input_budget;
     options.limits.max_decoded_bytes = WORKING_BYTES;
     options.limits.max_working_bytes = WORKING_BYTES;
     options.limits.max_output_bytes = WORKING_BYTES;
@@ -127,7 +188,7 @@ pub async fn import_self_contained_glb<G: IdGenerator>(
         .prepare(
             &prefixed,
             bytes,
-            &mut NoExternalDependencies,
+            resolver,
             ids,
             ProjectEntryRef::Project { id: project },
         )
@@ -135,8 +196,8 @@ pub async fn import_self_contained_glb<G: IdGenerator>(
     let prefab = match imported_prefab(&prepared) {
         Some(prefab) => prefab,
         None => {
-            let error = GlbImportError::InvalidInput(
-                "GLB import did not prepare one unique new Prefab identity".into(),
+            let error = GltfImportError::InvalidInput(
+                "glTF import did not prepare one unique new Prefab identity".into(),
             );
             return Err(cancel_failed(&job, &prefixed, error).await);
         }
@@ -149,7 +210,9 @@ pub async fn import_self_contained_glb<G: IdGenerator>(
             // A late token must never hide an already-published project change.
             Ok(ImportedScenePrefab { prefab, applied })
         }
-        Ok(result) => Err(cancel_failed(&job, &prefixed, GlbImportError::NotApplied(result)).await),
+        Ok(result) => {
+            Err(cancel_failed(&job, &prefixed, GltfImportError::NotApplied(result)).await)
+        }
         Err(error) => Err(cancel_failed(&job, &prefixed, error.into()).await),
     }
 }
@@ -186,11 +249,11 @@ fn imported_prefab(prepared: &ProjectPreparedCommand) -> Option<AssetId> {
 async fn cancel_failed(
     job: &StaticGltfImport,
     port: &dyn ProjectSessionCommandPort,
-    error: GlbImportError,
-) -> GlbImportError {
+    error: GltfImportError,
+) -> GltfImportError {
     match job.cancel(port).await {
         Ok(()) => error,
-        Err(cleanup) => GlbImportError::Cleanup {
+        Err(cleanup) => GltfImportError::Cleanup {
             error: Box::new(error),
             cleanup,
         },
@@ -201,11 +264,11 @@ fn check_project(
     port: &dyn ProjectSessionPort,
     project: ProjectId,
     revision: ProjectRevision,
-) -> Result<(), GlbImportError> {
+) -> Result<(), GltfImportError> {
     if port.manifest().project_id != project {
         return Err(session_error(
             ProjectSessionErrorCode::InvalidTarget,
-            "GLB import belongs to another project",
+            "glTF import belongs to another project",
         ));
     }
     let current = port.current_explorer_snapshot()?;
@@ -218,16 +281,16 @@ fn check_project(
     if current.generation != revision.value() {
         return Err(session_error(
             ProjectSessionErrorCode::RevisionConflict,
-            "GLB import project revision is stale",
+            "glTF import project revision is stale",
         ));
     }
     Ok(())
 }
 
-fn validate_input(bytes: &[u8], source_name: &str) -> Result<(), GlbImportError> {
+fn validate_input(bytes: &[u8], source_name: &str, glb_only: bool) -> Result<(), GltfImportError> {
     if bytes.len() as u64 > MAX_SELF_CONTAINED_GLB_BYTES {
-        return Err(GlbImportError::InvalidInput(
-            "GLB exceeds the 64 MiB source budget".into(),
+        return Err(GltfImportError::InvalidInput(
+            "glTF root exceeds the 64 MiB source budget".into(),
         ));
     }
     // Match the importer's canonical relative source-path contract before creating a run.
@@ -236,28 +299,37 @@ fn validate_input(bytes: &[u8], source_name: &str) -> Result<(), GlbImportError>
         || source_name.starts_with('@')
         || source_name.contains(['/', '\\', ':', '?', '#', '%'])
         || source_name.chars().any(char::is_control)
-        || !source_name.to_ascii_lowercase().ends_with(".glb")
+        || !(source_name.to_ascii_lowercase().ends_with(".glb")
+            || (!glb_only && source_name.to_ascii_lowercase().ends_with(".gltf")))
     {
-        return Err(GlbImportError::InvalidInput(
-            "source name must be one canonical .glb filename".into(),
+        return Err(GltfImportError::InvalidInput(
+            "source name must be one canonical glTF/GLB filename".into(),
         ));
     }
+    if !glb_only && source_name.to_ascii_lowercase().ends_with(".gltf") {
+        if bytes.starts_with(b"glTF") {
+            return Err(GltfImportError::InvalidInput(
+                "GLB content requires a .glb filename".into(),
+            ));
+        }
+        return Ok(());
+    }
     if bytes.len() < 12 || &bytes[..4] != b"glTF" {
-        return Err(GlbImportError::InvalidInput(
+        return Err(GltfImportError::InvalidInput(
             "source is not a GLB file".into(),
         ));
     }
     let version = u32::from_le_bytes(bytes[4..8].try_into().expect("GLB header length checked"));
     let declared = u32::from_le_bytes(bytes[8..12].try_into().expect("GLB header length checked"));
     if version != 2 || u64::from(declared) != bytes.len() as u64 {
-        return Err(GlbImportError::InvalidInput(
+        return Err(GltfImportError::InvalidInput(
             "GLB version or declared file length is invalid".into(),
         ));
     }
     Ok(())
 }
 
-fn check_context(context: &OperationContext, bytes: u64) -> Result<(), GlbImportError> {
+fn check_context(context: &OperationContext, bytes: u64) -> Result<(), GltfImportError> {
     context.check(bytes).map_err(|error| {
         let code = match error {
             StorageError::Cancelled => ProjectSessionErrorCode::Cancelled,
@@ -267,8 +339,8 @@ fn check_context(context: &OperationContext, bytes: u64) -> Result<(), GlbImport
     })
 }
 
-fn session_error(code: ProjectSessionErrorCode, message: impl Into<String>) -> GlbImportError {
-    GlbImportError::Session(ProjectSessionPortError::new(code, OPERATION, message))
+fn session_error(code: ProjectSessionErrorCode, message: impl Into<String>) -> GltfImportError {
+    GltfImportError::Session(ProjectSessionPortError::new(code, OPERATION, message))
 }
 
 struct NoExternalDependencies;

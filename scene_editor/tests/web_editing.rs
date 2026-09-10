@@ -15,7 +15,7 @@ use cell_project::{
 use cell_storage::OperationContext;
 use db::{AssetId, AssetKind, AssetPath, ProjectId, ResourceCatalog};
 use scene_editor::{
-    GlbImportError, ImportRecordAdapter, ImportedScenePrefab, PrefabProjectAdapter,
+    GltfImportError, ImportRecordAdapter, ImportedScenePrefab, PrefabProjectAdapter,
     SceneEditRequest, SceneEditTarget, SceneProjectAdapter, SceneResourceSnapshot,
     SceneSnapshotLimits, ThreeDResourceAdapter, created_scene_entity, import_self_contained_glb,
     prepare_scene_edit,
@@ -131,7 +131,7 @@ impl Fixture {
         &mut self,
         bytes: &[u8],
         context: OperationContext,
-    ) -> Result<ImportedScenePrefab, GlbImportError> {
+    ) -> Result<ImportedScenePrefab, GltfImportError> {
         let project = self.session.manifest().project_id;
         let revision = self.session.revision().unwrap();
         import_self_contained_glb(
@@ -546,7 +546,7 @@ async fn browser_precancelled_glb_keeps_existing_assets_directories_and_history(
     context.cancellation.cancel();
     let error = f.import(&triangle_glb(), context).await.unwrap_err();
     assert!(
-        matches!(error, GlbImportError::Session(error) if error.code() == ProjectSessionErrorCode::Cancelled)
+        matches!(error, GltfImportError::Session(error) if error.code() == ProjectSessionErrorCode::Cancelled)
     );
     assert_eq!(
         published(f.session.as_ref()),

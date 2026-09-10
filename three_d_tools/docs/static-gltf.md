@@ -52,6 +52,9 @@ skin、morph、动画及无法表示的 shear 返回不支持。具体接受/拒
 
 ## 项目接入
 
+正式 Cell Editor 的 Mac 来源选择已通过 `scene_editor::import_gltf_source` 接入 root + 外部来源包。
+该入口只扩展 Host 来源能力；动画、skin、morph 的静态档案拒绝规则仍然成立。
+
 `scene_editor::StaticGltfImport::begin` 开始正式项目暂存；Host 持有 job 并调用 `prepare`。
 prepare 成功返回不可修改、一次性 `ProjectPreparedCommand`，Host 再通过同一 Session 的
 `apply_prepared` 提交；准备前后 Project Revision 不变。应用失败不替换此前成功资源。
@@ -68,3 +71,11 @@ job 调用 `cancel`。取消清理使用独立的未取消 OperationContext。�
 单独导入 `.cellimport` 文本被拒绝，避免生成缺少来源块的记录。
 
 规范记录见 [ImportRecord v1](../../three_d/docs/import-record-v1.md)。
+
+## 后续动态来源身份约束
+
+内燃机实施增量沿用当前不透明身份，禁止用 node 名称或数组位置作持久引用。后续 clip、skin、light
+locator 在新 sidecar 版本中扩展；仅在原始快照摘要与完整旧 locator 集一致时保留全部旧身份并分配新身份。
+来源变更仍返回冲突，不按相同数组位置猜测重导入映射。动画绑定固定 Model/版本策略/稳定节点 ID；
+Skin 绑定固定 Model/版本策略/稳定 Skin ID。新资源语义使用显式格式版本，不将未知字段塞入严格 v1。
+这些约束是已批准后续阶段的输入合同，当前静态转换器尚未开放动态来源。

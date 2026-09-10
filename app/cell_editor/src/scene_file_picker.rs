@@ -1,27 +1,26 @@
 //! Platform file selection and bounded byte reading; no project mutation happens here.
 use std::{cell::RefCell, rc::Rc};
 
-pub struct SelectedGlb {
+pub struct SelectedGltf {
     pub project: db::ProjectId,
-    pub source_name: String,
-    pub bytes: Vec<u8>,
+    pub source: crate::gltf_source::GltfSource,
 }
 
 #[derive(Default)]
 struct State {
     pending: bool,
-    result: Option<Result<Option<SelectedGlb>, String>>,
+    result: Option<Result<Option<SelectedGltf>, String>>,
 }
 
 #[derive(Default)]
-pub struct GlbPicker(Rc<RefCell<State>>);
+pub struct GltfPicker(Rc<RefCell<State>>);
 
-impl GlbPicker {
+impl GltfPicker {
     pub fn is_pending(&self) -> bool {
         self.0.borrow().pending
     }
 
-    pub fn poll(&self) -> Option<Result<Option<SelectedGlb>, String>> {
+    pub fn poll(&self) -> Option<Result<Option<SelectedGltf>, String>> {
         let mut state = self.0.borrow_mut();
         let result = state.result.take()?;
         state.pending = false;
@@ -50,37 +49,22 @@ impl GlbPicker {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn pick_native(project: db::ProjectId) -> Result<Option<SelectedGlb>, String> {
-    use std::io::Read;
+fn pick_native(project: db::ProjectId) -> Result<Option<SelectedGltf>, String> {
     let Some(path) = rfd::FileDialog::new()
-        .set_title("导入静态 GLB 模型")
-        .add_filter("glTF Binary", &["glb"])
+        .set_title("导入 glTF / GLB 模型")
+        .add_filter("glTF 2.0", &["glb", "gltf"])
         .pick_file()
     else {
         return Ok(None);
     };
-    let file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
-    let mut bytes = Vec::new();
-    file.take(scene_editor::MAX_SELF_CONTAINED_GLB_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
-    if bytes.len() as u64 > scene_editor::MAX_SELF_CONTAINED_GLB_BYTES {
-        return Err("模型文件超过 64 MiB 导入限制".into());
-    }
-    let source_name = path
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned();
-    Ok(Some(SelectedGlb {
+    Ok(Some(SelectedGltf {
         project,
-        source_name,
-        bytes,
+        source: crate::gltf_source::GltfSource::read_native(&path)?,
     }))
 }
 
 #[cfg(target_arch = "wasm32")]
-async fn pick_web(project: db::ProjectId) -> Result<Option<SelectedGlb>, String> {
+async fn pick_web(project: db::ProjectId) -> Result<Option<SelectedGltf>, String> {
     let Some(file) = rfd::AsyncFileDialog::new()
         .set_title("导入静态 GLB 模型")
         .add_filter("glTF Binary", &["glb"])
@@ -104,9 +88,8 @@ async fn pick_web(project: db::ProjectId) -> Result<Option<SelectedGlb>, String>
     {
         return Err("模型文件长度与已选择文件不一致".into());
     }
-    Ok(Some(SelectedGlb {
+    Ok(Some(SelectedGltf {
         project,
-        source_name: file.file_name(),
-        bytes: array.to_vec(),
+        source: crate::gltf_source::GltfSource::self_contained(array.to_vec(), file.file_name()),
     }))
 }

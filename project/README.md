@@ -45,6 +45,10 @@ Remote 在可信上传协议接通前明确返回 Unsupported。
 - `ProjectStoreProvider`：统一项目 Locator、Capabilities、Record、创建/打开/列举/删除能力与
   项目级用户状态；Desktop Provider 封装 `.cell` 工作区和原生文件存储，Web Provider 封装
   IndexedDB 项目索引，应用不直接构造存储后端；
+- `ProjectLifecycleCommands`：在 Session 存在之前接受有命令 ID 的 Create，绑定 Host 主体/策略，
+  再委托原 Provider 的原子创建。Mac GUI、scene-demo 与三维验收生成器共用此入口；
+  `CreatedNeedsOpen` 保留已发布工程的身份/位置，`Unknown` 不承诺未写入或自动重试。
+  创建不伪造 ProjectRevision、不进入不存在项目的 Undo；其余生命周期存量入口仍按 EBC-2 收敛。
 - `HttpRemoteProjectGateway` / `RemoteProjectStoreProvider`：Desktop `ureq`、Web Fetch 的 REST v1
   客户端；支持 Bearer Token、列表、创建、打开、删除、命令、刷新和用户状态，并允许测试注入
   `RemoteHttpTransport`；未配置生产 Gateway 时不虚构联网能力；

@@ -44,6 +44,14 @@ pub type ProjectStoreFuture<'a, T> =
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProjectStoreError {
+    /// Publication succeeded. The caller must retain this receipt and open, never retry Create.
+    #[error("工程已创建但暂未打开：{record:?}；{error}")]
+    PublishedNeedsOpen {
+        record: ProjectStoreRecord,
+        error: Box<ProjectStoreError>,
+    },
+    #[error("项目创建结果尚未确认；请核对目标后再操作：{0}")]
+    OutcomeUnknown(Box<ProjectStoreError>),
     #[error("project store does not support {operation}")]
     Unsupported { operation: &'static str },
     #[error("project locator is invalid for this provider: {0:?}")]
@@ -89,6 +97,7 @@ impl ProjectStoreError {
 
     pub const fn code(&self) -> ProjectStoreErrorCode {
         match self {
+            Self::PublishedNeedsOpen { error, .. } | Self::OutcomeUnknown(error) => error.code(),
             Self::Unsupported { .. } => ProjectStoreErrorCode::Unsupported,
             Self::InvalidLocator(_) => ProjectStoreErrorCode::InvalidLocator,
             Self::Provider { code, .. } => *code,
@@ -388,12 +397,21 @@ mod desktop {
                 .publish()
                 .map_err(|error| desktop_layout_error("publish workspace", error))?;
             debug_assert_eq!(workspace.manifest().project_id, project);
-            inject_create_failure(fail_at, DesktopProjectCreatePhase::AfterPublish)?;
-            self.open_project(
-                ProjectLocator::DesktopPath(root),
-                ProjectAccessMode::Writable,
-            )
-            .await
+            let record = ProjectStoreRecord {
+                project_id: project,
+                name: name.to_owned(),
+                locator: ProjectLocator::DesktopPath(root),
+            };
+            let opened = async {
+                inject_create_failure(fail_at, DesktopProjectCreatePhase::AfterPublish)?;
+                self.open_project(record.locator.clone(), ProjectAccessMode::Writable)
+                    .await
+            }
+            .await;
+            opened.map_err(|error| ProjectStoreError::PublishedNeedsOpen {
+                record,
+                error: Box::new(error),
+            })
         }
     }
 
@@ -743,13 +761,14 @@ mod desktop {
             let provider = DesktopProjectStoreProvider::with_user_state_root(
                 temporary.path().join("user-state"),
             );
-            assert!(
-                pollster::block_on(provider.create_project_transaction(
-                    create_request(&root),
-                    Some(DesktopProjectCreatePhase::AfterPublish),
-                ))
-                .is_err()
-            );
+            let result = pollster::block_on(provider.create_project_transaction(
+                create_request(&root),
+                Some(DesktopProjectCreatePhase::AfterPublish),
+            ));
+            let Err(ProjectStoreError::PublishedNeedsOpen { record, .. }) = result else {
+                panic!("published project must retain its creation receipt");
+            };
+            assert_eq!(record.locator, ProjectLocator::DesktopPath(root.clone()));
 
             let workspace = ProjectWorkspace::open(&root).unwrap();
             let storage = DesktopFsStorage::builder()

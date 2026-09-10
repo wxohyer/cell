@@ -6,6 +6,7 @@ default-run = "cell_editor_desktop"
 
 [features]
 scene-demo = []
+three-d-acceptance = []
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -14,6 +15,11 @@ crate-type = ["cdylib", "rlib"]
 name = "cell_editor_desktop"
 path = "src/main.rs"
 
+[[bin]]
+name = "cell_3d_acceptance"
+path = "src/bin/three_d_acceptance.rs"
+required-features = ["three-d-acceptance"]
+
 [dependencies]
 blueprint = { path = "../../blueprint" }
 eui_project = { workspace = true }
@@ -21,6 +27,7 @@ anyhow = { workspace = true }
 cell_icons = { workspace = true, features = ["builtin"] }
 cell_project = { workspace = true }
 cell_3d = { workspace = true }
+cell_3d_tools = { workspace = true }
 cell_graphics = { workspace = true }
 render = { path = "../../render" }
 wgpu = { workspace = true }
@@ -39,6 +46,9 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 scene_editor = { path = "../../scene_editor" }
 ui_editor = { path = "../../ui_editor" }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 pollster = { workspace = true }

@@ -72,6 +72,7 @@ pub struct ProjectController {
     clipboard: Option<ProjectClipboard>,
     clipboard_generation: u64,
     scene: SceneControllerState,
+    scene_import_cancel: Option<cell_storage::CancellationToken>,
     ui_author: UiControllerState,
     blueprint_author: BlueprintControllerState,
 }
@@ -196,7 +197,7 @@ enum ProjectTaskEvent {
     },
     SceneImportCompleted {
         project: ProjectId,
-        result: Result<scene_editor::ImportedScenePrefab, scene_editor::GlbImportError>,
+        result: Result<scene_editor::ImportedScenePrefab, scene_editor::GltfImportError>,
     },
     SceneEditCompleted {
         key: SceneRequestKey,
@@ -237,6 +238,7 @@ impl ProjectController {
                 clipboard: None,
                 clipboard_generation: 0,
                 scene: SceneControllerState::default(),
+                scene_import_cancel: None,
                 ui_author: UiControllerState::default(),
                 blueprint_author: BlueprintControllerState::default(),
             };
@@ -265,6 +267,7 @@ impl ProjectController {
                 clipboard: None,
                 clipboard_generation: 0,
                 scene: SceneControllerState::default(),
+                scene_import_cancel: None,
                 ui_author: UiControllerState::default(),
                 blueprint_author: BlueprintControllerState::default(),
             };
@@ -856,11 +859,27 @@ impl ProjectController {
         )
     }
 
+    #[cfg(test)]
     pub fn scene_import_glb(
         &mut self,
         bytes: Vec<u8>,
         source_name: String,
     ) -> ProjectControllerOutcome {
+        self.scene_import_source(crate::gltf_source::GltfSource::self_contained(
+            bytes,
+            source_name,
+        ))
+    }
+
+    pub(crate) fn scene_import_source(
+        &mut self,
+        source: crate::gltf_source::GltfSource,
+    ) -> ProjectControllerOutcome {
+        let crate::gltf_source::GltfSource {
+            bytes,
+            name: source_name,
+            mut dependencies,
+        } = source;
         if self.has_pending_operation() {
             return scene_controller_error(
                 ProjectSessionErrorCode::Busy,
@@ -873,7 +892,7 @@ impl ProjectController {
         if bytes.len() as u64 > scene_editor::MAX_SELF_CONTAINED_GLB_BYTES {
             return scene_controller_error(
                 ProjectSessionErrorCode::BudgetExceeded,
-                "GLB 超过 64 MiB 输入限制",
+                "glTF 根文件超过 64 MiB 输入限制",
             );
         }
         let session = self.session.as_ref().unwrap().clone();
@@ -890,22 +909,38 @@ impl ProjectController {
         };
         let revision = cell_project::ProjectRevision::new(current.generation);
         self.invalidate_scene_snapshot();
-        self.dispatch_task(
+        let context = OperationContext::default();
+        self.scene_import_cancel = Some(context.cancellation.clone());
+        let dispatched = self.dispatch_task(
             move || async move {
-                let result = scene_editor::import_self_contained_glb(
+                let result = scene_editor::import_gltf_source(
                     session.as_ref(),
                     project,
                     revision,
                     &bytes,
                     &source_name,
+                    &mut dependencies,
                     &mut cell_id::SystemIdGenerator,
-                    OperationContext::default(),
+                    context,
                 )
                 .await;
                 ProjectTaskEvent::SceneImportCompleted { project, result }
             },
-            "正在导入 GLB…".into(),
-        )
+            "正在导入 glTF…".into(),
+        );
+        if dispatched.error_code.is_some() {
+            self.scene_import_cancel = None;
+        }
+        dispatched
+    }
+
+    pub fn scene_cancel_import(&mut self) -> ProjectControllerOutcome {
+        if let Some(token) = &self.scene_import_cancel {
+            token.cancel();
+            outcome("已请求取消导入，正在等待结果与清理…")
+        } else {
+            outcome("当前没有正在进行的模型导入")
+        }
     }
 
     pub fn scene_refresh(&mut self) -> ProjectControllerOutcome {
@@ -1264,12 +1299,15 @@ impl ProjectController {
             };
             self.dispatch_task(
                 move || async move {
-                    match provider
-                        .create_project(ProjectCreateRequest {
-                            name,
-                            locator: Some(ProjectLocator::DesktopPath(root)),
-                        })
+                    match cell_project::ProjectLifecycleCommands::trusted_local(provider.as_ref())
+                        .execute(cell_project::ProjectLifecycleRequest::create(
+                            ProjectCreateRequest {
+                                name,
+                                locator: Some(ProjectLocator::DesktopPath(root)),
+                            },
+                        ))
                         .await
+                        .into_session()
                     {
                         Ok(session) => ProjectTaskEvent::ProjectOpened {
                             label: format!("创建项目 · {}", session.manifest().name),
@@ -2337,6 +2375,7 @@ impl ProjectController {
                 }
             }
             ProjectTaskEvent::SceneImportCompleted { project, result } => {
+                self.scene_import_cancel = None;
                 if self
                     .session
                     .as_ref()
@@ -2350,29 +2389,37 @@ impl ProjectController {
                         self.scene.selected_prefab = Some(imported.prefab);
                         self.apply_task_event(ProjectTaskEvent::CommandCompleted {
                             result: imported.applied,
-                            label: "导入 GLB".into(),
+                            label: "导入 glTF".into(),
                             effects: CommandCompletionEffects::default(),
                         })
                     }
-                    Err(scene_editor::GlbImportError::NotApplied(result)) => {
-                        self.apply_task_event(ProjectTaskEvent::CommandCompleted {
+                    Err(scene_editor::GltfImportError::NotApplied(result)) => self
+                        .apply_task_event(ProjectTaskEvent::CommandCompleted {
                             result,
-                            label: "导入 GLB".into(),
+                            label: "导入 glTF".into(),
                             effects: CommandCompletionEffects::default(),
-                        })
-                    }
+                        }),
                     Err(error) => {
                         self.invalidate_scene_snapshot();
+                        if matches!(
+                            &error,
+                            scene_editor::GltfImportError::Import(
+                                cell_3d_tools::ImportError::Cancelled
+                            )
+                        ) || matches!(&error, scene_editor::GltfImportError::Session(e) if e.code() == ProjectSessionErrorCode::Cancelled)
+                        {
+                            return outcome("模型导入已取消，项目保持此前状态");
+                        }
                         let code = match &error {
-                            scene_editor::GlbImportError::Session(error) => {
+                            scene_editor::GltfImportError::Session(error) => {
                                 ProjectControllerErrorCode::Session(error.code())
                             }
-                            scene_editor::GlbImportError::InvalidInput(_) => {
+                            scene_editor::GltfImportError::InvalidInput(_) => {
                                 ProjectControllerErrorCode::Session(
                                     ProjectSessionErrorCode::InvalidRequest,
                                 )
                             }
-                            scene_editor::GlbImportError::Cleanup { .. } => {
+                            scene_editor::GltfImportError::Cleanup { .. } => {
                                 ProjectControllerErrorCode::Internal
                             }
                             _ => ProjectControllerErrorCode::Import,
@@ -3240,6 +3287,7 @@ mod tests {
             clipboard: None,
             clipboard_generation: 0,
             scene: SceneControllerState::default(),
+            scene_import_cancel: None,
             ui_author: UiControllerState::default(),
             blueprint_author: BlueprintControllerState::default(),
         };
@@ -3682,6 +3730,7 @@ mod tests {
             clipboard: None,
             clipboard_generation: 0,
             scene: SceneControllerState::default(),
+            scene_import_cancel: None,
             ui_author: UiControllerState::default(),
             blueprint_author: BlueprintControllerState::default(),
         };

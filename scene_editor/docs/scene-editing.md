@@ -1,4 +1,4 @@
-# 场景编辑与自包含 GLB 接入
+# 场景编辑与 glTF/GLB 来源接入
 
 调用方持有唯一 `ProjectSessionHandle` 和任务宿主；本模块不打开工程、不维护选择或第二份 Undo。
 授权场景读取见[静态场景快照](static-scene-snapshot.md)，来源转换见
@@ -71,3 +71,14 @@ v1 不开放材质写入。Cell Editor 的显式“启用材质覆盖”入口�
 
 Native 与 Web 使用相同领域操作。原生文件对话框、Web File/ArrayBuffer、相机与 GPU 编码均留在
 应用组合根；该 crate 不依赖 UI、窗口或 renderer。
+
+## glTF/GLB 来源包
+
+`import_gltf_source` 与自包含入口共用准备、取消与一次发布实现，接受一个规范 `.gltf`/`.glb` 文件名、
+root bytes 和 Host 绑定的 `SourceResolver`。根文件仍最多 64 MiB，root + 外部来源累计最多 128 MiB；
+decoded/working/output 仍各自 128 MiB，不作为进程峰值承诺。错误类型统一为 `GltfImportError`。
+tools 对 URI 解码和包内规范路径进行校验，Host 必须在实际读取时维持目录身份、拒绝根外访问及超预算读取。
+
+Mac 正式 Editor 用已打开目录 FD 绑定来源，逐级 no-follow 打开依赖，拒绝特殊文件和符号链接。
+“取消导入”只触发同一 OperationContext 的 token；任务继续被轮询，消费 Applied 或清理结果。
+浏览器文件选择仍只支持自包含 GLB；本轮未安排其它平台验证。

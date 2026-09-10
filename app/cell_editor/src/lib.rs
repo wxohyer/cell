@@ -10,6 +10,7 @@ mod command;
 mod editor_documents;
 mod editor_registry;
 mod editor_toolbar;
+mod gltf_source;
 mod hierarchy_views;
 mod project_controller;
 #[cfg(not(target_arch = "wasm32"))]
@@ -22,6 +23,8 @@ mod scene_interaction;
 mod scene_preview;
 mod scene_tools;
 mod scene_ui;
+#[cfg(all(feature = "three-d-acceptance", not(target_arch = "wasm32")))]
+pub mod three_d_acceptance;
 mod ui;
 mod ui_author_preview;
 mod ui_author_view;

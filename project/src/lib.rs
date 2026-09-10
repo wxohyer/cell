@@ -23,6 +23,7 @@ mod identity;
 mod import_graph;
 #[cfg(not(target_arch = "wasm32"))]
 mod lease;
+mod lifecycle;
 mod managed;
 #[cfg(not(target_arch = "wasm32"))]
 mod open;
@@ -41,6 +42,10 @@ mod session_refs;
 mod snapshot;
 mod staging;
 mod store;
+pub use lifecycle::{
+    ProjectLifecycleCommand, ProjectLifecycleCommands, ProjectLifecycleOutcome,
+    ProjectLifecycleRequest, ProjectLifecycleResult,
+};
 mod transaction;
 mod user_state_writer;
 #[cfg(target_arch = "wasm32")]

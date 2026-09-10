@@ -134,7 +134,8 @@ impl EditorDocuments {
                         toolbar.set_padding(Vec2::new(4., 4.));
                         let mut commands = Vec::new();
                         for (label, command, icon) in [
-                            ("导入 GLB", "scene-import", "cell/resources/model"),
+                            ("导入模型", "scene-import", "cell/resources/model"),
+                            ("取消导入", "scene-import-cancel", "cell/actions/close"),
                             ("创建实体", "scene-create", "cell/actions/add"),
                             ("放置 Prefab", "scene-place", "cell/resources/prefab"),
                             ("适应场景", "scene-fit", "cell/editor/axis"),

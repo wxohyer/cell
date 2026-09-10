@@ -1,7 +1,8 @@
 //! Ordinary local overlays that keep image/content input separate from tool input.
 
 use eui::layout::{
-    Align, AnchorPanel, LayoutError, LayoutSupport, MeasureInput, OverlayPanel, OverlaySlot,
+    Align, AnchorPanel, AnchorSlot, LayoutError, LayoutSupport, MeasureInput, OverlayPanel,
+    OverlaySlot,
 };
 use eui::{
     HitTestBehavior, LayoutConstraints, Renderer, Widget, WidgetId, WidgetInvalidation, WidgetRef,
@@ -60,6 +61,36 @@ impl ViewportTools {
     /// FloatingToolPanelAction source; use this ID when decoding emitted actions.
     pub fn panel_id(&self) -> WidgetId {
         self.panel_id
+    }
+    /// Adds an ordinary fixed tool region above the content. The caller owns its command
+    /// semantics; this wrapper only owns layout, clipping and input separation. The original
+    /// floating panel and its snapshot remain unchanged for existing hosts.
+    pub fn add_anchored_tool(
+        &mut self,
+        tool: WidgetRef,
+        slot: AnchorSlot,
+    ) -> Result<WidgetId, LayoutError> {
+        self.layer_mut().add_child(tool, slot)
+    }
+    /// Actual arranged bounds of visible tool regions, for host drag/drop exclusion.
+    pub fn tool_region_bounds(&self) -> Vec<Rect> {
+        self.layer()
+            .children()
+            .filter(|widget| widget.widget_state().visibility.is_visible())
+            .map(|widget| widget.bounds())
+            .collect()
+    }
+    pub fn set_tool_slot(&mut self, id: WidgetId, slot: AnchorSlot) -> Result<bool, LayoutError> {
+        if id == self.panel_id {
+            return Err(LayoutError::new(
+                "tool",
+                "use floating panel placement for the primary toolbar",
+            ));
+        }
+        if self.layer().slot(id) == Some(&slot) {
+            return Ok(false);
+        }
+        self.layer_mut().set_slot(id, slot)
     }
     fn layer(&self) -> &AnchorPanel {
         self.overlay
@@ -376,5 +407,71 @@ mod tests {
                 .unwrap(),
             Vec2::from(original.offset)
         );
+    }
+
+    #[test]
+    fn anchored_tool_tracks_right_edge_without_changing_content_or_intercepting_blank_space() {
+        use eui::layout::{AnchorAxis, ItemLayout, LayoutLength, LayoutSize};
+        let content = ImageViewport::new(ExternalImageId::new());
+        let image = content.id();
+        let mut tools =
+            ViewportTools::new(Box::new(content), Box::new(Button::new("commands"))).unwrap();
+        let mut button = Button::new("view tool");
+        button.set_enabled(false);
+        let button_id = button.id();
+        tools
+            .add_anchored_tool(
+                Box::new(button),
+                AnchorSlot {
+                    item: ItemLayout {
+                        size: LayoutSize {
+                            width: LayoutLength::Pixels(36.),
+                            height: LayoutLength::Pixels(36.),
+                        },
+                        ..Default::default()
+                    },
+                    x: AnchorAxis::Point {
+                        at: 1.,
+                        offset: -14.,
+                    },
+                    y: AnchorAxis::Point {
+                        at: 0.,
+                        offset: 144.,
+                    },
+                    pivot: Vec2::new(1., 0.),
+                },
+            )
+            .unwrap();
+        let mut scene = UiScene::new(tools);
+        for width in [500., 720.] {
+            let size = Vec2::new(width, 300.);
+            scene.update(size, UiInput::default());
+            let bounds = scene.with_widget(button_id, |w| w.bounds()).unwrap();
+            assert_eq!(bounds.max.x, width - 14.);
+            assert_eq!(
+                scene.with_widget(image, |w| w.bounds().size()).unwrap(),
+                size
+            );
+            let center = (bounds.min + bounds.max) * 0.5;
+            let first = scene.update(size, pointer(center, true, false));
+            let moved = scene.update(size, pointer(center + Vec2::new(20., 0.), false, false));
+            let last = scene.update(size, pointer(center, false, true));
+            assert!(
+                first
+                    .actions
+                    .iter()
+                    .chain(&moved.actions)
+                    .chain(&last.actions)
+                    .all(|a| ImageViewportAction::from_ui(a, image).is_none())
+            );
+            let blank = Vec2::new(350., 250.);
+            scene.update(size, pointer(blank, true, false));
+            let moved = scene.update(size, pointer(blank + Vec2::new(20., 0.), false, false));
+            assert!(moved.actions.iter().any(|a| matches!(
+                ImageViewportAction::from_ui(a, image),
+                Some(ImageViewportAction::PrimaryDrag(_))
+            )));
+            scene.update(size, pointer(blank, false, true));
+        }
     }
 }

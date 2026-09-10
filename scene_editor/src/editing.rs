@@ -69,6 +69,11 @@ pub enum SceneEditRequest {
         entity: SceneEntityId,
         translation: [f64; 3],
     },
+    /// Commit complete local TRS atomically through the existing transform_set operation.
+    SetTransform {
+        entity: SceneEntityId,
+        transform: SceneTransform,
+    },
     InstantiatePrefab {
         parent: Option<SceneEntityId>,
         prefab: AssetId,
@@ -231,6 +236,23 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
                 return Ok(None);
             }
             transform.translation = translation;
+            (
+                entity_ref(target.scene, entity),
+                "scene.transform_set",
+                transform_arguments(transform),
+            )
+        }
+        SceneEditRequest::SetTransform { entity, transform } => {
+            require_entity(&scene, entity)?;
+            transform
+                .validate()
+                .map_err(|failure| error(Code::InvalidRequest, failure.to_string()))?;
+            let current = scene
+                .transform(entity)
+                .ok_or_else(|| error(Code::InvalidRequest, "Scene entity has no Transform"))?;
+            if *current == transform {
+                return Ok(None);
+            }
             (
                 entity_ref(target.scene, entity),
                 "scene.transform_set",

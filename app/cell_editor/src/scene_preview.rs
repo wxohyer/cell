@@ -2,10 +2,10 @@
 use cell_3d::{asset::*, projection::ResourceVersion};
 use cell_graphics::paint_image::ExternalImageId;
 use eui_winit::UiGpuFrame;
-use math::Vec2;
+use math::Rect;
 use render::three_d::{
-    OrbitCamera, SceneRenderSource, StaticSceneLimits, StaticSceneRenderer, StaticSceneView,
-    StaticViewLimits,
+    OrbitCamera, SceneRenderSource, StaticEnvironment, StaticSceneLimits, StaticSceneRenderer,
+    StaticSceneView, StaticViewLimits,
 };
 use scene_editor::SceneResourceSnapshot;
 use std::sync::Arc;
@@ -15,6 +15,7 @@ pub struct ScenePreview {
     gpu: Option<PreviewGpu>,
     pub orbit: OrbitCamera,
     pub fit_requested: bool,
+    pub interaction: crate::scene_interaction::SceneInteraction,
 }
 struct PreviewGpu {
     device: Arc<wgpu::Device>,
@@ -32,9 +33,10 @@ impl ScenePreview {
         &mut self,
         frame: &mut UiGpuFrame<'_>,
         image: ExternalImageId,
-        size: Vec2,
-        snapshot: Option<&SceneResourceSnapshot>,
+        bounds: Rect,
+        snapshot: Option<&Arc<SceneResourceSnapshot>>,
     ) -> Result<(), String> {
+        let size = bounds.size();
         if size.x <= 0. || size.y <= 0. {
             return Ok(());
         }
@@ -84,7 +86,17 @@ impl ScenePreview {
                 .map_err(|e| e.to_string())?;
             self.fit_requested = false;
         }
-        let camera = self.orbit.camera(size).map_err(|e| e.to_string())?;
+        let mut environment = StaticEnvironment::editor(size, self.orbit.distance());
+        use render::three_d::{GridPlane, StandardView};
+        environment.plane = match self.orbit.standard_view() {
+            Some(StandardView::Front | StandardView::Back) => GridPlane::Xy,
+            Some(StandardView::Left | StandardView::Right) => GridPlane::Yz,
+            _ => GridPlane::Xz,
+        };
+        let camera = self
+            .orbit
+            .camera_with_minimum_far(size, (environment.fade_distance * 1.2).min(1e12))
+            .map_err(|e| e.to_string())?;
         let width = (size.x * frame.scale_factor).ceil().clamp(1., 4096.) as u32;
         let height = (size.y * frame.scale_factor).ceil().clamp(1., 4096.) as u32;
         let target = match frame.images.get(image) {
@@ -94,13 +106,21 @@ impl ScenePreview {
                 .create_target(image, width, height, wgpu::TextureFormat::Rgba8UnormSrgb)
                 .map_err(|e| e.to_string())?,
         };
+        self.interaction
+            .prepare(snapshot, camera, bounds, frame.scale_factor)?;
+        let overlay = render::three_d::StaticEditorOverlay {
+            transforms: &self.interaction.transforms,
+            gizmo: Some(&self.interaction.mesh),
+        };
         gpu.renderer
-            .encode(
+            .encode_with_editor_overlay(
                 &mut gpu.view,
                 frame.encoder,
                 &target,
                 camera,
                 [0.018, 0.021, 0.028, 1.],
+                &environment,
+                &overlay,
             )
             .map_err(|e| e.to_string())
     }

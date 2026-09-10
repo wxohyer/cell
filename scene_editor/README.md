@@ -10,7 +10,7 @@
 同时生成引用真实 Model 的单根 Prefab，并将来源和初始 baseline 纳入同一次发布。
 `SceneResourceSnapshot` 从授权端口读取作者草稿与固定资源版本，展开静态实例并复用不可变几何块，
 见[静态场景快照](docs/static-scene-snapshot.md)。`prepare_scene_edit` 经同一授权端口准备
-绑定 Project/Scene/Revision 的实体、位置、Prefab 实例化、稳定材质覆盖和保存操作；完整 XYZ 修改形成一次历史。
+绑定 Project/Scene/Revision 的实体、完整局部 TRS、Prefab 实例化、稳定材质覆盖和保存操作；完整变换修改形成一次历史。
 `import_self_contained_glb` 为无外部依赖 GLB 提供有预算、独立来源身份、暂存清理和原子发布流程。
 这两者由正式 Cell Editor 与独立 Scene Workbench 组合，文件对话框和视口仍属于应用。
 材质资源编辑 Action 尚未提供。

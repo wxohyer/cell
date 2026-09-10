@@ -9,6 +9,13 @@
 - `ImageViewport`：共享一个外部图像 ID 的可聚焦视口，输出左/右键拖拽、滚轮、点击和取消意图；
   4 逻辑像素拖拽阈值、越界捕获与释放由控件处理。相机、GPU 和领域编辑由宿主组合；
   声明式 `ImageViewport` 每次构建生成临时图像 ID，不能将 GPU 身份存入布局文档。
+  `set_emit_gestures(true)` 可附加输出 `ImageViewportGestureAction`：无按压 Move 输出 Hover，
+  Down 立即 Begin，Move 输出 Update，匹配按钮 Up 输出含最终坐标的 End；Escape、失焦、
+  指针取消或非法坐标输出 Cancel。位置均为相对视口左上角的逻辑绝对坐标，捕获时允许越界。
+  设置默认关闭，当前按压保留开始时的开关；旧 Action 和 4 px 阈值不变，宿主负责仲裁。
+- `ViewNavigation`：由宿主提供屏幕基向量、选中轴和投影模式，绘制六轴方向导航与投影按钮；
+  六个原生 Button 保留键盘/辅助功能，按深度绘制与命中，控件不依赖 render 或持有相机。
+  宿主可将再次点击当前方向解释为反向；模型更新可能改变子树次序，需失效 Scene 索引。
 - `LogView`：虚拟化日志、类型样式、过滤、进度、跨行选择与复制文本提取；
 - `CommandInput`：基于 EUI `AutoComplete` 的命令输入，提供应用受控候选、Tab 接受补全和
   有界本地历史导航；不拥有命令注册表或执行服务。它作为 AutoComplete 的透明包装，
@@ -38,6 +45,8 @@
 `FloatingToolPanel` 提供把手、方向、四角偏好、拖动暂态及单次提交/取消动作；方向改变把手位置，
 内容横排/竖排由宿主决定。`ViewportTools` 组合内容和独立工具层，保留内容 WidgetId，
 自动同步视口基准与 Anchor Slot。两者都是普通子树，不替代全局 OverlayManager。
+`add_anchored_tool` / `set_tool_slot` 可在同一 AnchorPanel 增加和调整多个固定工具区；
+原主工具条的拖动、ID 与偏好合同不变。工具区阻断输入，透明空白保持内容交互。
 组件不持久化偏好或操作相机；宿主只消费提交动作保存用户状态。声明式组合使用
 `<ViewportTools><Content>…</Content><Tools>…</Tools></ViewportTools>`。
 

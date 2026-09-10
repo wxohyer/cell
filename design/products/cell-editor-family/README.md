@@ -90,6 +90,9 @@ v2“空舟万象”以星际空舟和半透明世界珠表达思想的承载与
 [Scene 材质绑定属性区 v1](screens/scene-material-bindings-v1.md)：沿用当前实际 Inspector，
 补充单实例材质选择、固定版本、来源与显式启用/只读状态。
 
+[Scene 视口环境与 Gizmo v2](screens/scene-viewport-tools-v2.md)：沿用已确认工具位置，
+补充默认网格与天空、导航、物体变换的布局与交互设计、分期施工及验收；已批准并进入分阶段施工。
+
 ## 生成提示词摘要
 
 三张稿共同使用 `ui-mockup` 高保真桌面编辑器提示，要求复用 Cell Workbench 的深色主题、

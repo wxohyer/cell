@@ -1,0 +1,598 @@
+//! Camera-independent orientation presentation. The host owns and updates the camera.
+use eui::layout::LayoutSupport;
+use eui::{
+    Button, EventContext, HitTestBehavior, OverlayDescriptor, OverlayDismissPolicy, OverlayKind,
+    OverlayPointerPolicy, PointerEventKind, Renderer, StrokeStyle, UiAction, UiActionKind, UiEvent,
+    UiEventKind, UiEventPhase, Widget, WidgetId, WidgetSemantics, WidgetUpdate,
+};
+use math::{Color32, CornerRadii, Rect, Vec2};
+
+/// Signed axes in a Y-up host. Labels follow the side facing the observer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NavigationAxis {
+    PositiveX,
+    NegativeX,
+    PositiveY,
+    NegativeY,
+    PositiveZ,
+    NegativeZ,
+}
+impl NavigationAxis {
+    pub const ALL: [Self; 6] = [
+        Self::PositiveX,
+        Self::NegativeX,
+        Self::PositiveY,
+        Self::NegativeY,
+        Self::PositiveZ,
+        Self::NegativeZ,
+    ];
+    fn index(self) -> usize {
+        Self::ALL.iter().position(|v| *v == self).unwrap()
+    }
+    fn label(self) -> &'static str {
+        match self {
+            Self::PositiveX => "右视图",
+            Self::NegativeX => "左视图",
+            Self::PositiveY => "顶视图",
+            Self::NegativeY => "底视图",
+            Self::PositiveZ => "前视图",
+            Self::NegativeZ => "后视图",
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ViewNavigationAction {
+    SelectAxis(NavigationAxis),
+    ToggleProjection,
+}
+
+/// Screen-space basis and selected mode, supplied by the host. No camera or renderer dependency.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ViewNavigationModel {
+    pub right: [f32; 3],
+    pub up: [f32; 3],
+    pub back: [f32; 3],
+    pub orthographic: bool,
+    pub selected: Option<NavigationAxis>,
+}
+impl Default for ViewNavigationModel {
+    fn default() -> Self {
+        Self {
+            right: [1., 0., 0.],
+            up: [0., 1., 0.],
+            back: [0., 0., 1.],
+            orthographic: false,
+            selected: None,
+        }
+    }
+}
+
+struct AxisButton {
+    button: Button,
+    axis: NavigationAxis,
+}
+impl Widget for AxisButton {
+    fn preferred_size(&self) -> Vec2 {
+        Vec2::splat(20.)
+    }
+    fn id(&self) -> WidgetId {
+        self.button.id()
+    }
+    fn bounds(&self) -> Rect {
+        self.button.bounds()
+    }
+    fn layout_support(&self) -> LayoutSupport {
+        LayoutSupport::Slot
+    }
+    fn layout(&mut self, origin: Vec2, size: Vec2) {
+        self.button
+            .arrange_in_slot(Rect::from_min_max(origin, origin + size));
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.button.arrange_in_slot(rect);
+    }
+    fn render(&self, renderer: &mut Renderer) {
+        self.button.render(renderer);
+    }
+    fn focus_policy(&self) -> eui::FocusPolicy {
+        self.button.focus_policy()
+    }
+    fn is_focusable(&self) -> bool {
+        self.button.is_focusable()
+    }
+    fn semantics(&self) -> WidgetSemantics {
+        let mut s = self.button.semantics();
+        s.label = Some(self.axis.label().into());
+        s
+    }
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        self.button.handle_event(ctx, event);
+    }
+    fn needs_frame(&self) -> bool {
+        self.button.needs_frame()
+    }
+    fn update_frame(&mut self, seconds: f32, motion: eui::MotionTheme) -> WidgetUpdate {
+        self.button.update_frame(seconds, motion)
+    }
+    fn is_dirty(&self) -> bool {
+        self.button.is_dirty()
+    }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        self.button.invalidation()
+    }
+    fn mark_clean(&mut self) {
+        self.button.mark_clean();
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+/// Six native buttons, depth-ordered for paint/hit testing, plus a projection button.
+/// When opposite endpoints overlap, the front endpoint wins; hosts may toggle an already
+/// selected axis to its opposite. All six endpoints remain independently keyboard accessible.
+pub struct ViewNavigation {
+    id: WidgetId,
+    axes: [AxisButton; 6],
+    projection: Button,
+    order: [usize; 6],
+    model: ViewNavigationModel,
+    bounds: Rect,
+    viewport: Rect,
+    hover: Option<usize>,
+    palette: eui::ThemePalette,
+    dirty: bool,
+}
+impl ViewNavigation {
+    pub fn new(model: ViewNavigationModel) -> Self {
+        let mut this = Self {
+            id: WidgetId::new_v4(),
+            axes: std::array::from_fn(|i| AxisButton {
+                button: Button::new(["X", "X", "Y", "Y", "Z", "Z"][i]),
+                axis: NavigationAxis::ALL[i],
+            }),
+            projection: Button::new("透视"),
+            order: [5, 0, 1, 2, 3, 4],
+            model: ViewNavigationModel::default(),
+            bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            viewport: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            hover: None,
+            palette: eui::Theme::default().palette,
+            dirty: true,
+        };
+        this.set_model(model);
+        this.style_buttons();
+        this
+    }
+    pub fn model(&self) -> ViewNavigationModel {
+        self.model
+    }
+    pub fn axis_button_id(&self, axis: NavigationAxis) -> WidgetId {
+        self.axes[axis.index()].id()
+    }
+    pub fn projection_button_id(&self) -> WidgetId {
+        self.projection.id()
+    }
+    pub fn action(&self, action: &UiAction) -> Option<ViewNavigationAction> {
+        if action.kind != UiActionKind::Activated {
+            return None;
+        }
+        if action.source == self.projection.id() {
+            return Some(ViewNavigationAction::ToggleProjection);
+        }
+        self.axes
+            .iter()
+            .find(|b| b.id() == action.source)
+            .map(|b| ViewNavigationAction::SelectAxis(b.axis))
+    }
+    pub fn set_model(&mut self, model: ViewNavigationModel) {
+        if model == self.model
+            || !model
+                .right
+                .iter()
+                .chain(&model.up)
+                .chain(&model.back)
+                .all(|v| v.is_finite() && v.abs() <= 1.001)
+        {
+            return;
+        }
+        self.model = model;
+        self.projection.set_label(if model.orthographic {
+            "正交"
+        } else {
+            "透视"
+        });
+        self.order.sort_by(|a, b| {
+            let depth = |i: usize| model.back[i / 2] * if i % 2 == 0 { 1. } else { -1. };
+            depth(*a).total_cmp(&depth(*b))
+        });
+        self.style_buttons();
+        self.arrange_in_slot(self.bounds);
+        self.dirty = true;
+    }
+    fn color(i: usize) -> Color32 {
+        [
+            Color32::from_rgb(233, 92, 105),
+            Color32::from_rgb(113, 201, 98),
+            Color32::from_rgb(84, 149, 240),
+        ][i / 2]
+    }
+    fn style_buttons(&mut self) {
+        for (i, axis) in self.axes.iter_mut().enumerate() {
+            let color = Self::color(i);
+            let style = axis.button.style_mut();
+            style.min_size = Vec2::ZERO;
+            style.padding = Vec2::ZERO;
+            style.font_size = 10.;
+            style.corner_radii = CornerRadii::same(20.);
+            style.normal.background = if i % 2 == 0 {
+                color
+            } else {
+                self.palette.surface
+            };
+            style.normal.text_color = if i % 2 == 0 {
+                Color32::from_rgb(20, 25, 33)
+            } else {
+                color
+            };
+            style.normal.border_color = Some(if self.model.selected == Some(axis.axis) {
+                self.palette.text
+            } else {
+                color
+            });
+            style.border_width = if self.model.selected == Some(axis.axis) {
+                2.
+            } else {
+                1.
+            };
+            for visual in [&mut style.hover, &mut style.focus, &mut style.pressed] {
+                *visual = style.normal;
+                visual.border_color = Some(self.palette.text);
+            }
+        }
+        let style = self.projection.style_mut();
+        style.min_size = Vec2::ZERO;
+        style.padding = Vec2::ZERO;
+        style.font_size = 11.;
+        style.corner_radii = CornerRadii::same(4.);
+    }
+    fn center(&self) -> Vec2 {
+        self.bounds.min + Vec2::new(self.bounds.width() * 0.5, 42.)
+    }
+    fn tooltip(&self) -> Option<(Rect, String)> {
+        let i = self.hover?;
+        let text = if i == 6 {
+            "切换正交 / 透视投影".to_owned()
+        } else {
+            let axis = self.axes[i].axis;
+            if self.model.selected == Some(axis) {
+                format!("{} · 再次点击反向", axis.label())
+            } else {
+                axis.label().to_owned()
+            }
+        };
+        let size = Vec2::new((text.chars().count() as f32 * 12. + 20.).min(280.), 30.);
+        let min = Vec2::new(
+            (self.bounds.max.x - size.x).max(self.viewport.min.x),
+            (self.bounds.max.y + 4.).min((self.viewport.max.y - size.y).max(self.viewport.min.y)),
+        );
+        Some((Rect::from_min_max(min, min + size), text))
+    }
+}
+impl Widget for ViewNavigation {
+    fn id(&self) -> WidgetId {
+        self.id
+    }
+    fn bounds(&self) -> Rect {
+        self.bounds
+    }
+    fn preferred_size(&self) -> Vec2 {
+        Vec2::splat(104.)
+    }
+    fn layout_support(&self) -> LayoutSupport {
+        LayoutSupport::Slot
+    }
+    fn layout(&mut self, origin: Vec2, size: Vec2) {
+        self.arrange_in_slot(Rect::from_min_max(origin, origin + size));
+    }
+    fn arrange_in_slot(&mut self, rect: Rect) {
+        self.bounds = rect;
+        let center = self.center();
+        for (i, axis) in self.axes.iter_mut().enumerate() {
+            let sign = if i % 2 == 0 { 1. } else { -1. };
+            let pos =
+                center + Vec2::new(self.model.right[i / 2], -self.model.up[i / 2]) * (29. * sign);
+            axis.arrange_in_slot(Rect::from_center_size(pos, Vec2::splat(20.)));
+        }
+        self.projection.arrange_in_slot(Rect::from_min_max(
+            rect.min + Vec2::new(22., 82.),
+            rect.min + Vec2::new(82., 103.),
+        ));
+        self.dirty = true;
+    }
+    fn hit_test_behavior(&self) -> HitTestBehavior {
+        HitTestBehavior::SelfAndChildren
+    }
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if ctx.phase() == UiEventPhase::Capture {
+            return;
+        }
+        if let UiEventKind::Pointer(p) = &event.kind {
+            let contains = |r: Rect| {
+                p.position.x >= r.min.x
+                    && p.position.x < r.max.x
+                    && p.position.y >= r.min.y
+                    && p.position.y < r.max.y
+            };
+            let hover = if matches!(p.kind, PointerEventKind::Leave | PointerEventKind::Cancel) {
+                None
+            } else if contains(self.projection.bounds()) {
+                Some(6)
+            } else {
+                self.order
+                    .iter()
+                    .rev()
+                    .copied()
+                    .find(|i| contains(self.axes[*i].bounds()))
+            };
+            if self.hover != hover {
+                self.hover = hover;
+                self.dirty = true;
+                ctx.request_paint();
+            }
+            ctx.stop_propagation();
+        }
+    }
+    fn render(&self, renderer: &mut Renderer) {
+        renderer.draw_circle(
+            self.center(),
+            40.,
+            Some(self.palette.surface),
+            Some(StrokeStyle::new(self.palette.border, 1.)),
+        );
+        for i in self.order {
+            let b = &self.axes[i];
+            let end = (b.bounds().min + b.bounds().max) * 0.5;
+            renderer.draw_polyline_aa(
+                &[self.center(), end],
+                StrokeStyle::new(Self::color(i), if i % 2 == 0 { 2. } else { 1. }),
+            );
+            renderer.render_widget(b);
+        }
+        renderer.render_widget(&self.projection);
+    }
+    fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        for i in self.order {
+            visitor(&self.axes[i]);
+        }
+        visitor(&self.projection);
+    }
+    fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        for i in self.order {
+            visitor(&mut self.axes[i]);
+        }
+        visitor(&mut self.projection);
+    }
+    fn apply_theme(&mut self, theme: &eui::Theme) {
+        self.palette = theme.palette;
+        self.style_buttons();
+        self.dirty = true;
+    }
+    fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
+        let (bounds, _) = self.tooltip()?;
+        Some(OverlayDescriptor {
+            kind: OverlayKind::CustomTransient,
+            bounds,
+            pointer_policy: OverlayPointerPolicy::PassThrough,
+            dismiss_policy: OverlayDismissPolicy::MANUAL,
+            focus_scope: false,
+            portal: true,
+            creates_stacking_context: false,
+        })
+    }
+    fn prepare_overlay(&mut self, viewport: Rect) {
+        self.viewport = viewport;
+    }
+    fn render_overlay(&self, renderer: &mut Renderer) {
+        if let Some((rect, label)) = self.tooltip() {
+            renderer.draw_rounded_rect(
+                rect,
+                CornerRadii::same(4.),
+                Some(self.palette.surface),
+                Some(StrokeStyle::new(self.palette.border, 1.)),
+            );
+            renderer.draw_text(
+                rect.min + Vec2::new(10., 7.),
+                &label,
+                self.palette.text,
+                12.,
+                Some(rect.width() - 20.),
+            );
+        }
+    }
+    fn is_dirty(&self) -> bool {
+        self.dirty || self.axes.iter().any(Widget::is_dirty) || self.projection.is_dirty()
+    }
+    fn mark_clean(&mut self) {
+        self.dirty = false;
+        for b in &mut self.axes {
+            b.mark_clean();
+        }
+        self.projection.mark_clean();
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eui::{PointerState, UiInput, UiScene};
+    const SIZE: Vec2 = Vec2::new(104., 104.);
+    fn pointer(point: Vec2, down: bool, up: bool) -> UiInput {
+        UiInput {
+            pointer: Some(PointerState {
+                position: point,
+                pressed: down,
+                released: up,
+            }),
+            pointer_pressed: down,
+            ..Default::default()
+        }
+    }
+    fn decode(scene: &UiScene, id: WidgetId, actions: &[UiAction]) -> Vec<ViewNavigationAction> {
+        scene
+            .with_widget(id, |w| {
+                actions
+                    .iter()
+                    .filter_map(|a| {
+                        w.as_any()
+                            .downcast_ref::<ViewNavigation>()
+                            .unwrap()
+                            .action(a)
+                    })
+                    .collect()
+            })
+            .unwrap()
+    }
+    #[test]
+    fn default_front_endpoint_wins_overlap_and_all_axes_accept_keyboard() {
+        let nav = ViewNavigation::new(ViewNavigationModel::default());
+        let id = nav.id();
+        let buttons = NavigationAxis::ALL.map(|a| (a, nav.axis_button_id(a)));
+        let mut scene = UiScene::new(nav);
+        scene.update(SIZE, UiInput::default());
+        assert_eq!(scene.duplicate_widget_ids().count(), 0);
+        scene.update(SIZE, pointer(Vec2::new(52., 42.), true, false));
+        let frame = scene.update(SIZE, pointer(Vec2::new(52., 42.), false, true));
+        assert_eq!(
+            decode(&scene, id, &frame.actions),
+            [ViewNavigationAction::SelectAxis(NavigationAxis::PositiveZ)]
+        );
+        for (axis, button) in buttons {
+            assert_eq!(
+                scene.with_widget(button, |w| w.semantics().label),
+                Some(Some(axis.label().into()))
+            );
+            scene.request_focus(button);
+            scene.update(SIZE, UiInput::default());
+            assert_eq!(scene.focused_widget(), Some(button));
+            let frame = scene.update(
+                SIZE,
+                UiInput {
+                    activate: true,
+                    ..Default::default()
+                },
+            );
+            assert_eq!(
+                decode(&scene, id, &frame.actions),
+                [ViewNavigationAction::SelectAxis(axis)]
+            );
+        }
+    }
+    #[test]
+    fn hover_tooltip_and_animation_settle_without_new_input() {
+        let nav = ViewNavigation::new(ViewNavigationModel::default());
+        let id = nav.id();
+        let mut scene = UiScene::new(nav);
+        scene.update(SIZE, UiInput::default());
+        let frame = scene.update(
+            SIZE,
+            UiInput {
+                delta_seconds: 0.001,
+                ..pointer(Vec2::new(81., 42.), false, false)
+            },
+        );
+        assert!(frame.animations_active);
+        let tooltip = scene
+            .with_widget(id, |w| {
+                w.as_any()
+                    .downcast_ref::<ViewNavigation>()
+                    .unwrap()
+                    .tooltip()
+            })
+            .flatten()
+            .unwrap();
+        assert_eq!(tooltip.1, "右视图");
+        let frame = scene.update(
+            SIZE,
+            UiInput {
+                delta_seconds: 0.01,
+                ..pointer(Vec2::new(81., 42.), false, false)
+            },
+        );
+        assert!(frame.animations_active);
+        for _ in 0..30 {
+            scene.update(
+                SIZE,
+                UiInput {
+                    delta_seconds: 0.05,
+                    ..pointer(Vec2::new(81., 42.), false, false)
+                },
+            );
+        }
+        assert!(!scene.needs_frame());
+    }
+    #[test]
+    fn navigation_blocks_camera_and_tracks_resize_without_new_identity() {
+        use crate::{ImageViewport, ImageViewportAction, ViewportTools};
+        use eui::layout::{AnchorAxis, AnchorSlot, ItemLayout, LayoutLength, LayoutSize};
+        let image = ImageViewport::new(cell_graphics::paint_image::ExternalImageId::new());
+        let image_id = image.id();
+        let nav = ViewNavigation::new(ViewNavigationModel::default());
+        let id = nav.id();
+        let mut tools =
+            ViewportTools::new(Box::new(image), Box::new(Button::new("tools"))).unwrap();
+        tools
+            .add_anchored_tool(
+                Box::new(nav),
+                AnchorSlot {
+                    item: ItemLayout {
+                        size: LayoutSize {
+                            width: LayoutLength::Pixels(104.),
+                            height: LayoutLength::Pixels(104.),
+                        },
+                        ..Default::default()
+                    },
+                    x: AnchorAxis::Point {
+                        at: 1.,
+                        offset: -14.,
+                    },
+                    y: AnchorAxis::Point {
+                        at: 0.,
+                        offset: 14.,
+                    },
+                    pivot: Vec2::new(1., 0.),
+                },
+            )
+            .unwrap();
+        let mut scene = UiScene::new(tools);
+        for size in [Vec2::new(640., 480.), Vec2::new(900., 600.)] {
+            scene.update(size, UiInput::default());
+            let bounds = scene.with_widget(id, Widget::bounds).unwrap();
+            assert_eq!(bounds.max.x, size.x - 14.);
+            assert_eq!(bounds.min.y, 14.);
+            let point = bounds.min + Vec2::new(52., 42.);
+            let first = scene.update(size, pointer(point, true, false));
+            let mut moving = pointer(point + Vec2::new(-140., 90.), true, false);
+            moving.pointer_pressed = false;
+            let moved = scene.update(size, moving);
+            let last = scene.update(size, pointer(point + Vec2::new(-140., 90.), false, true));
+            assert!(
+                first
+                    .actions
+                    .iter()
+                    .chain(&moved.actions)
+                    .chain(&last.actions)
+                    .all(|a| ImageViewportAction::from_ui(a, image_id).is_none())
+            );
+        }
+    }
+}

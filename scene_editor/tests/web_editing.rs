@@ -315,9 +315,13 @@ async fn browser_import_instances_shared_model_history_and_readonly_reopen() {
     .await;
     f.apply(
         scene,
-        SceneEditRequest::SetTranslation {
+        SceneEditRequest::SetTransform {
             entity: second,
-            translation: [2., 4., 6.],
+            transform: cell_3d::document::SceneTransform {
+                translation: [2., 4., 6.],
+                rotation: [0., 0.6, 0., 0.8],
+                scale: [-2., 3., 0.5],
+            },
         },
     )
     .await;
@@ -332,6 +336,19 @@ async fn browser_import_instances_shared_model_history_and_readonly_reopen() {
         edited.scene.transform(second).unwrap().translation,
         [2., 4., 6.]
     );
+    assert_eq!(
+        edited.scene.transform(second).unwrap().rotation,
+        [0., 0.6, 0., 0.8]
+    );
+    assert_eq!(
+        edited.scene.transform(second).unwrap().scale,
+        [-2., 3., 0.5]
+    );
+    assert_eq!(
+        edited.scene.transform(first).unwrap().rotation,
+        [0., 0., 0., 1.]
+    );
+    assert_eq!(edited.scene.transform(first).unwrap().scale, [1.; 3]);
     assert_eq!(edited.resources.models.len(), 1);
     assert_eq!(edited.resources.prefabs.len(), 1);
     assert_eq!(edited.projection.draws.len(), 2);

@@ -1,5 +1,49 @@
 use super::{Mat3, Mat4, Point3, Transform3, Vec3};
 
+/// Double-precision quaternion [x,y,z,w] from intrinsic XYZ radians (qX * qY * qZ).
+/// Finite angles are reduced before trigonometry; invalid input is explicitly rejected.
+pub fn quaternion_from_euler_xyz_f64(angles: [f64; 3]) -> Option<[f64; 4]> {
+    if !angles.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let [x, y, z] = angles.map(|v| (v % std::f64::consts::TAU) * 0.5);
+    let (sx, cx) = x.sin_cos();
+    let (sy, cy) = y.sin_cos();
+    let (sz, cz) = z.sin_cos();
+    let q = [
+        sx * cy * cz + cx * sy * sz,
+        cx * sy * cz - sx * cy * sz,
+        cx * cy * sz + sx * sy * cz,
+        cx * cy * cz - sx * sy * sz,
+    ];
+    let length = q.iter().fold(0.0_f64, |n, v| n.hypot(*v));
+    Some(q.map(|v| v / length))
+}
+/// Deterministic inverse of intrinsic XYZ. At gimbal lock choose Z=0; returned radians
+/// use X/Z in [-pi,pi] and Y in [-pi/2,pi/2]. Does not mutate the source quaternion.
+pub fn quaternion_to_euler_xyz_f64(rotation: [f64; 4]) -> Option<[f64; 3]> {
+    if !rotation.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let length = rotation.iter().fold(0.0_f64, |n, v| n.hypot(*v));
+    if length == 0. || !length.is_finite() {
+        return None;
+    }
+    let [x, y, z, w] = rotation.map(|v| v / length);
+    let sin_y = (2. * (x * z + y * w)).clamp(-1., 1.);
+    let cos_y = (1. - 2. * (y * y + z * z)).hypot(2. * (x * y - z * w));
+    let angle_y = sin_y.atan2(cos_y);
+    let (angle_x, angle_z) = if cos_y > 1e-12 {
+        (
+            (2. * (x * w - y * z)).atan2(1. - 2. * (x * x + y * y)),
+            (2. * (z * w - x * y)).atan2(1. - 2. * (y * y + z * z)),
+        )
+    } else {
+        ((2. * (y * z + x * w)).atan2(1. - 2. * (x * x + z * z)), 0.)
+    };
+    Some([angle_x, angle_y, angle_z])
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Quat {
     pub x: f32,
@@ -23,17 +67,10 @@ impl Quat {
     }
 
     pub fn from_euler_xyz(x: f32, y: f32, z: f32) -> Self {
-        let (sx, cx) = (x * 0.5).sin_cos();
-        let (sy, cy) = (y * 0.5).sin_cos();
-        let (sz, cz) = (z * 0.5).sin_cos();
-
-        Self::new(
-            sx * cy * cz + cx * sy * sz,
-            cx * sy * cz - sx * cy * sz,
-            cx * cy * sz + sx * sy * cz,
-            cx * cy * cz - sx * sy * sz,
-        )
-        .normalize()
+        let [x, y, z, w] =
+            quaternion_from_euler_xyz_f64([f64::from(x), f64::from(y), f64::from(z)])
+                .unwrap_or([0., 0., 0., 1.]);
+        Self::new(x as f32, y as f32, z as f32, w as f32).normalize()
     }
 
     pub fn from_yaw_pitch_roll(yaw: f32, pitch: f32, roll: f32) -> Self {
@@ -162,24 +199,14 @@ impl Quat {
     }
 
     pub fn to_euler_xyz(self) -> (f32, f32, f32) {
-        // yaw-pitch-roll extraction following standard formulas
-        let q = self.normalize();
-        let sinr_cosp = 2.0 * (q.w * q.x + q.y * q.z);
-        let cosr_cosp = 1.0 - 2.0 * (q.x * q.x + q.y * q.y);
-        let roll = sinr_cosp.atan2(cosr_cosp);
-
-        let sinp = 2.0 * (q.w * q.y - q.z * q.x);
-        let pitch = if sinp.abs() >= 1.0 {
-            sinp.signum() * (std::f32::consts::PI / 2.0)
-        } else {
-            sinp.asin()
-        };
-
-        let siny_cosp = 2.0 * (q.w * q.z + q.x * q.y);
-        let cosy_cosp = 1.0 - 2.0 * (q.y * q.y + q.z * q.z);
-        let yaw = siny_cosp.atan2(cosy_cosp);
-
-        (roll, pitch, yaw)
+        let [x, y, z] = quaternion_to_euler_xyz_f64([
+            f64::from(self.x),
+            f64::from(self.y),
+            f64::from(self.z),
+            f64::from(self.w),
+        ])
+        .unwrap_or([0.; 3]);
+        (x as f32, y as f32, z as f32)
     }
 }
 
@@ -346,6 +373,45 @@ impl Transform3 for Quat {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn xyz_mixed_angles_match_composition_and_roundtrip_in_both_precisions() {
+        for degrees in [
+            [30., 40., 50.],
+            [-20., -35., 130.],
+            [17., 90., -46.],
+            [17., -90., 46.],
+            [25., 89.99999, 35.],
+            [25., -89.99999, 35.],
+        ] {
+            let angles = degrees.map(f64::to_radians);
+            let q = quaternion_from_euler_xyz_f64(angles).unwrap();
+            let recovered = quaternion_to_euler_xyz_f64(q).unwrap();
+            let again = quaternion_from_euler_xyz_f64(recovered).unwrap();
+            let dot = q.into_iter().zip(again).map(|(a, b)| a * b).sum::<f64>();
+            assert!((dot.abs() - 1.).abs() < 1e-12, "{degrees:?}: {recovered:?}");
+            let expected = Quat::from_axis_angle(Vec3::X, angles[0] as f32)
+                * Quat::from_axis_angle(Vec3::Y, angles[1] as f32)
+                * Quat::from_axis_angle(Vec3::Z, angles[2] as f32);
+            let actual = Quat::from_euler_xyz(angles[0] as f32, angles[1] as f32, angles[2] as f32);
+            assert!((expected.dot(actual).abs() - 1.).abs() < 1e-6);
+            let (x, y, z) = actual.to_euler_xyz();
+            let again = Quat::from_euler_xyz(x, y, z);
+            assert!((again.dot(actual).abs() - 1.).abs() < 1e-6);
+        }
+        let input = [30., 40., 50.].map(f64::to_radians);
+        let output =
+            quaternion_to_euler_xyz_f64(quaternion_from_euler_xyz_f64(input).unwrap()).unwrap();
+        for i in 0..3 {
+            assert!((input[i] - output[i]).abs() < 1e-12);
+        }
+        let tiny = quaternion_from_euler_xyz_f64([-1e-15, 0., 0.]).unwrap();
+        assert!(tiny[0] < 0.);
+        assert!((quaternion_to_euler_xyz_f64(tiny).unwrap()[0] + 1e-15).abs() < 1e-28);
+        assert!(quaternion_from_euler_xyz_f64([f64::NAN, 0., 0.]).is_none());
+        assert!(quaternion_to_euler_xyz_f64([0.; 4]).is_none());
+        assert!(quaternion_to_euler_xyz_f64([f64::INFINITY, 0., 0., 1.]).is_none());
+    }
 
     #[test]
     fn quat_axis_angle_rotation() {

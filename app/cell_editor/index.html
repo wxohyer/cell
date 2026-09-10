@@ -4,6 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#101216" />
+  <meta name="description" content="Cell Editor Web：场景、蓝图与 UI 编辑工作台，支持 GPU 场景预览和局部变换工具。" />
   <title>Cell Editor</title>
     <link data-trunk rel="copy-dir" href="../../icons/assets/app/web" data-target-path="app-icons" />
     <link rel="icon" type="image/png" sizes="32x32" href="app-icons/favicon.png" />
@@ -37,7 +38,40 @@
       observer.observe(splash, { attributes: true, attributeFilter: ["data-stage"] });
     });
   </script>
-  <link data-trunk rel="rust" data-target-name="cell_editor" data-wasm-opt="0" />
+  <script>
+    // Optional WebMCP read surface: reports the same readiness/error state as the splash.
+    // It never reads project contents or claims that a scene edit has completed.
+    (() => {
+      const context = document.modelContext;
+      if (!context?.registerTool) return;
+      const lifecycle = new AbortController();
+      window.addEventListener("pagehide", () => lifecycle.abort(), { once: true });
+      try {
+        Promise.resolve(context.registerTool({
+          name: "get_editor_startup_status",
+          title: "读取编辑器启动状态",
+          description: "Read whether Cell Editor has rendered its first frame and any visible startup error. This does not inspect project data or scene edits.",
+          inputSchema: { type: "object", properties: {}, additionalProperties: false },
+          annotations: { readOnlyHint: true, untrustedContentHint: true },
+          execute(input) {
+            if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).length) {
+              throw new Error("Expected an empty object");
+            }
+            const error = document.getElementById("workbench-startup-error")?.textContent || null;
+            const ready = document.body?.dataset.euiReady === "true";
+            return {
+              ready: ready && !error,
+              stage: error ? "error" : ready ? "ready" : document.getElementById("workbench-startup-status")?.dataset.stage || "loading",
+              error,
+            };
+          },
+        }, { signal: lifecycle.signal })).catch(error => console.warn("Editor status tool unavailable", error));
+      } catch (error) {
+        console.warn("Editor status tool unavailable", error);
+      }
+    })();
+  </script>
+  <link data-trunk rel="rust" data-target-name="cell_editor" data-wasm-opt="z" />
   <link data-trunk rel="copy-file" href="assets/web-splash-cosmic-ark-v7.png"
         data-target-file="web-splash-cosmic-ark-v7.png" />
   <style>

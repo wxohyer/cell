@@ -19,6 +19,7 @@ mod side_bar_host;
 mod stat_overlay;
 mod theme;
 mod view_grid;
+mod view_navigation;
 mod viewport_tools;
 mod workbench;
 mod workbench_bar;
@@ -37,7 +38,7 @@ pub use floating_tool_panel::{
     FloatingToolCorner, FloatingToolDirection, FloatingToolPanel, FloatingToolPanelAction,
     FloatingToolPanelState,
 };
-pub use image_viewport::{ImageViewport, ImageViewportAction};
+pub use image_viewport::{ImageViewport, ImageViewportAction, ImageViewportGestureAction};
 pub use log_view::{LogEntry, LogKind, LogView, LogViewStyle, LogViewStylePatch};
 pub use project_browser::{
     ProjectBrowser, ProjectBrowserAction, ProjectBrowserDropTarget, ProjectBrowserDropTargetError,
@@ -62,6 +63,9 @@ pub use view_grid::{
     ViewSplitState, ViewTransferKind, ViewTransferRequest, WorkbenchSplitView,
     WorkbenchSplitViewStyle, WorkbenchView, WorkbenchViewGrid, WorkbenchViewGridState,
     WorkbenchViewGridStyle,
+};
+pub use view_navigation::{
+    NavigationAxis, ViewNavigation, ViewNavigationAction, ViewNavigationModel,
 };
 pub use viewport_tools::ViewportTools;
 pub use workbench::{

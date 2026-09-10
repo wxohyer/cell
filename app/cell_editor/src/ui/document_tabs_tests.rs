@@ -556,3 +556,111 @@ fn ui_split_retains_independent_author_state_across_activation() {
         second_views.geometry_generation()
     );
 }
+
+#[test]
+fn scene_navigation_split_routes_to_owner_and_never_changes_author_revision() {
+    use eui_components::{NavigationAxis as A, ViewNavigation, ViewNavigationModel};
+    let mut fixture = Fixture::new();
+    let first = fixture.document(EditorKind::Scene).0;
+    let first_key = open_asset(&mut fixture.app, first);
+    let first_ids = fixture.app.editor_documents.active_scene_ids().unwrap();
+    let first_revision = fixture
+        .app
+        .project_controller
+        .scene_snapshot()
+        .unwrap()
+        .author_revision;
+    let second = second_asset(
+        &mut fixture.app,
+        ProjectAssetTemplate::Scene,
+        first,
+        EditorKind::Scene,
+    );
+    let second_key = open_asset(&mut fixture.app, second);
+    let second_ids = fixture.app.editor_documents.active_scene_ids().unwrap();
+    split_and_move(&mut fixture.app, &second_key);
+    let second_revision = fixture
+        .app
+        .project_controller
+        .scene_snapshot()
+        .unwrap()
+        .author_revision;
+    let model = |app: &CellEditor, id| -> ViewNavigationModel {
+        app.declarative
+            .runtime()
+            .scene()
+            .with_widget(id, |w| {
+                w.as_any().downcast_ref::<ViewNavigation>().unwrap().model()
+            })
+            .unwrap()
+    };
+    let click = |app: &mut CellEditor, id, axis: Option<A>| {
+        let button = app
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(id, |w| {
+                let nav = w.as_any().downcast_ref::<ViewNavigation>().unwrap();
+                axis.map(|axis| nav.axis_button_id(axis))
+                    .unwrap_or_else(|| nav.projection_button_id())
+            })
+            .unwrap();
+        let mut frame = app.update(&eui::UiInputFrame::default(), SIZE);
+        frame.actions = vec![UiAction::new(button, UiActionKind::Activated)];
+        app.process_frame(frame, SIZE);
+    };
+    let second_initial = model(&fixture.app, second_ids.navigation);
+    click(&mut fixture.app, first_ids.navigation, Some(A::PositiveY));
+    assert_eq!(
+        model(&fixture.app, first_ids.navigation).selected,
+        Some(A::PositiveY)
+    );
+    assert!(model(&fixture.app, first_ids.navigation).orthographic);
+    assert_eq!(model(&fixture.app, second_ids.navigation), second_initial);
+    assert_eq!(
+        fixture.app.project_controller.active_document(),
+        Some((second, EditorKind::Scene))
+    );
+    click(&mut fixture.app, first_ids.navigation, Some(A::PositiveY));
+    assert_eq!(
+        model(&fixture.app, first_ids.navigation).selected,
+        Some(A::NegativeY)
+    );
+    click(&mut fixture.app, second_ids.navigation, Some(A::PositiveX));
+    click(&mut fixture.app, second_ids.navigation, None);
+    assert!(!model(&fixture.app, second_ids.navigation).orthographic);
+    assert!(model(&fixture.app, first_ids.navigation).orthographic);
+    assert_eq!(
+        fixture
+            .app
+            .project_controller
+            .scene_snapshot()
+            .unwrap()
+            .author_revision,
+        second_revision
+    );
+    let mut frame = fixture.app.update(&eui::UiInputFrame::default(), SIZE);
+    frame.actions = vec![
+        eui_components::ImageViewportAction::PrimaryDrag(Vec2::new(12., 3.))
+            .to_ui(first_ids.viewport),
+    ];
+    fixture.app.process_frame(frame, SIZE);
+    let rotated = model(&fixture.app, first_ids.navigation);
+    assert!(!rotated.orthographic);
+    assert_eq!(rotated.selected, None);
+    tab_action(&mut fixture.app, first_key, UiActionKind::SelectionChanged);
+    assert_eq!(
+        fixture
+            .app
+            .project_controller
+            .scene_snapshot()
+            .unwrap()
+            .author_revision,
+        first_revision
+    );
+    assert_eq!(model(&fixture.app, first_ids.navigation), rotated);
+    assert_eq!(
+        model(&fixture.app, second_ids.navigation).selected,
+        Some(A::PositiveX)
+    );
+}

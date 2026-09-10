@@ -170,26 +170,35 @@ impl Mat4 {
             return None;
         }
 
-        let mut m = self.to_rows_array();
-        let mut inv = Self::IDENTITY.to_rows_array();
+        let mut m = self.to_rows_array().map(f64::from);
+        let mut inv = Self::IDENTITY.to_rows_array().map(f64::from);
+        let mut scales: [f64; 4] = std::array::from_fn(|row| {
+            m[row * 4..row * 4 + 4]
+                .iter()
+                .fold(0.0_f64, |scale, v| scale.max(v.abs()))
+        });
+        if scales.contains(&0.) {
+            return None;
+        }
 
         for i in 0..4 {
             // Find pivot.
             let mut pivot = i;
-            let mut pivot_val = m[i * 4 + i].abs();
+            let mut pivot_val = m[i * 4 + i].abs() / scales[i];
             for row in (i + 1)..4 {
-                let value = m[row * 4 + i].abs();
+                let value = m[row * 4 + i].abs() / scales[row];
                 if value > pivot_val {
                     pivot = row;
                     pivot_val = value;
                 }
             }
 
-            if pivot_val <= 1.0e-8 {
+            if pivot_val == 0. || !pivot_val.is_finite() {
                 return None;
             }
 
             if pivot != i {
+                scales.swap(i, pivot);
                 for col in 0..4 {
                     m.swap(i * 4 + col, pivot * 4 + col);
                     inv.swap(i * 4 + col, pivot * 4 + col);
@@ -214,6 +223,10 @@ impl Mat4 {
             }
         }
 
+        let inv = inv.map(|v| v as f32);
+        if !inv.iter().all(|v| v.is_finite()) {
+            return None;
+        }
         Some(Self::from_rows(
             Vec4::new(inv[0], inv[1], inv[2], inv[3]),
             Vec4::new(inv[4], inv[5], inv[6], inv[7]),
@@ -362,6 +375,32 @@ impl Mat4 {
             .all(|c| c.x.is_finite() && c.y.is_finite() && c.z.is_finite() && c.w.is_finite())
     }
 
+    /// Right-handed orthographic projection with WebGPU depth in [0, 1].
+    pub fn orthographic_rh(
+        left: f32,
+        right: f32,
+        bottom: f32,
+        top: f32,
+        near: f32,
+        far: f32,
+    ) -> Self {
+        let width = right - left;
+        let height = top - bottom;
+        let depth = near - far;
+        debug_assert!(width != 0. && height != 0. && depth != 0.);
+        Self::from_cols(
+            Vec4::new(2. / width, 0., 0., 0.),
+            Vec4::new(0., 2. / height, 0., 0.),
+            Vec4::new(0., 0., 1. / depth, 0.),
+            Vec4::new(
+                -(right + left) / width,
+                -(top + bottom) / height,
+                near / depth,
+                1.,
+            ),
+        )
+    }
+
     pub fn perspective_rh(fovy: f32, aspect: f32, near: f32, far: f32) -> Self {
         debug_assert!(aspect != 0.0);
         debug_assert!(far != near);
@@ -432,6 +471,99 @@ impl fmt::Display for Mat4 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn orthographic_depth_and_large_inverse_roundtrip() {
+        for (width, height, near, far, distance) in
+            [(4., 2., 0.1, 100., 5.), (2e9, 1e9, 1e5, 4e10, 1e9)]
+        {
+            let projection = Mat4::orthographic_rh(
+                -width * 0.5,
+                width * 0.5,
+                -height * 0.5,
+                height * 0.5,
+                near,
+                far,
+            );
+            let n = projection.mul_vec4(Vec4::new(-width * 0.5, -height * 0.5, -near, 1.));
+            let f = projection.mul_vec4(Vec4::new(width * 0.5, height * 0.5, -far, 1.));
+            assert!((n - Vec4::new(-1., -1., 0., 1.)).length() < 1e-5);
+            assert!((f - Vec4::new(1., 1., 1., 1.)).length() < 1e-5);
+            for view in [
+                Mat4::look_at_rh(
+                    Point3::new(0., distance, 0.),
+                    Point3::new(0., 0., 0.),
+                    -Vec3::Z,
+                ),
+                Mat4::look_at_rh(
+                    Point3::new(distance, distance, distance),
+                    Point3::new(0., 0., 0.),
+                    Vec3::Y,
+                ),
+            ] {
+                let matrix = projection.mul_mat4(&view);
+                let inv = matrix
+                    .try_inverse()
+                    .expect("large orthographic is invertible");
+                for x in [-1., 0., 1.] {
+                    for y in [-1., 0., 1.] {
+                        for z in [0., 0.5, 0.999] {
+                            let clip = Vec4::new(x, y, z, 1.);
+                            let recovered = matrix.mul_vec4(inv.mul_vec4(clip));
+                            assert!((recovered - clip).length() < 1e-4, "{recovered:?} {clip:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+    #[test]
+    fn inverse_distinguishes_small_pivots_singular_and_unrepresentable_results() {
+        let swap = Mat4::from_rows(
+            Vec4::new(0., 1e-10, 0., 0.),
+            Vec4::new(2e-10, 0., 0., 0.),
+            Vec4::new(0., 0., 3e-10, 0.),
+            Vec4::new(0., 0., 0., 1.),
+        );
+        let product = swap.mul_mat4(&swap.try_inverse().unwrap());
+        for (a, b) in product
+            .to_rows_array()
+            .into_iter()
+            .zip(Mat4::IDENTITY.to_rows_array())
+        {
+            assert!((a - b).abs() < 1e-6);
+        }
+        assert!(
+            Mat4::from_rows(
+                Vec4::new(1., 0., 0., 0.),
+                Vec4::new(1., 0., 0., 0.),
+                Vec4::new(0., 0., 1., 0.),
+                Vec4::new(0., 0., 0., 1.)
+            )
+            .try_inverse()
+            .is_none()
+        );
+        assert!(
+            Mat4::from_rows(
+                Vec4::ZERO,
+                Vec4::new(0., 1., 0., 0.),
+                Vec4::new(0., 0., 1., 0.),
+                Vec4::new(0., 0., 0., 1.)
+            )
+            .try_inverse()
+            .is_none()
+        );
+        assert!(
+            Mat4::from_rows(
+                Vec4::new(1e-39, 0., 0., 0.),
+                Vec4::new(0., 1., 0., 0.),
+                Vec4::new(0., 0., 1., 0.),
+                Vec4::new(0., 0., 0., 1.)
+            )
+            .try_inverse()
+            .is_none()
+        );
+    }
+
     #[test]
     fn mat4_identity_transforms_point() {
         let point = Point3::new(1.0, 2.0, 3.0);

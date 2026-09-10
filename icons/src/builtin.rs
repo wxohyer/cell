@@ -238,7 +238,7 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/editor/hierarchy.svg" => {
                 include_bytes!("../packs/cell/assets/editor/hierarchy.svg")
             }
-            // sha256: ba8de30dadcc8bab9acc33138cbdf96191187b817d84baa82a647ff565936cbe
+            // sha256: 285813f522fcf3b06ac40a6d08345b86cdb7f750eb8760cf8a8ec8e08b2afcbd
             "assets/editor/move.svg" => include_bytes!("../packs/cell/assets/editor/move.svg"),
             // sha256: 43733825b658b54f11b75045414447cbd5bd6abdcf9733afb42a1cd6128f1acc
             "assets/editor/node-add.svg" => {
@@ -264,9 +264,9 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/editor/properties.svg" => {
                 include_bytes!("../packs/cell/assets/editor/properties.svg")
             }
-            // sha256: a98bba76679b5232166b0fcc701cb3c37a305697d2b0ad48c1b8d0f9c051a1b1
+            // sha256: fa023f60d1c445faab86a88d6ff032f64f821e8eec8727e6da0f334f152122a9
             "assets/editor/rotate.svg" => include_bytes!("../packs/cell/assets/editor/rotate.svg"),
-            // sha256: 8230d24272db7f1fcbeebb3a215462febf8820be58d9383440a04e84f227cbf3
+            // sha256: 33c7c5070856dd793819244ddb03fd41eec623fa1f59a5555b37d7f880c3063e
             "assets/editor/scale.svg" => include_bytes!("../packs/cell/assets/editor/scale.svg"),
             // sha256: 300cebf7bdf52500c81d6cc40ff7fe5e4cc635ca4735bc84d7299bda3c8d901a
             "assets/editor/scene-hierarchy.svg" => {
@@ -280,7 +280,7 @@ pub fn pack() -> Result<IconPack, IconError> {
             }
             // sha256: c7b43c7d03eaf30e1e04f4d17057a881276f1ae2d8fd265dc7f6fe6af271645e
             "assets/editor/snap.svg" => include_bytes!("../packs/cell/assets/editor/snap.svg"),
-            // sha256: 0fb50cdf20c38c2568e677cbb03e6e0df1ea48675b442bf336172255fdf75cc7
+            // sha256: b1e785b9865e83c87263aa04b6de8ca5d8806a90e72bafb28601e2b5d3801d15
             "assets/editor/transform.svg" => {
                 include_bytes!("../packs/cell/assets/editor/transform.svg")
             }
@@ -324,7 +324,7 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/editor/variants/16/function.svg" => {
                 include_bytes!("../packs/cell/assets/editor/variants/16/function.svg")
             }
-            // sha256: 717a00a682ac8c572d5fa78072a61cfa43bf0ba0ec9bcef312afc007533f17a3
+            // sha256: 24f5c18062d3d58bc11ca521be4de6dc48deb65b5999b3edd88184216fd9580f
             "assets/editor/variants/16/move.svg" => {
                 include_bytes!("../packs/cell/assets/editor/variants/16/move.svg")
             }
@@ -336,11 +336,11 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/editor/variants/16/preview.svg" => {
                 include_bytes!("../packs/cell/assets/editor/variants/16/preview.svg")
             }
-            // sha256: b21a4bebdc00b929ccc9c53a12e7fe960548211c3fe49bfd6e90419e573b5aa3
+            // sha256: 9b55086c225a1554116ca726f2d15668944c37f085e7c5cef463b1fcf8af941b
             "assets/editor/variants/16/rotate.svg" => {
                 include_bytes!("../packs/cell/assets/editor/variants/16/rotate.svg")
             }
-            // sha256: 4780159f689401934096ab28943faaf842233063463e868c8a2822e3543e86fd
+            // sha256: 1deff7a775867f8c122dd7ed9ebad64cdfd39777dee86a3cc32515ad7e4df812
             "assets/editor/variants/16/scale.svg" => {
                 include_bytes!("../packs/cell/assets/editor/variants/16/scale.svg")
             }
@@ -356,7 +356,7 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/editor/variants/16/snap.svg" => {
                 include_bytes!("../packs/cell/assets/editor/variants/16/snap.svg")
             }
-            // sha256: 2c5ef123b5abe8b91c8c64f2ee3c1732310f503dcff9fbb6fa79b3a018435f5a
+            // sha256: 5c3bf9a523c92b369aa12c9c1abdc0f4926b4751f0bd75981b6496dbe65868f9
             "assets/editor/variants/16/transform.svg" => {
                 include_bytes!("../packs/cell/assets/editor/variants/16/transform.svg")
             }
@@ -404,7 +404,7 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/editor/variants/20/function.svg" => {
                 include_bytes!("../packs/cell/assets/editor/variants/20/function.svg")
             }
-            // sha256: 841cca96d5f864a09ea8f6647fb01ebf2d095d04980a7faefc89e765b60ff28e
+            // sha256: 21233eceb95aad14d25e00e726f9589064469e50546135487cbb98323b995dff
             "assets/editor/variants/20/move.svg" => {
                 include_bytes!("../packs/cell/assets/editor/variants/20/move.svg")
             }
@@ -416,11 +416,11 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/editor/variants/20/preview.svg" => {
                 include_bytes!("../packs/cell/assets/editor/variants/20/preview.svg")
             }
-            // sha256: 4b53e303c28c067c082bfd3e8932a0b43ae59e1a560bf59adfa1d2012beca550
+            // sha256: e0e91ebbe10ada8264b9b433827315ae6778b5599b1320e8535cbf302c9d10e9
             "assets/editor/variants/20/rotate.svg" => {
                 include_bytes!("../packs/cell/assets/editor/variants/20/rotate.svg")
             }
-            // sha256: b591529e15ce6525d18caf93b166c5480c394a4035b32ad58587b05dc65fc15f
+            // sha256: c7e4befc2eec59fbcd4eee4feeaad22074dd0403bb2099c8c42221e00a0e57b1
             "assets/editor/variants/20/scale.svg" => {
                 include_bytes!("../packs/cell/assets/editor/variants/20/scale.svg")
             }
@@ -436,7 +436,7 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/editor/variants/20/snap.svg" => {
                 include_bytes!("../packs/cell/assets/editor/variants/20/snap.svg")
             }
-            // sha256: 21e2219084d5bd35af584ddf1bc46b9d425822d7a2e793c9f79f9cda9491ef53
+            // sha256: 3bf0a1113871c49a1c0358425147f0553579667afd27d9f12e39a4cce9329818
             "assets/editor/variants/20/transform.svg" => {
                 include_bytes!("../packs/cell/assets/editor/variants/20/transform.svg")
             }

@@ -27,6 +27,8 @@ pub struct SceneCanvasIds {
     pub tools: WidgetId,
     pub import_button: WidgetId,
     pub write_buttons: [WidgetId; 4],
+    pub transform_tools: WidgetId,
+    pub navigation: WidgetId,
 }
 
 enum Surface {
@@ -66,7 +68,12 @@ impl EditorDocuments {
         }
     }
 
-    pub fn sync(&mut self, ui: &mut DeclarativeUi, controller: &mut ProjectController) {
+    pub fn sync(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        controller: &mut ProjectController,
+        preview_blocked: bool,
+    ) {
         let project = controller.current_project_id();
         if self.project != project {
             let keys: Vec<_> = self.records.keys().cloned().collect();
@@ -120,7 +127,8 @@ impl EditorDocuments {
                 let (content, surface): (WidgetRef, Surface) = match kind {
                     EditorKind::Scene => {
                         let image = ExternalImageId::new();
-                        let viewport = ImageViewport::new(image);
+                        let mut viewport = ImageViewport::new(image);
+                        viewport.set_emit_gestures(true);
                         let mut toolbar = eui::WrapBox::new();
                         toolbar.set_spacing(Vec2::new(4., 4.));
                         toolbar.set_padding(Vec2::new(4., 4.));
@@ -145,11 +153,24 @@ impl EditorDocuments {
                         toolbar.push(reset);
                         let toolbar = crate::editor_toolbar::EditorToolbar::new(Box::new(toolbar));
                         let toolbar_id = toolbar.id();
-                        let tools = eui_components::ViewportTools::new(
+                        let mut tools = eui_components::ViewportTools::new(
                             Box::new(viewport),
                             Box::new(toolbar),
                         )
                         .expect("valid scene tools");
+                        let transform_tools =
+                            crate::scene_tools::add_strips(&mut tools, &mut commands);
+                        let navigation = eui_components::ViewNavigation::new(
+                            crate::scene_tools::navigation_model(
+                                &render::three_d::OrbitCamera::default(),
+                            ),
+                        );
+                        let navigation = tools
+                            .add_anchored_tool(
+                                Box::new(navigation),
+                                crate::scene_tools::fixed_slot(Vec2::splat(104.), true, 14.),
+                            )
+                            .expect("valid navigation region");
                         let ids = SceneCanvasIds {
                             viewport: viewport_id,
                             tools: tools.id(),
@@ -160,6 +181,8 @@ impl EditorDocuments {
                                 commands[5].0,
                                 commands[6].0,
                             ],
+                            transform_tools,
+                            navigation,
                         };
                         (
                             Box::new(tools),
@@ -331,10 +354,16 @@ impl EditorDocuments {
         let busy = controller.has_pending_operation();
         for (key, record) in &mut self.records {
             match &mut record.surface {
-                Surface::Scene { snapshot, .. } if Some(key) == active_key.as_ref() => {
+                Surface::Scene {
+                    snapshot,
+                    preview,
+                    ids,
+                    ..
+                } => {
+                    let active = Some(key) == active_key.as_ref();
                     if let Some(current) = controller
                         .scene_snapshot()
-                        .filter(|s| s.project == project && s.scene_asset == record.asset)
+                        .filter(|s| active && s.project == project && s.scene_asset == record.asset)
                     {
                         if snapshot.as_ref().is_none_or(|old| {
                             old.project_revision != current.project_revision
@@ -343,6 +372,28 @@ impl EditorDocuments {
                             *snapshot = Some(Arc::new(current.clone()));
                         }
                     }
+                    let owner = if active
+                        && writable
+                        && !busy
+                        && !preview_blocked
+                        && controller.scene_error().is_none()
+                    {
+                        snapshot
+                            .as_ref()
+                            .zip(controller.scene_selected_entity())
+                            .map(|(s, e)| crate::scene_interaction::Lease::new(s, e))
+                    } else {
+                        None
+                    };
+                    preview.interaction.configure(owner);
+                    ui.runtime_mut()
+                        .scene_mut()
+                        .with_widget_mut_preserving_structure(ids.transform_tools, |w| {
+                            w.as_any_mut()
+                                .downcast_mut::<crate::scene_tools::SceneToolStrip>()
+                                .unwrap()
+                                .set_transform_state(owner.is_some(), preview.interaction.tool());
+                        });
                 }
                 Surface::Ui { views, revision } => {
                     views.set_read_only(!writable || Some(key) != active_key.as_ref());
@@ -510,7 +561,7 @@ impl EditorDocuments {
                         && point.y >= r.min.y
                         && point.y < r.max.y
                 };
-                contains(w.bounds()) && !contains(tools.panel().bounds())
+                contains(w.bounds()) && !tools.tool_region_bounds().into_iter().any(contains)
             })
             .unwrap_or(false)
     }
@@ -552,16 +603,200 @@ impl EditorDocuments {
             })
             .unwrap_or_default()
     }
-    pub fn camera_action(
+    pub fn begin_scene_input(&mut self) {
+        for record in self.records.values_mut() {
+            if let Surface::Scene { preview, .. } = &mut record.surface {
+                preview.interaction.begin_frame();
+            }
+        }
+    }
+    pub fn cancel_scene_gestures(&mut self) {
+        for record in self.records.values_mut() {
+            if let Surface::Scene { preview, .. } = &mut record.surface {
+                preview.interaction.cancel();
+            }
+        }
+    }
+    pub fn set_scene_tool(&mut self, tool: crate::scene_gizmo::Tool) {
+        if let Some(record) = self
+            .active
+            .as_ref()
+            .and_then(|key| self.records.get_mut(key))
+        {
+            if let Surface::Scene { preview, .. } = &mut record.surface {
+                preview.interaction.set_tool(tool);
+            }
+        }
+    }
+    pub fn scene_gizmo_hint(&self) -> Option<String> {
+        let record = self.records.get(self.active.as_ref()?)?;
+        if let Surface::Scene { preview, .. } = &record.surface {
+            preview.interaction.hint()
+        } else {
+            None
+        }
+    }
+    pub fn scene_draft(&self) -> Option<cell_3d::document::SceneTransform> {
+        let record = self.records.get(self.active.as_ref()?)?;
+        if let Surface::Scene { preview, .. } = &record.surface {
+            preview.interaction.draft()
+        } else {
+            None
+        }
+    }
+    pub fn validate_scene_gestures(
         &mut self,
         ui: &DeclarativeUi,
+        controller: &ProjectController,
+        blocked: bool,
+    ) {
+        for record in self.records.values_mut() {
+            if let Surface::Scene { preview, ids, .. } = &mut record.surface {
+                let owner = if !blocked
+                    && controller.can_modify_project()
+                    && !controller.has_pending_operation()
+                    && controller.scene_error().is_none()
+                {
+                    controller
+                        .scene_snapshot()
+                        .filter(|s| {
+                            s.scene_asset == record.asset
+                                && controller.active_scene_asset() == Some(record.asset)
+                        })
+                        .zip(controller.scene_selected_entity())
+                        .map(|(s, e)| crate::scene_interaction::Lease::new(s, e))
+                } else {
+                    None
+                };
+                preview.interaction.configure(owner);
+                let bounds = ui
+                    .runtime()
+                    .scene()
+                    .with_widget(ids.viewport, |w| w.bounds())
+                    .unwrap_or(math::Rect::from_min_max(Vec2::ZERO, Vec2::ZERO));
+                preview.interaction.validate_layout(bounds);
+                preview
+                    .interaction
+                    .validate_scale(ui.runtime().scene().scale_factor());
+            }
+        }
+    }
+    pub fn scene_gesture_action(
+        &mut self,
+        ui: &DeclarativeUi,
+        controller: &mut ProjectController,
+        action: &UiAction,
+        blocked: bool,
+    ) -> Option<ProjectControllerOutcome> {
+        self.validate_scene_gestures(ui, controller, blocked);
+        for record in self.records.values_mut() {
+            if let Surface::Scene { preview, ids, .. } = &mut record.surface {
+                if let Some(gesture) =
+                    eui_components::ImageViewportGestureAction::from_ui(action, ids.viewport)
+                {
+                    return Some(match preview.interaction.gesture(gesture) {
+                        Ok(Some((lease, value))) if preview.interaction.owner == Some(lease) => {
+                            controller.scene_set_transform(value)
+                        }
+                        Ok(_) => ProjectControllerOutcome::default(),
+                        Err(error) => crate::scene_ui::status(error),
+                    });
+                }
+            }
+        }
+        None
+    }
+
+    #[cfg(test)]
+    pub(crate) fn prepare_gizmo_for_test(&mut self, ui: &DeclarativeUi) -> Vec2 {
+        let record = self.records.get_mut(self.active.as_ref().unwrap()).unwrap();
+        let Surface::Scene {
+            preview,
+            ids,
+            snapshot,
+            ..
+        } = &mut record.surface
+        else {
+            panic!("Scene")
+        };
+        let bounds = ui
+            .runtime()
+            .scene()
+            .with_widget(ids.viewport, |w| w.bounds())
+            .unwrap();
+        let camera = preview.orbit.camera(bounds.size()).unwrap();
+        preview
+            .interaction
+            .prepare(snapshot.as_ref(), camera, bounds, 1.)
+            .unwrap();
+        preview
+            .interaction
+            .test_axis_point()
+            .expect("visible X handle")
+    }
+    #[cfg(test)]
+    pub(crate) fn prepare_gizmo_handle_for_test(
+        &mut self,
+        ui: &DeclarativeUi,
+        handle: crate::scene_gizmo::Handle,
+    ) -> Vec2 {
+        self.prepare_gizmo_for_test(ui);
+        let record = self.records.get(self.active.as_ref().unwrap()).unwrap();
+        let Surface::Scene { preview, .. } = &record.surface else {
+            panic!("Scene")
+        };
+        preview
+            .interaction
+            .test_handle_point(handle)
+            .expect("visible requested handle")
+    }
+    #[cfg(test)]
+    pub(crate) fn presented_gizmo_point_for_test(&self) -> Option<Vec2> {
+        let record = self.records.get(self.active.as_ref()?)?;
+        if let Surface::Scene { preview, .. } = &record.surface {
+            preview.interaction.test_axis_point()
+        } else {
+            None
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn scene_camera_for_test(&self) -> render::three_d::OrbitCamera {
+        let record = self.records.get(self.active.as_ref().unwrap()).unwrap();
+        let Surface::Scene { preview, .. } = &record.surface else {
+            panic!("Scene")
+        };
+        preview.orbit.clone()
+    }
+
+    pub fn camera_action(
+        &mut self,
+        ui: &mut DeclarativeUi,
         action: &UiAction,
     ) -> Option<Result<bool, String>> {
         let visible = self.visible_keys(ui);
         for key in visible {
             let record = self.records.get_mut(&key)?;
             if let Surface::Scene { preview, ids, .. } = &mut record.surface {
+                let navigation = ui
+                    .runtime()
+                    .scene()
+                    .with_widget(ids.navigation, |w| {
+                        w.as_any()
+                            .downcast_ref::<eui_components::ViewNavigation>()
+                            .unwrap()
+                            .action(action)
+                    })
+                    .flatten();
+                if let Some(navigation) = navigation {
+                    preview.interaction.cancel();
+                    crate::scene_tools::navigate(&mut preview.orbit, navigation);
+                    sync_navigation(ui, ids.navigation, &preview.orbit);
+                    return Some(Ok(false));
+                }
                 if let Some(action) = ImageViewportAction::from_ui(action, ids.viewport) {
+                    if preview.interaction.blocks_camera(action) {
+                        return Some(Ok(false));
+                    }
                     let size = ui
                         .runtime()
                         .scene()
@@ -573,6 +808,7 @@ impl EditorDocuments {
                         ImageViewportAction::Wheel(delta) => preview.orbit.zoom(delta.y),
                         _ => Ok(()),
                     };
+                    sync_navigation(ui, ids.navigation, &preview.orbit);
                     return Some(
                         result
                             .map(|_| matches!(action, ImageViewportAction::Activate(_)))
@@ -590,6 +826,7 @@ impl EditorDocuments {
             .and_then(|key| self.records.get_mut(key))
         {
             if let Surface::Scene { preview, .. } = &mut record.surface {
+                preview.interaction.cancel();
                 preview.fit_requested = true;
             }
         }
@@ -610,6 +847,12 @@ impl EditorDocuments {
                 .scene()
                 .with_widget(record.root, |w| w.bounds().width())
                 .unwrap_or(0.);
+            let available = if matches!(&record.surface, Surface::Scene { .. }) {
+                // Leave room for the right-top view navigation region.
+                width - 142.
+            } else {
+                width - 28.
+            };
             ui.runtime_mut()
                 .scene_mut()
                 .with_widget_mut_preserving_structure(toolbar, |widget| {
@@ -617,8 +860,30 @@ impl EditorDocuments {
                         .as_any_mut()
                         .downcast_mut::<crate::editor_toolbar::EditorToolbar>()
                         .unwrap()
-                        .set_width((width - 28.).max(0.).min(720.));
+                        .set_width(available.max(0.).min(720.));
                 });
+            if let Surface::Scene { ids, .. } = &record.surface {
+                let toolbar_height = ui
+                    .runtime()
+                    .scene()
+                    .with_widget(toolbar, |w| w.bounds().height())
+                    .unwrap_or(0.);
+                let slot = crate::scene_tools::fixed_slot(
+                    Vec2::new(44., 180.),
+                    false,
+                    (toolbar_height + 24.).max(64.),
+                );
+                ui.runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut_preserving_structure(ids.tools, |widget| {
+                        changed |= widget
+                            .as_any_mut()
+                            .downcast_mut::<eui_components::ViewportTools>()
+                            .unwrap()
+                            .set_tool_slot(ids.transform_tools, slot)
+                            .unwrap_or(false);
+                    });
+            }
         }
         changed
     }
@@ -642,13 +907,13 @@ impl EditorDocuments {
                     ..
                 } = &mut record.surface
                 {
-                    let size = ui
+                    let bounds = ui
                         .runtime()
                         .scene()
-                        .with_widget(ids.viewport, |w| w.bounds().size())
-                        .unwrap_or(Vec2::ZERO);
-                    if size.x > 0. && size.y > 0. {
-                        preview.encode(frame, *image, size, snapshot.as_deref())?;
+                        .with_widget(ids.viewport, |w| w.bounds())
+                        .unwrap_or(math::Rect::from_min_max(Vec2::ZERO, Vec2::ZERO));
+                    if bounds.width() > 0. && bounds.height() > 0. {
+                        preview.encode(frame, *image, bounds, snapshot.as_ref())?;
                         encoded = true;
                     }
                 }
@@ -775,4 +1040,13 @@ impl EditorDocuments {
             ..Default::default()
         })
     }
+}
+
+fn sync_navigation(ui: &mut DeclarativeUi, id: WidgetId, orbit: &render::three_d::OrbitCamera) {
+    ui.runtime_mut().scene_mut().with_widget_mut(id, |w| {
+        w.as_any_mut()
+            .downcast_mut::<eui_components::ViewNavigation>()
+            .unwrap()
+            .set_model(crate::scene_tools::navigation_model(orbit));
+    });
 }

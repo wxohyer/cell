@@ -291,6 +291,208 @@ async fn capture(
     eprintln!("{description}\nArtifacts: {prefix}.rgba and {prefix}.ppm");
 }
 
+fn scene_fixture() -> (tempfile::TempDir, CellEditor) {
+    let temporary = tempfile::tempdir().unwrap();
+    let mut app = CellEditor::new_with_platform(PlatformCapabilities::for_platform(
+        eui_winit::PlatformKind::Windows,
+    ));
+    app.project_controller
+        .set_user_state_root_for_test(temporary.path().join("user-state"));
+    let result = app
+        .project_controller
+        .create_project(ProjectSelection::NativePath(
+            temporary
+                .path()
+                .join("scene-viewport.cell")
+                .to_string_lossy()
+                .into_owned(),
+        ));
+    settle(&mut app, Some(result));
+    let result = app
+        .project_controller
+        .create_asset(None, ProjectAssetTemplate::Scene);
+    settle(&mut app, Some(result));
+    let asset = app
+        .project_controller
+        .document_catalog()
+        .unwrap()
+        .into_iter()
+        .find(|(_, _, kind)| *kind == crate::editor_registry::EditorKind::Scene)
+        .unwrap()
+        .0;
+    app.handle_browser_action(ProjectBrowserAction::Explorer {
+        source_id: "project".into(),
+        action: ProjectExplorerAction::Select {
+            key: asset.to_string(),
+        },
+    });
+    settle(&mut app, None);
+    app.inspector_owner = InspectorOwner::Editor;
+    (temporary, app)
+}
+
+#[test]
+#[ignore = "requires a real GPU; writes Scene viewport review artifacts under /tmp"]
+fn capture_scene_viewport_environment_gpu() {
+    pollster::block_on(async {
+        let (_temporary, mut app) = scene_fixture();
+        let instance = Arc::new(wgpu::Instance::new(
+            wgpu::InstanceDescriptor::new_without_display_handle(),
+        ));
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions::default())
+            .await
+            .unwrap();
+        let info = adapter.get_info();
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                required_limits: wgpu::Limits::downlevel_defaults()
+                    .using_resolution(adapter.limits()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let ctx = render::RenderContext::new(
+            instance,
+            Arc::new(device),
+            Arc::new(queue),
+            None,
+            Some(wgpu::SurfaceConfiguration {
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                format: FORMAT,
+                width: WIDTH,
+                height: HEIGHT,
+                present_mode: wgpu::PresentMode::Fifo,
+                desired_maximum_frame_latency: 2,
+                alpha_mode: wgpu::CompositeAlphaMode::Opaque,
+                view_formats: vec![],
+            }),
+        );
+        capture(&mut app, &ctx, &info, "/tmp/cell-scene-viewport-empty", "Empty Scene, real application: editor sky, adaptive ground grid and anchored tool regions.", true).await;
+        let result = app.project_controller.scene_import_glb(
+            include_bytes!("../../fixtures/two-material-cube.glb").to_vec(),
+            "ViewportCube.glb".into(),
+        );
+        settle(&mut app, Some(result));
+        let result = app.project_controller.scene_instantiate_selected_prefab();
+        settle(&mut app, Some(result));
+        let result = app.project_controller.scene_set_translation([0., 0.75, 0.]);
+        settle(&mut app, Some(result));
+        app.editor_documents.fit();
+        app.refresh_scene_ui();
+        settle(&mut app, None);
+        capture(&mut app, &ctx, &info, "/tmp/cell-scene-viewport-model", "Imported cube above editor grid, real ProjectSession, ScenePreview and full Workbench.", true).await;
+        use eui_components::ImageViewportGestureAction as G;
+        let point = app
+            .editor_documents
+            .presented_gizmo_point_for_test()
+            .expect("selected placement has X handle");
+        let before = app
+            .project_controller
+            .scene_snapshot()
+            .unwrap()
+            .author_revision;
+        let viewport = app.scene_ui.viewport;
+        for gesture in [
+            G::Begin {
+                button: eui::PointerButton::Primary,
+                position: point,
+            },
+            G::Update {
+                button: eui::PointerButton::Primary,
+                position: point + Vec2::new(45., 0.),
+            },
+        ] {
+            let action = gesture.to_ui(viewport);
+            let outcome = app
+                .editor_documents
+                .scene_gesture_action(
+                    &app.declarative,
+                    &mut app.project_controller,
+                    &action,
+                    false,
+                )
+                .unwrap();
+            app.apply_project_outcome(outcome);
+        }
+        assert!(app.editor_documents.scene_draft().is_some());
+        assert_eq!(
+            app.project_controller
+                .scene_snapshot()
+                .unwrap()
+                .author_revision,
+            before
+        );
+        capture(&mut app, &ctx, &info, "/tmp/cell-scene-viewport-drag", "Unpublished local X drag: selected placement, its Gizmo and Inspector follow the draft; author revision unchanged.", true).await;
+        assert!(app.editor_documents.scene_draft().is_some());
+        app.editor_documents.cancel_scene_gestures();
+        app.refresh_scene_ui();
+        capture(&mut app, &ctx, &info, "/tmp/cell-scene-viewport-cancel", "Cancel restores the accepted placement transform without replacing geometry or textures.", true).await;
+        for (command, name) in [
+            ("scene-tool-rotate", "rotate"),
+            ("scene-tool-scale", "scale"),
+            ("scene-tool-universal", "universal"),
+        ] {
+            app.handle_scene_command(command);
+            settle(&mut app, None);
+            capture(
+                &mut app,
+                &ctx,
+                &info,
+                &format!("/tmp/cell-scene-viewport-{name}"),
+                "Selected local transform tool rendered by the actual ScenePreview.",
+                true,
+            )
+            .await;
+            let point = app
+                .editor_documents
+                .presented_gizmo_point_for_test()
+                .expect("visible tool handle");
+            for gesture in [
+                G::Begin {
+                    button: eui::PointerButton::Primary,
+                    position: point,
+                },
+                G::Update {
+                    button: eui::PointerButton::Primary,
+                    position: point + Vec2::new(22., -18.),
+                },
+            ] {
+                let outcome = app
+                    .editor_documents
+                    .scene_gesture_action(
+                        &app.declarative,
+                        &mut app.project_controller,
+                        &gesture.to_ui(viewport),
+                        false,
+                    )
+                    .unwrap();
+                app.apply_project_outcome(outcome);
+            }
+            assert!(app.editor_documents.scene_draft().is_some(), "{name}");
+            capture(
+                &mut app,
+                &ctx,
+                &info,
+                &format!("/tmp/cell-scene-viewport-{name}-drag"),
+                "Unpublished transform: Gizmo, model and Inspector show the same local TRS draft.",
+                true,
+            )
+            .await;
+            app.editor_documents.cancel_scene_gestures();
+            app.refresh_scene_ui();
+        }
+
+        assert_eq!(
+            app.project_controller
+                .scene_snapshot()
+                .unwrap()
+                .author_revision,
+            before
+        );
+    });
+}
+
 #[test]
 #[ignore = "requires a real GPU; writes explicit visual-review artifacts under /tmp"]
 fn capture_full_cell_editor_blueprint_gpu() {

@@ -57,7 +57,9 @@ Primary Side Bar 回归当前编辑器的 Scene Hierarchy、UI Hierarchy 或 Blu
 Secondary Side Bar 用于 Inspector。三个 `SideBarHost` 仍组成统一的 Tool View 拖放域；Editor Area
 的文档/View Group 属于独立拖放域，不能移入 Tool View Host。
 
-Scene 单击或 Enter 打开后，层级、实体坐标与静态基础颜色视口来自同一授权 Scene 快照。
+Scene 单击或 Enter 打开后，层级、实体局部 TRS 与静态基础颜色视口来自同一授权 Scene 快照。
+Inspector 的位置、XYZ 欧拉旋转（度）和缩放共享完整变换草稿，松开或 Enter 后提交一次 prepared 编辑。
+XYZ 采用 qX × qY × qZ，极点显示选择确定分支；只改位置/缩放保留原始 f64 四元数，负缩放合法、零缩放拒绝。
 属性区支持静态 Renderer / Prefab 实例的稳定材质槽，显示继承来源、当前效果，并可选择
 继承、无材质或项目已保存 Material，以及固定精确版本。v1 显式启用后才开放覆盖，沿用
 Project 备份与历史归档。选项按快照身份缓存，旧下拉菜单与旧帧不会重定向到新对象；
@@ -145,6 +147,13 @@ Inspector 的“父容器”按唯一名称定位目标，并明确重置父边�
 Scene 使用独立 `ViewportTools` 普通子树，工具拖动不发送相机操作；当前提供适应场景和重置位置。
 工具偏好通过项目用户状态队列保存，只有提交/重置写入，预览移动不写入 Scene 历史。
 恢复、缩窗和取消保留期望偏移；过期项目动作不会把偏好写到新项目。
+
+Scene 默认显示 GPU 程序化天空与自适应 XZ 地面网格，视口仍铺满父容器。环境是临时观察设置，
+不创建作者实体、不写入 Scene。左侧变换和右侧视图工具采用 AnchorPanel 固定工具区；
+尚未接入的按钮明确禁用并提供说明。右上六轴导航切换标准正交视图，再次点击当前方向反向；
+正交/透视切换保留观察中心和焦点平面尺度，自由旋转返回透视。每个 Scene 分屏独立保存相机暂态，
+网格随标准视图选择 XZ/XY/YZ 参考平面；这些观察操作不产生作者历史。分阶段能力与实际验证见
+[Scene 视口实施记录](../../docs/development/scene-viewport-implementation.md)。
 
 Inspector 使用真实 TextInput；Preview 的剪贴板请求和完成按原会话转交窗口宿主，
 失焦或重建后的旧请求不会改写新目标。光标与 IME 位置按画布变换转交，用户文档命令不解释为
@@ -234,3 +243,22 @@ Desktop 启动打开共用 `cell_project::DesktopProjectStartup`；`CELL_PROJECT
 `writable`（缺省）或 `read-only`。非法值（包括空值）显示错误并阻止启动打开，不会静默变成可写。
 该设置仅作用于启动时的 `CELL_PROJECT_PATH`，不改变之后的菜单打开或 Web 行为；写租约冲突不会
 自动降级为只读。
+
+Scene 平移、旋转、缩放与通用 Gizmo 由每文档 `SceneInteraction` 持有未发布草稿，轴/平面/环解算在 `scene_gizmo` 中进行。
+工具选择按文档独立保存于会话内；切换工具取消未发布拖动。旋转连续累计角度，缩放保持原始符号，
+通用工具按中心方块、轴端方块、平面、箭头、旋转环的顺序仲裁重叠命中。
+一次指针手势冻结完整文档身份、Revision、对象、相机、布局与 DPR；拖动只覆盖渲染矩阵并显示
+Inspector 草稿，松开经完整 TRS prepared 请求提交一次。Esc、失焦、选择/文档/版本、布局/DPR
+变化和预览失败取消草稿。已命中 Gizmo 的旧相机动作被拦截；空白视口仍旋转/平移相机。
+几何和纹理沿用权威资源版本，不为草稿增加作者 Revision。渲染覆盖接口见
+[静态场景预览](../../render/docs/static-scene-preview.md)。
+
+### Sites 静态发布
+
+保留正常 Trunk 开发流程；公开站点使用 `trunk build --release --locked --features scene-demo`
+生成完整应用，再以 `python3 scripts/prepare_cell_editor_sites.py <dist绝对路径>` 适配生成物。
+该脚本对 wasm 做无损 gzip 传输，并让浏览器以 `DecompressionStream` 还原后初始化；下载带
+SHA-384 完整性校验，文件均小于静态托管的单文件限制。脚本只处理可重新构建的 Trunk 输出，
+不改变项目格式、渲染代码或权限。Site 自身的 Git 根与 `.openai/hosting.json` 位于独立发布目录，
+避免把整个 Cell 源码树作为静态站点上传。发布验收与链接见
+[Scene 视口实施记录](../../docs/development/scene-viewport-implementation.md)。

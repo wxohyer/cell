@@ -3,11 +3,15 @@
 //! This D2 profile previews PBR base color, vertex color and base-color texture only. It is not
 //! PBR lighting. MatCap is rejected until its actual rendering profile is available. Each view
 //! owns its camera/depth/instances; geometry and textures are shared by all views of this scene.
+mod environment;
+mod gizmo;
 mod orbit;
 mod scene;
 mod view;
 
-pub use orbit::OrbitCamera;
+pub use environment::{GridPlane, StaticEnvironment};
+pub use gizmo::{GizmoMesh, GizmoVertex, MAX_GIZMO_VERTICES, StaticEditorOverlay};
+pub use orbit::{CameraBasis, CameraProjection, OrbitCamera, StandardView};
 pub use scene::{PreviewDiagnostic, StaticSceneRenderer, StaticSceneStats};
 pub use view::{StaticCamera, StaticSceneView, StaticViewLimits, StaticViewStats};
 

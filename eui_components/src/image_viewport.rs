@@ -14,6 +14,10 @@ const PRIMARY: &str = "image-viewport.primary-drag";
 const SECONDARY: &str = "image-viewport.secondary-drag";
 const WHEEL: &str = "image-viewport.wheel";
 const ACTIVATE: &str = "image-viewport.activate";
+const GESTURE_HOVER: &str = "image-viewport.gesture.hover";
+const GESTURE_PRIMARY: &str = "image-viewport.gesture.primary";
+const GESTURE_SECONDARY: &str = "image-viewport.gesture.secondary";
+const GESTURE_CANCEL: &str = "image-viewport.gesture.cancel";
 const DRAG_SLOP_SQUARED: f32 = 16.0;
 
 /// Input intent for a host-controlled image viewport.
@@ -74,12 +78,100 @@ impl ImageViewportAction {
     }
 }
 
+/// Optional detailed pointer intent, independent of [`ImageViewportAction`].
+///
+/// Positions are absolute logical pixels relative to the viewport's current top-left, not
+/// deltas or normalized coordinates. Captured positions may be outside its bounds. Begin is
+/// immediate, Update includes motion below the legacy drag threshold, and End contains the
+/// matching release's final position. Cancel carries no potentially invalid position.
+/// Leaving without a press also emits Cancel to clear host hover; captured drags retain ownership.
+/// The host arbitrates these intents with the legacy camera/activation intents.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ImageViewportGestureAction {
+    Hover(Vec2),
+    Begin {
+        button: PointerButton,
+        position: Vec2,
+    },
+    Update {
+        button: PointerButton,
+        position: Vec2,
+    },
+    End {
+        button: PointerButton,
+        position: Vec2,
+    },
+    Cancel,
+}
+
+impl ImageViewportGestureAction {
+    pub fn from_ui(action: &UiAction, viewport: WidgetId) -> Option<Self> {
+        if action.source != viewport {
+            return None;
+        }
+        let UiActionValue::Property { key, value } = &action.value else {
+            return None;
+        };
+        if action.kind == UiActionKind::Cancelled && key == GESTURE_CANCEL {
+            return (*value == UiPropertyValue::Boolean(true)).then_some(Self::Cancel);
+        }
+        let UiPropertyValue::Vector2(value) = value else {
+            return None;
+        };
+        let position = Vec2::new(value[0] as f32, value[1] as f32);
+        if !finite(position) {
+            return None;
+        }
+        if action.kind == UiActionKind::Moved && key == GESTURE_HOVER {
+            return Some(Self::Hover(position));
+        }
+        let button = match key.as_str() {
+            GESTURE_PRIMARY => PointerButton::Primary,
+            GESTURE_SECONDARY => PointerButton::Secondary,
+            _ => return None,
+        };
+        match action.kind {
+            UiActionKind::Pressed => Some(Self::Begin { button, position }),
+            UiActionKind::Moved => Some(Self::Update { button, position }),
+            UiActionKind::Released => Some(Self::End { button, position }),
+            _ => None,
+        }
+    }
+
+    pub fn to_ui(self, viewport: WidgetId) -> UiAction {
+        let (kind, button, position) = match self {
+            Self::Hover(position) => (UiActionKind::Moved, None, position),
+            Self::Begin { button, position } => (UiActionKind::Pressed, Some(button), position),
+            Self::Update { button, position } => (UiActionKind::Moved, Some(button), position),
+            Self::End { button, position } => (UiActionKind::Released, Some(button), position),
+            Self::Cancel => {
+                return UiAction::new(viewport, UiActionKind::Cancelled).with_value(
+                    UiActionValue::Property {
+                        key: GESTURE_CANCEL.into(),
+                        value: UiPropertyValue::Boolean(true),
+                    },
+                );
+            }
+        };
+        let key = match button {
+            Some(PointerButton::Primary) => GESTURE_PRIMARY,
+            Some(PointerButton::Secondary) => GESTURE_SECONDARY,
+            None => GESTURE_HOVER,
+        };
+        UiAction::new(viewport, kind).with_value(UiActionValue::Property {
+            key: key.into(),
+            value: UiPropertyValue::Vector2([f64::from(position.x), f64::from(position.y)]),
+        })
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Press {
     button: PointerButton,
     origin: Vec2,
     last: Vec2,
     dragging: bool,
+    emit_gestures: bool,
 }
 
 /// A wrapper around [`ExternalImage`] with one registered Widget ID.
@@ -92,6 +184,7 @@ struct Press {
 pub struct ImageViewport {
     image: ExternalImage,
     press: Option<Press>,
+    emit_gestures: bool,
 }
 
 impl ImageViewport {
@@ -99,6 +192,7 @@ impl ImageViewport {
         Self {
             image: ExternalImage::new(image_id),
             press: None,
+            emit_gestures: false,
         }
     }
     pub fn image_id(&self) -> ExternalImageId {
@@ -114,12 +208,28 @@ impl ImageViewport {
         self.image.set_alt(alt);
     }
 
+    /// Enables detailed pointer actions in addition to the unchanged legacy actions.
+    /// Defaults to false. A change takes effect for hover and the next press; an active press
+    /// retains its original setting so its Begin is always paired with End or Cancel.
+    pub fn set_emit_gestures(&mut self, emit: bool) {
+        self.emit_gestures = emit;
+    }
+
+    fn emit_gesture(&self, ctx: &mut EventContext<'_>, action: ImageViewportGestureAction) {
+        let action = action.to_ui(self.id());
+        ctx.emit_action_value(action.kind, action.value);
+    }
+
     fn emit(&self, ctx: &mut EventContext<'_>, action: ImageViewportAction) {
         let action = action.to_ui(self.id());
         ctx.emit_action_value(action.kind, action.value);
     }
     fn cancel(&mut self, ctx: &mut EventContext<'_>, always: bool) {
-        if self.press.take().is_some() || always {
+        let press = self.press.take();
+        if press.map_or(self.emit_gestures, |press| press.emit_gestures) {
+            self.emit_gesture(ctx, ImageViewportGestureAction::Cancel);
+        }
+        if press.is_some() || always {
             ctx.release_pointer();
             self.emit(ctx, ImageViewportAction::Cancel);
             ctx.stop_propagation();
@@ -225,6 +335,13 @@ impl Widget for ImageViewport {
                     self.cancel(ctx, false);
                     return;
                 }
+                let local = pointer.position - self.bounds().min;
+                if (self.emit_gestures || self.press.is_some_and(|press| press.emit_gestures))
+                    && !finite(local)
+                {
+                    self.cancel(ctx, false);
+                    return;
+                }
                 match pointer.kind {
                     PointerEventKind::Down if self.press.is_some() => ctx.stop_propagation(),
                     PointerEventKind::Down if rect_contains(self.bounds(), pointer.position) => {
@@ -234,7 +351,17 @@ impl Widget for ImageViewport {
                                 origin: pointer.position,
                                 last: pointer.position,
                                 dragging: false,
+                                emit_gestures: self.emit_gestures,
                             });
+                            if self.emit_gestures {
+                                self.emit_gesture(
+                                    ctx,
+                                    ImageViewportGestureAction::Begin {
+                                        button: pointer.button,
+                                        position: local,
+                                    },
+                                );
+                            }
                             ctx.capture_pointer();
                             ctx.request_focus();
                         }
@@ -242,6 +369,16 @@ impl Widget for ImageViewport {
                     }
                     PointerEventKind::Move if self.press.is_some() => {
                         // The captured press owns the gesture, including motion outside bounds.
+                        let press = self.press.unwrap();
+                        if press.emit_gestures {
+                            self.emit_gesture(
+                                ctx,
+                                ImageViewportGestureAction::Update {
+                                    button: press.button,
+                                    position: local,
+                                },
+                            );
+                        }
                         self.motion(ctx, pointer.position);
                         ctx.stop_propagation();
                     }
@@ -253,6 +390,15 @@ impl Widget for ImageViewport {
                         self.motion(ctx, pointer.position);
                         let press = self.press.take().unwrap();
                         ctx.release_pointer();
+                        if press.emit_gestures {
+                            self.emit_gesture(
+                                ctx,
+                                ImageViewportGestureAction::End {
+                                    button: press.button,
+                                    position: local,
+                                },
+                            );
+                        }
                         if press.button == PointerButton::Primary
                             && !press.dragging
                             && rect_contains(self.bounds(), pointer.position)
@@ -265,6 +411,14 @@ impl Widget for ImageViewport {
                         ctx.stop_propagation();
                     }
                     PointerEventKind::Up if self.press.is_some() => ctx.stop_propagation(),
+                    PointerEventKind::Move
+                        if self.emit_gestures && rect_contains(self.bounds(), pointer.position) =>
+                    {
+                        self.emit_gesture(ctx, ImageViewportGestureAction::Hover(local));
+                    }
+                    PointerEventKind::Leave if self.emit_gestures && self.press.is_none() => {
+                        self.emit_gesture(ctx, ImageViewportGestureAction::Cancel);
+                    }
                     _ => {}
                 }
             }
@@ -358,6 +512,284 @@ mod tests {
         assert!(semantics.children.is_empty());
         assert_eq!(semantics.semantics.label.as_deref(), Some("Preview"));
         (scene, id)
+    }
+
+    fn gesture_scene() -> (UiScene, WidgetId) {
+        let mut viewport = ImageViewport::new(ExternalImageId::new());
+        viewport.set_emit_gestures(true);
+        let id = viewport.id();
+        let mut parent = eui::SizeBox::new().with_child(viewport);
+        parent.set_padding(Vec2::splat(10.));
+        let mut scene = UiScene::new(parent);
+        scene.update(SIZE, UiInput::default());
+        (scene, id)
+    }
+
+    fn gestures(
+        scene: &mut UiScene,
+        id: WidgetId,
+        input: UiInput,
+    ) -> Vec<ImageViewportGestureAction> {
+        scene
+            .update(SIZE, input)
+            .actions
+            .iter()
+            .filter_map(|action| ImageViewportGestureAction::from_ui(action, id))
+            .collect()
+    }
+
+    #[test]
+    fn detailed_gesture_local_coordinates_slop_matching_release_and_legacy_coexist() {
+        use ImageViewportGestureAction as G;
+        let (mut scene, id) = gesture_scene();
+        let start = Vec2::new(30., 30.);
+        assert_eq!(
+            gestures(&mut scene, id, pointer(start, false, false)),
+            vec![G::Hover(Vec2::new(20., 20.))]
+        );
+        let mut down = pointer(start, true, false);
+        down.pointer_pressed = true;
+        let output = gestures(&mut scene, id, down);
+        assert_eq!(
+            output.last(),
+            Some(&G::Begin {
+                button: PointerButton::Primary,
+                position: Vec2::new(20., 20.)
+            })
+        );
+        assert_eq!(scene.focused_widget(), Some(id));
+        let frame = scene.update(SIZE, pointer(start + Vec2::new(2., 0.), true, false));
+        assert_eq!(
+            frame
+                .actions
+                .iter()
+                .filter_map(|a| G::from_ui(a, id))
+                .collect::<Vec<_>>(),
+            vec![G::Update {
+                button: PointerButton::Primary,
+                position: Vec2::new(22., 20.)
+            }]
+        );
+        assert!(
+            !frame
+                .actions
+                .iter()
+                .any(|a| ImageViewportAction::from_ui(a, id).is_some())
+        );
+        let mut wrong_up = pointer(Vec2::new(140., 90.), true, false);
+        wrong_up.secondary_pointer_released = true;
+        let frame = scene.update(SIZE, wrong_up);
+        assert!(frame.actions.is_empty());
+        let frame = scene.update(SIZE, pointer(Vec2::new(141., 91.), true, false));
+        assert_eq!(
+            frame
+                .actions
+                .iter()
+                .filter_map(|a| G::from_ui(a, id))
+                .collect::<Vec<_>>(),
+            vec![G::Update {
+                button: PointerButton::Primary,
+                position: Vec2::new(131., 81.)
+            }]
+        );
+        assert_eq!(
+            frame
+                .actions
+                .iter()
+                .filter_map(|a| ImageViewportAction::from_ui(a, id))
+                .collect::<Vec<_>>(),
+            vec![ImageViewportAction::PrimaryDrag(Vec2::new(111., 61.))]
+        );
+        let output = gestures(&mut scene, id, pointer(Vec2::new(150., 100.), false, true));
+        assert_eq!(
+            output.last(),
+            Some(&G::End {
+                button: PointerButton::Primary,
+                position: Vec2::new(140., 90.)
+            })
+        );
+        assert!(!output.iter().any(|a| matches!(a, G::Hover(_))));
+        assert!(gestures(&mut scene, id, pointer(Vec2::new(160., 110.), false, false)).is_empty());
+    }
+
+    #[test]
+    fn detailed_secondary_click_and_switch_changes_apply_to_next_press() {
+        use ImageViewportGestureAction as G;
+        let (mut scene, id) = gesture_scene();
+        let start = Vec2::new(30., 30.);
+        let mut down = pointer(start, false, false);
+        down.secondary_pointer_pressed = true;
+        assert!(gestures(&mut scene, id, down).contains(&G::Begin {
+            button: PointerButton::Secondary,
+            position: Vec2::new(20., 20.)
+        }));
+        scene.with_widget_mut(id, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<ImageViewport>()
+                .unwrap()
+                .set_emit_gestures(false)
+        });
+        let mut up = pointer(start + Vec2::new(1., 2.), false, false);
+        up.secondary_pointer_released = true;
+        let frame = scene.update(SIZE, up);
+        assert_eq!(
+            frame
+                .actions
+                .iter()
+                .filter_map(|a| G::from_ui(a, id))
+                .last(),
+            Some(G::End {
+                button: PointerButton::Secondary,
+                position: Vec2::new(21., 22.)
+            })
+        );
+        assert!(
+            !frame
+                .actions
+                .iter()
+                .any(|a| ImageViewportAction::from_ui(a, id).is_some())
+        );
+        let mut down = pointer(start, true, false);
+        down.pointer_pressed = true;
+        assert!(gestures(&mut scene, id, down).is_empty());
+        scene.with_widget_mut(id, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<ImageViewport>()
+                .unwrap()
+                .set_emit_gestures(true)
+        });
+        assert!(gestures(&mut scene, id, pointer(start, false, true)).is_empty());
+    }
+
+    #[test]
+    fn detailed_hover_leave_clears_host_hover_without_ending_a_captured_drag() {
+        use ImageViewportGestureAction as G;
+        let (mut scene, id) = gesture_scene();
+        let start = Vec2::new(30., 30.);
+        assert_eq!(
+            gestures(&mut scene, id, pointer(start, false, false)),
+            vec![G::Hover(Vec2::new(20., 20.))]
+        );
+        let frame = scene.update(SIZE, pointer(Vec2::new(5., 5.), false, false));
+        assert_eq!(
+            frame
+                .actions
+                .iter()
+                .filter_map(|a| G::from_ui(a, id))
+                .collect::<Vec<_>>(),
+            vec![G::Cancel]
+        );
+        assert!(
+            !frame
+                .actions
+                .iter()
+                .any(|a| ImageViewportAction::from_ui(a, id).is_some())
+        );
+        let mut down = pointer(start, true, false);
+        down.pointer_pressed = true;
+        gestures(&mut scene, id, down);
+        let output = gestures(&mut scene, id, pointer(Vec2::new(5., 5.), true, false));
+        assert_eq!(
+            output,
+            vec![G::Update {
+                button: PointerButton::Primary,
+                position: Vec2::new(-5., -5.)
+            }]
+        );
+        assert_eq!(
+            gestures(&mut scene, id, pointer(Vec2::new(5., 5.), false, true)),
+            vec![G::End {
+                button: PointerButton::Primary,
+                position: Vec2::new(-5., -5.)
+            }]
+        );
+    }
+
+    #[test]
+    fn detailed_cancel_releases_without_end_or_activation() {
+        use ImageViewportGestureAction as G;
+        let start = Vec2::new(30., 30.);
+        for cancellation in 0..4 {
+            let (mut scene, id) = gesture_scene();
+            let mut down = pointer(start, true, false);
+            down.pointer_pressed = true;
+            gestures(&mut scene, id, down);
+            let mut cancel = pointer(start, true, false);
+            match cancellation {
+                0 => cancel.cancel = true,
+                1 => cancel.window_focused = Some(false),
+                2 => cancel.pointer = None,
+                _ => cancel.pointer.as_mut().unwrap().position.x = f32::NAN,
+            }
+            let frame = scene.update(SIZE, cancel);
+            let output: Vec<_> = frame
+                .actions
+                .iter()
+                .filter_map(|a| G::from_ui(a, id))
+                .collect();
+            assert!(
+                output.contains(&G::Cancel),
+                "case {cancellation}: {output:?}"
+            );
+            assert!(!output.iter().any(|a| matches!(a, G::End { .. })));
+            assert!(!frame.actions.iter().any(|a| matches!(
+                ImageViewportAction::from_ui(a, id),
+                Some(ImageViewportAction::Activate(_))
+            )));
+            assert!(
+                !gestures(&mut scene, id, pointer(start, false, true))
+                    .iter()
+                    .any(|a| matches!(a, G::End { .. }))
+            );
+        }
+    }
+
+    #[test]
+    fn detailed_decoder_is_strict_and_disjoint_from_legacy() {
+        use ImageViewportGestureAction as G;
+        let id = WidgetId::from_u128(7);
+        let position = Vec2::new(-3., 150.);
+        for value in [
+            G::Hover(position),
+            G::Begin {
+                button: PointerButton::Primary,
+                position,
+            },
+            G::Update {
+                button: PointerButton::Secondary,
+                position,
+            },
+            G::End {
+                button: PointerButton::Primary,
+                position,
+            },
+            G::Cancel,
+        ] {
+            let action = value.to_ui(id);
+            assert_eq!(G::from_ui(&action, id), Some(value));
+            assert_eq!(G::from_ui(&action, WidgetId::from_u128(8)), None);
+            assert_eq!(ImageViewportAction::from_ui(&action, id), None);
+            let mut wrong_kind = action.clone();
+            wrong_kind.kind = UiActionKind::Custom;
+            assert_eq!(G::from_ui(&wrong_kind, id), None);
+        }
+        assert_eq!(G::from_ui(&ImageViewportAction::Cancel.to_ui(id), id), None);
+        assert_eq!(
+            G::from_ui(&G::Hover(Vec2::new(f32::NAN, 0.)).to_ui(id), id),
+            None
+        );
+        let overflow = UiAction::new(id, UiActionKind::Moved).with_value(UiActionValue::Property {
+            key: GESTURE_PRIMARY.into(),
+            value: UiPropertyValue::Vector2([f64::MAX, 0.]),
+        });
+        assert_eq!(G::from_ui(&overflow, id), None);
+        let (mut scene, id) = scene();
+        let mut down = pointer(Vec2::new(20., 20.), true, false);
+        down.pointer_pressed = true;
+        assert!(gestures(&mut scene, id, down).is_empty());
+        assert!(gestures(&mut scene, id, pointer(Vec2::new(50., 30.), false, true)).is_empty());
     }
 
     #[test]

@@ -51,6 +51,12 @@ pub struct StaticViewStats {
     pub depth_bytes: u64,
     pub instance_upload_bytes: u64,
     pub camera_upload_bytes: u64,
+    pub environment_draw_calls: usize,
+    pub environment_upload_bytes: u64,
+    pub gizmo_draw_calls: usize,
+    pub gizmo_triangles: u64,
+    pub gizmo_bytes: u64,
+    pub gizmo_upload_bytes: u64,
 }
 
 pub struct StaticSceneView {
@@ -58,8 +64,12 @@ pub struct StaticSceneView {
     limits: StaticViewLimits,
     uniform: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
+    environment_uniform: wgpu::Buffer,
+    environment_binding: wgpu::BindGroup,
     instances: Option<wgpu::Buffer>,
     instance_capacity: u64,
+    gizmo_vertices: Option<wgpu::Buffer>,
+    gizmo_capacity: u64,
     depth: Option<(wgpu::Texture, wgpu::TextureView, (u32, u32))>,
     stats: StaticViewStats,
 }
@@ -80,13 +90,31 @@ impl StaticSceneView {
                 resource: uniform.as_entire_binding(),
             }],
         });
+        let environment_uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("render.three_d.view.environment"),
+            size: super::environment::UNIFORM_BYTES,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let environment_binding = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("render.three_d.view.environment-binding"),
+            layout: &renderer.environment.layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: environment_uniform.as_entire_binding(),
+            }],
+        });
         Self {
             device,
             limits,
             uniform,
             bind_group,
+            environment_uniform,
+            environment_binding,
             instances: None,
             instance_capacity: 0,
+            gizmo_vertices: None,
+            gizmo_capacity: 0,
             depth: None,
             stats: StaticViewStats::default(),
         }
@@ -98,6 +126,8 @@ impl StaticSceneView {
     pub fn release_targets(&mut self) {
         self.instances = None;
         self.instance_capacity = 0;
+        self.gizmo_vertices = None;
+        self.gizmo_capacity = 0;
         self.depth = None;
         self.stats = StaticViewStats::default();
     }
@@ -127,6 +157,67 @@ impl StaticSceneRenderer {
         camera: StaticCamera,
         clear: [f64; 4],
     ) -> Result<(), StaticRenderError> {
+        self.encode_internal(view, encoder, target, camera, clear, None, None)
+    }
+
+    /// Editor sky and guide grid. Sky precedes opaque/masked models; reference lines then
+    /// depth-test without writing depth, followed by the existing sorted transparent draws.
+    /// The grid does not hide underground objects. Intersecting blended objects retain the
+    /// static preview's approximate transparency ordering; this is not an OIT renderer.
+    pub fn encode_with_environment(
+        &self,
+        view: &mut StaticSceneView,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &crate::ui::external_image::ExternalImageTarget,
+        camera: StaticCamera,
+        clear: [f64; 4],
+        environment: &StaticEnvironment,
+    ) -> Result<(), StaticRenderError> {
+        self.encode_internal(
+            view,
+            encoder,
+            target,
+            camera,
+            clear,
+            Some(environment),
+            None,
+        )
+    }
+
+    /// One-frame author-independent transform overrides and always-visible screen gizmos.
+    /// Overrides affect model matrices, mirror winding and transparent sorting together.
+    /// No resource snapshot/cache is changed; the next encode without overrides restores it.
+    pub fn encode_with_editor_overlay(
+        &self,
+        view: &mut StaticSceneView,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &crate::ui::external_image::ExternalImageTarget,
+        camera: StaticCamera,
+        clear: [f64; 4],
+        environment: &StaticEnvironment,
+        overlay: &StaticEditorOverlay<'_>,
+    ) -> Result<(), StaticRenderError> {
+        self.encode_internal(
+            view,
+            encoder,
+            target,
+            camera,
+            clear,
+            Some(environment),
+            Some(overlay),
+        )
+    }
+
+    fn encode_internal(
+        &self,
+        view: &mut StaticSceneView,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &crate::ui::external_image::ExternalImageTarget,
+        camera: StaticCamera,
+        clear: [f64; 4],
+        environment: Option<&StaticEnvironment>,
+        overlay: Option<&StaticEditorOverlay<'_>>,
+    ) -> Result<(), StaticRenderError> {
         if !Arc::ptr_eq(&self.device, &view.device) || !target.belongs_to(&self.device) {
             return Err(StaticRenderError::WrongDevice);
         }
@@ -141,6 +232,41 @@ impl StaticSceneRenderer {
             return Err(StaticRenderError::NonFinite);
         }
         let (width, height) = target.size();
+        let environment_data = environment
+            .map(|settings| settings.prepare(camera, (width, height)))
+            .transpose()?;
+        let gizmo = overlay
+            .and_then(|overlay| overlay.gizmo)
+            .map(|mesh| {
+                mesh.prepare(
+                    environment
+                        .expect("editor overlay requires environment")
+                        .logical_size,
+                )
+            })
+            .transpose()?
+            .unwrap_or_default();
+        let gizmo_bytes = gizmo.len() as u64 * std::mem::size_of::<GizmoVertex>() as u64;
+        if gizmo_bytes > self.device.limits().max_buffer_size {
+            return Err(StaticRenderError::Budget("gizmo buffer"));
+        }
+        if let Some(overlay) = overlay {
+            if overlay.transforms.len() > self.draws.len() {
+                return Err(StaticRenderError::Missing("editor transform draw identity"));
+            }
+            let mut remaining: std::collections::BTreeSet<_> = overlay.transforms.keys().collect();
+            for (draw, _) in &self.draws {
+                remaining.remove(&draw.id);
+            }
+            if !remaining.is_empty() {
+                return Err(StaticRenderError::Missing("editor transform draw identity"));
+            }
+            for world in overlay.transforms.values() {
+                if !world.is_finite() || !world.determinant().is_finite() {
+                    return Err(StaticRenderError::NonFinite);
+                }
+            }
+        }
         let depth_bytes = u64::from(width) * u64::from(height) * 4;
         let instance_bytes = self.draws.len() as u64 * 64;
         if width > view.limits.max_dimension
@@ -158,11 +284,13 @@ impl StaticSceneRenderer {
         let mut transparent = Vec::new();
         for (draw, material_key) in &self.draws {
             let material = &self.materials[material_key];
-            let matrix = draw
-                .world
+            let world = overlay
+                .and_then(|overlay| overlay.transforms.get(&draw.id))
+                .unwrap_or(&draw.world);
+            let matrix = world
                 .relative_columns_f32(camera.origin)
                 .ok_or(StaticRenderError::NonFinite)?;
-            let mirror = draw.world.determinant() < 0.;
+            let mirror = world.determinant() < 0.;
             let pipeline = pipeline_index(material.blend, material.double_sided, mirror);
             let key = BatchKey {
                 geometry: draw.geometry.clone(),
@@ -172,10 +300,8 @@ impl StaticSceneRenderer {
             if material.blend {
                 // Rebase translation before adding the local center, matching GPU conversion.
                 // At a huge world origin, (translation + local) - origin loses local precision.
-                let center = draw
-                    .world
-                    .transform_vector(self.geometries[&draw.geometry].center);
-                let translation = draw.world.columns()[3];
+                let center = world.transform_vector(self.geometries[&draw.geometry].center);
+                let translation = world.columns()[3];
                 let depth: f64 = (0..3)
                     .map(|i| (center[i] + (translation[i] - camera.origin[i])) * camera.forward[i])
                     .sum();
@@ -199,6 +325,7 @@ impl StaticSceneRenderer {
             });
             matrices.extend(instances);
         }
+        let opaque_batches = batches.len();
         for (_, key, matrix) in transparent {
             batches.push(Batch {
                 key,
@@ -208,6 +335,15 @@ impl StaticSceneRenderer {
             matrices.push(matrix);
         }
         // All fallible input checks precede changes to view resources or encoder contents.
+        if gizmo_bytes > view.gizmo_capacity {
+            view.gizmo_vertices = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("render.three_d.gizmo.vertices"),
+                size: gizmo_bytes,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+            view.gizmo_capacity = gizmo_bytes;
+        }
         if view
             .depth
             .as_ref()
@@ -247,6 +383,38 @@ impl StaticSceneRenderer {
                 usage: wgpu::BufferUsages::COPY_SRC,
             });
         encoder.copy_buffer_to_buffer(&camera_copy, 0, &view.uniform, 0, 64);
+        if gizmo_bytes > 0 {
+            let upload = self
+                .device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("render.three_d.gizmo.upload"),
+                    contents: bytemuck::cast_slice(&gizmo),
+                    usage: wgpu::BufferUsages::COPY_SRC,
+                });
+            encoder.copy_buffer_to_buffer(
+                &upload,
+                0,
+                view.gizmo_vertices.as_ref().unwrap(),
+                0,
+                gizmo_bytes,
+            );
+        }
+        if let Some(data) = environment_data {
+            let upload = self
+                .device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("render.three_d.environment.upload"),
+                    contents: bytemuck::bytes_of(&data),
+                    usage: wgpu::BufferUsages::COPY_SRC,
+                });
+            encoder.copy_buffer_to_buffer(
+                &upload,
+                0,
+                &view.environment_uniform,
+                0,
+                super::environment::UNIFORM_BYTES,
+            );
+        }
         if instance_bytes > 0 {
             let instances_copy =
                 self.device
@@ -270,6 +438,9 @@ impl StaticSceneRenderer {
             depth_bytes,
             instance_upload_bytes: instance_bytes,
             camera_upload_bytes: 64,
+            environment_upload_bytes: environment.map_or(0, |_| super::environment::UNIFORM_BYTES),
+            gizmo_bytes: view.gizmo_capacity,
+            gizmo_upload_bytes: gizmo_bytes,
             ..Default::default()
         };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -300,13 +471,29 @@ impl StaticSceneRenderer {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        pass.set_bind_group(0, &view.bind_group, &[]);
+        if environment.is_some_and(|settings| settings.sky) {
+            pass.set_pipeline(&self.environment.sky);
+            pass.set_bind_group(0, &view.environment_binding, &[]);
+            pass.draw(0..3, 0..1);
+            stats.environment_draw_calls += 1;
+        }
         if !batches.is_empty() {
             pass.set_vertex_buffer(1, view.instances.as_ref().unwrap().slice(..));
         }
-        for batch in batches {
+        // Insert reference lines between opaque and transparent, including an empty scene.
+        for index in 0..=batches.len() {
+            if index == opaque_batches && environment.is_some_and(|settings| settings.grid) {
+                pass.set_pipeline(&self.environment.grid);
+                pass.set_bind_group(0, &view.environment_binding, &[]);
+                pass.draw(0..3, 0..1);
+                stats.environment_draw_calls += 1;
+            }
+            let Some(batch) = batches.get(index) else {
+                break;
+            };
             let geometry = &self.geometries[&batch.key.geometry];
             pass.set_pipeline(&self.pipelines[batch.key.pipeline]);
+            pass.set_bind_group(0, &view.bind_group, &[]);
             pass.set_bind_group(1, &self.materials[&batch.key.material].bind_group, &[]);
             pass.set_vertex_buffer(0, geometry.vertices.slice(..));
             pass.set_index_buffer(geometry.indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -316,6 +503,16 @@ impl StaticSceneRenderer {
                 batch.start..batch.start + batch.count,
             );
             stats.triangles += u64::from(geometry.index_count / 3) * u64::from(batch.count);
+        }
+        if !gizmo.is_empty() {
+            pass.set_pipeline(&self.gizmo_pipeline);
+            pass.set_vertex_buffer(
+                0,
+                view.gizmo_vertices.as_ref().unwrap().slice(..gizmo_bytes),
+            );
+            pass.draw(0..gizmo.len() as u32, 0..1);
+            stats.gizmo_draw_calls = 1;
+            stats.gizmo_triangles = gizmo.len() as u64 / 3;
         }
         drop(pass);
         view.stats = stats;

@@ -78,6 +78,8 @@ pub struct StaticSceneRenderer {
     pub(super) view_layout: wgpu::BindGroupLayout,
     material_layout: wgpu::BindGroupLayout,
     pub(super) pipelines: Vec<wgpu::RenderPipeline>,
+    pub(super) environment: super::environment::EnvironmentRenderer,
+    pub(super) gizmo_pipeline: wgpu::RenderPipeline,
     white: Texture,
     pub(super) geometries: BTreeMap<PrimitiveKey, Arc<Geometry>>,
     pub(super) materials: BTreeMap<Option<ResourceVersion>, Arc<Material>>,
@@ -117,6 +119,8 @@ impl StaticSceneRenderer {
             ],
         });
         let pipelines = super::view::pipelines(&device, &view_layout, &material_layout);
+        let environment = super::environment::EnvironmentRenderer::new(&device);
+        let gizmo_pipeline = super::gizmo::pipeline(&device);
         let white = upload_texture(
             &device,
             &queue,
@@ -133,6 +137,8 @@ impl StaticSceneRenderer {
             view_layout,
             material_layout,
             pipelines,
+            environment,
+            gizmo_pipeline,
             white,
             geometries: BTreeMap::new(),
             materials: BTreeMap::new(),

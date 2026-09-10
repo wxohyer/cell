@@ -50,8 +50,27 @@ camera origin 再转 f32，保留大世界下的局部精度；不可表示的�
 滚轮缩放和双轴视野取景。取景保留实际场景包围球中心，因此平移后再旋转不会将仍在
 视野内的原场景错误地裁到远平面外。它不读取 Widget 或修改 Scene；逻辑像素输入由应用提供。
 当前取景半径和距离受 1e9 米上限约束，越界/非有限输入明确失败。
+`CameraProjection` 支持透视与正交，`StandardView` 提供六个精确 Y-up 基向量，顶/底视图不会
+出现 look-at 的极点退化。投影切换在焦点平面保持相同可见高度；平移使用当前 right/up，
+适应边界保留方向和模式，自由旋转返回透视，非法或零旋转输入不改变模式。
+`basis()` 是导航展示和后续编辑投影的共同观察依据。
 
 ## 限制与统计
+
+### 编辑环境
+
+`encode_with_environment` 可选绘制程序化天空与参考网格；旧 `encode` 保持无环境行为。
+`StaticEnvironment` 不读作者文档，网格支持 XZ/XY/YZ 参考平面；`editor` 按观察距离和逻辑视口
+选择间距。天空不是 IBL，参考网格不是不透明地板。绘制顺序为天空、opaque/mask、深度测试但不写
+深度的网格、原有排序 Blend；相交透明模型仍采用已有近似排序合同。
+
+环境 uniform 独立于模型相机，使用 encoder 顺序上传；`StaticViewStats` 的
+`environment_draw_calls` / `environment_upload_bytes` 单独计账，模型实例、三角形与资源上传计数
+不包含 fullscreen 环境三角形。有限 far 内完成网格渐隐；无限远投影不直接逆投影 z=1。
+相位在 CPU f64 中约减，shader 不把巨大世界原点加回局部坐标。实现与验证见
+[Scene 视口实施记录](../../docs/development/scene-viewport-implementation.md)。
+
+### 资源预算
 
 默认 Scene 上限：20 万 draw、16,384 几何、16,384 材质、4096 纹理、256 MiB 几何、
 128 MiB 纹理和一次更新累积 128 MiB 解码输出。设备实际 buffer/纹理上限同样检查。
@@ -66,3 +85,30 @@ camera origin 再转 f32，保留大世界下的局部精度；不可表示的�
 Scene stats 的上传字段属于最近一次成功 update；View stats 属于最近一次成功 encode。
 提交 draw/实例/三角形计数不是可见数、GPU 完成耗时或帧率保证。
 平台真实结果及当前编辑器接入状态见[实施记录](../../docs/development/three-d-implementation-progress.md)。
+
+## 临时编辑覆盖与 Gizmo
+
+`encode_with_editor_overlay` 在环境参数后接收 `StaticEditorOverlay`。其 `transforms`
+借用 `DrawIdentity → Affine3d` 映射，只覆盖这一次编码中的既有 draw；同一有效矩阵同时用于
+相机重基、镜像绕序与透明深度排序。映射不能引入新的 draw、资源或作者状态，未知身份和
+无效/溢出矩阵在更改 view 或 encoder 前拒绝。下一次不带覆盖的编码直接恢复接受的资源快照，
+不需要重新调用 `update`，不读取来源块，也不重传几何或纹理。调用方负责用绑定完整
+Project/Scene/Revision/实体的手势草稿生成覆盖，并在取消、目标变化或失败时清除它。
+
+`GizmoMesh` 是非索引三角形列表，`GizmoVertex.position` 使用视口左上为原点的逻辑像素，
+逻辑尺寸与本次 `StaticEnvironment.logical_size` 相同；目标实际尺寸自然处理 DPR 和尺寸钳制。
+`color` 是线性预乘 RGBA，要求 `0 ≤ RGB ≤ alpha ≤ 1`。每份最多 49,152 顶点
+（16,384 三角形、1,179,648 字节），不完整三角形和非有限值明确拒绝。GPU 将手柄绘制在
+所有模型（含 Blend）之后，始终通过深度测试、不写深度，不产生场景实体或几何缓存条目。
+
+每 view 复用 Gizmo 顶点容量，每次编码按 encoder 顺序复制本帧数据；同 view 在一次提交中
+编码不同手柄不会相互覆盖。`release_targets` 同时释放这份容量。独立统计为
+`gizmo_draw_calls`、`gizmo_triangles`、`gizmo_bytes`（驻留容量）与 `gizmo_upload_bytes`；
+它们不混入模型 draw/实例统计。现有模型矩阵仍按每实例 64 字节在每次 encode 上传，
+不能把 CPU 只修改子树外推为 GPU 只上传该子树。旧 `encode` 和 `encode_with_environment`
+不绘制手柄，既有调用方保持原行为。
+
+真实像素回归 `editor_overlay_pixels_restore_resources_and_keep_encoder_order` 与
+`editor_transform_overrides_update_mirror_and_transparent_order` 位于
+[`static_scene_gpu.rs`](../tests/static_scene_gpu.rs)，覆盖失败原子性、恢复、资源复用、末尾覆盖、
+同视图顺序，以及镜像变换后的透明排序；测试源码同时提供 Native 和浏览器入口。

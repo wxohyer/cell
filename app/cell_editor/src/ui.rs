@@ -856,8 +856,11 @@ impl CellEditor {
     }
 
     fn refresh_scene_ui(&mut self) {
-        self.editor_documents
-            .sync(&mut self.declarative, &mut self.project_controller);
+        self.editor_documents.sync(
+            &mut self.declarative,
+            &mut self.project_controller,
+            self.preview_error.is_some(),
+        );
         if let Some(ids) = self.editor_documents.active_scene_ids() {
             self.scene_ui.set_canvas_ids(ids);
         }
@@ -917,6 +920,28 @@ impl CellEditor {
             matches!(self.inspector_owner, InspectorOwner::Editor),
             self.preview_error.as_deref(),
         );
+        self.editor_documents.validate_scene_gestures(
+            &self.declarative,
+            &self.project_controller,
+            self.preview_error.is_some(),
+        );
+        if let Some(draft) = self.editor_documents.scene_draft() {
+            self.scene_ui
+                .show_viewport_draft(&mut self.declarative, draft);
+        }
+        let hint = self.editor_documents.scene_gizmo_hint();
+        self.declarative.view_model_mut().insert(
+            "scene.transform-hint".into(),
+            UiValue::Text(
+                hint.clone()
+                    .unwrap_or_else(|| "松开提交 · Enter 确认 · Esc 取消".into()),
+            ),
+        );
+        if let Some(hint) = hint {
+            self.declarative
+                .view_model_mut()
+                .insert("scene.status".into(), UiValue::Text(hint));
+        }
         self.refresh_author_ui();
         if self
             .project_controller
@@ -1064,7 +1089,12 @@ impl CellEditor {
                 && position.y >= bounds.min.y
                 && position.y < bounds.max.y
         });
-        if !visible_target || keys.len() != 1 {
+        if !visible_target
+            || keys.len() != 1
+            || !self
+                .editor_documents
+                .canvas_point_available(&self.declarative, position)
+        {
             self.apply_project_outcome(crate::scene_ui::status(
                 "请将单个 Prefab 拖入当前可编辑的场景视口",
             ));
@@ -1161,6 +1191,24 @@ impl CellEditor {
             return;
         }
         let outcome = match command {
+            "scene-tool-move"
+            | "scene-tool-rotate"
+            | "scene-tool-scale"
+            | "scene-tool-universal" => {
+                use crate::scene_gizmo::Tool;
+                let (tool, hint) = match command {
+                    "scene-tool-rotate" => (Tool::Rotate, "旋转 · 局部坐标：拖动轴环，松开提交"),
+                    "scene-tool-scale" => {
+                        (Tool::Scale, "缩放 · 局部坐标：拖动轴端或中心方块，松开提交")
+                    }
+                    "scene-tool-universal" => {
+                        (Tool::Universal, "通用变换 · 箭头平移、轴环旋转、方块缩放")
+                    }
+                    _ => (Tool::Move, "平移 · 局部坐标：拖动箭头或平面方块，松开提交"),
+                };
+                self.editor_documents.set_scene_tool(tool);
+                crate::scene_ui::status(hint)
+            }
             "scene-tools-reset" => {
                 if let Some(id) = self
                     .editor_documents
@@ -1938,6 +1986,7 @@ impl EuiApplication for CellEditor {
     }
 
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
+        self.editor_documents.begin_scene_input();
         if input.pointer_pressed() && self.editor_area_visible() {
             if let Some((project, asset)) = input
                 .pointer_position()
@@ -1956,6 +2005,7 @@ impl EuiApplication for CellEditor {
         }
         if input.cancel_requested() || input.window_focused() == Some(false) {
             self.blueprint_palette.cancel();
+            self.editor_documents.cancel_scene_gestures();
             self.hierarchy_views
                 .cancel(self.declarative.runtime_mut().scene_mut());
         }
@@ -2043,6 +2093,11 @@ impl EuiApplication for CellEditor {
             .declarative
             .runtime_mut()
             .update_with_input(size, input);
+        self.editor_documents.validate_scene_gestures(
+            &self.declarative,
+            &self.project_controller,
+            self.preview_error.is_some(),
+        );
         self.author_views.merge_platform_frame(&mut frame);
         self.author_views
             .invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
@@ -2155,7 +2210,7 @@ impl EuiApplication for CellEditor {
 
             if self
                 .scene_ui
-                .position_action(action, &self.project_controller)
+                .transform_action(action, &self.project_controller)
             {
                 changed = true;
                 continue;
@@ -2190,9 +2245,23 @@ impl EuiApplication for CellEditor {
                 changed = true;
                 continue;
             }
+            if let Some(outcome) = self.editor_documents.scene_gesture_action(
+                &self.declarative,
+                &mut self.project_controller,
+                action,
+                self.preview_error.is_some(),
+            ) {
+                if outcome == ProjectControllerOutcome::default() {
+                    self.refresh_scene_ui();
+                } else {
+                    self.apply_project_outcome(outcome);
+                }
+                changed = true;
+                continue;
+            }
             if let Some(result) = self
                 .editor_documents
-                .camera_action(&self.declarative, action)
+                .camera_action(&mut self.declarative, action)
             {
                 match result {
                     Ok(true) => {
@@ -2314,7 +2383,7 @@ impl EuiApplication for CellEditor {
             }
         }
         changed |= self.process_hierarchy_actions();
-        if let Some(result) = self.scene_ui.finish_positions(&mut self.project_controller) {
+        if let Some(result) = self.scene_ui.finish_transform(&mut self.project_controller) {
             self.inspector_owner = InspectorOwner::Editor;
             self.apply_project_outcome(result);
             changed = true;

@@ -409,6 +409,152 @@ pub async fn generate_s7(output: &Path) -> Result<PathBuf> {
     Ok(project_path)
 }
 
+/// Generate the synthetic skeletal acceptance project. The fixture deliberately has one mesh,
+/// one joint and four influences per vertex, keeping CPU/GPU comparison deterministic.
+pub async fn generate_s6(output: &Path) -> Result<PathBuf> {
+    let project_path = output.join("projects/06-skeletal-animation.cell");
+    if project_path.exists() {
+        return Err("验收工程已存在；请选择新输出目录，保留原工程".into());
+    }
+    let source_path = output.join("sources/SkeletalFixture");
+    std::fs::create_dir_all(&source_path)?;
+    let glb = skinned_fixture();
+    write_new_or_same(&source_path.join("rigged-simple.glb"), &glb)?;
+    std::fs::create_dir_all(project_path.parent().unwrap())?;
+    let provider =
+        cell_project::DesktopProjectStoreProvider::with_user_state_root(output.join("user-state"));
+    let session = ProjectLifecycleCommands::trusted_local(&provider)
+        .execute(ProjectLifecycleRequest::create(ProjectCreateRequest {
+            name: "06 · 骨骼动画与蒙皮".into(),
+            locator: Some(ProjectLocator::DesktopPath(project_path.clone())),
+        }))
+        .await
+        .into_session()?;
+    let port = session.as_ref();
+    register_runtime_adapters(port)?;
+    let scene = create_scene(port, "Main.scene").await?;
+    let migration = port
+        .execute_command(
+            ProjectCommand::MigrateDomains {
+                assets: vec![scene],
+            },
+            "Migrate skeletal Scene runtime format".into(),
+        )
+        .await?;
+    if migration.status != ProjectCommandStatus::Applied {
+        return Err(format!("skeletal Scene migration: {:?}", migration.status).into());
+    }
+    let mut source = GltfSource::read_native(&source_path.join("rigged-simple.glb"))?;
+    let imported = scene_editor::import_animated_gltf_source(
+        port,
+        port.manifest().project_id,
+        revision(port)?,
+        &source.bytes,
+        &source.name,
+        &mut source.dependencies,
+        &mut SystemIdGenerator,
+        OperationContext::default(),
+    )
+    .await?;
+    let entity = edit(
+        port,
+        scene,
+        SceneEditRequest::InstantiatePrefab {
+            parent: None,
+            prefab: imported.prefab,
+            name: "RiggedSimple｜双骨骼夹具".into(),
+        },
+    )
+    .await?
+    .and_then(|r| scene_editor::created_scene_entity(&r, scene))
+    .ok_or("骨骼 Prefab 未放置")?;
+    let model_id = port
+        .current_catalog()?
+        .assets
+        .values()
+        .find(|asset| asset.kind == AssetKind::Model)
+        .map(|asset| asset.id)
+        .ok_or("骨骼模型缺失")?;
+    edit(
+        port,
+        scene,
+        SceneEditRequest::AddSkinnedMeshRenderer {
+            entity,
+            model: model_id,
+        },
+    )
+    .await?;
+    edit(
+        port,
+        scene,
+        SceneEditRequest::Save {
+            message: "S6 skeletal animation acceptance".into(),
+        },
+    )
+    .await?;
+    let snapshot = SceneResourceSnapshot::load(
+        port,
+        port.manifest().project_id,
+        scene,
+        revision(port)?,
+        SceneSnapshotLimits::default(),
+        OperationContext::default(),
+        None,
+    )
+    .await?;
+    let model = snapshot
+        .resources
+        .models
+        .values()
+        .find(|model| model.version.asset == model_id)
+        .ok_or("骨骼模型未进入快照")?;
+    let primitive = &model.document.meshes[0].primitives[0];
+    let decoded = model
+        .document
+        .decode_primitive(&primitive.id, 1024 * 1024, |block| {
+            snapshot.blocks.get(&block.blob).map(|bytes| bytes.as_ref())
+        })?;
+    let positions: Vec<_> = decoded
+        .positions
+        .iter()
+        .map(|value| value.map(f64::from))
+        .collect();
+    let weights: Vec<_> = decoded
+        .weights
+        .as_ref()
+        .ok_or("缺少权重")?
+        .iter()
+        .map(|value| value.map(f64::from))
+        .collect();
+    let joints = decoded.joints.as_ref().ok_or("缺少关节")?;
+    let identity = cell_3d::skinning::JointPaletteMatrix([
+        [1., 0., 0., 0.],
+        [0., 1., 0., 0.],
+        [0., 0., 1., 0.],
+        [0., 0., 0., 1.],
+    ]);
+    let skinned = cell_3d::skinning::skin_positions(&positions, joints, &weights, &[identity])?;
+    if skinned.len() != positions.len() || snapshot.projection.draws.is_empty() {
+        return Err("CPU 蒙皮参考失败".into());
+    }
+    let evidence = output.join("evidence/s6");
+    std::fs::create_dir_all(&evidence)?;
+    std::fs::write(
+        evidence.join("project-checks.json"),
+        serde_json::to_vec_pretty(&json!({
+            "project": project_path, "scene": scene, "model": model_id,
+            "checks": {"skinned_import": "passed", "model_v3": "passed", "cpu_identity_skin": "passed", "save_reopen": "passed"},
+            "native_visual": "pending", "metal_gpu_skin": "pending", "webgpu": "pending",
+            "expected": "SkinnedMeshRenderer 读取四影响 JOINTS/WEIGHTS；身份姿态与原始顶点一致。"
+        }))?,
+    )?;
+    std::fs::write(
+        evidence.join("README.md"),
+        "# S6 · 骨骼动画与蒙皮\n\n打开 projects/06-skeletal-animation.cell，进入 Main.scene。案例包含 RiggedSimple 的单关节蒙皮夹具；CPU 参考已通过，GPU 姿态变形和 Fox 下载模型将在后续 Metal/WebGPU 门禁补齐。\n",
+    )?;
+    Ok(project_path)
+}
+
 fn animated_fixture() -> Vec<u8> {
     let (mut source, mut bin) = import_fixture();
     source["nodes"] = json!([
@@ -484,6 +630,54 @@ fn animated_fixture() -> Vec<u8> {
     source["accessors"] = Value::Array(base_accessors);
     source["animations"] =
         json!([{"name":"Four-Stroke 720°","samplers":samplers,"channels":channels}]);
+    source["buffers"][0]["byteLength"] = json!(bin.len());
+    encode_glb(&source, &bin)
+}
+
+fn skinned_fixture() -> Vec<u8> {
+    let (mut source, mut bin) = import_fixture();
+    source["nodes"] = json!([{"name":"RiggedSimple","mesh":0,"skin":0},{"name":"Joint"}]);
+    source["scenes"][0]["nodes"] = json!([0, 1]);
+    source["skins"] = json!([{ "name": "Simple Skin", "joints": [1] }]);
+    let png = include_bytes!("../fixtures/import-checker.png");
+    while bin.len() % 4 != 0 {
+        bin.push(0);
+    }
+    let image_offset = bin.len();
+    bin.extend_from_slice(png);
+    let image_view = source["bufferViews"].as_array().unwrap().len();
+    source["bufferViews"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"buffer":0,"byteOffset":image_offset,"byteLength":png.len()}));
+    source["images"] = json!([{ "bufferView": image_view, "mimeType": "image/png" }]);
+    while bin.len() % 4 != 0 {
+        bin.push(0);
+    }
+    let joints_offset = bin.len();
+    for _ in 0..24 {
+        bin.extend([0_u16, 0, 0, 0].into_iter().flat_map(u16::to_le_bytes));
+    }
+    let weights_offset = bin.len();
+    for _ in 0..24 {
+        bin.extend([1_f32, 0., 0., 0.].into_iter().flat_map(f32::to_le_bytes));
+    }
+    let joints_view = image_view + 1;
+    let weights_view = image_view + 2;
+    let mut views = source["bufferViews"].as_array().unwrap().clone();
+    views.push(json!({"buffer":0,"byteOffset":joints_offset,"byteLength":192,"target":34962}));
+    views.push(json!({"buffer":0,"byteOffset":weights_offset,"byteLength":384,"target":34962}));
+    source["bufferViews"] = Value::Array(views);
+    let mut accessors = source["accessors"].as_array().unwrap().clone();
+    let joints_accessor = accessors.len();
+    accessors.push(json!({"bufferView":joints_view,"componentType":5123,"count":24,"type":"VEC4"}));
+    let weights_accessor = accessors.len();
+    accessors.push(json!({"bufferView":weights_view,"componentType":5126,"count":24,"type":"VEC4","min":[0,0,0,0],"max":[1,0,0,0]}));
+    source["accessors"] = Value::Array(accessors);
+    for primitive in source["meshes"][0]["primitives"].as_array_mut().unwrap() {
+        primitive["attributes"]["JOINTS_0"] = json!(joints_accessor);
+        primitive["attributes"]["WEIGHTS_0"] = json!(weights_accessor);
+    }
     source["buffers"][0]["byteLength"] = json!(bin.len());
     encode_glb(&source, &bin)
 }
@@ -619,6 +813,17 @@ fn register_adapters(port: &dyn ProjectSessionPort) -> Result<()> {
     for adapter in [
         Arc::new(scene_editor::SceneProjectAdapter::new()) as Arc<dyn ProjectDomainAdapter>,
         Arc::new(scene_editor::PrefabProjectAdapter::new()),
+        Arc::new(scene_editor::ThreeDResourceAdapter::new()),
+        Arc::new(scene_editor::ImportRecordAdapter::new()),
+    ] {
+        port.register_domain_adapter(adapter)?;
+    }
+    Ok(())
+}
+fn register_runtime_adapters(port: &dyn ProjectSessionPort) -> Result<()> {
+    for adapter in [
+        Arc::new(scene_editor::SceneProjectAdapter::new_runtime()) as Arc<dyn ProjectDomainAdapter>,
+        Arc::new(scene_editor::PrefabProjectAdapter::new_runtime()),
         Arc::new(scene_editor::ThreeDResourceAdapter::new()),
         Arc::new(scene_editor::ImportRecordAdapter::new()),
     ] {

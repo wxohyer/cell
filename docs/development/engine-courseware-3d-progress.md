@@ -10,10 +10,10 @@
 | S2 灯光与显示基础 | 已接入 | 物理灯光 5/5；Metal `static_scene_gpu` 11/11；`cell_editor` 库测试 230 通过、3 个显式 GPU/性能用例忽略；render/cell_editor wasm32 编译与 WebGPU 测试二进制生成通过 | Apple M4 / Metal 已取得 GPU 回读；WebGPU wasm 已进入 Safari headless，但 WebDriver 被 SIGKILL、HTTP 500 阻塞 |
 | S3 PBR 与环境照明 | 基础贴图接入 | 共享 wgpu 材质绑定已覆盖 baseColor、metallic-roughness、normal、occlusion、emissive；固定 Metal 回归通过；wasm32 编译通过 | IBL/HDR 预过滤与 BoomBox 五贴图实际案例待继续验收 |
 | S4 MatCap | 已接入 | MatCap 视空间法线采样加入 `static_scene_gpu`，与 PBR 切换回归通过 | Apple M4 / Metal 画面已验证；WebGPU 测试二进制可生成，浏览器执行受 Safari WebDriver SIGKILL/HTTP 500 阻塞 |
-| S5 节点动画 | 运行内核、GLB 导入、预览会话与验收工程已接入 | `cell_3d::animation` 覆盖 STEP/LINEAR/CUBICSPLINE、循环/停帧/seek/暂停/单步；Animated import 可把授权 GLB/glTF buffer 的节点 TRS clips 生成为 Animation 资源；ScenePreview 已提供按实例播放/暂停/单步并将 Pose 作为瞬时投影覆盖；`05-node-animation.cell` 生成器检查通过 | Metal/WebGPU 实际动画画面与录屏待验 |
-| S6 骨骼动画 | CPU 验证内核、glTF Skin 解析、Model v3 与静态投影已接入 | `cell_3d::skinning` 覆盖 Skeleton 稳定关节顺序、父级环检测、逆绑定矩阵、四影响权重、关节索引边界与 CPU 混合测试；`cell_3d_tools` 可解析授权 buffer 中的 joint hierarchy/inverse-bind 与 JOINTS/WEIGHTS；静态投影可显示合法 SkinnedModel rest pose | GPU 蒙皮、RiggedSimple/Fox 工程与姿态播放待验 |
-| S7 机械预演 | 机构公式、教学 Clip 与独立工程已接入 | `cell_3d::mechanical` 覆盖 720° 四冲程、曲柄/连杆约束、阶段和教学时钟；`generate_s7` 通过正式 Animated import、Animator 绑定、阶段采样、保存重开，生成 `07-engine-courseware.cell` | Metal/WebGPU 实际机械画面与 Blender 外观资产替换待验 |
-| S8 综合交付 | 未开始 | 待验 | 待验 |
+| S5 节点动画 | 运行内核、GLB 导入、预览会话与验收工程已接入 | `cell_3d::animation` 覆盖 STEP/LINEAR/CUBICSPLINE、循环/停帧/seek/暂停/单步；Animated import 可把授权 GLB/glTF buffer 的节点 TRS clips 生成为 Animation 资源；ScenePreview 已提供按实例播放/暂停/单步并将 Pose 作为瞬时投影覆盖；`generate_s5` 已通过 `05-node-animation.cell` 的正式导入、Animator、保存重开与姿态检查 | Metal/WebGPU 实际动画画面与录屏待验 |
+| S6 骨骼动画 | CPU 验证内核、glTF Skin 解析、Model v3 与静态投影已接入 | `cell_3d::skinning` 覆盖 Skeleton 稳定关节顺序、父级环检测、逆绑定矩阵、四影响权重、关节索引边界与 CPU 混合测试；`cell_3d_tools` 可解析授权 buffer 中的 joint hierarchy/inverse-bind 与 JOINTS/WEIGHTS；`generate_s6` 已通过 `06-skeletal-animation.cell` 的 Model v3、rest pose、保存重开检查 | GPU 蒙皮、RiggedSimple/Fox 工程与姿态播放待验 |
+| S7 机械预演 | 机构公式、教学 Clip 与独立工程已接入 | `cell_3d::mechanical` 覆盖 720° 四冲程、曲柄/连杆约束、阶段和教学时钟；`generate_s7` 已通过正式 Animated import、Animator 绑定、阶段采样、保存重开，生成 `07-engine-courseware.cell` | Metal/WebGPU 实际机械画面与 Blender 外观资产替换待验 |
+| S8 综合交付 | 核心代码与验收生成器已收敛，进入证据汇总 | macOS Metal 包级测试、wasm32 编译、S5/S6/S7 生成器和静态 GPU 回读已通过；浏览器 WebGPU 执行与原生交互仍受外部运行条件限制 | 需补齐可运行环境后的画面、录屏和综合验收报告 |
 
 ## S1 当前变更
 

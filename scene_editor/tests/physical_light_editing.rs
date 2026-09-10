@@ -14,9 +14,8 @@ use cell_project::{
     DesktopProjectSession, ProjectAccessMode, ProjectAuthorDocument, ProjectAuthorDocumentRequest,
     ProjectChange, ProjectCommand, ProjectCommandResult, ProjectCommandStatus, ProjectEntryRef,
     ProjectErrorCode, ProjectHistoryState, ProjectPreparedCommand, ProjectResourceBlobRequest,
-    ProjectRevision, ProjectSessionAdapterPort, ProjectSessionCommandPort,
-    ProjectSessionErrorCode as Code, ProjectSessionExternalPort, ProjectSessionPortError,
-    ProjectSessionQueryPort, ProjectWorkingCopy,
+    ProjectRevision, ProjectSessionCommandPort, ProjectSessionErrorCode as Code,
+    ProjectSessionPortError, ProjectSessionQueryPort, ProjectWorkingCopy,
 };
 use cell_semantics::{
     SemanticActionRequest, SemanticChange, SemanticName, SemanticRef, SemanticValue,

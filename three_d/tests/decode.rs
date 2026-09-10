@@ -142,6 +142,8 @@ fn model() -> (ModelAsset, BTreeMap<String, Vec<u8>>) {
                 colors: Some(colors),
                 indices,
                 material_slot: None,
+                joints: None,
+                weights: None,
                 bounds: Bounds {
                     min: [-2., -4., 0.],
                     max: [8., 8., 8.],

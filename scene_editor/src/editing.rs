@@ -48,6 +48,10 @@ pub enum SceneEditRequest {
         entity: SceneEntityId,
         clips: Vec<AssetId>,
     },
+    AddSkinnedMeshRenderer {
+        entity: SceneEntityId,
+        model: AssetId,
+    },
     SetLight {
         component: cell_3d::document::SceneComponentId,
         light: cell_3d::light::PunctualLight,
@@ -233,6 +237,27 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
                         SemanticValue::Text("animator".into()),
                     ),
                     (semantic_name("scene.clips"), SemanticValue::List(values)),
+                ]),
+            )
+        }
+        SceneEditRequest::AddSkinnedMeshRenderer { entity, model } => {
+            require_entity(&scene, entity)?;
+            (
+                entity_ref(target.scene, entity),
+                "scene.component_add",
+                BTreeMap::from([
+                    (
+                        semantic_name("scene.component_kind"),
+                        SemanticValue::Text("skinned_mesh_renderer".into()),
+                    ),
+                    (
+                        semantic_name("scene.model"),
+                        SemanticValue::Text(model.to_string()),
+                    ),
+                    (
+                        semantic_name("scene.materials"),
+                        SemanticValue::List(Vec::new()),
+                    ),
                 ]),
             )
         }

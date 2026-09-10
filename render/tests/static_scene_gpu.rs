@@ -145,6 +145,8 @@ fn triangle() -> (ModelAsset, Vec<u8>) {
                 colors: None,
                 indices,
                 material_slot: None,
+                joints: None,
+                weights: None,
                 bounds: Bounds {
                     min: [-1., -1., 0.],
                     max: [1., 1., 0.],
@@ -434,7 +436,7 @@ async fn shared_instances_transform_updates_and_floating_texture_revision_have_r
     let ctx = context().await;
     let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
     let mut fixture = Fixture::new(1000);
-    let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    let renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
     renderer
         .update(&fixture.projection, &fixture.source)
         .unwrap();

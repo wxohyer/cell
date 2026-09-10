@@ -93,6 +93,8 @@ fn model(blob: &StagedBlob) -> AssetDocument {
                 colors: None,
                 indices: stream(ElementFormat::U32, 60, 4),
                 material_slot: Some(local("surface")),
+                joints: None,
+                weights: None,
                 bounds: Bounds {
                     min: [0., 0., 0.],
                     max: [1., 1., 0.],

@@ -12,7 +12,7 @@
 | S4 MatCap | 已接入 | MatCap 视空间法线采样加入 `static_scene_gpu`，与 PBR 切换回归通过 | Apple M4 / Metal 画面已验证；WebGPU 测试二进制可生成，浏览器执行受 runner 版本阻塞 |
 | S5 节点动画 | 运行内核已接入 | `cell_3d::animation` 覆盖 STEP/LINEAR/CUBICSPLINE、循环/停帧/seek/暂停/单步，纯测试通过；glTF 导入和 Scene 播放 UI 待接入 | 待验 |
 | S6 骨骼动画 | CPU 验证内核已接入 | `cell_3d::skinning` 覆盖四影响权重、关节索引边界、权重归一和 CPU 混合测试；glTF Skin 资源与 GPU 蒙皮待接入 | 待验 |
-| S7 机械预演 | 未开始 | 待验 | 待验 |
+| S7 机械预演 | 机构公式基线已接入 | `cell_3d::mechanical` 覆盖 720° 四冲程、曲柄/连杆约束、阶段和教学时钟；Blender 导出、Scene 轨道和可视工程待接入 | 待验 |
 | S8 综合交付 | 未开始 | 待验 | 待验 |
 
 ## S1 当前变更

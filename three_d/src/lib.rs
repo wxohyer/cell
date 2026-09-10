@@ -2,6 +2,7 @@
 
 pub mod animation;
 pub mod document;
+pub mod mechanical;
 pub mod skinning;
 
 pub mod asset;

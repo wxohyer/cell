@@ -311,6 +311,8 @@ impl StaticSceneRenderer {
         let mut opaque: BTreeMap<BatchKey, Vec<Instance>> = BTreeMap::new();
         let mut transparent = Vec::new();
         let mut palettes = BTreeMap::<usize, &super::scene::SkinPalette>::new();
+        let mut palette_ids = BTreeMap::<PrimitiveKey, usize>::new();
+        palettes.insert(0, &self.identity_skin);
         for (draw, material_key, skin) in &self.draws {
             let material = &self.materials[material_key];
             let world = overlay
@@ -318,8 +320,14 @@ impl StaticSceneRenderer {
                 .unwrap_or(&draw.world);
             let matrix = Instance::new(*world, camera.origin)?;
             let mirror = world.determinant() < 0.;
-            let skin_id = Arc::as_ptr(skin) as usize;
-            palettes.entry(skin_id).or_insert(skin.as_ref());
+            let skin_id = if Arc::ptr_eq(skin, &self.identity_skin) {
+                0
+            } else {
+                let next = palette_ids.len() + 1;
+                let id = *palette_ids.entry(draw.geometry.clone()).or_insert(next);
+                palettes.entry(id).or_insert(skin.as_ref());
+                id
+            };
             let pipeline = pipeline_index(material.blend, material.double_sided, mirror);
             let key = BatchKey {
                 geometry: draw.geometry.clone(),

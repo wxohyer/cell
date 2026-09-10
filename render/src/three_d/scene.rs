@@ -106,7 +106,7 @@ pub struct StaticSceneRenderer {
     pub(super) pipelines: Vec<wgpu::RenderPipeline>,
     pub(super) environment: super::environment::EnvironmentRenderer,
     pub(super) gizmo_pipeline: wgpu::RenderPipeline,
-    identity_skin: Arc<SkinPalette>,
+    pub(super) identity_skin: Arc<SkinPalette>,
     white: Texture,
     pub(super) geometries: BTreeMap<PrimitiveKey, Arc<Geometry>>,
     pub(super) materials: BTreeMap<Option<ResourceVersion>, Arc<Material>>,

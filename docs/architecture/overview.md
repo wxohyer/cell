@@ -1,6 +1,6 @@
 # 系统架构概览
 
-> 更新日期：2026-09-07
+> 更新日期：2026-09-10
 > 本文描述当前已经落入 Cargo Workspace 与源码的系统结构；
 > 尚未完成的能力会明确标记为“部分实现”或“规划中”。精确依赖、API 和平台支持范围以
 > `Cargo.toml`、各 crate 源码及测试为最终事实来源。
@@ -14,20 +14,26 @@ Cell 是一个以 Rust 构建的图形化编程语言与编辑器工作区，目
 
 ## 架构原则
 
-Cell 当前遵循以下不变量：
+Cell 采用以下强制开发约束：
 
 1. **应用只做组合。** `app/*` 负责平台生命周期、依赖装配和产品工作流；正式 crate 不依赖
    `app/*`、`arena/*` 或 `examples/*`。
 2. **每类状态只有一个权威来源。** ProjectSession、领域文档、EUI retained state 和 GPU 资源
    分别拥有自己的状态；视图、Shape、语义快照和 Inspector 都是投影，不复制第二份业务真相。
-3. **项目修改经过统一事务入口。** Project Browser 与各领域编辑器不能直接扫描并修改磁盘，
-   所有持久修改都提交到同一个 `ProjectSession`，并经过权限、Revision、事务和项目级历史。
+3. **作品修改经过统一 Command 与事务入口。** 包括已确认但未保存的编辑；GUI、Agent、CLI
+   共享同一 ProjectSession 执行路径，统一权限、Revision、事务与项目历史。连续交互先更新临时 Draft，
+   确认时一次提交，不用每帧修改作者状态再合并 Undo 代替。
 4. **身份与路径分离。** 持久对象使用类型化 ID；路径和显示名用于组织与展示，重命名、移动和
    撤销不改变 `AssetId`、节点 ID、Widget ID 或 Entity ID。
 5. **核心逻辑保持平台无关。** Desktop、Web 和远程系统共享领域模型和高层端口；线程、文件系统、
    IndexedDB、OPFS、Web Locks、窗口和 HTTP 只存在于窄平台适配器中。
 6. **当前事实与目标演进分开。** 已实现能力写入权威架构文档；尚未完成的能力进入 Issue、里程碑、
    实施计划或明确标记的目标章节，不能被调用方当作现有 API。
+
+所有 Editor 另须遵守[输入、命令与作品权威强制契约](editor-interaction-command-contract.md)：
+人机输入由统一 Input 解释为设备无关意图；Project/Document 是唯一作品事实来源，Domain Adapter
+接入 Project Core，Storage Port 隔离平台。上述规则是开发约束；现有设备语义残留等缺口见
+[收敛记录](../development/editor-boundary-adoption.md)，不能视作已经全库验收。
 
 ## 当前编译期结构
 
@@ -177,6 +183,7 @@ EditorRegistry。切换 Blueprint、UI 或 Scene 编辑器不会重新打开项�
 ```mermaid
 flowchart LR
     User["用户输入"]
+    InputBoundary["统一 Input：设备适配与意图解释"]
     Agent["自动化 / Agent"]
     Browser["Project Browser\nSource Tree + Asset View"]
     Editors["Blueprint / UI / Scene Editors"]
@@ -191,8 +198,9 @@ flowchart LR
     Storage["cell_storage 后端"]
     Projection["Explorer / Catalog / Semantic Diff"]
 
-    User --> Browser
-    User --> Editors
+    User --> InputBoundary
+    InputBoundary --> Browser
+    InputBoundary --> Editors
     Agent --> App
     Browser -->|ProjectBrowserAction| App
     Editors -->|ProjectCommand / SemanticAction| App
@@ -241,7 +249,8 @@ Desktop、Web 和远程 Session 可以采用不同存储、租约和同步策略
 ### 命令、事务与历史
 
 Project Browser 的创建、重命名、移动、复制、删除、导入、撤销和重做，以及领域编辑器的结构化
-修改，都应形成 `ProjectCommand` 或受 ProjectSession 约束的 `SemanticAction`。Session 在提交前：
+修改，都必须形成 `ProjectCommand`；领域 `SemanticAction` 经正式项目命令路由执行，不能作为
+另一条作品写入入口。Interaction Draft 的 Update 不执行这条写入链，确认后才提交。Session 在提交前：
 
 1. 校验目标、名称、路径、依赖和命令参数；
 2. 校验调用 Principal 的能力和作用域；
@@ -336,15 +345,17 @@ Project Browser v2 当前已经提供：
 ## EUI、输入与渲染边界
 
 EUI 使用 retained state。Widget 拥有交互与表现状态，`UiScene` 负责焦点、命中、Overlay、事件路由、
-布局、脏标记和 Mesh 生成；应用消费与 Widget 解耦的 `UiAction`，不从绘制几何反推业务操作。
+布局、脏标记和 Mesh 生成。UiAction 若仍携带键鼠映射，只是输入适配内部协议；应用用例消费
+经过解释的设备无关意图，不从绘制几何反推业务操作。以下为需要收敛的职责数据流，存量缺口见上述记录。
 
 ```mermaid
 flowchart LR
     Platform["winit / Browser Events"]
     Input["input::UiInputFrame"]
     Runtime["eui::UiRuntime / UiScene"]
-    Actions["UiAction"]
-    App["应用命令与领域状态"]
+    Actions["UiAction / 窄输入适配"]
+    Intent["设备无关意图"]
+    App["应用用例 / 统一 Project Command"]
     Mesh["cell_graphics::UiMesh"]
     Render["render / UiMeshRenderer"]
     GPU["wgpu Device + Surface"]
@@ -352,7 +363,8 @@ flowchart LR
     Platform --> Input
     Input --> Runtime
     Runtime --> Actions
-    Actions --> App
+    Actions --> Intent
+    Intent --> App
     App --> Runtime
     Runtime --> Mesh
     Mesh --> Render
@@ -361,7 +373,7 @@ flowchart LR
 
 职责边界：
 
-- `input` 把平台输入归一化为帧快照，不拥有业务命令；
+- `input` 提供语义 Action 与有序 UI 输入；归一化设备事件只供输入路由/适配内部消费，不拥有作品命令；
 - `eui` 不拥有 ProjectSession、领域文档或平台窗口；
 - `eui_components` 只消费 ViewModel 和输出 Action，不直接依赖领域服务；
 - `cell_graphics` 拥有 CPU 二维绘制数据与共享 SVG 后端，不依赖 Widget、GPU 或项目事务；

@@ -11,6 +11,11 @@ Session State / Content 联合发布和恢复，以及可注入的 HTTP Remote G
 - 领域文档能力通过 `ProjectDomainAdapter` 注册；`ProjectResourceAdapter`/`ProjectOperation` 是更低层资源契约；
 - `db` 继续拥有 Catalog、Revision、Blob、Checkpoint 和可逆历史内核。
 
+所有 Editor / GUI / Agent / CLI 的作品修改遵守
+[Input、Command 与作品权威契约](../docs/architecture/editor-interaction-command-contract.md)。
+ProjectWorkingCopy 是已接受修改的项目权威，不是交互中的临时 Draft；领域接入通过同一
+ProjectDomainAdapter / Command 路径，不另建历史、保存器或作者 Revision。
+
 ## 多 Blob 导入
 
 [有界资源导入暂存](docs/import-staging.md)记录显式暂存、封存、取消、预算与保留根。

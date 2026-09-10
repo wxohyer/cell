@@ -12,6 +12,10 @@
 > [ADR-0017](../adr/0017-project-session-single-explorer.md)，具体执行见
 > [项目会话与 Explorer 实施计划](../development/project-session-explorer-implementation-plan.md)。
 
+所有作品改变（包含已确认但未保存的编辑）同时遵守
+[Editor 输入、Command 与作品权威契约](editor-interaction-command-contract.md)。历史计划中的示意类型
+不能替代当前 ProjectCommand / ProjectDomainAdapter 正式入口；存量对齐见[收敛记录](../development/editor-boundary-adoption.md)。
+
 ## 目标
 
 Cell 在 `arena/` 中分别试炼 Blueprint、UI 与 3D Scene 三个独立 Workbench，并由
@@ -180,16 +184,18 @@ flowchart TD
 
 ### 领域模块与适配器
 
-Blueprint、UI、Scene 各自拥有领域规则和可逆操作。应用组合根将它们注册为项目资源适配器：
+Blueprint、UI、Scene 各自提供领域规则，组合根通过 ProjectSessionAdapterPort 注册正式
+ProjectDomainAdapter；作品请求经同一个 ProjectSessionCommandPort 执行：
 
 ```text
-AssetKind + SemanticName
-        -> ProjectResourceAdapter
-        -> validate / apply / revert / enumerate_dependencies / encode
+ProjectCommand::ApplySemanticAction
+    -> ProjectDomainAdapter：schema / 校验 / 候选字节与正反 Diff / 编解码
+    -> ProjectSession：权限 / 基线 / Transaction / 发布 / History
 ```
 
-适配器不得直接提交 Catalog。它只在 `ProjectTransactionContext` 提供的工作副本中执行，最终由
-`ProjectSession` 一次性提交。
+ProjectResourceAdapter / ProjectOperation 是更低层资源执行契约，不是另一个前端写入入口。
+领域 Adapter 不直接保存文件、提交 Catalog / Head 或维护独立历史；修改候选与发布权威状态分离，
+最终由 ProjectSession 一次提交。
 
 ### `eui_components::ProjectBrowser`
 
@@ -293,7 +299,7 @@ Closed
 ### 领域编辑命令
 
 - `ApplySemanticAction`：把类型化 `SemanticActionRequest` 路由到对应 Provider；
-- `ApplyDomainChangeSet`：应用已由领域编辑器构造、可验证的可逆操作；
+- 领域候选变更由正式 Adapter 产生并由项目验证；不存在可供前端绕过该路径的 `ApplyDomainChangeSet` 命令；
 - `CommitWorkingCopy`：把工作副本建立为新的 Asset Revision。
 
 ### 会话命令
@@ -395,7 +401,7 @@ pub struct ProjectChangeSet {
 
 | 机制 | 触发者 | 生命周期 | 是否推进 ProjectRevision |
 | --- | --- | --- | --- |
-| Rollback | 事务失败、取消、Drop | 单次事务 | 否 |
+| Rollback | 发布前事务失败或取消；不包括已经 Applied 的迟到结果 | 单次事务 | 否 |
 | Undo/Redo | 用户或受权命令 | 当前项目会话 | 是 |
 | Recovery journal | 异常退出恢复 | 跨进程重启 | 恢复后统一决定 |
 | Asset Revision | 提交资源版本 | 永久 | 由提交事务推进 |
@@ -406,8 +412,8 @@ pub struct ProjectChangeSet {
 - 项目只维护一个 Undo/Redo 历史；
 - Explorer、Blueprint、UI、Scene 的 ChangeSet 进入同一时间序列；
 - 新操作发生在 Undo 之后时清空旧 Redo 分支；
-- 连续文字输入、节点拖动和 Transform 拖动使用 `merge_key` 合并；
-- 合并只允许相同目标、相同语义和相邻操作，不跨授权边界；
+- 连续文字/节点/Transform 交互定义明确的 Draft 完成边界，更新期间不改权威状态，确认时一次命令与事务；
+- `merge_key` 仅可压缩相同目标、相同语义且相邻的已确认离散命令，不跨授权/冲突边界，不代替 Draft；
 - Undo 重新执行权限检查，不能借历史绕过当前策略；
 - Undo/Redo 也通过事务、持久化和 Diff 流程，不直接改 UI；
 - 历史预算超限时压缩为 Checkpoint 或淘汰最旧操作，不克隆整个项目。

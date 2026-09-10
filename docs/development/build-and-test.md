@@ -35,6 +35,14 @@ git diff --check
 需要完整工作区和可用 Cargo。只检查少数文档的链接不能报告为全库文档检查通过。
 文档结构检查也不能验证“已实现”“已验收”等文字是否与源码和真实运行一致。
 
+## Editor 作品能力门禁
+
+新增或修改 Editor 输入/作品操作时，按[统一边界契约](../architecture/editor-interaction-command-contract.md)
+说明输入意图、Draft、Command、领域 Adapter 或 Project 处理器、Transaction 和权威结果的对应关系，并覆盖
+GUI 与无窗口执行等价、连续 Update 不改作品、取消/冲突、Applied 迟到和保存重开。
+当前[边界收敛里程碑](editor-boundary-adoption.md)明确存量缺口及未实现的检查器。
+依赖检查只核查 crate 边，不能证明 app 内部没有键鼠或存储旁路；这部分必须审查源码和运行契约。
+
 ## 聚焦检查
 
 只修改单个 crate 时，优先运行对应包测试：

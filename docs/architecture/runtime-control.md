@@ -3,6 +3,11 @@
 `cell_core::control` 为所有 Cell 产品提供统一的运行时变量、观测状态和注册命令。
 Cell Console 是其交互前端，不是控制语义的所有者。
 
+本层运行/暂停、观测与会话设置不等于作品编辑。凡改变 Document、资源或需随作品保存的设置，
+包括导出的项目设置快照，都必须委托统一 Project Command，不能由 GUI/Console 直接保存成为旁路。
+Control 请求日志与 Console 输入历史不是作品 Undo/Redo；详见
+[Editor 输入、Command 与作品权威契约](editor-interaction-command-contract.md)。
+
 ## 对象模型
 
 | 对象 | 示例 | 所有权 |

@@ -4,8 +4,8 @@
 > 不可变资源版本、内容去重、资源级回退和工程检查点，并建立在
 > `cell_storage::AsyncStorage` 之上；通用操作式撤销/重做内核以及旧 RON 工程只读导入器
 > 也已实现，资源访问门面已接入共享权限判定与审计。旧 `ProjectRepository` 尚未迁移到
-> 新资源目录和操作历史，恢复日志、派生资源和发布包也尚未实现；本文不得将这些目标
-> 能力作为现有 API 使用。
+> 新资源目录和操作历史。正式 cell_project 受管会话已实现事务发布与恢复日志；不能将旧入口
+> 的限制套用到它。通用派生产物管理和完整发布包仍属后续目标，本文不将目标能力当作现有 API。
 
 `db` 将演进为 Cell 的统一文档与资源管理内核，管理 Blueprint、3D 场景、模型、材质、
 贴图、字体、图片、课件和通用文件。它负责资源身份、存储、版本、事务、依赖、恢复和
@@ -16,8 +16,9 @@
 [统一权限系统](permission-system.md)。
 
 项目级会话、单一 Explorer、跨领域命令和统一撤销历史的已批准编排架构见
-[项目会话、单一 Explorer 与统一事务系统](project-session-explorer.md)。该目标位于 `db` 之上，
-不改变 `db` 不拥有 UI、活动编辑器和应用生命周期的边界。
+[项目会话、单一 Explorer 与统一事务系统](project-session-explorer.md)。该编排已由 cell_project
+在 db 之上实现，不改变 db 不拥有 UI、活动编辑器和应用生命周期的边界。作品修改同时遵守
+[Editor 输入、Command 与作品权威契约](editor-interaction-command-contract.md)。
 
 ## 需求范围
 
@@ -58,9 +59,10 @@ PPT 第一阶段按“原文件加预览产物”管理。只有确定需要在 
 领域模块提供资源编解码、分块、迁移和可逆操作适配器；应用组合根注册适配器并提供
 资源浏览器、编辑器和发布流程。
 
-目标 ProjectSession 不能直接放入 `db`：`db` 提供 Catalog、Revision、ChangeSet、Checkpoint
-和持久化原语；会话编排、单写者、多个领域 Provider、打开资源注册表和 Diff 订阅属于更高层。
-这项分层已经批准，但当前代码仍没有 `cell_project` crate。
+ProjectSession 由现有 cell_project 编排；db 提供 Catalog、Revision、ChangeSet、Checkpoint
+和持久化内核。领域通过 ProjectDomainAdapter 提供校验、候选与 Diff，项目统一发布和管理历史。
+编辑器持有授权投影和临时 Interaction Draft；已接受但未保存的 ProjectWorkingCopy 属于项目权威，
+不能被 Widget 状态、独立编辑器历史或另一个保存器取代。
 
 ## 核心数据模型
 
@@ -146,7 +148,8 @@ SQLite 是桌面目录实现候选，不是公共 API。底层字节读写、虚
 ### 撤销与重做
 
 - 记录领域可逆 `ChangeSet`，不克隆整个 `Project`；
-- 拖动、连续文字输入等操作可以按合并键聚合；
+- 拖动等连续交互只更新 Interaction Draft，在明确的确认边界形成一次 Command / Transaction；
+- 合并键仅可压缩相邻已确认离散命令的历史，不能以每帧写入再合并代替 Draft；
 - 跨资源修改使用一个事务边界；
 - 历史受内存预算限制，旧操作可压缩为检查点；
 - 撤销后产生新操作时，清除旧的重做分支；

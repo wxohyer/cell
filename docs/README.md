@@ -42,6 +42,7 @@
 - [现代三维渲染、材质与高斯泼溅（详细设计提案）](architecture/three-d-rendering-system.md)
 - [课件特效、气流、火焰与流体系统（详细设计提案）](architecture/three-d-effects-system.md)
 - [Cell Console 系统](architecture/console-system.md)
+- [Editor 输入、Command 与作品权威（强制契约）](architecture/editor-interaction-command-contract.md)
 - [核心数据流](architecture/data-flow.md)
 - [平台模型](architecture/platform-model.md)
 - [UI 分层与组合控件边界](architecture/ui-layering.md)
@@ -52,6 +53,7 @@
 
 - [构建与测试](development/build-and-test.md)
 - [验证矩阵与平台验收入口](development/validation-matrix.md)
+- [Editor 边界收敛记录与待办里程碑](development/editor-boundary-adoption.md)
 - [2026-09-07 项目结构与可靠性审查（问题与建议，非修复完成声明）](development/cell-project-review-2026-09-07.md)
 - [桌面与 Web](development/desktop-and-web.md)
 - [调试与现场证据](development/debugging.md)
@@ -99,5 +101,5 @@
 - [Cell Blueprint 独立画布应用](../app/cell_blueprint/README.md)
 
 阅读顺序建议：开发功能时先看系统概览，再进入目标模块 README；实现界面时同时
-查看 UI 产品规范和对应视觉稿。只有需要理解历史决策时才阅读 ADR。
+查看 UI 产品规范和对应视觉稿。Editor 输入与作品操作必须同时遵守[统一边界契约](architecture/editor-interaction-command-contract.md)。只有需要理解历史决策时才阅读 ADR。
 实施计划与审查记录需结合页首状态、提交和验证范围阅读，不能把建议或历史目标当作当前已验收 API。

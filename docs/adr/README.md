@@ -60,3 +60,5 @@ ADR 用于记录影响多个模块、难以从代码直接看出原因的长期�
 - [ADR-0027：三维领域、来源工具与课件特效边界](0027-three-d-domain-and-effects.md)
 
 - [ADR-0028：EUI 父级 Slot 与精确排列兼容边界](0028-eui-slot-layout.md)
+
+- [ADR-0029：统一 Editor Input、Command 与作品权威边界](0029-editor-input-command-authority.md)

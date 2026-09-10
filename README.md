@@ -79,6 +79,7 @@ cargo test --workspace --all-targets
 - [UI 产品规范](docs/product/ui/README.md)
 - [系统架构](docs/architecture/overview.md)
 - [模块边界](docs/architecture/module-boundaries.md)
+- [Editor 输入、Command 与作品权威（强制契约）](docs/architecture/editor-interaction-command-contract.md)
 - [依赖规则](docs/architecture/dependencies.md)
 - [图标资源与接入](icons/README.md)
 - [Cell 3D 资源与现代渲染设计（提案）](docs/architecture/three-d-asset-system.md)

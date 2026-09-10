@@ -1,5 +1,8 @@
 # 模块边界
 
+所有 Editor 的 Input、Command、Draft、Project/Document 和 Storage 边界以
+[强制契约](editor-interaction-command-contract.md)为准。以下模块职责不授予任何作品写入旁路。
+
 ## 正式模块
 
 | 模块 | 负责 | 不负责 |
@@ -73,14 +76,15 @@ MSAA 准备后按 UI 原顺序合成。旧 SVG 与 UiMesh 已从 math 迁入 gra
 ## 组合与实验
 
 - `app/*` 可以依赖正式模块，负责窗口、平台生命周期和模块装配。
-- 桌面 EUI 应用优先复用 `eui_winit`；应用输入接口只接收 `InputFrame`，不暴露
-  `WindowEvent`。
+- EUI 应用复用 `eui_winit` / Input Host；原始平台事件不穿过宿主接口。`InputFrame` 中归一化的
+  UI 子输入只供路由与窄输入适配使用，Editor 用例只接受设备无关意图；不以 app crate 为整体豁免。
 - `app/*` 和 `arena/*` 可以依赖 `eui_components`；`eui_components` 只通过 ViewModel
   接收展示数据，不依赖应用、Arena、领域服务或平台宿主。
 - `arena/*` 用于探索和回归验证；正式模块不得反向依赖它。
 - Cell Editor 与 Scene Workbench 在应用内组合 `SceneResourceSnapshot`、`render::three_d` 和通用
   `ImageViewport`：前者经同一 ProjectSession 加载授权快照，render 只消费规范数据，
-  控件只报告逻辑像素输入。GLB 对话框属于组合根；无外部依赖 GLB 的有界校验、独立导入身份、
+  控件报告的逻辑像素/手势仍需经窄输入适配解释为导航或编辑意图，不应直接作为上层用例协议。
+  GLB 对话框属于组合根的 Host Adapter；无外部依赖 GLB 的有界校验、独立导入身份、
   候选路径前缀和清理由 `scene_editor` 共享流程负责，不增设项目写入入口。
   正式 Cell Editor 通过同一 `ProjectTaskHost` 执行跨平台 Scene 读取与修改；完成事件绑定
   Project/Scene/请求代次，已发布修改即使随后切换 Scene 也必须消费其项目 Diff 和历史。
@@ -99,7 +103,8 @@ MSAA 准备后按 UI 原顺序合成。旧 SVG 与 UiMesh 已从 math 迁入 gra
 
 ```mermaid
 flowchart LR
-    UI["UI 交互"] --> Editor["Editor graph"]
+    UI["Input 语义意图"] --> Command["统一 Project Command"]
+    Command --> Editor["Project 托管的可视图 Document"]
     Editor --> Compiler["compile_runtime_graph"]
     Compiler --> Runtime["Blueprint runtime graph"]
     Editor --> Shape["Shape 只读表现"]
@@ -107,7 +112,8 @@ flowchart LR
     Result --> UI
 ```
 
-- `editor` 是可视图状态的权威来源。
+- `editor` 提供可视图模型、校验与编译；Project 托管的 Document 是作品权威。Editor 可以拥有
+  选择、画布导航与 Interaction Draft，但不能另存作者正文、历史或作品 Revision。
 - Shape 根据状态绘制，不保存另一份业务真相。
 - Runtime 只执行编译后的图，不直接读取 UI 控件状态。
 - 平台事件循环负责推进输入、时间和重绘，但不拥有领域语义。

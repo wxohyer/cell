@@ -6,6 +6,7 @@
 - Cargo manifest、源码和本次验证是当前事实；架构文档给出边界和决策理由。
 - 遇到文档与代码冲突，记录具体位置与影响；不要按旧 API 新建一套平行实现。
 - 历史计划只用于追溯，除非本次任务明确要求继续该计划。
+- 涉及 Editor 输入、作品编辑或项目接入时，必须阅读并遵守[输入、命令与作品权威契约](docs/architecture/editor-interaction-command-contract.md)。
 
 ## 推进与范围
 - 按用户已授权范围完成工作；常规可逆步骤自主推进，不为例行操作反复确认。
@@ -28,8 +29,12 @@
 - 具体依赖政策由架构文档及可执行检查器共同维护，不为形式统一增加依赖。
 
 ## 状态与输入契约
-- 每类状态有一个权威来源；派生视图不得成为第二个写入入口。
-- 持久修改经 ProjectSession 的权限、Revision、事务和恢复边界。
+- 所有人机输入经过统一 Input 逻辑边界；Editor 用例只接受设备无关意图，不读取平台事件、键鼠状态或以归一化事件冒充语义。
+- 所有作品修改（包括已确认但未保存的修改）统一通过 Project Command；GUI、Agent、CLI 共享能力与执行路径，不设 GUI 独占写入。
+- 连续交互只更新临时 Draft，确认后一次 Command / Transaction；取消不改作品历史，不用每帧提交再 merge_key 合并代替 Draft。
+- Project/Document 是唯一作品事实来源；Editor 不另建作品正文、持久化、Undo/Redo 或 Revision。视图 generation、偏好与缓存不得变成作者权威。
+- Domain Adapter 接入统一 Project Core；Editor 经 ProjectStoreProvider / ProjectSessionPort，底层经 Storage Port 隔离 Native/Web，不按具体存储实现分叉作品规则。
+- 持久发布、未保存作者状态、权限、Revision、事务和恢复均由 ProjectSession 统一管理；迟到的 Applied 仍须消费，未知写结果不得盲目重试。
 - 提交前与重开时校验相同不变量；失败不能丢失之前已确认成功的修改。
 - SemanticRef 校验完整身份；持久 ID 不能被新对象误复用。
 - 语义 Diff 应完整描述实际持久修改；查询分页不能截断权威比较。
@@ -42,6 +47,7 @@
 - 共享第三方版本集中在 workspace.dependencies，子包继承并只补必要 feature。
 - 按改动风险运行相关测试；新增跨 crate 边同时更新理由和边界检查。
 - 文档：check_docs + diff --check；Rust：fmt + 受影响包测试。
+- 作品能力需验证 GUI 与无窗口 Command 等价、Draft 更新不改权威、确认一次事务、取消/冲突与保存重开；依赖检查通过不等于输入或写入边界已合规。
 - 跨 crate：测试受影响调用方，按风险运行 workspace/all-targets 门禁。
 - 共享/Web 改动增加 wasm 检查；GUI/交互验收运行实际应用，编译不能代替。
 - 修复缺陷保留有意义的回归，尤其保存/重开、故障恢复、身份、Diff 和平台一致性。

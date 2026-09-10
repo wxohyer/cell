@@ -6,6 +6,10 @@
 它解决的是“哪个底层输入驱动哪个 Action、当前 Action 的值和边缘是什么”，不负责
 角色控制、按键设置界面或复杂手势识别。
 
+统一 Input 是职责边界，不是让 input crate 包含全部编辑器交互。EUI 路由与窄编辑器输入适配
+承接通用命中/捕获和复杂手势解释，再向上层提供设备无关意图；归一化键鼠事件不是该意图接口。
+输入适配不执行作品事务。完整合同见[Editor 输入、命令与作品权威](../../docs/architecture/editor-interaction-command-contract.md)。
+
 设计只借鉴 UE Enhanced Input 的四类概念：
 
 | UE 概念 | 本项目中的落点 |

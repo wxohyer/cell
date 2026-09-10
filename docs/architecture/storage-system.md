@@ -61,6 +61,12 @@ IndexedDB 权威 stamp 与 OPFS stamp 一致时从 OPFS 做真实范围读取；
 
 ## 与其它模块的关系
 
+作品 I/O 必须遵守[Editor 权威契约](editor-interaction-command-contract.md)。编辑器经
+ProjectStoreProvider / ProjectSessionPort 调用；Project/db 再使用 Storage / AsyncStorage。
+Host 可读取用户选择的外部导入源并提供有界 bytes / source handle，但不能因此直接改项目文件。
+个人偏好和可重建缓存走各自端口，禁止藏入作者正文、独立 Undo 或另一套恢复权威。
+
+
 - `cell_core` 不依赖 `cell_storage`；
 - 用户设置持久化由应用适配器写入 `user://`；
 - 项目设置、权限策略和资源内容由 `db` 写入 `project://`；

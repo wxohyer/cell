@@ -9,7 +9,9 @@ cursor、IME、字体/图片 atlas 同步与网格提交。
 
 应用实现 `EuiApplication`，通过语义输入快照和 EUI `UiFrame` 驱动界面。原始
 `winit::WindowEvent` 不会穿过应用接口；应用专属快捷键和手势通过 `InputConfig`
-声明并从 `InputFrame` 查询。
+声明并从 `InputFrame` 查询。其 UI 子快照仍含归一化设备事件，只能供 Input / EUI 路由及窄
+输入适配内部消费；Editor 用例只接收解释后的设备无关意图，不能将整个 app 视为宿主豁免。
+参见[统一 Editor 边界契约](../docs/architecture/editor-interaction-command-contract.md)。
 
 `EuiApplication::frame_policy` 提供三种前台绘制策略：`Dirty`、`Fixed { fps }` 和 `Max`。
 Dirty 模式在输入、Widget 失效或动画期间继续绘制，树恢复干净后进入事件等待；固定帧率

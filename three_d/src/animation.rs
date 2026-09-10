@@ -1,0 +1,385 @@
+//! Platform-independent node animation clips and per-instance playback.
+//!
+//! The clip data is deliberately independent of glTF, the editor and the renderer. Importers
+//! convert source accessors into these validated channels; a scene instance owns only a playback
+//! cursor and a sampled pose, so playing or seeking never changes Project author state.
+
+use crate::{asset::LocalId, document::SceneTransform};
+use serde::{Deserialize, Serialize};
+
+pub const MAX_CLIP_TRACKS: usize = 16_384;
+pub const MAX_KEYS_PER_CHANNEL: usize = 65_536;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum Interpolation {
+    Step,
+    Linear,
+    CubicSpline,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoopMode {
+    Once,
+    Loop,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AnimationChannel {
+    pub interpolation: Interpolation,
+    pub components: u8,
+    pub times: Vec<f64>,
+    /// Values are flattened by key (`components` values per key). Cubic channels use the
+    /// glTF order: in-tangent, value, out-tangent for each key.
+    pub values: Vec<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_tangents: Option<Vec<f64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub out_tangents: Option<Vec<f64>>,
+}
+
+impl AnimationChannel {
+    pub fn validate(&self) -> Result<(), AnimationError> {
+        let components = usize::from(self.components);
+        if !(1..=4).contains(&components)
+            || self.times.is_empty()
+            || self.times.len() > MAX_KEYS_PER_CHANNEL
+            || self.times.iter().any(|v| !v.is_finite() || *v < 0.)
+            || self.times.windows(2).any(|w| w[0] >= w[1])
+        {
+            return Err(AnimationError::InvalidChannel);
+        }
+        let expected = self.times.len() * components;
+        match self.interpolation {
+            Interpolation::CubicSpline => {
+                if self.values.len() != expected
+                    || self
+                        .in_tangents
+                        .as_ref()
+                        .is_none_or(|v| v.len() != expected)
+                    || self
+                        .out_tangents
+                        .as_ref()
+                        .is_none_or(|v| v.len() != expected)
+                {
+                    return Err(AnimationError::InvalidChannel);
+                }
+            }
+            Interpolation::Step | Interpolation::Linear => {
+                if self.values.len() != expected
+                    || self.in_tangents.is_some()
+                    || self.out_tangents.is_some()
+                {
+                    return Err(AnimationError::InvalidChannel);
+                }
+            }
+        }
+        if self
+            .values
+            .iter()
+            .chain(self.in_tangents.iter().flatten())
+            .chain(self.out_tangents.iter().flatten())
+            .any(|v| !v.is_finite())
+        {
+            return Err(AnimationError::NonFinite);
+        }
+        Ok(())
+    }
+
+    pub fn sample(&self, time: f64) -> Result<Vec<f64>, AnimationError> {
+        self.validate()?;
+        let components = usize::from(self.components);
+        let end = *self.times.last().unwrap();
+        if time <= self.times[0] {
+            return Ok(self.values[..components].to_vec());
+        }
+        if time >= end {
+            let start = (self.times.len() - 1) * components;
+            return Ok(self.values[start..start + components].to_vec());
+        }
+        let right = self.times.partition_point(|key| *key <= time);
+        let left = right - 1;
+        let t0 = self.times[left];
+        let t1 = self.times[right];
+        let u = (time - t0) / (t1 - t0);
+        let offset = left * components;
+        let next = right * components;
+        match self.interpolation {
+            Interpolation::Step => Ok(self.values[offset..offset + components].to_vec()),
+            Interpolation::Linear => Ok((0..components)
+                .map(|i| self.values[offset + i] * (1. - u) + self.values[next + i] * u)
+                .collect()),
+            Interpolation::CubicSpline => {
+                let in_tangents = self.in_tangents.as_ref().unwrap();
+                let out_tangents = self.out_tangents.as_ref().unwrap();
+                let dt = t1 - t0;
+                let u2 = u * u;
+                let u3 = u2 * u;
+                let h00 = 2. * u3 - 3. * u2 + 1.;
+                let h10 = u3 - 2. * u2 + u;
+                let h01 = -2. * u3 + 3. * u2;
+                let h11 = u3 - u2;
+                Ok((0..components)
+                    .map(|i| {
+                        h00 * self.values[offset + i]
+                            + h10 * dt * out_tangents[offset + i]
+                            + h01 * self.values[next + i]
+                            + h11 * dt * in_tangents[next + i]
+                    })
+                    .collect())
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NodeAnimationTrack {
+    pub node: LocalId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translation: Option<AnimationChannel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation: Option<AnimationChannel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<AnimationChannel>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AnimationClip {
+    pub name: String,
+    pub duration: f64,
+    pub tracks: Vec<NodeAnimationTrack>,
+}
+
+impl AnimationClip {
+    pub fn validate(&self) -> Result<(), AnimationError> {
+        if self.name.trim().is_empty()
+            || self.name.len() > 256
+            || self.name.chars().any(char::is_control)
+            || !self.duration.is_finite()
+            || self.duration < 0.
+            || self.tracks.len() > MAX_CLIP_TRACKS
+        {
+            return Err(AnimationError::InvalidClip);
+        }
+        let mut nodes = std::collections::BTreeSet::new();
+        for track in &self.tracks {
+            if !nodes.insert(&track.node)
+                || track.translation.is_none() && track.rotation.is_none() && track.scale.is_none()
+            {
+                return Err(AnimationError::InvalidClip);
+            }
+            for channel in [&track.translation, &track.rotation, &track.scale]
+                .into_iter()
+                .flatten()
+            {
+                channel.validate()?;
+                if channel.times.last().copied().unwrap_or(0.) > self.duration + f64::EPSILON {
+                    return Err(AnimationError::InvalidClip);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn sample(
+        &self,
+        time: f64,
+        rest: impl Fn(&LocalId) -> SceneTransform,
+    ) -> Result<Vec<SampledNode>, AnimationError> {
+        self.validate()?;
+        if !time.is_finite() || time < 0. {
+            return Err(AnimationError::InvalidTime);
+        }
+        self.tracks
+            .iter()
+            .map(|track| {
+                let mut transform = rest(&track.node);
+                if let Some(channel) = &track.translation {
+                    let value = channel.sample(time)?;
+                    transform.translation.copy_from_slice(&value[..3]);
+                }
+                if let Some(channel) = &track.rotation {
+                    let value = channel.sample(time)?;
+                    transform.rotation.copy_from_slice(&value[..4]);
+                    let length = transform.rotation.iter().map(|v| v * v).sum::<f64>().sqrt();
+                    if !length.is_finite() || length < 1e-12 {
+                        return Err(AnimationError::InvalidRotation);
+                    }
+                    for value in &mut transform.rotation {
+                        *value /= length;
+                    }
+                }
+                if let Some(channel) = &track.scale {
+                    let value = channel.sample(time)?;
+                    transform.scale.copy_from_slice(&value[..3]);
+                }
+                Ok(SampledNode {
+                    node: track.node.clone(),
+                    transform,
+                })
+            })
+            .collect()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SampledNode {
+    pub node: LocalId,
+    pub transform: SceneTransform,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum AnimationError {
+    #[error("invalid animation channel")]
+    InvalidChannel,
+    #[error("animation contains a non-finite value")]
+    NonFinite,
+    #[error("invalid animation clip")]
+    InvalidClip,
+    #[error("invalid animation time")]
+    InvalidTime,
+    #[error("invalid animated rotation")]
+    InvalidRotation,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlaybackSession {
+    pub time: f64,
+    pub speed: f64,
+    pub loop_mode: LoopMode,
+    pub playing: bool,
+}
+
+impl Default for PlaybackSession {
+    fn default() -> Self {
+        Self {
+            time: 0.,
+            speed: 1.,
+            loop_mode: LoopMode::Loop,
+            playing: false,
+        }
+    }
+}
+
+impl PlaybackSession {
+    pub fn play(&mut self) {
+        self.playing = true;
+    }
+    pub fn pause(&mut self) {
+        self.playing = false;
+    }
+    pub fn seek(&mut self, clip: &AnimationClip, time: f64) -> Result<(), AnimationError> {
+        clip.validate()?;
+        if !time.is_finite() || time < 0. {
+            return Err(AnimationError::InvalidTime);
+        }
+        self.time = match self.loop_mode {
+            LoopMode::Once => time.min(clip.duration),
+            LoopMode::Loop if clip.duration > 0. => time % clip.duration,
+            LoopMode::Loop => 0.,
+        };
+        Ok(())
+    }
+    pub fn step(&mut self, clip: &AnimationClip, seconds: f64) -> Result<(), AnimationError> {
+        self.advance(clip, seconds)
+    }
+    pub fn update(&mut self, clip: &AnimationClip, dt: f64) -> Result<(), AnimationError> {
+        if !dt.is_finite() || dt < 0. {
+            return Err(AnimationError::InvalidTime);
+        }
+        if self.playing {
+            self.advance(clip, dt * self.speed)?;
+        }
+        Ok(())
+    }
+    fn advance(&mut self, clip: &AnimationClip, delta: f64) -> Result<(), AnimationError> {
+        clip.validate()?;
+        if !delta.is_finite() || delta < 0. || !self.speed.is_finite() || self.speed < 0. {
+            return Err(AnimationError::InvalidTime);
+        }
+        let next = self.time + delta;
+        self.time = match self.loop_mode {
+            LoopMode::Once => next.min(clip.duration),
+            LoopMode::Loop if clip.duration > 0. => next % clip.duration,
+            LoopMode::Loop => 0.,
+        };
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn node() -> LocalId {
+        LocalId::new("piston").unwrap()
+    }
+    fn rest(_: &LocalId) -> SceneTransform {
+        SceneTransform::default()
+    }
+    fn channel(interpolation: Interpolation) -> AnimationChannel {
+        AnimationChannel {
+            interpolation,
+            components: 3,
+            times: vec![0., 1.],
+            values: vec![0., 0., 0., 10., 20., 30.],
+            in_tangents: None,
+            out_tangents: None,
+        }
+    }
+    fn clip(channel: AnimationChannel) -> AnimationClip {
+        AnimationClip {
+            name: "cycle".into(),
+            duration: 1.,
+            tracks: vec![NodeAnimationTrack {
+                node: node(),
+                translation: Some(channel),
+                rotation: None,
+                scale: None,
+            }],
+        }
+    }
+
+    #[test]
+    fn step_linear_and_cubic_channels_sample_at_shared_clip_time() {
+        assert_eq!(
+            channel(Interpolation::Step).sample(0.5).unwrap(),
+            vec![0., 0., 0.]
+        );
+        assert_eq!(
+            channel(Interpolation::Linear).sample(0.5).unwrap(),
+            vec![5., 10., 15.]
+        );
+        let cubic = AnimationChannel {
+            interpolation: Interpolation::CubicSpline,
+            components: 3,
+            times: vec![0., 1.],
+            values: vec![0., 0., 0., 10., 20., 30.],
+            in_tangents: Some(vec![0.; 6]),
+            out_tangents: Some(vec![0.; 6]),
+        };
+        assert_eq!(cubic.sample(0.5).unwrap(), vec![5., 10., 15.]);
+    }
+
+    #[test]
+    fn playback_loop_once_seek_pause_and_step_are_instance_local() {
+        let clip = clip(channel(Interpolation::Linear));
+        let mut a = PlaybackSession::default();
+        let mut b = PlaybackSession::default();
+        a.play();
+        b.play();
+        b.loop_mode = LoopMode::Once;
+        a.update(&clip, 1.25).unwrap();
+        b.update(&clip, 1.25).unwrap();
+        assert_eq!(a.time, 0.25);
+        assert_eq!(b.time, 1.);
+        a.pause();
+        a.step(&clip, 0.25).unwrap();
+        assert_eq!(a.time, 0.5);
+        let pose = clip.sample(a.time, rest).unwrap();
+        assert_eq!(pose[0].transform.translation, [5., 10., 15.]);
+    }
+}

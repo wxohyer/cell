@@ -361,7 +361,7 @@ def make_manifest(sources, prepared_at, receipts):
     })
     return {
         "schema": "cell.three-d-acceptance-assets.v1", "prepared_at_utc": prepared_at,
-        "target_validation_platform": "macOS + Metal only",
+        "target_validation_platform": "macOS + Metal + WebGPU/wasm32",
         "khronos_repository": "https://github.com/KhronosGroup/glTF-Sample-Assets",
         "khronos_commit": KHRONOS_COMMIT,
         "download_receipts_path": "sources/download-lock.json",
@@ -378,7 +378,7 @@ def source_readme():
     lines = [
         "# 内燃机课件验收：原始测试资源", "",
         "本目录由 `scripts/three_d_acceptance_assets.py` 准备，属于验收来源缓存。",
-        "目标平台只有 macOS + Metal。这里没有创建 Cell 项目，也不代表 Cell 已导入或渲染通过。", "",
+        "目标平台为 macOS + Metal 与 WebGPU/wasm32。这里没有创建 Cell 项目，也不代表 Cell 已导入或渲染通过。", "",
         f"Khronos 来源固定到 `{KHRONOS_COMMIT}`；所有 GLB/HDR 保持上游原字节。",
         "完整 URL、SHA256、字节数、准备日期和实际 GLB 结构见 `../asset-manifest.json`。",
         "逐文件下载日期见 `download-lock.json`；预先存在且没有下载凭据的同哈希文件日期记为 null。",

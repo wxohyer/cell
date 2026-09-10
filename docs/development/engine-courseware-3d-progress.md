@@ -43,7 +43,8 @@ cargo run --locked -p cell_editor --features three-d-acceptance --bin cell_3d_ac
 - `evidence/s1/`：项目检查、包级测试日志与后续原生运行证据。
 
 Khronos 来源固定 `90d7ede14c7e280af263824604b427a1ca02cb66`，下载脚本锁定每个文件 SHA256/字节数。
-来源准备通过有界下载、缓存复用、离线校验与异常保留回归；这些检查不等于 Khronos Validator 或 Cell 渲染验收。
+来源准备通过有界下载、缓存复用、离线校验与异常保留回归；本次网络下载尝试因读取超时停止，
+没有把不完整文件写入可用清单，也不等于 Khronos Validator 或 Cell 渲染验收。
 
 ## S1 运行证据
 

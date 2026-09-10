@@ -79,10 +79,11 @@ struct Intent {
 }
 impl Intent {
     fn validate_schema(&self) -> Result<(), ProjectCommitError> {
-        if !matches!(self.schema, 1..=3)
+        if !matches!(self.schema, 1..=4)
             || (self.schema == 1 && !self.relation_objects.is_empty())
             || (self.schema < 3 && (self.target_epoch.is_some() || self.head.schema_version > 4))
             || (self.schema == 3 && (self.target_epoch != Some(5) || self.head.schema_version > 5))
+            || (self.schema == 4 && (self.target_epoch != Some(6) || self.head.schema_version > 6))
         {
             return Err(conflict("unsupported domain migration intent"));
         }
@@ -237,6 +238,9 @@ pub(crate) async fn prepare<S: AsyncStorage>(
     let ids = NamespacedIdGenerator::new(*id.as_raw());
     let mut after = state.clone();
     let mut target_epoch = head.schema_version.max(3);
+    for adapter in adapters {
+        target_epoch = target_epoch.max(adapter.minimum_project_epoch());
+    }
     let checkpoint = ids.derive("domain-migration/checkpoint");
     after.catalog.checkpoints.insert(
         checkpoint,
@@ -408,6 +412,41 @@ pub(crate) async fn prepare<S: AsyncStorage>(
                     target_epoch = target_epoch.max(adapter.minimum_document_epoch(&copy.bytes)?);
                 }
             }
+        } else if baseline_hash.is_none() && record.current_revision.is_none() {
+            // Newly created domain assets have no persisted image yet: the normal read path
+            // materializes the adapter's initial document on demand. An explicit runtime
+            // migration must retain that same document at the migrated schema, otherwise the
+            // project epoch and the first subsequent edit would disagree. It remains dirty
+            // until the author explicitly saves it, because no Content baseline existed.
+            let initial = adapter.create_document(asset)?;
+            if let Some(migration) = adapter.migrate_document(asset, &initial)? {
+                target_epoch = target_epoch.max(adapter.minimum_document_epoch(&migration.bytes)?);
+                let before = BlobId::for_bytes(&initial);
+                let hash = BlobId::for_bytes(&migration.bytes);
+                backups.insert(before, initial);
+                backups.insert(hash, migration.bytes.clone());
+                entries.push(DomainMigrationEntry {
+                    asset,
+                    retired,
+                    image: "initial".into(),
+                    from_schema: migration.from_schema,
+                    to_schema: migration.to_schema,
+                    before,
+                    after: hash,
+                    identity_map: migration.identity_map,
+                });
+                size = size.saturating_add(migration.bytes.len());
+                set_working_copy(
+                    &mut after,
+                    asset,
+                    ProjectWorkingCopy {
+                        domain: adapter.domain().to_string(),
+                        revision: 0,
+                        bytes: migration.bytes,
+                        dirty: true,
+                    },
+                );
+            }
         }
         if size > LIMIT {
             return Err(invalid(
@@ -436,7 +475,7 @@ pub(crate) async fn prepare<S: AsyncStorage>(
     )
     .await?;
     target_epoch = target_epoch.max(relations.minimum_epoch);
-    if !(3..=5).contains(&target_epoch) {
+    if !(3..=6).contains(&target_epoch) {
         return Err(invalid("unsupported migration target epoch"));
     }
     verify_existing_relations(storage, state, &relations.objects).await?;
@@ -549,7 +588,9 @@ pub(crate) async fn install<S: AsyncStorage>(
     let intent = Intent {
         // Older recovery code ignores unknown fields. A distinct intent schema is
         // necessary before publishing a barrier, not only in the final Head format.
-        schema: if plan.target_epoch >= 5 {
+        schema: if plan.target_epoch >= 6 {
+            4
+        } else if plan.target_epoch >= 5 {
             3
         } else if plan.relation_objects.is_empty() {
             1

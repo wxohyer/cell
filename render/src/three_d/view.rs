@@ -1,3 +1,4 @@
+use super::lighting::{CAMERA_BYTES, Instance, camera_uniform};
 use super::scene::Vertex;
 use super::*;
 use cell_3d::projection::PrimitiveKey;
@@ -30,6 +31,7 @@ impl StaticCamera {
 pub struct StaticViewLimits {
     pub max_instance_bytes: u64,
     pub max_depth_bytes: u64,
+    pub max_hdr_bytes: u64,
     pub max_dimension: u32,
 }
 impl Default for StaticViewLimits {
@@ -37,6 +39,7 @@ impl Default for StaticViewLimits {
         Self {
             max_instance_bytes: 16 * 1024 * 1024,
             max_depth_bytes: 128 * 1024 * 1024,
+            max_hdr_bytes: 256 * 1024 * 1024,
             max_dimension: 8192,
         }
     }
@@ -57,6 +60,8 @@ pub struct StaticViewStats {
     pub gizmo_triangles: u64,
     pub gizmo_bytes: u64,
     pub gizmo_upload_bytes: u64,
+    pub hdr_bytes: u64,
+    pub display_draw_calls: usize,
 }
 
 pub struct StaticSceneView {
@@ -71,6 +76,13 @@ pub struct StaticSceneView {
     gizmo_vertices: Option<wgpu::Buffer>,
     gizmo_capacity: u64,
     depth: Option<(wgpu::Texture, wgpu::TextureView, (u32, u32))>,
+    hdr: Option<(
+        wgpu::Texture,
+        wgpu::TextureView,
+        wgpu::BindGroup,
+        (u32, u32),
+    )>,
+    shading: ShadingSettings,
     stats: StaticViewStats,
 }
 impl StaticSceneView {
@@ -78,7 +90,7 @@ impl StaticSceneView {
         let device = Arc::clone(&renderer.device);
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("render.three_d.view.camera"),
-            size: 64,
+            size: CAMERA_BYTES,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -116,11 +128,23 @@ impl StaticSceneView {
             gizmo_vertices: None,
             gizmo_capacity: 0,
             depth: None,
+            hdr: None,
+            shading: ShadingSettings::default(),
             stats: StaticViewStats::default(),
         }
     }
     pub fn stats(&self) -> StaticViewStats {
         self.stats
+    }
+    pub fn set_shading(&mut self, settings: ShadingSettings) {
+        self.shading = settings;
+    }
+    pub fn shading(&self) -> ShadingSettings {
+        self.shading
+    }
+    /// Linear premultiplied Rgba16Float output before exposure/display, for diagnostics/readback.
+    pub fn linear_color(&self) -> Option<&wgpu::Texture> {
+        self.hdr.as_ref().map(|v| &v.0)
     }
     /// Release hidden-view targets and instances; the small camera binding remains reusable.
     pub fn release_targets(&mut self) {
@@ -129,6 +153,7 @@ impl StaticSceneView {
         self.gizmo_vertices = None;
         self.gizmo_capacity = 0;
         self.depth = None;
+        self.hdr = None;
         self.stats = StaticViewStats::default();
     }
 }
@@ -225,6 +250,7 @@ impl StaticSceneRenderer {
             return Err(StaticRenderError::TargetFormat);
         }
         camera.validate()?;
+        let camera_data = camera_uniform(camera, view.shading, &self.lights)?;
         if !clear
             .iter()
             .all(|v| v.is_finite() && (0. ..=1.).contains(v))
@@ -268,10 +294,11 @@ impl StaticSceneRenderer {
             }
         }
         let depth_bytes = u64::from(width) * u64::from(height) * 4;
-        let instance_bytes = self.draws.len() as u64 * 64;
+        let instance_bytes = self.draws.len() as u64 * std::mem::size_of::<Instance>() as u64;
         if width > view.limits.max_dimension
             || height > view.limits.max_dimension
             || depth_bytes > view.limits.max_depth_bytes
+            || u64::from(width) * u64::from(height) * 8 > view.limits.max_hdr_bytes
         {
             return Err(StaticRenderError::Budget("view depth"));
         }
@@ -280,16 +307,14 @@ impl StaticSceneRenderer {
         {
             return Err(StaticRenderError::Budget("view instances"));
         }
-        let mut opaque: BTreeMap<BatchKey, Vec<[[f32; 4]; 4]>> = BTreeMap::new();
+        let mut opaque: BTreeMap<BatchKey, Vec<Instance>> = BTreeMap::new();
         let mut transparent = Vec::new();
         for (draw, material_key) in &self.draws {
             let material = &self.materials[material_key];
             let world = overlay
                 .and_then(|overlay| overlay.transforms.get(&draw.id))
                 .unwrap_or(&draw.world);
-            let matrix = world
-                .relative_columns_f32(camera.origin)
-                .ok_or(StaticRenderError::NonFinite)?;
+            let matrix = Instance::new(*world, camera.origin)?;
             let mirror = world.determinant() < 0.;
             let pipeline = pipeline_index(material.blend, material.double_sided, mirror);
             let key = BatchKey {
@@ -335,6 +360,34 @@ impl StaticSceneRenderer {
             matrices.push(matrix);
         }
         // All fallible input checks precede changes to view resources or encoder contents.
+        if view.hdr.as_ref().is_none_or(|v| v.3 != (width, height)) {
+            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("render.three_d.linear-hdr"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let hdr_view = texture.create_view(&Default::default());
+            let binding = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("render.three_d.hdr.binding"),
+                layout: &self.hdr_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&hdr_view),
+                }],
+            });
+            view.hdr = Some((texture, hdr_view, binding, (width, height)));
+        }
         if gizmo_bytes > view.gizmo_capacity {
             view.gizmo_vertices = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("render.three_d.gizmo.vertices"),
@@ -379,10 +432,10 @@ impl StaticSceneRenderer {
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("render.three_d.camera.upload"),
-                contents: bytemuck::cast_slice(&camera.view_projection),
+                contents: bytemuck::bytes_of(&camera_data),
                 usage: wgpu::BufferUsages::COPY_SRC,
             });
-        encoder.copy_buffer_to_buffer(&camera_copy, 0, &view.uniform, 0, 64);
+        encoder.copy_buffer_to_buffer(&camera_copy, 0, &view.uniform, 0, CAMERA_BYTES);
         if gizmo_bytes > 0 {
             let upload = self
                 .device
@@ -437,16 +490,18 @@ impl StaticSceneRenderer {
             instance_bytes: view.instance_capacity,
             depth_bytes,
             instance_upload_bytes: instance_bytes,
-            camera_upload_bytes: 64,
+            camera_upload_bytes: CAMERA_BYTES,
+            hdr_bytes: u64::from(width) * u64::from(height) * 8,
+            display_draw_calls: 1,
             environment_upload_bytes: environment.map_or(0, |_| super::environment::UNIFORM_BYTES),
             gizmo_bytes: view.gizmo_capacity,
             gizmo_upload_bytes: gizmo_bytes,
             ..Default::default()
         };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("render.three_d.static-base-color-preview"),
+            label: Some("render.three_d.linear-hdr-scene"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target.view(),
+                view: &view.hdr.as_ref().unwrap().1,
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -504,6 +559,27 @@ impl StaticSceneRenderer {
             );
             stats.triangles += u64::from(geometry.index_count / 3) * u64::from(batch.count);
         }
+        drop(pass);
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("render.three_d.display-and-editor-overlay"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target.view(),
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_pipeline(&self.tonemap);
+        pass.set_bind_group(0, &view.bind_group, &[]);
+        pass.set_bind_group(1, &view.hdr.as_ref().unwrap().2, &[]);
+        pass.draw(0..3, 0..1);
         if !gizmo.is_empty() {
             pass.set_pipeline(&self.gizmo_pipeline);
             pass.set_vertex_buffer(
@@ -522,6 +598,53 @@ impl StaticSceneRenderer {
 fn pipeline_index(blend: bool, double_sided: bool, mirror: bool) -> usize {
     usize::from(blend) * 4 + usize::from(double_sided) * 2 + usize::from(mirror)
 }
+pub(super) fn tonemap_pipeline(
+    device: &wgpu::Device,
+    camera: &wgpu::BindGroupLayout,
+    hdr: &wgpu::BindGroupLayout,
+) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("render.three_d.tonemap.shader"),
+        source: wgpu::ShaderSource::Wgsl(
+            format!(
+                "{}\n{}",
+                include_str!("view_types.wgsl"),
+                include_str!("tonemap.wgsl")
+            )
+            .into(),
+        ),
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("render.three_d.tonemap.layout"),
+        bind_group_layouts: &[Some(camera), Some(hdr)],
+        immediate_size: 0,
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("render.three_d.tonemap"),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_main"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs_main"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: Default::default(),
+        multiview_mask: None,
+        cache: None,
+    })
+}
 pub(super) fn pipelines(
     device: &wgpu::Device,
     view: &wgpu::BindGroupLayout,
@@ -529,7 +652,14 @@ pub(super) fn pipelines(
 ) -> Vec<wgpu::RenderPipeline> {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("render.three_d.static-preview.shader"),
-        source: wgpu::ShaderSource::Wgsl(include_str!("static_preview.wgsl").into()),
+        source: wgpu::ShaderSource::Wgsl(
+            format!(
+                "{}\n{}",
+                include_str!("view_types.wgsl"),
+                include_str!("static_preview.wgsl")
+            )
+            .into(),
+        ),
     });
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("render.three_d.static-preview.layout"),
@@ -545,16 +675,16 @@ pub(super) fn pipelines(
             wgpu::VertexBufferLayout {
                 array_stride: std::mem::size_of::<Vertex>() as u64,
                 step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4, 2 => Float32x2, 3 => Float32x2, 4 => Float32x2, 5 => Float32x2],
+                attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4, 2 => Float32x2, 3 => Float32x2, 4 => Float32x2, 5 => Float32x2, 10 => Float32x3, 11 => Float32x4],
             },
             wgpu::VertexBufferLayout {
-                array_stride: 64,
+                array_stride: std::mem::size_of::<Instance>() as u64,
                 step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &wgpu::vertex_attr_array![6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x4],
+                attributes: &wgpu::vertex_attr_array![6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x4, 12 => Float32x4, 13 => Float32x4, 14 => Float32x4],
             },
         ];
         let targets = [Some(wgpu::ColorTargetState {
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            format: wgpu::TextureFormat::Rgba16Float,
             blend: blend.then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
             write_mask: wgpu::ColorWrites::ALL,
         })];

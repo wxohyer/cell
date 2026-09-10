@@ -11,6 +11,7 @@ cell_id::define_id!(pub struct PrefabInstanceId("prefabinstance"));
 
 pub const SCENE_DOCUMENT_SCHEMA_VERSION: u32 = 1;
 pub const SCENE_MATERIAL_BINDINGS_SCHEMA_VERSION: u32 = 2;
+pub const SCENE_RUNTIME_SCHEMA_VERSION: u32 = 3;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SceneDocument {
@@ -30,6 +31,20 @@ impl SceneDocument {
             entities: BTreeMap::new(),
             components: BTreeMap::new(),
         }
+    }
+
+    /// Explicit upgrade preserving all IDs and the original unitless legacy Light values.
+    pub fn migrate_runtime(&self) -> Result<Option<Self>, SceneDocumentError> {
+        self.validate()?;
+        if self.schema_version >= SCENE_RUNTIME_SCHEMA_VERSION {
+            return Ok(None);
+        }
+        let mut upgraded = self
+            .migrate_material_bindings()?
+            .unwrap_or_else(|| self.clone());
+        upgraded.schema_version = SCENE_RUNTIME_SCHEMA_VERSION;
+        upgraded.validate()?;
+        Ok(Some(upgraded))
     }
 
     pub fn create_entity<G: IdGenerator>(
@@ -298,7 +313,7 @@ impl SceneDocument {
     }
 
     pub fn validate(&self) -> Result<(), SceneDocumentError> {
-        if !matches!(self.schema_version, 1 | 2) {
+        if !matches!(self.schema_version, 1..=3) {
             return Err(SceneDocumentError::UnsupportedSchema(self.schema_version));
         }
         self.validate_material_bindings()?;
@@ -328,6 +343,13 @@ impl SceneDocument {
                     || !components_seen.insert(*component_id)
                 {
                     return Err(SceneDocumentError::InvalidComponentOwner(component.id));
+                }
+                if let SceneComponentKind::PunctualLight { light } = &component.kind {
+                    if self.schema_version < SCENE_RUNTIME_SCHEMA_VERSION
+                        || light.validate().is_err()
+                    {
+                        return Err(SceneDocumentError::InvalidLight);
+                    }
                 }
                 if matches!(component.kind, SceneComponentKind::Transform(_)) {
                     transforms += 1;
@@ -431,6 +453,9 @@ pub enum SceneComponentKind {
         near: f64,
         far: f64,
     },
+    PunctualLight {
+        light: crate::light::PunctualLight,
+    },
     Light {
         kind: LightKind,
         color: [f64; 3],
@@ -532,6 +557,8 @@ pub enum SceneValue {
 
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum SceneDocumentError {
+    #[error("physical light requires Scene v3 and valid finite parameters")]
+    InvalidLight,
     #[error("unsupported Scene schema {0}")]
     UnsupportedSchema(u32),
     #[error("Scene entity not found: {0}")]

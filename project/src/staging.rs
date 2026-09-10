@@ -209,11 +209,15 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
                 before.path != after_asset.path
                     || before.current_revision != after_asset.current_revision
             }) || copy.is_some_and(|copy| {
+                // A clean initial document is virtual until its first author edit or save:
+                // there is no committed revision whose bytes should be materialized at
+                // Content/<asset>. Migration may nevertheless persist that document in the
+                // session state so the upgraded schema is visible immediately.
                 !copy.dirty
                     && before_state
                         .working_copies
                         .get(&asset)
-                        .is_none_or(|before| before.dirty || before.bytes != copy.bytes)
+                        .is_some_and(|before| before.dirty || before.bytes != copy.bytes)
             });
             if changed {
                 // Redo/restore can activate a retained revision without any new objects.

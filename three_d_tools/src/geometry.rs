@@ -282,6 +282,7 @@ pub(crate) async fn convert<S: BlobSink>(
     control: &ImportControl<'_>,
 ) -> ImportResult<(ModelAsset, BTreeMap<String, String>)> {
     let mut model = ModelAsset {
+        lighting: None,
         coordinates: CoordinateSystem::RightHandedYUpMeters,
         blocks: Vec::new(),
         nodes: Vec::new(),

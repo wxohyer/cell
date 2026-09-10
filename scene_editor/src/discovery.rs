@@ -33,6 +33,28 @@ pub(crate) fn schema() -> ProjectDomainSchema {
         domain: "cell.scene".parse().unwrap(),
         operations: vec![
             op(
+                "scene.light_create",
+                parent,
+                "Create an entity with a physical light in Scene v3.",
+                [
+                    vec![p("scene.name", Some(Text), true, "Name")],
+                    light_parameters(),
+                ]
+                .concat(),
+            ),
+            op(
+                "scene.light_set",
+                component,
+                "Replace complete physical light parameters atomically.",
+                light_parameters(),
+            ),
+            op(
+                "scene.light_convert_legacy",
+                component,
+                "Explicitly replace a unitless legacy light with supplied physical values.",
+                light_parameters(),
+            ),
+            op(
                 "scene.entity_create",
                 parent,
                 "Create an entity with a Transform under the target.",
@@ -192,6 +214,26 @@ pub(crate) fn schema() -> ProjectDomainSchema {
             ),
         ],
     }
+}
+fn light_parameters() -> Vec<cell_semantics::SemanticParameter> {
+    vec![
+        p("scene.light_type", Some(Text), true, "directional or point"),
+        p("scene.color_r", Some(Number), true, "Linear color 0..1"),
+        p("scene.color_g", Some(Number), true, "Linear color 0..1"),
+        p("scene.color_b", Some(Number), true, "Linear color 0..1"),
+        p(
+            "scene.intensity",
+            Some(Number),
+            true,
+            "Nonnegative lux for directional; candela for point",
+        ),
+        p(
+            "scene.range_meters",
+            Some(Number),
+            false,
+            "Point only; positive cutoff distance, omitted means unbounded",
+        ),
+    ]
 }
 fn index() -> cell_semantics::SemanticParameter {
     let mut p = p(

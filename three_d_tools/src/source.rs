@@ -161,7 +161,10 @@ fn glb_ranges(bytes: &[u8]) -> ImportResult<(Range<usize>, Option<Range<usize>>)
 }
 
 pub(crate) fn supported_extension(name: &str) -> bool {
-    matches!(name, "KHR_materials_unlit" | "KHR_texture_transform")
+    matches!(
+        name,
+        "KHR_materials_unlit" | "KHR_texture_transform" | "KHR_lights_punctual"
+    )
 }
 
 fn validate_extensions(raw: &serde_json::Value) -> ImportResult<()> {
@@ -891,13 +894,22 @@ impl IdentityTable {
         for scene in parsed.document.scenes() {
             locators.insert(format!("generated/prefab/scene/{}", scene.index()));
         }
+        let static_locators = locators.clone();
+        for light in parsed.document.lights().into_iter().flatten() {
+            locators.insert(format!("light/{}", light.index()));
+        }
+        let version = if locators.len() != static_locators.len() {
+            3
+        } else {
+            2
+        };
         if locators.len() > options.limits.max_objects {
             return Err(ImportError::Budget("source identity objects"));
         }
         let mut sidecar = if let Some(previous) = &options.sidecar {
             require(
                 previous.schema_id == "cell.gltf_sidecar"
-                    && matches!(previous.schema_version, 1 | 2),
+                    && (1..=version).contains(&previous.schema_version),
                 "unsupported identity sidecar",
             )?;
             if previous.snapshot_digest != snapshot
@@ -910,6 +922,8 @@ impl IdentityTable {
             }
             let expected = if previous.schema_version == 1 {
                 &base_locators
+            } else if previous.schema_version == 2 {
+                &static_locators
             } else {
                 &locators
             };
@@ -922,7 +936,7 @@ impl IdentityTable {
         } else {
             SourceSidecar {
                 schema_id: "cell.gltf_sidecar".into(),
-                schema_version: 2,
+                schema_version: version,
                 snapshot_digest: snapshot,
                 project_namespace: options.namespace.clone(),
                 entries: BTreeMap::new(),
@@ -946,7 +960,8 @@ impl IdentityTable {
         // Generated Prefab identities are appended so the same generator does not shift Model IDs.
         for locator in base_locators
             .iter()
-            .chain(locators.difference(&base_locators))
+            .chain(static_locators.difference(&base_locators))
+            .chain(locators.difference(&static_locators))
         {
             if !sidecar.entries.contains_key(locator) {
                 let id = ids.next_raw().to_string();
@@ -960,7 +975,7 @@ impl IdentityTable {
                     .insert(locator.clone(), SourceObjectIdentity::Sidecar { id });
             }
         }
-        sidecar.schema_version = 2;
+        sidecar.schema_version = version;
         if serde_json::to_vec(&sidecar)?.len() > cell_3d::provenance::MAX_PROVENANCE_BYTES {
             return Err(ImportError::Budget("identity sidecar bytes"));
         }

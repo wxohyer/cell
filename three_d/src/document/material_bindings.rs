@@ -41,7 +41,7 @@ impl SceneDocument {
                     if self.schema_version == 1 && !material_bindings.is_empty() {
                         return Err(invalid("bindings require Scene v2"));
                     }
-                    if self.schema_version == 2 && !materials.is_empty() {
+                    if self.schema_version >= 2 && !materials.is_empty() {
                         return Err(invalid("v2 cannot contain positional materials"));
                     }
                     let mut targets = BTreeSet::new();
@@ -63,7 +63,7 @@ impl SceneDocument {
                     if self.schema_version == 1 && !material_bindings.is_empty() {
                         return Err(invalid("bindings require Scene v2"));
                     }
-                    if self.schema_version == 2 && !overrides.is_empty() {
+                    if self.schema_version >= 2 && !overrides.is_empty() {
                         return Err(invalid("v2 cannot contain legacy property overrides"));
                     }
                     let mut targets = BTreeSet::new();
@@ -83,7 +83,7 @@ impl SceneDocument {
                 }
                 // The new contract does not infer a stable mapping for skinned renderers.
                 SceneComponentKind::SkinnedMeshRenderer { materials, .. }
-                    if self.schema_version == 2 && !materials.is_empty() =>
+                    if self.schema_version >= 2 && !materials.is_empty() =>
                 {
                     return Err(invalid("v2 cannot contain positional skinned materials"));
                 }
@@ -99,7 +99,7 @@ impl SceneDocument {
     /// Explicit, lossless upgrade only. Callers publish the result through Project migration.
     pub fn migrate_material_bindings(&self) -> Result<Option<Self>, SceneDocumentError> {
         self.validate()?;
-        if self.schema_version == SCENE_MATERIAL_BINDINGS_SCHEMA_VERSION {
+        if self.schema_version >= SCENE_MATERIAL_BINDINGS_SCHEMA_VERSION {
             return Ok(None);
         }
         if self

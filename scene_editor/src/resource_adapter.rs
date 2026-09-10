@@ -36,6 +36,10 @@ impl ThreeDResourceAdapter {
 }
 
 impl ProjectDomainAdapter for ThreeDResourceAdapter {
+    fn minimum_document_epoch(&self, bytes: &[u8]) -> Result<u32, ProjectCommandError> {
+        let document = AssetDocument::decode(bytes).map_err(asset_error)?;
+        Ok(if document.schema_version >= 2 { 6 } else { 2 })
+    }
     fn domain(&self) -> SemanticName {
         "cell.resource3d".parse().expect("built-in resource domain")
     }

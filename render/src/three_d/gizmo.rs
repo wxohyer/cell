@@ -116,13 +116,7 @@ pub(super) fn pipeline(device: &wgpu::Device) -> wgpu::RenderPipeline {
             cull_mode: None,
             ..Default::default()
         },
-        depth_stencil: Some(wgpu::DepthStencilState {
-            format: wgpu::TextureFormat::Depth32Float,
-            depth_write_enabled: Some(false),
-            depth_compare: Some(wgpu::CompareFunction::Always),
-            stencil: Default::default(),
-            bias: Default::default(),
-        }),
+        depth_stencil: None,
         multisample: Default::default(),
         multiview_mask: None,
         cache: None,

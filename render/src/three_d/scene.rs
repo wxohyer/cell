@@ -36,6 +36,8 @@ pub(super) struct Vertex {
     pub position: [f32; 3],
     pub color: [f32; 4],
     pub uv: [[f32; 2]; 4],
+    pub normal: [f32; 3],
+    pub tangent: [f32; 4],
 }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -45,6 +47,8 @@ struct MaterialUniform {
     // rotation cos/sin, cutoff, alpha mode (0 opaque, 1 mask, 2 blend)
     params: [f32; 4],
     uv_set: [u32; 4],
+    factors: [f32; 4],
+    emission: [f32; 4],
 }
 pub(super) struct Geometry {
     pub vertices: wgpu::Buffer,
@@ -76,6 +80,9 @@ pub struct StaticSceneRenderer {
     pub(super) queue: wgpu::Queue,
     limits: StaticSceneLimits,
     pub(super) view_layout: wgpu::BindGroupLayout,
+    pub(super) hdr_layout: wgpu::BindGroupLayout,
+    pub(super) tonemap: wgpu::RenderPipeline,
+    pub(super) lights: Vec<cell_3d::projection::ProjectedLight>,
     material_layout: wgpu::BindGroupLayout,
     pub(super) pipelines: Vec<wgpu::RenderPipeline>,
     pub(super) environment: super::environment::EnvironmentRenderer,
@@ -94,12 +101,20 @@ impl StaticSceneRenderer {
         let queue = context.queue().clone();
         let view_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("render.three_d.camera.layout"),
-            entries: &[uniform_entry(0, wgpu::ShaderStages::VERTEX)],
+            entries: &[uniform_entry(
+                0,
+                wgpu::ShaderStages::VERTEX_FRAGMENT,
+                super::lighting::CAMERA_BYTES,
+            )],
         });
         let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("render.three_d.material.layout"),
             entries: &[
-                uniform_entry(0, wgpu::ShaderStages::FRAGMENT),
+                uniform_entry(
+                    0,
+                    wgpu::ShaderStages::FRAGMENT,
+                    std::mem::size_of::<MaterialUniform>() as u64,
+                ),
                 wgpu::BindGroupLayoutEntry {
                     binding: 1,
                     visibility: wgpu::ShaderStages::FRAGMENT,
@@ -118,6 +133,20 @@ impl StaticSceneRenderer {
                 },
             ],
         });
+        let hdr_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("render.three_d.hdr.layout"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }],
+        });
+        let tonemap = super::view::tonemap_pipeline(&device, &view_layout, &hdr_layout);
         let pipelines = super::view::pipelines(&device, &view_layout, &material_layout);
         let environment = super::environment::EnvironmentRenderer::new(&device);
         let gizmo_pipeline = super::gizmo::pipeline(&device);
@@ -135,6 +164,9 @@ impl StaticSceneRenderer {
             queue,
             limits,
             view_layout,
+            hdr_layout,
+            tonemap,
+            lights: Vec::new(),
             material_layout,
             pipelines,
             environment,
@@ -163,6 +195,15 @@ impl StaticSceneRenderer {
         projection: &SceneProjection,
         source: &dyn SceneRenderSource,
     ) -> Result<(), StaticRenderError> {
+        if projection.lights.len() > cell_3d::light::MAX_PUNCTUAL_LIGHTS {
+            return Err(StaticRenderError::Budget("lights"));
+        }
+        for light in &projection.lights {
+            light.light.validate()?;
+            if !light.world.is_finite() {
+                return Err(StaticRenderError::NonFinite);
+            }
+        }
         if projection.draws.len() > self.limits.max_draws
             || projection.draws.len() > u32::MAX as usize
         {
@@ -385,6 +426,7 @@ impl StaticSceneRenderer {
         self.materials = materials;
         self.textures = textures;
         self.draws = draws;
+        self.lights = projection.lights.clone();
         self.stats = stats;
         self.diagnostics = diagnostics;
         Ok(())
@@ -412,6 +454,8 @@ impl CpuMaterial {
                 offset_scale: [0., 0., 1., 1.],
                 params: [1., 0., 0., 0.],
                 uv_set: [0; 4],
+                factors: [1.; 4],
+                emission: [0., 0., 0., 1.],
             },
             sampler: None,
             texture: None,
@@ -425,11 +469,33 @@ impl CpuMaterial {
         };
         document.validate()?;
         let color = match document.model {
-            MaterialModel::Pbr { base_color, .. } => {
+            MaterialModel::Pbr {
+                base_color,
+                metallic,
+                roughness,
+                emissive,
+                normal_scale,
+                occlusion_strength,
+            } => {
+                result.uniform.factors = [
+                    metallic as f32,
+                    roughness as f32,
+                    normal_scale as f32,
+                    occlusion_strength as f32,
+                ];
+                result.uniform.emission = [
+                    emissive[0] as f32,
+                    emissive[1] as f32,
+                    emissive[2] as f32,
+                    1.,
+                ];
                 result.diagnostic = Some(PreviewDiagnostic::PbrBaseColorOnly(version.unwrap()));
                 base_color
             }
-            MaterialModel::Unlit { color } => color,
+            MaterialModel::Unlit { color } => {
+                result.uniform.emission[3] = 0.;
+                color
+            }
             MaterialModel::MatCap { .. } => {
                 return Err(StaticRenderError::Unsupported(
                     "MatCap requires the D3 shading profile",
@@ -473,6 +539,8 @@ impl CpuMaterial {
             .iter()
             .chain(result.uniform.color.iter())
             .chain(result.uniform.params.iter())
+            .chain(result.uniform.factors.iter())
+            .chain(result.uniform.emission.iter())
             .all(|v| v.is_finite())
         {
             return Err(StaticRenderError::NonFinite);
@@ -555,14 +623,18 @@ fn filter(mode: FilterMode) -> wgpu::FilterMode {
         FilterMode::Linear => wgpu::FilterMode::Linear,
     }
 }
-fn uniform_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
+fn uniform_entry(
+    binding: u32,
+    visibility: wgpu::ShaderStages,
+    size: u64,
+) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
         visibility,
         ty: wgpu::BindingType::Buffer {
             ty: wgpu::BufferBindingType::Uniform,
             has_dynamic_offset: false,
-            min_binding_size: wgpu::BufferSize::new(64),
+            min_binding_size: wgpu::BufferSize::new(size),
         },
         count: None,
     }
@@ -579,6 +651,8 @@ fn upload_geometry(
         .enumerate()
         .map(|(i, &position)| Vertex {
             position,
+            normal: decoded.normals.as_ref().map_or([0.; 3], |v| v[i]),
+            tangent: decoded.tangents.as_ref().map_or([0.; 4], |v| v[i]),
             color: decoded.colors.as_ref().map_or([1.; 4], |colors| colors[i]),
             uv: std::array::from_fn(|set| decoded.texcoords.get(set).map_or([0.; 2], |uv| uv[i])),
         })

@@ -17,11 +17,16 @@ use cell_3d::document::{
 };
 
 #[derive(Default)]
-pub struct SceneProjectAdapter;
+pub struct SceneProjectAdapter {
+    runtime: bool,
+}
 
 impl SceneProjectAdapter {
     pub fn new() -> Self {
-        Self
+        Self { runtime: false }
+    }
+    pub fn new_runtime() -> Self {
+        Self { runtime: true }
     }
 
     pub fn encode(&self, scene: &SceneDocument) -> Result<Vec<u8>, ProjectCommandError> {
@@ -113,6 +118,10 @@ impl SceneProjectAdapter {
 }
 
 impl ProjectDomainAdapter for SceneProjectAdapter {
+    fn minimum_project_epoch(&self) -> u32 {
+        if self.runtime { 6 } else { 2 }
+    }
+
     fn validates_relations(&self) -> bool {
         true
     }
@@ -125,10 +134,11 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
         crate::material_bindings::validate(&self.decode(bytes)?, descriptors)
     }
     fn minimum_document_epoch(&self, bytes: &[u8]) -> Result<u32, ProjectCommandError> {
-        Ok(if self.decode(bytes)?.schema_version == 2 {
-            5
-        } else {
-            2
+        Ok(match self.decode(bytes)?.schema_version {
+            1 => 2,
+            2 => 5,
+            3 => 6,
+            _ => unreachable!("validated schema"),
         })
     }
     fn migrate_document(
@@ -137,7 +147,13 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
         bytes: &[u8],
     ) -> Result<Option<cell_project::ProjectDomainMigration>, ProjectCommandError> {
         let before = self.decode(bytes)?;
-        let Some(after) = before.migrate_material_bindings().map_err(adapter_error)? else {
+        let Some(after) = (if self.runtime {
+            before.migrate_runtime()
+        } else {
+            before.migrate_material_bindings()
+        })
+        .map_err(adapter_error)?
+        else {
             return Ok(None);
         };
         Ok(Some(cell_project::ProjectDomainMigration {
@@ -172,6 +188,15 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
                 .filter(|op| {
                     op.target_kinds.contains(&node.reference.kind)
                         && match op.action.operation.as_str() {
+                            "scene.light_create" => scene.schema_version >= 3,
+                            "scene.light_set" => {
+                                scene.schema_version >= 3
+                                    && node.kind.as_str() == "scene.component.punctual_light"
+                            }
+                            "scene.light_convert_legacy" => {
+                                scene.schema_version >= 3
+                                    && node.kind.as_str() == "scene.component.light"
+                            }
                             "scene.component_remove" => {
                                 node.kind.as_str() != "scene.component.transform"
                             }
@@ -189,7 +214,7 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
                                     | "scene.component.animator"
                             ),
                             "scene.material_binding_set" => {
-                                scene.schema_version == 2
+                                scene.schema_version >= 2
                                     && matches!(
                                         node.kind.as_str(),
                                         "scene.component.mesh_renderer"
@@ -347,6 +372,7 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
                 }
                 SceneComponentKind::Transform(_)
                 | SceneComponentKind::Camera { .. }
+                | SceneComponentKind::PunctualLight { .. }
                 | SceneComponentKind::Light { .. } => {}
             }
             components.insert(component.id, component);
@@ -366,6 +392,47 @@ fn apply_request(
 ) -> Result<(), ProjectCommandError> {
     let mut ids = SystemIdGenerator;
     match request.operation.as_str() {
+        "scene.light_create" => {
+            if scene.schema_version < 3 {
+                return Err(invalid(
+                    "enable Scene v3 through project migration before creating lights",
+                ));
+            }
+            let light = light_from_request(request)?;
+            let entity = scene
+                .create_entity(
+                    &mut ids,
+                    target_parent(&request.target)?,
+                    argument_text(request, "scene.name")?,
+                )
+                .map_err(adapter_error)?;
+            scene
+                .add_component(
+                    &mut ids,
+                    entity,
+                    SceneComponentKind::PunctualLight { light },
+                )
+                .map_err(adapter_error)?;
+        }
+        "scene.light_set" | "scene.light_convert_legacy" => {
+            if scene.schema_version < 3 {
+                return Err(invalid("physical lights require Scene v3"));
+            }
+            let component = scene
+                .component_mut(target_component(&request.target)?)
+                .ok_or_else(|| invalid("missing light"))?;
+            let compatible = if request.operation.as_str() == "scene.light_convert_legacy" {
+                matches!(component.kind, SceneComponentKind::Light { .. })
+            } else {
+                matches!(component.kind, SceneComponentKind::PunctualLight { .. })
+            };
+            if !compatible {
+                return Err(invalid("light action does not match the component type"));
+            }
+            component.kind = SceneComponentKind::PunctualLight {
+                light: light_from_request(request)?,
+            };
+        }
         "scene.entity_create" => {
             let parent = target_parent(&request.target)?;
             let entity_name = argument_text(request, "scene.name")?;
@@ -529,6 +596,74 @@ fn component_from_request(
         },
         value => return Err(invalid(format!("unknown Scene component kind {value}"))),
     })
+}
+
+fn light_from_request(
+    request: &SemanticActionRequest,
+) -> Result<cell_3d::light::PunctualLight, ProjectCommandError> {
+    use cell_3d::light::PunctualLight;
+    let color_linear = [
+        argument_number(request, "scene.color_r")?,
+        argument_number(request, "scene.color_g")?,
+        argument_number(request, "scene.color_b")?,
+    ];
+    let intensity = argument_number(request, "scene.intensity")?;
+    let range = request
+        .arguments
+        .get(&name("scene.range_meters"))
+        .map(number)
+        .transpose()?;
+    let light = match argument_text(request, "scene.light_type")? {
+        "directional" if range.is_none() => PunctualLight::Directional {
+            color_linear,
+            illuminance_lux: intensity,
+        },
+        "point" => PunctualLight::Point {
+            color_linear,
+            intensity_candela: intensity,
+            range_meters: range,
+        },
+        _ => {
+            return Err(invalid(
+                "light type must be directional (without range) or point",
+            ));
+        }
+    };
+    light.validate().map_err(adapter_error)?;
+    Ok(light)
+}
+pub(crate) fn light_arguments(
+    light: &cell_3d::light::PunctualLight,
+) -> BTreeMap<SemanticName, SemanticValue> {
+    use cell_3d::light::PunctualLight;
+    let [r, g, b] = light.color();
+    let mut args = BTreeMap::from([
+        (
+            name("scene.light_type"),
+            SemanticValue::Text(
+                match light {
+                    PunctualLight::Directional { .. } => "directional",
+                    _ => "point",
+                }
+                .into(),
+            ),
+        ),
+        (name("scene.color_r"), SemanticValue::Number(r)),
+        (name("scene.color_g"), SemanticValue::Number(g)),
+        (name("scene.color_b"), SemanticValue::Number(b)),
+        (
+            name("scene.intensity"),
+            SemanticValue::Number(light.intensity()),
+        ),
+    ]);
+    if let PunctualLight::Point {
+        range_meters: Some(range),
+        ..
+    } = light
+    {
+        args.insert(name("scene.range_meters"), SemanticValue::Number(*range));
+    }
+    args
 }
 
 fn set_component_property(
@@ -751,6 +886,13 @@ fn component_properties(
     kind: &SceneComponentKind,
 ) -> (SemanticName, BTreeMap<SemanticName, SemanticProperty>) {
     match kind {
+        SceneComponentKind::PunctualLight { light } => (
+            name("scene.component.punctual_light"),
+            light_arguments(light)
+                .into_iter()
+                .map(|(key, value)| property(key.as_str(), value))
+                .collect(),
+        ),
         SceneComponentKind::Transform(transform) => (
             name("scene.component.transform"),
             BTreeMap::from([
@@ -1086,7 +1228,8 @@ fn component_label(kind: &SceneComponentKind) -> &'static str {
         SceneComponentKind::SkinnedMeshRenderer { .. } => "Skinned Mesh Renderer",
         SceneComponentKind::Animator { .. } => "Animator",
         SceneComponentKind::Camera { .. } => "Camera",
-        SceneComponentKind::Light { .. } => "Light",
+        SceneComponentKind::Light { .. } => "Legacy Light",
+        SceneComponentKind::PunctualLight { .. } => "Physical Light",
         SceneComponentKind::PrefabInstance { .. } => "Prefab Instance",
         SceneComponentKind::Custom { .. } => "Custom",
     }

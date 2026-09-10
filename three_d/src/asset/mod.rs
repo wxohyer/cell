@@ -87,7 +87,7 @@ impl AssetDocument {
     pub fn new(data: AssetData) -> Self {
         Self {
             schema_id: data.schema().into(),
-            schema_version: 1,
+            schema_version: data.version(),
             data,
         }
     }
@@ -115,7 +115,7 @@ impl AssetDocument {
         }
     }
     pub fn validate(&self) -> AssetResult<()> {
-        if self.schema_version != 1 || self.schema_id != self.data.schema() {
+        if self.schema_version != self.data.version() || self.schema_id != self.data.schema() {
             return Err(AssetError::Unsupported);
         }
         match &self.data {
@@ -240,6 +240,12 @@ impl AssetDocument {
     }
 }
 impl AssetData {
+    fn version(&self) -> u32 {
+        match self {
+            Self::Model(model) if model.lighting.is_some() => 2,
+            _ => 1,
+        }
+    }
     fn schema(&self) -> &'static str {
         match self {
             Self::Model(_) => "cell.model",
@@ -247,6 +253,12 @@ impl AssetData {
             Self::Texture(_) => "cell.texture",
         }
     }
+}
+/// An absent optional extension differs from an explicit null field in a strict old profile.
+pub(crate) fn present<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
 }
 pub(crate) fn text_valid(value: &str, limit: usize) -> bool {
     !value.trim().is_empty() && value.len() <= limit && !value.chars().any(char::is_control)

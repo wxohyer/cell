@@ -5,12 +5,14 @@
 //! owns its camera/depth/instances; geometry and textures are shared by all views of this scene.
 mod environment;
 mod gizmo;
+mod lighting;
 mod orbit;
 mod scene;
 mod view;
 
 pub use environment::{GridPlane, StaticEnvironment};
 pub use gizmo::{GizmoMesh, GizmoVertex, MAX_GIZMO_VERTICES, StaticEditorOverlay};
+pub use lighting::{ShadingMode, ShadingSettings};
 pub use orbit::{CameraBasis, CameraProjection, OrbitCamera, StandardView};
 pub use scene::{PreviewDiagnostic, StaticSceneRenderer, StaticSceneStats};
 pub use view::{StaticCamera, StaticSceneView, StaticViewLimits, StaticViewStats};

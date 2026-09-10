@@ -10,10 +10,15 @@ use db::{AssetId, AssetKind};
 use std::collections::BTreeMap;
 
 #[derive(Default)]
-pub struct PrefabProjectAdapter;
+pub struct PrefabProjectAdapter {
+    runtime: bool,
+}
 impl PrefabProjectAdapter {
     pub fn new() -> Self {
-        Self
+        Self { runtime: false }
+    }
+    pub fn new_runtime() -> Self {
+        Self { runtime: true }
     }
     pub fn encode(&self, prefab: &PrefabDocument) -> Result<Vec<u8>, ProjectCommandError> {
         prefab.validate().map_err(prefab_error)?;
@@ -52,7 +57,11 @@ impl PrefabProjectAdapter {
             }
             node.affordances.retain(|action| {
                 action.operation.as_str() != "scene.prefab_instantiate"
-                    && !(is_document && action.operation.as_str() == "scene.entity_create")
+                    && !(is_document
+                        && matches!(
+                            action.operation.as_str(),
+                            "scene.entity_create" | "scene.light_create"
+                        ))
                     && !(is_root_entity
                         && matches!(
                             action.operation.as_str(),
@@ -79,6 +88,10 @@ impl PrefabProjectAdapter {
     }
 }
 impl ProjectDomainAdapter for PrefabProjectAdapter {
+    fn minimum_project_epoch(&self) -> u32 {
+        if self.runtime { 6 } else { 2 }
+    }
+
     fn validates_relations(&self) -> bool {
         true
     }
@@ -91,10 +104,11 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
         crate::material_bindings::validate(&self.decode(bytes)?.scene, descriptors)
     }
     fn minimum_document_epoch(&self, bytes: &[u8]) -> Result<u32, ProjectCommandError> {
-        Ok(if self.decode(bytes)?.schema_version == 2 {
-            5
-        } else {
-            2
+        Ok(match self.decode(bytes)?.schema_version {
+            1 => 2,
+            2 => 5,
+            3 => 6,
+            _ => unreachable!("validated schema"),
         })
     }
     fn migrate_document(
@@ -103,7 +117,13 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
         bytes: &[u8],
     ) -> Result<Option<cell_project::ProjectDomainMigration>, ProjectCommandError> {
         let before = self.decode(bytes)?;
-        let Some(after) = before.migrate_material_bindings().map_err(prefab_error)? else {
+        let Some(after) = (if self.runtime {
+            before.migrate_runtime()
+        } else {
+            before.migrate_material_bindings()
+        })
+        .map_err(prefab_error)?
+        else {
             return Ok(None);
         };
         Ok(Some(cell_project::ProjectDomainMigration {

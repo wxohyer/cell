@@ -1,0 +1,206 @@
+use super::{StaticCamera, StaticRenderError};
+use bytemuck::{Pod, Zeroable};
+use cell_3d::{
+    light::{MAX_PUNCTUAL_LIGHTS, PunctualLight},
+    projection::ProjectedLight,
+};
+use math::core::{Mat4, Vec4};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ShadingMode {
+    #[default]
+    BaseColor,
+    Scene,
+    MaterialPreview,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShadingSettings {
+    pub mode: ShadingMode,
+    pub exposure: f32,
+    pub tone_mapping: bool,
+}
+impl Default for ShadingSettings {
+    fn default() -> Self {
+        Self {
+            mode: ShadingMode::BaseColor,
+            exposure: 1.,
+            tone_mapping: true,
+        }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub(super) struct LightUniform {
+    position_kind: [f32; 4],
+    direction_range: [f32; 4],
+    color_intensity: [f32; 4],
+}
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub(super) struct CameraUniform {
+    matrix: [[f32; 4]; 4],
+    eye: [f32; 4],
+    forward: [f32; 4],
+    settings: [f32; 4],
+    lights: [LightUniform; MAX_PUNCTUAL_LIGHTS],
+}
+pub(super) const CAMERA_BYTES: u64 = std::mem::size_of::<CameraUniform>() as u64;
+pub(super) fn camera_uniform(
+    camera: StaticCamera,
+    settings: ShadingSettings,
+    lights: &[ProjectedLight],
+) -> Result<CameraUniform, StaticRenderError> {
+    if !settings.exposure.is_finite()
+        || settings.exposure <= 0.
+        || settings.exposure > 1e6
+        || lights.len() > MAX_PUNCTUAL_LIGHTS
+    {
+        return Err(StaticRenderError::NonFinite);
+    }
+    let c = camera
+        .view_projection
+        .map(|c| Vec4::new(c[0], c[1], c[2], c[3]));
+    let inverse = Mat4::from_cols(c[0], c[1], c[2], c[3])
+        .try_inverse()
+        .ok_or(StaticRenderError::NonFinite)?;
+    let eye = inverse.mul_vec4(Vec4::new(0., 0., 1., 0.));
+    let eye = if eye.w.abs() > 1e-12 {
+        [eye.x / eye.w, eye.y / eye.w, eye.z / eye.w, 1.]
+    } else {
+        [0.; 4]
+    };
+    if !eye.iter().all(|v| v.is_finite()) {
+        return Err(StaticRenderError::NonFinite);
+    }
+    let mut result = CameraUniform {
+        matrix: camera.view_projection,
+        eye,
+        forward: [
+            camera.forward[0] as f32,
+            camera.forward[1] as f32,
+            camera.forward[2] as f32,
+            0.,
+        ],
+        settings: [
+            if settings.mode != ShadingMode::BaseColor {
+                1.
+            } else {
+                0.
+            },
+            settings.exposure,
+            0.,
+            if settings.tone_mapping && settings.mode != ShadingMode::BaseColor {
+                1.
+            } else {
+                0.
+            },
+        ],
+        lights: [LightUniform::zeroed(); MAX_PUNCTUAL_LIGHTS],
+    };
+    if settings.mode == ShadingMode::MaterialPreview {
+        result.settings[2] = 2.;
+        result.lights[0] = LightUniform {
+            position_kind: [0.; 4],
+            direction_range: [-0.4364358, -0.8728716, -0.2182179, 0.],
+            color_intensity: [1., 0.95, 0.9, 3.],
+        };
+        result.lights[1] = LightUniform {
+            position_kind: [0.; 4],
+            direction_range: [0.7071068, -0.2828427, 0.6480741, 0.],
+            color_intensity: [0.65, 0.78, 1., 1.],
+        };
+    } else {
+        result.settings[2] = lights.len() as f32;
+        for (out, projected) in result.lights.iter_mut().zip(lights) {
+            projected.light.validate()?;
+            let color = projected.light.color();
+            out.color_intensity = [
+                color[0] as f32,
+                color[1] as f32,
+                color[2] as f32,
+                projected.light.intensity() as f32,
+            ];
+            let position = projected.world.columns()[3];
+            let direction = projected.world.transform_vector([0., 0., -1.]);
+            let length = direction[0].hypot(direction[1]).hypot(direction[2]);
+            if !length.is_finite() || length == 0. {
+                return Err(StaticRenderError::NonFinite);
+            }
+            out.direction_range = [
+                (direction[0] / length) as f32,
+                (direction[1] / length) as f32,
+                (direction[2] / length) as f32,
+                0.,
+            ];
+            if let PunctualLight::Point { range_meters, .. } = projected.light {
+                out.position_kind = [
+                    (position[0] - camera.origin[0]) as f32,
+                    (position[1] - camera.origin[1]) as f32,
+                    (position[2] - camera.origin[2]) as f32,
+                    1.,
+                ];
+                out.direction_range[3] = range_meters.unwrap_or(0.) as f32;
+            }
+            if !out
+                .position_kind
+                .iter()
+                .chain(out.direction_range.iter())
+                .chain(out.color_intensity.iter())
+                .all(|v| v.is_finite())
+            {
+                return Err(StaticRenderError::NonFinite);
+            }
+        }
+    }
+    Ok(result)
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub(super) struct Instance {
+    pub world: [[f32; 4]; 4],
+    pub normal: [[f32; 4]; 3],
+}
+impl Instance {
+    pub fn new(world: math::core::Affine3d, origin: [f64; 3]) -> Result<Self, StaticRenderError> {
+        let matrix = world
+            .relative_columns_f32(origin)
+            .ok_or(StaticRenderError::NonFinite)?;
+        let [a, b, c, _] = world.columns();
+        let cross = |a: [f64; 3], b: [f64; 3]| {
+            [
+                a[1] * b[2] - a[2] * b[1],
+                a[2] * b[0] - a[0] * b[2],
+                a[0] * b[1] - a[1] * b[0],
+            ]
+        };
+        let determinant = world.determinant();
+        if !determinant.is_finite() || determinant == 0. {
+            return Err(StaticRenderError::NonFinite);
+        }
+        let cofactors = [cross(b, c), cross(c, a), cross(a, b)];
+        let magnitude = cofactors
+            .iter()
+            .flatten()
+            .map(|v| v.abs())
+            .fold(0_f64, f64::max);
+        if !magnitude.is_finite() || magnitude == 0. {
+            return Err(StaticRenderError::NonFinite);
+        }
+        // A common positive rescale preserves every transformed normal direction while avoiding
+        // f32 overflow in the inverse transpose under highly nonuniform author scale.
+        let sign = determinant.signum();
+        let normal = cofactors.map(|c| {
+            [
+                (c[0] / magnitude * sign) as f32,
+                (c[1] / magnitude * sign) as f32,
+                (c[2] / magnitude * sign) as f32,
+                sign as f32,
+            ]
+        });
+        Ok(Self {
+            world: matrix,
+            normal,
+        })
+    }
+}

@@ -39,6 +39,19 @@ pub struct SceneEditTarget {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SceneEditRequest {
+    CreateLight {
+        parent: Option<SceneEntityId>,
+        name: String,
+        light: cell_3d::light::PunctualLight,
+    },
+    SetLight {
+        component: cell_3d::document::SceneComponentId,
+        light: cell_3d::light::PunctualLight,
+    },
+    ConvertLegacyLight {
+        component: cell_3d::document::SceneComponentId,
+        light: cell_3d::light::PunctualLight,
+    },
     CreateEntity {
         parent: Option<SceneEntityId>,
         name: String,
@@ -116,6 +129,12 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
         ));
     }
     check_target(port, target)?;
+    if port.access_mode()? != cell_project::ProjectAccessMode::Writable {
+        return Err(error(
+            Code::ReadOnly,
+            "Scene edits require a writable project session",
+        ));
+    }
     let mut read_bytes = 0;
     let author = read_author(
         port,
@@ -132,7 +151,64 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
     check_target(port, target)?;
     check_context(&context, read_bytes)?;
 
+    let convert_legacy = matches!(&request, SceneEditRequest::ConvertLegacyLight { .. });
     let (reference, operation, arguments) = match request {
+        SceneEditRequest::CreateLight {
+            parent,
+            name,
+            light,
+        } => {
+            light
+                .validate()
+                .map_err(|e| error(Code::InvalidRequest, e.to_string()))?;
+            let mut args = crate::project_adapter::light_arguments(&light);
+            args.insert(semantic_name("scene.name"), SemanticValue::Text(name));
+            (
+                parent_reference(target.scene, &scene, parent)?,
+                "scene.light_create",
+                args,
+            )
+        }
+        SceneEditRequest::SetLight { component, light }
+        | SceneEditRequest::ConvertLegacyLight { component, light } => {
+            light
+                .validate()
+                .map_err(|e| error(Code::InvalidRequest, e.to_string()))?;
+            let stored = scene
+                .component(component)
+                .ok_or_else(|| error(Code::InvalidTarget, "missing light component"))?;
+            let correct_type = if convert_legacy {
+                matches!(
+                    stored.kind,
+                    cell_3d::document::SceneComponentKind::Light { .. }
+                )
+            } else {
+                matches!(
+                    stored.kind,
+                    cell_3d::document::SceneComponentKind::PunctualLight { .. }
+                )
+            };
+            if !correct_type {
+                return Err(error(
+                    Code::InvalidTarget,
+                    "use the explicit legacy conversion action for unitless lights",
+                ));
+            }
+            if matches!(&stored.kind, cell_3d::document::SceneComponentKind::PunctualLight { light: current } if current == &light)
+            {
+                return Ok(None);
+            }
+            let operation = if convert_legacy {
+                "scene.light_convert_legacy"
+            } else {
+                "scene.light_set"
+            };
+            (
+                component_ref(target.scene, stored.entity, component),
+                operation,
+                crate::project_adapter::light_arguments(&light),
+            )
+        }
         SceneEditRequest::CreateEntity { parent, name } => (
             parent_reference(target.scene, &scene, parent)?,
             "scene.entity_create",

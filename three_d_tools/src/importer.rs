@@ -39,6 +39,9 @@ pub async fn import_static_gltf<R: SourceResolver, S: BlobSink, G: IdGenerator>(
     geometry::preflight(&parsed, &inventory, &options.limits, control)?;
     let selected = geometry::select(&parsed, options, control)?;
     let table = IdentityTable::new(&parsed, &inventory, options, ids)?;
+    // Validate selected lighting before the first output block; unsupported Spot never produces a partial graph.
+    let lighting = crate::lighting::convert(&parsed, &selected, &table)?;
+    let has_lights = lighting.is_some();
     let snapshot_digest = table.sidecar.snapshot_digest;
     let model_key = table.key(&format!("scene/{}", selected.scene))?;
     let mut assets = Vec::new();
@@ -154,10 +157,34 @@ pub async fn import_static_gltf<R: SourceResolver, S: BlobSink, G: IdGenerator>(
         )?;
         assets.push(converted.asset);
     }
-    let (model, bindings) = geometry::convert(
+    let (mut model, bindings) = geometry::convert(
         &parsed, &inventory, &selected, &table, sink, &mut meter, control,
     )
     .await?;
+    model.lighting = lighting;
+    let selected_lights = crate::lighting::selected(&parsed, &selected);
+    for light in parsed.document.lights().into_iter().flatten() {
+        let locator = format!("light/{}", light.index());
+        if selected_lights.contains(&light.index()) {
+            mapped(
+                &table,
+                &locator,
+                &model_key,
+                Some(table.key(&locator)?),
+                Vec::new(),
+                &mut mappings,
+                &mut outcomes,
+            )?;
+        } else {
+            preserved(
+                &table,
+                &locator,
+                "scene_selection",
+                "Light is outside the selected scene; source retained.",
+                &mut outcomes,
+            )?;
+        }
+    }
     for (index, _) in &selected.nodes {
         let node = parsed.document.nodes().nth(*index).unwrap();
         let mut losses = Vec::new();
@@ -396,7 +423,12 @@ pub async fn import_static_gltf<R: SourceResolver, S: BlobSink, G: IdGenerator>(
         importer: ImporterIdentity {
             name: "cell.gltf".into(),
             version: env!("CARGO_PKG_VERSION").into(),
-            profile: "cell.static-gltf-v2".into(),
+            profile: if has_lights {
+                "cell.gltf-punctual-v1"
+            } else {
+                "cell.static-gltf-v2"
+            }
+            .into(),
         },
         selected_scene: selected.scene as u32,
         retained_source_bytes,

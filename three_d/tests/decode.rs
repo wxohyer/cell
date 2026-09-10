@@ -120,6 +120,7 @@ fn model() -> (ModelAsset, BTreeMap<String, Vec<u8>>) {
     );
     let blocks = BTreeMap::from([("a".into(), a), ("b".into(), b)]);
     let model = ModelAsset {
+        lighting: None,
         coordinates: CoordinateSystem::RightHandedYUpMeters,
         blocks: descriptors(&blocks),
         nodes: vec![ModelNode {

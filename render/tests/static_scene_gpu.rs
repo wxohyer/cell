@@ -119,6 +119,7 @@ fn triangle() -> (ModelAsset, Vec<u8>) {
             .collect(),
     );
     let model = ModelAsset {
+        lighting: None,
         coordinates: CoordinateSystem::RightHandedYUpMeters,
         blocks: vec![DataBlock {
             role: "geometry".into(),
@@ -491,7 +492,7 @@ async fn shared_instances_transform_updates_and_floating_texture_revision_have_r
     let transformed = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
     near(at(&transformed, 32, 32), [0; 4]);
     near(at(&transformed, 48, 32), [255, 0, 0, 255]);
-    assert_eq!(view.stats().instance_upload_bytes, 1000 * 64);
+    assert_eq!(view.stats().instance_upload_bytes, 1000 * 112);
     let green = fixture.replace_texture([0, 255, 0, 255].repeat(4).try_into().unwrap());
     renderer
         .update(&fixture.projection, &fixture.source)
@@ -1558,7 +1559,7 @@ mod material_bindings_gpu {
                 view_stats.instance_upload_bytes,
                 view_stats.camera_upload_bytes
             ),
-            (128, 64)
+            (224, 1648)
         );
         let message = format!(
             "D2i4_MATERIAL_METRICS {{\"phase\":\"{phase}\",\"model_revision\":\"{}\",\"has_previous\":{},\"draws\":{},\"geometries\":{},\"materials\":{},\"textures\":{},\"geometry_bytes\":{},\"geometry_upload_bytes\":{},\"texture_upload_bytes\":{},\"material_upload_bytes\":{},\"source_block_reads\":{block_reads},\"draw_calls\":{},\"instances\":{},\"triangles\":{},\"instance_upload_bytes\":{},\"camera_upload_bytes\":{},\"left_rgba\":{:?},\"right_rgba\":{:?},\"left_changed_pixels\":{},\"right_changed_pixels\":{}}}",
@@ -1634,7 +1635,7 @@ mod material_bindings_gpu {
                 None,
                 [Some(red), Some(red)],
                 [RED, RED],
-                64,
+                96,
             ),
             (
                 "definition_override",
@@ -1642,7 +1643,7 @@ mod material_bindings_gpu {
                 None,
                 [Some(green), Some(green)],
                 [GREEN, GREEN],
-                64,
+                96,
             ),
             (
                 "instance_override",
@@ -1650,7 +1651,7 @@ mod material_bindings_gpu {
                 Some(Some(blue)),
                 [Some(blue), Some(green)],
                 [BLUE, GREEN],
-                64,
+                96,
             ),
             (
                 "instance_explicit_none",
@@ -1658,7 +1659,7 @@ mod material_bindings_gpu {
                 Some(None),
                 [None, Some(green)],
                 [WHITE, GREEN],
-                64,
+                96,
             ),
             (
                 "instance_inherit",
@@ -1674,7 +1675,7 @@ mod material_bindings_gpu {
                 None,
                 [None, None],
                 [WHITE, WHITE],
-                64,
+                96,
             ),
             (
                 "definition_inherit",
@@ -1682,7 +1683,7 @@ mod material_bindings_gpu {
                 None,
                 [Some(red), Some(red)],
                 [RED, RED],
-                64,
+                96,
             ),
         ];
         let mut previous: Option<Observation> = None;
@@ -1802,7 +1803,7 @@ mod material_bindings_gpu {
             pinned.resources.geometry_upload_bytes,
             pinned.resources.geometry_bytes
         );
-        assert_eq!(pinned.resources.material_upload_bytes, 128);
+        assert_eq!(pinned.resources.material_upload_bytes, 192);
         assert_eq!(pinned.block_reads, 1);
 
         let yellow = fixture.advance_blue_head();
@@ -1846,7 +1847,7 @@ mod material_bindings_gpu {
             mixed.resources.materials, 2,
             "two revisions of one Material Asset coexist"
         );
-        assert_material_only(&mixed, 64);
+        assert_material_only(&mixed, 96);
         assert_eq!(
             mixed.changed[0], 0,
             "the exact pin must keep all of its pixels"
@@ -1940,7 +1941,7 @@ mod material_bindings_gpu {
             fixture.material(&defaults.projection, 1),
             Some(reference(fixture.red))
         );
-        assert_material_only(&defaults, 64);
+        assert_material_only(&defaults, 96);
         validation(scope).await;
     }
 

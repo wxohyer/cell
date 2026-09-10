@@ -98,6 +98,13 @@ pub struct ModelAsset {
     pub nodes: Vec<ModelNode>,
     pub meshes: Vec<ModelMesh>,
     pub material_slots: Vec<MaterialSlot>,
+    /// Present only in Model v2. Explicit null is rejected, so v1 cannot smuggle a new field.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "super::present"
+    )]
+    pub lighting: Option<crate::light::ModelLighting>,
 }
 impl ModelAsset {
     pub fn validate(&self) -> AssetResult<()> {
@@ -121,6 +128,29 @@ impl ModelAsset {
         }
         for slot in &self.material_slots {
             insert(&slot.id)?;
+        }
+        if let Some(lighting) = &self.lighting {
+            require(
+                lighting.lights.len() <= crate::light::MAX_PUNCTUAL_LIGHTS
+                    && lighting.bindings.len() <= MAX_ITEMS,
+                "model light budget",
+            )?;
+            for light in &lighting.lights {
+                insert(&light.id)?;
+                require(text_valid(&light.name, 256), "light name")?;
+                light.light.validate()?;
+            }
+            let nodes: BTreeSet<_> = self.nodes.iter().map(|n| &n.id).collect();
+            let lights: BTreeSet<_> = lighting.lights.iter().map(|n| &n.id).collect();
+            let mut bound = BTreeSet::new();
+            for binding in &lighting.bindings {
+                require(
+                    nodes.contains(&binding.node)
+                        && lights.contains(&binding.light)
+                        && bound.insert(&binding.node),
+                    "model light binding",
+                )?;
+            }
         }
         let nodes: BTreeMap<_, _> = self.nodes.iter().map(|n| (&n.id, n)).collect();
         let meshes: BTreeSet<_> = self.meshes.iter().map(|m| &m.id).collect();

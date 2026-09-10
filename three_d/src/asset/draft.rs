@@ -79,9 +79,13 @@ pub struct ResourceImportDraft {
 }
 impl ResourceImportDraft {
     pub fn new(data: ResourceDraftData) -> Self {
+        let version = match &data {
+            ResourceDraftData::Model(model) if model.lighting.is_some() => 2,
+            _ => 1,
+        };
         Self {
             schema_id: "cell.resource_import".into(),
-            schema_version: 1,
+            schema_version: version,
             data,
         }
     }
@@ -90,15 +94,11 @@ impl ResourceImportDraft {
             return Err(AssetError::Budget);
         }
         let draft: Self = serde_json::from_slice(bytes)?;
-        if draft.schema_id != "cell.resource_import" || draft.schema_version != 1 {
-            return Err(AssetError::Unsupported);
-        }
+        draft.validate_profile()?;
         Ok(draft)
     }
     pub fn encode(&self) -> AssetResult<Vec<u8>> {
-        if self.schema_id != "cell.resource_import" || self.schema_version != 1 {
-            return Err(AssetError::Unsupported);
-        }
+        self.validate_profile()?;
         let bytes = serde_json::to_vec(self)?;
         if bytes.len() > MAX_DESCRIPTOR_BYTES {
             return Err(AssetError::Budget);
@@ -106,9 +106,7 @@ impl ResourceImportDraft {
         Ok(bytes)
     }
     pub fn resolve(&self, bindings: &BTreeMap<String, AssetRef>) -> AssetResult<AssetDocument> {
-        if self.schema_id != "cell.resource_import" || self.schema_version != 1 {
-            return Err(AssetError::Unsupported);
-        }
+        self.validate_profile()?;
         let mut document = match &self.data {
             ResourceDraftData::Model(model) => AssetDocument::new(AssetData::Model(model.clone())),
             ResourceDraftData::Material(material) => {
@@ -125,5 +123,15 @@ impl ResourceImportDraft {
         }
         document.validate()?;
         Ok(document)
+    }
+    fn validate_profile(&self) -> AssetResult<()> {
+        let version = match &self.data {
+            ResourceDraftData::Model(model) if model.lighting.is_some() => 2,
+            _ => 1,
+        };
+        if self.schema_id != "cell.resource_import" || self.schema_version != version {
+            return Err(AssetError::Unsupported);
+        }
+        Ok(())
     }
 }

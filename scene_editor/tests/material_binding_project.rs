@@ -222,6 +222,7 @@ fn register(session: &mut Session) {
 
 fn model(slots: &[&str]) -> AssetDocument {
     let document = AssetDocument::new(AssetData::Model(ModelAsset {
+        lighting: None,
         coordinates: CoordinateSystem::RightHandedYUpMeters,
         blocks: vec![],
         nodes: vec![ModelNode {

@@ -47,9 +47,21 @@ impl PrefabDocument {
             scene,
         }
     }
+    pub fn migrate_runtime(&self) -> Result<Option<Self>, PrefabDocumentError> {
+        self.validate()?;
+        let Some(scene) = self.scene.migrate_runtime()? else {
+            return Ok(None);
+        };
+        let mut upgraded = self.clone();
+        upgraded.schema_version = scene.schema_version;
+        upgraded.scene = scene;
+        upgraded.validate()?;
+        Ok(Some(upgraded))
+    }
+
     pub fn validate(&self) -> Result<(), PrefabDocumentError> {
         if self.format != "cell.prefab"
-            || !matches!(self.schema_version, 1 | 2)
+            || !matches!(self.schema_version, 1..=3)
             || self.schema_version != self.scene.schema_version
         {
             return Err(PrefabDocumentError::UnsupportedFormat);

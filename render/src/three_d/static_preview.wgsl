@@ -1,12 +1,12 @@
-// D2 base-color preview. Both factors and vertex colors are linear; sRGB texture sampling decodes.
-struct Camera { view_projection: mat4x4<f32> }
+// Linear material factors and vertex colors; sRGB base texture sampling performs decoding.
 struct Material {
     color: vec4<f32>,
     offset_scale: vec4<f32>,
     params: vec4<f32>,
     uv_set: vec4<u32>,
+    factors: vec4<f32>,
+    emission: vec4<f32>,
 }
-@group(0) @binding(0) var<uniform> camera: Camera;
 @group(1) @binding(0) var<uniform> material: Material;
 @group(1) @binding(1) var base_texture: texture_2d<f32>;
 @group(1) @binding(2) var base_sampler: sampler;
@@ -21,23 +21,53 @@ struct VertexInput {
     @location(7) world1: vec4<f32>,
     @location(8) world2: vec4<f32>,
     @location(9) world3: vec4<f32>,
+    @location(10) normal: vec3<f32>,
+    @location(11) tangent: vec4<f32>,
+    @location(12) normal0: vec4<f32>,
+    @location(13) normal1: vec4<f32>,
+    @location(14) normal2: vec4<f32>,
 }
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
     @location(0) color: vec4<f32>,
     @location(1) uv01: vec4<f32>,
     @location(2) uv23: vec4<f32>,
+    @location(3) world: vec3<f32>,
+    @location(4) normal: vec3<f32>,
+    @location(5) tangent: vec4<f32>,
 }
 @vertex fn vs_main(input: VertexInput) -> VertexOutput {
     var output: VertexOutput;
     let world = mat4x4<f32>(input.world0, input.world1, input.world2, input.world3);
     output.position = camera.view_projection * world * vec4<f32>(input.position, 1.0);
+    output.world = (world * vec4<f32>(input.position, 1.0)).xyz;
+    output.normal = mat3x3<f32>(input.normal0.xyz,input.normal1.xyz,input.normal2.xyz) * input.normal;
+    output.tangent = vec4<f32>((world * vec4<f32>(input.tangent.xyz,0.0)).xyz, input.tangent.w * input.normal0.w);
     output.color = input.color;
     output.uv01 = vec4<f32>(input.uv0, input.uv1);
     output.uv23 = vec4<f32>(input.uv2, input.uv3);
     return output;
 }
-@fragment fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
+fn unit(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
+    let d = dot(v,v); if d > 1e-20 { return v * inverseSqrt(d); } return fallback;
+}
+fn brdf(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, base: vec3<f32>, metallic: f32, roughness: f32) -> vec3<f32> {
+    let nl = max(dot(n,l),0.0); let nv = max(dot(n,v),0.0001);
+    if nl <= 0.0 { return vec3<f32>(0.0); }
+    let h = unit(v+l,n);
+    let nh = max(dot(n,h),0.0); let vh = max(dot(v,h),0.0);
+    let alpha = max(roughness*roughness,0.0001); let a2 = alpha*alpha;
+    let d = a2 / max(3.14159265359 * pow(nh*nh*(a2-1.0)+1.0,2.0),1e-12);
+    let visibility = 0.5 / max(nl*sqrt(nv*nv*(1.0-a2)+a2)+nv*sqrt(nl*nl*(1.0-a2)+a2),1e-7);
+    let f0 = mix(vec3<f32>(0.04),base,metallic);
+    let f = f0 + (vec3<f32>(1.0)-f0)*pow(1.0-vh,5.0);
+    let diffuse = (vec3<f32>(1.0)-f)*(1.0-metallic)*base/3.14159265359;
+    return (diffuse + f*d*visibility)*nl;
+}
+@fragment fn fs_main(input: VertexOutput, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    // With no authored normals glTF calls for flat faces, not averaged smoothing across edges.
+    // WebGPU screen Y points down, hence dy x dx. Evaluate derivatives before alpha discard.
+    let geometric = unit(cross(dpdy(input.world),dpdx(input.world)),vec3<f32>(0.0,0.0,1.0));
     let all_uv = array<vec2<f32>, 4>(input.uv01.xy, input.uv01.zw, input.uv23.xy, input.uv23.zw);
     let scaled = all_uv[material.uv_set.x] * material.offset_scale.zw;
     let uv = material.offset_scale.xy + vec2<f32>(
@@ -47,6 +77,29 @@ struct VertexOutput {
     if material.params.w == 1.0 && color.a < material.params.z { discard; }
     var alpha = 1.0;
     if material.params.w == 2.0 { alpha = color.a; }
-    // Output/display profile is identity in linear [0,1]; the sRGB target encodes storage only.
-    return vec4<f32>(color.rgb * alpha, alpha);
+    var radiance = color.rgb;
+    if camera.settings.x > 0.0 && material.emission.w > 0.0 {
+        var n = geometric;
+        if dot(input.normal,input.normal) > 1e-20 { n = unit(input.normal,geometric); if !front { n = -n; } }
+        var v = unit(-camera.forward.xyz,n);
+        if camera.eye.w > 0.0 { v = unit(camera.eye.xyz-input.world,n); }
+        radiance = material.emission.rgb;
+        for (var i=0u; i<u32(camera.settings.z); i++) {
+            let light = camera.lights[i];
+            var l = -light.direction_range.xyz;
+            var attenuation = 1.0;
+            if light.position_kind.w > 0.0 {
+                let delta = light.position_kind.xyz-input.world;
+                let d2 = max(dot(delta,delta),0.0001);
+                l = unit(delta,n); attenuation = 1.0/d2;
+                if light.direction_range.w > 0.0 {
+                    attenuation *= clamp(1.0-pow(sqrt(d2)/light.direction_range.w,4.0),0.0,1.0);
+                }
+            }
+            radiance += brdf(n,v,l,color.rgb,material.factors.x,material.factors.y)
+                * light.color_intensity.rgb * light.color_intensity.w * attenuation;
+        }
+    }
+    // Finite half-float HDR storage; exposure and display encoding happen exactly once later.
+    return vec4<f32>(clamp(radiance,vec3<f32>(0.0),vec3<f32>(60000.0)) * alpha, alpha);
 }

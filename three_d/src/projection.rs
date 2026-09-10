@@ -138,6 +138,24 @@ pub struct SceneProjection {
     pub bounds: Option<WorldBounds>,
     pub unique_primitives: usize,
     pub model_nodes: usize,
+    pub lights: Vec<ProjectedLight>,
+    pub legacy_light_count: usize,
+}
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ProjectedLightId {
+    Author(ProjectedComponentId),
+    Model {
+        component: ProjectedComponentId,
+        model: ResourceVersion,
+        node: LocalId,
+        light: LocalId,
+    },
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProjectedLight {
+    pub id: ProjectedLightId,
+    pub light: crate::light::PunctualLight,
+    pub world: Affine3d,
 }
 #[derive(Debug, thiserror::Error)]
 pub enum ProjectionError {
@@ -273,6 +291,7 @@ struct PreparedModel {
     nodes: usize,
     draws: Vec<ModelDraw>,
     slots: BTreeSet<LocalId>,
+    lights: Vec<(LocalId, LocalId, crate::light::PunctualLight, Affine3d)>,
 }
 fn prepare_model(
     model: &Versioned<ModelAsset>,
@@ -362,6 +381,29 @@ fn prepare_model(
         version: model.version,
         nodes: nodes.len(),
         draws,
+        lights: document
+            .lighting
+            .as_ref()
+            .map(|lighting| {
+                lighting
+                    .bindings
+                    .iter()
+                    .map(|binding| {
+                        let light = lighting
+                            .lights
+                            .iter()
+                            .find(|l| l.id == binding.light)
+                            .expect("validated light binding");
+                        (
+                            binding.node.clone(),
+                            binding.light.clone(),
+                            light.light.clone(),
+                            worlds[&binding.node].0,
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
         slots: document
             .material_slots
             .iter()
@@ -506,6 +548,19 @@ pub fn project_static_scene(
                 })
                 .unwrap_or(ProjectedComponentId::Author(component.id));
             match &component.kind {
+                SceneComponentKind::PunctualLight { light } if active => {
+                    if output.lights.len() >= crate::light::MAX_PUNCTUAL_LIGHTS {
+                        return Err(ProjectionError::Budget("scene lights"));
+                    }
+                    output.lights.push(ProjectedLight {
+                        id: ProjectedLightId::Author(component_key),
+                        light: light.clone(),
+                        world,
+                    });
+                }
+                SceneComponentKind::Light { .. } if active => {
+                    output.legacy_light_count += 1;
+                }
                 SceneComponentKind::PrefabInstance {
                     prefab,
                     instance,
@@ -627,6 +682,23 @@ pub fn project_static_scene(
                         limits.max_draws,
                         "scene draws",
                     )?;
+                    if output.lights.len().saturating_add(prepared.lights.len())
+                        > crate::light::MAX_PUNCTUAL_LIGHTS
+                    {
+                        return Err(ProjectionError::Budget("scene lights"));
+                    }
+                    for (node, light_id, light, local) in &prepared.lights {
+                        output.lights.push(ProjectedLight {
+                            id: ProjectedLightId::Model {
+                                component: component_key,
+                                model: prepared.version,
+                                node: node.clone(),
+                                light: light_id.clone(),
+                            },
+                            light: light.clone(),
+                            world: checked_world(world * *local)?,
+                        });
+                    }
                     for draw in &prepared.draws {
                         check_cancel(cancelled)?;
                         let world = checked_world(world * draw.world)?;

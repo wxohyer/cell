@@ -12,7 +12,7 @@ db = { path = "../db" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
-gltf = { workspace = true, features = ["utils", "names", "extras", "extensions", "KHR_materials_unlit", "KHR_texture_transform"] }
+gltf = { workspace = true, features = ["utils", "names", "extras", "extensions", "KHR_materials_unlit", "KHR_texture_transform", "KHR_lights_punctual"] }
 image = { workspace = true, features = ["png", "jpeg"] }
 data-url = { workspace = true }
 

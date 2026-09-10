@@ -1761,6 +1761,7 @@ mod tests {
             Arc::new(Versioned {
                 version: draw.geometry.model,
                 document: ModelAsset {
+                    lighting: None,
                     coordinates: CoordinateSystem::RightHandedYUpMeters,
                     blocks: vec![],
                     meshes: vec![],

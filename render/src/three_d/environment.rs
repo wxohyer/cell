@@ -260,7 +260,7 @@ impl EnvironmentRenderer {
                     entry_point: Some(if sky { "sky_fs" } else { "grid_fs" }),
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
-                        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                        format: wgpu::TextureFormat::Rgba16Float,
                         blend: (!sky).then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
                         write_mask: wgpu::ColorWrites::ALL,
                     })],

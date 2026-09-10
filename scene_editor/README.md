@@ -6,7 +6,8 @@
 `SceneProjectAdapter` 将 Scene 接入 ProjectSession。
 `ThreeDResourceAdapter` 将 [Model/Material/Texture v1](../three_d/docs/asset-format-v1.md)
 接入候选资源图，校验分块与具名引用。`ImportRecordAdapter` 留存来源与固定 baseline；
-`StaticGltfImport` 将 [静态来源转换](../three_d_tools/docs/static-gltf.md) 接入正式暂存和准备端口，
+`StaticGltfImport` 将 [静态来源转换](../three_d_tools/docs/static-gltf.md) 接入正式暂存和准备端口；
+其 `begin_animated` 入口沿用同一协议导入嵌入 GLB 的节点 TRS Animation 资源，
 同时生成引用真实 Model 的单根 Prefab，并将来源和初始 baseline 纳入同一次发布。
 `SceneResourceSnapshot` 从授权端口读取作者草稿与固定资源版本，展开静态实例并复用不可变几何块，
 见[静态场景快照](docs/static-scene-snapshot.md)。`prepare_scene_edit` 经同一授权端口准备

@@ -286,7 +286,12 @@ async fn import_gltf<R: SourceResolver, S: BlobSink, G: IdGenerator>(
         bindings,
     });
     if allow_node_animation {
-        let clips = crate::animation::decode_glb_animations(root)?;
+        let buffer_views: Vec<&[u8]> = inventory
+            .buffers
+            .iter()
+            .map(|location| inventory.bytes(*location))
+            .collect();
+        let clips = crate::animation::decode_animations_with_buffers(root, &buffer_views)?;
         if assets.len().saturating_add(clips.len()) + 1 > options.limits.max_assets {
             return Err(ImportError::Budget("output assets"));
         }

@@ -98,6 +98,102 @@ impl FourStrokeMechanism {
         }
         self.pose_at_angle(seconds.rem_euclid(cycle_seconds) / cycle_seconds * 720.)
     }
+
+    /// Build a deterministic teaching clip for the rigid mechanism roots. The clip uses the
+    /// same 175-frame/7-second cycle as the source Blender animation, but stores only supported
+    /// node TRS tracks; gas shape keys, text, sparks and material animation are excluded.
+    pub fn teaching_clip(
+        &self,
+        cycle_seconds: f64,
+    ) -> Result<crate::animation::AnimationClip, MechanicalError> {
+        if !cycle_seconds.is_finite() || cycle_seconds <= 0. {
+            return Err(MechanicalError::InvalidTime);
+        }
+        let angles = [0., 180., 360., 540., 720.];
+        let times: Vec<_> = angles
+            .iter()
+            .map(|angle| angle / 720. * cycle_seconds)
+            .collect();
+        let poses: Vec<_> = angles
+            .iter()
+            .map(|angle| self.pose_at_angle(*angle))
+            .collect::<Result<_, _>>()?;
+        let translation =
+            |node: &str, values: Vec<[f64; 3]>| crate::animation::NodeAnimationTrack {
+                node: crate::asset::LocalId::new(node).unwrap(),
+                translation: Some(crate::animation::AnimationChannel {
+                    interpolation: crate::animation::Interpolation::Linear,
+                    components: 3,
+                    times: times.clone(),
+                    values: values.into_iter().flatten().collect(),
+                    in_tangents: None,
+                    out_tangents: None,
+                }),
+                rotation: None,
+                scale: None,
+            };
+        let rotation = |node: &str, values: Vec<[f64; 4]>| crate::animation::NodeAnimationTrack {
+            node: crate::asset::LocalId::new(node).unwrap(),
+            translation: None,
+            rotation: Some(crate::animation::AnimationChannel {
+                interpolation: crate::animation::Interpolation::Linear,
+                components: 4,
+                times: times.clone(),
+                values: values.into_iter().flatten().collect(),
+                in_tangents: None,
+                out_tangents: None,
+            }),
+            scale: None,
+        };
+        let rod_angles: Vec<[f64; 4]> = poses
+            .iter()
+            .map(|pose| {
+                [
+                    0.,
+                    (pose.connecting_rod_angle / 2.).sin(),
+                    0.,
+                    (pose.connecting_rod_angle / 2.).cos(),
+                ]
+            })
+            .collect();
+        let crank_angles: Vec<[f64; 4]> = angles
+            .iter()
+            .map(|angle| {
+                let radians = angle.to_radians() / 2.;
+                [0., 0., radians.sin(), radians.cos()]
+            })
+            .collect();
+        let tracks = vec![
+            translation(
+                "piston",
+                poses.iter().map(|pose| [0., 0., pose.piston_z]).collect(),
+            ),
+            rotation("connecting_rod", rod_angles),
+            rotation("crankshaft", crank_angles),
+            translation(
+                "intake_valve",
+                poses
+                    .iter()
+                    .map(|pose| [0., 0., pose.intake_valve_lift])
+                    .collect(),
+            ),
+            translation(
+                "exhaust_valve",
+                poses
+                    .iter()
+                    .map(|pose| [0., 0., pose.exhaust_valve_lift])
+                    .collect(),
+            ),
+        ];
+        let clip = crate::animation::AnimationClip {
+            name: "Four-Stroke 720°".into(),
+            duration: cycle_seconds,
+            tracks,
+        };
+        clip.validate()
+            .map_err(|_| MechanicalError::InvalidGeometry)?;
+        Ok(clip)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -162,5 +258,14 @@ mod tests {
             .validate(),
             Err(MechanicalError::InvalidGeometry)
         ));
+        let clip = e.teaching_clip(7.).unwrap();
+        assert_eq!(clip.tracks.len(), 5);
+        assert_eq!(clip.duration, 7.);
+        assert_eq!(
+            clip.sample(3.5, |_| crate::document::SceneTransform::default())
+                .unwrap()
+                .len(),
+            5
+        );
     }
 }

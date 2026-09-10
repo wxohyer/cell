@@ -415,7 +415,11 @@ fn candidate_graph(
         schema_id: "cell.import_record_draft".into(),
         schema_version: 1,
         recipe: ImportRecipe {
-            format: "gltf.static.v2".into(),
+            format: if draft.importer.profile.starts_with("cell.gltf-animated") {
+                "gltf.animated.v1".into()
+            } else {
+                "gltf.static.v2".into()
+            },
             root_name: options.source_name.clone(),
             selected_scene: draft.selected_scene,
             snapshot_digest: draft.snapshot_digest,

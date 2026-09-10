@@ -85,7 +85,8 @@ Web 以 `trunk serve --features scene-demo` 启动并访问 `?cell-scene-demo=cr
 普通构建不包含该启动入口；已有打开工程不会被替换，已存在 Desktop 路径不会被覆盖。
 
 `three-d-acceptance` feature 的原生 `cell_3d_acceptance` 工具通过相同正式命令创建可重开的验收工程，
-入口、已验范围与证据见[内燃机 3D 实施记录](../../docs/development/engine-courseware-3d-progress.md)。
+使用 `s1` 生成导入案例、`s5` 生成节点动画案例；入口、已验范围与证据见
+[内燃机 3D 实施记录](../../docs/development/engine-courseware-3d-progress.md)。
 
 ## 文档编辑区与层级视图
 

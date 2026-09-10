@@ -159,7 +159,7 @@ impl ImportRecord {
         require(
             matches!(
                 self.recipe.format.as_str(),
-                "gltf.static.v1" | "gltf.static.v2"
+                "gltf.static.v1" | "gltf.static.v2" | "gltf.animated.v1"
             ),
             "import recipe profile",
         )?;
@@ -345,11 +345,19 @@ impl ImportRecord {
             expected_targets == actual_targets,
             "source map and import outcomes disagree",
         )?;
-        if self.recipe.format == "gltf.static.v2" {
-            require(
-                self.report.importer.profile == "cell.static-gltf-v2",
-                "Prefab recipe importer profile",
-            )?;
+        if matches!(
+            self.recipe.format.as_str(),
+            "gltf.static.v2" | "gltf.animated.v1"
+        ) {
+            let profile_ok = if self.recipe.format == "gltf.animated.v1" {
+                self.report
+                    .importer
+                    .profile
+                    .starts_with("cell.gltf-animated-")
+            } else {
+                self.report.importer.profile == "cell.static-gltf-v2"
+            };
+            require(profile_ok, "Prefab recipe importer profile")?;
             let lookup = |locator: &str| {
                 self.recipe
                     .sidecar

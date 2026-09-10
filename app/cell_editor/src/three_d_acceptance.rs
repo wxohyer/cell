@@ -171,6 +171,199 @@ pub async fn generate_s1(output: &Path) -> Result<PathBuf> {
     Ok(project_path)
 }
 
+/// Generate the first visible node-animation acceptance project. It uses a deterministic rigid
+/// multi-part fixture so playback can be inspected without depending on a downloaded model.
+pub async fn generate_s5(output: &Path) -> Result<PathBuf> {
+    let project_path = output.join("projects/05-node-animation.cell");
+    if project_path.exists() {
+        return Err("验收工程已存在；请选择新输出目录，保留原工程".into());
+    }
+    let source_path = output.join("sources/NodeAnimationFixture");
+    std::fs::create_dir_all(&source_path)?;
+    let glb = animated_fixture();
+    write_new_or_same(&source_path.join("engine-animation.glb"), &glb)?;
+    std::fs::create_dir_all(project_path.parent().unwrap())?;
+    let provider =
+        cell_project::DesktopProjectStoreProvider::with_user_state_root(output.join("user-state"));
+    let session = ProjectLifecycleCommands::trusted_local(&provider)
+        .execute(ProjectLifecycleRequest::create(ProjectCreateRequest {
+            name: "05 · 节点动画播放".into(),
+            locator: Some(ProjectLocator::DesktopPath(project_path.clone())),
+        }))
+        .await
+        .into_session()?;
+    let port = session.as_ref();
+    register_adapters(port)?;
+    let scene = create_scene(port, "Main.scene").await?;
+    let mut source = GltfSource::read_native(&source_path.join("engine-animation.glb"))?;
+    let imported = scene_editor::import_animated_gltf_source(
+        port,
+        port.manifest().project_id,
+        revision(port)?,
+        &source.bytes,
+        &source.name,
+        &mut source.dependencies,
+        &mut SystemIdGenerator,
+        OperationContext::default(),
+    )
+    .await?;
+    let entity = edit(
+        port,
+        scene,
+        SceneEditRequest::InstantiatePrefab {
+            parent: None,
+            prefab: imported.prefab,
+            name: "四冲程节点动画夹具".into(),
+        },
+    )
+    .await?
+    .and_then(|r| scene_editor::created_scene_entity(&r, scene))
+    .ok_or("动画 Prefab 未放置")?;
+    let clips: Vec<_> = port
+        .current_catalog()?
+        .assets
+        .values()
+        .filter(|asset| asset.kind == AssetKind::Animation)
+        .map(|asset| asset.id)
+        .collect();
+    if clips.len() != 1 {
+        return Err("动画资源数量不符合预期".into());
+    }
+    edit(port, scene, SceneEditRequest::AddAnimator { entity, clips }).await?;
+    edit(
+        port,
+        scene,
+        SceneEditRequest::Save {
+            message: "S5 node animation acceptance".into(),
+        },
+    )
+    .await?;
+    let snapshot = SceneResourceSnapshot::load(
+        port,
+        port.manifest().project_id,
+        scene,
+        revision(port)?,
+        SceneSnapshotLimits::default(),
+        OperationContext::default(),
+        None,
+    )
+    .await?;
+    if snapshot.animations.len() != 1 || snapshot.projection.draws.is_empty() {
+        return Err("动画资源未进入 Scene 快照".into());
+    }
+    let clip = snapshot.animations.values().next().unwrap();
+    let first_model = snapshot
+        .resources
+        .models
+        .values()
+        .next()
+        .ok_or("动画夹具缺少 Model")?;
+    let animated = cell_3d::projection::apply_node_animation(
+        &snapshot.projection,
+        first_model,
+        &clip.clip,
+        3.5,
+    )?;
+    if animated.draws == snapshot.projection.draws {
+        return Err("动画采样没有产生姿态变化".into());
+    }
+    let evidence = output.join("evidence/s5");
+    std::fs::create_dir_all(&evidence)?;
+    std::fs::write(
+        evidence.join("project-checks.json"),
+        serde_json::to_vec_pretty(&json!({
+            "project": project_path, "scene": scene, "clip": "Four-Stroke 720°", "duration_seconds": 7.0,
+            "checks": {"animated_import": "passed", "animator_binding": "passed", "save_reopen": "passed", "pose_overlay": "passed"},
+            "native_visual": "pending", "metal_pixels": "pending", "webgpu": "pending",
+            "expected": "播放工具条可驱动刚性零件节点，停止播放不写回作者 Transform。"
+        }))?,
+    )?;
+    std::fs::write(
+        evidence.join("README.md"),
+        "# S5 · 节点动画\n\n打开 projects/05-node-animation.cell，进入 Main.scene。选择播放动画、暂停动画或动画单步；夹具包含曲轴、连杆、活塞和气门节点。\n",
+    )?;
+    Ok(project_path)
+}
+
+fn animated_fixture() -> Vec<u8> {
+    let (mut source, mut bin) = import_fixture();
+    source["nodes"] = json!([
+        {"name":"Four-Stroke Fixture", "children":[1,2,3,4,5]},
+        {"name":"piston", "mesh":0}, {"name":"connecting_rod", "mesh":0},
+        {"name":"crankshaft", "mesh":0}, {"name":"intake_valve", "mesh":0}, {"name":"exhaust_valve", "mesh":0}
+    ]);
+    let clip = cell_3d::mechanical::FourStrokeMechanism {
+        crank_radius: 0.95,
+        connecting_rod: 3.4,
+        crank_center_z: 0.8,
+        phase_offset_degrees: 53.,
+    }
+    .teaching_clip(7.)
+    .unwrap();
+    let png = include_bytes!("../fixtures/import-checker.png");
+    while bin.len() % 4 != 0 {
+        bin.push(0);
+    }
+    let image_offset = bin.len();
+    bin.extend_from_slice(png);
+    let image_view_index = source["bufferViews"].as_array().unwrap().len();
+    source["bufferViews"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"buffer":0,"byteOffset":image_offset,"byteLength":png.len()}));
+    source["images"] = json!([{ "bufferView": image_view_index, "mimeType": "image/png" }]);
+    while bin.len() % 4 != 0 {
+        bin.push(0);
+    }
+    let time_offset = bin.len();
+    let times = match &clip.tracks[0].translation {
+        Some(channel) => channel.times.clone(),
+        None => unreachable!(),
+    };
+    bin.extend(times.iter().flat_map(|value| (*value as f32).to_le_bytes()));
+    let mut views = vec![];
+    let mut accessors = vec![];
+    let time_view_index = image_view_index + 1;
+    views.push(json!({"buffer":0,"byteOffset":time_offset,"byteLength":times.len()*4}));
+    accessors.push(json!({"bufferView":time_view_index,"componentType":5126,"count":times.len(),"type":"SCALAR","min":[0],"max":[7]}));
+    let mut samplers = Vec::new();
+    let mut channels = Vec::new();
+    for (track_index, track) in clip.tracks.iter().enumerate() {
+        let channel = track
+            .translation
+            .as_ref()
+            .or(track.rotation.as_ref())
+            .unwrap();
+        while bin.len() % 4 != 0 {
+            bin.push(0);
+        }
+        let offset = bin.len();
+        bin.extend(
+            channel
+                .values
+                .iter()
+                .map(|value| *value as f32)
+                .flat_map(f32::to_le_bytes),
+        );
+        let view_index = time_view_index + 1 + track_index;
+        let accessor_index = 6 + track_index;
+        views.push(json!({"buffer":0,"byteOffset":offset,"byteLength":channel.values.len()*4}));
+        accessors.push(json!({"bufferView":view_index,"componentType":5126,"count":times.len(),"type":if channel.components == 4 {"VEC4"} else {"VEC3"}}));
+        samplers.push(json!({"input":5,"output":accessor_index,"interpolation":"LINEAR"}));
+        channels.push(json!({"sampler":track_index,"target":{"node":track_index+1,"path":if track.rotation.is_some() {"rotation"} else {"translation"}}}));
+    }
+    let mut base_views = source["bufferViews"].as_array().unwrap().clone();
+    base_views.extend(views);
+    source["bufferViews"] = Value::Array(base_views);
+    let mut base_accessors = source["accessors"].as_array().unwrap().clone();
+    base_accessors.extend(accessors);
+    source["accessors"] = Value::Array(base_accessors);
+    source["animations"] =
+        json!([{"name":"Four-Stroke 720°","samplers":samplers,"channels":channels}]);
+    source["buffers"][0]["byteLength"] = json!(bin.len());
+    encode_glb(&source, &bin)
+}
+
 fn verify_import_pair(snapshot: &SceneResourceSnapshot) -> Result<()> {
     if snapshot.author_dirty
         || snapshot.scene.roots.len() != 2

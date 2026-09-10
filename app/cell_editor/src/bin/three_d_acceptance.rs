@@ -1,12 +1,15 @@
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    if args.len() != 2 || args[0] != "s1" {
-        return Err("usage: cell_3d_acceptance s1 <acceptance-output-directory>".into());
+    if args.len() != 2 || !matches!(args[0].as_str(), "s1" | "s5") {
+        return Err("usage: cell_3d_acceptance <s1|s5> <acceptance-output-directory>".into());
     }
-    let path = pollster::block_on(cell_editor::three_d_acceptance::generate_s1(
-        std::path::Path::new(&args[1]),
-    ))?;
+    let output = std::path::Path::new(&args[1]);
+    let path = if args[0] == "s5" {
+        pollster::block_on(cell_editor::three_d_acceptance::generate_s5(output))?
+    } else {
+        pollster::block_on(cell_editor::three_d_acceptance::generate_s1(output))?
+    };
     println!("{}", path.display());
     Ok(())
 }

@@ -308,7 +308,20 @@ impl Pending<'_> {
         for component in scene.components.values() {
             let (asset, kind) = match &component.kind {
                 SceneComponentKind::MeshRenderer { model, .. } => (*model, AssetKind::Model),
+                SceneComponentKind::SkinnedMeshRenderer { model, .. } => (*model, AssetKind::Model),
                 SceneComponentKind::PrefabInstance { prefab, .. } => (*prefab, AssetKind::Prefab),
+                SceneComponentKind::Animator { clips, .. } => {
+                    for clip in clips {
+                        self.push(
+                            AssetRef {
+                                asset: *clip,
+                                revision: None,
+                            },
+                            AssetKind::Animation,
+                        )?;
+                    }
+                    continue;
+                }
                 _ => continue,
             };
             self.push(

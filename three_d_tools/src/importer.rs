@@ -295,7 +295,16 @@ async fn import_gltf<R: SourceResolver, S: BlobSink, G: IdGenerator>(
         if assets.len().saturating_add(clips.len()) + 1 > options.limits.max_assets {
             return Err(ImportError::Budget("output assets"));
         }
-        for (index, clip) in clips.into_iter().enumerate() {
+        for (index, mut clip) in clips.into_iter().enumerate() {
+            for track in &mut clip.tracks {
+                let source_node = track
+                    .node
+                    .as_str()
+                    .strip_prefix("node/")
+                    .ok_or_else(|| ImportError::Invalid("animation target identity".into()))?;
+                let locator = format!("node/{source_node}");
+                track.node = table.local(&locator)?;
+            }
             let locator = format!("animation/{index}");
             let key = table.key(&locator)?;
             mapped(

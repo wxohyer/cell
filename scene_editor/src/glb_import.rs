@@ -122,6 +122,7 @@ pub async fn import_self_contained_glb<G: IdGenerator>(
         MAX_SELF_CONTAINED_GLB_BYTES,
         ids,
         context,
+        false,
     )
     .await
 }
@@ -150,6 +151,36 @@ pub async fn import_gltf_source<G: IdGenerator, R: SourceResolver>(
         MAX_GLTF_INPUT_BYTES,
         ids,
         context,
+        false,
+    )
+    .await
+}
+
+/// Import a bounded animated glTF/GLB package. Node TRS clips become Animation resources;
+/// skin/morph profiles remain explicitly rejected by the converter until their geometry profile
+/// is enabled. The ProjectSession staging and authorization path is identical to static import.
+#[allow(clippy::too_many_arguments)]
+pub async fn import_animated_gltf_source<G: IdGenerator, R: SourceResolver>(
+    port: &dyn ProjectSessionPort,
+    project: ProjectId,
+    revision: ProjectRevision,
+    bytes: &[u8],
+    source_name: &str,
+    resolver: &mut R,
+    ids: &mut G,
+    context: OperationContext,
+) -> Result<ImportedScenePrefab, GltfImportError> {
+    import_gltf_inner(
+        port,
+        project,
+        revision,
+        bytes,
+        source_name,
+        resolver,
+        MAX_GLTF_INPUT_BYTES,
+        ids,
+        context,
+        true,
     )
     .await
 }
@@ -165,6 +196,7 @@ async fn import_gltf_inner<G: IdGenerator, R: SourceResolver>(
     input_budget: u64,
     ids: &mut G,
     context: OperationContext,
+    animated: bool,
 ) -> Result<ImportedScenePrefab, GltfImportError> {
     check_context(&context, 0)?;
     check_project(port, project, revision)?;
@@ -182,7 +214,11 @@ async fn import_gltf_inner<G: IdGenerator, R: SourceResolver>(
     options.limits.max_decoded_bytes = WORKING_BYTES;
     options.limits.max_working_bytes = WORKING_BYTES;
     options.limits.max_output_bytes = WORKING_BYTES;
-    let job = StaticGltfImport::begin(&prefixed, options, revision, context.clone()).await?;
+    let job = if animated {
+        StaticGltfImport::begin_animated(&prefixed, options, revision, context.clone()).await?
+    } else {
+        StaticGltfImport::begin(&prefixed, options, revision, context.clone()).await?
+    };
     // StaticGltfImport::prepare already cancels its run when conversion/preparation fails.
     let prepared = job
         .prepare(

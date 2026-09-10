@@ -44,6 +44,10 @@ pub enum SceneEditRequest {
         name: String,
         light: cell_3d::light::PunctualLight,
     },
+    AddAnimator {
+        entity: SceneEntityId,
+        clips: Vec<AssetId>,
+    },
     SetLight {
         component: cell_3d::document::SceneComponentId,
         light: cell_3d::light::PunctualLight,
@@ -214,6 +218,24 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
             "scene.entity_create",
             BTreeMap::from([(semantic_name("scene.name"), SemanticValue::Text(name))]),
         ),
+        SceneEditRequest::AddAnimator { entity, clips } => {
+            require_entity(&scene, entity)?;
+            let values = clips
+                .into_iter()
+                .map(|asset| SemanticValue::Text(asset.to_string()))
+                .collect();
+            (
+                entity_ref(target.scene, entity),
+                "scene.component_add",
+                BTreeMap::from([
+                    (
+                        semantic_name("scene.component_kind"),
+                        SemanticValue::Text("animator".into()),
+                    ),
+                    (semantic_name("scene.clips"), SemanticValue::List(values)),
+                ]),
+            )
+        }
         SceneEditRequest::DeleteEntity { entity } => {
             require_entity(&scene, entity)?;
             (

@@ -52,6 +52,7 @@
 
 - [构建与测试](development/build-and-test.md)
 - [验证矩阵与平台验收入口](development/validation-matrix.md)
+- [2026-09-10 架构、安全边界与可靠性审查（固定基线，整改未关闭）](development/cell-project-review-2026-09-10.md)
 - [2026-09-07 项目结构与可靠性审查（问题与建议，非修复完成声明）](development/cell-project-review-2026-09-07.md)
 - [桌面与 Web](development/desktop-and-web.md)
 - [调试与现场证据](development/debugging.md)

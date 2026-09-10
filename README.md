@@ -5,18 +5,24 @@ Cell 是一个以 Rust 构建的图形化编程语言与编辑器工作区，目
 
 ## 快速开始
 
-运行蓝图编辑器：
+运行统一正式编辑器（Blueprint / UI / Scene 共用一个 ProjectSession）：
 
 ```bash
-cargo run -p cell_blueprint
+cargo run --locked -p cell_editor
+```
+
+独立蓝图画布用于专项开发与回归，不替代统一项目入口：
+
+```bash
+cargo run --locked -p cell_blueprint
 ```
 
 运行三个 Arena Workbench 试炼应用：
 
 ```bash
-cargo run -p cell_blueprint_workbench
-cargo run -p cell_ui_workbench
-cargo run -p cell_scene_workbench
+cargo run --locked -p cell_blueprint_workbench
+cargo run --locked -p cell_ui_workbench
+cargo run --locked -p cell_scene_workbench
 ```
 
 运行 EUI 验证程序：
@@ -28,11 +34,14 @@ cargo run --locked -p ui_showcase
 运行工作区测试：
 
 ```bash
-cargo test --workspace --all-targets
+cargo test --locked --workspace --all-targets
 ```
 
 桌面与 Web 目标的当前入口和验证方式见
-[开发指南](docs/development/desktop-and-web.md)。
+[开发指南](docs/development/desktop-and-web.md)。首次运行前按
+[构建与测试](docs/development/build-and-test.md)完成工具链和 LFS 资源预检。
+入口存在、编译通过与实际运行验收是不同状态；平台证据见
+[验证矩阵](docs/development/validation-matrix.md)。
 
 ## 工作区
 
@@ -90,6 +99,7 @@ cargo test --workspace --all-targets
 - [项目会话、单一 Explorer 与统一事务系统](docs/architecture/project-session-explorer.md)
 - [远程项目 Gateway 与会话协议](docs/architecture/remote-project-gateway.md)
 - [Cell Console 系统](docs/architecture/console-system.md)
+- [2026-09-10 架构、安全边界与可靠性审查](docs/development/cell-project-review-2026-09-10.md)
 - [构建与测试](docs/development/build-and-test.md)
 - [性能基准测试](docs/development/performance-benchmarking.md)
 - [架构决策记录](docs/adr/README.md)

@@ -70,14 +70,12 @@ impl BlueprintPaint {
         renderer.draw_polyline_aa(&points, StrokeStyle::new(core_color, WIRE_CORE_WIDTH));
     }
 
-    /// Paints a live wire affordance. The overlapping translucent discs and bridge form a
-    /// lightweight SDF-style union at the compatible target without adding a second shader path.
-    pub fn draw_wire_affordance(
+    /// Paints the cursor-side SDF affordance over the already-rendered target Pin.
+    /// The target Pin itself remains the normal static node paint; only the cursor field animates.
+    pub fn draw_wire_fusion_overlay(
         renderer: &mut Renderer<'_>,
-        source: Vec2,
         pointer: Vec2,
         endpoint: Vec2,
-        data_type: PinType,
         compatible: Option<bool>,
         fusion: f32,
         phase: f32,
@@ -85,79 +83,51 @@ impl BlueprintPaint {
     ) {
         let valid_color = Color32::from_rgb(78, 214, 160);
         let invalid_color = Color32::from_rgb(242, 96, 111);
-        let wire_color =
-            compatible.map_or(
-                invalid_color,
-                |ok| {
-                    if ok { valid_color } else { invalid_color }
-                },
-            );
-        let wire_endpoint = if compatible == Some(true) {
-            endpoint
-        } else {
-            pointer
-        };
-        Self::draw_wire(renderer, source, wire_endpoint, data_type, 0.9);
-
         let pulse = 1.0 + (phase * 5.5).sin() * 0.08;
-        let source_radius = (7.0 * scale * pulse).max(4.0);
-        renderer.draw_circle(
-            source,
-            source_radius + 4.0 * scale,
-            Some(wire_color.with_alpha(24)),
-            Some(StrokeStyle::new(
-                wire_color.with_alpha(110),
-                WIRE_RING_WIDTH * scale,
-            )),
-        );
-        renderer.draw_circle(
-            source,
-            source_radius,
-            None,
-            Some(StrokeStyle::new(
-                wire_color.with_alpha(220),
-                WIRE_RING_WIDTH * scale,
-            )),
-        );
-
-        if let Some(is_compatible) = compatible {
-            let fusion = fusion.clamp(0.0, 1.0);
-            let target_radius = (7.0 + fusion * 4.0) * scale * pulse;
-            renderer.draw_circle(
-                endpoint,
-                target_radius + 5.0 * scale,
-                Some(wire_color.with_alpha(if is_compatible { 34 } else { 18 })),
-                Some(StrokeStyle::new(
-                    wire_color.with_alpha(if is_compatible { 210 } else { 145 }),
-                    WIRE_RING_WIDTH * scale,
-                )),
-            );
-            renderer.draw_circle(
-                endpoint,
-                target_radius,
-                None,
-                Some(StrokeStyle::new(
-                    wire_color.with_alpha(235),
-                    WIRE_RING_WIDTH * scale,
-                )),
-            );
-            if is_compatible && fusion > 0.0 {
+        let cursor_radius = (5.5 * scale * pulse).max(3.0);
+        match compatible {
+            Some(true) => {
+                let fusion = fusion.clamp(0.0, 1.0);
                 renderer.draw_sdf_fusion(
                     pointer,
                     endpoint,
-                    (5.5 * scale * pulse).max(3.0),
-                    target_radius,
+                    cursor_radius,
+                    7.0 * scale,
                     (4.0 + fusion * 14.0) * scale,
                     valid_color.with_alpha((95.0 + fusion * 125.0) as u8),
                 );
             }
-        } else {
+            Some(false) => {
+                renderer.draw_circle(
+                    pointer,
+                    cursor_radius,
+                    Some(invalid_color.with_alpha(26)),
+                    Some(StrokeStyle::new(
+                        invalid_color.with_alpha(180),
+                        WIRE_RING_WIDTH * scale,
+                    )),
+                );
+            }
+            None => {
+                let neutral = Color32::from_rgb(184, 194, 214);
+                renderer.draw_circle(
+                    pointer,
+                    cursor_radius,
+                    Some(neutral.with_alpha(22)),
+                    Some(StrokeStyle::new(
+                        neutral.with_alpha(145),
+                        WIRE_RING_WIDTH * scale,
+                    )),
+                );
+            }
+        }
+        if compatible == Some(true) && fusion <= 0.0 {
             renderer.draw_circle(
                 pointer,
-                (5.5 * scale * pulse).max(3.0),
-                Some(invalid_color.with_alpha(26)),
+                cursor_radius,
+                None,
                 Some(StrokeStyle::new(
-                    invalid_color.with_alpha(145),
+                    valid_color.with_alpha(210),
                     WIRE_RING_WIDTH * scale,
                 )),
             );

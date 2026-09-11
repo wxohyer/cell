@@ -1394,6 +1394,7 @@ impl Widget for View {
                 }
                 Kind::Canvas => {
                     let (origin, scale) = self.transform(d);
+                    let mut wire_overlay = None;
                     for connection in &d.connections {
                         if let (Some(from), Some(to)) =
                             (d.node(connection.from_node), d.node(connection.to_node))
@@ -1424,17 +1425,25 @@ impl Widget for View {
                                     let fusion = candidate
                                         .map(|candidate| 1. - candidate.distance / WIRE_SNAP_RADIUS)
                                         .unwrap_or(0.);
-                                    BlueprintPaint::draw_wire_affordance(
+                                    let wire_endpoint =
+                                        if candidate.map(|c| c.compatible) == Some(true) {
+                                            endpoint
+                                        } else {
+                                            *pointer
+                                        };
+                                    BlueprintPaint::draw_wire(
                                         r,
                                         fixed,
+                                        wire_endpoint,
+                                        definition.data_type,
+                                        0.9,
+                                    );
+                                    wire_overlay = Some((
                                         *pointer,
                                         endpoint,
-                                        definition.data_type,
                                         candidate.map(|candidate| candidate.compatible),
                                         fusion,
-                                        self.wire_phase,
-                                        scale,
-                                    );
+                                    ));
                                 }
                             }
                         }
@@ -1448,6 +1457,17 @@ impl Widget for View {
                             s.selected == Some(node.id),
                             self.node_position(node),
                             origin,
+                            scale,
+                        );
+                    }
+                    if let Some((pointer, endpoint, compatible, fusion)) = wire_overlay {
+                        BlueprintPaint::draw_wire_fusion_overlay(
+                            r,
+                            pointer,
+                            endpoint,
+                            compatible,
+                            fusion,
+                            self.wire_phase,
                             scale,
                         );
                     }

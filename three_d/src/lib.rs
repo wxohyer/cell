@@ -8,5 +8,6 @@ pub mod skinning;
 pub mod asset;
 pub mod import_record;
 pub mod light;
+pub mod picking;
 pub mod projection;
 pub mod provenance;

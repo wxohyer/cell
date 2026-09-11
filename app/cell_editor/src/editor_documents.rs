@@ -6,6 +6,8 @@ use crate::{
     scene_preview::ScenePreview,
     ui_author_view::UiAuthorViews,
 };
+use cell_3d::document::SceneEntityId;
+use cell_3d::projection::ProjectedEntityId;
 use cell_graphics::paint_image::ExternalImageId;
 use db::{AssetId, ProjectId};
 use eui::{
@@ -818,6 +820,73 @@ impl EditorDocuments {
                             .map(|_| matches!(action, ImageViewportAction::Activate(_)))
                             .map_err(|e| e.to_string()),
                     );
+                }
+            }
+        }
+        None
+    }
+
+    /// Consume a viewport activation for read-only scene picking. The caller decides whether the
+    /// returned author entity becomes selected; no Scene or Project command is issued here.
+    pub fn pick_action(
+        &mut self,
+        ui: &DeclarativeUi,
+        action: &UiAction,
+    ) -> Option<Result<Option<SceneEntityId>, String>> {
+        let visible = self.visible_keys(ui);
+        for key in visible {
+            let record = self.records.get_mut(&key)?;
+            let Surface::Scene {
+                preview,
+                snapshot,
+                ids,
+                ..
+            } = &mut record.surface
+            else {
+                continue;
+            };
+            let Some(ImageViewportAction::Activate(point)) =
+                ImageViewportAction::from_ui(action, ids.viewport)
+            else {
+                continue;
+            };
+            if preview
+                .interaction
+                .blocks_camera(ImageViewportAction::Activate(point))
+            {
+                return Some(Ok(None));
+            }
+            let Some(snapshot) = snapshot.as_ref() else {
+                return Some(Ok(None));
+            };
+            let size = ui
+                .runtime()
+                .scene()
+                .with_widget(ids.viewport, |widget| widget.bounds().size())
+                .unwrap_or(Vec2::splat(1.));
+            let result = match preview.pick(snapshot, size, point) {
+                Ok(result) => result,
+                Err(error) => return Some(Err(error)),
+            };
+            let Some(hit) = result.nearest() else {
+                return Some(Ok(None));
+            };
+            let mut entity = hit.entity;
+            loop {
+                match entity {
+                    ProjectedEntityId::Author(id) => return Some(Ok(Some(id))),
+                    ProjectedEntityId::Prefab { .. } => {
+                        let Some(parent) = snapshot
+                            .projection
+                            .entities
+                            .iter()
+                            .find(|candidate| candidate.id == entity)
+                            .and_then(|candidate| candidate.parent)
+                        else {
+                            return Some(Ok(None));
+                        };
+                        entity = parent;
+                    }
                 }
             }
         }

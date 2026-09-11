@@ -2279,6 +2279,19 @@ impl EuiApplication for CellEditor {
                 changed = true;
                 continue;
             }
+            if let Some(result) = self.editor_documents.pick_action(&self.declarative, action) {
+                match result {
+                    Ok(Some(entity)) => {
+                        self.inspector_owner = InspectorOwner::Editor;
+                        let outcome = self.project_controller.select_scene_entity(entity);
+                        self.apply_project_outcome(outcome);
+                    }
+                    Ok(None) => {}
+                    Err(error) => self.apply_project_outcome(crate::scene_ui::status(error)),
+                }
+                changed = true;
+                continue;
+            }
             if let Some(result) = self
                 .editor_documents
                 .camera_action(&mut self.declarative, action)

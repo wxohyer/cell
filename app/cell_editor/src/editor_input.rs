@@ -38,6 +38,7 @@ pub struct WheelIntent {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyIntent {
     Confirm,
+    Activate,
     Cancel,
     Delete,
     NavigateUp,
@@ -85,6 +86,7 @@ pub fn key(event: &UiEvent) -> Option<KeyIntent> {
     };
     Some(match key.key {
         UiKey::Enter => KeyIntent::Confirm,
+        UiKey::Space => KeyIntent::Activate,
         UiKey::Escape => KeyIntent::Cancel,
         UiKey::Delete | UiKey::Backspace => KeyIntent::Delete,
         UiKey::ArrowUp => KeyIntent::NavigateUp,
@@ -101,6 +103,10 @@ pub fn key_modifiers(event: &UiEvent) -> Option<UiModifiers> {
         return None;
     };
     Some(key.modifiers)
+}
+
+pub fn is_key_event(event: &UiEvent) -> bool {
+    matches!(event.kind, UiEventKind::Key(_))
 }
 
 #[allow(dead_code)]

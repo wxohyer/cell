@@ -763,24 +763,15 @@ impl Widget for Hierarchy {
             ctx.release_pointer();
             self.release_pending = false;
         }
-        match &event.kind {
-            UiEventKind::Pointer(_) => {
-                if let Some(pointer) = editor_input::pointer(event) {
-                    self.pointer(ctx, pointer);
-                }
-            }
-            UiEventKind::Key(_) if self.cancel_requested(event) => {
-                self.cancel();
-                ctx.release_pointer();
-            }
-            UiEventKind::Focus(f)
-                if f.kind == eui::UiFocusEventKind::Out
-                    && self.drag.as_ref().is_some_and(|d| d.active) =>
-            {
-                self.cancel();
-                ctx.release_pointer();
-            }
-            _ => {}
+        if let Some(pointer) = editor_input::pointer(event) {
+            self.pointer(ctx, pointer);
+        } else if matches!(event.kind, UiEventKind::Key(_)) && self.cancel_requested(event) {
+            self.cancel();
+            ctx.release_pointer();
+        } else if editor_input::is_focus_out(event) && self.drag.as_ref().is_some_and(|d| d.active)
+        {
+            self.cancel();
+            ctx.release_pointer();
         }
     }
 }

@@ -8,8 +8,8 @@ use crate::ui_author_preview::{LayoutPreview, PreviewGeneration};
 use cell_icons::{IconRef, builtin};
 use eui::layout::LayoutSupport;
 use eui::{
-    DeclarativeError, EventContext, PointerEventKind, Renderer, StrokeStyle, UiEvent, UiEventKind,
-    UiEventPhase, UiFocusEventKind, Widget, WidgetDescriptor, WidgetFactoryRegistry, WidgetId,
+    DeclarativeError, EventContext, Renderer, StrokeStyle, UiEvent, UiEventKind, UiEventPhase,
+    UiFocusEventKind, Widget, WidgetDescriptor, WidgetFactoryRegistry, WidgetId,
 };
 use math::{Color32, Rect, Vec2};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
@@ -2858,50 +2858,53 @@ impl AuthorView {
                 s.preview_focused = f.kind == UiFocusEventKind::In;
             }
             let mut input = eui::UiInput::default();
-            match &event.kind {
-                UiEventKind::Pointer(p) => {
-                    let point = self.point(p.position, &s);
-                    input.pointer = Some(eui::PointerState {
-                        position: point,
-                        pressed: p.pressed,
-                        released: p.kind == PointerEventKind::Up,
-                    });
-                    input.pointer_pressed = p.kind == PointerEventKind::Down;
-                    input.modifiers = p.modifiers;
-                    if input.pointer_pressed {
-                        s.preview_focused = true;
-                        input.window_focused = Some(true);
-                        ctx.request_focus();
-                        ctx.capture_pointer();
-                    }
-                    if matches!(p.kind, PointerEventKind::Up | PointerEventKind::Cancel) {
-                        ctx.release_pointer();
-                    }
-                    if p.kind == PointerEventKind::Cancel {
-                        input.window_focused = Some(false);
-                    }
+            if let Some(pointer) = editor_input::pointer(event) {
+                let point = self.point(pointer.position, &s);
+                input.pointer = Some(eui::PointerState {
+                    position: point,
+                    pressed: pointer.pressed,
+                    released: pointer.phase == editor_input::PointerPhase::End,
+                });
+                input.pointer_pressed = pointer.phase == editor_input::PointerPhase::Begin;
+                input.modifiers = pointer.modifiers;
+                if input.pointer_pressed {
+                    s.preview_focused = true;
+                    input.window_focused = Some(true);
+                    ctx.request_focus();
+                    ctx.capture_pointer();
                 }
-                UiEventKind::Wheel(w) => {
-                    input.pointer = Some(eui::PointerState {
-                        position: self.point(w.position, &s),
-                        pressed: false,
-                        released: false,
-                    });
-                    input.scroll_delta = w.delta / s.zoom;
+                if matches!(
+                    pointer.phase,
+                    editor_input::PointerPhase::End | editor_input::PointerPhase::Cancel
+                ) {
+                    ctx.release_pointer();
                 }
-                UiEventKind::Key(k) => {
-                    input.modifiers = k.modifiers;
-                    input.cancel = k.key == eui::UiKey::Escape;
-                    input.activate = matches!(k.key, eui::UiKey::Enter | eui::UiKey::Space);
+                if pointer.phase == editor_input::PointerPhase::Cancel {
+                    input.window_focused = Some(false);
                 }
-                UiEventKind::Focus(f) => {
-                    input.window_focused = Some(f.kind == UiFocusEventKind::In)
+            } else if let Some(wheel) = editor_input::wheel(event) {
+                input.pointer = Some(eui::PointerState {
+                    position: self.point(wheel.position, &s),
+                    pressed: false,
+                    released: false,
+                });
+                input.scroll_delta = wheel.delta / s.zoom;
+            } else if editor_input::is_key_event(event) {
+                if let Some(modifiers) = editor_input::key_modifiers(event) {
+                    input.modifiers = modifiers;
                 }
-                // Preserve exact semantic events, including key repeat counts and
-                // a Paste request whose asynchronous platform payload is absent.
-                UiEventKind::Text(_) | UiEventKind::Ime(_) | UiEventKind::Command(_) => {}
+                input.cancel = editor_input::key(event) == Some(editor_input::KeyIntent::Cancel);
+                input.activate = matches!(
+                    editor_input::key(event),
+                    Some(editor_input::KeyIntent::Confirm | editor_input::KeyIntent::Activate)
+                );
+            } else if matches!(&event.kind, UiEventKind::Focus(f) if f.kind == UiFocusEventKind::In)
+            {
+                input.window_focused = Some(true);
+            } else if editor_input::is_focus_out(event) {
+                input.window_focused = Some(false);
             }
-            if matches!(&event.kind, UiEventKind::Pointer(_) | UiEventKind::Wheel(_)) {
+            if editor_input::pointer(event).is_some() || editor_input::wheel(event).is_some() {
                 s.preview_pointer = input.pointer.map(|mut p| {
                     p.released = false;
                     p
@@ -2909,7 +2912,7 @@ impl AuthorView {
             } else {
                 input.pointer = s.preview_pointer;
             }
-            if matches!(&event.kind, UiEventKind::Key(_) | UiEventKind::Pointer(_)) {
+            if editor_input::is_key_event(event) || editor_input::pointer(event).is_some() {
                 s.preview_modifiers = input.modifiers;
             } else {
                 input.modifiers = s.preview_modifiers;

@@ -5,6 +5,10 @@
 一个 EditorRegistry。现有 `ProjectExplorer` 是 Project Browser 迁移时复用的 v1 树组件，不能作为
 第二份项目视图或状态所有者。
 
+编辑器输入映射由 [`input/cell_editor.input.ron`](input/cell_editor.input.ron) 定义。桌面与 Web
+Host 在首帧前统一校验并加载该 RON；编辑器逻辑只读取 `InputFrame` 中的 Action，不在业务代码中
+重新声明平台键鼠映射。
+
 业务控制器只持有 `ProjectSessionHandle` 并调用 `ProjectSessionPort`；它不按
 `DesktopProjectSession` / `WebProjectSession` 分支读取 Snapshot、Catalog、History 或执行命令。
 
@@ -138,6 +142,11 @@ UI 资源打开后使用同一 ProjectSession 的不可变作者快照，在现�
 Inspector 编辑内容、尺寸、边距、限制和父级布局字段；锚点预设可保持矩形或重置偏移，
 px/% 转换用当前几何租约验证，Auto 明确重置。缺少基准、过期几何或 Grow 冲突时拒绝转换。
 
+UI 作者画布采用与 UE UMG 一致的局部叠层结构：最外层 `OverlayPanel` 铺满编辑区，内容
+画布占满底层，`AnchorPanel` 位于其上承载工具栏等固定操作。设计态画布绘制深色背景网格，
+并在顶部与左侧显示随平移、缩放同步的标尺刻度。Schema-3 新建 UI 文档的作者根节点也是
+`OverlayPanel`；其子项使用 `Overlay Slot` 的四边边距（对应 UMG Padding）以及水平/垂直对齐。
+
 层级提供单选节点的复制、上移和下移操作；Grid/UniformGrid 的副本选择空单元，Dock 的
 副本选择空区域，区域已满时拒绝整个操作。副本使用简短且唯一的名称，保留独立身份。
 Inspector 的“父容器”按唯一名称定位目标，并明确重置父边布局；自己、后代、重名或
@@ -257,6 +266,10 @@ Scene 平移、旋转、缩放与通用 Gizmo 由每文档 `SceneInteraction` �
 一次指针手势冻结完整文档身份、Revision、对象、相机、布局与 DPR；拖动只覆盖渲染矩阵并显示
 Inspector 草稿，松开经完整 TRS prepared 请求提交一次。Esc、失焦、选择/文档/版本、布局/DPR
 变化和预览失败取消草稿。已命中 Gizmo 的旧相机动作被拦截；空白视口仍旋转/平移相机。
+蓝图节点与 Scene Gizmo 松手后冻结最后显示位置，结束输入捕获，只提交一次项目命令。
+命令忙碌与只读权限分别处理；提交及后续快照读取期间保留显示覆盖，安装新快照时再撤除，避免旧位置闪回。
+明确的命令拒绝、失败或无变化结果会清理提交覆盖；普通状态警告不会误清理。切换对象或文档不携带旧覆盖，Undo 继续显示权威结果。
+命令工具栏换行与变换工具条偏移使用同一帧的新尺寸，避免按钮在按下和松开之间移位。
 几何和纹理沿用权威资源版本，不为草稿增加作者 Revision。渲染覆盖接口见
 [静态场景预览](../../render/docs/static-scene-preview.md)。
 
@@ -269,3 +282,29 @@ SHA-384 完整性校验，文件均小于静态托管的单文件限制。脚本
 不改变项目格式、渲染代码或权限。Site 自身的 Git 根与 `.openai/hosting.json` 位于独立发布目录，
 避免把整个 Cell 源码树作为静态站点上传。发布验收与链接见
 [Scene 视口实施记录](../../docs/development/scene-viewport-implementation.md)。
+
+## Blueprint 连线融合
+
+拖线预览的 Bezier 端点始终跟随鼠标，兼容候选不会提前替换线端。鼠标端圆与目标 Pin
+使用距离驱动的 SDF smooth union：48 logical px 内开始反馈，接近时拉出融合颈部；
+目标 Pin 的吸引反馈最多放大到 1.2 倍，重合时半径和 smooth-min 膨胀一并收敛至原始 Pin 大小。
+在兼容感应范围内松开时提交一次现有连接 Command，同时保留独立的视觉收尾：220ms 融入目标，
+60ms 完全重合停留，然后 80ms 淡出。收尾不拥有作者状态，也不重发 Command；新手势、
+视图/文档失效会取消收尾，reduced-motion 跳过它。类型不符、范围外松开、取消均不提交。
+
+完整 CellEditor Metal 离屏验收：
+
+```bash
+cargo test --locked -p cell_editor --lib capture_blueprint_fusion_drag_gpu -- --ignored --nocapture
+```
+
+输出拖动、释放、融入、重合和淡出后的画面到 `/tmp/cell-fusion-*.ppm`。
+
+融合及收尾小球沿用拖线 Pin 的类型颜色。按住 Option（Alt）或 Control 会进入断线模式，
+画布光标显示 `pin-disconnect` 图标；点击 Pin 断开它关联的全部连接，点击可见曲线只断开
+该曲线（通过其唯一输入连接复用 `blueprint.pin_disconnect`），其他输出分支保持不变。
+鼠标松开确认一次 Project Command，可撤销；退出修饰键、离开画布或进入遮挡区域恢复普通光标。
+
+松开后的连线端点与融合小球共用同一个收尾位置。即使 Project 已发布连接快照，绘制层仍临时
+覆盖这一条连接的端点；小球到达目标时才恢复最终线形，不重复绘制或重复提交。反向从输入 Pin
+拖向输出 Pin 使用同样的过渡。

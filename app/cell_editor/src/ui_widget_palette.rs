@@ -1,5 +1,6 @@
 //! UI component library composed from retained TextInput, ScrollView, and Collapse.
 use super::*;
+use crate::editor_input::{self, KeyIntent, PointerPhase};
 use eui::widgets::ScrollView;
 use eui::{Collapse, CollapseItem, CollapseStyle, TextInput};
 
@@ -493,38 +494,39 @@ impl Widget for PaletteRow {
         if ctx.phase() != UiEventPhase::Target {
             return;
         }
-        match &event.kind {
-            UiEventKind::Pointer(p) => match p.kind {
-                PointerEventKind::Down => {
+        if let Some(pointer) = editor_input::pointer(event) {
+            match pointer.phase {
+                PointerPhase::Begin => {
                     self.press = self.lease();
                     ctx.capture_pointer();
                     ctx.request_focus();
                 }
-                PointerEventKind::Up => {
+                PointerPhase::End => {
                     if let Some(lease) = self.press.take() {
-                        if p.position.x >= self.bounds.min.x
-                            && p.position.x <= self.bounds.max.x
-                            && p.position.y >= self.bounds.min.y
-                            && p.position.y <= self.bounds.max.y
+                        if pointer.position.x >= self.bounds.min.x
+                            && pointer.position.x <= self.bounds.max.x
+                            && pointer.position.y >= self.bounds.min.y
+                            && pointer.position.y <= self.bounds.max.y
                         {
                             self.activate(lease);
                         }
                     }
                     ctx.release_pointer();
                 }
-                PointerEventKind::Cancel => {
+                PointerPhase::Cancel => {
                     self.press = None;
                     ctx.release_pointer();
                 }
                 _ => {}
-            },
-            UiEventKind::Key(k) if matches!(k.key, UiKey::Enter | UiKey::Space) => {
-                if let Some(lease) = self.lease() {
-                    self.activate(lease);
-                }
-                ctx.stop_propagation();
             }
-            _ => {}
+        } else if matches!(
+            editor_input::key(event),
+            Some(KeyIntent::Confirm | KeyIntent::Activate)
+        ) {
+            if let Some(lease) = self.lease() {
+                self.activate(lease);
+            }
+            ctx.stop_propagation();
         }
     }
     fn is_dirty(&self) -> bool {

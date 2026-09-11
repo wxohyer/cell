@@ -223,80 +223,13 @@ impl CellEditorCommandRegistry {
         COMMAND_GROUPS
     }
 
+    pub fn input_config_source() -> &'static str {
+        include_str!("../input/cell_editor.input.ron")
+    }
+
     pub fn input_config(&self) -> InputConfig {
-        InputConfig::from_ron_str(
-            r#"(
-                contexts: [(
-                    name: "cell-editor-shortcuts",
-                    priority: 1000,
-                    enabled: true,
-                    actions: [
-                        (name: "blueprint.canvas.pan_pixel_scroll", kind: axis2_d, bindings: [(type: "pointer_scroll", unit: "pixel", sensitivity: 1.0)]),
-                        (name: "blueprint.canvas.pan_trackpad", kind: axis2_d, bindings: [(type: "touchpad_swipe", sensitivity: 1.0)]),
-                        (name: "blueprint.canvas.zoom_wheel", kind: axis1_d, bindings: [(type: "pointer_scroll", unit: "line", sensitivity: 1.0)]),
-                        (name: "blueprint.canvas.zoom_pinch", kind: axis1_d, bindings: [(type: "touchpad_pinch", sensitivity: 1.0)]),
-                        (name: "blueprint.run", bindings: [(type: "keyboard", key: "Space")]),
-                        (name: "blueprint.reset_view", bindings: [(type: "keyboard", key: "Digit0")]),
-                        (name: "shortcut.command", bindings: [
-                            (type: "keyboard", key: "SuperLeft"),
-                            (type: "keyboard", key: "SuperRight"),
-                            (type: "keyboard", key: "ControlLeft"),
-                            (type: "keyboard", key: "ControlRight"),
-                        ]),
-                        (name: "shortcut.shift", bindings: [
-                            (type: "keyboard", key: "ShiftLeft"),
-                            (type: "keyboard", key: "ShiftRight"),
-                        ]),
-                        (name: "shortcut.alt", bindings: [
-                            (type: "keyboard", key: "AltLeft"),
-                            (type: "keyboard", key: "AltRight"),
-                        ]),
-                        (name: "file.new-project", consume: true, triggers: [
-                            (type: "chord", action: "shortcut.command"),
-                            (type: "chord", action: "shortcut.shift"),
-                        ], bindings: [(type: "keyboard", key: "KeyN")]),
-                        (name: "file.open-project", consume: true, triggers: [
-                            (type: "chord", action: "shortcut.command"),
-                        ], bindings: [(type: "keyboard", key: "KeyO")]),
-                        (name: "file.save-project", consume: true, triggers: [
-                            (type: "chord", action: "shortcut.command"),
-                        ], bindings: [(type: "keyboard", key: "KeyS")]),
-                        (name: "file.new-blueprint", consume: true, triggers: [
-                            (type: "chord", action: "shortcut.command"),
-                            (type: "chord", action: "shortcut.alt"),
-                        ], bindings: [(type: "keyboard", key: "KeyB")]),
-                        (name: "file.new-ui", consume: true, triggers: [
-                            (type: "chord", action: "shortcut.command"),
-                            (type: "chord", action: "shortcut.alt"),
-                        ], bindings: [(type: "keyboard", key: "KeyU")]),
-                        (name: "file.new-scene", consume: true, triggers: [
-                            (type: "chord", action: "shortcut.command"),
-                            (type: "chord", action: "shortcut.alt"),
-                        ], bindings: [(type: "keyboard", key: "KeyS")]),
-                        (name: "edit.undo", consume: true, triggers: [
-                            (type: "chord", action: "shortcut.command"),
-                        ], bindings: [(type: "keyboard", key: "KeyZ")]),
-                        (name: "edit.redo", consume: true, triggers: [
-                            (type: "chord", action: "shortcut.command"),
-                            (type: "chord", action: "shortcut.shift"),
-                        ], bindings: [(type: "keyboard", key: "KeyZ")]),
-                        (name: "edit.redo-alternate", consume: true, triggers: [
-                            (type: "chord", action: "shortcut.command"),
-                        ], bindings: [(type: "keyboard", key: "KeyY")]),
-                        (name: "edit.cut", consume: true, triggers: [
-                            (type: "chord", action: "shortcut.command"),
-                        ], bindings: [(type: "keyboard", key: "KeyX")]),
-                        (name: "edit.copy", consume: true, triggers: [
-                            (type: "chord", action: "shortcut.command"),
-                        ], bindings: [(type: "keyboard", key: "KeyC")]),
-                        (name: "edit.paste", consume: true, triggers: [
-                            (type: "chord", action: "shortcut.command"),
-                        ], bindings: [(type: "keyboard", key: "KeyV")]),
-                    ],
-                )],
-            )"#,
-        )
-        .expect("Cell Editor shortcut configuration must remain valid")
+        InputConfig::from_ron_str(Self::input_config_source())
+            .expect("Cell Editor shortcut configuration must remain valid")
     }
 
     pub fn triggered_command(&self, input: &InputFrame) -> Option<CellEditorCommand> {
@@ -427,6 +360,26 @@ mod tests {
     use winit::{event::ElementState, keyboard::KeyCode};
 
     #[test]
+    fn disconnect_binding_tracks_option_and_control_while_held() {
+        let mut input = InputManager::new();
+        input
+            .apply_config(CellEditorCommandRegistry::new().input_config())
+            .unwrap();
+        for key in [
+            KeyCode::AltLeft,
+            KeyCode::AltRight,
+            KeyCode::ControlLeft,
+            KeyCode::ControlRight,
+        ] {
+            input.handle_input_event(InputEvent::keyboard(key, ElementState::Pressed));
+            assert!(input.next_frame().active("blueprint.disconnect"));
+            assert!(input.next_frame().active("blueprint.disconnect"));
+            input.handle_input_event(InputEvent::keyboard(key, ElementState::Released));
+            assert!(!input.next_frame().active("blueprint.disconnect"));
+        }
+    }
+
+    #[test]
     fn registry_resolves_every_stable_command_id_once() {
         let registry = CellEditorCommandRegistry::new();
         let count = COMMAND_GROUPS
@@ -452,6 +405,12 @@ mod tests {
         assert!(action_names.contains(&"file.save-project"));
         assert!(action_names.contains(&"edit.undo"));
         assert!(action_names.contains(&"edit.redo"));
+        assert!(action_names.contains(&"ui.canvas.zoom_pinch"));
+        assert!(action_names.contains(&"editor.confirm"));
+        assert!(action_names.contains(&"editor.cancel"));
+        assert!(action_names.contains(&"editor.delete"));
+        assert!(action_names.contains(&"editor.rename"));
+        assert!(action_names.contains(&"editor.duplicate"));
         assert_eq!(
             CellEditorCommand::NewProject.accelerator(),
             Some("CmdOrCtrl+Shift+N")

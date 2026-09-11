@@ -78,6 +78,13 @@ enum ProjectBrowserShortcut {
     Delete,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+struct EditorInputState {
+    delete: bool,
+    rename: bool,
+    duplicate: bool,
+}
+
 pub struct CellEditor {
     declarative: DeclarativeUi,
     author_views: crate::ui_author_view::UiAuthorViews,
@@ -108,6 +115,8 @@ pub struct CellEditor {
     scene_demo_request: Option<cell_project::ProjectCreateRequest>,
     inspector_owner: InspectorOwner,
     commands: CellEditorCommandRegistry,
+    input_state: EditorInputState,
+    disconnect_cursor_visible: bool,
     #[cfg(not(target_arch = "wasm32"))]
     project_picker: Box<dyn ProjectPicker>,
     #[cfg(target_arch = "wasm32")]
@@ -270,6 +279,8 @@ impl CellEditor {
             scene_demo_request: crate::scene_demo::startup_request(),
             inspector_owner: InspectorOwner::Editor,
             commands: CellEditorCommandRegistry::new(),
+            input_state: EditorInputState::default(),
+            disconnect_cursor_visible: false,
             #[cfg(not(target_arch = "wasm32"))]
             project_picker,
             #[cfg(target_arch = "wasm32")]
@@ -492,6 +503,10 @@ impl CellEditor {
     }
 
     fn apply_project_outcome(&mut self, outcome: ProjectControllerOutcome) {
+        if outcome.discard_submitted_edit {
+            self.editor_documents.discard_submitted_edits();
+            self.blueprint_views.reject_submitted_move();
+        }
         if outcome.model_changed {
             self.scene_drop_configuration = None;
         }
@@ -925,7 +940,7 @@ impl CellEditor {
             &self.project_controller,
             self.preview_error.is_some(),
         );
-        if let Some(draft) = self.editor_documents.scene_draft() {
+        if let Some(draft) = self.editor_documents.scene_visual_transform() {
             self.scene_ui
                 .show_viewport_draft(&mut self.declarative, draft);
         }
@@ -1901,6 +1916,72 @@ impl Default for CellEditor {
     }
 }
 
+impl CellEditor {
+    fn delete_requested(&self, input: &eui::UiInputFrame) -> bool {
+        if self.input_state.delete {
+            return true;
+        }
+        #[cfg(test)]
+        return input.delete_count() > 0;
+        #[cfg(not(test))]
+        {
+            let _ = input;
+            false
+        }
+    }
+    fn rename_requested(&self, input: &eui::UiInputFrame) -> bool {
+        if self.input_state.rename {
+            return true;
+        }
+        #[cfg(test)]
+        return input.rename_requested();
+        #[cfg(not(test))]
+        {
+            let _ = input;
+            false
+        }
+    }
+    fn duplicate_requested(&self, input: &eui::UiInputFrame) -> bool {
+        if self.input_state.duplicate {
+            return true;
+        }
+        #[cfg(test)]
+        return input.duplicate_requested();
+        #[cfg(not(test))]
+        {
+            let _ = input;
+            false
+        }
+    }
+
+    fn process_ui_navigation(&mut self, input: &InputFrame) {
+        if !self.editor_area_visible() || !self.project_controller.ui_editor_active() {
+            return;
+        }
+        let Some(point) = input.pointer_position() else {
+            return;
+        };
+        if !self.author_views.canvas_point_available(point) {
+            return;
+        }
+        if self
+            .declarative
+            .runtime()
+            .scene()
+            .overlay_manager()
+            .topmost_blocking(point)
+            .is_some()
+        {
+            return;
+        }
+        let pinch = input.axis1d("ui.canvas.zoom_pinch");
+        if pinch.abs() > f32::EPSILON {
+            let factor = (1.0 + pinch).clamp(0.5, 1.5);
+            self.author_views.zoom_canvas_at(point, factor);
+        }
+    }
+}
+
 impl EuiApplication for CellEditor {
     fn init() -> Self {
         Self::new()
@@ -1918,7 +1999,40 @@ impl EuiApplication for CellEditor {
         CellEditorCommandRegistry::new().input_config()
     }
 
+    fn input_config_source() -> Option<&'static str> {
+        Some(CellEditorCommandRegistry::input_config_source())
+    }
+
     fn process_input(&mut self, input: &InputFrame, _size: Vec2) {
+        self.input_state = EditorInputState {
+            delete: input.just_triggered("editor.delete"),
+            rename: input.just_triggered("editor.rename"),
+            duplicate: input.just_triggered("editor.duplicate"),
+        };
+        self.author_views
+            .set_input_actions(crate::ui_author_view::UiAuthorInputActions {
+                confirm: input.just_triggered("editor.confirm"),
+                cancel: input.just_triggered("editor.cancel"),
+                delete: input.just_triggered("editor.delete"),
+                navigate_up: input.just_triggered("editor.navigate_up"),
+                navigate_down: input.just_triggered("editor.navigate_down"),
+                navigate_home: input.just_triggered("editor.navigate_home"),
+                navigate_end: input.just_triggered("editor.navigate_end"),
+            });
+        self.blueprint_views
+            .set_input_actions(crate::blueprint_surface::BlueprintInputActions {
+                disconnect: input.active("blueprint.disconnect"),
+                confirm: input.just_triggered("editor.confirm"),
+                cancel: input.just_triggered("editor.cancel"),
+                delete: input.just_triggered("editor.delete"),
+                navigate_up: input.just_triggered("editor.navigate_up"),
+                navigate_down: input.just_triggered("editor.navigate_down"),
+                navigate_home: input.just_triggered("editor.navigate_home"),
+                navigate_end: input.just_triggered("editor.navigate_end"),
+            });
+        self.hierarchy_views
+            .set_cancel_requested(input.just_triggered("editor.cancel"));
+        self.process_ui_navigation(input);
         self.process_blueprint_navigation(input);
         let Some(command) = self.commands.triggered_command(input) else {
             return;
@@ -1947,6 +2061,9 @@ impl EuiApplication for CellEditor {
 
     fn needs_continuous_redraw(&self) -> bool {
         self.blueprint_run.is_running()
+            || self.author_views.pan_inertia_active()
+            || self.blueprint_views.pan_inertia_active()
+            || self.editor_documents.scene_camera_inertia_active()
             || self.project_controller.needs_background_poll()
             || self.pending_preview_status.is_some()
             || self.scene_gltf_picker.is_pending()
@@ -2007,8 +2124,15 @@ impl EuiApplication for CellEditor {
     }
 
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
+        let delta_seconds = input.delta_seconds();
+        self.author_views.tick_pan_inertia(delta_seconds);
+        self.blueprint_views
+            .tick_pan_inertia(self.declarative.runtime_mut().scene_mut(), delta_seconds);
+        self.editor_documents
+            .tick_scene_camera_inertia(&self.declarative, delta_seconds);
+        let scene_input = crate::editor_input::scene_frame_input(input);
         self.editor_documents.begin_scene_input();
-        if input.pointer_pressed() && self.editor_area_visible() {
+        if scene_input.primary_pressed && self.editor_area_visible() {
             if let Some((project, asset)) = input
                 .pointer_position()
                 .and_then(|point| self.editor_documents.document_at(&self.declarative, point))
@@ -2031,7 +2155,7 @@ impl EuiApplication for CellEditor {
                 .cancel(self.declarative.runtime_mut().scene_mut());
         }
         self.sync_blueprint_runtime(f64::from(input.delta_seconds()));
-        self.scene_ui.begin_input(input);
+        self.scene_ui.begin_input(scene_input);
         if let Some(status) = self.pending_preview_status.take() {
             self.apply_project_outcome(crate::scene_ui::status(status));
         }
@@ -2067,17 +2191,17 @@ impl EuiApplication for CellEditor {
             self.refresh_scene_ui();
         }
         let focused = self.declarative.runtime().scene().focused_widget();
-        if input.delete_count() > 0
+        if self.delete_requested(input)
             && focused
                 .is_some_and(|id| id == self.scene_ui.hierarchy || id == self.scene_ui.viewport)
         {
             self.handle_scene_command("scene-delete");
         }
-        let browser_shortcut = if input.rename_requested() {
+        let browser_shortcut = if self.rename_requested(input) {
             Some(ProjectBrowserShortcut::Rename)
-        } else if input.duplicate_requested() {
+        } else if self.duplicate_requested(input) {
             Some(ProjectBrowserShortcut::Duplicate)
-        } else if input.delete_count() > 0 {
+        } else if self.delete_requested(input) {
             Some(ProjectBrowserShortcut::Delete)
         } else {
             None
@@ -2109,10 +2233,34 @@ impl EuiApplication for CellEditor {
                 });
             }
         }
+        let point = input.pointer_position().filter(|p| {
+            self.editor_area_visible()
+                && self.blueprint_views.canvas_hit(*p).is_some()
+                && self
+                    .editor_documents
+                    .canvas_point_available(&self.declarative, *p)
+                && self
+                    .declarative
+                    .runtime()
+                    .scene()
+                    .overlay_manager()
+                    .topmost_blocking(*p)
+                    .is_none()
+        });
+        let disconnect_cursor = self.blueprint_views.update_disconnect_cursor(point);
         let mut frame = self
             .declarative
             .runtime_mut()
             .update_with_input(size, input);
+        let cursor_visible = disconnect_cursor == Some(eui::CursorIcon::Hidden);
+        if cursor_visible || self.disconnect_cursor_visible {
+            frame.cursor_icon = Some(if cursor_visible {
+                eui::CursorIcon::Hidden
+            } else {
+                eui::CursorIcon::Default
+            });
+        }
+        self.disconnect_cursor_visible = cursor_visible;
         self.editor_documents.validate_scene_gestures(
             &self.declarative,
             &self.project_controller,
@@ -2169,7 +2317,7 @@ impl EuiApplication for CellEditor {
                 .hierarchy_views
                 .handle_action(action, self.declarative.runtime().scene())
             {
-                changed |= self.process_hierarchy_actions();
+                self.process_hierarchy_actions();
                 changed = true;
                 continue;
             }
@@ -2275,6 +2423,19 @@ impl EuiApplication for CellEditor {
                     self.refresh_scene_ui();
                 } else {
                     self.apply_project_outcome(outcome);
+                }
+                changed = true;
+                continue;
+            }
+            if let Some(result) = self.editor_documents.pick_action(&self.declarative, action) {
+                match result {
+                    Ok(Some(entity)) => {
+                        self.inspector_owner = InspectorOwner::Editor;
+                        let outcome = self.project_controller.select_scene_entity(entity);
+                        self.apply_project_outcome(outcome);
+                    }
+                    Ok(None) => {}
+                    Err(error) => self.apply_project_outcome(crate::scene_ui::status(error)),
                 }
                 changed = true;
                 continue;

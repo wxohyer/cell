@@ -39,6 +39,24 @@ impl NavigationAxis {
             Self::NegativeZ => "后视图",
         }
     }
+    fn default_label(self) -> &'static str {
+        match self {
+            Self::PositiveX => "X",
+            Self::PositiveY => "Y",
+            Self::PositiveZ => "Z",
+            Self::NegativeX | Self::NegativeY | Self::NegativeZ => "",
+        }
+    }
+    fn hover_label(self) -> &'static str {
+        match self {
+            Self::PositiveX => "X",
+            Self::NegativeX => "-X",
+            Self::PositiveY => "Y",
+            Self::NegativeY => "-Y",
+            Self::PositiveZ => "Z",
+            Self::NegativeZ => "-Z",
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ViewNavigationAction {
@@ -165,6 +183,7 @@ impl ViewNavigation {
         };
         this.set_model(model);
         this.style_buttons();
+        this.update_axis_labels();
         this
     }
     pub fn model(&self) -> ViewNavigationModel {
@@ -210,6 +229,7 @@ impl ViewNavigation {
             depth(*a).total_cmp(&depth(*b))
         });
         self.style_buttons();
+        self.update_axis_labels();
         self.arrange_in_slot(self.bounds);
         self.dirty = true;
     }
@@ -228,11 +248,7 @@ impl ViewNavigation {
             style.padding = Vec2::ZERO;
             style.font_size = 10.;
             style.corner_radii = CornerRadii::same(20.);
-            style.normal.background = if i % 2 == 0 {
-                color
-            } else {
-                self.palette.surface
-            };
+            style.normal.background = color;
             style.normal.text_color = if i % 2 == 0 {
                 Color32::from_rgb(20, 25, 33)
             } else {
@@ -251,6 +267,7 @@ impl ViewNavigation {
             for visual in [&mut style.hover, &mut style.focus, &mut style.pressed] {
                 *visual = style.normal;
                 visual.border_color = Some(self.palette.text);
+                visual.text_color = self.palette.text;
             }
         }
         let style = self.projection.style_mut();
@@ -258,6 +275,17 @@ impl ViewNavigation {
         style.padding = Vec2::ZERO;
         style.font_size = 11.;
         style.corner_radii = CornerRadii::same(4.);
+    }
+    fn update_axis_labels(&mut self) {
+        let hover = self.hover;
+        for (index, axis) in self.axes.iter_mut().enumerate() {
+            let label = hover
+                .filter(|hover| *hover == index)
+                .map(|_| axis.axis.hover_label())
+                .unwrap_or_else(|| axis.axis.default_label());
+            axis.button.set_label(label);
+            axis.button.set_hovered(hover == Some(index));
+        }
     }
     fn center(&self) -> Vec2 {
         self.bounds.min + Vec2::new(self.bounds.width() * 0.5, 42.)
@@ -340,6 +368,7 @@ impl Widget for ViewNavigation {
             };
             if self.hover != hover {
                 self.hover = hover;
+                self.update_axis_labels();
                 self.dirty = true;
                 ctx.request_paint();
             }
@@ -347,19 +376,21 @@ impl Widget for ViewNavigation {
         }
     }
     fn render(&self, renderer: &mut Renderer) {
-        renderer.draw_circle(
-            self.center(),
-            40.,
-            Some(self.palette.surface),
-            Some(StrokeStyle::new(self.palette.border, 1.)),
-        );
+        if self.hover.is_some() {
+            renderer.draw_circle(
+                self.center(),
+                40.,
+                Some(self.palette.surface.with_alpha(76)),
+                Some(StrokeStyle::new(self.palette.border.with_alpha(150), 1.)),
+            );
+        }
         for i in self.order {
             let b = &self.axes[i];
             let end = (b.bounds().min + b.bounds().max) * 0.5;
-            renderer.draw_polyline_aa(
-                &[self.center(), end],
-                StrokeStyle::new(Self::color(i), if i % 2 == 0 { 2. } else { 1. }),
-            );
+            if i % 2 == 0 {
+                renderer
+                    .draw_polyline_aa(&[self.center(), end], StrokeStyle::new(Self::color(i), 2.));
+            }
             renderer.render_widget(b);
         }
         renderer.render_widget(&self.projection);
@@ -503,6 +534,16 @@ mod tests {
         let id = nav.id();
         let mut scene = UiScene::new(nav);
         scene.update(SIZE, UiInput::default());
+        assert_eq!(
+            scene.with_widget(id, |w| {
+                let nav = w.as_any().downcast_ref::<ViewNavigation>().unwrap();
+                (
+                    nav.axes[0].button.label().to_owned(),
+                    nav.axes[1].button.label().to_owned(),
+                )
+            }),
+            Some(("X".to_owned(), String::new()))
+        );
         let frame = scene.update(
             SIZE,
             UiInput {
@@ -511,6 +552,49 @@ mod tests {
             },
         );
         assert!(frame.animations_active);
+        assert_eq!(
+            scene.with_widget(id, |w| {
+                w.as_any().downcast_ref::<ViewNavigation>().unwrap().axes[0]
+                    .button
+                    .label()
+                    .to_owned()
+            }),
+            Some("X".to_owned())
+        );
+        assert_eq!(
+            scene.with_widget(id, |w| {
+                let nav = w.as_any().downcast_ref::<ViewNavigation>().unwrap();
+                (
+                    nav.axes[0].button.is_hovered(),
+                    nav.axes[1].button.label().to_owned(),
+                )
+            }),
+            Some((true, String::new()))
+        );
+        let _ = scene.update(
+            SIZE,
+            UiInput {
+                delta_seconds: 0.001,
+                ..pointer(Vec2::new(23., 42.), false, false)
+            },
+        );
+        assert_eq!(
+            scene.with_widget(id, |w| {
+                let nav = w.as_any().downcast_ref::<ViewNavigation>().unwrap();
+                (
+                    nav.axes[0].button.label().to_owned(),
+                    nav.axes[1].button.label().to_owned(),
+                )
+            }),
+            Some(("X".to_owned(), "-X".to_owned()))
+        );
+        scene.update(
+            SIZE,
+            UiInput {
+                delta_seconds: 0.001,
+                ..pointer(Vec2::new(81., 42.), false, false)
+            },
+        );
         let tooltip = scene
             .with_widget(id, |w| {
                 w.as_any()

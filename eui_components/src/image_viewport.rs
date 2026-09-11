@@ -34,6 +34,27 @@ pub enum ImageViewportAction {
     Cancel,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ViewportIntent {
+    Orbit(Vec2),
+    Pan(Vec2),
+    Zoom(Vec2),
+    Activate(Vec2),
+    Cancel,
+}
+
+impl ImageViewportAction {
+    pub fn intent(self) -> ViewportIntent {
+        match self {
+            Self::PrimaryDrag(value) => ViewportIntent::Orbit(value),
+            Self::SecondaryDrag(value) => ViewportIntent::Pan(value),
+            Self::Wheel(value) => ViewportIntent::Zoom(value),
+            Self::Activate(value) => ViewportIntent::Activate(value),
+            Self::Cancel => ViewportIntent::Cancel,
+        }
+    }
+}
+
 impl ImageViewportAction {
     /// Decodes only this viewport's documented action kind and property payload.
     pub fn from_ui(action: &UiAction, viewport: WidgetId) -> Option<Self> {

@@ -166,17 +166,13 @@ fn schema_three_edit_undo_redo_save_and_reopen_share_project_history() {
             .decode_layout(&f.session.state().working_copies[&f.asset].bytes)
             .unwrap();
         let child = document.nodes[&root].children[0].child;
-        let slot = ui_editor::layout_document::StoredSlot::Anchor {
+        let slot = ui_editor::layout_document::StoredSlot::Overlay {
             item: ui_editor::layout_document::StoredItemLayout {
                 width: ui_editor::layout_document::StoredLength::Pixels(96.5),
                 ..Default::default()
             },
-            x: ui_editor::layout_document::StoredAnchorAxis::Point {
-                at: 0.5,
-                offset: 11.25,
-            },
-            y: Default::default(),
-            pivot: [0.0, 0.0],
+            horizontal: ui_editor::layout_document::StoredAlign::Center,
+            vertical: ui_editor::layout_document::StoredAlign::Start,
         };
         let edit = f.action(
             child,
@@ -448,15 +444,14 @@ fn batch_layout_and_delete_are_single_history_steps_and_failed_batch_preserves_s
         let slots: Vec<_> = children
             .iter()
             .enumerate()
-            .map(|(index, _)| StoredSlot::Anchor {
+            .map(|(index, _)| StoredSlot::Overlay {
                 item: StoredItemLayout {
                     width: StoredLength::Pixels(90. + index as f32 * 20.),
                     height: StoredLength::Pixels(30. + index as f32 * 10.),
                     ..Default::default()
                 },
-                x: Default::default(),
-                y: Default::default(),
-                pivot: [0., 0.],
+                horizontal: Default::default(),
+                vertical: Default::default(),
             })
             .collect();
         let edits: Vec<_> = children

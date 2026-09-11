@@ -3,13 +3,13 @@
 mod widget_palette;
 use widget_palette::UiWidgetPalette;
 
+use crate::editor_input;
 use crate::ui_author_preview::{LayoutPreview, PreviewGeneration};
 use cell_icons::{IconRef, builtin};
 use eui::layout::LayoutSupport;
 use eui::{
-    DeclarativeError, EventContext, PointerEventKind, Renderer, StrokeStyle, UiEvent, UiEventKind,
-    UiEventPhase, UiFocusEventKind, UiKey, Widget, WidgetDescriptor, WidgetFactoryRegistry,
-    WidgetId,
+    DeclarativeError, EventContext, Renderer, StrokeStyle, UiEvent, UiEventKind, UiEventPhase,
+    UiFocusEventKind, Widget, WidgetDescriptor, WidgetFactoryRegistry, WidgetId,
 };
 use math::{Color32, Rect, Vec2};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
@@ -21,6 +21,7 @@ use ui_editor::{
     },
 };
 
+#[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub enum UiAuthorAction {
     Select(Option<UiNodeId>),
@@ -84,6 +85,70 @@ pub enum UiAuthorMode {
     Design,
     Preview,
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UiAuthorInputActions {
+    pub confirm: bool,
+    pub cancel: bool,
+    pub delete: bool,
+    pub navigate_up: bool,
+    pub navigate_down: bool,
+    pub navigate_home: bool,
+    pub navigate_end: bool,
+}
+#[derive(Clone, Copy)]
+enum UiAuthorKeyAction {
+    Confirm,
+    Cancel,
+    Delete,
+    NavigateUp,
+    NavigateDown,
+    NavigateHome,
+    NavigateEnd,
+}
+fn key_action(s: &State, event: &UiEvent, action: UiAuthorKeyAction) -> bool {
+    let Some(key) = editor_input::key(event) else {
+        return false;
+    };
+    let configured = match action {
+        UiAuthorKeyAction::Confirm => s.input_actions.confirm,
+        UiAuthorKeyAction::Cancel => s.input_actions.cancel,
+        UiAuthorKeyAction::Delete => s.input_actions.delete,
+        UiAuthorKeyAction::NavigateUp => s.input_actions.navigate_up,
+        UiAuthorKeyAction::NavigateDown => s.input_actions.navigate_down,
+        UiAuthorKeyAction::NavigateHome => s.input_actions.navigate_home,
+        UiAuthorKeyAction::NavigateEnd => s.input_actions.navigate_end,
+    };
+    if configured {
+        return true;
+    }
+    #[cfg(test)]
+    return matches!(
+        (action, key),
+        (UiAuthorKeyAction::Confirm, editor_input::KeyIntent::Confirm)
+            | (UiAuthorKeyAction::Cancel, editor_input::KeyIntent::Cancel)
+            | (UiAuthorKeyAction::Delete, editor_input::KeyIntent::Delete)
+            | (
+                UiAuthorKeyAction::NavigateUp,
+                editor_input::KeyIntent::NavigateUp
+            )
+            | (
+                UiAuthorKeyAction::NavigateDown,
+                editor_input::KeyIntent::NavigateDown
+            )
+            | (
+                UiAuthorKeyAction::NavigateHome,
+                editor_input::KeyIntent::NavigateHome
+            )
+            | (
+                UiAuthorKeyAction::NavigateEnd,
+                editor_input::KeyIntent::NavigateEnd
+            )
+    );
+    #[cfg(not(test))]
+    let _ = key;
+    #[cfg(not(test))]
+    false
+}
 struct State {
     document: Option<Arc<LayoutDocument>>,
     revision: u64,
@@ -97,6 +162,7 @@ struct State {
     registry: WidgetFactoryRegistry,
     viewport: Vec2,
     pan: Vec2,
+    pan_inertia: math::PanInertia,
     zoom: f32,
     error: Option<String>,
     host_error: Option<String>,
@@ -108,8 +174,10 @@ struct State {
     preview_modifiers: input::UiModifiers,
     preview_focused: bool,
     platform: eui::UiFrame,
+    input_actions: UiAuthorInputActions,
     completions: Vec<eui::ClipboardCompletion>,
     canvas_origin: Vec2,
+    canvas_bounds: Rect,
     font: eui::SharedFontAtlas,
     images: eui::SharedImageAtlas,
 }
@@ -155,6 +223,7 @@ impl UiAuthorViews {
                 registry,
                 viewport: Vec2::new(800., 600.),
                 pan: Vec2::new(24., 24.),
+                pan_inertia: math::PanInertia::default(),
                 zoom: 1.,
                 error: None,
                 host_error: None,
@@ -166,8 +235,10 @@ impl UiAuthorViews {
                 preview_modifiers: input::UiModifiers::default(),
                 preview_focused: false,
                 platform: eui::UiFrame::default(),
+                input_actions: UiAuthorInputActions::default(),
                 completions: vec![],
                 canvas_origin: Vec2::ZERO,
+                canvas_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
                 font: Rc::new(RefCell::new(eui::FontAtlas::default())),
                 images: Rc::new(RefCell::new(eui::UiTextureAtlas::default())),
             })),
@@ -179,6 +250,72 @@ impl UiAuthorViews {
 
     pub fn canvas_toolbar_widget(&self) -> eui::WidgetRef {
         Box::new(AuthorView::new(Kind::Toolbar, self.state.clone()))
+    }
+
+    pub fn set_input_actions(&self, actions: UiAuthorInputActions) {
+        let mut state = self.state.borrow_mut();
+        if state.input_actions != actions {
+            state.input_actions = actions;
+            state.epoch = state.epoch.wrapping_add(1);
+        }
+    }
+
+    /// Returns whether a screen-space point belongs to the design canvas.
+    pub fn canvas_point_available(&self, point: Vec2) -> bool {
+        let s = self.state.borrow();
+        s.mode == UiAuthorMode::Design
+            && s.canvas_bounds.min.x <= point.x
+            && point.x < s.canvas_bounds.max.x
+            && s.canvas_bounds.min.y <= point.y
+            && point.y < s.canvas_bounds.max.y
+    }
+
+    /// Apply a pinch zoom around the screen-space pointer while preserving its document point.
+    pub fn zoom_canvas_at(&self, point: Vec2, factor: f32) -> bool {
+        if !factor.is_finite() || factor <= 0.0 {
+            return false;
+        }
+        let mut s = self.state.borrow_mut();
+        if s.mode != UiAuthorMode::Design
+            || s.canvas_bounds.min.x > point.x
+            || point.x >= s.canvas_bounds.max.x
+            || s.canvas_bounds.min.y > point.y
+            || point.y >= s.canvas_bounds.max.y
+        {
+            return false;
+        }
+        let old_zoom = s.zoom;
+        let new_zoom = (old_zoom * factor).clamp(0.25, 4.0);
+        if (new_zoom - old_zoom).abs() <= f32::EPSILON {
+            return false;
+        }
+        let local = point - s.canvas_origin;
+        let document_point = (local - s.pan) / old_zoom;
+        s.zoom = new_zoom;
+        s.pan = local - document_point * new_zoom;
+        s.pan_inertia.cancel();
+        s.epoch = s.epoch.wrapping_add(1);
+        true
+    }
+
+    /// Advances release motion for the design canvas. Returns whether another frame is needed.
+    pub fn tick_pan_inertia(&self, delta_seconds: f32) -> bool {
+        let mut s = self.state.borrow_mut();
+        if s.mode != UiAuthorMode::Design {
+            s.pan_inertia.cancel();
+            return false;
+        }
+        let delta = s.pan_inertia.advance(delta_seconds);
+        if delta == Vec2::ZERO {
+            return s.pan_inertia.is_active();
+        }
+        s.pan += delta;
+        s.epoch = s.epoch.wrapping_add(1);
+        true
+    }
+
+    pub fn pan_inertia_active(&self) -> bool {
+        self.state.borrow().pan_inertia.is_active()
     }
 
     pub fn rebind_sidebars(&self, scene: &mut eui::UiScene, ids: &[WidgetId]) {
@@ -262,6 +399,10 @@ impl UiAuthorViews {
         }
         s.epoch = s.epoch.wrapping_add(1);
         s.preview = None;
+        s.pan_inertia.cancel();
+        s.preview_focused = false;
+        s.preview_pointer = None;
+        s.preview_modifiers = input::UiModifiers::default();
         s.platform = eui::UiFrame::default();
         s.completions.clear();
         s.error = None;
@@ -335,6 +476,7 @@ impl UiAuthorViews {
             }
         }
     }
+    #[allow(dead_code)]
     pub fn set_selection(&self, selected: Option<UiNodeId>) {
         self.set_selections(selected, selected.into_iter().collect());
     }
@@ -508,9 +650,41 @@ struct AuthorView {
     field_geometry: Option<PreviewGeneration>,
     field_selection: Vec<UiNodeId>,
     transient: Option<LayoutPreview>,
+    transient_revision: Option<u64>,
     painted_epoch: u64,
     local_dirty: bool,
 }
+const CANVAS_RULER_SIZE: f32 = 24.0;
+
+fn canvas_grid_step(zoom: f32) -> f32 {
+    let zoom = zoom.clamp(0.05, 8.0);
+    let target_world = 24.0 / zoom;
+    let exponent = target_world.log10().floor();
+    let base = 10.0_f32.powf(exponent);
+    let normalized = target_world / base;
+    let factor = if normalized < 1.5 {
+        1.0
+    } else if normalized < 3.5 {
+        2.0
+    } else if normalized < 7.5 {
+        5.0
+    } else {
+        10.0
+    };
+    (base * factor).max(0.001)
+}
+
+fn canvas_ruler_value(value: f32) -> String {
+    if value.abs() < 0.0001 {
+        return "0".into();
+    }
+    if value.fract().abs() < 0.0001 {
+        format!("{value:.0}")
+    } else {
+        format!("{value:.1}")
+    }
+}
+
 fn author_widget_icon(tag: &str) -> IconRef {
     match tag {
         "Canvas" | "CanvasPanel" => builtin::widgets::CANVAS,
@@ -595,18 +769,40 @@ impl AuthorView {
         let min = cell.min + Vec2::new(x.max(0.), ((cell.height() - 16.) * 0.5).max(0.));
         Rect::from_min_max(min, min + Vec2::splat(16.))
     }
+    fn clear_preview_interaction(s: &mut State) {
+        s.preview_focused = false;
+        s.preview_pointer = None;
+        s.preview_modifiers = input::UiModifiers::default();
+        let viewport = s.viewport;
+        let frame = s.preview.as_mut().and_then(|preview| {
+            preview
+                .update(
+                    viewport,
+                    eui::UiInput {
+                        window_focused: Some(false),
+                        ..Default::default()
+                    },
+                )
+                .ok()
+        });
+        if let Some(frame) = frame {
+            s.collect_platform(frame);
+        }
+    }
     fn activate_toolbar(s: &mut State, index: usize) {
         match index {
             0 => {
                 s.mode = UiAuthorMode::Design;
-                s.preview_focused = false;
+                s.pan_inertia.cancel();
+                Self::clear_preview_interaction(s);
                 if let Some(preview) = &mut s.preview {
-                    preview.with_scene_mut(|scene| scene.reset_clipboard_session());
+                    preview.reset_clipboard_session();
                 }
             }
             1 => {
                 s.mode = UiAuthorMode::Preview;
-                s.preview_focused = true;
+                s.pan_inertia.cancel();
+                Self::clear_preview_interaction(s);
             }
             2 => {
                 if !s.read_only && !s.busy {
@@ -616,8 +812,14 @@ impl AuthorView {
                     }
                 }
             }
-            3 => s.zoom = (s.zoom / 1.25).max(0.25),
-            4 => s.zoom = (s.zoom * 1.25).min(4.),
+            3 => {
+                s.pan_inertia.cancel();
+                s.zoom = (s.zoom / 1.25).max(0.25);
+            }
+            4 => {
+                s.pan_inertia.cancel();
+                s.zoom = (s.zoom * 1.25).min(4.);
+            }
             5 => cycle_viewport(s),
             _ => {}
         }
@@ -665,6 +867,7 @@ impl AuthorView {
             field_geometry: None,
             field_selection: vec![],
             transient: None,
+            transient_revision: None,
             painted_epoch: 0,
             local_dirty: true,
             scroll: 0.,
@@ -809,6 +1012,228 @@ impl AuthorView {
     fn point(&self, p: Vec2, s: &State) -> Vec2 {
         (p - self.bounds.min - s.pan) / s.zoom
     }
+    fn is_layout_container(tag: &str) -> bool {
+        matches!(
+            tag,
+            "AnchorPanel"
+                | "OverlayPanel"
+                | "HBox"
+                | "VBox"
+                | "GridPanel"
+                | "UniformGridPanel"
+                | "DockPanel"
+                | "WrapBox"
+                | "Panel"
+        )
+    }
+    fn draw_dashed_segment(r: &mut Renderer, start: Vec2, end: Vec2, color: Color32) {
+        let delta = end - start;
+        let length = delta.length();
+        if !length.is_finite() || length <= f32::EPSILON {
+            return;
+        }
+        let direction = delta / length;
+        let mut offset = 0.0;
+        while offset < length && offset < 4096.0 {
+            let dash_end = (offset + 6.0).min(length);
+            r.draw_polyline_aa(
+                &[start + direction * offset, start + direction * dash_end],
+                StrokeStyle::new(color, 1.0),
+            );
+            offset += 10.0;
+        }
+    }
+    fn draw_dashed_rect(r: &mut Renderer, bounds: Rect, color: Color32) {
+        if bounds.width() <= 0.0 || bounds.height() <= 0.0 {
+            return;
+        }
+        Self::draw_dashed_segment(r, bounds.min, Vec2::new(bounds.max.x, bounds.min.y), color);
+        Self::draw_dashed_segment(r, Vec2::new(bounds.max.x, bounds.min.y), bounds.max, color);
+        Self::draw_dashed_segment(r, bounds.max, Vec2::new(bounds.min.x, bounds.max.y), color);
+        Self::draw_dashed_segment(r, Vec2::new(bounds.min.x, bounds.max.y), bounds.min, color);
+    }
+    fn render_canvas_grid(&self, r: &mut Renderer, s: &State) {
+        let viewport = self.bounds;
+        let zoom = s.zoom.max(0.001);
+        let step = canvas_grid_step(zoom);
+        let world_min = Vec2::new(-s.pan.x / zoom, -s.pan.y / zoom);
+        let world_max = Vec2::new(
+            (viewport.width() - s.pan.x) / zoom,
+            (viewport.height() - s.pan.y) / zoom,
+        );
+        let first_x = (world_min.x / step).floor() - 1.0;
+        let first_y = (world_min.y / step).floor() - 1.0;
+        let count_x = ((world_max.x / step).ceil() - first_x)
+            .clamp(0.0, 512.0)
+            .ceil() as usize;
+        let count_y = ((world_max.y / step).ceil() - first_y)
+            .clamp(0.0, 512.0)
+            .ceil() as usize;
+        let origin = viewport.min + s.pan;
+        let minor = Color32::from_rgb(46, 53, 64).with_alpha(120);
+        let major = Color32::from_rgb(66, 77, 93).with_alpha(170);
+        let axis = Color32::from_rgb(71, 124, 169).with_alpha(190);
+        r.push_clip(viewport);
+        for index in 0..=count_x {
+            let grid_index = first_x + index as f32;
+            let x = origin.x + grid_index * step * zoom;
+            let is_axis = grid_index.abs() < 0.001;
+            let is_major = (grid_index.rem_euclid(5.0)).abs() < 0.001;
+            let color = if is_axis {
+                axis
+            } else if is_major {
+                major
+            } else {
+                minor
+            };
+            let width = if is_axis {
+                1.5
+            } else if is_major {
+                1.0
+            } else {
+                0.7
+            };
+            r.draw_rect(
+                Rect::from_min_max(
+                    Vec2::new(x - width * 0.5, viewport.min.y),
+                    Vec2::new(x + width * 0.5, viewport.max.y),
+                ),
+                Some(color),
+                None,
+            );
+        }
+        for index in 0..=count_y {
+            let grid_index = first_y + index as f32;
+            let y = origin.y + grid_index * step * zoom;
+            let is_axis = grid_index.abs() < 0.001;
+            let is_major = (grid_index.rem_euclid(5.0)).abs() < 0.001;
+            let color = if is_axis {
+                axis
+            } else if is_major {
+                major
+            } else {
+                minor
+            };
+            let height = if is_axis {
+                1.5
+            } else if is_major {
+                1.0
+            } else {
+                0.7
+            };
+            r.draw_rect(
+                Rect::from_min_max(
+                    Vec2::new(viewport.min.x, y - height * 0.5),
+                    Vec2::new(viewport.max.x, y + height * 0.5),
+                ),
+                Some(color),
+                None,
+            );
+        }
+        r.pop_clip();
+    }
+    fn render_canvas_rulers(&self, r: &mut Renderer, s: &State) {
+        let viewport = self.bounds;
+        let zoom = s.zoom.max(0.001);
+        let step = canvas_grid_step(zoom);
+        let origin = viewport.min + s.pan;
+        let top = Rect::from_min_max(
+            viewport.min,
+            Vec2::new(viewport.max.x, viewport.min.y + CANVAS_RULER_SIZE),
+        );
+        let left = Rect::from_min_max(
+            viewport.min,
+            Vec2::new(viewport.min.x + CANVAS_RULER_SIZE, viewport.max.y),
+        );
+        let ruler_fill = Color32::from_rgb(31, 35, 43);
+        let ruler_line = Color32::from_rgb(76, 87, 103).with_alpha(180);
+        let tick = Color32::from_rgb(136, 148, 166).with_alpha(190);
+        let text = Color32::from_rgb(160, 171, 188);
+        r.push_clip(viewport);
+        r.draw_rect(top, Some(ruler_fill), None);
+        r.draw_rect(left, Some(ruler_fill), None);
+        r.draw_rect(
+            Rect::from_min_max(
+                Vec2::new(viewport.min.x, viewport.min.y + CANVAS_RULER_SIZE - 1.0),
+                Vec2::new(viewport.max.x, viewport.min.y + CANVAS_RULER_SIZE),
+            ),
+            Some(ruler_line),
+            None,
+        );
+        r.draw_rect(
+            Rect::from_min_max(
+                Vec2::new(viewport.min.x + CANVAS_RULER_SIZE - 1.0, viewport.min.y),
+                Vec2::new(viewport.min.x + CANVAS_RULER_SIZE, viewport.max.y),
+            ),
+            Some(ruler_line),
+            None,
+        );
+        let world_min_x = (-s.pan.x + CANVAS_RULER_SIZE) / zoom;
+        let world_max_x = (viewport.width() - s.pan.x) / zoom;
+        let first_x = (world_min_x / step).floor() - 1.0;
+        let count_x = ((world_max_x / step).ceil() - first_x)
+            .clamp(0.0, 512.0)
+            .ceil() as usize;
+        for index in 0..=count_x {
+            let grid_index = first_x + index as f32;
+            let x = origin.x + grid_index * step * zoom;
+            if x < viewport.min.x + CANVAS_RULER_SIZE || x > viewport.max.x {
+                continue;
+            }
+            let is_major = grid_index.rem_euclid(5.0).abs() < 0.001;
+            let length = if is_major { 9.0 } else { 5.0 };
+            r.draw_rect(
+                Rect::from_min_max(
+                    Vec2::new(x - 0.5, top.max.y - length),
+                    Vec2::new(x + 0.5, top.max.y),
+                ),
+                Some(tick),
+                None,
+            );
+            if is_major && x + 3.0 < viewport.max.x {
+                r.draw_text(
+                    Vec2::new(x + 3.0, viewport.min.y + 4.0),
+                    &canvas_ruler_value(grid_index * step),
+                    text,
+                    9.0,
+                    Some(44.0),
+                );
+            }
+        }
+        let world_min_y = (-s.pan.y + CANVAS_RULER_SIZE) / zoom;
+        let world_max_y = (viewport.height() - s.pan.y) / zoom;
+        let first_y = (world_min_y / step).floor() - 1.0;
+        let count_y = ((world_max_y / step).ceil() - first_y)
+            .clamp(0.0, 512.0)
+            .ceil() as usize;
+        for index in 0..=count_y {
+            let grid_index = first_y + index as f32;
+            let y = origin.y + grid_index * step * zoom;
+            if y < viewport.min.y + CANVAS_RULER_SIZE || y > viewport.max.y {
+                continue;
+            }
+            let is_major = grid_index.rem_euclid(5.0).abs() < 0.001;
+            let length = if is_major { 9.0 } else { 5.0 };
+            r.draw_rect(
+                Rect::from_min_max(
+                    Vec2::new(left.max.x - length, y - 0.5),
+                    Vec2::new(left.max.x, y + 0.5),
+                ),
+                Some(tick),
+                None,
+            );
+            if is_major && y + 12.0 < viewport.max.y {
+                r.draw_text(
+                    Vec2::new(viewport.min.x + 4.0, y + 2.0),
+                    &canvas_ruler_value(grid_index * step),
+                    text,
+                    9.0,
+                    Some(CANVAS_RULER_SIZE - 6.0),
+                );
+            }
+        }
+        r.pop_clip();
+    }
     fn select(s: &mut State, id: Option<UiNodeId>, modifiers: input::UiModifiers) {
         let mut nodes = s.selected_nodes.clone();
         if let Some(id) = id {
@@ -854,6 +1279,10 @@ impl AuthorView {
                 .as_ref()
                 .and_then(|p| p.geometry())
                 .is_some_and(|g| g.generation == d.generation)
+    }
+    fn clear_transient(&mut self) {
+        self.transient = None;
+        self.transient_revision = None;
     }
 }
 fn selected_move_roots(s: &State) -> Vec<(UiNodeId, StoredSlot)> {
@@ -1740,7 +2169,9 @@ impl Widget for AuthorView {
         self.cancel_stale_field();
         self.arrange_field();
         if matches!(self.kind, Kind::Canvas) {
-            self.state.borrow_mut().canvas_origin = rect.min;
+            let mut state = self.state.borrow_mut();
+            state.canvas_origin = rect.min;
+            state.canvas_bounds = rect;
         }
     }
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
@@ -2029,13 +2460,23 @@ impl Widget for AuthorView {
             && s.preview.as_ref().is_some_and(|p| p.scene().needs_frame())
     }
     fn update_frame(&mut self, delta_seconds: f32, _: eui::MotionTheme) -> eui::WidgetUpdate {
+        let stale_transient = {
+            let state = self.state.borrow();
+            self.drag.is_none()
+                && self.transient.is_some()
+                && self.transient_revision != Some(state.revision)
+        };
+        if stale_transient {
+            self.clear_transient();
+            self.local_dirty = true;
+        }
         if self
             .drag
             .as_ref()
             .is_some_and(|drag| !Self::valid_drag(&self.state.borrow(), drag))
         {
             self.drag = None;
-            self.transient = None;
+            self.clear_transient();
             self.local_dirty = true;
         }
         if self.needs_frame() {
@@ -2247,10 +2688,14 @@ impl Widget for AuthorView {
             }
             Kind::Canvas => {
                 let viewport = self.bounds;
+                let design_mode = s.mode == UiAuthorMode::Design;
+                if design_mode {
+                    self.render_canvas_grid(r, &s);
+                }
                 let displayed = self
                     .transient
                     .as_ref()
-                    .filter(|_| self.drag.as_ref().is_some_and(|d| Self::valid_drag(&s, d)))
+                    .filter(|_| self.transient_revision == Some(s.revision))
                     .or(s.preview.as_ref());
                 if let Some(p) = displayed {
                     let _ = r.render_scaled_translated_clipped(
@@ -2259,39 +2704,62 @@ impl Widget for AuthorView {
                         s.zoom,
                         |r| r.render_widget(p.scene().root()),
                     );
-                    if let Some(g) = p.geometry() {
-                        for n in s
-                            .selected_nodes
-                            .iter()
-                            .filter_map(|id| g.nodes.get(id))
-                            .filter(|node| node.visible)
-                        {
-                            r.push_clip(Rect::from_min_max(
-                                viewport.min + s.pan + n.clip_rect.min * s.zoom,
-                                viewport.min + s.pan + n.clip_rect.max * s.zoom,
-                            ));
-                            let b = Rect::from_min_max(
-                                viewport.min + s.pan + n.actual_bounds.min * s.zoom,
-                                viewport.min + s.pan + n.actual_bounds.max * s.zoom,
-                            );
-                            r.draw_rect(
-                                b,
-                                None,
-                                Some(StrokeStyle::new(Color32::from_rgb(86, 157, 255), 1.)),
-                            );
-                            r.draw_rect(
-                                Rect::from_min_max(
-                                    b.max - Vec2::splat(4.),
-                                    b.max + Vec2::splat(4.),
-                                ),
-                                Some(Color32::from_rgb(86, 157, 255)),
-                                None,
-                            );
-                            r.pop_clip();
+                    if design_mode {
+                        if let Some(g) = p.geometry() {
+                            let container_frame = Color32::from_rgb(122, 142, 168).with_alpha(150);
+                            for (id, node) in &g.nodes {
+                                if s.document.as_ref().is_some_and(|doc| doc.root == *id) {
+                                    continue;
+                                }
+                                let Some(tag) = s.document.as_ref().and_then(|doc| {
+                                    doc.nodes.get(id).map(|node| node.tag.as_str())
+                                }) else {
+                                    continue;
+                                };
+                                if Self::is_layout_container(tag) && node.visible {
+                                    let bounds = Rect::from_min_max(
+                                        viewport.min + s.pan + node.actual_bounds.min * s.zoom,
+                                        viewport.min + s.pan + node.actual_bounds.max * s.zoom,
+                                    );
+                                    Self::draw_dashed_rect(r, bounds, container_frame);
+                                }
+                            }
+                            for n in s
+                                .selected_nodes
+                                .iter()
+                                .filter_map(|id| g.nodes.get(id))
+                                .filter(|node| node.visible)
+                            {
+                                r.push_clip(Rect::from_min_max(
+                                    viewport.min + s.pan + n.clip_rect.min * s.zoom,
+                                    viewport.min + s.pan + n.clip_rect.max * s.zoom,
+                                ));
+                                let b = Rect::from_min_max(
+                                    viewport.min + s.pan + n.actual_bounds.min * s.zoom,
+                                    viewport.min + s.pan + n.actual_bounds.max * s.zoom,
+                                );
+                                r.draw_rect(
+                                    b,
+                                    None,
+                                    Some(StrokeStyle::new(Color32::from_rgb(86, 157, 255), 1.)),
+                                );
+                                r.draw_rect(
+                                    Rect::from_min_max(
+                                        b.max - Vec2::splat(4.),
+                                        b.max + Vec2::splat(4.),
+                                    ),
+                                    Some(Color32::from_rgb(86, 157, 255)),
+                                    None,
+                                );
+                                r.pop_clip();
+                            }
                         }
                     }
                 } else {
                     draw_row(r, 1, "在 Project 中打开 UI 布局资源", false);
+                }
+                if design_mode {
+                    self.render_canvas_rulers(r, &s);
                 }
                 if let Some(error) = s.host_error.as_ref().or(s.error.as_ref()) {
                     draw_row(r, 2, error, false);
@@ -2359,7 +2827,7 @@ impl AuthorView {
         let child_target = ctx.target() == self.field_input.id();
         if child_target {
             if ctx.phase() == UiEventPhase::Bubble
-                && let UiEventKind::Wheel(wheel) = &event.kind
+                && let Some(wheel) = editor_input::wheel(event)
             {
                 self.scroll = (self.scroll - wheel.delta.y).max(0.0);
                 self.arrange_field();
@@ -2381,8 +2849,12 @@ impl AuthorView {
                 ctx.stop_propagation();
                 return;
             }
-            if !matches!(&event.kind, UiEventKind::Key(k) if matches!(k.key, UiKey::Enter | UiKey::Escape))
-            {
+            let configured_key = {
+                let state = self.state.borrow();
+                key_action(&state, event, UiAuthorKeyAction::Confirm)
+                    || key_action(&state, event, UiAuthorKeyAction::Cancel)
+            };
+            if !configured_key {
                 return;
             }
             ctx.stop_propagation();
@@ -2394,14 +2866,14 @@ impl AuthorView {
         let shared = self.state.clone();
         let mut s = shared.borrow_mut();
         if matches!(self.kind, Kind::Toolbar) {
-            if let UiEventKind::Pointer(p) = &event.kind {
-                if p.kind == PointerEventKind::Down {
+            if let Some(pointer) = editor_input::pointer(event) {
+                if pointer.phase == editor_input::PointerPhase::Begin {
                     let index = (0..6).find(|index| {
                         let rect = self.toolbar_rect(*index);
-                        p.position.x >= rect.min.x
-                            && p.position.x < rect.max.x
-                            && p.position.y >= rect.min.y
-                            && p.position.y < rect.max.y
+                        pointer.position.x >= rect.min.x
+                            && pointer.position.x < rect.max.x
+                            && pointer.position.y >= rect.min.y
+                            && pointer.position.y < rect.max.y
                     });
                     if let Some(index) = index {
                         Self::activate_toolbar(&mut s, index);
@@ -2418,50 +2890,53 @@ impl AuthorView {
                 s.preview_focused = f.kind == UiFocusEventKind::In;
             }
             let mut input = eui::UiInput::default();
-            match &event.kind {
-                UiEventKind::Pointer(p) => {
-                    let point = self.point(p.position, &s);
-                    input.pointer = Some(eui::PointerState {
-                        position: point,
-                        pressed: p.pressed,
-                        released: p.kind == PointerEventKind::Up,
-                    });
-                    input.pointer_pressed = p.kind == PointerEventKind::Down;
-                    input.modifiers = p.modifiers;
-                    if input.pointer_pressed {
-                        s.preview_focused = true;
-                        input.window_focused = Some(true);
-                        ctx.request_focus();
-                        ctx.capture_pointer();
-                    }
-                    if matches!(p.kind, PointerEventKind::Up | PointerEventKind::Cancel) {
-                        ctx.release_pointer();
-                    }
-                    if p.kind == PointerEventKind::Cancel {
-                        input.window_focused = Some(false);
-                    }
+            if let Some(pointer) = editor_input::pointer(event) {
+                let point = self.point(pointer.position, &s);
+                input.pointer = Some(eui::PointerState {
+                    position: point,
+                    pressed: pointer.pressed,
+                    released: pointer.phase == editor_input::PointerPhase::End,
+                });
+                input.pointer_pressed = pointer.phase == editor_input::PointerPhase::Begin;
+                input.modifiers = pointer.modifiers;
+                if input.pointer_pressed {
+                    s.preview_focused = true;
+                    input.window_focused = Some(true);
+                    ctx.request_focus();
+                    ctx.capture_pointer();
                 }
-                UiEventKind::Wheel(w) => {
-                    input.pointer = Some(eui::PointerState {
-                        position: self.point(w.position, &s),
-                        pressed: false,
-                        released: false,
-                    });
-                    input.scroll_delta = w.delta / s.zoom;
+                if matches!(
+                    pointer.phase,
+                    editor_input::PointerPhase::End | editor_input::PointerPhase::Cancel
+                ) {
+                    ctx.release_pointer();
                 }
-                UiEventKind::Key(k) => {
-                    input.modifiers = k.modifiers;
-                    input.cancel = k.key == UiKey::Escape;
-                    input.activate = matches!(k.key, UiKey::Enter | UiKey::Space);
+                if pointer.phase == editor_input::PointerPhase::Cancel {
+                    input.window_focused = Some(false);
                 }
-                UiEventKind::Focus(f) => {
-                    input.window_focused = Some(f.kind == UiFocusEventKind::In)
+            } else if let Some(wheel) = editor_input::wheel(event) {
+                input.pointer = Some(eui::PointerState {
+                    position: self.point(wheel.position, &s),
+                    pressed: false,
+                    released: false,
+                });
+                input.scroll_delta = wheel.delta / s.zoom;
+            } else if editor_input::is_key_event(event) {
+                if let Some(modifiers) = editor_input::key_modifiers(event) {
+                    input.modifiers = modifiers;
                 }
-                // Preserve exact semantic events, including key repeat counts and
-                // a Paste request whose asynchronous platform payload is absent.
-                UiEventKind::Text(_) | UiEventKind::Ime(_) | UiEventKind::Command(_) => {}
+                input.cancel = editor_input::key(event) == Some(editor_input::KeyIntent::Cancel);
+                input.activate = matches!(
+                    editor_input::key(event),
+                    Some(editor_input::KeyIntent::Confirm | editor_input::KeyIntent::Activate)
+                );
+            } else if matches!(&event.kind, UiEventKind::Focus(f) if f.kind == UiFocusEventKind::In)
+            {
+                input.window_focused = Some(true);
+            } else if editor_input::is_focus_out(event) {
+                input.window_focused = Some(false);
             }
-            if matches!(&event.kind, UiEventKind::Pointer(_) | UiEventKind::Wheel(_)) {
+            if editor_input::pointer(event).is_some() || editor_input::wheel(event).is_some() {
                 s.preview_pointer = input.pointer.map(|mut p| {
                     p.released = false;
                     p
@@ -2469,7 +2944,7 @@ impl AuthorView {
             } else {
                 input.pointer = s.preview_pointer;
             }
-            if matches!(&event.kind, UiEventKind::Key(_) | UiEventKind::Pointer(_)) {
+            if editor_input::is_key_event(event) || editor_input::pointer(event).is_some() {
                 s.preview_modifiers = input.modifiers;
             } else {
                 input.modifiers = s.preview_modifiers;
@@ -2510,19 +2985,20 @@ impl AuthorView {
         }
         if self.drag.as_ref().is_some_and(|d| !Self::valid_drag(&s, d)) {
             self.drag = None;
-            self.transient = None;
+            self.clear_transient();
         }
-        if matches!(&event.kind,UiEventKind::Key(k) if k.key==UiKey::Escape)
+        if key_action(&s, event, UiAuthorKeyAction::Cancel)
             || matches!(&event.kind,UiEventKind::Focus(f) if f.kind==UiFocusEventKind::Out && self.field.is_none())
         {
             self.drag = None;
-            self.transient = None;
+            self.clear_transient();
             self.cancel_field();
             ctx.release_pointer();
 
             return;
         }
-        if let UiEventKind::Key(k) = &event.kind {
+        if editor_input::is_key_event(event) {
+            let key_modifiers = editor_input::key_modifiers(event).unwrap_or_default();
             if self.field.is_none() && !matches!(self.kind, Kind::Canvas) {
                 let count = match self.kind {
                     Kind::Hierarchy => self.rows(&s).len() + 3,
@@ -2539,26 +3015,30 @@ impl AuthorView {
                 } else {
                     self.keyboard_row
                 };
-                let next = match k.key {
-                    UiKey::ArrowUp => Some(current.saturating_sub(1)),
-                    UiKey::ArrowDown => Some((current + 1).min(count.saturating_sub(1))),
-                    UiKey::Home => Some(0),
-                    UiKey::End => Some(count.saturating_sub(1)),
-                    _ => None,
+                let next = if key_action(&s, event, UiAuthorKeyAction::NavigateUp) {
+                    Some(current.saturating_sub(1))
+                } else if key_action(&s, event, UiAuthorKeyAction::NavigateDown) {
+                    Some((current + 1).min(count.saturating_sub(1)))
+                } else if key_action(&s, event, UiAuthorKeyAction::NavigateHome) {
+                    Some(0)
+                } else if key_action(&s, event, UiAuthorKeyAction::NavigateEnd) {
+                    Some(count.saturating_sub(1))
+                } else {
+                    None
                 };
                 if let Some(row) = next.filter(|_| count > 0) {
                     self.keyboard_row = row;
                     self.keyboard_revision = Some(s.revision);
                     if matches!(self.kind, Kind::Hierarchy) {
                         if let Some((_, node)) = self.rows(&s).get(row) {
-                            Self::select(&mut s, *node, k.modifiers);
+                            Self::select(&mut s, *node, key_modifiers);
                         }
                     }
                     self.reveal_row(row);
                     ctx.stop_propagation();
                     return;
                 }
-                if k.key == UiKey::Enter
+                if key_action(&s, event, UiAuthorKeyAction::Confirm)
                     && matches!(self.kind, Kind::Hierarchy)
                     && self.keyboard_revision == Some(s.revision)
                 {
@@ -2570,7 +3050,7 @@ impl AuthorView {
                     ctx.stop_propagation();
                     return;
                 }
-                if k.key == UiKey::Enter
+                if key_action(&s, event, UiAuthorKeyAction::Confirm)
                     && matches!(self.kind, Kind::Palette)
                     && self.keyboard_revision == Some(s.revision)
                 {
@@ -2580,7 +3060,7 @@ impl AuthorView {
                     ctx.stop_propagation();
                     return;
                 }
-                if k.key == UiKey::Enter
+                if key_action(&s, event, UiAuthorKeyAction::Confirm)
                     && matches!(self.kind, Kind::Inspector)
                     && count > 0
                     && self.keyboard_revision == Some(s.revision)
@@ -2594,7 +3074,11 @@ impl AuthorView {
                     return;
                 }
             }
-            if k.key == UiKey::Delete && self.field.is_none() && !s.read_only && !s.busy {
+            if key_action(&s, event, UiAuthorKeyAction::Delete)
+                && self.field.is_none()
+                && !s.read_only
+                && !s.busy
+            {
                 if !s.selected_nodes.is_empty() {
                     let revision = s.revision;
                     let nodes = s.selected_nodes.clone();
@@ -2602,7 +3086,7 @@ impl AuthorView {
                         .push(UiAuthorAction::DeleteMany { nodes, revision });
                 }
             }
-            if k.key == UiKey::Enter && !s.read_only && !s.busy {
+            if key_action(&s, event, UiAuthorKeyAction::Confirm) && !s.read_only && !s.busy {
                 if let Some(key) = self.field.take() {
                     let value = self.field_input.text().to_owned();
                     self.field_input
@@ -2616,7 +3100,7 @@ impl AuthorView {
                     } else if matches!(key.as_str(), "锚点预设" | "宽度单位" | "高度单位")
                     {
                         self.drag = None;
-                        self.transient = None;
+                        self.clear_transient();
                         match lower_layout_tool(&s, &key, &value, self.field_geometry) {
                             Ok(edits) => {
                                 let revision = s.revision;
@@ -2660,15 +3144,18 @@ impl AuthorView {
                 }
             }
         }
-        if let UiEventKind::Wheel(w) = &event.kind {
+        if let Some(wheel) = editor_input::wheel(event) {
             match self.kind {
                 Kind::Canvas => {
-                    s.pan += w.delta;
+                    // The editor canvas is direct-manipulation content: the view follows
+                    // the gesture, while normalized wheel deltas describe scroll motion.
+                    s.pan -= wheel.delta;
+                    s.pan_inertia.push(-wheel.delta, 1. / 60.);
                     self.drag = None;
-                    self.transient = None;
+                    self.clear_transient();
                 }
                 _ => {
-                    self.scroll = (self.scroll - w.delta.y).max(0.);
+                    self.scroll = (self.scroll - wheel.delta.y).max(0.);
                     if self.field.is_some() {
                         ctx.request_layout();
                     }
@@ -2677,18 +3164,18 @@ impl AuthorView {
 
             ctx.stop_propagation();
         }
-        let UiEventKind::Pointer(p) = &event.kind else {
+        let Some(pointer) = editor_input::pointer(event) else {
             return;
         };
-        if p.kind == PointerEventKind::Cancel {
+        if pointer.phase == editor_input::PointerPhase::Cancel {
             self.drag = None;
-            self.transient = None;
+            self.clear_transient();
             ctx.release_pointer();
             return;
         }
-        if p.kind == PointerEventKind::Down {
+        if pointer.phase == editor_input::PointerPhase::Begin {
             ctx.request_focus();
-            let local = p.position - self.bounds.min;
+            let local = pointer.position - self.bounds.min;
             let row = ((local.y - 42. + self.scroll) / 26.).floor() as isize;
             match self.kind {
                 Kind::Hierarchy => {
@@ -2697,7 +3184,7 @@ impl AuthorView {
                         self.keyboard_row = row as usize;
                         self.keyboard_revision = Some(s.revision);
                         if let Some((_, id)) = rows.get(row as usize) {
-                            Self::select(&mut s, *id, p.modifiers);
+                            Self::select(&mut s, *id, pointer.modifiers);
                         } else if !s.read_only && !s.busy {
                             let index = row as usize;
                             if index < rows.len() + 3 {
@@ -2725,7 +3212,7 @@ impl AuthorView {
                 Kind::Toolbar => {}
                 Kind::Canvas => {
                     if s.mode == UiAuthorMode::Design {
-                        let point = self.point(p.position, &s);
+                        let point = self.point(pointer.position, &s);
                         let hit = s.preview.as_ref().and_then(|p| p.geometry()).and_then(|g| {
                             let order = self.rows(&s);
                             order
@@ -2735,16 +3222,16 @@ impl AuthorView {
                                 .find(|n| n.contains_visible_point(point))
                                 .map(|n| (n.node, n.actual_bounds, g.generation))
                         });
-                        Self::select(&mut s, hit.map(|h| h.0), p.modifiers);
+                        Self::select(&mut s, hit.map(|h| h.0), pointer.modifiers);
                         if let Some((node, bounds, generation)) = hit {
                             if !s.read_only && !s.busy {
                                 if let Some(slot) = incoming(&s) {
                                     let resize = s.selected_nodes.len() == 1
                                         && (point - bounds.max).length() < 12.;
                                     let group = selected_move_roots(&s);
-                                    if !p.modifiers.shift
-                                        && !p.modifiers.control
-                                        && !p.modifiers.command
+                                    if !pointer.modifiers.shift
+                                        && !pointer.modifiers.control
+                                        && !pointer.modifiers.command
                                         && !group.is_empty()
                                         && (group.iter().all(|(_, slot)| {
                                             matches!(slot, StoredSlot::Anchor { .. })
@@ -2771,7 +3258,7 @@ impl AuthorView {
                             }
                         }
                     } else {
-                        let point = self.point(p.position, &s);
+                        let point = self.point(pointer.position, &s);
                         let viewport = s.viewport;
                         if let Some(preview) = &mut s.preview {
                             let _ = preview.update(
@@ -2793,8 +3280,8 @@ impl AuthorView {
 
             ctx.stop_propagation();
         }
-        if p.kind == PointerEventKind::Move {
-            let point = self.point(p.position, &s);
+        if pointer.phase == editor_input::PointerPhase::Update {
+            let point = self.point(pointer.position, &s);
             if let Some(d) = &mut self.drag {
                 let delta = point - d.start;
                 d.current = d.slot;
@@ -2847,7 +3334,7 @@ impl AuthorView {
                         )
                         .is_err()
                     {
-                        self.transient = None;
+                        self.clear_transient();
                         return;
                     }
                     if let Some(preview) = &mut self.transient {
@@ -2855,7 +3342,7 @@ impl AuthorView {
                             .apply_layout_slots(&d.group_current, s.viewport)
                             .is_err()
                         {
-                            self.transient = None;
+                            self.clear_transient();
                         }
                     }
                     if self.transient.is_none() {
@@ -2869,12 +3356,14 @@ impl AuthorView {
                         )
                         .ok()
                         .and_then(|mut p| p.arrange(s.viewport).ok().map(|_| p));
+                        if self.transient.is_some() {
+                            self.transient_revision = Some(s.revision);
+                        }
                     }
                 }
             }
         }
-        if p.kind == PointerEventKind::Up {
-            self.transient = None;
+        if pointer.phase == editor_input::PointerPhase::End {
             if let Some(d) = self.drag.take() {
                 if Self::valid_drag(&s, &d)
                     && d.group != d.group_current
@@ -2900,7 +3389,7 @@ impl AuthorView {
                 }
                 ctx.release_pointer();
             } else if matches!(self.kind, Kind::Canvas) && s.mode == UiAuthorMode::Preview {
-                let point = self.point(p.position, &s);
+                let point = self.point(pointer.position, &s);
                 let viewport = s.viewport;
                 if let Some(preview) = &mut s.preview {
                     let _ = preview.update(
@@ -2922,6 +3411,7 @@ impl AuthorView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eui::{UiInput, UiKey};
     #[test]
     fn author_hierarchy_semantics_selects_stable_identity_and_rejects_removed_rows() {
         let (views, _, node) = canvas_fixture();
@@ -3652,6 +4142,71 @@ mod tests {
         }
     }
     #[test]
+    fn canvas_guides_keep_grid_spacing_readable_across_zoom() {
+        for zoom in [0.05, 0.25, 1.0, 2.0, 8.0] {
+            let step = canvas_grid_step(zoom);
+            let pixels = step * zoom;
+            assert!(step.is_finite() && step > 0.0);
+            assert!((12.0..=48.0).contains(&pixels), "zoom={zoom} step={step}");
+        }
+        assert_eq!(canvas_ruler_value(0.0), "0");
+        assert_eq!(canvas_ruler_value(100.0), "100");
+    }
+    #[test]
+    fn canvas_pan_follows_direct_manipulation_direction() {
+        let (views, mut scene, _) = canvas_fixture();
+        let size = Vec2::new(600., 400.);
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(eui::PointerState {
+                    position: Vec2::new(300., 200.),
+                    ..Default::default()
+                }),
+                scroll_delta: Vec2::new(-18.0, 12.0),
+                ..Default::default()
+            },
+        );
+        assert_eq!(views.state.borrow().pan, Vec2::new(42.0, 12.0));
+    }
+
+    #[test]
+    fn canvas_pan_keeps_gliding_after_trackpad_release() {
+        let (views, mut scene, _) = canvas_fixture();
+        let size = Vec2::new(600., 400.);
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(eui::PointerState {
+                    position: Vec2::new(300., 200.),
+                    ..Default::default()
+                }),
+                scroll_delta: Vec2::new(-18.0, 12.0),
+                ..Default::default()
+            },
+        );
+        let direct = views.state.borrow().pan;
+        assert!(views.tick_pan_inertia(1. / 60.));
+        let after_release = views.state.borrow().pan;
+        assert!(after_release.x > direct.x && after_release.y < direct.y);
+    }
+    #[test]
+    fn canvas_pinch_zoom_keeps_pointer_anchored() {
+        let (views, mut scene, _) = canvas_fixture();
+        let size = Vec2::new(600., 400.);
+        scene.update(size, UiInput::default());
+        let point = Vec2::new(260., 180.);
+        let before = views.state.borrow();
+        let before_document = (point - before.canvas_origin - before.pan) / before.zoom;
+        drop(before);
+        assert!(views.zoom_canvas_at(point, 1.5));
+        let after = views.state.borrow();
+        let after_document = (point - after.canvas_origin - after.pan) / after.zoom;
+        assert!((after_document.x - before_document.x).abs() < 0.0001);
+        assert!((after_document.y - before_document.y).abs() < 0.0001);
+        assert_eq!(after.zoom, 1.5);
+    }
+    #[test]
     fn drag_submits_once_on_release_and_keeps_snapshot_immutable() {
         let (views, mut scene, id) = canvas_fixture();
         let size = Vec2::new(600., 400.);
@@ -3695,6 +4250,16 @@ mod tests {
         assert_eq!(actions.len(), 1);
         assert!(
             matches!(&actions[0],UiAuthorAction::SetSlot{node,revision:7,generation:Some(_),slot:StoredSlot::Anchor{x:StoredAnchorAxis::Point{offset:25.,..},y:StoredAnchorAxis::Point{offset:15.,..},..}} if *node==id)
+        );
+        assert!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<AuthorView>()
+                .unwrap()
+                .transient
+                .is_some(),
+            "keep the committed preview visible until the ProjectSession result arrives"
         );
         scene.update(size, pointer(Vec2::new(65., 54.), false, true));
         assert!(views.drain_actions().is_empty());
@@ -3808,6 +4373,28 @@ mod tests {
         assert!(!after.released);
         scene.update(size, pointer(Vec2::new(40., 39.), false, true));
         assert!(!views.state.borrow().preview_pointer.unwrap().pressed);
+    }
+    #[test]
+    fn switching_preview_back_to_design_clears_preview_input_and_restores_picking() {
+        let (views, mut scene, id) = canvas_fixture();
+        let size = Vec2::new(600., 400.);
+        {
+            let mut state = views.state.borrow_mut();
+            AuthorView::activate_toolbar(&mut state, 1);
+        }
+        scene.update(size, pointer(Vec2::new(40., 39.), true, false));
+        scene.update(size, pointer(Vec2::new(40., 39.), false, true));
+        assert!(views.state.borrow().preview_pointer.is_some());
+        {
+            let mut state = views.state.borrow_mut();
+            AuthorView::activate_toolbar(&mut state, 0);
+        }
+        assert_eq!(views.state.borrow().mode, UiAuthorMode::Design);
+        assert!(!views.state.borrow().preview_focused);
+        assert!(views.state.borrow().preview_pointer.is_none());
+        views.set_selection(None);
+        scene.update(size, pointer(Vec2::new(40., 39.), true, false));
+        assert_eq!(views.state.borrow().selected, Some(id));
     }
     #[test]
     fn floating_toolbar_compacts_without_losing_actions_and_canvas_uses_full_origin() {

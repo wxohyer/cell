@@ -778,6 +778,222 @@ fn viewport_gizmo_draft_is_transient_and_release_commits_once_without_camera_mot
 }
 
 #[test]
+fn released_gizmo_pose_survives_busy_and_old_snapshots_until_author_handoff() {
+    use eui_components::ImageViewportGestureAction as G;
+    let mut f = Fixture::new("GizmoSnapshotHandoff");
+    let point = f
+        .app
+        .editor_documents
+        .prepare_gizmo_for_test(&f.app.declarative);
+    let before = revision(&f.app);
+    gizmo_frame(
+        &mut f.app,
+        G::Begin {
+            button: eui::PointerButton::Primary,
+            position: point,
+        },
+    );
+    gizmo_frame(
+        &mut f.app,
+        G::Update {
+            button: eui::PointerButton::Primary,
+            position: point + Vec2::new(20., 0.),
+        },
+    );
+    gizmo_frame(
+        &mut f.app,
+        G::End {
+            button: eui::PointerButton::Primary,
+            position: point + Vec2::new(45., 0.),
+        },
+    );
+    let displayed = f
+        .app
+        .editor_documents
+        .scene_visual_transform()
+        .expect("released pose remains visible");
+    assert!(
+        f.app.editor_documents.scene_draft().is_none(),
+        "the pointer draft has ended"
+    );
+    assert_ne!(displayed.translation, [1., 0., 0.]);
+    assert!(f.app.project_controller.has_pending_operation());
+    assert!(!f.app.project_controller.can_modify_project());
+    assert!(f.app.project_controller.has_project_write_access());
+    // Do not poll the task here: model delivery is deliberately held across presentation frames.
+    for _ in 0..4 {
+        f.app.refresh_scene_ui();
+        f.app
+            .editor_documents
+            .prepare_gizmo_for_test(&f.app.declarative);
+        assert_eq!(revision(&f.app), before);
+        assert_eq!(translation(&f.app, f.first), [1., 0., 0.]);
+        assert_eq!(
+            f.app.editor_documents.scene_visual_transform(),
+            Some(displayed)
+        );
+    }
+    // A duplicate release cannot enqueue a second transform while the first is submitted.
+    let release = gizmo_action(
+        &f.app,
+        G::End {
+            button: eui::PointerButton::Primary,
+            position: point + Vec2::new(90., 0.),
+        },
+    );
+    let duplicate = f
+        .app
+        .editor_documents
+        .scene_gesture_action(
+            &f.app.declarative,
+            &mut f.app.project_controller,
+            &release,
+            false,
+        )
+        .unwrap();
+    assert_eq!(duplicate, ProjectControllerOutcome::default());
+    assert_eq!(
+        f.app.editor_documents.scene_visual_transform(),
+        Some(displayed)
+    );
+    // Applied and the following snapshot query are separate asynchronous completions.
+    let applied = f
+        .app
+        .project_controller
+        .complete_pending_for_test(Default::default());
+    assert!(applied.error_code.is_none(), "{applied:?}");
+    f.app.apply_project_outcome(applied);
+    if f.app.project_controller.has_pending_operation() {
+        assert_eq!(
+            f.app.editor_documents.scene_visual_transform(),
+            Some(displayed)
+        );
+    }
+    settle(&mut f.app, None);
+    for (actual, expected) in translation(&f.app, f.first)
+        .into_iter()
+        .zip(displayed.translation)
+    {
+        assert!(
+            (actual - expected).abs() < 1e-12,
+            "serialized pose: {actual} != {expected}"
+        );
+    }
+    assert_eq!(revision(&f.app), before + 1);
+    assert!(f.app.editor_documents.scene_visual_transform().is_none());
+    undo(&mut f.app);
+    assert_eq!(translation(&f.app, f.first), [1., 0., 0.]);
+    assert!(f.app.editor_documents.scene_visual_transform().is_none());
+}
+
+#[test]
+fn submitted_pose_ignores_unrelated_warnings_but_honors_terminal_edit_retirement() {
+    use eui_components::ImageViewportGestureAction as G;
+    let mut f = Fixture::new("GizmoSubmissionResult");
+    let point = f
+        .app
+        .editor_documents
+        .prepare_gizmo_for_test(&f.app.declarative);
+    let before = revision(&f.app);
+    gizmo_frame(
+        &mut f.app,
+        G::Begin {
+            button: eui::PointerButton::Primary,
+            position: point,
+        },
+    );
+    gizmo_frame(
+        &mut f.app,
+        G::End {
+            button: eui::PointerButton::Primary,
+            position: point + Vec2::new(30., 0.),
+        },
+    );
+    let displayed = f.app.editor_documents.scene_visual_transform().unwrap();
+    f.app.apply_project_outcome(ProjectControllerOutcome {
+        status: "unrelated user-state warning".into(),
+        error_code: Some(crate::project_controller::ProjectControllerErrorCode::Internal),
+        ..Default::default()
+    });
+    assert_eq!(
+        f.app.editor_documents.scene_visual_transform(),
+        Some(displayed)
+    );
+    f.app.apply_project_outcome(ProjectControllerOutcome {
+        status: "injected terminal presentation retirement".into(),
+        discard_submitted_edit: true,
+        ..Default::default()
+    });
+    f.app.refresh_scene_ui();
+    assert!(f.app.editor_documents.scene_visual_transform().is_none());
+    // Retiring presentation never cancels or compensates an already submitted author command.
+    settle(&mut f.app, None);
+    for (actual, expected) in translation(&f.app, f.first)
+        .into_iter()
+        .zip(displayed.translation)
+    {
+        assert!(
+            (actual - expected).abs() < 1e-12,
+            "serialized pose: {actual} != {expected}"
+        );
+    }
+    assert_eq!(revision(&f.app), before + 1);
+}
+
+#[test]
+fn released_pose_survives_viewport_resize_but_cannot_leak_to_another_selection() {
+    use eui_components::ImageViewportGestureAction as G;
+    let mut f = Fixture::new("GizmoSubmittedResize");
+    let point = f
+        .app
+        .editor_documents
+        .prepare_gizmo_for_test(&f.app.declarative);
+    gizmo_frame(
+        &mut f.app,
+        G::Begin {
+            button: eui::PointerButton::Primary,
+            position: point,
+        },
+    );
+    gizmo_frame(
+        &mut f.app,
+        G::End {
+            button: eui::PointerButton::Primary,
+            position: point + Vec2::new(30., 0.),
+        },
+    );
+    let displayed = f.app.editor_documents.scene_visual_transform().unwrap();
+    f.app
+        .declarative
+        .runtime_mut()
+        .update(SIZE + Vec2::new(120., 0.));
+    f.app.editor_documents.validate_scene_gestures(
+        &f.app.declarative,
+        &f.app.project_controller,
+        false,
+    );
+    f.app
+        .editor_documents
+        .prepare_gizmo_for_test(&f.app.declarative);
+    assert_eq!(
+        f.app.editor_documents.scene_visual_transform(),
+        Some(displayed)
+    );
+    // A blocked/inactive viewport must not retain a submitted object's presentation.
+    f.app.editor_documents.validate_scene_gestures(
+        &f.app.declarative,
+        &f.app.project_controller,
+        true,
+    );
+    assert!(f.app.editor_documents.scene_visual_transform().is_none());
+    settle(&mut f.app, None);
+    let selected = f.app.project_controller.select_scene_entity(f.second);
+    settle(&mut f.app, Some(selected));
+    assert_eq!(translation(&f.app, f.second), [100., 0., 0.]);
+    assert!(f.app.editor_documents.scene_visual_transform().is_none());
+}
+
+#[test]
 fn viewport_gizmo_cancel_and_owner_changes_reject_late_release() {
     use eui_components::{ImageViewportAction, ImageViewportGestureAction as G};
     for cause in [

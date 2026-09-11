@@ -21,7 +21,9 @@ impl UiProjectAdapter {
     }
     /// Explicit schema-3 creation; existing hosts retain their schema-2 creation path.
     pub fn create_layout_document(&self, asset: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
-        let mut root = UiLayoutNode::new("AnchorPanel");
+        // User-authored UI documents start with an OverlayPanel, matching the
+        // runtime composition used by the editor preview and UE-style widget roots.
+        let mut root = UiLayoutNode::new("OverlayPanel");
         root.id = Self::initial_root(asset);
         root.name = "root".into();
         self.encode_layout(&LayoutDocument::new("UI Document", root))
@@ -619,12 +621,26 @@ mod tests {
             doc.root,
             0,
             node,
-            eui::AnchorSlot::default().into(),
+            eui::OverlaySlot::default().into(),
             &WidgetFactoryRegistry::default(),
             LayoutBudget::default(),
         )
         .unwrap();
         (adapter, asset, doc, child)
+    }
+    #[test]
+    fn new_layout_documents_use_overlay_root_and_overlay_slots() {
+        let adapter = UiProjectAdapter::layout_authoring();
+        let asset = SequenceIdGenerator::new(69).generate();
+        let document = adapter
+            .decode_layout(&adapter.create_layout_document(asset).unwrap())
+            .unwrap();
+        assert_eq!(document.nodes[&document.root].tag, "OverlayPanel");
+        assert!(document.nodes[&document.root].children.is_empty());
+        assert!(matches!(
+            document.default_slot(document.root, &WidgetFactoryRegistry::default()),
+            Ok(StoredSlot::Overlay { .. })
+        ));
     }
     #[test]
     fn removing_grid_cell_size_override_revalidates_percent_children_atomically() {
@@ -679,16 +695,13 @@ mod tests {
         let (adapter, asset, doc, child) = fixture();
         let bytes = adapter.encode_layout(&doc).unwrap();
         let mut slot = *doc.layout(child).unwrap();
-        if let StoredSlot::Anchor {
-            ref mut x,
+        if let StoredSlot::Overlay {
+            ref mut horizontal,
             ref mut item,
             ..
         } = slot
         {
-            *x = crate::layout_document::StoredAnchorAxis::Point {
-                at: 0.5,
-                offset: 12.75,
-            };
+            *horizontal = crate::layout_document::StoredAlign::Center;
             item.width = crate::layout_document::StoredLength::Pixels(83.5);
         }
         let mut action = request(
@@ -945,7 +958,7 @@ mod tests {
             doc.root,
             1,
             second_node,
-            eui::AnchorSlot::default().into(),
+            eui::OverlaySlot::default().into(),
             &WidgetFactoryRegistry::default(),
             LayoutBudget::default(),
         )
@@ -1008,7 +1021,7 @@ mod tests {
         );
         assert!(adapter.apply_action(asset, &bytes, 0, &action).is_err());
         let mut invalid = second_slot;
-        if let StoredSlot::Anchor { item, .. } = &mut invalid {
+        if let StoredSlot::Overlay { item, .. } = &mut invalid {
             item.min[0] = -1.;
         }
         assert!(
@@ -1048,7 +1061,7 @@ mod tests {
             doc.root,
             1,
             node,
-            eui::AnchorSlot::default().into(),
+            eui::OverlaySlot::default().into(),
             &registry,
             LayoutBudget::default(),
         )
@@ -1057,7 +1070,7 @@ mod tests {
             child,
             parent,
             0,
-            ReparentLayout::Preserve,
+            ReparentLayout::Reset,
             &registry,
             LayoutBudget::default(),
         )

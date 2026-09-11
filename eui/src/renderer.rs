@@ -25,6 +25,7 @@ const COVERAGE_AA_FEATHER_PHYSICAL_PIXELS: f32 = 1.0;
 const SDF_FILL_MODE: f32 = 6.0;
 const SDF_STROKE_MODE: f32 = 7.0;
 const SDF_GLOW_MODE: f32 = 8.0;
+const SDF_FUSION_MODE: f32 = -4.0;
 
 /// 描边样式，封装颜色与宽度，方便调用 MeshBuilder。
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1026,6 +1027,62 @@ impl<'a> Renderer<'a> {
         );
     }
 
+    /// Draws two analytic discs as one smooth-min SDF field. The quad is only a
+    /// conservative bounds; the fragment shader evaluates the union in local pixels.
+    pub fn draw_sdf_fusion(
+        &mut self,
+        source: Vec2,
+        target: Vec2,
+        source_radius: f32,
+        target_radius: f32,
+        softness: f32,
+        color: Color32,
+    ) {
+        if ![
+            source.x,
+            source.y,
+            target.x,
+            target.y,
+            source_radius,
+            target_radius,
+            softness,
+        ]
+        .into_iter()
+        .all(f32::is_finite)
+            || color.a() == 0
+        {
+            return;
+        }
+        let source_radius = source_radius.max(0.0);
+        let target_radius = target_radius.max(0.0);
+        let softness = softness.clamp(0.1, 48.0);
+        // Smooth union can expand each disc by up to k/4.
+        let feather = 2.0 + softness * 0.25;
+        let min = Vec2::new(
+            (source.x - source_radius).min(target.x - target_radius) - feather,
+            (source.y - source_radius).min(target.y - target_radius) - feather,
+        );
+        let max = Vec2::new(
+            (source.x + source_radius).max(target.x + target_radius) + feather,
+            (source.y + source_radius).max(target.y + target_radius) + feather,
+        );
+        let rect = Rect::from_min_max(min, max);
+        self.builder.add_quad_with_attributes(
+            rect,
+            color,
+            rect.min - source,
+            rect.max - source,
+            SDF_FUSION_MODE - softness,
+            [
+                target.x - source.x,
+                target.y - source.y,
+                source_radius,
+                target_radius,
+            ],
+            self.current_clip(),
+        );
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn draw_nine_slice_mode(
         &mut self,
@@ -1404,6 +1461,28 @@ mod tests {
         let mesh = r.into_mesh();
         assert!(!mesh.vertices.is_empty());
         assert!(!mesh.indices.is_empty());
+    }
+
+    #[test]
+    fn sdf_fusion_emits_a_procedural_union_quad_with_local_centers() {
+        let mut font = FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        renderer.draw_sdf_fusion(
+            Vec2::new(20.0, 24.0),
+            Vec2::new(56.0, 24.0),
+            7.0,
+            8.0,
+            14.0,
+            Color32::white(),
+        );
+        let mesh = renderer.into_mesh();
+        assert_eq!(mesh.vertices.len(), 4);
+        assert!(mesh.vertices.iter().all(|vertex| vertex.mode < -3.5));
+        assert_eq!(mesh.vertices[0].data, [36.0, 0.0, 7.0, 8.0]);
+        assert_eq!(mesh.indices, [0, 1, 2, 0, 2, 3]);
+        // k/4 can bulge outside the original circle bounds; keep the union unclipped.
+        assert!(mesh.vertices[0].pos.x <= 20. - 7. - 14. / 4.);
+        assert!(mesh.vertices[2].pos.x >= 56. + 8. + 14. / 4.);
     }
 
     #[test]

@@ -54,6 +54,7 @@
 - [构建与测试](development/build-and-test.md)
 - [验证矩阵与平台验收入口](development/validation-matrix.md)
 - [Editor 边界收敛记录与待办里程碑](development/editor-boundary-adoption.md)
+- [编辑器平移惯性与缓动](development/editor-pan-inertia.md)
 - [2026-09-07 项目结构与可靠性审查（问题与建议，非修复完成声明）](development/cell-project-review-2026-09-07.md)
 - [桌面与 Web](development/desktop-and-web.md)
 - [调试与现场证据](development/debugging.md)

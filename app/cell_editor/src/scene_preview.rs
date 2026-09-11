@@ -3,11 +3,12 @@ use cell_3d::{asset::*, projection::ResourceVersion};
 use cell_graphics::paint_image::ExternalImageId;
 use eui_winit::UiGpuFrame;
 use math::Rect;
+use math::Vec2;
 use render::three_d::{
     OrbitCamera, SceneRenderSource, StaticEnvironment, StaticSceneLimits, StaticSceneRenderer,
     StaticSceneView, StaticViewLimits,
 };
-use scene_editor::SceneResourceSnapshot;
+use scene_editor::{SceneResourceSnapshot, SnapshotPickGeometry};
 use std::sync::Arc;
 
 #[derive(Default)]
@@ -18,6 +19,7 @@ pub struct ScenePreview {
     pub interaction: crate::scene_interaction::SceneInteraction,
     playback: Option<cell_3d::animation::PlaybackSession>,
     playback_clip: Option<ResourceVersion>,
+    picker: cell_3d::picking::PickService,
 }
 struct PreviewGpu {
     device: Arc<wgpu::Device>,
@@ -31,6 +33,35 @@ struct PreviewGpu {
     )>,
 }
 impl ScenePreview {
+    pub fn pick(
+        &mut self,
+        snapshot: &SceneResourceSnapshot,
+        viewport: Vec2,
+        point: Vec2,
+    ) -> Result<cell_3d::picking::PickResult, String> {
+        let camera = self
+            .orbit
+            .camera_with_minimum_far(viewport, 0.)
+            .map_err(|error| error.to_string())?;
+        let request = cell_3d::picking::PickRequest {
+            viewport: [viewport.x, viewport.y],
+            screen_point: [point.x, point.y],
+            camera: cell_3d::picking::PickCamera {
+                view_projection: camera.view_projection,
+                origin: camera.origin,
+            },
+            backface: cell_3d::picking::PickBackfaceMode::IncludeBackFaces,
+            max_hits: 64,
+        };
+        self.picker
+            .pick(
+                &snapshot.projection,
+                &request,
+                &SnapshotPickGeometry::new(snapshot),
+            )
+            .map_err(|error| error.to_string())
+    }
+
     pub fn set_animation_clip(&mut self, clip: Option<ResourceVersion>) {
         self.playback_clip = clip;
         self.playback = clip.map(|_| Default::default());
@@ -60,6 +91,7 @@ impl ScenePreview {
         }
         Ok(())
     }
+    #[allow(dead_code)]
     pub fn seek_animation(
         &mut self,
         snapshot: &SceneResourceSnapshot,

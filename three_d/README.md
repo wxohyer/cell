@@ -23,6 +23,7 @@ Blob 长度/摘要和现有内容不变量，再按小端顺序解码；不会�
 `import_record` 提供 [来源记录 v1](docs/import-record-v1.md) 及候选绑定解析。
 `projection` 提供只读静态 Scene/Prefab 展开、稳定实例身份、共享 Primitive 引用与 f64 世界边界；
 契约与限制见[静态场景快照](../scene_editor/docs/static-scene-snapshot.md)。
+`picking` 提供屏幕射线、AABB 粗筛、三角形求交和最近命中结果；实现和后续 BVH 路线见[三维场景拾取](docs/picking.md)。
 来源转换由 [cell_3d_tools](../three_d_tools/README.md) 实现；动画、动态实例运行、渲染和特效
 尚未实现。设计与实际进度分别见
 [三维资源设计](../docs/architecture/three-d-asset-system.md)和

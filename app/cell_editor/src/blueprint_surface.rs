@@ -1,13 +1,16 @@
 //! Blueprint document views emit revision-bound edit intents; ProjectSession owns edits.
 use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditContext, BlueprintEditKind};
 use crate::blueprint_paint::{BlueprintGrid, BlueprintPaint};
+use crate::editor_input;
 use editor::{BlueprintEditor, BlueprintNode, NodeId, PinDirection};
 use eui::{
-    DeclarativeError, EventContext, PointerEventKind, Renderer, StrokeStyle, UiEvent, UiEventKind,
-    UiEventPhase, Widget, WidgetDescriptor, WidgetFactoryRegistry, WidgetId,
+    DeclarativeError, EventContext, Renderer, StrokeStyle, UiEvent, UiEventKind, UiEventPhase,
+    Widget, WidgetDescriptor, WidgetFactoryRegistry, WidgetId,
 };
 use math::{Color32, Rect, Vec2};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
+
+const WIRE_SNAP_RADIUS: f32 = crate::blueprint_paint::WireFusion::RANGE;
 
 #[derive(Default)]
 struct State {
@@ -26,6 +29,103 @@ struct State {
     view_ids: Vec<WidgetId>,
     grid: BlueprintGrid,
     suppress_wheel: bool,
+    pan_inertia_active: bool,
+    input_actions: BlueprintInputActions,
+    disconnect_cursor: Option<Vec2>,
+    pending_move: Option<PendingMove>,
+}
+/// Frozen presentation only. The gesture/capture and author graph are independent.
+#[derive(Clone, Copy)]
+struct PendingMove {
+    context: BlueprintEditContext,
+    node: NodeId,
+    position: Vec2,
+    accepted: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct WireCandidate {
+    node: NodeId,
+    pin: usize,
+    position: Vec2,
+    distance: f32,
+    compatible: bool,
+}
+impl State {
+    fn clear_queued_edits(&mut self) {
+        self.edits.clear();
+        if self.pending_move.is_some_and(|pending| !pending.accepted) {
+            self.pending_move = None;
+            self.epoch = self.epoch.wrapping_add(1);
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BlueprintInputActions {
+    pub disconnect: bool,
+    pub confirm: bool,
+    pub cancel: bool,
+    pub delete: bool,
+    pub navigate_up: bool,
+    pub navigate_down: bool,
+    pub navigate_home: bool,
+    pub navigate_end: bool,
+}
+#[derive(Clone, Copy)]
+enum BlueprintKeyAction {
+    Confirm,
+    Cancel,
+    Delete,
+    NavigateUp,
+    NavigateDown,
+    NavigateHome,
+    NavigateEnd,
+}
+fn key_action(s: &State, event: &UiEvent, action: BlueprintKeyAction) -> bool {
+    let Some(key) = editor_input::key(event) else {
+        return false;
+    };
+    let configured = match action {
+        BlueprintKeyAction::Confirm => s.input_actions.confirm,
+        BlueprintKeyAction::Cancel => s.input_actions.cancel,
+        BlueprintKeyAction::Delete => s.input_actions.delete,
+        BlueprintKeyAction::NavigateUp => s.input_actions.navigate_up,
+        BlueprintKeyAction::NavigateDown => s.input_actions.navigate_down,
+        BlueprintKeyAction::NavigateHome => s.input_actions.navigate_home,
+        BlueprintKeyAction::NavigateEnd => s.input_actions.navigate_end,
+    };
+    if configured {
+        return true;
+    }
+    #[cfg(test)]
+    return matches!(
+        (action, key),
+        (
+            BlueprintKeyAction::Confirm,
+            editor_input::KeyIntent::Confirm
+        ) | (BlueprintKeyAction::Cancel, editor_input::KeyIntent::Cancel)
+            | (BlueprintKeyAction::Delete, editor_input::KeyIntent::Delete)
+            | (
+                BlueprintKeyAction::NavigateUp,
+                editor_input::KeyIntent::NavigateUp
+            )
+            | (
+                BlueprintKeyAction::NavigateDown,
+                editor_input::KeyIntent::NavigateDown
+            )
+            | (
+                BlueprintKeyAction::NavigateHome,
+                editor_input::KeyIntent::NavigateHome
+            )
+            | (
+                BlueprintKeyAction::NavigateEnd,
+                editor_input::KeyIntent::NavigateEnd
+            )
+    );
+    #[cfg(not(test))]
+    let _ = key;
+    #[cfg(not(test))]
+    false
 }
 #[derive(Clone, Default)]
 pub struct BlueprintViews {
@@ -88,15 +188,67 @@ impl BlueprintViews {
         if same && selected == s.selected && status == s.status {
             return;
         }
+        if document.is_none() || selected != s.selected {
+            s.pending_move = None;
+        }
         if !same {
             s.actions.clear();
-            s.edits.clear();
+            s.clear_queued_edits();
             s.geometry = None;
         }
         s.document = document;
         s.selected = selected;
         s.status = status;
         s.epoch = s.epoch.wrapping_add(1);
+    }
+    /// Bind the revision carried by this graph, not a newer command context.
+    /// The document host must use this for authoritative Blueprint snapshots.
+    pub fn sync_author_snapshot(
+        &self,
+        document: Arc<BlueprintEditor>,
+        context: BlueprintEditContext,
+        selected: Option<NodeId>,
+        status: String,
+    ) {
+        self.sync(Some(document), selected, status);
+        let mut s = self.state.borrow_mut();
+        if s.pending_move
+            .is_some_and(|pending| pending.context != context)
+        {
+            s.pending_move = None;
+            s.epoch = s.epoch.wrapping_add(1);
+        }
+    }
+    /// Call on terminal rejection/failure, including an unchanged author revision.
+    /// Successful completion is retired by sync_author_snapshot when its graph arrives.
+    pub fn reject_submitted_move(&self) {
+        let mut s = self.state.borrow_mut();
+        if s.pending_move.take().is_some() {
+            s.epoch = s.epoch.wrapping_add(1);
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn submitted_move_for_test(&self) -> Option<(NodeId, Vec2)> {
+        self.state
+            .borrow()
+            .pending_move
+            .map(|pending| (pending.node, pending.position))
+    }
+    /// Submission acknowledgement is separate from both busy state and graph delivery.
+    pub fn move_submission_result(&self, action: &BlueprintEditAction, accepted: bool) {
+        let mut s = self.state.borrow_mut();
+        if s.pending_move.is_some_and(|pending| {
+            pending.context == action.context
+                && matches!(action.kind, BlueprintEditKind::Move { node, position }
+                    if node == pending.node && position == pending.position)
+        }) {
+            if accepted {
+                s.pending_move.as_mut().unwrap().accepted = true;
+            } else {
+                s.pending_move = None;
+                s.epoch = s.epoch.wrapping_add(1);
+            }
+        }
     }
     pub fn set_edit_context(
         &self,
@@ -105,13 +257,31 @@ impl BlueprintViews {
         busy: bool,
     ) {
         let mut s = self.state.borrow_mut();
+        // Busy and a temporarily unavailable command context invalidate input leases,
+        // not the presentation of our already submitted edit. Inactive document hosts
+        // explicitly pass read_only; a different identity always retires the overlay.
+        if read_only
+            || s.pending_move.is_some_and(|pending| {
+                context.is_some_and(|current| {
+                    current.project != pending.context.project
+                        || current.asset != pending.context.asset
+                })
+            })
+        {
+            if s.pending_move.take().is_some() {
+                s.epoch = s.epoch.wrapping_add(1);
+            }
+        }
         if s.context != context || s.read_only != read_only || s.busy != busy {
-            s.edits.clear();
+            s.clear_queued_edits();
             s.suppress_wheel = false;
             if s.context != context {
                 s.geometry = None;
             }
             s.context = context;
+            if context.is_none() || read_only || busy {
+                s.disconnect_cursor = None;
+            }
             s.read_only = read_only;
             s.busy = busy;
             s.epoch = s.epoch.wrapping_add(1);
@@ -119,6 +289,58 @@ impl BlueprintViews {
     }
     pub fn begin_navigation_frame(&self) {
         self.state.borrow_mut().suppress_wheel = false;
+    }
+
+    pub fn tick_pan_inertia(&self, scene: &mut eui::UiScene, delta_seconds: f32) {
+        let ids = self.state.borrow().view_ids.clone();
+        let mut active = false;
+        for id in ids {
+            scene.with_widget_mut_preserving_structure(id, |widget| {
+                let Some(view) = widget.as_any_mut().downcast_mut::<View>() else {
+                    return;
+                };
+                if !matches!(view.kind, Kind::Canvas) {
+                    return;
+                }
+                let delta = view.pan_inertia.advance(delta_seconds);
+                if delta != Vec2::ZERO {
+                    view.pan += delta;
+                    view.dirty = true;
+                }
+                active |= view.pan_inertia.is_active();
+            });
+        }
+        self.state.borrow_mut().pan_inertia_active = active;
+    }
+
+    pub fn pan_inertia_active(&self) -> bool {
+        self.state.borrow().pan_inertia_active
+    }
+    /// Host resolves visibility and overlay routing before supplying the pointer.
+    pub fn update_disconnect_cursor(&self, point: Option<Vec2>) -> Option<eui::CursorIcon> {
+        let mut s = self.state.borrow_mut();
+        let before = s.disconnect_cursor;
+        s.disconnect_cursor = point.filter(|_| {
+            s.input_actions.disconnect && s.context.is_some() && !s.read_only && !s.busy
+        });
+        if before != s.disconnect_cursor {
+            s.epoch = s.epoch.wrapping_add(1);
+        }
+        if s.disconnect_cursor.is_some() {
+            Some(eui::CursorIcon::Hidden)
+        } else if before.is_some() {
+            Some(eui::CursorIcon::Default)
+        } else {
+            None
+        }
+    }
+
+    pub fn set_input_actions(&self, actions: BlueprintInputActions) {
+        let mut state = self.state.borrow_mut();
+        if state.input_actions != actions {
+            state.input_actions = actions;
+            state.epoch = state.epoch.wrapping_add(1);
+        }
     }
     pub fn navigate_canvas(
         &self,
@@ -155,7 +377,7 @@ impl BlueprintViews {
         if !visible(scene.root(), geometry.widget) {
             return false;
         }
-        scene
+        let moved = scene
             .with_widget_mut_preserving_structure(geometry.widget, |widget| {
                 let Some(view) = widget.as_any_mut().downcast_mut::<View>() else {
                     return false;
@@ -171,13 +393,20 @@ impl BlueprintViews {
                 view.drag = None;
                 view.zoom_by(point, zoom_factor, &document);
                 view.pan += pan;
+                if pan != Vec2::ZERO {
+                    view.pan_inertia.push(pan, 1. / 60.);
+                }
                 view.dirty = true;
                 if suppress_wheel {
                     view.state.borrow_mut().suppress_wheel = true;
                 }
                 true
             })
-            .unwrap_or(false)
+            .unwrap_or(false);
+        if moved && pan != Vec2::ZERO {
+            self.state.borrow_mut().pan_inertia_active = true;
+        }
+        moved
     }
     pub fn invalidate_changed_views(&self, scene: &mut eui::UiScene) {
         let ids = self.state.borrow().view_ids.clone();
@@ -205,6 +434,7 @@ impl BlueprintViews {
                         view.fitted.set(None);
                         view.gesture = None;
                         view.drag = None;
+                        view.pan_inertia.cancel();
                         view.dirty = true;
                         view.state.borrow_mut().geometry = None;
                     }
@@ -248,6 +478,9 @@ impl BlueprintViews {
         }
         if focused {
             let mut s = self.state.borrow_mut();
+            if s.selected != Some(node) {
+                s.pending_move = None;
+            }
             s.selected = Some(node);
             s.actions.push(Some(node));
             s.geometry = None;
@@ -334,6 +567,64 @@ impl CanvasGeometry {
             .filter(|p| p.x.is_finite() && p.y.is_finite())
     }
 }
+/// Released feedback is presentation only; it never owns or repeats a Command.
+#[derive(Clone, Copy)]
+struct ReleasedFusion {
+    context: BlueprintEditContext,
+    node: NodeId,
+    pin: editor::BlueprintPinId,
+    pointer: Vec2,
+    endpoint: Vec2,
+    origin: Vec2,
+    scale: f32,
+    bounds: Rect,
+    elapsed: f32,
+    data_type: editor::PinType,
+    edge: (
+        NodeId,
+        editor::BlueprintPinId,
+        NodeId,
+        editor::BlueprintPinId,
+    ),
+    fixed: Vec2,
+    output_drag: bool,
+}
+impl ReleasedFusion {
+    const MERGE: f32 = 0.22;
+    const HOLD: f32 = 0.06;
+    const FADE: f32 = 0.08;
+    fn matches_edge(
+        self,
+        document: &BlueprintEditor,
+        connection: &editor::BlueprintConnection,
+    ) -> bool {
+        connection.from_node == self.edge.0
+            && connection.to_node == self.edge.2
+            && document
+                .node(connection.from_node)
+                .and_then(|n| n.pin_id(connection.from_pin))
+                == Some(self.edge.1)
+            && document
+                .node(connection.to_node)
+                .and_then(|n| n.pin_id(connection.to_pin))
+                == Some(self.edge.3)
+    }
+    fn wire_ends(self) -> (Vec2, Vec2) {
+        if self.output_drag {
+            (self.fixed, self.position())
+        } else {
+            (self.position(), self.fixed)
+        }
+    }
+    fn position(self) -> Vec2 {
+        let t = (self.elapsed / Self::MERGE).clamp(0., 1.);
+        self.pointer.lerp(self.endpoint, 1. - (1. - t).powi(3))
+    }
+    fn opacity(self) -> f32 {
+        1. - ((self.elapsed - Self::MERGE - Self::HOLD) / Self::FADE).clamp(0., 1.)
+    }
+}
+
 #[derive(Clone, Debug)]
 enum Gesture {
     Node {
@@ -358,13 +649,19 @@ enum Gesture {
         node: NodeId,
         pin: usize,
     },
+    DisconnectWire {
+        context: BlueprintEditContext,
+        node: NodeId,
+        pin: usize,
+    },
 }
 impl Gesture {
     fn context(&self) -> BlueprintEditContext {
         match self {
             Self::Node { context, .. }
             | Self::Wire { context, .. }
-            | Self::Disconnect { context, .. } => *context,
+            | Self::Disconnect { context, .. }
+            | Self::DisconnectWire { context, .. } => *context,
         }
     }
 }
@@ -562,10 +859,12 @@ struct View {
     dirty: bool,
     scroll: f32,
     pan: Vec2,
+    pan_inertia: math::PanInertia,
     zoom: f32,
     fitted: std::cell::Cell<Option<(Vec2, f32, Vec2)>>,
     drag: Option<Vec2>,
     gesture: Option<Gesture>,
+    released_fusion: Option<ReleasedFusion>,
     gesture_geometry: Option<CanvasGeometry>,
     release_pointer_pending: bool,
     field_input: eui::TextInput,
@@ -590,10 +889,12 @@ impl View {
             dirty: true,
             scroll: 0.,
             pan: Vec2::ZERO,
+            pan_inertia: math::PanInertia::default(),
             zoom: 1.,
             fitted: std::cell::Cell::new(None),
             drag: None,
             gesture: None,
+            released_fusion: None,
             gesture_geometry: None,
             release_pointer_pending: false,
             field_input,
@@ -608,17 +909,18 @@ impl View {
         {
             let mut old = self.state.borrow_mut();
             old.actions.clear();
-            old.edits.clear();
+            old.clear_queued_edits();
             old.view_ids.retain(|id| *id != self.id);
         }
         {
             let mut new = state.borrow_mut();
             new.actions.clear();
-            new.edits.clear();
+            new.clear_queued_edits();
             if !new.view_ids.contains(&self.id) {
                 new.view_ids.push(self.id);
             }
         }
+        self.released_fusion = None;
         self.state = state;
         self.scroll = 0.;
         self.drag = None;
@@ -626,9 +928,42 @@ impl View {
         self.cancel_field();
         self.dirty = true;
     }
+    fn released_fusion_valid(&self, effect: ReleasedFusion) -> bool {
+        let s = self.state.borrow();
+        let same_document = s
+            .context
+            .map(|c| c.project == effect.context.project && c.asset == effect.context.asset)
+            .unwrap_or(s.busy && !s.read_only);
+        same_document
+            && self.bounds == effect.bounds
+            && s.document.as_ref().is_some_and(|d| {
+                d.node(effect.node).is_some_and(|n| {
+                    n.pin_index(effect.pin).is_some_and(|pin| {
+                        self.pin_position(n, pin, effect.origin, effect.scale) == effect.endpoint
+                    })
+                }) && {
+                    let (node, pin) = if effect.output_drag {
+                        (effect.edge.0, effect.edge.1)
+                    } else {
+                        (effect.edge.2, effect.edge.3)
+                    };
+                    d.node(node).is_some_and(|n| {
+                        n.pin_index(pin).is_some_and(|index| {
+                            self.pin_position(n, index, effect.origin, effect.scale) == effect.fixed
+                        })
+                    })
+                } && self.transform(d) == (effect.origin, effect.scale)
+                    && (s
+                        .context
+                        .is_none_or(|c| c.document_revision == effect.context.document_revision)
+                        || d.connections
+                            .iter()
+                            .any(|edge| effect.matches_edge(d, edge)))
+            })
+    }
     fn editable(&self, context: BlueprintEditContext) -> bool {
         let s = self.state.borrow();
-        s.context == Some(context) && !s.read_only && !s.busy
+        s.context == Some(context) && !s.read_only && !s.busy && s.pending_move.is_none()
     }
     fn cancel_field(&mut self) {
         self.field = None;
@@ -688,7 +1023,7 @@ impl View {
         let data = {
             let s = self.state.borrow();
             s.context
-                .filter(|_| !s.read_only && !s.busy)
+                .filter(|_| !s.read_only && !s.busy && s.pending_move.is_none())
                 .and_then(|context| {
                     let node = s.selected?;
                     let (field, _, value) =
@@ -817,6 +1152,11 @@ impl View {
                 return *position;
             }
         }
+        if let Some(pending) = self.state.borrow().pending_move {
+            if pending.node == node.id {
+                return pending.position;
+            }
+        }
         node.position
     }
     fn pin_position(&self, node: &BlueprintNode, pin: usize, origin: Vec2, scale: f32) -> Vec2 {
@@ -843,10 +1183,94 @@ impl View {
                 .map(|pin| (node.id, pin))
         })
     }
+    fn hit_wire(
+        &self,
+        d: &BlueprintEditor,
+        point: Vec2,
+        origin: Vec2,
+        scale: f32,
+    ) -> Option<(NodeId, usize)> {
+        if !contains(self.bounds, point)
+            || d.nodes
+                .iter()
+                .any(|n| contains(self.node_rect(n, origin, scale), point))
+        {
+            return None;
+        }
+        d.connections
+            .iter()
+            .rev()
+            .filter_map(|edge| {
+                let from = d.node(edge.from_node)?;
+                let to = d.node(edge.to_node)?;
+                let points = BlueprintPaint::wire_points(
+                    self.pin_position(from, edge.from_pin, origin, scale),
+                    self.pin_position(to, edge.to_pin, origin, scale),
+                );
+                let distance = points
+                    .windows(2)
+                    .map(|segment| {
+                        let delta = segment[1] - segment[0];
+                        let t = ((point - segment[0]).dot(delta)
+                            / delta.length_squared().max(0.0001))
+                        .clamp(0., 1.);
+                        point.distance(segment[0] + delta * t)
+                    })
+                    .fold(f32::INFINITY, f32::min);
+                (distance <= 6.).then_some((distance, edge.to_node, edge.to_pin))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, n, p)| (n, p))
+    }
+
+    fn wire_candidate(
+        &self,
+        document: &BlueprintEditor,
+        source_node: NodeId,
+        source_pin: usize,
+        pointer: Vec2,
+        origin: Vec2,
+        scale: f32,
+    ) -> Option<WireCandidate> {
+        if !contains(self.bounds, pointer) {
+            return None;
+        }
+        let source = document.node(source_node)?.pin(source_pin)?;
+        document
+            .nodes
+            .iter()
+            .flat_map(|node| {
+                (0..node.pin_count()).filter_map(move |pin| {
+                    if node.id == source_node {
+                        return None;
+                    }
+                    let target = node.pin(pin)?;
+                    let position = self.pin_position(node, pin, origin, scale);
+                    let distance = position.distance(pointer);
+                    (distance <= WIRE_SNAP_RADIUS).then_some(WireCandidate {
+                        node: node.id,
+                        pin,
+                        position,
+                        distance,
+                        compatible: match (source.direction, target.direction) {
+                            (PinDirection::Output, PinDirection::Input) => {
+                                target.data_type.accepts(source.data_type)
+                            }
+                            (PinDirection::Input, PinDirection::Output) => {
+                                source.data_type.accepts(target.data_type)
+                            }
+                            _ => false,
+                        },
+                    })
+                })
+            })
+            .min_by(|a, b| a.distance.total_cmp(&b.distance))
+    }
     fn zoom_at(&mut self, point: Vec2, delta: f32, d: &BlueprintEditor) {
         self.zoom_by(point, (delta * 0.002).exp(), d);
     }
     fn zoom_by(&mut self, point: Vec2, factor: f32, d: &BlueprintEditor) {
+        self.pan_inertia.cancel();
         let (old_origin, old_scale) = self.transform(d);
         self.zoom = (self.zoom * factor).clamp(0.1, 8.);
         let (new_origin, new_scale) = self.transform(d);
@@ -1013,6 +1437,23 @@ impl Widget for View {
         self.dirty = false;
         self.painted = self.state.borrow().epoch;
     }
+    fn needs_frame(&self) -> bool {
+        self.released_fusion.is_some()
+    }
+    fn update_frame(&mut self, delta: f32, theme: eui::MotionTheme) -> eui::WidgetUpdate {
+        if let Some(mut effect) = self.released_fusion {
+            if !self.released_fusion_valid(effect) || !theme.enabled || theme.reduced_motion {
+                self.released_fusion = None;
+            } else if delta.is_finite() && delta > 0. {
+                effect.elapsed += delta;
+                self.released_fusion = (effect.elapsed
+                    < ReleasedFusion::MERGE + ReleasedFusion::HOLD + ReleasedFusion::FADE)
+                    .then_some(effect);
+            }
+            self.dirty = true;
+        }
+        eui::WidgetUpdate::default()
+    }
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -1041,6 +1482,12 @@ impl Widget for View {
         }
     }
     fn collect_icon_requests(&self, collector: &mut eui::IconRequestCollector) {
+        if let Some(point) = self.state.borrow().disconnect_cursor {
+            collector.request(
+                &cell_icons::builtin::editor::PIN_DISCONNECT,
+                Rect::from_min_max(point - Vec2::splat(10.), point + Vec2::splat(10.)),
+            );
+        }
         for (icon, rect, _) in self.icons(&self.state.borrow()) {
             collector.request(&icon, rect);
         }
@@ -1125,7 +1572,14 @@ impl Widget for View {
                 }
                 Kind::Canvas => {
                     let (origin, scale) = self.transform(d);
+                    let mut wire_overlay = None;
+                    let release = self
+                        .released_fusion
+                        .filter(|effect| self.released_fusion_valid(*effect));
                     for connection in &d.connections {
+                        if release.is_some_and(|effect| effect.matches_edge(d, connection)) {
+                            continue;
+                        }
                         if let (Some(from), Some(to)) =
                             (d.node(connection.from_node), d.node(connection.to_node))
                         {
@@ -1138,14 +1592,25 @@ impl Widget for View {
                             );
                         }
                     }
+                    if let Some(effect) = release {
+                        let (from, to) = effect.wire_ends();
+                        BlueprintPaint::draw_wire(r, from, to, effect.data_type, 1.);
+                    }
                     if let Some(Gesture::Wire {
                         node, pin, pointer, ..
                     }) = &self.gesture
                     {
                         if self.gesture_at_presented_bounds() {
-                            if let Some(node) = d.node(*node) {
-                                if let Some(definition) = node.pin(*pin) {
-                                    let fixed = self.pin_position(node, *pin, origin, scale);
+                            if let Some(source) = d.node(*node) {
+                                if let Some(definition) = source.pin(*pin) {
+                                    let fixed = self.pin_position(source, *pin, origin, scale);
+                                    let candidate = self.wire_candidate(
+                                        d, source.id, *pin, *pointer, origin, scale,
+                                    );
+                                    let endpoint = candidate
+                                        .map(|candidate| candidate.position)
+                                        .unwrap_or(*pointer);
+                                    // The preview always ends at the pointer, even during fusion.
                                     let (from, to) = if definition.direction == PinDirection::Output
                                     {
                                         (fixed, *pointer)
@@ -1157,8 +1622,14 @@ impl Widget for View {
                                         from,
                                         to,
                                         definition.data_type,
-                                        0.78,
+                                        0.9,
                                     );
+                                    wire_overlay = Some((
+                                        *pointer,
+                                        endpoint,
+                                        candidate.map(|candidate| candidate.compatible),
+                                        definition.data_type,
+                                    ));
                                 }
                             }
                         }
@@ -1175,7 +1646,32 @@ impl Widget for View {
                             scale,
                         );
                     }
+                    if let Some((pointer, endpoint, compatible, data_type)) = wire_overlay {
+                        BlueprintPaint::draw_wire_fusion_overlay(
+                            r, pointer, endpoint, compatible, scale, data_type,
+                        );
+                    }
+                    if let Some(effect) = release {
+                        BlueprintPaint::draw_wire_fusion_fade(
+                            r,
+                            effect.position(),
+                            effect.endpoint,
+                            Some(true),
+                            effect.scale,
+                            effect.data_type,
+                            effect.opacity(),
+                        );
+                    }
                 }
+            }
+        }
+        if matches!(self.kind, Kind::Canvas) {
+            if let Some(point) = s.disconnect_cursor {
+                r.draw_icon(
+                    &cell_icons::builtin::editor::PIN_DISCONNECT,
+                    Rect::from_min_max(point - Vec2::splat(10.), point + Vec2::splat(10.)),
+                    Color32::white(),
+                );
             }
         }
         if !matches!(self.kind, Kind::Canvas) {
@@ -1241,14 +1737,14 @@ impl Widget for View {
                 ctx.stop_propagation();
                 return;
             }
-            if let UiEventKind::Key(key) = &event.kind {
-                if key.key == eui::UiKey::Enter {
+            if editor_input::is_key_event(event) {
+                if key_action(&self.state.borrow(), event, BlueprintKeyAction::Confirm) {
                     self.commit_field();
                     ctx.request_layout();
                     ctx.stop_propagation();
                     return;
                 }
-                if key.key == eui::UiKey::Escape {
+                if key_action(&self.state.borrow(), event, BlueprintKeyAction::Cancel) {
                     self.cancel_field();
                     ctx.request_layout();
                     ctx.request_focus();
@@ -1273,8 +1769,8 @@ impl Widget for View {
         let Some(document) = document else {
             return;
         };
-        if let UiEventKind::Key(key) = &event.kind {
-            if key.key == eui::UiKey::Escape {
+        if editor_input::is_key_event(event) {
+            if key_action(&self.state.borrow(), event, BlueprintKeyAction::Cancel) {
                 self.gesture = None;
                 self.drag = None;
                 self.cancel_field();
@@ -1284,10 +1780,10 @@ impl Widget for View {
                 return;
             }
             if matches!(self.kind, Kind::Canvas | Kind::Hierarchy)
-                && matches!(key.key, eui::UiKey::Delete | eui::UiKey::Backspace)
+                && key_action(&self.state.borrow(), event, BlueprintKeyAction::Delete)
             {
                 let mut s = self.state.borrow_mut();
-                if !s.read_only && !s.busy {
+                if !s.read_only && !s.busy && s.pending_move.is_none() {
                     if let (Some(context), Some(node)) = (s.context, s.selected) {
                         s.edits.push(BlueprintEditAction {
                             context,
@@ -1309,13 +1805,20 @@ impl Widget for View {
                     .iter()
                     .position(|n| Some(n.id) == s.selected)
                     .unwrap_or(0);
-                let index = match key.key {
-                    eui::UiKey::ArrowUp => current.saturating_sub(1),
-                    eui::UiKey::ArrowDown => (current + 1).min(count - 1),
-                    eui::UiKey::Home => 0,
-                    eui::UiKey::End => count - 1,
-                    _ => return,
+                let index = if key_action(&s, event, BlueprintKeyAction::NavigateUp) {
+                    current.saturating_sub(1)
+                } else if key_action(&s, event, BlueprintKeyAction::NavigateDown) {
+                    (current + 1).min(count - 1)
+                } else if key_action(&s, event, BlueprintKeyAction::NavigateHome) {
+                    0
+                } else if key_action(&s, event, BlueprintKeyAction::NavigateEnd) {
+                    count - 1
+                } else {
+                    return;
                 };
+                if s.selected != Some(document.nodes[index].id) {
+                    s.pending_move = None;
+                }
                 s.selected = Some(document.nodes[index].id);
                 let selected = s.selected;
                 s.actions.push(selected);
@@ -1325,13 +1828,15 @@ impl Widget for View {
                 ctx.stop_propagation();
                 return;
             }
-            if matches!(self.kind, Kind::Inspector) && key.key == eui::UiKey::Enter {
+            if matches!(self.kind, Kind::Inspector)
+                && key_action(&self.state.borrow(), event, BlueprintKeyAction::Confirm)
+            {
                 self.begin_field(0, ctx);
                 ctx.stop_propagation();
                 return;
             }
         }
-        if let UiEventKind::Wheel(wheel) = &event.kind {
+        if let Some(wheel) = editor_input::wheel(event) {
             if matches!(self.kind, Kind::Canvas) && self.state.borrow().suppress_wheel {
                 ctx.stop_propagation();
                 return;
@@ -1367,11 +1872,11 @@ impl Widget for View {
             ctx.stop_propagation();
             return;
         }
-        let UiEventKind::Pointer(pointer) = &event.kind else {
+        let Some(pointer) = editor_input::pointer(event) else {
             return;
         };
         if matches!(self.kind, Kind::Inspector) {
-            if pointer.kind == PointerEventKind::Down
+            if pointer.phase == editor_input::PointerPhase::Begin
                 && pointer.button == eui::PointerButton::Primary
             {
                 let y = pointer.position.y - self.bounds.min.y - 76. + self.scroll;
@@ -1383,8 +1888,8 @@ impl Widget for View {
             return;
         }
         if matches!(self.kind, Kind::Canvas) {
-            match pointer.kind {
-                PointerEventKind::Cancel => {
+            match pointer.phase {
+                editor_input::PointerPhase::Cancel => {
                     self.gesture = None;
                     self.drag = None;
                     self.dirty = true;
@@ -1393,7 +1898,7 @@ impl Widget for View {
                     ctx.stop_propagation();
                     return;
                 }
-                PointerEventKind::Move => {
+                editor_input::PointerPhase::Update => {
                     if let Some(previous) = self.drag {
                         self.drag = Some(pointer.position);
                         self.pan += pointer.position - previous;
@@ -1417,7 +1922,7 @@ impl Widget for View {
                                 }
                             }
                             Gesture::Wire { pointer: end, .. } => *end = pointer.position,
-                            Gesture::Disconnect { .. } => {}
+                            Gesture::Disconnect { .. } | Gesture::DisconnectWire { .. } => {}
                         }
                         self.dirty = true;
                         ctx.request_paint();
@@ -1425,13 +1930,14 @@ impl Widget for View {
                     }
                     return;
                 }
-                PointerEventKind::Up => {
+                editor_input::PointerPhase::End => {
                     if self.drag.take().is_some() {
                         ctx.release_pointer();
                         ctx.stop_propagation();
                         return;
                     }
                     if let Some(gesture) = self.gesture.take() {
+                        self.gesture_geometry = None;
                         let context = gesture.context();
                         if self.editable(context) {
                             let kind = match gesture {
@@ -1455,8 +1961,18 @@ impl Widget for View {
                                     scale,
                                     ..
                                 } => self
-                                    .hit_pin(&document, pointer.position, origin, scale)
-                                    .and_then(|(other, other_pin)| {
+                                    .wire_candidate(
+                                        &document,
+                                        node,
+                                        pin,
+                                        pointer.position,
+                                        origin,
+                                        scale,
+                                    )
+                                    .filter(|candidate| candidate.compatible)
+                                    .and_then(|candidate| {
+                                        let other = candidate.node;
+                                        let other_pin = candidate.pin;
                                         let first = document.node(node)?;
                                         let second = document.node(other)?;
                                         let a = first.pin(pin)?;
@@ -1473,6 +1989,26 @@ impl Widget for View {
                                         if !to.pin(tp)?.data_type.accepts(from.pin(fp)?.data_type) {
                                             return None;
                                         }
+                                        self.released_fusion = Some(ReleasedFusion {
+                                            context,
+                                            node: other,
+                                            pin: second.pin_id(other_pin)?,
+                                            pointer: pointer.position,
+                                            endpoint: candidate.position,
+                                            origin,
+                                            scale,
+                                            bounds: self.bounds,
+                                            elapsed: 0.,
+                                            data_type: from.pin(fp)?.data_type,
+                                            edge: (
+                                                from.id,
+                                                from.pin_id(fp)?,
+                                                to.id,
+                                                to.pin_id(tp)?,
+                                            ),
+                                            fixed: self.pin_position(first, pin, origin, scale),
+                                            output_drag: a.direction == PinDirection::Output,
+                                        });
                                         Some(BlueprintEditKind::Connect {
                                             from_node: from.id,
                                             from_pin: from.pin_id(fp)?,
@@ -1480,6 +2016,18 @@ impl Widget for View {
                                             to_pin: to.pin_id(tp)?,
                                         })
                                     }),
+                                Gesture::DisconnectWire { node, pin, .. } => {
+                                    let (origin, scale) = self.transform(&document);
+                                    (self.hit_wire(&document, pointer.position, origin, scale)
+                                        == Some((node, pin)))
+                                    .then(|| {
+                                        document
+                                            .node(node)?
+                                            .pin_id(pin)
+                                            .map(|pin| BlueprintEditKind::Disconnect { node, pin })
+                                    })
+                                    .flatten()
+                                }
                                 Gesture::Disconnect { node, pin, .. } => {
                                     let (origin, scale) = self.transform(&document);
                                     (self.hit_pin(&document, pointer.position, origin, scale)
@@ -1494,10 +2042,16 @@ impl Widget for View {
                                 }
                             };
                             if let Some(kind) = kind {
-                                self.state
-                                    .borrow_mut()
-                                    .edits
-                                    .push(BlueprintEditAction { context, kind });
+                                let mut s = self.state.borrow_mut();
+                                if let BlueprintEditKind::Move { node, position } = &kind {
+                                    s.pending_move = Some(PendingMove {
+                                        context,
+                                        node: *node,
+                                        position: *position,
+                                        accepted: false,
+                                    });
+                                }
+                                s.edits.push(BlueprintEditAction { context, kind });
                             }
                         }
                         self.dirty = true;
@@ -1510,7 +2064,34 @@ impl Widget for View {
                 _ => {}
             }
         }
-        if pointer.kind != PointerEventKind::Down {
+        if pointer.phase != editor_input::PointerPhase::Begin {
+            return;
+        }
+        self.released_fusion = None;
+        self.pan_inertia.cancel();
+        if matches!(self.kind, Kind::Canvas)
+            && editor_input::disconnect_requested(
+                self.state.borrow().input_actions.disconnect,
+                &pointer,
+            )
+        {
+            let (origin, scale) = self.transform(&document);
+            let context = self.state.borrow().context.filter(|c| self.editable(*c));
+            if let Some(context) = context {
+                self.gesture = self
+                    .hit_pin(&document, pointer.position, origin, scale)
+                    .map(|(node, pin)| Gesture::Disconnect { context, node, pin })
+                    .or_else(|| {
+                        self.hit_wire(&document, pointer.position, origin, scale)
+                            .map(|(node, pin)| Gesture::DisconnectWire { context, node, pin })
+                    });
+                if self.gesture.is_some() {
+                    self.gesture_geometry = self.state.borrow().geometry;
+                    ctx.capture_pointer();
+                    ctx.request_focus();
+                }
+            }
+            ctx.stop_propagation();
             return;
         }
         if matches!(self.kind, Kind::Canvas) && pointer.button != eui::PointerButton::Primary {
@@ -1540,21 +2121,18 @@ impl Widget for View {
                 });
                 let context = {
                     let s = self.state.borrow();
-                    s.context.filter(|_| !s.read_only && !s.busy)
+                    s.context
+                        .filter(|_| !s.read_only && !s.busy && s.pending_move.is_none())
                 };
                 if let Some(context) = context {
                     if let Some((node, pin)) = hit_pin {
-                        self.gesture = Some(if pointer.modifiers.alt {
-                            Gesture::Disconnect { context, node, pin }
-                        } else {
-                            Gesture::Wire {
-                                context,
-                                node,
-                                pin,
-                                pointer: pointer.position,
-                                origin,
-                                scale,
-                            }
+                        self.gesture = Some(Gesture::Wire {
+                            context,
+                            node,
+                            pin,
+                            pointer: pointer.position,
+                            origin,
+                            scale,
                         });
                     } else if let Some(node) = selected.and_then(|id| document.node(id)) {
                         self.gesture = Some(Gesture::Node {
@@ -1587,6 +2165,9 @@ impl Widget for View {
             Kind::Inspector => return,
         };
         let mut s = self.state.borrow_mut();
+        if s.selected != selected {
+            s.pending_move = None;
+        }
         s.selected = selected;
         s.actions.push(selected);
         s.epoch = s.epoch.wrapping_add(1);
@@ -1599,6 +2180,7 @@ impl Widget for View {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eui::PointerEventKind;
     fn edit_context() -> BlueprintEditContext {
         use cell_id::IdGeneratorExt;
         BlueprintEditContext {
@@ -1662,6 +2244,460 @@ mod tests {
         );
     }
     #[test]
+    fn released_wire_and_ball_share_one_endpoint_before_and_after_author_snapshot() {
+        for reverse in [false, true] {
+            let (views, mut scene, graph, first, second) = editable_fixture(Kind::Canvas);
+            let g = views.canvas_geometry().unwrap();
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            let from = view.pin_position(graph.node(first).unwrap(), 0, g.origin, g.scale);
+            let to = view.pin_position(graph.node(second).unwrap(), 0, g.origin, g.scale);
+            let (fixed, destination) = if reverse { (to, from) } else { (from, to) };
+            let pointer = destination + Vec2::new(20., 0.);
+            pointer_event(&mut scene, fixed, PointerEventKind::Down, false);
+            pointer_event(&mut scene, pointer, PointerEventKind::Move, false);
+            pointer_event(&mut scene, pointer, PointerEventKind::Up, false);
+            assert_eq!(views.take_edit_actions().len(), 1);
+            let mut font = eui::FontAtlas::default();
+            for published in [false, true] {
+                if published {
+                    let mut connected = (*graph).clone();
+                    connected.connect(first, 0, second, 0).unwrap();
+                    let mut context = g.context;
+                    context.document_revision += 1;
+                    views.set_edit_context(Some(context), false, false);
+                    views.sync_author_snapshot(
+                        Arc::new(connected),
+                        context,
+                        Some(first),
+                        "connected".into(),
+                    );
+                }
+                for elapsed in [0., 0.11, ReleasedFusion::MERGE] {
+                    scene.with_widget_mut(g.widget, |w| {
+                        w.as_any_mut()
+                            .downcast_mut::<View>()
+                            .unwrap()
+                            .released_fusion
+                            .as_mut()
+                            .unwrap()
+                            .elapsed = elapsed;
+                    });
+                    let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+                    let effect = view.released_fusion.unwrap();
+                    assert!(view.released_fusion_valid(effect));
+                    let (start, end) = effect.wire_ends();
+                    assert_eq!(if reverse { start } else { end }, effect.position());
+                    if elapsed == 0. {
+                        assert_eq!(effect.position(), pointer);
+                    }
+                    if elapsed == ReleasedFusion::MERGE {
+                        assert_eq!(effect.position(), destination);
+                    }
+                    let mut r = Renderer::new(&mut font, None);
+                    view.render(&mut r);
+                    let actual = r.into_mesh();
+                    let expected = |font: &mut eui::FontAtlas, a, b| {
+                        let mut r = Renderer::new(font, None);
+                        r.push_clip(g.bounds);
+                        BlueprintPaint::draw_wire(&mut r, a, b, effect.data_type, 1.);
+                        r.into_mesh()
+                    };
+                    let animated = expected(&mut font, start, end);
+                    let count = actual
+                        .vertices
+                        .windows(animated.vertices.len())
+                        .filter(|v| *v == animated.vertices.as_slice())
+                        .count();
+                    assert_eq!(count, 1, "exactly one animated wire even after publishing");
+                    if elapsed < ReleasedFusion::MERGE {
+                        let final_wire = expected(&mut font, from, to);
+                        assert!(
+                            !actual
+                                .vertices
+                                .windows(final_wire.vertices.len())
+                                .any(|v| v == final_wire.vertices.as_slice()),
+                            "no prematurely landed wire may be painted"
+                        );
+                    }
+                }
+            }
+            assert!(views.take_edit_actions().is_empty());
+        }
+    }
+
+    #[test]
+    fn disconnect_wire_preserves_sibling_and_modifier_cursor_resets() {
+        let (views, mut scene, graph, first, second) = editable_fixture(Kind::Canvas);
+        let mut connected = (*graph).clone();
+        connected.connect(first, 0, second, 0).unwrap();
+        connected.connect(first, 0, second, 1).unwrap();
+        let graph = Arc::new(connected);
+        views.sync(Some(graph.clone()), Some(first), "branches".into());
+        scene.update(Vec2::new(800., 600.), Default::default());
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .publish_geometry();
+        let g = views.canvas_geometry().unwrap();
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        let start = view.pin_position(graph.node(first).unwrap(), 0, g.origin, g.scale);
+        let end = view.pin_position(graph.node(second).unwrap(), 0, g.origin, g.scale);
+        let curve = BlueprintPaint::wire_points(start, end);
+        let point = curve[curve.len() / 2];
+        assert_eq!(
+            view.hit_wire(&graph, point, g.origin, g.scale),
+            Some((second, 0))
+        );
+        views.set_input_actions(BlueprintInputActions {
+            disconnect: true,
+            ..Default::default()
+        });
+        assert_eq!(
+            views.update_disconnect_cursor(Some(point)),
+            Some(eui::CursorIcon::Hidden)
+        );
+        pointer_event(&mut scene, point, PointerEventKind::Down, false);
+        assert!(views.take_edit_actions().is_empty());
+        pointer_event(&mut scene, point, PointerEventKind::Up, false);
+        let actions = views.take_edit_actions();
+        assert_eq!(actions.len(), 1);
+        assert!(
+            matches!(actions[0].kind, BlueprintEditKind::Disconnect {node,pin}
+            if node==second && pin==graph.node(second).unwrap().pin_id(0).unwrap())
+        );
+        let mut result = (*graph).clone();
+        result.disconnect_pin(second, 0).unwrap();
+        assert_eq!(result.connections.len(), 1);
+        assert_eq!(result.connections[0].to_pin, 1);
+        // An output Pin click still means break all connections attached to that Pin.
+        pointer_event(&mut scene, start, PointerEventKind::Down, false);
+        pointer_event(&mut scene, start, PointerEventKind::Up, false);
+        assert!(
+            matches!(views.take_edit_actions()[0].kind,BlueprintEditKind::Disconnect {node,..} if node==first)
+        );
+        views.set_input_actions(Default::default());
+        assert_eq!(
+            views.update_disconnect_cursor(Some(point)),
+            Some(eui::CursorIcon::Default)
+        );
+        assert_eq!(views.update_disconnect_cursor(Some(point)), None);
+    }
+
+    #[test]
+    fn released_move_survives_old_snapshots_busy_and_context_gap_until_new_graph() {
+        let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+        let action = release_move(&views, &mut scene, &graph, first);
+        let BlueprintEditKind::Move { position, .. } = action.kind else {
+            panic!()
+        };
+        views.move_submission_result(&action, true);
+        for context in [Some(action.context), None, Some(action.context)] {
+            views.set_edit_context(context, false, true);
+            for _ in 0..3 {
+                views.sync_author_snapshot(
+                    Arc::new(graph.as_ref().clone()),
+                    action.context,
+                    Some(first),
+                    "busy".into(),
+                );
+                views.invalidate_changed_views(&mut scene);
+                assert_presented_position(&scene, &graph, first, position);
+                assert!(views.take_edit_actions().is_empty());
+            }
+        }
+        // Busy ending does not prove that the asynchronous author query has arrived.
+        views.set_edit_context(Some(action.context), false, false);
+        assert_presented_position(&scene, &graph, first, position);
+        let mut next = action.context;
+        next.document_revision += 1;
+        next.project_revision = cell_project::ProjectRevision::new(2);
+        views.set_edit_context(Some(next), false, false);
+        views.sync_author_snapshot(graph.clone(), action.context, Some(first), "old".into());
+        assert_presented_position(&scene, &graph, first, position);
+        let mut committed = graph.as_ref().clone();
+        assert!(committed.move_node(first, position));
+        let committed = Arc::new(committed);
+        views.sync_author_snapshot(committed.clone(), next, Some(first), "applied".into());
+        assert!(views.state.borrow().pending_move.is_none());
+        assert_presented_position(&scene, &committed, first, position);
+        // Undo publishes a new revision containing the original coordinates.
+        next.document_revision += 1;
+        next.project_revision = cell_project::ProjectRevision::new(3);
+        views.set_edit_context(Some(next), false, false);
+        views.sync_author_snapshot(graph.clone(), next, Some(first), "undo".into());
+        assert_presented_position(&scene, &graph, first, graph.node(first).unwrap().position);
+        assert!(views.take_edit_actions().is_empty());
+    }
+
+    fn release_move(
+        views: &BlueprintViews,
+        scene: &mut eui::UiScene,
+        graph: &BlueprintEditor,
+        node: NodeId,
+    ) -> BlueprintEditAction {
+        let geometry = views.canvas_geometry().unwrap();
+        let start = geometry.origin
+            + (graph.node(node).unwrap().position + Vec2::new(30., 14.)) * geometry.scale;
+        let original = graph.node(node).unwrap().position;
+        pointer_event(scene, start, PointerEventKind::Down, false);
+        pointer_event(
+            scene,
+            start + Vec2::new(20., 10.),
+            PointerEventKind::Move,
+            false,
+        );
+        assert!(views.take_edit_actions().is_empty());
+        let end = start + Vec2::new(60., 30.);
+        pointer_event(scene, end, PointerEventKind::Up, false);
+        let mut actions = views.take_edit_actions();
+        assert_eq!(actions.len(), 1);
+        let action = actions.remove(0);
+        let final_position = original + (end - start) / geometry.scale;
+        assert!(
+            matches!(action.kind, BlueprintEditKind::Move { node: id, position }
+            if id == node && position == final_position)
+        );
+        assert_presented_position(scene, graph, node, final_position);
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        assert!(view.gesture.is_none());
+        assert!(view.gesture_geometry.is_none());
+        assert!(view.drag.is_none());
+        assert_eq!(graph.node(node).unwrap().position, original);
+        pointer_event(scene, end, PointerEventKind::Up, false);
+        assert!(views.take_edit_actions().is_empty());
+        action
+    }
+
+    fn assert_presented_position(
+        scene: &eui::UiScene,
+        graph: &BlueprintEditor,
+        node: NodeId,
+        expected: Vec2,
+    ) {
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        assert_eq!(view.node_position(graph.node(node).unwrap()), expected);
+    }
+
+    #[test]
+    fn terminal_failure_with_unchanged_revision_retires_without_resurrection() {
+        let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+        let action = release_move(&views, &mut scene, &graph, first);
+        views.move_submission_result(&action, true);
+        views.set_edit_context(None, false, true);
+        views.reject_submitted_move();
+        views.set_edit_context(Some(action.context), false, false);
+        for _ in 0..3 {
+            views.sync_author_snapshot(graph.clone(), action.context, Some(first), "failed".into());
+            assert_presented_position(&scene, &graph, first, graph.node(first).unwrap().position);
+        }
+        assert!(views.state.borrow().pending_move.is_none());
+        assert!(views.take_edit_actions().is_empty());
+    }
+
+    #[test]
+    fn immediate_rejection_is_matched_to_the_submitted_move() {
+        let (views, mut scene, graph, first, second) = editable_fixture(Kind::Canvas);
+        let action = release_move(&views, &mut scene, &graph, first);
+        let other = BlueprintEditAction {
+            context: action.context,
+            kind: BlueprintEditKind::Move {
+                node: second,
+                position: Vec2::ZERO,
+            },
+        };
+        views.move_submission_result(&other, false);
+        assert!(views.state.borrow().pending_move.is_some());
+        views.move_submission_result(&action, false);
+        assert!(views.state.borrow().pending_move.is_none());
+        assert_presented_position(&scene, &graph, first, graph.node(first).unwrap().position);
+    }
+
+    #[test]
+    fn pending_move_retires_on_selection_identity_and_readonly_changes() {
+        for change in 0..4 {
+            let (views, mut scene, graph, first, second) = editable_fixture(Kind::Canvas);
+            let action = release_move(&views, &mut scene, &graph, first);
+            let mut context = action.context;
+            match change {
+                0 => views.sync(Some(graph.clone()), Some(second), "selection".into()),
+                1 => {
+                    context.asset = edit_context().asset;
+                    views.set_edit_context(Some(context), false, true);
+                }
+                2 => {
+                    context.project = edit_context().project;
+                    views.set_edit_context(Some(context), false, true);
+                }
+                _ => views.set_edit_context(Some(context), true, true),
+            }
+            assert!(views.state.borrow().pending_move.is_none());
+            views.set_edit_context(Some(action.context), false, false);
+            views.sync_author_snapshot(graph.clone(), action.context, Some(first), "return".into());
+            assert_presented_position(&scene, &graph, first, graph.node(first).unwrap().position);
+            assert!(views.take_edit_actions().is_empty());
+        }
+    }
+
+    #[test]
+    fn connected_wire_endpoint_and_node_rect_follow_frozen_release_position() {
+        let (views, mut scene, graph, first, second) = editable_fixture(Kind::Canvas);
+        let context = views.state.borrow().context.unwrap();
+        let mut connected = graph.as_ref().clone();
+        connected.connect(first, 0, second, 0).unwrap();
+        let graph = Arc::new(connected);
+        views.sync_author_snapshot(graph.clone(), context, Some(first), "connected".into());
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .publish_geometry();
+        let action = release_move(&views, &mut scene, &graph, first);
+        let BlueprintEditKind::Move { position, .. } = action.kind else {
+            panic!()
+        };
+        views.move_submission_result(&action, true);
+        views.set_edit_context(None, false, true);
+        views.invalidate_changed_views(&mut scene);
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        let connection = &graph.connections[0];
+        let (origin, scale) = view.transform(&graph);
+        let from = graph.node(connection.from_node).unwrap();
+        let to = graph.node(connection.to_node).unwrap();
+        assert_eq!(
+            view.node_rect(from, origin, scale).min,
+            origin + position * scale
+        );
+        assert_eq!(
+            view.pin_position(from, connection.from_pin, origin, scale),
+            BlueprintPaint::pin_screen_position(from, position, connection.from_pin, origin, scale)
+                .unwrap(),
+        );
+        assert_eq!(
+            view.pin_position(to, connection.to_pin, origin, scale),
+            BlueprintPaint::pin_screen_position(to, to.position, connection.to_pin, origin, scale)
+                .unwrap(),
+        );
+        assert_eq!(graph.node(first).unwrap().position, Vec2::new(40., 40.));
+    }
+
+    #[test]
+    fn queued_move_invalidation_and_accepted_move_author_input_gate() {
+        for change in 0..4 {
+            let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+            let geometry = views.canvas_geometry().unwrap();
+            let start = geometry.origin
+                + (graph.node(first).unwrap().position + Vec2::new(30., 14.)) * geometry.scale;
+            pointer_event(&mut scene, start, PointerEventKind::Down, false);
+            pointer_event(
+                &mut scene,
+                start + Vec2::new(60., 30.),
+                PointerEventKind::Up,
+                false,
+            );
+            let action = {
+                let s = views.state.borrow();
+                assert_eq!(s.edits.len(), 1);
+                assert!(!s.pending_move.unwrap().accepted);
+                s.edits[0].clone()
+            };
+            let mut next = action.context;
+            next.document_revision += 1;
+            match change {
+                0 => views.set_edit_context(None, false, true),
+                1 => views.set_edit_context(Some(action.context), false, true),
+                2 => views.set_edit_context(Some(next), false, false),
+                _ => views.set_edit_context(Some(action.context), true, false),
+            }
+            assert!(views.take_edit_actions().is_empty());
+            assert!(views.state.borrow().pending_move.is_none());
+            // An acknowledgement arriving after queue invalidation cannot resurrect it.
+            views.move_submission_result(&action, true);
+            views.set_edit_context(Some(action.context), false, false);
+            assert_presented_position(&scene, &graph, first, graph.node(first).unwrap().position);
+        }
+
+        let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+        let action = release_move(&views, &mut scene, &graph, first);
+        views.move_submission_result(&action, true);
+        views.set_edit_context(None, false, true);
+        views.set_edit_context(Some(action.context), false, false);
+        assert!(views.state.borrow().pending_move.unwrap().accepted);
+        let BlueprintEditKind::Move { position, .. } = action.kind else {
+            panic!()
+        };
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        view.publish_geometry();
+        let geometry = views.canvas_geometry().unwrap();
+        let point = geometry.origin + (position + Vec2::new(30., 14.)) * geometry.scale;
+        pointer_event(&mut scene, point, PointerEventKind::Down, false);
+        assert!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .gesture
+                .is_none()
+        );
+        pointer_event(
+            &mut scene,
+            point + Vec2::new(40., 20.),
+            PointerEventKind::Up,
+            false,
+        );
+        key_event(&mut scene, eui::UiKey::Delete);
+        assert!(views.take_edit_actions().is_empty());
+        assert_presented_position(&scene, &graph, first, position);
+
+        let mut inspector = eui::UiScene::new(View::new(Kind::Inspector, views.state.clone()));
+        inspector.update(Vec2::new(800., 600.), Default::default());
+        pointer_event(
+            &mut inspector,
+            Vec2::new(120., 86.),
+            PointerEventKind::Down,
+            false,
+        );
+        assert!(
+            inspector
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .field
+                .is_none()
+        );
+        assert!(views.take_edit_actions().is_empty());
+        assert!(views.state.borrow().pending_move.unwrap().accepted);
+    }
+
+    #[test]
+    fn cancelled_drag_and_click_never_create_pending_presentation_or_command() {
+        for cancel in [true, false] {
+            let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+            let geometry = views.canvas_geometry().unwrap();
+            let start = geometry.origin
+                + (graph.node(first).unwrap().position + Vec2::new(30., 14.)) * geometry.scale;
+            pointer_event(&mut scene, start, PointerEventKind::Down, false);
+            if cancel {
+                pointer_event(
+                    &mut scene,
+                    start + Vec2::new(50., 30.),
+                    PointerEventKind::Move,
+                    false,
+                );
+                pointer_event(&mut scene, start, PointerEventKind::Cancel, false);
+            }
+            pointer_event(&mut scene, start, PointerEventKind::Up, false);
+            assert!(views.state.borrow().pending_move.is_none());
+            assert!(views.take_edit_actions().is_empty());
+            assert_presented_position(&scene, &graph, first, graph.node(first).unwrap().position);
+        }
+    }
+
+    #[test]
     fn node_drag_emits_only_at_release_and_cancel_restores_snapshot() {
         let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
         let geometry = views.canvas_geometry().unwrap();
@@ -1692,6 +2728,7 @@ mod tests {
         assert!(
             matches!(actions[0].kind, BlueprintEditKind::Move { node, position } if node == first && (position - (Vec2::new(40.,40.) + Vec2::new(42.,16.) / geometry.scale)).length() < 0.01)
         );
+        views.move_submission_result(&actions[0], false);
         pointer_event(&mut scene, start, PointerEventKind::Down, false);
         pointer_event(
             &mut scene,
@@ -1909,6 +2946,18 @@ mod tests {
         assert!(!views.navigate_canvas(&mut scene, point, pan, 1.2, true));
         assert!(!views.navigate_canvas(&mut scene, point, pan, f32::NAN, true));
     }
+
+    #[test]
+    fn semantic_pan_keeps_gliding_after_navigation_input_stops() {
+        let (views, mut scene, _, _, _) = editable_fixture(Kind::Canvas);
+        let point = Vec2::new(200., 200.);
+        let pan = Vec2::new(18., -24.);
+        assert!(views.navigate_canvas(&mut scene, point, pan, 1., true));
+        let direct = scene.root().as_any().downcast_ref::<View>().unwrap().pan;
+        views.tick_pan_inertia(&mut scene, 1. / 60.);
+        let after_release = scene.root().as_any().downcast_ref::<View>().unwrap().pan;
+        assert!(after_release.x > direct.x && after_release.y < direct.y);
+    }
     #[test]
     fn execution_pin_paint_and_hit_use_separate_directional_rows_at_every_zoom() {
         let views = BlueprintViews::new();
@@ -1934,6 +2983,196 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn wire_candidate_reports_type_fit_and_allows_release_snap() {
+        let views = BlueprintViews::new();
+        let mut graph = BlueprintEditor::new();
+        let text = graph.add_node(editor::NodeTemplate::String, Vec2::new(30., 40.));
+        let print = graph.add_node(editor::NodeTemplate::PrintString, Vec2::new(360., 40.));
+        let mut view = View::new(Kind::Canvas, views.state.clone());
+        view.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::new(1000., 800.)));
+        let origin = Vec2::new(80., 80.);
+        let scale = 1.;
+        let string_pin = view.pin_position(graph.node(print).unwrap(), 1, origin, scale);
+        let candidate = view
+            .wire_candidate(
+                &graph,
+                text,
+                0,
+                string_pin + Vec2::new(20., 0.),
+                origin,
+                scale,
+            )
+            .expect("nearby String input should be a candidate");
+        assert_eq!(candidate.node, print);
+        assert_eq!(candidate.pin, 1);
+        assert!(candidate.compatible);
+
+        let bool_pin = view.pin_position(graph.node(print).unwrap(), 2, origin, scale);
+        let candidate = view
+            .wire_candidate(
+                &graph,
+                text,
+                0,
+                bool_pin + Vec2::new(20., 0.),
+                origin,
+                scale,
+            )
+            .expect("nearby Boolean input should be visible as an invalid candidate");
+        assert_eq!(candidate.node, print);
+        assert_eq!(candidate.pin, 2);
+        assert!(!candidate.compatible);
+    }
+
+    #[test]
+    fn wire_release_inside_snap_radius_commits_the_compatible_connection() {
+        let (views, mut scene, graph, first, second) = editable_fixture(Kind::Canvas);
+        let geometry = views.canvas_geometry().unwrap();
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        let start = view.pin_position(
+            graph.node(first).unwrap(),
+            0,
+            geometry.origin,
+            geometry.scale,
+        );
+        let target = view.pin_position(
+            graph.node(second).unwrap(),
+            0,
+            geometry.origin,
+            geometry.scale,
+        );
+        pointer_event(&mut scene, start, PointerEventKind::Down, false);
+        let near_target = target + Vec2::new(20., 0.);
+        pointer_event(&mut scene, near_target, PointerEventKind::Move, false);
+        assert!(
+            views.take_edit_actions().is_empty(),
+            "drag updates never submit"
+        );
+        assert!(graph.connections.is_empty());
+        // Inspect the actual painter output: the preview Bezier terminates at the cursor.
+        let mut font = eui::FontAtlas::default();
+        let mut painter = eui::Renderer::new(&mut font, None);
+        scene.root().render(&mut painter);
+        let actual = painter.into_mesh();
+        let mut expected = eui::Renderer::new(&mut font, None);
+        expected.push_clip(geometry.bounds);
+        BlueprintPaint::draw_wire(
+            &mut expected,
+            start,
+            near_target,
+            graph.node(first).unwrap().pin(0).unwrap().data_type,
+            0.9,
+        );
+        let wire = expected.into_mesh();
+        assert!(
+            actual
+                .vertices
+                .windows(wire.vertices.len())
+                .any(|vertices| vertices == wire.vertices.as_slice()),
+            "preview must follow the pointer through fusion"
+        );
+        assert!(actual.vertices.iter().any(|v| v.mode < -3.5));
+        pointer_event(&mut scene, near_target, PointerEventKind::Up, false);
+        assert!(matches!(
+            views.take_edit_actions().as_slice(),
+            [BlueprintEditAction {
+                kind: BlueprintEditKind::Connect { from_node, to_node, .. },
+                ..
+            }] if *from_node == first && *to_node == second
+        ));
+    }
+
+    #[test]
+    fn wire_sensed_release_keeps_feedback_until_fully_merged() {
+        let (views, mut scene, graph, first, second) = editable_fixture(Kind::Canvas);
+        let g = views.canvas_geometry().unwrap();
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        let start = view.pin_position(graph.node(first).unwrap(), 0, g.origin, g.scale);
+        let destination = view.pin_position(graph.node(second).unwrap(), 0, g.origin, g.scale);
+        let end = destination - Vec2::new(40., 0.);
+        let candidate = view
+            .wire_candidate(&graph, first, 0, end, g.origin, g.scale)
+            .unwrap();
+        assert!(candidate.compatible);
+        assert!(!crate::blueprint_paint::WireFusion::at(candidate.distance, g.scale).connected);
+        pointer_event(&mut scene, start, PointerEventKind::Down, false);
+        pointer_event(&mut scene, end, PointerEventKind::Move, false);
+        assert!(views.take_edit_actions().is_empty());
+        pointer_event(&mut scene, end, PointerEventKind::Up, false);
+        assert_eq!(views.take_edit_actions().len(), 1);
+        assert!(graph.connections.is_empty());
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        let effect = view
+            .released_fusion
+            .expect("release feedback must survive pointer Up");
+        assert_eq!(effect.position(), end);
+        assert!(view.needs_frame());
+        scene.with_widget_mut(g.widget, |w| {
+            let view = w.as_any_mut().downcast_mut::<View>().unwrap();
+            view.update_frame(0.11, eui::MotionTheme::default());
+            let effect = view.released_fusion.unwrap();
+            assert!(effect.position().distance(destination) < end.distance(destination));
+            assert_eq!(effect.opacity(), 1.);
+            view.update_frame(0.11, eui::MotionTheme::default());
+            let effect = view.released_fusion.unwrap();
+            assert_eq!(effect.position(), destination);
+            assert_eq!(effect.opacity(), 1., "must finish merging before fading");
+            view.update_frame(0.15, eui::MotionTheme::default());
+            assert!(view.released_fusion.is_none());
+            assert!(!view.needs_frame());
+            view.released_fusion = Some(effect);
+            view.update_frame(0., eui::MotionTheme::disabled());
+            assert!(view.released_fusion.is_none());
+            view.released_fusion = Some(effect);
+            view.state.borrow_mut().context = None;
+            view.update_frame(0., eui::MotionTheme::default());
+            assert!(
+                view.released_fusion.is_none(),
+                "old document feedback must not return"
+            );
+        });
+        assert!(
+            views.take_edit_actions().is_empty(),
+            "animation must never reissue a Command"
+        );
+    }
+
+    #[test]
+    fn wire_release_without_a_candidate_cancels_without_a_command() {
+        let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+        let geometry = views.canvas_geometry().unwrap();
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        let start = view.pin_position(
+            graph.node(first).unwrap(),
+            0,
+            geometry.origin,
+            geometry.scale,
+        );
+        pointer_event(&mut scene, start, PointerEventKind::Down, false);
+        pointer_event(
+            &mut scene,
+            geometry.bounds.max - Vec2::new(24., 24.),
+            PointerEventKind::Move,
+            false,
+        );
+        pointer_event(
+            &mut scene,
+            geometry.bounds.max - Vec2::new(24., 24.),
+            PointerEventKind::Up,
+            false,
+        );
+        assert!(views.take_edit_actions().is_empty());
+        assert!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .gesture
+                .is_none()
+        );
     }
     #[test]
     fn inactive_canvas_keeps_painted_grid_geometry_without_an_edit_lease() {

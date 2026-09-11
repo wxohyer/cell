@@ -1,7 +1,7 @@
 //! Tree controls issue identity-bound intents; persistent changes use domain transactions.
 use super::*;
 use crate::hierarchy_views::{
-    HierarchyAction, HierarchyContext, HierarchyKind, HierarchyPlacement,
+    HierarchyAction, HierarchyCommand, HierarchyContext, HierarchyKind, HierarchyPlacement,
 };
 impl CellEditor {
     fn hierarchy_context(&self, kind: HierarchyKind) -> Option<HierarchyContext> {
@@ -125,7 +125,8 @@ impl CellEditor {
         for action in actions {
             let (kind, context) = match &action {
                 HierarchyAction::Select { kind, context, .. }
-                | HierarchyAction::TreeDrop { kind, context, .. } => (*kind, *context),
+                | HierarchyAction::TreeDrop { kind, context, .. }
+                | HierarchyAction::ContextCommand { kind, context, .. } => (*kind, *context),
                 HierarchyAction::LocateCanvas { context, .. } => {
                     (HierarchyKind::Blueprint, *context)
                 }
@@ -172,6 +173,9 @@ impl CellEditor {
                         }
                     }
                 }
+                HierarchyAction::ContextCommand { key, command, .. } => {
+                    self.process_hierarchy_context_command(kind, &key, command);
+                }
                 HierarchyAction::TreeDrop {
                     source,
                     target,
@@ -193,6 +197,78 @@ impl CellEditor {
             }
         }
         changed
+    }
+    fn process_hierarchy_context_command(
+        &mut self,
+        kind: HierarchyKind,
+        key: &str,
+        command: HierarchyCommand,
+    ) {
+        match (kind, command) {
+            (HierarchyKind::Ui, HierarchyCommand::Copy) => {
+                if let Ok(node) = key.parse() {
+                    let outcome = self.project_controller.ui_clone_node(node);
+                    self.apply_project_outcome(outcome);
+                }
+            }
+            (HierarchyKind::Ui, HierarchyCommand::Cut | HierarchyCommand::Delete) => {
+                if let Ok(node) = key.parse() {
+                    let outcome = self.project_controller.ui_delete_nodes(vec![node]);
+                    self.apply_project_outcome(outcome);
+                }
+            }
+            (HierarchyKind::Scene, HierarchyCommand::Cut | HierarchyCommand::Delete) => {
+                if let Ok(entity) = key.parse() {
+                    let selection = self.project_controller.select_scene_entity(entity);
+                    self.apply_project_outcome(selection);
+                    let deletion = self.project_controller.scene_delete_entity();
+                    self.apply_project_outcome(deletion);
+                }
+            }
+            (HierarchyKind::Blueprint, HierarchyCommand::Cut | HierarchyCommand::Delete) => {
+                if let Ok(node) = key.parse() {
+                    if let Some(context) = self.project_controller.blueprint_edit_context() {
+                        self.apply_blueprint_action(
+                            crate::blueprint_actions::BlueprintEditAction {
+                                context,
+                                kind: crate::blueprint_actions::BlueprintEditKind::Delete { node },
+                            },
+                        );
+                    }
+                }
+            }
+            (_, HierarchyCommand::Rename) => {
+                self.with_workbench_mut(|workbench| {
+                    workbench.chrome_mut().status_left =
+                        "已选中节点，请在右侧 Inspector 修改名称".into();
+                });
+                match kind {
+                    HierarchyKind::Ui => {
+                        if let Ok(node) = key.parse() {
+                            let outcome = self.project_controller.ui_select_node(node);
+                            self.apply_project_outcome(outcome);
+                        }
+                    }
+                    HierarchyKind::Scene => {
+                        if let Ok(entity) = key.parse() {
+                            let outcome = self.project_controller.select_scene_entity(entity);
+                            self.apply_project_outcome(outcome);
+                        }
+                    }
+                    HierarchyKind::Blueprint => {
+                        if let Ok(node) = key.parse() {
+                            let outcome = self.project_controller.blueprint_select_node(Some(node));
+                            self.apply_project_outcome(outcome);
+                        }
+                    }
+                }
+            }
+            (HierarchyKind::Scene | HierarchyKind::Blueprint, HierarchyCommand::Copy) => {
+                self.with_workbench_mut(|workbench| {
+                    workbench.chrome_mut().status_left = "当前编辑器暂不支持节点复制".into();
+                });
+            }
+        }
     }
     fn ui_tree_drop(
         &mut self,

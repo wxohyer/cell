@@ -11,6 +11,10 @@ Workbench 布局和 GPU 预览仍属于应用层。
 UniformGrid）、Dock、Wrap 和单内容边；Palette、创建参数与校验由同一注册表能力筛选。
 新增 Slot kind 是 schema 3 的严格扩展；旧读取器会拒绝不认识的 kind，不会静默丢失参数。
 
+正式作者入口新建文档时使用 `OverlayPanel` 作为根节点。Overlay 子项通过同一个
+`StoredSlot` 保存四边边距（运行时对应 `OverlaySlot` 的 item margin / UMG Padding）以及
+水平、垂直对齐；根节点没有 incoming Slot，尺寸由预览宿主提供。
+
 Grid 每格一个子项，行列坐标由父边唯一持有；重排不会改变显式坐标。
 UniformGrid 的 `columns` 决定新建、重置时查找空位的行宽，不重排已有坐标。
 百分比要求明确的 `cell-size`。Dock 每区域一个子项，`fr` 保持逐步剩余区域比例；

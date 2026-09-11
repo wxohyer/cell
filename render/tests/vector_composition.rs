@@ -245,3 +245,52 @@ fn transparent_raster_edges_filter_premultiplied_and_apply_tint_alpha_once() {
     );
     assert_eq!(pixels(&ctx, &gpu), image);
 }
+
+#[test]
+fn sdf_fusion_has_a_connected_smooth_min_neck_and_soft_edge() {
+    let ctx = pollster::block_on(context());
+    let font = FontAtlas::default_shared();
+    let images = UiTextureAtlas::default_shared();
+    let mut gpu = UiMeshRenderer::new_with_format(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
+    gpu.update_viewport(&ctx, 128, 64);
+    gpu.update_font_atlas(&ctx, &font);
+    gpu.update_image_atlas(&ctx, &images);
+    let mesh = {
+        let mut font = font.borrow_mut();
+        let images = images.borrow();
+        let mut r = Renderer::new(&mut font, Some(&images));
+        r.draw_rect(
+            Rect::from_min_max(Vec2::ZERO, Vec2::new(128., 64.)),
+            Some(Color32::from_rgb(8, 10, 16)),
+            None,
+        );
+        r.draw_sdf_fusion(
+            Vec2::new(48., 32.),
+            Vec2::new(72., 32.),
+            11.,
+            11.,
+            18.,
+            Color32::white(),
+        );
+        r.into_mesh()
+    };
+    gpu.upload_mesh(&ctx, &mesh);
+    let image = pixels(&ctx, &gpu);
+    let at = |x: usize, y: usize| &image[(y * 128 + x) * 4..(y * 128 + x) * 4 + 4];
+    assert!(
+        at(60, 32)[0] > 180,
+        "fusion neck should be filled: {:?}",
+        at(64, 32)
+    );
+    assert!(
+        at(64, 8)[0] < 20,
+        "outside SDF should stay background: {:?}",
+        at(64, 8)
+    );
+    assert!(
+        at(60, 24)[0] > at(60, 18)[0],
+        "SDF edge should transition smoothly: {:?} {:?}",
+        at(60, 24),
+        at(60, 18)
+    );
+}

@@ -1,9 +1,10 @@
 //! Scene-local tool regions. Buttons retain EUI focus/actions; tooltips also describe disabled tools.
+use crate::editor_input;
 use eui::layout::{AnchorAxis, AnchorSlot, ItemLayout, LayoutLength, LayoutSize, LayoutSupport};
 use eui::{
     Button, EventContext, HitTestBehavior, OverlayDescriptor, OverlayDismissPolicy, OverlayKind,
-    OverlayPointerPolicy, PointerEventKind, Renderer, StrokeStyle, UiEvent, UiEventKind,
-    UiEventPhase, Widget, WidgetId, WidgetRef, WidgetSemantics, WidgetUpdate,
+    OverlayPointerPolicy, Renderer, StrokeStyle, UiEvent, UiEventPhase, Widget, WidgetId,
+    WidgetRef, WidgetSemantics, WidgetUpdate,
 };
 use math::{Color32, CornerRadii, Rect, Vec2};
 
@@ -254,10 +255,10 @@ impl Widget for SceneToolStrip {
         if ctx.phase() == UiEventPhase::Capture {
             return;
         }
-        if let UiEventKind::Pointer(pointer) = &event.kind {
+        if let Some(pointer) = editor_input::pointer(event) {
             let hovered = if matches!(
-                pointer.kind,
-                PointerEventKind::Leave | PointerEventKind::Cancel
+                pointer.phase,
+                editor_input::PointerPhase::Leave | editor_input::PointerPhase::Cancel
             ) {
                 None
             } else {

@@ -142,6 +142,8 @@ pub struct ProjectControllerOutcome {
     pub project_list_changed: bool,
     pub restore_browser_state: bool,
     pub error_code: Option<ProjectControllerErrorCode>,
+    /// Terminal author-edit rejection/no-op; unrelated status warnings leave previews alone.
+    pub discard_submitted_edit: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -326,8 +328,12 @@ impl ProjectController {
     }
 
     pub fn can_modify_project(&self) -> bool {
+        !self.has_pending_operation() && self.has_project_write_access()
+    }
+
+    /// Access mode is independent of the temporary command-busy input gate.
+    pub fn has_project_write_access(&self) -> bool {
         self.has_open_project()
-            && !self.has_pending_operation()
             && self.session.as_ref().is_some_and(|session| {
                 session
                     .access_mode()
@@ -699,6 +705,7 @@ impl ProjectController {
         )
     }
 
+    #[allow(dead_code)]
     pub fn scene_set_translation(&mut self, translation: [f64; 3]) -> ProjectControllerOutcome {
         if !translation.iter().all(|value| value.is_finite()) {
             return scene_controller_error(ProjectSessionErrorCode::InvalidRequest, "平移数值无效");
@@ -2359,6 +2366,7 @@ impl ProjectController {
                     ProjectControllerOutcome {
                         status: message,
                         model_changed: conflict,
+                        discard_submitted_edit: true,
                         error_code: diagnostic
                             .map(|value| ProjectControllerErrorCode::Command(value.code)),
                         ..ProjectControllerOutcome::default()
@@ -2511,7 +2519,10 @@ impl ProjectController {
                         if current {
                             self.invalidate_scene_snapshot();
                         }
-                        outcome(format!("{label}：没有需要提交的修改"))
+                        ProjectControllerOutcome {
+                            discard_submitted_edit: current,
+                            ..outcome(format!("{label}：没有需要提交的修改"))
+                        }
                     }
                     Err(error) => {
                         if current {
@@ -2519,7 +2530,10 @@ impl ProjectController {
                             // revision. Keep the old picture and re-read before allowing edits.
                             self.invalidate_scene_snapshot();
                             self.scene.error = Some(error.to_string());
-                            scene_port_outcome(error)
+                            ProjectControllerOutcome {
+                                discard_submitted_edit: true,
+                                ..scene_port_outcome(error)
+                            }
                         } else {
                             outcome(self.scene_status())
                         }
@@ -2570,6 +2584,7 @@ impl ProjectController {
             status: message,
             model_changed,
             error_code: Some(error_code),
+            discard_submitted_edit: true,
             ..ProjectControllerOutcome::default()
         }
     }
@@ -2594,6 +2609,7 @@ impl ProjectController {
             {
                 result.status = format!("{} · {}", result.status, refresh.status);
                 result.error_code = refresh.error_code;
+                result.discard_submitted_edit = true;
             }
             return Some(result);
         }

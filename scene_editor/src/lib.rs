@@ -21,6 +21,8 @@ pub use static_import::StaticGltfImport;
 
 mod resource_snapshot;
 pub use resource_snapshot::{SceneResourceSnapshot, SceneSnapshotLimits, SceneSnapshotStats};
+mod picking;
+pub use picking::SnapshotPickGeometry;
 
 mod editing;
 pub use editing::{SceneEditRequest, SceneEditTarget, created_scene_entity, prepare_scene_edit};

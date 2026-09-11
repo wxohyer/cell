@@ -1436,6 +1436,7 @@ mod tests {
                 resources: Default::default(),
                 materials: Default::default(),
                 textures: Default::default(),
+                animations: Default::default(),
                 blocks: Default::default(),
                 current_versions: Default::default(),
                 projection,
@@ -1693,6 +1694,7 @@ mod tests {
                 material: None,
                 cast_shadows: true,
                 receive_shadows: true,
+                skin_palette: None,
             });
         }
         let overrides = geometry.overrides(&snapshot, moved).unwrap();
@@ -2116,6 +2118,7 @@ mod tests {
             material: None,
             cast_shadows: true,
             receive_shadows: true,
+            skin_palette: None,
         });
         insert_test_model(
             &mut snapshot,
@@ -2197,6 +2200,7 @@ mod tests {
             material: None,
             cast_shadows: true,
             receive_shadows: true,
+            skin_palette: None,
         });
         let changed = SceneTransform {
             scale: original.scale.map(|v| v * 2.),
@@ -2371,6 +2375,7 @@ mod tests {
                 material: None,
                 cast_shadows: true,
                 receive_shadows: true,
+                skin_palette: None,
             });
         }
         insert_test_model(&mut snapshot, 0, model_trs);

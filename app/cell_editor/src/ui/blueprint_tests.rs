@@ -253,6 +253,70 @@ fn drag_create(app: &mut CellEditor, template: NodeTemplate) -> NodeId {
 }
 
 #[test]
+fn node_release_keeps_its_pose_through_real_host_busy_and_snapshot_delivery() {
+    let (_temporary, mut app, _) = fixture();
+    let node = create_node(&mut app, NodeTemplate::PrintString);
+    let selected = app.project_controller.blueprint_select_node(Some(node));
+    settle(&mut app, Some(selected));
+    let snapshot = app.project_controller.blueprint_snapshot().unwrap();
+    let original = snapshot.document.node(node).unwrap().position;
+    let before = snapshot.document_revision;
+    let geometry = app.blueprint_views.canvas_geometry().unwrap();
+    let start = geometry.origin + (original + Vec2::new(30., 14.)) * geometry.scale;
+    let mut collector = UiInputCollector::default();
+    collector.pointer_moved(start);
+    collector.primary_pressed();
+    input(&mut app, &mut collector);
+    collector.pointer_moved(start + Vec2::new(60., 30.));
+    input(&mut app, &mut collector);
+    collector.primary_released();
+    input(&mut app, &mut collector);
+    let (_, displayed) = app
+        .blueprint_views
+        .submitted_move_for_test()
+        .expect("released node pose");
+    assert_ne!(displayed, original);
+    assert!(app.project_controller.has_pending_operation());
+    assert!(app.project_controller.has_project_write_access());
+    assert!(!app.project_controller.can_modify_project());
+    for _ in 0..4 {
+        app.refresh_scene_ui();
+        assert_eq!(
+            app.blueprint_views.submitted_move_for_test(),
+            Some((node, displayed))
+        );
+        assert_eq!(
+            app.project_controller
+                .blueprint_snapshot()
+                .unwrap()
+                .document
+                .node(node)
+                .unwrap()
+                .position,
+            original
+        );
+    }
+    settle(&mut app, None);
+    let snapshot = app.project_controller.blueprint_snapshot().unwrap();
+    assert_eq!(snapshot.document.node(node).unwrap().position, displayed);
+    assert_eq!(snapshot.document_revision, before + 1);
+    assert!(app.blueprint_views.submitted_move_for_test().is_none());
+    app.handle_blueprint_command("blueprint-undo");
+    settle(&mut app, None);
+    assert_eq!(
+        app.project_controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .node(node)
+            .unwrap()
+            .position,
+        original
+    );
+    assert!(app.blueprint_views.submitted_move_for_test().is_none());
+}
+
+#[test]
 fn palette_drag_toolbar_history_run_and_save_reopen_use_the_same_author_graph() {
     let (temporary, mut editor, asset) = fixture();
     assert!(nodes(&editor).is_empty());
@@ -272,6 +336,11 @@ fn palette_drag_toolbar_history_run_and_save_reopen_use_the_same_author_graph() 
     click(&mut editor, "执行");
     assert!(!editor.blueprint_run.is_running());
     assert_eq!(message_texts(&editor), ["Saved author output"]);
+    click(&mut editor, "执行");
+    assert_eq!(
+        message_texts(&editor),
+        ["Saved author output", "Saved author output"]
+    );
     editor.handle_blueprint_command("blueprint-save");
     settle(&mut editor, None);
     assert!(
@@ -360,7 +429,7 @@ fn real_run_stop_and_author_or_document_change_cancel_delayed_output() {
     open(&mut editor, other);
     assert!(
         message_texts(&editor).is_empty(),
-        "completed output must not leak across documents"
+        "message widget is destroyed by its EUI overlay lifecycle"
     );
 }
 
@@ -515,4 +584,104 @@ fn semantic_trackpad_pan_and_pinch_do_not_double_zoom_or_edit_the_graph() {
     assert!((zoomed.screen_to_document(point).unwrap() - anchored).length() < 0.01);
     assert_eq!(zoomed.context, before.context);
     assert!(nodes(&app).is_empty());
+}
+
+#[test]
+fn cutting_a_wire_uses_project_history_and_preserves_other_branch() {
+    let (_temporary, mut app, _) = fixture();
+    let source = create_node(&mut app, NodeTemplate::String);
+    let first = create_node(&mut app, NodeTemplate::PrintString);
+    let second = create_node(&mut app, NodeTemplate::PrintString);
+    for (node, position) in [
+        (source, Vec2::new(50., 120.)),
+        (first, Vec2::new(500., 40.)),
+        (second, Vec2::new(500., 380.)),
+    ] {
+        edit(&mut app, BlueprintEditKind::Move { node, position });
+    }
+    for node in [first, second] {
+        let d = &app
+            .project_controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document;
+        let action = BlueprintEditKind::Connect {
+            from_node: source,
+            from_pin: d.node(source).unwrap().pin_id(0).unwrap(),
+            to_node: node,
+            to_pin: d.node(node).unwrap().pin_id(1).unwrap(),
+        };
+        edit(&mut app, action);
+    }
+    app.blueprint_views
+        .fit_canvas(app.declarative.runtime_mut().scene_mut());
+    settle(&mut app, None);
+    let g = app.blueprint_views.canvas_geometry().unwrap();
+    let before = app
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document_revision;
+    let d = app
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document
+        .clone();
+    let pos = |node, pin| {
+        let n = d.node(node).unwrap();
+        crate::blueprint_paint::BlueprintPaint::pin_screen_position(
+            n, n.position, pin, g.origin, g.scale,
+        )
+        .unwrap()
+    };
+    let points = crate::blueprint_paint::BlueprintPaint::wire_points(pos(source, 0), pos(first, 1));
+    let point = points[points.len() / 2];
+    // Exercise the real configured modifier path, including cursor without pointer motion.
+    let mut manager = input::InputManager::new();
+    manager.apply_config(CellEditor::input_config()).unwrap();
+    manager.handle_input_event(input::InputEvent::keyboard(
+        winit::keyboard::KeyCode::ControlLeft,
+        winit::event::ElementState::Pressed,
+    ));
+    app.process_input(&manager.next_frame(), SIZE);
+    let mut collector = UiInputCollector::default();
+    collector.pointer_moved(point);
+    let frame = app.update(&collector.next_frame_with_delta(None, 0.), SIZE);
+    assert_eq!(frame.cursor_icon, Some(eui::CursorIcon::Hidden));
+    app.process_frame(frame, SIZE);
+    collector.primary_pressed();
+    input(&mut app, &mut collector);
+    assert_eq!(
+        app.project_controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document_revision,
+        before
+    );
+    collector.primary_released();
+    input(&mut app, &mut collector);
+    settle(&mut app, None);
+    let snapshot = app.project_controller.blueprint_snapshot().unwrap();
+    assert_eq!(snapshot.document_revision, before + 1);
+    assert_eq!(snapshot.document.connections.len(), 1);
+    assert_eq!(snapshot.document.connections[0].to_node, second);
+    app.handle_blueprint_command("blueprint-undo");
+    settle(&mut app, None);
+    assert_eq!(
+        app.project_controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .connections
+            .len(),
+        2
+    );
+    manager.handle_input_event(input::InputEvent::keyboard(
+        winit::keyboard::KeyCode::ControlLeft,
+        winit::event::ElementState::Released,
+    ));
+    app.process_input(&manager.next_frame(), SIZE);
+    let frame = app.update(&collector.next_frame_with_delta(None, 0.), SIZE);
+    assert_eq!(frame.cursor_icon, Some(eui::CursorIcon::Default));
 }

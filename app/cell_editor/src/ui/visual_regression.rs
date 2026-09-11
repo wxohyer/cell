@@ -161,8 +161,29 @@ async fn capture(
     scene_description: &str,
     require_grid: bool,
 ) {
+    capture_with_input(
+        app,
+        ctx,
+        adapter_info,
+        prefix,
+        scene_description,
+        require_grid,
+        &Default::default(),
+    )
+    .await;
+}
+
+async fn capture_with_input(
+    app: &mut CellEditor,
+    ctx: &render::RenderContext<'_>,
+    adapter_info: &wgpu::AdapterInfo,
+    prefix: &str,
+    scene_description: &str,
+    require_grid: bool,
+    input: &eui::UiInputFrame,
+) {
     let validation = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
-    let frame = app.update(&Default::default(), SIZE);
+    let frame = app.update(input, SIZE);
     let output = app.process_frame(frame, SIZE);
     let mut gpu = render::UiMeshRenderer::new_with_format(ctx, FORMAT);
     gpu.update_viewport(ctx, WIDTH, HEIGHT);
@@ -558,5 +579,184 @@ fn capture_full_cell_editor_blueprint_gpu() {
             "UI editor must display its authorized document"
         );
         capture(&mut app, &ctx, &adapter_info, "/tmp/cell-editor-visual-adjust-ui", "Full CellEditor, real ProjectSession UI document: basic widgets above layouts in Collapse card palette; floating UI toolbar and full-size canvas.", false).await;
+    });
+}
+
+#[test]
+#[ignore = "renders actual Blueprint drag frames through Metal to /tmp"]
+fn capture_blueprint_fusion_drag_gpu() {
+    pollster::block_on(async {
+        let (_temporary, mut app) = fixture();
+        let print = app
+            .project_controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .nodes
+            .iter()
+            .find(|n| n.template == NodeTemplate::PrintString)
+            .unwrap()
+            .id;
+        let pin = app
+            .project_controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .node(print)
+            .unwrap()
+            .pin_id(1)
+            .unwrap();
+        edit(&mut app, BlueprintEditKind::Disconnect { node: print, pin });
+        let source = create_node(&mut app, NodeTemplate::String, Vec2::new(400., 550.));
+        app.blueprint_views
+            .fit_canvas(app.declarative.runtime_mut().scene_mut());
+        settle(&mut app, None);
+        let instance = Arc::new(wgpu::Instance::new(
+            wgpu::InstanceDescriptor::new_without_display_handle(),
+        ));
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions::default())
+            .await
+            .expect("visual capture requires an actual GPU adapter");
+        let adapter_info = adapter.get_info();
+        eprintln!("CellEditor visual capture GPU: {adapter_info:?}");
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                required_limits: wgpu::Limits::downlevel_defaults()
+                    .using_resolution(adapter.limits()),
+                ..Default::default()
+            })
+            .await
+            .expect("visual capture requires a GPU device");
+        // No native surface is created. The format configuration supplies the same attachment
+        // contract used by UiGridRenderer while all passes target offscreen textures.
+        let ctx = render::RenderContext::new(
+            instance,
+            Arc::new(device),
+            Arc::new(queue),
+            None,
+            Some(wgpu::SurfaceConfiguration {
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                format: FORMAT,
+                width: WIDTH,
+                height: HEIGHT,
+                present_mode: wgpu::PresentMode::Fifo,
+                desired_maximum_frame_latency: 2,
+                alpha_mode: wgpu::CompositeAlphaMode::Opaque,
+                view_formats: vec![],
+            }),
+        );
+
+        let g = app.blueprint_views.canvas_geometry().unwrap();
+        let graph = app
+            .project_controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .clone();
+        let source_node = graph.node(source).unwrap();
+        let print_node = graph.node(print).unwrap();
+        let start = crate::blueprint_paint::BlueprintPaint::pin_screen_position(
+            source_node,
+            source_node.position,
+            0,
+            g.origin,
+            g.scale,
+        )
+        .unwrap();
+        let end = crate::blueprint_paint::BlueprintPaint::pin_screen_position(
+            print_node,
+            print_node.position,
+            1,
+            g.origin,
+            g.scale,
+        )
+        .unwrap();
+        let mut collector = input::UiInputCollector::default();
+        collector.pointer_moved(start);
+        collector.primary_pressed();
+        let frame = app.update(&collector.next_frame_with_delta(None, 0.), SIZE);
+        app.process_frame(frame, SIZE);
+        for distance in [40., 22., 12.] {
+            collector.pointer_moved(end - Vec2::new(distance, 0.));
+            let frame = app.update(&collector.next_frame_with_delta(None, 0.), SIZE);
+            app.process_frame(frame, SIZE);
+            assert_eq!(
+                app.project_controller
+                    .blueprint_snapshot()
+                    .unwrap()
+                    .document
+                    .connections
+                    .len(),
+                graph.connections.len()
+            );
+            let prefix = format!("/tmp/cell-fusion-drag-{distance:.0}");
+            capture_with_input(
+                &mut app,
+                &ctx,
+                &adapter_info,
+                &prefix,
+                "Held wire follows cursor; distance driven target growth and SDF neck",
+                true,
+                &collector.next_frame_with_delta(None, 0.),
+            )
+            .await;
+        }
+        collector.primary_released();
+        let frame = app.update(&collector.next_frame_with_delta(None, 0.), SIZE);
+        app.process_frame(frame, SIZE);
+        settle(&mut app, None);
+        assert_eq!(
+            app.project_controller
+                .blueprint_snapshot()
+                .unwrap()
+                .document
+                .connections
+                .len(),
+            graph.connections.len() + 1
+        );
+        capture(
+            &mut app,
+            &ctx,
+            &adapter_info,
+            "/tmp/cell-fusion-released",
+            "Connection published only after release",
+            true,
+        )
+        .await;
+        for (delta, name) in [(0.11, "merging"), (0.11, "merged"), (0.15, "settled")] {
+            let frame = app.update(&collector.next_frame_with_delta(None, delta), SIZE);
+            app.process_frame(frame, SIZE);
+            assert_eq!(
+                app.project_controller
+                    .blueprint_snapshot()
+                    .unwrap()
+                    .document
+                    .connections
+                    .len(),
+                graph.connections.len() + 1
+            );
+            capture(&mut app, &ctx, &adapter_info, &format!("/tmp/cell-fusion-{name}"),
+                "Release feedback merges to original Pin size then fades, without another transaction", true).await;
+        }
+        let mut manager = input::InputManager::new();
+        manager.apply_config(CellEditor::input_config()).unwrap();
+        manager.handle_input_event(input::InputEvent::keyboard(
+            winit::keyboard::KeyCode::AltLeft,
+            winit::event::ElementState::Pressed,
+        ));
+        app.process_input(&manager.next_frame(), SIZE);
+        let points = crate::blueprint_paint::BlueprintPaint::wire_points(start, end);
+        collector.pointer_moved(points[points.len() / 2]);
+        capture_with_input(
+            &mut app,
+            &ctx,
+            &adapter_info,
+            "/tmp/cell-fusion-disconnect-cursor",
+            "Option held: retained disconnect cursor over the existing curve",
+            true,
+            &collector.next_frame_with_delta(None, 0.),
+        )
+        .await;
     });
 }

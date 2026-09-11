@@ -1947,6 +1947,10 @@ impl EuiApplication for CellEditor {
         CellEditorCommandRegistry::new().input_config()
     }
 
+    fn input_config_source() -> Option<&'static str> {
+        Some(CellEditorCommandRegistry::input_config_source())
+    }
+
     fn process_input(&mut self, input: &InputFrame, _size: Vec2) {
         self.process_ui_navigation(input);
         self.process_blueprint_navigation(input);

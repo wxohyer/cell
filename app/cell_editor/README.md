@@ -5,6 +5,10 @@
 一个 EditorRegistry。现有 `ProjectExplorer` 是 Project Browser 迁移时复用的 v1 树组件，不能作为
 第二份项目视图或状态所有者。
 
+编辑器输入映射由 [`input/cell_editor.input.ron`](input/cell_editor.input.ron) 定义。桌面与 Web
+Host 在首帧前统一校验并加载该 RON；编辑器逻辑只读取 `InputFrame` 中的 Action，不在业务代码中
+重新声明平台键鼠映射。
+
 业务控制器只持有 `ProjectSessionHandle` 并调用 `ProjectSessionPort`；它不按
 `DesktopProjectSession` / `WebProjectSession` 分支读取 Snapshot、Catalog、History 或执行命令。
 

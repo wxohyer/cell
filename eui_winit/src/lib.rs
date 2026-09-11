@@ -276,6 +276,12 @@ pub trait EuiApplication: 'static {
         InputConfig::default()
     }
 
+    /// Optional bundled RON source for applications whose bindings are owned by a file.
+    /// The host validates and applies this source through `InputManager` before the first frame.
+    fn input_config_source() -> Option<&'static str> {
+        None
+    }
+
     fn process_input(&mut self, _input: &InputFrame, _size: Vec2) {}
 
     /// Encodes application-owned GPU images before the UI pass. Called only
@@ -938,6 +944,10 @@ impl<U: MultiWindowEuiApplication> EuiApplication for WebMultiWindowApplication<
         U::input_config()
     }
 
+    fn input_config_source() -> Option<&'static str> {
+        U::input_config_source()
+    }
+
     fn process_input(&mut self, input: &InputFrame, size: Vec2) {
         self.app.process_input(input, size);
     }
@@ -1512,7 +1522,11 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         renderer.update_image_atlas(&bootstrap.context, &app.runtime().image_atlas());
 
         let mut input = InputManager::new();
-        if let Err(error) = input.apply_config(U::input_config()) {
+        let config = U::input_config_source()
+            .map(InputConfig::from_ron_str)
+            .transpose()
+            .map(|config| config.unwrap_or_else(U::input_config));
+        if let Err(error) = config.and_then(|config| input.apply_config(config)) {
             return Err((error.into(), app));
         }
         input.set_pointer_scale_factor(scale);

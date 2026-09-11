@@ -784,9 +784,10 @@ fn item_kind_icon(kind: &ProjectExplorerItemKind) -> IconRef {
         ProjectExplorerItemKind::Folder => "cell/navigation/folder",
         ProjectExplorerItemKind::Blueprint => "cell/resources/blueprint-scene",
         ProjectExplorerItemKind::UiDocument => "cell/resources/ui-scene",
-        ProjectExplorerItemKind::Scene
-        | ProjectExplorerItemKind::Prefab
-        | ProjectExplorerItemKind::Model => "cell/resources/scene-3d",
+        ProjectExplorerItemKind::Scene | ProjectExplorerItemKind::Model => {
+            "cell/resources/scene-3d"
+        }
+        ProjectExplorerItemKind::Prefab => "cell/resources/prefab",
         ProjectExplorerItemKind::Material => "cell/editor/details",
         ProjectExplorerItemKind::Audio | ProjectExplorerItemKind::Animation => "cell/actions/play",
         ProjectExplorerItemKind::Code

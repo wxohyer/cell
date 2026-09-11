@@ -52,6 +52,18 @@ fn every_browser_type_and_toolbar_icon_resolves_in_the_builtin_manifest() {
 }
 
 #[test]
+fn prefab_and_model_keep_distinct_resource_icons() {
+    assert_eq!(
+        item_kind_icon(&ProjectExplorerItemKind::Prefab).as_str(),
+        "cell/resources/prefab"
+    );
+    assert_eq!(
+        item_kind_icon(&ProjectExplorerItemKind::Model).as_str(),
+        "cell/resources/scene-3d"
+    );
+}
+
+#[test]
 fn source_tree_uses_folder_states_and_distinct_scene_resources() {
     let mut model = model();
     for (key, kind) in [

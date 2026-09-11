@@ -1316,7 +1316,7 @@ impl Widget for View {
                 ctx.stop_propagation();
                 return;
             }
-            if matches!(&event.kind, UiEventKind::Key(_)) {
+            if editor_input::is_key_event(event) {
                 if key_action(&self.state.borrow(), event, BlueprintKeyAction::Confirm) {
                     self.commit_field();
                     ctx.request_layout();
@@ -1348,7 +1348,7 @@ impl Widget for View {
         let Some(document) = document else {
             return;
         };
-        if matches!(&event.kind, UiEventKind::Key(_)) {
+        if editor_input::is_key_event(event) {
             if key_action(&self.state.borrow(), event, BlueprintKeyAction::Cancel) {
                 self.gesture = None;
                 self.drag = None;

@@ -5,7 +5,7 @@ use db::{AssetId, ProjectId};
 use eui::widgets::ScrollView;
 use eui::{
     ContextMenu, DeclarativeError, EventContext, MenuItem, MenuItemId, Renderer, TreeNode,
-    TreeView, UiAction, UiActionKind, UiActionValue, UiEvent, UiEventKind, UiEventPhase, Widget,
+    TreeView, UiAction, UiActionKind, UiActionValue, UiEvent, UiEventPhase, Widget,
     WidgetDescriptor, WidgetFactoryRegistry, WidgetId,
 };
 use math::{Color32, Rect, Vec2};
@@ -420,7 +420,7 @@ impl Hierarchy {
         {
             return matches!(
                 event.kind,
-                UiEventKind::Key(eui::UiKeyEvent {
+                eui::UiEventKind::Key(eui::UiKeyEvent {
                     key: eui::UiKey::Escape,
                     ..
                 })
@@ -765,7 +765,7 @@ impl Widget for Hierarchy {
         }
         if let Some(pointer) = editor_input::pointer(event) {
             self.pointer(ctx, pointer);
-        } else if matches!(event.kind, UiEventKind::Key(_)) && self.cancel_requested(event) {
+        } else if editor_input::is_key_event(event) && self.cancel_requested(event) {
             self.cancel();
             ctx.release_pointer();
         } else if editor_input::is_focus_out(event) && self.drag.as_ref().is_some_and(|d| d.active)

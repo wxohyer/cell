@@ -2058,6 +2058,9 @@ impl EuiApplication for CellEditor {
 
     fn needs_continuous_redraw(&self) -> bool {
         self.blueprint_run.is_running()
+            || self.author_views.pan_inertia_active()
+            || self.blueprint_views.pan_inertia_active()
+            || self.editor_documents.scene_camera_inertia_active()
             || self.project_controller.needs_background_poll()
             || self.pending_preview_status.is_some()
             || self.scene_gltf_picker.is_pending()
@@ -2118,6 +2121,12 @@ impl EuiApplication for CellEditor {
     }
 
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
+        let delta_seconds = input.delta_seconds();
+        self.author_views.tick_pan_inertia(delta_seconds);
+        self.blueprint_views
+            .tick_pan_inertia(self.declarative.runtime_mut().scene_mut(), delta_seconds);
+        self.editor_documents
+            .tick_scene_camera_inertia(&self.declarative, delta_seconds);
         let scene_input = crate::editor_input::scene_frame_input(input);
         self.editor_documents.begin_scene_input();
         if scene_input.primary_pressed && self.editor_area_visible() {

@@ -1,7 +1,7 @@
 //! Transient editor camera controls. They never edit a Scene author document.
 use super::{StaticCamera, StaticRenderError};
 use cell_3d::projection::WorldBounds;
-use math::{Vec2, Vec4, core::Mat4};
+use math::{PanInertia, Vec2, Vec4, core::Mat4};
 
 const MIN_DISTANCE: f64 = 1e-4;
 const MAX_DISTANCE: f64 = 1e9;
@@ -73,6 +73,7 @@ pub struct OrbitCamera {
     distance: f64,
     scene_radius: f64,
     scene_center: [f64; 3],
+    pan_inertia: PanInertia,
     projection: CameraProjection,
     standard: Option<StandardView>,
 }
@@ -85,6 +86,7 @@ impl Default for OrbitCamera {
             distance: 5.,
             scene_radius: 1.,
             scene_center: [0.; 3],
+            pan_inertia: PanInertia::default(),
             projection: CameraProjection::Perspective,
             standard: None,
         }
@@ -105,12 +107,14 @@ impl OrbitCamera {
         self.standard
     }
     pub fn set_standard_view(&mut self, view: StandardView) {
+        self.pan_inertia.cancel();
         (self.yaw, self.pitch) = view.angles();
         self.standard = Some(view);
         self.projection = CameraProjection::Orthographic;
     }
     /// Preserve focus and the visible height at the focus plane across projection changes.
     pub fn toggle_projection(&mut self) {
+        self.pan_inertia.cancel();
         self.projection = match self.projection {
             CameraProjection::Perspective => CameraProjection::Orthographic,
             CameraProjection::Orthographic => CameraProjection::Perspective,
@@ -153,6 +157,7 @@ impl OrbitCamera {
             self.distance = 5.;
             self.scene_radius = 1.;
             self.scene_center = [0.; 3];
+            self.pan_inertia.cancel();
             return Ok(());
         };
         if !(0..3).all(|i| {
@@ -177,10 +182,12 @@ impl OrbitCamera {
         self.distance = distance.max(MIN_DISTANCE);
         self.scene_radius = radius;
         self.scene_center = focus;
+        self.pan_inertia.cancel();
         Ok(())
     }
     pub fn rotate(&mut self, delta: Vec2) -> Result<(), StaticRenderError> {
         finite_delta(delta)?;
+        self.pan_inertia.cancel();
         if delta == Vec2::ZERO {
             return Ok(());
         }
@@ -197,11 +204,47 @@ impl OrbitCamera {
         if !logical_delta.is_finite() {
             return Err(StaticRenderError::NonFinite);
         }
+        self.pan_inertia.cancel();
         let factor = (-f64::from(logical_delta).clamp(-1000., 1000.) * 0.002).exp();
         self.distance = (self.distance * factor).clamp(MIN_DISTANCE, MAX_DISTANCE);
         Ok(())
     }
     pub fn pan(&mut self, delta: Vec2, viewport: Vec2) -> Result<(), StaticRenderError> {
+        self.apply_pan(delta, viewport)?;
+        self.pan_inertia.cancel();
+        Ok(())
+    }
+
+    /// Applies a pan and seeds a short release tail for trackpad/mouse direct manipulation.
+    pub fn pan_inertial(
+        &mut self,
+        delta: Vec2,
+        viewport: Vec2,
+        dt_seconds: f32,
+    ) -> Result<(), StaticRenderError> {
+        self.apply_pan(delta, viewport)?;
+        self.pan_inertia.push(delta, dt_seconds);
+        Ok(())
+    }
+
+    /// Advances the release tail in screen pixels. Returns whether another frame is active.
+    pub fn tick_pan_inertia(
+        &mut self,
+        viewport: Vec2,
+        dt_seconds: f32,
+    ) -> Result<bool, StaticRenderError> {
+        let delta = self.pan_inertia.advance(dt_seconds);
+        if delta != Vec2::ZERO {
+            self.apply_pan(delta, viewport)?;
+        }
+        Ok(self.pan_inertia.is_active())
+    }
+
+    pub fn pan_inertia_active(&self) -> bool {
+        self.pan_inertia.is_active()
+    }
+
+    fn apply_pan(&mut self, delta: Vec2, viewport: Vec2) -> Result<(), StaticRenderError> {
         finite_delta(delta)?;
         aspect(viewport)?;
         let CameraBasis { right, up, .. } = self.basis();
@@ -481,6 +524,24 @@ mod tests {
                 .is_err()
         );
         assert_eq!(orbit, before);
+    }
+
+    #[test]
+    fn inertial_pan_continues_after_release_and_decays_to_rest() {
+        let size = Vec2::new(800., 600.);
+        let mut orbit = OrbitCamera::default();
+        let before = orbit.focus();
+        orbit
+            .pan_inertial(Vec2::new(30., -12.), size, 1. / 60.)
+            .unwrap();
+        let direct = orbit.focus();
+        assert!(orbit.tick_pan_inertia(size, 1. / 60.).unwrap());
+        assert_ne!(orbit.focus(), direct);
+        assert_ne!(orbit.focus(), before);
+        for _ in 0..120 {
+            orbit.tick_pan_inertia(size, 1. / 60.).unwrap();
+        }
+        assert!(!orbit.pan_inertia_active());
     }
     #[test]
     fn pan_then_rotate_keeps_original_scene_inside_far_plane() {

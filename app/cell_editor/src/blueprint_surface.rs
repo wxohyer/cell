@@ -27,6 +27,7 @@ struct State {
     view_ids: Vec<WidgetId>,
     grid: BlueprintGrid,
     suppress_wheel: bool,
+    pan_inertia_active: bool,
     input_actions: BlueprintInputActions,
     pending_move: Option<PendingMove>,
 }
@@ -273,6 +274,32 @@ impl BlueprintViews {
     pub fn begin_navigation_frame(&self) {
         self.state.borrow_mut().suppress_wheel = false;
     }
+
+    pub fn tick_pan_inertia(&self, scene: &mut eui::UiScene, delta_seconds: f32) {
+        let ids = self.state.borrow().view_ids.clone();
+        let mut active = false;
+        for id in ids {
+            scene.with_widget_mut_preserving_structure(id, |widget| {
+                let Some(view) = widget.as_any_mut().downcast_mut::<View>() else {
+                    return;
+                };
+                if !matches!(view.kind, Kind::Canvas) {
+                    return;
+                }
+                let delta = view.pan_inertia.advance(delta_seconds);
+                if delta != Vec2::ZERO {
+                    view.pan += delta;
+                    view.dirty = true;
+                }
+                active |= view.pan_inertia.is_active();
+            });
+        }
+        self.state.borrow_mut().pan_inertia_active = active;
+    }
+
+    pub fn pan_inertia_active(&self) -> bool {
+        self.state.borrow().pan_inertia_active
+    }
     pub fn set_input_actions(&self, actions: BlueprintInputActions) {
         let mut state = self.state.borrow_mut();
         if state.input_actions != actions {
@@ -315,7 +342,7 @@ impl BlueprintViews {
         if !visible(scene.root(), geometry.widget) {
             return false;
         }
-        scene
+        let moved = scene
             .with_widget_mut_preserving_structure(geometry.widget, |widget| {
                 let Some(view) = widget.as_any_mut().downcast_mut::<View>() else {
                     return false;
@@ -331,13 +358,20 @@ impl BlueprintViews {
                 view.drag = None;
                 view.zoom_by(point, zoom_factor, &document);
                 view.pan += pan;
+                if pan != Vec2::ZERO {
+                    view.pan_inertia.push(pan, 1. / 60.);
+                }
                 view.dirty = true;
                 if suppress_wheel {
                     view.state.borrow_mut().suppress_wheel = true;
                 }
                 true
             })
-            .unwrap_or(false)
+            .unwrap_or(false);
+        if moved && pan != Vec2::ZERO {
+            self.state.borrow_mut().pan_inertia_active = true;
+        }
+        moved
     }
     pub fn invalidate_changed_views(&self, scene: &mut eui::UiScene) {
         let ids = self.state.borrow().view_ids.clone();
@@ -365,6 +399,7 @@ impl BlueprintViews {
                         view.fitted.set(None);
                         view.gesture = None;
                         view.drag = None;
+                        view.pan_inertia.cancel();
                         view.dirty = true;
                         view.state.borrow_mut().geometry = None;
                     }
@@ -725,6 +760,7 @@ struct View {
     dirty: bool,
     scroll: f32,
     pan: Vec2,
+    pan_inertia: math::PanInertia,
     zoom: f32,
     fitted: std::cell::Cell<Option<(Vec2, f32, Vec2)>>,
     drag: Option<Vec2>,
@@ -753,6 +789,7 @@ impl View {
             dirty: true,
             scroll: 0.,
             pan: Vec2::ZERO,
+            pan_inertia: math::PanInertia::default(),
             zoom: 1.,
             fitted: std::cell::Cell::new(None),
             drag: None,
@@ -1015,6 +1052,7 @@ impl View {
         self.zoom_by(point, (delta * 0.002).exp(), d);
     }
     fn zoom_by(&mut self, point: Vec2, factor: f32, d: &BlueprintEditor) {
+        self.pan_inertia.cancel();
         let (old_origin, old_scale) = self.transform(d);
         self.zoom = (self.zoom * factor).clamp(0.1, 8.);
         let (new_origin, new_scale) = self.transform(d);
@@ -2410,6 +2448,18 @@ mod tests {
         });
         assert!(!views.navigate_canvas(&mut scene, point, pan, 1.2, true));
         assert!(!views.navigate_canvas(&mut scene, point, pan, f32::NAN, true));
+    }
+
+    #[test]
+    fn semantic_pan_keeps_gliding_after_navigation_input_stops() {
+        let (views, mut scene, _, _, _) = editable_fixture(Kind::Canvas);
+        let point = Vec2::new(200., 200.);
+        let pan = Vec2::new(18., -24.);
+        assert!(views.navigate_canvas(&mut scene, point, pan, 1., true));
+        let direct = scene.root().as_any().downcast_ref::<View>().unwrap().pan;
+        views.tick_pan_inertia(&mut scene, 1. / 60.);
+        let after_release = scene.root().as_any().downcast_ref::<View>().unwrap().pan;
+        assert!(after_release.x > direct.x && after_release.y < direct.y);
     }
     #[test]
     fn execution_pin_paint_and_hit_use_separate_directional_rows_at_every_zoom() {

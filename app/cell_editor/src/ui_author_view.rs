@@ -162,6 +162,7 @@ struct State {
     registry: WidgetFactoryRegistry,
     viewport: Vec2,
     pan: Vec2,
+    pan_inertia: math::PanInertia,
     zoom: f32,
     error: Option<String>,
     host_error: Option<String>,
@@ -222,6 +223,7 @@ impl UiAuthorViews {
                 registry,
                 viewport: Vec2::new(800., 600.),
                 pan: Vec2::new(24., 24.),
+                pan_inertia: math::PanInertia::default(),
                 zoom: 1.,
                 error: None,
                 host_error: None,
@@ -291,8 +293,29 @@ impl UiAuthorViews {
         let document_point = (local - s.pan) / old_zoom;
         s.zoom = new_zoom;
         s.pan = local - document_point * new_zoom;
+        s.pan_inertia.cancel();
         s.epoch = s.epoch.wrapping_add(1);
         true
+    }
+
+    /// Advances release motion for the design canvas. Returns whether another frame is needed.
+    pub fn tick_pan_inertia(&self, delta_seconds: f32) -> bool {
+        let mut s = self.state.borrow_mut();
+        if s.mode != UiAuthorMode::Design {
+            s.pan_inertia.cancel();
+            return false;
+        }
+        let delta = s.pan_inertia.advance(delta_seconds);
+        if delta == Vec2::ZERO {
+            return s.pan_inertia.is_active();
+        }
+        s.pan += delta;
+        s.epoch = s.epoch.wrapping_add(1);
+        true
+    }
+
+    pub fn pan_inertia_active(&self) -> bool {
+        self.state.borrow().pan_inertia.is_active()
     }
 
     pub fn rebind_sidebars(&self, scene: &mut eui::UiScene, ids: &[WidgetId]) {
@@ -376,6 +399,7 @@ impl UiAuthorViews {
         }
         s.epoch = s.epoch.wrapping_add(1);
         s.preview = None;
+        s.pan_inertia.cancel();
         s.preview_focused = false;
         s.preview_pointer = None;
         s.preview_modifiers = input::UiModifiers::default();
@@ -769,6 +793,7 @@ impl AuthorView {
         match index {
             0 => {
                 s.mode = UiAuthorMode::Design;
+                s.pan_inertia.cancel();
                 Self::clear_preview_interaction(s);
                 if let Some(preview) = &mut s.preview {
                     preview.reset_clipboard_session();
@@ -776,6 +801,7 @@ impl AuthorView {
             }
             1 => {
                 s.mode = UiAuthorMode::Preview;
+                s.pan_inertia.cancel();
                 Self::clear_preview_interaction(s);
             }
             2 => {
@@ -786,8 +812,14 @@ impl AuthorView {
                     }
                 }
             }
-            3 => s.zoom = (s.zoom / 1.25).max(0.25),
-            4 => s.zoom = (s.zoom * 1.25).min(4.),
+            3 => {
+                s.pan_inertia.cancel();
+                s.zoom = (s.zoom / 1.25).max(0.25);
+            }
+            4 => {
+                s.pan_inertia.cancel();
+                s.zoom = (s.zoom * 1.25).min(4.);
+            }
             5 => cycle_viewport(s),
             _ => {}
         }
@@ -3118,6 +3150,7 @@ impl AuthorView {
                     // The editor canvas is direct-manipulation content: the view follows
                     // the gesture, while normalized wheel deltas describe scroll motion.
                     s.pan -= wheel.delta;
+                    s.pan_inertia.push(-wheel.delta, 1. / 60.);
                     self.drag = None;
                     self.clear_transient();
                 }
@@ -4135,6 +4168,27 @@ mod tests {
             },
         );
         assert_eq!(views.state.borrow().pan, Vec2::new(42.0, 12.0));
+    }
+
+    #[test]
+    fn canvas_pan_keeps_gliding_after_trackpad_release() {
+        let (views, mut scene, _) = canvas_fixture();
+        let size = Vec2::new(600., 400.);
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(eui::PointerState {
+                    position: Vec2::new(300., 200.),
+                    ..Default::default()
+                }),
+                scroll_delta: Vec2::new(-18.0, 12.0),
+                ..Default::default()
+            },
+        );
+        let direct = views.state.borrow().pan;
+        assert!(views.tick_pan_inertia(1. / 60.));
+        let after_release = views.state.borrow().pan;
+        assert!(after_release.x > direct.x && after_release.y < direct.y);
     }
     #[test]
     fn canvas_pinch_zoom_keeps_pointer_anchored() {

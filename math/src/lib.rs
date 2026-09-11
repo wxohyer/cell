@@ -17,7 +17,7 @@ pub use color::{
     hsv_from_rgb, linear_f32_from_gamma_u8, linear_f32_from_linear_u8, linear_from_gamma,
     linear_u8_from_linear_f32, rgb_from_hsv,
 };
-pub use core::{Box2d, Box3d, Point2, Point3, Vec2, Vec3, Vec4};
+pub use core::{Box2d, Box3d, PanInertia, Point2, Point3, Vec2, Vec3, Vec4};
 pub use geometry::{Line2, Line3, Loop, Polygon2d, Polygon3d};
 pub use path::{Path, PathBuilder, PathCommand};
 pub use shape2d::{Circle, CornerRadii, Ellipse, Rect, RoundedRect};

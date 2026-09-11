@@ -61,6 +61,7 @@ pub struct EditorDocuments {
     project: Option<ProjectId>,
     active: Option<String>,
     records: BTreeMap<String, Record>,
+    scene_camera_inertia_active: bool,
 }
 impl EditorDocuments {
     pub fn new(tabs: WidgetId) -> Self {
@@ -69,6 +70,7 @@ impl EditorDocuments {
             project: None,
             active: None,
             records: BTreeMap::new(),
+            scene_camera_inertia_active: false,
         }
     }
 
@@ -94,6 +96,7 @@ impl EditorDocuments {
                 });
             self.records.clear();
             self.active = None;
+            self.scene_camera_inertia_active = false;
             self.project = project;
         }
         let (Some(project), Ok(catalog)) = (project, controller.document_catalog()) else {
@@ -627,6 +630,32 @@ impl EditorDocuments {
             }
         }
     }
+
+    pub fn tick_scene_camera_inertia(&mut self, ui: &DeclarativeUi, delta_seconds: f32) {
+        let mut active = false;
+        for record in self.records.values_mut() {
+            let Surface::Scene { preview, ids, .. } = &mut record.surface else {
+                continue;
+            };
+            let size = ui
+                .runtime()
+                .scene()
+                .with_widget(ids.viewport, |w| w.bounds().size())
+                .unwrap_or(Vec2::splat(1.));
+            if preview
+                .orbit
+                .tick_pan_inertia(size, delta_seconds)
+                .unwrap_or(false)
+            {
+                active = true;
+            }
+        }
+        self.scene_camera_inertia_active = active;
+    }
+
+    pub fn scene_camera_inertia_active(&self) -> bool {
+        self.scene_camera_inertia_active
+    }
     pub fn cancel_scene_gestures(&mut self) {
         for record in self.records.values_mut() {
             if let Surface::Scene { preview, .. } = &mut record.surface {
@@ -860,10 +889,15 @@ impl EditorDocuments {
                         .unwrap_or(Vec2::splat(1.));
                     let result = match action.intent() {
                         ViewportIntent::Orbit(delta) => preview.orbit.rotate(delta),
-                        ViewportIntent::Pan(delta) => preview.orbit.pan(delta, size),
+                        ViewportIntent::Pan(delta) => {
+                            preview.orbit.pan_inertial(delta, size, 1. / 60.)
+                        }
                         ViewportIntent::Zoom(delta) => preview.orbit.zoom(delta.y),
                         _ => Ok(()),
                     };
+                    if matches!(action.intent(), ViewportIntent::Pan(_)) {
+                        self.scene_camera_inertia_active = preview.orbit.pan_inertia_active();
+                    }
                     sync_navigation(ui, ids.navigation, &preview.orbit);
                     return Some(
                         result

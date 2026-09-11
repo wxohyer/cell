@@ -40,6 +40,14 @@
 - `History`
 - `Project` / `Document` / `Canvas`
 
+## 工作区创建与刷盘
+
+`ProjectWorkspace::stage` / `publish` 保留 staging 与不覆盖发布边界。刷盘已存在的
+`project.json` 时使用可写、无创建/无截断的句柄；Windows 不允许用只读句柄完成该刷盘。
+Unix 的目录刷盘仍单独处理，本修复不声明 Windows 目录刷盘具有相同持久性保证。
+回归 `staged_workspace_sync_preserves_manifest_and_publishes` 检查刷盘前后字节保持、
+目标未提前出现及发布后可重开。参见[main 审查与平台结果](../docs/development/cell-project-review-2026-09-11.md)。
+
 ## 多 Blob 读取
 
 `AssetRevision.blobs` 的每个角色在版本内唯一。`ResourceRepository::load_revision_blob`
@@ -55,7 +63,7 @@
 ## 验证
 
 ```bash
-cargo test -p db
+cargo test --locked -p db
 ```
 
 新资源仓库基于 `cell_storage::AsyncStorage`，因此内存、桌面和 Web 后端共享同一领域
@@ -70,8 +78,8 @@ db 不解释三维格式或代替 Project 迁移与关系校验。资源正文�
 破坏最后有效快照，但尚未接入新目录和操作内核。`LegacyProjectImporter` 可以只读加载旧目录，并通过单次
 原子目录发布导入新仓库；源目录不会被改写。`AuthorizedResourceRepository` 为不可信
 用户请求统一执行资源权限判定和审计，策略随目录持久化；底层 `ResourceRepository`
-仅供可信宿主和内部迁移使用。自动恢复日志和发布包仍属于后续实施范围，不能视为现有
-API。
+仅供可信宿主和内部迁移使用。受管项目的联合发布与恢复由上层 `cell_project::ProjectPublisher`
+负责，不是 db 自建的第二套恢复系统；发布包仍属于后续实施范围。
 
 `ProjectWorkspace::create` 可以建立包含 `project.json`、`Content/` 和内部 `.cell/` 的新
 目录工程；应用把 `ProjectLayout::resource_storage_root()` 返回的 `.cell/` 路径挂载为

@@ -103,15 +103,23 @@ Web 使用浏览器 Web Locks API 持有 `ProjectId` 级非抢占写租约；另
 远程协议见[远程项目 Gateway 与会话协议](../docs/architecture/remote-project-gateway.md)，
 执行顺序见[实施计划](../docs/development/project-session-explorer-implementation-plan.md)。
 
+## 远程诊断与待收敛校验
+
+`HttpRemoteProjectConfig` 的 Debug 不输出 Bearer Token 和 URL 用户名/密码；
+脱敏只影响诊断，不修改真正发送请求的配置。它不是所有请求/响应日志的整体安全认证。
+Prepared 路径已有请求/Diff 绑定，但远程打开、普通 execute 回执和缓存状态替换的
+身份/版本一致性仍需统一校验，不能因传输层有字节预算就视为领域不变量已经验证。
+具体边界和退出验收见[2026-09-11 main 审查](../docs/development/cell-project-review-2026-09-11.md)。
+
 ## 验证
 
 ```bash
-cargo test -p cell_project
-cargo check -p cell_project --target wasm32-unknown-unknown
+cargo test --locked -p cell_project
+cargo check --locked -p cell_project --target wasm32-unknown-unknown
 # 需要与本机 Chrome 主版本匹配的 CHROMEDRIVER
 CHROMEDRIVER=/path/to/chromedriver \
 CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
-  cargo test -p cell_project --target wasm32-unknown-unknown --test web_session
+  cargo test --locked -p cell_project --target wasm32-unknown-unknown --test web_session
 ```
 
 `wasm-bindgen-test-runner` 的版本必须与当前锁定的 `wasm-bindgen` schema 完全一致。
@@ -119,7 +127,7 @@ CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
 创建用于三个 Workbench 只读运行检查的临时工程：
 
 ```bash
-cargo run -p cell_project --example create_project_fixture -- /tmp/ExplorerDemo.cell
+cargo run --locked -p cell_project --example create_project_fixture -- /tmp/ExplorerDemo.cell
 ```
 
 草稿引用、可恢复格式升级、完成日志归档和只读对象保留报告见

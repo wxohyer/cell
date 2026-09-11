@@ -530,7 +530,10 @@ mod tests {
         assert!(!root.exists());
 
         let published = staged.publish().unwrap();
-        assert_eq!(fs::read(published.layout().manifest_path()).unwrap(), original);
+        assert_eq!(
+            fs::read(published.layout().manifest_path()).unwrap(),
+            original
+        );
         assert_eq!(ProjectWorkspace::open(&root).unwrap().manifest(), &expected);
     }
 

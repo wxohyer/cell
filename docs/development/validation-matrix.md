@@ -30,3 +30,15 @@ GPU 和真实浏览器可用性仍需单独运行证明。缺失资源时先检�
 测试结束停止 fixture 进程；它不是产品远程服务。
 
 本轮综合通过项、原始日志与仍未关闭的平台门禁见[系统改进验收](system-improvement-acceptance.md)。
+
+## 2026-09-11 main 审查增量
+
+修复前基线为 `946fbd1`；修复与 CI 证据见[审查记录](cell-project-review-2026-09-11.md)。
+以下是新增回归入口，不代表所有平台或 GPU 已通过：
+
+| 目的 | 命令 | 验收边界 |
+| --- | --- | --- |
+| manifest 刷盘不截断且可发布重开 | `cargo test --locked -p db staged_workspace_sync_preserves_manifest_and_publishes` | 必须有真实 Windows 结果；Linux 不能代替 |
+| 远程配置日志不包含 Token / URL 用户信息 | `cargo test --locked -p cell_project config_debug_` | 普通与 pretty Debug 均脱敏，真实传输配置保持不变 |
+| 项目恢复、租约及存储共用回归 | `cargo test --locked -p db -p cell_storage -p cell_project` | 公共 fixture 失败须先归因，不把它计作多个独立业务漏洞 |
+| 浏览器配对修复 | 按[构建指南](build-and-test.md)执行 web-storage-project 各目标 | driver/browser 版本及实际 binary 一致后还要运行断言；不等于 WebGPU 验收 |

@@ -6,8 +6,9 @@
 
 ## 工具链与资源预检
 
-仓库使用 minimal Rust profile。不要假设 rustfmt/clippy 已随 rust-analyzer 或 runner 镜像安装。
-在仓库根目录确认实际生效的工具链，再安装该工具链的检查组件；不要为修复环境而升级依赖或改锁文件。
+仓库使用 minimal Rust profile；`rust-toolchain.toml` 现显式声明 rust-analyzer、rustfmt 和 clippy。
+最小 profile 本身不保证检查组件存在；旧 checkout 或工具链安装不完整时可用下列命令修复。
+在仓库根目录确认实际生效的工具链；不要为修复环境而升级依赖或改锁文件。
 
 ```bash
 rustup show active-toolchain
@@ -75,14 +76,18 @@ cargo check --locked -p cell_blueprint --target wasm32-unknown-unknown
 runner 版本必须与 Cargo.lock 的 schema 一致；浏览器和驱动不能只靠 PATH 猜测。
 CI 应记录实际 browser binary、browser version、driver path 和 driver version，并显式绑定
 所安装浏览器的 binary。仅指定 CHROMEDRIVER 不能证明驱动打开的就是预期浏览器。
+仓库 CI 已通过 setup-chrome 输出生成临时 WebDriver JSON，并设置 CHROMEDRIVER 与
+WASM_BINDGEN_TEST_WEBDRIVER_JSON；运行前检查 browser/driver 主版本，不依赖 runner 预装 Chrome。
+这项配置修复是否通过实际测试，仍以对应提交的 CI 结果为准。
 
 wasm-bindgen-test 支持 WebDriver 配置，Chrome 可通过 goog:chromeOptions 指定 binary；
 具体配置见[官方浏览器测试指南](https://wasm-bindgen.github.io/wasm-bindgen/wasm-bindgen-test/browsers.html)。
 在执行下列测试前，按该指南配置实际浏览器，而不是把示例路径原样提交为机器固定路径。
 
 ```bash
-# CHROMEDRIVER 指向与实际 Chrome 主版本匹配的驱动
+# /path/to/webdriver.json 的 goog:chromeOptions.binary 指向实际 Chrome 可执行文件
 CHROMEDRIVER=/path/to/chromedriver \
+WASM_BINDGEN_TEST_WEBDRIVER_JSON=/path/to/webdriver.json \
 CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
   cargo test --locked -p cell_project --target wasm32-unknown-unknown --test web_session
 ```
@@ -100,6 +105,9 @@ GPU 测试、GUI 检查与 CPU 单元测试应分别报告，不能把 draw call
 历史 ProjectSession 实施计划用于追溯，不再作为新任务的停止规则。
 [2026-09-07 审查记录](cell-project-review-2026-09-07.md)描述其固定基线的失败，不代表这些失败已修复，
 也不应未经复核把该状态套用到后续提交。
+
+当前 main 固定基线的规模、修复前失败和本轮复核范围见
+[2026-09-11 审查](cell-project-review-2026-09-11.md)；它不覆盖或改写此前平台验收记录。
 
 ## 结果报告
 

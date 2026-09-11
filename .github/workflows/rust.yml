@@ -56,7 +56,7 @@ jobs:
     - name: Activate pinned toolchain
       run: rustup show active-toolchain
     - name: Test storage and project recovery
-      run: cargo test --locked -p cell_storage -p cell_project
+      run: cargo test --locked -p db -p cell_storage -p cell_project
     - name: Test unified editor
       run: cargo test --locked -p cell_editor --lib
 
@@ -68,8 +68,36 @@ jobs:
         lfs: true
     - run: rustup show active-toolchain
     - uses: browser-actions/setup-chrome@v1
+      id: chrome
       with:
+        chrome-version: stable
         install-chromedriver: true
+    - name: Bind browser tests to the installed Chrome and driver
+      env:
+        CHROME_BINARY: ${{ steps.chrome.outputs.chrome-path }}
+        CHROMEDRIVER_BINARY: ${{ steps.chrome.outputs.chromedriver-path }}
+      run: |
+        python3 - <<'PYTHON'
+        import json, os, pathlib, re, subprocess
+
+        chrome = pathlib.Path(os.environ["CHROME_BINARY"]).resolve(strict=True)
+        driver = pathlib.Path(os.environ["CHROMEDRIVER_BINARY"]).resolve(strict=True)
+        versions = []
+        for binary in (chrome, driver):
+            version = subprocess.check_output([str(binary), "--version"], text=True).strip()
+            print(f"{binary}: {version}")
+            match = re.search(r"\b(\d+)\.", version)
+            if not match:
+                raise SystemExit(f"Could not determine browser/driver version: {version}")
+            versions.append(match.group(1))
+        if versions[0] != versions[1]:
+            raise SystemExit("Chrome and ChromeDriver major versions do not match")
+        config = pathlib.Path(os.environ["RUNNER_TEMP"]) / "cell-webdriver.json"
+        config.write_text(json.dumps({"goog:chromeOptions": {"binary": str(chrome)}}))
+        with open(os.environ["GITHUB_ENV"], "a") as env:
+            env.write(f"CHROMEDRIVER={driver}\n")
+            env.write(f"WASM_BINDGEN_TEST_WEBDRIVER_JSON={config}\n")
+        PYTHON
     - name: Install runner matching Cargo.lock
       run: |
         cargo install wasm-bindgen-cli --version "$(python3 scripts/wasm_runner_version.py)" --locked

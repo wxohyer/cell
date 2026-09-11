@@ -68,8 +68,24 @@ jobs:
         lfs: true
     - run: rustup show active-toolchain
     - uses: browser-actions/setup-chrome@v1
+      id: chrome
       with:
         install-chromedriver: true
+    - name: Bind WebDriver to the installed Chrome binary
+      env:
+        CHROME_BINARY: ${{ steps.chrome.outputs.chrome-path }}
+      run: |
+        python3 - <<'PYTHON'
+        import json
+        import os
+        from pathlib import Path
+
+        binary = Path(os.environ["CHROME_BINARY"])
+        if not binary.is_file():
+            raise SystemExit(f"Installed Chrome binary is missing: {binary}")
+        config = Path(os.environ["RUNNER_TEMP"]) / "cell-webdriver.json"
+        config.write_text(json.dumps({"goog:chromeOptions": {"binary": str(binary)}}), encoding="utf-8")
+        PYTHON
     - name: Install runner matching Cargo.lock
       run: |
         cargo install wasm-bindgen-cli --version "$(python3 scripts/wasm_runner_version.py)" --locked
@@ -79,6 +95,8 @@ jobs:
     - name: Test browser storage and sessions
       env:
         CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
+        CHROMEDRIVER: ${{ steps.chrome.outputs.chromedriver-path }}
+        WASM_BINDGEN_TEST_WEBDRIVER_JSON: ${{ runner.temp }}/cell-webdriver.json
       run: |
         cargo test --locked -p cell_project --target wasm32-unknown-unknown --test web_remote_http
         cargo test --locked -p cell_storage --target wasm32-unknown-unknown --test web_storage

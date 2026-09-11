@@ -60,6 +60,7 @@ impl ScenePreview {
         }
         Ok(())
     }
+    #[allow(dead_code)]
     pub fn seek_animation(
         &mut self,
         snapshot: &SceneResourceSnapshot,

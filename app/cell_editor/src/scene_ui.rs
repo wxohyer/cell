@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use cell_3d::{
     asset::AssetRef,
-    document::{SceneDocument, SceneEntityId, SceneTransform},
+    document::{SceneEntityId, SceneTransform},
     projection::{MaterialBindingSource, ResolvedMaterialBinding},
 };
 use cell_project::ProjectRevision;
@@ -924,24 +924,6 @@ fn material_name(reference: Option<AssetRef>, options: &[MaterialOption]) -> Str
             }
         },
     )
-}
-
-fn hierarchy_node(scene: &SceneDocument, id: SceneEntityId) -> eui::TreeNode {
-    // Snapshot validation already bounds hierarchy depth and verifies each child identity.
-    let entity = &scene.entities[&id];
-    let mut node = eui::TreeNode::new(&entity.name)
-        .with_key(id.to_string())
-        .with_secondary(if entity.prefab_source.is_some() {
-            "Prefab 实例"
-        } else {
-            "实体"
-        });
-    node.children = entity
-        .children
-        .iter()
-        .map(|id| hierarchy_node(scene, *id))
-        .collect();
-    node
 }
 
 pub(crate) fn status(message: impl Into<String>) -> ProjectControllerOutcome {

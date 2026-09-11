@@ -76,6 +76,7 @@ impl BlueprintRunState {
         &self.status
     }
 
+    #[allow(dead_code)]
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
     }

@@ -42,6 +42,7 @@ pub enum HierarchyAction {
         source: String,
         target: String,
         placement: HierarchyPlacement,
+        #[allow(dead_code)]
         point: Vec2,
     },
     LocateCanvas {
@@ -95,6 +96,7 @@ impl HierarchyViews {
             .find(|(k, _, _)| *k == kind)
             .map(|(_, _, id)| *id)
     }
+    #[allow(dead_code)]
     pub fn widget(&self, kind: HierarchyKind) -> eui::WidgetRef {
         Box::new(Hierarchy::new(kind, self.shared.clone()))
     }

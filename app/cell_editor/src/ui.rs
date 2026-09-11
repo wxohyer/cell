@@ -2169,7 +2169,7 @@ impl EuiApplication for CellEditor {
                 .hierarchy_views
                 .handle_action(action, self.declarative.runtime().scene())
             {
-                changed |= self.process_hierarchy_actions();
+                self.process_hierarchy_actions();
                 changed = true;
                 continue;
             }

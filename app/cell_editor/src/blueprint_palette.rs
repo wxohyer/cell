@@ -38,6 +38,7 @@ impl BlueprintPalette {
     pub fn new() -> Self {
         Self::default()
     }
+    #[allow(dead_code)]
     pub fn widget(&self) -> WidgetRef {
         Box::new(Palette::new(self.state.clone()))
     }

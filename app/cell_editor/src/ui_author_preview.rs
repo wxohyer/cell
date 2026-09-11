@@ -18,7 +18,9 @@ pub struct PreviewGeneration {
 }
 #[derive(Clone, Debug)]
 pub struct PreviewNodeGeometry {
+    #[allow(dead_code)]
     pub node: UiNodeId,
+    #[allow(dead_code)]
     pub widget: WidgetId,
     pub actual_bounds: Rect,
     /// Ancestor clipping in the same preview coordinates as actual_bounds.
@@ -26,6 +28,7 @@ pub struct PreviewNodeGeometry {
     /// Available only for containers exposing an authoritative content rectangle.
     pub parent_content_rect: Option<Rect>,
     /// Exact-slot widgets retain the parent allocation as their bounds.
+    #[allow(dead_code)]
     pub allocated_rect: Option<Rect>,
     pub visible: bool,
 }
@@ -99,6 +102,7 @@ pub struct PreviewGeometry {
 /// Owns runtime widgets. Document transactions and design input interception belong to the host.
 pub struct LayoutPreview {
     scene: UiScene,
+    #[allow(dead_code)]
     output: BuildOutput,
     widgets: BTreeMap<UiNodeId, WidgetId>,
     parents: BTreeMap<UiNodeId, UiNodeId>,
@@ -112,6 +116,7 @@ pub struct LayoutPreview {
     scratch_display_contexts: Vec<DisplayContext>,
 }
 impl LayoutPreview {
+    #[allow(dead_code)]
     pub fn build(
         document: &LayoutDocument,
         revision: u64,
@@ -213,6 +218,7 @@ impl LayoutPreview {
         })
     }
     /// Failed builds preserve the previously accepted scene and geometry.
+    #[allow(dead_code)]
     pub fn rebuild(
         &mut self,
         document: &LayoutDocument,
@@ -323,6 +329,7 @@ impl LayoutPreview {
     pub fn scene(&self) -> &UiScene {
         &self.scene
     }
+    #[allow(dead_code)]
     pub fn build_output(&self) -> &BuildOutput {
         &self.output
     }
@@ -498,6 +505,7 @@ impl LayoutPreview {
     pub fn geometry(&self) -> Option<&PreviewGeometry> {
         self.geometry.as_ref()
     }
+    #[allow(dead_code)]
     pub fn node_geometry(
         &self,
         generation: PreviewGeneration,

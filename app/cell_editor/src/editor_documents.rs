@@ -446,7 +446,6 @@ impl EditorDocuments {
                     }
                     views.invalidate_changed_views(ui.runtime_mut().scene_mut());
                 }
-                _ => {}
             }
         }
     }
@@ -531,6 +530,7 @@ impl EditorDocuments {
             _ => None,
         }
     }
+    #[allow(dead_code)]
     pub fn active_scene_viewport(&self) -> Option<WidgetId> {
         self.active_scene_ids().map(|ids| ids.viewport)
     }

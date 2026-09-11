@@ -21,6 +21,7 @@ use ui_editor::{
     },
 };
 
+#[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub enum UiAuthorAction {
     Select(Option<UiNodeId>),
@@ -335,6 +336,7 @@ impl UiAuthorViews {
             }
         }
     }
+    #[allow(dead_code)]
     pub fn set_selection(&self, selected: Option<UiNodeId>) {
         self.set_selections(selected, selected.into_iter().collect());
     }

@@ -699,6 +699,7 @@ impl ProjectController {
         )
     }
 
+    #[allow(dead_code)]
     pub fn scene_set_translation(&mut self, translation: [f64; 3]) -> ProjectControllerOutcome {
         if !translation.iter().all(|value| value.is_finite()) {
             return scene_controller_error(ProjectSessionErrorCode::InvalidRequest, "平移数值无效");

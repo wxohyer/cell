@@ -10,6 +10,8 @@
 | 范围 | 当前证据 | 结论 |
 | --- | --- | --- |
 | 原始平台输入 | [EuiApplication / Host](../../eui_winit/src/lib.rs)、[InputManager](../../input/src/manager.rs) | 原始 WindowEvent 已由 Host/Input 隔离；不等于所有上层都只接收意图 |
+| Cell Editor 配置源 | [`cell_editor.input.ron`](../../app/cell_editor/input/cell_editor.input.ron)、[Host 配置加载](../../eui_winit/src/lib.rs) | Cell Editor 的绑定已从 Rust 内嵌字符串移到独立 RON，并在首帧前由 InputManager 校验；其它应用仍可使用默认 `input_config()` 兼容路径 |
+| Editor 事件适配 | [editor_input.rs](../../app/cell_editor/src/editor_input.rs)、UI/Blueprint/Hierarchy 视图 | UI/Blueprint/Hierarchy/Palette/Scene 工具的归一化事件转换已集中到窄适配器；预览运行时转发、Scene 生命周期聚合和视口 Gesture 仍需继续收敛 |
 | Scene 视口 | [ImageViewportAction / Gesture](../../eui_components/src/image_viewport.rs) 带主/次拖动、Wheel、PointerButton；[文档宿主](../../app/cell_editor/src/editor_documents.rs)与[交互状态](../../app/cell_editor/src/scene_interaction.rs)解释它们 | 设备映射仍进入 app 上层，需分离窄输入适配和编辑器意图接口 |
 | Scene 属性输入 | [SceneUi](../../app/cell_editor/src/scene_ui.rs) 的 begin_input 读取 pointer_down / pressed / released | 应由有序、设备无关的编辑生命周期驱动 Draft，不能以聚合指针状态作为最终用例协议 |
 | 项目命令和领域 | [ProjectCommand](../../project/src/command.rs)、[Session Port](../../project/src/session_port.rs)、[Domain Adapter](../../project/src/domain.rs) | 已有正式 prepare/apply/execute 路径；前端能力对等仍需逐操作验收，不能仅靠类型存在证明 |

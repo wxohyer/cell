@@ -336,6 +336,11 @@ fn palette_drag_toolbar_history_run_and_save_reopen_use_the_same_author_graph() 
     click(&mut editor, "执行");
     assert!(!editor.blueprint_run.is_running());
     assert_eq!(message_texts(&editor), ["Saved author output"]);
+    click(&mut editor, "执行");
+    assert_eq!(
+        message_texts(&editor),
+        ["Saved author output", "Saved author output"]
+    );
     editor.handle_blueprint_command("blueprint-save");
     settle(&mut editor, None);
     assert!(

@@ -229,7 +229,6 @@ impl CellEditor {
                             document_revision: snapshot.document_revision,
                         };
                         let document = snapshot.document.clone();
-                        self.clear_blueprint_messages();
                         if let Err(error) = self.blueprint_run.start(target, &document) {
                             self.with_workbench_mut(|workbench| {
                                 workbench.chrome_mut().status_left = error;

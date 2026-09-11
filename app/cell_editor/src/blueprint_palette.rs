@@ -1,12 +1,12 @@
 //! Blueprint template palette. Search and disclosure use standard EUI controls.
+use crate::editor_input::{self, KeyIntent, PointerPhase};
 use crate::{blueprint_actions::BlueprintEditContext, blueprint_surface::CanvasGeometry};
 use editor::{BlueprintNodeRegistry, NodeTemplate};
 use eui::widgets::ScrollView;
 use eui::{
-    Collapse, CollapseItem, CollapseStyle, DeclarativeError, EventContext, IconRef,
-    PointerEventKind, Renderer, TextInput, UiAction, UiActionKind, UiActionValue, UiEvent,
-    UiEventKind, UiEventPhase, Widget, WidgetDescriptor, WidgetFactoryRegistry, WidgetId,
-    WidgetRef,
+    Collapse, CollapseItem, CollapseStyle, DeclarativeError, EventContext, IconRef, Renderer,
+    TextInput, UiAction, UiActionKind, UiActionValue, UiEvent, UiEventPhase, Widget,
+    WidgetDescriptor, WidgetFactoryRegistry, WidgetId, WidgetRef,
 };
 use math::{Color32, Rect, Vec2};
 use std::{cell::RefCell, rc::Rc};
@@ -359,7 +359,7 @@ impl Widget for Palette {
     }
     fn handle_event(&mut self, _ctx: &mut EventContext<'_>, event: &UiEvent) {
         // This ancestor receives the unscrolled position before ScrollView translates child events.
-        if let UiEventKind::Pointer(pointer) = &event.kind {
+        if let Some(pointer) = editor_input::pointer(event) {
             self.state.borrow_mut().pointer = Some((self.id, pointer.position));
         }
     }
@@ -652,72 +652,66 @@ impl Widget for Row {
             self.drag = None;
             ctx.release_pointer();
         }
-        match &event.kind {
-            UiEventKind::Pointer(p) => {
-                let point = self
-                    .state
-                    .borrow()
-                    .pointer
-                    .filter(|(owner, _)| *owner == self.owner)
-                    .map_or(p.position, |(_, point)| point);
-                match p.kind {
-                    PointerEventKind::Down => {
-                        self.begin(point);
-                        if self.drag.is_some() {
-                            ctx.capture_pointer();
-                            ctx.request_focus();
-                            ctx.stop_propagation();
-                        }
-                    }
-                    PointerEventKind::Move => {
-                        if let Some(d) = &mut self.drag {
-                            let v = point - d.start;
-                            d.moved |= v.x * v.x + v.y * v.y > 16.;
-                            let mut s = self.state.borrow_mut();
-                            if s.generation == d.generation && d.moved {
-                                s.preview = Some((self.owner, self.template, point));
-                                s.paint_epoch = s.paint_epoch.wrapping_add(1);
-                                ctx.request_paint();
-                            }
-                            ctx.stop_propagation();
-                        }
-                    }
-                    PointerEventKind::Up => {
-                        self.finish(point);
-                        ctx.release_pointer();
+        if let Some(pointer) = editor_input::pointer(event) {
+            let point = self
+                .state
+                .borrow()
+                .pointer
+                .filter(|(owner, _)| *owner == self.owner)
+                .map_or(pointer.position, |(_, point)| point);
+            match pointer.phase {
+                PointerPhase::Begin => {
+                    self.begin(point);
+                    if self.drag.is_some() {
+                        ctx.capture_pointer();
+                        ctx.request_focus();
                         ctx.stop_propagation();
                     }
-                    PointerEventKind::Cancel => {
-                        self.drag = None;
-                        let mut s = self.state.borrow_mut();
-                        s.preview = None;
-                        s.paint_epoch = s.paint_epoch.wrapping_add(1);
-                        ctx.release_pointer();
-                    }
-                    _ => {}
                 }
-            }
-            UiEventKind::Focus(f) if f.kind == eui::UiFocusEventKind::Out => {
-                self.drag = None;
-                let mut s = self.state.borrow_mut();
-                s.preview = None;
-                s.paint_epoch = s.paint_epoch.wrapping_add(1);
-                ctx.release_pointer();
-            }
-            UiEventKind::Key(k) if k.key == eui::UiKey::Enter => {
-                if let Some(drop) = self.intent() {
-                    self.state.borrow_mut().drops.push(drop);
+                PointerPhase::Update => {
+                    if let Some(d) = &mut self.drag {
+                        let v = point - d.start;
+                        d.moved |= v.x * v.x + v.y * v.y > 16.;
+                        let mut s = self.state.borrow_mut();
+                        if s.generation == d.generation && d.moved {
+                            s.preview = Some((self.owner, self.template, point));
+                            s.paint_epoch = s.paint_epoch.wrapping_add(1);
+                            ctx.request_paint();
+                        }
+                        ctx.stop_propagation();
+                    }
+                }
+                PointerPhase::End => {
+                    self.finish(point);
+                    ctx.release_pointer();
                     ctx.stop_propagation();
                 }
+                PointerPhase::Cancel => {
+                    self.drag = None;
+                    let mut s = self.state.borrow_mut();
+                    s.preview = None;
+                    s.paint_epoch = s.paint_epoch.wrapping_add(1);
+                    ctx.release_pointer();
+                }
+                _ => {}
             }
-            UiEventKind::Key(k) if k.key == eui::UiKey::Escape => {
-                self.drag = None;
-                let mut s = self.state.borrow_mut();
-                s.preview = None;
-                s.paint_epoch = s.paint_epoch.wrapping_add(1);
-                ctx.release_pointer();
+        } else if editor_input::is_focus_out(event) {
+            self.drag = None;
+            let mut s = self.state.borrow_mut();
+            s.preview = None;
+            s.paint_epoch = s.paint_epoch.wrapping_add(1);
+            ctx.release_pointer();
+        } else if editor_input::key(event) == Some(KeyIntent::Confirm) {
+            if let Some(drop) = self.intent() {
+                self.state.borrow_mut().drops.push(drop);
+                ctx.stop_propagation();
             }
-            _ => {}
+        } else if editor_input::key(event) == Some(KeyIntent::Cancel) {
+            self.drag = None;
+            let mut s = self.state.borrow_mut();
+            s.preview = None;
+            s.paint_epoch = s.paint_epoch.wrapping_add(1);
+            ctx.release_pointer();
         }
     }
 }
@@ -726,6 +720,7 @@ impl Widget for Row {
 mod tests {
     use super::*;
     use cell_id::IdGeneratorExt;
+    use eui::PointerEventKind;
     fn context() -> (BlueprintEditContext, CanvasGeometry) {
         let context = BlueprintEditContext {
             project: cell_id::SystemIdGenerator.generate(),

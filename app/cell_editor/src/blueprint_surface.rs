@@ -1,10 +1,11 @@
 //! Blueprint document views emit revision-bound edit intents; ProjectSession owns edits.
 use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditContext, BlueprintEditKind};
 use crate::blueprint_paint::{BlueprintGrid, BlueprintPaint};
+use crate::editor_input;
 use editor::{BlueprintEditor, BlueprintNode, NodeId, PinDirection};
 use eui::{
-    DeclarativeError, EventContext, PointerEventKind, Renderer, StrokeStyle, UiEvent, UiEventKind,
-    UiEventPhase, Widget, WidgetDescriptor, WidgetFactoryRegistry, WidgetId,
+    DeclarativeError, EventContext, Renderer, StrokeStyle, UiEvent, UiEventKind, UiEventPhase,
+    Widget, WidgetDescriptor, WidgetFactoryRegistry, WidgetId,
 };
 use math::{Color32, Rect, Vec2};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
@@ -49,9 +50,9 @@ enum BlueprintKeyAction {
     NavigateEnd,
 }
 fn key_action(s: &State, event: &UiEvent, action: BlueprintKeyAction) -> bool {
-    if !matches!(event.kind, UiEventKind::Key(_)) {
+    let Some(key) = editor_input::key(event) else {
         return false;
-    }
+    };
     let configured = match action {
         BlueprintKeyAction::Confirm => s.input_actions.confirm,
         BlueprintKeyAction::Cancel => s.input_actions.cancel,
@@ -65,26 +66,34 @@ fn key_action(s: &State, event: &UiEvent, action: BlueprintKeyAction) -> bool {
         return true;
     }
     #[cfg(test)]
-    {
-        let UiEventKind::Key(key) = &event.kind else {
-            return false;
-        };
-        return match action {
-            BlueprintKeyAction::Confirm => matches!(key.key, eui::UiKey::Enter),
-            BlueprintKeyAction::Cancel => matches!(key.key, eui::UiKey::Escape),
-            BlueprintKeyAction::Delete => {
-                matches!(key.key, eui::UiKey::Delete | eui::UiKey::Backspace)
-            }
-            BlueprintKeyAction::NavigateUp => matches!(key.key, eui::UiKey::ArrowUp),
-            BlueprintKeyAction::NavigateDown => matches!(key.key, eui::UiKey::ArrowDown),
-            BlueprintKeyAction::NavigateHome => matches!(key.key, eui::UiKey::Home),
-            BlueprintKeyAction::NavigateEnd => matches!(key.key, eui::UiKey::End),
-        };
-    }
+    return matches!(
+        (action, key),
+        (
+            BlueprintKeyAction::Confirm,
+            editor_input::KeyIntent::Confirm
+        ) | (BlueprintKeyAction::Cancel, editor_input::KeyIntent::Cancel)
+            | (BlueprintKeyAction::Delete, editor_input::KeyIntent::Delete)
+            | (
+                BlueprintKeyAction::NavigateUp,
+                editor_input::KeyIntent::NavigateUp
+            )
+            | (
+                BlueprintKeyAction::NavigateDown,
+                editor_input::KeyIntent::NavigateDown
+            )
+            | (
+                BlueprintKeyAction::NavigateHome,
+                editor_input::KeyIntent::NavigateHome
+            )
+            | (
+                BlueprintKeyAction::NavigateEnd,
+                editor_input::KeyIntent::NavigateEnd
+            )
+    );
     #[cfg(not(test))]
-    {
-        false
-    }
+    let _ = key;
+    #[cfg(not(test))]
+    false
 }
 #[derive(Clone, Default)]
 pub struct BlueprintViews {
@@ -1403,7 +1412,7 @@ impl Widget for View {
                 return;
             }
         }
-        if let UiEventKind::Wheel(wheel) = &event.kind {
+        if let Some(wheel) = editor_input::wheel(event) {
             if matches!(self.kind, Kind::Canvas) && self.state.borrow().suppress_wheel {
                 ctx.stop_propagation();
                 return;
@@ -1439,11 +1448,11 @@ impl Widget for View {
             ctx.stop_propagation();
             return;
         }
-        let UiEventKind::Pointer(pointer) = &event.kind else {
+        let Some(pointer) = editor_input::pointer(event) else {
             return;
         };
         if matches!(self.kind, Kind::Inspector) {
-            if pointer.kind == PointerEventKind::Down
+            if pointer.phase == editor_input::PointerPhase::Begin
                 && pointer.button == eui::PointerButton::Primary
             {
                 let y = pointer.position.y - self.bounds.min.y - 76. + self.scroll;
@@ -1455,8 +1464,8 @@ impl Widget for View {
             return;
         }
         if matches!(self.kind, Kind::Canvas) {
-            match pointer.kind {
-                PointerEventKind::Cancel => {
+            match pointer.phase {
+                editor_input::PointerPhase::Cancel => {
                     self.gesture = None;
                     self.drag = None;
                     self.dirty = true;
@@ -1465,7 +1474,7 @@ impl Widget for View {
                     ctx.stop_propagation();
                     return;
                 }
-                PointerEventKind::Move => {
+                editor_input::PointerPhase::Update => {
                     if let Some(previous) = self.drag {
                         self.drag = Some(pointer.position);
                         self.pan += pointer.position - previous;
@@ -1497,7 +1506,7 @@ impl Widget for View {
                     }
                     return;
                 }
-                PointerEventKind::Up => {
+                editor_input::PointerPhase::End => {
                     if self.drag.take().is_some() {
                         ctx.release_pointer();
                         ctx.stop_propagation();
@@ -1582,7 +1591,7 @@ impl Widget for View {
                 _ => {}
             }
         }
-        if pointer.kind != PointerEventKind::Down {
+        if pointer.phase != editor_input::PointerPhase::Begin {
             return;
         }
         if matches!(self.kind, Kind::Canvas) && pointer.button != eui::PointerButton::Primary {
@@ -1671,6 +1680,7 @@ impl Widget for View {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eui::PointerEventKind;
     fn edit_context() -> BlueprintEditContext {
         use cell_id::IdGeneratorExt;
         BlueprintEditContext {

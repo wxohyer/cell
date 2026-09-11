@@ -3,6 +3,7 @@
 mod widget_palette;
 use widget_palette::UiWidgetPalette;
 
+use crate::editor_input;
 use crate::ui_author_preview::{LayoutPreview, PreviewGeneration};
 use cell_icons::{IconRef, builtin};
 use eui::layout::LayoutSupport;
@@ -105,9 +106,9 @@ enum UiAuthorKeyAction {
     NavigateEnd,
 }
 fn key_action(s: &State, event: &UiEvent, action: UiAuthorKeyAction) -> bool {
-    if !matches!(event.kind, UiEventKind::Key(_)) {
+    let Some(key) = editor_input::key(event) else {
         return false;
-    }
+    };
     let configured = match action {
         UiAuthorKeyAction::Confirm => s.input_actions.confirm,
         UiAuthorKeyAction::Cancel => s.input_actions.cancel,
@@ -120,29 +121,33 @@ fn key_action(s: &State, event: &UiEvent, action: UiAuthorKeyAction) -> bool {
     if configured {
         return true;
     }
-    // Direct UiScene tests inject semantic key events without running the host's
-    // InputManager; keep that fixture path isolated from production builds.
     #[cfg(test)]
-    {
-        let UiEventKind::Key(key) = &event.kind else {
-            return false;
-        };
-        return match action {
-            UiAuthorKeyAction::Confirm => {
-                matches!(key.key, eui::UiKey::Enter)
-            }
-            UiAuthorKeyAction::Cancel => matches!(key.key, eui::UiKey::Escape),
-            UiAuthorKeyAction::Delete => matches!(key.key, eui::UiKey::Delete),
-            UiAuthorKeyAction::NavigateUp => matches!(key.key, eui::UiKey::ArrowUp),
-            UiAuthorKeyAction::NavigateDown => matches!(key.key, eui::UiKey::ArrowDown),
-            UiAuthorKeyAction::NavigateHome => matches!(key.key, eui::UiKey::Home),
-            UiAuthorKeyAction::NavigateEnd => matches!(key.key, eui::UiKey::End),
-        };
-    }
+    return matches!(
+        (action, key),
+        (UiAuthorKeyAction::Confirm, editor_input::KeyIntent::Confirm)
+            | (UiAuthorKeyAction::Cancel, editor_input::KeyIntent::Cancel)
+            | (UiAuthorKeyAction::Delete, editor_input::KeyIntent::Delete)
+            | (
+                UiAuthorKeyAction::NavigateUp,
+                editor_input::KeyIntent::NavigateUp
+            )
+            | (
+                UiAuthorKeyAction::NavigateDown,
+                editor_input::KeyIntent::NavigateDown
+            )
+            | (
+                UiAuthorKeyAction::NavigateHome,
+                editor_input::KeyIntent::NavigateHome
+            )
+            | (
+                UiAuthorKeyAction::NavigateEnd,
+                editor_input::KeyIntent::NavigateEnd
+            )
+    );
     #[cfg(not(test))]
-    {
-        false
-    }
+    let _ = key;
+    #[cfg(not(test))]
+    false
 }
 struct State {
     document: Option<Arc<LayoutDocument>>,
@@ -2790,7 +2795,7 @@ impl AuthorView {
         let child_target = ctx.target() == self.field_input.id();
         if child_target {
             if ctx.phase() == UiEventPhase::Bubble
-                && let UiEventKind::Wheel(wheel) = &event.kind
+                && let Some(wheel) = editor_input::wheel(event)
             {
                 self.scroll = (self.scroll - wheel.delta.y).max(0.0);
                 self.arrange_field();
@@ -2829,14 +2834,14 @@ impl AuthorView {
         let shared = self.state.clone();
         let mut s = shared.borrow_mut();
         if matches!(self.kind, Kind::Toolbar) {
-            if let UiEventKind::Pointer(p) = &event.kind {
-                if p.kind == PointerEventKind::Down {
+            if let Some(pointer) = editor_input::pointer(event) {
+                if pointer.phase == editor_input::PointerPhase::Begin {
                     let index = (0..6).find(|index| {
                         let rect = self.toolbar_rect(*index);
-                        p.position.x >= rect.min.x
-                            && p.position.x < rect.max.x
-                            && p.position.y >= rect.min.y
-                            && p.position.y < rect.max.y
+                        pointer.position.x >= rect.min.x
+                            && pointer.position.x < rect.max.x
+                            && pointer.position.y >= rect.min.y
+                            && pointer.position.y < rect.max.y
                     });
                     if let Some(index) = index {
                         Self::activate_toolbar(&mut s, index);
@@ -3103,17 +3108,17 @@ impl AuthorView {
                 }
             }
         }
-        if let UiEventKind::Wheel(w) = &event.kind {
+        if let Some(wheel) = editor_input::wheel(event) {
             match self.kind {
                 Kind::Canvas => {
                     // The editor canvas is direct-manipulation content: the view follows
                     // the gesture, while normalized wheel deltas describe scroll motion.
-                    s.pan -= w.delta;
+                    s.pan -= wheel.delta;
                     self.drag = None;
                     self.clear_transient();
                 }
                 _ => {
-                    self.scroll = (self.scroll - w.delta.y).max(0.);
+                    self.scroll = (self.scroll - wheel.delta.y).max(0.);
                     if self.field.is_some() {
                         ctx.request_layout();
                     }
@@ -3122,18 +3127,18 @@ impl AuthorView {
 
             ctx.stop_propagation();
         }
-        let UiEventKind::Pointer(p) = &event.kind else {
+        let Some(pointer) = editor_input::pointer(event) else {
             return;
         };
-        if p.kind == PointerEventKind::Cancel {
+        if pointer.phase == editor_input::PointerPhase::Cancel {
             self.drag = None;
             self.clear_transient();
             ctx.release_pointer();
             return;
         }
-        if p.kind == PointerEventKind::Down {
+        if pointer.phase == editor_input::PointerPhase::Begin {
             ctx.request_focus();
-            let local = p.position - self.bounds.min;
+            let local = pointer.position - self.bounds.min;
             let row = ((local.y - 42. + self.scroll) / 26.).floor() as isize;
             match self.kind {
                 Kind::Hierarchy => {
@@ -3142,7 +3147,7 @@ impl AuthorView {
                         self.keyboard_row = row as usize;
                         self.keyboard_revision = Some(s.revision);
                         if let Some((_, id)) = rows.get(row as usize) {
-                            Self::select(&mut s, *id, p.modifiers);
+                            Self::select(&mut s, *id, pointer.modifiers);
                         } else if !s.read_only && !s.busy {
                             let index = row as usize;
                             if index < rows.len() + 3 {
@@ -3170,7 +3175,7 @@ impl AuthorView {
                 Kind::Toolbar => {}
                 Kind::Canvas => {
                     if s.mode == UiAuthorMode::Design {
-                        let point = self.point(p.position, &s);
+                        let point = self.point(pointer.position, &s);
                         let hit = s.preview.as_ref().and_then(|p| p.geometry()).and_then(|g| {
                             let order = self.rows(&s);
                             order
@@ -3180,16 +3185,16 @@ impl AuthorView {
                                 .find(|n| n.contains_visible_point(point))
                                 .map(|n| (n.node, n.actual_bounds, g.generation))
                         });
-                        Self::select(&mut s, hit.map(|h| h.0), p.modifiers);
+                        Self::select(&mut s, hit.map(|h| h.0), pointer.modifiers);
                         if let Some((node, bounds, generation)) = hit {
                             if !s.read_only && !s.busy {
                                 if let Some(slot) = incoming(&s) {
                                     let resize = s.selected_nodes.len() == 1
                                         && (point - bounds.max).length() < 12.;
                                     let group = selected_move_roots(&s);
-                                    if !p.modifiers.shift
-                                        && !p.modifiers.control
-                                        && !p.modifiers.command
+                                    if !pointer.modifiers.shift
+                                        && !pointer.modifiers.control
+                                        && !pointer.modifiers.command
                                         && !group.is_empty()
                                         && (group.iter().all(|(_, slot)| {
                                             matches!(slot, StoredSlot::Anchor { .. })
@@ -3216,7 +3221,7 @@ impl AuthorView {
                             }
                         }
                     } else {
-                        let point = self.point(p.position, &s);
+                        let point = self.point(pointer.position, &s);
                         let viewport = s.viewport;
                         if let Some(preview) = &mut s.preview {
                             let _ = preview.update(
@@ -3238,8 +3243,8 @@ impl AuthorView {
 
             ctx.stop_propagation();
         }
-        if p.kind == PointerEventKind::Move {
-            let point = self.point(p.position, &s);
+        if pointer.phase == editor_input::PointerPhase::Update {
+            let point = self.point(pointer.position, &s);
             if let Some(d) = &mut self.drag {
                 let delta = point - d.start;
                 d.current = d.slot;
@@ -3321,7 +3326,7 @@ impl AuthorView {
                 }
             }
         }
-        if p.kind == PointerEventKind::Up {
+        if pointer.phase == editor_input::PointerPhase::End {
             if let Some(d) = self.drag.take() {
                 if Self::valid_drag(&s, &d)
                     && d.group != d.group_current
@@ -3347,7 +3352,7 @@ impl AuthorView {
                 }
                 ctx.release_pointer();
             } else if matches!(self.kind, Kind::Canvas) && s.mode == UiAuthorMode::Preview {
-                let point = self.point(p.position, &s);
+                let point = self.point(pointer.position, &s);
                 let viewport = s.viewport;
                 if let Some(preview) = &mut s.preview {
                     let _ = preview.update(

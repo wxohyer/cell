@@ -1,11 +1,12 @@
 //! Retained TreeView adapters. Domain mutations belong to ProjectSession controllers.
+use crate::editor_input;
 use cell_project::ProjectRevision;
 use db::{AssetId, ProjectId};
 use eui::widgets::ScrollView;
 use eui::{
-    ContextMenu, DeclarativeError, EventContext, MenuItem, MenuItemId, PointerEventKind, Renderer,
-    TreeNode, TreeView, UiAction, UiActionKind, UiActionValue, UiEvent, UiEventKind, UiEventPhase,
-    Widget, WidgetDescriptor, WidgetFactoryRegistry, WidgetId,
+    ContextMenu, DeclarativeError, EventContext, MenuItem, MenuItemId, Renderer, TreeNode,
+    TreeView, UiAction, UiActionKind, UiActionValue, UiEvent, UiEventKind, UiEventPhase, Widget,
+    WidgetDescriptor, WidgetFactoryRegistry, WidgetId,
 };
 use math::{Color32, Rect, Vec2};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
@@ -523,12 +524,12 @@ impl Hierarchy {
             ),
         })
     }
-    fn pointer(&mut self, ctx: &mut EventContext<'_>, pointer: eui::PointerEvent) {
+    fn pointer(&mut self, ctx: &mut EventContext<'_>, pointer: editor_input::PointerIntent) {
         let point = pointer.position;
         if self.suppress_pointer {
             if matches!(
-                pointer.kind,
-                PointerEventKind::Up | PointerEventKind::Cancel
+                pointer.phase,
+                editor_input::PointerPhase::End | editor_input::PointerPhase::Cancel
             ) {
                 self.suppress_pointer = false;
                 self.pressed = false;
@@ -537,13 +538,15 @@ impl Hierarchy {
             ctx.stop_propagation();
             return;
         }
-        match pointer.kind {
-            PointerEventKind::Down => self.pressed = true,
-            PointerEventKind::Up | PointerEventKind::Cancel => self.pressed = false,
+        match pointer.phase {
+            editor_input::PointerPhase::Begin => self.pressed = true,
+            editor_input::PointerPhase::End | editor_input::PointerPhase::Cancel => {
+                self.pressed = false
+            }
             _ => {}
         }
-        match pointer.kind {
-            PointerEventKind::Down if pointer.button == eui::PointerButton::Primary => {
+        match pointer.phase {
+            editor_input::PointerPhase::Begin if pointer.button == eui::PointerButton::Primary => {
                 if self.context.is_some()
                     && (self.writable || self.kind == HierarchyKind::Blueprint)
                     && contains(self.scroll.viewport_rect(), point)
@@ -562,7 +565,7 @@ impl Hierarchy {
                     }
                 }
             }
-            PointerEventKind::Move => {
+            editor_input::PointerPhase::Update => {
                 let Some(mut drag) = self.drag.clone() else {
                     return;
                 };
@@ -598,7 +601,7 @@ impl Hierarchy {
                 }
                 self.drag = Some(drag);
             }
-            PointerEventKind::Up => {
+            editor_input::PointerPhase::End => {
                 let Some(drag) = self.drag.take() else {
                     if self.release_pending {
                         ctx.release_pointer();
@@ -640,7 +643,7 @@ impl Hierarchy {
                 self.dirty = true;
                 ctx.request_paint();
             }
-            PointerEventKind::Cancel => {
+            editor_input::PointerPhase::Cancel => {
                 self.cancel();
                 ctx.release_pointer();
             }
@@ -736,8 +739,8 @@ impl Widget for Hierarchy {
     }
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
         if ctx.phase() == UiEventPhase::Capture
-            && let UiEventKind::Pointer(pointer) = &event.kind
-            && pointer.kind == PointerEventKind::Down
+            && let Some(pointer) = editor_input::pointer(event)
+            && pointer.phase == editor_input::PointerPhase::Begin
             && pointer.button == eui::PointerButton::Secondary
             && let Some(key) = self
                 .tree()
@@ -761,7 +764,11 @@ impl Widget for Hierarchy {
             self.release_pending = false;
         }
         match &event.kind {
-            UiEventKind::Pointer(pointer) => self.pointer(ctx, *pointer),
+            UiEventKind::Pointer(_) => {
+                if let Some(pointer) = editor_input::pointer(event) {
+                    self.pointer(ctx, pointer);
+                }
+            }
             UiEventKind::Key(_) if self.cancel_requested(event) => {
                 self.cancel();
                 ctx.release_pointer();

@@ -235,6 +235,7 @@ impl CellEditorCommandRegistry {
                         (name: "blueprint.canvas.pan_trackpad", kind: axis2_d, bindings: [(type: "touchpad_swipe", sensitivity: 1.0)]),
                         (name: "blueprint.canvas.zoom_wheel", kind: axis1_d, bindings: [(type: "pointer_scroll", unit: "line", sensitivity: 1.0)]),
                         (name: "blueprint.canvas.zoom_pinch", kind: axis1_d, bindings: [(type: "touchpad_pinch", sensitivity: 1.0)]),
+                        (name: "ui.canvas.zoom_pinch", kind: axis1_d, bindings: [(type: "touchpad_pinch", sensitivity: 1.0)]),
                         (name: "blueprint.run", bindings: [(type: "keyboard", key: "Space")]),
                         (name: "blueprint.reset_view", bindings: [(type: "keyboard", key: "Digit0")]),
                         (name: "shortcut.command", bindings: [
@@ -452,6 +453,7 @@ mod tests {
         assert!(action_names.contains(&"file.save-project"));
         assert!(action_names.contains(&"edit.undo"));
         assert!(action_names.contains(&"edit.redo"));
+        assert!(action_names.contains(&"ui.canvas.zoom_pinch"));
         assert_eq!(
             CellEditorCommand::NewProject.accelerator(),
             Some("CmdOrCtrl+Shift+N")

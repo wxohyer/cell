@@ -338,6 +338,10 @@ impl LayoutPreview {
         self.geometry = None;
         edit(&mut self.scene)
     }
+    /// Reset transient clipboard ownership without invalidating layout geometry.
+    pub fn reset_clipboard_session(&mut self) {
+        self.scene.reset_clipboard_session();
+    }
     pub fn arrange(&mut self, viewport: Vec2) -> Result<UiFrame, LayoutError> {
         self.update(viewport, UiInput::default())
     }

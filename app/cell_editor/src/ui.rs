@@ -1901,6 +1901,35 @@ impl Default for CellEditor {
     }
 }
 
+impl CellEditor {
+    fn process_ui_navigation(&mut self, input: &InputFrame) {
+        if !self.editor_area_visible() || !self.project_controller.ui_editor_active() {
+            return;
+        }
+        let Some(point) = input.pointer_position() else {
+            return;
+        };
+        if !self.author_views.canvas_point_available(point) {
+            return;
+        }
+        if self
+            .declarative
+            .runtime()
+            .scene()
+            .overlay_manager()
+            .topmost_blocking(point)
+            .is_some()
+        {
+            return;
+        }
+        let pinch = input.axis1d("ui.canvas.zoom_pinch");
+        if pinch.abs() > f32::EPSILON {
+            let factor = (1.0 + pinch).clamp(0.5, 1.5);
+            self.author_views.zoom_canvas_at(point, factor);
+        }
+    }
+}
+
 impl EuiApplication for CellEditor {
     fn init() -> Self {
         Self::new()
@@ -1919,6 +1948,7 @@ impl EuiApplication for CellEditor {
     }
 
     fn process_input(&mut self, input: &InputFrame, _size: Vec2) {
+        self.process_ui_navigation(input);
         self.process_blueprint_navigation(input);
         let Some(command) = self.commands.triggered_command(input) else {
             return;

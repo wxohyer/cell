@@ -36,7 +36,7 @@ mod reducer;
 mod render;
 mod resizing;
 
-use asset_view::ProjectAssetView;
+use asset_view::{ProjectAssetThumbnail, ProjectAssetView};
 pub use dragging::{ProjectBrowserDropTarget, ProjectBrowserDropTargetError};
 use model::SourceData;
 pub use model::{
@@ -185,6 +185,25 @@ impl ProjectBrowser {
             .content_mut()
             .and_then(|content| content.as_any_mut().downcast_mut::<ProjectAssetView>())
             .expect("ProjectBrowser asset content must remain ProjectAssetView")
+    }
+
+    /// Installs a disposable decoded thumbnail for one Asset View entry.
+    /// The caller owns source identity and invalidation; this widget never reads project bytes.
+    pub fn set_image_thumbnail(
+        &mut self,
+        entry_key: impl Into<String>,
+        pixels: std::sync::Arc<[u8]>,
+        width: u32,
+        height: u32,
+    ) {
+        self.asset_view_mut().set_thumbnail(
+            entry_key,
+            ProjectAssetThumbnail {
+                pixels,
+                width,
+                height,
+            },
+        );
     }
 
     pub fn set_model(

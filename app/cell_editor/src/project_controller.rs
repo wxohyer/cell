@@ -16,15 +16,15 @@ use cell_project::{DesktopProjectStartup, DesktopProjectStoreProvider};
 use cell_project::{
     ProjectAccessMode, ProjectCommand, ProjectCommandStatus, ProjectCreateRequest,
     ProjectEntryKind, ProjectEntryRef, ProjectEntrySnapshot, ProjectErrorCode,
-    ProjectExplorerSnapshot, ProjectImportFile, ProjectLocator, ProjectSessionErrorCode,
-    ProjectSessionExternalState, ProjectSessionHandle, ProjectSessionPort, ProjectSessionPortError,
-    ProjectStoreError, ProjectStoreErrorCode, ProjectStoreProviderHandle, ProjectStoreRecord,
-    ProjectUserStateKey, ProjectUserStateWriter,
+    ProjectExplorerSnapshot, ProjectImportFile, ProjectLocator, ProjectResourceBlobRequest,
+    ProjectSessionErrorCode, ProjectSessionExternalState, ProjectSessionHandle, ProjectSessionPort,
+    ProjectSessionPortError, ProjectStoreError, ProjectStoreErrorCode, ProjectStoreProviderHandle,
+    ProjectStoreRecord, ProjectUserStateKey, ProjectUserStateWriter,
 };
 #[cfg(target_arch = "wasm32")]
 use cell_project::{WebProjectStoreProvider, web_provider_handle};
 use cell_storage::OperationContext;
-use db::{AssetId, AssetKind, ProjectId};
+use db::{AssetId, AssetKind, AssetRevisionId, ProjectId};
 use scene_editor::{
     SceneEditRequest, SceneEditTarget, SceneMaterialTarget, SceneMaterialValue,
     SceneResourceSnapshot, SceneSnapshotLimits,
@@ -43,6 +43,46 @@ const PROJECT_BROWSER_VIEW_STATE_KEY: &str = "project-browser-view-v2";
 const PROJECT_BROWSER_VIEW_STATE_SCHEMA_VERSION: u32 = 1;
 const PROJECT_BROWSER_SOURCE_ID: &str = "project";
 const PROJECT_BROWSER_STATE_DEBOUNCE: Duration = Duration::from_millis(150);
+const IMAGE_SOURCE_MAX_BYTES: u64 = 12 * 1024 * 1024;
+const IMAGE_SOURCE_MAX_PIXELS: u64 = 16 * 1024 * 1024;
+const IMAGE_THUMBNAIL_EDGE: u32 = 160;
+const IMAGE_PREVIEW_EDGE: u32 = 1024;
+
+/// Decoded raster data is a view cache keyed by an immutable asset revision.
+#[derive(Clone, Debug)]
+pub struct ImageRaster {
+    pub pixels: Arc<[u8]>,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct ImagePreview {
+    pub thumbnail: ImageRaster,
+    pub preview: ImageRaster,
+    pub source_size: (u32, u32),
+}
+
+#[derive(Clone, Debug)]
+struct CachedImagePreview {
+    revision: AssetRevisionId,
+    preview: ImagePreview,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct ImageRequestKey {
+    project: ProjectId,
+    asset: AssetId,
+    revision: AssetRevisionId,
+    project_revision: cell_project::ProjectRevision,
+}
+
+enum ImageTaskEvent {
+    Loaded {
+        key: ImageRequestKey,
+        result: Result<ImagePreview, ProjectSessionPortError>,
+    },
+}
 
 #[derive(Clone, Default, Eq, PartialEq)]
 enum BrowserProjection {
@@ -56,6 +96,10 @@ pub struct ProjectController {
     session: Option<ProjectSessionHandle>,
     provider: Option<ProjectStoreProviderHandle>,
     tasks: ProjectTaskHost<ProjectTaskEvent>,
+    image_tasks: ProjectTaskHost<ImageTaskEvent>,
+    image_cache: std::collections::BTreeMap<AssetId, CachedImagePreview>,
+    image_failures: std::collections::BTreeMap<AssetId, (AssetRevisionId, String)>,
+    image_retry_pending: bool,
     browser_state_writer: ProjectUserStateWriter,
     browser_state_warnings: VecDeque<ProjectControllerOutcome>,
     browser_state_poll_pending: bool,
@@ -226,6 +270,10 @@ impl ProjectController {
                 session: None,
                 provider: Some(provider),
                 tasks: ProjectTaskHost::new(),
+                image_tasks: ProjectTaskHost::new(),
+                image_cache: std::collections::BTreeMap::new(),
+                image_failures: std::collections::BTreeMap::new(),
+                image_retry_pending: false,
                 browser_state_writer: ProjectUserStateWriter::new(PROJECT_BROWSER_STATE_DEBOUNCE),
                 browser_state_warnings: VecDeque::new(),
                 browser_state_poll_pending: false,
@@ -254,6 +302,10 @@ impl ProjectController {
                 session: None,
                 provider: None,
                 tasks: ProjectTaskHost::new(),
+                image_tasks: ProjectTaskHost::new(),
+                image_cache: std::collections::BTreeMap::new(),
+                image_failures: std::collections::BTreeMap::new(),
+                image_retry_pending: false,
                 browser_state_writer: ProjectUserStateWriter::new(PROJECT_BROWSER_STATE_DEBOUNCE),
                 browser_state_warnings: VecDeque::new(),
                 browser_state_poll_pending: false,
@@ -366,6 +418,8 @@ impl ProjectController {
 
     pub fn needs_background_poll(&self) -> bool {
         self.tasks.is_pending()
+            || self.image_tasks.is_pending()
+            || self.image_retry_pending
             || self.scene.refresh_requested
             || self.ui_author.refresh_requested
             || !self.browser_state_writer.is_idle()
@@ -438,6 +492,23 @@ impl ProjectController {
             return Err("未打开项目".into());
         }
         Ok(self.document_metadata.clone())
+    }
+
+    pub fn image_preview(&self, asset: AssetId) -> Option<&ImagePreview> {
+        self.image_cache.get(&asset).map(|cached| &cached.preview)
+    }
+
+    pub fn image_previews(&self) -> Vec<(AssetId, ImagePreview)> {
+        self.image_cache
+            .iter()
+            .map(|(asset, cached)| (*asset, cached.preview.clone()))
+            .collect()
+    }
+
+    pub fn image_preview_error(&self, asset: AssetId) -> Option<&str> {
+        self.image_failures
+            .get(&asset)
+            .map(|(_, error)| error.as_str())
     }
 
     pub fn open_document(
@@ -1074,6 +1145,9 @@ impl ProjectController {
         self.active_document = None;
         self.document_metadata.clear();
         self.document_revision = None;
+        self.image_cache.clear();
+        self.image_failures.clear();
+        self.image_retry_pending = false;
         self.blueprint_author = BlueprintControllerState::default();
         self.reset_ui_state();
         // Keep the old token alive and invalidated for any completion still held by a caller.
@@ -1951,7 +2025,7 @@ impl ProjectController {
     }
 
     fn refresh(&mut self) {
-        if let Some(session) = &self.session {
+        if let Some(session) = self.session.clone() {
             if !self.tasks.is_pending() {
                 if let Ok(snapshot) = session.current_explorer_snapshot() {
                     self.document_revision =
@@ -1967,15 +2041,16 @@ impl ProjectController {
                                 return None;
                             };
                             let kind = self.editor_registry.route(asset_kind).kind;
-                            matches!(
+                            (matches!(
                                 kind,
                                 EditorKind::Scene | EditorKind::Ui | EditorKind::Blueprint
-                            )
+                            ) || is_raster_asset(asset_kind))
                             .then(|| (id, entry.display_name.clone(), kind))
                         })
                         .collect();
                 }
             }
+            self.refresh_image_cache();
 
             let mut snapshot =
                 snapshot_from_session_projection(session.as_ref(), &self.browser_projection);
@@ -2000,6 +2075,166 @@ impl ProjectController {
                 Err(error) => {
                     self.model.state = ProjectExplorerState::Error;
                     self.model.message = error;
+                }
+            }
+        }
+    }
+
+    /// Keeps only revision-matched decoded image projections, then starts one bounded read.
+    /// This is intentionally separate from project commands: image pixels never alter author data.
+    fn refresh_image_cache(&mut self) {
+        let Some(session) = self.session.clone() else {
+            self.image_cache.clear();
+            self.image_failures.clear();
+            self.image_retry_pending = false;
+            return;
+        };
+        let Ok(catalog) = session.current_catalog() else {
+            return;
+        };
+        self.image_cache.retain(|asset, cached| {
+            catalog.assets.get(asset).is_some_and(|record| {
+                is_raster_asset(&record.kind) && record.current_revision == Some(cached.revision)
+            })
+        });
+        self.image_failures.retain(|asset, (revision, _)| {
+            catalog.assets.get(asset).is_some_and(|record| {
+                is_raster_asset(&record.kind) && record.current_revision == Some(*revision)
+            })
+        });
+        self.start_next_image_read(session, &catalog);
+    }
+
+    fn start_next_image_read(
+        &mut self,
+        session: ProjectSessionHandle,
+        catalog: &db::ResourceCatalog,
+    ) {
+        if self.image_tasks.is_pending() {
+            return;
+        }
+        let project = session.manifest().project_id;
+        let Ok(snapshot) = session.current_explorer_snapshot() else {
+            return;
+        };
+        let active = self
+            .active_document
+            .and_then(|(asset, kind)| (kind == EditorKind::Asset).then_some(asset));
+        let candidate = active
+            .into_iter()
+            .chain(catalog.assets.keys().copied())
+            .find_map(|asset| {
+                let record = catalog.assets.get(&asset)?;
+                let revision = record.current_revision?;
+                if !is_raster_asset(&record.kind)
+                    || self
+                        .image_cache
+                        .get(&asset)
+                        .is_some_and(|cached| cached.revision == revision)
+                    || self
+                        .image_failures
+                        .get(&asset)
+                        .is_some_and(|(failed_revision, _)| *failed_revision == revision)
+                {
+                    return None;
+                }
+                let content = catalog
+                    .revisions
+                    .get(&revision)?
+                    .blobs
+                    .iter()
+                    .find(|blob| blob.role == "content")?;
+                (content.len <= IMAGE_SOURCE_MAX_BYTES).then_some((asset, revision))
+            });
+        let Some((asset, revision)) = candidate else {
+            return;
+        };
+        let key = ImageRequestKey {
+            project,
+            asset,
+            revision,
+            project_revision: cell_project::ProjectRevision::new(snapshot.generation),
+        };
+        let request = ProjectResourceBlobRequest {
+            project,
+            asset,
+            revision,
+            role: "content".into(),
+            max_bytes: IMAGE_SOURCE_MAX_BYTES,
+            expected_project_revision: Some(key.project_revision),
+        };
+        let dispatch = self.image_tasks.dispatch(move || async move {
+            let result = session
+                .read_resource_blob(
+                    request,
+                    OperationContext::default().with_budget(IMAGE_SOURCE_MAX_BYTES),
+                )
+                .await
+                .and_then(|blob| {
+                    decode_image_preview(&blob.bytes).map_err(|message| {
+                        ProjectSessionPortError::new(
+                            ProjectSessionErrorCode::InvalidRequest,
+                            "decode image preview",
+                            message,
+                        )
+                    })
+                });
+            ImageTaskEvent::Loaded { key, result }
+        });
+        match dispatch {
+            Ok(ProjectTaskDispatch::Pending) => self.image_retry_pending = false,
+            Ok(ProjectTaskDispatch::Busy) => self.image_retry_pending = true,
+            Err(error) => {
+                self.image_failures
+                    .insert(asset, (revision, format!("图片预览任务无法启动：{error}")));
+                self.browser_state_warnings.push_back(controller_error(
+                    ProjectControllerErrorCode::Internal,
+                    format!("图片预览任务无法启动：{error}"),
+                ));
+            }
+        }
+    }
+
+    fn apply_image_task_event(&mut self, event: ImageTaskEvent) -> ProjectControllerOutcome {
+        match event {
+            ImageTaskEvent::Loaded { key, result } => {
+                let current = self
+                    .session
+                    .as_ref()
+                    .filter(|session| session.manifest().project_id == key.project)
+                    .and_then(|session| session.current_catalog().ok())
+                    .is_some_and(|catalog| {
+                        catalog.assets.get(&key.asset).is_some_and(|record| {
+                            is_raster_asset(&record.kind)
+                                && record.current_revision == Some(key.revision)
+                        })
+                    });
+                if !current {
+                    return outcome("图片资源已更新，忽略旧预览");
+                }
+                match result {
+                    Ok(preview) => {
+                        self.image_cache.insert(
+                            key.asset,
+                            CachedImagePreview {
+                                revision: key.revision,
+                                preview,
+                            },
+                        );
+                        self.image_failures.remove(&key.asset);
+                        self.refresh_image_cache();
+                        outcome("已更新图片预览")
+                    }
+                    Err(error) if error.code() == ProjectSessionErrorCode::Busy => {
+                        self.image_retry_pending = true;
+                        outcome("图片预览正在等待项目读取完成")
+                    }
+                    Err(error) => {
+                        self.image_failures
+                            .insert(key.asset, (key.revision, error.provider_message().into()));
+                        self.refresh_image_cache();
+                        outcome("图片预览不可用")
+                    }
                 }
             }
         }
@@ -2591,6 +2826,19 @@ impl ProjectController {
 
     pub fn poll_async(&mut self) -> Option<ProjectControllerOutcome> {
         self.collect_browser_state_completions();
+        if let Some(event) = self.image_tasks.poll() {
+            return Some(match event {
+                Ok(event) => self.apply_image_task_event(event),
+                Err(error) => controller_error(
+                    ProjectControllerErrorCode::Internal,
+                    format!("图片预览任务失败：{error}"),
+                ),
+            });
+        }
+        if self.image_retry_pending && !self.image_tasks.is_pending() {
+            self.image_retry_pending = false;
+            self.refresh_image_cache();
+        }
         if let Some(event) = self.tasks.poll() {
             let mut result = match event {
                 Ok(event) => self.apply_task_event(event),
@@ -2772,6 +3020,51 @@ impl Default for ProjectController {
     fn default() -> Self {
         Self::new()
     }
+}
+
+fn decode_image_preview(bytes: &[u8]) -> Result<ImagePreview, String> {
+    use image::{ImageReader, imageops::FilterType};
+    use std::io::Cursor;
+
+    let dimensions = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|error| format!("无法识别图片格式：{error}"))?
+        .into_dimensions()
+        .map_err(|error| format!("无法读取图片尺寸：{error}"))?;
+    let pixels = u64::from(dimensions.0) * u64::from(dimensions.1);
+    if dimensions.0 == 0 || dimensions.1 == 0 || pixels > IMAGE_SOURCE_MAX_PIXELS {
+        return Err("图片尺寸超过预览限制".into());
+    }
+    let image = image::load_from_memory(bytes).map_err(|error| format!("无法解码图片：{error}"))?;
+    let thumbnail = if dimensions.0 <= IMAGE_THUMBNAIL_EDGE && dimensions.1 <= IMAGE_THUMBNAIL_EDGE
+    {
+        image.clone()
+    } else {
+        image.resize(
+            IMAGE_THUMBNAIL_EDGE,
+            IMAGE_THUMBNAIL_EDGE,
+            FilterType::Triangle,
+        )
+    };
+    let preview = if dimensions.0 <= IMAGE_PREVIEW_EDGE && dimensions.1 <= IMAGE_PREVIEW_EDGE {
+        image
+    } else {
+        image.resize(IMAGE_PREVIEW_EDGE, IMAGE_PREVIEW_EDGE, FilterType::Triangle)
+    };
+    let raster = |image: image::DynamicImage| ImageRaster {
+        width: image.width(),
+        height: image.height(),
+        pixels: image.to_rgba8().into_raw().into(),
+    };
+    Ok(ImagePreview {
+        thumbnail: raster(thumbnail),
+        preview: raster(preview),
+        source_size: dimensions,
+    })
+}
+
+fn is_raster_asset(kind: &AssetKind) -> bool {
+    matches!(kind, AssetKind::Image | AssetKind::Texture)
 }
 
 fn outcome(status: impl Into<String>) -> ProjectControllerOutcome {
@@ -2991,6 +3284,81 @@ fn decode_browser_state(bytes: &[u8]) -> Option<ProjectBrowserState> {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn image_preview_decode_builds_rgba_thumbnail_and_preview() {
+        let preview =
+            decode_image_preview(include_bytes!("../fixtures/import-checker.png")).unwrap();
+        assert_eq!(preview.source_size, (2, 2));
+        assert_eq!((preview.thumbnail.width, preview.thumbnail.height), (2, 2));
+        assert_eq!((preview.preview.width, preview.preview.height), (2, 2));
+        assert_eq!(preview.thumbnail.pixels.len(), 16);
+        assert_eq!(preview.preview.pixels.len(), 16);
+    }
+
+    #[test]
+    fn imported_image_is_read_as_a_revisioned_preview_and_opens_a_document_tab() {
+        let (_temporary, mut controller) = controller_fixture("ImagePreview");
+        let project = controller.current_project_id().unwrap();
+        let initial = controller.handle(
+            PROJECT_BROWSER_SOURCE_ID,
+            ProjectExplorerAction::ImportFiles {
+                destination_key: project.to_string(),
+                files: vec![eui_components::ProjectExplorerImportFile {
+                    name: "checker.png".into(),
+                    bytes: include_bytes!("../fixtures/import-checker.png").to_vec(),
+                }],
+            },
+        );
+        let outcomes = drain_scene_tasks(&mut controller, initial);
+        assert!(
+            outcomes.iter().all(|outcome| outcome.error_code.is_none()),
+            "{outcomes:?}"
+        );
+        let asset = controller
+            .current_catalog()
+            .unwrap()
+            .assets
+            .values()
+            .find(|asset| is_raster_asset(&asset.kind))
+            .unwrap()
+            .id;
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while controller.image_preview(asset).is_none() {
+            assert!(
+                controller.image_preview_error(asset).is_none(),
+                "image preview should decode: {:?}",
+                controller.image_preview_error(asset)
+            );
+            let _ = controller.poll_async();
+            assert!(
+                std::time::Instant::now() < deadline,
+                "image preview task did not complete"
+            );
+            std::thread::yield_now();
+        }
+        let preview = controller.image_preview(asset).unwrap();
+        assert_eq!(preview.source_size, (2, 2));
+        assert_eq!(preview.thumbnail.pixels.len(), 16);
+        let opened = controller.handle(
+            PROJECT_BROWSER_SOURCE_ID,
+            ProjectExplorerAction::OpenPinned {
+                key: asset.to_string(),
+            },
+        );
+        assert!(opened.error_code.is_none(), "{}", opened.status);
+        assert_eq!(
+            controller.active_document(),
+            Some((asset, EditorKind::Asset))
+        );
+        assert!(
+            controller
+                .document_catalog()
+                .unwrap()
+                .iter()
+                .any(|(id, _, kind)| *id == asset && *kind == EditorKind::Asset)
+        );
+    }
     use cell_project::{ProjectStoreCapabilities, ProjectStoreFuture, ProjectStoreProvider};
     use eui_components::{ProjectExplorerItem, ProjectExplorerItemKind};
 
@@ -3289,6 +3657,10 @@ mod tests {
             session: Some(session),
             provider: Some(provider.clone()),
             tasks: ProjectTaskHost::new(),
+            image_tasks: ProjectTaskHost::new(),
+            image_cache: std::collections::BTreeMap::new(),
+            image_failures: std::collections::BTreeMap::new(),
+            image_retry_pending: false,
             browser_state_writer: ProjectUserStateWriter::new(debounce),
             browser_state_warnings: VecDeque::new(),
             browser_state_poll_pending: false,
@@ -3732,6 +4104,10 @@ mod tests {
             session: Some(session),
             provider: Some(provider),
             tasks: ProjectTaskHost::new(),
+            image_tasks: ProjectTaskHost::new(),
+            image_cache: std::collections::BTreeMap::new(),
+            image_failures: std::collections::BTreeMap::new(),
+            image_retry_pending: false,
             browser_state_writer: ProjectUserStateWriter::new(PROJECT_BROWSER_STATE_DEBOUNCE),
             browser_state_warnings: VecDeque::new(),
             browser_state_poll_pending: false,

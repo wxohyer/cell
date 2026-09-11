@@ -183,6 +183,129 @@ fn project_single_selection_opens_named_icon_tabs_and_switches_hierarchy() {
 }
 
 #[test]
+fn imported_png_opens_a_real_image_preview_tab() {
+    let mut fixture = Fixture::new();
+    let project = fixture.app.project_controller.current_project_id().unwrap();
+    let outcome = fixture.app.project_controller.handle(
+        "project",
+        ProjectExplorerAction::ImportFiles {
+            destination_key: project.to_string(),
+            files: vec![eui_components::ProjectExplorerImportFile {
+                name: "checker.png".into(),
+                bytes: include_bytes!("../../fixtures/import-checker.png").to_vec(),
+            }],
+        },
+    );
+    settle(&mut fixture.app, Some(outcome));
+    let asset = fixture
+        .app
+        .project_controller
+        .current_catalog_for_test()
+        .unwrap()
+        .assets
+        .values()
+        .find(|asset| asset.kind == db::AssetKind::Image)
+        .unwrap()
+        .id;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while fixture
+        .app
+        .project_controller
+        .image_preview(asset)
+        .is_none()
+    {
+        let frame = fixture.app.update(&eui::UiInputFrame::default(), SIZE);
+        fixture.app.process_frame(frame, SIZE);
+        assert!(
+            fixture
+                .app
+                .project_controller
+                .image_preview_error(asset)
+                .is_none(),
+            "{:?}",
+            fixture.app.project_controller.image_preview_error(asset)
+        );
+        assert!(
+            std::time::Instant::now() < deadline,
+            "image preview did not load"
+        );
+        std::thread::yield_now();
+    }
+    fixture
+        .app
+        .handle_browser_action(ProjectBrowserAction::Explorer {
+            source_id: "project".into(),
+            action: ProjectExplorerAction::OpenPinned {
+                key: asset.to_string(),
+            },
+        });
+    settle(&mut fixture.app, None);
+    let key = format!("{project}/{asset}");
+    assert!(
+        headers(&fixture.app).contains(&(
+            key.clone(),
+            "checker.png".into(),
+            cell_icons::builtin::resources::PROJECT_IDENTITY_THUMBNAIL
+                .as_str()
+                .into(),
+        ))
+    );
+    let root = content_id(&fixture.app, &key);
+    assert!(
+        fixture
+            .app
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(root, |widget| widget
+                .as_any()
+                .downcast_ref::<eui_components::ViewportTools>()
+                .is_some())
+            .unwrap()
+    );
+    fn find_button(widget: &dyn Widget, label: &str) -> Option<eui::WidgetId> {
+        if widget
+            .as_any()
+            .downcast_ref::<eui::Button>()
+            .is_some_and(|button| button.label() == label)
+        {
+            return Some(widget.id());
+        }
+        let mut result = None;
+        widget.visit_all_children(&mut |child| {
+            if result.is_none() {
+                result = find_button(child, label);
+            }
+        });
+        result
+    }
+    let zoom_in = fixture
+        .app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(root, |widget| find_button(widget, "放大"))
+        .flatten()
+        .expect("image tab exposes zoom-in control");
+    let reset = fixture
+        .app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(root, |widget| find_button(widget, "原始尺寸"))
+        .flatten()
+        .expect("image tab exposes original-size control");
+    assert!(fixture.app.editor_documents.image_preview_action(
+        &mut fixture.app.declarative,
+        &UiAction::new(zoom_in, UiActionKind::Activated),
+    ));
+    assert!(fixture.app.editor_documents.image_preview_action(
+        &mut fixture.app.declarative,
+        &UiAction::new(reset, UiActionKind::Activated),
+    ));
+}
+
+#[test]
 fn close_active_scene_chooses_neighbor_and_reopen_preserves_confirmed_draft() {
     let mut fixture = Fixture::new();
     fixture.select(EditorKind::Ui);

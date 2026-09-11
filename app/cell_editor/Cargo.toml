@@ -41,6 +41,8 @@ eui_components = { workspace = true }
 eui_winit = { workspace = true }
 editor = { path = "../../editor" }
 input = { path = "../../input" }
+image = { workspace = true, features = ["png", "jpeg"] }
+uuid = { workspace = true, features = ["v4", "js"] }
 math = { path = "../../math" }
 serde = { workspace = true }
 serde_json = { workspace = true }

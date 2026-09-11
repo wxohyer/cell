@@ -1023,7 +1023,10 @@ pub(crate) fn imported_kind(name: &str) -> db::AssetKind {
         Some("prefab") => db::AssetKind::Prefab,
         Some("cellimport") => db::AssetKind::Custom("cell.import_record".into()),
         Some("material" | "cellmaterial") => db::AssetKind::Material,
-        Some("png" | "jpg" | "jpeg" | "tga" | "hdr" | "celltexture") => db::AssetKind::Texture,
+        // Source image files stay generic Image assets. `Texture` is reserved for Cell's
+        // authored texture format and its renderer-specific metadata.
+        Some("png" | "jpg" | "jpeg") => db::AssetKind::Image,
+        Some("tga" | "hdr" | "celltexture") => db::AssetKind::Texture,
         Some("gltf" | "glb" | "fbx" | "cellmodel") => db::AssetKind::Model,
         Some("anim" | "animation") => db::AssetKind::Animation,
         Some("wav" | "mp3" | "ogg") => db::AssetKind::Audio,

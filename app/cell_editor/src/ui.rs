@@ -876,6 +876,24 @@ impl CellEditor {
             &mut self.project_controller,
             self.preview_error.is_some(),
         );
+        let image_thumbnails = self.project_controller.image_previews();
+        self.declarative.runtime_mut().scene_mut().with_widget_mut(
+            self.ids.project_browser,
+            |widget| {
+                let browser = widget
+                    .as_any_mut()
+                    .downcast_mut::<ProjectBrowser>()
+                    .expect("project-browser id must reference ProjectBrowser");
+                for (asset, preview) in image_thumbnails {
+                    browser.set_image_thumbnail(
+                        asset.to_string(),
+                        preview.thumbnail.pixels,
+                        preview.thumbnail.width,
+                        preview.thumbnail.height,
+                    );
+                }
+            },
+        );
         if let Some(ids) = self.editor_documents.active_scene_ids() {
             self.scene_ui.set_canvas_ids(ids);
         }
@@ -2399,6 +2417,13 @@ impl EuiApplication for CellEditor {
                 self.inspector_owner = InspectorOwner::Editor;
                 let result = self.project_controller.select_scene_entity(entity);
                 self.apply_project_outcome(result);
+                changed = true;
+                continue;
+            }
+            if self
+                .editor_documents
+                .image_preview_action(&mut self.declarative, action)
+            {
                 changed = true;
                 continue;
             }

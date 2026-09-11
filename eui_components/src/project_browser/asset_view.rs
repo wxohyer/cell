@@ -1,4 +1,12 @@
 use super::*;
+use std::{collections::BTreeMap, sync::Arc};
+
+#[derive(Clone)]
+pub struct ProjectAssetThumbnail {
+    pub pixels: Arc<[u8]>,
+    pub width: u32,
+    pub height: u32,
+}
 
 pub(super) struct ProjectAssetView {
     pub(super) id: WidgetId,
@@ -16,6 +24,7 @@ pub(super) struct ProjectAssetView {
     pub(super) focused_index: Option<usize>,
     pub(super) pressed_index: Option<usize>,
     pub(super) last_click: Option<(String, Instant)>,
+    pub(super) thumbnails: BTreeMap<String, ProjectAssetThumbnail>,
     pub(super) dirty: bool,
     pub(super) layout_dirty: bool,
 }
@@ -38,6 +47,7 @@ impl ProjectAssetView {
             focused_index: None,
             pressed_index: None,
             last_click: None,
+            thumbnails: BTreeMap::new(),
             dirty: true,
             layout_dirty: true,
         }
@@ -52,6 +62,8 @@ impl ProjectAssetView {
         self.selected_keys
             .retain(|key| items.iter().any(|item| &item.key == key));
         self.items = items;
+        self.thumbnails
+            .retain(|key, _| self.items.iter().any(|item| item.key == *key));
         self.selection_anchor = None;
         self.last_click = None;
         self.focused_index = self
@@ -63,6 +75,23 @@ impl ProjectAssetView {
         self.pressed_index = None;
         self.layout_dirty = true;
         self.dirty = true;
+    }
+
+    pub(super) fn set_thumbnail(
+        &mut self,
+        key: impl Into<String>,
+        thumbnail: ProjectAssetThumbnail,
+    ) {
+        let key = key.into();
+        let changed = self.thumbnails.get(&key).is_none_or(|current| {
+            current.width != thumbnail.width
+                || current.height != thumbnail.height
+                || !Arc::ptr_eq(&current.pixels, &thumbnail.pixels)
+        });
+        if changed {
+            self.thumbnails.insert(key, thumbnail);
+            self.dirty = true;
+        }
     }
 
     pub(super) fn set_mode(&mut self, mode: ProjectBrowserViewMode) {
@@ -245,6 +274,22 @@ impl ProjectAssetView {
             bounds.min + Vec2::new(5.0, 5.0),
             Vec2::new(bounds.max.x - 5.0, bounds.max.y - 27.0),
         )
+    }
+
+    fn thumbnail_bounds(&self, preview: Rect, thumbnail: &ProjectAssetThumbnail) -> Rect {
+        let available = Rect::from_min_max(
+            preview.min + Vec2::splat(5.0),
+            preview.max - Vec2::splat(5.0),
+        );
+        let aspect = thumbnail.width as f32 / thumbnail.height.max(1) as f32;
+        let mut size = available.size();
+        if size.x / size.y.max(1.0) > aspect {
+            size.x = size.y * aspect;
+        } else {
+            size.y = size.x / aspect.max(f32::EPSILON);
+        }
+        let center = (available.min + available.max) * 0.5;
+        Rect::from_min_max(center - size * 0.5, center + size * 0.5)
     }
 
     pub(super) fn label_bounds(&self, index: usize) -> Option<Rect> {
@@ -614,15 +659,31 @@ impl Widget for ProjectAssetView {
                         }),
                         Some(StrokeStyle::new(self.style.border, 1.0)),
                     );
-                    renderer.draw_icon(
-                        &item_kind_icon(&item.kind),
-                        self.icon_bounds(bounds),
-                        if selected {
-                            self.style.accent
-                        } else {
-                            self.style.muted
-                        },
-                    );
+                    if let Some(thumbnail) = matches!(
+                        item.kind,
+                        ProjectExplorerItemKind::Image | ProjectExplorerItemKind::Texture
+                    )
+                    .then(|| self.thumbnails.get(&item.key))
+                    .flatten()
+                    {
+                        renderer.draw_raster(
+                            &thumbnail.pixels,
+                            thumbnail.width,
+                            thumbnail.height,
+                            self.thumbnail_bounds(preview, thumbnail),
+                            Color32::white(),
+                        );
+                    } else {
+                        renderer.draw_icon(
+                            &item_kind_icon(&item.kind),
+                            self.icon_bounds(bounds),
+                            if selected {
+                                self.style.accent
+                            } else {
+                                self.style.muted
+                            },
+                        );
+                    }
                     if self.editing_key.as_deref() != Some(item.key.as_str()) {
                         let label = fit_asset_label(
                             renderer,
@@ -682,5 +743,51 @@ impl Widget for ProjectAssetView {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ProjectExplorerCapabilities;
+    use cell_graphics::paint_image::PaintImage;
+    use eui::FontAtlas;
+
+    #[test]
+    fn image_tiles_paint_the_supplied_raster_thumbnail() {
+        let mut view = ProjectAssetView::new(ProjectBrowserStyle::default());
+        view.set_items(vec![ProjectExplorerItem {
+            key: "image".into(),
+            parent_key: None,
+            label: "checker.png".into(),
+            secondary: None,
+            tooltip: None,
+            kind: ProjectExplorerItemKind::Image,
+            state: ProjectExplorerItemState::Clean,
+            capabilities: ProjectExplorerCapabilities::default(),
+        }]);
+        view.set_thumbnail(
+            "image",
+            ProjectAssetThumbnail {
+                pixels: vec![255, 0, 0, 255, 0, 255, 0, 255].into(),
+                width: 2,
+                height: 1,
+            },
+        );
+        view.layout(Vec2::ZERO, Vec2::new(180.0, 150.0));
+        let mut font = FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        view.render(&mut renderer);
+        let mesh = renderer.into_mesh();
+        assert!(mesh.paint_images.iter().any(|image| {
+            matches!(
+                image,
+                PaintImage::Raster {
+                    width: 2,
+                    height: 1,
+                    ..
+                }
+            )
+        }));
     }
 }

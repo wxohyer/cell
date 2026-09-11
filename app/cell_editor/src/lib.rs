@@ -13,6 +13,7 @@ mod editor_registry;
 mod editor_toolbar;
 mod gltf_source;
 mod hierarchy_views;
+mod image_preview;
 mod project_controller;
 #[cfg(not(target_arch = "wasm32"))]
 mod project_picker;

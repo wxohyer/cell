@@ -54,6 +54,11 @@ enum Surface {
         status: WidgetId,
         toolbar: WidgetId,
     },
+    Asset {
+        canvas: WidgetId,
+        commands: Vec<(WidgetId, &'static str)>,
+        toolbar: WidgetId,
+    },
 }
 pub struct EditorDocuments {
     /// The real editor grid; retained name avoids changing unrelated application IDs.
@@ -267,6 +272,36 @@ impl EditorDocuments {
                             },
                         )
                     }
+                    EditorKind::Asset => {
+                        let canvas = crate::image_preview::ImagePreviewCanvas::new();
+                        let canvas_id = canvas.id();
+                        let mut toolbar = eui::WrapBox::new();
+                        toolbar.set_spacing(Vec2::new(4., 4.));
+                        toolbar.set_padding(Vec2::new(4., 4.));
+                        let mut commands = Vec::new();
+                        for (label, command, icon) in [
+                            ("缩小", "image-zoom-out", "cell/actions/remove"),
+                            ("放大", "image-zoom-in", "cell/actions/add"),
+                            ("原始尺寸", "image-zoom-reset", "cell/navigation/refresh"),
+                        ] {
+                            let button = crate::editor_toolbar::button(label, icon);
+                            commands.push((button.id(), command));
+                            toolbar.push(button);
+                        }
+                        let toolbar = crate::editor_toolbar::EditorToolbar::new(Box::new(toolbar));
+                        let toolbar_id = toolbar.id();
+                        let tools =
+                            eui_components::ViewportTools::new(Box::new(canvas), Box::new(toolbar))
+                                .expect("image preview toolbar");
+                        (
+                            Box::new(tools),
+                            Surface::Asset {
+                                canvas: canvas_id,
+                                commands,
+                                toolbar: toolbar_id,
+                            },
+                        )
+                    }
                     _ => return,
                 };
                 let root = content.id();
@@ -279,6 +314,7 @@ impl EditorDocuments {
                 let icon = match kind {
                     EditorKind::Ui => cell_icons::builtin::resources::UI_SCENE,
                     EditorKind::Blueprint => cell_icons::builtin::resources::BLUEPRINT_SCENE,
+                    EditorKind::Asset => cell_icons::builtin::resources::PROJECT_IDENTITY_THUMBNAIL,
                     _ => cell_icons::builtin::resources::SCENE_3D,
                 };
                 let inserted = ui
@@ -462,6 +498,25 @@ impl EditorDocuments {
                     }
                     views.invalidate_changed_views(ui.runtime_mut().scene_mut());
                 }
+                Surface::Asset { canvas, .. } => {
+                    let preview = controller.image_preview(record.asset).cloned();
+                    let error = controller
+                        .image_preview_error(record.asset)
+                        .map(str::to_owned);
+                    ui.runtime_mut()
+                        .scene_mut()
+                        .with_widget_mut_preserving_structure(*canvas, |widget| {
+                            let canvas = widget
+                                .as_any_mut()
+                                .downcast_mut::<crate::image_preview::ImagePreviewCanvas>()
+                                .unwrap();
+                            if let Some(preview) = preview {
+                                canvas.set_image(preview.preview, preview.source_size);
+                            } else if let Some(error) = error {
+                                canvas.set_error(error);
+                            }
+                        });
+                }
             }
         }
     }
@@ -557,12 +612,52 @@ impl EditorDocuments {
         self.records
             .values()
             .find_map(|record| match &record.surface {
-                Surface::Scene { commands, .. } | Surface::Blueprint { commands, .. } => commands
+                Surface::Scene { commands, .. }
+                | Surface::Blueprint { commands, .. }
+                | Surface::Asset { commands, .. } => commands
                     .iter()
                     .find(|(id, _)| *id == action.source)
                     .map(|(_, command)| (record.asset, *command)),
                 _ => None,
             })
+    }
+
+    /// Image zoom is local tab state; it never issues a Project command.
+    pub fn image_preview_action(&mut self, ui: &mut DeclarativeUi, action: &UiAction) -> bool {
+        if action.kind != UiActionKind::Activated {
+            return false;
+        }
+        let command = self.records.values().find_map(|record| {
+            let Surface::Asset {
+                canvas, commands, ..
+            } = &record.surface
+            else {
+                return None;
+            };
+            commands
+                .iter()
+                .find(|(id, _)| *id == action.source)
+                .map(|(_, command)| (*canvas, *command))
+        });
+        let Some((canvas, command)) = command else {
+            return false;
+        };
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(canvas, |widget| {
+                let canvas = widget
+                    .as_any_mut()
+                    .downcast_mut::<crate::image_preview::ImagePreviewCanvas>()
+                    .unwrap();
+                match command {
+                    "image-zoom-in" => canvas.zoom_in(),
+                    "image-zoom-out" => canvas.zoom_out(),
+                    "image-zoom-reset" => canvas.reset_original_size(),
+                    _ => return false,
+                }
+                true
+            })
+            .unwrap_or(false)
     }
 
     pub fn canvas_point_available(&self, ui: &DeclarativeUi, point: Vec2) -> bool {
@@ -704,7 +799,7 @@ impl EditorDocuments {
             match &mut record.surface {
                 Surface::Scene { preview, .. } => preview.interaction.reject_submission(),
                 Surface::Blueprint { views, .. } => views.reject_submitted_move(),
-                Surface::Ui { .. } => {}
+                Surface::Ui { .. } | Surface::Asset { .. } => {}
             }
         }
     }
@@ -1047,7 +1142,9 @@ impl EditorDocuments {
                 continue;
             };
             let toolbar = match &record.surface {
-                Surface::Scene { toolbar, .. } | Surface::Blueprint { toolbar, .. } => *toolbar,
+                Surface::Scene { toolbar, .. }
+                | Surface::Blueprint { toolbar, .. }
+                | Surface::Asset { toolbar, .. } => *toolbar,
                 _ => continue,
             };
             let width = ui

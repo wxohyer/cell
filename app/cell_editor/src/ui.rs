@@ -1952,6 +1952,28 @@ impl EuiApplication for CellEditor {
     }
 
     fn process_input(&mut self, input: &InputFrame, _size: Vec2) {
+        self.author_views
+            .set_input_actions(crate::ui_author_view::UiAuthorInputActions {
+                confirm: input.just_triggered("editor.confirm"),
+                cancel: input.just_triggered("editor.cancel"),
+                delete: input.just_triggered("editor.delete"),
+                navigate_up: input.just_triggered("editor.navigate_up"),
+                navigate_down: input.just_triggered("editor.navigate_down"),
+                navigate_home: input.just_triggered("editor.navigate_home"),
+                navigate_end: input.just_triggered("editor.navigate_end"),
+            });
+        self.blueprint_views
+            .set_input_actions(crate::blueprint_surface::BlueprintInputActions {
+                confirm: input.just_triggered("editor.confirm"),
+                cancel: input.just_triggered("editor.cancel"),
+                delete: input.just_triggered("editor.delete"),
+                navigate_up: input.just_triggered("editor.navigate_up"),
+                navigate_down: input.just_triggered("editor.navigate_down"),
+                navigate_home: input.just_triggered("editor.navigate_home"),
+                navigate_end: input.just_triggered("editor.navigate_end"),
+            });
+        self.hierarchy_views
+            .set_cancel_requested(input.just_triggered("editor.cancel"));
         self.process_ui_navigation(input);
         self.process_blueprint_navigation(input);
         let Some(command) = self.commands.triggered_command(input) else {

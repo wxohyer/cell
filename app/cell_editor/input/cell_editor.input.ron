@@ -9,6 +9,13 @@
                         (name: "blueprint.canvas.zoom_wheel", kind: axis1_d, bindings: [(type: "pointer_scroll", unit: "line", sensitivity: 1.0)]),
                         (name: "blueprint.canvas.zoom_pinch", kind: axis1_d, bindings: [(type: "touchpad_pinch", sensitivity: 1.0)]),
                         (name: "ui.canvas.zoom_pinch", kind: axis1_d, bindings: [(type: "touchpad_pinch", sensitivity: 1.0)]),
+                        (name: "editor.confirm", bindings: [(type: "keyboard", key: "Enter")]),
+                        (name: "editor.cancel", bindings: [(type: "keyboard", key: "Escape")]),
+                        (name: "editor.delete", bindings: [(type: "keyboard", key: "Delete")]),
+                        (name: "editor.navigate_up", bindings: [(type: "keyboard", key: "ArrowUp")]),
+                        (name: "editor.navigate_down", bindings: [(type: "keyboard", key: "ArrowDown")]),
+                        (name: "editor.navigate_home", bindings: [(type: "keyboard", key: "Home")]),
+                        (name: "editor.navigate_end", bindings: [(type: "keyboard", key: "End")]),
                         (name: "blueprint.run", bindings: [(type: "keyboard", key: "Space")]),
                         (name: "blueprint.reset_view", bindings: [(type: "keyboard", key: "Digit0")]),
                         (name: "shortcut.command", bindings: [

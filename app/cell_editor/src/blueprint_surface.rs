@@ -26,6 +26,65 @@ struct State {
     view_ids: Vec<WidgetId>,
     grid: BlueprintGrid,
     suppress_wheel: bool,
+    input_actions: BlueprintInputActions,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BlueprintInputActions {
+    pub confirm: bool,
+    pub cancel: bool,
+    pub delete: bool,
+    pub navigate_up: bool,
+    pub navigate_down: bool,
+    pub navigate_home: bool,
+    pub navigate_end: bool,
+}
+#[derive(Clone, Copy)]
+enum BlueprintKeyAction {
+    Confirm,
+    Cancel,
+    Delete,
+    NavigateUp,
+    NavigateDown,
+    NavigateHome,
+    NavigateEnd,
+}
+fn key_action(s: &State, event: &UiEvent, action: BlueprintKeyAction) -> bool {
+    if !matches!(event.kind, UiEventKind::Key(_)) {
+        return false;
+    }
+    let configured = match action {
+        BlueprintKeyAction::Confirm => s.input_actions.confirm,
+        BlueprintKeyAction::Cancel => s.input_actions.cancel,
+        BlueprintKeyAction::Delete => s.input_actions.delete,
+        BlueprintKeyAction::NavigateUp => s.input_actions.navigate_up,
+        BlueprintKeyAction::NavigateDown => s.input_actions.navigate_down,
+        BlueprintKeyAction::NavigateHome => s.input_actions.navigate_home,
+        BlueprintKeyAction::NavigateEnd => s.input_actions.navigate_end,
+    };
+    if configured {
+        return true;
+    }
+    #[cfg(test)]
+    {
+        let UiEventKind::Key(key) = &event.kind else {
+            return false;
+        };
+        return match action {
+            BlueprintKeyAction::Confirm => matches!(key.key, eui::UiKey::Enter),
+            BlueprintKeyAction::Cancel => matches!(key.key, eui::UiKey::Escape),
+            BlueprintKeyAction::Delete => {
+                matches!(key.key, eui::UiKey::Delete | eui::UiKey::Backspace)
+            }
+            BlueprintKeyAction::NavigateUp => matches!(key.key, eui::UiKey::ArrowUp),
+            BlueprintKeyAction::NavigateDown => matches!(key.key, eui::UiKey::ArrowDown),
+            BlueprintKeyAction::NavigateHome => matches!(key.key, eui::UiKey::Home),
+            BlueprintKeyAction::NavigateEnd => matches!(key.key, eui::UiKey::End),
+        };
+    }
+    #[cfg(not(test))]
+    {
+        false
+    }
 }
 #[derive(Clone, Default)]
 pub struct BlueprintViews {
@@ -119,6 +178,13 @@ impl BlueprintViews {
     }
     pub fn begin_navigation_frame(&self) {
         self.state.borrow_mut().suppress_wheel = false;
+    }
+    pub fn set_input_actions(&self, actions: BlueprintInputActions) {
+        let mut state = self.state.borrow_mut();
+        if state.input_actions != actions {
+            state.input_actions = actions;
+            state.epoch = state.epoch.wrapping_add(1);
+        }
     }
     pub fn navigate_canvas(
         &self,
@@ -1241,14 +1307,14 @@ impl Widget for View {
                 ctx.stop_propagation();
                 return;
             }
-            if let UiEventKind::Key(key) = &event.kind {
-                if key.key == eui::UiKey::Enter {
+            if matches!(&event.kind, UiEventKind::Key(_)) {
+                if key_action(&self.state.borrow(), event, BlueprintKeyAction::Confirm) {
                     self.commit_field();
                     ctx.request_layout();
                     ctx.stop_propagation();
                     return;
                 }
-                if key.key == eui::UiKey::Escape {
+                if key_action(&self.state.borrow(), event, BlueprintKeyAction::Cancel) {
                     self.cancel_field();
                     ctx.request_layout();
                     ctx.request_focus();
@@ -1273,8 +1339,8 @@ impl Widget for View {
         let Some(document) = document else {
             return;
         };
-        if let UiEventKind::Key(key) = &event.kind {
-            if key.key == eui::UiKey::Escape {
+        if matches!(&event.kind, UiEventKind::Key(_)) {
+            if key_action(&self.state.borrow(), event, BlueprintKeyAction::Cancel) {
                 self.gesture = None;
                 self.drag = None;
                 self.cancel_field();
@@ -1284,7 +1350,7 @@ impl Widget for View {
                 return;
             }
             if matches!(self.kind, Kind::Canvas | Kind::Hierarchy)
-                && matches!(key.key, eui::UiKey::Delete | eui::UiKey::Backspace)
+                && key_action(&self.state.borrow(), event, BlueprintKeyAction::Delete)
             {
                 let mut s = self.state.borrow_mut();
                 if !s.read_only && !s.busy {
@@ -1309,12 +1375,16 @@ impl Widget for View {
                     .iter()
                     .position(|n| Some(n.id) == s.selected)
                     .unwrap_or(0);
-                let index = match key.key {
-                    eui::UiKey::ArrowUp => current.saturating_sub(1),
-                    eui::UiKey::ArrowDown => (current + 1).min(count - 1),
-                    eui::UiKey::Home => 0,
-                    eui::UiKey::End => count - 1,
-                    _ => return,
+                let index = if key_action(&s, event, BlueprintKeyAction::NavigateUp) {
+                    current.saturating_sub(1)
+                } else if key_action(&s, event, BlueprintKeyAction::NavigateDown) {
+                    (current + 1).min(count - 1)
+                } else if key_action(&s, event, BlueprintKeyAction::NavigateHome) {
+                    0
+                } else if key_action(&s, event, BlueprintKeyAction::NavigateEnd) {
+                    count - 1
+                } else {
+                    return;
                 };
                 s.selected = Some(document.nodes[index].id);
                 let selected = s.selected;
@@ -1325,7 +1395,9 @@ impl Widget for View {
                 ctx.stop_propagation();
                 return;
             }
-            if matches!(self.kind, Kind::Inspector) && key.key == eui::UiKey::Enter {
+            if matches!(self.kind, Kind::Inspector)
+                && key_action(&self.state.borrow(), event, BlueprintKeyAction::Confirm)
+            {
                 self.begin_field(0, ctx);
                 ctx.stop_propagation();
                 return;

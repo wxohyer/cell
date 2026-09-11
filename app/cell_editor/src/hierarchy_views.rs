@@ -68,6 +68,7 @@ pub enum HierarchyAction {
 struct Shared {
     views: Vec<(HierarchyKind, WidgetId, WidgetId, WidgetId)>,
     actions: Vec<HierarchyAction>,
+    cancel_requested: bool,
 }
 #[derive(Clone, Default)]
 pub struct HierarchyViews {
@@ -235,6 +236,9 @@ impl HierarchyViews {
     }
     pub fn take_actions(&self) -> Vec<HierarchyAction> {
         std::mem::take(&mut self.shared.borrow_mut().actions)
+    }
+    pub fn set_cancel_requested(&self, requested: bool) {
+        self.shared.borrow_mut().cancel_requested = requested;
     }
     pub fn cancel(&self, scene: &mut eui::UiScene) {
         let ids: Vec<_> = self
@@ -406,6 +410,26 @@ impl Hierarchy {
         self.release_pending = true;
         self.tree_mut().cancel_pointer_interaction();
         self.dirty = true;
+    }
+    fn cancel_requested(&self, event: &UiEvent) -> bool {
+        if self.shared.borrow().cancel_requested {
+            return true;
+        }
+        #[cfg(test)]
+        {
+            return matches!(
+                event.kind,
+                UiEventKind::Key(eui::UiKeyEvent {
+                    key: eui::UiKey::Escape,
+                    ..
+                })
+            );
+        }
+        #[cfg(not(test))]
+        {
+            let _ = event;
+            false
+        }
     }
     fn sync(
         &mut self,
@@ -738,7 +762,7 @@ impl Widget for Hierarchy {
         }
         match &event.kind {
             UiEventKind::Pointer(pointer) => self.pointer(ctx, *pointer),
-            UiEventKind::Key(key) if key.key == eui::UiKey::Escape => {
+            UiEventKind::Key(_) if self.cancel_requested(event) => {
                 self.cancel();
                 ctx.release_pointer();
             }

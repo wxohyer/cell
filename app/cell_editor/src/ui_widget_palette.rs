@@ -1,7 +1,7 @@
 //! UI component library composed from retained TextInput, ScrollView, and Collapse.
 use super::*;
 use eui::widgets::ScrollView;
-use eui::{Collapse, CollapseItem, CollapseStyle, TextInput};
+use eui::{Collapse, CollapseItem, CollapseStyle, TextInput, UiKey};
 
 fn rect() -> Rect {
     Rect::from_min_max(Vec2::ZERO, Vec2::ZERO)

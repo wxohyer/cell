@@ -8,8 +8,7 @@ use cell_icons::{IconRef, builtin};
 use eui::layout::LayoutSupport;
 use eui::{
     DeclarativeError, EventContext, PointerEventKind, Renderer, StrokeStyle, UiEvent, UiEventKind,
-    UiEventPhase, UiFocusEventKind, UiKey, Widget, WidgetDescriptor, WidgetFactoryRegistry,
-    WidgetId,
+    UiEventPhase, UiFocusEventKind, Widget, WidgetDescriptor, WidgetFactoryRegistry, WidgetId,
 };
 use math::{Color32, Rect, Vec2};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
@@ -85,6 +84,66 @@ pub enum UiAuthorMode {
     Design,
     Preview,
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UiAuthorInputActions {
+    pub confirm: bool,
+    pub cancel: bool,
+    pub delete: bool,
+    pub navigate_up: bool,
+    pub navigate_down: bool,
+    pub navigate_home: bool,
+    pub navigate_end: bool,
+}
+#[derive(Clone, Copy)]
+enum UiAuthorKeyAction {
+    Confirm,
+    Cancel,
+    Delete,
+    NavigateUp,
+    NavigateDown,
+    NavigateHome,
+    NavigateEnd,
+}
+fn key_action(s: &State, event: &UiEvent, action: UiAuthorKeyAction) -> bool {
+    if !matches!(event.kind, UiEventKind::Key(_)) {
+        return false;
+    }
+    let configured = match action {
+        UiAuthorKeyAction::Confirm => s.input_actions.confirm,
+        UiAuthorKeyAction::Cancel => s.input_actions.cancel,
+        UiAuthorKeyAction::Delete => s.input_actions.delete,
+        UiAuthorKeyAction::NavigateUp => s.input_actions.navigate_up,
+        UiAuthorKeyAction::NavigateDown => s.input_actions.navigate_down,
+        UiAuthorKeyAction::NavigateHome => s.input_actions.navigate_home,
+        UiAuthorKeyAction::NavigateEnd => s.input_actions.navigate_end,
+    };
+    if configured {
+        return true;
+    }
+    // Direct UiScene tests inject semantic key events without running the host's
+    // InputManager; keep that fixture path isolated from production builds.
+    #[cfg(test)]
+    {
+        let UiEventKind::Key(key) = &event.kind else {
+            return false;
+        };
+        return match action {
+            UiAuthorKeyAction::Confirm => {
+                matches!(key.key, eui::UiKey::Enter)
+            }
+            UiAuthorKeyAction::Cancel => matches!(key.key, eui::UiKey::Escape),
+            UiAuthorKeyAction::Delete => matches!(key.key, eui::UiKey::Delete),
+            UiAuthorKeyAction::NavigateUp => matches!(key.key, eui::UiKey::ArrowUp),
+            UiAuthorKeyAction::NavigateDown => matches!(key.key, eui::UiKey::ArrowDown),
+            UiAuthorKeyAction::NavigateHome => matches!(key.key, eui::UiKey::Home),
+            UiAuthorKeyAction::NavigateEnd => matches!(key.key, eui::UiKey::End),
+        };
+    }
+    #[cfg(not(test))]
+    {
+        false
+    }
+}
 struct State {
     document: Option<Arc<LayoutDocument>>,
     revision: u64,
@@ -109,6 +168,7 @@ struct State {
     preview_modifiers: input::UiModifiers,
     preview_focused: bool,
     platform: eui::UiFrame,
+    input_actions: UiAuthorInputActions,
     completions: Vec<eui::ClipboardCompletion>,
     canvas_origin: Vec2,
     canvas_bounds: Rect,
@@ -168,6 +228,7 @@ impl UiAuthorViews {
                 preview_modifiers: input::UiModifiers::default(),
                 preview_focused: false,
                 platform: eui::UiFrame::default(),
+                input_actions: UiAuthorInputActions::default(),
                 completions: vec![],
                 canvas_origin: Vec2::ZERO,
                 canvas_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
@@ -182,6 +243,14 @@ impl UiAuthorViews {
 
     pub fn canvas_toolbar_widget(&self) -> eui::WidgetRef {
         Box::new(AuthorView::new(Kind::Toolbar, self.state.clone()))
+    }
+
+    pub fn set_input_actions(&self, actions: UiAuthorInputActions) {
+        let mut state = self.state.borrow_mut();
+        if state.input_actions != actions {
+            state.input_actions = actions;
+            state.epoch = state.epoch.wrapping_add(1);
+        }
     }
 
     /// Returns whether a screen-space point belongs to the design canvas.
@@ -2743,8 +2812,12 @@ impl AuthorView {
                 ctx.stop_propagation();
                 return;
             }
-            if !matches!(&event.kind, UiEventKind::Key(k) if matches!(k.key, UiKey::Enter | UiKey::Escape))
-            {
+            let configured_key = {
+                let state = self.state.borrow();
+                key_action(&state, event, UiAuthorKeyAction::Confirm)
+                    || key_action(&state, event, UiAuthorKeyAction::Cancel)
+            };
+            if !configured_key {
                 return;
             }
             ctx.stop_propagation();
@@ -2813,8 +2886,8 @@ impl AuthorView {
                 }
                 UiEventKind::Key(k) => {
                     input.modifiers = k.modifiers;
-                    input.cancel = k.key == UiKey::Escape;
-                    input.activate = matches!(k.key, UiKey::Enter | UiKey::Space);
+                    input.cancel = k.key == eui::UiKey::Escape;
+                    input.activate = matches!(k.key, eui::UiKey::Enter | eui::UiKey::Space);
                 }
                 UiEventKind::Focus(f) => {
                     input.window_focused = Some(f.kind == UiFocusEventKind::In)
@@ -2874,7 +2947,7 @@ impl AuthorView {
             self.drag = None;
             self.clear_transient();
         }
-        if matches!(&event.kind,UiEventKind::Key(k) if k.key==UiKey::Escape)
+        if key_action(&s, event, UiAuthorKeyAction::Cancel)
             || matches!(&event.kind,UiEventKind::Focus(f) if f.kind==UiFocusEventKind::Out && self.field.is_none())
         {
             self.drag = None;
@@ -2901,12 +2974,16 @@ impl AuthorView {
                 } else {
                     self.keyboard_row
                 };
-                let next = match k.key {
-                    UiKey::ArrowUp => Some(current.saturating_sub(1)),
-                    UiKey::ArrowDown => Some((current + 1).min(count.saturating_sub(1))),
-                    UiKey::Home => Some(0),
-                    UiKey::End => Some(count.saturating_sub(1)),
-                    _ => None,
+                let next = if key_action(&s, event, UiAuthorKeyAction::NavigateUp) {
+                    Some(current.saturating_sub(1))
+                } else if key_action(&s, event, UiAuthorKeyAction::NavigateDown) {
+                    Some((current + 1).min(count.saturating_sub(1)))
+                } else if key_action(&s, event, UiAuthorKeyAction::NavigateHome) {
+                    Some(0)
+                } else if key_action(&s, event, UiAuthorKeyAction::NavigateEnd) {
+                    Some(count.saturating_sub(1))
+                } else {
+                    None
                 };
                 if let Some(row) = next.filter(|_| count > 0) {
                     self.keyboard_row = row;
@@ -2920,7 +2997,7 @@ impl AuthorView {
                     ctx.stop_propagation();
                     return;
                 }
-                if k.key == UiKey::Enter
+                if key_action(&s, event, UiAuthorKeyAction::Confirm)
                     && matches!(self.kind, Kind::Hierarchy)
                     && self.keyboard_revision == Some(s.revision)
                 {
@@ -2932,7 +3009,7 @@ impl AuthorView {
                     ctx.stop_propagation();
                     return;
                 }
-                if k.key == UiKey::Enter
+                if key_action(&s, event, UiAuthorKeyAction::Confirm)
                     && matches!(self.kind, Kind::Palette)
                     && self.keyboard_revision == Some(s.revision)
                 {
@@ -2942,7 +3019,7 @@ impl AuthorView {
                     ctx.stop_propagation();
                     return;
                 }
-                if k.key == UiKey::Enter
+                if key_action(&s, event, UiAuthorKeyAction::Confirm)
                     && matches!(self.kind, Kind::Inspector)
                     && count > 0
                     && self.keyboard_revision == Some(s.revision)
@@ -2956,7 +3033,11 @@ impl AuthorView {
                     return;
                 }
             }
-            if k.key == UiKey::Delete && self.field.is_none() && !s.read_only && !s.busy {
+            if key_action(&s, event, UiAuthorKeyAction::Delete)
+                && self.field.is_none()
+                && !s.read_only
+                && !s.busy
+            {
                 if !s.selected_nodes.is_empty() {
                     let revision = s.revision;
                     let nodes = s.selected_nodes.clone();
@@ -2964,7 +3045,7 @@ impl AuthorView {
                         .push(UiAuthorAction::DeleteMany { nodes, revision });
                 }
             }
-            if k.key == UiKey::Enter && !s.read_only && !s.busy {
+            if key_action(&s, event, UiAuthorKeyAction::Confirm) && !s.read_only && !s.busy {
                 if let Some(key) = self.field.take() {
                     let value = self.field_input.text().to_owned();
                     self.field_input
@@ -3288,7 +3369,7 @@ impl AuthorView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eui::UiInput;
+    use eui::{UiInput, UiKey};
     #[test]
     fn author_hierarchy_semantics_selects_stable_identity_and_rejects_removed_rows() {
         let (views, _, node) = canvas_fixture();

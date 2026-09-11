@@ -1056,7 +1056,8 @@ impl<'a> Renderer<'a> {
         let source_radius = source_radius.max(0.0);
         let target_radius = target_radius.max(0.0);
         let softness = softness.clamp(0.1, 48.0);
-        let feather = 2.0;
+        // Smooth union can expand each disc by up to k/4.
+        let feather = 2.0 + softness * 0.25;
         let min = Vec2::new(
             (source.x - source_radius).min(target.x - target_radius) - feather,
             (source.y - source_radius).min(target.y - target_radius) - feather,
@@ -1479,6 +1480,9 @@ mod tests {
         assert!(mesh.vertices.iter().all(|vertex| vertex.mode < -3.5));
         assert_eq!(mesh.vertices[0].data, [36.0, 0.0, 7.0, 8.0]);
         assert_eq!(mesh.indices, [0, 1, 2, 0, 2, 3]);
+        // k/4 can bulge outside the original circle bounds; keep the union unclipped.
+        assert!(mesh.vertices[0].pos.x <= 20. - 7. - 14. / 4.);
+        assert!(mesh.vertices[2].pos.x >= 56. + 8. + 14. / 4.);
     }
 
     #[test]

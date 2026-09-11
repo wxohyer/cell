@@ -282,3 +282,12 @@ SHA-384 完整性校验，文件均小于静态托管的单文件限制。脚本
 不改变项目格式、渲染代码或权限。Site 自身的 Git 根与 `.openai/hosting.json` 位于独立发布目录，
 避免把整个 Cell 源码树作为静态站点上传。发布验收与链接见
 [Scene 视口实施记录](../../docs/development/scene-viewport-implementation.md)。
+
+## Blueprint 连线融合
+
+拖线预览的 Bezier 端点始终跟随鼠标，兼容候选不会提前替换线端。鼠标端圆与目标 Pin
+使用距离驱动的 SDF smooth union：48 logical px 内开始反馈，融合强度随靠近增加，
+目标 Pin 半径平滑增至原来的 1.2 倍，无周期脉冲。只有松开时类型匹配且 SDF 颈部已经
+连通，才提交一次现有连接 Command；附近但未融合、类型不符、取消均不提交。
+完整 CellEditor Metal 离屏验收可运行 `cargo test --locked -p cell_editor --lib
+capture_blueprint_fusion_drag_gpu -- --ignored --nocapture`，输出按住时的三个距离和释放后的画面到 `/tmp/cell-fusion-*.ppm`。

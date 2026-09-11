@@ -19,6 +19,36 @@ const WIRE_FEATHER_WIDTH: f32 = 2.75;
 const WIRE_FEATHER_ALPHA_SCALE: f32 = 0.42;
 const WIRE_RING_WIDTH: f32 = 2.0;
 
+/// One distance-based profile shared by the SDF preview and release eligibility.
+pub(crate) struct WireFusion {
+    pub cursor_radius: f32,
+    pub target_radius: f32,
+    pub softness: f32,
+    pub strength: f32,
+    pub connected: bool,
+}
+impl WireFusion {
+    pub const RANGE: f32 = 48.;
+    pub fn at(distance: f32, scale: f32) -> Self {
+        let strength = (1. - distance / Self::RANGE).clamp(0., 1.);
+        let t = (strength * 4.).clamp(0., 1.);
+        let grow = t * t * (3. - 2. * t);
+        let cursor_radius = (5.5 * scale).max(3.);
+        let target_radius = 5.5 * scale * (1. + 0.2 * grow);
+        let softness = ((40. + 8. * strength) * scale).clamp(0.1, 48.);
+        // Polynomial smooth union's saddle must be inside the shape by one pixel.
+        // Merely entering the attraction range must never allow an invisible connection.
+        let saddle = (distance - cursor_radius - target_radius) * 0.5 - softness * 0.25;
+        Self {
+            cursor_radius,
+            target_radius,
+            softness,
+            strength,
+            connected: distance.is_finite() && distance <= Self::RANGE && saddle <= -1.,
+        }
+    }
+}
+
 pub struct BlueprintPaint;
 
 impl BlueprintPaint {
@@ -70,64 +100,36 @@ impl BlueprintPaint {
         renderer.draw_polyline_aa(&points, StrokeStyle::new(core_color, WIRE_CORE_WIDTH));
     }
 
-    /// Paints the cursor-side SDF affordance over the already-rendered target Pin.
-    /// The target Pin itself remains the normal static node paint; only the cursor field animates.
+    /// Only distance deforms the cursor/target union; no periodic target halo.
     pub fn draw_wire_fusion_overlay(
         renderer: &mut Renderer<'_>,
         pointer: Vec2,
         endpoint: Vec2,
         compatible: Option<bool>,
-        fusion: f32,
-        phase: f32,
         scale: f32,
     ) {
-        let valid_color = Color32::from_rgb(78, 214, 160);
-        let invalid_color = Color32::from_rgb(242, 96, 111);
-        let pulse = 1.0 + (phase * 5.5).sin() * 0.08;
-        let cursor_radius = (5.5 * scale * pulse).max(3.0);
-        match compatible {
-            Some(true) => {
-                let fusion = fusion.clamp(0.0, 1.0);
-                renderer.draw_sdf_fusion(
-                    pointer,
-                    endpoint,
-                    cursor_radius,
-                    7.0 * scale,
-                    (4.0 + fusion * 14.0) * scale,
-                    valid_color.with_alpha((95.0 + fusion * 125.0) as u8),
-                );
-            }
-            Some(false) => {
-                renderer.draw_circle(
-                    pointer,
-                    cursor_radius,
-                    Some(invalid_color.with_alpha(26)),
-                    Some(StrokeStyle::new(
-                        invalid_color.with_alpha(180),
-                        WIRE_RING_WIDTH * scale,
-                    )),
-                );
-            }
-            None => {
-                let neutral = Color32::from_rgb(184, 194, 214);
-                renderer.draw_circle(
-                    pointer,
-                    cursor_radius,
-                    Some(neutral.with_alpha(22)),
-                    Some(StrokeStyle::new(
-                        neutral.with_alpha(145),
-                        WIRE_RING_WIDTH * scale,
-                    )),
-                );
-            }
-        }
-        if compatible == Some(true) && fusion <= 0.0 {
+        let shape = WireFusion::at(pointer.distance(endpoint), scale);
+        if compatible == Some(true) {
+            renderer.draw_sdf_fusion(
+                pointer,
+                endpoint,
+                shape.cursor_radius,
+                shape.target_radius,
+                shape.softness,
+                Color32::from_rgb(78, 214, 160).with_alpha((150. + 90. * shape.strength) as u8),
+            );
+        } else {
+            let color = if compatible == Some(false) {
+                Color32::from_rgb(242, 96, 111)
+            } else {
+                Color32::from_rgb(184, 194, 214)
+            };
             renderer.draw_circle(
                 pointer,
-                cursor_radius,
-                None,
+                shape.cursor_radius,
+                Some(color.with_alpha(22)),
                 Some(StrokeStyle::new(
-                    valid_color.with_alpha(210),
+                    color.with_alpha(180),
                     WIRE_RING_WIDTH * scale,
                 )),
             );
@@ -450,6 +452,24 @@ pub fn template_color(template: NodeTemplate, enabled: bool) -> Color32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fusion_stretches_to_thirty_pixels_and_target_grows_only_to_twenty_percent() {
+        let near = WireFusion::at(30., 1.);
+        assert!(
+            near.connected,
+            "longer neck should already connect at 30 px"
+        );
+        assert!(!WireFusion::at(40., 1.).connected);
+        let mut previous = 0.;
+        for i in (0..=48).rev() {
+            let shape = WireFusion::at(i as f32, 1.);
+            assert!(shape.target_radius >= previous);
+            assert!(shape.target_radius <= 5.5 * 1.2);
+            previous = shape.target_radius;
+        }
+        assert!((near.target_radius / 5.5 - 1.2).abs() < 0.0001);
+    }
 
     #[test]
     fn ue_pin_palette_keeps_data_types_visually_distinct() {

@@ -10,7 +10,7 @@ use eui::{
 use math::{Color32, Rect, Vec2};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
-const WIRE_SNAP_RADIUS: f32 = 34.0;
+const WIRE_SNAP_RADIUS: f32 = crate::blueprint_paint::WireFusion::RANGE;
 
 #[derive(Default)]
 struct State {
@@ -776,7 +776,6 @@ struct View {
     fitted: std::cell::Cell<Option<(Vec2, f32, Vec2)>>,
     drag: Option<Vec2>,
     gesture: Option<Gesture>,
-    wire_phase: f32,
     gesture_geometry: Option<CanvasGeometry>,
     release_pointer_pending: bool,
     field_input: eui::TextInput,
@@ -806,7 +805,6 @@ impl View {
             fitted: std::cell::Cell::new(None),
             drag: None,
             gesture: None,
-            wire_phase: 0.,
             gesture_geometry: None,
             release_pointer_pending: false,
             field_input,
@@ -1070,13 +1068,16 @@ impl View {
         origin: Vec2,
         scale: f32,
     ) -> Option<WireCandidate> {
+        if !contains(self.bounds, pointer) {
+            return None;
+        }
         let source = document.node(source_node)?.pin(source_pin)?;
         document
             .nodes
             .iter()
             .flat_map(|node| {
                 (0..node.pin_count()).filter_map(move |pin| {
-                    if node.id == source_node && pin == source_pin {
+                    if node.id == source_node {
                         return None;
                     }
                     let target = node.pin(pin)?;
@@ -1272,16 +1273,6 @@ impl Widget for View {
         self.dirty = false;
         self.painted = self.state.borrow().epoch;
     }
-    fn needs_frame(&self) -> bool {
-        matches!(self.gesture, Some(Gesture::Wire { .. }))
-    }
-    fn update_frame(&mut self, delta_seconds: f32, _: eui::MotionTheme) -> eui::WidgetUpdate {
-        if self.needs_frame() && delta_seconds.is_finite() && delta_seconds > 0. {
-            self.wire_phase = (self.wire_phase + delta_seconds).rem_euclid(10.);
-            self.dirty = true;
-        }
-        eui::WidgetUpdate::default()
-    }
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -1422,19 +1413,17 @@ impl Widget for View {
                                     let endpoint = candidate
                                         .map(|candidate| candidate.position)
                                         .unwrap_or(*pointer);
-                                    let fusion = candidate
-                                        .map(|candidate| 1. - candidate.distance / WIRE_SNAP_RADIUS)
-                                        .unwrap_or(0.);
-                                    let wire_endpoint =
-                                        if candidate.map(|c| c.compatible) == Some(true) {
-                                            endpoint
-                                        } else {
-                                            *pointer
-                                        };
+                                    // The preview always ends at the pointer, even during fusion.
+                                    let (from, to) = if definition.direction == PinDirection::Output
+                                    {
+                                        (fixed, *pointer)
+                                    } else {
+                                        (*pointer, fixed)
+                                    };
                                     BlueprintPaint::draw_wire(
                                         r,
-                                        fixed,
-                                        wire_endpoint,
+                                        from,
+                                        to,
                                         definition.data_type,
                                         0.9,
                                     );
@@ -1442,7 +1431,6 @@ impl Widget for View {
                                         *pointer,
                                         endpoint,
                                         candidate.map(|candidate| candidate.compatible),
-                                        fusion,
                                     ));
                                 }
                             }
@@ -1460,15 +1448,9 @@ impl Widget for View {
                             scale,
                         );
                     }
-                    if let Some((pointer, endpoint, compatible, fusion)) = wire_overlay {
+                    if let Some((pointer, endpoint, compatible)) = wire_overlay {
                         BlueprintPaint::draw_wire_fusion_overlay(
-                            r,
-                            pointer,
-                            endpoint,
-                            compatible,
-                            fusion,
-                            self.wire_phase,
-                            scale,
+                            r, pointer, endpoint, compatible, scale,
                         );
                     }
                 }
@@ -1769,7 +1751,14 @@ impl Widget for View {
                                         origin,
                                         scale,
                                     )
-                                    .filter(|candidate| candidate.compatible)
+                                    .filter(|candidate| {
+                                        candidate.compatible
+                                            && crate::blueprint_paint::WireFusion::at(
+                                                candidate.distance,
+                                                scale,
+                                            )
+                                            .connected
+                                    })
                                     .and_then(|candidate| {
                                         let other = candidate.node;
                                         let other_pin = candidate.pin;
@@ -1867,9 +1856,6 @@ impl Widget for View {
                 };
                 if let Some(context) = context {
                     if let Some((node, pin)) = hit_pin {
-                        if !pointer.modifiers.alt {
-                            self.wire_phase = 0.;
-                        }
                         self.gesture = Some(if pointer.modifiers.alt {
                             Gesture::Disconnect { context, node, pin }
                         } else {
@@ -2597,8 +2583,8 @@ mod tests {
         let mut graph = BlueprintEditor::new();
         let text = graph.add_node(editor::NodeTemplate::String, Vec2::new(30., 40.));
         let print = graph.add_node(editor::NodeTemplate::PrintString, Vec2::new(360., 40.));
-        let boolean = graph.add_node(editor::NodeTemplate::Boolean, Vec2::new(360., 360.));
-        let view = View::new(Kind::Canvas, views.state.clone());
+        let mut view = View::new(Kind::Canvas, views.state.clone());
+        view.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::new(1000., 800.)));
         let origin = Vec2::new(80., 80.);
         let scale = 1.;
         let string_pin = view.pin_position(graph.node(print).unwrap(), 1, origin, scale);
@@ -2616,7 +2602,7 @@ mod tests {
         assert_eq!(candidate.pin, 1);
         assert!(candidate.compatible);
 
-        let bool_pin = view.pin_position(graph.node(boolean).unwrap(), 0, origin, scale);
+        let bool_pin = view.pin_position(graph.node(print).unwrap(), 2, origin, scale);
         let candidate = view
             .wire_candidate(
                 &graph,
@@ -2627,7 +2613,8 @@ mod tests {
                 scale,
             )
             .expect("nearby Boolean input should be visible as an invalid candidate");
-        assert_eq!(candidate.node, boolean);
+        assert_eq!(candidate.node, print);
+        assert_eq!(candidate.pin, 2);
         assert!(!candidate.compatible);
     }
 
@@ -2651,6 +2638,34 @@ mod tests {
         pointer_event(&mut scene, start, PointerEventKind::Down, false);
         let near_target = target + Vec2::new(20., 0.);
         pointer_event(&mut scene, near_target, PointerEventKind::Move, false);
+        assert!(
+            views.take_edit_actions().is_empty(),
+            "drag updates never submit"
+        );
+        assert!(graph.connections.is_empty());
+        // Inspect the actual painter output: the preview Bezier terminates at the cursor.
+        let mut font = eui::FontAtlas::default();
+        let mut painter = eui::Renderer::new(&mut font, None);
+        scene.root().render(&mut painter);
+        let actual = painter.into_mesh();
+        let mut expected = eui::Renderer::new(&mut font, None);
+        expected.push_clip(geometry.bounds);
+        BlueprintPaint::draw_wire(
+            &mut expected,
+            start,
+            near_target,
+            graph.node(first).unwrap().pin(0).unwrap().data_type,
+            0.9,
+        );
+        let wire = expected.into_mesh();
+        assert!(
+            actual
+                .vertices
+                .windows(wire.vertices.len())
+                .any(|vertices| vertices == wire.vertices.as_slice()),
+            "preview must follow the pointer through fusion"
+        );
+        assert!(actual.vertices.iter().any(|v| v.mode < -3.5));
         pointer_event(&mut scene, near_target, PointerEventKind::Up, false);
         assert!(matches!(
             views.take_edit_actions().as_slice(),
@@ -2659,6 +2674,27 @@ mod tests {
                 ..
             }] if *from_node == first && *to_node == second
         ));
+    }
+
+    #[test]
+    fn wire_nearby_but_unfused_release_does_not_connect() {
+        let (views, mut scene, graph, first, second) = editable_fixture(Kind::Canvas);
+        let g = views.canvas_geometry().unwrap();
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        let start = view.pin_position(graph.node(first).unwrap(), 0, g.origin, g.scale);
+        let destination = view.pin_position(graph.node(second).unwrap(), 0, g.origin, g.scale);
+        let end = destination - Vec2::new(40., 0.);
+        let candidate = view
+            .wire_candidate(&graph, first, 0, end, g.origin, g.scale)
+            .unwrap();
+        assert!(candidate.compatible);
+        assert!(!crate::blueprint_paint::WireFusion::at(candidate.distance, g.scale).connected);
+        pointer_event(&mut scene, start, PointerEventKind::Down, false);
+        pointer_event(&mut scene, end, PointerEventKind::Move, false);
+        assert!(views.take_edit_actions().is_empty());
+        pointer_event(&mut scene, end, PointerEventKind::Up, false);
+        assert!(views.take_edit_actions().is_empty());
+        assert!(graph.connections.is_empty());
     }
 
     #[test]

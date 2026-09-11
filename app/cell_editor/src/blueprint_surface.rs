@@ -31,6 +31,7 @@ struct State {
     suppress_wheel: bool,
     pan_inertia_active: bool,
     input_actions: BlueprintInputActions,
+    disconnect_cursor: Option<Vec2>,
     pending_move: Option<PendingMove>,
 }
 /// Frozen presentation only. The gesture/capture and author graph are independent.
@@ -61,6 +62,7 @@ impl State {
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BlueprintInputActions {
+    pub disconnect: bool,
     pub confirm: bool,
     pub cancel: bool,
     pub delete: bool,
@@ -277,6 +279,9 @@ impl BlueprintViews {
                 s.geometry = None;
             }
             s.context = context;
+            if context.is_none() || read_only || busy {
+                s.disconnect_cursor = None;
+            }
             s.read_only = read_only;
             s.busy = busy;
             s.epoch = s.epoch.wrapping_add(1);
@@ -311,6 +316,25 @@ impl BlueprintViews {
     pub fn pan_inertia_active(&self) -> bool {
         self.state.borrow().pan_inertia_active
     }
+    /// Host resolves visibility and overlay routing before supplying the pointer.
+    pub fn update_disconnect_cursor(&self, point: Option<Vec2>) -> Option<eui::CursorIcon> {
+        let mut s = self.state.borrow_mut();
+        let before = s.disconnect_cursor;
+        s.disconnect_cursor = point.filter(|_| {
+            s.input_actions.disconnect && s.context.is_some() && !s.read_only && !s.busy
+        });
+        if before != s.disconnect_cursor {
+            s.epoch = s.epoch.wrapping_add(1);
+        }
+        if s.disconnect_cursor.is_some() {
+            Some(eui::CursorIcon::Hidden)
+        } else if before.is_some() {
+            Some(eui::CursorIcon::Default)
+        } else {
+            None
+        }
+    }
+
     pub fn set_input_actions(&self, actions: BlueprintInputActions) {
         let mut state = self.state.borrow_mut();
         if state.input_actions != actions {
@@ -555,6 +579,7 @@ struct ReleasedFusion {
     scale: f32,
     bounds: Rect,
     elapsed: f32,
+    data_type: editor::PinType,
 }
 impl ReleasedFusion {
     const MERGE: f32 = 0.22;
@@ -593,13 +618,19 @@ enum Gesture {
         node: NodeId,
         pin: usize,
     },
+    DisconnectWire {
+        context: BlueprintEditContext,
+        node: NodeId,
+        pin: usize,
+    },
 }
 impl Gesture {
     fn context(&self) -> BlueprintEditContext {
         match self {
             Self::Node { context, .. }
             | Self::Wire { context, .. }
-            | Self::Disconnect { context, .. } => *context,
+            | Self::Disconnect { context, .. }
+            | Self::DisconnectWire { context, .. } => *context,
         }
     }
 }
@@ -1104,6 +1135,46 @@ impl View {
                 .map(|pin| (node.id, pin))
         })
     }
+    fn hit_wire(
+        &self,
+        d: &BlueprintEditor,
+        point: Vec2,
+        origin: Vec2,
+        scale: f32,
+    ) -> Option<(NodeId, usize)> {
+        if !contains(self.bounds, point)
+            || d.nodes
+                .iter()
+                .any(|n| contains(self.node_rect(n, origin, scale), point))
+        {
+            return None;
+        }
+        d.connections
+            .iter()
+            .rev()
+            .filter_map(|edge| {
+                let from = d.node(edge.from_node)?;
+                let to = d.node(edge.to_node)?;
+                let points = BlueprintPaint::wire_points(
+                    self.pin_position(from, edge.from_pin, origin, scale),
+                    self.pin_position(to, edge.to_pin, origin, scale),
+                );
+                let distance = points
+                    .windows(2)
+                    .map(|segment| {
+                        let delta = segment[1] - segment[0];
+                        let t = ((point - segment[0]).dot(delta)
+                            / delta.length_squared().max(0.0001))
+                        .clamp(0., 1.);
+                        point.distance(segment[0] + delta * t)
+                    })
+                    .fold(f32::INFINITY, f32::min);
+                (distance <= 6.).then_some((distance, edge.to_node, edge.to_pin))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, n, p)| (n, p))
+    }
+
     fn wire_candidate(
         &self,
         document: &BlueprintEditor,
@@ -1363,6 +1434,12 @@ impl Widget for View {
         }
     }
     fn collect_icon_requests(&self, collector: &mut eui::IconRequestCollector) {
+        if let Some(point) = self.state.borrow().disconnect_cursor {
+            collector.request(
+                &cell_icons::builtin::editor::PIN_DISCONNECT,
+                Rect::from_min_max(point - Vec2::splat(10.), point + Vec2::splat(10.)),
+            );
+        }
         for (icon, rect, _) in self.icons(&self.state.borrow()) {
             collector.request(&icon, rect);
         }
@@ -1493,6 +1570,7 @@ impl Widget for View {
                                         *pointer,
                                         endpoint,
                                         candidate.map(|candidate| candidate.compatible),
+                                        definition.data_type,
                                     ));
                                 }
                             }
@@ -1510,9 +1588,9 @@ impl Widget for View {
                             scale,
                         );
                     }
-                    if let Some((pointer, endpoint, compatible)) = wire_overlay {
+                    if let Some((pointer, endpoint, compatible, data_type)) = wire_overlay {
                         BlueprintPaint::draw_wire_fusion_overlay(
-                            r, pointer, endpoint, compatible, scale,
+                            r, pointer, endpoint, compatible, scale, data_type,
                         );
                     }
                     if let Some(effect) = self
@@ -1525,10 +1603,20 @@ impl Widget for View {
                             effect.endpoint,
                             Some(true),
                             effect.scale,
+                            effect.data_type,
                             effect.opacity(),
                         );
                     }
                 }
+            }
+        }
+        if matches!(self.kind, Kind::Canvas) {
+            if let Some(point) = s.disconnect_cursor {
+                r.draw_icon(
+                    &cell_icons::builtin::editor::PIN_DISCONNECT,
+                    Rect::from_min_max(point - Vec2::splat(10.), point + Vec2::splat(10.)),
+                    Color32::white(),
+                );
             }
         }
         if !matches!(self.kind, Kind::Canvas) {
@@ -1779,7 +1867,7 @@ impl Widget for View {
                                 }
                             }
                             Gesture::Wire { pointer: end, .. } => *end = pointer.position,
-                            Gesture::Disconnect { .. } => {}
+                            Gesture::Disconnect { .. } | Gesture::DisconnectWire { .. } => {}
                         }
                         self.dirty = true;
                         ctx.request_paint();
@@ -1856,6 +1944,7 @@ impl Widget for View {
                                             scale,
                                             bounds: self.bounds,
                                             elapsed: 0.,
+                                            data_type: from.pin(fp)?.data_type,
                                         });
                                         Some(BlueprintEditKind::Connect {
                                             from_node: from.id,
@@ -1864,6 +1953,18 @@ impl Widget for View {
                                             to_pin: to.pin_id(tp)?,
                                         })
                                     }),
+                                Gesture::DisconnectWire { node, pin, .. } => {
+                                    let (origin, scale) = self.transform(&document);
+                                    (self.hit_wire(&document, pointer.position, origin, scale)
+                                        == Some((node, pin)))
+                                    .then(|| {
+                                        document
+                                            .node(node)?
+                                            .pin_id(pin)
+                                            .map(|pin| BlueprintEditKind::Disconnect { node, pin })
+                                    })
+                                    .flatten()
+                                }
                                 Gesture::Disconnect { node, pin, .. } => {
                                     let (origin, scale) = self.transform(&document);
                                     (self.hit_pin(&document, pointer.position, origin, scale)
@@ -1905,6 +2006,31 @@ impl Widget for View {
         }
         self.released_fusion = None;
         self.pan_inertia.cancel();
+        if matches!(self.kind, Kind::Canvas)
+            && editor_input::disconnect_requested(
+                self.state.borrow().input_actions.disconnect,
+                &pointer,
+            )
+        {
+            let (origin, scale) = self.transform(&document);
+            let context = self.state.borrow().context.filter(|c| self.editable(*c));
+            if let Some(context) = context {
+                self.gesture = self
+                    .hit_pin(&document, pointer.position, origin, scale)
+                    .map(|(node, pin)| Gesture::Disconnect { context, node, pin })
+                    .or_else(|| {
+                        self.hit_wire(&document, pointer.position, origin, scale)
+                            .map(|(node, pin)| Gesture::DisconnectWire { context, node, pin })
+                    });
+                if self.gesture.is_some() {
+                    self.gesture_geometry = self.state.borrow().geometry;
+                    ctx.capture_pointer();
+                    ctx.request_focus();
+                }
+            }
+            ctx.stop_propagation();
+            return;
+        }
         if matches!(self.kind, Kind::Canvas) && pointer.button != eui::PointerButton::Primary {
             self.drag = Some(pointer.position);
             self.gesture = None;
@@ -1937,17 +2063,13 @@ impl Widget for View {
                 };
                 if let Some(context) = context {
                     if let Some((node, pin)) = hit_pin {
-                        self.gesture = Some(if pointer.modifiers.alt {
-                            Gesture::Disconnect { context, node, pin }
-                        } else {
-                            Gesture::Wire {
-                                context,
-                                node,
-                                pin,
-                                pointer: pointer.position,
-                                origin,
-                                scale,
-                            }
+                        self.gesture = Some(Gesture::Wire {
+                            context,
+                            node,
+                            pin,
+                            pointer: pointer.position,
+                            origin,
+                            scale,
                         });
                     } else if let Some(node) = selected.and_then(|id| document.node(id)) {
                         self.gesture = Some(Gesture::Node {
@@ -2058,6 +2180,66 @@ mod tests {
             }),
         );
     }
+    #[test]
+    fn disconnect_wire_preserves_sibling_and_modifier_cursor_resets() {
+        let (views, mut scene, graph, first, second) = editable_fixture(Kind::Canvas);
+        let mut connected = (*graph).clone();
+        connected.connect(first, 0, second, 0).unwrap();
+        connected.connect(first, 0, second, 1).unwrap();
+        let graph = Arc::new(connected);
+        views.sync(Some(graph.clone()), Some(first), "branches".into());
+        scene.update(Vec2::new(800., 600.), Default::default());
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .publish_geometry();
+        let g = views.canvas_geometry().unwrap();
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        let start = view.pin_position(graph.node(first).unwrap(), 0, g.origin, g.scale);
+        let end = view.pin_position(graph.node(second).unwrap(), 0, g.origin, g.scale);
+        let curve = BlueprintPaint::wire_points(start, end);
+        let point = curve[curve.len() / 2];
+        assert_eq!(
+            view.hit_wire(&graph, point, g.origin, g.scale),
+            Some((second, 0))
+        );
+        views.set_input_actions(BlueprintInputActions {
+            disconnect: true,
+            ..Default::default()
+        });
+        assert_eq!(
+            views.update_disconnect_cursor(Some(point)),
+            Some(eui::CursorIcon::Hidden)
+        );
+        pointer_event(&mut scene, point, PointerEventKind::Down, false);
+        assert!(views.take_edit_actions().is_empty());
+        pointer_event(&mut scene, point, PointerEventKind::Up, false);
+        let actions = views.take_edit_actions();
+        assert_eq!(actions.len(), 1);
+        assert!(
+            matches!(actions[0].kind, BlueprintEditKind::Disconnect {node,pin}
+            if node==second && pin==graph.node(second).unwrap().pin_id(0).unwrap())
+        );
+        let mut result = (*graph).clone();
+        result.disconnect_pin(second, 0).unwrap();
+        assert_eq!(result.connections.len(), 1);
+        assert_eq!(result.connections[0].to_pin, 1);
+        // An output Pin click still means break all connections attached to that Pin.
+        pointer_event(&mut scene, start, PointerEventKind::Down, false);
+        pointer_event(&mut scene, start, PointerEventKind::Up, false);
+        assert!(
+            matches!(views.take_edit_actions()[0].kind,BlueprintEditKind::Disconnect {node,..} if node==first)
+        );
+        views.set_input_actions(Default::default());
+        assert_eq!(
+            views.update_disconnect_cursor(Some(point)),
+            Some(eui::CursorIcon::Default)
+        );
+        assert_eq!(views.update_disconnect_cursor(Some(point)), None);
+    }
+
     #[test]
     fn released_move_survives_old_snapshots_busy_and_context_gap_until_new_graph() {
         let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);

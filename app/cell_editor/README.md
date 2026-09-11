@@ -299,3 +299,8 @@ cargo test --locked -p cell_editor --lib capture_blueprint_fusion_drag_gpu -- --
 ```
 
 输出拖动、释放、融入、重合和淡出后的画面到 `/tmp/cell-fusion-*.ppm`。
+
+融合及收尾小球沿用拖线 Pin 的类型颜色。按住 Option（Alt）或 Control 会进入断线模式，
+画布光标显示 `pin-disconnect` 图标；点击 Pin 断开它关联的全部连接，点击可见曲线只断开
+该曲线（通过其唯一输入连接复用 `blueprint.pin_disconnect`），其他输出分支保持不变。
+鼠标松开确认一次 Project Command，可撤销；退出修饰键、离开画布或进入遮挡区域恢复普通光标。

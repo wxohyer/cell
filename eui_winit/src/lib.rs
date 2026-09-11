@@ -1725,6 +1725,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             return;
         }
         self.cursor_icon = Some(cursor);
+        self.window.set_cursor_visible(cursor != CursorIcon::Hidden);
         self.window.set_cursor(map_cursor(cursor));
     }
 
@@ -1827,7 +1828,7 @@ fn window_event_needs_ui_frame(event: &WindowEvent) -> bool {
 
 fn map_cursor(icon: CursorIcon) -> WinitCursorIcon {
     match icon {
-        CursorIcon::Default => WinitCursorIcon::Default,
+        CursorIcon::Default | CursorIcon::Hidden => WinitCursorIcon::Default,
         CursorIcon::EwResize => WinitCursorIcon::EwResize,
         CursorIcon::NsResize => WinitCursorIcon::NsResize,
         CursorIcon::NeswResize => WinitCursorIcon::NeswResize,

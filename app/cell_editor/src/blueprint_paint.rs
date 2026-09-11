@@ -83,6 +83,16 @@ impl BlueprintPaint {
         Self::pin_offset(node, pin_index).map(|offset| origin + (position + offset) * scale)
     }
 
+    pub fn wire_points(start: Vec2, end: Vec2) -> Vec<Vec2> {
+        let distance = (end.x - start.x).abs().max(90.) * 0.52;
+        sample_wire_curve(
+            start,
+            Vec2::new(start.x + distance, start.y),
+            Vec2::new(end.x - distance, end.y),
+            end,
+        )
+    }
+
     pub fn draw_wire(
         renderer: &mut Renderer<'_>,
         start: Vec2,
@@ -90,10 +100,7 @@ impl BlueprintPaint {
         data_type: PinType,
         opacity: f32,
     ) {
-        let distance = (end.x - start.x).abs().max(90.0) * 0.52;
-        let c1 = Vec2::new(start.x + distance, start.y);
-        let c2 = Vec2::new(end.x - distance, end.y);
-        let points = sample_wire_curve(start, c1, c2, end);
+        let points = Self::wire_points(start, end);
         let base = pin_color(data_type);
         let clamped_opacity = opacity.clamp(0.0, 1.0);
         let base_alpha = (base.a() as f32 * clamped_opacity).round() as u8;
@@ -113,8 +120,11 @@ impl BlueprintPaint {
         endpoint: Vec2,
         compatible: Option<bool>,
         scale: f32,
+        data_type: PinType,
     ) {
-        Self::draw_wire_fusion_fade(renderer, pointer, endpoint, compatible, scale, 1.);
+        Self::draw_wire_fusion_fade(
+            renderer, pointer, endpoint, compatible, scale, data_type, 1.,
+        );
     }
 
     pub fn draw_wire_fusion_fade(
@@ -123,6 +133,7 @@ impl BlueprintPaint {
         endpoint: Vec2,
         compatible: Option<bool>,
         scale: f32,
+        data_type: PinType,
         opacity: f32,
     ) {
         let shape = WireFusion::at(pointer.distance(endpoint), scale);
@@ -133,7 +144,7 @@ impl BlueprintPaint {
                 shape.cursor_radius,
                 shape.target_radius,
                 shape.softness,
-                Color32::from_rgb(78, 214, 160).with_alpha(
+                pin_color(data_type).with_alpha(
                     ((if shape.connected {
                         240.
                     } else {
@@ -145,7 +156,7 @@ impl BlueprintPaint {
             let color = if compatible == Some(false) {
                 Color32::from_rgb(242, 96, 111)
             } else {
-                Color32::from_rgb(184, 194, 214)
+                pin_color(data_type)
             };
             renderer.draw_circle(
                 pointer,
@@ -475,6 +486,44 @@ pub fn template_color(template: NodeTemplate, enabled: bool) -> Color32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fusion_and_release_keep_the_source_pin_type_color() {
+        let mut font = eui::FontAtlas::default();
+        for kind in [
+            PinType::String,
+            PinType::Text,
+            PinType::Boolean,
+            PinType::Number,
+        ] {
+            let mut renderer = Renderer::new(&mut font, None);
+            BlueprintPaint::draw_wire_fusion_overlay(
+                &mut renderer,
+                Vec2::new(20., 20.),
+                Vec2::new(32., 20.),
+                Some(true),
+                1.,
+                kind,
+            );
+            BlueprintPaint::draw_wire_fusion_fade(
+                &mut renderer,
+                Vec2::new(32., 20.),
+                Vec2::new(32., 20.),
+                Some(true),
+                1.,
+                kind,
+                0.5,
+            );
+            let mesh = renderer.into_mesh();
+            let expected = pin_color(kind).to_rgba();
+            assert_eq!(mesh.vertices.len(), 8);
+            assert!(
+                mesh.vertices
+                    .iter()
+                    .all(|v| v.color.to_rgba()[..3] == expected[..3])
+            );
+        }
+    }
 
     #[test]
     fn coincident_fusion_matches_original_pin_including_smooth_min_expansion() {

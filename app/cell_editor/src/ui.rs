@@ -116,6 +116,7 @@ pub struct CellEditor {
     inspector_owner: InspectorOwner,
     commands: CellEditorCommandRegistry,
     input_state: EditorInputState,
+    disconnect_cursor_visible: bool,
     #[cfg(not(target_arch = "wasm32"))]
     project_picker: Box<dyn ProjectPicker>,
     #[cfg(target_arch = "wasm32")]
@@ -279,6 +280,7 @@ impl CellEditor {
             inspector_owner: InspectorOwner::Editor,
             commands: CellEditorCommandRegistry::new(),
             input_state: EditorInputState::default(),
+            disconnect_cursor_visible: false,
             #[cfg(not(target_arch = "wasm32"))]
             project_picker,
             #[cfg(target_arch = "wasm32")]
@@ -2019,6 +2021,7 @@ impl EuiApplication for CellEditor {
             });
         self.blueprint_views
             .set_input_actions(crate::blueprint_surface::BlueprintInputActions {
+                disconnect: input.active("blueprint.disconnect"),
                 confirm: input.just_triggered("editor.confirm"),
                 cancel: input.just_triggered("editor.cancel"),
                 delete: input.just_triggered("editor.delete"),
@@ -2230,10 +2233,34 @@ impl EuiApplication for CellEditor {
                 });
             }
         }
+        let point = input.pointer_position().filter(|p| {
+            self.editor_area_visible()
+                && self.blueprint_views.canvas_hit(*p).is_some()
+                && self
+                    .editor_documents
+                    .canvas_point_available(&self.declarative, *p)
+                && self
+                    .declarative
+                    .runtime()
+                    .scene()
+                    .overlay_manager()
+                    .topmost_blocking(*p)
+                    .is_none()
+        });
+        let disconnect_cursor = self.blueprint_views.update_disconnect_cursor(point);
         let mut frame = self
             .declarative
             .runtime_mut()
             .update_with_input(size, input);
+        let cursor_visible = disconnect_cursor == Some(eui::CursorIcon::Hidden);
+        if cursor_visible || self.disconnect_cursor_visible {
+            frame.cursor_icon = Some(if cursor_visible {
+                eui::CursorIcon::Hidden
+            } else {
+                eui::CursorIcon::Default
+            });
+        }
+        self.disconnect_cursor_visible = cursor_visible;
         self.editor_documents.validate_scene_gestures(
             &self.declarative,
             &self.project_controller,

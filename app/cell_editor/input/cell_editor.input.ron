@@ -20,6 +20,10 @@
                         (name: "editor.duplicate", bindings: [
                             (type: "keyboard", key: "KeyD"),
                         ], triggers: [(type: "chord", action: "shortcut.command")]),
+                        (name: "blueprint.disconnect", bindings: [
+                            (type: "keyboard", key: "AltLeft"), (type: "keyboard", key: "AltRight"),
+                            (type: "keyboard", key: "ControlLeft"), (type: "keyboard", key: "ControlRight"),
+                        ]),
                         (name: "blueprint.run", bindings: [(type: "keyboard", key: "Space")]),
                         (name: "blueprint.reset_view", bindings: [(type: "keyboard", key: "Digit0")]),
                         (name: "shortcut.command", bindings: [

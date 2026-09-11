@@ -2,6 +2,8 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CursorIcon {
     Default,
+    /// A retained UI surface renders a custom cursor at its pointer position.
+    Hidden,
     EwResize,
     NsResize,
     NeswResize,

@@ -739,5 +739,24 @@ fn capture_blueprint_fusion_drag_gpu() {
             capture(&mut app, &ctx, &adapter_info, &format!("/tmp/cell-fusion-{name}"),
                 "Release feedback merges to original Pin size then fades, without another transaction", true).await;
         }
+        let mut manager = input::InputManager::new();
+        manager.apply_config(CellEditor::input_config()).unwrap();
+        manager.handle_input_event(input::InputEvent::keyboard(
+            winit::keyboard::KeyCode::AltLeft,
+            winit::event::ElementState::Pressed,
+        ));
+        app.process_input(&manager.next_frame(), SIZE);
+        let points = crate::blueprint_paint::BlueprintPaint::wire_points(start, end);
+        collector.pointer_moved(points[points.len() / 2]);
+        capture_with_input(
+            &mut app,
+            &ctx,
+            &adapter_info,
+            "/tmp/cell-fusion-disconnect-cursor",
+            "Option held: retained disconnect cursor over the existing curve",
+            true,
+            &collector.next_frame_with_delta(None, 0.),
+        )
+        .await;
     });
 }

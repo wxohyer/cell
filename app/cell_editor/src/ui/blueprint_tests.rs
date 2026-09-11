@@ -585,3 +585,103 @@ fn semantic_trackpad_pan_and_pinch_do_not_double_zoom_or_edit_the_graph() {
     assert_eq!(zoomed.context, before.context);
     assert!(nodes(&app).is_empty());
 }
+
+#[test]
+fn cutting_a_wire_uses_project_history_and_preserves_other_branch() {
+    let (_temporary, mut app, _) = fixture();
+    let source = create_node(&mut app, NodeTemplate::String);
+    let first = create_node(&mut app, NodeTemplate::PrintString);
+    let second = create_node(&mut app, NodeTemplate::PrintString);
+    for (node, position) in [
+        (source, Vec2::new(50., 120.)),
+        (first, Vec2::new(500., 40.)),
+        (second, Vec2::new(500., 380.)),
+    ] {
+        edit(&mut app, BlueprintEditKind::Move { node, position });
+    }
+    for node in [first, second] {
+        let d = &app
+            .project_controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document;
+        let action = BlueprintEditKind::Connect {
+            from_node: source,
+            from_pin: d.node(source).unwrap().pin_id(0).unwrap(),
+            to_node: node,
+            to_pin: d.node(node).unwrap().pin_id(1).unwrap(),
+        };
+        edit(&mut app, action);
+    }
+    app.blueprint_views
+        .fit_canvas(app.declarative.runtime_mut().scene_mut());
+    settle(&mut app, None);
+    let g = app.blueprint_views.canvas_geometry().unwrap();
+    let before = app
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document_revision;
+    let d = app
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document
+        .clone();
+    let pos = |node, pin| {
+        let n = d.node(node).unwrap();
+        crate::blueprint_paint::BlueprintPaint::pin_screen_position(
+            n, n.position, pin, g.origin, g.scale,
+        )
+        .unwrap()
+    };
+    let points = crate::blueprint_paint::BlueprintPaint::wire_points(pos(source, 0), pos(first, 1));
+    let point = points[points.len() / 2];
+    // Exercise the real configured modifier path, including cursor without pointer motion.
+    let mut manager = input::InputManager::new();
+    manager.apply_config(CellEditor::input_config()).unwrap();
+    manager.handle_input_event(input::InputEvent::keyboard(
+        winit::keyboard::KeyCode::ControlLeft,
+        winit::event::ElementState::Pressed,
+    ));
+    app.process_input(&manager.next_frame(), SIZE);
+    let mut collector = UiInputCollector::default();
+    collector.pointer_moved(point);
+    let frame = app.update(&collector.next_frame_with_delta(None, 0.), SIZE);
+    assert_eq!(frame.cursor_icon, Some(eui::CursorIcon::Hidden));
+    app.process_frame(frame, SIZE);
+    collector.primary_pressed();
+    input(&mut app, &mut collector);
+    assert_eq!(
+        app.project_controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document_revision,
+        before
+    );
+    collector.primary_released();
+    input(&mut app, &mut collector);
+    settle(&mut app, None);
+    let snapshot = app.project_controller.blueprint_snapshot().unwrap();
+    assert_eq!(snapshot.document_revision, before + 1);
+    assert_eq!(snapshot.document.connections.len(), 1);
+    assert_eq!(snapshot.document.connections[0].to_node, second);
+    app.handle_blueprint_command("blueprint-undo");
+    settle(&mut app, None);
+    assert_eq!(
+        app.project_controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .connections
+            .len(),
+        2
+    );
+    manager.handle_input_event(input::InputEvent::keyboard(
+        winit::keyboard::KeyCode::ControlLeft,
+        winit::event::ElementState::Released,
+    ));
+    app.process_input(&manager.next_frame(), SIZE);
+    let frame = app.update(&collector.next_frame_with_delta(None, 0.), SIZE);
+    assert_eq!(frame.cursor_icon, Some(eui::CursorIcon::Default));
+}

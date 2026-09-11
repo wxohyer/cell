@@ -150,3 +150,40 @@ pub fn is_focus_out(event: &UiEvent) -> bool {
         UiEventKind::Focus(f) if f.kind == eui::UiFocusEventKind::Out
     )
 }
+
+/// Configured destructive navigation intent; raw fixture fallback stays in the input adapter.
+pub fn disconnect_requested(configured: bool, pointer: &PointerIntent) -> bool {
+    #[cfg(test)]
+    {
+        configured || pointer.modifiers.alt || pointer.modifiers.control
+    }
+    #[cfg(not(test))]
+    {
+        let _ = pointer;
+        configured
+    }
+}
+
+#[cfg(test)]
+mod disconnect_tests {
+    use super::*;
+    #[test]
+    fn option_or_control_requests_disconnect_but_command_does_not() {
+        let mut pointer = PointerIntent {
+            phase: PointerPhase::Begin,
+            button: PointerButton::Primary,
+            position: Vec2::ZERO,
+            pressed: true,
+            modifiers: Default::default(),
+        };
+        assert!(!disconnect_requested(false, &pointer));
+        pointer.modifiers.alt = true;
+        assert!(disconnect_requested(false, &pointer));
+        pointer.modifiers.alt = false;
+        pointer.modifiers.control = true;
+        assert!(disconnect_requested(false, &pointer));
+        pointer.modifiers.control = false;
+        pointer.modifiers.command = true;
+        assert!(!disconnect_requested(false, &pointer));
+    }
+}

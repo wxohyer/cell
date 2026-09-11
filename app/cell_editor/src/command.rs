@@ -360,6 +360,26 @@ mod tests {
     use winit::{event::ElementState, keyboard::KeyCode};
 
     #[test]
+    fn disconnect_binding_tracks_option_and_control_while_held() {
+        let mut input = InputManager::new();
+        input
+            .apply_config(CellEditorCommandRegistry::new().input_config())
+            .unwrap();
+        for key in [
+            KeyCode::AltLeft,
+            KeyCode::AltRight,
+            KeyCode::ControlLeft,
+            KeyCode::ControlRight,
+        ] {
+            input.handle_input_event(InputEvent::keyboard(key, ElementState::Pressed));
+            assert!(input.next_frame().active("blueprint.disconnect"));
+            assert!(input.next_frame().active("blueprint.disconnect"));
+            input.handle_input_event(InputEvent::keyboard(key, ElementState::Released));
+            assert!(!input.next_frame().active("blueprint.disconnect"));
+        }
+    }
+
+    #[test]
     fn registry_resolves_every_stable_command_id_once() {
         let registry = CellEditorCommandRegistry::new();
         let count = COMMAND_GROUPS

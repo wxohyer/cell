@@ -580,11 +580,42 @@ struct ReleasedFusion {
     bounds: Rect,
     elapsed: f32,
     data_type: editor::PinType,
+    edge: (
+        NodeId,
+        editor::BlueprintPinId,
+        NodeId,
+        editor::BlueprintPinId,
+    ),
+    fixed: Vec2,
+    output_drag: bool,
 }
 impl ReleasedFusion {
     const MERGE: f32 = 0.22;
     const HOLD: f32 = 0.06;
     const FADE: f32 = 0.08;
+    fn matches_edge(
+        self,
+        document: &BlueprintEditor,
+        connection: &editor::BlueprintConnection,
+    ) -> bool {
+        connection.from_node == self.edge.0
+            && connection.to_node == self.edge.2
+            && document
+                .node(connection.from_node)
+                .and_then(|n| n.pin_id(connection.from_pin))
+                == Some(self.edge.1)
+            && document
+                .node(connection.to_node)
+                .and_then(|n| n.pin_id(connection.to_pin))
+                == Some(self.edge.3)
+    }
+    fn wire_ends(self) -> (Vec2, Vec2) {
+        if self.output_drag {
+            (self.fixed, self.position())
+        } else {
+            (self.position(), self.fixed)
+        }
+    }
     fn position(self) -> Vec2 {
         let t = (self.elapsed / Self::MERGE).clamp(0., 1.);
         self.pointer.lerp(self.endpoint, 1. - (1. - t).powi(3))
@@ -910,7 +941,24 @@ impl View {
                     n.pin_index(effect.pin).is_some_and(|pin| {
                         self.pin_position(n, pin, effect.origin, effect.scale) == effect.endpoint
                     })
-                }) && self.transform(d) == (effect.origin, effect.scale)
+                }) && {
+                    let (node, pin) = if effect.output_drag {
+                        (effect.edge.0, effect.edge.1)
+                    } else {
+                        (effect.edge.2, effect.edge.3)
+                    };
+                    d.node(node).is_some_and(|n| {
+                        n.pin_index(pin).is_some_and(|index| {
+                            self.pin_position(n, index, effect.origin, effect.scale) == effect.fixed
+                        })
+                    })
+                } && self.transform(d) == (effect.origin, effect.scale)
+                    && (s
+                        .context
+                        .is_none_or(|c| c.document_revision == effect.context.document_revision)
+                        || d.connections
+                            .iter()
+                            .any(|edge| effect.matches_edge(d, edge)))
             })
     }
     fn editable(&self, context: BlueprintEditContext) -> bool {
@@ -1525,7 +1573,13 @@ impl Widget for View {
                 Kind::Canvas => {
                     let (origin, scale) = self.transform(d);
                     let mut wire_overlay = None;
+                    let release = self
+                        .released_fusion
+                        .filter(|effect| self.released_fusion_valid(*effect));
                     for connection in &d.connections {
+                        if release.is_some_and(|effect| effect.matches_edge(d, connection)) {
+                            continue;
+                        }
                         if let (Some(from), Some(to)) =
                             (d.node(connection.from_node), d.node(connection.to_node))
                         {
@@ -1537,6 +1591,10 @@ impl Widget for View {
                                 1.,
                             );
                         }
+                    }
+                    if let Some(effect) = release {
+                        let (from, to) = effect.wire_ends();
+                        BlueprintPaint::draw_wire(r, from, to, effect.data_type, 1.);
                     }
                     if let Some(Gesture::Wire {
                         node, pin, pointer, ..
@@ -1593,10 +1651,7 @@ impl Widget for View {
                             r, pointer, endpoint, compatible, scale, data_type,
                         );
                     }
-                    if let Some(effect) = self
-                        .released_fusion
-                        .filter(|effect| self.released_fusion_valid(*effect))
-                    {
+                    if let Some(effect) = release {
                         BlueprintPaint::draw_wire_fusion_fade(
                             r,
                             effect.position(),
@@ -1945,6 +2000,14 @@ impl Widget for View {
                                             bounds: self.bounds,
                                             elapsed: 0.,
                                             data_type: from.pin(fp)?.data_type,
+                                            edge: (
+                                                from.id,
+                                                from.pin_id(fp)?,
+                                                to.id,
+                                                to.pin_id(tp)?,
+                                            ),
+                                            fixed: self.pin_position(first, pin, origin, scale),
+                                            output_drag: a.direction == PinDirection::Output,
                                         });
                                         Some(BlueprintEditKind::Connect {
                                             from_node: from.id,
@@ -2180,6 +2243,88 @@ mod tests {
             }),
         );
     }
+    #[test]
+    fn released_wire_and_ball_share_one_endpoint_before_and_after_author_snapshot() {
+        for reverse in [false, true] {
+            let (views, mut scene, graph, first, second) = editable_fixture(Kind::Canvas);
+            let g = views.canvas_geometry().unwrap();
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            let from = view.pin_position(graph.node(first).unwrap(), 0, g.origin, g.scale);
+            let to = view.pin_position(graph.node(second).unwrap(), 0, g.origin, g.scale);
+            let (fixed, destination) = if reverse { (to, from) } else { (from, to) };
+            let pointer = destination + Vec2::new(20., 0.);
+            pointer_event(&mut scene, fixed, PointerEventKind::Down, false);
+            pointer_event(&mut scene, pointer, PointerEventKind::Move, false);
+            pointer_event(&mut scene, pointer, PointerEventKind::Up, false);
+            assert_eq!(views.take_edit_actions().len(), 1);
+            let mut font = eui::FontAtlas::default();
+            for published in [false, true] {
+                if published {
+                    let mut connected = (*graph).clone();
+                    connected.connect(first, 0, second, 0).unwrap();
+                    let mut context = g.context;
+                    context.document_revision += 1;
+                    views.set_edit_context(Some(context), false, false);
+                    views.sync_author_snapshot(
+                        Arc::new(connected),
+                        context,
+                        Some(first),
+                        "connected".into(),
+                    );
+                }
+                for elapsed in [0., 0.11, ReleasedFusion::MERGE] {
+                    scene.with_widget_mut(g.widget, |w| {
+                        w.as_any_mut()
+                            .downcast_mut::<View>()
+                            .unwrap()
+                            .released_fusion
+                            .as_mut()
+                            .unwrap()
+                            .elapsed = elapsed;
+                    });
+                    let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+                    let effect = view.released_fusion.unwrap();
+                    assert!(view.released_fusion_valid(effect));
+                    let (start, end) = effect.wire_ends();
+                    assert_eq!(if reverse { start } else { end }, effect.position());
+                    if elapsed == 0. {
+                        assert_eq!(effect.position(), pointer);
+                    }
+                    if elapsed == ReleasedFusion::MERGE {
+                        assert_eq!(effect.position(), destination);
+                    }
+                    let mut r = Renderer::new(&mut font, None);
+                    view.render(&mut r);
+                    let actual = r.into_mesh();
+                    let expected = |font: &mut eui::FontAtlas, a, b| {
+                        let mut r = Renderer::new(font, None);
+                        r.push_clip(g.bounds);
+                        BlueprintPaint::draw_wire(&mut r, a, b, effect.data_type, 1.);
+                        r.into_mesh()
+                    };
+                    let animated = expected(&mut font, start, end);
+                    let count = actual
+                        .vertices
+                        .windows(animated.vertices.len())
+                        .filter(|v| *v == animated.vertices.as_slice())
+                        .count();
+                    assert_eq!(count, 1, "exactly one animated wire even after publishing");
+                    if elapsed < ReleasedFusion::MERGE {
+                        let final_wire = expected(&mut font, from, to);
+                        assert!(
+                            !actual
+                                .vertices
+                                .windows(final_wire.vertices.len())
+                                .any(|v| v == final_wire.vertices.as_slice()),
+                            "no prematurely landed wire may be painted"
+                        );
+                    }
+                }
+            }
+            assert!(views.take_edit_actions().is_empty());
+        }
+    }
+
     #[test]
     fn disconnect_wire_preserves_sibling_and_modifier_cursor_resets() {
         let (views, mut scene, graph, first, second) = editable_fixture(Kind::Canvas);

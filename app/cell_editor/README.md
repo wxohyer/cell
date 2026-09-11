@@ -304,3 +304,7 @@ cargo test --locked -p cell_editor --lib capture_blueprint_fusion_drag_gpu -- --
 画布光标显示 `pin-disconnect` 图标；点击 Pin 断开它关联的全部连接，点击可见曲线只断开
 该曲线（通过其唯一输入连接复用 `blueprint.pin_disconnect`），其他输出分支保持不变。
 鼠标松开确认一次 Project Command，可撤销；退出修饰键、离开画布或进入遮挡区域恢复普通光标。
+
+松开后的连线端点与融合小球共用同一个收尾位置。即使 Project 已发布连接快照，绘制层仍临时
+覆盖这一条连接的端点；小球到达目标时才恢复最终线形，不重复绘制或重复提交。反向从输入 Pin
+拖向输出 Pin 使用同样的过渡。

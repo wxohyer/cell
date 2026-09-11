@@ -2114,8 +2114,9 @@ impl EuiApplication for CellEditor {
     }
 
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
+        let scene_input = crate::editor_input::scene_frame_input(input);
         self.editor_documents.begin_scene_input();
-        if input.pointer_pressed() && self.editor_area_visible() {
+        if scene_input.primary_pressed && self.editor_area_visible() {
             if let Some((project, asset)) = input
                 .pointer_position()
                 .and_then(|point| self.editor_documents.document_at(&self.declarative, point))
@@ -2138,8 +2139,7 @@ impl EuiApplication for CellEditor {
                 .cancel(self.declarative.runtime_mut().scene_mut());
         }
         self.sync_blueprint_runtime(f64::from(input.delta_seconds()));
-        self.scene_ui
-            .begin_input(crate::editor_input::scene_frame_input(input));
+        self.scene_ui.begin_input(scene_input);
         if let Some(status) = self.pending_preview_status.take() {
             self.apply_project_outcome(crate::scene_ui::status(status));
         }

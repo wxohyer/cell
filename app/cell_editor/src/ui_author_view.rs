@@ -2965,7 +2965,8 @@ impl AuthorView {
 
             return;
         }
-        if let UiEventKind::Key(k) = &event.kind {
+        if editor_input::is_key_event(event) {
+            let key_modifiers = editor_input::key_modifiers(event).unwrap_or_default();
             if self.field.is_none() && !matches!(self.kind, Kind::Canvas) {
                 let count = match self.kind {
                     Kind::Hierarchy => self.rows(&s).len() + 3,
@@ -2998,7 +2999,7 @@ impl AuthorView {
                     self.keyboard_revision = Some(s.revision);
                     if matches!(self.kind, Kind::Hierarchy) {
                         if let Some((_, node)) = self.rows(&s).get(row) {
-                            Self::select(&mut s, *node, k.modifiers);
+                            Self::select(&mut s, *node, key_modifiers);
                         }
                     }
                     self.reveal_row(row);

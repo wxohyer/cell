@@ -2,6 +2,7 @@
 use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditContext, BlueprintEditKind};
 use crate::blueprint_paint::{BlueprintGrid, BlueprintPaint};
 use crate::editor_input;
+use cell_graphics::UiMesh;
 use editor::{BlueprintEditor, BlueprintNode, NodeId, PinDirection};
 use eui::{
     DeclarativeError, EventContext, Renderer, StrokeStyle, UiAction, UiActionKind, UiActionValue,
@@ -43,6 +44,31 @@ struct PendingMove {
     node: NodeId,
     position: Vec2,
     accepted: bool,
+}
+
+/// A static canvas slice captured while one node is represented by a Draft.
+/// It contains no author data and is discarded whenever its presentation basis changes.
+#[derive(Clone, Copy, PartialEq)]
+struct CanvasPaintCacheKey {
+    document: usize,
+    epoch: u64,
+    bounds: Rect,
+    origin: Vec2,
+    scale: f32,
+    selected: Option<NodeId>,
+    moving: NodeId,
+}
+
+#[derive(Default)]
+struct CanvasPaintCache {
+    key: Option<CanvasPaintCacheKey>,
+    static_wires: UiMesh,
+    nodes_before_moving: UiMesh,
+    nodes_after_moving: UiMesh,
+    #[cfg(test)]
+    rebuilds: u64,
+    #[cfg(test)]
+    hits: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -917,6 +943,7 @@ struct View {
     field_inline: Option<Rect>,
     field_error: Option<String>,
     last_value_click: Option<(NodeId, Instant, Vec2)>,
+    canvas_cache: RefCell<CanvasPaintCache>,
 }
 impl View {
     fn new(kind: Kind, state: Rc<RefCell<State>>) -> Self {
@@ -955,6 +982,7 @@ impl View {
             field_inline: None,
             field_error: None,
             last_value_click: None,
+            canvas_cache: RefCell::new(CanvasPaintCache::default()),
         }
     }
     fn rebind(&mut self, state: Rc<RefCell<State>>) {
@@ -1399,6 +1427,179 @@ impl View {
         self.pan += point - new_origin - (point - old_origin) * (new_scale / old_scale);
         self.dirty = true;
     }
+
+    fn transient_node(&self, state: &State) -> Option<NodeId> {
+        if let Some(Gesture::Node { context, node, .. }) = self.gesture.as_ref()
+            && self.editable(*context)
+            && self.gesture_at_presented_bounds()
+        {
+            return Some(*node);
+        }
+        state.pending_move.map(|pending| pending.node)
+    }
+
+    fn wire_visible(&self, start: Vec2, end: Vec2) -> bool {
+        let handle = (end.x - start.x).abs().max(90.) * 0.52;
+        let min = Vec2::new(
+            start.x.min(end.x).min(start.x + handle).min(end.x - handle),
+            start.y.min(end.y),
+        );
+        let max = Vec2::new(
+            start.x.max(end.x).max(start.x + handle).max(end.x - handle),
+            start.y.max(end.y),
+        );
+        !(max.x < self.bounds.min.x
+            || max.y < self.bounds.min.y
+            || min.x > self.bounds.max.x
+            || min.y > self.bounds.max.y)
+    }
+
+    fn draw_connections(
+        &self,
+        renderer: &mut Renderer,
+        document: &BlueprintEditor,
+        origin: Vec2,
+        scale: f32,
+        moving: Option<NodeId>,
+        include_moving: bool,
+        skip: Option<ReleasedFusion>,
+    ) {
+        for connection in &document.connections {
+            if skip.is_some_and(|effect| effect.matches_edge(document, connection)) {
+                continue;
+            }
+            let incident = moving
+                .is_some_and(|node| connection.from_node == node || connection.to_node == node);
+            if moving.is_some() && incident != include_moving {
+                continue;
+            }
+            let (Some(from), Some(to)) = (
+                document.node(connection.from_node),
+                document.node(connection.to_node),
+            ) else {
+                continue;
+            };
+            let start = self.pin_position(from, connection.from_pin, origin, scale);
+            let end = self.pin_position(to, connection.to_pin, origin, scale);
+            if self.wire_visible(start, end) {
+                BlueprintPaint::draw_wire(renderer, start, end, connection.data_type, 1.);
+            }
+        }
+    }
+
+    fn draw_nodes(
+        &self,
+        renderer: &mut Renderer,
+        document: &BlueprintEditor,
+        selected: Option<NodeId>,
+        origin: Vec2,
+        scale: f32,
+        range: std::ops::Range<usize>,
+    ) {
+        for node in &document.nodes[range] {
+            BlueprintPaint::draw_node(
+                renderer,
+                document,
+                self.bounds,
+                node,
+                selected == Some(node.id),
+                self.node_position(node),
+                origin,
+                scale,
+            );
+        }
+    }
+
+    fn draw_cached_node_move(
+        &self,
+        renderer: &mut Renderer,
+        document: &Arc<BlueprintEditor>,
+        state: &State,
+        origin: Vec2,
+        scale: f32,
+        moving: NodeId,
+    ) {
+        let key = CanvasPaintCacheKey {
+            document: Arc::as_ptr(document) as usize,
+            epoch: state.epoch,
+            bounds: self.bounds,
+            origin,
+            scale,
+            selected: state.selected,
+            moving,
+        };
+        let moving_index = document
+            .nodes
+            .iter()
+            .position(|node| node.id == moving)
+            .expect("moving Draft must reference a visible Blueprint node");
+        let mut cache = self.canvas_cache.borrow_mut();
+        let reusable = cache.key == Some(key)
+            && renderer.mesh_is_reusable(&cache.static_wires)
+            && renderer.mesh_is_reusable(&cache.nodes_before_moving)
+            && renderer.mesh_is_reusable(&cache.nodes_after_moving);
+        if !reusable {
+            let capture = renderer.begin_capture();
+            self.draw_connections(renderer, document, origin, scale, Some(moving), false, None);
+            cache.static_wires = renderer.end_capture(capture);
+
+            let capture = renderer.begin_capture();
+            self.draw_nodes(
+                renderer,
+                document,
+                state.selected,
+                origin,
+                scale,
+                0..moving_index,
+            );
+            cache.nodes_before_moving = renderer.end_capture(capture);
+
+            let capture = renderer.begin_capture();
+            self.draw_nodes(
+                renderer,
+                document,
+                state.selected,
+                origin,
+                scale,
+                (moving_index + 1)..document.nodes.len(),
+            );
+            cache.nodes_after_moving = renderer.end_capture(capture);
+            cache.key = Some(key);
+            #[cfg(test)]
+            {
+                cache.rebuilds = cache.rebuilds.saturating_add(1);
+            }
+        } else {
+            #[cfg(test)]
+            {
+                cache.hits = cache.hits.saturating_add(1);
+            }
+        }
+        renderer
+            .draw_mesh(&cache.static_wires)
+            .expect("validated static Blueprint wire mesh");
+        self.draw_connections(renderer, document, origin, scale, Some(moving), true, None);
+        renderer
+            .draw_mesh(&cache.nodes_before_moving)
+            .expect("validated static Blueprint node mesh");
+        let node = document
+            .node(moving)
+            .expect("moving Draft must reference a Blueprint node");
+        BlueprintPaint::draw_node(
+            renderer,
+            document,
+            self.bounds,
+            node,
+            state.selected == Some(node.id),
+            self.node_position(node),
+            origin,
+            scale,
+        );
+        renderer
+            .draw_mesh(&cache.nodes_after_moving)
+            .expect("validated static Blueprint node mesh");
+    }
+
     fn icons(&self, s: &State) -> Vec<(eui::IconRef, Rect, Color32)> {
         let mut icons = Vec::new();
         let p = self.bounds.min;
@@ -1702,25 +1903,17 @@ impl Widget for View {
                     let release = self
                         .released_fusion
                         .filter(|effect| self.released_fusion_valid(*effect));
-                    for connection in &d.connections {
-                        if release.is_some_and(|effect| effect.matches_edge(d, connection)) {
-                            continue;
+                    let cacheable_move =
+                        release.is_none().then(|| self.transient_node(&s)).flatten();
+                    if let Some(moving) = cacheable_move {
+                        self.draw_cached_node_move(r, d, &s, origin, scale, moving);
+                    } else {
+                        self.draw_connections(r, d, origin, scale, None, true, release);
+                        if let Some(effect) = release {
+                            let (from, to) = effect.wire_ends();
+                            BlueprintPaint::draw_wire(r, from, to, effect.data_type, 1.);
                         }
-                        if let (Some(from), Some(to)) =
-                            (d.node(connection.from_node), d.node(connection.to_node))
-                        {
-                            BlueprintPaint::draw_wire(
-                                r,
-                                self.pin_position(from, connection.from_pin, origin, scale),
-                                self.pin_position(to, connection.to_pin, origin, scale),
-                                connection.data_type,
-                                1.,
-                            );
-                        }
-                    }
-                    if let Some(effect) = release {
-                        let (from, to) = effect.wire_ends();
-                        BlueprintPaint::draw_wire(r, from, to, effect.data_type, 1.);
+                        self.draw_nodes(r, d, s.selected, origin, scale, 0..d.nodes.len());
                     }
                     if let Some(Gesture::Wire {
                         node, pin, pointer, ..
@@ -1759,18 +1952,6 @@ impl Widget for View {
                                 }
                             }
                         }
-                    }
-                    for node in &d.nodes {
-                        BlueprintPaint::draw_node(
-                            r,
-                            d,
-                            self.bounds,
-                            node,
-                            s.selected == Some(node.id),
-                            self.node_position(node),
-                            origin,
-                            scale,
-                        );
                     }
                     if let Some(field) = self.field
                         && self.field_inline.is_some()
@@ -2936,6 +3117,11 @@ mod tests {
             view.node_position(graph.node(first).unwrap()),
             graph.node(first).unwrap().position
         );
+        assert_eq!(
+            view.canvas_cache.borrow().rebuilds,
+            1,
+            "the ordinary UI drag path must capture the static canvas once"
+        );
         pointer_event(
             &mut scene,
             start + Vec2::new(42., 16.),
@@ -2971,6 +3157,105 @@ mod tests {
                 .unwrap()
                 .node_position(graph.node(first).unwrap()),
             Vec2::new(40., 40.)
+        );
+    }
+
+    #[test]
+    fn dense_node_drag_reuses_static_wires_and_node_meshes() {
+        let mut graph = BlueprintEditor::new();
+        let mut first = None;
+        for index in 0..96 {
+            let row = index / 12;
+            let column = index % 12;
+            let source = graph.add_node(
+                editor::NodeTemplate::Float,
+                Vec2::new(column as f32 * 280., row as f32 * 180.),
+            );
+            let target = graph.add_node(
+                editor::NodeTemplate::Add,
+                Vec2::new(column as f32 * 280. + 150., row as f32 * 180. + 42.),
+            );
+            graph.connect(source, 0, target, 0).unwrap();
+            first.get_or_insert(source);
+        }
+        let first = first.unwrap();
+        let graph = Arc::new(graph);
+        let views = BlueprintViews::new();
+        views.sync(Some(graph.clone()), Some(first), "dense".into());
+        views.set_edit_context(Some(edit_context()), false, false);
+        let mut scene = eui::UiScene::new(View::new(Kind::Canvas, views.state.clone()));
+        scene.update(Vec2::new(1280., 860.), Default::default());
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .publish_geometry();
+        let geometry = views.canvas_geometry().unwrap();
+        let start = geometry.origin
+            + (graph.node(first).unwrap().position + Vec2::new(30., 14.)) * geometry.scale;
+        scene.with_widget_mut(geometry.widget, |widget| {
+            let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+            view.gesture = Some(Gesture::Node {
+                context: geometry.context,
+                node: first,
+                start: graph.node(first).unwrap().position,
+                position: graph.node(first).unwrap().position + Vec2::new(24., 12.),
+                pointer: start,
+                origin: geometry.origin,
+                scale: geometry.scale,
+            });
+            view.gesture_geometry = Some(geometry);
+            view.dirty = true;
+        });
+        let mut font = eui::FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        scene.root().render(&mut renderer);
+        let first_cache = scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .canvas_cache
+            .borrow();
+        assert_eq!(first_cache.rebuilds, 1);
+        assert!(!first_cache.static_wires.is_empty());
+        assert!(!first_cache.nodes_after_moving.is_empty());
+        drop(first_cache);
+        for delta in [
+            Vec2::new(42., 20.),
+            Vec2::new(60., 28.),
+            Vec2::new(78., 36.),
+        ] {
+            scene.with_widget_mut(geometry.widget, |widget| {
+                let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+                let Some(Gesture::Node { position, .. }) = &mut view.gesture else {
+                    panic!("node Draft must remain active");
+                };
+                *position = graph.node(first).unwrap().position + delta / geometry.scale;
+                view.dirty = true;
+            });
+            let mut renderer = Renderer::new(&mut font, None);
+            scene.root().render(&mut renderer);
+        }
+        let cache = scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .canvas_cache
+            .borrow();
+        assert_eq!(
+            cache.rebuilds, 1,
+            "static graph must not repaint per drag update"
+        );
+        assert!(
+            cache.hits >= 3,
+            "later drag frames must replay cached mesh slices"
+        );
+        assert!(
+            views.take_edit_actions().is_empty(),
+            "Draft moves do not write author data"
         );
     }
     #[test]

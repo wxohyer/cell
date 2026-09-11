@@ -130,6 +130,7 @@ ProjectSession 的准备/发布入口，一次操作对应一次全局历史；�
 工具栏提供保存、撤销、重做、执行、终止和适应视图。触控板像素滚动和双指滑动平移画布，
 捏合按指针锚点缩放，鼠标滚轮缩放；输入经过同一语义映射并抑制重复 Wheel。
 画布聚焦时 Space 执行、0 适应视图，文本输入和模态框保留自己的输入范围。
+大图节点移动使用短生命周期的静态网格缓存；缓存范围、失效条件和验收见[Blueprint Canvas Node-Move Performance](../../docs/development/blueprint-canvas-performance.md)。
 执行只编译当前授权快照；Delay 非阻塞推进，
 PrintString 沿用屏幕消息、日志、颜色、持续时间和 key 更新语义。图修改、目标关闭或切换会取消旧
 执行并清理消息，运行状态不会写回作者文档。所有上层组合都在 Cell Editor 内，模型与语义复用 `editor`/`blueprint`，修改与恢复复用 ProjectSession。

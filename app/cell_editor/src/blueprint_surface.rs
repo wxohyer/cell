@@ -4,11 +4,12 @@ use crate::blueprint_paint::{BlueprintGrid, BlueprintPaint};
 use crate::editor_input;
 use editor::{BlueprintEditor, BlueprintNode, NodeId, PinDirection};
 use eui::{
-    DeclarativeError, EventContext, Renderer, StrokeStyle, UiEvent, UiEventKind, UiEventPhase,
-    Widget, WidgetDescriptor, WidgetFactoryRegistry, WidgetId,
+    DeclarativeError, EventContext, Renderer, StrokeStyle, UiAction, UiActionKind, UiActionValue,
+    UiEvent, UiEventKind, UiEventPhase, UiSelectionKey, Widget, WidgetDescriptor,
+    WidgetFactoryRegistry, WidgetId,
 };
 use math::{Color32, Rect, Vec2};
-use std::{cell::RefCell, rc::Rc, sync::Arc};
+use std::{cell::RefCell, rc::Rc, sync::Arc, time::Instant};
 
 const WIRE_SNAP_RADIUS: f32 = crate::blueprint_paint::WireFusion::RANGE;
 
@@ -33,6 +34,7 @@ struct State {
     input_actions: BlueprintInputActions,
     disconnect_cursor: Option<Vec2>,
     pending_move: Option<PendingMove>,
+    field_select: Option<(WidgetId, FieldLease)>,
 }
 /// Frozen presentation only. The gesture/capture and author graph are independent.
 #[derive(Clone, Copy)]
@@ -190,10 +192,12 @@ impl BlueprintViews {
         }
         if document.is_none() || selected != s.selected {
             s.pending_move = None;
+            s.field_select = None;
         }
         if !same {
             s.actions.clear();
             s.clear_queued_edits();
+            s.field_select = None;
             s.geometry = None;
         }
         s.document = document;
@@ -525,6 +529,46 @@ impl BlueprintViews {
     }
     pub fn take_edit_actions(&self) -> Vec<BlueprintEditAction> {
         std::mem::take(&mut self.state.borrow_mut().edits)
+    }
+    /// Selection widgets express a device-independent choice; translate it through
+    /// the same revision-bound edit intent used by text fields.
+    pub fn handle_action(&self, action: &UiAction) -> bool {
+        if action.kind != UiActionKind::SelectionChanged {
+            return false;
+        }
+        let UiActionValue::Selection {
+            key: Some(UiSelectionKey::Text(value)),
+            ..
+        } = &action.value
+        else {
+            return false;
+        };
+        let mut s = self.state.borrow_mut();
+        let Some((source, lease)) = s.field_select else {
+            return false;
+        };
+        if source != action.source || s.context != Some(lease.context) || s.read_only || s.busy {
+            return false;
+        }
+        let Some(node) = s
+            .document
+            .as_ref()
+            .and_then(|document| document.node(lease.node))
+        else {
+            s.field_select = None;
+            return true;
+        };
+        match parse_field(node, lease.field, value) {
+            Ok(kind) => {
+                s.edits.push(BlueprintEditAction {
+                    context: lease.context,
+                    kind,
+                });
+                s.field_select = None;
+            }
+            Err(_) => return false,
+        }
+        true
     }
     pub fn canvas_hit(&self, point: Vec2) -> Option<CanvasGeometry> {
         self.state
@@ -868,8 +912,11 @@ struct View {
     gesture_geometry: Option<CanvasGeometry>,
     release_pointer_pending: bool,
     field_input: eui::TextInput,
+    field_select: eui::Select,
     field: Option<FieldLease>,
+    field_inline: Option<Rect>,
     field_error: Option<String>,
+    last_value_click: Option<(NodeId, Instant, Vec2)>,
 }
 impl View {
     fn new(kind: Kind, state: Rc<RefCell<State>>) -> Self {
@@ -878,6 +925,11 @@ impl View {
         field_input.style_mut().font_size = 13.;
         field_input.style_mut().padding = Vec2::new(4., 2.);
         field_input.style_mut().min_size = Vec2::new(20., 24.);
+        let mut field_select = eui::Select::from_options(vec![
+            eui::SelectOption::new("true", "真"),
+            eui::SelectOption::new("false", "假"),
+        ]);
+        field_select.set_enabled(false);
         let id = WidgetId::new_v4();
         state.borrow_mut().view_ids.push(id);
         Self {
@@ -898,8 +950,11 @@ impl View {
             gesture_geometry: None,
             release_pointer_pending: false,
             field_input,
+            field_select,
             field: None,
+            field_inline: None,
             field_error: None,
+            last_value_click: None,
         }
     }
     fn rebind(&mut self, state: Rc<RefCell<State>>) {
@@ -966,13 +1021,40 @@ impl View {
         s.context == Some(context) && !s.read_only && !s.busy && s.pending_move.is_none()
     }
     fn cancel_field(&mut self) {
+        if self
+            .state
+            .borrow()
+            .field_select
+            .is_some_and(|(source, _)| source == self.field_select.id())
+        {
+            self.state.borrow_mut().field_select = None;
+        }
         self.field = None;
+        self.field_inline = None;
         self.field_input
             .update_interaction(eui::EventState::default());
         self.field_input.set_enabled(false);
         self.field_input.set_text("");
         self.field_input.layout(self.bounds.min, Vec2::ZERO);
+        self.field_select.set_enabled(false);
+        self.field_select.set_open(false);
+        self.field_select.layout(self.bounds.min, Vec2::ZERO);
         self.dirty = true;
+    }
+    fn field_is_boolean(&self, field: FieldLease) -> bool {
+        let s = self.state.borrow();
+        let Some(node) = s
+            .document
+            .as_ref()
+            .and_then(|document| document.node(field.node))
+        else {
+            return false;
+        };
+        matches!(
+            field.field,
+            Field::Enabled | Field::PrintScreen | Field::PrintLog
+        ) || matches!(field.field, Field::Value)
+            && matches!(node.property, editor::NodeProperty::Boolean(_))
     }
     fn gesture_valid(&self) -> bool {
         let Some(gesture) = &self.gesture else {
@@ -997,12 +1079,26 @@ impl View {
             self.dirty = true;
         }
         if self.field.is_some_and(|f| {
-            !self.editable(f.context) || self.state.borrow().selected != Some(f.node)
+            !self.editable(f.context)
+                || self.state.borrow().selected != Some(f.node)
+                || (self.field_is_boolean(f)
+                    && !self
+                        .state
+                        .borrow()
+                        .field_select
+                        .is_some_and(|(source, _)| source == self.field_select.id()))
         }) {
             self.cancel_field();
         }
     }
     fn arrange_field(&mut self) {
+        if let Some(rect) = self.field_inline {
+            let size = Vec2::new(rect.width().max(0.), rect.height().max(0.));
+            self.field_input.layout(rect.min, size);
+            self.field_select.set_available_bounds(self.bounds);
+            self.field_select.layout(rect.min, size);
+            return;
+        }
         let field = self.field;
         let row = field.and_then(|field| {
             let s = self.state.borrow();
@@ -1015,8 +1111,14 @@ impl View {
                 self.bounds.min + Vec2::new(92., 76. + row as f32 * 32. - self.scroll),
                 Vec2::new((self.bounds.width() - 104.).max(0.), 26.),
             );
+            self.field_select.set_available_bounds(self.bounds);
+            self.field_select.layout(
+                self.bounds.min + Vec2::new(92., 76. + row as f32 * 32. - self.scroll),
+                Vec2::new((self.bounds.width() - 104.).max(0.), 26.),
+            );
         } else {
             self.field_input.layout(self.bounds.min, Vec2::ZERO);
+            self.field_select.layout(self.bounds.min, Vec2::ZERO);
         }
     }
     fn begin_field(&mut self, row: usize, ctx: &mut EventContext<'_>) {
@@ -1039,16 +1141,36 @@ impl View {
                 })
         };
         if let Some((lease, value)) = data {
-            self.cancel_field();
-            self.field = Some(lease);
-            self.field_error = None;
+            self.begin_field_at(lease, value, None, ctx);
+        }
+    }
+    fn begin_field_at(
+        &mut self,
+        lease: FieldLease,
+        value: String,
+        inline: Option<Rect>,
+        ctx: &mut EventContext<'_>,
+    ) {
+        self.cancel_field();
+        self.field = Some(lease);
+        self.field_inline = inline;
+        self.field_error = None;
+        if self.field_is_boolean(lease) {
+            self.field_select.set_value(Some(&value));
+            self.field_select.set_enabled(true);
+            self.state.borrow_mut().field_select = Some((self.field_select.id(), lease));
+        } else {
             self.field_input.set_text(value);
             self.field_input.select_all();
             self.field_input.set_enabled(true);
-            self.arrange_field();
-            ctx.request_layout();
-            ctx.request_focus_for(self.field_input.id());
         }
+        self.arrange_field();
+        ctx.request_layout();
+        ctx.request_focus_for(if self.field_is_boolean(lease) {
+            self.field_select.id()
+        } else {
+            self.field_input.id()
+        });
     }
     fn commit_field(&mut self) {
         let Some(field) = self.field else {
@@ -1546,7 +1668,11 @@ impl Widget for View {
                             if self.field.is_some_and(|f| {
                                 f.node == n.id && f.field == *field && s.context == Some(f.context)
                             }) {
-                                r.render_widget(&self.field_input);
+                                if self.field_is_boolean(self.field.unwrap()) {
+                                    r.render_widget(&self.field_select);
+                                } else {
+                                    r.render_widget(&self.field_input);
+                                }
                             } else {
                                 let rect = Rect::from_min_max(
                                     p + Vec2::new(92., y),
@@ -1646,6 +1772,16 @@ impl Widget for View {
                             scale,
                         );
                     }
+                    if let Some(field) = self.field
+                        && self.field_inline.is_some()
+                        && s.context == Some(field.context)
+                    {
+                        if self.field_is_boolean(field) {
+                            r.render_widget(&self.field_select);
+                        } else {
+                            r.render_widget(&self.field_input);
+                        }
+                    }
                     if let Some((pointer, endpoint, compatible, data_type)) = wire_overlay {
                         BlueprintPaint::draw_wire_fusion_overlay(
                             r, pointer, endpoint, compatible, scale, data_type,
@@ -1685,23 +1821,33 @@ impl Widget for View {
         true
     }
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
-        if matches!(self.kind, Kind::Inspector) && self.field.is_some() {
-            visitor(&self.field_input);
+        if self.field.is_some() {
+            if self.field.is_some_and(|field| self.field_is_boolean(field)) {
+                visitor(&self.field_select);
+            } else {
+                visitor(&self.field_input);
+            }
         }
     }
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
-        if matches!(self.kind, Kind::Inspector) && self.field.is_some() {
-            visitor(&mut self.field_input);
+        if self.field.is_some() {
+            if self.field.is_some_and(|field| self.field_is_boolean(field)) {
+                visitor(&mut self.field_select);
+            } else {
+                visitor(&mut self.field_input);
+            }
         }
     }
     fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
-        if matches!(self.kind, Kind::Inspector) {
+        if matches!(self.kind, Kind::Inspector | Kind::Canvas) {
             visitor(&self.field_input);
+            visitor(&self.field_select);
         }
     }
     fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
-        if matches!(self.kind, Kind::Inspector) {
+        if matches!(self.kind, Kind::Inspector | Kind::Canvas) {
             visitor(&mut self.field_input);
+            visitor(&mut self.field_select);
         }
     }
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
@@ -1754,10 +1900,25 @@ impl Widget for View {
             }
             return;
         }
+        if ctx.target() == self.field_select.id() {
+            if ctx.phase() == UiEventPhase::Bubble
+                && matches!(&event.kind, UiEventKind::Focus(f) if f.kind == eui::UiFocusEventKind::Out)
+            {
+                self.cancel_field();
+                ctx.request_layout();
+            }
+            return;
+        }
         if ctx.phase() != UiEventPhase::Target {
             return;
         }
         if matches!(&event.kind, UiEventKind::Focus(f) if f.kind == eui::UiFocusEventKind::Out) {
+            // A field is an active child. Moving focus from the canvas to that
+            // child also sends an Out event to this composite; the child's own
+            // handler owns cancellation when focus later leaves the field.
+            if self.field.is_some() {
+                return;
+            }
             self.gesture = None;
             self.drag = None;
             self.cancel_field();
@@ -2104,6 +2265,64 @@ impl Widget for View {
         }
         if pointer.button != eui::PointerButton::Primary {
             return;
+        }
+        if matches!(self.kind, Kind::Canvas) {
+            let (origin, scale) = self.transform(&document);
+            if let Some((node, value_rect)) = document.nodes.iter().rev().find_map(|node| {
+                BlueprintPaint::value_rect(node, self.node_position(node), origin, scale)
+                    .filter(|rect| contains(*rect, pointer.position))
+                    .map(|rect| (node.id, rect))
+            }) {
+                let now = Instant::now();
+                let already_selected = self.state.borrow().selected == Some(node);
+                let double_click = already_selected
+                    && self.last_value_click.is_some_and(|(last, at, point)| {
+                        last == node
+                            && now.duration_since(at).as_millis() <= 450
+                            && point.distance(pointer.position) <= 8.
+                    });
+                self.last_value_click = Some((node, now, pointer.position));
+                if double_click {
+                    let field = {
+                        let s = self.state.borrow();
+                        s.context
+                            .filter(|_| !s.read_only && !s.busy && s.pending_move.is_none())
+                            .and_then(|context| {
+                                document.node(node).and_then(|node| {
+                                    fields(node)
+                                        .into_iter()
+                                        .find(|(field, _, _)| *field == Field::Value)
+                                        .map(|(field, _, value)| {
+                                            (
+                                                FieldLease {
+                                                    context,
+                                                    node: node.id,
+                                                    field,
+                                                },
+                                                value,
+                                            )
+                                        })
+                                })
+                            })
+                    };
+                    if let Some((lease, value)) = field {
+                        self.begin_field_at(lease, value, Some(value_rect), ctx);
+                    }
+                    ctx.stop_propagation();
+                    return;
+                }
+                let mut s = self.state.borrow_mut();
+                if s.selected != Some(node) {
+                    s.pending_move = None;
+                }
+                s.selected = Some(node);
+                s.actions.push(Some(node));
+                s.epoch = s.epoch.wrapping_add(1);
+                ctx.request_focus();
+                ctx.request_paint();
+                ctx.stop_propagation();
+                return;
+            }
         }
         let selected = match self.kind {
             Kind::Canvas => {
@@ -3317,10 +3536,130 @@ mod tests {
         assert!(views.take_edit_actions().is_empty());
     }
     #[test]
+    fn canvas_value_double_click_edits_a_float_through_the_shared_field_contract() {
+        let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+        let geometry = views.canvas_geometry().unwrap();
+        let value_rect = BlueprintPaint::value_rect(
+            graph.node(first).unwrap(),
+            graph.node(first).unwrap().position,
+            geometry.origin,
+            geometry.scale,
+        )
+        .unwrap();
+        let point = (value_rect.min + value_rect.max) * 0.5;
+        pointer_event(&mut scene, point, PointerEventKind::Down, false);
+        assert_eq!(views.state.borrow().selected, Some(first));
+        pointer_event(&mut scene, point, PointerEventKind::Up, false);
+        // The scene's deterministic test pass can exceed the real double-click
+        // interval while rebuilding text resources; preserve the gesture's first
+        // click and simulate the second click within the configured interval.
+        scene.with_widget_mut(geometry.widget, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<View>()
+                .unwrap()
+                .last_value_click = Some((first, Instant::now(), point));
+        });
+        pointer_event(&mut scene, point, PointerEventKind::Down, false);
+        assert!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .field
+                .is_some()
+        );
+        scene.update(Vec2::new(800., 600.), Default::default());
+        let input = scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .field_input
+            .id();
+        assert_eq!(scene.focused_widget(), Some(input));
+        scene.update_with_event(
+            Vec2::new(800., 600.),
+            Default::default(),
+            UiEventKind::Text(eui::UiTextEvent { text: "2.5".into() }),
+        );
+        key_event(&mut scene, eui::UiKey::Enter);
+        assert!(matches!(
+            views.take_edit_actions().as_slice(),
+            [BlueprintEditAction { kind: BlueprintEditKind::SetProperty { node, name, value: cell_semantics::SemanticValue::Number(value) }, .. }]
+                if *node == first && name == "blueprint.value" && *value == 2.5
+        ));
+        assert!(matches!(
+            graph.node(first).unwrap().property,
+            editor::NodeProperty::Float(1.0)
+        ));
+    }
+    #[test]
+    fn canvas_boolean_value_uses_select_and_emits_the_same_property_edit() {
+        let mut graph = BlueprintEditor::new();
+        let node = graph.add_node(editor::NodeTemplate::Boolean, Vec2::new(40., 40.));
+        let graph = Arc::new(graph);
+        let views = BlueprintViews::new();
+        views.sync(Some(graph.clone()), Some(node), "test".into());
+        views.set_edit_context(Some(edit_context()), false, false);
+        let mut scene = eui::UiScene::new(View::new(Kind::Canvas, views.state.clone()));
+        scene.update(Vec2::new(800., 600.), Default::default());
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .publish_geometry();
+        let geometry = views.canvas_geometry().unwrap();
+        let value_rect = BlueprintPaint::value_rect(
+            graph.node(node).unwrap(),
+            graph.node(node).unwrap().position,
+            geometry.origin,
+            geometry.scale,
+        )
+        .unwrap();
+        let point = (value_rect.min + value_rect.max) * 0.5;
+        pointer_event(&mut scene, point, PointerEventKind::Down, false);
+        pointer_event(&mut scene, point, PointerEventKind::Up, false);
+        pointer_event(&mut scene, point, PointerEventKind::Down, false);
+        scene.update(Vec2::new(800., 600.), Default::default());
+        let select = scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .field_select
+            .id();
+        assert_eq!(scene.focused_widget(), Some(select));
+        assert!(views.handle_action(
+            &eui::UiAction::new(select, eui::UiActionKind::SelectionChanged).with_value(
+                eui::UiActionValue::Selection {
+                    index: 1,
+                    key: Some(eui::UiSelectionKey::Text("false".into())),
+                },
+            ),
+        ));
+        assert!(matches!(
+            views.take_edit_actions().as_slice(),
+            [BlueprintEditAction { kind: BlueprintEditKind::SetProperty { node: changed, name, value: cell_semantics::SemanticValue::Bool(false) }, .. }]
+                if *changed == node && name == "blueprint.value"
+        ));
+    }
+    #[test]
     fn field_validation_rejects_nonfinite_numbers_and_maps_advanced_fields() {
         let mut graph = BlueprintEditor::new();
         let id = graph.add_node(editor::NodeTemplate::Float, Vec2::ZERO);
         assert!(parse_field(graph.node(id).unwrap(), Field::Value, "NaN").is_err());
+        assert!(parse_field(graph.node(id).unwrap(), Field::Value, "2.5").is_ok());
+        let integer = graph.add_node(editor::NodeTemplate::Integer, Vec2::ZERO);
+        assert!(parse_field(graph.node(integer).unwrap(), Field::Value, "2.5").is_err());
+        let string = graph.add_node(editor::NodeTemplate::String, Vec2::ZERO);
+        assert!(matches!(
+            parse_field(graph.node(string).unwrap(), Field::Title, "玩家名称").unwrap(),
+            BlueprintEditKind::SetProperty { name, value: cell_semantics::SemanticValue::Text(value), .. }
+                if name == "blueprint.title" && value == "玩家名称"
+        ));
         assert!(parse_field(graph.node(id).unwrap(), Field::X, "1e100").is_err());
         let print = graph.add_node(editor::NodeTemplate::PrintString, Vec2::ZERO);
         assert!(

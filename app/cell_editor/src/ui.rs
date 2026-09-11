@@ -2313,6 +2313,10 @@ impl EuiApplication for CellEditor {
             changed = true;
         }
         for action in &frame.actions {
+            if self.blueprint_views.handle_action(action) {
+                changed = true;
+                continue;
+            }
             if self
                 .hierarchy_views
                 .handle_action(action, self.declarative.runtime().scene())
@@ -2562,6 +2566,10 @@ impl EuiApplication for CellEditor {
                     changed |= self.reset_global_activity();
                 }
             }
+        }
+        for edit in self.blueprint_views.take_edit_actions() {
+            self.apply_blueprint_action(edit);
+            changed = true;
         }
         changed |= self.process_hierarchy_actions();
         if let Some(result) = self.scene_ui.finish_transform(&mut self.project_controller) {

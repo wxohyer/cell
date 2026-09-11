@@ -58,6 +58,27 @@ impl WireFusion {
 pub struct BlueprintPaint;
 
 impl BlueprintPaint {
+    /// The on-node property presentation and its hit target share this geometry.
+    /// Keeping it here prevents the canvas from accepting edits outside the value
+    /// that it actually draws.
+    pub fn value_rect(
+        node: &BlueprintNode,
+        position: Vec2,
+        origin: Vec2,
+        scale: f32,
+    ) -> Option<Rect> {
+        if matches!(node.property, editor::NodeProperty::None) {
+            return None;
+        }
+        let min = origin + position * scale;
+        let size = node.size * scale;
+        let rect = Rect::from_min_max(min, min + size);
+        Some(Rect::from_min_max(
+            Vec2::new(rect.min.x + 16.0 * scale, rect.max.y - 34.0 * scale),
+            Vec2::new(rect.max.x - 16.0 * scale, rect.max.y - 10.0 * scale),
+        ))
+    }
+
     pub fn pin_offset(node: &BlueprintNode, pin_index: usize) -> Option<Vec2> {
         let pin = node.pin(pin_index)?;
         let directional_index = node
@@ -274,14 +295,7 @@ impl BlueprintPaint {
             Some((rect.width() - 26.0 * scale - icon_slot).max(0.0)),
         );
 
-        if !matches!(
-            node.property,
-            editor::NodeProperty::None | editor::NodeProperty::PrintString(_)
-        ) {
-            let pill = Rect::from_min_max(
-                Vec2::new(rect.min.x + 16.0 * scale, rect.max.y - 34.0 * scale),
-                Vec2::new(rect.max.x - 16.0 * scale, rect.max.y - 10.0 * scale),
-            );
+        if let Some(pill) = Self::value_rect(node, position, origin, scale) {
             renderer.draw_rounded_rect(
                 pill,
                 4.0 * scale,

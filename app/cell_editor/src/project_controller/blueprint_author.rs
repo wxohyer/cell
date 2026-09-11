@@ -186,7 +186,10 @@ impl ProjectController {
                     Ok(_) => outcome("原项目蓝图操作已完成"),
                     Err(error) if current => {
                         self.blueprint_author.error = Some(error.to_string());
-                        scene_port_outcome(error)
+                        ProjectControllerOutcome {
+                            discard_submitted_edit: true,
+                            ..scene_port_outcome(error)
+                        }
                     }
                     Err(_) => outcome("蓝图操作目标已切换"),
                 };
@@ -197,6 +200,7 @@ impl ProjectController {
             self.blueprint_author.attempted = None;
             return outcome("蓝图文档已切换");
         }
+        let discard_submitted_edit = result.is_err();
         match result {
             Ok(snapshot) => {
                 if self
@@ -214,7 +218,10 @@ impl ProjectController {
                 self.blueprint_author.error = Some(error.to_string());
             }
         }
-        outcome(self.blueprint_status())
+        ProjectControllerOutcome {
+            discard_submitted_edit,
+            ..outcome(self.blueprint_status())
+        }
     }
 }
 

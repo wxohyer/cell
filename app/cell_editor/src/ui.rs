@@ -501,6 +501,10 @@ impl CellEditor {
     }
 
     fn apply_project_outcome(&mut self, outcome: ProjectControllerOutcome) {
+        if outcome.discard_submitted_edit {
+            self.editor_documents.discard_submitted_edits();
+            self.blueprint_views.reject_submitted_move();
+        }
         if outcome.model_changed {
             self.scene_drop_configuration = None;
         }
@@ -934,7 +938,7 @@ impl CellEditor {
             &self.project_controller,
             self.preview_error.is_some(),
         );
-        if let Some(draft) = self.editor_documents.scene_draft() {
+        if let Some(draft) = self.editor_documents.scene_visual_transform() {
             self.scene_ui
                 .show_viewport_draft(&mut self.declarative, draft);
         }

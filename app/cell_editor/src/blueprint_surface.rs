@@ -28,6 +28,24 @@ struct State {
     grid: BlueprintGrid,
     suppress_wheel: bool,
     input_actions: BlueprintInputActions,
+    pending_move: Option<PendingMove>,
+}
+/// Frozen presentation only. The gesture/capture and author graph are independent.
+#[derive(Clone, Copy)]
+struct PendingMove {
+    context: BlueprintEditContext,
+    node: NodeId,
+    position: Vec2,
+    accepted: bool,
+}
+impl State {
+    fn clear_queued_edits(&mut self) {
+        self.edits.clear();
+        if self.pending_move.is_some_and(|pending| !pending.accepted) {
+            self.pending_move = None;
+            self.epoch = self.epoch.wrapping_add(1);
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BlueprintInputActions {
@@ -156,15 +174,67 @@ impl BlueprintViews {
         if same && selected == s.selected && status == s.status {
             return;
         }
+        if document.is_none() || selected != s.selected {
+            s.pending_move = None;
+        }
         if !same {
             s.actions.clear();
-            s.edits.clear();
+            s.clear_queued_edits();
             s.geometry = None;
         }
         s.document = document;
         s.selected = selected;
         s.status = status;
         s.epoch = s.epoch.wrapping_add(1);
+    }
+    /// Bind the revision carried by this graph, not a newer command context.
+    /// The document host must use this for authoritative Blueprint snapshots.
+    pub fn sync_author_snapshot(
+        &self,
+        document: Arc<BlueprintEditor>,
+        context: BlueprintEditContext,
+        selected: Option<NodeId>,
+        status: String,
+    ) {
+        self.sync(Some(document), selected, status);
+        let mut s = self.state.borrow_mut();
+        if s.pending_move
+            .is_some_and(|pending| pending.context != context)
+        {
+            s.pending_move = None;
+            s.epoch = s.epoch.wrapping_add(1);
+        }
+    }
+    /// Call on terminal rejection/failure, including an unchanged author revision.
+    /// Successful completion is retired by sync_author_snapshot when its graph arrives.
+    pub fn reject_submitted_move(&self) {
+        let mut s = self.state.borrow_mut();
+        if s.pending_move.take().is_some() {
+            s.epoch = s.epoch.wrapping_add(1);
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn submitted_move_for_test(&self) -> Option<(NodeId, Vec2)> {
+        self.state
+            .borrow()
+            .pending_move
+            .map(|pending| (pending.node, pending.position))
+    }
+    /// Submission acknowledgement is separate from both busy state and graph delivery.
+    pub fn move_submission_result(&self, action: &BlueprintEditAction, accepted: bool) {
+        let mut s = self.state.borrow_mut();
+        if s.pending_move.is_some_and(|pending| {
+            pending.context == action.context
+                && matches!(action.kind, BlueprintEditKind::Move { node, position }
+                    if node == pending.node && position == pending.position)
+        }) {
+            if accepted {
+                s.pending_move.as_mut().unwrap().accepted = true;
+            } else {
+                s.pending_move = None;
+                s.epoch = s.epoch.wrapping_add(1);
+            }
+        }
     }
     pub fn set_edit_context(
         &self,
@@ -173,8 +243,23 @@ impl BlueprintViews {
         busy: bool,
     ) {
         let mut s = self.state.borrow_mut();
+        // Busy and a temporarily unavailable command context invalidate input leases,
+        // not the presentation of our already submitted edit. Inactive document hosts
+        // explicitly pass read_only; a different identity always retires the overlay.
+        if read_only
+            || s.pending_move.is_some_and(|pending| {
+                context.is_some_and(|current| {
+                    current.project != pending.context.project
+                        || current.asset != pending.context.asset
+                })
+            })
+        {
+            if s.pending_move.take().is_some() {
+                s.epoch = s.epoch.wrapping_add(1);
+            }
+        }
         if s.context != context || s.read_only != read_only || s.busy != busy {
-            s.edits.clear();
+            s.clear_queued_edits();
             s.suppress_wheel = false;
             if s.context != context {
                 s.geometry = None;
@@ -323,6 +408,9 @@ impl BlueprintViews {
         }
         if focused {
             let mut s = self.state.borrow_mut();
+            if s.selected != Some(node) {
+                s.pending_move = None;
+            }
             s.selected = Some(node);
             s.actions.push(Some(node));
             s.geometry = None;
@@ -683,13 +771,13 @@ impl View {
         {
             let mut old = self.state.borrow_mut();
             old.actions.clear();
-            old.edits.clear();
+            old.clear_queued_edits();
             old.view_ids.retain(|id| *id != self.id);
         }
         {
             let mut new = state.borrow_mut();
             new.actions.clear();
-            new.edits.clear();
+            new.clear_queued_edits();
             if !new.view_ids.contains(&self.id) {
                 new.view_ids.push(self.id);
             }
@@ -703,7 +791,7 @@ impl View {
     }
     fn editable(&self, context: BlueprintEditContext) -> bool {
         let s = self.state.borrow();
-        s.context == Some(context) && !s.read_only && !s.busy
+        s.context == Some(context) && !s.read_only && !s.busy && s.pending_move.is_none()
     }
     fn cancel_field(&mut self) {
         self.field = None;
@@ -763,7 +851,7 @@ impl View {
         let data = {
             let s = self.state.borrow();
             s.context
-                .filter(|_| !s.read_only && !s.busy)
+                .filter(|_| !s.read_only && !s.busy && s.pending_move.is_none())
                 .and_then(|context| {
                     let node = s.selected?;
                     let (field, _, value) =
@@ -890,6 +978,11 @@ impl View {
         {
             if *id == node.id && self.editable(*context) && self.gesture_at_presented_bounds() {
                 return *position;
+            }
+        }
+        if let Some(pending) = self.state.borrow().pending_move {
+            if pending.node == node.id {
+                return pending.position;
             }
         }
         node.position
@@ -1362,7 +1455,7 @@ impl Widget for View {
                 && key_action(&self.state.borrow(), event, BlueprintKeyAction::Delete)
             {
                 let mut s = self.state.borrow_mut();
-                if !s.read_only && !s.busy {
+                if !s.read_only && !s.busy && s.pending_move.is_none() {
                     if let (Some(context), Some(node)) = (s.context, s.selected) {
                         s.edits.push(BlueprintEditAction {
                             context,
@@ -1395,6 +1488,9 @@ impl Widget for View {
                 } else {
                     return;
                 };
+                if s.selected != Some(document.nodes[index].id) {
+                    s.pending_move = None;
+                }
                 s.selected = Some(document.nodes[index].id);
                 let selected = s.selected;
                 s.actions.push(selected);
@@ -1513,6 +1609,7 @@ impl Widget for View {
                         return;
                     }
                     if let Some(gesture) = self.gesture.take() {
+                        self.gesture_geometry = None;
                         let context = gesture.context();
                         if self.editable(context) {
                             let kind = match gesture {
@@ -1575,10 +1672,16 @@ impl Widget for View {
                                 }
                             };
                             if let Some(kind) = kind {
-                                self.state
-                                    .borrow_mut()
-                                    .edits
-                                    .push(BlueprintEditAction { context, kind });
+                                let mut s = self.state.borrow_mut();
+                                if let BlueprintEditKind::Move { node, position } = &kind {
+                                    s.pending_move = Some(PendingMove {
+                                        context,
+                                        node: *node,
+                                        position: *position,
+                                        accepted: false,
+                                    });
+                                }
+                                s.edits.push(BlueprintEditAction { context, kind });
                             }
                         }
                         self.dirty = true;
@@ -1621,7 +1724,8 @@ impl Widget for View {
                 });
                 let context = {
                     let s = self.state.borrow();
-                    s.context.filter(|_| !s.read_only && !s.busy)
+                    s.context
+                        .filter(|_| !s.read_only && !s.busy && s.pending_move.is_none())
                 };
                 if let Some(context) = context {
                     if let Some((node, pin)) = hit_pin {
@@ -1668,6 +1772,9 @@ impl Widget for View {
             Kind::Inspector => return,
         };
         let mut s = self.state.borrow_mut();
+        if s.selected != selected {
+            s.pending_move = None;
+        }
         s.selected = selected;
         s.actions.push(selected);
         s.epoch = s.epoch.wrapping_add(1);
@@ -1744,6 +1851,318 @@ mod tests {
         );
     }
     #[test]
+    fn released_move_survives_old_snapshots_busy_and_context_gap_until_new_graph() {
+        let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+        let action = release_move(&views, &mut scene, &graph, first);
+        let BlueprintEditKind::Move { position, .. } = action.kind else {
+            panic!()
+        };
+        views.move_submission_result(&action, true);
+        for context in [Some(action.context), None, Some(action.context)] {
+            views.set_edit_context(context, false, true);
+            for _ in 0..3 {
+                views.sync_author_snapshot(
+                    Arc::new(graph.as_ref().clone()),
+                    action.context,
+                    Some(first),
+                    "busy".into(),
+                );
+                views.invalidate_changed_views(&mut scene);
+                assert_presented_position(&scene, &graph, first, position);
+                assert!(views.take_edit_actions().is_empty());
+            }
+        }
+        // Busy ending does not prove that the asynchronous author query has arrived.
+        views.set_edit_context(Some(action.context), false, false);
+        assert_presented_position(&scene, &graph, first, position);
+        let mut next = action.context;
+        next.document_revision += 1;
+        next.project_revision = cell_project::ProjectRevision::new(2);
+        views.set_edit_context(Some(next), false, false);
+        views.sync_author_snapshot(graph.clone(), action.context, Some(first), "old".into());
+        assert_presented_position(&scene, &graph, first, position);
+        let mut committed = graph.as_ref().clone();
+        assert!(committed.move_node(first, position));
+        let committed = Arc::new(committed);
+        views.sync_author_snapshot(committed.clone(), next, Some(first), "applied".into());
+        assert!(views.state.borrow().pending_move.is_none());
+        assert_presented_position(&scene, &committed, first, position);
+        // Undo publishes a new revision containing the original coordinates.
+        next.document_revision += 1;
+        next.project_revision = cell_project::ProjectRevision::new(3);
+        views.set_edit_context(Some(next), false, false);
+        views.sync_author_snapshot(graph.clone(), next, Some(first), "undo".into());
+        assert_presented_position(&scene, &graph, first, graph.node(first).unwrap().position);
+        assert!(views.take_edit_actions().is_empty());
+    }
+
+    fn release_move(
+        views: &BlueprintViews,
+        scene: &mut eui::UiScene,
+        graph: &BlueprintEditor,
+        node: NodeId,
+    ) -> BlueprintEditAction {
+        let geometry = views.canvas_geometry().unwrap();
+        let start = geometry.origin
+            + (graph.node(node).unwrap().position + Vec2::new(30., 14.)) * geometry.scale;
+        let original = graph.node(node).unwrap().position;
+        pointer_event(scene, start, PointerEventKind::Down, false);
+        pointer_event(
+            scene,
+            start + Vec2::new(20., 10.),
+            PointerEventKind::Move,
+            false,
+        );
+        assert!(views.take_edit_actions().is_empty());
+        let end = start + Vec2::new(60., 30.);
+        pointer_event(scene, end, PointerEventKind::Up, false);
+        let mut actions = views.take_edit_actions();
+        assert_eq!(actions.len(), 1);
+        let action = actions.remove(0);
+        let final_position = original + (end - start) / geometry.scale;
+        assert!(
+            matches!(action.kind, BlueprintEditKind::Move { node: id, position }
+            if id == node && position == final_position)
+        );
+        assert_presented_position(scene, graph, node, final_position);
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        assert!(view.gesture.is_none());
+        assert!(view.gesture_geometry.is_none());
+        assert!(view.drag.is_none());
+        assert_eq!(graph.node(node).unwrap().position, original);
+        pointer_event(scene, end, PointerEventKind::Up, false);
+        assert!(views.take_edit_actions().is_empty());
+        action
+    }
+
+    fn assert_presented_position(
+        scene: &eui::UiScene,
+        graph: &BlueprintEditor,
+        node: NodeId,
+        expected: Vec2,
+    ) {
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        assert_eq!(view.node_position(graph.node(node).unwrap()), expected);
+    }
+
+    #[test]
+    fn terminal_failure_with_unchanged_revision_retires_without_resurrection() {
+        let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+        let action = release_move(&views, &mut scene, &graph, first);
+        views.move_submission_result(&action, true);
+        views.set_edit_context(None, false, true);
+        views.reject_submitted_move();
+        views.set_edit_context(Some(action.context), false, false);
+        for _ in 0..3 {
+            views.sync_author_snapshot(graph.clone(), action.context, Some(first), "failed".into());
+            assert_presented_position(&scene, &graph, first, graph.node(first).unwrap().position);
+        }
+        assert!(views.state.borrow().pending_move.is_none());
+        assert!(views.take_edit_actions().is_empty());
+    }
+
+    #[test]
+    fn immediate_rejection_is_matched_to_the_submitted_move() {
+        let (views, mut scene, graph, first, second) = editable_fixture(Kind::Canvas);
+        let action = release_move(&views, &mut scene, &graph, first);
+        let other = BlueprintEditAction {
+            context: action.context,
+            kind: BlueprintEditKind::Move {
+                node: second,
+                position: Vec2::ZERO,
+            },
+        };
+        views.move_submission_result(&other, false);
+        assert!(views.state.borrow().pending_move.is_some());
+        views.move_submission_result(&action, false);
+        assert!(views.state.borrow().pending_move.is_none());
+        assert_presented_position(&scene, &graph, first, graph.node(first).unwrap().position);
+    }
+
+    #[test]
+    fn pending_move_retires_on_selection_identity_and_readonly_changes() {
+        for change in 0..4 {
+            let (views, mut scene, graph, first, second) = editable_fixture(Kind::Canvas);
+            let action = release_move(&views, &mut scene, &graph, first);
+            let mut context = action.context;
+            match change {
+                0 => views.sync(Some(graph.clone()), Some(second), "selection".into()),
+                1 => {
+                    context.asset = edit_context().asset;
+                    views.set_edit_context(Some(context), false, true);
+                }
+                2 => {
+                    context.project = edit_context().project;
+                    views.set_edit_context(Some(context), false, true);
+                }
+                _ => views.set_edit_context(Some(context), true, true),
+            }
+            assert!(views.state.borrow().pending_move.is_none());
+            views.set_edit_context(Some(action.context), false, false);
+            views.sync_author_snapshot(graph.clone(), action.context, Some(first), "return".into());
+            assert_presented_position(&scene, &graph, first, graph.node(first).unwrap().position);
+            assert!(views.take_edit_actions().is_empty());
+        }
+    }
+
+    #[test]
+    fn connected_wire_endpoint_and_node_rect_follow_frozen_release_position() {
+        let (views, mut scene, graph, first, second) = editable_fixture(Kind::Canvas);
+        let context = views.state.borrow().context.unwrap();
+        let mut connected = graph.as_ref().clone();
+        connected.connect(first, 0, second, 0).unwrap();
+        let graph = Arc::new(connected);
+        views.sync_author_snapshot(graph.clone(), context, Some(first), "connected".into());
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .publish_geometry();
+        let action = release_move(&views, &mut scene, &graph, first);
+        let BlueprintEditKind::Move { position, .. } = action.kind else {
+            panic!()
+        };
+        views.move_submission_result(&action, true);
+        views.set_edit_context(None, false, true);
+        views.invalidate_changed_views(&mut scene);
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        let connection = &graph.connections[0];
+        let (origin, scale) = view.transform(&graph);
+        let from = graph.node(connection.from_node).unwrap();
+        let to = graph.node(connection.to_node).unwrap();
+        assert_eq!(
+            view.node_rect(from, origin, scale).min,
+            origin + position * scale
+        );
+        assert_eq!(
+            view.pin_position(from, connection.from_pin, origin, scale),
+            BlueprintPaint::pin_screen_position(from, position, connection.from_pin, origin, scale)
+                .unwrap(),
+        );
+        assert_eq!(
+            view.pin_position(to, connection.to_pin, origin, scale),
+            BlueprintPaint::pin_screen_position(to, to.position, connection.to_pin, origin, scale)
+                .unwrap(),
+        );
+        assert_eq!(graph.node(first).unwrap().position, Vec2::new(40., 40.));
+    }
+
+    #[test]
+    fn queued_move_invalidation_and_accepted_move_author_input_gate() {
+        for change in 0..4 {
+            let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+            let geometry = views.canvas_geometry().unwrap();
+            let start = geometry.origin
+                + (graph.node(first).unwrap().position + Vec2::new(30., 14.)) * geometry.scale;
+            pointer_event(&mut scene, start, PointerEventKind::Down, false);
+            pointer_event(
+                &mut scene,
+                start + Vec2::new(60., 30.),
+                PointerEventKind::Up,
+                false,
+            );
+            let action = {
+                let s = views.state.borrow();
+                assert_eq!(s.edits.len(), 1);
+                assert!(!s.pending_move.unwrap().accepted);
+                s.edits[0].clone()
+            };
+            let mut next = action.context;
+            next.document_revision += 1;
+            match change {
+                0 => views.set_edit_context(None, false, true),
+                1 => views.set_edit_context(Some(action.context), false, true),
+                2 => views.set_edit_context(Some(next), false, false),
+                _ => views.set_edit_context(Some(action.context), true, false),
+            }
+            assert!(views.take_edit_actions().is_empty());
+            assert!(views.state.borrow().pending_move.is_none());
+            // An acknowledgement arriving after queue invalidation cannot resurrect it.
+            views.move_submission_result(&action, true);
+            views.set_edit_context(Some(action.context), false, false);
+            assert_presented_position(&scene, &graph, first, graph.node(first).unwrap().position);
+        }
+
+        let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+        let action = release_move(&views, &mut scene, &graph, first);
+        views.move_submission_result(&action, true);
+        views.set_edit_context(None, false, true);
+        views.set_edit_context(Some(action.context), false, false);
+        assert!(views.state.borrow().pending_move.unwrap().accepted);
+        let BlueprintEditKind::Move { position, .. } = action.kind else {
+            panic!()
+        };
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        view.publish_geometry();
+        let geometry = views.canvas_geometry().unwrap();
+        let point = geometry.origin + (position + Vec2::new(30., 14.)) * geometry.scale;
+        pointer_event(&mut scene, point, PointerEventKind::Down, false);
+        assert!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .gesture
+                .is_none()
+        );
+        pointer_event(
+            &mut scene,
+            point + Vec2::new(40., 20.),
+            PointerEventKind::Up,
+            false,
+        );
+        key_event(&mut scene, eui::UiKey::Delete);
+        assert!(views.take_edit_actions().is_empty());
+        assert_presented_position(&scene, &graph, first, position);
+
+        let mut inspector = eui::UiScene::new(View::new(Kind::Inspector, views.state.clone()));
+        inspector.update(Vec2::new(800., 600.), Default::default());
+        pointer_event(
+            &mut inspector,
+            Vec2::new(120., 86.),
+            PointerEventKind::Down,
+            false,
+        );
+        assert!(
+            inspector
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .field
+                .is_none()
+        );
+        assert!(views.take_edit_actions().is_empty());
+        assert!(views.state.borrow().pending_move.unwrap().accepted);
+    }
+
+    #[test]
+    fn cancelled_drag_and_click_never_create_pending_presentation_or_command() {
+        for cancel in [true, false] {
+            let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+            let geometry = views.canvas_geometry().unwrap();
+            let start = geometry.origin
+                + (graph.node(first).unwrap().position + Vec2::new(30., 14.)) * geometry.scale;
+            pointer_event(&mut scene, start, PointerEventKind::Down, false);
+            if cancel {
+                pointer_event(
+                    &mut scene,
+                    start + Vec2::new(50., 30.),
+                    PointerEventKind::Move,
+                    false,
+                );
+                pointer_event(&mut scene, start, PointerEventKind::Cancel, false);
+            }
+            pointer_event(&mut scene, start, PointerEventKind::Up, false);
+            assert!(views.state.borrow().pending_move.is_none());
+            assert!(views.take_edit_actions().is_empty());
+            assert_presented_position(&scene, &graph, first, graph.node(first).unwrap().position);
+        }
+    }
+
+    #[test]
     fn node_drag_emits_only_at_release_and_cancel_restores_snapshot() {
         let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
         let geometry = views.canvas_geometry().unwrap();
@@ -1774,6 +2193,7 @@ mod tests {
         assert!(
             matches!(actions[0].kind, BlueprintEditKind::Move { node, position } if node == first && (position - (Vec2::new(40.,40.) + Vec2::new(42.,16.) / geometry.scale)).length() < 0.01)
         );
+        views.move_submission_result(&actions[0], false);
         pointer_event(&mut scene, start, PointerEventKind::Down, false);
         pointer_event(
             &mut scene,

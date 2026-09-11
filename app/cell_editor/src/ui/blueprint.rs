@@ -76,7 +76,11 @@ impl CellEditor {
             self.blueprint_run.stop();
             self.clear_blueprint_messages();
         }
-        let outcome = self.project_controller.apply_blueprint_edit(action);
+        let outcome = self.project_controller.apply_blueprint_edit(action.clone());
+        self.blueprint_views.move_submission_result(
+            &action,
+            outcome.error_code.is_none() && self.project_controller.has_pending_operation(),
+        );
         self.apply_project_outcome(outcome);
     }
 

@@ -358,7 +358,7 @@ impl EditorDocuments {
                     }
                 });
             });
-        let writable = controller.can_modify_project();
+        let writable = controller.has_project_write_access();
         let busy = controller.has_pending_operation();
         for (key, record) in &mut self.records {
             match &mut record.surface {
@@ -382,9 +382,9 @@ impl EditorDocuments {
                     }
                     let owner = if active
                         && writable
-                        && !busy
                         && !preview_blocked
-                        && controller.scene_error().is_none()
+                        && ((!busy && controller.scene_error().is_none())
+                            || (busy && preview.interaction.has_submission()))
                     {
                         snapshot
                             .as_ref()
@@ -393,14 +393,17 @@ impl EditorDocuments {
                     } else {
                         None
                     };
-                    preview.interaction.configure(owner);
+                    preview.interaction.configure_frame(owner, busy);
                     ui.runtime_mut()
                         .scene_mut()
                         .with_widget_mut_preserving_structure(ids.transform_tools, |w| {
                             w.as_any_mut()
                                 .downcast_mut::<crate::scene_tools::SceneToolStrip>()
                                 .unwrap()
-                                .set_transform_state(owner.is_some(), preview.interaction.tool());
+                                .set_transform_state(
+                                    !busy && owner.is_some(),
+                                    preview.interaction.tool(),
+                                );
                         });
                 }
                 Surface::Ui { views, revision } => {
@@ -442,8 +445,14 @@ impl EditorDocuments {
                         .blueprint_snapshot()
                         .filter(|s| active && s.project == project && s.asset == record.asset)
                     {
-                        views.sync(
-                            Some(snapshot.document.clone()),
+                        views.sync_author_snapshot(
+                            snapshot.document.clone(),
+                            crate::blueprint_actions::BlueprintEditContext {
+                                project: snapshot.project,
+                                asset: snapshot.asset,
+                                project_revision: snapshot.project_revision,
+                                document_revision: snapshot.document_revision,
+                            },
                             controller.blueprint_selected_node(),
                             controller.blueprint_status(),
                         );
@@ -644,6 +653,7 @@ impl EditorDocuments {
             None
         }
     }
+    #[cfg(test)]
     pub fn scene_draft(&self) -> Option<cell_3d::document::SceneTransform> {
         let record = self.records.get(self.active.as_ref()?)?;
         if let Surface::Scene { preview, .. } = &record.surface {
@@ -652,31 +662,65 @@ impl EditorDocuments {
             None
         }
     }
+    pub fn scene_visual_transform(&self) -> Option<cell_3d::document::SceneTransform> {
+        let record = self.records.get(self.active.as_ref()?)?;
+        if let Surface::Scene { preview, .. } = &record.surface {
+            preview.interaction.visual_transform()
+        } else {
+            None
+        }
+    }
+    pub fn discard_submitted_edits(&mut self) {
+        for record in self.records.values_mut() {
+            match &mut record.surface {
+                Surface::Scene { preview, .. } => preview.interaction.reject_submission(),
+                Surface::Blueprint { views, .. } => views.reject_submitted_move(),
+                Surface::Ui { .. } => {}
+            }
+        }
+    }
     pub fn validate_scene_gestures(
         &mut self,
         ui: &DeclarativeUi,
         controller: &ProjectController,
         blocked: bool,
     ) {
+        let busy = controller.has_pending_operation();
         for record in self.records.values_mut() {
-            if let Surface::Scene { preview, ids, .. } = &mut record.surface {
+            if let Surface::Scene {
+                preview,
+                ids,
+                snapshot,
+                ..
+            } = &mut record.surface
+            {
+                let current = controller.scene_snapshot().filter(|s| {
+                    Some(s.project) == self.project
+                        && s.scene_asset == record.asset
+                        && controller.active_scene_asset() == Some(record.asset)
+                });
+                // Install the new render base before retiring its submitted override.
+                // Otherwise input validation can clear the pose one frame before sync().
+                if let Some(current) = current {
+                    if snapshot.as_ref().is_none_or(|old| {
+                        old.project_revision != current.project_revision
+                            || old.author_revision != current.author_revision
+                    }) {
+                        *snapshot = Some(Arc::new(current.clone()));
+                    }
+                }
                 let owner = if !blocked
-                    && controller.can_modify_project()
-                    && !controller.has_pending_operation()
-                    && controller.scene_error().is_none()
+                    && controller.has_project_write_access()
+                    && ((!busy && controller.scene_error().is_none())
+                        || (busy && preview.interaction.has_submission()))
                 {
-                    controller
-                        .scene_snapshot()
-                        .filter(|s| {
-                            s.scene_asset == record.asset
-                                && controller.active_scene_asset() == Some(record.asset)
-                        })
+                    current
                         .zip(controller.scene_selected_entity())
                         .map(|(s, e)| crate::scene_interaction::Lease::new(s, e))
                 } else {
                     None
                 };
-                preview.interaction.configure(owner);
+                preview.interaction.configure_frame(owner, busy);
                 let bounds = ui
                     .runtime()
                     .scene()
@@ -704,7 +748,11 @@ impl EditorDocuments {
                 {
                     return Some(match preview.interaction.gesture(gesture) {
                         Ok(Some((lease, value))) if preview.interaction.owner == Some(lease) => {
-                            controller.scene_set_transform(value)
+                            let outcome = controller.scene_set_transform(value);
+                            if outcome.error_code.is_some() || !controller.has_pending_operation() {
+                                preview.interaction.reject_submission();
+                            }
+                            outcome
                         }
                         Ok(_) => ProjectControllerOutcome::default(),
                         Err(error) => crate::scene_ui::status(error),
@@ -992,7 +1040,8 @@ impl EditorDocuments {
                 let toolbar_height = ui
                     .runtime()
                     .scene()
-                    .with_widget(toolbar, |w| w.bounds().height())
+                    // set_width changed packing, while bounds still describes the last frame.
+                    .with_widget(toolbar, |w| w.preferred_size().y)
                     .unwrap_or(0.);
                 let slot = crate::scene_tools::fixed_slot(
                     Vec2::new(44., 180.),

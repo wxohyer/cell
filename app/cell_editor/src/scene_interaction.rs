@@ -49,6 +49,9 @@ pub(crate) struct SceneInteraction {
     unavailable: Option<String>,
     presented: Option<Presented>,
     drag: Option<Drag>,
+    /// Released input awaiting its authoritative snapshot, never an author document.
+    submitted: Option<(Lease, SceneTransform)>,
+    busy: bool,
     hover: Option<Handle>,
     /// Retained through release so legacy Activate/Drag for this press cannot reach camera.
     suppressed: bool,
@@ -73,7 +76,7 @@ impl SceneInteraction {
     }
     pub fn validate_scale(&mut self, scale: f32) {
         if self.presented.as_ref().is_some_and(|p| p.scale != scale) {
-            self.cancel();
+            self.cancel_active();
             self.presented = None;
         }
     }
@@ -85,17 +88,44 @@ impl SceneInteraction {
             self.unavailable = None;
         }
     }
+    pub fn configure_frame(&mut self, owner: Option<Lease>, busy: bool) {
+        self.configure(owner);
+        self.busy = busy;
+        // Scene busy includes the follow-up snapshot query. Rejected/no-op work
+        // can finish without changing its revision and must not leave a ghost.
+        if !busy && self.submitted.is_some() {
+            self.cancel();
+        }
+    }
+    pub fn has_submission(&self) -> bool {
+        self.submitted.is_some()
+    }
+    pub fn reject_submission(&mut self) {
+        if self.submitted.is_some() {
+            self.cancel();
+        }
+    }
+    pub fn visual_transform(&self) -> Option<SceneTransform> {
+        self.draft()
+            .or_else(|| self.submitted.map(|(_, value)| value))
+    }
     pub fn cancel(&mut self) {
+        self.submitted = None;
+        self.cancel_active();
+    }
+    fn cancel_active(&mut self) {
         // Only an already claimed Gizmo press stays suppressed. Camera changes during an
         // ordinary blank-canvas drag must not claim that press on the next rendered frame.
         self.drag = None;
         self.hover = None;
-        self.transforms.clear();
+        if self.submitted.is_none() {
+            self.transforms.clear();
+        }
         self.mesh = GizmoMesh::default();
     }
     pub fn validate_layout(&mut self, bounds: Rect) {
         if self.presented.as_ref().is_some_and(|p| p.bounds != bounds) {
-            self.cancel();
+            self.cancel_active();
             self.presented = None;
         }
     }
@@ -112,7 +142,7 @@ impl SceneInteraction {
             .as_ref()
             .is_some_and(|p| p.scale != scale || p.camera != camera)
         {
-            self.cancel();
+            self.cancel_active();
             self.presented = None;
         }
         let Some((lease, snapshot)) = self.owner.zip(snapshot) else {
@@ -146,7 +176,7 @@ impl SceneInteraction {
         }
         self.mesh = if let Some(p) = &self.presented {
             let active = self.drag.as_ref().map(|d| d.handle);
-            if let Some(value) = self.draft() {
+            if let Some(value) = self.visual_transform() {
                 p.geometry.with_transform(value)?.mesh(self.hover, active)
             } else {
                 p.geometry.mesh(self.hover, active)
@@ -161,13 +191,18 @@ impl SceneInteraction {
         match action {
             PrimaryDrag(_) | SecondaryDrag(_) => self.suppressed,
             Activate(_) => self.suppress_activation || (self.pressed && self.suppressed),
-            Wheel(_) => self.drag.is_some() || (self.pressed && self.suppressed),
+            Wheel(_) => {
+                self.drag.is_some() || self.submitted.is_some() || (self.pressed && self.suppressed)
+            }
             _ => false,
         }
     }
     pub fn hint(&self) -> Option<String> {
         if self.owner.is_none() {
             return None;
+        }
+        if self.submitted.is_some() {
+            return Some("正在提交变换…".into());
         }
         if let Some(error) = &self.unavailable {
             return Some(error.clone());
@@ -200,6 +235,20 @@ impl SceneInteraction {
         action: ImageViewportGestureAction,
     ) -> Result<Option<(Lease, SceneTransform)>, String> {
         use ImageViewportGestureAction::*;
+        if self.busy || self.submitted.is_some() {
+            match action {
+                Begin { .. } => {
+                    self.pressed = true;
+                    self.suppressed = true;
+                }
+                End { .. } | Cancel => {
+                    self.suppress_activation = self.suppressed;
+                    self.pressed = false;
+                }
+                _ => {}
+            }
+            return Ok(None);
+        }
         match action {
             Hover(point) => {
                 self.hover = self.presented.as_ref().and_then(|p| p.geometry.hit(point));
@@ -236,7 +285,10 @@ impl SceneInteraction {
                     .as_ref()
                     .zip(self.drag.as_ref())
                     .and_then(|(p, d)| d.value.map(|v| (p.lease, v)));
-                self.cancel();
+                // End the input lease, but keep its last rendered matrices until
+                // the host installs the new snapshot in the same presentation pass.
+                self.submitted = result;
+                self.cancel_active();
                 self.pressed = false;
                 return Ok(result);
             }

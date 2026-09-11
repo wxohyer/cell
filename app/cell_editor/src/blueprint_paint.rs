@@ -142,19 +142,13 @@ impl BlueprintPaint {
                 )),
             );
             if is_compatible && fusion > 0.0 {
-                let midpoint = source.lerp(endpoint, 0.5);
-                let bridge_radius = (3.0 + fusion * 8.0) * scale * pulse;
-                renderer.draw_circle(
-                    midpoint,
-                    bridge_radius,
-                    Some(valid_color.with_alpha((45.0 + fusion * 90.0) as u8)),
-                    None,
-                );
-                renderer.draw_circle(
+                renderer.draw_sdf_fusion(
+                    source,
                     endpoint,
-                    (target_radius * (0.72 + fusion * 0.18)).max(3.0),
-                    Some(valid_color.with_alpha((35.0 + fusion * 100.0) as u8)),
-                    None,
+                    source_radius,
+                    target_radius,
+                    (3.0 + fusion * 16.0) * scale,
+                    valid_color.with_alpha((95.0 + fusion * 125.0) as u8),
                 );
             }
         } else {

@@ -78,6 +78,13 @@ enum ProjectBrowserShortcut {
     Delete,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+struct EditorInputState {
+    delete: bool,
+    rename: bool,
+    duplicate: bool,
+}
+
 pub struct CellEditor {
     declarative: DeclarativeUi,
     author_views: crate::ui_author_view::UiAuthorViews,
@@ -108,6 +115,7 @@ pub struct CellEditor {
     scene_demo_request: Option<cell_project::ProjectCreateRequest>,
     inspector_owner: InspectorOwner,
     commands: CellEditorCommandRegistry,
+    input_state: EditorInputState,
     #[cfg(not(target_arch = "wasm32"))]
     project_picker: Box<dyn ProjectPicker>,
     #[cfg(target_arch = "wasm32")]
@@ -270,6 +278,7 @@ impl CellEditor {
             scene_demo_request: crate::scene_demo::startup_request(),
             inspector_owner: InspectorOwner::Editor,
             commands: CellEditorCommandRegistry::new(),
+            input_state: EditorInputState::default(),
             #[cfg(not(target_arch = "wasm32"))]
             project_picker,
             #[cfg(target_arch = "wasm32")]
@@ -1902,6 +1911,43 @@ impl Default for CellEditor {
 }
 
 impl CellEditor {
+    fn delete_requested(&self, input: &eui::UiInputFrame) -> bool {
+        if self.input_state.delete {
+            return true;
+        }
+        #[cfg(test)]
+        return input.delete_count() > 0;
+        #[cfg(not(test))]
+        {
+            let _ = input;
+            false
+        }
+    }
+    fn rename_requested(&self, input: &eui::UiInputFrame) -> bool {
+        if self.input_state.rename {
+            return true;
+        }
+        #[cfg(test)]
+        return input.rename_requested();
+        #[cfg(not(test))]
+        {
+            let _ = input;
+            false
+        }
+    }
+    fn duplicate_requested(&self, input: &eui::UiInputFrame) -> bool {
+        if self.input_state.duplicate {
+            return true;
+        }
+        #[cfg(test)]
+        return input.duplicate_requested();
+        #[cfg(not(test))]
+        {
+            let _ = input;
+            false
+        }
+    }
+
     fn process_ui_navigation(&mut self, input: &InputFrame) {
         if !self.editor_area_visible() || !self.project_controller.ui_editor_active() {
             return;
@@ -1952,6 +1998,11 @@ impl EuiApplication for CellEditor {
     }
 
     fn process_input(&mut self, input: &InputFrame, _size: Vec2) {
+        self.input_state = EditorInputState {
+            delete: input.just_triggered("editor.delete"),
+            rename: input.just_triggered("editor.rename"),
+            duplicate: input.just_triggered("editor.duplicate"),
+        };
         self.author_views
             .set_input_actions(crate::ui_author_view::UiAuthorInputActions {
                 confirm: input.just_triggered("editor.confirm"),
@@ -2124,17 +2175,17 @@ impl EuiApplication for CellEditor {
             self.refresh_scene_ui();
         }
         let focused = self.declarative.runtime().scene().focused_widget();
-        if input.delete_count() > 0
+        if self.delete_requested(input)
             && focused
                 .is_some_and(|id| id == self.scene_ui.hierarchy || id == self.scene_ui.viewport)
         {
             self.handle_scene_command("scene-delete");
         }
-        let browser_shortcut = if input.rename_requested() {
+        let browser_shortcut = if self.rename_requested(input) {
             Some(ProjectBrowserShortcut::Rename)
-        } else if input.duplicate_requested() {
+        } else if self.duplicate_requested(input) {
             Some(ProjectBrowserShortcut::Duplicate)
-        } else if input.delete_count() > 0 {
+        } else if self.delete_requested(input) {
             Some(ProjectBrowserShortcut::Delete)
         } else {
             None

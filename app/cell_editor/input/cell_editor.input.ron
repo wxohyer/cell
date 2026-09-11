@@ -16,6 +16,10 @@
                         (name: "editor.navigate_down", bindings: [(type: "keyboard", key: "ArrowDown")]),
                         (name: "editor.navigate_home", bindings: [(type: "keyboard", key: "Home")]),
                         (name: "editor.navigate_end", bindings: [(type: "keyboard", key: "End")]),
+                        (name: "editor.rename", bindings: [(type: "keyboard", key: "F2")]),
+                        (name: "editor.duplicate", bindings: [
+                            (type: "keyboard", key: "KeyD"),
+                        ], triggers: [(type: "chord", action: "shortcut.command")]),
                         (name: "blueprint.run", bindings: [(type: "keyboard", key: "Space")]),
                         (name: "blueprint.reset_view", bindings: [(type: "keyboard", key: "Digit0")]),
                         (name: "shortcut.command", bindings: [

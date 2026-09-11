@@ -386,6 +386,11 @@ mod tests {
         assert!(action_names.contains(&"edit.undo"));
         assert!(action_names.contains(&"edit.redo"));
         assert!(action_names.contains(&"ui.canvas.zoom_pinch"));
+        assert!(action_names.contains(&"editor.confirm"));
+        assert!(action_names.contains(&"editor.cancel"));
+        assert!(action_names.contains(&"editor.delete"));
+        assert!(action_names.contains(&"editor.rename"));
+        assert!(action_names.contains(&"editor.duplicate"));
         assert_eq!(
             CellEditorCommand::NewProject.accelerator(),
             Some("CmdOrCtrl+Shift+N")

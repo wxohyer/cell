@@ -3,9 +3,9 @@ use cell_project::ProjectRevision;
 use db::{AssetId, ProjectId};
 use eui::widgets::ScrollView;
 use eui::{
-    DeclarativeError, EventContext, PointerEventKind, Renderer, TreeNode, TreeView, UiAction,
-    UiActionKind, UiActionValue, UiEvent, UiEventKind, UiEventPhase, Widget, WidgetDescriptor,
-    WidgetFactoryRegistry, WidgetId,
+    ContextMenu, DeclarativeError, EventContext, MenuItem, MenuItemId, PointerEventKind, Renderer,
+    TreeNode, TreeView, UiAction, UiActionKind, UiActionValue, UiEvent, UiEventKind, UiEventPhase,
+    Widget, WidgetDescriptor, WidgetFactoryRegistry, WidgetId,
 };
 use math::{Color32, Rect, Vec2};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
@@ -29,6 +29,13 @@ pub enum HierarchyPlacement {
     Before,
     After,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HierarchyCommand {
+    Cut,
+    Copy,
+    Delete,
+    Rename,
+}
 #[derive(Clone, Debug)]
 pub enum HierarchyAction {
     Select {
@@ -50,10 +57,16 @@ pub enum HierarchyAction {
         key: String,
         point: Vec2,
     },
+    ContextCommand {
+        kind: HierarchyKind,
+        context: HierarchyContext,
+        key: String,
+        command: HierarchyCommand,
+    },
 }
 #[derive(Default)]
 struct Shared {
-    views: Vec<(HierarchyKind, WidgetId, WidgetId)>,
+    views: Vec<(HierarchyKind, WidgetId, WidgetId, WidgetId)>,
     actions: Vec<HierarchyAction>,
 }
 #[derive(Clone, Default)]
@@ -93,8 +106,8 @@ impl HierarchyViews {
             .borrow()
             .views
             .iter()
-            .find(|(k, _, _)| *k == kind)
-            .map(|(_, _, id)| *id)
+            .find(|(k, _, _, _)| *k == kind)
+            .map(|(_, _, tree, _)| *tree)
     }
     #[allow(dead_code)]
     pub fn widget(&self, kind: HierarchyKind) -> eui::WidgetRef {
@@ -114,8 +127,8 @@ impl HierarchyViews {
             .borrow()
             .views
             .iter()
-            .filter(|(k, _, _)| *k == kind)
-            .map(|(_, id, _)| *id)
+            .filter(|(k, _, _, _)| *k == kind)
+            .map(|(_, id, _, _)| *id)
             .collect();
         for id in ids {
             let changed = scene
@@ -139,7 +152,10 @@ impl HierarchyViews {
         }
     }
     pub fn handle_action(&self, action: &UiAction, scene: &eui::UiScene) -> bool {
-        if action.kind != UiActionKind::SelectionChanged && action.kind != UiActionKind::Activated {
+        if !matches!(
+            action.kind,
+            UiActionKind::SelectionChanged | UiActionKind::Activated | UiActionKind::Dismissed
+        ) {
             return false;
         }
         let item = self
@@ -147,11 +163,51 @@ impl HierarchyViews {
             .borrow()
             .views
             .iter()
-            .find(|(_, _, tree)| *tree == action.source)
+            .find(|(_, _, tree, menu)| *tree == action.source || *menu == action.source)
             .copied();
-        let Some((kind, root, _)) = item else {
+        let Some((kind, root, tree, menu)) = item else {
             return false;
         };
+        if action.source == menu {
+            let UiActionValue::Selection {
+                key: Some(eui::UiSelectionKey::StableId(id)),
+                ..
+            } = &action.value
+            else {
+                return true;
+            };
+            let Some(menu_context) = scene
+                .with_widget(root, |w| {
+                    let view = w.as_any().downcast_ref::<Hierarchy>()?;
+                    let index = view.context_menu_items.iter().position(|item| item == id)?;
+                    let key = view.context_key.clone()?;
+                    let context = view.context?;
+                    Some((context, key, index))
+                })
+                .flatten()
+            else {
+                return true;
+            };
+            let command = match menu_context.2 {
+                0 => HierarchyCommand::Cut,
+                1 => HierarchyCommand::Copy,
+                2 => HierarchyCommand::Delete,
+                _ => HierarchyCommand::Rename,
+            };
+            self.shared
+                .borrow_mut()
+                .actions
+                .push(HierarchyAction::ContextCommand {
+                    kind,
+                    context: menu_context.0,
+                    key: menu_context.1,
+                    command,
+                });
+            return true;
+        }
+        if action.source != tree {
+            return true;
+        }
         let UiActionValue::Selection { key, .. } = &action.value else {
             return false;
         };
@@ -186,7 +242,7 @@ impl HierarchyViews {
             .borrow()
             .views
             .iter()
-            .map(|(_, id, _)| *id)
+            .map(|(_, id, _, _)| *id)
             .collect();
         self.shared.borrow_mut().actions.clear();
         for id in ids {
@@ -257,6 +313,10 @@ struct Hierarchy {
     writable: bool,
     ids: BTreeMap<String, WidgetId>,
     shared: Rc<RefCell<Shared>>,
+    context_menu: ContextMenu,
+    context_menu_items: [MenuItemId; 4],
+    context_key: Option<String>,
+    context_position: Vec2,
     drag: Option<Drag>,
     target: Option<Target>,
     release_pending: bool,
@@ -279,7 +339,19 @@ impl Hierarchy {
             s.secondary_font_size = 10.;
         }
         let id = WidgetId::new_v4();
-        shared.borrow_mut().views.push((kind, id, tree.id()));
+        let mut context_menu = ContextMenu::themed();
+        let context_menu_items = [
+            context_menu.add_item(MenuItem::new("剪切")),
+            context_menu.add_item(MenuItem::new("复制")),
+            context_menu.add_item(MenuItem::new("删除")),
+            context_menu.add_item(MenuItem::new("重命名")),
+        ];
+        context_menu.set_visible(false);
+        let menu_id = context_menu.id();
+        shared
+            .borrow_mut()
+            .views
+            .push((kind, id, tree.id(), menu_id));
         let mut scroll = ScrollView::with_content(Box::new(tree));
         scroll.set_padding(Vec2::ZERO);
         scroll.set_allow_horizontal_scroll(false);
@@ -297,6 +369,10 @@ impl Hierarchy {
             writable: false,
             ids: BTreeMap::new(),
             shared,
+            context_menu,
+            context_menu_items,
+            context_key: None,
+            context_position: Vec2::ZERO,
             drag: None,
             target: None,
             release_pending: false,
@@ -325,6 +401,8 @@ impl Hierarchy {
         self.suppress_pointer |= self.pressed;
         self.drag = None;
         self.target = None;
+        self.context_key = None;
+        self.context_menu.set_visible(false);
         self.release_pending = true;
         self.tree_mut().cancel_pointer_interaction();
         self.dirty = true;
@@ -367,9 +445,30 @@ impl Hierarchy {
         }
         self.context = context;
         self.writable = writable;
+        for item in self.context_menu.items_mut() {
+            item.enabled = context.is_some() && writable;
+        }
     }
     fn tree_point(&self, point: Vec2) -> Vec2 {
         point + self.scroll.scroll_offset()
+    }
+    fn layout_context_menu(&mut self) {
+        if !self.context_menu.is_visible() {
+            return;
+        }
+        let size = self.context_menu.preferred_size();
+        let min = Vec2::new(
+            self.context_position
+                .x
+                .min(self.bounds.max.x - size.x)
+                .max(self.bounds.min.x),
+            self.context_position
+                .y
+                .min(self.bounds.max.y - size.y)
+                .max(self.bounds.min.y),
+        );
+        self.context_menu
+            .arrange_in_slot(Rect::from_min_max(min, min + size));
     }
     fn target_at(&self, point: Vec2, source: &str) -> Option<Target> {
         if !contains(self.scroll.viewport_rect(), point) {
@@ -530,7 +629,7 @@ impl Drop for Hierarchy {
         self.shared
             .borrow_mut()
             .views
-            .retain(|(_, id, _)| *id != self.id);
+            .retain(|(_, id, _, _)| *id != self.id);
     }
 }
 impl Widget for Hierarchy {
@@ -555,13 +654,16 @@ impl Widget for Hierarchy {
             self.bounds = r;
         }
         self.scroll.layout(r.min, r.size());
+        self.layout_context_menu();
         self.dirty = true;
     }
     fn visit_children(&self, v: &mut dyn FnMut(&dyn Widget)) {
         v(&self.scroll);
+        v(&self.context_menu);
     }
     fn visit_children_mut(&mut self, v: &mut dyn FnMut(&mut dyn Widget)) {
         v(&mut self.scroll);
+        v(&mut self.context_menu);
     }
     fn hit_test_children_clip(&self) -> Option<Rect> {
         Some(self.bounds)
@@ -609,6 +711,23 @@ impl Widget for Hierarchy {
         }
     }
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if ctx.phase() == UiEventPhase::Capture
+            && let UiEventKind::Pointer(pointer) = &event.kind
+            && pointer.kind == PointerEventKind::Down
+            && pointer.button == eui::PointerButton::Secondary
+            && let Some(key) = self
+                .tree()
+                .key_at(self.tree_point(pointer.position))
+                .map(str::to_owned)
+        {
+            self.context_key = Some(key);
+            self.context_position = pointer.position;
+            self.context_menu.set_visible(true);
+            self.layout_context_menu();
+            self.dirty = true;
+            ctx.request_layout();
+            ctx.request_paint();
+        }
         if ctx.phase() == UiEventPhase::Bubble {
             return;
         }
@@ -767,6 +886,59 @@ mod tests {
         for action in frame.actions {
             views.handle_action(&action, scene);
         }
+    }
+    #[test]
+    fn secondary_click_opens_context_menu_and_routes_command_to_target_key() {
+        let (views, mut scene, _context) = fixture(HierarchyKind::Ui);
+        let position = point(&scene, "b", 0.5);
+        let frame = scene.update(
+            Vec2::new(240., 280.),
+            eui::UiInput {
+                pointer: Some(eui::PointerState {
+                    position,
+                    pressed: true,
+                    ..Default::default()
+                }),
+                secondary_pointer_pressed: true,
+                ..Default::default()
+            },
+        );
+        for action in frame.actions {
+            views.handle_action(&action, &scene);
+        }
+        let menu_position = scene
+            .root()
+            .as_any()
+            .downcast_ref::<Hierarchy>()
+            .unwrap()
+            .context_menu
+            .item_bounds(2)
+            .unwrap()
+            .min
+            + Vec2::new(12., 12.);
+        let frame = scene.update(
+            Vec2::new(240., 280.),
+            eui::UiInput {
+                pointer: Some(eui::PointerState {
+                    position: menu_position,
+                    released: true,
+                    ..Default::default()
+                }),
+                secondary_pointer_released: true,
+                ..Default::default()
+            },
+        );
+        for action in frame.actions {
+            views.handle_action(&action, &scene);
+        }
+        assert!(views.take_actions().iter().any(|action| matches!(
+            action,
+            HierarchyAction::ContextCommand {
+                key,
+                command: HierarchyCommand::Delete,
+                ..
+            } if key == "b"
+        )));
     }
     #[test]
     fn real_tree_selection_and_expansion_survive_same_snapshot_sync() {

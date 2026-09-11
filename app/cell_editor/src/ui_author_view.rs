@@ -552,6 +552,7 @@ struct AuthorView {
     field_geometry: Option<PreviewGeneration>,
     field_selection: Vec<UiNodeId>,
     transient: Option<LayoutPreview>,
+    transient_revision: Option<u64>,
     painted_epoch: u64,
     local_dirty: bool,
 }
@@ -760,6 +761,7 @@ impl AuthorView {
             field_geometry: None,
             field_selection: vec![],
             transient: None,
+            transient_revision: None,
             painted_epoch: 0,
             local_dirty: true,
             scroll: 0.,
@@ -1171,6 +1173,10 @@ impl AuthorView {
                 .as_ref()
                 .and_then(|p| p.geometry())
                 .is_some_and(|g| g.generation == d.generation)
+    }
+    fn clear_transient(&mut self) {
+        self.transient = None;
+        self.transient_revision = None;
     }
 }
 fn selected_move_roots(s: &State) -> Vec<(UiNodeId, StoredSlot)> {
@@ -2348,13 +2354,23 @@ impl Widget for AuthorView {
             && s.preview.as_ref().is_some_and(|p| p.scene().needs_frame())
     }
     fn update_frame(&mut self, delta_seconds: f32, _: eui::MotionTheme) -> eui::WidgetUpdate {
+        let stale_transient = {
+            let state = self.state.borrow();
+            self.drag.is_none()
+                && self.transient.is_some()
+                && self.transient_revision != Some(state.revision)
+        };
+        if stale_transient {
+            self.clear_transient();
+            self.local_dirty = true;
+        }
         if self
             .drag
             .as_ref()
             .is_some_and(|drag| !Self::valid_drag(&self.state.borrow(), drag))
         {
             self.drag = None;
-            self.transient = None;
+            self.clear_transient();
             self.local_dirty = true;
         }
         if self.needs_frame() {
@@ -2566,11 +2582,14 @@ impl Widget for AuthorView {
             }
             Kind::Canvas => {
                 let viewport = self.bounds;
-                self.render_canvas_grid(r, &s);
+                let design_mode = s.mode == UiAuthorMode::Design;
+                if design_mode {
+                    self.render_canvas_grid(r, &s);
+                }
                 let displayed = self
                     .transient
                     .as_ref()
-                    .filter(|_| self.drag.as_ref().is_some_and(|d| Self::valid_drag(&s, d)))
+                    .filter(|_| self.transient_revision == Some(s.revision))
                     .or(s.preview.as_ref());
                 if let Some(p) = displayed {
                     let _ = r.render_scaled_translated_clipped(
@@ -2579,61 +2598,63 @@ impl Widget for AuthorView {
                         s.zoom,
                         |r| r.render_widget(p.scene().root()),
                     );
-                    if let Some(g) = p.geometry() {
-                        let container_frame = Color32::from_rgb(122, 142, 168).with_alpha(150);
-                        for (id, node) in &g.nodes {
-                            if s.document.as_ref().is_some_and(|doc| doc.root == *id) {
-                                continue;
+                    if design_mode {
+                        if let Some(g) = p.geometry() {
+                            let container_frame = Color32::from_rgb(122, 142, 168).with_alpha(150);
+                            for (id, node) in &g.nodes {
+                                if s.document.as_ref().is_some_and(|doc| doc.root == *id) {
+                                    continue;
+                                }
+                                let Some(tag) = s.document.as_ref().and_then(|doc| {
+                                    doc.nodes.get(id).map(|node| node.tag.as_str())
+                                }) else {
+                                    continue;
+                                };
+                                if Self::is_layout_container(tag) && node.visible {
+                                    let bounds = Rect::from_min_max(
+                                        viewport.min + s.pan + node.actual_bounds.min * s.zoom,
+                                        viewport.min + s.pan + node.actual_bounds.max * s.zoom,
+                                    );
+                                    Self::draw_dashed_rect(r, bounds, container_frame);
+                                }
                             }
-                            let Some(tag) = s
-                                .document
-                                .as_ref()
-                                .and_then(|doc| doc.nodes.get(id).map(|node| node.tag.as_str()))
-                            else {
-                                continue;
-                            };
-                            if Self::is_layout_container(tag) && node.visible {
-                                let bounds = Rect::from_min_max(
-                                    viewport.min + s.pan + node.actual_bounds.min * s.zoom,
-                                    viewport.min + s.pan + node.actual_bounds.max * s.zoom,
+                            for n in s
+                                .selected_nodes
+                                .iter()
+                                .filter_map(|id| g.nodes.get(id))
+                                .filter(|node| node.visible)
+                            {
+                                r.push_clip(Rect::from_min_max(
+                                    viewport.min + s.pan + n.clip_rect.min * s.zoom,
+                                    viewport.min + s.pan + n.clip_rect.max * s.zoom,
+                                ));
+                                let b = Rect::from_min_max(
+                                    viewport.min + s.pan + n.actual_bounds.min * s.zoom,
+                                    viewport.min + s.pan + n.actual_bounds.max * s.zoom,
                                 );
-                                Self::draw_dashed_rect(r, bounds, container_frame);
+                                r.draw_rect(
+                                    b,
+                                    None,
+                                    Some(StrokeStyle::new(Color32::from_rgb(86, 157, 255), 1.)),
+                                );
+                                r.draw_rect(
+                                    Rect::from_min_max(
+                                        b.max - Vec2::splat(4.),
+                                        b.max + Vec2::splat(4.),
+                                    ),
+                                    Some(Color32::from_rgb(86, 157, 255)),
+                                    None,
+                                );
+                                r.pop_clip();
                             }
-                        }
-                        for n in s
-                            .selected_nodes
-                            .iter()
-                            .filter_map(|id| g.nodes.get(id))
-                            .filter(|node| node.visible)
-                        {
-                            r.push_clip(Rect::from_min_max(
-                                viewport.min + s.pan + n.clip_rect.min * s.zoom,
-                                viewport.min + s.pan + n.clip_rect.max * s.zoom,
-                            ));
-                            let b = Rect::from_min_max(
-                                viewport.min + s.pan + n.actual_bounds.min * s.zoom,
-                                viewport.min + s.pan + n.actual_bounds.max * s.zoom,
-                            );
-                            r.draw_rect(
-                                b,
-                                None,
-                                Some(StrokeStyle::new(Color32::from_rgb(86, 157, 255), 1.)),
-                            );
-                            r.draw_rect(
-                                Rect::from_min_max(
-                                    b.max - Vec2::splat(4.),
-                                    b.max + Vec2::splat(4.),
-                                ),
-                                Some(Color32::from_rgb(86, 157, 255)),
-                                None,
-                            );
-                            r.pop_clip();
                         }
                     }
                 } else {
                     draw_row(r, 1, "在 Project 中打开 UI 布局资源", false);
                 }
-                self.render_canvas_rulers(r, &s);
+                if design_mode {
+                    self.render_canvas_rulers(r, &s);
+                }
                 if let Some(error) = s.host_error.as_ref().or(s.error.as_ref()) {
                     draw_row(r, 2, error, false);
                 }
@@ -2851,13 +2872,13 @@ impl AuthorView {
         }
         if self.drag.as_ref().is_some_and(|d| !Self::valid_drag(&s, d)) {
             self.drag = None;
-            self.transient = None;
+            self.clear_transient();
         }
         if matches!(&event.kind,UiEventKind::Key(k) if k.key==UiKey::Escape)
             || matches!(&event.kind,UiEventKind::Focus(f) if f.kind==UiFocusEventKind::Out && self.field.is_none())
         {
             self.drag = None;
-            self.transient = None;
+            self.clear_transient();
             self.cancel_field();
             ctx.release_pointer();
 
@@ -2957,7 +2978,7 @@ impl AuthorView {
                     } else if matches!(key.as_str(), "锚点预设" | "宽度单位" | "高度单位")
                     {
                         self.drag = None;
-                        self.transient = None;
+                        self.clear_transient();
                         match lower_layout_tool(&s, &key, &value, self.field_geometry) {
                             Ok(edits) => {
                                 let revision = s.revision;
@@ -3008,7 +3029,7 @@ impl AuthorView {
                     // the gesture, while normalized wheel deltas describe scroll motion.
                     s.pan -= w.delta;
                     self.drag = None;
-                    self.transient = None;
+                    self.clear_transient();
                 }
                 _ => {
                     self.scroll = (self.scroll - w.delta.y).max(0.);
@@ -3025,7 +3046,7 @@ impl AuthorView {
         };
         if p.kind == PointerEventKind::Cancel {
             self.drag = None;
-            self.transient = None;
+            self.clear_transient();
             ctx.release_pointer();
             return;
         }
@@ -3190,7 +3211,7 @@ impl AuthorView {
                         )
                         .is_err()
                     {
-                        self.transient = None;
+                        self.clear_transient();
                         return;
                     }
                     if let Some(preview) = &mut self.transient {
@@ -3198,7 +3219,7 @@ impl AuthorView {
                             .apply_layout_slots(&d.group_current, s.viewport)
                             .is_err()
                         {
-                            self.transient = None;
+                            self.clear_transient();
                         }
                     }
                     if self.transient.is_none() {
@@ -3212,12 +3233,14 @@ impl AuthorView {
                         )
                         .ok()
                         .and_then(|mut p| p.arrange(s.viewport).ok().map(|_| p));
+                        if self.transient.is_some() {
+                            self.transient_revision = Some(s.revision);
+                        }
                     }
                 }
             }
         }
         if p.kind == PointerEventKind::Up {
-            self.transient = None;
             if let Some(d) = self.drag.take() {
                 if Self::valid_drag(&s, &d)
                     && d.group != d.group_current
@@ -4083,6 +4106,16 @@ mod tests {
         assert_eq!(actions.len(), 1);
         assert!(
             matches!(&actions[0],UiAuthorAction::SetSlot{node,revision:7,generation:Some(_),slot:StoredSlot::Anchor{x:StoredAnchorAxis::Point{offset:25.,..},y:StoredAnchorAxis::Point{offset:15.,..},..}} if *node==id)
+        );
+        assert!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<AuthorView>()
+                .unwrap()
+                .transient
+                .is_some(),
+            "keep the committed preview visible until the ProjectSession result arrives"
         );
         scene.update(size, pointer(Vec2::new(65., 54.), false, true));
         assert!(views.drain_actions().is_empty());

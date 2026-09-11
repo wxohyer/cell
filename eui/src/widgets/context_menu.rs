@@ -103,6 +103,10 @@ impl ContextMenu {
         &mut self.items
     }
 
+    pub fn item_bounds(&self, index: usize) -> Option<Rect> {
+        self.item_bounds.get(index).copied()
+    }
+
     pub fn style(&self) -> &ContextMenuStyle {
         &self.style
     }

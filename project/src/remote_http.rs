@@ -24,13 +24,33 @@ use crate::{
 
 pub const REMOTE_PROJECT_API_VERSION: u32 = 1;
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct HttpRemoteProjectConfig {
     base_url: Url,
     bearer_token: Option<String>,
     timeout: Duration,
     max_request_bytes: usize,
     max_response_bytes: usize,
+}
+
+impl std::fmt::Debug for HttpRemoteProjectConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Debug output is diagnostic, not a credential export. Keep the actual
+        // transport URL and bearer token unchanged.
+        let mut base_url = self.base_url.clone();
+        let _ = base_url.set_username("");
+        let _ = base_url.set_password(None);
+        f.debug_struct("HttpRemoteProjectConfig")
+            .field("base_url", &base_url)
+            .field(
+                "bearer_token",
+                &self.bearer_token.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("timeout", &self.timeout)
+            .field("max_request_bytes", &self.max_request_bytes)
+            .field("max_response_bytes", &self.max_response_bytes)
+            .finish()
+    }
 }
 
 impl HttpRemoteProjectConfig {
@@ -1288,6 +1308,32 @@ mod tests {
     use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 
     use super::*;
+
+    #[test]
+    fn config_debug_redacts_credentials_without_mutating_transport_config() {
+        let config =
+            HttpRemoteProjectConfig::new("https://private-user:private-password@example.com/api/")
+                .unwrap()
+                .with_bearer_token("private-bearer-token");
+        for debug in [format!("{config:?}"), format!("{config:#?}")] {
+            for secret in ["private-user", "private-password", "private-bearer-token"] {
+                assert!(!debug.contains(secret));
+            }
+            assert!(debug.contains("example.com"));
+            assert!(debug.contains("[REDACTED]"));
+        }
+        assert_eq!(config.base_url.username(), "private-user");
+        assert_eq!(config.base_url.password(), Some("private-password"));
+        assert_eq!(config.bearer_token.as_deref(), Some("private-bearer-token"));
+    }
+
+    #[test]
+    fn config_debug_preserves_unconfigured_token_diagnostic() {
+        let config = HttpRemoteProjectConfig::new("https://example.com/").unwrap();
+        let debug = format!("{config:?}");
+        assert!(debug.contains("bearer_token: None"));
+        assert!(!debug.contains("[REDACTED]"));
+    }
 
     #[cfg(not(target_arch = "wasm32"))]
     struct MockTransport {

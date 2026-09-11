@@ -442,7 +442,12 @@ fn materialize(root: &Path, manifest: &ProjectManifest) -> Result<(), ProjectLay
 
 #[cfg(not(target_arch = "wasm32"))]
 fn sync_workspace(layout: &ProjectLayout) -> Result<(), ProjectLayoutError> {
-    fs::File::open(layout.manifest_path())?.sync_all()?;
+    // Windows FlushFileBuffers requires a writable handle. Do not create or
+    // truncate the already materialized manifest when reopening it for sync.
+    fs::OpenOptions::new()
+        .write(true)
+        .open(layout.manifest_path())?
+        .sync_all()?;
     #[cfg(unix)]
     {
         fs::File::open(layout.content_root())?.sync_all()?;
@@ -510,6 +515,23 @@ mod tests {
         let opened = ProjectWorkspace::open(&root).unwrap();
         assert_eq!(opened.manifest(), &expected);
         assert_eq!(opened.layout().resource_storage_root(), root.join(".cell"));
+    }
+
+    #[test]
+    fn staged_workspace_sync_preserves_manifest_and_publishes() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().join("Synced.cell");
+        let expected = manifest();
+        let staged = ProjectWorkspace::stage(&root, expected.clone()).unwrap();
+        let original = fs::read(staged.layout().manifest_path()).unwrap();
+
+        sync_workspace(staged.layout()).unwrap();
+        assert_eq!(fs::read(staged.layout().manifest_path()).unwrap(), original);
+        assert!(!root.exists());
+
+        let published = staged.publish().unwrap();
+        assert_eq!(fs::read(published.layout().manifest_path()).unwrap(), original);
+        assert_eq!(ProjectWorkspace::open(&root).unwrap().manifest(), &expected);
     }
 
     #[test]

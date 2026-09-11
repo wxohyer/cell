@@ -140,11 +140,41 @@ pub enum PickError {
 #[derive(Default)]
 pub struct PickService {
     cache: BTreeMap<PrimitiveKey, Arc<PickPrimitive>>,
+    scene_index: Option<ScenePickIndex>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ScenePickKey {
+    draw: DrawIdentity,
+    geometry: PrimitiveKey,
+    world: [[u64; 3]; 4],
+}
+
+#[derive(Clone)]
+struct ScenePickEntry {
+    draw_index: usize,
+    bounds: [[f64; 3]; 2],
+    primitive: Arc<PickPrimitive>,
+}
+
+struct ScenePickIndex {
+    signature: Vec<ScenePickKey>,
+    entries: Vec<ScenePickEntry>,
+    order: Vec<usize>,
+    nodes: Vec<PickBvhNode>,
+}
+
+struct PickBvhNode {
+    bounds: [[f64; 3]; 2],
+    children: Option<(usize, usize)>,
+    start: usize,
+    count: usize,
 }
 
 impl PickService {
     pub fn clear(&mut self) {
         self.cache.clear();
+        self.scene_index = None;
     }
 
     pub fn ray_for_screen(request: &PickRequest) -> Result<PickRay, PickError> {
@@ -189,19 +219,19 @@ impl PickService {
             return Err(PickError::Budget);
         }
         let ray = Self::ray_for_screen(request)?;
+        self.ensure_scene_index(projection, source)?;
         let mut hits = Vec::new();
-        for draw in &projection.draws {
-            let primitive = if let Some(primitive) = self.cache.get(&draw.geometry) {
-                Arc::clone(primitive)
-            } else {
-                let primitive = source.primitive(&draw.geometry)?;
-                self.cache
-                    .insert(draw.geometry.clone(), Arc::clone(&primitive));
-                primitive
-            };
-            if !world_aabb_hit(draw.world, primitive.bounds, ray) {
-                continue;
+        let mut candidates = Vec::new();
+        if let Some(index) = &self.scene_index {
+            if !index.nodes.is_empty() {
+                collect_bvh_candidates(0, index, ray, &mut candidates);
             }
+        }
+        for entry_index in candidates {
+            let index = self.scene_index.as_ref().expect("scene index exists");
+            let entry = &index.entries[entry_index];
+            let draw = &projection.draws[entry.draw_index];
+            let primitive = &entry.primitive;
             let inverse = draw.world.try_inverse().ok_or(PickError::InvalidGeometry)?;
             let local_origin = inverse.transform_point(ray.origin);
             let local_direction = inverse.transform_vector(ray.direction);
@@ -268,6 +298,60 @@ impl PickService {
         hits.truncate(request.max_hits);
         Ok(PickResult { hits })
     }
+
+    fn ensure_scene_index<S: PickGeometrySource>(
+        &mut self,
+        projection: &SceneProjection,
+        source: &S,
+    ) -> Result<(), PickError> {
+        let signature: Vec<_> = projection
+            .draws
+            .iter()
+            .map(|draw| ScenePickKey {
+                draw: draw.id.clone(),
+                geometry: draw.geometry.clone(),
+                world: draw.world.columns().map(|column| column.map(f64::to_bits)),
+            })
+            .collect();
+        if self
+            .scene_index
+            .as_ref()
+            .is_some_and(|index| index.signature == signature)
+        {
+            return Ok(());
+        }
+        let mut entries = Vec::with_capacity(projection.draws.len());
+        for (draw_index, draw) in projection.draws.iter().enumerate() {
+            let primitive = if let Some(primitive) = self.cache.get(&draw.geometry) {
+                Arc::clone(primitive)
+            } else {
+                let primitive = source.primitive(&draw.geometry)?;
+                self.cache
+                    .insert(draw.geometry.clone(), Arc::clone(&primitive));
+                primitive
+            };
+            let bounds =
+                world_bounds(draw.world, primitive.bounds).ok_or(PickError::InvalidGeometry)?;
+            entries.push(ScenePickEntry {
+                draw_index,
+                bounds,
+                primitive,
+            });
+        }
+        let mut order: Vec<_> = (0..entries.len()).collect();
+        let mut nodes = Vec::new();
+        if !order.is_empty() {
+            let order_len = order.len();
+            build_bvh(&entries, &mut order, &mut nodes, 0, order_len);
+        }
+        self.scene_index = Some(ScenePickIndex {
+            signature,
+            entries,
+            order,
+            nodes,
+        });
+        Ok(())
+    }
 }
 
 fn ray_triangle(
@@ -301,7 +385,7 @@ fn ray_triangle(
     (t >= -epsilon && t.is_finite()).then_some((t.max(0.), u, v, determinant > 0.))
 }
 
-fn world_aabb_hit(world: Affine3d, bounds: Bounds, ray: PickRay) -> bool {
+fn world_bounds(world: Affine3d, bounds: Bounds) -> Option<[[f64; 3]; 2]> {
     let mut min = [f64::INFINITY; 3];
     let mut max = [f64::NEG_INFINITY; 3];
     for corner in 0..8 {
@@ -313,16 +397,21 @@ fn world_aabb_hit(world: Affine3d, bounds: Bounds, ray: PickRay) -> bool {
             }
         }));
         if !point.iter().all(|value| value.is_finite()) {
-            return false;
+            return None;
         }
         for axis in 0..3 {
             min[axis] = min[axis].min(point[axis]);
             max[axis] = max[axis].max(point[axis]);
         }
     }
-    if !min.iter().chain(max.iter()).all(|value| value.is_finite()) {
-        return false;
-    }
+    min.iter()
+        .chain(max.iter())
+        .all(|value| value.is_finite())
+        .then_some([min, max])
+}
+
+fn aabb_hit(bounds: [[f64; 3]; 2], ray: PickRay) -> bool {
+    let [min, max] = bounds;
     let mut near: f64 = 0.;
     let mut far = f64::INFINITY;
     for axis in 0..3 {
@@ -344,6 +433,85 @@ fn world_aabb_hit(world: Affine3d, bounds: Bounds, ray: PickRay) -> bool {
         }
     }
     true
+}
+
+fn build_bvh(
+    entries: &[ScenePickEntry],
+    order: &mut [usize],
+    nodes: &mut Vec<PickBvhNode>,
+    start: usize,
+    end: usize,
+) -> usize {
+    let bounds = order[start..end]
+        .iter()
+        .map(|index| entries[*index].bounds)
+        .reduce(union_bounds)
+        .expect("non-empty BVH range");
+    let node_index = nodes.len();
+    nodes.push(PickBvhNode {
+        bounds,
+        children: None,
+        start,
+        count: end - start,
+    });
+    if end - start > 8 {
+        let mut centroid_min = [f64::INFINITY; 3];
+        let mut centroid_max = [f64::NEG_INFINITY; 3];
+        for index in &order[start..end] {
+            let centroid = centroid(entries[*index].bounds);
+            for axis in 0..3 {
+                centroid_min[axis] = centroid_min[axis].min(centroid[axis]);
+                centroid_max[axis] = centroid_max[axis].max(centroid[axis]);
+            }
+        }
+        let axis = (0..3)
+            .max_by(|left, right| {
+                (centroid_max[*left] - centroid_min[*left])
+                    .total_cmp(&(centroid_max[*right] - centroid_min[*right]))
+            })
+            .unwrap();
+        order[start..end].sort_by(|left, right| {
+            centroid(entries[*left].bounds)[axis]
+                .total_cmp(&centroid(entries[*right].bounds)[axis])
+                .then_with(|| left.cmp(right))
+        });
+        let middle = start + (end - start) / 2;
+        let left = build_bvh(entries, order, nodes, start, middle);
+        let right = build_bvh(entries, order, nodes, middle, end);
+        nodes[node_index].children = Some((left, right));
+        nodes[node_index].start = 0;
+        nodes[node_index].count = 0;
+    }
+    node_index
+}
+
+fn collect_bvh_candidates(
+    node_index: usize,
+    index: &ScenePickIndex,
+    ray: PickRay,
+    candidates: &mut Vec<usize>,
+) {
+    let node = &index.nodes[node_index];
+    if !aabb_hit(node.bounds, ray) {
+        return;
+    }
+    if let Some((left, right)) = node.children {
+        collect_bvh_candidates(left, index, ray, candidates);
+        collect_bvh_candidates(right, index, ray, candidates);
+    } else {
+        candidates.extend(&index.order[node.start..node.start + node.count]);
+    }
+}
+
+fn centroid(bounds: [[f64; 3]; 2]) -> [f64; 3] {
+    std::array::from_fn(|axis| (bounds[0][axis] + bounds[1][axis]) * 0.5)
+}
+
+fn union_bounds(a: [[f64; 3]; 2], b: [[f64; 3]; 2]) -> [[f64; 3]; 2] {
+    [
+        std::array::from_fn(|axis| a[0][axis].min(b[0][axis])),
+        std::array::from_fn(|axis| a[1][axis].max(b[1][axis])),
+    ]
 }
 
 fn invert4(input: [[f32; 4]; 4]) -> Result<[[f64; 4]; 4], PickError> {
@@ -607,5 +775,60 @@ mod tests {
                 .hits
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn scene_bvh_splits_large_draw_sets_before_triangle_tests() {
+        let primitive = Arc::new(
+            PickPrimitive::new(
+                Arc::from(vec![[-0.2, -0.2, 0.], [0.2, -0.2, 0.], [0., 0.2, 0.]]),
+                Arc::from(vec![0, 1, 2]),
+                None,
+                None,
+            )
+            .unwrap(),
+        );
+        let mut ids = SequenceIdGenerator::new(100);
+        let key = PrimitiveKey {
+            model: ResourceVersion {
+                asset: ids.generate(),
+                revision: ids.generate(),
+            },
+            primitive: local("tri"),
+        };
+        let source = Source {
+            key: key.clone(),
+            primitive,
+        };
+        let draws = (0..16)
+            .map(|index| StaticDraw {
+                id: DrawIdentity {
+                    component: ProjectedComponentId::Author(ids.generate()),
+                    node: local(&format!("node-{index}")),
+                    primitive: local("tri"),
+                },
+                entity: ProjectedEntityId::Author(ids.generate()),
+                geometry: key.clone(),
+                world: Affine3d::from_columns([
+                    [1., 0., 0.],
+                    [0., 1., 0.],
+                    [0., 0., 1.],
+                    [if index == 8 { 0. } else { 3. }, 0., 0.5],
+                ]),
+                material: None,
+                cast_shadows: false,
+                receive_shadows: false,
+                skin_palette: None,
+            })
+            .collect();
+        let projection = SceneProjection {
+            draws,
+            ..Default::default()
+        };
+        let mut picker = PickService::default();
+        let result = picker.pick(&projection, &request(50.), &source).unwrap();
+        assert_eq!(result.hits.len(), 1);
+        assert_eq!(result.nearest().unwrap().draw.node, local("node-8"));
+        assert!(picker.scene_index.as_ref().unwrap().nodes.len() > 1);
     }
 }

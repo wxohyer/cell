@@ -446,6 +446,18 @@ fn apply_request(
                 return Err(invalid("Scene entity does not exist"));
             }
         }
+        "scene.entity_rename" => {
+            let entity = target_entity(&request.target)?;
+            let name = argument_text(request, "scene.name")?.trim();
+            if name.is_empty() || name.len() > 256 || name.chars().any(char::is_control) {
+                return Err(invalid("scene entity name is invalid"));
+            }
+            scene
+                .entities
+                .get_mut(&entity)
+                .ok_or_else(|| invalid("scene entity does not exist"))?
+                .name = name.into();
+        }
         "scene.entity_reparent" => {
             let entity = target_entity(&request.target)?;
             let parent = match request.arguments.get(&name("scene.parent")) {

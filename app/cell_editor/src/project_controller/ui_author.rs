@@ -273,6 +273,23 @@ impl ProjectController {
     pub fn ui_clone_node(&mut self, node: UiNodeId) -> ProjectControllerOutcome {
         self.ui_action("ui.widget_clone", Some(node), BTreeMap::new())
     }
+    pub fn ui_paste_node(
+        &mut self,
+        source: UiNodeId,
+        parent: UiNodeId,
+    ) -> ProjectControllerOutcome {
+        let Some(source) = self.ui_node_reference(source) else {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "UI 剪贴板来源已失效",
+            );
+        };
+        self.ui_action(
+            "ui.widget_paste",
+            Some(parent),
+            BTreeMap::from([(name("ui.source"), source)]),
+        )
+    }
     pub fn ui_reorder_node(&mut self, node: UiNodeId, index: usize) -> ProjectControllerOutcome {
         let Ok(index) = i64::try_from(index) else {
             return scene_controller_error(

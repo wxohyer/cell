@@ -71,6 +71,17 @@ pub(crate) fn schema() -> ProjectDomainSchema {
                 vec![],
             ),
             op(
+                "ui.widget_paste",
+                target,
+                "Copy a non-root subtree from ui.source below the target container, allocating fresh identities.",
+                vec![p(
+                    "ui.source",
+                    Some(Reference),
+                    true,
+                    "Current source widget reference",
+                )],
+            ),
+            op(
                 "ui.widget_reorder",
                 target,
                 "Move a non-root widget to an absolute sibling index.",

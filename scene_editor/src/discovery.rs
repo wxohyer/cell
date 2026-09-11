@@ -67,6 +67,12 @@ pub(crate) fn schema() -> ProjectDomainSchema {
                 vec![],
             ),
             op(
+                "scene.entity_rename",
+                entity,
+                "Rename an entity without changing its identity or hierarchy.",
+                vec![p("scene.name", Some(Text), true, "Nonempty entity name")],
+            ),
+            op(
                 "scene.entity_reparent",
                 entity,
                 "Move to a parent or root; cycles rejected.",

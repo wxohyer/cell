@@ -520,7 +520,7 @@ fn authorized_query_preview_apply_paging_undo_and_reopen_use_current_draft() {
         assert_eq!(fixture.session.history_state(), history);
         assert!(!first.dirty);
         assert!(!first.read_only);
-        assert_eq!(first.schema.operations.len(), 6);
+        assert_eq!(first.schema.operations.len(), 7);
         let root = &first.snapshot.nodes[0];
         assert!(
             root.affordances

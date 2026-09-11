@@ -927,6 +927,21 @@ impl ProjectController {
         )
     }
 
+    pub fn scene_rename_entity(
+        &mut self,
+        entity: SceneEntityId,
+        name: impl Into<String>,
+    ) -> ProjectControllerOutcome {
+        self.execute_scene_edit(
+            SceneEditRequest::RenameEntity {
+                entity,
+                name: name.into(),
+            },
+            "重命名场景实体",
+            false,
+        )
+    }
+
     pub fn scene_save(&mut self) -> ProjectControllerOutcome {
         self.execute_scene_edit(
             SceneEditRequest::Save {

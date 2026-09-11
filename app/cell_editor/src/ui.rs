@@ -85,6 +85,13 @@ struct EditorInputState {
     duplicate: bool,
 }
 
+#[derive(Clone, Copy)]
+struct UiHierarchyClipboard {
+    project: db::ProjectId,
+    asset: db::AssetId,
+    source: ui_editor::UiNodeId,
+}
+
 pub struct CellEditor {
     declarative: DeclarativeUi,
     author_views: crate::ui_author_view::UiAuthorViews,
@@ -116,6 +123,7 @@ pub struct CellEditor {
     inspector_owner: InspectorOwner,
     commands: CellEditorCommandRegistry,
     input_state: EditorInputState,
+    ui_hierarchy_clipboard: Option<UiHierarchyClipboard>,
     disconnect_cursor_visible: bool,
     #[cfg(not(target_arch = "wasm32"))]
     project_picker: Box<dyn ProjectPicker>,
@@ -280,6 +288,7 @@ impl CellEditor {
             inspector_owner: InspectorOwner::Editor,
             commands: CellEditorCommandRegistry::new(),
             input_state: EditorInputState::default(),
+            ui_hierarchy_clipboard: None,
             disconnect_cursor_visible: false,
             #[cfg(not(target_arch = "wasm32"))]
             project_picker,

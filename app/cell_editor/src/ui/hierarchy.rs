@@ -109,6 +109,10 @@ impl CellEditor {
                 && !self.project_controller.has_pending_operation()
                 && (kind == HierarchyKind::Blueprint
                     || self.project_controller.can_modify_project());
+            let paste_targets = context
+                .filter(|_| kind == HierarchyKind::Ui)
+                .map(|context| self.ui_hierarchy_paste_targets(context))
+                .unwrap_or_default();
             self.hierarchy_views.sync(
                 self.declarative.runtime_mut().scene_mut(),
                 kind,
@@ -116,6 +120,7 @@ impl CellEditor {
                 roots.unwrap_or_default(),
                 selected.as_deref(),
                 writable,
+                paste_targets,
             );
         }
     }
@@ -127,6 +132,7 @@ impl CellEditor {
                 HierarchyAction::Select { kind, context, .. }
                 | HierarchyAction::TreeDrop { kind, context, .. }
                 | HierarchyAction::ContextCommand { kind, context, .. } => (*kind, *context),
+                HierarchyAction::Rename { kind, context, .. } => (*kind, *context),
                 HierarchyAction::LocateCanvas { context, .. } => {
                     (HierarchyKind::Blueprint, *context)
                 }
@@ -174,7 +180,61 @@ impl CellEditor {
                     }
                 }
                 HierarchyAction::ContextCommand { key, command, .. } => {
-                    self.process_hierarchy_context_command(kind, &key, command);
+                    if command == HierarchyCommand::Rename {
+                        self.hierarchy_views.begin_rename(
+                            self.declarative.runtime_mut().scene_mut(),
+                            kind,
+                            context,
+                            &key,
+                        );
+                    } else {
+                        self.process_hierarchy_context_command(kind, &key, command);
+                    }
+                }
+                HierarchyAction::Rename { key, name, .. } => {
+                    self.hierarchy_views
+                        .finish_rename(self.declarative.runtime_mut().scene_mut(), kind);
+                    if name.is_empty() {
+                        continue;
+                    }
+                    match kind {
+                        HierarchyKind::Scene => {
+                            if let Ok(entity) = key.parse() {
+                                let outcome =
+                                    self.project_controller.scene_rename_entity(entity, name);
+                                self.apply_project_outcome(outcome);
+                            }
+                        }
+                        HierarchyKind::Ui => {
+                            if let Ok(node) = key.parse::<ui_editor::UiNodeId>() {
+                                let selection = self.project_controller.ui_select_node(node);
+                                self.apply_project_outcome(selection);
+                                let outcome = self.project_controller.ui_set_property(
+                                    "name",
+                                    cell_semantics::SemanticValue::Text(name),
+                                );
+                                self.apply_project_outcome(outcome);
+                            }
+                        }
+                        HierarchyKind::Blueprint => {
+                            if let Ok(node) = key.parse() {
+                                if let Some(context) =
+                                    self.project_controller.blueprint_edit_context()
+                                {
+                                    self.apply_blueprint_action(
+                                        crate::blueprint_actions::BlueprintEditAction {
+                                            context,
+                                            kind: crate::blueprint_actions::BlueprintEditKind::SetProperty {
+                                                node,
+                                                name: "blueprint.title".into(),
+                                                value: cell_semantics::SemanticValue::Text(name),
+                                            },
+                                        },
+                                    );
+                                }
+                            }
+                        }
+                    }
                 }
                 HierarchyAction::TreeDrop {
                     source,
@@ -207,12 +267,37 @@ impl CellEditor {
         match (kind, command) {
             (HierarchyKind::Ui, HierarchyCommand::Copy) => {
                 if let Ok(node) = key.parse() {
-                    let outcome = self.project_controller.ui_clone_node(node);
+                    if let Some(context) = self.hierarchy_context(HierarchyKind::Ui) {
+                        self.ui_hierarchy_clipboard = Some(UiHierarchyClipboard {
+                            project: context.project,
+                            asset: context.asset,
+                            source: node,
+                        });
+                        self.with_workbench_mut(|workbench| {
+                            workbench.chrome_mut().status_left = "已复制 UI 节点".into();
+                        });
+                    }
+                }
+            }
+            (HierarchyKind::Ui, HierarchyCommand::Paste) => {
+                if let (Ok(parent), Some(clipboard)) = (key.parse(), self.ui_hierarchy_clipboard) {
+                    let outcome = self
+                        .project_controller
+                        .ui_paste_node(clipboard.source, parent);
                     self.apply_project_outcome(outcome);
                 }
             }
             (HierarchyKind::Ui, HierarchyCommand::Cut | HierarchyCommand::Delete) => {
                 if let Ok(node) = key.parse() {
+                    if command == HierarchyCommand::Cut {
+                        if let Some(context) = self.hierarchy_context(HierarchyKind::Ui) {
+                            self.ui_hierarchy_clipboard = Some(UiHierarchyClipboard {
+                                project: context.project,
+                                asset: context.asset,
+                                source: node,
+                            });
+                        }
+                    }
                     let outcome = self.project_controller.ui_delete_nodes(vec![node]);
                     self.apply_project_outcome(outcome);
                 }
@@ -237,39 +322,45 @@ impl CellEditor {
                     }
                 }
             }
-            (_, HierarchyCommand::Rename) => {
-                self.with_workbench_mut(|workbench| {
-                    workbench.chrome_mut().status_left =
-                        "已选中节点，请在右侧 Inspector 修改名称".into();
-                });
-                match kind {
-                    HierarchyKind::Ui => {
-                        if let Ok(node) = key.parse() {
-                            let outcome = self.project_controller.ui_select_node(node);
-                            self.apply_project_outcome(outcome);
-                        }
-                    }
-                    HierarchyKind::Scene => {
-                        if let Ok(entity) = key.parse() {
-                            let outcome = self.project_controller.select_scene_entity(entity);
-                            self.apply_project_outcome(outcome);
-                        }
-                    }
-                    HierarchyKind::Blueprint => {
-                        if let Ok(node) = key.parse() {
-                            let outcome = self.project_controller.blueprint_select_node(Some(node));
-                            self.apply_project_outcome(outcome);
-                        }
-                    }
-                }
-            }
+            (_, HierarchyCommand::Rename) => {}
             (HierarchyKind::Scene | HierarchyKind::Blueprint, HierarchyCommand::Copy) => {
                 self.with_workbench_mut(|workbench| {
                     workbench.chrome_mut().status_left = "当前编辑器暂不支持节点复制".into();
                 });
             }
+            (_, HierarchyCommand::Paste) => {}
         }
     }
+
+    fn ui_hierarchy_paste_targets(
+        &self,
+        context: HierarchyContext,
+    ) -> std::collections::BTreeSet<String> {
+        let Some(clipboard) = self.ui_hierarchy_clipboard else {
+            return Default::default();
+        };
+        if clipboard.project != context.project || clipboard.asset != context.asset {
+            return Default::default();
+        }
+        let Some(document) = self
+            .project_controller
+            .ui_snapshot()
+            .and_then(|snapshot| snapshot.document.as_ref())
+        else {
+            return Default::default();
+        };
+        if !document.nodes.contains_key(&clipboard.source) {
+            return Default::default();
+        }
+        let registry = eui::WidgetFactoryRegistry::default();
+        document
+            .nodes
+            .values()
+            .filter(|node| document.default_slot(node.id, &registry).is_ok())
+            .map(|node| node.id.to_string())
+            .collect()
+    }
+
     fn ui_tree_drop(
         &mut self,
         source: &str,

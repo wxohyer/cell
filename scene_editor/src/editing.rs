@@ -67,6 +67,10 @@ pub enum SceneEditRequest {
     DeleteEntity {
         entity: SceneEntityId,
     },
+    RenameEntity {
+        entity: SceneEntityId,
+        name: String,
+    },
     /// Preserve local Transform and move to a new parent's children, or the Scene roots.
     /// Index is measured after removing the entity; the existing domain clamps it to the end.
     ReparentEntity {
@@ -267,6 +271,24 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
                 entity_ref(target.scene, entity),
                 "scene.entity_delete",
                 BTreeMap::new(),
+            )
+        }
+        SceneEditRequest::RenameEntity { entity, name } => {
+            require_entity(&scene, entity)?;
+            let name = name.trim();
+            if name.is_empty() || name.len() > 256 || name.chars().any(char::is_control) {
+                return Err(error(Code::InvalidRequest, "scene entity name is invalid"));
+            }
+            if scene.entities[&entity].name == name {
+                return Ok(None);
+            }
+            (
+                entity_ref(target.scene, entity),
+                "scene.entity_rename",
+                BTreeMap::from([(
+                    semantic_name("scene.name"),
+                    SemanticValue::Text(name.into()),
+                )]),
             )
         }
         SceneEditRequest::ReparentEntity {

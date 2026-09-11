@@ -148,7 +148,9 @@ pub(super) fn snapshot(
             .filter(|op| match op.action.operation.as_str() {
                 "ui.widget_delete" | "ui.widget_clone" | "ui.widget_reorder"
                 | "ui.widget_reparent" | "ui.layout_set" => node.id != document.root,
-                "ui.widget_create" => document.default_slot(node.id, &registry).is_ok(),
+                "ui.widget_create" | "ui.widget_paste" => {
+                    document.default_slot(node.id, &registry).is_ok()
+                }
                 _ => true,
             })
             .map(|op| op.action)
@@ -373,6 +375,25 @@ pub(super) fn apply(
             };
             document
                 .clone_subtree(target, parent, index, policy, &registry, budget)
+                .map_err(adapter_error)?;
+        }
+        "ui.widget_paste" => {
+            let source = reference_widget(argument_reference(request, "ui.source")?)?;
+            if source == document.root || !document.nodes.contains_key(&source) {
+                return Err(invalid(
+                    "clipboard source must be a current non-root widget",
+                ));
+            }
+            let index = document.nodes[&target].children.len();
+            document
+                .clone_subtree(
+                    source,
+                    target,
+                    index,
+                    ReparentLayout::Reset,
+                    &registry,
+                    budget,
+                )
                 .map_err(adapter_error)?;
         }
         "ui.widget_reorder" => document

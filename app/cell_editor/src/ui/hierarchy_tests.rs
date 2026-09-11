@@ -523,6 +523,109 @@ fn blueprint_tree_drop_only_locates_existing_node_without_author_changes() {
     );
 }
 
+#[test]
+fn hierarchy_rename_and_ui_paste_use_project_commands() {
+    let (_temp, mut scene_editor, _) = fixture(ProjectAssetTemplate::Scene);
+    let entity = scene_entity(&mut scene_editor);
+    let outcome = scene_editor
+        .project_controller
+        .scene_rename_entity(entity, "Renamed Entity");
+    settle(&mut scene_editor, Some(outcome));
+    assert_eq!(
+        scene_editor
+            .project_controller
+            .scene_snapshot()
+            .unwrap()
+            .scene
+            .entities[&entity]
+            .name,
+        "Renamed Entity"
+    );
+
+    let (_temp, mut ui_editor, _) = fixture(ProjectAssetTemplate::Ui);
+    let root = ui_editor
+        .project_controller
+        .ui_snapshot()
+        .unwrap()
+        .document
+        .as_ref()
+        .unwrap()
+        .root;
+    let source = ui_node(&mut ui_editor, "Label", Some(root));
+    let outcome = ui_editor.project_controller.ui_paste_node(source, root);
+    settle(&mut ui_editor, Some(outcome));
+    let document = ui_editor
+        .project_controller
+        .ui_snapshot()
+        .unwrap()
+        .document
+        .clone()
+        .unwrap();
+    assert_eq!(document.nodes[&root].children.len(), 2);
+    let renamed = document.nodes[&root].children[1].child;
+    let outcome = ui_editor.project_controller.ui_select_node(renamed);
+    settle(&mut ui_editor, Some(outcome));
+    let outcome = ui_editor.project_controller.ui_set_property(
+        "name",
+        cell_semantics::SemanticValue::Text("Renamed Label".into()),
+    );
+    settle(&mut ui_editor, Some(outcome));
+    assert_eq!(
+        ui_editor
+            .project_controller
+            .ui_snapshot()
+            .unwrap()
+            .document
+            .as_ref()
+            .unwrap()
+            .nodes[&renamed]
+            .name,
+        "Renamed Label"
+    );
+
+    let (_temp, mut blueprint_editor, _) = fixture(ProjectAssetTemplate::Blueprint);
+    let context = blueprint_editor
+        .project_controller
+        .blueprint_edit_context()
+        .unwrap();
+    blueprint_editor.apply_blueprint_action(BlueprintEditAction {
+        context,
+        kind: BlueprintEditKind::Create {
+            template: editor::NodeTemplate::Boolean,
+            position: Vec2::new(80., 80.),
+        },
+    });
+    settle(&mut blueprint_editor, None);
+    let snapshot = blueprint_editor
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap();
+    let node = snapshot.document.nodes.last().unwrap().id;
+    blueprint_editor.apply_blueprint_action(BlueprintEditAction {
+        context: blueprint_editor
+            .project_controller
+            .blueprint_edit_context()
+            .unwrap(),
+        kind: BlueprintEditKind::SetProperty {
+            node,
+            name: "blueprint.title".into(),
+            value: cell_semantics::SemanticValue::Text("Renamed Blueprint Node".into()),
+        },
+    });
+    settle(&mut blueprint_editor, None);
+    assert_eq!(
+        blueprint_editor
+            .project_controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .node(node)
+            .unwrap()
+            .title,
+        "Renamed Blueprint Node"
+    );
+}
+
 fn content_tools(app: &CellEditor, asset: db::AssetId) -> (WidgetId, WidgetId, Rect) {
     let key = format!(
         "{}/{asset}",

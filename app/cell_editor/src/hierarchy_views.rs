@@ -4,8 +4,8 @@ use cell_project::ProjectRevision;
 use db::{AssetId, ProjectId};
 use eui::widgets::ScrollView;
 use eui::{
-    ContextMenu, DeclarativeError, EventContext, MenuItem, MenuItemId, Renderer, TreeNode,
-    TreeView, UiAction, UiActionKind, UiActionValue, UiEvent, UiEventPhase, Widget,
+    ContextMenu, DeclarativeError, EventContext, MenuItem, MenuItemId, Renderer, TextInput,
+    TreeNode, TreeView, UiAction, UiActionKind, UiActionValue, UiEvent, UiEventPhase, Widget,
     WidgetDescriptor, WidgetFactoryRegistry, WidgetId,
 };
 use math::{Color32, Rect, Vec2};
@@ -34,6 +34,7 @@ pub enum HierarchyPlacement {
 pub enum HierarchyCommand {
     Cut,
     Copy,
+    Paste,
     Delete,
     Rename,
 }
@@ -63,6 +64,12 @@ pub enum HierarchyAction {
         context: HierarchyContext,
         key: String,
         command: HierarchyCommand,
+    },
+    Rename {
+        kind: HierarchyKind,
+        context: HierarchyContext,
+        key: String,
+        name: String,
     },
 }
 #[derive(Default)]
@@ -123,6 +130,7 @@ impl HierarchyViews {
         roots: Vec<TreeNode>,
         selected_key: Option<&str>,
         writable: bool,
+        paste_targets: std::collections::BTreeSet<String>,
     ) {
         let ids: Vec<_> = self
             .shared
@@ -138,6 +146,7 @@ impl HierarchyViews {
                     w.as_any().downcast_ref::<Hierarchy>().is_some_and(|v| {
                         v.context != context
                             || v.writable != writable
+                            || v.paste_targets != paste_targets
                             || !same_roots(v.tree().roots(), &roots)
                             || v.tree().state().selected_key.as_deref() != selected_key
                     })
@@ -148,7 +157,13 @@ impl HierarchyViews {
             }
             scene.with_widget_mut_preserving_structure(id, |w| {
                 if let Some(view) = w.as_any_mut().downcast_mut::<Hierarchy>() {
-                    view.sync(context, &roots, selected_key, writable);
+                    view.sync(
+                        context,
+                        &roots,
+                        selected_key,
+                        writable,
+                        paste_targets.clone(),
+                    );
                 }
             });
         }
@@ -156,9 +171,47 @@ impl HierarchyViews {
     pub fn handle_action(&self, action: &UiAction, scene: &eui::UiScene) -> bool {
         if !matches!(
             action.kind,
-            UiActionKind::SelectionChanged | UiActionKind::Activated | UiActionKind::Dismissed
+            UiActionKind::SelectionChanged
+                | UiActionKind::Activated
+                | UiActionKind::Dismissed
+                | UiActionKind::Submitted
         ) {
             return false;
+        }
+        if action.kind == UiActionKind::Submitted {
+            let rename = self
+                .shared
+                .borrow()
+                .views
+                .iter()
+                .find_map(|(kind, root, _, _)| {
+                    scene
+                        .with_widget(*root, |w| {
+                            let view = w.as_any().downcast_ref::<Hierarchy>()?;
+                            (view.rename_input.id() == action.source)
+                                .then(|| {
+                                    Some((*kind, view.rename_context?, view.rename_key.clone()?))
+                                })
+                                .flatten()
+                        })
+                        .flatten()
+                });
+            let Some((kind, context, key)) = rename else {
+                return false;
+            };
+            let UiActionValue::Text(name) = &action.value else {
+                return true;
+            };
+            self.shared
+                .borrow_mut()
+                .actions
+                .push(HierarchyAction::Rename {
+                    kind,
+                    context,
+                    key,
+                    name: name.trim().into(),
+                });
+            return true;
         }
         let item = self
             .shared
@@ -181,20 +234,14 @@ impl HierarchyViews {
             let Some(menu_context) = scene
                 .with_widget(root, |w| {
                     let view = w.as_any().downcast_ref::<Hierarchy>()?;
-                    let index = view.context_menu_items.iter().position(|item| item == id)?;
                     let key = view.context_key.clone()?;
                     let context = view.context?;
-                    Some((context, key, index))
+                    let command = *view.context_menu_items.get(id)?;
+                    Some((context, key, command))
                 })
                 .flatten()
             else {
                 return true;
-            };
-            let command = match menu_context.2 {
-                0 => HierarchyCommand::Cut,
-                1 => HierarchyCommand::Copy,
-                2 => HierarchyCommand::Delete,
-                _ => HierarchyCommand::Rename,
             };
             self.shared
                 .borrow_mut()
@@ -203,7 +250,7 @@ impl HierarchyViews {
                     kind,
                     context: menu_context.0,
                     key: menu_context.1,
-                    command,
+                    command: menu_context.2,
                 });
             return true;
         }
@@ -254,6 +301,56 @@ impl HierarchyViews {
             scene.with_widget_mut_preserving_structure(id, |w| {
                 if let Some(v) = w.as_any_mut().downcast_mut::<Hierarchy>() {
                     v.cancel();
+                }
+            });
+        }
+    }
+
+    pub fn begin_rename(
+        &self,
+        scene: &mut eui::UiScene,
+        kind: HierarchyKind,
+        context: HierarchyContext,
+        key: &str,
+    ) -> bool {
+        let root = self
+            .shared
+            .borrow()
+            .views
+            .iter()
+            .find(|(candidate, _, _, _)| *candidate == kind)
+            .map(|(_, root, _, _)| *root);
+        let Some(root) = root else {
+            return false;
+        };
+        let input = scene
+            .with_widget_mut_preserving_structure(root, |widget| {
+                let view = widget.as_any_mut().downcast_mut::<Hierarchy>()?;
+                view.begin_rename(context, key)
+            })
+            .flatten();
+        if let Some(input) = input {
+            scene.request_focus(input);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn finish_rename(&self, scene: &mut eui::UiScene, kind: HierarchyKind) {
+        let roots: Vec<_> = self
+            .shared
+            .borrow()
+            .views
+            .iter()
+            .filter(|(candidate, _, _, _)| *candidate == kind)
+            .map(|(_, root, _, _)| *root)
+            .collect();
+        for root in roots {
+            scene.with_widget_mut_preserving_structure(root, |widget| {
+                if let Some(view) = widget.as_any_mut().downcast_mut::<Hierarchy>() {
+                    view.cancel_rename();
+                    view.dirty = true;
                 }
             });
         }
@@ -319,7 +416,7 @@ struct Hierarchy {
     ids: BTreeMap<String, WidgetId>,
     shared: Rc<RefCell<Shared>>,
     context_menu: ContextMenu,
-    context_menu_items: [MenuItemId; 4],
+    context_menu_items: BTreeMap<MenuItemId, HierarchyCommand>,
     context_key: Option<String>,
     context_position: Vec2,
     drag: Option<Drag>,
@@ -327,6 +424,12 @@ struct Hierarchy {
     release_pending: bool,
     pressed: bool,
     suppress_pointer: bool,
+    paste_targets: std::collections::BTreeSet<String>,
+    rename_input: TextInput,
+    rename_key: Option<String>,
+    rename_context: Option<HierarchyContext>,
+    rename_bounds: Rect,
+    rename_focus_pending: bool,
     dirty: bool,
 }
 impl Hierarchy {
@@ -345,12 +448,6 @@ impl Hierarchy {
         }
         let id = WidgetId::new_v4();
         let mut context_menu = ContextMenu::themed();
-        let context_menu_items = [
-            context_menu.add_item(MenuItem::new("剪切")),
-            context_menu.add_item(MenuItem::new("复制")),
-            context_menu.add_item(MenuItem::new("删除")),
-            context_menu.add_item(MenuItem::new("重命名")),
-        ];
         context_menu.set_visible(false);
         let menu_id = context_menu.id();
         shared
@@ -375,7 +472,7 @@ impl Hierarchy {
             ids: BTreeMap::new(),
             shared,
             context_menu,
-            context_menu_items,
+            context_menu_items: BTreeMap::new(),
             context_key: None,
             context_position: Vec2::ZERO,
             drag: None,
@@ -383,6 +480,16 @@ impl Hierarchy {
             release_pending: false,
             pressed: false,
             suppress_pointer: false,
+            paste_targets: std::collections::BTreeSet::new(),
+            rename_input: {
+                let mut input = TextInput::new();
+                input.set_enabled(false);
+                input
+            },
+            rename_key: None,
+            rename_context: None,
+            rename_bounds: zero(),
+            rename_focus_pending: false,
             dirty: true,
         }
     }
@@ -408,6 +515,7 @@ impl Hierarchy {
         self.target = None;
         self.context_key = None;
         self.context_menu.set_visible(false);
+        self.cancel_rename();
         self.release_pending = true;
         self.tree_mut().cancel_pointer_interaction();
         self.dirty = true;
@@ -438,6 +546,7 @@ impl Hierarchy {
         roots: &[TreeNode],
         selected: Option<&str>,
         writable: bool,
+        paste_targets: std::collections::BTreeSet<String>,
     ) {
         let same_document = self.context.is_none() && context.is_none()
             || matches!((self.context,context),(Some(a),Some(b)) if a.project==b.project&&a.asset==b.asset);
@@ -470,9 +579,61 @@ impl Hierarchy {
         }
         self.context = context;
         self.writable = writable;
-        for item in self.context_menu.items_mut() {
-            item.enabled = context.is_some() && writable;
+        self.paste_targets = paste_targets;
+    }
+
+    fn rebuild_context_menu(&mut self, show_paste: bool) {
+        self.context_menu.clear_items();
+        self.context_menu_items.clear();
+        for (label, command) in [
+            ("剪切", HierarchyCommand::Cut),
+            ("复制", HierarchyCommand::Copy),
+        ]
+        .into_iter()
+        .chain(show_paste.then_some(("粘贴", HierarchyCommand::Paste)))
+        .chain([
+            ("删除", HierarchyCommand::Delete),
+            ("重命名", HierarchyCommand::Rename),
+        ]) {
+            let mut item = MenuItem::new(label);
+            item.enabled = self.context.is_some() && self.writable;
+            let id = self.context_menu.add_item(item);
+            self.context_menu_items.insert(id, command);
         }
+    }
+
+    fn begin_rename(&mut self, context: HierarchyContext, key: &str) -> Option<WidgetId> {
+        if self.context != Some(context) || !self.writable {
+            return None;
+        }
+        let label = node_by_key(self.tree().roots(), key)?.label.clone();
+        let row = self.tree().row_bounds_for_key(key)?;
+        let offset = self.scroll.scroll_offset();
+        let row = Rect::from_min_max(row.min - offset, row.max - offset);
+        self.rename_bounds = Rect::from_min_max(
+            Vec2::new(row.min.x + 30., row.min.y + 2.),
+            Vec2::new(row.max.x - 6., row.max.y - 2.),
+        );
+        self.rename_input.set_text(label);
+        self.rename_input.select_all();
+        self.rename_input.set_enabled(true);
+        self.rename_input
+            .layout(self.rename_bounds.min, self.rename_bounds.size());
+        self.rename_key = Some(key.into());
+        self.rename_context = Some(context);
+        self.rename_focus_pending = true;
+        self.context_menu.set_visible(false);
+        self.dirty = true;
+        Some(self.rename_input.id())
+    }
+
+    fn cancel_rename(&mut self) {
+        self.rename_key = None;
+        self.rename_context = None;
+        self.rename_focus_pending = false;
+        self.rename_input.set_enabled(false);
+        self.rename_input.set_text("");
+        self.rename_input.layout(self.bounds.min, Vec2::ZERO);
     }
     fn tree_point(&self, point: Vec2) -> Vec2 {
         point + self.scroll.scroll_offset()
@@ -681,16 +842,22 @@ impl Widget for Hierarchy {
             self.bounds = r;
         }
         self.scroll.layout(r.min, r.size());
+        if self.rename_key.is_some() {
+            self.rename_input
+                .layout(self.rename_bounds.min, self.rename_bounds.size());
+        }
         self.layout_context_menu();
         self.dirty = true;
     }
     fn visit_children(&self, v: &mut dyn FnMut(&dyn Widget)) {
         v(&self.scroll);
         v(&self.context_menu);
+        v(&self.rename_input);
     }
     fn visit_children_mut(&mut self, v: &mut dyn FnMut(&mut dyn Widget)) {
         v(&mut self.scroll);
         v(&mut self.context_menu);
+        v(&mut self.rename_input);
     }
     fn hit_test_children_clip(&self) -> Option<Rect> {
         Some(self.bounds)
@@ -736,8 +903,15 @@ impl Widget for Hierarchy {
             }
             r.pop_clip();
         }
+        if self.rename_key.is_some() {
+            r.render_widget(&self.rename_input);
+        }
     }
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if self.rename_focus_pending {
+            self.rename_focus_pending = false;
+            ctx.request_focus_for(self.rename_input.id());
+        }
         if ctx.phase() == UiEventPhase::Capture
             && let Some(pointer) = editor_input::pointer(event)
             && pointer.phase == editor_input::PointerPhase::Begin
@@ -749,6 +923,10 @@ impl Widget for Hierarchy {
         {
             self.context_key = Some(key);
             self.context_position = pointer.position;
+            self.rebuild_context_menu(
+                self.paste_targets
+                    .contains(self.context_key.as_deref().unwrap()),
+            );
             self.context_menu.set_visible(true);
             self.layout_context_menu();
             self.dirty = true;
@@ -826,6 +1004,19 @@ pub fn scene_roots(document: &cell_3d::document::SceneDocument) -> Vec<TreeNode>
         .collect()
 }
 pub fn ui_roots(document: &ui_editor::layout_document::LayoutDocument) -> Vec<TreeNode> {
+    fn icon(tag: &str) -> cell_icons::IconRef {
+        use cell_icons::builtin::widgets;
+        match tag {
+            "Label" | "Typography" => widgets::LABEL,
+            "Button" => widgets::BUTTON,
+            "TextInput" => widgets::TEXT_INPUT,
+            "Slider" => widgets::SLIDER,
+            "Canvas" => widgets::CANVAS,
+            "Panel" | "AnchorPanel" | "OverlayPanel" | "VBox" | "HBox" | "GridPanel"
+            | "UniformGridPanel" | "DockPanel" | "WrapBox" => widgets::PANEL,
+            _ => cell_icons::builtin::resources::COMPONENT,
+        }
+    }
     fn build(
         d: &ui_editor::layout_document::LayoutDocument,
         id: ui_editor::UiNodeId,
@@ -838,9 +1029,7 @@ pub fn ui_roots(document: &ui_editor::layout_document::LayoutDocument) -> Vec<Tr
         let mut node = TreeNode::new(if n.name.is_empty() { &n.tag } else { &n.name })
             .with_key(id.to_string())
             .with_secondary(&n.tag)
-            .with_icon(eui::TreeNodeIcon::reference(
-                cell_icons::builtin::resources::COMPONENT,
-            ));
+            .with_icon(eui::TreeNodeIcon::reference(icon(&n.tag)));
         node.children = n
             .children
             .iter()
@@ -876,7 +1065,7 @@ mod tests {
         let views = HierarchyViews::new();
         let mut widget = Hierarchy::new(kind, views.shared.clone());
         let context = context();
-        widget.sync(Some(context), &roots(), None, true);
+        widget.sync(Some(context), &roots(), None, true, Default::default());
         let mut scene = eui::UiScene::new(widget);
         scene.update(Vec2::new(240., 280.), Default::default());
         (views, scene, context)
@@ -962,6 +1151,88 @@ mod tests {
             } if key == "b"
         )));
     }
+
+    #[test]
+    fn context_menu_shows_paste_only_for_eligible_ui_target() {
+        let (views, mut scene, context) = fixture(HierarchyKind::Ui);
+        views.sync(
+            &mut scene,
+            HierarchyKind::Ui,
+            Some(context),
+            roots(),
+            None,
+            true,
+            ["b".to_owned()].into_iter().collect(),
+        );
+        let open = |scene: &mut eui::UiScene, key: &str| {
+            let position = point(scene, key, 0.5);
+            scene.update(
+                Vec2::new(240., 280.),
+                eui::UiInput {
+                    pointer: Some(eui::PointerState {
+                        position,
+                        pressed: true,
+                        ..Default::default()
+                    }),
+                    secondary_pointer_pressed: true,
+                    ..Default::default()
+                },
+            );
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<Hierarchy>()
+                .unwrap()
+                .context_menu
+                .items()
+                .iter()
+                .map(|item| item.label.clone())
+                .collect::<Vec<_>>()
+        };
+        assert!(open(&mut scene, "b").contains(&"粘贴".into()));
+        assert!(!open(&mut scene, "a").contains(&"粘贴".into()));
+    }
+
+    #[test]
+    fn rename_uses_current_label_and_submits_the_edited_value() {
+        let (views, mut scene, context) = fixture(HierarchyKind::Blueprint);
+        assert!(views.begin_rename(&mut scene, HierarchyKind::Blueprint, context, "b"));
+        scene.update(Vec2::new(240., 280.), Default::default());
+        let input = scene
+            .root()
+            .as_any()
+            .downcast_ref::<Hierarchy>()
+            .unwrap()
+            .rename_input
+            .id();
+        assert_eq!(scene.focused_widget(), Some(input));
+        let action = UiAction::new(input, UiActionKind::Submitted)
+            .with_value(UiActionValue::Text("Renamed".into()));
+        assert!(views.handle_action(&action, &scene));
+        assert!(views.take_actions().iter().any(|action| matches!(
+            action,
+            HierarchyAction::Rename { key, name, .. } if key == "b" && name == "Renamed"
+        )));
+    }
+
+    #[test]
+    fn ui_hierarchy_uses_widget_specific_icons_with_component_fallback() {
+        let icon = |tag: &str| {
+            let document = ui_editor::layout_document::LayoutDocument::new(
+                "icons",
+                ui_editor::layout_document::UiLayoutNode::new(tag),
+            );
+            let mut roots = ui_roots(&document);
+            let node = roots.remove(0);
+            let Some(eui::TreeNodeIcon::Ref(icon)) = node.icon else {
+                panic!("UI hierarchy requires an icon ref");
+            };
+            icon.as_str().to_owned()
+        };
+        assert_eq!(icon("Label"), "cell/widgets/label");
+        assert_eq!(icon("Button"), "cell/widgets/button");
+        assert_eq!(icon("UnknownWidget"), "cell/resources/component");
+    }
     #[test]
     fn real_tree_selection_and_expansion_survive_same_snapshot_sync() {
         let (views, mut scene, context) = fixture(HierarchyKind::Ui);
@@ -981,6 +1252,7 @@ mod tests {
             roots(),
             None,
             true,
+            Default::default(),
         );
         pointer(&views, &mut scene, p, false, true);
         assert!(
@@ -1002,6 +1274,7 @@ mod tests {
             roots(),
             Some("b"),
             true,
+            Default::default(),
         );
         let w = scene.root().as_any().downcast_ref::<Hierarchy>().unwrap();
         assert_eq!(w.tree().id(), tree_id);
@@ -1075,6 +1348,7 @@ mod tests {
             roots(),
             Some("b"),
             false,
+            Default::default(),
         );
         pointer(&views, &mut scene, target, false, true);
         assert!(views.take_actions().iter().all(|a| !matches!(

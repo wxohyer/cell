@@ -10,6 +10,8 @@ use eui::{
 use math::{Color32, Rect, Vec2};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
+const WIRE_SNAP_RADIUS: f32 = 34.0;
+
 #[derive(Default)]
 struct State {
     document: Option<Arc<BlueprintEditor>>,
@@ -38,6 +40,15 @@ struct PendingMove {
     node: NodeId,
     position: Vec2,
     accepted: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct WireCandidate {
+    node: NodeId,
+    pin: usize,
+    position: Vec2,
+    distance: f32,
+    compatible: bool,
 }
 impl State {
     fn clear_queued_edits(&mut self) {
@@ -765,6 +776,7 @@ struct View {
     fitted: std::cell::Cell<Option<(Vec2, f32, Vec2)>>,
     drag: Option<Vec2>,
     gesture: Option<Gesture>,
+    wire_phase: f32,
     gesture_geometry: Option<CanvasGeometry>,
     release_pointer_pending: bool,
     field_input: eui::TextInput,
@@ -794,6 +806,7 @@ impl View {
             fitted: std::cell::Cell::new(None),
             drag: None,
             gesture: None,
+            wire_phase: 0.,
             gesture_geometry: None,
             release_pointer_pending: false,
             field_input,
@@ -1048,6 +1061,46 @@ impl View {
                 .map(|pin| (node.id, pin))
         })
     }
+    fn wire_candidate(
+        &self,
+        document: &BlueprintEditor,
+        source_node: NodeId,
+        source_pin: usize,
+        pointer: Vec2,
+        origin: Vec2,
+        scale: f32,
+    ) -> Option<WireCandidate> {
+        let source = document.node(source_node)?.pin(source_pin)?;
+        document
+            .nodes
+            .iter()
+            .flat_map(|node| {
+                (0..node.pin_count()).filter_map(move |pin| {
+                    if node.id == source_node && pin == source_pin {
+                        return None;
+                    }
+                    let target = node.pin(pin)?;
+                    let position = self.pin_position(node, pin, origin, scale);
+                    let distance = position.distance(pointer);
+                    (distance <= WIRE_SNAP_RADIUS).then_some(WireCandidate {
+                        node: node.id,
+                        pin,
+                        position,
+                        distance,
+                        compatible: match (source.direction, target.direction) {
+                            (PinDirection::Output, PinDirection::Input) => {
+                                target.data_type.accepts(source.data_type)
+                            }
+                            (PinDirection::Input, PinDirection::Output) => {
+                                source.data_type.accepts(target.data_type)
+                            }
+                            _ => false,
+                        },
+                    })
+                })
+            })
+            .min_by(|a, b| a.distance.total_cmp(&b.distance))
+    }
     fn zoom_at(&mut self, point: Vec2, delta: f32, d: &BlueprintEditor) {
         self.zoom_by(point, (delta * 0.002).exp(), d);
     }
@@ -1219,6 +1272,16 @@ impl Widget for View {
         self.dirty = false;
         self.painted = self.state.borrow().epoch;
     }
+    fn needs_frame(&self) -> bool {
+        matches!(self.gesture, Some(Gesture::Wire { .. }))
+    }
+    fn update_frame(&mut self, delta_seconds: f32, _: eui::MotionTheme) -> eui::WidgetUpdate {
+        if self.needs_frame() && delta_seconds.is_finite() && delta_seconds > 0. {
+            self.wire_phase = (self.wire_phase + delta_seconds).rem_euclid(10.);
+            self.dirty = true;
+        }
+        eui::WidgetUpdate::default()
+    }
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -1349,21 +1412,28 @@ impl Widget for View {
                     }) = &self.gesture
                     {
                         if self.gesture_at_presented_bounds() {
-                            if let Some(node) = d.node(*node) {
-                                if let Some(definition) = node.pin(*pin) {
-                                    let fixed = self.pin_position(node, *pin, origin, scale);
-                                    let (from, to) = if definition.direction == PinDirection::Output
-                                    {
-                                        (fixed, *pointer)
-                                    } else {
-                                        (*pointer, fixed)
-                                    };
-                                    BlueprintPaint::draw_wire(
+                            if let Some(source) = d.node(*node) {
+                                if let Some(definition) = source.pin(*pin) {
+                                    let fixed = self.pin_position(source, *pin, origin, scale);
+                                    let candidate = self.wire_candidate(
+                                        d, source.id, *pin, *pointer, origin, scale,
+                                    );
+                                    let endpoint = candidate
+                                        .map(|candidate| candidate.position)
+                                        .unwrap_or(*pointer);
+                                    let fusion = candidate
+                                        .map(|candidate| 1. - candidate.distance / WIRE_SNAP_RADIUS)
+                                        .unwrap_or(0.);
+                                    BlueprintPaint::draw_wire_affordance(
                                         r,
-                                        from,
-                                        to,
+                                        fixed,
+                                        *pointer,
+                                        endpoint,
                                         definition.data_type,
-                                        0.78,
+                                        candidate.map(|candidate| candidate.compatible),
+                                        fusion,
+                                        self.wire_phase,
+                                        scale,
                                     );
                                 }
                             }
@@ -1671,8 +1741,18 @@ impl Widget for View {
                                     scale,
                                     ..
                                 } => self
-                                    .hit_pin(&document, pointer.position, origin, scale)
-                                    .and_then(|(other, other_pin)| {
+                                    .wire_candidate(
+                                        &document,
+                                        node,
+                                        pin,
+                                        pointer.position,
+                                        origin,
+                                        scale,
+                                    )
+                                    .filter(|candidate| candidate.compatible)
+                                    .and_then(|candidate| {
+                                        let other = candidate.node;
+                                        let other_pin = candidate.pin;
                                         let first = document.node(node)?;
                                         let second = document.node(other)?;
                                         let a = first.pin(pin)?;
@@ -1767,6 +1847,9 @@ impl Widget for View {
                 };
                 if let Some(context) = context {
                     if let Some((node, pin)) = hit_pin {
+                        if !pointer.modifiers.alt {
+                            self.wire_phase = 0.;
+                        }
                         self.gesture = Some(if pointer.modifiers.alt {
                             Gesture::Disconnect { context, node, pin }
                         } else {
@@ -2486,6 +2569,112 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn wire_candidate_reports_type_fit_and_allows_release_snap() {
+        let views = BlueprintViews::new();
+        let mut graph = BlueprintEditor::new();
+        let text = graph.add_node(editor::NodeTemplate::String, Vec2::new(30., 40.));
+        let print = graph.add_node(editor::NodeTemplate::PrintString, Vec2::new(360., 40.));
+        let boolean = graph.add_node(editor::NodeTemplate::Boolean, Vec2::new(360., 360.));
+        let view = View::new(Kind::Canvas, views.state.clone());
+        let origin = Vec2::new(80., 80.);
+        let scale = 1.;
+        let string_pin = view.pin_position(graph.node(print).unwrap(), 1, origin, scale);
+        let candidate = view
+            .wire_candidate(
+                &graph,
+                text,
+                0,
+                string_pin + Vec2::new(20., 0.),
+                origin,
+                scale,
+            )
+            .expect("nearby String input should be a candidate");
+        assert_eq!(candidate.node, print);
+        assert_eq!(candidate.pin, 1);
+        assert!(candidate.compatible);
+
+        let bool_pin = view.pin_position(graph.node(boolean).unwrap(), 0, origin, scale);
+        let candidate = view
+            .wire_candidate(
+                &graph,
+                text,
+                0,
+                bool_pin + Vec2::new(20., 0.),
+                origin,
+                scale,
+            )
+            .expect("nearby Boolean input should be visible as an invalid candidate");
+        assert_eq!(candidate.node, boolean);
+        assert!(!candidate.compatible);
+    }
+
+    #[test]
+    fn wire_release_inside_snap_radius_commits_the_compatible_connection() {
+        let (views, mut scene, graph, first, second) = editable_fixture(Kind::Canvas);
+        let geometry = views.canvas_geometry().unwrap();
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        let start = view.pin_position(
+            graph.node(first).unwrap(),
+            0,
+            geometry.origin,
+            geometry.scale,
+        );
+        let target = view.pin_position(
+            graph.node(second).unwrap(),
+            0,
+            geometry.origin,
+            geometry.scale,
+        );
+        pointer_event(&mut scene, start, PointerEventKind::Down, false);
+        let near_target = target + Vec2::new(20., 0.);
+        pointer_event(&mut scene, near_target, PointerEventKind::Move, false);
+        pointer_event(&mut scene, near_target, PointerEventKind::Up, false);
+        assert!(matches!(
+            views.take_edit_actions().as_slice(),
+            [BlueprintEditAction {
+                kind: BlueprintEditKind::Connect { from_node, to_node, .. },
+                ..
+            }] if *from_node == first && *to_node == second
+        ));
+    }
+
+    #[test]
+    fn wire_release_without_a_candidate_cancels_without_a_command() {
+        let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+        let geometry = views.canvas_geometry().unwrap();
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        let start = view.pin_position(
+            graph.node(first).unwrap(),
+            0,
+            geometry.origin,
+            geometry.scale,
+        );
+        pointer_event(&mut scene, start, PointerEventKind::Down, false);
+        pointer_event(
+            &mut scene,
+            geometry.bounds.max - Vec2::new(24., 24.),
+            PointerEventKind::Move,
+            false,
+        );
+        pointer_event(
+            &mut scene,
+            geometry.bounds.max - Vec2::new(24., 24.),
+            PointerEventKind::Up,
+            false,
+        );
+        assert!(views.take_edit_actions().is_empty());
+        assert!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .gesture
+                .is_none()
+        );
     }
     #[test]
     fn inactive_canvas_keeps_painted_grid_geometry_without_an_edit_lease() {

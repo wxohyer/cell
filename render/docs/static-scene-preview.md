@@ -1,6 +1,33 @@
-# 静态场景基础颜色预览
+# 场景预览渲染：当前路径与基础颜色档案
 
-D2 正式入口为 `render::three_d::StaticSceneRenderer`；CPU 规范资源由 `cell_3d` 拥有，
+> 源码核对基线：`main@946fbd1466c585ee43ef2fb513af465298eb2b1c`（2026-09-11 审查）。
+> 本文区分渲染内核已有代码、正式编辑器接入与像素验收，不将三者视为同一完成状态。
+> 当前缺陷、CI 证据与下一步见[主分支审查](../../docs/development/main-audit-2026-09-11.md)。
+
+## 当前接入与帧流程
+
+`ShadingSettings::default()` 使用 `BaseColor`。正式 Cell Editor 的 `ScenePreview` 创建
+`StaticSceneView` 后未调用 `set_shading`，因此默认没有启用 Scene/MaterialPreview 光照。
+渲染内核已有两种非默认光照模式、最多 32 个方向/点光源、GGX 风格直接光照、
+法线/金属粗糙度/AO/emissive 采样、MatCap 分支和骨骼调色板代码；这些并非已完成的完整 PBR 验收。
+多贴图 UV 打包、线性数据纹理色彩空间、normal/AO 参数、MatCap 坐标及皮肤实例隔离仍有已知问题。
+
+实际编码是固定前向流程，不是可配置 Render Graph：
+
+```text
+授权 SceneResourceSnapshot / 临时动画投影
+  -> StaticSceneRenderer::update（校验、资源版本缓存）
+  -> StaticSceneView（相机重基、批次、透明排序）
+  -> Rgba16Float + Depth32Float：天空 -> opaque/mask -> 参考网格 -> Blend
+  -> Rgba8UnormSrgb：显示转换 -> Gizmo
+  -> ExternalImageTarget -> EUI 合成 -> 宿主提交
+```
+
+BaseColor 也经过 HDR 中间目标，但不启用曝光乘法和 tone mapping。
+非 BaseColor 模式可启用曝光与 ACES 风格拟合曲线；Gizmo 在显示转换后绘制，不参与场景曝光。
+HDR 和深度目标当前为单采样；这不等于 EUI 矢量 MSAA，也不等于场景已具备 TAA。
+
+基础入口仍为 `render::three_d::StaticSceneRenderer`；CPU 规范资源由 `cell_3d` 拥有，
 应用经 `SceneRenderSource` 提供一次调用内不变的授权资源快照。接口没有文件路径、URL、
 ProjectSession 或来源 SDK；`update` 不查询实时 Head。调用方必须保证同一 ResourceVersion
 始终对应同一文档与字节。任意引用同时检查 AssetId 和可选 Revision pin。
@@ -9,11 +36,13 @@ ProjectSession 或来源 SDK；`update` 不查询实时 Head。调用方必须�
 
 本档案将线性基础色因子、顶点 RGBA 与 sRGB 基础纹理解码后的颜色相乘。
 支持 UV0–3、offset + rotation × (scale × UV)、每绑定采样器、规范 mip 链，
-无 mip 采样器将 LOD 限制为 0。材质要求但几何未提供的 UV set 会明确拒绝。
+无 mip 采样器将 LOD 限制为 0。现有准入检查只跟踪一个主贴图 UV set；
+不能据此宣称所有 PBR 贴图的 UV 和独立变换都已正确校验或应用。
 
-Unlit 使用自身颜色；PBR 仅预览 base color，并通过 `PbrBaseColorOnly` 返回诊断。
-金属度、粗糙度、法线、AO、emissive、光照、HDR/IBL/阴影不在本档案中。
-MatCap 明确拒绝，不能用普通 UV 基础贴图伪装。完整 PBR/MatCap 属于 D3。
+Unlit 使用自身颜色；BaseColor 模式下 PBR 仅预览基础色。现有 `PbrBaseColorOnly`
+诊断在资源更新阶段无条件产生，并不感知视图的 shading 模式，不能作为完整能力判断。
+MatCap 已被代码接受，但仍存在世界法线坐标与重复纹理调制问题；旧版“明确拒绝”的描述已失效。
+程序化天空不是 IBL；本路径尚未实现阴影、环境反射或全局光照。
 
 Opaque 忽略最终 alpha；Mask 在基础色计算后按 cutoff 丢弃，存活片元 alpha 为 1；
 Blend 输出线性预乘颜色、开启深度测试而不写深度，按每视图实例中心深度从远到近绘制。
@@ -21,7 +50,7 @@ Blend 输出线性预乘颜色、开启深度测试而不写深度，按每视�
 完整世界矩阵的负行列式切换正面绕序；double-sided 禁用背面剔除。
 
 离屏目标须为同一共享 Device Arc 所有权域的 `ExternalImageTarget`，格式固定
-`Rgba8UnormSrgb`。色彩范围是线性 [0,1] 的基础预览；sRGB 目标只负责存储编码。
+`Rgba8UnormSrgb`。场景先在线性 HDR 中混合，再转换到显示范围；sRGB 目标负责存储编码。
 目标采样结果为线性预乘颜色，符合 EUI 外部图像合成合同。UI 不额外执行场景曝光。
 
 ## 共享与视图
@@ -36,10 +65,12 @@ Blend 输出线性预乘颜色、开启深度测试而不写深度，按每视�
 沿用 wgpu 错误作用域，不宣称能从 GPU OOM 自动恢复。变换更新复用几何与纹理，
 不会重新读取 Blob 或重传这些资源。
 
-`StaticSceneView` 分别拥有相机 uniform、实例 buffer 与深度目标。每次 `encode` 使用
+`StaticSceneView` 分别拥有相机 uniform、实例 buffer、HDR 与深度目标。每次 `encode` 使用
 调用方 encoder，按编码顺序复制相机和实例，再编码场景 pass；两个视图以及同一视图
 在一次提交中的多次编码不会通过晚到的 queue write 覆盖先前相机。
-此版本每次编码都传输 64 字节相机和每实例 64 字节矩阵，并不宣称空闲实例零上传。
+当前 `CameraUniform` 包含 VP、eye、forward、settings 和 32 个灯光槽，共 1648 字节；
+`Instance` 包含世界矩阵与法线矩阵，共 112 字节。每次编码仍上传相机和全部提交实例，
+并不宣称空闲实例零上传；每帧临时上传 buffer 也不能与复用的目标 buffer 容量混为一谈。
 
 `StaticCamera` 使用列主序矩阵、右手坐标、WebGPU 深度 0–1。f64 世界平移先减 f64
 camera origin 再转 f32，保留大世界下的局部精度；不可表示的结果在编码前拒绝。
@@ -75,17 +106,20 @@ camera origin 再转 f32，保留大世界下的局部精度；不可表示的�
 
 默认 Scene 上限：20 万 draw、16,384 几何、16,384 材质、4096 纹理、256 MiB 几何、
 128 MiB 纹理和一次更新累积 128 MiB 解码输出。设备实际 buffer/纹理上限同样检查。
-固定内置白纹理 4 字节、材质每项 64 字节和管线开销不计入 geometry/texture byte 字段；
+固定内置白纹理 4 字节、材质 uniform 每项 112 字节和管线开销不计入 geometry/texture byte 字段；
 材质由数量上限约束。CPU 解码输出预算不等于全部临时内存预算。
 
-每视图默认最多 16 MiB 实例 buffer、128 MiB 深度和最长边 8192；外部颜色目标另由
-注册表计量。实例 buffer 保留曾需容量，隐藏视图可调用 `release_targets` 释放实例/深度。
+每视图默认最多 16 MiB 实例 buffer、128 MiB 深度、256 MiB HDR 和最长边 8192；
+外部颜色目标另由注册表计量。实例 buffer 保留曾需容量，隐藏视图可调用 `release_targets`
+释放实例/HDR/深度。按当前 112 字节实例计算，16 MiB 最多容纳 149,796 个实例，
+因此 Scene 的 20 万 draw 上限不是默认视图能一次编码的承诺。
 计量是当前逻辑驻留量：不含事务替换时旧/新快照重叠、解码之外的 CPU 临时结构、
 编码上传 buffer、驱动 staging 与在途释放。它不是峰值 GPU/CPU 工作集上限。
 
 Scene stats 的上传字段属于最近一次成功 update；View stats 属于最近一次成功 encode。
 提交 draw/实例/三角形计数不是可见数、GPU 完成耗时或帧率保证。
-平台真实结果及当前编辑器接入状态见[实施记录](../../docs/development/three-d-implementation-progress.md)。
+历史平台验收见[实施记录](../../docs/development/three-d-implementation-progress.md)；
+历史分支/提交的通过记录不自动证明当前主分支或新增 shading 模式已通过。
 
 ## 临时编辑覆盖与 Gizmo
 
@@ -100,12 +134,13 @@ Project/Scene/Revision/实体的手势草稿生成覆盖，并在取消、目标
 逻辑尺寸与本次 `StaticEnvironment.logical_size` 相同；目标实际尺寸自然处理 DPR 和尺寸钳制。
 `color` 是线性预乘 RGBA，要求 `0 ≤ RGB ≤ alpha ≤ 1`。每份最多 49,152 顶点
 （16,384 三角形、1,179,648 字节），不完整三角形和非有限值明确拒绝。GPU 将手柄绘制在
-所有模型（含 Blend）之后，始终通过深度测试、不写深度，不产生场景实体或几何缓存条目。
+所有模型（含 Blend）和显示转换之后，所在 pass 不附带深度目标，因而始终覆盖在前；
+不产生场景实体或几何缓存条目。
 
 每 view 复用 Gizmo 顶点容量，每次编码按 encoder 顺序复制本帧数据；同 view 在一次提交中
 编码不同手柄不会相互覆盖。`release_targets` 同时释放这份容量。独立统计为
 `gizmo_draw_calls`、`gizmo_triangles`、`gizmo_bytes`（驻留容量）与 `gizmo_upload_bytes`；
-它们不混入模型 draw/实例统计。现有模型矩阵仍按每实例 64 字节在每次 encode 上传，
+它们不混入模型 draw/实例统计。现有实例数据仍按每实例 112 字节在每次 encode 上传，
 不能把 CPU 只修改子树外推为 GPU 只上传该子树。旧 `encode` 和 `encode_with_environment`
 不绘制手柄，既有调用方保持原行为。
 

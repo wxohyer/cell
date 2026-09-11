@@ -38,7 +38,9 @@ pub use floating_tool_panel::{
     FloatingToolCorner, FloatingToolDirection, FloatingToolPanel, FloatingToolPanelAction,
     FloatingToolPanelState,
 };
-pub use image_viewport::{ImageViewport, ImageViewportAction, ImageViewportGestureAction};
+pub use image_viewport::{
+    ImageViewport, ImageViewportAction, ImageViewportGestureAction, ViewportIntent,
+};
 pub use log_view::{LogEntry, LogKind, LogView, LogViewStyle, LogViewStylePatch};
 pub use project_browser::{
     ProjectBrowser, ProjectBrowserAction, ProjectBrowserDropTarget, ProjectBrowserDropTargetError,

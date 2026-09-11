@@ -14,7 +14,9 @@ use eui::{
     DeclarativeUi, TabView, UiAction, UiActionKind, UiActionValue, UiSelectionKey, Widget,
     WidgetId, WidgetRef,
 };
-use eui_components::{ImageViewport, ImageViewportAction, WorkbenchView, WorkbenchViewGrid};
+use eui_components::{
+    ImageViewport, ImageViewportAction, ViewportIntent, WorkbenchView, WorkbenchViewGrid,
+};
 use math::Vec2;
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -808,16 +810,16 @@ impl EditorDocuments {
                         .scene()
                         .with_widget(ids.viewport, |w| w.bounds().size())
                         .unwrap_or(Vec2::splat(1.));
-                    let result = match action {
-                        ImageViewportAction::PrimaryDrag(delta) => preview.orbit.rotate(delta),
-                        ImageViewportAction::SecondaryDrag(delta) => preview.orbit.pan(delta, size),
-                        ImageViewportAction::Wheel(delta) => preview.orbit.zoom(delta.y),
+                    let result = match action.intent() {
+                        ViewportIntent::Orbit(delta) => preview.orbit.rotate(delta),
+                        ViewportIntent::Pan(delta) => preview.orbit.pan(delta, size),
+                        ViewportIntent::Zoom(delta) => preview.orbit.zoom(delta.y),
                         _ => Ok(()),
                     };
                     sync_navigation(ui, ids.navigation, &preview.orbit);
                     return Some(
                         result
-                            .map(|_| matches!(action, ImageViewportAction::Activate(_)))
+                            .map(|_| matches!(action.intent(), ViewportIntent::Activate(_)))
                             .map_err(|e| e.to_string()),
                     );
                 }

@@ -5,6 +5,9 @@ impl ProjectBrowser {
         if !self.entry_can_mutate(&entry, |item| item.capabilities.rename) {
             return false;
         }
+        if self.rename_target.as_ref() == Some(&entry) {
+            return true;
+        }
         let Some(label) = self
             .sources
             .get(&entry.source_id)
@@ -13,9 +16,15 @@ impl ProjectBrowser {
         else {
             return false;
         };
+        self.finish_rename();
+        self.cancel_drag();
+        self.rename_pane = self.rename_pane_for_entry(&entry);
         self.rename_input.set_text(label);
+        self.rename_input.select_all();
         self.rename_input.set_placeholder("输入新名称");
         self.rename_target = Some(entry);
+        self.sync_rename_label_visibility();
+        self.reveal_rename_target();
         self.rename_was_focused = false;
         self.layout_dirty = true;
         self.dirty = true;
@@ -24,6 +33,11 @@ impl ProjectBrowser {
 
     pub fn finish_rename(&mut self) {
         self.rename_target = None;
+        self.source_tree_mut().set_inline_edit_key(None);
+        let assets = self.asset_view_mut();
+        if assets.editing_key.take().is_some() {
+            assets.dirty = true;
+        }
         self.rename_was_focused = false;
         self.rename_input.set_text(String::new());
         self.layout_dirty = true;

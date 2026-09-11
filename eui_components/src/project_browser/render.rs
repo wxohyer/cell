@@ -47,15 +47,9 @@ impl ProjectBrowser {
             }
         }
         renderer.render_widget(&self.breadcrumb);
-        let rename_height = if self.rename_target.is_some() {
-            renderer.render_widget(&self.rename_input);
-            30.0
-        } else {
-            0.0
-        };
         if !self.state.source_tree_visible && !self.state.asset_view_visible {
             renderer.draw_text(
-                header.min + Vec2::new(14.0, self.style.header_height + rename_height + 20.0),
+                header.min + Vec2::new(14.0, self.style.header_height + 20.0),
                 "Source Tree 与 Asset View 均已隐藏",
                 self.style.muted,
                 11.0,
@@ -67,7 +61,7 @@ impl ProjectBrowser {
             renderer.draw_text(
                 Vec2::new(
                     self.bounds.min.x + 14.0,
-                    self.bounds.min.y + self.style.header_height + rename_height + 20.0,
+                    self.bounds.min.y + self.style.header_height + 20.0,
                 ),
                 message,
                 self.style.muted,
@@ -86,14 +80,21 @@ impl ProjectBrowser {
         if self.state.source_tree_visible && self.state.asset_view_visible {
             renderer.draw_rect(
                 rect_xywh(
-                    self.source_bounds.max.x,
+                    (self.splitter_bounds.min.x + self.splitter_bounds.max.x) * 0.5,
                     self.source_bounds.min.y,
                     1.0,
                     self.source_bounds.height(),
                 ),
-                Some(self.style.border),
+                Some(if self.splitter_hovered || self.splitter_drag.is_some() {
+                    self.style.accent
+                } else {
+                    self.style.border
+                }),
                 None,
             );
+        }
+        if self.rename_target.is_some() {
+            renderer.render_widget(&self.rename_input);
         }
         if let Some(bounds) = self
             .internal_drag_target

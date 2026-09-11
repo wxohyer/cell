@@ -7,6 +7,7 @@ impl ProjectBrowser {
             // Pointer coordinates belong to the geometry at Down. A moved or resized
             // browser requires a new gesture, while completed intents remain queued.
             self.cancel_drag();
+            self.cancel_splitter_drag();
         }
         self.bounds = bounds;
         let button = 26.0;
@@ -40,40 +41,38 @@ impl ProjectBrowser {
             Vec2::new((right - left).max(0.0), button),
         );
 
-        let rename_height = if self.rename_target.is_some() {
-            30.0
-        } else {
-            0.0
-        };
-        if self.rename_target.is_some() {
-            self.rename_input.layout(
-                Vec2::new(origin.x + 8.0, origin.y + self.style.header_height + 2.0),
-                Vec2::new((max_size.x - 16.0).max(0.0), 26.0),
-            );
-        }
         let content = Rect::from_min_max(
             Vec2::new(
                 origin.x,
-                origin.y + self.style.header_height + rename_height,
+                (origin.y + self.style.header_height).min(self.bounds.max.y),
             ),
             self.bounds.max,
         );
+        self.splitter_bounds = zero_at(content.min);
         match (
             self.state.source_tree_visible,
             self.state.asset_view_visible,
         ) {
             (true, true) => {
+                let (min_width, max_width) = self.source_width_limits();
                 let source_width = self
-                    .style
+                    .state
                     .source_width
-                    .min((content.width() * 0.45).max(0.0))
-                    .max(0.0);
+                    .filter(|width| width.is_finite())
+                    .unwrap_or(self.style.source_width)
+                    .clamp(min_width, max_width);
                 self.source_bounds = Rect::from_min_max(
                     content.min,
                     Vec2::new(content.min.x + source_width, content.max.y),
                 );
+                self.splitter_bounds = rect_xywh(
+                    self.source_bounds.max.x,
+                    content.min.y,
+                    resizing::SPLITTER_WIDTH.min(content.width().max(0.0)),
+                    content.height(),
+                );
                 self.asset_bounds = Rect::from_min_max(
-                    Vec2::new(self.source_bounds.max.x + 1.0, content.min.y),
+                    Vec2::new(self.splitter_bounds.max.x, content.min.y),
                     content.max,
                 );
             }
@@ -90,6 +89,9 @@ impl ProjectBrowser {
                 self.asset_bounds = zero_at(content.min);
             }
         }
+        if !self.state.source_tree_visible || !self.state.asset_view_visible {
+            self.cancel_splitter_drag();
+        }
         if self.state.source_tree_visible {
             self.source_tree_scroll
                 .layout(self.source_bounds.min, self.source_bounds.size());
@@ -98,6 +100,7 @@ impl ProjectBrowser {
             self.asset_scroll
                 .layout(self.asset_bounds.min, self.asset_bounds.size());
         }
+        self.layout_inline_rename();
         self.layout_dirty = false;
         self.dirty = true;
     }

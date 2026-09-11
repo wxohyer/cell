@@ -8,6 +8,7 @@ pub(super) struct ProjectAssetView {
     pub(super) bounds: Rect,
     pub(super) hovered: Option<usize>,
     pub(super) selected_key: Option<String>,
+    pub(super) editing_key: Option<String>,
     pub(super) selected_keys: BTreeSet<String>,
     pub(super) selection_anchor: Option<usize>,
     pub(super) toggle_selection: bool,
@@ -29,6 +30,7 @@ impl ProjectAssetView {
             bounds: zero_rect(),
             hovered: None,
             selected_key: None,
+            editing_key: None,
             selected_keys: BTreeSet::new(),
             selection_anchor: None,
             toggle_selection: false,
@@ -245,6 +247,24 @@ impl ProjectAssetView {
         )
     }
 
+    pub(super) fn label_bounds(&self, index: usize) -> Option<Rect> {
+        let bounds = self.item_bounds(index)?;
+        Some(match self.mode {
+            ProjectBrowserViewMode::List => rect_xywh(
+                bounds.min.x + 34.0,
+                bounds.min.y + 2.0,
+                (bounds.width() * 0.62 - 34.0).max(0.0),
+                (bounds.height() - 4.0).max(0.0),
+            ),
+            ProjectBrowserViewMode::Tiles => rect_xywh(
+                bounds.min.x + 6.0,
+                bounds.max.y - 24.0,
+                (bounds.width() - 12.0).max(0.0),
+                22.0,
+            ),
+        })
+    }
+
     pub(super) fn icon_bounds(&self, bounds: Rect) -> Rect {
         match self.mode {
             ProjectBrowserViewMode::List => rect_xywh(
@@ -288,6 +308,47 @@ impl ProjectAssetView {
             .min(self.items.len());
         start..end.max(start)
     }
+}
+
+/// Fit against actual glyph metrics so CJK and proportional names keep the suffix visible.
+pub(super) fn fit_asset_label(
+    renderer: &mut Renderer,
+    text: &str,
+    size: f32,
+    width: f32,
+) -> String {
+    if width <= 0.0 {
+        return String::new();
+    }
+    let measure = |renderer: &mut Renderer, value: &str| {
+        renderer
+            .layout_text(value, size, Vec2::ZERO, None)
+            .bounds
+            .width()
+    };
+    if measure(renderer, text) <= width {
+        return text.to_owned();
+    }
+    if measure(renderer, "...") > width {
+        return String::new();
+    }
+    let boundaries = text
+        .char_indices()
+        .map(|(index, _)| index)
+        .chain(std::iter::once(text.len()))
+        .collect::<Vec<_>>();
+    let mut low = 0;
+    let mut high = boundaries.len() - 1;
+    while low < high {
+        let mid = low + (high - low).div_ceil(2);
+        let candidate = format!("{}...", &text[..boundaries[mid]]);
+        if measure(renderer, &candidate) <= width {
+            low = mid;
+        } else {
+            high = mid - 1;
+        }
+    }
+    format!("{}...", &text[..boundaries[low]])
 }
 
 impl Widget for ProjectAssetView {
@@ -518,13 +579,21 @@ impl Widget for ProjectAssetView {
                             self.style.muted
                         },
                     );
-                    renderer.draw_text(
-                        bounds.min + Vec2::new(34.0, 7.0),
-                        &item.label,
-                        self.style.text,
-                        11.0,
-                        Some((bounds.width() * 0.62 - 34.0).max(0.0)),
-                    );
+                    if self.editing_key.as_deref() != Some(item.key.as_str()) {
+                        let label = fit_asset_label(
+                            renderer,
+                            &item.label,
+                            11.0,
+                            (bounds.width() * 0.62 - 34.0).max(0.0),
+                        );
+                        renderer.draw_text(
+                            bounds.min + Vec2::new(34.0, 7.0),
+                            &label,
+                            self.style.text,
+                            11.0,
+                            None,
+                        );
+                    }
                     renderer.draw_text(
                         Vec2::new(bounds.min.x + bounds.width() * 0.65, bounds.min.y + 7.0),
                         item_kind_label(&item.kind),
@@ -554,13 +623,21 @@ impl Widget for ProjectAssetView {
                             self.style.muted
                         },
                     );
-                    renderer.draw_text(
-                        Vec2::new(bounds.min.x + 6.0, bounds.max.y - 19.0),
-                        &item.label,
-                        self.style.text,
-                        10.5,
-                        Some((bounds.width() - 12.0).max(0.0)),
-                    );
+                    if self.editing_key.as_deref() != Some(item.key.as_str()) {
+                        let label = fit_asset_label(
+                            renderer,
+                            &item.label,
+                            10.5,
+                            (bounds.width() - 12.0).max(0.0),
+                        );
+                        renderer.draw_text(
+                            Vec2::new(bounds.min.x + 6.0, bounds.max.y - 19.0),
+                            &label,
+                            self.style.text,
+                            10.5,
+                            None,
+                        );
+                    }
                 }
             }
         }

@@ -215,6 +215,7 @@ pub struct TreeView {
     rows: Vec<RowInfo>,
     hovered: Option<TreeNodeId>,
     selected: Option<TreeNodeId>,
+    inline_edit_key: Option<String>,
     pointer_down: bool,
     press_target: Option<TreeNodeId>,
     press_on_toggle: bool,
@@ -271,6 +272,7 @@ impl TreeView {
             rows: Vec::new(),
             hovered: None,
             selected: None,
+            inline_edit_key: None,
             pointer_down: false,
             press_target: None,
             press_on_toggle: false,
@@ -430,6 +432,23 @@ impl TreeView {
             .iter()
             .find(|row| row.key == key)
             .map(|row| row.bounds)
+    }
+
+    /// Name slot in content coordinates, excluding disclosure, icon and trailing metadata.
+    pub fn label_bounds_for_key(&self, key: &str) -> Option<Rect> {
+        self.rows
+            .iter()
+            .find(|row| row.key == key)
+            .map(|row| row_label_bounds(row, &self.style))
+    }
+
+    /// Reserve the name slot for an editor owned by a composite parent.
+    /// The complete label remains available to accessibility and the tree model.
+    pub fn set_inline_edit_key(&mut self, key: Option<&str>) {
+        if self.inline_edit_key.as_deref() != key {
+            self.inline_edit_key = key.map(str::to_owned);
+            self.dirty = true;
+        }
     }
 
     pub fn update_interaction(&mut self, interaction: EventState) -> TreeViewEvent {
@@ -815,6 +834,30 @@ fn row_icon_bounds(row: &RowInfo, style: &TreeViewStyle) -> Rect {
     Rect::from_min_max(icon_min, icon_min + Vec2::splat(style.icon_size))
 }
 
+fn row_label_bounds(row: &RowInfo, style: &TreeViewStyle) -> Rect {
+    let mut right = row.bounds.max.x - style.text_padding.x;
+    if let Some(badge) = &row.badge {
+        right -= estimate_text_size(badge, style.badge_font_size).x
+            + style.badge_padding * 2.0
+            + style.trailing_gap;
+    }
+    if let Some(secondary) = &row.secondary {
+        let available = (right - row.text_origin.x - 48.0).clamp(0.0, 120.0);
+        let text = ellipsize_text(secondary, style.secondary_font_size, available);
+        if !text.is_empty() {
+            right -= estimate_text_size(&text, style.secondary_font_size).x + style.trailing_gap;
+        }
+    }
+    let top = row.bounds.min.y + 1.0;
+    Rect::from_min_max(
+        Vec2::new(row.text_origin.x, top),
+        Vec2::new(
+            right.max(row.text_origin.x),
+            (row.bounds.max.y - 1.0).max(top),
+        ),
+    )
+}
+
 fn tree_selection_value(rows: &[RowInfo], id: Option<TreeNodeId>) -> UiActionValue {
     id.and_then(|id| {
         rows.iter()
@@ -1020,7 +1063,11 @@ impl Widget for TreeView {
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
         let preferred = self.preferred_size();
-        let width = max_size.x.max(preferred.x);
+        let width = if max_size.x.is_finite() {
+            max_size.x.max(0.0)
+        } else {
+            preferred.x
+        };
         let height = preferred.y;
         let new_bounds = Rect::from_min_max(origin, Vec2::new(origin.x + width, origin.y + height));
         let bounds_changed = self.bounds.min != new_bounds.min || self.bounds.max != new_bounds.max;
@@ -1170,15 +1217,17 @@ impl Widget for TreeView {
                     trailing_x -= width + self.style.trailing_gap;
                 }
             }
-            let available = (trailing_x - row.text_origin.x).max(0.0);
-            let label = ellipsize_text(&row.label, self.style.font_size, available);
-            renderer.draw_text(
-                row.text_origin,
-                &label,
-                text_color,
-                self.style.font_size,
-                None,
-            );
+            if self.inline_edit_key.as_deref() != Some(row.key.as_str()) {
+                let available = (trailing_x - row.text_origin.x).max(0.0);
+                let label = ellipsize_text(&row.label, self.style.font_size, available);
+                renderer.draw_text(
+                    row.text_origin,
+                    &label,
+                    text_color,
+                    self.style.font_size,
+                    None,
+                );
+            }
         }
     }
 

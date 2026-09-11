@@ -26,6 +26,7 @@ const DOUBLE_CLICK_INTERVAL: Duration = Duration::from_millis(450);
 mod asset_view;
 mod commands;
 mod dragging;
+mod inline_rename;
 mod intents;
 mod layout;
 mod model;
@@ -33,6 +34,7 @@ mod navigation;
 mod projection;
 mod reducer;
 mod render;
+mod resizing;
 
 use asset_view::ProjectAssetView;
 pub use dragging::{ProjectBrowserDropTarget, ProjectBrowserDropTargetError};
@@ -44,6 +46,13 @@ pub use model::{
     ProjectBrowserViewMode,
 };
 use render::{toolbar_icon, toolbar_icon_bounds};
+use resizing::SourceSplitterDrag;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BrowserPane {
+    SourceTree,
+    Assets,
+}
 
 pub struct ProjectBrowser {
     id: WidgetId,
@@ -59,6 +68,9 @@ pub struct ProjectBrowser {
     bounds: Rect,
     source_bounds: Rect,
     asset_bounds: Rect,
+    splitter_bounds: Rect,
+    splitter_hovered: bool,
+    splitter_drag: Option<SourceSplitterDrag>,
     toolbar_bounds: [Rect; 9],
     breadcrumb: Breadcrumb,
     hovered_toolbar: Option<usize>,
@@ -66,6 +78,8 @@ pub struct ProjectBrowser {
     rename_input: TextInput,
     rename_target: Option<ProjectBrowserEntryRef>,
     rename_was_focused: bool,
+    active_pane: BrowserPane,
+    rename_pane: BrowserPane,
     pending_delete: Option<ProjectBrowserEntryRef>,
     context_menu: ContextMenu,
     context_rename: MenuItemId,
@@ -117,6 +131,9 @@ impl ProjectBrowser {
             bounds: zero_rect(),
             source_bounds: zero_rect(),
             asset_bounds: zero_rect(),
+            splitter_bounds: zero_rect(),
+            splitter_hovered: false,
+            splitter_drag: None,
             toolbar_bounds: [zero_rect(); 9],
             breadcrumb: Breadcrumb::new(Vec::new()),
             hovered_toolbar: None,
@@ -124,6 +141,8 @@ impl ProjectBrowser {
             rename_input: TextInput::new(),
             rename_target: None,
             rename_was_focused: false,
+            active_pane: BrowserPane::Assets,
+            rename_pane: BrowserPane::Assets,
             pending_delete: None,
             context_menu,
             context_rename,
@@ -352,6 +371,14 @@ impl Widget for ProjectBrowser {
                 };
             }
             self.rename_was_focused |= self.rename_input.is_focused();
+            let bounds = self.rename_input.bounds();
+            if self.inline_rename_geometry().map(|(rect, _)| rect) != Some(bounds) {
+                self.layout_inline_rename();
+                return WidgetUpdate {
+                    layout_requested: true,
+                    ..WidgetUpdate::default()
+                };
+            }
         }
         WidgetUpdate::default()
     }
@@ -390,10 +417,17 @@ impl Widget for ProjectBrowser {
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if self.handle_splitter_event(ctx, event) {
+            return;
+        }
         if self.handle_drag_event(ctx, event) {
             return;
         }
         if ctx.phase() == UiEventPhase::Capture {
+            if matches!(&event.kind, UiEventKind::Wheel(_)) && self.rename_target.is_some() {
+                // ScrollView translates its child without relaying out this sibling editor.
+                ctx.request_layout();
+            }
             if let UiEventKind::Pointer(pointer) = &event.kind
                 && pointer.button == PointerButton::Secondary
                 && pointer.kind == PointerEventKind::Down
@@ -519,7 +553,7 @@ impl Widget for ProjectBrowser {
             configure_scroll_style(&mut self.source_tree_scroll, theme);
             configure_scroll_style(&mut self.asset_scroll, theme);
             self.context_menu.apply_theme(theme);
-            self.rename_input.apply_theme(theme);
+            *self.rename_input.style_mut() = eui::TextInputStyle::from_theme(theme);
             let style = self.style;
             self.asset_view_mut().style = style;
             self.layout_dirty = true;
@@ -836,5 +870,7 @@ fn zero_at(point: Vec2) -> Rect {
 
 #[cfg(test)]
 mod drag_tests;
+#[cfg(test)]
+mod interaction_tests;
 #[cfg(test)]
 mod tests;

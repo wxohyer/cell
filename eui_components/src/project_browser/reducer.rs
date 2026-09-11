@@ -132,6 +132,7 @@ impl ProjectBrowser {
             source_id: entry.source_id.clone(),
             entry_key: entry.entry_key.clone(),
         });
+        self.active_pane = BrowserPane::SourceTree;
         match gesture {
             EntryGesture::SelectionChanged => {
                 let changed = if let Some(location) = location {
@@ -261,6 +262,7 @@ impl ProjectBrowser {
             source_id: location.source_id.clone(),
             entry_key: key.clone(),
         };
+        self.active_pane = BrowserPane::Assets;
         self.state.selected_entry = Some(primary.clone());
         self.state.selected_entries = selected;
         if !self.state.selected_entries.contains(&primary) {

@@ -34,7 +34,10 @@
   图标、Badge、Tooltip、键盘导航、Overflow、右键固定/隐藏和状态快照；
 - `ProjectBrowser`：Unity 风格的两列表现组件；组合可独立显隐的 Source Tree 与 Asset View，提供
   CurrentLocation、通用 EUI `Breadcrumb` 面包屑、前进/后退/向上、Tiles/List、选择和纯语义 Action，不依赖项目服务或
-  存储；面包屑按稳定 source/entry key 输出导航，路径祖先计算与历史仍归 Browser；Tiles/List 按可见范围绘制，Tile 尺寸由样式配置，没有搜索或运行时缩放；
+  存储；面包屑按稳定 source/entry key 输出导航，路径祖先计算与历史仍归 Browser；Tiles/List 按可见范围绘制，Tile 尺寸由样式配置，没有搜索或运行时缩放。
+  重命名直接替换发起操作的树行、列表行或缩略图名称，Enter 提交、Escape/失焦取消；输入框跟随滚动，离开可见名称区域时取消。
+  长名称单行省略显示，编辑保留全文。两栏之间的 6 px 分隔区可拖动，空间充足时 Source Tree 最小 120 px、Asset View 最小 160 px；到边界停止。
+  拖动释放后保存宽度到浏览器视图状态，Escape/取消恢复原宽度；旧快照继续使用样式默认宽度。
 - `ProjectExplorer`：现有 v1 项目树组件，作为 Project Browser 的迁移与兼容基础；它不能在应用中
   与 Project Browser 并列成为第二份项目状态所有者；
   宿主可配置有界外部投放区域与允许资源 key，释放时重新命中并输出 `DropOnTarget`；

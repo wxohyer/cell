@@ -17,7 +17,12 @@ impl ProjectBrowser {
     }
 
     pub fn restore(&mut self, state: &ProjectBrowserState) {
+        self.cancel_splitter_drag();
+        self.finish_rename();
         self.state = state.clone();
+        self.state.source_width = state
+            .source_width
+            .filter(|width| width.is_finite() && *width >= 0.0);
         self.repair_state_after_model_change();
         self.rebuild_source_tree_with_expansion(true);
         self.rebuild_asset_items();

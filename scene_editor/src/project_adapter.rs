@@ -458,6 +458,23 @@ fn apply_request(
                 .ok_or_else(|| invalid("scene entity does not exist"))?
                 .name = name.into();
         }
+        "scene.entity_clone" => {
+            let source = target_entity(&request.target)?;
+            let source = scene
+                .entities
+                .get(&source)
+                .cloned()
+                .ok_or_else(|| invalid("scene entity does not exist"))?;
+            let transform = scene.transform(source.id).cloned();
+            let entity = scene
+                .create_entity(&mut ids, source.parent, format!("{} Copy", source.name))
+                .map_err(adapter_error)?;
+            if let Some(transform) = transform {
+                scene
+                    .set_transform(entity, transform)
+                    .map_err(adapter_error)?;
+            }
+        }
         "scene.entity_reparent" => {
             let entity = target_entity(&request.target)?;
             let parent = match request.arguments.get(&name("scene.parent")) {

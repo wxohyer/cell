@@ -541,6 +541,22 @@ fn hierarchy_rename_and_ui_paste_use_project_commands() {
             .name,
         "Renamed Entity"
     );
+    let outcome = scene_editor
+        .project_controller
+        .scene_duplicate_entity(entity);
+    settle(&mut scene_editor, Some(outcome));
+    let scene = &scene_editor
+        .project_controller
+        .scene_snapshot()
+        .unwrap()
+        .scene;
+    assert_eq!(scene.entities.len(), 2);
+    assert!(
+        scene
+            .entities
+            .values()
+            .any(|entity| entity.name == "Renamed Entity Copy")
+    );
 
     let (_temp, mut ui_editor, _) = fixture(ProjectAssetTemplate::Ui);
     let root = ui_editor
@@ -601,6 +617,27 @@ fn hierarchy_rename_and_ui_paste_use_project_commands() {
         .blueprint_snapshot()
         .unwrap();
     let node = snapshot.document.nodes.last().unwrap().id;
+    blueprint_editor.apply_blueprint_action(BlueprintEditAction {
+        context: blueprint_editor
+            .project_controller
+            .blueprint_edit_context()
+            .unwrap(),
+        kind: BlueprintEditKind::Clone {
+            node,
+            position: Vec2::new(112., 112.),
+        },
+    });
+    settle(&mut blueprint_editor, None);
+    assert_eq!(
+        blueprint_editor
+            .project_controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .nodes
+            .len(),
+        2
+    );
     blueprint_editor.apply_blueprint_action(BlueprintEditAction {
         context: blueprint_editor
             .project_controller

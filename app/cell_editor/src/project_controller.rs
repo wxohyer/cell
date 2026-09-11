@@ -942,6 +942,14 @@ impl ProjectController {
         )
     }
 
+    pub fn scene_duplicate_entity(&mut self, entity: SceneEntityId) -> ProjectControllerOutcome {
+        self.execute_scene_edit(
+            SceneEditRequest::CloneEntity { entity },
+            "复制场景实体",
+            true,
+        )
+    }
+
     pub fn scene_save(&mut self) -> ProjectControllerOutcome {
         self.execute_scene_edit(
             SceneEditRequest::Save {

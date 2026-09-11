@@ -71,6 +71,9 @@ pub enum SceneEditRequest {
         entity: SceneEntityId,
         name: String,
     },
+    CloneEntity {
+        entity: SceneEntityId,
+    },
     /// Preserve local Transform and move to a new parent's children, or the Scene roots.
     /// Index is measured after removing the entity; the existing domain clamps it to the end.
     ReparentEntity {
@@ -289,6 +292,14 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
                     semantic_name("scene.name"),
                     SemanticValue::Text(name.into()),
                 )]),
+            )
+        }
+        SceneEditRequest::CloneEntity { entity } => {
+            require_entity(&scene, entity)?;
+            (
+                entity_ref(target.scene, entity),
+                "scene.entity_clone",
+                BTreeMap::new(),
             )
         }
         SceneEditRequest::ReparentEntity {

@@ -330,6 +330,23 @@ impl ProjectController {
                 );
                 (node_ref(node), "blueprint.node_move", "移动蓝图节点")
             }
+            BlueprintEditKind::Clone { node, position } => {
+                if !position_valid(position) || snapshot.document.nodes.len() >= 4096 {
+                    return scene_controller_error(
+                        ProjectSessionErrorCode::InvalidRequest,
+                        "节点位置无效或已超过节点预算",
+                    );
+                }
+                arguments.insert(
+                    blueprint_name("blueprint.position_x"),
+                    SemanticValue::Number(position.x as f64),
+                );
+                arguments.insert(
+                    blueprint_name("blueprint.position_y"),
+                    SemanticValue::Number(position.y as f64),
+                );
+                (node_ref(node), "blueprint.node_clone", "复制蓝图节点")
+            }
             BlueprintEditKind::Delete { node } => {
                 (node_ref(node), "blueprint.node_delete", "删除蓝图节点")
             }

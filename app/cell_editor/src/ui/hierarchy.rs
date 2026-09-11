@@ -322,11 +322,32 @@ impl CellEditor {
                     }
                 }
             }
+            (HierarchyKind::Blueprint, HierarchyCommand::Copy) => {
+                if let Ok(node) = key.parse() {
+                    if let (Some(context), Some(source)) = (
+                        self.project_controller.blueprint_edit_context(),
+                        self.project_controller
+                            .blueprint_snapshot()
+                            .and_then(|snapshot| snapshot.document.node(node).cloned()),
+                    ) {
+                        self.apply_blueprint_action(
+                            crate::blueprint_actions::BlueprintEditAction {
+                                context,
+                                kind: crate::blueprint_actions::BlueprintEditKind::Clone {
+                                    node,
+                                    position: source.position + math::Vec2::new(32., 32.),
+                                },
+                            },
+                        );
+                    }
+                }
+            }
             (_, HierarchyCommand::Rename) => {}
-            (HierarchyKind::Scene | HierarchyKind::Blueprint, HierarchyCommand::Copy) => {
-                self.with_workbench_mut(|workbench| {
-                    workbench.chrome_mut().status_left = "当前编辑器暂不支持节点复制".into();
-                });
+            (HierarchyKind::Scene, HierarchyCommand::Copy) => {
+                if let Ok(entity) = key.parse() {
+                    let outcome = self.project_controller.scene_duplicate_entity(entity);
+                    self.apply_project_outcome(outcome);
+                }
             }
             (_, HierarchyCommand::Paste) => {}
         }

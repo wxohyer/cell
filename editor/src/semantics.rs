@@ -452,6 +452,7 @@ impl<'a> BlueprintSemanticAdapter<'a> {
             affordances: vec![
                 explain_node_action(),
                 move_node_action(),
+                clone_node_action(),
                 set_property_action(),
                 delete_node_action(),
             ],
@@ -747,6 +748,19 @@ fn move_node_action() -> SemanticActionDescriptor {
     action(
         "blueprint.node_move",
         "移动节点",
+        ActionRisk::Reversible,
+        true,
+        vec![
+            parameter("blueprint.position_x", "X", SemanticValueKind::Number),
+            parameter("blueprint.position_y", "Y", SemanticValueKind::Number),
+        ],
+    )
+}
+
+fn clone_node_action() -> SemanticActionDescriptor {
+    action(
+        "blueprint.node_clone",
+        "复制节点",
         ActionRisk::Reversible,
         true,
         vec![
@@ -1063,7 +1077,7 @@ impl IntoSemanticValue for &str {
 }
 
 pub(crate) fn project_operation_schema() -> cell_project::ProjectDomainSchema {
-    let operations = [(create_node_action(), "blueprint.graph"), (move_node_action(), "blueprint.node"),
+    let operations = [(create_node_action(), "blueprint.graph"), (move_node_action(), "blueprint.node"), (clone_node_action(), "blueprint.node"),
         (set_property_action(), "blueprint.node"), (delete_node_action(), "blueprint.node"), (connect_port_action(), "blueprint.pin"), (disconnect_port_action(), "blueprint.pin")]
         .into_iter().map(|(mut action, kind)| {
             for parameter in &mut action.parameters {

@@ -29,6 +29,10 @@ pub enum BlueprintEditKind {
         node: NodeId,
         position: Vec2,
     },
+    Clone {
+        node: NodeId,
+        position: Vec2,
+    },
     Delete {
         node: NodeId,
     },

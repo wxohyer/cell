@@ -439,6 +439,27 @@ pub(crate) fn apply_semantic_request(
                 return Err(invalid_request(format!("node {node} cannot be moved")));
             }
         }
+        "blueprint.node_clone" => {
+            let source = target_node(request)?;
+            let x = argument_number(request, "blueprint.position_x")? as f32;
+            let y = argument_number(request, "blueprint.position_y")? as f32;
+            if !x.is_finite() || !y.is_finite() {
+                return Err(invalid_request("Blueprint clone position must be finite"));
+            }
+            let source = editor
+                .node(source)
+                .cloned()
+                .ok_or_else(|| invalid_request("Blueprint node does not exist"))?;
+            let clone = editor.add_node(source.template, Vec2::new(x, y));
+            let clone = editor
+                .node_mut(clone)
+                .expect("created Blueprint node exists");
+            clone.title = format!("{} Copy", source.title);
+            clone.size = source.size;
+            clone.enabled = source.enabled;
+            clone.property = source.property;
+            clone.format_text_arguments = source.format_text_arguments;
+        }
         "blueprint.property_set" => {
             let node = target_node(request)?;
             let property = argument_text(request, "blueprint.property_name")?;

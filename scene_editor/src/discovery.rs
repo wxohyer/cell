@@ -73,6 +73,12 @@ pub(crate) fn schema() -> ProjectDomainSchema {
                 vec![p("scene.name", Some(Text), true, "Nonempty entity name")],
             ),
             op(
+                "scene.entity_clone",
+                entity,
+                "Clone an entity beside its source with a fresh identity and copied local Transform.",
+                vec![],
+            ),
+            op(
                 "scene.entity_reparent",
                 entity,
                 "Move to a parent or root; cycles rejected.",

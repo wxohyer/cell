@@ -724,5 +724,20 @@ fn capture_blueprint_fusion_drag_gpu() {
             true,
         )
         .await;
+        for (delta, name) in [(0.11, "merging"), (0.11, "merged"), (0.15, "settled")] {
+            let frame = app.update(&collector.next_frame_with_delta(None, delta), SIZE);
+            app.process_frame(frame, SIZE);
+            assert_eq!(
+                app.project_controller
+                    .blueprint_snapshot()
+                    .unwrap()
+                    .document
+                    .connections
+                    .len(),
+                graph.connections.len() + 1
+            );
+            capture(&mut app, &ctx, &adapter_info, &format!("/tmp/cell-fusion-{name}"),
+                "Release feedback merges to original Pin size then fades, without another transaction", true).await;
+        }
     });
 }

@@ -19,7 +19,7 @@ const WIRE_FEATHER_WIDTH: f32 = 2.75;
 const WIRE_FEATHER_ALPHA_SCALE: f32 = 0.42;
 const WIRE_RING_WIDTH: f32 = 2.0;
 
-/// One distance-based profile shared by the SDF preview and release eligibility.
+/// Distance-based shape and visible-neck feedback for drag and release animation.
 pub(crate) struct WireFusion {
     pub cursor_radius: f32,
     pub target_radius: f32,
@@ -33,11 +33,17 @@ impl WireFusion {
         let strength = (1. - distance / Self::RANGE).clamp(0., 1.);
         let t = (strength * 4.).clamp(0., 1.);
         let grow = t * t * (3. - 2. * t);
-        let cursor_radius = (5.5 * scale).max(3.);
-        let target_radius = 5.5 * scale * (1. + 0.2 * grow);
-        let softness = ((40. + 8. * strength) * scale).clamp(0.1, 48.);
-        // Polynomial smooth union's saddle must be inside the shape by one pixel.
-        // Merely entering the attraction range must never allow an invisible connection.
+        let cursor_radius = 5.5 * scale;
+        let base_radius = 5.5 * scale;
+        // Attraction growth retreats as the cursor reaches the original Pin.
+        let separation = (distance / (base_radius * 2.).max(0.001)).clamp(0., 1.);
+        let target_radius = base_radius * (1. + 0.2 * grow * separation);
+        // Smooth-min adds k/4 at coincident centers: k must collapse with distance.
+        let softness = ((40. + 8. * strength) * scale)
+            .min(distance * 1.4)
+            .clamp(0.1, 48.);
+        // The visible-neck threshold controls highlight intensity. Release eligibility
+        // uses the compatible sensing range and completes fusion through animation.
         let saddle = (distance - cursor_radius - target_radius) * 0.5 - softness * 0.25;
         Self {
             cursor_radius,
@@ -108,6 +114,17 @@ impl BlueprintPaint {
         compatible: Option<bool>,
         scale: f32,
     ) {
+        Self::draw_wire_fusion_fade(renderer, pointer, endpoint, compatible, scale, 1.);
+    }
+
+    pub fn draw_wire_fusion_fade(
+        renderer: &mut Renderer<'_>,
+        pointer: Vec2,
+        endpoint: Vec2,
+        compatible: Option<bool>,
+        scale: f32,
+        opacity: f32,
+    ) {
         let shape = WireFusion::at(pointer.distance(endpoint), scale);
         if compatible == Some(true) {
             renderer.draw_sdf_fusion(
@@ -116,7 +133,13 @@ impl BlueprintPaint {
                 shape.cursor_radius,
                 shape.target_radius,
                 shape.softness,
-                Color32::from_rgb(78, 214, 160).with_alpha((150. + 90. * shape.strength) as u8),
+                Color32::from_rgb(78, 214, 160).with_alpha(
+                    ((if shape.connected {
+                        240.
+                    } else {
+                        150. + 90. * shape.strength
+                    }) * opacity.clamp(0., 1.)) as u8,
+                ),
             );
         } else {
             let color = if compatible == Some(false) {
@@ -454,6 +477,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn coincident_fusion_matches_original_pin_including_smooth_min_expansion() {
+        for scale in [0.25, 0.5, 1., 2.] {
+            let shape = WireFusion::at(0., scale);
+            assert_eq!(shape.cursor_radius, 5.5 * scale);
+            assert_eq!(shape.target_radius, 5.5 * scale);
+            // For coincident equal discs the GPU field radius is r + k/4.
+            let actual_radius = shape.target_radius + shape.softness * 0.25;
+            assert!((actual_radius - 5.5 * scale).abs() < 0.03);
+            assert!(shape.connected);
+        }
+    }
+
+    #[test]
     fn fusion_stretches_to_thirty_pixels_and_target_grows_only_to_twenty_percent() {
         let near = WireFusion::at(30., 1.);
         assert!(
@@ -461,12 +497,9 @@ mod tests {
             "longer neck should already connect at 30 px"
         );
         assert!(!WireFusion::at(40., 1.).connected);
-        let mut previous = 0.;
         for i in (0..=48).rev() {
             let shape = WireFusion::at(i as f32, 1.);
-            assert!(shape.target_radius >= previous);
             assert!(shape.target_radius <= 5.5 * 1.2);
-            previous = shape.target_radius;
         }
         assert!((near.target_radius / 5.5 - 1.2).abs() < 0.0001);
     }

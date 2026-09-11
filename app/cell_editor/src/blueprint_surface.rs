@@ -543,6 +543,32 @@ impl CanvasGeometry {
             .filter(|p| p.x.is_finite() && p.y.is_finite())
     }
 }
+/// Released feedback is presentation only; it never owns or repeats a Command.
+#[derive(Clone, Copy)]
+struct ReleasedFusion {
+    context: BlueprintEditContext,
+    node: NodeId,
+    pin: editor::BlueprintPinId,
+    pointer: Vec2,
+    endpoint: Vec2,
+    origin: Vec2,
+    scale: f32,
+    bounds: Rect,
+    elapsed: f32,
+}
+impl ReleasedFusion {
+    const MERGE: f32 = 0.22;
+    const HOLD: f32 = 0.06;
+    const FADE: f32 = 0.08;
+    fn position(self) -> Vec2 {
+        let t = (self.elapsed / Self::MERGE).clamp(0., 1.);
+        self.pointer.lerp(self.endpoint, 1. - (1. - t).powi(3))
+    }
+    fn opacity(self) -> f32 {
+        1. - ((self.elapsed - Self::MERGE - Self::HOLD) / Self::FADE).clamp(0., 1.)
+    }
+}
+
 #[derive(Clone, Debug)]
 enum Gesture {
     Node {
@@ -776,6 +802,7 @@ struct View {
     fitted: std::cell::Cell<Option<(Vec2, f32, Vec2)>>,
     drag: Option<Vec2>,
     gesture: Option<Gesture>,
+    released_fusion: Option<ReleasedFusion>,
     gesture_geometry: Option<CanvasGeometry>,
     release_pointer_pending: bool,
     field_input: eui::TextInput,
@@ -805,6 +832,7 @@ impl View {
             fitted: std::cell::Cell::new(None),
             drag: None,
             gesture: None,
+            released_fusion: None,
             gesture_geometry: None,
             release_pointer_pending: false,
             field_input,
@@ -830,12 +858,29 @@ impl View {
                 new.view_ids.push(self.id);
             }
         }
+        self.released_fusion = None;
         self.state = state;
         self.scroll = 0.;
         self.drag = None;
         self.gesture = None;
         self.cancel_field();
         self.dirty = true;
+    }
+    fn released_fusion_valid(&self, effect: ReleasedFusion) -> bool {
+        let s = self.state.borrow();
+        let same_document = s
+            .context
+            .map(|c| c.project == effect.context.project && c.asset == effect.context.asset)
+            .unwrap_or(s.busy && !s.read_only);
+        same_document
+            && self.bounds == effect.bounds
+            && s.document.as_ref().is_some_and(|d| {
+                d.node(effect.node).is_some_and(|n| {
+                    n.pin_index(effect.pin).is_some_and(|pin| {
+                        self.pin_position(n, pin, effect.origin, effect.scale) == effect.endpoint
+                    })
+                }) && self.transform(d) == (effect.origin, effect.scale)
+            })
     }
     fn editable(&self, context: BlueprintEditContext) -> bool {
         let s = self.state.borrow();
@@ -1273,6 +1318,23 @@ impl Widget for View {
         self.dirty = false;
         self.painted = self.state.borrow().epoch;
     }
+    fn needs_frame(&self) -> bool {
+        self.released_fusion.is_some()
+    }
+    fn update_frame(&mut self, delta: f32, theme: eui::MotionTheme) -> eui::WidgetUpdate {
+        if let Some(mut effect) = self.released_fusion {
+            if !self.released_fusion_valid(effect) || !theme.enabled || theme.reduced_motion {
+                self.released_fusion = None;
+            } else if delta.is_finite() && delta > 0. {
+                effect.elapsed += delta;
+                self.released_fusion = (effect.elapsed
+                    < ReleasedFusion::MERGE + ReleasedFusion::HOLD + ReleasedFusion::FADE)
+                    .then_some(effect);
+            }
+            self.dirty = true;
+        }
+        eui::WidgetUpdate::default()
+    }
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -1451,6 +1513,19 @@ impl Widget for View {
                     if let Some((pointer, endpoint, compatible)) = wire_overlay {
                         BlueprintPaint::draw_wire_fusion_overlay(
                             r, pointer, endpoint, compatible, scale,
+                        );
+                    }
+                    if let Some(effect) = self
+                        .released_fusion
+                        .filter(|effect| self.released_fusion_valid(*effect))
+                    {
+                        BlueprintPaint::draw_wire_fusion_fade(
+                            r,
+                            effect.position(),
+                            effect.endpoint,
+                            Some(true),
+                            effect.scale,
+                            effect.opacity(),
                         );
                     }
                 }
@@ -1751,14 +1826,7 @@ impl Widget for View {
                                         origin,
                                         scale,
                                     )
-                                    .filter(|candidate| {
-                                        candidate.compatible
-                                            && crate::blueprint_paint::WireFusion::at(
-                                                candidate.distance,
-                                                scale,
-                                            )
-                                            .connected
-                                    })
+                                    .filter(|candidate| candidate.compatible)
                                     .and_then(|candidate| {
                                         let other = candidate.node;
                                         let other_pin = candidate.pin;
@@ -1778,6 +1846,17 @@ impl Widget for View {
                                         if !to.pin(tp)?.data_type.accepts(from.pin(fp)?.data_type) {
                                             return None;
                                         }
+                                        self.released_fusion = Some(ReleasedFusion {
+                                            context,
+                                            node: other,
+                                            pin: second.pin_id(other_pin)?,
+                                            pointer: pointer.position,
+                                            endpoint: candidate.position,
+                                            origin,
+                                            scale,
+                                            bounds: self.bounds,
+                                            elapsed: 0.,
+                                        });
                                         Some(BlueprintEditKind::Connect {
                                             from_node: from.id,
                                             from_pin: from.pin_id(fp)?,
@@ -1824,6 +1903,8 @@ impl Widget for View {
         if pointer.phase != editor_input::PointerPhase::Begin {
             return;
         }
+        self.released_fusion = None;
+        self.pan_inertia.cancel();
         if matches!(self.kind, Kind::Canvas) && pointer.button != eui::PointerButton::Primary {
             self.drag = Some(pointer.position);
             self.gesture = None;
@@ -2677,7 +2758,7 @@ mod tests {
     }
 
     #[test]
-    fn wire_nearby_but_unfused_release_does_not_connect() {
+    fn wire_sensed_release_keeps_feedback_until_fully_merged() {
         let (views, mut scene, graph, first, second) = editable_fixture(Kind::Canvas);
         let g = views.canvas_geometry().unwrap();
         let view = scene.root().as_any().downcast_ref::<View>().unwrap();
@@ -2693,8 +2774,42 @@ mod tests {
         pointer_event(&mut scene, end, PointerEventKind::Move, false);
         assert!(views.take_edit_actions().is_empty());
         pointer_event(&mut scene, end, PointerEventKind::Up, false);
-        assert!(views.take_edit_actions().is_empty());
+        assert_eq!(views.take_edit_actions().len(), 1);
         assert!(graph.connections.is_empty());
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        let effect = view
+            .released_fusion
+            .expect("release feedback must survive pointer Up");
+        assert_eq!(effect.position(), end);
+        assert!(view.needs_frame());
+        scene.with_widget_mut(g.widget, |w| {
+            let view = w.as_any_mut().downcast_mut::<View>().unwrap();
+            view.update_frame(0.11, eui::MotionTheme::default());
+            let effect = view.released_fusion.unwrap();
+            assert!(effect.position().distance(destination) < end.distance(destination));
+            assert_eq!(effect.opacity(), 1.);
+            view.update_frame(0.11, eui::MotionTheme::default());
+            let effect = view.released_fusion.unwrap();
+            assert_eq!(effect.position(), destination);
+            assert_eq!(effect.opacity(), 1., "must finish merging before fading");
+            view.update_frame(0.15, eui::MotionTheme::default());
+            assert!(view.released_fusion.is_none());
+            assert!(!view.needs_frame());
+            view.released_fusion = Some(effect);
+            view.update_frame(0., eui::MotionTheme::disabled());
+            assert!(view.released_fusion.is_none());
+            view.released_fusion = Some(effect);
+            view.state.borrow_mut().context = None;
+            view.update_frame(0., eui::MotionTheme::default());
+            assert!(
+                view.released_fusion.is_none(),
+                "old document feedback must not return"
+            );
+        });
+        assert!(
+            views.take_edit_actions().is_empty(),
+            "animation must never reissue a Command"
+        );
     }
 
     #[test]

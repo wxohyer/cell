@@ -10,10 +10,9 @@
 调用拾取并把最近命中映射回作者实体。
 
 当前缓存按 `PrimitiveKey` 复用不可变三角数据，场景 BVH 按投影中的 DrawIdentity、PrimitiveKey
-和世界变换签名失效并重建。调用方更换快照时应清理 `PickService`。当前暂不为骨骼变形建立局部
-BVH，动态姿态使用后续扩展点处理。后续性能路线：
+和世界变换签名失效并重建；节点变换只会 refit 场景 BVH，不重新排序 Draw。Primitive 也带有局部
+三角形 BVH，调用方更换快照时应清理 `PickService`。骨骼变形使用后续扩展点处理。后续性能路线：
 
 1. 统计 `draws`、候选数量、三角形数和查询耗时，确认场景 BVH 的收益。
-2. 增加 Primitive 局部 BVH，几何不变时只构建一次。
-3. 对节点变换执行场景 BVH refit，减少动画帧重建。
-4. 对空间分布均匀且实例规模很大的场景评估 loose octree；不改变 `PickResult` 契约。
+2. 对骨骼姿态建立可重建的局部 BVH 或变形包围盒。
+3. 对空间分布均匀且实例规模很大的场景评估 loose octree；不改变 `PickResult` 契约。

@@ -43,6 +43,14 @@ pub struct PickPrimitive {
     pub normals: Option<Arc<[[f32; 3]]>>,
     pub texcoords: Option<Arc<[[f32; 2]]>>,
     pub bounds: Bounds,
+    triangle_bvh: TriangleBvh,
+}
+
+#[derive(Clone, Debug)]
+struct TriangleBvh {
+    bounds: Vec<[[f64; 3]; 2]>,
+    order: Vec<usize>,
+    nodes: Vec<PickBvhNode>,
 }
 
 impl PickPrimitive {
@@ -81,12 +89,42 @@ impl PickPrimitive {
                 max[axis] = max[axis].max(value);
             }
         }
+        let triangle_bounds: Vec<_> = indices
+            .chunks_exact(3)
+            .map(|triangle| {
+                let mut min = [f64::INFINITY; 3];
+                let mut max = [f64::NEG_INFINITY; 3];
+                for index in triangle {
+                    let position = positions[*index as usize].map(f64::from);
+                    for axis in 0..3 {
+                        min[axis] = min[axis].min(position[axis]);
+                        max[axis] = max[axis].max(position[axis]);
+                    }
+                }
+                [min, max]
+            })
+            .collect();
+        let mut triangle_order: Vec<_> = (0..triangle_bounds.len()).collect();
+        let mut triangle_nodes = Vec::new();
+        let triangle_len = triangle_order.len();
+        build_generic_bvh(
+            &triangle_bounds,
+            &mut triangle_order,
+            &mut triangle_nodes,
+            0,
+            triangle_len,
+        );
         Ok(Self {
             positions,
             indices,
             normals,
             texcoords,
             bounds: Bounds { min, max },
+            triangle_bvh: TriangleBvh {
+                bounds: triangle_bounds,
+                order: triangle_order,
+                nodes: triangle_nodes,
+            },
         })
     }
 }
@@ -159,11 +197,13 @@ struct ScenePickEntry {
 
 struct ScenePickIndex {
     signature: Vec<ScenePickKey>,
+    topology: Vec<(DrawIdentity, PrimitiveKey)>,
     entries: Vec<ScenePickEntry>,
     order: Vec<usize>,
     nodes: Vec<PickBvhNode>,
 }
 
+#[derive(Clone, Debug)]
 struct PickBvhNode {
     bounds: [[f64; 3]; 2],
     children: Option<(usize, usize)>,
@@ -238,7 +278,22 @@ impl PickService {
             if !finite3(local_origin) || !finite3(local_direction) {
                 return Err(PickError::InvalidGeometry);
             }
-            for (triangle_index, triangle) in primitive.indices.chunks_exact(3).enumerate() {
+            let mut triangles = Vec::new();
+            if !primitive.triangle_bvh.nodes.is_empty() {
+                collect_generic_bvh_candidates(
+                    0,
+                    &primitive.triangle_bvh.bounds,
+                    &primitive.triangle_bvh.order,
+                    &primitive.triangle_bvh.nodes,
+                    PickRay {
+                        origin: local_origin,
+                        direction: local_direction,
+                    },
+                    &mut triangles,
+                );
+            }
+            for triangle_index in triangles {
+                let triangle = &primitive.indices[triangle_index * 3..triangle_index * 3 + 3];
                 let a = primitive.positions[triangle[0] as usize].map(f64::from);
                 let b = primitive.positions[triangle[1] as usize].map(f64::from);
                 let c = primitive.positions[triangle[2] as usize].map(f64::from);
@@ -313,12 +368,31 @@ impl PickService {
                 world: draw.world.columns().map(|column| column.map(f64::to_bits)),
             })
             .collect();
+        let topology: Vec<_> = projection
+            .draws
+            .iter()
+            .map(|draw| (draw.id.clone(), draw.geometry.clone()))
+            .collect();
         if self
             .scene_index
             .as_ref()
             .is_some_and(|index| index.signature == signature)
         {
             return Ok(());
+        }
+        if let Some(index) = &mut self.scene_index {
+            if index.topology == topology {
+                for entry in &mut index.entries {
+                    let draw = &projection.draws[entry.draw_index];
+                    entry.bounds = world_bounds(draw.world, entry.primitive.bounds)
+                        .ok_or(PickError::InvalidGeometry)?;
+                }
+                if !index.nodes.is_empty() {
+                    refit_bvh(0, index);
+                }
+                index.signature = signature;
+                return Ok(());
+            }
         }
         let mut entries = Vec::with_capacity(projection.draws.len());
         for (draw_index, draw) in projection.draws.iter().enumerate() {
@@ -346,6 +420,7 @@ impl PickService {
         }
         self.scene_index = Some(ScenePickIndex {
             signature,
+            topology,
             entries,
             order,
             nodes,
@@ -485,6 +560,56 @@ fn build_bvh(
     node_index
 }
 
+fn build_generic_bvh(
+    bounds: &[[[f64; 3]; 2]],
+    order: &mut [usize],
+    nodes: &mut Vec<PickBvhNode>,
+    start: usize,
+    end: usize,
+) -> usize {
+    let node_bounds = order[start..end]
+        .iter()
+        .map(|index| bounds[*index])
+        .reduce(union_bounds)
+        .expect("non-empty BVH range");
+    let node_index = nodes.len();
+    nodes.push(PickBvhNode {
+        bounds: node_bounds,
+        children: None,
+        start,
+        count: end - start,
+    });
+    if end - start > 8 {
+        let mut centroid_min = [f64::INFINITY; 3];
+        let mut centroid_max = [f64::NEG_INFINITY; 3];
+        for index in &order[start..end] {
+            let value = centroid(bounds[*index]);
+            for axis in 0..3 {
+                centroid_min[axis] = centroid_min[axis].min(value[axis]);
+                centroid_max[axis] = centroid_max[axis].max(value[axis]);
+            }
+        }
+        let axis = (0..3)
+            .max_by(|left, right| {
+                (centroid_max[*left] - centroid_min[*left])
+                    .total_cmp(&(centroid_max[*right] - centroid_min[*right]))
+            })
+            .unwrap();
+        order[start..end].sort_by(|left, right| {
+            centroid(bounds[*left])[axis]
+                .total_cmp(&centroid(bounds[*right])[axis])
+                .then_with(|| left.cmp(right))
+        });
+        let middle = start + (end - start) / 2;
+        let left = build_generic_bvh(bounds, order, nodes, start, middle);
+        let right = build_generic_bvh(bounds, order, nodes, middle, end);
+        nodes[node_index].children = Some((left, right));
+        nodes[node_index].start = 0;
+        nodes[node_index].count = 0;
+    }
+    node_index
+}
+
 fn collect_bvh_candidates(
     node_index: usize,
     index: &ScenePickIndex,
@@ -501,6 +626,47 @@ fn collect_bvh_candidates(
     } else {
         candidates.extend(&index.order[node.start..node.start + node.count]);
     }
+}
+
+fn collect_generic_bvh_candidates(
+    node_index: usize,
+    bounds: &[[[f64; 3]; 2]],
+    order: &[usize],
+    nodes: &[PickBvhNode],
+    ray: PickRay,
+    candidates: &mut Vec<usize>,
+) {
+    let node = &nodes[node_index];
+    if !aabb_hit(node.bounds, ray) {
+        return;
+    }
+    if let Some((left, right)) = node.children {
+        collect_generic_bvh_candidates(left, bounds, order, nodes, ray, candidates);
+        collect_generic_bvh_candidates(right, bounds, order, nodes, ray, candidates);
+    } else {
+        candidates.extend(
+            order[node.start..node.start + node.count]
+                .iter()
+                .copied()
+                .filter(|index| aabb_hit(bounds[*index], ray)),
+        );
+    }
+}
+
+fn refit_bvh(node_index: usize, index: &mut ScenePickIndex) -> [[f64; 3]; 2] {
+    let children = index.nodes[node_index].children;
+    let bounds = if let Some((left, right)) = children {
+        union_bounds(refit_bvh(left, index), refit_bvh(right, index))
+    } else {
+        index.order[index.nodes[node_index].start
+            ..index.nodes[node_index].start + index.nodes[node_index].count]
+            .iter()
+            .map(|entry| index.entries[*entry].bounds)
+            .reduce(union_bounds)
+            .unwrap_or([[0.; 3]; 2])
+    };
+    index.nodes[node_index].bounds = bounds;
+    bounds
 }
 
 fn centroid(bounds: [[f64; 3]; 2]) -> [f64; 3] {
@@ -830,5 +996,20 @@ mod tests {
         assert_eq!(result.hits.len(), 1);
         assert_eq!(result.nearest().unwrap().draw.node, local("node-8"));
         assert!(picker.scene_index.as_ref().unwrap().nodes.len() > 1);
+    }
+
+    #[test]
+    fn primitive_bvh_splits_large_triangle_sets() {
+        let mut positions = Vec::new();
+        let mut indices = Vec::new();
+        for index in 0..16 {
+            let x = index as f32 * 2.;
+            let base = positions.len() as u32;
+            positions.extend([[-0.2 + x, -0.2, 0.], [0.2 + x, -0.2, 0.], [x, 0.2, 0.]]);
+            indices.extend([base, base + 1, base + 2]);
+        }
+        let primitive =
+            PickPrimitive::new(Arc::from(positions), Arc::from(indices), None, None).unwrap();
+        assert!(primitive.triangle_bvh.nodes.len() > 1);
     }
 }

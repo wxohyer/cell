@@ -74,7 +74,6 @@ impl CellEditor {
     pub(super) fn apply_blueprint_action(&mut self, action: BlueprintEditAction) {
         if self.blueprint_run.is_running() {
             self.blueprint_run.stop();
-            self.clear_blueprint_messages();
         }
         let outcome = self.project_controller.apply_blueprint_edit(action.clone());
         self.blueprint_views.move_submission_result(
@@ -101,22 +100,6 @@ impl CellEditor {
             .invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
     }
 
-    fn clear_blueprint_messages(&mut self) {
-        if let Some(id) = self.declarative.output().id("blueprint-messages") {
-            self.declarative
-                .runtime_mut()
-                .scene_mut()
-                .with_widget_mut(id, |widget| {
-                    widget
-                        .as_any_mut()
-                        .downcast_mut::<crate::blueprint_messages::BlueprintMessages>()
-                        .unwrap()
-                        .message
-                        .destroy(None);
-                });
-        }
-    }
-
     fn blueprint_target(&self) -> Option<BlueprintRunTarget> {
         let snapshot = self.project_controller.blueprint_snapshot()?;
         Some(BlueprintRunTarget {
@@ -128,12 +111,8 @@ impl CellEditor {
     }
 
     pub(super) fn sync_blueprint_runtime(&mut self, delta: f64) {
-        if self
-            .blueprint_run
-            .synchronize_target(self.blueprint_target())
-        {
-            self.clear_blueprint_messages();
-        }
+        self.blueprint_run
+            .synchronize_target(self.blueprint_target());
         let bounds = self
             .editor_area_visible()
             .then(|| self.blueprint_views.canvas_geometry())
@@ -199,7 +178,6 @@ impl CellEditor {
             "blueprint-undo" | "blueprint-redo" => {
                 if self.blueprint_run.is_running() {
                     self.blueprint_run.stop();
-                    self.clear_blueprint_messages();
                 }
                 self.execute_command_id(if command == "blueprint-undo" {
                     "edit.undo"
@@ -217,7 +195,6 @@ impl CellEditor {
             }
             "blueprint-stop" => {
                 self.blueprint_run.stop();
-                self.clear_blueprint_messages();
             }
             "blueprint-run" => {
                 if !self.project_controller.has_pending_operation() {

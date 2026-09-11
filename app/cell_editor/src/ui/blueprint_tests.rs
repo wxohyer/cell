@@ -429,7 +429,7 @@ fn real_run_stop_and_author_or_document_change_cancel_delayed_output() {
     open(&mut editor, other);
     assert!(
         message_texts(&editor).is_empty(),
-        "completed output must not leak across documents"
+        "message widget is destroyed by its EUI overlay lifecycle"
     );
 }
 

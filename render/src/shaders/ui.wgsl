@@ -129,12 +129,12 @@ fn fs_main(input: VSOut) -> @location(0) vec4<f32> {
     }
 
     if (input.mode < -3.5) {
-        let target = input.data.xy;
+        let target_center = input.data.xy;
         let source_radius = max(input.data.z, 0.0);
         let target_radius = max(input.data.w, 0.0);
         let softness = max(-input.mode - 4.0, 0.1);
         let source_distance = length(input.uv) - source_radius;
-        let target_distance = length(input.uv - target) - target_radius;
+        let target_distance = length(input.uv - target_center) - target_radius;
         let blend = clamp(0.5 + 0.5 * (target_distance - source_distance) / softness, 0.0, 1.0);
         let distance = mix(target_distance, source_distance, blend)
             - softness * blend * (1.0 - blend);

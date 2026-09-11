@@ -1,19 +1,18 @@
 # Editor 边界收敛记录
 
-> 日期：2026-09-10；源码审计基线：80e93b5。
-> 状态：规则已采纳；以下存量迁移与新增门禁尚未实施，未承诺排期。
-> 本次仅更新文档与开发约定，不把既有功能验证等同于新架构契约验收。
+> 日期：2026-09-11；源码审计基线：ad2fd7f。
+> 状态：Cell Editor 的第一轮输入语义迁移已完成；Project Command、领域 Draft 和新增门禁仍按后续里程碑推进。
 > 权威规则见 [Editor 输入、命令与作品权威契约](../architecture/editor-interaction-command-contract.md)。
 
 ## 已有基础与待对齐事实
 
 | 范围 | 当前证据 | 结论 |
 | --- | --- | --- |
-| 原始平台输入 | [EuiApplication / Host](../../eui_winit/src/lib.rs)、[InputManager](../../input/src/manager.rs) | 原始 WindowEvent 已由 Host/Input 隔离；不等于所有上层都只接收意图 |
+| 原始平台输入 | [EuiApplication / Host](../../eui_winit/src/lib.rs)、[InputManager](../../input/src/manager.rs) | 原始 WindowEvent 由 Host/Input 隔离；Cell Editor 在首帧前加载并校验独立 RON 配置 |
 | Cell Editor 配置源 | [`cell_editor.input.ron`](../../app/cell_editor/input/cell_editor.input.ron)、[Host 配置加载](../../eui_winit/src/lib.rs) | Cell Editor 的绑定已从 Rust 内嵌字符串移到独立 RON，并在首帧前由 InputManager 校验；其它应用仍可使用默认 `input_config()` 兼容路径 |
-| Editor 事件适配 | [editor_input.rs](../../app/cell_editor/src/editor_input.rs)、UI/Blueprint/Hierarchy 视图 | UI/Blueprint/Hierarchy/Palette/Scene 工具的归一化事件转换已集中到窄适配器；预览运行时转发、Scene 生命周期聚合和视口 Gesture 仍需继续收敛 |
-| Scene 视口 | [ImageViewportAction / Gesture](../../eui_components/src/image_viewport.rs) 带主/次拖动、Wheel、PointerButton；[文档宿主](../../app/cell_editor/src/editor_documents.rs)与[交互状态](../../app/cell_editor/src/scene_interaction.rs)解释它们 | 设备映射仍进入 app 上层，需分离窄输入适配和编辑器意图接口 |
-| Scene 属性输入 | [SceneUi](../../app/cell_editor/src/scene_ui.rs) 的 begin_input 读取 pointer_down / pressed / released | 应由有序、设备无关的编辑生命周期驱动 Draft，不能以聚合指针状态作为最终用例协议 |
+| Editor 事件适配 | [editor_input.rs](../../app/cell_editor/src/editor_input.rs)、UI/Blueprint/Hierarchy 视图 | UI/Blueprint/Hierarchy/Palette/Scene 工具统一经过窄适配器；预览转发保留通用事件路由，未再解释设备按钮或平台键名 |
+| Scene 视口 | [ImageViewportAction / Gesture](../../eui_components/src/image_viewport.rs) 与 [ViewportIntent](../../eui_components/src/image_viewport.rs) | 文档宿主消费 Orbit/Pan/Zoom/Activate 等语义意图，设备按钮映射留在适配层 |
+| Scene 属性输入 | [SceneUi](../../app/cell_editor/src/scene_ui.rs) 的 begin_input 接收 [SceneFrameInput](../../app/cell_editor/src/editor_input.rs) | 场景生命周期由有序语义帧驱动；连续 Draft/确认事务仍由 SceneInteraction 与 Project Command 负责 |
 | 项目命令和领域 | [ProjectCommand](../../project/src/command.rs)、[Session Port](../../project/src/session_port.rs)、[Domain Adapter](../../project/src/domain.rs) | 已有正式 prepare/apply/execute 路径；前端能力对等仍需逐操作验收，不能仅靠类型存在证明 |
 | 连续 Scene 变换 | [SceneInteraction](../../app/cell_editor/src/scene_interaction.rs)与[Controller](../../app/cell_editor/src/project_controller.rs) | 已有临时预览、最终完整 TRS prepared 提交和 Applied 结果消费基础，输入语义仍待收敛 |
 | 项目生命周期 | [ProjectStoreProvider](../../project/src/store.rs) 已提供类型化创建/删除等请求 | 仍需核对并纳入统一 Command 接入合同，不能把 Provider 方法天然视为已满足前端能力对等 |
@@ -28,7 +27,7 @@
 
 | 编号 | 状态与责任范围 | 交付边界 | 退出验收 |
 | --- | --- | --- | --- |
-| EBC-1 | 待实施；Input / EUI / app 输入适配 | 定义设备无关导航与编辑生命周期，先收敛 Scene 视口和 Inspector；复查 Blueprint/UI/Browser 的同类路径 | 上层不解释键鼠；同帧顺序、消费、取消、键盘/指针等价；现有功能回归不退化 |
+| EBC-1 | 已实施第一轮；Input / EUI / app 输入适配 | 独立 Cell Editor RON 配置、SceneFrameInput、ViewportIntent，以及 Blueprint/UI/Browser/Hierarchy 的事件适配 | 受影响回归通过；剩余 `UiEventKind` 判断仅用于通用路由或测试夹具，需在新增路径审查时保持边界 |
 | EBC-2 | 待实施；Project / 各领域 Adapter / 前端接入 | 建立作品及项目创建/删除等生命周期操作到统一 Command 的映射，保留快照基线并验证无窗口调用；收敛 GUI 独占入口 | 同基线/权限下 GUI 与直接 Command 的状态、Diff、错误、Undo/Redo 和保存重开一致 |
 | EBC-3 | 待实施；领域交互与 Project | 逐编辑器明确 Draft 完成边界；检查版本/权限失效、迟到结果与跨资源事务 | Update 不写权威，确认一次事务，取消零提交，不吞 Applied、不覆盖其他文档 |
 | EBC-4 | 待实施；架构门禁与平台适配 | 在依赖检查之外增加输入/写入边界扫描和精确适配器登记，配合契约测试；检查偏好与缓存是否隐藏作者状态 | 新增旁路可被识别；不以全 app 白名单忽略诊断；Native/Web 语义一致与故障恢复有证据 |

@@ -2087,7 +2087,8 @@ impl EuiApplication for CellEditor {
                 .cancel(self.declarative.runtime_mut().scene_mut());
         }
         self.sync_blueprint_runtime(f64::from(input.delta_seconds()));
-        self.scene_ui.begin_input(input);
+        self.scene_ui
+            .begin_input(crate::editor_input::scene_frame_input(input));
         if let Some(status) = self.pending_preview_status.take() {
             self.apply_project_outcome(crate::scene_ui::status(status));
         }

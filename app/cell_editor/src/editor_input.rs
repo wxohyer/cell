@@ -5,6 +5,7 @@
 //! bindings produce the higher-level actions consumed by the application.
 
 use eui::{PointerButton, PointerEventKind, UiEvent, UiEventKind, UiKey, UiModifiers};
+use input::{UiInputEventKind, UiPointerButton};
 use math::Vec2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +46,39 @@ pub enum KeyIntent {
     NavigateDown,
     NavigateHome,
     NavigateEnd,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SceneFrameInput {
+    pub primary_pressed: bool,
+    pub primary_released: bool,
+    pub primary_down: bool,
+    pub cancel_requested: bool,
+    pub window_focused: Option<bool>,
+}
+
+pub fn scene_frame_input(input: &input::UiInputFrame) -> SceneFrameInput {
+    let mut frame = SceneFrameInput {
+        primary_down: input.pointer_down(),
+        cancel_requested: input.cancel_requested(),
+        window_focused: input.window_focused(),
+        ..Default::default()
+    };
+    for event in input.events() {
+        if let UiInputEventKind::PointerButton {
+            button: UiPointerButton::Primary,
+            pressed,
+        } = event.kind
+        {
+            if pressed {
+                frame.primary_pressed = true;
+            } else {
+                frame.primary_released = true;
+            }
+            frame.primary_down = event.pointer_down;
+        }
+    }
+    frame
 }
 
 #[allow(dead_code)]

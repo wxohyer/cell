@@ -775,7 +775,7 @@ impl SceneUi {
         Some(controller.scene_set_material_binding(target, value))
     }
 
-    pub fn begin_input(&mut self, input: &eui::UiInputFrame) {
+    pub fn begin_input(&mut self, input: crate::editor_input::SceneFrameInput) {
         // Capture what the user actually saw before asynchronous completion or another action
         // in this frame can change selection. A blur action must not acquire a new owner.
         self.frame_transform = self.presented_transform;
@@ -783,15 +783,15 @@ impl SceneUi {
         // Reject the whole release frame of an invalidated pointer gesture, including any
         // queued action in it. Once that gesture has ended, fresh keyboard input is independent
         // and must not require another pointer press to become editable.
-        if !self.pointer_down && !input.pointer_down() && !input.pointer_released() {
+        if !self.pointer_down && !input.primary_down && !input.primary_released {
             self.material_gesture_blocked = false;
         }
-        self.pointer_down = input.pointer_down();
-        if input.pointer_pressed() {
+        self.pointer_down = input.primary_down;
+        if input.primary_pressed {
             self.transform_gesture_blocked = false;
             self.material_gesture_blocked = false;
         }
-        self.cancelled = input.cancel_requested() || input.window_focused() == Some(false);
+        self.cancelled = input.cancel_requested || input.window_focused == Some(false);
         if self.cancelled {
             self.transform_draft = None;
             self.transform_gesture_blocked = self.pointer_down;

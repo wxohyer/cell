@@ -143,11 +143,11 @@ impl BlueprintPaint {
             );
             if is_compatible && fusion > 0.0 {
                 renderer.draw_sdf_fusion(
-                    source,
+                    pointer,
                     endpoint,
-                    source_radius,
+                    (5.5 * scale * pulse).max(3.0),
                     target_radius,
-                    (3.0 + fusion * 16.0) * scale,
+                    (4.0 + fusion * 14.0) * scale,
                     valid_color.with_alpha((95.0 + fusion * 125.0) as u8),
                 );
             }

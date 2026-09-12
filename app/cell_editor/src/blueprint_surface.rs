@@ -4736,6 +4736,65 @@ mod tests {
     }
 
     #[test]
+    fn continuous_zoom_then_inline_edit_stays_bounded_and_commits() {
+        let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+        let point = Vec2::new(420., 260.);
+        for _ in 0..240 {
+            assert!(views.navigate_canvas(&mut scene, point, Vec2::ZERO, 1.02, false));
+            scene.update(Vec2::new(800., 600.), Default::default());
+        }
+        let geometry = views.canvas_geometry().unwrap();
+        let anchor = BlueprintPaint::value_rect(
+            graph.node(first).unwrap(),
+            graph.node(first).unwrap().position,
+            geometry.origin,
+            geometry.scale,
+        )
+        .unwrap();
+        let context = views.state.borrow().context.unwrap();
+        let field_id = scene
+            .with_widget_mut(geometry.widget, |widget| {
+                let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+                let id = view.activate_field(
+                    FieldLease {
+                        context,
+                        node: first,
+                        field: Field::Value,
+                    },
+                    "1".into(),
+                    Some(anchor),
+                );
+                assert_eq!(view.field_input.bounds().size(), Vec2::new(184., 32.));
+                id
+            })
+            .unwrap();
+        scene.request_focus(field_id);
+        scene.update(Vec2::new(800., 600.), Default::default());
+        scene.with_widget_mut(field_id, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<eui::TextInput>()
+                .unwrap()
+                .set_text("4.25");
+        });
+        scene.request_focus(geometry.widget);
+        scene.update(Vec2::new(800., 600.), Default::default());
+        let (_, atlas_height) = scene.font_atlas().borrow().texture_dimensions();
+        assert!(atlas_height <= 8192, "glyph atlas grew to {atlas_height}px");
+        assert!(matches!(
+            views.take_edit_actions().as_slice(),
+            [BlueprintEditAction {
+                kind: BlueprintEditKind::SetProperty {
+                    node,
+                    name,
+                    value: cell_semantics::SemanticValue::Number(value),
+                },
+                ..
+            }] if *node == first && name == "blueprint.value" && *value == 4.25
+        ));
+    }
+
+    #[test]
     fn finite_choice_fields_use_select_options_instead_of_free_text() {
         let mut graph = BlueprintEditor::new();
         let print = graph.add_node(editor::NodeTemplate::PrintString, Vec2::new(40., 40.));

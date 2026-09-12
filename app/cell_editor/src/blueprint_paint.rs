@@ -336,7 +336,6 @@ impl BlueprintPaint {
             None,
         );
 
-        let title_size = 14.5 * scale;
         let icon_slot = if node.template == NodeTemplate::BeginPlay {
             let min = rect.min + Vec2::new(11.0, 10.0) * scale;
             renderer.draw_icon(
@@ -352,7 +351,8 @@ impl BlueprintPaint {
         } else {
             0.0
         };
-        renderer.draw_text(
+        draw_zoomed_text(
+            renderer,
             Vec2::new(
                 rect.min.x + 13.0 * scale + icon_slot,
                 rect.min.y + 9.0 * scale,
@@ -363,7 +363,8 @@ impl BlueprintPaint {
             } else {
                 Color32::from_rgb(156, 160, 168)
             },
-            title_size,
+            14.5,
+            scale,
             Some((rect.width() - 26.0 * scale - icon_slot).max(0.0)),
         );
 
@@ -374,11 +375,13 @@ impl BlueprintPaint {
                 Some(Color32::from_rgb(17, 19, 24)),
                 Some(StrokeStyle::new(Color32::from_rgb(53, 58, 67), scale)),
             );
-            renderer.draw_text(
+            draw_zoomed_text(
+                renderer,
                 Vec2::new(pill.min.x + 8.0 * scale, pill.min.y + 4.0 * scale),
                 &node.property.display_value(),
                 Color32::from_rgb(190, 198, 210),
-                12.0 * scale,
+                12.0,
+                scale,
                 Some(pill.width() - 16.0 * scale),
             );
         }
@@ -415,21 +418,25 @@ impl BlueprintPaint {
             let label_y = center.y - font_size * 0.52;
             match pin.direction {
                 PinDirection::Input => {
-                    renderer.draw_text(
+                    draw_zoomed_text(
+                        renderer,
                         Vec2::new(center.x + 10.0 * scale, label_y),
                         pin.label,
                         Color32::from_rgb(184, 191, 202),
-                        font_size,
+                        12.0,
+                        scale,
                         Some(rect.width() * 0.72),
                     );
                 }
                 PinDirection::Output => {
                     let approximate_width = pin.label.chars().count() as f32 * font_size * 0.78;
-                    renderer.draw_text(
+                    draw_zoomed_text(
+                        renderer,
                         Vec2::new(center.x - 10.0 * scale - approximate_width, label_y),
                         pin.label,
                         Color32::from_rgb(184, 191, 202),
-                        font_size,
+                        12.0,
+                        scale,
                         Some(rect.width() * 0.44),
                     );
                 }
@@ -437,15 +444,53 @@ impl BlueprintPaint {
         }
 
         if !node.enabled {
-            renderer.draw_text(
+            draw_zoomed_text(
+                renderer,
                 Vec2::new(rect.max.x - 58.0 * scale, rect.min.y + 10.0 * scale),
                 "禁用",
                 Color32::from_rgb(172, 176, 184),
-                11.0 * scale,
+                11.0,
+                scale,
                 Some(48.0 * scale),
             );
         }
     }
+}
+
+/// Rasterize canvas text at a small set of power-of-two LODs, then transform
+/// its geometry to the exact canvas scale. Continuous pinch values otherwise
+/// create a new glyph size for every frame and make the shared atlas grow
+/// without bound; editing an inline value forces dynamic repaints and exposes
+/// that growth as a process-ending memory spike.
+fn draw_zoomed_text(
+    renderer: &mut Renderer<'_>,
+    origin: Vec2,
+    text: &str,
+    color: Color32,
+    base_font_size: f32,
+    canvas_scale: f32,
+    max_width: Option<f32>,
+) {
+    if text.is_empty()
+        || !origin.x.is_finite()
+        || !origin.y.is_finite()
+        || !base_font_size.is_finite()
+        || base_font_size <= 0.0
+        || !canvas_scale.is_finite()
+        || canvas_scale <= 0.0
+    {
+        return;
+    }
+    let raster_scale = canvas_scale.log2().round().exp2().clamp(0.125, 8.0);
+    let desired_font_size = base_font_size * canvas_scale;
+    renderer.draw_text_with_raster_lod(
+        origin,
+        text,
+        color,
+        desired_font_size,
+        max_width,
+        base_font_size * raster_scale,
+    );
 }
 
 fn sample_wire_curve(start: Vec2, c1: Vec2, c2: Vec2, end: Vec2) -> Vec<Vec2> {

@@ -73,6 +73,24 @@ fn two_hundred_nodes_pan_reuses_mesh_without_text_layout_or_author_changes() {
 }
 
 #[test]
+fn continuous_zoom_keeps_blueprint_glyph_atlas_bounded() {
+    let document = graph(100);
+    let mut font = FontAtlas::default();
+    let mut cache = PanCache::default();
+    for step in 0..=240 {
+        let t = step as f32 / 240.;
+        let scale = 0.1 * (8.0_f32 / 0.1).powf(t);
+        let mut renderer = Renderer::new(&mut font, None);
+        assert!(cache.prepare_selection(&mut renderer, &document, 3, &[], scale));
+    }
+    let (_, height) = font.texture_dimensions();
+    assert!(
+        height <= 8192,
+        "continuous Blueprint zoom grew the shared glyph atlas to {height}px"
+    );
+}
+
+#[test]
 fn pan_cache_invalidates_selection_scale_snapshot_epoch_and_font_reset() {
     let document = graph(1);
     let selected = Some(document.nodes[0].id);

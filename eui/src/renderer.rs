@@ -858,6 +858,58 @@ impl<'a> Renderer<'a> {
         layout
     }
 
+    /// Draw text at `font_size` while rasterizing glyphs at a reusable LOD.
+    ///
+    /// Geometry, wrapping and clipping remain in final logical coordinates;
+    /// only the atlas sampling size is quantized by the caller. This is useful
+    /// for continuously zoomed canvases, where rasterizing every intermediate
+    /// floating-point size would otherwise grow the shared glyph atlas without
+    /// bound.
+    pub fn draw_text_with_raster_lod(
+        &mut self,
+        origin: Vec2,
+        text: &str,
+        color: Color32,
+        font_size: f32,
+        max_width: Option<f32>,
+        raster_font_size: f32,
+    ) {
+        if text.is_empty()
+            || !finite_paint_point(origin)
+            || !font_size.is_finite()
+            || font_size <= 0.0
+            || !raster_font_size.is_finite()
+            || raster_font_size <= 0.0
+            || max_width.is_some_and(|width| !width.is_finite() || width < 0.0)
+        {
+            return;
+        }
+        let geometry_scale = font_size / raster_font_size;
+        let layout = self.layout_text_with_font(
+            text,
+            raster_font_size,
+            Vec2::ZERO,
+            max_width.map(|width| width / geometry_scale),
+            FontId::default(),
+        );
+        let uvs = self
+            .font
+            .layout_pixel_uvs(&layout)
+            .expect("layout created by this renderer");
+        let (clip_min, clip_max) = clip_bounds(self.current_clip());
+        for (glyph, (uv_min, uv_max)) in layout.glyphs.iter().zip(uvs) {
+            self.builder.add_glyph(GlyphQuad {
+                min: origin + glyph.rect.min * geometry_scale,
+                max: origin + glyph.rect.max * geometry_scale,
+                uv_min,
+                uv_max,
+                color,
+                clip_min,
+                clip_max,
+            });
+        }
+    }
+
     pub fn draw_text_with_request(
         &mut self,
         origin: Vec2,
@@ -1452,6 +1504,35 @@ mod tests {
         let layout = r.draw_text(origin, "", math::Color32::white(), 12.0, None);
         assert_eq!(layout.bounds.min, origin);
         assert_eq!(layout.bounds.max, origin);
+    }
+
+    #[test]
+    fn text_raster_lod_preserves_exact_geometry_scale_and_clip() {
+        let mut source_font = FontAtlas::default();
+        let mut source = Renderer::new(&mut source_font, None);
+        source.draw_text(Vec2::ZERO, "Zoom", Color32::white(), 12.0, Some(100.0));
+        let source = source.into_mesh();
+
+        let origin = Vec2::new(31.0, 47.0);
+        let clip = Rect::from_min_max(Vec2::new(20.0, 30.0), Vec2::new(260.0, 180.0));
+        let mut font = FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        renderer.push_clip(clip);
+        renderer.draw_text_with_raster_lod(
+            origin,
+            "Zoom",
+            Color32::white(),
+            24.0,
+            Some(200.0),
+            12.0,
+        );
+        let output = renderer.into_mesh();
+        assert_eq!(output.glyphs.len(), source.glyphs.len());
+        for (actual, expected) in output.glyphs.iter().zip(source.glyphs.iter()) {
+            assert_eq!(actual.min, origin + expected.min * 2.0);
+            assert_eq!(actual.max, origin + expected.max * 2.0);
+            assert_eq!((actual.clip_min, actual.clip_max), (clip.min, clip.max));
+        }
     }
 
     #[test]

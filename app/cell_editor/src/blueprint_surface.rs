@@ -45,6 +45,7 @@ struct State {
     disconnect_cursor: Option<Vec2>,
     pending_move: Option<PendingMove>,
     field_select: Option<(WidgetId, FieldLease)>,
+    field_checkbox: Option<(WidgetId, FieldLease)>,
 }
 /// Frozen presentation only. The gesture/capture and author graph are independent.
 #[derive(Clone, Copy)]
@@ -824,19 +825,27 @@ impl BlueprintViews {
     /// Selection widgets express a device-independent choice; translate it through
     /// the same revision-bound edit intent used by text fields.
     pub fn handle_action(&self, action: &UiAction) -> bool {
-        if action.kind != UiActionKind::SelectionChanged {
-            return false;
-        }
-        let UiActionValue::Selection {
-            key: Some(UiSelectionKey::Text(value)),
-            ..
-        } = &action.value
-        else {
-            return false;
-        };
         let mut s = self.state.borrow_mut();
-        let Some((source, lease)) = s.field_select else {
-            return false;
+        let (source, lease, value) = match (&action.kind, &action.value) {
+            (
+                UiActionKind::SelectionChanged,
+                UiActionValue::Selection {
+                    key: Some(UiSelectionKey::Text(value)),
+                    ..
+                },
+            ) => {
+                let Some((source, lease)) = s.field_select else {
+                    return false;
+                };
+                (source, lease, value.clone())
+            }
+            (UiActionKind::ValueChanged, UiActionValue::Bool(value)) => {
+                let Some((source, lease)) = s.field_checkbox else {
+                    return false;
+                };
+                (source, lease, value.to_string())
+            }
+            _ => return false,
         };
         if source != action.source || s.context != Some(lease.context) || s.read_only || s.busy {
             return false;
@@ -846,16 +855,24 @@ impl BlueprintViews {
             .as_ref()
             .and_then(|document| document.node(lease.node))
         else {
-            s.field_select = None;
+            if action.kind == UiActionKind::SelectionChanged {
+                s.field_select = None;
+            } else {
+                s.field_checkbox = None;
+            }
             return true;
         };
-        match parse_field(node, lease.field, value) {
+        match parse_field(node, lease.field, &value) {
             Ok(kind) => {
                 s.edits.push(BlueprintEditAction {
                     context: lease.context,
                     kind,
                 });
-                s.field_select = None;
+                if action.kind == UiActionKind::SelectionChanged {
+                    s.field_select = None;
+                } else {
+                    s.field_checkbox = None;
+                }
             }
             Err(_) => return false,
         }
@@ -1023,6 +1040,7 @@ enum FieldEditorKind {
     Decimal,
     NumericList,
     Choice,
+    Boolean,
 }
 #[derive(Clone, Copy)]
 struct FieldLease {
@@ -1034,13 +1052,12 @@ struct FieldLease {
 fn field_editor_kind(node: &BlueprintNode, field: Field) -> FieldEditorKind {
     use editor::NodeProperty as P;
     match field {
-        Field::Enabled | Field::PrintScreen | Field::PrintLog | Field::PrintColor => {
-            FieldEditorKind::Choice
-        }
+        Field::Enabled | Field::PrintScreen | Field::PrintLog => FieldEditorKind::Boolean,
+        Field::PrintColor => FieldEditorKind::Choice,
         Field::Arguments => FieldEditorKind::Integer,
         Field::X | Field::Y | Field::PrintDuration => FieldEditorKind::Decimal,
         Field::Value => match node.property {
-            P::Boolean(_) => FieldEditorKind::Choice,
+            P::Boolean(_) => FieldEditorKind::Boolean,
             P::Integer(_) => FieldEditorKind::Integer,
             P::Float(_) | P::Duration(_) => FieldEditorKind::Decimal,
             P::Vector(_) | P::Color(_) => FieldEditorKind::NumericList,
@@ -1051,18 +1068,14 @@ fn field_editor_kind(node: &BlueprintNode, field: Field) -> FieldEditorKind {
 }
 
 fn field_choice_options(field: Field) -> Vec<eui::SelectOption> {
-    if field == Field::PrintColor {
-        vec![
+    match field {
+        Field::PrintColor => vec![
             eui::SelectOption::new("cyan", "青色"),
             eui::SelectOption::new("yellow", "黄色"),
             eui::SelectOption::new("red", "红色"),
             eui::SelectOption::new("white", "白色"),
-        ]
-    } else {
-        vec![
-            eui::SelectOption::new("true", "真"),
-            eui::SelectOption::new("false", "假"),
-        ]
+        ],
+        _ => Vec::new(),
     }
 }
 
@@ -1073,12 +1086,15 @@ fn field_editor_label(kind: FieldEditorKind) -> &'static str {
         FieldEditorKind::Decimal => "浮点数",
         FieldEditorKind::NumericList => "数值列表",
         FieldEditorKind::Choice => "选择",
+        FieldEditorKind::Boolean => "布尔值",
     }
 }
 
 fn sanitize_field_text(kind: FieldEditorKind, source: &str) -> String {
     match kind {
-        FieldEditorKind::Text | FieldEditorKind::Choice => source.to_owned(),
+        FieldEditorKind::Text | FieldEditorKind::Choice | FieldEditorKind::Boolean => {
+            source.to_owned()
+        }
         FieldEditorKind::Integer => source
             .chars()
             .enumerate()
@@ -1296,6 +1312,7 @@ struct View {
     release_pointer_pending: bool,
     field_input: eui::TextInput,
     field_select: eui::Select,
+    field_checkbox: eui::Checkbox,
     field: Option<FieldLease>,
     field_inline: Option<Rect>,
     field_selection: Vec<NodeId>,
@@ -1318,11 +1335,10 @@ impl View {
         field_input.style_mut().font_size = 13.;
         field_input.style_mut().padding = Vec2::new(4., 2.);
         field_input.style_mut().min_size = Vec2::new(20., 24.);
-        let mut field_select = eui::Select::from_options(vec![
-            eui::SelectOption::new("true", "真"),
-            eui::SelectOption::new("false", "假"),
-        ]);
+        let mut field_select = eui::Select::from_options(Vec::new());
         field_select.set_enabled(false);
+        let mut field_checkbox = eui::Checkbox::new("");
+        field_checkbox.set_enabled(false);
         let id = WidgetId::new_v4();
         state.borrow_mut().view_ids.push(id);
         Self {
@@ -1345,6 +1361,7 @@ impl View {
             release_pointer_pending: false,
             field_input,
             field_select,
+            field_checkbox,
             field: None,
             field_inline: None,
             field_selection: Vec::new(),
@@ -1440,6 +1457,14 @@ impl View {
         {
             self.state.borrow_mut().field_select = None;
         }
+        if self
+            .state
+            .borrow()
+            .field_checkbox
+            .is_some_and(|(source, _)| source == self.field_checkbox.id())
+        {
+            self.state.borrow_mut().field_checkbox = None;
+        }
         self.field = None;
         self.field_inline = None;
         self.field_input
@@ -1452,6 +1477,8 @@ impl View {
         self.field_select.set_enabled(false);
         self.field_select.set_open(false);
         self.field_select.layout(self.bounds.min, Vec2::ZERO);
+        self.field_checkbox.set_enabled(false);
+        self.field_checkbox.layout(self.bounds.min, Vec2::ZERO);
         self.dirty = true;
     }
     fn field_kind(&self, field: FieldLease) -> Option<FieldEditorKind> {
@@ -1465,6 +1492,9 @@ impl View {
 
     fn field_uses_select(&self, field: FieldLease) -> bool {
         self.field_kind(field) == Some(FieldEditorKind::Choice)
+    }
+    fn field_uses_checkbox(&self, field: FieldLease) -> bool {
+        self.field_kind(field) == Some(FieldEditorKind::Boolean)
     }
     fn gesture_valid(&self) -> bool {
         let Some(gesture) = &self.gesture else {
@@ -1507,6 +1537,12 @@ impl View {
                         .borrow()
                         .field_select
                         .is_some_and(|(source, _)| source == self.field_select.id()))
+                || (self.field_uses_checkbox(f)
+                    && !self
+                        .state
+                        .borrow()
+                        .field_checkbox
+                        .is_some_and(|(source, _)| source == self.field_checkbox.id()))
         }) {
             self.cancel_field();
         }
@@ -1519,9 +1555,10 @@ impl View {
             let width = match kind {
                 FieldEditorKind::Text => 260_f32,
                 FieldEditorKind::NumericList => 240_f32,
-                FieldEditorKind::Integer | FieldEditorKind::Decimal | FieldEditorKind::Choice => {
-                    184_f32
-                }
+                FieldEditorKind::Integer
+                | FieldEditorKind::Decimal
+                | FieldEditorKind::Choice
+                | FieldEditorKind::Boolean => 184_f32,
             }
             .min((self.bounds.width() - 32.).max(80.));
             let height = 32.;
@@ -1538,6 +1575,7 @@ impl View {
             self.field_input.layout(rect.min, rect.size());
             self.field_select.set_available_bounds(self.bounds);
             self.field_select.layout(rect.min, rect.size());
+            self.field_checkbox.layout(rect.min, rect.size());
             return;
         }
         let field = self.field;
@@ -1559,9 +1597,14 @@ impl View {
                 self.bounds.min + Vec2::new(92., 76. + row as f32 * 32. - self.scroll),
                 Vec2::new((self.bounds.width() - 104.).max(0.), 26.),
             );
+            self.field_checkbox.layout(
+                self.bounds.min + Vec2::new(92., 76. + row as f32 * 32. - self.scroll),
+                Vec2::new((self.bounds.width() - 104.).max(0.), 26.),
+            );
         } else {
             self.field_input.layout(self.bounds.min, Vec2::ZERO);
             self.field_select.layout(self.bounds.min, Vec2::ZERO);
+            self.field_checkbox.layout(self.bounds.min, Vec2::ZERO);
         }
     }
     fn begin_field(&mut self, row: usize, ctx: &mut EventContext<'_>) {
@@ -1624,6 +1667,14 @@ impl View {
                 .set_value(Some(normalized.as_deref().unwrap_or(&value)));
             self.field_select.set_enabled(true);
             self.state.borrow_mut().field_select = Some((self.field_select.id(), lease));
+        } else if self.field_uses_checkbox(lease) {
+            let checked = matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "true" | "1" | "是"
+            );
+            self.field_checkbox.set_checked(checked);
+            self.field_checkbox.set_enabled(true);
+            self.state.borrow_mut().field_checkbox = Some((self.field_checkbox.id(), lease));
         } else {
             self.field_input.set_text(value);
             self.field_input.select_all();
@@ -1632,6 +1683,8 @@ impl View {
         self.arrange_field();
         if self.field_uses_select(lease) {
             self.field_select.id()
+        } else if self.field_uses_checkbox(lease) {
+            self.field_checkbox.id()
         } else {
             self.field_input.id()
         }
@@ -1727,8 +1780,11 @@ impl View {
             return;
         };
         let uses_select = self.field_uses_select(field);
+        let uses_checkbox = self.field_uses_checkbox(field);
         let input = if uses_select {
             self.field_select.bounds()
+        } else if uses_checkbox {
+            self.field_checkbox.bounds()
         } else {
             self.field_input.bounds()
         };
@@ -1764,6 +1820,8 @@ impl View {
         }
         if uses_select {
             renderer.render_widget(&self.field_select);
+        } else if uses_checkbox {
+            renderer.render_widget(&self.field_checkbox);
         } else {
             renderer.render_widget(&self.field_input);
         }
@@ -1939,7 +1997,9 @@ impl View {
                 edge.data_type,
             );
         }
-        if let Some(node) = self.hovered_node.and_then(|node| document.node(node)) {
+        if let Some(node) = self.hovered_node.and_then(|node| document.node(node))
+            && !state.selected_nodes.contains(&node.id)
+        {
             let rect = self.node_rect(node, origin, scale);
             renderer.draw_rounded_rect(
                 rect,
@@ -1965,18 +2025,8 @@ impl View {
                 )),
             );
         }
-        if let Some(primary) = state.selected.and_then(|node| document.node(node)) {
-            let rect = self.node_rect(primary, origin, scale);
-            renderer.draw_rounded_rect(
-                Rect::from_min_max(rect.min - Vec2::splat(2.), rect.max + Vec2::splat(2.)),
-                8. * scale,
-                None,
-                Some(stroke(
-                    Color32::from_rgb(124, 211, 255),
-                    (1.35 * scale).max(1.),
-                )),
-            );
-        }
+        // Selection is communicated by the node's external glow. Keep the
+        // node perimeter free so it never reads as another input border.
     }
 
     fn draw_pin_overlay(
@@ -2613,6 +2663,8 @@ impl Widget for View {
                             }) {
                                 if self.field_uses_select(self.field.unwrap()) {
                                     r.render_widget(&self.field_select);
+                                } else if self.field_uses_checkbox(self.field.unwrap()) {
+                                    r.render_widget(&self.field_checkbox);
                                 } else {
                                     r.render_widget(&self.field_input);
                                 }
@@ -2735,7 +2787,9 @@ impl Widget for View {
                     let pin_overlay_needed = release.is_some()
                         || s.selected_wire.is_some()
                         || self.hovered_wire.is_some()
-                        || wire_overlay.is_some();
+                        || wire_overlay.is_some()
+                        || self.hovered_node.is_some()
+                        || !s.selected_nodes.is_empty();
                     self.draw_interaction_feedback(r, d, &s, origin, scale);
                     if let Some(field) = self.field
                         && self.field_inline.is_some()
@@ -2792,6 +2846,11 @@ impl Widget for View {
                 .is_some_and(|field| self.field_uses_select(field))
             {
                 visitor(&self.field_select);
+            } else if self
+                .field
+                .is_some_and(|field| self.field_uses_checkbox(field))
+            {
+                visitor(&self.field_checkbox);
             } else {
                 visitor(&self.field_input);
             }
@@ -2804,6 +2863,11 @@ impl Widget for View {
                 .is_some_and(|field| self.field_uses_select(field))
             {
                 visitor(&mut self.field_select);
+            } else if self
+                .field
+                .is_some_and(|field| self.field_uses_checkbox(field))
+            {
+                visitor(&mut self.field_checkbox);
             } else {
                 visitor(&mut self.field_input);
             }
@@ -2813,12 +2877,14 @@ impl Widget for View {
         if matches!(self.kind, Kind::Inspector | Kind::Canvas) {
             visitor(&self.field_input);
             visitor(&self.field_select);
+            visitor(&self.field_checkbox);
         }
     }
     fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
         if matches!(self.kind, Kind::Inspector | Kind::Canvas) {
             visitor(&mut self.field_input);
             visitor(&mut self.field_select);
+            visitor(&mut self.field_checkbox);
         }
     }
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
@@ -2879,6 +2945,15 @@ impl Widget for View {
             return;
         }
         if ctx.target() == self.field_select.id() {
+            if ctx.phase() == UiEventPhase::Bubble
+                && matches!(&event.kind, UiEventKind::Focus(f) if f.kind == eui::UiFocusEventKind::Out)
+            {
+                self.cancel_field();
+                ctx.request_layout();
+            }
+            return;
+        }
+        if ctx.target() == self.field_checkbox.id() {
             if ctx.phase() == UiEventPhase::Bubble
                 && matches!(&event.kind, UiEventKind::Focus(f) if f.kind == eui::UiFocusEventKind::Out)
             {
@@ -4867,6 +4942,28 @@ mod tests {
     }
 
     #[test]
+    fn boolean_fields_use_a_checkbox_while_enum_fields_keep_select() {
+        let mut graph = BlueprintEditor::new();
+        let boolean = graph.add_node(editor::NodeTemplate::Boolean, Vec2::ZERO);
+        let print = graph.add_node(editor::NodeTemplate::PrintString, Vec2::new(40., 40.));
+        let print_node = graph.node(print).unwrap();
+        assert_eq!(
+            field_editor_kind(graph.node(boolean).unwrap(), Field::Value),
+            FieldEditorKind::Boolean
+        );
+        assert_eq!(
+            field_editor_kind(print_node, Field::PrintScreen),
+            FieldEditorKind::Boolean
+        );
+        assert_eq!(
+            field_editor_kind(print_node, Field::PrintColor),
+            FieldEditorKind::Choice
+        );
+        assert!(field_choice_options(Field::Value).is_empty());
+        assert_eq!(field_choice_options(Field::PrintColor).len(), 4);
+    }
+
+    #[test]
     fn idle_node_pin_and_wire_hover_are_distinct_and_leave_clears_feedback() {
         let mut graph = BlueprintEditor::new();
         let value = graph.add_node(editor::NodeTemplate::Float, Vec2::new(40., 60.));
@@ -5133,7 +5230,7 @@ mod tests {
         ));
     }
     #[test]
-    fn canvas_boolean_value_uses_select_and_emits_the_same_property_edit() {
+    fn canvas_boolean_value_uses_checkbox_and_emits_the_same_property_edit() {
         let mut graph = BlueprintEditor::new();
         let node = graph.add_node(editor::NodeTemplate::Boolean, Vec2::new(40., 40.));
         let graph = Arc::new(graph);
@@ -5161,22 +5258,58 @@ mod tests {
         pointer_event(&mut scene, point, PointerEventKind::Up, false);
         pointer_event(&mut scene, point, PointerEventKind::Down, false);
         scene.update(Vec2::new(800., 600.), Default::default());
-        let select = scene
+        let checkbox = scene
             .root()
             .as_any()
             .downcast_ref::<View>()
             .unwrap()
-            .field_select
+            .field_checkbox
             .id();
-        assert_eq!(scene.focused_widget(), Some(select));
-        assert!(views.handle_action(
-            &eui::UiAction::new(select, eui::UiActionKind::SelectionChanged).with_value(
-                eui::UiActionValue::Selection {
-                    index: 1,
-                    key: Some(eui::UiSelectionKey::Text("false".into())),
-                },
-            ),
-        ));
+        let (checkbox_enabled, select_enabled, checkbox_checked, checkbox_point) = {
+            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+            (
+                view.field_checkbox.is_enabled(),
+                view.field_select.is_enabled(),
+                view.field_checkbox.is_checked(),
+                view.field_checkbox.bounds().min + Vec2::splat(8.),
+            )
+        };
+        assert!(checkbox_enabled);
+        assert!(!select_enabled);
+        assert!(checkbox_checked);
+        assert_eq!(scene.focused_widget(), Some(checkbox));
+        scene.update_with_event(
+            Vec2::new(800., 600.),
+            Default::default(),
+            UiEventKind::Pointer(eui::PointerEvent {
+                kind: PointerEventKind::Down,
+                button: eui::PointerButton::Primary,
+                position: checkbox_point,
+                pressed: true,
+                modifiers: Default::default(),
+            }),
+        );
+        let frame = scene.update_with_event(
+            Vec2::new(800., 600.),
+            Default::default(),
+            UiEventKind::Pointer(eui::PointerEvent {
+                kind: PointerEventKind::Up,
+                button: eui::PointerButton::Primary,
+                position: checkbox_point,
+                pressed: false,
+                modifiers: Default::default(),
+            }),
+        );
+        let action = frame
+            .actions
+            .iter()
+            .find(|action| {
+                action.source == checkbox
+                    && action.kind == eui::UiActionKind::ValueChanged
+                    && action.value == eui::UiActionValue::Bool(false)
+            })
+            .expect("checkbox click must emit one semantic bool action");
+        assert!(views.handle_action(action));
         assert!(matches!(
             views.take_edit_actions().as_slice(),
             [BlueprintEditAction { kind: BlueprintEditKind::SetProperty { node: changed, name, value: cell_semantics::SemanticValue::Bool(false) }, .. }]

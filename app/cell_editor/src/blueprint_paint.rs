@@ -311,14 +311,12 @@ impl BlueprintPaint {
             return;
         }
 
-        let selected_color = Color32::from_rgb(63, 178, 255);
-        let stroke_color = if selected {
-            selected_color
-        } else if !node.enabled {
+        let stroke_color = if !node.enabled {
             Color32::from_rgb(78, 82, 90)
         } else {
             Color32::from_rgb(58, 64, 74)
         };
+        let stroke = (!selected).then(|| StrokeStyle::new(stroke_color, 1.2 * scale));
         renderer.draw_rounded_rect_with_shadow(
             rect,
             7.0 * scale,
@@ -327,16 +325,13 @@ impl BlueprintPaint {
             } else {
                 Color32::from_rgb(30, 30, 31)
             }),
-            Some(StrokeStyle::new(
-                stroke_color,
-                if selected { 2.2 * scale } else { 1.2 * scale },
-            )),
+            stroke,
             Some(Shadow {
-                offset: Vec2::new(0.0, 5.0 * scale),
-                spread: 1.0 * scale,
-                blur: if selected { 15.0 * scale } else { 9.0 * scale },
+                offset: Vec2::new(0.0, (if selected { 3.0 } else { 5.0 }) * scale),
+                spread: (if selected { 2.0 } else { 1.0 }) * scale,
+                blur: if selected { 20.0 } else { 9.0 } * scale,
                 color: if selected {
-                    Color32::from_rgba_unmultiplied(35, 142, 235, 88)
+                    Color32::from_rgba_unmultiplied(35, 142, 235, 112)
                 } else {
                     Color32::from_rgba_unmultiplied(0, 0, 0, 120)
                 },
@@ -717,6 +712,36 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn selected_node_uses_external_glow_without_a_perimeter_stroke() {
+        let mut document = BlueprintEditor::new();
+        let id = document.add_node(NodeTemplate::Float, Vec2::new(12., 34.));
+        let node = document.node(id).unwrap();
+        let mut font = eui::FontAtlas::default();
+        let perimeter = Color32::from_rgb(58, 64, 74);
+        let mut has_perimeter = [false, false];
+        for (index, selected) in [false, true].into_iter().enumerate() {
+            let mut renderer = Renderer::new(&mut font, None);
+            BlueprintPaint::draw_node(
+                &mut renderer,
+                &document,
+                Rect::from_min_max(Vec2::splat(-1000.), Vec2::splat(2000.)),
+                node,
+                selected,
+                node.position,
+                Vec2::new(23., 41.),
+                1.,
+            );
+            has_perimeter[index] = renderer
+                .into_mesh()
+                .vertices
+                .iter()
+                .any(|vertex| vertex.mode == -2. && vertex.color == perimeter);
+        }
+        assert!(has_perimeter[0]);
+        assert!(!has_perimeter[1]);
     }
 
     #[test]

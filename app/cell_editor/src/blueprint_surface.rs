@@ -2025,8 +2025,9 @@ impl View {
                 )),
             );
         }
-        // Selection is communicated by the node's external glow. Keep the
-        // node perimeter free so it never reads as another input border.
+        // Selected nodes paint their bright perimeter and external glow in the
+        // node pass, before their own Pins. Do not add a second global border
+        // here: it would break the document's node z-order.
     }
 
     fn draw_pin_overlay(
@@ -2041,17 +2042,46 @@ impl View {
             .iter()
             .flat_map(|edge| [(edge.from_node, edge.from_pin), (edge.to_node, edge.to_pin)])
             .collect();
-        for node in &document.nodes {
-            BlueprintPaint::draw_pins_with_pin_state(
-                renderer,
-                &connected,
-                self.bounds,
-                node,
-                self.node_position(node),
-                origin,
-                scale,
-            );
+        for (index, node) in document.nodes.iter().enumerate() {
+            let position = self.node_position(node);
+            for pin_index in 0..node.pin_count() {
+                if self.pin_is_covered_by_later_node(
+                    document, index, node, position, pin_index, origin, scale,
+                ) {
+                    continue;
+                }
+                BlueprintPaint::draw_pin_with_pin_state(
+                    renderer,
+                    &connected,
+                    self.bounds,
+                    node,
+                    position,
+                    origin,
+                    scale,
+                    pin_index,
+                );
+            }
         }
+    }
+
+    fn pin_is_covered_by_later_node(
+        &self,
+        document: &BlueprintEditor,
+        index: usize,
+        node: &BlueprintNode,
+        position: Vec2,
+        pin_index: usize,
+        origin: Vec2,
+        scale: f32,
+    ) -> bool {
+        let Some(pin_bounds) =
+            BlueprintPaint::pin_screen_bounds(node, position, pin_index, origin, scale)
+        else {
+            return false;
+        };
+        document.nodes[index + 1..]
+            .iter()
+            .any(|front| rects_overlap(pin_bounds, self.node_rect(front, origin, scale)))
     }
 
     fn draw_hovered_pin(
@@ -2474,6 +2504,9 @@ impl View {
 }
 fn contains(r: Rect, p: Vec2) -> bool {
     p.x >= r.min.x && p.x <= r.max.x && p.y >= r.min.y && p.y <= r.max.y
+}
+fn rects_overlap(a: Rect, b: Rect) -> bool {
+    a.min.x < b.max.x && a.max.x > b.min.x && a.min.y < b.max.y && a.max.y > b.min.y
 }
 fn node_icon(template: editor::NodeTemplate) -> eui::IconRef {
     use cell_icons::builtin::editor as icons;
@@ -3518,6 +3551,41 @@ mod tests {
         view.bounds = Rect::from_min_max(Vec2::ZERO, Vec2::splat(100.));
         assert!(view.wire_visible(Vec2::new(20., -2.), Vec2::new(80., -2.)));
         assert!(!view.wire_visible(Vec2::new(20., -4.), Vec2::new(80., -4.)));
+    }
+
+    #[test]
+    fn later_node_body_occludes_lower_pin_in_dynamic_overlay() {
+        let mut graph = BlueprintEditor::new();
+        let lower = graph.add_node(editor::NodeTemplate::Float, Vec2::ZERO);
+        let lower_node = graph.node(lower).unwrap().clone();
+        let pin_bounds =
+            BlueprintPaint::pin_screen_bounds(&lower_node, lower_node.position, 0, Vec2::ZERO, 1.0)
+                .unwrap();
+        let upper = graph.add_node(
+            editor::NodeTemplate::Float,
+            pin_bounds.min - Vec2::splat(4.0),
+        );
+        let view = View::new(Kind::Canvas, Rc::new(RefCell::new(State::default())));
+        assert!(view.pin_is_covered_by_later_node(
+            &graph,
+            0,
+            &lower_node,
+            lower_node.position,
+            0,
+            Vec2::ZERO,
+            1.0,
+        ));
+
+        graph.node_mut(upper).unwrap().position = pin_bounds.max + Vec2::splat(40.0);
+        assert!(!view.pin_is_covered_by_later_node(
+            &graph,
+            0,
+            &lower_node,
+            lower_node.position,
+            0,
+            Vec2::ZERO,
+            1.0,
+        ));
     }
     fn edit_context() -> BlueprintEditContext {
         use cell_id::IdGeneratorExt;

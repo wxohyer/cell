@@ -844,26 +844,30 @@ impl TreeView {
                     Vec2::new(row_min_x, *cursor_y),
                     Vec2::new(row_max_x, *cursor_y + style.row_height),
                 );
+                let text_y = row_rect.min.y
+                    + (style.row_height - style.font_size) * 0.5
+                    + style.text_padding.y;
+                // Text drawing starts from the font layout origin rather than its
+                // visual midpoint. Center the disclosure button on the measured
+                // label so it stays aligned when a caller adjusts vertical text
+                // padding or the active fallback font has taller glyph metrics.
+                let label_height = estimate_text_size(&node.label, style.font_size).y;
+                let label_center_y = text_y + label_height * 0.5;
                 let toggle = if node.children.is_empty() {
                     None
                 } else {
                     let size = style.toggle_size;
-                    let offset_y = (style.row_height - size) * 0.5;
+                    let max_y = (row_rect.max.y - size).max(row_rect.min.y);
+                    let min_y = (label_center_y - size * 0.5).clamp(row_rect.min.y, max_y);
                     let offset_x = (indicator_size - size) * 0.5;
                     Some(Rect::from_min_max(
-                        Vec2::new(content_x + offset_x, row_rect.min.y + offset_y),
-                        Vec2::new(
-                            content_x + offset_x + size,
-                            row_rect.min.y + offset_y + size,
-                        ),
+                        Vec2::new(content_x + offset_x, min_y),
+                        Vec2::new(content_x + offset_x + size, min_y + size),
                     ))
                 };
                 // Disclosure and type icon have independent slots for both
                 // parent and leaf rows, so labels retain their alignment.
                 let text_x = content_x + (indicator_size + style.icon_gap) * 2.0;
-                let text_y = row_rect.min.y
-                    + (style.row_height - style.font_size) * 0.5
-                    + style.text_padding.y;
                 rows.push(RowInfo {
                     id: node.id,
                     key: node.key.clone(),
@@ -951,9 +955,13 @@ fn row_indent_guides(row: &RowInfo, style: &TreeViewStyle) -> Vec<[Vec2; 2]> {
 }
 
 fn row_chevron(toggle: Rect, expanded: bool, toggle_size: f32) -> [Vec2; 3] {
-    let center = (toggle.min + toggle.max) * 0.5;
+    let mut center = (toggle.min + toggle.max) * 0.5;
     let radius = toggle_size * 0.25;
     if expanded {
+        // Two arms end at the tail and one at the tip. Shift the construction
+        // by one sixth of its height so that its visible stroke centroid, not
+        // merely its bounding box, sits on the row's vertical center.
+        center.y += radius / 6.0;
         [
             Vec2::new(center.x - radius, center.y - radius * 0.5),
             Vec2::new(center.x, center.y + radius * 0.5),
@@ -2117,6 +2125,31 @@ mod tests {
 
         assert!(open[1].y > open[0].y && open[1].y > open[2].y);
         assert!(closed[1].x > closed[0].x && closed[1].x > closed[2].x);
+    }
+
+    #[test]
+    fn disclosure_button_follows_the_measured_label_center() {
+        let mut root = TreeNode::new("UI Hierarchy");
+        root.add_child(TreeNode::new("Child"));
+        let mut tree = TreeView::new();
+        {
+            let style = tree.style_mut();
+            style.row_height = 36.0;
+            style.font_size = 12.0;
+            style.text_padding.y = 1.5;
+        }
+        tree.add_root(root);
+        tree.layout(Vec2::ZERO, Vec2::new(300.0, 120.0));
+
+        let row = &tree.rows[0];
+        let toggle = row.toggle.expect("folder disclosure");
+        let measured_center =
+            row.text_origin.y + estimate_text_size(&row.label, tree.style().font_size).y * 0.5;
+        assert!(((toggle.min.y + toggle.max.y) * 0.5 - measured_center).abs() < 0.001);
+
+        let chevron = row_chevron(toggle, true, tree.style().toggle_size);
+        let ink_center = chevron.iter().fold(Vec2::ZERO, |sum, point| sum + *point) / 3.0;
+        assert!((ink_center.y - (toggle.min.y + toggle.max.y) * 0.5).abs() < 0.001);
     }
 
     #[test]

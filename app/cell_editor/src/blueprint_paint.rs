@@ -260,13 +260,12 @@ impl BlueprintPaint {
         );
     }
 
-    /// Repaint only the Pin shapes after any dynamic wire feedback.
+    /// Repaint one Pin without changing the caller's node z-order.
     ///
-    /// The normal node pass already paints Pins after the node body, but wire
-    /// hover and release/fusion feedback are composed later by the surface.
-    /// Keeping this small top layer separate makes the visual contract explicit:
-    /// a Pin remains readable when a highlighted wire crosses its endpoint.
-    pub fn draw_pins_with_pin_state(
+    /// Surfaces use this for dynamic wire feedback after checking whether a
+    /// later node body already covers the Pin. A whole-node overlay would make
+    /// a lower node's endpoints leak through a node drawn above it.
+    pub fn draw_pin_with_pin_state(
         renderer: &mut Renderer<'_>,
         connected: &std::collections::BTreeSet<(editor::NodeId, usize)>,
         viewport: Rect,
@@ -274,17 +273,43 @@ impl BlueprintPaint {
         position: Vec2,
         origin: Vec2,
         scale: f32,
+        pin_index: usize,
     ) {
-        Self::draw_pins_with_connectivity(
+        let is_connected = |pin| connected.contains(&(node.id, pin));
+        Self::draw_pin_with_connectivity(
             renderer,
-            |pin| connected.contains(&(node.id, pin)),
+            &is_connected,
             viewport,
             node,
             position,
             origin,
             scale,
+            pin_index,
             false,
         );
+    }
+
+    /// Returns the painted Pin footprint, including a conservative stroke
+    /// margin. It is intentionally wider than the hit target so a later node
+    /// can occlude the full visible endpoint.
+    pub fn pin_screen_bounds(
+        node: &BlueprintNode,
+        position: Vec2,
+        pin_index: usize,
+        origin: Vec2,
+        scale: f32,
+    ) -> Option<Rect> {
+        let pin = node.pin(pin_index)?;
+        let center = Self::pin_screen_position(node, position, pin_index, origin, scale)?;
+        let half_extent = if pin.data_type == PinType::Flow {
+            Vec2::new(11.0, 8.0) * scale
+        } else {
+            Vec2::splat(7.0 * scale)
+        };
+        Some(Rect::from_min_max(
+            center - half_extent,
+            center + half_extent,
+        ))
     }
 
     fn draw_node_with_connectivity(
@@ -311,12 +336,17 @@ impl BlueprintPaint {
             return;
         }
 
-        let stroke_color = if !node.enabled {
+        let stroke_color = if selected {
+            Color32::from_rgb(124, 211, 255)
+        } else if !node.enabled {
             Color32::from_rgb(78, 82, 90)
         } else {
             Color32::from_rgb(58, 64, 74)
         };
-        let stroke = (!selected).then(|| StrokeStyle::new(stroke_color, 1.2 * scale));
+        let stroke = Some(StrokeStyle::new(
+            stroke_color,
+            if selected { 2.2 } else { 1.2 } * scale,
+        ));
         renderer.draw_rounded_rect_with_shadow(
             rect,
             7.0 * scale,
@@ -455,60 +485,96 @@ impl BlueprintPaint {
         }
 
         for pin_index in 0..node.pin_count() {
-            let Some(pin) = node.pin(pin_index) else {
-                continue;
-            };
-            let Some(center) = Self::pin_screen_position(node, position, pin_index, origin, scale)
-            else {
-                continue;
-            };
-            let radius = 5.5 * scale;
-            let color = pin_color(pin.data_type);
-            let connected = is_connected(pin_index);
-            if pin.data_type == PinType::Flow {
-                draw_flow_pin(renderer, center, scale, color, connected);
-            } else {
-                // A rounded square with half-size radius is the same circle,
-                // evaluated analytically instead of streaming 32 polygon segments.
-                renderer.draw_rounded_rect(
-                    Rect::from_min_max(center - Vec2::splat(radius), center + Vec2::splat(radius)),
-                    radius,
-                    Some(if connected {
-                        color
-                    } else {
-                        Color32::from_rgb(18, 21, 26)
-                    }),
-                    Some(StrokeStyle::new(color, 2.3 * scale)),
-                );
-            }
+            Self::draw_pin_with_connectivity(
+                renderer,
+                &is_connected,
+                viewport,
+                node,
+                position,
+                origin,
+                scale,
+                pin_index,
+                draw_labels,
+            );
+        }
+    }
 
-            if draw_labels {
-                let font_size = 12.0 * scale;
-                let label_y = center.y - font_size * 0.52;
-                match pin.direction {
-                    PinDirection::Input => {
-                        draw_zoomed_text(
-                            renderer,
-                            Vec2::new(center.x + 10.0 * scale, label_y),
-                            pin.label,
-                            Color32::from_rgb(184, 191, 202),
-                            12.0,
-                            scale,
-                            Some(rect.width() * 0.72),
-                        );
-                    }
-                    PinDirection::Output => {
-                        let approximate_width = pin.label.chars().count() as f32 * font_size * 0.78;
-                        draw_zoomed_text(
-                            renderer,
-                            Vec2::new(center.x - 10.0 * scale - approximate_width, label_y),
-                            pin.label,
-                            Color32::from_rgb(184, 191, 202),
-                            12.0,
-                            scale,
-                            Some(rect.width() * 0.44),
-                        );
-                    }
+    #[allow(clippy::too_many_arguments)]
+    fn draw_pin_with_connectivity(
+        renderer: &mut Renderer<'_>,
+        is_connected: &impl Fn(usize) -> bool,
+        viewport: Rect,
+        node: &BlueprintNode,
+        position: Vec2,
+        origin: Vec2,
+        scale: f32,
+        pin_index: usize,
+        draw_label: bool,
+    ) {
+        let min = origin + position * scale;
+        let size = node.size * scale;
+        let rect = Rect::from_min_max(min, min + size);
+        let margin = 24. * scale + 1.;
+        if rect.max.x + margin < viewport.min.x
+            || rect.max.y + margin < viewport.min.y
+            || rect.min.x - margin > viewport.max.x
+            || rect.min.y - margin > viewport.max.y
+        {
+            return;
+        }
+        let Some(pin) = node.pin(pin_index) else {
+            return;
+        };
+        let Some(center) = Self::pin_screen_position(node, position, pin_index, origin, scale)
+        else {
+            return;
+        };
+        let radius = 5.5 * scale;
+        let color = pin_color(pin.data_type);
+        let connected = is_connected(pin_index);
+        if pin.data_type == PinType::Flow {
+            draw_flow_pin(renderer, center, scale, color, connected);
+        } else {
+            // A rounded square with half-size radius is the same circle,
+            // evaluated analytically instead of streaming 32 polygon segments.
+            renderer.draw_rounded_rect(
+                Rect::from_min_max(center - Vec2::splat(radius), center + Vec2::splat(radius)),
+                radius,
+                Some(if connected {
+                    color
+                } else {
+                    Color32::from_rgb(18, 21, 26)
+                }),
+                Some(StrokeStyle::new(color, 2.3 * scale)),
+            );
+        }
+
+        if draw_label {
+            let font_size = 12.0 * scale;
+            let label_y = center.y - font_size * 0.52;
+            match pin.direction {
+                PinDirection::Input => {
+                    draw_zoomed_text(
+                        renderer,
+                        Vec2::new(center.x + 10.0 * scale, label_y),
+                        pin.label,
+                        Color32::from_rgb(184, 191, 202),
+                        12.0,
+                        scale,
+                        Some(rect.width() * 0.72),
+                    );
+                }
+                PinDirection::Output => {
+                    let approximate_width = pin.label.chars().count() as f32 * font_size * 0.78;
+                    draw_zoomed_text(
+                        renderer,
+                        Vec2::new(center.x - 10.0 * scale - approximate_width, label_y),
+                        pin.label,
+                        Color32::from_rgb(184, 191, 202),
+                        12.0,
+                        scale,
+                        Some(rect.width() * 0.44),
+                    );
                 }
             }
         }
@@ -715,13 +781,15 @@ mod tests {
     }
 
     #[test]
-    fn selected_node_uses_external_glow_without_a_perimeter_stroke() {
+    fn selected_node_uses_a_bright_perimeter_stroke_and_external_glow() {
         let mut document = BlueprintEditor::new();
         let id = document.add_node(NodeTemplate::Float, Vec2::new(12., 34.));
         let node = document.node(id).unwrap();
         let mut font = eui::FontAtlas::default();
-        let perimeter = Color32::from_rgb(58, 64, 74);
-        let mut has_perimeter = [false, false];
+        let normal_perimeter = Color32::from_rgb(58, 64, 74);
+        let selected_perimeter = Color32::from_rgb(124, 211, 255);
+        let mut has_normal_perimeter = [false, false];
+        let mut has_selected_perimeter = [false, false];
         for (index, selected) in [false, true].into_iter().enumerate() {
             let mut renderer = Renderer::new(&mut font, None);
             BlueprintPaint::draw_node(
@@ -734,14 +802,20 @@ mod tests {
                 Vec2::new(23., 41.),
                 1.,
             );
-            has_perimeter[index] = renderer
-                .into_mesh()
+            let mesh = renderer.into_mesh();
+            has_normal_perimeter[index] = mesh
                 .vertices
                 .iter()
-                .any(|vertex| vertex.mode == -2. && vertex.color == perimeter);
+                .any(|vertex| vertex.mode == -2. && vertex.color == normal_perimeter);
+            has_selected_perimeter[index] = mesh
+                .vertices
+                .iter()
+                .any(|vertex| vertex.mode == -2. && vertex.color == selected_perimeter);
         }
-        assert!(has_perimeter[0]);
-        assert!(!has_perimeter[1]);
+        assert!(has_normal_perimeter[0]);
+        assert!(!has_selected_perimeter[0]);
+        assert!(!has_normal_perimeter[1]);
+        assert!(has_selected_perimeter[1]);
     }
 
     #[test]

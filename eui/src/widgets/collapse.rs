@@ -1037,18 +1037,26 @@ impl Widget for Collapse {
     }
 }
 
-fn draw_arrow(renderer: &mut Renderer<'_>, bounds: Rect, progress: f32, color: Color32) {
-    let center = Vec2::new(
+fn arrow_points(bounds: Rect, progress: f32) -> [Vec2; 3] {
+    let raw_center = Vec2::new(
         (bounds.min.x + bounds.max.x) * 0.5,
         (bounds.min.y + bounds.max.y) * 0.5,
     );
     let angle = std::f32::consts::FRAC_PI_2 * progress.clamp(0.0, 1.0);
     let direction = Vec2::new(angle.cos(), angle.sin());
     let perpendicular = Vec2::new(-direction.y, direction.x);
+    // A chevron has two tail endpoints and one tip. Moving the construction
+    // one third of a logical pixel toward its tip centers the visible stroke
+    // mass on the header line through the full expand animation.
+    let center = raw_center + direction * (1.0 / 3.0);
     let tip = center + direction * 3.0;
     let tail = center - direction * 2.0;
+    [tail - perpendicular * 3.0, tip, tail + perpendicular * 3.0]
+}
+
+fn draw_arrow(renderer: &mut Renderer<'_>, bounds: Rect, progress: f32, color: Color32) {
     renderer.draw_polyline_aa(
-        &[tail - perpendicular * 3.0, tip, tail + perpendicular * 3.0],
+        &arrow_points(bounds, progress),
         StrokeStyle::new(color, 1.5),
     );
 }
@@ -1366,6 +1374,18 @@ mod tests {
             .iter()
             .map(|index| mesh.vertices[*index as usize].color);
         assert!(colors.into_iter().all(|color| color == border_color));
+    }
+
+    #[test]
+    fn disclosure_arrow_ink_is_centered_at_each_static_orientation() {
+        let bounds = Rect::from_min_max(Vec2::new(12.0, 24.0), Vec2::new(32.0, 44.0));
+        let center = (bounds.min + bounds.max) * 0.5;
+        for progress in [0.0, 1.0] {
+            let points = arrow_points(bounds, progress);
+            let ink_center = points.iter().fold(Vec2::ZERO, |sum, point| sum + *point) / 3.0;
+            assert!((ink_center.x - center.x).abs() < 0.001, "{progress}");
+            assert!((ink_center.y - center.y).abs() < 0.001, "{progress}");
+        }
     }
 
     #[test]

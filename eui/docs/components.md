@@ -177,6 +177,9 @@ small、medium 和 large；`bordered` 与 `ghost` 对应边框和透明样式。
 完整 `active_keys`。标题图标可使用 `icon-path` 与 `icon-view-box` 声明简单 SVG path，
 `icon-mode` 支持 `fill` 或 `stroke`。
 
+Collapse 和 TreeView 的展开指示器以标题文字的可视中心为基准；展开和收起的箭头使用相同的
+光学中心，避免在不同字体、行高或展开状态下显得上下偏移。
+
 ## Icon 与简单 SVG
 
 `Icon` 支持字体符号、图片以及预解析的 `SvgIcon`。声明式界面可直接提供 SVG 的 path

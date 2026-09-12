@@ -12,6 +12,7 @@ use eui::{
 use math::{Color32, Rect, Vec2};
 use std::{
     cell::{Cell, RefCell},
+    collections::BTreeSet,
     rc::Rc,
     sync::Arc,
     time::Instant,
@@ -1976,6 +1977,40 @@ impl View {
                 )),
             );
         }
+    }
+
+    fn draw_pin_overlay(
+        &self,
+        renderer: &mut Renderer,
+        document: &BlueprintEditor,
+        origin: Vec2,
+        scale: f32,
+    ) {
+        let connected: BTreeSet<_> = document
+            .connections
+            .iter()
+            .flat_map(|edge| [(edge.from_node, edge.from_pin), (edge.to_node, edge.to_pin)])
+            .collect();
+        for node in &document.nodes {
+            BlueprintPaint::draw_pins_with_pin_state(
+                renderer,
+                &connected,
+                self.bounds,
+                node,
+                self.node_position(node),
+                origin,
+                scale,
+            );
+        }
+    }
+
+    fn draw_hovered_pin(
+        &self,
+        renderer: &mut Renderer,
+        document: &BlueprintEditor,
+        origin: Vec2,
+        scale: f32,
+    ) {
         if let Some((node, pin)) = self.hovered_pin
             && let Some(node) = document.node(node)
         {
@@ -2697,6 +2732,10 @@ impl Widget for View {
                             }
                         }
                     }
+                    let pin_overlay_needed = release.is_some()
+                        || s.selected_wire.is_some()
+                        || self.hovered_wire.is_some()
+                        || wire_overlay.is_some();
                     self.draw_interaction_feedback(r, d, &s, origin, scale);
                     if let Some(field) = self.field
                         && self.field_inline.is_some()
@@ -2720,6 +2759,10 @@ impl Widget for View {
                             effect.opacity(),
                         );
                     }
+                    if pin_overlay_needed {
+                        self.draw_pin_overlay(r, d, origin, scale);
+                    }
+                    self.draw_hovered_pin(r, d, origin, scale);
                 }
             }
         }

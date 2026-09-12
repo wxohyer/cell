@@ -260,6 +260,33 @@ impl BlueprintPaint {
         );
     }
 
+    /// Repaint only the Pin shapes after any dynamic wire feedback.
+    ///
+    /// The normal node pass already paints Pins after the node body, but wire
+    /// hover and release/fusion feedback are composed later by the surface.
+    /// Keeping this small top layer separate makes the visual contract explicit:
+    /// a Pin remains readable when a highlighted wire crosses its endpoint.
+    pub fn draw_pins_with_pin_state(
+        renderer: &mut Renderer<'_>,
+        connected: &std::collections::BTreeSet<(editor::NodeId, usize)>,
+        viewport: Rect,
+        node: &BlueprintNode,
+        position: Vec2,
+        origin: Vec2,
+        scale: f32,
+    ) {
+        Self::draw_pins_with_connectivity(
+            renderer,
+            |pin| connected.contains(&(node.id, pin)),
+            viewport,
+            node,
+            position,
+            origin,
+            scale,
+            false,
+        );
+    }
+
     fn draw_node_with_connectivity(
         renderer: &mut Renderer<'_>,
         is_connected: impl Fn(usize) -> bool,
@@ -386,6 +413,52 @@ impl BlueprintPaint {
             );
         }
 
+        Self::draw_pins_with_connectivity(
+            renderer,
+            is_connected,
+            viewport,
+            node,
+            position,
+            origin,
+            scale,
+            true,
+        );
+
+        if !node.enabled {
+            draw_zoomed_text(
+                renderer,
+                Vec2::new(rect.max.x - 58.0 * scale, rect.min.y + 10.0 * scale),
+                "禁用",
+                Color32::from_rgb(172, 176, 184),
+                11.0,
+                scale,
+                Some(48.0 * scale),
+            );
+        }
+    }
+
+    fn draw_pins_with_connectivity(
+        renderer: &mut Renderer<'_>,
+        is_connected: impl Fn(usize) -> bool,
+        viewport: Rect,
+        node: &BlueprintNode,
+        position: Vec2,
+        origin: Vec2,
+        scale: f32,
+        draw_labels: bool,
+    ) {
+        let min = origin + position * scale;
+        let size = node.size * scale;
+        let rect = Rect::from_min_max(min, min + size);
+        let margin = 24. * scale + 1.;
+        if rect.max.x + margin < viewport.min.x
+            || rect.max.y + margin < viewport.min.y
+            || rect.min.x - margin > viewport.max.x
+            || rect.min.y - margin > viewport.max.y
+        {
+            return;
+        }
+
         for pin_index in 0..node.pin_count() {
             let Some(pin) = node.pin(pin_index) else {
                 continue;
@@ -414,45 +487,35 @@ impl BlueprintPaint {
                 );
             }
 
-            let font_size = 12.0 * scale;
-            let label_y = center.y - font_size * 0.52;
-            match pin.direction {
-                PinDirection::Input => {
-                    draw_zoomed_text(
-                        renderer,
-                        Vec2::new(center.x + 10.0 * scale, label_y),
-                        pin.label,
-                        Color32::from_rgb(184, 191, 202),
-                        12.0,
-                        scale,
-                        Some(rect.width() * 0.72),
-                    );
-                }
-                PinDirection::Output => {
-                    let approximate_width = pin.label.chars().count() as f32 * font_size * 0.78;
-                    draw_zoomed_text(
-                        renderer,
-                        Vec2::new(center.x - 10.0 * scale - approximate_width, label_y),
-                        pin.label,
-                        Color32::from_rgb(184, 191, 202),
-                        12.0,
-                        scale,
-                        Some(rect.width() * 0.44),
-                    );
+            if draw_labels {
+                let font_size = 12.0 * scale;
+                let label_y = center.y - font_size * 0.52;
+                match pin.direction {
+                    PinDirection::Input => {
+                        draw_zoomed_text(
+                            renderer,
+                            Vec2::new(center.x + 10.0 * scale, label_y),
+                            pin.label,
+                            Color32::from_rgb(184, 191, 202),
+                            12.0,
+                            scale,
+                            Some(rect.width() * 0.72),
+                        );
+                    }
+                    PinDirection::Output => {
+                        let approximate_width = pin.label.chars().count() as f32 * font_size * 0.78;
+                        draw_zoomed_text(
+                            renderer,
+                            Vec2::new(center.x - 10.0 * scale - approximate_width, label_y),
+                            pin.label,
+                            Color32::from_rgb(184, 191, 202),
+                            12.0,
+                            scale,
+                            Some(rect.width() * 0.44),
+                        );
+                    }
                 }
             }
-        }
-
-        if !node.enabled {
-            draw_zoomed_text(
-                renderer,
-                Vec2::new(rect.max.x - 58.0 * scale, rect.min.y + 10.0 * scale),
-                "禁用",
-                Color32::from_rgb(172, 176, 184),
-                11.0,
-                scale,
-                Some(48.0 * scale),
-            );
         }
     }
 }

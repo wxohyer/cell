@@ -127,6 +127,7 @@ struct SceneControllerState {
     asset: Option<AssetId>,
     browser_selection: Option<AssetId>,
     selected_entity: Option<SceneEntityId>,
+    selected_entities: Vec<SceneEntityId>,
     selected_prefab: Option<AssetId>,
     snapshot: Option<Arc<SceneResourceSnapshot>>,
     error: Option<String>,
@@ -553,6 +554,7 @@ impl ProjectController {
         if self.scene.asset == Some(asset) {
             self.scene.asset = None;
             self.scene.selected_entity = None;
+            self.scene.selected_entities.clear();
             self.scene.snapshot = None;
             self.invalidate_scene_snapshot();
         }
@@ -560,6 +562,14 @@ impl ProjectController {
 
     pub fn scene_selected_entity(&self) -> Option<SceneEntityId> {
         self.active_scene_asset().and(self.scene.selected_entity)
+    }
+
+    pub fn scene_selected_entities(&self) -> Vec<SceneEntityId> {
+        if self.active_scene_asset().is_some() {
+            self.scene.selected_entities.clone()
+        } else {
+            Vec::new()
+        }
     }
 
     pub fn scene_selected_prefab(&self) -> Option<AssetId> {
@@ -708,19 +718,102 @@ impl ProjectController {
     }
 
     pub fn select_scene_entity(&mut self, entity: SceneEntityId) -> ProjectControllerOutcome {
+        self.select_scene_entities(vec![entity], Some(entity))
+    }
+
+    /// Selection belongs to the view session; it never prepares a Project command.
+    pub fn select_scene_entities(
+        &mut self,
+        nodes: Vec<SceneEntityId>,
+        primary: Option<SceneEntityId>,
+    ) -> ProjectControllerOutcome {
         let snapshot = match self.current_scene_snapshot() {
             Ok(snapshot) => snapshot,
             Err(error) => return self.reject_stale_scene_input(error),
         };
-        let Some(value) = snapshot.scene.entities.get(&entity) else {
+        if nodes
+            .iter()
+            .any(|id| !snapshot.scene.entities.contains_key(id))
+            || primary.is_some_and(|id| !nodes.contains(&id))
+        {
             return scene_controller_error(
                 ProjectSessionErrorCode::InvalidTarget,
-                "实体不属于当前 Scene",
+                "选择包含不属于当前 Scene 的实体，或主选择不在选择集合中",
             );
-        };
-        let name = value.name.clone();
-        self.scene.selected_entity = Some(entity);
-        outcome(format!("选中场景对象 {name}"))
+        }
+        let mut unique = std::collections::BTreeSet::new();
+        let nodes: Vec<_> = nodes.into_iter().filter(|id| unique.insert(*id)).collect();
+        let primary = primary.or_else(|| nodes.last().copied());
+        let status = primary.map_or_else(
+            || "已清空场景选择".into(),
+            |id| {
+                if nodes.len() == 1 {
+                    format!("选中场景对象 {}", snapshot.scene.entities[&id].name)
+                } else {
+                    format!("已选择 {} 个场景对象", nodes.len())
+                }
+            },
+        );
+        self.scene.selected_entity = primary;
+        self.scene.selected_entities = nodes;
+        outcome(status)
+    }
+
+    pub fn clear_scene_selection(&mut self) -> ProjectControllerOutcome {
+        self.scene.selected_entity = None;
+        self.scene.selected_entities.clear();
+        outcome("已清空场景选择")
+    }
+
+    /// Capture immutable author content from the current authorized snapshot; read-only is valid.
+    pub fn scene_copy_fragment(&self, nodes: &[SceneEntityId]) -> Result<String, String> {
+        let snapshot = self
+            .current_scene_snapshot()
+            .map_err(|outcome| outcome.status)?;
+        scene_editor::copy_scene_fragment(
+            snapshot.project,
+            snapshot.scene_asset,
+            &snapshot.scene,
+            nodes,
+        )
+        .map_err(|error| error.to_string())
+    }
+
+    pub fn scene_paste_fragment(
+        &mut self,
+        payload: String,
+        parent: Option<SceneEntityId>,
+    ) -> ProjectControllerOutcome {
+        self.execute_scene_edit(
+            SceneEditRequest::PasteFragment { payload, parent },
+            "粘贴场景对象",
+            true,
+        )
+    }
+
+    pub fn scene_delete_entities(&mut self, nodes: Vec<SceneEntityId>) -> ProjectControllerOutcome {
+        if nodes.is_empty() {
+            return outcome("没有选中的场景对象");
+        }
+        self.execute_scene_edit(
+            SceneEditRequest::DeleteEntities { entities: nodes },
+            "删除场景对象",
+            false,
+        )
+    }
+
+    pub fn scene_duplicate_entities(
+        &mut self,
+        nodes: Vec<SceneEntityId>,
+    ) -> ProjectControllerOutcome {
+        if nodes.is_empty() {
+            return outcome("没有选中的场景对象");
+        }
+        self.execute_scene_edit(
+            SceneEditRequest::CloneEntities { entities: nodes },
+            "生成场景对象副本",
+            true,
+        )
     }
 
     #[cfg(test)]
@@ -914,17 +1007,7 @@ impl ProjectController {
     }
 
     pub fn scene_delete_entity(&mut self) -> ProjectControllerOutcome {
-        let Some(entity) = self.scene_selected_entity() else {
-            return scene_controller_error(
-                ProjectSessionErrorCode::InvalidTarget,
-                "请先选择当前 Scene 的实体",
-            );
-        };
-        self.execute_scene_edit(
-            SceneEditRequest::DeleteEntity { entity },
-            "删除场景实体",
-            false,
-        )
+        self.scene_delete_entities(self.scene_selected_entities())
     }
 
     pub fn scene_rename_entity(
@@ -942,12 +1025,9 @@ impl ProjectController {
         )
     }
 
+    #[allow(dead_code)]
     pub fn scene_duplicate_entity(&mut self, entity: SceneEntityId) -> ProjectControllerOutcome {
-        self.execute_scene_edit(
-            SceneEditRequest::CloneEntity { entity },
-            "复制场景实体",
-            true,
-        )
+        self.scene_duplicate_entities(vec![entity])
     }
 
     pub fn scene_save(&mut self) -> ProjectControllerOutcome {
@@ -1351,6 +1431,7 @@ impl ProjectController {
             self.scene.refresh_requested = false;
             self.scene.asset = None;
             self.scene.selected_entity = None;
+            self.scene.selected_entities.clear();
             self.scene.error = Some("打开的 Scene 已不存在，请明确打开另一个 Scene".into());
             return Some(scene_controller_error(
                 ProjectSessionErrorCode::NotFound,
@@ -1780,6 +1861,7 @@ impl ProjectController {
         if descriptor.kind == EditorKind::Scene {
             if self.scene.asset != Some(id) {
                 self.scene.selected_entity = None;
+                self.scene.selected_entities.clear();
             }
             self.scene.asset = Some(id);
         }
@@ -2729,12 +2811,16 @@ impl ProjectController {
                             self.invalidate_scene_snapshot();
                             return outcome("场景读取期间项目版本已变化，正在重新读取…");
                         }
+                        self.scene
+                            .selected_entities
+                            .retain(|entity| snapshot.scene.entities.contains_key(entity));
                         if self
                             .scene
                             .selected_entity
-                            .is_some_and(|entity| !snapshot.scene.entities.contains_key(&entity))
+                            .is_some_and(|entity| !self.scene.selected_entities.contains(&entity))
                         {
-                            self.scene.selected_entity = None;
+                            self.scene.selected_entity =
+                                self.scene.selected_entities.last().copied();
                         }
                         self.scene.snapshot = Some(snapshot);
                         self.scene.error = None;
@@ -2764,12 +2850,12 @@ impl ProjectController {
                     Ok(Some(result)) if same_project => {
                         // A published edit must always update the one Browser/history projection,
                         // even if the user switched Scene or editor while application was pending.
-                        if current
-                            && select_created
-                            && let Some(entity) =
-                                scene_editor::created_scene_entity(&result, key.scene)
-                        {
-                            self.scene.selected_entity = Some(entity);
+                        if current && select_created {
+                            let roots = scene_editor::created_scene_entities(&result, key.scene);
+                            if !roots.is_empty() {
+                                self.scene.selected_entity = roots.first().copied();
+                                self.scene.selected_entities = roots;
+                            }
                         }
                         self.apply_task_event(ProjectTaskEvent::CommandCompleted {
                             result,
@@ -4647,6 +4733,64 @@ mod tests {
         scene_editor::SceneProjectAdapter::new()
             .decode(&document.document.bytes)
             .unwrap()
+    }
+
+    #[test]
+    fn scene_multi_selection_and_immutable_copy_are_view_only_and_do_not_cross_documents() {
+        let (_temporary, mut controller, first, second) = scene_fixture("SceneBasicSelection");
+        open_scene_for_test(&mut controller, first);
+        let left = create_scene_entity_for_test(&mut controller);
+        let right = create_scene_entity_for_test(&mut controller);
+        let revision = scene_revision(&controller);
+        let document = controller.scene_snapshot().unwrap().scene.clone();
+        let selected = controller.select_scene_entities(vec![right, left, right], Some(left));
+        assert!(selected.error_code.is_none());
+        assert_eq!(controller.scene_selected_entities(), vec![right, left]);
+        assert_eq!(controller.scene_selected_entity(), Some(left));
+        assert_eq!(scene_revision(&controller), revision);
+        assert_eq!(controller.scene_snapshot().unwrap().scene, document);
+        let payload = controller.scene_copy_fragment(&[right, left]).unwrap();
+        assert!(!payload.is_empty());
+        assert_eq!(scene_revision(&controller), revision);
+        controller.clear_scene_selection();
+        assert!(controller.scene_selected_entities().is_empty());
+        assert_eq!(controller.scene_selected_entity(), None);
+        assert_eq!(scene_revision(&controller), revision);
+        controller.select_scene_entities(vec![left, right], Some(right));
+        let invalid = controller.select_scene_entities(vec![left], Some(right));
+        assert!(invalid.error_code.is_some());
+        assert_eq!(controller.scene_selected_entities(), vec![left, right]);
+        open_scene_for_test(&mut controller, second);
+        assert!(controller.scene_selected_entities().is_empty());
+        assert_eq!(controller.scene_selected_entity(), None);
+        let pasted = controller.scene_paste_fragment(payload, None);
+        let outcomes = drain_scene_tasks(&mut controller, pasted);
+        assert!(
+            outcomes.iter().all(|outcome| outcome.error_code.is_none()),
+            "{outcomes:?}"
+        );
+        assert_eq!(controller.scene_selected_entities().len(), 2);
+        assert!(
+            controller
+                .scene_selected_entities()
+                .iter()
+                .all(|id| *id != left && *id != right)
+        );
+        let removed = controller.scene_delete_entity();
+        let outcomes = drain_scene_tasks(&mut controller, removed);
+        assert!(
+            outcomes.iter().all(|outcome| outcome.error_code.is_none()),
+            "{outcomes:?}"
+        );
+        assert!(
+            controller
+                .scene_snapshot()
+                .unwrap()
+                .scene
+                .entities
+                .is_empty()
+        );
+        assert!(controller.scene_selected_entities().is_empty());
     }
 
     fn gate_next_project_worker(controller: &mut ProjectController) -> Arc<std::sync::Barrier> {

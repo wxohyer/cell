@@ -145,6 +145,120 @@ fn connect(app: &mut CellEditor, from: NodeId, index: usize, to: NodeId) {
     );
 }
 
+#[test]
+fn canvas_focus_routes_duplicate_through_the_shared_basic_command() {
+    let (_temporary, mut app, _) = fixture();
+    let node = create_node(&mut app, NodeTemplate::Float);
+    let selected = app.project_controller.blueprint_select_node(Some(node));
+    app.apply_project_outcome(selected);
+    let canvas = app.blueprint_views.canvas_geometry().unwrap().widget;
+    app.declarative
+        .runtime_mut()
+        .scene_mut()
+        .request_focus(canvas);
+    let frame = app.update(&Default::default(), SIZE);
+    app.process_frame(frame, SIZE);
+    assert_eq!(
+        app.declarative.runtime().scene().focused_widget(),
+        Some(canvas)
+    );
+    assert!(app.author_target().is_some());
+    assert!(app.basic_command_enabled(CellEditorCommand::Duplicate));
+    assert!(app.queue_basic_menu(CellEditorCommand::Duplicate));
+    let frame = app.update(&Default::default(), SIZE);
+    app.process_frame(frame, SIZE);
+    settle(&mut app, None);
+    assert_eq!(nodes(&app).len(), 2);
+
+    let mut input = input::UiInputCollector::default();
+    input.focus_lost();
+    let input = input.next_frame_with_delta(None, 0.);
+    let frame = app.update(&input, SIZE);
+    app.process_frame(frame, SIZE);
+    assert!(!app.declarative.runtime().scene().is_window_focused());
+    assert!(
+        app.basic_command_enabled(CellEditorCommand::Duplicate),
+        "opening the macOS menu must retain the last validated author target"
+    );
+    assert!(app.queue_basic_menu(CellEditorCommand::Copy));
+    let mut input = input::UiInputCollector::default();
+    input.focus_gained();
+    let input = input.next_frame_with_delta(None, 0.);
+    let frame = app.update(&input, SIZE);
+    app.process_frame(frame, SIZE);
+    assert_eq!(
+        app.declarative.runtime().scene().focused_widget(),
+        Some(canvas),
+        "native menu commands restore the captured editor focus"
+    );
+}
+
+#[test]
+fn real_input_config_routes_duplicate_select_all_and_macos_backspace_to_blueprint() {
+    use winit::{event::ElementState, keyboard::KeyCode};
+
+    let (_temporary, mut app, _) = fixture();
+    let node = create_node(&mut app, NodeTemplate::Float);
+    let selected = app.project_controller.blueprint_select_node(Some(node));
+    app.apply_project_outcome(selected);
+    let canvas = app.blueprint_views.canvas_geometry().unwrap().widget;
+    app.declarative
+        .runtime_mut()
+        .scene_mut()
+        .request_focus(canvas);
+    let frame = app.update(&Default::default(), SIZE);
+    app.process_frame(frame, SIZE);
+
+    let mut input = input::InputManager::new();
+    input
+        .apply_config(CellEditorCommandRegistry::new().input_config())
+        .unwrap();
+    let dispatch = |app: &mut CellEditor, input: &mut input::InputManager| {
+        let input = input.next_frame();
+        app.process_input(&input, SIZE);
+        let frame = app.update(input.ui(), SIZE);
+        app.process_frame(frame, SIZE);
+    };
+    input.handle_input_event(input::InputEvent::keyboard(
+        KeyCode::ControlLeft,
+        ElementState::Pressed,
+    ));
+    input.handle_input_event(input::InputEvent::keyboard(
+        KeyCode::KeyD,
+        ElementState::Pressed,
+    ));
+    dispatch(&mut app, &mut input);
+    settle(&mut app, None);
+    assert_eq!(nodes(&app).len(), 2);
+
+    input.handle_input_event(input::InputEvent::keyboard(
+        KeyCode::KeyD,
+        ElementState::Released,
+    ));
+    input.handle_input_event(input::InputEvent::keyboard(
+        KeyCode::KeyA,
+        ElementState::Pressed,
+    ));
+    dispatch(&mut app, &mut input);
+    assert_eq!(app.project_controller.blueprint_selected_nodes().len(), 2);
+    input.handle_input_event(input::InputEvent::keyboard(
+        KeyCode::KeyA,
+        ElementState::Released,
+    ));
+    input.handle_input_event(input::InputEvent::keyboard(
+        KeyCode::ControlLeft,
+        ElementState::Released,
+    ));
+    input.handle_input_event(input::InputEvent::keyboard(
+        KeyCode::Backspace,
+        ElementState::Pressed,
+    ));
+    dispatch(&mut app, &mut input);
+    settle(&mut app, None);
+    assert!(nodes(&app).is_empty());
+    assert!(app.project_controller.can_undo());
+}
+
 fn property(app: &mut CellEditor, node: NodeId, name: &str, value: SemanticValue) {
     edit(
         app,

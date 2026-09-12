@@ -69,3 +69,29 @@ cargo test -p editor
 Format Text 参数数改变保留存续输入与输出 Pin 身份；减少参数会删除对应输入连线，增加时
 分配新 Pin ID，不能复用已删除身份。语义快照包含完整高级属性和参数数量，使权威 Diff
 覆盖实际持久变化。保存仍经原有编码、身份校验和运行图编译；不另建历史或文件格式。
+
+## 选区片段与批量编辑
+
+`copy_blueprint_fragment(&BlueprintEditor, &[NodeId])` 提取当前选区的不可变 JSON 快照，
+不修改作者状态。片段带 `cell.blueprint` 领域与独立 schema 1，包含完整节点属性、尺寸、
+动态 Pin 身份和片段内部连线；外部连线不进入片段。项目/资产来源与系统剪贴板传输由调用方
+封装，领域片段本身不依赖源文档在粘贴时仍然存在。
+
+以下图级 Action 均以当前资产的 `blueprint.graph` / `graph/main` 为完整 target，
+经原有 Project Command / Adapter 一次生成候选、一次历史和完整 Diff：
+
+| 操作 | 参数 |
+| --- | --- |
+| `blueprint.nodes_delete` | `blueprint.nodes`：List，元素为当前文档的完整节点 SemanticRef |
+| `blueprint.nodes_duplicate` | 同上，另有 `blueprint.offset_x` / `blueprint.offset_y`：Number |
+| `blueprint.fragment_paste` | `blueprint.payload`：Text；另有同上两个坐标偏移 |
+
+偏移使用蓝图作者坐标；片段与目标位置必须有限且绝对值不超过 10,000,000。片段最大
+1 MiB、4,096 节点、16,384 连线，动态参数范围 1–8；空片段、失效/跨文档引用、重复身份、
+错误模板属性、缺失/非法 Pin 和同输入重复连线均拒绝。批删先验证全部引用，再清理节点及
+关联边；粘贴先验证整个片段与目标累计节点/连线预算，再分配全部新 Node/Pin ID 和重建
+内部边，不部分插入。目标累计上限同为 4,096 节点和 16,384 连线。
+复制和粘贴保留标题；旧 `blueprint.node_clone` 继续追加 ` Copy`，共享相同的动态 Pin 重映射。
+
+无窗口回归见 `tests/fragment.rs` 与 `tests/project_session.rs`，覆盖全模板与动态 Pin、
+复制后删除源节点、批量原子性、重复生成新身份、一次 Undo/Redo 以及保存重开。

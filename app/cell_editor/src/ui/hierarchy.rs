@@ -1,10 +1,10 @@
 //! Tree controls issue identity-bound intents; persistent changes use domain transactions.
 use super::*;
 use crate::hierarchy_views::{
-    HierarchyAction, HierarchyCommand, HierarchyContext, HierarchyKind, HierarchyPlacement,
+    HierarchyAction, HierarchyContext, HierarchyKind, HierarchyPlacement,
 };
 impl CellEditor {
-    fn hierarchy_context(&self, kind: HierarchyKind) -> Option<HierarchyContext> {
+    pub(super) fn hierarchy_context(&self, kind: HierarchyKind) -> Option<HierarchyContext> {
         match kind {
             HierarchyKind::Scene => {
                 let s = self.project_controller.scene_snapshot()?;
@@ -51,6 +51,7 @@ impl CellEditor {
             let context = self.hierarchy_context(kind);
             let mut roots = None;
             let mut selected = None;
+            let mut selected_keys = Vec::new();
             if let Some(context) = context {
                 self.hierarchy_sources[index] = Some((context.project, context.asset));
                 match kind {
@@ -63,6 +64,12 @@ impl CellEditor {
                             .project_controller
                             .scene_selected_entity()
                             .map(|id| id.to_string());
+                        selected_keys = self
+                            .project_controller
+                            .scene_selected_entities()
+                            .into_iter()
+                            .map(|id| id.to_string())
+                            .collect();
                     }
                     HierarchyKind::Ui => {
                         roots = self
@@ -74,6 +81,12 @@ impl CellEditor {
                             .project_controller
                             .ui_selected_node()
                             .map(|id| id.to_string());
+                        selected_keys = self
+                            .project_controller
+                            .ui_selected_nodes()
+                            .iter()
+                            .map(|id| id.to_string())
+                            .collect();
                     }
                     HierarchyKind::Blueprint => {
                         roots = self
@@ -84,6 +97,12 @@ impl CellEditor {
                             .project_controller
                             .blueprint_selected_node()
                             .map(|id| id.to_string());
+                        selected_keys = self
+                            .project_controller
+                            .blueprint_selected_nodes()
+                            .into_iter()
+                            .map(|id| id.to_string())
+                            .collect();
                     }
                 }
             }
@@ -107,17 +126,17 @@ impl CellEditor {
             }
             let writable = context.is_some()
                 && !self.project_controller.has_pending_operation()
-                && (kind == HierarchyKind::Blueprint
-                    || self.project_controller.can_modify_project());
-            let paste_targets = context
-                .filter(|_| kind == HierarchyKind::Ui)
-                .map(|context| self.ui_hierarchy_paste_targets(context))
+                && self.project_controller.can_modify_project();
+            let paste_targets = roots
+                .as_ref()
+                .map(|roots| hierarchy_keys(roots))
                 .unwrap_or_default();
-            self.hierarchy_views.sync(
+            self.hierarchy_views.sync_selection(
                 self.declarative.runtime_mut().scene_mut(),
                 kind,
                 context,
                 roots.unwrap_or_default(),
+                &selected_keys,
                 selected.as_deref(),
                 writable,
                 paste_targets,
@@ -130,6 +149,7 @@ impl CellEditor {
         for action in actions {
             let (kind, context) = match &action {
                 HierarchyAction::Select { kind, context, .. }
+                | HierarchyAction::SelectMany { kind, context, .. }
                 | HierarchyAction::TreeDrop { kind, context, .. }
                 | HierarchyAction::ContextCommand { kind, context, .. } => (*kind, *context),
                 HierarchyAction::Rename { kind, context, .. } => (*kind, *context),
@@ -160,6 +180,9 @@ impl CellEditor {
                         self.apply_project_outcome(outcome);
                     }
                 }
+                HierarchyAction::SelectMany { keys, primary, .. } => {
+                    self.select_author_keys(kind, keys, primary);
+                }
                 HierarchyAction::LocateCanvas { key, point, .. } => {
                     if self.editor_area_visible()
                         && self
@@ -179,17 +202,10 @@ impl CellEditor {
                         }
                     }
                 }
-                HierarchyAction::ContextCommand { key, command, .. } => {
-                    if command == HierarchyCommand::Rename {
-                        self.hierarchy_views.begin_rename(
-                            self.declarative.runtime_mut().scene_mut(),
-                            kind,
-                            context,
-                            &key,
-                        );
-                    } else {
-                        self.process_hierarchy_context_command(kind, &key, command);
-                    }
+                HierarchyAction::ContextCommand {
+                    key, keys, command, ..
+                } => {
+                    self.hierarchy_basic_command(kind, &keys, &key, command);
                 }
                 HierarchyAction::Rename { key, name, .. } => {
                     self.hierarchy_views
@@ -258,130 +274,6 @@ impl CellEditor {
         }
         changed
     }
-    fn process_hierarchy_context_command(
-        &mut self,
-        kind: HierarchyKind,
-        key: &str,
-        command: HierarchyCommand,
-    ) {
-        match (kind, command) {
-            (HierarchyKind::Ui, HierarchyCommand::Copy) => {
-                if let Ok(node) = key.parse() {
-                    if let Some(context) = self.hierarchy_context(HierarchyKind::Ui) {
-                        self.ui_hierarchy_clipboard = Some(UiHierarchyClipboard {
-                            project: context.project,
-                            asset: context.asset,
-                            source: node,
-                        });
-                        self.with_workbench_mut(|workbench| {
-                            workbench.chrome_mut().status_left = "已复制 UI 节点".into();
-                        });
-                    }
-                }
-            }
-            (HierarchyKind::Ui, HierarchyCommand::Paste) => {
-                if let (Ok(parent), Some(clipboard)) = (key.parse(), self.ui_hierarchy_clipboard) {
-                    let outcome = self
-                        .project_controller
-                        .ui_paste_node(clipboard.source, parent);
-                    self.apply_project_outcome(outcome);
-                }
-            }
-            (HierarchyKind::Ui, HierarchyCommand::Cut | HierarchyCommand::Delete) => {
-                if let Ok(node) = key.parse() {
-                    if command == HierarchyCommand::Cut {
-                        if let Some(context) = self.hierarchy_context(HierarchyKind::Ui) {
-                            self.ui_hierarchy_clipboard = Some(UiHierarchyClipboard {
-                                project: context.project,
-                                asset: context.asset,
-                                source: node,
-                            });
-                        }
-                    }
-                    let outcome = self.project_controller.ui_delete_nodes(vec![node]);
-                    self.apply_project_outcome(outcome);
-                }
-            }
-            (HierarchyKind::Scene, HierarchyCommand::Cut | HierarchyCommand::Delete) => {
-                if let Ok(entity) = key.parse() {
-                    let selection = self.project_controller.select_scene_entity(entity);
-                    self.apply_project_outcome(selection);
-                    let deletion = self.project_controller.scene_delete_entity();
-                    self.apply_project_outcome(deletion);
-                }
-            }
-            (HierarchyKind::Blueprint, HierarchyCommand::Cut | HierarchyCommand::Delete) => {
-                if let Ok(node) = key.parse() {
-                    if let Some(context) = self.project_controller.blueprint_edit_context() {
-                        self.apply_blueprint_action(
-                            crate::blueprint_actions::BlueprintEditAction {
-                                context,
-                                kind: crate::blueprint_actions::BlueprintEditKind::Delete { node },
-                            },
-                        );
-                    }
-                }
-            }
-            (HierarchyKind::Blueprint, HierarchyCommand::Copy) => {
-                if let Ok(node) = key.parse() {
-                    if let (Some(context), Some(source)) = (
-                        self.project_controller.blueprint_edit_context(),
-                        self.project_controller
-                            .blueprint_snapshot()
-                            .and_then(|snapshot| snapshot.document.node(node).cloned()),
-                    ) {
-                        self.apply_blueprint_action(
-                            crate::blueprint_actions::BlueprintEditAction {
-                                context,
-                                kind: crate::blueprint_actions::BlueprintEditKind::Clone {
-                                    node,
-                                    position: source.position + math::Vec2::new(32., 32.),
-                                },
-                            },
-                        );
-                    }
-                }
-            }
-            (_, HierarchyCommand::Rename) => {}
-            (HierarchyKind::Scene, HierarchyCommand::Copy) => {
-                if let Ok(entity) = key.parse() {
-                    let outcome = self.project_controller.scene_duplicate_entity(entity);
-                    self.apply_project_outcome(outcome);
-                }
-            }
-            (_, HierarchyCommand::Paste) => {}
-        }
-    }
-
-    fn ui_hierarchy_paste_targets(
-        &self,
-        context: HierarchyContext,
-    ) -> std::collections::BTreeSet<String> {
-        let Some(clipboard) = self.ui_hierarchy_clipboard else {
-            return Default::default();
-        };
-        if clipboard.project != context.project || clipboard.asset != context.asset {
-            return Default::default();
-        }
-        let Some(document) = self
-            .project_controller
-            .ui_snapshot()
-            .and_then(|snapshot| snapshot.document.as_ref())
-        else {
-            return Default::default();
-        };
-        if !document.nodes.contains_key(&clipboard.source) {
-            return Default::default();
-        }
-        let registry = eui::WidgetFactoryRegistry::default();
-        document
-            .nodes
-            .values()
-            .filter(|node| document.default_slot(node.id, &registry).is_ok())
-            .map(|node| node.id.to_string())
-            .collect()
-    }
-
     fn ui_tree_drop(
         &mut self,
         source: &str,
@@ -452,4 +344,18 @@ impl CellEditor {
                 .scene_move_entity(source, parent, index, old_parent == parent),
         )
     }
+}
+
+fn hierarchy_keys(roots: &[eui::TreeNode]) -> std::collections::BTreeSet<String> {
+    fn collect(node: &eui::TreeNode, keys: &mut std::collections::BTreeSet<String>) {
+        keys.insert(node.key.clone());
+        for child in &node.children {
+            collect(child, keys);
+        }
+    }
+    let mut keys = std::collections::BTreeSet::new();
+    for root in roots {
+        collect(root, &mut keys);
+    }
+    keys
 }

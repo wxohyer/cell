@@ -487,14 +487,19 @@ impl PrintStringProperty {
 impl NodeProperty {
     pub fn display_value(&self) -> String {
         match self {
-            Self::Float(value) => format!("{value:.1}"),
+            Self::Float(value) => value.to_string(),
             Self::Integer(value) => value.to_string(),
             Self::Text(value) => value.clone(),
             Self::Boolean(value) => value.to_string(),
-            Self::Color(value) => format!("R {:.1} G {:.1} B {:.1}", value[0], value[1], value[2]),
-            Self::Vector(value) => format!("X {:.1} Y {:.1} Z {:.1}", value[0], value[1], value[2]),
+            Self::Color(value) => {
+                format!(
+                    "R {} G {} B {} A {}",
+                    value[0], value[1], value[2], value[3]
+                )
+            }
+            Self::Vector(value) => format!("X {} Y {} Z {}", value[0], value[1], value[2]),
             Self::Object(value) => value.clone(),
-            Self::Duration(value) => format!("{value:.2} s"),
+            Self::Duration(value) => format!("{value} s"),
             Self::PrintString(settings) => settings.text.clone(),
             Self::None => "—".into(),
         }
@@ -1603,5 +1608,19 @@ mod tests {
 
         let error = editor.compile_runtime_graph().unwrap_err();
         assert!(matches!(error, CompileError::InvalidControlFlow(_)));
+    }
+
+    #[test]
+    fn data_node_display_preserves_authored_numeric_precision() {
+        assert_eq!(NodeProperty::Float(2.57).display_value(), "2.57");
+        assert_eq!(NodeProperty::Duration(0.125).display_value(), "0.125 s");
+        assert_eq!(
+            NodeProperty::Vector([1.25, -2.5, 3.75]).display_value(),
+            "X 1.25 Y -2.5 Z 3.75"
+        );
+        assert_eq!(
+            NodeProperty::Color([0.1, 0.2, 0.3, 0.4]).display_value(),
+            "R 0.1 G 0.2 B 0.3 A 0.4"
+        );
     }
 }

@@ -1,0 +1,835 @@
+//! Focus-bound basic author operations. Domain writes always use the existing project ports.
+use super::*;
+use crate::hierarchy_views::{HierarchyContext, HierarchyKind};
+use eui::{
+    ClipboardClient, ClipboardCompletion, ClipboardOperation, ClipboardRequest, ClipboardRequestId,
+    ClipboardSnapshot, ClipboardStatus, ClipboardTarget,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+const CLIPBOARD_PREFIX: &str = "cell-editor-fragment-v1\n";
+const MAX_CLIPBOARD_BYTES: usize = 16 * 1024 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct AuthorTarget {
+    kind: HierarchyKind,
+    context: HierarchyContext,
+    keys: Vec<String>,
+    primary: Option<String>,
+    widget: WidgetId,
+    focus_generation: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FragmentEnvelope {
+    version: u32,
+    kind: String,
+    project: db::ProjectId,
+    asset: db::AssetId,
+    payload: String,
+}
+
+struct Offer {
+    target: AuthorTarget,
+    lease: ClipboardTarget,
+    snapshot: ClipboardSnapshot,
+}
+
+struct QueuedEdit {
+    target: AuthorTarget,
+    command: Option<CellEditorCommand>,
+    delivered_text: Option<String>,
+}
+
+#[derive(Default)]
+pub(super) struct BasicEditState {
+    client: ClipboardClient,
+    generation: u64,
+    offer: Option<Offer>,
+    commands: Vec<QueuedEdit>,
+    pending: HashMap<ClipboardRequestId, (AuthorTarget, Option<String>)>,
+    requests: Vec<ClipboardRequest>,
+    completions: Vec<ClipboardCompletion>,
+    reports: Vec<eui::ClipboardReport>,
+}
+
+impl BasicEditState {
+    pub(super) fn needs_frame(&self) -> bool {
+        !self.commands.is_empty()
+            || !self.requests.is_empty()
+            || !self.completions.is_empty()
+            || !self.reports.is_empty()
+    }
+    pub(super) fn merge_frame(&mut self, frame: &mut UiFrame) {
+        frame.clipboard_requests.append(&mut self.requests);
+        frame.clipboard_reports.append(&mut self.reports);
+    }
+    pub(super) fn accepts(&self, completion: &ClipboardCompletion) -> bool {
+        completion.session == self.client.session()
+    }
+    pub(super) fn complete(&mut self, completion: ClipboardCompletion) {
+        self.completions.push(completion);
+    }
+}
+
+pub(super) fn is_basic(command: CellEditorCommand) -> bool {
+    matches!(
+        command,
+        CellEditorCommand::Copy
+            | CellEditorCommand::Cut
+            | CellEditorCommand::Paste
+            | CellEditorCommand::Delete
+            | CellEditorCommand::Duplicate
+            | CellEditorCommand::Rename
+            | CellEditorCommand::SelectAll
+    )
+}
+
+fn kind_name(kind: HierarchyKind) -> &'static str {
+    match kind {
+        HierarchyKind::Blueprint => "blueprint",
+        HierarchyKind::Ui => "ui",
+        HierarchyKind::Scene => "scene",
+    }
+}
+fn editor_kind(kind: HierarchyKind) -> crate::editor_registry::EditorKind {
+    match kind {
+        HierarchyKind::Blueprint => crate::editor_registry::EditorKind::Blueprint,
+        HierarchyKind::Ui => crate::editor_registry::EditorKind::Ui,
+        HierarchyKind::Scene => crate::editor_registry::EditorKind::Scene,
+    }
+}
+
+impl CellEditor {
+    fn current_or_offered_author_target(&self) -> Option<AuthorTarget> {
+        self.author_target().or_else(|| {
+            self.basic_edits
+                .offer
+                .as_ref()
+                .map(|offer| offer.target.clone())
+        })
+    }
+
+    fn target_for_kind(&self, kind: HierarchyKind, widget: WidgetId) -> Option<AuthorTarget> {
+        let context = self.hierarchy_context(kind)?;
+        if self.project_controller.active_document() != Some((context.asset, editor_kind(kind))) {
+            return None;
+        }
+        if kind == HierarchyKind::Ui && !self.author_views.is_design_mode() {
+            return None;
+        }
+        let (mut keys, primary) = match kind {
+            HierarchyKind::Blueprint => (
+                self.project_controller
+                    .blueprint_selected_nodes()
+                    .into_iter()
+                    .map(|id| id.to_string())
+                    .collect::<Vec<_>>(),
+                self.project_controller
+                    .blueprint_selected_node()
+                    .map(|id| id.to_string()),
+            ),
+            HierarchyKind::Ui => (
+                self.project_controller
+                    .ui_selected_nodes()
+                    .iter()
+                    .map(|id| id.to_string())
+                    .collect(),
+                self.project_controller
+                    .ui_selected_node()
+                    .map(|id| id.to_string()),
+            ),
+            HierarchyKind::Scene => (
+                self.project_controller
+                    .scene_selected_entities()
+                    .into_iter()
+                    .map(|id| id.to_string())
+                    .collect(),
+                self.project_controller
+                    .scene_selected_entity()
+                    .map(|id| id.to_string()),
+            ),
+        };
+        keys.sort();
+        keys.dedup();
+        Some(AuthorTarget {
+            kind,
+            context,
+            keys,
+            primary,
+            widget,
+            focus_generation: self.declarative.runtime().scene().focus_generation(),
+        })
+    }
+
+    pub(super) fn author_target(&self) -> Option<AuthorTarget> {
+        let scene = self.declarative.runtime().scene();
+        if !scene.is_window_focused()
+            || !self.editor_area_visible()
+            || self.text_editor_focused()
+            || scene.overlay_manager().focus_scopes().next().is_some()
+        {
+            return None;
+        }
+        let focused = scene.focused_widget()?;
+        let kind = self
+            .hierarchy_views
+            .focused_kind(Some(focused))
+            .or_else(|| {
+                if self
+                    .blueprint_views
+                    .canvas_geometry()
+                    .is_some_and(|g| g.widget == focused)
+                {
+                    Some(HierarchyKind::Blueprint)
+                } else if self.author_views.canvas_widget_id(scene) == Some(focused) {
+                    Some(HierarchyKind::Ui)
+                } else if self
+                    .editor_documents
+                    .active_scene_ids()
+                    .is_some_and(|ids| ids.viewport == focused)
+                {
+                    Some(HierarchyKind::Scene)
+                } else {
+                    None
+                }
+            })?;
+        self.target_for_kind(kind, focused)
+    }
+
+    fn author_interaction_active(&self, kind: HierarchyKind) -> bool {
+        match kind {
+            HierarchyKind::Blueprint => self
+                .blueprint_views
+                .has_active_interaction(self.declarative.runtime().scene()),
+            HierarchyKind::Ui => self
+                .author_views
+                .has_active_edit(self.declarative.runtime().scene()),
+            HierarchyKind::Scene => self.editor_documents.scene_interaction_active(),
+        }
+    }
+
+    fn editable_keys(&self, target: &AuthorTarget) -> Vec<String> {
+        let root = (target.kind == HierarchyKind::Ui)
+            .then(|| {
+                self.project_controller
+                    .ui_snapshot()
+                    .and_then(|snapshot| snapshot.document.as_ref())
+                    .map(|doc| doc.root.to_string())
+            })
+            .flatten();
+        target
+            .keys
+            .iter()
+            .filter(|key| Some(*key) != root.as_ref())
+            .cloned()
+            .collect()
+    }
+
+    pub(super) fn basic_command_enabled(&self, command: CellEditorCommand) -> bool {
+        let Some(target) = self.current_or_offered_author_target() else {
+            return false;
+        };
+        if self.author_interaction_active(target.kind) {
+            return false;
+        }
+        let writable = self.project_controller.can_modify_project()
+            && !self.project_controller.has_pending_operation();
+        match command {
+            CellEditorCommand::Copy => !self.editable_keys(&target).is_empty(),
+            CellEditorCommand::SelectAll => true,
+            CellEditorCommand::Paste => writable,
+            CellEditorCommand::Rename => writable && target.primary.is_some(),
+            CellEditorCommand::Delete => {
+                writable
+                    && (!self.editable_keys(&target).is_empty()
+                        || target.kind == HierarchyKind::Blueprint
+                            && self.blueprint_views.has_selected_wire())
+            }
+            CellEditorCommand::Cut | CellEditorCommand::Duplicate => {
+                writable && !self.editable_keys(&target).is_empty()
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn queue_basic_input(&mut self, input: &InputFrame) {
+        let Some(target) = self.author_target() else {
+            return;
+        };
+        if self.author_interaction_active(target.kind) {
+            return;
+        }
+        for (command, delivered_text) in crate::editor_input::editing_commands(input) {
+            if self.basic_command_enabled(command) && self.basic_edits.commands.len() < 64 {
+                self.basic_edits.commands.push(QueuedEdit {
+                    target: target.clone(),
+                    command: Some(command),
+                    delivered_text,
+                });
+            }
+        }
+        if input.just_triggered("editor.cancel") && self.basic_edits.commands.len() < 64 {
+            self.basic_edits.commands.push(QueuedEdit {
+                target,
+                command: None,
+                delivered_text: None,
+            });
+        }
+    }
+
+    pub(super) fn queue_basic_menu(&mut self, command: CellEditorCommand) -> bool {
+        if !self.basic_command_enabled(command) {
+            return false;
+        }
+        let Some(target) = self.current_or_offered_author_target() else {
+            return false;
+        };
+        self.declarative
+            .runtime_mut()
+            .scene_mut()
+            .request_focus(target.widget);
+        self.basic_edits.commands.push(QueuedEdit {
+            target,
+            command: Some(command),
+            delivered_text: None,
+        });
+        true
+    }
+
+    fn encode_author_fragment(&self, target: &AuthorTarget) -> Result<String, String> {
+        let keys = self.editable_keys(target);
+        if keys.is_empty() {
+            return Err("请先选择可复制的对象".into());
+        }
+        let payload = match target.kind {
+            HierarchyKind::Blueprint => self.project_controller.blueprint_copy_fragment(
+                &keys
+                    .iter()
+                    .map(|key| key.parse())
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|_| "蓝图选择身份无效")?,
+            ),
+            HierarchyKind::Ui => self.project_controller.ui_copy_fragment(
+                &keys
+                    .iter()
+                    .map(|key| key.parse())
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|_| "UI 选择身份无效")?,
+            ),
+            HierarchyKind::Scene => self.project_controller.scene_copy_fragment(
+                &keys
+                    .iter()
+                    .map(|key| key.parse())
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|_| "场景选择身份无效")?,
+            ),
+        }?;
+        let envelope = FragmentEnvelope {
+            version: 1,
+            kind: kind_name(target.kind).into(),
+            project: target.context.project,
+            asset: target.context.asset,
+            payload,
+        };
+        let text = format!(
+            "{CLIPBOARD_PREFIX}{}",
+            serde_json::to_string(&envelope).map_err(|error| error.to_string())?
+        );
+        if text.len() > MAX_CLIPBOARD_BYTES {
+            return Err("复制内容超过 16 MiB 剪贴板预算".into());
+        }
+        Ok(text)
+    }
+
+    fn decode_author_fragment(&self, target: &AuthorTarget, text: &str) -> Result<String, String> {
+        if text.len() > MAX_CLIPBOARD_BYTES {
+            return Err("剪贴板内容超过 16 MiB 预算".into());
+        }
+        let json = text
+            .strip_prefix(CLIPBOARD_PREFIX)
+            .ok_or("剪贴板中没有 Cell 编辑对象")?;
+        let envelope: FragmentEnvelope =
+            serde_json::from_str(json).map_err(|_| "Cell 剪贴板内容无效")?;
+        if envelope.version != 1 || envelope.kind != kind_name(target.kind) {
+            return Err("剪贴板对象与当前编辑器类型不匹配".into());
+        }
+        if envelope.project != target.context.project {
+            return Err("请在来源项目中粘贴；跨项目资源引用尚未接入".into());
+        }
+        Ok(envelope.payload)
+    }
+
+    pub(super) fn sync_basic_clipboard_offer(&mut self) {
+        let target = self.author_target();
+        if target.is_none() && !self.declarative.runtime().scene().is_window_focused() {
+            // macOS temporarily deactivates the window while its global menu is open.
+            // Preserve the last validated editor target so menu state and dispatch agree.
+            return;
+        }
+        if self.basic_edits.offer.as_ref().map(|offer| &offer.target) == target.as_ref() {
+            return;
+        }
+        self.basic_edits.generation = self.basic_edits.generation.wrapping_add(1);
+        self.basic_edits.offer = target.map(|target| {
+            let selected_text = self.encode_author_fragment(&target).ok();
+            let writable = self.project_controller.can_modify_project()
+                && !self.project_controller.has_pending_operation()
+                && !self.author_interaction_active(target.kind);
+            let lease = ClipboardTarget {
+                widget: target.widget,
+                edit_revision: self.basic_edits.generation,
+                focus_generation: target.focus_generation,
+            };
+            Offer {
+                target,
+                lease,
+                snapshot: ClipboardSnapshot {
+                    edit_revision: lease.edit_revision,
+                    can_cut: writable && selected_text.is_some(),
+                    can_paste: writable,
+                    selected_text,
+                },
+            }
+        });
+    }
+
+    pub(super) fn basic_clipboard_context(
+        &self,
+    ) -> Option<(eui::ClipboardSessionId, ClipboardTarget, ClipboardSnapshot)> {
+        let offer = self.basic_edits.offer.as_ref()?;
+        (self.author_target().as_ref() == Some(&offer.target)).then(|| {
+            (
+                self.basic_edits.client.session(),
+                offer.lease,
+                offer.snapshot.clone(),
+            )
+        })
+    }
+
+    fn begin_author_clipboard(
+        &mut self,
+        target: &AuthorTarget,
+        operation: ClipboardOperation,
+        delivered: Option<String>,
+        paste_parent: Option<String>,
+    ) {
+        self.sync_basic_clipboard_offer();
+        if self
+            .basic_edits
+            .offer
+            .as_ref()
+            .is_none_or(|offer| offer.target != *target)
+        {
+            self.basic_edits.generation = self.basic_edits.generation.wrapping_add(1);
+            let selected_text = self.encode_author_fragment(target).ok();
+            let writable = self.project_controller.can_modify_project()
+                && !self.project_controller.has_pending_operation()
+                && !self.author_interaction_active(target.kind);
+            let lease = ClipboardTarget {
+                widget: target.widget,
+                edit_revision: self.basic_edits.generation,
+                focus_generation: target.focus_generation,
+            };
+            self.basic_edits.offer = Some(Offer {
+                target: target.clone(),
+                lease,
+                snapshot: ClipboardSnapshot {
+                    edit_revision: lease.edit_revision,
+                    can_cut: writable && selected_text.is_some(),
+                    can_paste: writable,
+                    selected_text,
+                },
+            });
+        }
+        let Some(offer) = self
+            .basic_edits
+            .offer
+            .as_ref()
+            .filter(|offer| offer.target == *target)
+        else {
+            return;
+        };
+        let text = if operation == ClipboardOperation::Paste {
+            None
+        } else {
+            match self.encode_author_fragment(target) {
+                Ok(text) => Some(text),
+                Err(message) => {
+                    self.basic_status(message);
+                    return;
+                }
+            }
+        };
+        let request = self
+            .basic_edits
+            .client
+            .request(offer.lease, operation, text);
+        self.basic_edits
+            .pending
+            .insert(request.id, (target.clone(), paste_parent));
+        if operation == ClipboardOperation::Paste && delivered.is_some() {
+            self.basic_edits
+                .completions
+                .push(request.completion(Ok(delivered)));
+        } else {
+            self.basic_edits.requests.push(request);
+        }
+        for report in self.basic_edits.client.take_reports() {
+            self.basic_edits.pending.remove(&report.id);
+            self.basic_edits.reports.push(report);
+        }
+    }
+
+    fn basic_status(&mut self, message: impl Into<String>) {
+        self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = message.into());
+    }
+
+    fn delete_author_target(&mut self, target: &AuthorTarget) {
+        let keys = self.editable_keys(target);
+        if keys.is_empty() && target.kind == HierarchyKind::Blueprint {
+            if let Some(action) = self.blueprint_views.selected_wire_delete_action() {
+                self.apply_blueprint_action(action);
+            }
+            return;
+        }
+        if keys.is_empty() {
+            return;
+        }
+        match target.kind {
+            HierarchyKind::Blueprint => {
+                self.apply_blueprint_action(crate::blueprint_actions::BlueprintEditAction {
+                    context: blueprint_context(target.context),
+                    kind: crate::blueprint_actions::BlueprintEditKind::DeleteMany {
+                        nodes: keys.iter().filter_map(|key| key.parse().ok()).collect(),
+                    },
+                })
+            }
+            HierarchyKind::Ui => {
+                let outcome = self
+                    .project_controller
+                    .ui_delete_nodes(keys.iter().filter_map(|key| key.parse().ok()).collect());
+                self.apply_project_outcome(outcome);
+            }
+            HierarchyKind::Scene => {
+                let outcome = self.project_controller.scene_delete_entities(
+                    keys.iter().filter_map(|key| key.parse().ok()).collect(),
+                );
+                self.apply_project_outcome(outcome);
+            }
+        }
+    }
+
+    fn paste_author_target(&mut self, target: &AuthorTarget, text: &str, parent: Option<&str>) {
+        let payload = match self.decode_author_fragment(target, text) {
+            Ok(payload) => payload,
+            Err(message) => {
+                self.basic_status(message);
+                return;
+            }
+        };
+        match target.kind {
+            HierarchyKind::Blueprint => {
+                self.apply_blueprint_action(crate::blueprint_actions::BlueprintEditAction {
+                    context: blueprint_context(target.context),
+                    kind: crate::blueprint_actions::BlueprintEditKind::Paste {
+                        payload,
+                        offset: Vec2::new(32., 32.),
+                    },
+                })
+            }
+            HierarchyKind::Ui => {
+                let outcome = self
+                    .project_controller
+                    .ui_paste_fragment(payload, parent.and_then(|key| key.parse().ok()));
+                self.apply_project_outcome(outcome);
+            }
+            HierarchyKind::Scene => {
+                let outcome = self
+                    .project_controller
+                    .scene_paste_fragment(payload, parent.and_then(|key| key.parse().ok()));
+                self.apply_project_outcome(outcome);
+            }
+        }
+    }
+
+    fn execute_author_basic(
+        &mut self,
+        target: &AuthorTarget,
+        command: CellEditorCommand,
+        delivered: Option<String>,
+        paste_parent: Option<String>,
+    ) {
+        match command {
+            CellEditorCommand::Copy => {
+                self.begin_author_clipboard(target, ClipboardOperation::Copy, delivered, None)
+            }
+            CellEditorCommand::Cut => {
+                self.begin_author_clipboard(target, ClipboardOperation::Cut, delivered, None)
+            }
+            CellEditorCommand::Paste => self.begin_author_clipboard(
+                target,
+                ClipboardOperation::Paste,
+                delivered,
+                paste_parent,
+            ),
+            CellEditorCommand::Delete => self.delete_author_target(target),
+            CellEditorCommand::Duplicate => {
+                let keys = self.editable_keys(target);
+                match target.kind {
+                    HierarchyKind::Blueprint => {
+                        self.apply_blueprint_action(crate::blueprint_actions::BlueprintEditAction {
+                            context: blueprint_context(target.context),
+                            kind: crate::blueprint_actions::BlueprintEditKind::DuplicateMany {
+                                nodes: keys.iter().filter_map(|key| key.parse().ok()).collect(),
+                                offset: Vec2::new(32., 32.),
+                            },
+                        })
+                    }
+                    HierarchyKind::Ui => {
+                        let outcome = self.project_controller.ui_duplicate_nodes(
+                            keys.iter().filter_map(|key| key.parse().ok()).collect(),
+                        );
+                        self.apply_project_outcome(outcome);
+                    }
+                    HierarchyKind::Scene => {
+                        let outcome = self.project_controller.scene_duplicate_entities(
+                            keys.iter().filter_map(|key| key.parse().ok()).collect(),
+                        );
+                        self.apply_project_outcome(outcome);
+                    }
+                }
+            }
+            CellEditorCommand::SelectAll => {
+                let keys = match target.kind {
+                    HierarchyKind::Blueprint => self
+                        .project_controller
+                        .blueprint_snapshot()
+                        .map(|s| {
+                            s.document
+                                .nodes
+                                .iter()
+                                .map(|node| node.id.to_string())
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                    HierarchyKind::Ui => self
+                        .project_controller
+                        .ui_snapshot()
+                        .and_then(|s| s.document.as_ref())
+                        .map(|doc| {
+                            doc.nodes
+                                .keys()
+                                .filter(|id| **id != doc.root)
+                                .map(|id| id.to_string())
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                    HierarchyKind::Scene => self
+                        .project_controller
+                        .scene_snapshot()
+                        .map(|s| s.scene.entities.keys().map(|id| id.to_string()).collect())
+                        .unwrap_or_default(),
+                };
+                self.select_author_keys(target.kind, keys, None);
+            }
+            CellEditorCommand::Rename => {
+                if self
+                    .hierarchy_views
+                    .focused_kind(Some(target.widget))
+                    .is_some()
+                {
+                    if let Some(key) = &target.primary {
+                        self.hierarchy_views.begin_rename(
+                            self.declarative.runtime_mut().scene_mut(),
+                            target.kind,
+                            target.context,
+                            key,
+                        );
+                    }
+                } else {
+                    match target.kind {
+                        HierarchyKind::Blueprint => {
+                            self.blueprint_views
+                                .begin_rename(self.declarative.runtime_mut().scene_mut());
+                        }
+                        HierarchyKind::Ui => {
+                            self.author_views
+                                .begin_rename(self.declarative.runtime_mut().scene_mut());
+                        }
+                        HierarchyKind::Scene => {
+                            self.show_hierarchy(editor_kind(target.kind));
+                            if let Some(key) = &target.primary {
+                                self.hierarchy_views.begin_rename(
+                                    self.declarative.runtime_mut().scene_mut(),
+                                    target.kind,
+                                    target.context,
+                                    key,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn select_author_keys(
+        &mut self,
+        kind: HierarchyKind,
+        mut keys: Vec<String>,
+        primary: Option<String>,
+    ) {
+        keys.sort();
+        keys.dedup();
+        let primary = primary
+            .filter(|key| keys.contains(key))
+            .or_else(|| keys.last().cloned());
+        if kind == HierarchyKind::Scene {
+            self.editor_documents.cancel_scene_gestures();
+        } else if kind == HierarchyKind::Blueprint {
+            self.blueprint_views.clear_wire_selection();
+        }
+        let outcome = match kind {
+            HierarchyKind::Blueprint => self.project_controller.blueprint_select_nodes(
+                keys.iter().filter_map(|key| key.parse().ok()).collect(),
+                primary.and_then(|key| key.parse().ok()),
+            ),
+            HierarchyKind::Ui => self.project_controller.ui_select_nodes(
+                primary.and_then(|key| key.parse().ok()),
+                keys.iter().filter_map(|key| key.parse().ok()).collect(),
+            ),
+            HierarchyKind::Scene => self.project_controller.select_scene_entities(
+                keys.iter().filter_map(|key| key.parse().ok()).collect(),
+                primary.and_then(|key| key.parse().ok()),
+            ),
+        };
+        self.inspector_owner = InspectorOwner::Editor;
+        self.apply_project_outcome(outcome);
+    }
+
+    pub(super) fn process_basic_edits(&mut self) -> bool {
+        self.sync_basic_clipboard_offer();
+        let mut changed = false;
+        // Completions are deliberately consumed after ordered UI input and view actions.
+        for completion in std::mem::take(&mut self.basic_edits.completions) {
+            let captured = self.basic_edits.pending.remove(&completion.id);
+            let current = self.basic_edits.offer.as_ref().map(|offer| offer.lease);
+            let result = self.basic_edits.client.complete(completion, current);
+            if let (Some(edit), Some((target, paste_parent))) = (result.edit, captured) {
+                if self.author_target().as_ref() == Some(&target)
+                    && self.project_controller.can_modify_project()
+                    && !self.project_controller.has_pending_operation()
+                    && !self.author_interaction_active(target.kind)
+                {
+                    match edit.operation {
+                        ClipboardOperation::Cut => self.delete_author_target(&target),
+                        ClipboardOperation::Paste => {
+                            if let Some(text) = edit.text {
+                                self.paste_author_target(&target, &text, paste_parent.as_deref());
+                            }
+                        }
+                        ClipboardOperation::Copy => {}
+                    }
+                } else {
+                    self.basic_status("编辑目标已变化，已取消剪贴板修改");
+                }
+            } else {
+                match &result.report.status {
+                    ClipboardStatus::Copied => self.basic_status("已复制所选对象"),
+                    ClipboardStatus::Failed(error) => {
+                        self.basic_status(format!("剪贴板操作失败，作品未改变：{error:?}"))
+                    }
+                    ClipboardStatus::Rejected(_) => {
+                        self.basic_status("编辑目标已变化，已取消剪贴板修改")
+                    }
+                    _ => {}
+                }
+            }
+            self.basic_edits.reports.push(result.report);
+            changed = true;
+            self.sync_basic_clipboard_offer();
+        }
+        for queued in std::mem::take(&mut self.basic_edits.commands) {
+            if self.author_target().as_ref() != Some(&queued.target) {
+                continue;
+            }
+            if let Some(command) = queued.command {
+                if !self.basic_command_enabled(command) {
+                    continue;
+                }
+                self.execute_author_basic(&queued.target, command, queued.delivered_text, None);
+            } else if !self.author_interaction_active(queued.target.kind) {
+                self.select_author_keys(queued.target.kind, Vec::new(), None);
+            }
+            changed = true;
+            self.sync_basic_clipboard_offer();
+        }
+        changed
+    }
+
+    pub(super) fn hierarchy_basic_command(
+        &mut self,
+        kind: HierarchyKind,
+        keys: &[String],
+        key: &str,
+        command: crate::hierarchy_views::HierarchyCommand,
+    ) {
+        use crate::hierarchy_views::HierarchyCommand as H;
+        let Some(widget) = self.hierarchy_views.tree_id(kind) else {
+            return;
+        };
+        let Some(target) = self.target_for_kind(kind, widget) else {
+            return;
+        };
+        self.declarative
+            .runtime_mut()
+            .scene_mut()
+            .request_focus(widget);
+        let mut expected = keys.to_vec();
+        expected.sort();
+        expected.dedup();
+        if expected != target.keys {
+            return;
+        }
+        let command = match command {
+            H::Copy => CellEditorCommand::Copy,
+            H::Cut => CellEditorCommand::Cut,
+            H::Paste => CellEditorCommand::Paste,
+            H::Duplicate => CellEditorCommand::Duplicate,
+            H::Delete => CellEditorCommand::Delete,
+            H::Rename => CellEditorCommand::Rename,
+        };
+        // The menu captures its source identity. Closing the menu restores the tree focus.
+        if command == CellEditorCommand::Rename {
+            self.hierarchy_views.begin_rename(
+                self.declarative.runtime_mut().scene_mut(),
+                kind,
+                target.context,
+                key,
+            );
+        } else if command == CellEditorCommand::Copy
+            || (self.project_controller.can_modify_project()
+                && !self.project_controller.has_pending_operation())
+        {
+            self.execute_author_basic(
+                &target,
+                command,
+                None,
+                (command == CellEditorCommand::Paste).then(|| key.to_owned()),
+            );
+        }
+    }
+}
+
+fn blueprint_context(context: HierarchyContext) -> crate::blueprint_actions::BlueprintEditContext {
+    crate::blueprint_actions::BlueprintEditContext {
+        project: context.project,
+        asset: context.asset,
+        project_revision: context.project_revision,
+        document_revision: context.document_revision,
+    }
+}

@@ -3,7 +3,7 @@ use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditContext, Bluepr
 use crate::blueprint_paint::{BlueprintGrid, BlueprintPaint};
 use crate::editor_input;
 use cell_graphics::UiMesh;
-use editor::{BlueprintEditor, BlueprintNode, NodeId, PinDirection};
+use editor::{BlueprintEditor, BlueprintNode, BlueprintPinId, NodeId, PinDirection};
 use eui::{
     DeclarativeError, EventContext, Renderer, StrokeStyle, UiAction, UiActionKind, UiActionValue,
     UiEvent, UiEventKind, UiEventPhase, UiSelectionKey, Widget, WidgetDescriptor,
@@ -23,7 +23,10 @@ const WIRE_SNAP_RADIUS: f32 = crate::blueprint_paint::WireFusion::RANGE;
 struct State {
     document: Option<Arc<BlueprintEditor>>,
     selected: Option<NodeId>,
+    selected_nodes: Vec<NodeId>,
+    selected_wire: Option<(NodeId, BlueprintPinId)>,
     actions: Vec<Option<NodeId>>,
+    selection_actions: Vec<(Vec<NodeId>, Option<NodeId>)>,
     status: String,
     epoch: u64,
     context: Option<BlueprintEditContext>,
@@ -85,6 +88,44 @@ struct WireCandidate {
     compatible: bool,
 }
 impl State {
+    fn select_target(&mut self, target: Option<NodeId>, intent: editor_input::SelectionIntent) {
+        self.selected_wire = None;
+        let mut nodes = self.selected_nodes.clone();
+        match (target, intent) {
+            (Some(node), editor_input::SelectionIntent::Toggle) => {
+                if nodes.contains(&node) {
+                    nodes.retain(|id| *id != node);
+                } else {
+                    nodes.push(node);
+                }
+            }
+            (Some(node), editor_input::SelectionIntent::Add) => {
+                if !nodes.contains(&node) {
+                    nodes.push(node);
+                }
+            }
+            (_, editor_input::SelectionIntent::Replace) => nodes = target.into_iter().collect(),
+            (None, _) => return,
+        }
+        nodes.sort_unstable();
+        let primary = target
+            .filter(|id| nodes.contains(id))
+            .or_else(|| nodes.last().copied());
+        if self.selected != primary || self.selected_nodes != nodes {
+            self.pending_move = None;
+            self.field_select = None;
+            self.selected = primary;
+            self.selected_nodes = nodes.clone();
+            self.epoch = self.epoch.wrapping_add(1);
+        }
+        if intent == editor_input::SelectionIntent::Replace {
+            // A later replacement supersedes earlier modifier clicks in this input batch.
+            self.selection_actions.clear();
+            self.actions.push(primary);
+        } else {
+            self.selection_actions.push((nodes, primary));
+        }
+    }
     fn clear_queued_edits(&mut self) {
         self.edits.clear();
         if self.pending_move.is_some_and(|pending| !pending.accepted) {
@@ -95,6 +136,8 @@ impl State {
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BlueprintInputActions {
+    /// The application owns author shortcuts; standalone view fixtures retain their local route.
+    pub author_shortcuts_managed: bool,
     pub disconnect: bool,
     pub confirm: bool,
     pub cancel: bool,
@@ -227,14 +270,150 @@ impl BlueprintViews {
         }
         if !same {
             s.actions.clear();
+            s.selection_actions.clear();
             s.clear_queued_edits();
             s.field_select = None;
             s.geometry = None;
+            s.selected_wire = None;
         }
         s.document = document;
+        let previous = std::mem::take(&mut s.selected_nodes);
+        s.selected_nodes = previous
+            .into_iter()
+            .filter(|id| s.document.as_ref().is_some_and(|d| d.node(*id).is_some()))
+            .collect();
+        if selected != s.selected || selected.is_some_and(|id| !s.selected_nodes.contains(&id)) {
+            s.selected_nodes = selected.into_iter().collect();
+            s.selected_wire = None;
+        }
         s.selected = selected;
         s.status = status;
         s.epoch = s.epoch.wrapping_add(1);
+    }
+    /// Synchronize transient selection after binding the current author snapshot.
+    pub fn set_selections(&self, nodes: &[NodeId], primary: Option<NodeId>) {
+        let mut s = self.state.borrow_mut();
+        let mut nodes = nodes
+            .iter()
+            .copied()
+            .filter(|id| s.document.as_ref().is_some_and(|d| d.node(*id).is_some()))
+            .collect::<Vec<_>>();
+        nodes.sort_unstable();
+        nodes.dedup();
+        let primary = primary
+            .filter(|id| nodes.contains(id))
+            .or_else(|| nodes.last().copied());
+        if s.selected_nodes != nodes || s.selected != primary {
+            s.selected_wire = None;
+            s.selected_nodes = nodes;
+            s.selected = primary;
+            s.pending_move = None;
+            s.field_select = None;
+            s.epoch = s.epoch.wrapping_add(1);
+        }
+    }
+    pub fn has_selected_wire(&self) -> bool {
+        self.state.borrow().selected_wire.is_some()
+    }
+
+    pub fn clear_wire_selection(&self) {
+        let mut state = self.state.borrow_mut();
+        if state.selected_wire.take().is_some() {
+            state.epoch = state.epoch.wrapping_add(1);
+        }
+    }
+
+    pub fn selected_wire_delete_action(&self) -> Option<BlueprintEditAction> {
+        let state = self.state.borrow();
+        let context = state.context.filter(|_| !state.read_only && !state.busy)?;
+        let (node, pin) = state.selected_wire?;
+        state.document.as_ref()?.node(node)?.pin_index(pin)?;
+        Some(BlueprintEditAction {
+            context,
+            kind: BlueprintEditKind::Disconnect { node, pin },
+        })
+    }
+    pub fn take_selection_actions(&self) -> Vec<(Vec<NodeId>, Option<NodeId>)> {
+        std::mem::take(&mut self.state.borrow_mut().selection_actions)
+    }
+    pub fn has_active_interaction(&self, scene: &eui::UiScene) -> bool {
+        self.state.borrow().view_ids.iter().any(|id| {
+            scene
+                .with_widget(*id, |widget| {
+                    widget.as_any().downcast_ref::<View>().is_some_and(|view| {
+                        view.gesture.is_some() || view.drag.is_some() || view.field.is_some()
+                    })
+                })
+                .unwrap_or(false)
+        })
+    }
+    /// Activate the same title field used by the Inspector, without a synthetic key event.
+    pub fn begin_rename(&self, scene: &mut eui::UiScene) -> bool {
+        let (ids, lease, title) = {
+            let s = self.state.borrow();
+            if s.read_only || s.busy || s.pending_move.is_some() {
+                return false;
+            }
+            let (Some(context), Some(node)) = (s.context, s.selected) else {
+                return false;
+            };
+            let Some(node) = s.document.as_ref().and_then(|document| document.node(node)) else {
+                return false;
+            };
+            (
+                s.view_ids.clone(),
+                FieldLease {
+                    context,
+                    node: node.id,
+                    field: Field::Title,
+                },
+                node.title.clone(),
+            )
+        };
+        for canvas in [false, true] {
+            for id in &ids {
+                let focus = scene
+                    .with_widget_mut_preserving_structure(*id, |widget| {
+                        let view = widget.as_any_mut().downcast_mut::<View>()?;
+                        if view.bounds.width() <= 0.
+                            || view.bounds.height() <= 0.
+                            || if canvas {
+                                !matches!(view.kind, Kind::Canvas)
+                            } else {
+                                !matches!(view.kind, Kind::Inspector)
+                            }
+                        {
+                            return None;
+                        }
+                        let inline = if canvas {
+                            let s = view.state.borrow();
+                            let document = s.document.as_ref()?;
+                            let node = document.node(lease.node)?;
+                            let (origin, scale) = view.transform(document);
+                            let rect = view.node_rect(node, origin, scale);
+                            let rect = Rect::from_min_max(
+                                rect.min + Vec2::new(30., 4.) * scale,
+                                Vec2::new(rect.max.x - 8. * scale, rect.min.y + 29. * scale),
+                            );
+                            contains(view.bounds, (rect.min + rect.max) * 0.5).then_some(rect)?
+                        } else {
+                            view.scroll = 0.;
+                            Rect::from_min_max(Vec2::ZERO, Vec2::ZERO)
+                        };
+                        view.release_pointer_pending |=
+                            view.gesture.is_some() || view.drag.is_some();
+                        view.gesture = None;
+                        view.drag = None;
+                        Some(view.activate_field(lease, title.clone(), canvas.then_some(inline)))
+                    })
+                    .flatten();
+                if let Some(focus) = focus {
+                    scene.request_focus(focus);
+                    return true;
+                }
+            }
+        }
+        false
     }
     /// Bind the revision carried by this graph, not a newer command context.
     /// The document host must use this for authoritative Blueprint snapshots.
@@ -311,6 +490,7 @@ impl BlueprintViews {
             s.clear_queued_edits();
             s.suppress_wheel = false;
             if s.context != context {
+                s.selection_actions.clear();
                 s.geometry = None;
             }
             s.context = context;
@@ -340,6 +520,7 @@ impl BlueprintViews {
                 let delta = view.pan_inertia.advance(delta_seconds);
                 if delta != Vec2::ZERO {
                     view.pan += delta;
+                    view.clear_hover();
                     view.dirty = true;
                 }
                 active |= view.pan_inertia.is_active();
@@ -465,6 +646,7 @@ impl BlueprintViews {
                 view.release_pointer_pending |= view.gesture.is_some() || view.drag.is_some();
                 view.gesture = None;
                 view.drag = None;
+                view.clear_hover();
                 view.zoom_by(point, zoom_factor, &document);
                 view.pan += pan;
                 if pan != Vec2::ZERO {
@@ -508,6 +690,7 @@ impl BlueprintViews {
                         view.fitted.set(None);
                         view.gesture = None;
                         view.drag = None;
+                        view.clear_hover();
                         view.pan_inertia.cancel();
                         view.dirty = true;
                         view.state.borrow_mut().geometry = None;
@@ -544,6 +727,7 @@ impl BlueprintViews {
                 view.release_pointer_pending |= view.gesture.is_some() || view.drag.is_some();
                 view.gesture = None;
                 view.drag = None;
+                view.clear_hover();
                 let (origin, scale) = view.transform(&document);
                 view.pan += (view.bounds.min + view.bounds.max) * 0.5 - (origin + center * scale);
                 view.dirty = true;
@@ -556,6 +740,8 @@ impl BlueprintViews {
                 s.pending_move = None;
             }
             s.selected = Some(node);
+            s.selected_nodes = vec![node];
+            s.selection_actions.clear();
             s.actions.push(Some(node));
             s.geometry = None;
             s.epoch = s.epoch.wrapping_add(1);
@@ -828,11 +1014,102 @@ enum Field {
     PrintDuration,
     PrintKey,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FieldEditorKind {
+    Text,
+    Integer,
+    Decimal,
+    NumericList,
+    Choice,
+}
 #[derive(Clone, Copy)]
 struct FieldLease {
     context: BlueprintEditContext,
     node: NodeId,
     field: Field,
+}
+
+fn field_editor_kind(node: &BlueprintNode, field: Field) -> FieldEditorKind {
+    use editor::NodeProperty as P;
+    match field {
+        Field::Enabled | Field::PrintScreen | Field::PrintLog | Field::PrintColor => {
+            FieldEditorKind::Choice
+        }
+        Field::Arguments => FieldEditorKind::Integer,
+        Field::X | Field::Y | Field::PrintDuration => FieldEditorKind::Decimal,
+        Field::Value => match node.property {
+            P::Boolean(_) => FieldEditorKind::Choice,
+            P::Integer(_) => FieldEditorKind::Integer,
+            P::Float(_) | P::Duration(_) => FieldEditorKind::Decimal,
+            P::Vector(_) | P::Color(_) => FieldEditorKind::NumericList,
+            _ => FieldEditorKind::Text,
+        },
+        Field::Title | Field::PrintText | Field::PrintKey => FieldEditorKind::Text,
+    }
+}
+
+fn field_choice_options(field: Field) -> Vec<eui::SelectOption> {
+    if field == Field::PrintColor {
+        vec![
+            eui::SelectOption::new("cyan", "青色"),
+            eui::SelectOption::new("yellow", "黄色"),
+            eui::SelectOption::new("red", "红色"),
+            eui::SelectOption::new("white", "白色"),
+        ]
+    } else {
+        vec![
+            eui::SelectOption::new("true", "真"),
+            eui::SelectOption::new("false", "假"),
+        ]
+    }
+}
+
+fn field_editor_label(kind: FieldEditorKind) -> &'static str {
+    match kind {
+        FieldEditorKind::Text => "文本",
+        FieldEditorKind::Integer => "整数",
+        FieldEditorKind::Decimal => "浮点数",
+        FieldEditorKind::NumericList => "数值列表",
+        FieldEditorKind::Choice => "选择",
+    }
+}
+
+fn sanitize_field_text(kind: FieldEditorKind, source: &str) -> String {
+    match kind {
+        FieldEditorKind::Text | FieldEditorKind::Choice => source.to_owned(),
+        FieldEditorKind::Integer => source
+            .chars()
+            .enumerate()
+            .filter(|(index, character)| {
+                character.is_ascii_digit() || *index == 0 && *character == '-'
+            })
+            .map(|(_, character)| character)
+            .collect(),
+        FieldEditorKind::Decimal => {
+            let mut decimal = false;
+            source
+                .chars()
+                .enumerate()
+                .filter(|(index, character)| {
+                    if *character == '.' && !decimal {
+                        decimal = true;
+                        true
+                    } else {
+                        character.is_ascii_digit() || *index == 0 && *character == '-'
+                    }
+                })
+                .map(|(_, character)| character)
+                .collect()
+        }
+        FieldEditorKind::NumericList => source
+            .chars()
+            .filter(|character| {
+                character.is_ascii_digit()
+                    || matches!(character, '-' | '+' | '.' | ',' | ' ' | '\t')
+            })
+            .collect(),
+    }
 }
 fn fields(node: &BlueprintNode) -> Vec<(Field, &'static str, String)> {
     let mut result = vec![
@@ -1014,13 +1291,19 @@ struct View {
     gesture: Option<Gesture>,
     released_fusion: Option<ReleasedFusion>,
     gesture_geometry: Option<CanvasGeometry>,
+    gesture_selection: Option<(Option<NodeId>, Vec<NodeId>)>,
     release_pointer_pending: bool,
     field_input: eui::TextInput,
     field_select: eui::Select,
     field: Option<FieldLease>,
     field_inline: Option<Rect>,
+    field_selection: Vec<NodeId>,
     field_error: Option<String>,
     last_value_click: Option<(NodeId, Instant, Vec2)>,
+    hovered_node: Option<NodeId>,
+    hovered_value: Option<NodeId>,
+    hovered_pin: Option<(NodeId, usize)>,
+    hovered_wire: Option<(NodeId, usize)>,
     canvas_cache: RefCell<CanvasPaintCache>,
     pan_cache: RefCell<crate::blueprint_pan_cache::PanCache>,
     pan_gpu: RefCell<crate::blueprint_pan_gpu::PanGpu>,
@@ -1057,13 +1340,19 @@ impl View {
             gesture: None,
             released_fusion: None,
             gesture_geometry: None,
+            gesture_selection: None,
             release_pointer_pending: false,
             field_input,
             field_select,
             field: None,
             field_inline: None,
+            field_selection: Vec::new(),
             field_error: None,
             last_value_click: None,
+            hovered_node: None,
+            hovered_value: None,
+            hovered_pin: None,
+            hovered_wire: None,
             canvas_cache: RefCell::new(CanvasPaintCache::default()),
             pan_cache: Default::default(),
             pan_gpu: Default::default(),
@@ -1078,12 +1367,14 @@ impl View {
         {
             let mut old = self.state.borrow_mut();
             old.actions.clear();
+            old.selection_actions.clear();
             old.clear_queued_edits();
             old.view_ids.retain(|id| *id != self.id);
         }
         {
             let mut new = state.borrow_mut();
             new.actions.clear();
+            new.selection_actions.clear();
             new.clear_queued_edits();
             if !new.view_ids.contains(&self.id) {
                 new.view_ids.push(self.id);
@@ -1098,6 +1389,7 @@ impl View {
         self.scroll = 0.;
         self.drag = None;
         self.gesture = None;
+        self.clear_hover();
         self.cancel_field();
         self.dirty = true;
     }
@@ -1153,26 +1445,25 @@ impl View {
             .update_interaction(eui::EventState::default());
         self.field_input.set_enabled(false);
         self.field_input.set_text("");
+        self.field_input.clear_error();
+        self.field_input.style_mut().min_size = Vec2::new(20., 24.);
         self.field_input.layout(self.bounds.min, Vec2::ZERO);
         self.field_select.set_enabled(false);
         self.field_select.set_open(false);
         self.field_select.layout(self.bounds.min, Vec2::ZERO);
         self.dirty = true;
     }
-    fn field_is_boolean(&self, field: FieldLease) -> bool {
+    fn field_kind(&self, field: FieldLease) -> Option<FieldEditorKind> {
         let s = self.state.borrow();
-        let Some(node) = s
+        let node = s
             .document
             .as_ref()
-            .and_then(|document| document.node(field.node))
-        else {
-            return false;
-        };
-        matches!(
-            field.field,
-            Field::Enabled | Field::PrintScreen | Field::PrintLog
-        ) || matches!(field.field, Field::Value)
-            && matches!(node.property, editor::NodeProperty::Boolean(_))
+            .and_then(|document| document.node(field.node))?;
+        Some(field_editor_kind(node, field.field))
+    }
+
+    fn field_uses_select(&self, field: FieldLease) -> bool {
+        self.field_kind(field) == Some(FieldEditorKind::Choice)
     }
     fn gesture_valid(&self) -> bool {
         let Some(gesture) = &self.gesture else {
@@ -1182,6 +1473,15 @@ impl View {
             return false;
         }
         let state = self.state.borrow();
+        if self
+            .gesture_selection
+            .as_ref()
+            .is_some_and(|(primary, nodes)| {
+                state.selected != *primary || state.selected_nodes != *nodes
+            })
+        {
+            return false;
+        }
         self.gesture_geometry
             .is_some_and(|frozen| state.geometry.is_some_and(|current| current == frozen))
     }
@@ -1199,7 +1499,8 @@ impl View {
         if self.field.is_some_and(|f| {
             !self.editable(f.context)
                 || self.state.borrow().selected != Some(f.node)
-                || (self.field_is_boolean(f)
+                || self.state.borrow().selected_nodes != self.field_selection
+                || (self.field_uses_select(f)
                     && !self
                         .state
                         .borrow()
@@ -1210,11 +1511,32 @@ impl View {
         }
     }
     fn arrange_field(&mut self) {
-        if let Some(rect) = self.field_inline {
-            let size = Vec2::new(rect.width().max(0.), rect.height().max(0.));
-            self.field_input.layout(rect.min, size);
+        if let (Some(anchor), Some(field)) = (self.field_inline, self.field) {
+            // Canvas values can be only a few pixels wide after zooming out. Keep the
+            // editor at a stable screen-space size and anchor it over the displayed value.
+            let kind = self.field_kind(field).unwrap_or(FieldEditorKind::Text);
+            let width = match kind {
+                FieldEditorKind::Text => 260_f32,
+                FieldEditorKind::NumericList => 240_f32,
+                FieldEditorKind::Integer | FieldEditorKind::Decimal | FieldEditorKind::Choice => {
+                    184_f32
+                }
+            }
+            .min((self.bounds.width() - 32.).max(80.));
+            let height = 32.;
+            let center = (anchor.min + anchor.max) * 0.5;
+            let mut min = Vec2::new(center.x - width * 0.5, center.y - height * 0.5);
+            let min_x = self.bounds.min.x + 16.;
+            let min_y = self.bounds.min.y + 34.;
+            let max_x = (self.bounds.max.x - width - 16.).max(min_x);
+            let max_y = (self.bounds.max.y - height - 34.).max(min_y);
+            min.x = min.x.clamp(min_x, max_x);
+            min.y = min.y.clamp(min_y, max_y);
+            let rect = Rect::from_min_max(min, min + Vec2::new(width, height));
+            self.field_input.style_mut().min_size = rect.size();
+            self.field_input.layout(rect.min, rect.size());
             self.field_select.set_available_bounds(self.bounds);
-            self.field_select.layout(rect.min, size);
+            self.field_select.layout(rect.min, rect.size());
             return;
         }
         let field = self.field;
@@ -1225,9 +1547,11 @@ impl View {
                 .position(|(key, _, _)| *key == field.field)
         });
         if let Some(row) = row {
+            let size = Vec2::new((self.bounds.width() - 104.).max(0.), 26.);
+            self.field_input.style_mut().min_size = size;
             self.field_input.layout(
                 self.bounds.min + Vec2::new(92., 76. + row as f32 * 32. - self.scroll),
-                Vec2::new((self.bounds.width() - 104.).max(0.), 26.),
+                size,
             );
             self.field_select.set_available_bounds(self.bounds);
             self.field_select.layout(
@@ -1269,12 +1593,34 @@ impl View {
         inline: Option<Rect>,
         ctx: &mut EventContext<'_>,
     ) {
+        let focus = self.activate_field(lease, value, inline);
+        ctx.request_layout();
+        ctx.request_focus_for(focus);
+    }
+    fn activate_field(
+        &mut self,
+        lease: FieldLease,
+        value: String,
+        inline: Option<Rect>,
+    ) -> WidgetId {
         self.cancel_field();
+        self.clear_hover();
         self.field = Some(lease);
+        self.field_selection = self.state.borrow().selected_nodes.clone();
         self.field_inline = inline;
         self.field_error = None;
-        if self.field_is_boolean(lease) {
-            self.field_select.set_value(Some(&value));
+        self.field_input.clear_error();
+        let label = self
+            .field_kind(lease)
+            .map(field_editor_label)
+            .unwrap_or("值");
+        self.field_input.set_placeholder(format!("输入{label}"));
+        if self.field_uses_select(lease) {
+            self.field_select
+                .set_option_items(field_choice_options(lease.field));
+            let normalized = (lease.field == Field::PrintColor).then(|| value.to_ascii_lowercase());
+            self.field_select
+                .set_value(Some(normalized.as_deref().unwrap_or(&value)));
             self.field_select.set_enabled(true);
             self.state.borrow_mut().field_select = Some((self.field_select.id(), lease));
         } else {
@@ -1283,20 +1629,19 @@ impl View {
             self.field_input.set_enabled(true);
         }
         self.arrange_field();
-        ctx.request_layout();
-        ctx.request_focus_for(if self.field_is_boolean(lease) {
+        if self.field_uses_select(lease) {
             self.field_select.id()
         } else {
             self.field_input.id()
-        });
+        }
     }
-    fn commit_field(&mut self) {
+    fn commit_field(&mut self) -> bool {
         let Some(field) = self.field else {
-            return;
+            return true;
         };
         if !self.editable(field.context) {
             self.cancel_field();
-            return;
+            return false;
         }
         let result = {
             let s = self.state.borrow();
@@ -1314,11 +1659,112 @@ impl View {
                 });
                 self.cancel_field();
                 self.field_error = None;
+                self.field_input.clear_error();
+                true
             }
             Err(error) => {
                 self.field_error = Some(error);
+                self.field_input
+                    .set_error(self.field_error.clone().unwrap_or_default());
                 self.dirty = true;
+                false
             }
+        }
+    }
+
+    fn validate_field_draft(&mut self) {
+        let Some(field) = self.field else {
+            return;
+        };
+        let Some(kind) = self.field_kind(field) else {
+            return;
+        };
+        if matches!(kind, FieldEditorKind::Text | FieldEditorKind::Choice) {
+            self.field_error = None;
+            self.field_input.clear_error();
+            return;
+        }
+        let source = self.field_input.text().to_owned();
+        let filtered = sanitize_field_text(kind, &source);
+        if filtered != source {
+            self.field_input.set_text(filtered.clone());
+            self.field_error = Some(match kind {
+                FieldEditorKind::Integer => "数字及开头负号".into(),
+                FieldEditorKind::Decimal => "数字、负号及一个小数点".into(),
+                FieldEditorKind::NumericList => "用逗号分隔数值".into(),
+                _ => String::new(),
+            });
+            self.field_input
+                .set_error(self.field_error.clone().unwrap_or_default());
+            self.dirty = true;
+            return;
+        }
+        let valid = {
+            let state = self.state.borrow();
+            state
+                .document
+                .as_ref()
+                .and_then(|document| document.node(field.node))
+                .is_some_and(|node| parse_field(node, field.field, &filtered).is_ok())
+        };
+        self.field_error = (!valid).then(|| match kind {
+            FieldEditorKind::Integer => "请输入有效整数".into(),
+            FieldEditorKind::Decimal => "请输入有效浮点数".into(),
+            FieldEditorKind::NumericList => "数值数量或范围无效".into(),
+            _ => "输入无效".into(),
+        });
+        if let Some(error) = &self.field_error {
+            self.field_input.set_error(error.clone());
+        } else {
+            self.field_input.clear_error();
+        }
+        self.dirty = true;
+    }
+
+    fn render_inline_field(&self, renderer: &mut Renderer) {
+        let Some(field) = self.field.filter(|_| self.field_inline.is_some()) else {
+            return;
+        };
+        let uses_select = self.field_uses_select(field);
+        let input = if uses_select {
+            self.field_select.bounds()
+        } else {
+            self.field_input.bounds()
+        };
+        let popup = Rect::from_min_max(
+            input.min - Vec2::new(8., 25.),
+            input.max + Vec2::new(8., 24.),
+        );
+        renderer.draw_rounded_rect_with_shadow(
+            popup,
+            7.,
+            Some(Color32::from_rgb(25, 29, 36)),
+            Some(stroke(Color32::from_rgb(74, 151, 211), 1.)),
+            Some(eui::Shadow {
+                offset: Vec2::new(0., 7.),
+                spread: 1.,
+                blur: 18.,
+                color: Color32::from_rgba_unmultiplied(0, 0, 0, 165),
+            }),
+        );
+        let label = self
+            .field_kind(field)
+            .map(field_editor_label)
+            .unwrap_or("输入");
+        text(renderer, popup.min + Vec2::new(8., 6.), label, 11.);
+        if self.field_error.is_none() {
+            renderer.draw_text(
+                popup.min + Vec2::new(8., popup.height() - 18.),
+                "Enter 确认 · 失焦保存 · Esc 取消",
+                Color32::from_rgb(145, 156, 172),
+                10.5,
+                Some((popup.width() - 16.).max(0.)),
+            );
+        }
+        if uses_select {
+            renderer.render_widget(&self.field_select);
+        } else {
+            renderer.render_widget(&self.field_input);
         }
     }
     fn publish_geometry(&self) {
@@ -1402,6 +1848,148 @@ impl View {
     fn pin_position(&self, node: &BlueprintNode, pin: usize, origin: Vec2, scale: f32) -> Vec2 {
         BlueprintPaint::pin_screen_position(node, self.node_position(node), pin, origin, scale)
             .unwrap_or(origin)
+    }
+
+    fn clear_hover(&mut self) -> bool {
+        let changed = self.hovered_node.take().is_some()
+            || self.hovered_value.take().is_some()
+            || self.hovered_pin.take().is_some()
+            || self.hovered_wire.take().is_some();
+        self.dirty |= changed;
+        changed
+    }
+
+    fn update_hover(
+        &mut self,
+        document: &BlueprintEditor,
+        point: Vec2,
+        origin: Vec2,
+        scale: f32,
+    ) -> bool {
+        let pin = self.hit_pin(document, point, origin, scale);
+        let wire = pin
+            .is_none()
+            .then(|| self.hit_wire(document, point, origin, scale))
+            .flatten();
+        let node = document
+            .nodes
+            .iter()
+            .rev()
+            .find(|node| contains(self.node_rect(node, origin, scale), point))
+            .map(|node| node.id);
+        let value = node.and_then(|id| {
+            let node = document.node(id)?;
+            BlueprintPaint::value_rect(node, self.node_position(node), origin, scale)
+                .filter(|rect| contains(*rect, point))
+                .map(|_| id)
+        });
+        let changed = (
+            self.hovered_node,
+            self.hovered_value,
+            self.hovered_pin,
+            self.hovered_wire,
+        ) != (node, value, pin, wire);
+        if changed {
+            self.hovered_node = node;
+            self.hovered_value = value;
+            self.hovered_pin = pin;
+            self.hovered_wire = wire;
+            self.dirty = true;
+        }
+        changed
+    }
+
+    fn draw_interaction_feedback(
+        &self,
+        renderer: &mut Renderer,
+        document: &BlueprintEditor,
+        state: &State,
+        origin: Vec2,
+        scale: f32,
+    ) {
+        if let Some((node, pin)) = state.selected_wire
+            && let Some(pin_index) = document.node(node).and_then(|node| node.pin_index(pin))
+            && let Some(edge) = document
+                .connections
+                .iter()
+                .find(|edge| edge.to_node == node && edge.to_pin == pin_index)
+            && let (Some(from), Some(to)) =
+                (document.node(edge.from_node), document.node(edge.to_node))
+        {
+            BlueprintPaint::draw_wire_hover(
+                renderer,
+                self.pin_position(from, edge.from_pin, origin, scale),
+                self.pin_position(to, edge.to_pin, origin, scale),
+                edge.data_type,
+            );
+        }
+        if let Some((node, pin)) = self.hovered_wire
+            && let Some(edge) = document
+                .connections
+                .iter()
+                .find(|edge| edge.to_node == node && edge.to_pin == pin)
+            && let (Some(from), Some(to)) =
+                (document.node(edge.from_node), document.node(edge.to_node))
+        {
+            BlueprintPaint::draw_wire_hover(
+                renderer,
+                self.pin_position(from, edge.from_pin, origin, scale),
+                self.pin_position(to, edge.to_pin, origin, scale),
+                edge.data_type,
+            );
+        }
+        if let Some(node) = self.hovered_node.and_then(|node| document.node(node)) {
+            let rect = self.node_rect(node, origin, scale);
+            renderer.draw_rounded_rect(
+                rect,
+                7. * scale,
+                None,
+                Some(stroke(
+                    Color32::from_rgba_unmultiplied(135, 200, 246, 220),
+                    (1.55 * scale).max(1.),
+                )),
+            );
+        }
+        if let Some(node) = self.hovered_value.and_then(|node| document.node(node))
+            && let Some(rect) =
+                BlueprintPaint::value_rect(node, self.node_position(node), origin, scale)
+        {
+            renderer.draw_rounded_rect(
+                rect,
+                (4. * scale).max(3.),
+                Some(Color32::from_rgba_unmultiplied(87, 166, 221, 24)),
+                Some(stroke(
+                    Color32::from_rgba_unmultiplied(142, 211, 250, 230),
+                    (1.4 * scale).max(1.),
+                )),
+            );
+        }
+        if let Some(primary) = state.selected.and_then(|node| document.node(node)) {
+            let rect = self.node_rect(primary, origin, scale);
+            renderer.draw_rounded_rect(
+                Rect::from_min_max(rect.min - Vec2::splat(2.), rect.max + Vec2::splat(2.)),
+                8. * scale,
+                None,
+                Some(stroke(
+                    Color32::from_rgb(124, 211, 255),
+                    (1.35 * scale).max(1.),
+                )),
+            );
+        }
+        if let Some((node, pin)) = self.hovered_pin
+            && let Some(node) = document.node(node)
+        {
+            let center = self.pin_position(node, pin, origin, scale);
+            renderer.draw_circle(
+                center,
+                (9. * scale).max(7.),
+                Some(Color32::from_rgba_unmultiplied(117, 198, 246, 28)),
+                Some(stroke(
+                    Color32::from_rgba_unmultiplied(190, 228, 252, 230),
+                    1.4,
+                )),
+            );
+        }
     }
 
     fn hit_pin(
@@ -1582,7 +2170,7 @@ impl View {
         &self,
         renderer: &mut Renderer,
         document: &BlueprintEditor,
-        selected: Option<NodeId>,
+        selected: &[NodeId],
         origin: Vec2,
         scale: f32,
         range: std::ops::Range<usize>,
@@ -1593,7 +2181,7 @@ impl View {
                 document,
                 self.bounds,
                 node,
-                selected == Some(node.id),
+                selected.contains(&node.id),
                 self.node_position(node),
                 origin,
                 scale,
@@ -1638,7 +2226,7 @@ impl View {
             self.draw_nodes(
                 renderer,
                 document,
-                state.selected,
+                &state.selected_nodes,
                 origin,
                 scale,
                 0..moving_index,
@@ -1649,7 +2237,7 @@ impl View {
             self.draw_nodes(
                 renderer,
                 document,
-                state.selected,
+                &state.selected_nodes,
                 origin,
                 scale,
                 (moving_index + 1)..document.nodes.len(),
@@ -1681,7 +2269,7 @@ impl View {
             document,
             self.bounds,
             node,
-            state.selected == Some(node.id),
+            state.selected_nodes.contains(&node.id),
             self.node_position(node),
             origin,
             scale,
@@ -1963,7 +2551,7 @@ impl Widget for View {
                         if p.y + y > self.bounds.max.y {
                             break;
                         }
-                        if s.selected == Some(n.id) {
+                        if s.selected_nodes.contains(&n.id) {
                             r.draw_rect(
                                 Rect::from_min_max(
                                     p + Vec2::new(4., y - 3.),
@@ -1988,7 +2576,7 @@ impl Widget for View {
                             if self.field.is_some_and(|f| {
                                 f.node == n.id && f.field == *field && s.context == Some(f.context)
                             }) {
-                                if self.field_is_boolean(self.field.unwrap()) {
+                                if self.field_uses_select(self.field.unwrap()) {
                                     r.render_widget(&self.field_select);
                                 } else {
                                     r.render_widget(&self.field_input);
@@ -2029,10 +2617,13 @@ impl Widget for View {
                     } else if self.gesture.is_none()
                         && release.is_none()
                         && self.field.is_none()
-                        && self
-                            .pan_cache
-                            .borrow_mut()
-                            .prepare(r, d, s.epoch, s.selected, scale)
+                        && self.pan_cache.borrow_mut().prepare_selection(
+                            r,
+                            d,
+                            s.epoch,
+                            &s.selected_nodes,
+                            scale,
+                        )
                     {
                         self.cache_presented.set(true);
                         if self.pan_gpu.borrow().ready() {
@@ -2050,7 +2641,14 @@ impl Widget for View {
                             {
                                 self.cache_presented.set(false);
                                 self.draw_connections(r, d, origin, scale, None, true, None);
-                                self.draw_nodes(r, d, s.selected, origin, scale, 0..d.nodes.len());
+                                self.draw_nodes(
+                                    r,
+                                    d,
+                                    &s.selected_nodes,
+                                    origin,
+                                    scale,
+                                    0..d.nodes.len(),
+                                );
                             }
                         }
                     } else {
@@ -2059,7 +2657,7 @@ impl Widget for View {
                             let (from, to) = effect.wire_ends();
                             BlueprintPaint::draw_wire(r, from, to, effect.data_type, 1.);
                         }
-                        self.draw_nodes(r, d, s.selected, origin, scale, 0..d.nodes.len());
+                        self.draw_nodes(r, d, &s.selected_nodes, origin, scale, 0..d.nodes.len());
                     }
                     if let Some(Gesture::Wire {
                         node, pin, pointer, ..
@@ -2099,15 +2697,12 @@ impl Widget for View {
                             }
                         }
                     }
+                    self.draw_interaction_feedback(r, d, &s, origin, scale);
                     if let Some(field) = self.field
                         && self.field_inline.is_some()
                         && s.context == Some(field.context)
                     {
-                        if self.field_is_boolean(field) {
-                            r.render_widget(&self.field_select);
-                        } else {
-                            r.render_widget(&self.field_input);
-                        }
+                        self.render_inline_field(r);
                     }
                     if let Some((pointer, endpoint, compatible, data_type)) = wire_overlay {
                         BlueprintPaint::draw_wire_fusion_overlay(
@@ -2149,7 +2744,10 @@ impl Widget for View {
     }
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         if self.field.is_some() {
-            if self.field.is_some_and(|field| self.field_is_boolean(field)) {
+            if self
+                .field
+                .is_some_and(|field| self.field_uses_select(field))
+            {
                 visitor(&self.field_select);
             } else {
                 visitor(&self.field_input);
@@ -2158,7 +2756,10 @@ impl Widget for View {
     }
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
         if self.field.is_some() {
-            if self.field.is_some_and(|field| self.field_is_boolean(field)) {
+            if self
+                .field
+                .is_some_and(|field| self.field_uses_select(field))
+            {
                 visitor(&mut self.field_select);
             } else {
                 visitor(&mut self.field_input);
@@ -2199,8 +2800,15 @@ impl Widget for View {
             if ctx.phase() == UiEventPhase::Bubble
                 && matches!(&event.kind, UiEventKind::Focus(f) if f.kind == eui::UiFocusEventKind::Out)
             {
-                self.cancel_field();
+                if !self.commit_field() {
+                    ctx.request_focus_for(self.field_input.id());
+                }
                 ctx.request_layout();
+                return;
+            }
+            if ctx.phase() == UiEventPhase::Bubble {
+                self.validate_field_draft();
+                ctx.request_paint();
                 return;
             }
             if ctx.phase() != UiEventPhase::Capture {
@@ -2268,14 +2876,20 @@ impl Widget for View {
                 return;
             }
             if matches!(self.kind, Kind::Canvas | Kind::Hierarchy)
+                && !self.state.borrow().input_actions.author_shortcuts_managed
                 && key_action(&self.state.borrow(), event, BlueprintKeyAction::Delete)
             {
                 let mut s = self.state.borrow_mut();
                 if !s.read_only && !s.busy && s.pending_move.is_none() {
-                    if let (Some(context), Some(node)) = (s.context, s.selected) {
+                    if let (Some(context), Some(_)) = (s.context, s.selected) {
+                        let nodes = s.selected_nodes.clone();
                         s.edits.push(BlueprintEditAction {
                             context,
-                            kind: BlueprintEditKind::Delete { node },
+                            kind: if nodes.len() == 1 {
+                                BlueprintEditKind::Delete { node: nodes[0] }
+                            } else {
+                                BlueprintEditKind::DeleteMany { nodes }
+                            },
                         });
                     }
                 }
@@ -2308,6 +2922,8 @@ impl Widget for View {
                     s.pending_move = None;
                 }
                 s.selected = Some(document.nodes[index].id);
+                s.selected_nodes = vec![document.nodes[index].id];
+                s.selection_actions.clear();
                 let selected = s.selected;
                 s.actions.push(selected);
                 s.epoch = s.epoch.wrapping_add(1);
@@ -2377,9 +2993,10 @@ impl Widget for View {
         }
         if matches!(self.kind, Kind::Canvas) {
             match pointer.phase {
-                editor_input::PointerPhase::Cancel => {
+                editor_input::PointerPhase::Cancel | editor_input::PointerPhase::Leave => {
                     self.gesture = None;
                     self.drag = None;
+                    self.clear_hover();
                     self.dirty = true;
                     ctx.release_pointer();
                     ctx.request_paint();
@@ -2390,6 +3007,7 @@ impl Widget for View {
                     if let Some(previous) = self.drag {
                         self.drag = Some(pointer.position);
                         self.pan += pointer.position - previous;
+                        self.clear_hover();
                         self.dirty = true;
                         ctx.request_paint();
                         ctx.stop_propagation();
@@ -2415,6 +3033,11 @@ impl Widget for View {
                         self.dirty = true;
                         ctx.request_paint();
                         ctx.stop_propagation();
+                    } else if self.field.is_none() {
+                        let (origin, scale) = self.transform(&document);
+                        if self.update_hover(&document, pointer.position, origin, scale) {
+                            ctx.request_paint();
+                        }
                     }
                     return;
                 }
@@ -2547,6 +3170,10 @@ impl Widget for View {
                         ctx.request_paint();
                         ctx.stop_propagation();
                     }
+                    if self.gesture.is_none() && self.field.is_none() {
+                        let (origin, scale) = self.transform(&document);
+                        self.update_hover(&document, pointer.position, origin, scale);
+                    }
                     return;
                 }
                 _ => {}
@@ -2574,13 +3201,16 @@ impl Widget for View {
                             .map(|(node, pin)| Gesture::DisconnectWire { context, node, pin })
                     });
                 if self.gesture.is_some() {
+                    self.clear_hover();
                     self.gesture_geometry = self.state.borrow().geometry;
+                    let s = self.state.borrow();
+                    self.gesture_selection = Some((s.selected, s.selected_nodes.clone()));
                     ctx.capture_pointer();
                     ctx.request_focus();
+                    ctx.stop_propagation();
+                    return;
                 }
             }
-            ctx.stop_propagation();
-            return;
         }
         if matches!(self.kind, Kind::Canvas) && pointer.button != eui::PointerButton::Primary {
             self.drag = Some(pointer.position);
@@ -2591,6 +3221,27 @@ impl Widget for View {
             return;
         }
         if pointer.button != eui::PointerButton::Primary {
+            return;
+        }
+        let selection_intent = editor_input::selection_intent(&pointer);
+        if matches!(self.kind, Kind::Canvas)
+            && selection_intent != editor_input::SelectionIntent::Replace
+        {
+            let (origin, scale) = self.transform(&document);
+            let target = document
+                .nodes
+                .iter()
+                .rev()
+                .find(|node| contains(self.node_rect(node, origin, scale), pointer.position))
+                .map(|node| node.id);
+            self.state
+                .borrow_mut()
+                .select_target(target, selection_intent);
+            self.gesture = None;
+            self.drag = None;
+            ctx.request_focus();
+            ctx.request_paint();
+            ctx.stop_propagation();
             return;
         }
         if matches!(self.kind, Kind::Canvas) {
@@ -2638,13 +3289,28 @@ impl Widget for View {
                     ctx.stop_propagation();
                     return;
                 }
-                let mut s = self.state.borrow_mut();
-                if s.selected != Some(node) {
-                    s.pending_move = None;
-                }
-                s.selected = Some(node);
-                s.actions.push(Some(node));
-                s.epoch = s.epoch.wrapping_add(1);
+                self.state
+                    .borrow_mut()
+                    .select_target(Some(node), editor_input::SelectionIntent::Replace);
+                ctx.request_focus();
+                ctx.request_paint();
+                ctx.stop_propagation();
+                return;
+            }
+            if let Some((node, pin_index)) =
+                self.hit_wire(&document, pointer.position, origin, scale)
+                && let Some(pin) = document.node(node).and_then(|node| node.pin_id(pin_index))
+            {
+                let mut state = self.state.borrow_mut();
+                state.selected_wire = Some((node, pin));
+                state.selected = None;
+                state.selected_nodes.clear();
+                state.actions.clear();
+                state.actions.push(None);
+                state.selection_actions.clear();
+                state.epoch = state.epoch.wrapping_add(1);
+                drop(state);
+                self.dirty = true;
                 ctx.request_focus();
                 ctx.request_paint();
                 ctx.stop_propagation();
@@ -2693,6 +3359,7 @@ impl Widget for View {
                     }
                 }
                 if self.gesture.is_some() {
+                    self.clear_hover();
                     self.gesture_geometry = self.state.borrow().geometry;
                     ctx.capture_pointer();
                 } else if selected.is_none() {
@@ -2710,13 +3377,13 @@ impl Widget for View {
             }
             Kind::Inspector => return,
         };
-        let mut s = self.state.borrow_mut();
-        if s.selected != selected {
-            s.pending_move = None;
+        self.state
+            .borrow_mut()
+            .select_target(selected, editor_input::SelectionIntent::Replace);
+        if self.gesture.is_some() {
+            let s = self.state.borrow();
+            self.gesture_selection = Some((s.selected, s.selected_nodes.clone()));
         }
-        s.selected = selected;
-        s.actions.push(selected);
-        s.epoch = s.epoch.wrapping_add(1);
         ctx.request_focus();
         ctx.request_paint();
         ctx.stop_propagation();
@@ -2795,6 +3462,136 @@ mod tests {
                 modifiers: Default::default(),
             }),
         );
+    }
+    #[test]
+    fn canvas_modifier_selection_is_transient_and_managed_delete_does_not_double_dispatch() {
+        let (views, mut scene, graph, first, second) = editable_fixture(Kind::Canvas);
+        let geometry = views.canvas_geometry().unwrap();
+        let click = |scene: &mut eui::UiScene, node: NodeId, modifiers: input::UiModifiers| {
+            let point = geometry.origin
+                + (graph.node(node).unwrap().position + Vec2::new(60., 14.)) * geometry.scale;
+            for kind in [PointerEventKind::Down, PointerEventKind::Up] {
+                scene.update_with_event(
+                    Vec2::new(800., 600.),
+                    Default::default(),
+                    UiEventKind::Pointer(eui::PointerEvent {
+                        kind,
+                        button: eui::PointerButton::Primary,
+                        position: point,
+                        pressed: kind == PointerEventKind::Down,
+                        modifiers,
+                    }),
+                );
+            }
+        };
+        click(
+            &mut scene,
+            second,
+            input::UiModifiers {
+                shift: true,
+                ..Default::default()
+            },
+        );
+        let selected = views.take_selection_actions();
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].0.len(), 2);
+        assert!(selected[0].0.contains(&first) && selected[0].0.contains(&second));
+        assert_eq!(selected[0].1, Some(second));
+        assert!(views.take_actions().is_empty());
+        assert!(views.take_edit_actions().is_empty());
+        // Control remains a disconnect gesture on a Pin/wire; a node body toggles selection.
+        click(
+            &mut scene,
+            second,
+            input::UiModifiers {
+                control: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            views.take_selection_actions(),
+            vec![(vec![first], Some(first))]
+        );
+        click(
+            &mut scene,
+            second,
+            input::UiModifiers {
+                command: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(views.take_selection_actions()[0].0.len(), 2);
+        views.set_input_actions(BlueprintInputActions {
+            author_shortcuts_managed: true,
+            delete: true,
+            ..Default::default()
+        });
+        key_event(&mut scene, eui::UiKey::Delete);
+        assert!(views.take_edit_actions().is_empty());
+        views.set_input_actions(BlueprintInputActions {
+            delete: true,
+            ..Default::default()
+        });
+        key_event(&mut scene, eui::UiKey::Delete);
+        let actions = views.take_edit_actions();
+        assert_eq!(actions.len(), 1);
+        assert!(
+            matches!(&actions[0].kind, BlueprintEditKind::DeleteMany { nodes } if nodes.len() == 2)
+        );
+        assert_eq!(graph.nodes.len(), 2);
+    }
+
+    #[test]
+    fn rename_uses_real_field_and_selection_change_cancels_unconfirmed_title() {
+        let (views, mut scene, graph, first, second) = editable_fixture(Kind::Inspector);
+        assert!(views.begin_rename(&mut scene));
+        scene.update(Vec2::new(800., 600.), Default::default());
+        assert!(views.has_active_interaction(&scene));
+        scene.with_widget_mut(scene.root().id(), |widget| {
+            let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+            assert_eq!(view.field.unwrap().field, Field::Title);
+            view.field_input.set_text("Renamed node");
+        });
+        key_event(&mut scene, eui::UiKey::Enter);
+        let edits = views.take_edit_actions();
+        assert_eq!(edits.len(), 1);
+        assert!(
+            matches!(&edits[0].kind, BlueprintEditKind::SetProperty { node, name, value: cell_semantics::SemanticValue::Text(value) }
+            if *node == first && name == "blueprint.title" && value == "Renamed node")
+        );
+        assert_eq!(graph.node(first).unwrap().title, "浮点常量");
+        assert!(views.begin_rename(&mut scene));
+        scene.update(Vec2::new(800., 600.), Default::default());
+        views.set_selections(&[first, second], Some(first));
+        key_event(&mut scene, eui::UiKey::Enter);
+        assert!(views.take_edit_actions().is_empty());
+        assert!(!views.has_active_interaction(&scene));
+    }
+
+    #[test]
+    fn secondary_selection_change_cancels_a_node_draft_without_a_command() {
+        let (views, mut scene, graph, first, second) = editable_fixture(Kind::Canvas);
+        let geometry = views.canvas_geometry().unwrap();
+        let start = geometry.origin
+            + (graph.node(first).unwrap().position + Vec2::new(60., 14.)) * geometry.scale;
+        pointer_event(&mut scene, start, PointerEventKind::Down, false);
+        pointer_event(
+            &mut scene,
+            start + Vec2::new(30., 20.),
+            PointerEventKind::Move,
+            false,
+        );
+        assert!(views.has_active_interaction(&scene));
+        views.set_selections(&[first, second], Some(first));
+        pointer_event(
+            &mut scene,
+            start + Vec2::new(30., 20.),
+            PointerEventKind::Up,
+            false,
+        );
+        assert!(views.take_edit_actions().is_empty());
+        assert!(!views.has_active_interaction(&scene));
+        assert_eq!(graph.node(first).unwrap().position, Vec2::new(40., 40.));
     }
     #[test]
     fn released_wire_and_ball_share_one_endpoint_before_and_after_author_snapshot() {
@@ -3866,6 +4663,206 @@ mod tests {
         assert!(views.take_edit_actions().is_empty());
         assert_eq!(graph.node(first).unwrap().position, first_position);
         assert_eq!(graph.node(second).unwrap().position, second_position);
+    }
+
+    #[test]
+    fn inline_value_editor_keeps_screen_size_filters_types_and_commits_on_focus_loss() {
+        assert_eq!(
+            sanitize_field_text(FieldEditorKind::Integer, "-12.3abc"),
+            "-123"
+        );
+        assert_eq!(
+            sanitize_field_text(FieldEditorKind::Decimal, "-12.3.4abc"),
+            "-12.34"
+        );
+        assert_eq!(
+            sanitize_field_text(FieldEditorKind::NumericList, "1, x-2.5, 3"),
+            "1, -2.5, 3"
+        );
+
+        let (views, mut scene, graph, first, _) = editable_fixture(Kind::Canvas);
+        let geometry = views.canvas_geometry().unwrap();
+        let anchor = BlueprintPaint::value_rect(
+            graph.node(first).unwrap(),
+            graph.node(first).unwrap().position,
+            geometry.origin,
+            0.12,
+        )
+        .unwrap();
+        let context = views.state.borrow().context.unwrap();
+        let field_id = scene
+            .with_widget_mut(geometry.widget, |widget| {
+                let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+                let id = view.activate_field(
+                    FieldLease {
+                        context,
+                        node: first,
+                        field: Field::Value,
+                    },
+                    "1".into(),
+                    Some(anchor),
+                );
+                assert_eq!(view.field_input.bounds().width(), 184.);
+                assert_eq!(view.field_input.bounds().height(), 32.);
+                view.field_input.set_text("2.5.7x");
+                view.validate_field_draft();
+                assert_eq!(view.field_input.text(), "2.57");
+                assert!(view.field_error.is_some());
+                id
+            })
+            .unwrap();
+        scene.request_focus(field_id);
+        scene.update(Vec2::new(800., 600.), Default::default());
+        scene.with_widget_mut(field_id, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<eui::TextInput>()
+                .unwrap()
+                .set_text("2.5");
+        });
+        scene.request_focus(geometry.widget);
+        scene.update(Vec2::new(800., 600.), Default::default());
+        assert!(matches!(
+            views.take_edit_actions().as_slice(),
+            [BlueprintEditAction {
+                kind: BlueprintEditKind::SetProperty {
+                    node,
+                    name,
+                    value: cell_semantics::SemanticValue::Number(value),
+                },
+                ..
+            }] if *node == first && name == "blueprint.value" && *value == 2.5
+        ));
+    }
+
+    #[test]
+    fn finite_choice_fields_use_select_options_instead_of_free_text() {
+        let mut graph = BlueprintEditor::new();
+        let print = graph.add_node(editor::NodeTemplate::PrintString, Vec2::new(40., 40.));
+        let graph = Arc::new(graph);
+        let views = BlueprintViews::new();
+        views.sync(Some(graph), Some(print), "test".into());
+        views.set_edit_context(Some(edit_context()), false, false);
+        let mut view = View::new(Kind::Canvas, views.state.clone());
+        view.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::new(800., 600.)));
+        let context = views.state.borrow().context.unwrap();
+        let focus = view.activate_field(
+            FieldLease {
+                context,
+                node: print,
+                field: Field::PrintColor,
+            },
+            "Cyan".into(),
+            Some(Rect::from_min_max(
+                Vec2::new(80., 80.),
+                Vec2::new(100., 84.),
+            )),
+        );
+        assert_eq!(focus, view.field_select.id());
+        assert_eq!(view.field_select.options().len(), 4);
+        assert_eq!(view.field_select.value(), Some("cyan"));
+        assert_eq!(view.field_select.bounds().width(), 184.);
+    }
+
+    #[test]
+    fn idle_node_pin_and_wire_hover_are_distinct_and_leave_clears_feedback() {
+        let mut graph = BlueprintEditor::new();
+        let value = graph.add_node(editor::NodeTemplate::Float, Vec2::new(40., 60.));
+        let add = graph.add_node(editor::NodeTemplate::Add, Vec2::new(420., 60.));
+        graph.connect(value, 0, add, 0).unwrap();
+        let graph = Arc::new(graph);
+        let views = BlueprintViews::new();
+        views.sync(Some(graph.clone()), Some(value), "test".into());
+        views.set_edit_context(Some(edit_context()), false, false);
+        let mut scene = eui::UiScene::new(View::new(Kind::Canvas, views.state.clone()));
+        scene.update(Vec2::new(800., 600.), Default::default());
+        let geometry = views.canvas_geometry().unwrap();
+        let body = geometry.origin
+            + (graph.node(value).unwrap().position + Vec2::new(70., 18.)) * geometry.scale;
+        pointer_event(&mut scene, body, PointerEventKind::Move, false);
+        assert_eq!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .hovered_node,
+            Some(value)
+        );
+        let pin = scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .pin_position(
+                graph.node(value).unwrap(),
+                0,
+                geometry.origin,
+                geometry.scale,
+            );
+        pointer_event(&mut scene, pin, PointerEventKind::Move, false);
+        assert_eq!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .hovered_pin,
+            Some((value, 0))
+        );
+        let destination = scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .pin_position(graph.node(add).unwrap(), 0, geometry.origin, geometry.scale);
+        let points = BlueprintPaint::wire_points(pin, destination);
+        pointer_event(
+            &mut scene,
+            points[points.len() / 2],
+            PointerEventKind::Move,
+            false,
+        );
+        assert_eq!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .hovered_wire,
+            Some((add, 0))
+        );
+        let wire_point = points[points.len() / 2];
+        pointer_event(&mut scene, wire_point, PointerEventKind::Down, false);
+        pointer_event(&mut scene, wire_point, PointerEventKind::Up, false);
+        assert!(views.has_selected_wire());
+        assert!(matches!(
+            views.selected_wire_delete_action(),
+            Some(BlueprintEditAction {
+                kind: BlueprintEditKind::Disconnect { node, .. },
+                ..
+            }) if node == add
+        ));
+        pointer_event(
+            &mut scene,
+            geometry.bounds.max + Vec2::splat(10.),
+            PointerEventKind::Leave,
+            false,
+        );
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        assert_eq!(
+            (
+                view.hovered_node,
+                view.hovered_value,
+                view.hovered_pin,
+                view.hovered_wire,
+            ),
+            (None, None, None, None)
+        );
+        assert!(
+            views.has_selected_wire(),
+            "leaving clears hover, not selection"
+        );
     }
     #[test]
     fn stale_revision_and_readonly_cannot_commit_node_gestures() {

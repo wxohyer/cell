@@ -22,6 +22,9 @@ use scene_editor::{
     created_scene_entity, entity_ref, prepare_scene_edit,
 };
 
+#[path = "support/editing_fragments.rs"]
+mod fragment_tests;
+
 struct Fixture {
     _temp: tempfile::TempDir,
     session: DesktopProjectSession,

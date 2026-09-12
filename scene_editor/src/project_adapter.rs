@@ -75,7 +75,7 @@ impl SceneProjectAdapter {
                 _ => {}
             }
         }
-        apply_request(scene, request)?;
+        apply_request(scene, asset, request)?;
         scene.validate().map_err(adapter_error)?;
         Ok(())
     }
@@ -388,6 +388,7 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
 
 fn apply_request(
     scene: &mut SceneDocument,
+    asset: AssetId,
     request: &SemanticActionRequest,
 ) -> Result<(), ProjectCommandError> {
     let mut ids = SystemIdGenerator;
@@ -441,10 +442,26 @@ fn apply_request(
                 .map_err(adapter_error)?;
         }
         "scene.entity_delete" => {
-            let entity = target_entity(&request.target)?;
-            if !scene.delete_entity(entity) {
-                return Err(invalid("Scene entity does not exist"));
-            }
+            crate::fragment::delete_scene_entities(scene, &[target_entity(&request.target)?])?;
+        }
+        "scene.entities_delete" => {
+            crate::fragment::delete_scene_entities(scene, &argument_entities(request)?)?;
+        }
+        "scene.entities_clone" => {
+            crate::fragment::duplicate_scene_entities(
+                scene,
+                &argument_entities(request)?,
+                &mut ids,
+            )?;
+        }
+        "scene.fragment_paste" => {
+            crate::fragment::paste_scene_fragment(
+                scene,
+                asset,
+                argument_text(request, "scene.fragment")?,
+                target_parent(&request.target)?,
+                &mut ids,
+            )?;
         }
         "scene.entity_rename" => {
             let entity = target_entity(&request.target)?;
@@ -459,21 +476,11 @@ fn apply_request(
                 .name = name.into();
         }
         "scene.entity_clone" => {
-            let source = target_entity(&request.target)?;
-            let source = scene
-                .entities
-                .get(&source)
-                .cloned()
-                .ok_or_else(|| invalid("scene entity does not exist"))?;
-            let transform = scene.transform(source.id).cloned();
-            let entity = scene
-                .create_entity(&mut ids, source.parent, format!("{} Copy", source.name))
-                .map_err(adapter_error)?;
-            if let Some(transform) = transform {
-                scene
-                    .set_transform(entity, transform)
-                    .map_err(adapter_error)?;
-            }
+            crate::fragment::duplicate_scene_entities(
+                scene,
+                &[target_entity(&request.target)?],
+                &mut ids,
+            )?;
         }
         "scene.entity_reparent" => {
             let entity = target_entity(&request.target)?;
@@ -1148,6 +1155,30 @@ fn argument<'a>(
         .arguments
         .get(&name(key))
         .ok_or_else(|| invalid(format!("missing argument {key}")))
+}
+
+fn argument_entities(
+    request: &SemanticActionRequest,
+) -> Result<Vec<SceneEntityId>, ProjectCommandError> {
+    let SemanticValue::List(values) = argument(request, "scene.entities")? else {
+        return Err(invalid(
+            "scene.entities must contain complete entity references",
+        ));
+    };
+    if values.is_empty() || values.len() > crate::MAX_SCENE_FRAGMENT_ENTITIES {
+        return Err(invalid(
+            "Scene selection is empty or exceeds the entity budget",
+        ));
+    }
+    values
+        .iter()
+        .map(|value| match value {
+            SemanticValue::Reference(reference) => target_entity(reference),
+            _ => Err(invalid(
+                "scene.entities must contain complete entity references",
+            )),
+        })
+        .collect()
 }
 
 fn argument_text<'a>(

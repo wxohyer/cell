@@ -132,6 +132,28 @@ impl BlueprintPaint {
         renderer.draw_polyline_aa(&points, StrokeStyle::new(core_color, WIRE_CORE_WIDTH));
     }
 
+    pub fn draw_wire_hover(
+        renderer: &mut Renderer<'_>,
+        start: Vec2,
+        end: Vec2,
+        data_type: PinType,
+    ) {
+        let points = Self::wire_points(start, end);
+        let color = pin_color(data_type);
+        renderer.draw_polyline_aa(
+            &points,
+            StrokeStyle::new(color.with_alpha(54), WIRE_FEATHER_WIDTH + 5.),
+        );
+        renderer.draw_polyline_aa(
+            &points,
+            StrokeStyle::new(Color32::white().with_alpha(205), WIRE_CORE_WIDTH + 1.6),
+        );
+        renderer.draw_polyline_aa(
+            &points,
+            StrokeStyle::new(color.with_alpha(245), WIRE_CORE_WIDTH),
+        );
+    }
+
     /// Only distance deforms the cursor/target union; no periodic target halo.
     pub fn draw_wire_fusion_overlay(
         renderer: &mut Renderer<'_>,

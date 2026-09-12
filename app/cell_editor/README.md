@@ -132,6 +132,7 @@ ProjectSession 的准备/发布入口，一次操作对应一次全局历史；�
 画布聚焦时 Space 执行、0 适应视图，文本输入和模态框保留自己的输入范围。
 大图节点移动使用短生命周期的静态网格缓存；缓存范围、失效条件和验收见[Blueprint Canvas Node-Move Performance](../../docs/development/blueprint-canvas-performance.md)。
 画布平移的 200 节点根因分析与实现见[Blueprint 平移性能优化](../../docs/development/blueprint-pan-performance.md)，实测分布、基线与验收限制见[测试报告](../../docs/development/blueprint-pan-performance-report.md)。
+节点数据输入浮层、类型校验及悬停/主选择反馈见[Blueprint 节点编辑体验](../../docs/development/blueprint-node-editing-ux.md)。
 执行只编译当前授权快照；Delay 非阻塞推进，
 PrintString 沿用屏幕消息、日志、颜色、持续时间和 key 更新语义。图修改、目标关闭或切换会取消旧
 执行并清理消息，运行状态不会写回作者文档。所有上层组合都在 Cell Editor 内，模型与语义复用 `editor`/`blueprint`，修改与恢复复用 ProjectSession。
@@ -235,6 +236,10 @@ EUI Widget Tree 或 OverlayManager；首个可见 EUI Frame 提交后淡出并�
 `Cmd/Ctrl+S`、撤销 `Cmd/Ctrl+Z`、恢复 `Cmd+Shift+Z` 或 `Ctrl+Y`，以及剪切/复制/粘贴的
 `Cmd/Ctrl+X/C/V`。Blueprint、UI、Scene 使用 `Cmd/Ctrl+Alt+B/U/S`。命令没有有效上下文时菜单项
 显示为禁用；History 为空时撤销/恢复默认置灰，并在事务后实时刷新。
+
+三类作者编辑器的 Delete/Backspace、Copy/Cut/Paste、Duplicate、Select All、Rename、
+多选集合和片段身份/事务边界见[基础编辑审计](../../docs/development/editor-basic-editing-audit.md)
+与[实施方案](../../docs/development/editor-basic-editing-plan.md)。
 
 Project Browser 的 Source Tree 和 Asset View 共用项目投影。单击 Blueprint/UI/Scene 即由
 EditorRegistry 打开对应文档，双击或 Enter 也复用同一入口；通用资源单击只更新资源 Inspector。`cell_editor` 已

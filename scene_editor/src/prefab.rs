@@ -60,12 +60,17 @@ impl PrefabProjectAdapter {
                     && !(is_document
                         && matches!(
                             action.operation.as_str(),
-                            "scene.entity_create" | "scene.light_create"
+                            "scene.entity_create"
+                                | "scene.light_create"
+                                | "scene.entities_delete"
+                                | "scene.entities_clone"
+                                | "scene.fragment_paste"
                         ))
                     && !(is_root_entity
                         && matches!(
                             action.operation.as_str(),
                             "scene.entity_delete"
+                                | "scene.entity_clone"
                                 | "scene.entity_reparent"
                                 | "scene.entity_reorder"
                         ))

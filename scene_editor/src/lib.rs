@@ -25,7 +25,15 @@ mod picking;
 pub use picking::SnapshotPickGeometry;
 
 mod editing;
-pub use editing::{SceneEditRequest, SceneEditTarget, created_scene_entity, prepare_scene_edit};
+pub use editing::{
+    SceneEditRequest, SceneEditTarget, created_scene_entities, created_scene_entity,
+    prepare_scene_edit,
+};
+mod fragment;
+pub use fragment::{
+    MAX_SCENE_FRAGMENT_BYTES, MAX_SCENE_FRAGMENT_ENTITIES, copy_scene_fragment,
+    scene_selection_roots,
+};
 
 mod glb_import;
 pub use glb_import::{

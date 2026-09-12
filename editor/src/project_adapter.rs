@@ -227,6 +227,8 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         }
         let before = self.snapshot(asset, revision, &editor)?;
         apply_semantic_request(&mut editor, &registry, request)?;
+        // Author diffs describe persistent state; model helpers may also adjust a view selection.
+        editor.selected_node = None;
         let after = self.snapshot(asset, revision + 1, &editor)?;
         Ok(ProjectDomainApplyResult {
             bytes: self.encode(&editor)?,
@@ -441,24 +443,56 @@ pub(crate) fn apply_semantic_request(
         }
         "blueprint.node_clone" => {
             let source = target_node(request)?;
-            let x = argument_number(request, "blueprint.position_x")? as f32;
-            let y = argument_number(request, "blueprint.position_y")? as f32;
-            if !x.is_finite() || !y.is_finite() {
-                return Err(invalid_request("Blueprint clone position must be finite"));
-            }
-            let source = editor
+            let position = editor
                 .node(source)
-                .cloned()
-                .ok_or_else(|| invalid_request("Blueprint node does not exist"))?;
-            let clone = editor.add_node(source.template, Vec2::new(x, y));
-            let clone = editor
-                .node_mut(clone)
-                .expect("created Blueprint node exists");
-            clone.title = format!("{} Copy", source.title);
-            clone.size = source.size;
-            clone.enabled = source.enabled;
-            clone.property = source.property;
-            clone.format_text_arguments = source.format_text_arguments;
+                .ok_or_else(|| invalid_request("Blueprint node does not exist"))?
+                .position;
+            let x = argument_number(request, "blueprint.position_x")?;
+            let y = argument_number(request, "blueprint.position_y")?;
+            crate::fragment::validate_coordinate(x)?;
+            crate::fragment::validate_coordinate(y)?;
+            let payload = crate::copy_blueprint_fragment(editor, &[source])?;
+            let inserted = crate::fragment::paste_blueprint_fragment(
+                editor,
+                &payload,
+                x - f64::from(position.x),
+                y - f64::from(position.y),
+            )?;
+            if let Some(clone) = inserted.first().and_then(|id| editor.node_mut(*id)) {
+                clone.title.push_str(" Copy");
+            }
+        }
+        "blueprint.nodes_delete" => {
+            let nodes = argument_nodes(editor, request)?;
+            let selected = nodes.into_iter().collect::<std::collections::BTreeSet<_>>();
+            editor.nodes.retain(|node| !selected.contains(&node.id));
+            editor.connections.retain(|edge| {
+                !selected.contains(&edge.from_node) && !selected.contains(&edge.to_node)
+            });
+            if editor
+                .selected_node
+                .is_some_and(|id| selected.contains(&id))
+            {
+                editor.selected_node = None;
+            }
+        }
+        "blueprint.nodes_duplicate" => {
+            let nodes = argument_nodes(editor, request)?;
+            let payload = crate::copy_blueprint_fragment(editor, &nodes)?;
+            crate::fragment::paste_blueprint_fragment(
+                editor,
+                &payload,
+                argument_number(request, "blueprint.offset_x")?,
+                argument_number(request, "blueprint.offset_y")?,
+            )?;
+        }
+        "blueprint.fragment_paste" => {
+            crate::fragment::paste_blueprint_fragment(
+                editor,
+                argument_text(request, "blueprint.payload")?,
+                argument_number(request, "blueprint.offset_x")?,
+                argument_number(request, "blueprint.offset_y")?,
+            )?;
         }
         "blueprint.property_set" => {
             let node = target_node(request)?;
@@ -579,6 +613,52 @@ pub(crate) fn argument<'a>(
         .arguments
         .get(&semantic_name(name))
         .ok_or_else(|| invalid_request(format!("missing argument {name}")))
+}
+
+fn argument_nodes(
+    editor: &BlueprintEditor,
+    request: &SemanticActionRequest,
+) -> Result<Vec<NodeId>, ProjectCommandError> {
+    let SemanticIdentity::DocumentPath { document, .. } = &request.target.identity else {
+        return Err(invalid_request(
+            "Blueprint graph target must use a document path",
+        ));
+    };
+    let SemanticValue::List(values) = argument(request, "blueprint.nodes")? else {
+        return Err(invalid_request(
+            "Blueprint nodes must be a list of references",
+        ));
+    };
+    if values.is_empty() || values.len() > crate::fragment::MAX_FRAGMENT_NODES {
+        return Err(invalid_request(
+            "Blueprint selection must contain 1..=4096 nodes",
+        ));
+    }
+    let mut nodes = Vec::with_capacity(values.len());
+    let mut seen = std::collections::BTreeSet::new();
+    for value in values {
+        let SemanticValue::Reference(reference) = value else {
+            return Err(invalid_request(
+                "Blueprint nodes must contain only references",
+            ));
+        };
+        let id = ref_node(reference)?;
+        let expected = SemanticRef::document_path(
+            semantic_name("blueprint.node"),
+            *document,
+            cell_semantics::SemanticPath::new(format!("graph/main/node/{id}"))
+                .map_err(adapter_error)?,
+        );
+        if reference.as_ref() != &expected || editor.node(id).is_none() {
+            return Err(invalid_request(
+                "Blueprint node reference is stale or belongs to another document",
+            ));
+        }
+        if seen.insert(id) {
+            nodes.push(id);
+        }
+    }
+    Ok(nodes)
 }
 
 fn argument_text<'a>(

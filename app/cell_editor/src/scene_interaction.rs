@@ -100,6 +100,9 @@ impl SceneInteraction {
     pub fn has_submission(&self) -> bool {
         self.submitted.is_some()
     }
+    pub fn has_active_gesture(&self) -> bool {
+        self.drag.is_some()
+    }
     pub fn reject_submission(&mut self) {
         if self.submitted.is_some() {
             self.cancel();
@@ -190,7 +193,9 @@ impl SceneInteraction {
         use eui_components::ImageViewportAction::*;
         match action {
             PrimaryDrag(_) | SecondaryDrag(_) => self.suppressed,
-            Activate(_) => self.suppress_activation || (self.pressed && self.suppressed),
+            Activate(_) | ActivateToggle(_) | ActivateAdd(_) => {
+                self.suppress_activation || (self.pressed && self.suppressed)
+            }
             Wheel(_) => {
                 self.drag.is_some() || self.submitted.is_some() || (self.pressed && self.suppressed)
             }

@@ -500,6 +500,10 @@ impl EditorDocuments {
                             controller.blueprint_selected_node(),
                             controller.blueprint_status(),
                         );
+                        views.set_selections(
+                            &controller.blueprint_selected_nodes(),
+                            controller.blueprint_selected_node(),
+                        );
                     }
                     views.invalidate_changed_views(ui.runtime_mut().scene_mut());
                 }
@@ -819,6 +823,11 @@ impl EditorDocuments {
             }
         }
     }
+    pub fn scene_interaction_active(&self) -> bool {
+        self.active.as_ref().and_then(|key| self.records.get(key)).is_some_and(|record| {
+            matches!(&record.surface, Surface::Scene { preview, .. } if preview.interaction.has_active_gesture())
+        })
+    }
     pub fn set_scene_tool(&mut self, tool: crate::scene_gizmo::Tool) {
         if let Some(record) = self
             .active
@@ -1085,8 +1094,8 @@ impl EditorDocuments {
             else {
                 continue;
             };
-            let Some(ImageViewportAction::Activate(point)) =
-                ImageViewportAction::from_ui(action, ids.viewport)
+            let Some(point) = ImageViewportAction::from_ui(action, ids.viewport)
+                .and_then(|action| action.activation_point())
             else {
                 continue;
             };
@@ -1094,10 +1103,10 @@ impl EditorDocuments {
                 .interaction
                 .blocks_camera(ImageViewportAction::Activate(point))
             {
-                return Some(Ok(None));
+                return None;
             }
             let Some(snapshot) = snapshot.as_ref() else {
-                return Some(Ok(None));
+                return None;
             };
             let size = ui
                 .runtime()
@@ -1123,7 +1132,7 @@ impl EditorDocuments {
                             .find(|candidate| candidate.id == entity)
                             .and_then(|candidate| candidate.parent)
                         else {
-                            return Some(Ok(None));
+                            return None;
                         };
                         entity = parent;
                     }

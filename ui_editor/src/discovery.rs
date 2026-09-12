@@ -73,12 +73,31 @@ pub(crate) fn schema() -> ProjectDomainSchema {
             op(
                 "ui.widget_paste",
                 target,
-                "Copy a non-root subtree from ui.source below the target container, allocating fresh identities.",
+                "Schema 3: insert an immutable UI fragment below a container in one transaction with fresh identities and unique names. Source CSS declarations are preserved per node; incompatible destination-only styles are rejected.",
+                vec![
+                    p(
+                        "ui.fragment",
+                        Some(Text),
+                        false,
+                        "Versioned LayoutFragment JSON, at most 8 MiB; exclusive with ui.source",
+                    ),
+                    p(
+                        "ui.source",
+                        Some(Reference),
+                        false,
+                        "Legacy current source widget reference in this document; exclusive with ui.fragment",
+                    ),
+                ],
+            ),
+            op(
+                "ui.widget_duplicate",
+                target,
+                "Schema 3: duplicate selected non-root subtrees in document order beside their sources, atomically. Overlapping descendants are included once; Grid/Dock allocate unoccupied placements.",
                 vec![p(
-                    "ui.source",
-                    Some(Reference),
-                    true,
-                    "Current source widget reference",
+                    "ui.nodes",
+                    Some(List),
+                    false,
+                    "Full widget references from the current asset; omitted duplicates target",
                 )],
             ),
             op(

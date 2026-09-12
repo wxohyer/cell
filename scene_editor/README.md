@@ -16,6 +16,9 @@
 `import_gltf_source` 通过 Host 的有界 `SourceResolver` 接入 glTF/GLB 来源包，复用同一原子发布与取消路径。
 这两者由正式 Cell Editor 与独立 Scene Workbench 组合，文件对话框和视口仍属于应用。
 材质资源编辑 Action 尚未提供。
+基础作者编辑支持有预算的不可变子树片段、同项目跨 Scene 粘贴、完整子树副本和原子批量删除；
+组件、Prefab 实例与稳定材质绑定一并保留，新 Entity/Component/Instance 身份和片段内部实体引用
+统一重映射。选择集合由应用视图持有，所有批量作者修改仍是一条正式 Project Command。
 Scene/Prefab Adapter 已接入[稳定材质绑定 v2](../three_d/docs/material-bindings-v2.md)的关系校验、
 引用/Diff、复制与显式迁移；新绑定要求项目 epoch 5；快照解析三层继承并加载精确覆盖 Material，正式 Action 维护单目标历史。
 调用约束和取消/预算边界见[场景编辑与自包含 GLB 接入](docs/scene-editing.md)。

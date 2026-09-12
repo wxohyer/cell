@@ -334,6 +334,11 @@ impl UiScene {
         self.focus.current()
     }
 
+    /// A read-only lease generation, including focus-away-and-back and window deactivation.
+    pub fn focus_generation(&self) -> u64 {
+        self.focus.generation()
+    }
+
     pub fn is_focus_visible(&self) -> bool {
         self.window_focused && self.focus.is_visible()
     }

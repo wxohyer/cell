@@ -4,10 +4,12 @@
 //! node templates, graph editing and type-safe connections so desktop and Web
 //! front-ends can share exactly the same editor behaviour.
 
+mod fragment;
 mod model;
 mod project_adapter;
 mod semantics;
 
+pub use fragment::copy_blueprint_fragment;
 pub use model::{
     BlueprintConnection, BlueprintEditor, BlueprintNode, BlueprintNodeId, BlueprintPinId,
     CanvasView, CompileError, CompiledBlueprint, ConnectionError, NodeCategory, NodeId,

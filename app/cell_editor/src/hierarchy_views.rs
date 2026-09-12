@@ -9,7 +9,11 @@ use eui::{
     WidgetDescriptor, WidgetFactoryRegistry, WidgetId,
 };
 use math::{Color32, Rect, Vec2};
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HierarchyKind {
@@ -35,15 +39,23 @@ pub enum HierarchyCommand {
     Cut,
     Copy,
     Paste,
+    Duplicate,
     Delete,
     Rename,
 }
 #[derive(Clone, Debug)]
 pub enum HierarchyAction {
+    #[allow(dead_code)]
     Select {
         kind: HierarchyKind,
         context: HierarchyContext,
         key: Option<String>,
+    },
+    SelectMany {
+        kind: HierarchyKind,
+        context: HierarchyContext,
+        keys: Vec<String>,
+        primary: Option<String>,
     },
     TreeDrop {
         kind: HierarchyKind,
@@ -63,6 +75,7 @@ pub enum HierarchyAction {
         kind: HierarchyKind,
         context: HierarchyContext,
         key: String,
+        keys: Vec<String>,
         command: HierarchyCommand,
     },
     Rename {
@@ -118,10 +131,22 @@ impl HierarchyViews {
             .find(|(k, _, _, _)| *k == kind)
             .map(|(_, _, tree, _)| *tree)
     }
+    /// Only the author tree is a hierarchy shortcut target. Its rename input and
+    /// context menu retain their own keyboard handling.
+    pub fn focused_kind(&self, focused: Option<WidgetId>) -> Option<HierarchyKind> {
+        let focused = focused?;
+        self.shared
+            .borrow()
+            .views
+            .iter()
+            .find(|(_, root, tree, _)| *root == focused || *tree == focused)
+            .map(|(kind, _, _, _)| *kind)
+    }
     #[allow(dead_code)]
     pub fn widget(&self, kind: HierarchyKind) -> eui::WidgetRef {
         Box::new(Hierarchy::new(kind, self.shared.clone()))
     }
+    #[allow(dead_code)]
     pub fn sync(
         &self,
         scene: &mut eui::UiScene,
@@ -130,7 +155,34 @@ impl HierarchyViews {
         roots: Vec<TreeNode>,
         selected_key: Option<&str>,
         writable: bool,
-        paste_targets: std::collections::BTreeSet<String>,
+        paste_targets: BTreeSet<String>,
+    ) {
+        let keys = selected_key
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        self.sync_selection(
+            scene,
+            kind,
+            context,
+            roots,
+            &keys,
+            selected_key,
+            writable,
+            paste_targets,
+        );
+    }
+
+    pub fn sync_selection(
+        &self,
+        scene: &mut eui::UiScene,
+        kind: HierarchyKind,
+        context: Option<HierarchyContext>,
+        roots: Vec<TreeNode>,
+        selected_keys: &[String],
+        primary: Option<&str>,
+        writable: bool,
+        paste_targets: BTreeSet<String>,
     ) {
         let ids: Vec<_> = self
             .shared
@@ -148,7 +200,7 @@ impl HierarchyViews {
                             || v.writable != writable
                             || v.paste_targets != paste_targets
                             || !same_roots(v.tree().roots(), &roots)
-                            || v.tree().state().selected_key.as_deref() != selected_key
+                            || !same_selection(v.tree(), selected_keys, primary)
                     })
                 })
                 .unwrap_or(false);
@@ -157,16 +209,51 @@ impl HierarchyViews {
             }
             scene.with_widget_mut_preserving_structure(id, |w| {
                 if let Some(view) = w.as_any_mut().downcast_mut::<Hierarchy>() {
-                    view.sync(
+                    view.sync_selection(
                         context,
                         &roots,
-                        selected_key,
+                        selected_keys,
+                        primary,
                         writable,
                         paste_targets.clone(),
                     );
                 }
             });
         }
+    }
+
+    /// Synchronize view selection without changing topology, scroll or expansion.
+    /// This does not emit a second application action for the caller's own intent.
+    pub fn set_selection(
+        &self,
+        scene: &mut eui::UiScene,
+        kind: HierarchyKind,
+        keys: &[String],
+        primary: Option<&str>,
+    ) {
+        let roots = self
+            .shared
+            .borrow()
+            .views
+            .iter()
+            .filter(|(candidate, _, _, _)| *candidate == kind)
+            .map(|(_, root, _, _)| *root)
+            .collect::<Vec<_>>();
+        for root in roots {
+            scene.with_widget_mut_preserving_structure(root, |widget| {
+                if let Some(view) = widget.as_any_mut().downcast_mut::<Hierarchy>()
+                    && !same_selection(view.tree(), keys, primary)
+                {
+                    view.tree_mut().set_selected_keys(keys, primary);
+                    view.dirty = true;
+                }
+            });
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn clear_selection(&self, scene: &mut eui::UiScene, kind: HierarchyKind) {
+        self.set_selection(scene, kind, &[], None);
     }
     pub fn handle_action(&self, action: &UiAction, scene: &eui::UiScene) -> bool {
         if !matches!(
@@ -235,9 +322,18 @@ impl HierarchyViews {
                 .with_widget(root, |w| {
                     let view = w.as_any().downcast_ref::<Hierarchy>()?;
                     let key = view.context_key.clone()?;
-                    let context = view.context?;
+                    let context = view.context_menu_context?;
                     let command = *view.context_menu_items.get(id)?;
-                    Some((context, key, command))
+                    view.context_menu
+                        .items()
+                        .iter()
+                        .find(|item| item.id == *id && item.enabled)?;
+                    (view.context == Some(context)).then_some((
+                        context,
+                        key,
+                        view.context_keys.clone(),
+                        command,
+                    ))
                 })
                 .flatten()
             else {
@@ -250,35 +346,78 @@ impl HierarchyViews {
                     kind,
                     context: menu_context.0,
                     key: menu_context.1,
-                    command: menu_context.2,
+                    keys: menu_context.2,
+                    command: menu_context.3,
                 });
             return true;
         }
         if action.source != tree {
             return true;
         }
-        let UiActionValue::Selection { key, .. } = &action.value else {
-            return false;
-        };
-        let key = match key {
-            Some(eui::UiSelectionKey::Text(key)) => Some(key.clone()),
-            None => None,
+        let (keys, primary) = match &action.value {
+            UiActionValue::SelectionSet { keys, primary } => {
+                let Some(keys) = keys
+                    .iter()
+                    .map(|key| match key {
+                        eui::UiSelectionKey::Text(key) => Some(key.clone()),
+                        _ => None,
+                    })
+                    .collect::<Option<Vec<_>>>()
+                else {
+                    return false;
+                };
+                let primary = match primary {
+                    Some(eui::UiSelectionKey::Text(key)) => Some(key.clone()),
+                    None => None,
+                    _ => return false,
+                };
+                (keys, primary)
+            }
+            UiActionValue::Selection { key, .. } => {
+                let primary = match key {
+                    Some(eui::UiSelectionKey::Text(key)) => Some(key.clone()),
+                    None => None,
+                    _ => return false,
+                };
+                // Activation must not collapse an existing selection set. A legacy or
+                // accessibility SelectionChanged action still describes one replacement.
+                let keys = if action.kind == UiActionKind::Activated {
+                    scene
+                        .with_widget(tree, |widget| {
+                            widget
+                                .as_any()
+                                .downcast_ref::<TreeView>()
+                                .map(TreeView::selected_keys)
+                        })
+                        .flatten()
+                        .unwrap_or_else(|| primary.iter().cloned().collect())
+                } else {
+                    primary.iter().cloned().collect()
+                };
+                (keys, primary)
+            }
             _ => return false,
         };
         if let Some(Some(context)) = scene.with_widget(root, |w| {
             w.as_any().downcast_ref::<Hierarchy>().and_then(|v| {
                 v.context.filter(|context| {
                     v.event_context.is_none_or(|input| input == *context)
-                        && key
-                            .as_deref()
-                            .is_none_or(|key| node_by_key(v.tree().roots(), key).is_some())
+                        && keys
+                            .iter()
+                            .all(|key| node_by_key(v.tree().roots(), key).is_some())
+                        && primary.as_ref().is_none_or(|key| keys.contains(key))
                 })
             })
         }) {
             self.shared
                 .borrow_mut()
                 .actions
-                .push(HierarchyAction::Select { kind, context, key });
+                .push(HierarchyAction::SelectMany {
+                    kind,
+                    context,
+                    keys,
+                    primary,
+                });
         }
         true
     }
@@ -373,6 +512,22 @@ fn node_by_key<'a>(roots: &'a [TreeNode], key: &str) -> Option<&'a TreeNode> {
     }
     None
 }
+fn same_selection(tree: &TreeView, keys: &[String], primary: Option<&str>) -> bool {
+    let selected = tree.selected_keys().into_iter().collect::<BTreeSet<_>>();
+    let expected = keys
+        .iter()
+        .filter(|key| node_by_key(tree.roots(), key).is_some_and(|node| node.enabled))
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    selected == expected
+        && if expected.is_empty() {
+            tree.primary_key().is_none()
+        } else {
+            primary
+                .filter(|key| expected.contains(*key))
+                .is_none_or(|primary| tree.primary_key() == Some(primary))
+        }
+}
 fn same_roots(a: &[TreeNode], b: &[TreeNode]) -> bool {
     a.len() == b.len()
         && a.iter().zip(b).all(|(a, b)| {
@@ -417,7 +572,9 @@ struct Hierarchy {
     shared: Rc<RefCell<Shared>>,
     context_menu: ContextMenu,
     context_menu_items: BTreeMap<MenuItemId, HierarchyCommand>,
+    context_menu_context: Option<HierarchyContext>,
     context_key: Option<String>,
+    context_keys: Vec<String>,
     context_position: Vec2,
     drag: Option<Drag>,
     target: Option<Target>,
@@ -435,6 +592,7 @@ struct Hierarchy {
 impl Hierarchy {
     fn new(kind: HierarchyKind, shared: Rc<RefCell<Shared>>) -> Self {
         let mut tree = TreeView::new();
+        tree.set_multi_select(true);
         {
             let s = tree.style_mut();
             s.background = None;
@@ -473,7 +631,9 @@ impl Hierarchy {
             shared,
             context_menu,
             context_menu_items: BTreeMap::new(),
+            context_menu_context: None,
             context_key: None,
+            context_keys: Vec::new(),
             context_position: Vec2::ZERO,
             drag: None,
             target: None,
@@ -514,6 +674,8 @@ impl Hierarchy {
         self.drag = None;
         self.target = None;
         self.context_key = None;
+        self.context_keys.clear();
+        self.context_menu_context = None;
         self.context_menu.set_visible(false);
         self.cancel_rename();
         self.release_pending = true;
@@ -540,6 +702,7 @@ impl Hierarchy {
             false
         }
     }
+    #[allow(dead_code)]
     fn sync(
         &mut self,
         context: Option<HierarchyContext>,
@@ -547,6 +710,19 @@ impl Hierarchy {
         selected: Option<&str>,
         writable: bool,
         paste_targets: std::collections::BTreeSet<String>,
+    ) {
+        let keys = selected.into_iter().map(str::to_owned).collect::<Vec<_>>();
+        self.sync_selection(context, roots, &keys, selected, writable, paste_targets);
+    }
+
+    fn sync_selection(
+        &mut self,
+        context: Option<HierarchyContext>,
+        roots: &[TreeNode],
+        selected: &[String],
+        primary: Option<&str>,
+        writable: bool,
+        paste_targets: BTreeSet<String>,
     ) {
         let same_document = self.context.is_none() && context.is_none()
             || matches!((self.context,context),(Some(a),Some(b)) if a.project==b.project&&a.asset==b.asset);
@@ -570,11 +746,8 @@ impl Hierarchy {
             self.scroll.invalidate_content_layout();
             self.dirty = true;
         }
-        let selected = selected
-            .and_then(|key| node_by_key(self.tree().roots(), key))
-            .map(|n| n.id);
-        if self.tree().selected() != selected {
-            self.tree_mut().set_selected(selected);
+        if !same_selection(self.tree(), selected, primary) {
+            self.tree_mut().set_selected_keys(selected, primary);
             self.dirty = true;
         }
         self.context = context;
@@ -592,11 +765,14 @@ impl Hierarchy {
         .into_iter()
         .chain(show_paste.then_some(("粘贴", HierarchyCommand::Paste)))
         .chain([
+            ("生成副本", HierarchyCommand::Duplicate),
             ("删除", HierarchyCommand::Delete),
             ("重命名", HierarchyCommand::Rename),
         ]) {
             let mut item = MenuItem::new(label);
-            item.enabled = self.context.is_some() && self.writable;
+            item.enabled = self.context.is_some()
+                && !self.context_keys.is_empty()
+                && (command == HierarchyCommand::Copy || self.writable);
             let id = self.context_menu.add_item(item);
             self.context_menu_items.insert(id, command);
         }
@@ -685,6 +861,32 @@ impl Hierarchy {
             ),
         })
     }
+
+    fn emit_selection(&self, context: HierarchyContext) {
+        self.shared
+            .borrow_mut()
+            .actions
+            .push(HierarchyAction::SelectMany {
+                kind: self.kind,
+                context,
+                keys: self.tree().selected_keys(),
+                primary: self.tree().primary_key().map(str::to_owned),
+            });
+    }
+
+    fn select_context_target(&mut self, context: HierarchyContext, key: &str) {
+        if !self
+            .tree()
+            .selected_keys()
+            .iter()
+            .any(|selected| selected == key)
+        {
+            self.tree_mut().set_selected_keys(&[key.into()], Some(key));
+            self.emit_selection(context);
+            self.dirty = true;
+        }
+    }
+
     fn pointer(&mut self, ctx: &mut EventContext<'_>, pointer: editor_input::PointerIntent) {
         let point = pointer.position;
         if self.suppress_pointer {
@@ -708,6 +910,20 @@ impl Hierarchy {
         }
         match pointer.phase {
             editor_input::PointerPhase::Begin if pointer.button == eui::PointerButton::Primary => {
+                if contains(self.scroll.viewport_rect(), point)
+                    && self.tree().key_at(self.tree_point(point)).is_none()
+                    && let Some(context) = self.context
+                {
+                    if !self.tree().selected_keys().is_empty() {
+                        self.tree_mut().clear_selection();
+                        self.emit_selection(context);
+                        self.dirty = true;
+                        ctx.request_paint();
+                    }
+                    ctx.request_focus_for(self.tree().id());
+                    ctx.stop_propagation();
+                    return;
+                }
                 if self.context.is_some()
                     && (self.writable || self.kind == HierarchyKind::Blueprint)
                     && contains(self.scroll.viewport_rect(), point)
@@ -739,16 +955,7 @@ impl Hierarchy {
                     drag.active = true;
                     self.tree_mut().cancel_pointer_interaction();
                     ctx.capture_pointer();
-                    let selected = node_by_key(self.tree().roots(), &drag.key).map(|n| n.id);
-                    self.tree_mut().set_selected(selected);
-                    self.shared
-                        .borrow_mut()
-                        .actions
-                        .push(HierarchyAction::Select {
-                            kind: self.kind,
-                            context: drag.context,
-                            key: Some(drag.key.clone()),
-                        });
+                    self.select_context_target(drag.context, &drag.key);
                 }
                 if drag.active {
                     self.target = if self.kind == HierarchyKind::Blueprint {
@@ -917,11 +1124,16 @@ impl Widget for Hierarchy {
             && let Some(pointer) = editor_input::pointer(event)
             && pointer.phase == editor_input::PointerPhase::Begin
             && pointer.button == eui::PointerButton::Secondary
+            && contains(self.scroll.viewport_rect(), pointer.position)
+            && let Some(context) = self.context
             && let Some(key) = self
                 .tree()
                 .key_at(self.tree_point(pointer.position))
                 .map(str::to_owned)
         {
+            self.select_context_target(context, &key);
+            self.context_menu_context = Some(context);
+            self.context_keys = self.tree().selected_keys();
             self.context_key = Some(key);
             self.context_position = pointer.position;
             self.rebuild_context_menu(
@@ -931,6 +1143,7 @@ impl Widget for Hierarchy {
             self.context_menu.set_visible(true);
             self.layout_context_menu();
             self.dirty = true;
+            ctx.request_focus_for(self.tree().id());
             ctx.request_layout();
             ctx.request_paint();
         }
@@ -1099,6 +1312,269 @@ mod tests {
             views.handle_action(&action, scene);
         }
     }
+    fn click_with_modifiers(
+        views: &HierarchyViews,
+        scene: &mut eui::UiScene,
+        position: Vec2,
+        modifiers: input::UiModifiers,
+    ) {
+        for released in [false, true] {
+            let frame = scene.update(
+                Vec2::new(240., 280.),
+                eui::UiInput {
+                    pointer: Some(eui::PointerState {
+                        position,
+                        pressed: !released,
+                        released,
+                    }),
+                    pointer_pressed: !released,
+                    modifiers,
+                    ..Default::default()
+                },
+            );
+            for action in frame.actions {
+                views.handle_action(&action, scene);
+            }
+        }
+    }
+
+    fn open_menu(views: &HierarchyViews, scene: &mut eui::UiScene, key: &str) {
+        let position = point(scene, key, 0.5);
+        let frame = scene.update(
+            Vec2::new(240., 280.),
+            eui::UiInput {
+                pointer: Some(eui::PointerState {
+                    position,
+                    pressed: true,
+                    ..Default::default()
+                }),
+                secondary_pointer_pressed: true,
+                ..Default::default()
+            },
+        );
+        for action in frame.actions {
+            views.handle_action(&action, scene);
+        }
+    }
+
+    fn menu_action(scene: &eui::UiScene, command: HierarchyCommand) -> UiAction {
+        let view = scene.root().as_any().downcast_ref::<Hierarchy>().unwrap();
+        let (id, _) = view
+            .context_menu_items
+            .iter()
+            .find(|(_, candidate)| **candidate == command)
+            .unwrap();
+        UiAction::new(view.context_menu.id(), UiActionKind::Activated).with_value(
+            UiActionValue::Selection {
+                index: 0,
+                key: Some(eui::UiSelectionKey::StableId(*id)),
+            },
+        )
+    }
+
+    #[test]
+    fn modifiers_select_full_set_and_blank_click_clears_the_author_tree() {
+        for kind in [
+            HierarchyKind::Scene,
+            HierarchyKind::Ui,
+            HierarchyKind::Blueprint,
+        ] {
+            let (views, mut scene, context) = fixture(kind);
+            let b = point(&scene, "b", 0.5);
+            click_with_modifiers(&views, &mut scene, b, Default::default());
+            let child = point(&scene, "child", 0.5);
+            click_with_modifiers(
+                &views,
+                &mut scene,
+                child,
+                input::UiModifiers {
+                    command: true,
+                    ..Default::default()
+                },
+            );
+            assert!(views.take_actions().iter().any(|action| matches!(
+                action,
+                HierarchyAction::SelectMany { keys, primary: Some(primary), context: captured, .. }
+                    if keys == &["child", "b"] && primary == "child" && *captured == context
+            )));
+            let c = point(&scene, "c", 0.5);
+            click_with_modifiers(
+                &views,
+                &mut scene,
+                c,
+                input::UiModifiers {
+                    shift: true,
+                    ..Default::default()
+                },
+            );
+            assert!(views.take_actions().iter().any(|action| matches!(
+                action,
+                HierarchyAction::SelectMany { keys, primary: Some(primary), .. }
+                    if keys == &["child", "b", "c"] && primary == "c"
+            )));
+            click_with_modifiers(
+                &views,
+                &mut scene,
+                Vec2::new(120., 240.),
+                Default::default(),
+            );
+            assert_eq!(views.focused_kind(scene.focused_widget()), Some(kind));
+            assert!(views.take_actions().iter().any(|action| matches!(
+                action,
+                HierarchyAction::SelectMany { keys, primary: None, .. } if keys.is_empty()
+            )));
+        }
+    }
+
+    #[test]
+    fn multi_selection_sync_preserves_expansion_and_does_not_add_layout_work() {
+        let (views, mut scene, context) = fixture(HierarchyKind::Ui);
+        let keys = vec!["child".into(), "b".into()];
+        views.sync_selection(
+            &mut scene,
+            HierarchyKind::Ui,
+            Some(context),
+            roots(),
+            &keys,
+            Some("b"),
+            true,
+            Default::default(),
+        );
+        let tree_id = views.tree_id(HierarchyKind::Ui).unwrap();
+        scene.with_widget_mut_preserving_structure(tree_id, |widget| {
+            let tree = widget.as_any_mut().downcast_mut::<TreeView>().unwrap();
+            let a = node_by_key(tree.roots(), "a").unwrap().id;
+            tree.set_node_expanded(a, false);
+        });
+        scene.update(Vec2::new(240., 280.), Default::default());
+        views.sync_selection(
+            &mut scene,
+            HierarchyKind::Ui,
+            Some(context),
+            roots(),
+            &keys,
+            Some("b"),
+            true,
+            Default::default(),
+        );
+        let frame = scene.update(Vec2::new(240., 280.), Default::default());
+        assert_eq!(frame.timings.layout_passes, 0);
+        let view = scene.root().as_any().downcast_ref::<Hierarchy>().unwrap();
+        assert_eq!(view.tree().selected_keys(), keys);
+        assert_eq!(view.tree().primary_key(), Some("b"));
+        assert!(!view.tree().roots()[0].expanded);
+        assert!(views.take_actions().is_empty());
+    }
+
+    #[test]
+    fn context_menu_captures_full_selected_group_and_revision() {
+        let (views, mut scene, context) = fixture(HierarchyKind::Blueprint);
+        views.set_selection(
+            &mut scene,
+            HierarchyKind::Blueprint,
+            &["b".into(), "c".into()],
+            Some("b"),
+        );
+        open_menu(&views, &mut scene, "c");
+        let action = menu_action(&scene, HierarchyCommand::Duplicate);
+        let tree_id = views.tree_id(HierarchyKind::Blueprint).unwrap();
+        scene.with_widget_mut_preserving_structure(tree_id, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<TreeView>()
+                .unwrap()
+                .set_selected_keys(&["a".into()], Some("a"));
+        });
+        views.handle_action(&action, &scene);
+        assert!(views.take_actions().iter().any(|action| matches!(
+            action,
+            HierarchyAction::ContextCommand { context: captured, key, keys, command: HierarchyCommand::Duplicate, .. }
+                if *captured == context && key == "c" && keys == &["b", "c"]
+        )));
+        let mut next = context;
+        next.document_revision += 1;
+        views.sync(
+            &mut scene,
+            HierarchyKind::Blueprint,
+            Some(next),
+            roots(),
+            Some("a"),
+            true,
+            Default::default(),
+        );
+        views.handle_action(&action, &scene);
+        assert!(views.take_actions().is_empty());
+    }
+
+    #[test]
+    fn readonly_menu_keeps_copy_and_rejects_modifying_actions_for_every_domain() {
+        for kind in [
+            HierarchyKind::Scene,
+            HierarchyKind::Ui,
+            HierarchyKind::Blueprint,
+        ] {
+            let (views, mut scene, context) = fixture(kind);
+            views.sync(
+                &mut scene,
+                kind,
+                Some(context),
+                roots(),
+                Some("b"),
+                false,
+                ["b".into()].into_iter().collect(),
+            );
+            open_menu(&views, &mut scene, "b");
+            let view = scene.root().as_any().downcast_ref::<Hierarchy>().unwrap();
+            assert!(
+                view.context_menu
+                    .items()
+                    .iter()
+                    .any(|item| item.label == "粘贴")
+            );
+            assert_eq!(
+                view.context_menu
+                    .items()
+                    .iter()
+                    .filter(|item| item.enabled)
+                    .map(|item| item.label.as_str())
+                    .collect::<Vec<_>>(),
+                ["复制"]
+            );
+            views.take_actions();
+            for command in [
+                HierarchyCommand::Cut,
+                HierarchyCommand::Paste,
+                HierarchyCommand::Duplicate,
+                HierarchyCommand::Delete,
+                HierarchyCommand::Rename,
+            ] {
+                views.handle_action(&menu_action(&scene, command), &scene);
+            }
+            assert!(views.take_actions().is_empty());
+            views.handle_action(&menu_action(&scene, HierarchyCommand::Copy), &scene);
+            assert!(matches!(
+                views.take_actions().as_slice(),
+                [HierarchyAction::ContextCommand {
+                    command: HierarchyCommand::Copy,
+                    ..
+                }]
+            ));
+        }
+    }
+
+    #[test]
+    fn rename_input_is_not_an_author_hierarchy_shortcut_target() {
+        let (views, mut scene, context) = fixture(HierarchyKind::Scene);
+        scene.request_focus(views.tree_id(HierarchyKind::Scene).unwrap());
+        scene.update(Vec2::new(240., 280.), Default::default());
+        assert_eq!(
+            views.focused_kind(scene.focused_widget()),
+            Some(HierarchyKind::Scene)
+        );
+        assert!(views.begin_rename(&mut scene, HierarchyKind::Scene, context, "b"));
+        scene.update(Vec2::new(240., 280.), Default::default());
+        assert_eq!(views.focused_kind(scene.focused_widget()), None);
+    }
     #[test]
     fn rendered_hierarchies_do_not_relayout_on_unrelated_pointer_motion() {
         fn assert_clean(widget: &dyn Widget) {
@@ -1157,16 +1633,16 @@ mod tests {
         for action in frame.actions {
             views.handle_action(&action, &scene);
         }
-        let menu_position = scene
-            .root()
-            .as_any()
-            .downcast_ref::<Hierarchy>()
-            .unwrap()
-            .context_menu
-            .item_bounds(2)
-            .unwrap()
-            .min
-            + Vec2::new(12., 12.);
+        let menu_position = {
+            let view = scene.root().as_any().downcast_ref::<Hierarchy>().unwrap();
+            let index = view
+                .context_menu
+                .items()
+                .iter()
+                .position(|item| view.context_menu_items[&item.id] == HierarchyCommand::Delete)
+                .unwrap();
+            view.context_menu.item_bounds(index).unwrap().min + Vec2::new(12., 12.)
+        };
         let frame = scene.update(
             Vec2::new(240., 280.),
             eui::UiInput {
@@ -1299,7 +1775,7 @@ mod tests {
             views
                 .take_actions()
                 .iter()
-                .any(|a| matches!(a,HierarchyAction::Select{key:Some(key),..}if key=="b"))
+                .any(|a| matches!(a,HierarchyAction::SelectMany{primary:Some(key),..}if key=="b"))
         );
         let root = scene.root().id();
         scene.with_widget_mut_preserving_structure(root, |w| {

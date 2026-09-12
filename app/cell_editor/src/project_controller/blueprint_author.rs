@@ -21,6 +21,8 @@ pub struct BlueprintAuthorSnapshot {
 pub(super) struct BlueprintControllerState {
     snapshot: Option<Arc<BlueprintAuthorSnapshot>>,
     selected: Option<NodeId>,
+    selected_nodes: Vec<NodeId>,
+    created_selection: Option<(BlueprintEditContext, Vec<NodeId>)>,
     attempted: Option<(ProjectId, AssetId, u64)>,
     error: Option<String>,
     generation: Arc<AtomicU64>,
@@ -62,15 +64,38 @@ impl ProjectController {
             .and(self.blueprint_author.selected)
     }
     pub fn blueprint_select_node(&mut self, node: Option<NodeId>) -> ProjectControllerOutcome {
-        if node.is_some_and(|id| {
+        self.blueprint_select_nodes(node.into_iter().collect(), node)
+    }
+    pub fn blueprint_selected_nodes(&self) -> Vec<NodeId> {
+        self.blueprint_snapshot()
+            .map(|_| self.blueprint_author.selected_nodes.clone())
+            .unwrap_or_default()
+    }
+    pub fn blueprint_select_nodes(
+        &mut self,
+        mut nodes: Vec<NodeId>,
+        primary: Option<NodeId>,
+    ) -> ProjectControllerOutcome {
+        nodes.sort_unstable();
+        nodes.dedup();
+        if nodes.iter().any(|id| {
             !self
                 .blueprint_snapshot()
-                .is_some_and(|s| s.document.node(id).is_some())
+                .is_some_and(|s| s.document.node(*id).is_some())
         }) {
             return outcome("蓝图节点已不可用");
         }
-        self.blueprint_author.selected = node;
+        self.blueprint_author.selected = primary
+            .filter(|id| nodes.contains(id))
+            .or_else(|| nodes.last().copied());
+        self.blueprint_author.selected_nodes = nodes;
+        self.blueprint_author.created_selection = None;
         outcome("已选择蓝图节点")
+    }
+    /// Immutable author fragment; copying also works in an authorized read-only session.
+    pub fn blueprint_copy_fragment(&self, nodes: &[NodeId]) -> Result<String, String> {
+        let snapshot = self.blueprint_snapshot().ok_or("蓝图作者文档尚未加载")?;
+        editor::copy_blueprint_fragment(&snapshot.document, nodes).map_err(|e| e.to_string())
     }
     pub fn blueprint_status(&self) -> String {
         if self.blueprint_key().is_none() {
@@ -106,6 +131,8 @@ impl ProjectController {
             .is_some_and(|s| s.project == key.0 && s.asset == key.1)
         {
             self.blueprint_author.selected = None;
+            self.blueprint_author.selected_nodes.clear();
+            self.blueprint_author.created_selection = None;
         }
         let result = self.dispatch_task(
             move || async move {
@@ -185,6 +212,7 @@ impl ProjectController {
                         }),
                     Ok(_) => outcome("原项目蓝图操作已完成"),
                     Err(error) if current => {
+                        self.blueprint_author.created_selection = None;
                         self.blueprint_author.error = Some(error.to_string());
                         ProjectControllerOutcome {
                             discard_submitted_edit: true,
@@ -203,12 +231,34 @@ impl ProjectController {
         let discard_submitted_edit = result.is_err();
         match result {
             Ok(snapshot) => {
+                self.blueprint_author
+                    .selected_nodes
+                    .retain(|id| snapshot.document.node(*id).is_some());
                 if self
                     .blueprint_author
                     .selected
                     .is_some_and(|id| snapshot.document.node(id).is_none())
                 {
-                    self.blueprint_author.selected = None;
+                    self.blueprint_author.selected =
+                        self.blueprint_author.selected_nodes.last().copied();
+                }
+                if let Some((context, previous)) = self.blueprint_author.created_selection.take() {
+                    if context.project == snapshot.project
+                        && context.asset == snapshot.asset
+                        && context.document_revision < snapshot.document_revision
+                    {
+                        let nodes = snapshot
+                            .document
+                            .nodes
+                            .iter()
+                            .map(|n| n.id)
+                            .filter(|id| !previous.contains(id))
+                            .collect::<Vec<_>>();
+                        if !nodes.is_empty() {
+                            self.blueprint_author.selected = nodes.last().copied();
+                            self.blueprint_author.selected_nodes = nodes;
+                        }
+                    }
                 }
                 self.blueprint_author.snapshot = Some(snapshot);
                 self.blueprint_author.error = None;
@@ -265,6 +315,23 @@ impl ProjectController {
             );
         }
         let asset = snapshot.asset;
+        let created_selection = matches!(
+            &action.kind,
+            BlueprintEditKind::Clone { .. }
+                | BlueprintEditKind::DuplicateMany { .. }
+                | BlueprintEditKind::Paste { .. }
+        )
+        .then(|| {
+            (
+                action.context,
+                snapshot
+                    .document
+                    .nodes
+                    .iter()
+                    .map(|node| node.id)
+                    .collect::<Vec<_>>(),
+            )
+        });
         let node_ref = |node: NodeId| {
             blueprint_ref(asset, "blueprint.node", format!("graph/main/node/{node}"))
         };
@@ -350,6 +417,65 @@ impl ProjectController {
             BlueprintEditKind::Delete { node } => {
                 (node_ref(node), "blueprint.node_delete", "删除蓝图节点")
             }
+            BlueprintEditKind::DeleteMany { nodes } => {
+                arguments.insert(
+                    blueprint_name("blueprint.nodes"),
+                    SemanticValue::List(
+                        nodes
+                            .into_iter()
+                            .map(|node| SemanticValue::Reference(Box::new(node_ref(node))))
+                            .collect(),
+                    ),
+                );
+                (
+                    blueprint_ref(asset, "blueprint.graph", "graph/main".into()),
+                    "blueprint.nodes_delete",
+                    "删除蓝图选择",
+                )
+            }
+            BlueprintEditKind::DuplicateMany { nodes, offset } => {
+                arguments.insert(
+                    blueprint_name("blueprint.nodes"),
+                    SemanticValue::List(
+                        nodes
+                            .into_iter()
+                            .map(|node| SemanticValue::Reference(Box::new(node_ref(node))))
+                            .collect(),
+                    ),
+                );
+                arguments.insert(
+                    blueprint_name("blueprint.offset_x"),
+                    SemanticValue::Number(offset.x as f64),
+                );
+                arguments.insert(
+                    blueprint_name("blueprint.offset_y"),
+                    SemanticValue::Number(offset.y as f64),
+                );
+                (
+                    blueprint_ref(asset, "blueprint.graph", "graph/main".into()),
+                    "blueprint.nodes_duplicate",
+                    "生成蓝图选择副本",
+                )
+            }
+            BlueprintEditKind::Paste { payload, offset } => {
+                arguments.insert(
+                    blueprint_name("blueprint.payload"),
+                    SemanticValue::Text(payload),
+                );
+                arguments.insert(
+                    blueprint_name("blueprint.offset_x"),
+                    SemanticValue::Number(offset.x as f64),
+                );
+                arguments.insert(
+                    blueprint_name("blueprint.offset_y"),
+                    SemanticValue::Number(offset.y as f64),
+                );
+                (
+                    blueprint_ref(asset, "blueprint.graph", "graph/main".into()),
+                    "blueprint.fragment_paste",
+                    "粘贴蓝图节点",
+                )
+            }
             BlueprintEditKind::Connect {
                 from_node,
                 from_pin,
@@ -398,7 +524,7 @@ impl ProjectController {
                 );
             }
         };
-        self.execute_blueprint_command(
+        let result = self.execute_blueprint_command(
             ProjectCommand::ApplySemanticAction {
                 asset,
                 request: SemanticActionRequest {
@@ -411,7 +537,11 @@ impl ProjectController {
                 },
             },
             label,
-        )
+        );
+        if result.error_code.is_none() && self.blueprint_author.pending_edit {
+            self.blueprint_author.created_selection = created_selection;
+        }
+        result
     }
     pub(super) fn invalidate_blueprint_work(&mut self) {
         self.blueprint_author

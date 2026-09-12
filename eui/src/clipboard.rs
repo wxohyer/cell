@@ -131,6 +131,54 @@ pub struct ClipboardEdit {
     pub text: Option<String>,
 }
 
+/// Clipboard transport for application editors that do not edit a Widget's text.
+/// The caller owns its domain lease and applies returned intents through its command port.
+/// Completion must be evaluated after the current ordered input has changed focus/selection.
+#[derive(Default)]
+pub struct ClipboardClient {
+    transactions: ClipboardTransactions,
+}
+
+pub struct ClipboardClientResult {
+    pub report: ClipboardReport,
+    pub edit: Option<ClipboardEdit>,
+}
+
+impl ClipboardClient {
+    pub fn session(&self) -> ClipboardSessionId {
+        self.transactions.session()
+    }
+
+    pub fn reset(&mut self) {
+        self.transactions.reset(ClipboardSessionId::new());
+    }
+
+    pub fn request(
+        &mut self,
+        target: ClipboardTarget,
+        operation: ClipboardOperation,
+        text: Option<String>,
+    ) -> ClipboardRequest {
+        self.transactions.request(Some(target), operation, text)
+    }
+
+    pub fn complete(
+        &mut self,
+        completion: ClipboardCompletion,
+        current: Option<ClipboardTarget>,
+    ) -> ClipboardClientResult {
+        let decision = self.transactions.complete(completion, current);
+        ClipboardClientResult {
+            report: decision.report,
+            edit: decision.edit,
+        }
+    }
+
+    pub fn take_reports(&mut self) -> Vec<ClipboardReport> {
+        self.transactions.take_reports()
+    }
+}
+
 pub(crate) struct ClipboardDecision {
     pub report: ClipboardReport,
     pub edit: Option<ClipboardEdit>,
@@ -268,5 +316,78 @@ impl ClipboardTransactions {
                 text,
             }),
         }
+    }
+}
+
+#[cfg(test)]
+mod client_tests {
+    use super::*;
+
+    fn target() -> ClipboardTarget {
+        ClipboardTarget {
+            widget: WidgetId::new_v4(),
+            edit_revision: 4,
+            focus_generation: 7,
+        }
+    }
+
+    #[test]
+    fn application_cut_waits_for_success_and_rejects_focus_or_revision_change() {
+        let mut client = ClipboardClient::default();
+        let initial = target();
+        let failed = client.request(initial, ClipboardOperation::Cut, Some("fragment".into()));
+        let result = client.complete(
+            failed.completion(Err(ClipboardFailure::PermissionDenied)),
+            Some(initial),
+        );
+        assert!(result.edit.is_none());
+        assert_eq!(
+            result.report.status,
+            ClipboardStatus::Failed(ClipboardFailure::PermissionDenied)
+        );
+        for current in [
+            ClipboardTarget {
+                focus_generation: 9,
+                ..initial
+            },
+            ClipboardTarget {
+                edit_revision: 5,
+                ..initial
+            },
+        ] {
+            let request = client.request(initial, ClipboardOperation::Cut, Some("fragment".into()));
+            let result = client.complete(request.completion(Ok(None)), Some(current));
+            assert!(result.edit.is_none());
+            assert_eq!(
+                result.report.status,
+                ClipboardStatus::Rejected(ClipboardRejection::StaleTarget)
+            );
+        }
+        let request = client.request(initial, ClipboardOperation::Cut, Some("fragment".into()));
+        let result = client.complete(request.completion(Ok(None)), Some(initial));
+        assert_eq!(result.edit.unwrap().operation, ClipboardOperation::Cut);
+    }
+
+    #[test]
+    fn application_clipboard_reset_and_duplicate_completion_never_repeat_edits() {
+        let mut client = ClipboardClient::default();
+        let target = target();
+        let request = client.request(target, ClipboardOperation::Paste, None);
+        let completion = request.completion(Ok(Some("fragment".into())));
+        assert!(
+            client
+                .complete(completion.clone(), Some(target))
+                .edit
+                .is_some()
+        );
+        assert!(client.complete(completion, Some(target)).edit.is_none());
+        let request = client.request(target, ClipboardOperation::Cut, Some("fragment".into()));
+        client.reset();
+        assert!(
+            client
+                .complete(request.completion(Ok(None)), Some(target))
+                .edit
+                .is_none()
+        );
     }
 }

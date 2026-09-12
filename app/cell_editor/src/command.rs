@@ -31,6 +31,10 @@ pub enum CellEditorCommand {
     Cut,
     Copy,
     Paste,
+    Delete,
+    Duplicate,
+    Rename,
+    SelectAll,
     SceneHierarchy,
     UiHierarchy,
     BlueprintHierarchy,
@@ -52,6 +56,10 @@ impl CellEditorCommand {
             Self::Cut => "edit.cut",
             Self::Copy => "edit.copy",
             Self::Paste => "edit.paste",
+            Self::Delete => "edit.delete",
+            Self::Duplicate => "edit.duplicate",
+            Self::Rename => "edit.rename",
+            Self::SelectAll => "edit.select-all",
             Self::SceneHierarchy => "view.scene-hierarchy",
             Self::UiHierarchy => "view.ui-hierarchy",
             Self::BlueprintHierarchy => "view.blueprint-hierarchy",
@@ -73,6 +81,10 @@ impl CellEditorCommand {
             Self::Cut => "剪切",
             Self::Copy => "复制",
             Self::Paste => "粘贴",
+            Self::Delete => "删除",
+            Self::Duplicate => "生成副本",
+            Self::Rename => "重命名",
+            Self::SelectAll => "全选",
             Self::SceneHierarchy => "场景层级",
             Self::UiHierarchy => "UI 层级",
             Self::BlueprintHierarchy => "蓝图层级",
@@ -94,6 +106,9 @@ impl CellEditorCommand {
             Self::Cut => Some("CmdOrCtrl+X"),
             Self::Copy => Some("CmdOrCtrl+C"),
             Self::Paste => Some("CmdOrCtrl+V"),
+            Self::Duplicate => Some("CmdOrCtrl+D"),
+            Self::SelectAll => Some("CmdOrCtrl+A"),
+            Self::Delete | Self::Rename => None,
             Self::SceneHierarchy
             | Self::UiHierarchy
             | Self::BlueprintHierarchy
@@ -115,6 +130,10 @@ impl CellEditorCommand {
             Self::Cut => Some("Ctrl+X"),
             Self::Copy => Some("Ctrl+C"),
             Self::Paste => Some("Ctrl+V"),
+            Self::Delete => Some("Delete / Backspace"),
+            Self::Duplicate => Some("Ctrl+D"),
+            Self::Rename => Some("F2"),
+            Self::SelectAll => Some("Ctrl+A"),
             Self::SceneHierarchy
             | Self::UiHierarchy
             | Self::BlueprintHierarchy
@@ -139,6 +158,10 @@ pub const EDIT_COMMANDS: &[CellEditorCommand] = &[
     CellEditorCommand::Cut,
     CellEditorCommand::Copy,
     CellEditorCommand::Paste,
+    CellEditorCommand::Duplicate,
+    CellEditorCommand::Rename,
+    CellEditorCommand::Delete,
+    CellEditorCommand::SelectAll,
 ];
 
 pub const VIEW_COMMANDS: &[CellEditorCommand] = &[
@@ -280,6 +303,11 @@ impl CellEditorCommandRegistry {
             }
             CellEditorCommand::Copy => !context.selected_entries.is_empty(),
             CellEditorCommand::Paste => project.can_paste(),
+            // Author and Browser edit targets are resolved by the application's focus router.
+            CellEditorCommand::Delete
+            | CellEditorCommand::Duplicate
+            | CellEditorCommand::Rename
+            | CellEditorCommand::SelectAll => false,
         }
     }
 
@@ -322,6 +350,10 @@ impl CellEditorCommandRegistry {
             CellEditorCommand::Cut => project.copy_entries(context.selected_entries, true),
             CellEditorCommand::Copy => project.copy_entries(context.selected_entries, false),
             CellEditorCommand::Paste => project.paste_entries(context.destination.as_ref()),
+            CellEditorCommand::Delete
+            | CellEditorCommand::Duplicate
+            | CellEditorCommand::Rename
+            | CellEditorCommand::SelectAll => status("请选择画布或层级中的编辑目标"),
             CellEditorCommand::SceneHierarchy => {
                 return CellEditorCommandExecution::OpenHierarchy(EditorKind::Scene);
             }

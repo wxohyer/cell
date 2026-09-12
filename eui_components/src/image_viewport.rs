@@ -14,6 +14,8 @@ const PRIMARY: &str = "image-viewport.primary-drag";
 const SECONDARY: &str = "image-viewport.secondary-drag";
 const WHEEL: &str = "image-viewport.wheel";
 const ACTIVATE: &str = "image-viewport.activate";
+const ACTIVATE_TOGGLE: &str = "image-viewport.activate-toggle";
+const ACTIVATE_ADD: &str = "image-viewport.activate-add";
 const GESTURE_HOVER: &str = "image-viewport.gesture.hover";
 const GESTURE_PRIMARY: &str = "image-viewport.gesture.primary";
 const GESTURE_SECONDARY: &str = "image-viewport.gesture.secondary";
@@ -31,6 +33,8 @@ pub enum ImageViewportAction {
     SecondaryDrag(Vec2),
     Wheel(Vec2),
     Activate(Vec2),
+    ActivateToggle(Vec2),
+    ActivateAdd(Vec2),
     Cancel,
 }
 
@@ -49,13 +53,23 @@ impl ImageViewportAction {
             Self::PrimaryDrag(value) => ViewportIntent::Orbit(value),
             Self::SecondaryDrag(value) => ViewportIntent::Pan(value),
             Self::Wheel(value) => ViewportIntent::Zoom(value),
-            Self::Activate(value) => ViewportIntent::Activate(value),
+            Self::Activate(value) | Self::ActivateToggle(value) | Self::ActivateAdd(value) => {
+                ViewportIntent::Activate(value)
+            }
             Self::Cancel => ViewportIntent::Cancel,
         }
     }
 }
 
 impl ImageViewportAction {
+    pub fn activation_point(self) -> Option<Vec2> {
+        match self {
+            Self::Activate(point) | Self::ActivateToggle(point) | Self::ActivateAdd(point) => {
+                Some(point)
+            }
+            _ => None,
+        }
+    }
     /// Decodes only this viewport's documented action kind and property payload.
     pub fn from_ui(action: &UiAction, viewport: WidgetId) -> Option<Self> {
         if action.source != viewport {
@@ -80,6 +94,8 @@ impl ImageViewportAction {
             (UiActionKind::Moved, SECONDARY) => Some(Self::SecondaryDrag(delta)),
             (UiActionKind::ValueChanged, WHEEL) => Some(Self::Wheel(delta)),
             (UiActionKind::Activated, ACTIVATE) => Some(Self::Activate(delta)),
+            (UiActionKind::Activated, ACTIVATE_TOGGLE) => Some(Self::ActivateToggle(delta)),
+            (UiActionKind::Activated, ACTIVATE_ADD) => Some(Self::ActivateAdd(delta)),
             _ => None,
         }
     }
@@ -90,6 +106,8 @@ impl ImageViewportAction {
             Self::SecondaryDrag(value) => (UiActionKind::Moved, SECONDARY, value),
             Self::Wheel(value) => (UiActionKind::ValueChanged, WHEEL, value),
             Self::Activate(value) => (UiActionKind::Activated, ACTIVATE, value),
+            Self::ActivateToggle(value) => (UiActionKind::Activated, ACTIVATE_TOGGLE, value),
+            Self::ActivateAdd(value) => (UiActionKind::Activated, ACTIVATE_ADD, value),
             Self::Cancel => return UiAction::new(viewport, UiActionKind::Cancelled),
         };
         UiAction::new(viewport, kind).with_value(UiActionValue::Property {
@@ -188,11 +206,29 @@ impl ImageViewportGestureAction {
 
 #[derive(Clone, Copy)]
 struct Press {
+    selection: ActivationSelection,
     button: PointerButton,
     origin: Vec2,
     last: Vec2,
     dragging: bool,
     emit_gestures: bool,
+}
+
+#[derive(Clone, Copy)]
+enum ActivationSelection {
+    Replace,
+    Toggle,
+    Add,
+}
+
+impl ActivationSelection {
+    fn action(self, point: Vec2) -> ImageViewportAction {
+        match self {
+            Self::Replace => ImageViewportAction::Activate(point),
+            Self::Toggle => ImageViewportAction::ActivateToggle(point),
+            Self::Add => ImageViewportAction::ActivateAdd(point),
+        }
+    }
 }
 
 /// A wrapper around [`ExternalImage`] with one registered Widget ID.
@@ -368,6 +404,14 @@ impl Widget for ImageViewport {
                     PointerEventKind::Down if rect_contains(self.bounds(), pointer.position) => {
                         if self.press.is_none() {
                             self.press = Some(Press {
+                                selection: if pointer.modifiers.control || pointer.modifiers.command
+                                {
+                                    ActivationSelection::Toggle
+                                } else if pointer.modifiers.shift {
+                                    ActivationSelection::Add
+                                } else {
+                                    ActivationSelection::Replace
+                                },
                                 button: pointer.button,
                                 origin: pointer.position,
                                 last: pointer.position,
@@ -426,7 +470,7 @@ impl Widget for ImageViewport {
                         {
                             self.emit(
                                 ctx,
-                                ImageViewportAction::Activate(pointer.position - self.bounds().min),
+                                press.selection.action(pointer.position - self.bounds().min),
                             );
                         }
                         ctx.stop_propagation();

@@ -5,9 +5,11 @@
 
 #[cfg(test)]
 mod content_tests;
+mod fragment;
 #[cfg(test)]
 mod remaining_tests;
 mod slot;
+pub use fragment::LayoutFragment;
 pub use slot::{
     EuiSlot, StoredAlign, StoredAnchorAxis, StoredDockRegion, StoredDockSize, StoredItemLayout,
     StoredLength, StoredSlot,

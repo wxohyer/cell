@@ -393,6 +393,157 @@ fn edit(controller: &mut ProjectController, kind: BlueprintEditKind) {
     assert!(result.error_code.is_none(), "{}", result.status);
     settle(controller);
 }
+
+#[test]
+fn multiple_selection_copy_delete_paste_and_duplicate_share_one_project_history() {
+    let (_temp, mut controller, _) = fixture();
+    let a = create(&mut controller, editor::NodeTemplate::Float);
+    let b = create(&mut controller, editor::NodeTemplate::Boolean);
+    let revision = controller.blueprint_snapshot().unwrap().document_revision;
+    controller.blueprint_select_nodes(vec![a, b, a], Some(b));
+    let mut selected = vec![a, b];
+    selected.sort_unstable();
+    assert_eq!(controller.blueprint_selected_nodes(), selected);
+    assert_eq!(controller.blueprint_selected_node(), Some(b));
+    let copied = controller.blueprint_copy_fragment(&[a, b]).unwrap();
+    assert_eq!(
+        controller.blueprint_snapshot().unwrap().document_revision,
+        revision
+    );
+    edit(
+        &mut controller,
+        BlueprintEditKind::DeleteMany { nodes: vec![a, b] },
+    );
+    assert!(
+        controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .nodes
+            .is_empty()
+    );
+    assert!(controller.blueprint_selected_nodes().is_empty());
+    assert_eq!(
+        controller.blueprint_snapshot().unwrap().document_revision,
+        revision + 1
+    );
+    let result = controller.handle(PROJECT_BROWSER_SOURCE_ID, ProjectExplorerAction::Undo);
+    assert!(result.error_code.is_none());
+    settle(&mut controller);
+    assert_eq!(
+        controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .nodes
+            .len(),
+        2
+    );
+    let result = controller.handle(PROJECT_BROWSER_SOURCE_ID, ProjectExplorerAction::Redo);
+    assert!(result.error_code.is_none());
+    settle(&mut controller);
+    assert!(
+        controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .nodes
+            .is_empty()
+    );
+
+    edit(
+        &mut controller,
+        BlueprintEditKind::Paste {
+            payload: copied,
+            offset: math::Vec2::splat(32.),
+        },
+    );
+    let pasted = controller.blueprint_selected_nodes();
+    assert_eq!(pasted.len(), 2);
+    assert!(!pasted.contains(&a) && !pasted.contains(&b));
+    let before = controller.blueprint_snapshot().unwrap().document_revision;
+    edit(
+        &mut controller,
+        BlueprintEditKind::DuplicateMany {
+            nodes: pasted.clone(),
+            offset: math::Vec2::splat(32.),
+        },
+    );
+    let duplicates = controller.blueprint_selected_nodes();
+    assert_eq!(duplicates.len(), 2);
+    assert!(duplicates.iter().all(|node| !pasted.contains(node)));
+    assert_eq!(
+        controller.blueprint_snapshot().unwrap().document_revision,
+        before + 1
+    );
+    assert_eq!(
+        controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .nodes
+            .len(),
+        4
+    );
+    let result = controller.handle(PROJECT_BROWSER_SOURCE_ID, ProjectExplorerAction::Undo);
+    assert!(result.error_code.is_none());
+    settle(&mut controller);
+    assert_eq!(
+        controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .nodes
+            .len(),
+        2
+    );
+    assert!(pasted.iter().all(|node| {
+        controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .node(*node)
+            .is_some()
+    }));
+}
+
+#[test]
+fn multiple_selection_rejects_unknown_nodes_and_copy_retains_original_snapshot() {
+    let (_temp, mut controller, _) = fixture();
+    let a = create(&mut controller, editor::NodeTemplate::Float);
+    controller.blueprint_select_nodes(vec![a], Some(a));
+    let unknown: NodeId = cell_id::SystemIdGenerator.generate();
+    controller.blueprint_select_nodes(vec![a, unknown], Some(unknown));
+    assert_eq!(controller.blueprint_selected_nodes(), vec![a]);
+    assert!(controller.blueprint_copy_fragment(&[unknown]).is_err());
+    let copied = controller.blueprint_copy_fragment(&[a]).unwrap();
+    edit(
+        &mut controller,
+        BlueprintEditKind::SetProperty {
+            node: a,
+            name: "blueprint.value".into(),
+            value: SemanticValue::Number(73.),
+        },
+    );
+    edit(
+        &mut controller,
+        BlueprintEditKind::Paste {
+            payload: copied,
+            offset: math::Vec2::splat(32.),
+        },
+    );
+    let snapshot = controller.blueprint_snapshot().unwrap();
+    assert_eq!(
+        snapshot.document.node(a).unwrap().property,
+        editor::NodeProperty::Float(73.)
+    );
+    let pasted = controller.blueprint_selected_node().unwrap();
+    assert_ne!(pasted, a);
+    assert_eq!(
+        snapshot.document.node(pasted).unwrap().property,
+        editor::NodeProperty::Float(1.)
+    );
+}
 #[test]
 fn disconnect_and_special_properties_use_domain_transactions() {
     let (_temp, mut controller, _asset) = fixture();

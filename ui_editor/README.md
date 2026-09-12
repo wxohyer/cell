@@ -31,6 +31,20 @@ Center 固定剩余区域，持久参数为 size=0、min=0、max=None、resizabl
 `ui.widget_clone` 复制完整子树，重新生成持久 ID 并分配全文件唯一的 `_copy` 名称；
 Grid 与 Dock 的新父边使用空单元/区域，内部子树的 Slot 保持。旧 schema 2 的发现结果
 不发布该操作。复制、重排和重设父级的正式应用入口见 [Cell Editor](../app/cell_editor/README.md)。
+
+基础剪贴板使用独立版本的 `LayoutFragment`，提取是只读查询；片段保存复制时的有序子树、
+属性、根边 Slot 和样式来源，不要求源节点在粘贴时仍然存在。作者根节点排除，重叠选择
+按最外层子树去重并保持文档顺序。`ui.widget_paste` 接受 `ui.fragment` JSON 文本（最多
+8 MiB），与兼容的 `ui.source` 引用参数互斥；`ui.widget_duplicate` 接受 `ui.nodes` 完整
+引用集合。两个操作均分配全新身份和唯一名称，整个批次只发布一次事务。粘贴保持兼容的
+根边布局，父容器类型变化时使用目标默认 Slot；Grid/Dock 依次分配空位，容量不足整体拒绝。
+旧 schema 2 不发布这些片段操作。
+
+片段样式通过 EUI 的 CSS 解析器解析为每个副本的属性覆盖，保留 `token(...)` 表达式及原
+属性的优先级，避免新名称导致 `#id` 规则丢失。粘贴不合并整份源 CSS，因此不会修改目标
+已有节点的样式。目标 CSS 若引入源节点未具备的额外属性，整个粘贴明确拒绝；不会静默改变
+外观。平台剪贴板信封负责同项目、同领域的传输限制；取消、写剪贴板失败与文本输入抢占
+由正式应用输入/Host 处理，剪切成功后仍通过原有批量删除 Command。
 来源 key 与 XML id/name 分离，`to_ir` 直接生成声明式树及 NodeId 来源映射。
 实际预览和几何租约由 [正式应用预览宿主](../app/cell_editor/src/ui_author_preview.rs)持有。
 

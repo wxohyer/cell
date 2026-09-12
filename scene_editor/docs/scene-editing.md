@@ -33,6 +33,33 @@ Prefab 实例只修改 Scene 内的 placement root，不写展开节点或 Prefa
 同父级同位置及夹到末尾后仍未变化的请求返回 `None`。一次实际移动只有一个项目事务，
 Undo/Redo 恢复完整父子关系、兄弟顺序和原持久身份；保存与重开沿用相同层级校验。
 
+## 选择片段、批量删除与完整副本
+
+`copy_scene_fragment` 只提取调用方当前授权快照，返回不可变的版本化 JSON 文本；不读取 Widget、
+写入作品或增加历史。片段固定来源 Project/Scene 和 Scene schema，最多 8 MiB、8192 个实体、
+65536 个组件。父子同时选择只保留最外层子树，根顺序沿用作者层级顺序。
+
+`DeleteEntities` / `CloneEntities` 分别准备 `scene.entities_delete` / `scene.entities_clone`，
+一次批量操作对应一次事务。已有 `CloneEntity` / `scene.entity_clone` 同样复制完整子树；
+保留 name、active、局部 TRS、所有组件、子层级、Prefab 来源和材质引用，不再只创建 Transform。
+副本位于各自来源的下一个兄弟位置，副本根名称追加 ` Copy`，后代名称保持。
+
+`PasteFragment { payload, parent }` 准备 `scene.fragment_paste`，支持同项目内同 Scene 或跨 Scene；
+来源随后更改或删除不改变片段内容。目标父级为 `None` 时追加到 Scene roots，否则追加到该实体的
+children。目标 Scene schema 较低时整体拒绝，要求用户显式迁移，不隐式改变文件格式。
+最终作者文档最多 16 MiB；JSON 解析前检查字节预算，解析后验证记录数、层级和组件完整所有权。
+
+每次 Paste/Duplicate 新建全部 Entity、Component、PrefabInstance ID。内部自定义实体引用、
+Prefab local-to-entity 和 v1 实例属性覆盖中的实体值随同重映射；Model/Material/Animation/Prefab
+资源及固定 revision 保持，稳定材质绑定中的 Definition entity/component 仍指向原 Prefab 定义。
+同 Scene 的片段外实体引用仅在目标仍存在时保留；跨 Scene 的片段外实体引用整体拒绝，不能因偶然
+出现相同 ID 而自动建立关系。删除会导致仍存活的自定义组件或 Prefab 记录悬空时同样整体拒绝。
+Prefab Definition 根的不可删除/不可复制为兄弟根约束保持；实例的投影子节点不进入片段。
+
+`created_scene_entities` 从 Applied 的完整 Diff 与 author containment 关系恢复新增根集合。
+`created_scene_entity` 只在恰好一个新增根时返回它，允许该根同时创建多个后代；多个根不隐式挑选。
+应用必须在原文档上下文仍有效时更新选择，迟到 Applied 的项目历史仍按既有协议消费。
+
 ## 稳定材质编辑
 
 `SceneEditRequest::SetMaterialBinding` 通过正式 `scene.material_binding_set` Action 修改一个

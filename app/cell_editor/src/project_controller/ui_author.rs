@@ -11,6 +11,10 @@ use ui_editor::{
     layout_document::{LayoutBudget, LayoutDocument, StoredSlot},
 };
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "ui_clipboard_tests.rs"]
+mod clipboard_tests;
+
 #[derive(Clone, Debug)]
 pub struct UiAuthorSnapshot {
     pub project: ProjectId,
@@ -31,6 +35,11 @@ pub(super) struct UiControllerState {
     generation: Arc<AtomicU64>,
     pub(super) refresh_requested: bool,
     pending: Option<UiRequestKey>,
+    select_created: Option<UiCreatedSelection>,
+}
+struct UiCreatedSelection {
+    key: UiRequestKey,
+    applied: Option<(ProjectRevision, std::collections::BTreeSet<UiNodeId>)>,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct UiRequestKey {
@@ -273,6 +282,95 @@ impl ProjectController {
     pub fn ui_clone_node(&mut self, node: UiNodeId) -> ProjectControllerOutcome {
         self.ui_action("ui.widget_clone", Some(node), BTreeMap::new())
     }
+    /// Copy only the current authorized snapshot; no command or history is produced.
+    pub fn ui_copy_fragment(&self, nodes: &[UiNodeId]) -> Result<String, String> {
+        let snapshot = self.current_ui_snapshot().map_err(|error| error.status)?;
+        let document = snapshot.document.as_ref().ok_or("请先显式迁移旧版 UI")?;
+        let registry = eui::WidgetFactoryRegistry::default();
+        let budget = LayoutBudget::default();
+        document
+            .copy_fragment(nodes, &registry, budget)
+            .and_then(|fragment| fragment.encode(&registry, budget))
+            .map_err(|error| error.to_string())
+    }
+    /// Parent defaults to a selected container, the primary selection's parent, or root.
+    pub fn ui_paste_fragment(
+        &mut self,
+        payload: String,
+        parent: Option<UiNodeId>,
+    ) -> ProjectControllerOutcome {
+        let snapshot = match self.current_ui_snapshot() {
+            Ok(snapshot) => snapshot,
+            Err(error) => return error,
+        };
+        let Some(document) = snapshot.document.as_ref() else {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidRequest,
+                "请先显式迁移旧版 UI",
+            );
+        };
+        let registry = eui::WidgetFactoryRegistry::default();
+        let parent = parent
+            .or_else(|| {
+                self.ui_selected_node().map(|selected| {
+                    let container = document
+                        .nodes
+                        .get(&selected)
+                        .and_then(|node| registry.descriptor(&node.tag))
+                        .is_some_and(|descriptor| {
+                            descriptor.child_policy != eui::WidgetChildPolicy::None
+                        });
+                    if container {
+                        selected
+                    } else {
+                        document.parent_of(selected).unwrap_or(document.root)
+                    }
+                })
+            })
+            .unwrap_or(document.root);
+        let result = self.ui_action(
+            "ui.widget_paste",
+            Some(parent),
+            BTreeMap::from([(name("ui.fragment"), SemanticValue::Text(payload))]),
+        );
+        if result.error_code.is_none() {
+            self.ui_author.select_created = self
+                .ui_author
+                .pending
+                .map(|key| UiCreatedSelection { key, applied: None });
+        }
+        result
+    }
+    pub fn ui_duplicate_nodes(&mut self, nodes: Vec<UiNodeId>) -> ProjectControllerOutcome {
+        let root = self
+            .ui_snapshot()
+            .and_then(|s| s.document.as_ref())
+            .map(|d| d.root);
+        let nodes: Vec<_> = nodes.into_iter().filter(|id| Some(*id) != root).collect();
+        let Some(target) = nodes.first().copied() else {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "请选择可复制的非根 UI 节点",
+            );
+        };
+        let values = nodes
+            .into_iter()
+            .filter_map(|node| self.ui_node_reference(node))
+            .collect();
+        let result = self.ui_action(
+            "ui.widget_duplicate",
+            Some(target),
+            BTreeMap::from([(name("ui.nodes"), SemanticValue::List(values))]),
+        );
+        if result.error_code.is_none() {
+            self.ui_author.select_created = self
+                .ui_author
+                .pending
+                .map(|key| UiCreatedSelection { key, applied: None });
+        }
+        result
+    }
+    #[allow(dead_code)]
     pub fn ui_paste_node(
         &mut self,
         source: UiNodeId,
@@ -703,6 +801,31 @@ impl ProjectController {
                             self.ui_author.selected =
                                 self.ui_author.selected_nodes.first().copied();
                         }
+                        if let Some(UiCreatedSelection {
+                            key,
+                            applied: Some((revision, added)),
+                        }) = self.ui_author.select_created.take()
+                            && key.project == s.project
+                            && key.asset == s.asset
+                            && revision == s.project_revision
+                            && let Some(document) = s.document.as_ref()
+                        {
+                            let roots: Vec<_> = document
+                                .nodes
+                                .keys()
+                                .copied()
+                                .filter(|id| {
+                                    added.contains(id)
+                                        && document
+                                            .parent_of(*id)
+                                            .is_some_and(|parent| !added.contains(&parent))
+                                })
+                                .collect();
+                            if !roots.is_empty() {
+                                self.ui_author.selected = roots.first().copied();
+                                self.ui_author.selected_nodes = roots;
+                            }
+                        }
                         self.ui_author.snapshot = Some(s);
                         self.ui_author.error = None;
                         outcome(self.ui_status())
@@ -718,6 +841,58 @@ impl ProjectController {
                     self.ui_author.pending = None;
                 }
                 let current = self.ui_request_key() == Some(key);
+                if self
+                    .ui_author
+                    .select_created
+                    .as_ref()
+                    .is_some_and(|selection| selection.key == key)
+                {
+                    self.ui_author.select_created = match result.as_ref() {
+                        Ok(result)
+                            if current
+                                && result.status == cell_project::ProjectCommandStatus::Applied =>
+                        {
+                            let mut added = std::collections::BTreeSet::new();
+                            for change in &result.diff.changes {
+                                let cell_project::ProjectChange::Semantic { asset, diff } = change
+                                else {
+                                    continue;
+                                };
+                                if *asset != key.asset {
+                                    continue;
+                                }
+                                for change in &diff.changes {
+                                    let cell_semantics::SemanticChange::NodeAdded { node } = change
+                                    else {
+                                        continue;
+                                    };
+                                    let cell_semantics::SemanticIdentity::DocumentPath {
+                                        document,
+                                        path,
+                                    } = &node.reference.identity
+                                    else {
+                                        continue;
+                                    };
+                                    if node.reference.kind.as_str() == "ui.widget"
+                                        && *document == key.asset.into_raw()
+                                        && let Some(id) = path
+                                            .as_str()
+                                            .strip_prefix("ui/widget/")
+                                            .and_then(|id| id.parse::<UiNodeId>().ok())
+                                        && path.as_str() == format!("ui/widget/{id}")
+                                    {
+                                        added.insert(id);
+                                    }
+                                }
+                            }
+                            Some(UiCreatedSelection {
+                                key,
+                                applied: Some((result.revision, added)),
+                            })
+                        }
+                        _ => None,
+                    };
+                }
                 match result {
                     Ok(result)
                         if self
@@ -733,6 +908,7 @@ impl ProjectController {
                     }
                     Ok(_) => outcome("原项目 UI 操作已完成"),
                     Err(e) if current => {
+                        self.ui_author.select_created = None;
                         self.invalidate_ui_snapshot();
                         self.ui_author.error = Some(e.to_string());
                         scene_port_outcome(e)
@@ -743,6 +919,7 @@ impl ProjectController {
         }
     }
     pub(super) fn ui_task_failed(&mut self) {
+        self.ui_author.select_created = None;
         if self.ui_author.pending.take().is_some() {
             self.invalidate_ui_snapshot();
         }

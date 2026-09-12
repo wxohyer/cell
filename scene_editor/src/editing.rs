@@ -67,6 +67,16 @@ pub enum SceneEditRequest {
     DeleteEntity {
         entity: SceneEntityId,
     },
+    DeleteEntities {
+        entities: Vec<SceneEntityId>,
+    },
+    CloneEntities {
+        entities: Vec<SceneEntityId>,
+    },
+    PasteFragment {
+        payload: String,
+        parent: Option<SceneEntityId>,
+    },
     RenameEntity {
         entity: SceneEntityId,
         name: String,
@@ -167,6 +177,7 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
     check_context(&context, read_bytes)?;
 
     let convert_legacy = matches!(&request, SceneEditRequest::ConvertLegacyLight { .. });
+    let clone_entities = matches!(&request, SceneEditRequest::CloneEntities { .. });
     let (reference, operation, arguments) = match request {
         SceneEditRequest::CreateLight {
             parent,
@@ -274,6 +285,54 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
                 entity_ref(target.scene, entity),
                 "scene.entity_delete",
                 BTreeMap::new(),
+            )
+        }
+        SceneEditRequest::DeleteEntities { entities }
+        | SceneEditRequest::CloneEntities { entities } => {
+            let entities =
+                crate::scene_selection_roots(&scene, &entities).map_err(adapter_error)?;
+            (
+                scene_root_ref(target.scene),
+                if clone_entities {
+                    "scene.entities_clone"
+                } else {
+                    "scene.entities_delete"
+                },
+                BTreeMap::from([(
+                    semantic_name("scene.entities"),
+                    SemanticValue::List(
+                        entities
+                            .into_iter()
+                            .map(|id| {
+                                SemanticValue::Reference(Box::new(entity_ref(target.scene, id)))
+                            })
+                            .collect(),
+                    ),
+                )]),
+            )
+        }
+        SceneEditRequest::PasteFragment { payload, parent } => {
+            let fragment =
+                crate::fragment::decode_scene_fragment(&payload).map_err(adapter_error)?;
+            if fragment.source_project != target.project {
+                return Err(error(
+                    Code::InvalidTarget,
+                    "Scene fragments can only be pasted inside their source project",
+                ));
+            }
+            if let Some(parent) = parent {
+                require_entity(&scene, parent)?;
+            }
+            (
+                parent.map_or_else(
+                    || scene_root_ref(target.scene),
+                    |id| entity_ref(target.scene, id),
+                ),
+                "scene.fragment_paste",
+                BTreeMap::from([(
+                    semantic_name("scene.fragment"),
+                    SemanticValue::Text(payload),
+                )]),
             )
         }
         SceneEditRequest::RenameEntity { entity, name } => {
@@ -497,16 +556,23 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
         .map(Some)
 }
 
-/// Recover a single newly created author entity from an applied command's complete Scene Diff.
-/// Unapplied results, ambiguous additions and references to another document are not selections.
+/// Recover one newly created root, including a complete subtree, from an applied Scene Diff.
+/// Multiple newly created roots never silently choose an arbitrary primary selection.
 pub fn created_scene_entity(
     result: &ProjectCommandResult,
     scene: AssetId,
 ) -> Option<SceneEntityId> {
+    let roots = created_scene_entities(result, scene);
+    (roots.len() == 1).then(|| roots[0])
+}
+
+/// Added author entities whose parent was not added by this command are the pasted roots.
+/// Complete identities and containment relationships are checked before changing view state.
+pub fn created_scene_entities(result: &ProjectCommandResult, scene: AssetId) -> Vec<SceneEntityId> {
     if result.status != ProjectCommandStatus::Applied {
-        return None;
+        return Vec::new();
     }
-    let mut entities = result
+    let nodes = result
         .diff
         .changes
         .iter()
@@ -529,12 +595,45 @@ pub fn created_scene_entity(
                 return None;
             }
             let entity = path.as_str().strip_prefix("scene/entity/")?.parse().ok()?;
-            (node.reference == entity_ref(scene, entity)).then_some(entity)
-        });
-    match (entities.next(), entities.next()) {
-        (Some(entity), None) => Some(entity),
-        _ => None,
+            (node.reference == entity_ref(scene, entity)).then_some((entity, node))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let mut roots = Vec::new();
+    for (entity, node) in &nodes {
+        let parents = node
+            .relations
+            .iter()
+            .filter(|relation| {
+                relation.kind.as_str() == "semantic.contained_by"
+                    && relation.source == node.reference
+            })
+            .collect::<Vec<_>>();
+        if parents.len() != 1 {
+            return Vec::new();
+        }
+        let parent = &parents[0].target;
+        if parent == &scene_root_ref(scene) {
+            roots.push(*entity);
+            continue;
+        }
+        let SemanticIdentity::DocumentPath { document, path } = &parent.identity else {
+            return Vec::new();
+        };
+        let Some(parent_id) = path
+            .as_str()
+            .strip_prefix("scene/entity/")
+            .and_then(|id| id.parse().ok())
+        else {
+            return Vec::new();
+        };
+        if *document != scene.into_raw() || parent != &entity_ref(scene, parent_id) {
+            return Vec::new();
+        }
+        if !nodes.contains_key(&parent_id) {
+            roots.push(*entity);
+        }
     }
+    roots
 }
 
 async fn prepare_command(

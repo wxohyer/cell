@@ -67,6 +67,39 @@ pub(crate) fn schema() -> ProjectDomainSchema {
                 vec![],
             ),
             op(
+                "scene.entities_delete",
+                &["scene.document"],
+                "Delete selected outermost author subtrees in one transaction.",
+                vec![p(
+                    "scene.entities",
+                    Some(List),
+                    true,
+                    "Nonempty list of complete entity references, at most 8192",
+                )],
+            ),
+            op(
+                "scene.entities_clone",
+                &["scene.document"],
+                "Duplicate complete selected author subtrees beside their sources with fresh identities.",
+                vec![p(
+                    "scene.entities",
+                    Some(List),
+                    true,
+                    "Nonempty list of complete entity references, at most 8192",
+                )],
+            ),
+            op(
+                "scene.fragment_paste",
+                parent,
+                "Insert an immutable Scene author fragment with fresh identities under this parent; one transaction.",
+                vec![p(
+                    "scene.fragment",
+                    Some(Text),
+                    true,
+                    "Scene fragment v1 JSON, at most 8 MiB and 8192 entities; external entity references require the original Scene",
+                )],
+            ),
+            op(
                 "scene.entity_rename",
                 entity,
                 "Rename an entity without changing its identity or hierarchy.",
@@ -75,7 +108,7 @@ pub(crate) fn schema() -> ProjectDomainSchema {
             op(
                 "scene.entity_clone",
                 entity,
-                "Clone an entity beside its source with a fresh identity and copied local Transform.",
+                "Clone a complete entity subtree beside its source with fresh entity, component and instance identities.",
                 vec![],
             ),
             op(

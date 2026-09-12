@@ -29,6 +29,62 @@ pub struct PointerIntent {
     pub modifiers: UiModifiers,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SelectionIntent {
+    #[default]
+    Replace,
+    Toggle,
+    Add,
+}
+
+pub fn selection_intent(pointer: &PointerIntent) -> SelectionIntent {
+    if pointer.modifiers.control || pointer.modifiers.command {
+        SelectionIntent::Toggle
+    } else if pointer.modifiers.shift {
+        SelectionIntent::Add
+    } else {
+        SelectionIntent::Replace
+    }
+}
+
+/// Device-independent commands in input order, including browser clipboard events.
+/// Configured bindings fill in commands not emitted by the generic text-input adapter.
+pub fn editing_commands(
+    input: &input::InputFrame,
+) -> Vec<(crate::command::CellEditorCommand, Option<String>)> {
+    use crate::command::CellEditorCommand as Command;
+    use input::UiInputCommand;
+    let mut commands = Vec::new();
+    for event in input.ui().events() {
+        if let UiInputEventKind::Command { command, text } = &event.kind {
+            let command = match command {
+                UiInputCommand::Copy => Command::Copy,
+                UiInputCommand::Cut => Command::Cut,
+                UiInputCommand::Paste => Command::Paste,
+                UiInputCommand::Duplicate => Command::Duplicate,
+                UiInputCommand::Rename => Command::Rename,
+                UiInputCommand::SelectAll => Command::SelectAll,
+                _ => continue,
+            };
+            commands.push((command, text.clone()));
+        }
+    }
+    for (action, command) in [
+        ("editor.delete", Command::Delete),
+        ("editor.rename", Command::Rename),
+        ("editor.duplicate", Command::Duplicate),
+        ("editor.select_all", Command::SelectAll),
+        ("edit.copy", Command::Copy),
+        ("edit.cut", Command::Cut),
+        ("edit.paste", Command::Paste),
+    ] {
+        if input.just_triggered(action) && !commands.iter().any(|(value, _)| *value == command) {
+            commands.push((command, None));
+        }
+    }
+    commands
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[allow(dead_code)]
 pub struct WheelIntent {

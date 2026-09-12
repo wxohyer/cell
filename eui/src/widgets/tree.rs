@@ -1,8 +1,9 @@
 //! 树形控件：展示层级节点并支持展开、选择和激活。
 
-use std::{cell::Cell, sync::Arc};
+use std::{cell::Cell, collections::BTreeSet, sync::Arc};
 
 use cell_graphics::{SvgIcon, SvgIconOptions};
+use input::UiModifiers;
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
@@ -215,10 +216,14 @@ pub struct TreeView {
     rows: Vec<RowInfo>,
     hovered: Option<TreeNodeId>,
     selected: Option<TreeNodeId>,
+    selected_ids: BTreeSet<TreeNodeId>,
+    multi_select: bool,
+    selection_anchor: Option<TreeNodeId>,
     inline_edit_key: Option<String>,
     pointer_down: bool,
     press_target: Option<TreeNodeId>,
     press_on_toggle: bool,
+    press_modifiers: UiModifiers,
     focus_visible: bool,
     motion: InteractionMotion,
     theme_managed: bool,
@@ -272,10 +277,14 @@ impl TreeView {
             rows: Vec::new(),
             hovered: None,
             selected: None,
+            selected_ids: BTreeSet::new(),
+            multi_select: false,
+            selection_anchor: None,
             inline_edit_key: None,
             pointer_down: false,
             press_target: None,
             press_on_toggle: false,
+            press_modifiers: UiModifiers::default(),
             focus_visible: false,
             motion: InteractionMotion::default(),
             theme_managed,
@@ -322,9 +331,9 @@ impl TreeView {
 
     pub fn set_roots(&mut self, roots: Vec<TreeNode>) {
         self.roots = roots;
+        self.prune_selection();
         self.hovered = None;
-        self.press_target = None;
-        self.pointer_down = false;
+        self.cancel_pointer_interaction();
         self.cached_preferred_size.set(None);
         self.layout_dirty = true;
         self.dirty = true;
@@ -332,7 +341,6 @@ impl TreeView {
 
     pub fn clear_roots(&mut self) {
         self.set_roots(Vec::new());
-        self.selected = None;
     }
 
     pub fn roots(&self) -> &[TreeNode] {
@@ -351,9 +359,146 @@ impl TreeView {
     }
 
     pub fn set_selected(&mut self, id: Option<TreeNodeId>) {
-        if self.selected != id {
-            self.selected = id;
+        self.replace_selection(id.into_iter().collect(), id);
+        self.selection_anchor = id;
+    }
+
+    /// Enable additive and range selection. The default is single selection.
+    pub fn set_multi_select(&mut self, enabled: bool) {
+        if self.multi_select != enabled {
+            self.multi_select = enabled;
+            if !enabled {
+                self.set_selected(self.selected);
+            }
             self.dirty = true;
+        }
+    }
+
+    pub fn multi_select(&self) -> bool {
+        self.multi_select
+    }
+
+    /// Selected stable keys in document order, including collapsed descendants.
+    pub fn selected_keys(&self) -> Vec<String> {
+        self.selected_nodes()
+            .into_iter()
+            .map(|node| node.key.clone())
+            .collect()
+    }
+
+    pub fn primary_key(&self) -> Option<&str> {
+        self.selected
+            .and_then(|id| find_node(&self.roots, id))
+            .map(|node| node.key.as_str())
+    }
+
+    /// Replace the selection by stable keys. Missing and disabled nodes are ignored.
+    /// If primary is absent or not selected, the first selected document node is primary.
+    pub fn set_selected_keys(&mut self, keys: &[String], primary: Option<&str>) {
+        let requested = keys.iter().map(String::as_str).collect::<BTreeSet<_>>();
+        let mut selected = Vec::new();
+        collect_nodes(&self.roots, &mut selected);
+        selected.retain(|node| node.enabled && requested.contains(node.key.as_str()));
+        let primary = primary
+            .and_then(|key| selected.iter().find(|node| node.key == key))
+            .or_else(|| selected.first())
+            .map(|node| node.id);
+        let ids = if self.multi_select {
+            selected.iter().map(|node| node.id).collect()
+        } else {
+            primary.into_iter().collect()
+        };
+        self.replace_selection(ids, primary);
+        self.selection_anchor = primary;
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.set_selected(None);
+    }
+
+    fn selected_nodes(&self) -> Vec<&TreeNode> {
+        let mut nodes = Vec::new();
+        collect_nodes(&self.roots, &mut nodes);
+        nodes.retain(|node| self.selected_ids.contains(&node.id));
+        nodes
+    }
+
+    fn replace_selection(&mut self, ids: BTreeSet<TreeNodeId>, primary: Option<TreeNodeId>) {
+        if self.selected_ids != ids || self.selected != primary {
+            self.selected_ids = ids;
+            self.selected = primary;
+            self.dirty = true;
+        }
+    }
+
+    fn prune_selection(&mut self) {
+        self.selected_ids
+            .retain(|id| find_node(&self.roots, *id).is_some());
+        if !self
+            .selected
+            .is_some_and(|id| self.selected_ids.contains(&id))
+        {
+            self.selected = self.selected_nodes().first().map(|node| node.id);
+        }
+        if self
+            .selection_anchor
+            .is_some_and(|id| find_node(&self.roots, id).is_none())
+        {
+            self.selection_anchor = self.selected;
+        }
+    }
+
+    fn select_target(&mut self, target: TreeNodeId, extend: bool, toggle: bool) {
+        if self.multi_select && extend {
+            let target_index = self.rows.iter().position(|row| row.id == target);
+            let anchor_index = self
+                .selection_anchor
+                .or(self.selected)
+                .and_then(|id| self.rows.iter().position(|row| row.id == id));
+            if let (Some(start), Some(end)) = (anchor_index, target_index) {
+                let ids = self.rows[start.min(end)..=start.max(end)]
+                    .iter()
+                    .filter(|row| row.enabled)
+                    .map(|row| row.id)
+                    .collect();
+                self.replace_selection(ids, Some(target));
+                return;
+            }
+        } else if self.multi_select && toggle {
+            let mut ids = self.selected_ids.clone();
+            let primary = if ids.remove(&target) {
+                self.selected.filter(|id| ids.contains(id)).or_else(|| {
+                    self.selected_nodes()
+                        .into_iter()
+                        .find(|node| ids.contains(&node.id))
+                        .map(|node| node.id)
+                })
+            } else {
+                ids.insert(target);
+                Some(target)
+            };
+            self.replace_selection(ids, primary);
+            self.selection_anchor = self.selected;
+            return;
+        }
+        self.set_selected(Some(target));
+    }
+
+    fn selection_value(&self) -> UiActionValue {
+        if self.multi_select {
+            UiActionValue::SelectionSet {
+                keys: self
+                    .selected_nodes()
+                    .into_iter()
+                    .map(node_selection_key)
+                    .collect(),
+                primary: self
+                    .selected
+                    .and_then(|id| find_node(&self.roots, id))
+                    .map(node_selection_key),
+            }
+        } else {
+            tree_selection_value(&self.rows, self.selected)
         }
     }
 
@@ -364,6 +509,7 @@ impl TreeView {
         self.pointer_down = false;
         self.press_target = None;
         self.press_on_toggle = false;
+        self.press_modifiers = UiModifiers::default();
     }
 
     pub fn set_node_expanded(&mut self, id: TreeNodeId, expanded: bool) {
@@ -396,11 +542,12 @@ impl TreeView {
             .map(String::as_str)
             .collect::<std::collections::BTreeSet<_>>();
         restore_expanded_keys(&mut self.roots, &expanded);
-        self.selected = state
+        let selected = state
             .selected_key
             .as_deref()
             .and_then(|key| find_node_by_key(&self.roots, key))
             .map(|node| node.id);
+        self.set_selected(selected);
         self.cached_preferred_size.set(None);
         self.layout_dirty = true;
         self.dirty = true;
@@ -452,11 +599,9 @@ impl TreeView {
     }
 
     pub fn update_interaction(&mut self, interaction: EventState) -> TreeViewEvent {
-        let mut event = TreeViewEvent::default();
         let previous_selected = self.selected;
+        let previous_ids = self.selected_ids.clone();
         let previous_hover = self.hovered;
-        let mut hovered_changed = false;
-        let mut selection_changed = false;
         let mut toggled = None;
         let mut activated = None;
 
@@ -474,7 +619,6 @@ impl TreeView {
             if self.hovered != hovered_row {
                 self.hovered = hovered_row;
                 self.dirty = true;
-                hovered_changed = true;
             }
 
             if pointer.pressed && !self.pointer_down {
@@ -483,117 +627,113 @@ impl TreeView {
                 self.press_on_toggle = hovered_row
                     .and_then(|id| self.rows.iter().find(|row| row.id == id))
                     .and_then(|row| row.toggle)
-                    .map(|rect| rect_contains(rect, pointer.position))
-                    .unwrap_or(false);
+                    .is_some_and(|rect| rect_contains(rect, pointer.position));
             }
 
-            if pointer.released {
-                self.pointer_down = false;
+            if pointer.released && self.pointer_down {
                 if let Some(target) = self.press_target
                     && let Some(index) = self.rows.iter().position(|row| row.id == target)
                 {
-                    let (toggle_rect, has_children, enabled, bounds) = {
-                        let row = &self.rows[index];
-                        (row.toggle, row.has_children, row.enabled, row.bounds)
-                    };
-                    let toggle_hit = toggle_rect
-                        .map(|rect| rect_contains(rect, pointer.position))
-                        .unwrap_or(false);
-                    if self.press_on_toggle && toggle_hit && has_children {
+                    let row = self.rows[index].clone();
+                    let toggle_hit = row
+                        .toggle
+                        .is_some_and(|rect| rect_contains(rect, pointer.position));
+                    if row.enabled && self.press_on_toggle && toggle_hit && row.has_children {
                         if let Some(node) = find_node_mut(&mut self.roots, target) {
                             node.expanded = !node.expanded;
                             toggled = Some((target, node.expanded));
                             self.cached_preferred_size.set(None);
                             self.rebuild_rows();
-                            if self.selected != previous_selected {
-                                selection_changed = true;
-                            }
                         }
-                    } else if rect_contains(bounds, pointer.position)
-                        && enabled
-                        && self.selected != Some(target)
-                    {
-                        self.selected = Some(target);
-                        self.dirty = true;
-                        selection_changed = true;
+                    } else if row.enabled && rect_contains(row.bounds, pointer.position) {
+                        self.select_target(
+                            target,
+                            self.press_modifiers.shift,
+                            self.press_modifiers.command || self.press_modifiers.control,
+                        );
                     }
+                } else if self.press_target.is_none()
+                    && hovered_row.is_none()
+                    && rect_contains(self.bounds, pointer.position)
+                {
+                    self.clear_selection();
                 }
-                self.press_target = None;
-                self.press_on_toggle = false;
             }
 
             if !pointer.pressed {
-                self.pointer_down = false;
-                self.press_target = None;
-                self.press_on_toggle = false;
+                self.cancel_pointer_interaction();
             }
         } else {
             if self.hovered.is_some() {
                 self.hovered = None;
                 self.dirty = true;
-                hovered_changed = true;
             }
-            self.pointer_down = false;
-            self.press_target = None;
-            self.press_on_toggle = false;
+            self.cancel_pointer_interaction();
         }
 
         if interaction.focus {
             if let Some(edit) = &interaction.text_edit {
+                let enabled_rows = self
+                    .rows
+                    .iter()
+                    .filter(|row| row.enabled)
+                    .map(|row| row.id)
+                    .collect::<Vec<_>>();
                 let current = self
                     .selected
-                    .and_then(|id| self.rows.iter().position(|row| row.id == id));
-                if edit.move_up > 0 && !self.rows.is_empty() {
-                    let next = current.unwrap_or(0).saturating_sub(edit.move_up);
-                    self.selected = Some(self.rows[next].id);
-                    self.dirty = true;
-                    selection_changed = self.selected != previous_selected;
-                } else if edit.move_down > 0 && !self.rows.is_empty() {
-                    let next = current
-                        .unwrap_or(0)
-                        .saturating_add(edit.move_down)
-                        .min(self.rows.len() - 1);
-                    self.selected = Some(self.rows[next].id);
-                    self.dirty = true;
-                    selection_changed = self.selected != previous_selected;
-                } else if edit.move_to_start && !self.rows.is_empty() {
-                    self.selected = Some(self.rows[0].id);
-                    self.dirty = true;
-                    selection_changed = self.selected != previous_selected;
-                } else if edit.move_to_end && !self.rows.is_empty() {
-                    self.selected = self.rows.last().map(|row| row.id);
-                    self.dirty = true;
-                    selection_changed = self.selected != previous_selected;
-                } else if edit.move_left > 0
-                    && let Some(index) = current
+                    .and_then(|id| enabled_rows.iter().position(|row| *row == id));
+                let next = if edit.move_up > 0 {
+                    let index = current
+                        .unwrap_or(enabled_rows.len())
+                        .saturating_sub(edit.move_up);
+                    enabled_rows.get(index).copied()
+                } else if edit.move_down > 0 {
+                    let index = current
+                        .map_or(edit.move_down.saturating_sub(1), |index| {
+                            index.saturating_add(edit.move_down)
+                        })
+                        .min(enabled_rows.len().saturating_sub(1));
+                    enabled_rows.get(index).copied()
+                } else if edit.move_to_start {
+                    enabled_rows.first().copied()
+                } else if edit.move_to_end {
+                    enabled_rows.last().copied()
+                } else {
+                    None
+                };
+                if let Some(target) = next {
+                    self.select_target(target, edit.extend_selection, false);
+                } else if let Some(index) = self
+                    .selected
+                    .and_then(|id| self.rows.iter().position(|row| row.id == id && row.enabled))
                 {
                     let row = self.rows[index].clone();
-                    if row.has_children && row.expanded {
-                        self.set_node_expanded(row.id, false);
-                        toggled = Some((row.id, false));
-                        self.rebuild_rows();
-                    } else if let Some(parent) = row.parent {
-                        self.selected = Some(parent);
-                        self.dirty = true;
-                        selection_changed = self.selected != previous_selected;
-                    }
-                } else if edit.move_right > 0
-                    && let Some(index) = current
-                {
-                    let row = self.rows[index].clone();
-                    if row.has_children && !row.expanded {
-                        self.set_node_expanded(row.id, true);
-                        toggled = Some((row.id, true));
-                        self.rebuild_rows();
-                    } else if row.has_children
-                        && let Some(child) = self
-                            .rows
-                            .iter()
-                            .find(|candidate| candidate.parent == Some(row.id))
-                    {
-                        self.selected = Some(child.id);
-                        self.dirty = true;
-                        selection_changed = self.selected != previous_selected;
+                    if edit.move_left > 0 {
+                        if row.has_children && row.expanded {
+                            self.set_node_expanded(row.id, false);
+                            toggled = Some((row.id, false));
+                            self.rebuild_rows();
+                        } else if let Some(parent) = row.parent
+                            && self.rows.iter().any(|row| row.id == parent && row.enabled)
+                        {
+                            self.select_target(parent, edit.extend_selection, false);
+                        }
+                    } else if edit.move_right > 0 {
+                        if row.has_children && !row.expanded {
+                            self.set_node_expanded(row.id, true);
+                            toggled = Some((row.id, true));
+                            self.rebuild_rows();
+                        } else if row.has_children
+                            && let Some(child) = self
+                                .rows
+                                .iter()
+                                .find(|candidate| {
+                                    candidate.parent == Some(row.id) && candidate.enabled
+                                })
+                                .map(|child| child.id)
+                        {
+                            self.select_target(child, edit.extend_selection, false);
+                        }
                     }
                 }
             }
@@ -607,29 +747,30 @@ impl TreeView {
                 && find_node(&self.roots, target).is_some_and(|node| node.enabled)
             {
                 if self.selected != Some(target) {
-                    self.selected = Some(target);
-                    self.dirty = true;
-                    selection_changed = true;
+                    self.set_selected(Some(target));
                 }
                 activated = Some(target);
             }
         }
 
-        let hover_changed_flag = hovered_changed || self.hovered != previous_hover;
-        let selection_changed_flag = selection_changed || self.selected != previous_selected;
-        if hover_changed_flag {
-            event.hovered = self.hovered;
+        let selection_changed =
+            self.selected != previous_selected || self.selected_ids != previous_ids;
+        TreeViewEvent {
+            selected: if selection_changed {
+                self.selected
+            } else {
+                None
+            },
+            hovered: if self.hovered != previous_hover {
+                self.hovered
+            } else {
+                None
+            },
+            toggled,
+            activated,
+            selection_changed,
+            hover_changed: self.hovered != previous_hover,
         }
-        if selection_changed_flag {
-            event.selected = self.selected;
-        }
-        if let Some(info) = toggled {
-            event.toggled = Some(info);
-        }
-        event.activated = activated;
-        event.hover_changed = hover_changed_flag;
-        event.selection_changed = selection_changed_flag;
-        event
     }
 
     fn preferred_metrics(&self) -> (f32, f32) {
@@ -768,10 +909,12 @@ impl TreeView {
             &mut cursor_y,
             &mut self.rows,
         );
-        if let Some(selected) = self.selected
+        self.prune_selection();
+        if !self.multi_select
+            && let Some(selected) = self.selected
             && !self.rows.iter().any(|row| row.id == selected)
         {
-            self.selected = None;
+            self.clear_selection();
         }
         if let Some(hovered) = self.hovered
             && !self.rows.iter().any(|row| row.id == hovered)
@@ -871,7 +1014,10 @@ fn tree_selection_value(rows: &[RowInfo], id: Option<TreeNodeId>) -> UiActionVal
                 }),
             })
     })
-    .unwrap_or(UiActionValue::None)
+    .unwrap_or(UiActionValue::Selection {
+        index: 0,
+        key: None,
+    })
 }
 
 impl Widget for TreeView {
@@ -925,7 +1071,7 @@ impl Widget for TreeView {
                             role: SemanticsRole::TreeItem,
                             label: Some(row.label.clone()),
                             description: row.tooltip.clone(),
-                            selected: Some(tree.selected == Some(row.id)),
+                            selected: Some(tree.selected_ids.contains(&row.id)),
                             expanded: row.has_children.then_some(row.expanded),
                             actions,
                             ..Default::default()
@@ -958,7 +1104,8 @@ impl Widget for TreeView {
         let mut event = TreeViewEvent::default();
         match action {
             crate::SemanticsAction::Focus | crate::SemanticsAction::Activate => {
-                event.selection_changed = self.selected != Some(target);
+                event.selection_changed =
+                    self.selected != Some(target) || self.selected_ids.len() != 1;
                 self.set_selected(Some(target));
                 event.selected = Some(target);
                 if *action == crate::SemanticsAction::Activate {
@@ -1011,15 +1158,14 @@ impl Widget for TreeView {
             && pointer.kind == PointerEventKind::Down
         {
             if let Some(target) = self.context_target_at(pointer.position) {
-                let selection_changed = self.selected != Some(target);
-                self.selected = Some(target);
-                self.dirty = true;
+                let selection_changed = !self.selected_ids.contains(&target)
+                    || (!self.multi_select && self.selected != Some(target));
+                if selection_changed {
+                    self.set_selected(Some(target));
+                }
                 ctx.request_focus();
                 if selection_changed {
-                    ctx.emit_action_value(
-                        UiActionKind::SelectionChanged,
-                        tree_selection_value(&self.rows, Some(target)),
-                    );
+                    ctx.emit_action_value(UiActionKind::SelectionChanged, self.selection_value());
                 }
                 ctx.emit_action_value(
                     UiActionKind::ContextRequested,
@@ -1034,7 +1180,10 @@ impl Widget for TreeView {
             && let UiEventKind::Pointer(pointer) = &event.kind
         {
             match pointer.kind {
-                PointerEventKind::Down => ctx.capture_pointer(),
+                PointerEventKind::Down => {
+                    self.press_modifiers = pointer.modifiers;
+                    ctx.capture_pointer();
+                }
                 PointerEventKind::Up | PointerEventKind::Cancel => ctx.release_pointer(),
                 PointerEventKind::Enter | PointerEventKind::Move | PointerEventKind::Leave => {}
             }
@@ -1118,7 +1267,7 @@ impl Widget for TreeView {
             if !renderer.is_rect_visible(row.bounds) {
                 continue;
             }
-            let mut highlight = if self.selected == Some(row.id) {
+            let mut highlight = if self.selected_ids.contains(&row.id) {
                 Some(self.style.selected_color)
             } else if self.hovered == Some(row.id) {
                 Some(lerp_color(
@@ -1364,6 +1513,21 @@ impl Default for TreeViewStyle {
     }
 }
 
+fn collect_nodes<'a>(nodes: &'a [TreeNode], output: &mut Vec<&'a TreeNode>) {
+    for node in nodes {
+        output.push(node);
+        collect_nodes(&node.children, output);
+    }
+}
+
+fn node_selection_key(node: &TreeNode) -> UiSelectionKey {
+    if node.key.is_empty() {
+        UiSelectionKey::StableId(node.id)
+    } else {
+        UiSelectionKey::Text(node.key.clone())
+    }
+}
+
 fn find_node(nodes: &[TreeNode], id: TreeNodeId) -> Option<&TreeNode> {
     for node in nodes {
         if node.id == id {
@@ -1510,7 +1674,7 @@ impl TreeView {
         if event.selection_changed {
             output.actions.push(
                 UiAction::new(self.id, UiActionKind::SelectionChanged)
-                    .with_value(tree_selection_value(&self.rows, event.selected)),
+                    .with_value(self.selection_value()),
             );
         }
         if let Some((id, expanded)) = event.toggled {
@@ -1541,6 +1705,354 @@ mod tests {
     use input::UiModifiers;
 
     use super::*;
+
+    fn selection_tree(multi_select: bool) -> TreeView {
+        let mut tree = TreeView::new();
+        for key in ["a", "b", "c", "d"] {
+            let mut node = TreeNode::new(key).with_key(key);
+            node.enabled = key != "b";
+            tree.add_root(node);
+        }
+        tree.set_multi_select(multi_select);
+        tree.layout(Vec2::ZERO, Vec2::new(300.0, 200.0));
+        tree.mark_clean();
+        tree
+    }
+
+    fn pointer_event(
+        tree: &mut TreeView,
+        kind: PointerEventKind,
+        button: PointerButton,
+        position: Vec2,
+        modifiers: UiModifiers,
+    ) -> super::super::widget::event_context::EventOutput {
+        let id = tree.id();
+        let path = [id];
+        let mut context = EventContext::new(UiEventPhase::Target, id, id, &path);
+        tree.handle_event(
+            &mut context,
+            &UiEvent {
+                target: id,
+                kind: UiEventKind::Pointer(super::super::widget::PointerEvent {
+                    kind,
+                    button,
+                    position,
+                    pressed: kind == PointerEventKind::Down,
+                    modifiers,
+                }),
+            },
+        );
+        context.finish().1
+    }
+
+    fn click_key(
+        tree: &mut TreeView,
+        key: &str,
+        modifiers: UiModifiers,
+    ) -> super::super::widget::event_context::EventOutput {
+        let bounds = tree.row_bounds_for_key(key).unwrap();
+        let position = (bounds.min + bounds.max) * 0.5;
+        pointer_event(
+            tree,
+            PointerEventKind::Down,
+            PointerButton::Primary,
+            position,
+            modifiers,
+        );
+        // Modifier changes while held must not reinterpret the original gesture.
+        pointer_event(
+            tree,
+            PointerEventKind::Up,
+            PointerButton::Primary,
+            position,
+            UiModifiers::default(),
+        )
+    }
+
+    #[test]
+    fn single_selection_stays_default_even_for_modified_clicks() {
+        let mut tree = selection_tree(false);
+        assert!(!tree.multi_select());
+        click_key(&mut tree, "a", UiModifiers::default());
+        let output = click_key(
+            &mut tree,
+            "c",
+            UiModifiers {
+                control: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(tree.selected_keys(), ["c"]);
+        assert_eq!(tree.primary_key(), Some("c"));
+        assert!(matches!(
+            output.actions.iter().find(|action| action.kind == UiActionKind::SelectionChanged).map(|action| &action.value),
+            Some(UiActionValue::Selection { key: Some(UiSelectionKey::Text(key)), .. }) if key == "c"
+        ));
+    }
+
+    #[test]
+    fn multi_selection_toggle_emits_complete_ordered_set_and_can_clear_last_item() {
+        let mut tree = selection_tree(true);
+        click_key(&mut tree, "d", UiModifiers::default());
+        let output = click_key(
+            &mut tree,
+            "a",
+            UiModifiers {
+                command: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(tree.selected_keys(), ["a", "d"]);
+        assert_eq!(tree.primary_key(), Some("a"));
+        assert!(matches!(
+            output.actions.iter().find(|action| action.kind == UiActionKind::SelectionChanged).map(|action| &action.value),
+            Some(UiActionValue::SelectionSet { keys, primary: Some(UiSelectionKey::Text(primary)) })
+                if keys == &vec![UiSelectionKey::Text("a".into()), UiSelectionKey::Text("d".into())] && primary == "a"
+        ));
+        click_key(
+            &mut tree,
+            "d",
+            UiModifiers {
+                control: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(tree.primary_key(), Some("a"));
+        let output = click_key(
+            &mut tree,
+            "a",
+            UiModifiers {
+                control: true,
+                ..Default::default()
+            },
+        );
+        assert!(tree.selected_keys().is_empty());
+        assert_eq!(tree.selected(), None);
+        assert!(output.actions.iter().any(|action| {
+            action.kind == UiActionKind::SelectionChanged
+                && matches!(&action.value,
+                UiActionValue::SelectionSet { keys, primary: None } if keys.is_empty())
+        }));
+    }
+
+    #[test]
+    fn shift_click_extends_from_fixed_anchor_and_skips_disabled_rows() {
+        let mut tree = selection_tree(true);
+        click_key(&mut tree, "a", UiModifiers::default());
+        click_key(
+            &mut tree,
+            "d",
+            UiModifiers {
+                shift: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(tree.selected_keys(), ["a", "c", "d"]);
+        assert_eq!(tree.primary_key(), Some("d"));
+        click_key(
+            &mut tree,
+            "c",
+            UiModifiers {
+                shift: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(tree.selected_keys(), ["a", "c"]);
+        click_key(&mut tree, "b", UiModifiers::default());
+        assert_eq!(tree.selected_keys(), ["a", "c"]);
+    }
+
+    #[test]
+    fn keyboard_range_expands_and_contracts_through_enabled_rows() {
+        let mut tree = selection_tree(true);
+        tree.set_selected_keys(&["a".into()], None);
+        let navigate = |tree: &mut TreeView, edit| {
+            tree.update_interaction(EventState {
+                focus: true,
+                text_edit: Some(edit),
+                ..Default::default()
+            })
+        };
+        navigate(
+            &mut tree,
+            super::super::widget::TextEditState {
+                move_down: 1,
+                extend_selection: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(tree.selected_keys(), ["a", "c"]);
+        navigate(
+            &mut tree,
+            super::super::widget::TextEditState {
+                move_to_end: true,
+                extend_selection: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(tree.selected_keys(), ["a", "c", "d"]);
+        navigate(
+            &mut tree,
+            super::super::widget::TextEditState {
+                move_up: 1,
+                extend_selection: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(tree.selected_keys(), ["a", "c"]);
+        navigate(
+            &mut tree,
+            super::super::widget::TextEditState {
+                move_to_start: true,
+                extend_selection: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(tree.selected_keys(), ["a"]);
+        navigate(
+            &mut tree,
+            super::super::widget::TextEditState {
+                move_down: 1,
+                ..Default::default()
+            },
+        );
+        assert_eq!(tree.selected_keys(), ["c"]);
+    }
+
+    #[test]
+    fn collapsed_selection_survives_and_removed_nodes_are_pruned() {
+        let mut tree = TreeView::new();
+        let mut root = TreeNode::new("Root").with_key("root");
+        let child = root.add_child(TreeNode::new("Child").with_key("child"));
+        let root_id = tree.add_root(root);
+        tree.set_multi_select(true);
+        tree.layout(Vec2::ZERO, Vec2::new(300.0, 200.0));
+        tree.set_selected_keys(&["child".into(), "root".into()], Some("child"));
+        tree.set_node_expanded(root_id, false);
+        tree.layout(Vec2::ZERO, Vec2::new(300.0, 200.0));
+        assert_eq!(tree.selected_keys(), ["root", "child"]);
+        assert_eq!(tree.selected(), Some(child));
+        let mut roots = tree.roots().to_vec();
+        roots[0].children.clear();
+        tree.set_roots(roots);
+        assert_eq!(tree.selected_keys(), ["root"]);
+        assert_eq!(tree.primary_key(), Some("root"));
+    }
+
+    #[test]
+    fn secondary_click_preserves_selected_group_but_replaces_for_another_target() {
+        let mut tree = selection_tree(true);
+        tree.set_selected_keys(&["a".into(), "c".into()], Some("a"));
+        let bounds = tree.row_bounds_for_key("c").unwrap();
+        let output = pointer_event(
+            &mut tree,
+            PointerEventKind::Down,
+            PointerButton::Secondary,
+            (bounds.min + bounds.max) * 0.5,
+            UiModifiers::default(),
+        );
+        assert_eq!(tree.selected_keys(), ["a", "c"]);
+        assert_eq!(tree.primary_key(), Some("a"));
+        assert!(
+            !output
+                .actions
+                .iter()
+                .any(|action| action.kind == UiActionKind::SelectionChanged)
+        );
+        assert!(output.actions.iter().any(|action| matches!(&action.value,
+            UiActionValue::Selection { key: Some(UiSelectionKey::Text(key)), .. }
+                if action.kind == UiActionKind::ContextRequested && key == "c")));
+        let bounds = tree.row_bounds_for_key("d").unwrap();
+        pointer_event(
+            &mut tree,
+            PointerEventKind::Down,
+            PointerButton::Secondary,
+            (bounds.min + bounds.max) * 0.5,
+            UiModifiers::default(),
+        );
+        assert_eq!(tree.selected_keys(), ["d"]);
+    }
+
+    #[test]
+    fn blank_click_emits_explicit_empty_selection_and_cancel_preserves_selection() {
+        for multi in [false, true] {
+            let mut tree = selection_tree(multi);
+            tree.set_selected_keys(&["a".into(), "c".into()], Some("a"));
+            let blank = tree.bounds.min + Vec2::splat(1.0);
+            pointer_event(
+                &mut tree,
+                PointerEventKind::Down,
+                PointerButton::Primary,
+                blank,
+                UiModifiers::default(),
+            );
+            tree.cancel_pointer_interaction();
+            pointer_event(
+                &mut tree,
+                PointerEventKind::Up,
+                PointerButton::Primary,
+                blank,
+                UiModifiers::default(),
+            );
+            assert_eq!(tree.primary_key(), Some("a"));
+            pointer_event(
+                &mut tree,
+                PointerEventKind::Down,
+                PointerButton::Primary,
+                blank,
+                UiModifiers::default(),
+            );
+            let output = pointer_event(
+                &mut tree,
+                PointerEventKind::Up,
+                PointerButton::Primary,
+                blank,
+                UiModifiers::default(),
+            );
+            assert!(tree.selected_keys().is_empty());
+            let value = &output
+                .actions
+                .iter()
+                .find(|action| action.kind == UiActionKind::SelectionChanged)
+                .unwrap()
+                .value;
+            if multi {
+                assert!(
+                    matches!(value, UiActionValue::SelectionSet { keys, primary: None } if keys.is_empty())
+                );
+            } else {
+                assert!(matches!(value, UiActionValue::Selection { key: None, .. }));
+            }
+        }
+    }
+
+    #[test]
+    fn multi_selection_semantics_and_setters_preserve_preferred_size_cache() {
+        let mut tree = selection_tree(true);
+        let preferred = tree.preferred_size();
+        tree.set_selected_keys(
+            &["d".into(), "a".into(), "missing".into(), "b".into()],
+            None,
+        );
+        assert_eq!(tree.selected_keys(), ["a", "d"]);
+        assert_eq!(tree.primary_key(), Some("a"));
+        assert_eq!(tree.cached_preferred_size.get(), Some(preferred));
+        assert_eq!(tree.invalidation(), WidgetInvalidation::Paint);
+        let semantics = tree.semantics_children();
+        assert_eq!(
+            semantics
+                .iter()
+                .filter(|node| node.semantics.selected == Some(true))
+                .count(),
+            2
+        );
+        assert_eq!(semantics.iter().filter(|node| node.focused).count(), 1);
+        tree.set_multi_select(false);
+        assert_eq!(tree.selected_keys(), ["a"]);
+        tree.clear_selection();
+        assert_eq!(tree.cached_preferred_size.get(), Some(preferred));
+        assert!(tree.selected_keys().is_empty());
+    }
 
     #[test]
     fn preferred_size_cache_survives_selection_and_invalidates_for_structure() {

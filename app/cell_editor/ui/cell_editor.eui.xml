@@ -21,6 +21,11 @@
               <MenuItem key="edit.cut" label="剪切" extra="Ctrl+X"/>
               <MenuItem key="edit.copy" icon-ref="cell/actions/copy" label="复制" extra="Ctrl+C"/>
               <MenuItem key="edit.paste" icon-ref="cell/actions/paste" label="粘贴" extra="Ctrl+V"/>
+              <MenuDivider/>
+              <MenuItem key="edit.duplicate" label="生成副本" extra="Ctrl+D"/>
+              <MenuItem key="edit.rename" label="重命名" extra="F2"/>
+              <MenuItem key="edit.delete" label="删除" extra="Delete / Backspace"/>
+              <MenuItem key="edit.select-all" label="全选" extra="Ctrl+A"/>
             </SubMenu>
             <SubMenu key="menu.view" label="视图">
               <MenuItem key="view.scene-hierarchy" icon-ref="cell/editor/scene-hierarchy" label="场景层级"/>

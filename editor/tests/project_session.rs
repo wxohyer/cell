@@ -398,6 +398,185 @@ fn name(value: &str) -> SemanticName {
 }
 
 #[test]
+fn blueprint_fragment_cut_paste_is_one_history_step_and_survives_save_reopen() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let adapter = BlueprintProjectAdapter::new();
+        let source = editor::BlueprintEditor::default();
+        let initial = editor::copy_blueprint_fragment(
+            &source,
+            &source.nodes.iter().map(|node| node.id).collect::<Vec<_>>(),
+        )
+        .unwrap();
+        let arguments = |payload: String| {
+            BTreeMap::from([
+                (name("blueprint.payload"), SemanticValue::Text(payload)),
+                (name("blueprint.offset_x"), SemanticValue::Number(32.)),
+                (name("blueprint.offset_y"), SemanticValue::Number(32.)),
+            ])
+        };
+        let graph_ref = reference(f.asset, "blueprint.graph", "graph/main");
+        let create = f.semantic_request(
+            graph_ref.clone(),
+            "blueprint.fragment_paste",
+            arguments(initial),
+            0,
+        );
+        f.execute(create).await;
+        let before = f.session.state().working_copies[&f.asset].bytes.clone();
+        let revision = f.session.revision();
+        let history_len = f.session.history_state().undo_len;
+        let graph = adapter.decode(&before).unwrap();
+        let selected = graph.nodes.iter().map(|node| node.id).collect::<Vec<_>>();
+        let clipboard = editor::copy_blueprint_fragment(&graph, &selected).unwrap();
+        assert_eq!(f.session.revision(), revision);
+        assert_eq!(f.session.history_state().undo_len, history_len);
+        let delete = f.semantic_request(
+            graph_ref.clone(),
+            "blueprint.nodes_delete",
+            BTreeMap::from([(
+                name("blueprint.nodes"),
+                SemanticValue::List(
+                    selected
+                        .iter()
+                        .map(|id| {
+                            SemanticValue::Reference(Box::new(reference(
+                                f.asset,
+                                "blueprint.node",
+                                &format!("graph/main/node/{id}"),
+                            )))
+                        })
+                        .collect(),
+                ),
+            )]),
+            1,
+        );
+        f.execute(delete).await;
+        assert_eq!(f.session.history_state().undo_len, history_len + 1);
+        assert!(
+            adapter
+                .decode(&f.session.state().working_copies[&f.asset].bytes)
+                .unwrap()
+                .nodes
+                .is_empty()
+        );
+        f.execute(ProjectCommand::Undo).await;
+        assert_eq!(f.session.state().working_copies[&f.asset].bytes, before);
+        f.execute(ProjectCommand::Redo).await;
+        let empty = f.session.state().working_copies[&f.asset].bytes.clone();
+        let author_revision = f.session.state().working_copies[&f.asset].revision;
+        let paste = f.semantic_request(
+            graph_ref,
+            "blueprint.fragment_paste",
+            arguments(clipboard),
+            author_revision,
+        );
+        f.execute(paste).await;
+        assert_eq!(f.session.history_state().undo_len, history_len + 2);
+        let after = f.session.state().working_copies[&f.asset].bytes.clone();
+        let pasted = adapter.decode(&after).unwrap();
+        assert_eq!(pasted.nodes.len(), graph.nodes.len());
+        assert_eq!(pasted.connections.len(), graph.connections.len());
+        assert!(pasted.nodes.iter().all(|node| !selected.contains(&node.id)));
+        assert!(pasted.compile_runtime_graph().is_ok());
+        f.execute(ProjectCommand::Undo).await;
+        assert_eq!(f.session.state().working_copies[&f.asset].bytes, empty);
+        f.execute(ProjectCommand::Redo).await;
+        assert_eq!(f.session.state().working_copies[&f.asset].bytes, after);
+        f.execute(ProjectCommand::CommitWorkingCopy {
+            asset: f.asset,
+            message: "Save pasted graph".into(),
+        })
+        .await;
+        let source_path: VirtualPath = "project://Content/Blueprints/Main.blueprint"
+            .parse()
+            .unwrap();
+        assert_eq!(
+            f.session
+                .storage()
+                .read(&source_path, &OperationContext::default())
+                .unwrap(),
+            after
+        );
+        let storage = f.session.into_storage();
+        let mut reopened = ProjectResourceSession::open(
+            storage,
+            ProjectAccessMode::Writable,
+            SequenceIdGenerator::new(30000),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        reopened
+            .register_domain_adapter(Arc::new(BlueprintProjectAdapter::new()))
+            .unwrap();
+        assert_eq!(reopened.state().working_copies[&f.asset].bytes, after);
+        let reopened_graph = adapter
+            .decode(&reopened.state().working_copies[&f.asset].bytes)
+            .unwrap();
+        assert_eq!(adapter.encode(&reopened_graph).unwrap(), after);
+        assert!(!reopened.history_state().can_undo);
+    });
+}
+
+#[test]
+fn blueprint_fragment_failed_batch_preserves_project_revision_history_and_author_bytes() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let graph_ref = reference(f.asset, "blueprint.graph", "graph/main");
+        let source = editor::BlueprintEditor::default();
+        let payload = editor::copy_blueprint_fragment(
+            &source,
+            &source.nodes.iter().map(|node| node.id).collect::<Vec<_>>(),
+        )
+        .unwrap();
+        let paste = f.semantic_request(
+            graph_ref.clone(),
+            "blueprint.fragment_paste",
+            BTreeMap::from([
+                (name("blueprint.payload"), SemanticValue::Text(payload)),
+                (name("blueprint.offset_x"), SemanticValue::Number(0.)),
+                (name("blueprint.offset_y"), SemanticValue::Number(0.)),
+            ]),
+            0,
+        );
+        f.execute(paste).await;
+        let before = f.session.state().working_copies[&f.asset].bytes.clone();
+        let project_revision = f.session.revision();
+        let history_len = f.session.history_state().undo_len;
+        let graph = BlueprintProjectAdapter::new().decode(&before).unwrap();
+        let asset = f.asset;
+        let wrong_asset = f.ids.generate();
+        let delete = f.semantic_request(
+            graph_ref,
+            "blueprint.nodes_delete",
+            BTreeMap::from([(
+                name("blueprint.nodes"),
+                SemanticValue::List(vec![
+                    SemanticValue::Reference(Box::new(reference(
+                        asset,
+                        "blueprint.node",
+                        &format!("graph/main/node/{}", graph.nodes[0].id),
+                    ))),
+                    SemanticValue::Reference(Box::new(reference(
+                        wrong_asset,
+                        "blueprint.node",
+                        &format!("graph/main/node/{}", graph.nodes[1].id),
+                    ))),
+                ]),
+            )]),
+            1,
+        );
+        let request = f.project_request(delete);
+        let result = f.session.execute(&request).await;
+        assert_ne!(result.status, ProjectCommandStatus::Applied);
+        assert_eq!(f.session.revision(), project_revision);
+        assert_eq!(f.session.history_state().undo_len, history_len);
+        assert_eq!(f.session.state().working_copies[&asset].bytes, before);
+    });
+}
+
+#[test]
 fn dirty_blueprint_copy_remaps_nodes_and_ports_in_both_images_and_history() {
     pollster::block_on(async {
         let mut f = Fixture::new().await;
@@ -583,7 +762,22 @@ fn blueprint_discovery_exposes_only_dispatchable_actions_and_current_preview() {
         let mut f = Fixture::new().await;
         let query = ProjectDomainQuery::new(f.asset);
         let before = f.session.query_domain(&f.principal, &query).await.unwrap();
-        assert_eq!(before.schema.operations.len(), 6);
+        assert_eq!(before.schema.operations.len(), 10);
+        for operation in [
+            "blueprint.node_clone",
+            "blueprint.nodes_delete",
+            "blueprint.nodes_duplicate",
+            "blueprint.fragment_paste",
+        ] {
+            assert!(
+                before.schema.operations.iter().any(|candidate| candidate
+                    .action
+                    .operation
+                    .as_str()
+                    == operation),
+                "missing dispatchable operation {operation}"
+            );
+        }
         assert!(
             !before
                 .schema

@@ -29,12 +29,24 @@ pub enum BlueprintEditKind {
         node: NodeId,
         position: Vec2,
     },
+    #[allow(dead_code)]
     Clone {
         node: NodeId,
         position: Vec2,
     },
     Delete {
         node: NodeId,
+    },
+    DeleteMany {
+        nodes: Vec<NodeId>,
+    },
+    DuplicateMany {
+        nodes: Vec<NodeId>,
+        offset: Vec2,
+    },
+    Paste {
+        payload: String,
+        offset: Vec2,
     },
     Connect {
         from_node: NodeId,

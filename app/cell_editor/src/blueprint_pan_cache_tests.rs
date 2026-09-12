@@ -144,6 +144,30 @@ fn pan_cache_invalidates_selection_scale_snapshot_epoch_and_font_reset() {
 }
 
 #[test]
+fn pan_cache_preserves_all_selection_highlights_and_reuses_them_while_panning() {
+    let document = graph(1);
+    let mut font = FontAtlas::default();
+    let mut cache = PanCache::default();
+    let a = document.nodes[0].id;
+    let b = document.nodes[1].id;
+    let mut renderer = Renderer::new(&mut font, None);
+    assert!(cache.prepare_selection(&mut renderer, &document, 1, &[a], 1.));
+    let single = cache.mesh.clone();
+    assert!(cache.prepare_selection(&mut renderer, &document, 1, &[a, b], 1.));
+    assert_eq!(cache.rebuilds, 2);
+    assert_ne!(single.vertices, cache.mesh.vertices);
+    let mesh = cache.mesh.clone();
+    for step in 0..8 {
+        assert!(cache.prepare_selection(&mut renderer, &document, 1, &[a, b], 1.));
+        renderer
+            .draw_mesh_translated_clipped(cache.mesh(), viewport(), Vec2::new(step as f32 * 6., 0.))
+            .unwrap();
+    }
+    assert_eq!((cache.rebuilds, cache.hits), (2, 8));
+    assert!(Arc::ptr_eq(&mesh, cache.mesh()));
+}
+
+#[test]
 fn zero_pan_clips_every_primitive_and_offscreen_nodes_enter_without_rebuild() {
     let mut document = BlueprintEditor::new();
     let node = document.add_node(NodeTemplate::Float, Vec2::new(700., 80.));

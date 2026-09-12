@@ -16,9 +16,9 @@
 pub mod clipboard;
 pub mod semantics;
 pub use clipboard::{
-    ClipboardCompletion, ClipboardEdit, ClipboardFailure, ClipboardIntent, ClipboardOperation,
-    ClipboardRejection, ClipboardReport, ClipboardRequest, ClipboardRequestId, ClipboardSessionId,
-    ClipboardSnapshot, ClipboardStatus, ClipboardTarget,
+    ClipboardClient, ClipboardClientResult, ClipboardCompletion, ClipboardEdit, ClipboardFailure,
+    ClipboardIntent, ClipboardOperation, ClipboardRejection, ClipboardReport, ClipboardRequest,
+    ClipboardRequestId, ClipboardSessionId, ClipboardSnapshot, ClipboardStatus, ClipboardTarget,
 };
 pub use semantics::{
     SemanticsAction, SemanticsActionKind, SemanticsActionRequest, virtual_semantics_id,

@@ -41,6 +41,10 @@ pub enum UiActionValue {
         index: usize,
         key: Option<UiSelectionKey>,
     },
+    SelectionSet {
+        keys: Vec<UiSelectionKey>,
+        primary: Option<UiSelectionKey>,
+    },
     Item {
         index: usize,
         id: Uuid,

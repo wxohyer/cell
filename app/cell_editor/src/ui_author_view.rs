@@ -87,6 +87,8 @@ pub enum UiAuthorMode {
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct UiAuthorInputActions {
+    /// The application routes author commands once using the actual focused surface.
+    pub author_shortcuts_managed: bool,
     pub confirm: bool,
     pub cancel: bool,
     pub delete: bool,
@@ -250,6 +252,75 @@ impl UiAuthorViews {
 
     pub fn canvas_toolbar_widget(&self) -> eui::WidgetRef {
         Box::new(AuthorView::new(Kind::Toolbar, self.state.clone()))
+    }
+
+    pub fn is_design_mode(&self) -> bool {
+        self.state.borrow().mode == UiAuthorMode::Design
+    }
+
+    pub fn canvas_widget_id(&self, scene: &eui::UiScene) -> Option<WidgetId> {
+        self.state.borrow().view_ids.iter().copied().find(|id| {
+            scene
+                .with_widget(*id, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<AuthorView>()
+                        .is_some_and(|view| matches!(view.kind, Kind::Canvas))
+                })
+                .unwrap_or(false)
+        })
+    }
+
+    /// Active transient author interactions take precedence over idle selection commands.
+    pub fn has_active_edit(&self, scene: &eui::UiScene) -> bool {
+        self.state.borrow().view_ids.iter().any(|id| {
+            scene
+                .with_widget(*id, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<AuthorView>()
+                        .is_some_and(|view| view.field.is_some() || view.drag.is_some())
+                })
+                .unwrap_or(false)
+        })
+    }
+
+    pub fn begin_rename(&self, scene: &mut eui::UiScene) -> bool {
+        let ids = {
+            let state = self.state.borrow();
+            if state.mode != UiAuthorMode::Design
+                || state.read_only
+                || state.busy
+                || state.selected_nodes.len() != 1
+            {
+                return false;
+            }
+            state.view_ids.clone()
+        };
+        for id in ids {
+            let focus = scene
+                .with_widget_mut_preserving_structure(id, |widget| {
+                    let view = widget.as_any_mut().downcast_mut::<AuthorView>()?;
+                    if !matches!(view.kind, Kind::Inspector) {
+                        return None;
+                    }
+                    let shared = view.state.clone();
+                    let mut state = shared.borrow_mut();
+                    let row = inspector_fields(&state)
+                        .iter()
+                        .position(|(name, _)| name == "名称")?;
+                    view.reveal_row(row);
+                    view.activate_field(&mut state, row);
+                    view.local_dirty = true;
+                    view.field.as_ref().map(|_| view.field_input.id())
+                })
+                .flatten();
+            if let Some(focus) = focus {
+                scene.request_focus(focus);
+                return true;
+            }
+        }
+        false
     }
 
     pub fn set_input_actions(&self, actions: UiAuthorInputActions) {
@@ -3075,6 +3146,7 @@ impl AuthorView {
                 }
             }
             if key_action(&s, event, UiAuthorKeyAction::Delete)
+                && !s.input_actions.author_shortcuts_managed
                 && self.field.is_none()
                 && !s.read_only
                 && !s.busy
@@ -3412,6 +3484,69 @@ impl AuthorView {
 mod tests {
     use super::*;
     use eui::{UiInput, UiKey};
+    #[test]
+    fn ui_basics_managed_delete_never_double_dispatches_canvas_action() {
+        let (views, mut scene, node) = canvas_fixture();
+        views.set_selection(Some(node));
+        scene.update(Vec2::new(600., 400.), Default::default());
+        let canvas = views.canvas_widget_id(&scene).unwrap();
+        scene.request_focus(canvas);
+        scene.update(Vec2::new(600., 400.), Default::default());
+        views.set_input_actions(UiAuthorInputActions {
+            author_shortcuts_managed: true,
+            delete: true,
+            ..Default::default()
+        });
+        for key in [UiKey::Delete, UiKey::Backspace] {
+            scene.update_with_event(
+                Vec2::new(600., 400.),
+                Default::default(),
+                UiEventKind::Key(eui::UiKeyEvent {
+                    key,
+                    repeat_count: 1,
+                    modifiers: Default::default(),
+                }),
+            );
+        }
+        assert!(views.drain_actions().is_empty());
+        views.set_input_actions(UiAuthorInputActions {
+            delete: true,
+            ..Default::default()
+        });
+        scene.update_with_event(
+            Vec2::new(600., 400.),
+            Default::default(),
+            UiEventKind::Key(eui::UiKeyEvent {
+                key: UiKey::Delete,
+                repeat_count: 1,
+                modifiers: Default::default(),
+            }),
+        );
+        assert!(
+            matches!(views.drain_actions().as_slice(), [UiAuthorAction::DeleteMany { nodes, .. }] if nodes == &[node])
+        );
+    }
+
+    #[test]
+    fn ui_basics_rename_api_uses_real_field_and_respects_preview_readonly() {
+        let (views, mut scene, _) = inspector_fixture();
+        assert!(views.is_design_mode());
+        assert!(!views.has_active_edit(&scene));
+        assert!(views.begin_rename(&mut scene));
+        assert!(views.has_active_edit(&scene));
+        scene.update(Vec2::new(360., 600.), Default::default());
+        let view = scene.root().as_any().downcast_ref::<AuthorView>().unwrap();
+        assert_eq!(view.field.as_deref(), Some("名称"));
+        assert_eq!(scene.focused_widget(), Some(view.field_input.id()));
+        views.set_read_only(true);
+        assert!(!views.begin_rename(&mut scene));
+        views.set_read_only(false);
+        views.state.borrow_mut().mode = UiAuthorMode::Preview;
+        assert!(!views.is_design_mode());
+        assert!(!views.begin_rename(&mut scene));
+        assert!(views.drain_actions().is_empty());
+    }
+
     #[test]
     fn author_hierarchy_semantics_selects_stable_identity_and_rejects_removed_rows() {
         let (views, _, node) = canvas_fixture();

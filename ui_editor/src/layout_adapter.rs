@@ -1,9 +1,13 @@
 //! Schema-3 project integration. The legacy public codec remains schema-2 only.
 use super::*;
 use crate::layout_document::{
-    LayoutBudget, LayoutDocument, ReparentLayout, StoredSlot, UiLayoutNode,
+    LayoutBudget, LayoutDocument, LayoutFragment, ReparentLayout, StoredSlot, UiLayoutNode,
 };
 use eui::WidgetFactoryRegistry;
+
+#[cfg(test)]
+#[path = "layout_fragment_action_tests.rs"]
+mod fragment_action_tests;
 
 pub(super) fn is_layout(bytes: &[u8]) -> Result<bool, ProjectCommandError> {
     if bytes.len() > LayoutBudget::default().max_bytes {
@@ -146,8 +150,12 @@ pub(super) fn snapshot(
             .operations
             .into_iter()
             .filter(|op| match op.action.operation.as_str() {
-                "ui.widget_delete" | "ui.widget_clone" | "ui.widget_reorder"
-                | "ui.widget_reparent" | "ui.layout_set" => node.id != document.root,
+                "ui.widget_delete"
+                | "ui.widget_clone"
+                | "ui.widget_duplicate"
+                | "ui.widget_reorder"
+                | "ui.widget_reparent"
+                | "ui.layout_set" => node.id != document.root,
                 "ui.widget_create" | "ui.widget_paste" => {
                     document.default_slot(node.id, &registry).is_ok()
                 }
@@ -378,22 +386,54 @@ pub(super) fn apply(
                 .map_err(adapter_error)?;
         }
         "ui.widget_paste" => {
-            let source = reference_widget(argument_reference(request, "ui.source")?)?;
-            if source == document.root || !document.nodes.contains_key(&source) {
-                return Err(invalid(
-                    "clipboard source must be a current non-root widget",
-                ));
+            if let Some(payload) = request.arguments.get(&name("ui.fragment")) {
+                if request.arguments.contains_key(&name("ui.source")) {
+                    return Err(invalid("ui.fragment and ui.source are mutually exclusive"));
+                }
+                let SemanticValue::Text(payload) = payload else {
+                    return Err(invalid("ui.fragment requires versioned fragment JSON text"));
+                };
+                let fragment =
+                    LayoutFragment::decode(payload, &registry, budget).map_err(adapter_error)?;
+                document
+                    .paste_fragment(&fragment, target, &registry, budget)
+                    .map_err(adapter_error)?;
+            } else {
+                let source = reference_widget(argument_reference(request, "ui.source")?)?;
+                if source == document.root || !document.nodes.contains_key(&source) {
+                    return Err(invalid(
+                        "clipboard source must be a current non-root widget",
+                    ));
+                }
+                let index = document.nodes[&target].children.len();
+                document
+                    .clone_subtree(
+                        source,
+                        target,
+                        index,
+                        ReparentLayout::Reset,
+                        &registry,
+                        budget,
+                    )
+                    .map_err(adapter_error)?;
             }
-            let index = document.nodes[&target].children.len();
+        }
+        "ui.widget_duplicate" => {
+            let nodes = match request.arguments.get(&name("ui.nodes")) {
+                None => vec![target],
+                Some(SemanticValue::List(values)) => values
+                    .iter()
+                    .map(|value| {
+                        let SemanticValue::Reference(reference) = value else {
+                            return Err(invalid("ui.nodes requires widget references"));
+                        };
+                        reference_widget(reference)
+                    })
+                    .collect::<Result<Vec<_>, ProjectCommandError>>()?,
+                _ => return Err(invalid("ui.nodes must be a list")),
+            };
             document
-                .clone_subtree(
-                    source,
-                    target,
-                    index,
-                    ReparentLayout::Reset,
-                    &registry,
-                    budget,
-                )
+                .duplicate_subtrees(&nodes, &registry, budget)
                 .map_err(adapter_error)?;
         }
         "ui.widget_reorder" => document

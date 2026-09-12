@@ -1,3 +1,5 @@
+#[path = "ui/basic_edit.rs"]
+mod basic_edit;
 #[path = "ui/blueprint.rs"]
 mod blueprint;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -90,13 +92,6 @@ struct EditorInputState {
     duplicate: bool,
 }
 
-#[derive(Clone, Copy)]
-struct UiHierarchyClipboard {
-    project: db::ProjectId,
-    asset: db::AssetId,
-    source: ui_editor::UiNodeId,
-}
-
 pub struct CellEditor {
     declarative: DeclarativeUi,
     author_views: crate::ui_author_view::UiAuthorViews,
@@ -127,8 +122,8 @@ pub struct CellEditor {
     scene_demo_request: Option<cell_project::ProjectCreateRequest>,
     inspector_owner: InspectorOwner,
     commands: CellEditorCommandRegistry,
+    basic_edits: basic_edit::BasicEditState,
     input_state: EditorInputState,
-    ui_hierarchy_clipboard: Option<UiHierarchyClipboard>,
     disconnect_cursor_visible: bool,
     #[cfg(not(target_arch = "wasm32"))]
     project_picker: Box<dyn ProjectPicker>,
@@ -292,8 +287,8 @@ impl CellEditor {
             scene_demo_request: crate::scene_demo::startup_request(),
             inspector_owner: InspectorOwner::Editor,
             commands: CellEditorCommandRegistry::new(),
+            basic_edits: basic_edit::BasicEditState::default(),
             input_state: EditorInputState::default(),
-            ui_hierarchy_clipboard: None,
             disconnect_cursor_visible: false,
             #[cfg(not(target_arch = "wasm32"))]
             project_picker,
@@ -1579,6 +1574,9 @@ impl CellEditor {
         let Some(command) = self.commands.resolve(id) else {
             return false;
         };
+        if basic_edit::is_basic(command) && self.queue_basic_menu(command) {
+            return true;
+        }
         #[allow(unused_mut)]
         let mut context = self.command_context();
         if !self.command_enabled(command, &context) {
@@ -1643,6 +1641,9 @@ impl CellEditor {
         command: CellEditorCommand,
         context: &CellEditorCommandContext,
     ) -> bool {
+        if basic_edit::is_basic(command) && self.basic_command_enabled(command) {
+            return true;
+        }
         self.commands
             .is_enabled(command, context, &self.project_controller)
             && !(self.text_editor_focused()
@@ -2043,6 +2044,7 @@ impl EuiApplication for CellEditor {
         };
         self.author_views
             .set_input_actions(crate::ui_author_view::UiAuthorInputActions {
+                author_shortcuts_managed: true,
                 confirm: input.just_triggered("editor.confirm"),
                 cancel: input.just_triggered("editor.cancel"),
                 delete: input.just_triggered("editor.delete"),
@@ -2053,6 +2055,7 @@ impl EuiApplication for CellEditor {
             });
         self.blueprint_views
             .set_input_actions(crate::blueprint_surface::BlueprintInputActions {
+                author_shortcuts_managed: true,
                 disconnect: input.active("blueprint.disconnect"),
                 confirm: input.just_triggered("editor.confirm"),
                 cancel: input.just_triggered("editor.cancel"),
@@ -2066,6 +2069,7 @@ impl EuiApplication for CellEditor {
             .set_cancel_requested(input.just_triggered("editor.cancel"));
         self.process_ui_navigation(input);
         self.process_blueprint_navigation(input);
+        self.queue_basic_input(input);
         let Some(command) = self.commands.triggered_command(input) else {
             return;
         };
@@ -2093,6 +2097,7 @@ impl EuiApplication for CellEditor {
 
     fn needs_continuous_redraw(&self) -> bool {
         self.blueprint_run.is_running()
+            || self.basic_edits.needs_frame()
             || self.author_views.pan_inertia_active()
             || self.blueprint_views.pan_inertia_active()
             || self.editor_documents.scene_camera_inertia_active()
@@ -2137,15 +2142,20 @@ impl EuiApplication for CellEditor {
         eui::ClipboardTarget,
         eui::ClipboardSnapshot,
     )> {
-        self.author_views.clipboard_context().or_else(|| {
-            let scene = self.declarative.runtime().scene();
-            scene
-                .clipboard_offer()
-                .map(|(target, snapshot)| (scene.clipboard_session(), target, snapshot))
-        })
+        self.author_views
+            .clipboard_context()
+            .or_else(|| {
+                let scene = self.declarative.runtime().scene();
+                scene
+                    .clipboard_offer()
+                    .map(|(target, snapshot)| (scene.clipboard_session(), target, snapshot))
+            })
+            .or_else(|| self.basic_clipboard_context())
     }
     fn complete_clipboard(&mut self, completion: eui::ClipboardCompletion) {
-        if completion.session == self.declarative.runtime().scene().clipboard_session() {
+        if self.basic_edits.accepts(&completion) {
+            self.basic_edits.complete(completion);
+        } else if completion.session == self.declarative.runtime().scene().clipboard_session() {
             self.declarative
                 .runtime_mut()
                 .scene_mut()
@@ -2224,6 +2234,7 @@ impl EuiApplication for CellEditor {
         }
         let focused = self.declarative.runtime().scene().focused_widget();
         if self.delete_requested(input)
+            && self.author_target().is_none()
             && focused
                 .is_some_and(|id| id == self.scene_ui.hierarchy || id == self.scene_ui.viewport)
         {
@@ -2311,6 +2322,7 @@ impl EuiApplication for CellEditor {
         self.editor_documents
             .update_scene_hover(&self.declarative, hover);
         self.author_views.merge_platform_frame(&mut frame);
+        self.basic_edits.merge_frame(&mut frame);
         self.author_views
             .invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
         frame
@@ -2353,6 +2365,14 @@ impl EuiApplication for CellEditor {
         for node in self.blueprint_views.take_actions() {
             self.inspector_owner = InspectorOwner::Editor;
             let outcome = self.project_controller.blueprint_select_node(node);
+            self.apply_project_outcome(outcome);
+            changed = true;
+        }
+        for (nodes, primary) in self.blueprint_views.take_selection_actions() {
+            self.inspector_owner = InspectorOwner::Editor;
+            let outcome = self
+                .project_controller
+                .blueprint_select_nodes(nodes, primary);
             self.apply_project_outcome(outcome);
             changed = true;
         }
@@ -2483,13 +2503,43 @@ impl EuiApplication for CellEditor {
                 continue;
             }
             if let Some(result) = self.editor_documents.pick_action(&self.declarative, action) {
+                let selection = self.editor_documents.active_scene_ids().and_then(|ids| {
+                    eui_components::ImageViewportAction::from_ui(action, ids.viewport)
+                });
                 match result {
                     Ok(Some(entity)) => {
                         self.inspector_owner = InspectorOwner::Editor;
-                        let outcome = self.project_controller.select_scene_entity(entity);
+                        let mut entities = self.project_controller.scene_selected_entities();
+                        match selection {
+                            Some(eui_components::ImageViewportAction::ActivateToggle(_)) => {
+                                if let Some(index) = entities.iter().position(|id| *id == entity) {
+                                    entities.remove(index);
+                                } else {
+                                    entities.push(entity);
+                                }
+                            }
+                            Some(eui_components::ImageViewportAction::ActivateAdd(_)) => {
+                                if !entities.contains(&entity) {
+                                    entities.push(entity);
+                                }
+                            }
+                            _ => entities = vec![entity],
+                        }
+                        self.editor_documents.cancel_scene_gestures();
+                        let primary = entities
+                            .contains(&entity)
+                            .then_some(entity)
+                            .or_else(|| entities.last().copied());
+                        let outcome = self
+                            .project_controller
+                            .select_scene_entities(entities, primary);
                         self.apply_project_outcome(outcome);
                     }
-                    Ok(None) => {}
+                    Ok(None) => {
+                        self.editor_documents.cancel_scene_gestures();
+                        let outcome = self.project_controller.clear_scene_selection();
+                        self.apply_project_outcome(outcome);
+                    }
                     Err(error) => self.apply_project_outcome(crate::scene_ui::status(error)),
                 }
                 changed = true;
@@ -2628,6 +2678,7 @@ impl EuiApplication for CellEditor {
             self.apply_project_outcome(result);
             changed = true;
         }
+        changed |= self.process_basic_edits();
         changed |= self.editor_documents.reflow(&mut self.declarative);
         self.refresh_scene_drop_target();
         let mesh_changed = changed || frame.mesh_changed;
@@ -2638,6 +2689,7 @@ impl EuiApplication for CellEditor {
             frame.mesh
         };
         self.sync_blueprint_palette();
+        self.sync_basic_clipboard_offer();
         FrameOutput::new(mesh, mesh_changed)
     }
 
@@ -3315,7 +3367,7 @@ mod tests {
             vec!["文件", "编辑", "视图", "帮助"]
         );
         assert_eq!(groups[0].items.len(), 6);
-        assert_eq!(groups[1].items.len(), 5);
+        assert_eq!(groups[1].items.len(), 9);
         assert_eq!(groups[2].items.len(), 3);
         assert_eq!(groups[3].items.len(), 2);
         let save = groups[0]

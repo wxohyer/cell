@@ -12,7 +12,7 @@ use std::{
 pub(crate) struct PanCache {
     document: Option<Arc<BlueprintEditor>>,
     epoch: u64,
-    selected: Option<NodeId>,
+    selected: Vec<NodeId>,
     scale: f32,
     icons: Option<eui::IconPaintStamp>,
     mesh: Arc<UiMesh>,
@@ -27,7 +27,7 @@ impl Default for PanCache {
         Self {
             document: None,
             epoch: 0,
-            selected: None,
+            selected: Vec::new(),
             scale: 0.,
             icons: None,
             mesh: Arc::default(),
@@ -60,14 +60,26 @@ impl PanCache {
         &self.mesh
     }
 
-    /// Build once at the current zoom; either CPU replay or a retained GPU layer
-    /// consumes the same immutable geometry and atlas provenance.
+    #[cfg(test)]
     pub fn prepare(
         &mut self,
         r: &mut Renderer,
         document: &Arc<BlueprintEditor>,
         epoch: u64,
         selected: Option<NodeId>,
+        scale: f32,
+    ) -> bool {
+        self.prepare_selection(r, document, epoch, selected.as_slice(), scale)
+    }
+
+    /// Build once at the current zoom; CPU replay and the retained GPU layer
+    /// consume the same immutable geometry, complete selection, and atlas provenance.
+    pub fn prepare_selection(
+        &mut self,
+        r: &mut Renderer,
+        document: &Arc<BlueprintEditor>,
+        epoch: u64,
+        selected: &[NodeId],
         scale: f32,
     ) -> bool {
         // Larger documents retain their existing visible-only path instead of allocating an unbounded cache.
@@ -128,7 +140,7 @@ impl PanCache {
                         &connected,
                         all,
                         node,
-                        selected == Some(node.id),
+                        selected.contains(&node.id),
                         node.position,
                         Vec2::ZERO,
                         scale,
@@ -140,7 +152,7 @@ impl PanCache {
                 + mesh.glyphs.len() * std::mem::size_of::<cell_graphics::GlyphQuad>();
             self.document = Some(document.clone());
             self.epoch = epoch;
-            self.selected = selected;
+            self.selected = selected.to_vec();
             self.scale = scale;
             self.icons = r.icon_paint_stamp();
             self.rejected = bytes > self.byte_budget;

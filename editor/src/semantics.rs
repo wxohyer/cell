@@ -366,7 +366,12 @@ impl<'a> BlueprintSemanticAdapter<'a> {
                 ),
             ]),
             relations: Vec::new(),
-            affordances: vec![create_node_action()],
+            affordances: vec![
+                create_node_action(),
+                delete_nodes_action(),
+                duplicate_nodes_action(),
+                paste_fragment_action(),
+            ],
             origin: Some(SemanticOrigin {
                 source_kind: semantic_name("editor.blueprint_graph"),
                 document: Some(self.document),
@@ -387,6 +392,8 @@ impl<'a> BlueprintSemanticAdapter<'a> {
             property("blueprint.title", node.title.clone(), true),
             property("blueprint.position_x", f64::from(node.position.x), true),
             property("blueprint.position_y", f64::from(node.position.y), true),
+            property("blueprint.width", f64::from(node.size.x), false),
+            property("blueprint.height", f64::from(node.size.y), false),
             property("blueprint.enabled", node.enabled, true),
             property(
                 "blueprint.intent",
@@ -801,6 +808,60 @@ fn delete_node_action() -> SemanticActionDescriptor {
     )
 }
 
+fn delete_nodes_action() -> SemanticActionDescriptor {
+    action(
+        "blueprint.nodes_delete",
+        "删除选中节点",
+        ActionRisk::Reversible,
+        true,
+        vec![nodes_parameter()],
+    )
+}
+
+fn duplicate_nodes_action() -> SemanticActionDescriptor {
+    action(
+        "blueprint.nodes_duplicate",
+        "生成选中节点副本",
+        ActionRisk::Reversible,
+        true,
+        vec![
+            nodes_parameter(),
+            fragment_offset_parameter("blueprint.offset_x", "X 偏移"),
+            fragment_offset_parameter("blueprint.offset_y", "Y 偏移"),
+        ],
+    )
+}
+
+fn paste_fragment_action() -> SemanticActionDescriptor {
+    action(
+        "blueprint.fragment_paste",
+        "粘贴蓝图片段",
+        ActionRisk::Reversible,
+        true,
+        vec![
+            parameter("blueprint.payload", "蓝图片段", SemanticValueKind::Text),
+            fragment_offset_parameter("blueprint.offset_x", "X 偏移"),
+            fragment_offset_parameter("blueprint.offset_y", "Y 偏移"),
+        ],
+    )
+}
+
+fn fragment_offset_parameter(name: &str, label: &str) -> SemanticParameter {
+    let mut value = parameter(name, label, SemanticValueKind::Number);
+    value.schema.minimum = Some(-1e7);
+    value.schema.maximum = Some(1e7);
+    value
+}
+
+fn nodes_parameter() -> SemanticParameter {
+    let mut value = parameter("blueprint.nodes", "节点", SemanticValueKind::List);
+    value.schema.item = Some(Box::new(SemanticValueSchema::of_kind(
+        SemanticValueKind::Reference,
+    )));
+    value.description = Some("1..=4096 current node references in this document".into());
+    value
+}
+
 fn disconnect_port_action() -> SemanticActionDescriptor {
     action(
         "blueprint.pin_disconnect",
@@ -1077,7 +1138,7 @@ impl IntoSemanticValue for &str {
 }
 
 pub(crate) fn project_operation_schema() -> cell_project::ProjectDomainSchema {
-    let operations = [(create_node_action(), "blueprint.graph"), (move_node_action(), "blueprint.node"), (clone_node_action(), "blueprint.node"),
+    let operations = [(create_node_action(), "blueprint.graph"), (delete_nodes_action(), "blueprint.graph"), (duplicate_nodes_action(), "blueprint.graph"), (paste_fragment_action(), "blueprint.graph"), (move_node_action(), "blueprint.node"), (clone_node_action(), "blueprint.node"),
         (set_property_action(), "blueprint.node"), (delete_node_action(), "blueprint.node"), (connect_port_action(), "blueprint.pin"), (disconnect_port_action(), "blueprint.pin")]
         .into_iter().map(|(mut action, kind)| {
             for parameter in &mut action.parameters {

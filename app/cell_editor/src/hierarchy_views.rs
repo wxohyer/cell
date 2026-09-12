@@ -867,6 +867,7 @@ impl Widget for Hierarchy {
     }
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.visit_children_mut(&mut |child| child.mark_clean());
     }
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -1098,6 +1099,45 @@ mod tests {
             views.handle_action(&action, scene);
         }
     }
+    #[test]
+    fn rendered_hierarchies_do_not_relayout_on_unrelated_pointer_motion() {
+        fn assert_clean(widget: &dyn Widget) {
+            assert_eq!(
+                widget.invalidation(),
+                eui::WidgetInvalidation::Clean,
+                "{} retained invalidation after rendering",
+                widget.type_name()
+            );
+            widget.visit_children(&mut assert_clean);
+        }
+        for kind in [
+            HierarchyKind::Scene,
+            HierarchyKind::Ui,
+            HierarchyKind::Blueprint,
+        ] {
+            let (_, mut scene, _) = fixture(kind);
+            assert_clean(scene.root());
+            for step in 0..12 {
+                let frame = scene.update(
+                    Vec2::new(240., 280.),
+                    eui::UiInput {
+                        pointer: Some(eui::PointerState {
+                            position: Vec2::new(260. + step as f32, 300.),
+                            pressed: false,
+                            released: false,
+                        }),
+                        ..Default::default()
+                    },
+                );
+                assert_eq!(
+                    frame.timings.layout_passes, 0,
+                    "{kind:?} must not relayout while another canvas moves"
+                );
+                assert_clean(scene.root());
+            }
+        }
+    }
+
     #[test]
     fn secondary_click_opens_context_menu_and_routes_command_to_target_key() {
         let (views, mut scene, _context) = fixture(HierarchyKind::Ui);

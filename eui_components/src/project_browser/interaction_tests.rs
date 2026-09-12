@@ -275,6 +275,10 @@ fn inline_editor_follows_scroll_and_cancels_when_the_name_leaves_the_viewport() 
         let offset = b.asset_scroll.scroll_offset();
         b.asset_scroll
             .set_scroll_offset(offset + Vec2::new(0.0, 8.0));
+        assert!(
+            b.invalidation().needs_layout(),
+            "inline rename must explicitly follow a paint-only scroll"
+        );
     });
     h.tick();
     h.browser(|b| {

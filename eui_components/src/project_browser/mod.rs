@@ -518,7 +518,14 @@ impl Widget for ProjectBrowser {
     }
 
     fn invalidation(&self) -> WidgetInvalidation {
-        if self.layout_dirty {
+        // ScrollView moves its content without layout. The sibling inline
+        // editor must explicitly follow that transform (or cancel offscreen),
+        // including scrolling performed through the public widget mutation API.
+        let rename_moved = self.rename_target.is_some()
+            && self.bounds.width() > 0.0
+            && self.inline_rename_geometry().map(|(rect, _)| rect)
+                != Some(self.rename_input.bounds());
+        if self.layout_dirty || rename_moved {
             WidgetInvalidation::Layout
         } else if self.dirty {
             WidgetInvalidation::Paint
@@ -534,6 +541,7 @@ impl Widget for ProjectBrowser {
     fn mark_clean(&mut self) {
         self.dirty = false;
         self.layout_dirty = false;
+        self.visit_children_mut(&mut |child| child.mark_clean());
     }
 
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {

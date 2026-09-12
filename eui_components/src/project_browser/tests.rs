@@ -1207,3 +1207,40 @@ fn breadcrumb_rejects_stale_path_keys_and_ignores_action_index() {
     assert!(browser.actions_from_ui(&foreign).is_empty());
     assert_eq!(browser.snapshot(), before);
 }
+
+#[test]
+fn rendered_browser_does_not_relayout_on_unrelated_pointer_motion() {
+    fn assert_clean(widget: &dyn Widget) {
+        assert_eq!(
+            widget.invalidation(),
+            WidgetInvalidation::Clean,
+            "{} retained invalidation after rendering",
+            widget.type_name()
+        );
+        widget.visit_children(&mut assert_clean);
+    }
+    let mut browser = ProjectBrowser::new();
+    browser.set_model(model_with_three_assets()).unwrap();
+    let mut scene = UiScene::new(browser);
+    let size = Vec2::new(900., 360.);
+    scene.update(size, UiInput::default());
+    assert_clean(scene.root());
+    for step in 0..12 {
+        let frame = scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: size + Vec2::new(20. + step as f32, 20.),
+                    pressed: false,
+                    released: false,
+                }),
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            frame.timings.layout_passes, 0,
+            "browser must not relayout while another canvas moves"
+        );
+        assert_clean(scene.root());
+    }
+}

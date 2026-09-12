@@ -20,6 +20,15 @@ mod sampling;
 pub use sampling::StaleMeshError;
 pub(crate) use sampling::{mesh_sampling_current, rebase_mesh, validate_mesh};
 
+/// A retained mesh cannot be composed with the requested resources or transform.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum TranslatedMeshError {
+    #[error(transparent)]
+    Atlas(#[from] StaleMeshError),
+    #[error("retained mesh translation requires finite geometry and an ordered finite viewport")]
+    InvalidTransform,
+}
+
 const ROUNDED_RECT_SEGMENTS_PER_CORNER: usize = 12;
 const COVERAGE_AA_FEATHER_PHYSICAL_PIXELS: f32 = 1.0;
 const SDF_FILL_MODE: f32 = 6.0;
@@ -212,6 +221,19 @@ impl<'a> Renderer<'a> {
         )
     }
 
+    /// Captures a reusable layer without the caller's viewport clip. The layer
+    /// shares font, image and prepared-icon resources, but has its own builder
+    /// and clip stack: no captured geometry or clip change reaches this pass.
+    /// The caller must still bound its own content traversal and cache memory.
+    pub fn capture_unclipped(&mut self, paint: impl FnOnce(&mut Renderer<'_>)) -> UiMesh {
+        let mut capture = Renderer::new(&mut *self.font, self.images);
+        capture.icons = self.icons;
+        capture.portal_owners.clone_from(&self.portal_owners);
+        capture.forced_portal_root = self.forced_portal_root;
+        paint(&mut capture);
+        capture.into_mesh()
+    }
+
     /// Renders retained geometry in source coordinates, then translates it into
     /// `viewport`. The inverse-shifted source clip prevents offscreen culling
     /// from discarding content that becomes visible after scrolling.
@@ -316,6 +338,75 @@ impl<'a> Renderer<'a> {
         )?;
         sampling::into_build_coordinates(&mut mesh, font);
         self.builder.append_mesh(&mesh);
+        Ok(())
+    }
+
+    /// Composes a retained layer at `source + delta`, clipped to `viewport` and
+    /// the current ancestor clip. Source-local clips move with the layer. Even
+    /// zero translation applies the destination clip. Glyph/image sampling and
+    /// analytic shape dimensions remain unchanged by translation.
+    ///
+    /// Validation precedes append, so stale atlases or unrepresentable output
+    /// leave both the retained source and previously painted content intact.
+    pub fn draw_mesh_translated_clipped(
+        &mut self,
+        mesh: &UiMesh,
+        viewport: Rect,
+        delta: Vec2,
+    ) -> Result<(), TranslatedMeshError> {
+        if !finite_paint_point(delta)
+            || !finite_paint_point(viewport.min)
+            || !finite_paint_point(viewport.max)
+            || viewport.min.x > viewport.max.x
+            || viewport.min.y > viewport.max.y
+        {
+            return Err(TranslatedMeshError::InvalidTransform);
+        }
+        let font = self.font.texture_version();
+        let images = self.images.map(UiTextureAtlas::texture_version);
+        validate_mesh(mesh, font, images)?;
+        let destination = self
+            .current_clip()
+            .map(|ancestor| intersect_rect(ancestor, viewport))
+            .unwrap_or(viewport);
+        let translated_clip = |min: Vec2, max: Vec2| {
+            if min.x.is_nan()
+                || min.y.is_nan()
+                || max.x.is_nan()
+                || max.y.is_nan()
+                || min.x > max.x
+                || min.y > max.y
+            {
+                return Err(TranslatedMeshError::InvalidTransform);
+            }
+            Ok(intersect_rect(
+                Rect::from_min_max(min + delta, max + delta),
+                destination,
+            ))
+        };
+        let mut translated = mesh.clone();
+        for vertex in &mut translated.vertices {
+            vertex.pos += delta;
+            if !finite_paint_point(vertex.pos) {
+                return Err(TranslatedMeshError::InvalidTransform);
+            }
+            let clip = translated_clip(vertex.clip_min, vertex.clip_max)?;
+            vertex.clip_min = clip.min;
+            vertex.clip_max = clip.max;
+        }
+        for glyph in &mut translated.glyphs {
+            glyph.min += delta;
+            glyph.max += delta;
+            if !finite_paint_point(glyph.min) || !finite_paint_point(glyph.max) {
+                return Err(TranslatedMeshError::InvalidTransform);
+            }
+            let clip = translated_clip(glyph.clip_min, glyph.clip_max)?;
+            glyph.clip_min = clip.min;
+            glyph.clip_max = clip.max;
+        }
+        rebase_mesh(&mut translated, font, images)?;
+        sampling::into_build_coordinates(&mut translated, font);
+        self.builder.append_mesh(&translated);
         Ok(())
     }
 
@@ -1503,5 +1594,186 @@ mod tests {
         let mesh = renderer.into_mesh();
         assert_eq!(mesh.vertices.len(), captured.vertices.len());
         assert_eq!(mesh.indices.len(), captured.indices.len());
+    }
+
+    #[test]
+    fn retained_layer_capture_is_unclipped_and_does_not_leak_into_parent() {
+        let mut font = FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        let viewport = Rect::from_min_max(Vec2::ZERO, Vec2::splat(40.));
+        let outside = Rect::from_min_max(Vec2::splat(80.), Vec2::splat(100.));
+        renderer.push_clip(viewport);
+        renderer.draw_rect(viewport, Some(Color32::white()), None);
+        let layer = renderer.capture_unclipped(|capture| {
+            assert_eq!(capture.clip_rect(), None);
+            assert!(capture.is_rect_visible(outside));
+            capture.draw_rect(outside, Some(Color32::white()), None);
+            // Even an unbalanced local clip cannot alter the parent's stack.
+            capture.push_clip(outside);
+        });
+        assert_eq!(renderer.clip_rect(), Some(viewport));
+        let parent = renderer.into_mesh();
+        assert_eq!(parent.vertices.len(), 4);
+        assert_eq!(parent.indices.len(), 6);
+        assert_eq!(parent.draw_ranges.len(), 1);
+        assert_eq!(parent.vertices[0].pos, viewport.min);
+        assert_eq!(layer.vertices[0].pos, outside.min);
+        assert_eq!(layer.vertices[0].clip_min, Vec2::splat(f32::NEG_INFINITY));
+        assert_eq!(layer.vertices[0].clip_max, Vec2::splat(f32::INFINITY));
+    }
+
+    #[test]
+    fn retained_layer_translation_preserves_geometry_glyphs_and_source_clip() {
+        let mut font = FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        let source = Rect::from_min_max(Vec2::new(70., 10.), Vec2::new(120., 50.));
+        let local_clip = Rect::from_min_max(Vec2::new(72., 12.), Vec2::new(115., 45.));
+        let layer = renderer.capture_unclipped(|capture| {
+            capture.push_clip(local_clip);
+            capture.draw_rounded_rect(source, 5., Some(Color32::white()), None);
+            capture.draw_text(source.min, "Node 200", Color32::white(), 12., None);
+        });
+        assert!(!layer.glyphs.is_empty());
+        let viewport = Rect::from_min_max(Vec2::ZERO, Vec2::splat(100.));
+        let ancestor = Rect::from_min_max(Vec2::new(4., 4.), Vec2::splat(90.));
+        renderer.push_clip(ancestor);
+        let delta = Vec2::new(-60., 3.);
+        renderer
+            .draw_mesh_translated_clipped(&layer, viewport, delta)
+            .unwrap();
+        let painted = renderer.into_mesh();
+        let expected_clip = Rect::from_min_max(local_clip.min + delta, local_clip.max + delta);
+        assert_eq!(painted.indices, layer.indices);
+        assert_eq!(painted.draw_ranges, layer.draw_ranges);
+        for (original, moved) in layer.vertices.iter().zip(&painted.vertices) {
+            assert_eq!(moved.pos, original.pos + delta);
+            assert_eq!(moved.uv, original.uv);
+            assert_eq!(moved.data, original.data);
+            assert_eq!(moved.clip_min, expected_clip.min);
+            assert_eq!(moved.clip_max, expected_clip.max);
+        }
+        for (original, moved) in layer.glyphs.iter().zip(&painted.glyphs) {
+            assert_eq!(moved.min, original.min + delta);
+            assert_eq!(moved.max, original.max + delta);
+            assert_eq!(moved.uv_min, original.uv_min);
+            assert_eq!(moved.uv_max, original.uv_max);
+            assert_eq!(moved.clip_min, expected_clip.min);
+            assert_eq!(moved.clip_max, expected_clip.max);
+        }
+        assert_eq!(layer.vertices[0].clip_min, local_clip.min);
+    }
+
+    #[test]
+    fn retained_layer_zero_translation_still_clips_geometry_and_glyphs() {
+        let mut font = FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        let layer = renderer.capture_unclipped(|capture| {
+            capture.draw_rect(
+                Rect::from_min_max(Vec2::ZERO, Vec2::splat(200.)),
+                Some(Color32::white()),
+                None,
+            );
+            capture.draw_text(
+                Vec2::new(20., 20.),
+                "Blueprint",
+                Color32::white(),
+                12.,
+                None,
+            );
+        });
+        let viewport = Rect::from_min_max(Vec2::splat(10.), Vec2::splat(90.));
+        let ancestor = Rect::from_min_max(Vec2::splat(20.), Vec2::splat(100.));
+        renderer.push_clip(ancestor);
+        renderer
+            .draw_mesh_translated_clipped(&layer, viewport, Vec2::ZERO)
+            .unwrap();
+        let painted = renderer.into_mesh();
+        let clip = intersect_rect(viewport, ancestor);
+        assert!(!painted.glyphs.is_empty());
+        assert!(
+            painted
+                .vertices
+                .iter()
+                .all(|v| v.clip_min == clip.min && v.clip_max == clip.max)
+        );
+        assert!(
+            painted
+                .glyphs
+                .iter()
+                .all(|g| g.clip_min == clip.min && g.clip_max == clip.max)
+        );
+        assert_eq!(painted.vertices[0].pos, layer.vertices[0].pos);
+    }
+
+    #[test]
+    fn retained_layer_rejects_reset_atlas_and_invalid_transform_atomically() {
+        let mut font = FontAtlas::default();
+        let layer = Renderer::new(&mut font, None).capture_unclipped(|capture| {
+            capture.draw_text(Vec2::ZERO, "Node", Color32::white(), 12., None);
+        });
+        assert!(font.set_scale_factor(2.));
+        let mut renderer = Renderer::new(&mut font, None);
+        let viewport = Rect::from_min_max(Vec2::ZERO, Vec2::splat(100.));
+        renderer.draw_rect(viewport, Some(Color32::white()), None);
+        assert_eq!(
+            renderer.draw_mesh_translated_clipped(&layer, viewport, Vec2::ZERO),
+            Err(TranslatedMeshError::Atlas(StaleMeshError::FontAtlas))
+        );
+        let geometry = renderer.capture_unclipped(|capture| {
+            capture.draw_image_quad(
+                Rect::from_min_max(Vec2::splat(f32::MAX * 0.5), Vec2::splat(f32::MAX)),
+                Vec2::ZERO,
+                Vec2::splat(1.),
+                Color32::white(),
+            );
+        });
+        for delta in [Vec2::splat(f32::NAN), Vec2::splat(f32::MAX)] {
+            assert_eq!(
+                renderer.draw_mesh_translated_clipped(&geometry, viewport, delta),
+                Err(TranslatedMeshError::InvalidTransform)
+            );
+        }
+        let painted = renderer.into_mesh();
+        assert_eq!(painted.vertices.len(), 4);
+        assert_eq!(painted.indices.len(), 6);
+        assert_eq!(painted.draw_ranges.len(), 1);
+        assert!(painted.glyphs.is_empty());
+    }
+
+    #[test]
+    fn retained_layer_rebases_grown_image_atlas_and_rejects_foreign_atlas() {
+        let mut font = FontAtlas::default();
+        let mut images = UiTextureAtlas::new(8, 8);
+        let handle = images.insert_rgba8(2, 2, &[255; 16]);
+        let rect = Rect::from_min_max(Vec2::ZERO, Vec2::splat(20.));
+        let layer = Renderer::new(&mut font, Some(&images)).capture_unclipped(|capture| {
+            let info = capture.image_info(handle).unwrap();
+            capture.draw_image_quad(rect, info.uv_min, info.uv_max, Color32::white());
+        });
+        images.insert_rgba8(16, 16, &[255; 1024]);
+        assert_ne!(
+            layer.image_mapping,
+            Some(images.texture_version().mapping())
+        );
+        let expected = images.image_info(handle).unwrap();
+        let mut renderer = Renderer::new(&mut font, Some(&images));
+        renderer
+            .draw_mesh_translated_clipped(&layer, rect, Vec2::ZERO)
+            .unwrap();
+        let painted = renderer.into_mesh();
+        assert_eq!(painted.vertices[0].uv, expected.uv_min);
+        assert_eq!(
+            painted.image_mapping,
+            Some(images.texture_version().mapping())
+        );
+
+        let foreign = UiTextureAtlas::new(8, 8);
+        let mut renderer = Renderer::new(&mut font, Some(&foreign));
+        renderer.draw_rect(rect, Some(Color32::white()), None);
+        assert_eq!(
+            renderer.draw_mesh_translated_clipped(&layer, rect, Vec2::ZERO),
+            Err(TranslatedMeshError::Atlas(StaleMeshError::ImageAtlas))
+        );
+        assert_eq!(renderer.into_mesh().vertices.len(), 4);
     }
 }

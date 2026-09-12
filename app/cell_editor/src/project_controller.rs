@@ -2459,6 +2459,11 @@ impl ProjectController {
     }
 
     #[cfg(test)]
+    pub(crate) fn history_state_for_test(&self) -> cell_project::ProjectHistoryState {
+        self.session.as_ref().unwrap().history_state().unwrap()
+    }
+
+    #[cfg(test)]
     pub(crate) fn current_catalog_for_test(&self) -> Result<db::ResourceCatalog, String> {
         self.current_catalog()
     }

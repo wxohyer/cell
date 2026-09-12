@@ -1,0 +1,438 @@
+use super::*;
+use editor::NodeTemplate;
+use eui::FontAtlas;
+use math::Color32;
+
+fn graph(pairs: usize) -> Arc<BlueprintEditor> {
+    let mut document = BlueprintEditor::new();
+    for pair in 0..pairs {
+        let position = Vec2::new(
+            30. + (pair % 10) as f32 * 520.,
+            40. + (pair / 10) as f32 * 260.,
+        );
+        let source = document.add_node(NodeTemplate::Float, position);
+        let target = document.add_node(NodeTemplate::PrintString, position + Vec2::new(260., 0.));
+        document.connect(source, 0, target, 1).unwrap();
+    }
+    Arc::new(document)
+}
+
+fn viewport() -> Rect {
+    Rect::from_min_max(Vec2::splat(16.), Vec2::new(496., 304.))
+}
+
+fn paint(
+    cache: &mut PanCache,
+    font: &mut FontAtlas,
+    document: &Arc<BlueprintEditor>,
+    epoch: u64,
+    selected: Option<NodeId>,
+    origin: Vec2,
+    scale: f32,
+) -> UiMesh {
+    let mut r = Renderer::new(font, None);
+    assert!(cache.paint(&mut r, document, epoch, selected, viewport(), origin, scale));
+    r.into_mesh()
+}
+
+#[test]
+fn two_hundred_nodes_pan_reuses_mesh_without_text_layout_or_author_changes() {
+    let document = graph(100);
+    let initial_positions: Vec<_> = document.nodes.iter().map(|node| node.position).collect();
+    let mut font = FontAtlas::default();
+    let mut cache = PanCache::default();
+    paint(&mut cache, &mut font, &document, 9, None, Vec2::ZERO, 0.125);
+    let layout_before = font.text_layout_cache_stats();
+    let vertices = cache.mesh.vertices.clone();
+    for step in 1..=24 {
+        paint(
+            &mut cache,
+            &mut font,
+            &document,
+            9,
+            None,
+            Vec2::new(step as f32 * 8., -step as f32 * 4.),
+            0.125,
+        );
+    }
+    assert_eq!((cache.rebuilds, cache.hits), (1, 24));
+    assert_eq!(font.text_layout_cache_stats(), layout_before);
+    assert_eq!(
+        cache.mesh.vertices, vertices,
+        "source mesh must not accumulate pan deltas"
+    );
+    assert_eq!(
+        document
+            .nodes
+            .iter()
+            .map(|node| node.position)
+            .collect::<Vec<_>>(),
+        initial_positions
+    );
+    assert_eq!(document.connections.len(), 100);
+}
+
+#[test]
+fn pan_cache_invalidates_selection_scale_snapshot_epoch_and_font_reset() {
+    let document = graph(1);
+    let selected = Some(document.nodes[0].id);
+    let mut font = FontAtlas::default();
+    let mut cache = PanCache::default();
+    paint(&mut cache, &mut font, &document, 1, None, Vec2::ZERO, 1.);
+    paint(
+        &mut cache,
+        &mut font,
+        &document,
+        1,
+        selected,
+        Vec2::ZERO,
+        1.,
+    );
+    assert_eq!(cache.rebuilds, 2);
+    paint(
+        &mut cache,
+        &mut font,
+        &document,
+        1,
+        selected,
+        Vec2::ZERO,
+        0.5,
+    );
+    assert_eq!(cache.rebuilds, 3);
+    let replacement = Arc::new(document.as_ref().clone());
+    paint(
+        &mut cache,
+        &mut font,
+        &replacement,
+        1,
+        selected,
+        Vec2::ZERO,
+        0.5,
+    );
+    assert_eq!(cache.rebuilds, 4);
+    paint(
+        &mut cache,
+        &mut font,
+        &replacement,
+        2,
+        selected,
+        Vec2::ZERO,
+        0.5,
+    );
+    assert_eq!(cache.rebuilds, 5);
+    assert!(font.set_scale_factor(2.));
+    paint(
+        &mut cache,
+        &mut font,
+        &replacement,
+        2,
+        selected,
+        Vec2::ZERO,
+        0.5,
+    );
+    assert_eq!(cache.rebuilds, 6);
+    paint(
+        &mut cache,
+        &mut font,
+        &replacement,
+        2,
+        selected,
+        Vec2::new(6., 9.),
+        0.5,
+    );
+    assert_eq!((cache.rebuilds, cache.hits), (6, 1));
+}
+
+#[test]
+fn zero_pan_clips_every_primitive_and_offscreen_nodes_enter_without_rebuild() {
+    let mut document = BlueprintEditor::new();
+    let node = document.add_node(NodeTemplate::Float, Vec2::new(700., 80.));
+    let document = Arc::new(document);
+    let mut cache = PanCache::default();
+    let mut font = FontAtlas::default();
+    let first = paint(
+        &mut cache,
+        &mut font,
+        &document,
+        1,
+        Some(node),
+        Vec2::ZERO,
+        1.,
+    );
+    assert!(
+        !first.glyphs.is_empty(),
+        "offscreen glyph geometry must survive capture"
+    );
+    assert!(
+        first
+            .vertices
+            .iter()
+            .all(|v| v.clip_min == viewport().min && v.clip_max == viewport().max)
+    );
+    assert!(
+        first
+            .glyphs
+            .iter()
+            .all(|g| g.clip_min == viewport().min && g.clip_max == viewport().max)
+    );
+    let moved = paint(
+        &mut cache,
+        &mut font,
+        &document,
+        1,
+        Some(node),
+        Vec2::new(-600., 0.),
+        1.,
+    );
+    assert_eq!((cache.rebuilds, cache.hits), (1, 1));
+    assert!(
+        moved
+            .glyphs
+            .iter()
+            .any(|g| g.min.x > viewport().min.x && g.max.x < viewport().max.x)
+    );
+    for (a, b) in first.vertices.iter().zip(&moved.vertices) {
+        assert_eq!(b.pos, a.pos + Vec2::new(-600., 0.));
+    }
+}
+
+#[test]
+fn oversized_graph_fallback_does_not_append_partial_cache_geometry() {
+    let document = graph(513);
+    let mut font = FontAtlas::default();
+    let mut cache = PanCache::default();
+    let mut r = Renderer::new(&mut font, None);
+    r.draw_rect(viewport(), Some(Color32::white()), None);
+    assert!(!cache.paint(&mut r, &document, 1, None, viewport(), Vec2::ZERO, 1.));
+    assert_eq!(r.into_mesh().vertices.len(), 4);
+    assert_eq!(cache.rebuilds, 0);
+}
+
+#[test]
+fn rejected_byte_budget_is_not_rebuilt_on_each_pan() {
+    let document = graph(1);
+    let mut font = FontAtlas::default();
+    let mut cache = PanCache {
+        byte_budget: 512,
+        ..Default::default()
+    };
+    for origin in [Vec2::ZERO, Vec2::new(20., 40.)] {
+        let before = font.text_layout_cache_stats();
+        let was_rejected = cache.rejected;
+        let mut r = Renderer::new(&mut font, None);
+        r.draw_rect(viewport(), Some(Color32::white()), None);
+        assert!(!cache.paint(&mut r, &document, 1, None, viewport(), origin, 1.));
+        assert_eq!(r.into_mesh().vertices.len(), 4);
+        assert!(cache.rejected);
+        if was_rejected {
+            assert_eq!(font.text_layout_cache_stats(), before);
+        }
+    }
+    // A changed projection is reconsidered, and can use a cache again.
+    cache.byte_budget = 64 * 1024 * 1024;
+    paint(&mut cache, &mut font, &document, 2, None, Vec2::ZERO, 1.);
+    assert!(!cache.rejected);
+    assert_eq!(cache.rebuilds, 1);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+mod gpu {
+    use super::*;
+    use std::time::Duration;
+
+    const WIDTH: u32 = 512;
+    const HEIGHT: u32 = 320;
+    const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+
+    fn uncached(
+        font: &mut FontAtlas,
+        document: &BlueprintEditor,
+        origin: Vec2,
+        selected: Option<NodeId>,
+        scale: f32,
+    ) -> UiMesh {
+        let mut r = Renderer::new(font, None);
+        r.push_clip(viewport());
+        for edge in &document.connections {
+            let from = document.node(edge.from_node).unwrap();
+            let to = document.node(edge.to_node).unwrap();
+            let a = BlueprintPaint::pin_screen_position(
+                from,
+                from.position,
+                edge.from_pin,
+                origin,
+                scale,
+            )
+            .unwrap();
+            let b =
+                BlueprintPaint::pin_screen_position(to, to.position, edge.to_pin, origin, scale)
+                    .unwrap();
+            BlueprintPaint::draw_wire(&mut r, a, b, edge.data_type, 1.);
+        }
+        for node in &document.nodes {
+            BlueprintPaint::draw_node(
+                &mut r,
+                document,
+                viewport(),
+                node,
+                selected == Some(node.id),
+                node.position,
+                origin,
+                scale,
+            );
+        }
+        r.into_mesh()
+    }
+
+    async fn pixels(
+        ctx: &render::RenderContext<'_>,
+        font: &eui::SharedFontAtlas,
+        mesh: &UiMesh,
+    ) -> Vec<u8> {
+        let validation = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut gpu = render::UiMeshRenderer::new_with_format(ctx, FORMAT);
+        gpu.update_viewport(ctx, WIDTH, HEIGHT);
+        gpu.update_font_atlas(ctx, font);
+        gpu.upload_mesh(ctx, mesh);
+        let extent = wgpu::Extent3d {
+            width: WIDTH,
+            height: HEIGHT,
+            depth_or_array_layers: 1,
+        };
+        let target = ctx.device().create_texture(&wgpu::TextureDescriptor {
+            label: Some("Blueprint cached versus uncached"),
+            size: extent,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let buffer = ctx.device().create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Blueprint cache pixel comparison"),
+            size: u64::from(WIDTH * HEIGHT * 4),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = ctx.device().create_command_encoder(&Default::default());
+        gpu.encode_to_view_with_grid(
+            &mut encoder,
+            &target.create_view(&Default::default()),
+            wgpu::Color::BLACK,
+            None,
+        );
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &target,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(WIDTH * 4),
+                    rows_per_image: Some(HEIGHT),
+                },
+            },
+            extent,
+        );
+        ctx.queue().submit(Some(encoder.finish()));
+        let (tx, rx) = std::sync::mpsc::channel();
+        buffer
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                let _ = tx.send(result);
+            });
+        ctx.device()
+            .poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(Duration::from_secs(20)),
+            })
+            .unwrap();
+        rx.recv_timeout(Duration::from_secs(20)).unwrap().unwrap();
+        let rgba = buffer.slice(..).get_mapped_range().to_vec();
+        buffer.unmap();
+        assert!(validation.pop().await.is_none(), "GPU validation failed");
+        rgba
+    }
+
+    #[test]
+    #[ignore = "requires an available GPU; compares real cached and uncached pixels"]
+    fn blueprint_pan_cache_gpu_matches_uncached_when_offscreen_content_enters() {
+        pollster::block_on(async {
+            let instance = Arc::new(wgpu::Instance::new(
+                wgpu::InstanceDescriptor::new_without_display_handle(),
+            ));
+            let adapter = instance
+                .request_adapter(&wgpu::RequestAdapterOptions::default())
+                .await
+                .unwrap();
+            let (device, queue) = adapter
+                .request_device(&wgpu::DeviceDescriptor {
+                    required_limits: wgpu::Limits::downlevel_defaults()
+                        .using_resolution(adapter.limits()),
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+            let ctx =
+                render::RenderContext::new(instance, Arc::new(device), Arc::new(queue), None, None);
+            let font = FontAtlas::default_shared();
+            let document = graph(2);
+            let selected = Some(document.nodes[2].id);
+            let mut cache = PanCache::default();
+            for scale in [1., 0.5] {
+                for origin in [
+                    Vec2::ZERO,
+                    Vec2::new(-520. * scale, 0.),
+                    Vec2::new(40., 24.),
+                ] {
+                    let actual = paint(
+                        &mut cache,
+                        &mut font.borrow_mut(),
+                        &document,
+                        1,
+                        selected,
+                        origin,
+                        scale,
+                    );
+                    let expected =
+                        uncached(&mut font.borrow_mut(), &document, origin, selected, scale);
+                    let actual = pixels(&ctx, &font, &actual).await;
+                    let expected = pixels(&ctx, &font, &expected).await;
+                    let differing = actual
+                        .iter()
+                        .zip(&expected)
+                        .filter(|(a, b)| a.abs_diff(**b) > 2)
+                        .count();
+                    assert!(
+                        differing < 100,
+                        "cached and uncached differ at {differing} channels; origin={origin:?}, scale={scale}"
+                    );
+                    for y in 0..HEIGHT {
+                        for x in 0..WIDTH {
+                            if x < 16 || x >= 496 || y < 16 || y >= 304 {
+                                let pixel = ((y * WIDTH + x) * 4) as usize;
+                                assert_eq!(
+                                    &actual[pixel..pixel + 3],
+                                    &[0, 0, 0],
+                                    "viewport clip leaked at {x}, {y}"
+                                );
+                            }
+                        }
+                    }
+                    assert!(
+                        actual
+                            .chunks_exact(4)
+                            .any(|pixel| pixel[0] > 40 && pixel[1] > 40),
+                        "comparison must render visible graph content"
+                    );
+                }
+            }
+            assert_eq!((cache.rebuilds, cache.hits), (2, 4));
+        });
+    }
+}

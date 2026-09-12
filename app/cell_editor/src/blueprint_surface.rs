@@ -10,7 +10,12 @@ use eui::{
     WidgetFactoryRegistry, WidgetId,
 };
 use math::{Color32, Rect, Vec2};
-use std::{cell::RefCell, rc::Rc, sync::Arc, time::Instant};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    sync::Arc,
+    time::Instant,
+};
 
 const WIRE_SNAP_RADIUS: f32 = crate::blueprint_paint::WireFusion::RANGE;
 
@@ -346,6 +351,45 @@ impl BlueprintViews {
     pub fn pan_inertia_active(&self) -> bool {
         self.state.borrow().pan_inertia_active
     }
+    #[cfg(test)]
+    pub(crate) fn pan_counters_for_test(&self, scene: &eui::UiScene) -> (u64, u64, u64) {
+        let Some(geometry) = self.state.borrow().painted_canvas else {
+            return (0, 0, 0);
+        };
+        scene
+            .with_widget(geometry.widget, |widget| {
+                let view = widget.as_any().downcast_ref::<View>().unwrap();
+                let cache = view.pan_cache.borrow();
+                (cache.rebuilds, cache.hits, view.pan_gpu.borrow().uploads)
+            })
+            .unwrap_or_default()
+    }
+    #[cfg(test)]
+    pub(crate) fn reset_pan_gpu_for_test(&self, scene: &mut eui::UiScene) {
+        let Some(geometry) = self.state.borrow().painted_canvas else {
+            return;
+        };
+        scene.with_widget_mut_preserving_structure(geometry.widget, |widget| {
+            let view = widget.as_any_mut().downcast_mut::<View>().unwrap();
+            *view.pan_gpu.get_mut() = Default::default();
+            view.dirty = true;
+        });
+    }
+    #[cfg(test)]
+    pub(crate) fn pan_gpu_stats_for_test(
+        &self,
+        scene: &eui::UiScene,
+    ) -> Option<render::UiRenderStats> {
+        let geometry = self.state.borrow().painted_canvas?;
+        scene
+            .with_widget(geometry.widget, |widget| {
+                let view = widget.as_any().downcast_ref::<View>().unwrap();
+                let gpu = view.pan_gpu.borrow();
+                gpu.ready()
+                    .then(|| gpu.renderer().current_frame_stats(false))
+            })
+            .flatten()
+    }
     /// Host resolves visibility and overlay routing before supplying the pointer.
     pub fn update_disconnect_cursor(&self, point: Option<Vec2>) -> Option<eui::CursorIcon> {
         let mut s = self.state.borrow_mut();
@@ -545,12 +589,46 @@ impl BlueprintViews {
         {
             return Ok(false);
         }
-        self.state.borrow_mut().grid.encode(
-            frame,
-            geometry.bounds,
-            geometry.origin,
-            geometry.scale,
-        )?;
+        let font = scene.font_atlas();
+        let images = scene.image_atlas();
+        scene
+            .with_widget(geometry.widget, |widget| -> Result<(), String> {
+                let view = widget
+                    .as_any()
+                    .downcast_ref::<View>()
+                    .ok_or("蓝图视图已变化")?;
+                let mut gpu = view.pan_gpu.borrow_mut();
+                let result = (|| {
+                    if view.cache_presented.get() {
+                        gpu.prepare(
+                            frame,
+                            &font,
+                            &images,
+                            view.pan_cache.borrow().mesh(),
+                            geometry.bounds.size(),
+                            geometry.origin - geometry.bounds.min,
+                        )?;
+                    }
+                    self.state.borrow_mut().grid.encode_with_mesh(
+                        frame,
+                        geometry.bounds,
+                        geometry.origin,
+                        geometry.scale,
+                        view.gpu_presented.get().then(|| gpu.renderer()),
+                    )
+                })();
+                if result.is_err() {
+                    // A failed target/atlas must not leave old nodes inside the grid
+                    // beneath the next frame's CPU fallback.
+                    gpu.invalidate();
+                    view.gpu_presented.set(false);
+                    let mut state = self.state.borrow_mut();
+                    frame.images.unregister(state.grid.image);
+                    state.epoch = state.epoch.wrapping_add(1);
+                }
+                result
+            })
+            .unwrap_or(Ok(()))?;
         Ok(true)
     }
     pub fn take_edit_actions(&self) -> Vec<BlueprintEditAction> {
@@ -944,6 +1022,10 @@ struct View {
     field_error: Option<String>,
     last_value_click: Option<(NodeId, Instant, Vec2)>,
     canvas_cache: RefCell<CanvasPaintCache>,
+    pan_cache: RefCell<crate::blueprint_pan_cache::PanCache>,
+    pan_gpu: RefCell<crate::blueprint_pan_gpu::PanGpu>,
+    cache_presented: Cell<bool>,
+    gpu_presented: Cell<bool>,
 }
 impl View {
     fn new(kind: Kind, state: Rc<RefCell<State>>) -> Self {
@@ -983,6 +1065,10 @@ impl View {
             field_error: None,
             last_value_click: None,
             canvas_cache: RefCell::new(CanvasPaintCache::default()),
+            pan_cache: Default::default(),
+            pan_gpu: Default::default(),
+            cache_presented: Cell::new(false),
+            gpu_presented: Cell::new(false),
         }
     }
     fn rebind(&mut self, state: Rc<RefCell<State>>) {
@@ -1004,6 +1090,10 @@ impl View {
             }
         }
         self.released_fusion = None;
+        *self.pan_cache.get_mut() = Default::default();
+        *self.pan_gpu.get_mut() = Default::default();
+        self.cache_presented.set(false);
+        self.gpu_presented.set(false);
         self.state = state;
         self.scroll = 0.;
         self.drag = None;
@@ -1448,10 +1538,11 @@ impl View {
             start.x.max(end.x).max(start.x + handle).max(end.x - handle),
             start.y.max(end.y),
         );
-        !(max.x < self.bounds.min.x
-            || max.y < self.bounds.min.y
-            || min.x > self.bounds.max.x
-            || min.y > self.bounds.max.y)
+        // Wire width and feathering can enter the viewport before its center line.
+        !(max.x + 3. < self.bounds.min.x
+            || max.y + 3. < self.bounds.min.y
+            || min.x - 3. > self.bounds.max.x
+            || min.y - 3. > self.bounds.max.y)
     }
 
     fn draw_connections(
@@ -1756,6 +1847,16 @@ impl Widget for View {
     fn is_dirty(&self) -> bool {
         self.dirty || self.painted != self.state.borrow().epoch
     }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        if !self.is_dirty() {
+            return eui::WidgetInvalidation::Clean;
+        }
+        if matches!(self.kind, Kind::Canvas) && self.field.is_none() {
+            eui::WidgetInvalidation::Paint
+        } else {
+            eui::WidgetInvalidation::Layout
+        }
+    }
     fn mark_clean(&mut self) {
         self.dirty = false;
         self.painted = self.state.borrow().epoch;
@@ -1805,6 +1906,22 @@ impl Widget for View {
         }
     }
     fn collect_icon_requests(&self, collector: &mut eui::IconRequestCollector) {
+        if matches!(self.kind, Kind::Canvas) {
+            if let Some(d) = &self.state.borrow().document {
+                if d.nodes
+                    .iter()
+                    .any(|n| n.template == editor::NodeTemplate::BeginPlay)
+                {
+                    let (_, scale) = self.transform(d);
+                    let size = Vec2::splat(16. * scale);
+                    let min = self.bounds.min;
+                    collector.request(
+                        &cell_icons::builtin::editor::NODE,
+                        Rect::from_min_max(min, min + size),
+                    );
+                }
+            }
+        }
         if let Some(point) = self.state.borrow().disconnect_cursor {
             collector.request(
                 &cell_icons::builtin::editor::PIN_DISCONNECT,
@@ -1817,6 +1934,8 @@ impl Widget for View {
     }
     fn render(&self, r: &mut Renderer) {
         self.publish_geometry();
+        self.cache_presented.set(false);
+        self.gpu_presented.set(false);
         let s = self.state.borrow();
         r.push_clip(self.bounds);
         if matches!(self.kind, Kind::Canvas) {
@@ -1907,6 +2026,33 @@ impl Widget for View {
                         release.is_none().then(|| self.transient_node(&s)).flatten();
                     if let Some(moving) = cacheable_move {
                         self.draw_cached_node_move(r, d, &s, origin, scale, moving);
+                    } else if self.gesture.is_none()
+                        && release.is_none()
+                        && self.field.is_none()
+                        && self
+                            .pan_cache
+                            .borrow_mut()
+                            .prepare(r, d, s.epoch, s.selected, scale)
+                    {
+                        self.cache_presented.set(true);
+                        if self.pan_gpu.borrow().ready() {
+                            // The host paints this immutable mesh into the existing grid
+                            // target before composing the Workbench. No moving vertices.
+                            self.gpu_presented.set(true);
+                        } else {
+                            // Headless paint and the first GPU frame retain the CPU path.
+                            if r.draw_mesh_translated_clipped(
+                                self.pan_cache.borrow().mesh(),
+                                self.bounds,
+                                origin,
+                            )
+                            .is_err()
+                            {
+                                self.cache_presented.set(false);
+                                self.draw_connections(r, d, origin, scale, None, true, None);
+                                self.draw_nodes(r, d, s.selected, origin, scale, 0..d.nodes.len());
+                            }
+                        }
                     } else {
                         self.draw_connections(r, d, origin, scale, None, true, release);
                         if let Some(effect) = release {
@@ -2581,6 +2727,13 @@ impl Widget for View {
 mod tests {
     use super::*;
     use eui::PointerEventKind;
+    #[test]
+    fn wire_culling_includes_the_visible_feather_at_viewport_edges() {
+        let mut view = View::new(Kind::Canvas, Default::default());
+        view.bounds = Rect::from_min_max(Vec2::ZERO, Vec2::splat(100.));
+        assert!(view.wire_visible(Vec2::new(20., -2.), Vec2::new(80., -2.)));
+        assert!(!view.wire_visible(Vec2::new(20., -4.), Vec2::new(80., -4.)));
+    }
     fn edit_context() -> BlueprintEditContext {
         use cell_id::IdGeneratorExt;
         BlueprintEditContext {

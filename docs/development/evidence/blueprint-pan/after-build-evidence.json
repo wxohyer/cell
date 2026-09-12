@@ -1,0 +1,55 @@
+{
+  "base_commit": "88e6c18755c2906097919859cf5b216913053cc2",
+  "branch": "codex/scene-viewport-gizmos",
+  "source_sha256": {
+    "app/cell_editor/src/blueprint_paint.rs": "cc5467570b8d73a229cbb85993ec763ba6ba884da6f10745e67be829f4c7a2e6",
+    "app/cell_editor/src/blueprint_palette.rs": "0d6512ab8009b09f23e5b7c7543cef3858b55159e550d05d7882d73306b8cea4",
+    "app/cell_editor/src/blueprint_surface.rs": "d5f19f38dd63835393bd0e144f6e38446b6824c9a9a7dfb89f0e71c538fe0e89",
+    "app/cell_editor/src/editor_documents.rs": "9dcbbc17568f4765ee768a0d85c90db8a8e3569264d97a8b7e888248887dba68",
+    "app/cell_editor/src/hierarchy_views.rs": "9d984b6b2e15d5b164fc957b99ba74c9cf0eae5f754b96df86d9d993900ab37c",
+    "app/cell_editor/src/lib.rs": "e30d2cb39cee95caf6fa4b55e47dec79f8360ec7def863f2dcfaa9d662d4b26b",
+    "app/cell_editor/src/project_controller.rs": "e9653f36ed8350fdbef1c8668991c686bebc73a78b2c0ab586130ca8e167d753",
+    "app/cell_editor/src/ui.rs": "efe25a6116424f419f017c287262c93890ad28a9edbe81c033b4d5dfba84d31a",
+    "eui/src/renderer.rs": "22434685b56888b289d0218217f025ccf5a76b14e650927a008ec4955637e951",
+    "eui_components/src/project_browser/interaction_tests.rs": "010870155700e8ce3294b062fafdab9beb6794c25ad9c79c8ddeebc4a8942134",
+    "eui_components/src/project_browser/mod.rs": "09444e0cacb7146326165ce75d43ba66d1bba7455fcb4b5b67a3b75d54a134b0",
+    "eui_components/src/project_browser/tests.rs": "2b2fc3388da01bf5224f8d095a60afdd4eeb47325f6a0448d22460cb447f7b42",
+    "render/src/shaders/ui.wgsl": "fed5ce66728cc0c7afaf2f8ea52b68d8f9e0dd012e3438cbc3190b63eaa6ad4a",
+    "render/src/shaders/ui_wireframe.wgsl": "7e5b4dc7798550f0fdab9d93c76f4008a7a087a104ffdb3435583e811cc3105c",
+    "render/src/shaders/ui_wireframe_overlay.wgsl": "f1ba85c63a8d5885ff31bc8591ca463a7eedcf6ea89f9896e9824ad97185eeec",
+    "render/src/ui/mesh_renderer.rs": "c461ca36c8d03c9e9c53c4d8e13a6d6df95df17a96b5625b4e703ec415a042e3",
+    "app/cell_editor/src/blueprint_pan_cache.rs": "95f6c0e8bf8a1afbafe6d8dbc7a9150df1efd2772f18a6e20bd3f4cfe8280cd5",
+    "app/cell_editor/src/blueprint_pan_cache_tests.rs": "d323b3ee9d04f480d8221e5fde4f4f1ecacc6961a41ed97076a2eb846ad55caa",
+    "app/cell_editor/src/blueprint_pan_gpu.rs": "bf8530d83e58070f15a88f152ed37d03a7df1c45d94d7983e127a6bd5c5913d2",
+    "app/cell_editor/src/ui/blueprint_gpu_timing.rs": "e0355f09d0c6333e3287a8516cf78b1856bdd15d3626096e07dc1cf12b127100",
+    "app/cell_editor/src/ui/blueprint_pan_capture.rs": "0691cec947aaed5a7bbca82119366846f3c0bbc7127099a20443311b0dc713f8",
+    "app/cell_editor/src/ui/blueprint_pan_perf.rs": "e6b3c51e3dd0445cb99943af2222fd2b1cb4d06c3e49ab93d90e68c71d28e41e",
+    "app/cell_editor/src/ui/blueprint_pan_visual.rs": "86cbd876913da87b74341922407a9dfa2e3c66daf15fb744974330d59f674ea7",
+    "render/src/ui/mesh_renderer_translation_tests.rs": "75a35cfbcdc108d8ea4e8575b9eddd8bcf4a8a0809f91ab707f27992af5c673c",
+    "Cargo.toml": "b04a2a9efe34bbdc60d792e72d71117a805a1c08e722bde3b1f36129e9b74471",
+    "Cargo.lock": "9435cfc1defb64787583b1fb634014b3ba8cdbda23a9a327cc2585e741d1a1e0",
+    "rust-toolchain.toml": "3a2ef9fae73f2134125c1308a60b21e95daface6873bb733c7359ad62910f0f8"
+  },
+  "binaries": {
+    "target/perf/deps/cell_editor-5fbbb1c29b03c3d9": "569bb8a4ec8b871e0f36f6410e69083c280e7372e55e411fd88718ad3d862b94",
+    "target/perf/cell_editor_desktop": "5efcce1751f1e51f94a3e9668ec58484e94bfb332dfd3eda0b7aa1e1d6c47c20"
+  },
+  "performance_build_command": "cargo test --locked --offline --profile perf -p cell_editor --lib --no-run",
+  "performance_run_command": "CELL_BLUEPRINT_PAN_REPORT=/tmp/blueprint-pan-after-recheck.json CELL_BLUEPRINT_PAN_CAPTURE_DIR=/tmp/blueprint-pan-recheck-captures CELL_BLUEPRINT_PAN_ENFORCE_CPU_BUDGET=1 target/perf/deps/cell_editor-5fbbb1c29b03c3d9 --exact ui::blueprint_pan_perf::blueprint_pan_performance --ignored --nocapture --test-threads=1",
+  "performance_exit_code": 0,
+  "cpu_gate": "P95 and P99 <=10ms; zero layout, cache rebuild and retained geometry upload",
+  "full_cpu_and_gpu_gate_passed": false,
+  "sampling_conditions": "Normal process policy. No concurrent build or other test launched by this task. User background apps were not stopped. Earlier failed run had other worktree compilation observed afterward. Back-to-back baseline and optimized runs still do not isolate system scheduling variance.",
+  "native_window_validation": "Opened generated project; observed 200 nodes /199 connections, fit all, scrolled graph out of viewport then back in, toolbar clipping intact, save and undo disabled. No display-latency measurement.",
+  "final_non_runtime_checks": {
+    "rustfmt": true,
+    "documentation": {
+      "passed": true,
+      "markdown_files": 254
+    },
+    "workspace_dependency_policy": true,
+    "git_diff_whitespace": true,
+    "five_raw_datasets_percentiles_recomputed": true,
+    "source_hashes_verified": true
+  }
+}

@@ -5,7 +5,11 @@ use cell_graphics::paint_image::{ExternalImageId, PaintImage, prepared_image_mod
 use cell_graphics::{UiDrawKind, UiMesh, UiPrimitiveKind, UiPrimitiveRange, Vertex};
 use eui::{SharedFontAtlas, SharedImageAtlas, TextureDirtyRegion, TextureVersion};
 use math::{Color32, Vec2, gamma_from_linear, linear_f32_from_gamma_u8};
-use std::{collections::HashMap, ops::Range, sync::Arc};
+use std::{
+    collections::HashMap,
+    ops::Range,
+    sync::{Arc, LazyLock},
+};
 use wgpu::{
     BindGroup, BindGroupLayout, Buffer, Color, CommandEncoderDescriptor, CurrentSurfaceTexture,
     IndexFormat, PolygonMode, RenderPassColorAttachment, RenderPassDescriptor, Texture,
@@ -14,6 +18,10 @@ use wgpu::{
 };
 
 use crate::{core::context::RenderContext, ui::grid::UiGridRenderer};
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "mesh_renderer_translation_tests.rs"]
+mod translation_tests;
 
 /// GPU side vertex representation for UI rendering.
 #[repr(C)]
@@ -103,11 +111,18 @@ impl GpuVertex {
 /// linear. Keeping this conversion here also makes CSS, themes, and pickers use
 /// one consistent color convention.
 fn linear_gpu_color(color: Color32) -> [f32; 4] {
+    // Byte channels have only 256 possible values. Evaluate the established
+    // conversion once per process instead of repeating powf for every vertex.
+    // Building the table with that function preserves its platform-specific
+    // floating-point results, including the low-channel linear segment.
+    static LINEAR_CHANNELS: LazyLock<[f32; 256]> =
+        LazyLock::new(|| std::array::from_fn(|value| linear_f32_from_gamma_u8(value as u8)));
+    let channels = &*LINEAR_CHANNELS;
     let [red, green, blue, alpha] = color.to_rgba();
     [
-        linear_f32_from_gamma_u8(red),
-        linear_f32_from_gamma_u8(green),
-        linear_f32_from_gamma_u8(blue),
+        channels[usize::from(red)],
+        channels[usize::from(green)],
+        channels[usize::from(blue)],
         f32::from(alpha) / 255.0,
     ]
 }
@@ -117,13 +132,24 @@ fn linear_gpu_color(color: Color32) -> [f32; 4] {
 struct ScreenUniform {
     size: [f32; 2],
     output_encoding: [f32; 2],
+    translation: [f32; 2],
+    _padding: [f32; 2],
+}
+
+fn valid_viewport_translation(size: Vec2, translation: Vec2) -> bool {
+    size.x.is_finite()
+        && size.y.is_finite()
+        && size.x > 0.
+        && size.y > 0.
+        && translation.x.is_finite()
+        && translation.y.is_finite()
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct WireframeUniform {
     size: [f32; 2],
-    _padding: [f32; 2],
+    translation: [f32; 2],
     color: [f32; 4],
 }
 
@@ -133,6 +159,8 @@ struct WireframeOverlayUniform {
     size_line: [f32; 4],
     line_color: [f32; 4],
     fill_color: [f32; 4],
+    translation: [f32; 2],
+    _padding: [f32; 2],
 }
 
 const WIREFRAME_FILL_COLOR: [f32; 4] = [0.0, 0.5, 1.0, 1.0];
@@ -241,7 +269,8 @@ pub struct UiMeshRenderer {
     atlas_upload_bytes: u64,
     num_vertices: u32,
     num_indices: u32,
-    viewport: (u32, u32),
+    logical_size: Vec2,
+    translation: Vec2,
     output_needs_srgb_encoding: bool,
     debug_mode: UiDebugMode,
     wireframe_supported: bool,
@@ -686,7 +715,8 @@ impl UiMeshRenderer {
             uploaded_images: None,
             num_vertices: 0,
             num_indices: 0,
-            viewport,
+            logical_size: Vec2::ZERO,
+            translation: Vec2::ZERO,
             output_needs_srgb_encoding: !format.is_srgb(),
             debug_mode: UiDebugMode::Normal,
             wireframe_supported,
@@ -696,22 +726,51 @@ impl UiMeshRenderer {
     }
 
     pub fn update_viewport(&mut self, ctx: &RenderContext, width: u32, height: u32) {
-        self.viewport = (width.max(1), height.max(1));
+        self.update_viewport_translated(
+            ctx,
+            Vec2::new(width.max(1) as f32, height.max(1) as f32),
+            Vec2::ZERO,
+        );
+    }
+
+    /// Places retained source geometry into an independently rendered viewport.
+    /// `logical_size` describes the target in UI coordinates, independently of
+    /// its physical texture resolution. Only uniforms change: callers can retain
+    /// the uploaded vertex/index buffers while updating `translation` per frame.
+    /// Source clips move with the geometry; the target attachment clips its edges.
+    /// Invalid values leave the previous viewport and translation unchanged.
+    pub fn update_viewport_translated(
+        &mut self,
+        ctx: &RenderContext,
+        logical_size: Vec2,
+        translation: Vec2,
+    ) -> bool {
+        if !valid_viewport_translation(logical_size, translation) {
+            return false;
+        }
+        if self.logical_size == logical_size && self.translation == translation {
+            return true;
+        }
+        self.logical_size = logical_size;
+        self.translation = translation;
         let uniform = ScreenUniform {
-            size: [self.viewport.0 as f32, self.viewport.1 as f32],
+            size: [logical_size.x, logical_size.y],
             output_encoding: [u8::from(self.output_needs_srgb_encoding) as f32, 0.0],
+            translation: [translation.x, translation.y],
+            _padding: [0.; 2],
         };
         ctx.queue()
             .write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&uniform));
         self.write_wireframe_uniform(ctx, &self.wireframe_fill_buffer, WIREFRAME_FILL_COLOR);
         self.write_wireframe_uniform(ctx, &self.wireframe_stroke_buffer, WIREFRAME_STROKE_COLOR);
         self.write_wireframe_overlay_uniform(ctx);
+        true
     }
 
     fn write_wireframe_uniform(&self, ctx: &RenderContext, buffer: &Buffer, color: [f32; 4]) {
         let uniform = WireframeUniform {
-            size: [self.viewport.0 as f32, self.viewport.1 as f32],
-            _padding: [0.0; 2],
+            size: [self.logical_size.x, self.logical_size.y],
+            translation: [self.translation.x, self.translation.y],
             color,
         };
         ctx.queue()
@@ -725,13 +784,15 @@ impl UiMeshRenderer {
     fn write_wireframe_overlay_uniform(&self, ctx: &RenderContext) {
         let uniform = WireframeOverlayUniform {
             size_line: [
-                self.viewport.0 as f32,
-                self.viewport.1 as f32,
+                self.logical_size.x,
+                self.logical_size.y,
                 OVERLAY_LINE_WIDTH,
                 0.0,
             ],
             line_color: OVERLAY_LINE_COLOR,
             fill_color: OVERLAY_FILL_COLOR,
+            translation: [self.translation.x, self.translation.y],
+            _padding: [0.; 2],
         };
         ctx.queue().write_buffer(
             &self.wireframe_overlay_buffer,
@@ -985,7 +1046,7 @@ impl UiMeshRenderer {
             ));
         }
         let scale = ctx.surface_config().map_or(1.0, |c| {
-            (c.width as f32 / self.viewport.0 as f32).max(c.height as f32 / self.viewport.1 as f32)
+            (c.width as f32 / self.logical_size.x).max(c.height as f32 / self.logical_size.y)
         });
         let mut prepared: HashMap<(u8, usize, u32, u32), Option<Arc<PreparedVector>>> =
             HashMap::new();
@@ -1665,6 +1726,53 @@ mod tests {
     }
 
     #[test]
+    fn cached_srgb_channels_match_original_conversion_bits_for_every_byte() {
+        let mut mesh = cell_graphics::UiMesh::default();
+        let mut expected = Vec::new();
+        for red in 0u8..=255 {
+            // Every byte appears in each RGB channel and alpha. Differing
+            // permutations also detect accidental channel swaps or premultiplication.
+            let green = red.wrapping_add(83);
+            let blue = red.wrapping_mul(73);
+            let alpha = red.wrapping_add(127);
+            let color = Color32::from_rgba_unmultiplied(red, green, blue, alpha);
+            expected.push(
+                [
+                    linear_f32_from_gamma_u8(red),
+                    linear_f32_from_gamma_u8(green),
+                    linear_f32_from_gamma_u8(blue),
+                    f32::from(alpha) / 255.,
+                ]
+                .map(f32::to_bits),
+            );
+            mesh.vertices
+                .push(Vertex::new(Vec2::new(f32::from(red), 0.), color));
+            mesh.glyphs.push(GlyphQuad {
+                min: Vec2::ZERO,
+                max: Vec2::splat(4.),
+                uv_min: Vec2::ZERO,
+                uv_max: Vec2::splat(1.),
+                color,
+                clip_min: Vec2::ZERO,
+                clip_max: Vec2::splat(100.),
+            });
+        }
+        let compiled = compile_ui_mesh(&mesh);
+        assert_eq!(compiled.vertices.len(), 256 * 5);
+        for (index, expected) in expected.into_iter().enumerate() {
+            assert_eq!(compiled.vertices[index].color.map(f32::to_bits), expected);
+            for corner in 0..4 {
+                assert_eq!(
+                    compiled.vertices[256 + index * 4 + corner]
+                        .color
+                        .map(f32::to_bits),
+                    expected
+                );
+            }
+        }
+    }
+
+    #[test]
     fn dynamic_buffer_capacity_grows_geometrically() {
         assert_eq!(buffer_capacity(1), 256);
         assert_eq!(buffer_capacity(256), 256);
@@ -1673,7 +1781,10 @@ mod tests {
 
     #[test]
     fn screen_uniform_and_non_srgb_clear_color_match_web_surface_contract() {
-        assert_eq!(std::mem::size_of::<ScreenUniform>(), 16);
+        assert_eq!(std::mem::size_of::<ScreenUniform>(), 32);
+        assert_eq!(std::mem::offset_of!(ScreenUniform, translation), 16);
+        assert_eq!(std::mem::size_of::<super::WireframeUniform>(), 32);
+        assert_eq!(std::mem::size_of::<super::WireframeOverlayUniform>(), 64);
         let linear = Color {
             r: 0.035,
             g: 0.05,

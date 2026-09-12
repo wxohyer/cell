@@ -4,6 +4,8 @@ mod blueprint_actions;
 mod blueprint_messages;
 mod blueprint_paint;
 mod blueprint_palette;
+mod blueprint_pan_cache;
+mod blueprint_pan_gpu;
 mod blueprint_runtime;
 mod blueprint_surface;
 mod command;

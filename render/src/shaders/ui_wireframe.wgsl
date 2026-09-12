@@ -1,5 +1,6 @@
 struct WireframeUniform {
     size: vec2<f32>,
+    translation: vec2<f32>,
     color: vec4<f32>,
 };
 
@@ -22,9 +23,10 @@ struct VSOut {
 
 @vertex
 fn vs_main(input: VSIn) -> VSOut {
+    let position = input.position + u_wireframe.translation;
     let ndc = vec2<f32>(
-        (input.position.x / u_wireframe.size.x) * 2.0 - 1.0,
-        1.0 - (input.position.y / u_wireframe.size.y) * 2.0,
+        (position.x / u_wireframe.size.x) * 2.0 - 1.0,
+        1.0 - (position.y / u_wireframe.size.y) * 2.0,
     );
     var out: VSOut;
     out.position = vec4<f32>(ndc, 0.0, 1.0);

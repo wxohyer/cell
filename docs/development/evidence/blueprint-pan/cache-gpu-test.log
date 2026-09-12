@@ -1,0 +1,6 @@
+
+running 1 test
+test blueprint_pan_cache::tests::gpu::blueprint_pan_cache_gpu_matches_uncached_when_offscreen_content_enters ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 296 filtered out; finished in 3.88s
+

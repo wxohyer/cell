@@ -67,11 +67,18 @@ impl BlueprintPalette {
         writable: bool,
     ) {
         let mut s = self.state.borrow_mut();
-        if s.context != context || s.geometry != geometry || s.writable != writable {
+        let appearance_changed = s.context != context
+            || s.writable != writable
+            || s.geometry.is_some() != geometry.is_some();
+        if appearance_changed || s.geometry != geometry {
+            // Geometry is a drag lease, not palette appearance. Panning must
+            // revoke stale drops without repainting every fixed-size row.
             s.generation = s.generation.wrapping_add(1);
             s.drops.clear();
-            s.preview = None;
-            s.paint_epoch = s.paint_epoch.wrapping_add(1);
+            let cleared_preview = s.preview.take().is_some();
+            if appearance_changed || cleared_preview {
+                s.paint_epoch = s.paint_epoch.wrapping_add(1);
+            }
         }
         s.context = context;
         s.geometry = geometry;
@@ -347,6 +354,7 @@ impl Widget for Palette {
     fn mark_clean(&mut self) {
         self.dirty = false;
         self.painted = self.state.borrow().paint_epoch;
+        self.visit_children_mut(&mut |child| child.mark_clean());
     }
     fn invalidation(&self) -> eui::WidgetInvalidation {
         if self.dirty {
@@ -482,6 +490,7 @@ impl Widget for Rows {
     }
     fn mark_clean(&mut self) {
         self.dirty = false;
+        self.visit_children_mut(&mut |child| child.mark_clean());
     }
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -595,11 +604,19 @@ impl Widget for Row {
         true
     }
     fn is_dirty(&self) -> bool {
-        self.dirty || self.painted != self.state.borrow().generation
+        self.dirty || self.painted != self.state.borrow().paint_epoch
+    }
+    fn invalidation(&self) -> eui::WidgetInvalidation {
+        // The row has fixed geometry; permission and drag feedback only paint.
+        if self.is_dirty() {
+            eui::WidgetInvalidation::Paint
+        } else {
+            eui::WidgetInvalidation::Clean
+        }
     }
     fn mark_clean(&mut self) {
         self.dirty = false;
-        self.painted = self.state.borrow().generation;
+        self.painted = self.state.borrow().paint_epoch;
     }
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -792,6 +809,128 @@ mod tests {
         assert!(palette.take_drops().is_empty());
         assert!(row.intent().is_none());
     }
+    fn assert_active_subtree_clean(widget: &dyn Widget) {
+        assert_eq!(
+            widget.invalidation(),
+            eui::WidgetInvalidation::Clean,
+            "{} retained invalidation after rendering",
+            widget.type_name()
+        );
+        widget.visit_children(&mut assert_active_subtree_clean);
+    }
+
+    #[test]
+    fn geometry_navigation_reuses_palette_layout_and_mesh_but_revokes_drag_lease() {
+        let palette = BlueprintPalette::new();
+        let (context, geometry) = context();
+        palette.set_context(Some(context), Some(geometry), true);
+        let widget = Palette::new(palette.state.clone());
+        let mut scene = eui::UiScene::new(widget);
+        let size = Vec2::new(260., 600.);
+        scene.update(size, Default::default());
+        let before = scene.update(size, Default::default());
+        assert_active_subtree_clean(scene.root());
+        let mut row = Row::new(NodeTemplate::Float, palette.state.clone());
+        row.mark_clean();
+        row.begin(Vec2::ZERO);
+        let pressed_generation = row.drag.unwrap().generation;
+        for step in 1..=12 {
+            let mut panned = geometry;
+            panned.origin += Vec2::new(step as f32 * 10., step as f32 * 5.);
+            palette.set_context(Some(context), Some(panned), true);
+            palette.invalidate_changed_views(&mut scene);
+            // Geometry alone must retain the palette mesh. Pointer dispatch has
+            // its own scene-level paint invalidation, tested separately below.
+            let frame = scene.update(size, Default::default());
+            assert_active_subtree_clean(scene.root());
+            assert_eq!(
+                frame.timings.layout_passes, 0,
+                "pan must not relayout the palette"
+            );
+            assert!(
+                !frame.timings.mesh_rebuilt,
+                "pan must not repaint palette rows"
+            );
+            assert!(std::sync::Arc::ptr_eq(&before.mesh, &frame.mesh));
+            assert!(!row.is_dirty());
+        }
+        // Non-idle pointer input bypasses UiScene's idle fast path. The scene
+        // may rebuild its frame mesh, but no palette node may request layout.
+        for step in 1..=12 {
+            let frame = scene.update(
+                size,
+                eui::UiInput {
+                    pointer: Some(eui::PointerState {
+                        position: size + Vec2::new(step as f32, 20.),
+                        pressed: false,
+                        released: false,
+                    }),
+                    ..Default::default()
+                },
+            );
+            assert_eq!(frame.timings.layout_passes, 0);
+            assert_active_subtree_clean(scene.root());
+            assert!(!row.is_dirty());
+        }
+        assert_ne!(palette.state.borrow().generation, pressed_generation);
+        row.finish(Vec2::new(200., 180.));
+        assert!(
+            palette.take_drops().is_empty(),
+            "the unchanged palette mesh must not preserve an obsolete drop lease"
+        );
+    }
+
+    #[test]
+    fn context_permission_and_availability_refresh_rows_without_layout() {
+        let palette = BlueprintPalette::new();
+        let (context, geometry) = context();
+        palette.set_context(Some(context), Some(geometry), true);
+        let mut widget = Palette::new(palette.state.clone());
+        let mut row = Row::new(NodeTemplate::Float, palette.state.clone());
+        widget.mark_clean();
+        row.mark_clean();
+        palette.set_context(Some(context), Some(geometry), false);
+        assert_eq!(widget.invalidation(), eui::WidgetInvalidation::Paint);
+        assert_eq!(row.invalidation(), eui::WidgetInvalidation::Paint);
+        assert!(row.semantics().read_only);
+        assert!(row.intent().is_none());
+        palette.set_context(Some(context), Some(geometry), true);
+        widget.mark_clean();
+        row.mark_clean();
+        let mut newer_context = context;
+        newer_context.document_revision += 1;
+        let mut newer_geometry = geometry;
+        newer_geometry.context = newer_context;
+        palette.set_context(Some(newer_context), Some(newer_geometry), true);
+        assert_eq!(row.invalidation(), eui::WidgetInvalidation::Paint);
+        assert_eq!(row.intent().unwrap().context, newer_context);
+        assert!(!row.semantics().read_only);
+        row.mark_clean();
+        palette.set_context(Some(newer_context), None, true);
+        assert_eq!(row.invalidation(), eui::WidgetInvalidation::Paint);
+        assert!(row.intent().is_none());
+    }
+
+    #[test]
+    fn geometry_change_clears_and_repaints_visible_drag_preview() {
+        let palette = BlueprintPalette::new();
+        let (context, geometry) = context();
+        palette.set_context(Some(context), Some(geometry), true);
+        let mut widget = Palette::new(palette.state.clone());
+        palette.state.borrow_mut().preview =
+            Some((widget.id, NodeTemplate::Float, Vec2::new(30., 40.)));
+        widget.mark_clean();
+        assert!(widget.overlay_descriptor().is_some());
+        let mut panned = geometry;
+        panned.origin += Vec2::new(10., 20.);
+        palette.set_context(Some(context), Some(panned), true);
+        assert!(widget.overlay_descriptor().is_none());
+        assert_eq!(widget.invalidation(), eui::WidgetInvalidation::Paint);
+        widget.mark_clean();
+        palette.set_context(Some(context), Some(panned), true);
+        assert_eq!(widget.invalidation(), eui::WidgetInvalidation::Clean);
+    }
+
     #[test]
     fn search_cancel_invalidates_drag_without_changing_document_context() {
         let palette = BlueprintPalette::new();

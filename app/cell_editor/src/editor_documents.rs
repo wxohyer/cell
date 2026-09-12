@@ -1264,7 +1264,7 @@ impl EditorDocuments {
         for key in self.visible_keys(ui) {
             if let Some(record) = self.records.get_mut(&key) {
                 if let Surface::Blueprint { views, .. } = &record.surface {
-                    views.encode_grid(ui.runtime().scene(), frame)?;
+                    encoded |= views.encode_grid(ui.runtime().scene(), frame)?;
                 }
                 if let Surface::Scene {
                     image,

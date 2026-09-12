@@ -1,6 +1,11 @@
 #[path = "ui/blueprint.rs"]
 mod blueprint;
 #[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "ui/blueprint_pan_perf.rs"]
+mod blueprint_pan_perf;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod blueprint_pan_visual;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/blueprint_tests.rs"]
 mod blueprint_tests;
 #[path = "ui/hierarchy.rs"]

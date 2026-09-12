@@ -1,6 +1,8 @@
 struct ScreenUniform {
     size: vec2<f32>,
     output_encoding: vec2<f32>,
+    translation: vec2<f32>,
+    _padding: vec2<f32>,
 };
 
 @group(0) @binding(0)
@@ -41,19 +43,20 @@ struct VSOut {
 
 @vertex
 fn vs_main(input: VSIn) -> VSOut {
+    let position = input.position + screen.translation;
     let ndc = vec2<f32>(
-        (input.position.x / screen.size.x) * 2.0 - 1.0,
-        1.0 - (input.position.y / screen.size.y) * 2.0,
+        (position.x / screen.size.x) * 2.0 - 1.0,
+        1.0 - (position.y / screen.size.y) * 2.0,
     );
     var out: VSOut;
     out.position = vec4<f32>(ndc, 0.0, 1.0);
     out.color = input.color;
     out.uv = input.uv;
     out.mode = input.mode;
-    out.clip_min = input.clip_min;
-    out.clip_max = input.clip_max;
+    out.clip_min = input.clip_min + screen.translation;
+    out.clip_max = input.clip_max + screen.translation;
     out.data = input.data;
-    out.screen_pos = input.position;
+    out.screen_pos = position;
     return out;
 }
 

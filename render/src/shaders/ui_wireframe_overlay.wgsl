@@ -2,6 +2,8 @@ struct OverlayUniform {
     size_line: vec4<f32>,
     line_color: vec4<f32>,
     fill_color: vec4<f32>,
+    translation: vec2<f32>,
+    _padding: vec2<f32>,
 };
 
 @group(0) @binding(0)
@@ -27,9 +29,10 @@ struct VSOut {
 
 @vertex
 fn vs_main(input: VSIn, @builtin(vertex_index) vertex_index: u32) -> VSOut {
+    let position = input.position + overlay.translation;
     let ndc = vec2<f32>(
-        (input.position.x / overlay.size_line.x) * 2.0 - 1.0,
-        1.0 - (input.position.y / overlay.size_line.y) * 2.0,
+        (position.x / overlay.size_line.x) * 2.0 - 1.0,
+        1.0 - (position.y / overlay.size_line.y) * 2.0,
     );
 
     var bary = vec3<f32>(0.0, 0.0, 0.0);
@@ -44,10 +47,10 @@ fn vs_main(input: VSIn, @builtin(vertex_index) vertex_index: u32) -> VSOut {
 
     var out: VSOut;
     out.position = vec4<f32>(ndc, 0.0, 1.0);
-    out.clip_min = input.clip_min;
-    out.clip_max = input.clip_max;
+    out.clip_min = input.clip_min + overlay.translation;
+    out.clip_max = input.clip_max + overlay.translation;
     out.barycentric = bary;
-    out.screen_pos = input.position;
+    out.screen_pos = position;
     return out;
 }
 

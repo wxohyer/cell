@@ -81,10 +81,8 @@ impl BlueprintPaint {
 
     pub fn pin_offset(node: &BlueprintNode, pin_index: usize) -> Option<Vec2> {
         let pin = node.pin(pin_index)?;
-        let directional_index = node
-            .pins()
-            .into_iter()
-            .take(pin_index)
+        let directional_index = (0..pin_index)
+            .filter_map(|index| node.pin(index))
             .filter(|candidate| candidate.direction == pin.direction)
             .count() as f32;
         let x = match pin.direction {
@@ -201,13 +199,65 @@ impl BlueprintPaint {
         origin: Vec2,
         scale: f32,
     ) {
+        Self::draw_node_with_connectivity(
+            renderer,
+            |pin| {
+                editor.connections.iter().any(|edge| {
+                    (edge.from_node == node.id && edge.from_pin == pin)
+                        || (edge.to_node == node.id && edge.to_pin == pin)
+                })
+            },
+            viewport,
+            node,
+            selected,
+            position,
+            origin,
+            scale,
+        );
+    }
+
+    pub fn draw_node_with_pin_state(
+        renderer: &mut Renderer<'_>,
+        connected: &std::collections::BTreeSet<(editor::NodeId, usize)>,
+        viewport: Rect,
+        node: &BlueprintNode,
+        selected: bool,
+        position: Vec2,
+        origin: Vec2,
+        scale: f32,
+    ) {
+        Self::draw_node_with_connectivity(
+            renderer,
+            |pin| connected.contains(&(node.id, pin)),
+            viewport,
+            node,
+            selected,
+            position,
+            origin,
+            scale,
+        );
+    }
+
+    fn draw_node_with_connectivity(
+        renderer: &mut Renderer<'_>,
+        is_connected: impl Fn(usize) -> bool,
+        viewport: Rect,
+        node: &BlueprintNode,
+        selected: bool,
+        position: Vec2,
+        origin: Vec2,
+        scale: f32,
+    ) {
         let min = origin + position * scale;
         let size = node.size * scale;
         let rect = Rect::from_min_max(min, min + size);
-        if rect.max.x < viewport.min.x
-            || rect.max.y < viewport.min.y
-            || rect.min.x > viewport.max.x
-            || rect.min.y > viewport.max.y
+        // Include the largest shadow (15 blur + 1 spread + 5 offset) and protruding pins.
+        // Dynamic painting and retained painting must agree at the viewport boundary.
+        let margin = 24. * scale + 1.;
+        if rect.max.x + margin < viewport.min.x
+            || rect.max.y + margin < viewport.min.y
+            || rect.min.x - margin > viewport.max.x
+            || rect.min.y - margin > viewport.max.y
         {
             return;
         }
@@ -321,22 +371,14 @@ impl BlueprintPaint {
             };
             let radius = 5.5 * scale;
             let color = pin_color(pin.data_type);
-            let connected = editor
-                .connections
-                .iter()
-                .any(|connection| match pin.direction {
-                    PinDirection::Input => {
-                        connection.to_node == node.id && connection.to_pin == pin_index
-                    }
-                    PinDirection::Output => {
-                        connection.from_node == node.id && connection.from_pin == pin_index
-                    }
-                });
+            let connected = is_connected(pin_index);
             if pin.data_type == PinType::Flow {
                 draw_flow_pin(renderer, center, scale, color, connected);
             } else {
-                renderer.draw_circle(
-                    center,
+                // A rounded square with half-size radius is the same circle,
+                // evaluated analytically instead of streaming 32 polygon segments.
+                renderer.draw_rounded_rect(
+                    Rect::from_min_max(center - Vec2::splat(radius), center + Vec2::splat(radius)),
                     radius,
                     Some(if connected {
                         color
@@ -500,6 +542,52 @@ pub fn template_color(template: NodeTemplate, enabled: bool) -> Color32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn analytic_data_pin_keeps_its_hit_center_radius_color_and_stroke_at_every_zoom() {
+        let mut document = BlueprintEditor::new();
+        let id = document.add_node(NodeTemplate::PrintString, Vec2::new(12., 34.));
+        let node = document.node(id).unwrap();
+        let mut font = eui::FontAtlas::default();
+        for scale in [0.16, 1., 2.] {
+            let origin = Vec2::new(23., 41.);
+            let mut r = Renderer::new(&mut font, None);
+            BlueprintPaint::draw_node(
+                &mut r,
+                &document,
+                Rect::from_min_max(Vec2::splat(-1000.), Vec2::splat(2000.)),
+                node,
+                false,
+                node.position,
+                origin,
+                scale,
+            );
+            let mesh = r.into_mesh();
+            let outline: Vec<_> = mesh
+                .vertices
+                .iter()
+                .filter(|v| v.color == pin_color(PinType::String) && v.mode == -2.)
+                .collect();
+            assert_eq!(outline.len(), 4, "one analytic outline quad per data pin");
+            let center = outline.iter().fold(Vec2::ZERO, |sum, v| sum + v.pos) * 0.25;
+            assert!(
+                (center
+                    - BlueprintPaint::pin_screen_position(node, node.position, 1, origin, scale)
+                        .unwrap())
+                .length()
+                    < 0.0001
+            );
+            for v in outline {
+                for (actual, expected) in
+                    v.data
+                        .into_iter()
+                        .zip([5.5 * scale, 5.5 * scale, 5.5 * scale, 2.3 * scale])
+                {
+                    assert!((actual - expected).abs() < 0.0001);
+                }
+            }
+        }
+    }
 
     #[test]
     fn fusion_and_release_keep_the_source_pin_type_color() {
@@ -672,12 +760,13 @@ pub fn grid_style() -> render::UiGridStyle {
     }
 }
 impl BlueprintGrid {
-    pub fn encode(
+    pub fn encode_with_mesh(
         &mut self,
         frame: &mut eui_winit::UiGpuFrame<'_>,
         bounds: Rect,
         origin: Vec2,
         scale: f32,
+        mesh: Option<&render::UiMeshRenderer>,
     ) -> Result<(), String> {
         let size = bounds.size();
         if size.x <= 0. || size.y <= 0. || !scale.is_finite() || scale <= 0. {
@@ -721,6 +810,17 @@ impl BlueprintGrid {
             .with_style(grid_style())
             .with_device_scale_factor(frame.scale_factor),
         );
+        if let Some(mesh) = mesh {
+            // One opaque target preserves grid→wires→nodes paint order and avoids
+            // an extra alpha-composited layer or a second viewport-sized texture.
+            mesh.encode_to_view_with_grid(
+                frame.encoder,
+                target.view(),
+                wgpu::Color::TRANSPARENT,
+                Some(grid),
+            );
+            return Ok(());
+        }
         let mut pass = frame
             .encoder
             .begin_render_pass(&wgpu::RenderPassDescriptor {

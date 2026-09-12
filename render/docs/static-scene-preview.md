@@ -1,4 +1,4 @@
-# 静态场景基础颜色预览
+# 场景预览与线性颜色合成
 
 D2 正式入口为 `render::three_d::StaticSceneRenderer`；CPU 规范资源由 `cell_3d` 拥有，
 应用经 `SceneRenderSource` 提供一次调用内不变的授权资源快照。接口没有文件路径、URL、
@@ -7,13 +7,16 @@ ProjectSession 或来源 SDK；`update` 不查询实时 Head。调用方必须�
 
 ## 绘制档案
 
-本档案将线性基础色因子、顶点 RGBA 与 sRGB 基础纹理解码后的颜色相乘。
+默认 `ShadingMode::BaseColor` 将线性基础色因子、顶点 RGBA 与 sRGB 基础纹理解码后的颜色相乘。
 支持 UV0–3、offset + rotation × (scale × UV)、每绑定采样器、规范 mip 链，
 无 mip 采样器将 LOD 限制为 0。材质要求但几何未提供的 UV set 会明确拒绝。
 
-Unlit 使用自身颜色；PBR 仅预览 base color，并通过 `PbrBaseColorOnly` 返回诊断。
-金属度、粗糙度、法线、AO、emissive、光照、HDR/IBL/阴影不在本档案中。
-MatCap 明确拒绝，不能用普通 UV 基础贴图伪装。完整 PBR/MatCap 属于 D3。
+`ShadingSettings` 还提供 `Scene` 与 `MaterialPreview`：前者消费快照中的光源，后者使用
+预览光源；当前 shader 包含金属度/粗糙度、法线、AO、emissive 与视图空间 MatCap 路径。
+Unlit 使用自身颜色；默认 BaseColor 模式下 PBR 仍只显示基础颜色。
+`PbrBaseColorOnly` 是资源准备阶段保留的诊断，不能据此判断当前 view 的实际着色模式。
+这些入口不代表已有完整 IBL、阴影或全部 PBR 功能；具体实现以
+[`lighting.rs`](../src/three_d/lighting.rs) 和 [`static_preview.wgsl`](../src/three_d/static_preview.wgsl) 为准。
 
 Opaque 忽略最终 alpha；Mask 在基础色计算后按 cutoff 丢弃，存活片元 alpha 为 1；
 Blend 输出线性预乘颜色、开启深度测试而不写深度，按每视图实例中心深度从远到近绘制。
@@ -21,8 +24,10 @@ Blend 输出线性预乘颜色、开启深度测试而不写深度，按每视�
 完整世界矩阵的负行列式切换正面绕序；double-sided 禁用背面剔除。
 
 离屏目标须为同一共享 Device Arc 所有权域的 `ExternalImageTarget`，格式固定
-`Rgba8UnormSrgb`。色彩范围是线性 [0,1] 的基础预览；sRGB 目标只负责存储编码。
-目标采样结果为线性预乘颜色，符合 EUI 外部图像合成合同。UI 不额外执行场景曝光。
+`Rgba8UnormSrgb`。场景先输出到每视图单采样 `Rgba16Float` 线性预乘 HDR 目标，
+再统一执行显示变换。BaseColor 不执行曝光或色调映射；其它模式应用曝光，并可启用
+ACES fitted 色调映射。sRGB 目标负责存储编码，其采样结果是经过显示变换的线性预乘颜色，
+符合 EUI 外部图像合成合同；UI 不额外执行场景曝光。
 
 ## 共享与视图
 
@@ -39,7 +44,8 @@ Blend 输出线性预乘颜色、开启深度测试而不写深度，按每视�
 `StaticSceneView` 分别拥有相机 uniform、实例 buffer 与深度目标。每次 `encode` 使用
 调用方 encoder，按编码顺序复制相机和实例，再编码场景 pass；两个视图以及同一视图
 在一次提交中的多次编码不会通过晚到的 queue write 覆盖先前相机。
-此版本每次编码都传输 64 字节相机和每实例 64 字节矩阵，并不宣称空闲实例零上传。
+每次编码仍传输相机/光照 uniform 与实例变换、法线等数据，并不宣称空闲实例零上传；
+当前实际字节数由 `camera_upload_bytes` / `instance_upload_bytes` 记录。
 
 `StaticCamera` 使用列主序矩阵、右手坐标、WebGPU 深度 0–1。f64 世界平移先减 f64
 camera origin 再转 f32，保留大世界下的局部精度；不可表示的结果在编码前拒绝。
@@ -105,7 +111,7 @@ Project/Scene/Revision/实体的手势草稿生成覆盖，并在取消、目标
 每 view 复用 Gizmo 顶点容量，每次编码按 encoder 顺序复制本帧数据；同 view 在一次提交中
 编码不同手柄不会相互覆盖。`release_targets` 同时释放这份容量。独立统计为
 `gizmo_draw_calls`、`gizmo_triangles`、`gizmo_bytes`（驻留容量）与 `gizmo_upload_bytes`；
-它们不混入模型 draw/实例统计。现有模型矩阵仍按每实例 64 字节在每次 encode 上传，
+它们不混入模型 draw/实例统计。模型实例数据仍在每次 encode 上传，
 不能把 CPU 只修改子树外推为 GPU 只上传该子树。旧 `encode` 和 `encode_with_environment`
 不绘制手柄，既有调用方保持原行为。
 
@@ -136,3 +142,28 @@ Gizmo 之前合成，只修改遮罩外侧，不改物体内部材质或作者�
 验证入口：`cargo test --locked -p render --test static_scene_gpu silhouette_hover_and_selection_follow_geometry_and_restore_native`。
 覆盖真实斜边、空角、内部颜色、悬停/选中区别、遮挡、清除以及同 encoder 顺序；输出小型
 GPU 像素样本 `/tmp/cell-outline-selected.png` 与 `/tmp/cell-outline-hover.png`。
+
+## 宿主线性渲染扩展
+
+`encode_with_linear_overlay` 接收与 `encode` 相同的 view、encoder、target、camera、clear，
+随后是可选 `StaticEnvironment` 和一次 `FnOnce(&mut wgpu::RenderPass<'_>)` 回调。
+Mesh/环境完成后、曝光与色调映射前，render 开启一个读取已有 HDR 颜色的 pass：
+颜色格式 `Rgba16Float`，深度格式 `Depth32Float`，采样数 1，深度 attachment 只读。
+旧入口不执行这个回调，也不额外开启空 pass。
+
+调用方提前完成所有可失败的资源准备与校验，使用同一 Device Arc、`StaticCamera` 与目标尺寸。
+回调只编码已准备资源，没有中途失败回滚合同；render 的输入校验失败时不调用回调。
+管线必须关闭深度写入；典型透明生产者使用 `LessEqual` 和线性预乘 alpha 混合，
+按自己的透明顺序绘制。数据、GPU 资源、上传预算和额外 draw 计数由宿主负责，
+不计入 `StaticViewStats` 的 Mesh draw/资源字段。不能在回调里重读项目或来源文件。
+
+这条通用接口让宿主生产者与 opaque/mask Mesh 共用深度，最后共同接受显示变换；
+不引入领域资源格式、来源 SDK 或 Arena 依赖。现有 Blend Mesh 此时已经绘完，
+因此接口不保证外部透明几何与 Blend Mesh 的相交排序，也不提供 OIT。
+只读深度 attachment 不等于可采样深度纹理，当前深度目标仍仅用于 render attachment。
+
+真实 GPU 回归见 [`linear_overlay_gpu.rs`](../tests/linear_overlay_gpu.rs)：共用相机的前后
+遮挡、线性透明混合、同 view/target 在一个 encoder 内多次编码与像素快照、失败前置校验，
+以及恢复旧入口后的资源复用。原生运行入口：
+`cargo test --locked -p render --test linear_overlay_gpu -- --nocapture`；同一异步测试体也提供
+浏览器 WebGPU 入口，实际运行结果须按后端单独记录。

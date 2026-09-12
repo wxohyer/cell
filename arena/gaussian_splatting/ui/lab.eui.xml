@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<DockPanel id="lab-root" class="lab-root" padding="0">
+  <Top size="72" min-size="0">
+    <Frame class="header-frame">
+      <DockPanel padding="0">
+        <Left size="332" min-size="0"><VBox class="brand">
+          <Label class="brand-title" text="Cell · 高斯场景实验室"/>
+          <Label class="brand-caption" text="三维重建与网格，在同一个场景相遇"/>
+        </VBox></Left>
+        <Center><HBox class="toolbar">
+          <Button id="open-model" class="button primary" text="加载模型" on-click="open-model"/>
+          <Button class="button" text="适应视图" on-click="fit-view"/>
+          <Button class="button" text="重置" on-click="reset-view"/>
+        </HBox></Center>
+      </DockPanel>
+    </Frame>
+  </Top>
+  <Bottom size="32" min-size="0"><Frame class="status-frame">
+    <Label id="status" class="status-label" bind="lab.status"/>
+  </Frame></Bottom>
+  <Right size="288" min-size="288">
+    <Frame class="inspector-frame">
+      <ScrollView padding="0" horizontal-scroll="false">
+        <VBox class="inspector">
+          <VBox class="section model-section">
+            <Label class="eyebrow" text="当前模型"/>
+            <Label id="model-label" class="model-title" bind="lab.model"/>
+            <Label class="muted" text="选择示例，或加载本地模型"/>
+            <HBox class="preset-row">
+              <Button id="preset-materials" class="button preset" text="材质球" on-click="preset-materials"/>
+              <Button id="preset-ficus" class="button preset" text="榕树" on-click="preset-ficus"/>
+            </HBox>
+          </VBox>
+          <Frame class="data-card"><VBox class="data-content">
+            <Label class="eyebrow" text="高斯点数量"/>
+            <Label id="point-count" class="metric-hero" bind="lab.points"/>
+            <Label class="metric-caption" bind="lab.gpu-memory"/>
+          </VBox></Frame>
+          <VBox class="section">
+            <Label class="section-title" text="渲染显示"/>
+            <Checkbox id="show-splats" class="toggle" text="显示高斯模型" bind="settings.splats" checked="true"/>
+            <Checkbox id="show-meshes" class="toggle" text="显示网格物体" bind="settings.meshes" checked="true"/>
+            <Checkbox id="mip-filter" class="toggle" text="屏幕抗锯齿" bind="settings.mip-filter" checked="true"/>
+          </VBox>
+          <VBox class="section">
+            <Label class="section-title" text="深度融合"/>
+            <Label class="muted" text="移动遮挡板，观察前后关系"/>
+            <Select id="occluder" class="field-select" bind="settings.occluder" value="middle">
+              <Option value="hidden" label="隐藏遮挡板"/>
+              <Option value="front" label="前方 · 遮挡模型"/>
+              <Option value="middle" label="交叠 · 穿过模型"/>
+              <Option value="back" label="后方 · 模型遮挡"/>
+            </Select>
+          </VBox>
+          <VBox class="section">
+            <HBox class="field-heading"><Label class="field-label" text="高斯不透明度"/><Label class="field-value" bind="lab.opacity"/></HBox>
+            <Slider id="opacity" class="parameter-slider" bind="settings.opacity" min="0.1" max="2" value="1"/>
+            <HBox class="field-heading"><Label class="field-label" text="高斯尺寸"/><Label class="field-value" bind="lab.scale"/></HBox>
+            <Slider id="splat-scale" class="parameter-slider" bind="settings.scale" min="0.1" max="2" value="1"/>
+          </VBox>
+          <Frame class="performance-card"><VBox class="performance-content">
+            <Label class="eyebrow" text="运行数据"/>
+            <Label class="readout" bind="lab.sort-time"/>
+            <Label class="readout" bind="lab.sort-upload"/>
+            <Label class="readout" bind="lab.mesh-draws"/>
+          </VBox></Frame>
+        </VBox>
+      </ScrollView>
+    </Frame>
+  </Right>
+  <Center><DockPanel class="viewport-dock" padding="0">
+    <Top size="38" min-size="0"><Frame class="viewport-header">
+      <Label class="viewport-caption" text="场景预览　 /　 Gaussian + Mesh"/>
+    </Frame></Top>
+    <Bottom size="36" min-size="0"><Frame class="viewport-footer">
+      <Label class="navigation-hint" text="左键旋转　·　右键平移　·　滚轮缩放"/>
+    </Frame></Bottom>
+    <Center><ImageViewport id="viewport" alt="高斯模型与网格融合预览：左键旋转、右键平移、滚轮缩放"/></Center>
+  </DockPanel></Center>
+</DockPanel>

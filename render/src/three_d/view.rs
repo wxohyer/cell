@@ -189,7 +189,16 @@ impl StaticSceneRenderer {
         camera: StaticCamera,
         clear: [f64; 4],
     ) -> Result<(), StaticRenderError> {
-        self.encode_internal(view, encoder, target, camera, clear, None, None)
+        self.encode_internal(
+            view,
+            encoder,
+            target,
+            camera,
+            clear,
+            None,
+            None,
+            None::<fn(&mut wgpu::RenderPass<'_>)>,
+        )
     }
 
     /// Editor sky and guide grid. Sky precedes opaque/masked models; reference lines then
@@ -213,6 +222,42 @@ impl StaticSceneRenderer {
             clear,
             Some(environment),
             None,
+            None::<fn(&mut wgpu::RenderPass<'_>)>,
+        )
+    }
+
+    /// Appends one host-owned linear-color pass after scene geometry and before display mapping.
+    ///
+    /// The callback receives a pass that loads the existing single-sample `Rgba16Float` color
+    /// and reads, but cannot write, the existing `Depth32Float` depth. Its pipelines must match
+    /// those formats and disable depth writes. Output is linear premultiplied color; transparent
+    /// producers normally use premultiplied alpha blending and `LessEqual` depth comparison.
+    /// Use the same camera and target size for producer preparation as this scene encoding.
+    ///
+    /// Finish fallible producer validation/preparation before calling this method. The callback
+    /// runs exactly once after scene validation succeeds and must only encode prepared resources;
+    /// it has no rollback contract. Existing blended meshes have already been drawn, so this
+    /// supports opaque/masked mesh occlusion, not globally sorted intersecting transparency.
+    /// Producer draws/resources are not included in `StaticViewStats` and remain host-owned.
+    pub fn encode_with_linear_overlay(
+        &self,
+        view: &mut StaticSceneView,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &crate::ui::external_image::ExternalImageTarget,
+        camera: StaticCamera,
+        clear: [f64; 4],
+        environment: Option<&StaticEnvironment>,
+        overlay: impl FnOnce(&mut wgpu::RenderPass<'_>),
+    ) -> Result<(), StaticRenderError> {
+        self.encode_internal(
+            view,
+            encoder,
+            target,
+            camera,
+            clear,
+            environment,
+            None,
+            Some(overlay),
         )
     }
 
@@ -237,6 +282,7 @@ impl StaticSceneRenderer {
             clear,
             Some(environment),
             Some(overlay),
+            None::<fn(&mut wgpu::RenderPass<'_>)>,
         )
     }
 
@@ -249,6 +295,7 @@ impl StaticSceneRenderer {
         clear: [f64; 4],
         environment: Option<&StaticEnvironment>,
         overlay: Option<&StaticEditorOverlay<'_>>,
+        linear_overlay: Option<impl FnOnce(&mut wgpu::RenderPass<'_>)>,
     ) -> Result<(), StaticRenderError> {
         if !Arc::ptr_eq(&self.device, &view.device) || !target.belongs_to(&self.device) {
             return Err(StaticRenderError::WrongDevice);
@@ -614,6 +661,29 @@ impl StaticSceneRenderer {
             stats.triangles += u64::from(geometry.index_count / 3) * u64::from(batch.count);
         }
         drop(pass);
+        if let Some(encode_overlay) = linear_overlay {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("render.three_d.external-linear-overlay"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view.hdr.as_ref().unwrap().1,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &view.depth.as_ref().unwrap().1,
+                    depth_ops: None,
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            encode_overlay(&mut pass);
+        }
         if let Some(outline) = view.outline.as_ref().filter(|_| highlights.is_some()) {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("scene.outline.geometry-mask"),

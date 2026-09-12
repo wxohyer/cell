@@ -1,8 +1,8 @@
-//! Static, revision-keyed geometry and base-color preview. No project or source-file IO.
+//! Revision-keyed scene geometry, linear HDR shading and display composition. No project or file IO.
 //!
-//! This D2 profile previews PBR base color, vertex color and base-color texture only. It is not
-//! PBR lighting and view-space MatCap shading. Each view
-//! owns its camera/depth/instances; geometry and textures are shared by all views of this scene.
+//! Base-color, scene-lighting and material-preview modes share the same geometry and textures.
+//! Each view owns its camera/depth/instances. Host-owned linear overlay passes can share opaque
+//! scene depth before the common display mapping without becoming scene resources.
 mod environment;
 mod gizmo;
 mod lighting;

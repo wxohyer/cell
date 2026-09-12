@@ -1,0 +1,508 @@
+//! Real linear-color and shared-depth acceptance for host-owned render passes.
+#[cfg(target_arch = "wasm32")]
+wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
+
+use cell_3d::{asset::*, projection::*};
+use cell_graphics::paint_image::ExternalImageId;
+use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+use db::BlobId;
+use math::core::Affine3d;
+use render::{RenderContext, UiMeshRenderer, three_d::*, ui::external_image::ExternalImageTarget};
+use std::{cell::Cell, sync::Arc};
+use wgpu::util::DeviceExt;
+
+const SIZE: u32 = 64;
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+
+async fn context() -> RenderContext<'static> {
+    let descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+    #[cfg(target_arch = "wasm32")]
+    let descriptor = wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::BROWSER_WEBGPU,
+        ..descriptor
+    };
+    let instance = Arc::new(wgpu::Instance::new(descriptor));
+    let adapter = instance
+        .request_adapter(&wgpu::RequestAdapterOptions::default())
+        .await
+        .expect("linear-overlay acceptance requires a real GPU adapter");
+    #[cfg(target_arch = "wasm32")]
+    wasm_bindgen_test::console_log!("linear-overlay GPU: {:?}", adapter.get_info());
+    #[cfg(not(target_arch = "wasm32"))]
+    eprintln!("linear-overlay GPU: {:?}", adapter.get_info());
+    let (device, queue) = adapter
+        .request_device(&wgpu::DeviceDescriptor {
+            required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
+            ..Default::default()
+        })
+        .await
+        .expect("linear-overlay acceptance requires a real GPU device");
+    RenderContext::new(instance, Arc::new(device), Arc::new(queue), None, None)
+}
+
+fn local(name: &str) -> LocalId {
+    LocalId::new(name).unwrap()
+}
+
+struct Source {
+    model_version: ResourceVersion,
+    material_version: ResourceVersion,
+    model: ModelAsset,
+    material: MaterialAsset,
+    bytes: Vec<u8>,
+    reads: Cell<usize>,
+}
+
+impl SceneRenderSource for Source {
+    fn resolve(&self, reference: &AssetRef) -> Option<ResourceVersion> {
+        [self.model_version, self.material_version]
+            .into_iter()
+            .find(|v| {
+                v.asset == reference.asset && reference.revision.is_none_or(|r| r == v.revision)
+            })
+    }
+    fn model(&self, version: ResourceVersion) -> Option<&ModelAsset> {
+        (version == self.model_version).then_some(&self.model)
+    }
+    fn material(&self, version: ResourceVersion) -> Option<&MaterialAsset> {
+        (version == self.material_version).then_some(&self.material)
+    }
+    fn texture(&self, _: ResourceVersion) -> Option<&TextureAsset> {
+        None
+    }
+    fn block(&self, block: &DataBlock) -> Option<&[u8]> {
+        self.reads.set(self.reads.get() + 1);
+        (block == &self.model.blocks[0]).then_some(self.bytes.as_slice())
+    }
+}
+
+fn fixture() -> (Source, SceneProjection) {
+    let mut ids = SequenceIdGenerator::new(7_300_000);
+    let model_version = ResourceVersion {
+        asset: ids.generate(),
+        revision: ids.generate(),
+    };
+    let material_version = ResourceVersion {
+        asset: ids.generate(),
+        revision: ids.generate(),
+    };
+    let mut bytes: Vec<_> = [-0.8_f32, -0.8, 0., 0.8, -0.8, 0., 0., 0.8, 0.]
+        .into_iter()
+        .flat_map(f32::to_le_bytes)
+        .collect();
+    let index_offset = bytes.len() as u64;
+    bytes.extend([0_u32, 1, 2].into_iter().flat_map(u32::to_le_bytes));
+    let stream = |format: ElementFormat, offset, len| TypedStream {
+        format,
+        count: 3,
+        stride: format.size() as u32,
+        chunks: vec![BlobSpan {
+            role: "geometry".into(),
+            offset,
+            len,
+        }],
+    };
+    let model = ModelAsset {
+        coordinates: CoordinateSystem::RightHandedYUpMeters,
+        lighting: None,
+        skinning: None,
+        blocks: vec![DataBlock {
+            role: "geometry".into(),
+            blob: BlobId::for_bytes(&bytes),
+            len: bytes.len() as u64,
+        }],
+        nodes: vec![ModelNode {
+            id: local("node"),
+            name: "Opaque red triangle".into(),
+            parent: None,
+            transform: Transform::default(),
+            mesh: Some(local("mesh")),
+        }],
+        meshes: vec![ModelMesh {
+            id: local("mesh"),
+            primitives: vec![MeshPrimitive {
+                id: local("primitive"),
+                positions: stream(ElementFormat::F32x3, 0, index_offset),
+                indices: stream(ElementFormat::U32, index_offset, 12),
+                normals: None,
+                tangents: None,
+                texcoords: vec![],
+                colors: None,
+                material_slot: None,
+                joints: None,
+                weights: None,
+                bounds: Bounds {
+                    min: [-1., -1., 0.],
+                    max: [1., 1., 0.],
+                },
+            }],
+        }],
+        material_slots: vec![],
+    };
+    model.validate().unwrap();
+    let projection = SceneProjection {
+        draws: vec![StaticDraw {
+            id: DrawIdentity {
+                component: ProjectedComponentId::Author(ids.generate()),
+                node: local("node"),
+                primitive: local("primitive"),
+            },
+            entity: ProjectedEntityId::Author(ids.generate()),
+            geometry: PrimitiveKey {
+                model: model_version,
+                primitive: local("primitive"),
+            },
+            world: Affine3d::from_scale_rotation_translation(
+                [1.; 3],
+                [0., 0., 0., 1.],
+                [0., 0., 0.5],
+            ),
+            material: Some(AssetRef {
+                asset: material_version.asset,
+                revision: Some(material_version.revision),
+            }),
+            cast_shadows: false,
+            receive_shadows: false,
+            skin_palette: None,
+        }],
+        unique_primitives: 1,
+        ..Default::default()
+    };
+    (
+        Source {
+            model_version,
+            material_version,
+            model,
+            material: MaterialAsset {
+                model: MaterialModel::Unlit {
+                    color: [1., 0., 0., 1.],
+                },
+                alpha: AlphaMode::Opaque,
+                double_sided: false,
+                textures: vec![],
+            },
+            bytes,
+            reads: Cell::new(0),
+        },
+        projection,
+    )
+}
+
+fn camera(offset_x: f32) -> StaticCamera {
+    StaticCamera {
+        view_projection: [
+            [1., 0., 0., 0.],
+            [0., 1., 0., 0.],
+            [0., 0., 1., 0.],
+            [offset_x, 0., 0., 1.],
+        ],
+        origin: [0.; 3],
+        forward: [0., 0., 1.],
+    }
+}
+
+fn pipeline(device: &wgpu::Device) -> (wgpu::RenderPipeline, wgpu::BindGroupLayout) {
+    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("linear-overlay test uniform layout"),
+        entries: &[wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: wgpu::BufferSize::new(96),
+            },
+            count: None,
+        }],
+    });
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("linear-overlay test shader"),
+        source: wgpu::ShaderSource::Wgsl(
+            r#"
+struct Parameters { matrix: mat4x4<f32>, color: vec4<f32>, depth: vec4<f32> }
+@group(0) @binding(0) var<uniform> parameters: Parameters;
+@vertex fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
+    let points = array<vec2<f32>, 3>(vec2<f32>(-0.8, -0.8), vec2<f32>(0.8, -0.8), vec2<f32>(0.0, 0.8));
+    return parameters.matrix * vec4<f32>(points[index], parameters.depth.x, 1.0);
+}
+@fragment fn fs_main() -> @location(0) vec4<f32> { return parameters.color; }
+"#
+            .into(),
+        ),
+    });
+    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("linear-overlay test pipeline layout"),
+        bind_group_layouts: &[Some(&layout)],
+        immediate_size: 0,
+    });
+    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("linear-overlay test pipeline"),
+        layout: Some(&pipeline_layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_main"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs_main"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: wgpu::TextureFormat::Rgba16Float,
+                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        primitive: Default::default(),
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: wgpu::TextureFormat::Depth32Float,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: Default::default(),
+        multiview_mask: None,
+        cache: None,
+    });
+    (pipeline, layout)
+}
+
+fn binding(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    camera: StaticCamera,
+    color: [f32; 4],
+    depth: f32,
+) -> wgpu::BindGroup {
+    // Immutable per-encode bindings prevent later frames overwriting an earlier encoded pass.
+    let mut values: Vec<_> = camera.view_projection.into_iter().flatten().collect();
+    values.extend(color);
+    values.extend([depth, 0., 0., 0.]);
+    let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("linear-overlay test prepared parameters"),
+        contents: bytemuck::cast_slice(&values),
+        usage: wgpu::BufferUsages::UNIFORM,
+    });
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("linear-overlay test prepared binding"),
+        layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: buffer.as_entire_binding(),
+        }],
+    })
+}
+
+fn copy(
+    ctx: &RenderContext<'_>,
+    encoder: &mut wgpu::CommandEncoder,
+    target: &ExternalImageTarget,
+) -> wgpu::Buffer {
+    let buffer = ctx.device().create_buffer(&wgpu::BufferDescriptor {
+        label: Some("linear-overlay pixel snapshot"),
+        size: u64::from(SIZE * SIZE * 4),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture: target.texture(),
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(SIZE * 4),
+                rows_per_image: Some(SIZE),
+            },
+        },
+        wgpu::Extent3d {
+            width: SIZE,
+            height: SIZE,
+            depth_or_array_layers: 1,
+        },
+    );
+    buffer
+}
+
+async fn read(ctx: &RenderContext<'_>, buffer: wgpu::Buffer) -> Vec<u8> {
+    #[cfg(target_arch = "wasm32")]
+    let _ = ctx;
+    let (tx, rx) = flume::bounded(1);
+    buffer
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, move |result| {
+            tx.send(result).unwrap();
+        });
+    #[cfg(not(target_arch = "wasm32"))]
+    ctx.device()
+        .poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(std::time::Duration::from_secs(10)),
+        })
+        .expect("GPU readback timed out");
+    rx.recv_async()
+        .await
+        .expect("GPU map callback dropped")
+        .expect("GPU map failed");
+    let bytes = buffer.slice(..).get_mapped_range().to_vec();
+    buffer.unmap();
+    bytes
+}
+
+fn pixel(bytes: &[u8], x: usize, y: usize, expected: [u8; 4]) {
+    let offset = (y * SIZE as usize + x) * 4;
+    let actual = &bytes[offset..offset + 4];
+    assert!(
+        actual
+            .iter()
+            .zip(expected)
+            .all(|(&a, b)| a.abs_diff(b) <= 4),
+        "pixel ({x}, {y}): {actual:?}, expected {expected:?}"
+    );
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn linear_overlay_shares_mesh_depth_color_and_encoder_order() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let (source, projection) = fixture();
+    let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    renderer.update(&projection, &source).unwrap();
+    let resources = renderer.stats();
+    let reads = source.reads.get();
+    let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+    let mut ui = UiMeshRenderer::new_with_format(&ctx, FORMAT);
+    let target = ui
+        .external_images_mut()
+        .create_target(ExternalImageId::new(), SIZE, SIZE, FORMAT)
+        .unwrap();
+    let (pipeline, layout) = pipeline(ctx.device());
+    let front = binding(ctx.device(), &layout, camera(0.), [0., 0., 0.5, 0.5], 0.25);
+    let behind = binding(ctx.device(), &layout, camera(0.), [0., 0.5, 0., 0.5], 0.75);
+    let shifted = binding(
+        ctx.device(),
+        &layout,
+        camera(0.85),
+        [0., 0., 0.5, 0.5],
+        0.25,
+    );
+    let mut encoder = ctx.device().create_command_encoder(&Default::default());
+    let calls = Cell::new(0);
+    let mut snapshots = Vec::new();
+    for (camera, binding) in [
+        (camera(0.), &front),
+        (camera(0.), &behind),
+        (camera(0.85), &shifted),
+    ] {
+        renderer
+            .encode_with_linear_overlay(
+                &mut view,
+                &mut encoder,
+                &target,
+                camera,
+                [0., 0., 0., 1.],
+                None,
+                |pass| {
+                    calls.set(calls.get() + 1);
+                    pass.set_pipeline(&pipeline);
+                    pass.set_bind_group(0, binding, &[]);
+                    pass.draw(0..3, 0..1);
+                },
+            )
+            .unwrap();
+        snapshots.push(copy(&ctx, &mut encoder, &target));
+    }
+    let accepted_stats = view.stats();
+    let mut invalid = camera(0.);
+    invalid.origin[0] = f64::NAN;
+    assert!(matches!(
+        renderer.encode_with_linear_overlay(
+            &mut view,
+            &mut encoder,
+            &target,
+            invalid,
+            [0., 0., 0., 1.],
+            None,
+            |_| calls.set(calls.get() + 1),
+        ),
+        Err(StaticRenderError::NonFinite)
+    ));
+    assert_eq!(calls.get(), 3);
+    assert_eq!(view.stats(), accepted_stats);
+    snapshots.push(copy(&ctx, &mut encoder, &target));
+    renderer
+        .encode(
+            &mut view,
+            &mut encoder,
+            &target,
+            camera(0.),
+            [0., 0., 0., 1.],
+        )
+        .unwrap();
+    snapshots.push(copy(&ctx, &mut encoder, &target));
+    view.set_shading(ShadingSettings {
+        mode: ShadingMode::Scene,
+        exposure: 0.5,
+        tone_mapping: false,
+    });
+    renderer
+        .encode_with_linear_overlay(
+            &mut view,
+            &mut encoder,
+            &target,
+            camera(0.),
+            [0., 0., 0., 1.],
+            None,
+            |pass| {
+                pass.set_pipeline(&pipeline);
+                pass.set_bind_group(0, &front, &[]);
+                pass.draw(0..3, 0..1);
+            },
+        )
+        .unwrap();
+    snapshots.push(copy(&ctx, &mut encoder, &target));
+    ctx.queue().submit(Some(encoder.finish()));
+    let mut pixels = Vec::new();
+    for snapshot in snapshots {
+        pixels.push(read(&ctx, snapshot).await);
+    }
+    // 50% blue blends over the red mesh in linear space, then one sRGB encoding produces 188.
+    pixel(&pixels[0], 32, 32, [188, 0, 188, 255]);
+    pixel(&pixels[1], 32, 32, [255, 0, 0, 255]);
+    // Camera changes affect both producers while earlier encoded pixel copies remain unchanged.
+    pixel(&pixels[2], 32, 32, [0, 0, 0, 255]);
+    pixel(&pixels[2], 51, 32, [188, 0, 188, 255]);
+    assert_eq!(pixels[2], pixels[3], "invalid input changed prior output");
+    pixel(&pixels[4], 32, 32, [255, 0, 0, 255]);
+    // Both mesh and overlay receive the single display exposure after their linear blend.
+    pixel(&pixels[5], 32, 32, [137, 0, 137, 255]);
+    assert_eq!(
+        source.reads.get(),
+        reads,
+        "encode reread immutable resource bytes"
+    );
+    assert_eq!(
+        renderer.stats(),
+        resources,
+        "overlay changed mesh resources"
+    );
+    assert_eq!(
+        view.stats().draw_calls,
+        1,
+        "overlay leaked into mesh draw stats"
+    );
+    let error = scope.pop().await;
+    assert!(error.is_none(), "GPU validation error: {error:?}");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn linear_overlay_shares_mesh_depth_color_and_encoder_order_native() {
+    pollster::block_on(linear_overlay_shares_mesh_depth_color_and_encoder_order());
+}

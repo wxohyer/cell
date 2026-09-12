@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#141b24">
+  <title>Cell · Gaussian Splatting Lab</title>
+  <link data-trunk rel="rust" data-target-name="gaussian_splatting" data-wasm-opt="0">
+  <style>
+    html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#141b24;color:#d7e1ec;font:14px system-ui,sans-serif}
+    canvas{display:block;width:100%;height:100%;outline:none}
+    #workbench-startup-status{position:fixed;inset:0;display:grid;place-content:center;gap:12px;text-align:center;pointer-events:none;background:#141b24;z-index:2}
+    #workbench-startup-status[data-stage="ready"]{display:none}
+    #workbench-startup-status strong{font-size:22px;color:#7bd2e3}
+    #workbench-startup-error{position:fixed;bottom:20px;left:20px;right:20px;white-space:pre-wrap;background:#35262c;padding:16px;z-index:3}
+  </style>
+</head>
+<body>
+  <div id="workbench-startup-status"><strong>Cell · 高斯场景实验室</strong><span id="workbench-startup-status-text">正在准备模型与 GPU 场景…</span></div>
+  <script>
+    function showError(reason){
+      let panel=document.getElementById('workbench-startup-error');
+      if(!panel){panel=document.createElement('pre');panel.id='workbench-startup-error';document.body.appendChild(panel);}
+      panel.textContent=String(reason);
+    }
+    window.addEventListener('error',e=>showError(e.error||e.message));
+    window.addEventListener('unhandledrejection',e=>showError(e.reason));
+  </script>
+</body>
+</html>

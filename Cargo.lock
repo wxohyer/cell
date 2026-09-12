@@ -1720,6 +1720,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "gaussian_splatting"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "cell_3d",
+ "cell_graphics",
+ "cell_id",
+ "db",
+ "eui",
+ "eui_components",
+ "eui_winit",
+ "image",
+ "input",
+ "math",
+ "pollster",
+ "render",
+ "rfd",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.20",
+ "wasm-bindgen",
+ "wasm-bindgen-test",
+ "web-time",
+ "wgpu",
+]
+
+[[package]]
 name = "generic-array"
 version = "0.14.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"

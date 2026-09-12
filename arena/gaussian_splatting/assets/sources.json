@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "verified_on": "2026-09-12",
+  "publisher": "Zehao Yu / Mip-Splatting",
+  "repository": "https://huggingface.co/datasets/ZehaoYu/mip-splatting",
+  "revision": "3b392c0e54fc4c30290697fde6268caa7964d4e8",
+  "metadata_url": "https://huggingface.co/api/datasets/ZehaoYu/mip-splatting/tree/3b392c0e54fc4c30290697fde6268caa7964d4e8",
+  "reference_viewer": "https://niujinshuchong.github.io/mip-splatting-demo/materials.html",
+  "license_status": "No explicit model license was present in the publisher README or dataset metadata at verification time. Public access is not a redistribution license. Downloaded models are local research inputs and must not be committed or redistributed with this repository.",
+  "default_models": ["materials", "ficus"],
+  "models": {
+    "materials": {
+      "filename": "materials.ksplat",
+      "format": "legacy-ksplat-0.0",
+      "url": "https://huggingface.co/datasets/ZehaoYu/mip-splatting/resolve/3b392c0e54fc4c30290697fde6268caa7964d4e8/materials.ksplat",
+      "size_bytes": 5387524,
+      "sha256": "ed1f632af3796c5cacb060b0721e0bafc269f2917c37a25867faf5cea744e8ef",
+      "description": "The exact compact model loaded by the user-provided Materials viewer; static RGB, no higher-order SH.",
+      "observed_header_count": 224000,
+      "observed_alpha_zero_count": 284,
+      "observed_nonzero_alpha_count": 223716
+    },
+    "ficus": {
+      "filename": "ficus.ksplat",
+      "format": "legacy-ksplat-0.0",
+      "url": "https://huggingface.co/datasets/ZehaoYu/mip-splatting/resolve/3b392c0e54fc4c30290697fde6268caa7964d4e8/ficus.ksplat",
+      "size_bytes": 4254820,
+      "sha256": "3639c33100f6df02e16da0238919143ad9ca6272f62267feca9157457f2e3ea3",
+      "description": "Isolated plant from the author's synthetic-scene collection; useful for thin structures and Mesh occlusion comparisons."
+    },
+    "chair": {
+      "filename": "chair.ksplat",
+      "format": "legacy-ksplat-0.0",
+      "url": "https://huggingface.co/datasets/ZehaoYu/mip-splatting/resolve/3b392c0e54fc4c30290697fde6268caa7964d4e8/chair.ksplat",
+      "size_bytes": 3731560,
+      "sha256": "cd913f8aa3ce0cf215cf6331d21f010e2596e023e31de0d0a816ed54c9612a3c",
+      "description": "Optional small isolated chair model."
+    },
+    "bonsai": {
+      "filename": "bonsai.ksplat",
+      "format": "legacy-ksplat-0.0",
+      "url": "https://huggingface.co/datasets/ZehaoYu/mip-splatting/resolve/3b392c0e54fc4c30290697fde6268caa7964d4e8/bonsai.ksplat",
+      "size_bytes": 30153112,
+      "sha256": "a5c7d1b721f861e3713117c4180a8d44bdfd8d8684531f590ac2a71fec72c85c",
+      "description": "Optional larger real capture including its indoor environment; not an isolated bonsai object."
+    }
+  },
+  "related_exports": [
+    {
+      "filename": "materials.ply",
+      "url": "https://huggingface.co/datasets/ZehaoYu/mip-splatting/resolve/3b392c0e54fc4c30290697fde6268caa7964d4e8/materials.ply",
+      "size_bytes": 50876747,
+      "sha256": "52be6f64a03d387a16c3d5c68f2cbb31c1f5b12f6ecc6c1f849983a16f06cfdb",
+      "observed_vertex_count": 205142,
+      "description": "Different export: binary little-endian PLY with SH3 and no filter_3D field. Its vertex count does not match the KSplat's nonzero-alpha count; do not treat the difference as KSplat padding. Not downloaded by fetch_models.py."
+    }
+  ]
+}

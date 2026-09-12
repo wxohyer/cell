@@ -1,9 +1,11 @@
-//! Revision-keyed Scene and standalone Model previews without project/source-file IO.
+//! Revision-keyed Scene and standalone Model previews with linear HDR composition.
 //!
 //! Views choose BaseColor, scene lights or the fixed-light MaterialPreview profile.
 //! PBR factors and five independently bound texture roles use linear HDR shading
 //! followed by one display transform. This is not an IBL or shadow renderer.
 //! Each view owns camera/depth/instances; geometry and textures are shared.
+//! Host-owned linear overlay passes can share opaque scene depth before the common display mapping
+//! without becoming scene resources. This module performs no project or source-file IO.
 mod environment;
 mod gizmo;
 mod lighting;

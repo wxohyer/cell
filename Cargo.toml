@@ -32,6 +32,7 @@ members = [
     "arena/cell_scene_workbench",
     "app/cell_editor",
     "arena/sdf",
+    "arena/gaussian_splatting",
     "arena/altas",
     "arena/console",
     "arena/cell_eui_console",
@@ -147,3 +148,7 @@ eui_components = { path = "eui_components" }
 inherits = "release"
 debug = 2
 strip = "none"
+
+# Keep the interactive research viewer's 200k+ point CPU ordering responsive in dev builds.
+[profile.dev.package.gaussian_splatting]
+opt-level = 3

@@ -1,4 +1,4 @@
-# 静态 Scene 与 Model 预览
+# 静态 Scene、Model 预览与线性颜色合成
 
 正式入口为 `render::three_d::StaticSceneRenderer`；`update` 消费作者 Scene 的只读投影，
 `update_model` 消费单一 Model 的只读投影，二者使用相同资源校验、预算与 GPU 缓存。
@@ -25,7 +25,9 @@ normal scale 作用于切线空间 XY；AO 按 `mix(1, sample, strength)` 调整
 Unlit 保留自身颜色。已有 MatCap 有独立 shader 分支；本次五贴图回归不扩展其能力。
 当前没有 IBL、阴影或完整多层材质。`diagnostics_for_shading(mode)` 只在 BaseColor 模式
 对 PBR 材质返回 `PbrBaseColorOnly`；兼容入口 `diagnostics()` 表示默认 BaseColor 视图，
-不能用它宣称 MaterialPreview 也没有灯光。
+不能用它宣称 MaterialPreview 也没有灯光。具体实现以
+[`lighting.rs`](../src/three_d/lighting.rs) 和
+[`static_preview.wgsl`](../src/three_d/static_preview.wgsl) 为准。
 
 Opaque 忽略最终 alpha；Mask 在基础色计算后按 cutoff 丢弃，存活片元 alpha 为 1；
 Blend 输出线性预乘颜色、开启深度测试而不写深度，按每视图实例中心深度从远到近绘制。
@@ -34,8 +36,9 @@ Blend 输出线性预乘颜色、开启深度测试而不写深度，按每视�
 
 离屏目标须为同一共享 Device Arc 所有权域的 `ExternalImageTarget`，格式固定
 `Rgba8UnormSrgb`。场景先在 `Rgba16Float` 线性预乘 HDR 中混合，再一次曝光/可选色调映射，
-sRGB 目标负责最终存储编码。目标采样结果为经过显示变换的线性预乘颜色，符合 EUI 外部
-图像合成合同，UI 不重复曝光。BaseColor 不应用灯光曝光/色调映射，保持旧像素结果。
+sRGB 目标负责最终存储编码。BaseColor 不执行曝光或色调映射；其它模式应用曝光，并可启用
+ACES fitted 色调映射。目标采样结果为经过显示变换的线性预乘颜色，符合 EUI 外部图像合成
+合同；UI 不额外执行场景曝光。
 
 ## 共享与视图
 
@@ -153,7 +156,6 @@ Gizmo 之前合成，只修改遮罩外侧，不改物体内部材质或作者�
 覆盖真实斜边、空角、内部颜色、悬停/选中区别、遮挡、清除以及同 encoder 顺序；输出小型
 GPU 像素样本 `/tmp/cell-outline-selected.png` 与 `/tmp/cell-outline-hover.png`。
 
-
 ## 材质与单 Model 缩略图
 
 应用提供以资源版本为根的授权快照；render 不读取项目存储、不发布临时 Scene、Model
@@ -178,3 +180,28 @@ cargo test --locked -p render --test material_preview_gpu -- --nocapture --test-
 
 历史 D2 文档和旧 `PbrBaseColorOnly` 测试描述的是默认 BaseColor，而非当前全部着色能力。
 本轮实际 GPU/平台执行结果由应用验收记录单列；新增测试源码不等于已经完成浏览器或 GUI 验收。
+
+## 宿主线性渲染扩展
+
+`encode_with_linear_overlay` 接收与 `encode` 相同的 view、encoder、target、camera、clear，
+随后是可选 `StaticEnvironment` 和一次 `FnOnce(&mut wgpu::RenderPass<'_>)` 回调。
+Mesh/环境完成后、曝光与色调映射前，render 开启一个读取已有 HDR 颜色的 pass：
+颜色格式 `Rgba16Float`，深度格式 `Depth32Float`，采样数 1，深度 attachment 只读。
+旧入口不执行这个回调，也不额外开启空 pass。
+
+调用方提前完成所有可失败的资源准备与校验，使用同一 Device Arc、`StaticCamera` 与目标尺寸。
+回调只编码已准备资源，没有中途失败回滚合同；render 的输入校验失败时不调用回调。
+管线必须关闭深度写入；典型透明生产者使用 `LessEqual` 和线性预乘 alpha 混合，
+按自己的透明顺序绘制。数据、GPU 资源、上传预算和额外 draw 计数由宿主负责，
+不计入 `StaticViewStats` 的 Mesh draw/资源字段。不能在回调里重读项目或来源文件。
+
+这条通用接口让宿主生产者与 opaque/mask Mesh 共用深度，最后共同接受显示变换；
+不引入领域资源格式、来源 SDK 或 Arena 依赖。现有 Blend Mesh 此时已经绘完，
+因此接口不保证外部透明几何与 Blend Mesh 的相交排序，也不提供 OIT。
+只读深度 attachment 不等于可采样深度纹理，当前深度目标仍仅用于 render attachment。
+
+真实 GPU 回归见 [`linear_overlay_gpu.rs`](../tests/linear_overlay_gpu.rs)：共用相机的前后
+遮挡、线性透明混合、同 view/target 在一个 encoder 内多次编码与像素快照、失败前置校验，
+以及恢复旧入口后的资源复用。原生运行入口：
+`cargo test --locked -p render --test linear_overlay_gpu -- --nocapture`；同一异步测试体也提供
+浏览器 WebGPU 入口，实际运行结果须按后端单独记录。

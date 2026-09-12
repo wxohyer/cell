@@ -1,0 +1,42 @@
+[package]
+name = "gaussian_splatting"
+version = "0.1.0"
+edition = "2024"
+default-run = "gaussian_splatting"
+
+[features]
+# Local builds only: data is fetched separately and is not redistributed in the repository.
+bundled-demo = []
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+anyhow = { workspace = true }
+bytemuck = { workspace = true }
+cell_3d = { workspace = true }
+cell_graphics = { workspace = true }
+cell_id = { workspace = true }
+db = { path = "../../db" }
+eui = { path = "../../eui" }
+eui_components = { workspace = true }
+eui_winit = { workspace = true }
+math = { path = "../../math" }
+render = { path = "../../render" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+web-time = { workspace = true }
+wgpu = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+pollster = { workspace = true }
+rfd = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = { workspace = true }
+
+[dev-dependencies]
+input = { path = "../../input" }
+image = { workspace = true, features = ["png"] }
+wasm-bindgen-test = { workspace = true }

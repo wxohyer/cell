@@ -1,0 +1,51 @@
+/* Cell's dark viewer shell keeps the rendered scene as the main visual. */
+Label { font-family: system-ui, sans-serif; padding: 0; color: #dfe5ee; font-size: 12; }
+VBox, HBox { padding: 0; spacing: 8; background: #00000000; border-color: none; }
+.lab-root { background: #11151c; splitter-size: 1; splitter-color: #29313d; }
+.header-frame { padding: 0; background: #1a2029; border-color: #2a323e; border-width: 1; }
+.brand { padding: 15 22; spacing: 5; }
+.brand-title { font-size: 19; color: #edf2fa; }
+.brand-caption { font-size: 11; color: #8d9aac; }
+.toolbar { padding: 20 10; spacing: 10; }
+.button {
+  height: 32; min-height: 32; min-width: 68; padding: 6 14;
+  font-size: 12; color: #cbd5e5; background: #252e3b;
+  background-hover: #344255; border-color: #3a475a; border-width: 1; corner-radius: 6;
+}
+.button.primary { color: #10212c; background: #7fd8ed; background-hover: #a1e7f5; border-color: #7fd8ed; }
+.button.preset { width: 110; color: #bed2e9; background: #202a37; }
+.preset-row { spacing: 10; padding: 3 0 0 0; }
+.inspector-frame { padding: 0; background: #191f28; border-color: none; }
+.inspector { padding: 22 18; spacing: 22; background: #191f28; }
+.section { spacing: 10; }
+.model-section { spacing: 8; }
+.eyebrow { font-size: 10; color: #8493a8; }
+.model-title { font-size: 18; color: #edf2fa; }
+.muted { color: #8291a6; font-size: 11; }
+.section-title { color: #d8e2ef; font-size: 13; padding: 0; }
+.data-card { padding: 16; background: #222e3c; border-color: #34465b; border-width: 1; corner-radius: 9; }
+.data-content { spacing: 7; }
+.metric-hero { font-family: monospace; font-size: 27; color: #a6e7f4; }
+.metric-caption { color: #9fafc3; font-size: 11; }
+.toggle { font-size: 12; color: #bfccdc; padding: 1 0; }
+.field-select {
+  width: 246; height: 34; min-height: 34; font-size: 12; padding: 7 10;
+  background: #232d3a; color: #dce6f3; border-color: #3b4b61;
+  popup-background: #232d3a; popup-border-color: #41546c;
+  hover-background: #33465e; selected-background: #354e68;
+  focus-border-color: #7fd8ed; border-width: 1; corner-radius: 6;
+}
+.field-heading { spacing: 16; }
+.field-label { font-size: 12; color: #b7c6d9; min-width: 154; }
+.field-value { font-family: monospace; color: #8fdaec; font-size: 12; }
+.parameter-slider { width: 246; height: 24; track-color: #35465c; fill-color: #75cbdf; handle-color: #dbf7fd; }
+.performance-card { padding: 14; background: #141b24; border-color: #2b3747; border-width: 1; corner-radius: 8; }
+.performance-content { spacing: 8; }
+.readout { color: #9faec2; font-size: 11; }
+.viewport-dock { background: #11151c; }
+.viewport-header { padding: 0; background: #141b24; border-color: none; }
+.viewport-caption { padding: 12 20; color: #8291a6; font-size: 11; }
+.viewport-footer { padding: 0; background: #141b24; border-color: none; }
+.navigation-hint { padding: 11 20; color: #77889f; font-size: 11; }
+.status-frame { padding: 0; background: #101720; border-color: #273240; border-width: 1; }
+.status-label { padding: 8 20; color: #90a2b9; font-size: 11; }

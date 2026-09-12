@@ -26,6 +26,7 @@ pub enum CellEditorCommand {
     NewBlueprint,
     NewUi,
     NewScene,
+    ImportImages,
     Undo,
     Redo,
     Cut,
@@ -47,6 +48,7 @@ impl CellEditorCommand {
             Self::NewBlueprint => "file.new-blueprint",
             Self::NewUi => "file.new-ui",
             Self::NewScene => "file.new-scene",
+            Self::ImportImages => "file.import-images",
             Self::Undo => "edit.undo",
             Self::Redo => "edit.redo",
             Self::Cut => "edit.cut",
@@ -68,6 +70,7 @@ impl CellEditorCommand {
             Self::NewBlueprint => "创建蓝图",
             Self::NewUi => "创建 UI",
             Self::NewScene => "创建场景",
+            Self::ImportImages => "导入图片",
             Self::Undo => "撤销",
             Self::Redo => "恢复",
             Self::Cut => "剪切",
@@ -94,7 +97,8 @@ impl CellEditorCommand {
             Self::Cut => Some("CmdOrCtrl+X"),
             Self::Copy => Some("CmdOrCtrl+C"),
             Self::Paste => Some("CmdOrCtrl+V"),
-            Self::SceneHierarchy
+            Self::ImportImages
+            | Self::SceneHierarchy
             | Self::UiHierarchy
             | Self::BlueprintHierarchy
             | Self::Documentation
@@ -115,7 +119,8 @@ impl CellEditorCommand {
             Self::Cut => Some("Ctrl+X"),
             Self::Copy => Some("Ctrl+C"),
             Self::Paste => Some("Ctrl+V"),
-            Self::SceneHierarchy
+            Self::ImportImages
+            | Self::SceneHierarchy
             | Self::UiHierarchy
             | Self::BlueprintHierarchy
             | Self::Documentation
@@ -131,6 +136,7 @@ pub const FILE_COMMANDS: &[CellEditorCommand] = &[
     CellEditorCommand::NewBlueprint,
     CellEditorCommand::NewUi,
     CellEditorCommand::NewScene,
+    CellEditorCommand::ImportImages,
 ];
 
 pub const EDIT_COMMANDS: &[CellEditorCommand] = &[
@@ -193,6 +199,7 @@ pub enum ProjectSelectionPurpose {
 pub enum CellEditorCommandExecution {
     Completed(ProjectControllerOutcome),
     NeedsProjectSelection(ProjectSelectionPurpose),
+    NeedsImageSelection,
     OpenHierarchy(EditorKind),
 }
 
@@ -272,7 +279,8 @@ impl CellEditorCommandRegistry {
             CellEditorCommand::SaveProject
             | CellEditorCommand::NewBlueprint
             | CellEditorCommand::NewUi
-            | CellEditorCommand::NewScene => project.can_modify_project(),
+            | CellEditorCommand::NewScene
+            | CellEditorCommand::ImportImages => project.can_modify_project(),
             CellEditorCommand::Undo => project.can_undo(),
             CellEditorCommand::Redo => project.can_redo(),
             CellEditorCommand::Cut => {
@@ -307,6 +315,9 @@ impl CellEditorCommandRegistry {
                 project.open_project(selection)
             }
             CellEditorCommand::SaveProject => project.save_project(),
+            CellEditorCommand::ImportImages => {
+                return CellEditorCommandExecution::NeedsImageSelection;
+            }
             CellEditorCommand::NewBlueprint => project.create_asset(
                 context.destination.as_ref(),
                 ProjectAssetTemplate::Blueprint,

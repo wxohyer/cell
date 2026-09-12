@@ -10,7 +10,16 @@
 其 `begin_animated` 入口沿用同一协议导入嵌入 GLB 的节点 TRS Animation 资源，
 同时生成引用真实 Model 的单根 Prefab，并将来源和初始 baseline 纳入同一次发布。
 `SceneResourceSnapshot` 从授权端口读取作者草稿与固定资源版本，展开静态实例并复用不可变几何块，
-见[静态场景快照](docs/static-scene-snapshot.md)。`prepare_scene_edit` 经同一授权端口准备
+见[静态场景快照](docs/static-scene-snapshot.md)。
+`AssetResourceSnapshot::load` 以精确 Model 或 Material 版本为根读取完整 Material/Texture 依赖图，
+供[资源缩略图](../docs/development/image-resource-browser-plan.md)使用，无需作者 Scene 或工作副本。
+它与 Scene 快照共用读取器、来源预算、descriptor/manifest/hash 校验和依赖解析；浮动引用仅在
+本次冻结的 Catalog 中解析，精确版本不回退为 current。复用旧快照的不可变块仍需重新授权描述，
+完成前再次读取根描述并检查物理 Head、epoch 与 ProjectRevision；调用方核对会话/请求身份后
+才替换显示。此快照不创建 Session、Transaction 或 Undo，也不持有 GPU 资源；
+应用将解码或离屏结果交给[RGBA 图片合成](../render/docs/raster-images.md)。
+
+`prepare_scene_edit` 经同一授权端口准备
 绑定 Project/Scene/Revision 的实体、完整局部 TRS、Prefab 实例化、稳定材质覆盖和保存操作；完整变换修改形成一次历史。
 `import_self_contained_glb` 为无外部依赖 GLB 提供有预算、独立来源身份、暂存清理和原子发布流程。
 `import_gltf_source` 通过 Host 的有界 `SourceResolver` 接入 glTF/GLB 来源包，复用同一原子发布与取消路径。

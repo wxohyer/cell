@@ -32,6 +32,7 @@ EditorRegistry 按 AssetKind 路由：
 - Blueprint → `BlueprintProjectAdapter`；
 - Custom(`ui`) → `UiProjectAdapter`；
 - Scene → `SceneProjectAdapter`；Prefab Definition → 独立 `PrefabProjectAdapter`；
+- Image / Texture → 中央图片浏览器；Cell Texture 经描述与像素块读取；
 - 其它资源 → 通用 Asset Inspector。
 
 切换编辑器不会重新打开项目、复制 Browser 状态或重建 Undo 历史。三个独立 Workbench 位于
@@ -47,9 +48,11 @@ Selection、NavigationHistory 和 History。它不是操作系统窗口全屏。
 最大化与 Panel 几何以 Workbench 状态为权威，Browser state 中的 `maximized` 只是按钮镜像；当前
 应用只保证同一运行态还原原几何，尚未持久化跨启动的完整 `WorkbenchLayoutState` 或 Panel 高度。
 
-当前 Asset View 使用由 CSS 固定的中等 Tile，也可切换 List；尚无搜索、面向用户的缩略图尺寸调节、
-真实资源缩略图。Asset View 按可见范围绘制并支持键盘滚动定位；两列模式通过 Session 查询当前
-目录资源和目录骨架，隐藏 Asset View 的全文件树模式使用完整投影。目录查询还不是分页协议。
+当前 Asset View 使用由 CSS 固定的中等 Tile，也可切换 List；两种模式均使用资源自己的可用缩略图，
+等待、失败或无可用预览时保留类型图标。图片使用实际内容，Material 与 Model 在空闲时生成材质球和
+模型离屏预览。尚无搜索或面向用户的缩略图尺寸调节。Asset View 按可见范围绘制并支持键盘滚动定位；
+两列模式通过 Session 查询当前目录资源和目录骨架，隐藏 Asset View 的全文件树模式使用完整投影。
+目录查询还不是分页协议。
 
 Browser 用户状态按项目与 state key 串行合并，150ms debounce，写失败显示非阻断提示；Native
 析构最多等待两秒 flush。Web 写入保持串行，但浏览器强制终止页面不能保证最后一笔异步写入完成。
@@ -91,6 +94,51 @@ Web 以 `trunk serve --features scene-demo` 启动并访问 `?cell-scene-demo=cr
 `three-d-acceptance` feature 的原生 `cell_3d_acceptance` 工具通过相同正式命令创建可重开的验收工程，
 使用 `s1` 生成导入案例、`s5` 生成节点动画案例、`s7` 生成内燃机机械预演案例；入口、已验范围与证据见
 [内燃机 3D 实施记录](../../docs/development/engine-courseware-3d-progress.md)。
+
+## 图片浏览与资源缩略图
+
+单击图片在中央工作区打开临时预览页签，再单击另一张图片替换该页签；双击或 Enter 将页签固定。
+浏览器提供适应视图、100%、缩放、拖动平移、90° 旋转和棋盘格/深色/浅色背景。首次加载与窗口
+变化时，适应模式保持整图可见。信息区显示来源尺寸、显示投影尺寸、格式、通道、缩放和必要的
+降采样、首帧或 HDR 显示说明；加载、超预算和不支持的编码显示具体原因。
+
+工具栏和键鼠操作汇入同一 `ImageViewIntent`；设备解释由窄 `ImageViewInput` 处理。
+画布聚焦时 `F` / Home 适应、`1` 原始尺寸、`+` / `-` 缩放、方向键平移、`Q` / `E` 旋转、
+`B` 切换背景；滚轮以指针为锚点缩放。拖动保留捕获，Escape、失焦或来源变化取消当前平移。
+缩放、旋转、背景和未确认的平移均属于各页签的视图状态，不改变作品、项目 Revision 或 Undo。
+100% 以一个原图像素对应一个逻辑显示像素定义。
+
+来源图片支持 PNG、JPG/JPEG、BMP、TGA、WebP、GIF、TIFF、HDR/RGBE 和 OpenEXR；WebP/GIF/TIFF
+预览静态首帧或首幅图。HDR/EXR 生成明确的显示映射，保留原始来源 bytes。DDS、KTX/KTX2 读取支持
+编码的二维 base mip；array、cubemap、volume、BasisU 转码等变体显示明确限制，具体编码范围见
+[图片资源浏览器规划](../../docs/development/image-resource-browser-plan.md)；实际测试与平台范围见
+[验收记录](../../docs/development/image-resource-browser-validation.md)。Cell `.celltexture` 使用
+`TextureAsset::decode_mip(0, ...)`，从授权的精确资源版本读取描述和相关像素块，不把描述当成图片文件。
+新的来源图片统一导入为 Image；已有 Catalog 类型保持原样，不隐式迁移。
+
+“文件 → 导入图片”（`file.import-images`）在 Desktop/Web 选择多张图片，最多 32 张，单文件
+64 MiB、合计 128 MiB。Host 先检查整批大小再进行有界读取，结果保留选择时的项目和目标目录身份；
+应用重新核对目标后一次执行 `ProjectCommand::ImportFiles`。与无窗口入口共用权限、事务和历史，
+文件选择器本身不写工程。取消不导入，失效目标不改投其他目录。
+
+图片缓存优先活动图片及可见资源；来源读取和解码串行，CPU 投影缓存有总字节与条目上限。
+请求绑定项目、精确资源版本、ProjectRevision 和会话 generation，旧结果不能回填新项目或新版资源。
+Material/Model 使用 `AssetResourceSnapshot` 读取授权依赖，空闲时一次只推进一个离屏任务；Material
+在临时球体上使用自身参数和贴图，Model 使用自身几何、节点变换和默认材质，skinned Model 显示
+rest pose。临时球体、GPU 设备、渲染目标、读回与缩略图均为可重建缓存，不创建作者 Scene 或项目资源。
+通用图片的 straight RGBA8、GPU 容量、复用与失败合同见
+[RGBA 图片预览与缩略图](../../render/docs/raster-images.md)。
+
+可选 `image-browser-acceptance` feature 提供可重现验收生成器；两个输出位置必须不存在且彼此独立：
+
+```bash
+cargo run --locked -p cell_editor --features image-browser-acceptance --bin cell_image_browser_acceptance -- /tmp/ImageBrowserAcceptance.cell /tmp/ImageBrowserSources
+```
+
+生成器通过正式命令导入 29 张来源图片，并以资源图发布 Cell Texture、两种 PBR Material 和两种 Model，
+包含大图、透明图、HDR/EXR 及 DDS/KTX 样本。来源目录的 `picker/` 另有两张未导入图片供实际文件对话框
+操作，`acceptance.json` 列出身份、来源与重开核对结果。GPU 像素、实际应用和 Computer Use 交互仍需
+按规划分别验收并记录，生成器不会将这些项目标记为通过。
 
 ## 文档编辑区与层级视图
 
@@ -236,10 +284,12 @@ EUI Widget Tree 或 OverlayManager；首个可见 EUI Frame 提交后淡出并�
 显示为禁用；History 为空时撤销/恢复默认置灰，并在事务后实时刷新。
 
 Project Browser 的 Source Tree 和 Asset View 共用项目投影。单击 Blueprint/UI/Scene 即由
-EditorRegistry 打开对应文档，双击或 Enter 也复用同一入口；通用资源单击只更新资源 Inspector。`cell_editor` 已
+EditorRegistry 打开对应文档，双击或 Enter 也复用同一入口；图片单击打开临时图片页签，其他通用资源
+单击更新资源 Inspector。`cell_editor` 已
 接通 Browser 内重命名输入、F2/菜单聚焦、取消与成功收起、两阶段删除确认和实际右键菜单；Duplicate
-以及程序化 Drop/Import Action 也可路由到 Controller。真实指针拖放、全局 DragPreview 和外部文件
-接收尚未实现。所有修改仍转换为 ProjectSession 命令。
+以及程序化 Drop/Import Action 也可路由到 Controller。Tiles/List 与资源树的内部指针拖放、全局
+DragPreview 和 Prefab 拖入 Scene 沿用现有入口；外部操作系统文件拖入尚未接通，图片使用“导入图片”
+文件选择器。所有作品修改仍转换为 ProjectSession 命令。
 
 `ProjectBrowser` 组件已有多 source、Library/Package origin 和只读 capabilities 模型；当前
 `cell_editor` 仍只提供项目 source。未来 Library / Package 后端会把只读 source 挂载到同一个

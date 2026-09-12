@@ -1,0 +1,5 @@
+    Blocking waiting for file lock on build directory
+    Checking eui_components v0.1.0 (/Volumes/App/worktrees/ebb7/Cell/eui_components)
+    Checking eui_project v0.1.0 (/Volumes/App/worktrees/ebb7/Cell/eui_project)
+    Checking cell_editor v0.1.0 (/Volumes/App/worktrees/ebb7/Cell/app/cell_editor)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 13.96s

@@ -1025,8 +1025,11 @@ pub(crate) fn imported_kind(name: &str) -> db::AssetKind {
         Some("material" | "cellmaterial") => db::AssetKind::Material,
         // Source image files stay generic Image assets. `Texture` is reserved for Cell's
         // authored texture format and its renderer-specific metadata.
-        Some("png" | "jpg" | "jpeg") => db::AssetKind::Image,
-        Some("tga" | "hdr" | "celltexture") => db::AssetKind::Texture,
+        Some(
+            "png" | "jpg" | "jpeg" | "bmp" | "tga" | "webp" | "gif" | "tif" | "tiff" | "hdr"
+            | "exr" | "dds" | "ktx" | "ktx2",
+        ) => db::AssetKind::Image,
+        Some("celltexture") => db::AssetKind::Texture,
         Some("gltf" | "glb" | "fbx" | "cellmodel") => db::AssetKind::Model,
         Some("anim" | "animation") => db::AssetKind::Animation,
         Some("wav" | "mp3" | "ogg") => db::AssetKind::Audio,

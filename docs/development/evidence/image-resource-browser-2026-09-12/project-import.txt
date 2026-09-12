@@ -1,0 +1,11 @@
+   Compiling cell_project v0.1.0 (/Volumes/App/worktrees/ebb7/Cell/project)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.21s
+     Running tests/image_imports.rs (target/debug/deps/image_imports-6d04813941732f1b)
+
+running 3 tests
+test celltexture_still_requires_its_domain_adapter_and_cannot_partially_import_a_batch ... ok
+test repeated_new_format_name_rejects_entire_batch_and_preserves_confirmed_sources ... ok
+test source_formats_share_one_import_history_and_reopen_without_reclassifying_old_assets ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+

@@ -1,0 +1,8 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.41s
+     Running unittests src/lib.rs (target/debug/deps/cell_editor-d57eb753753a0263)
+
+running 1 test
+test ui::document_tabs_tests::close_active_scene_chooses_neighbor_and_reopen_preserves_confirmed_draft ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 353 filtered out; finished in 21.84s
+

@@ -65,6 +65,8 @@ pub struct EditorDocuments {
     pub tabs: WidgetId,
     project: Option<ProjectId>,
     active: Option<String>,
+    /// One disposable image tab. Pinning is owned by the controller's document view session.
+    preview_image: Option<String>,
     records: BTreeMap<String, Record>,
     scene_camera_inertia_active: bool,
 }
@@ -74,6 +76,7 @@ impl EditorDocuments {
             tabs,
             project: None,
             active: None,
+            preview_image: None,
             records: BTreeMap::new(),
             scene_camera_inertia_active: false,
         }
@@ -101,6 +104,7 @@ impl EditorDocuments {
                 });
             self.records.clear();
             self.active = None;
+            self.preview_image = None;
             self.scene_camera_inertia_active = false;
             self.project = project;
         }
@@ -113,9 +117,19 @@ impl EditorDocuments {
             .filter(|(_, record)| !catalog.iter().any(|(id, _, _)| *id == record.asset))
             .map(|(key, _)| key.clone())
             .collect();
+        let active_removed = controller.active_document().is_some_and(|(asset, _)| {
+            obsolete.iter().any(|key| {
+                self.records
+                    .get(key)
+                    .is_some_and(|record| record.asset == asset)
+            })
+        });
         for key in obsolete {
             if let Some(record) = self.records.remove(&key) {
                 controller.close_document(record.asset);
+            }
+            if self.preview_image.as_ref() == Some(&key) {
+                self.preview_image = None;
             }
             ui.runtime_mut()
                 .scene_mut()
@@ -126,6 +140,46 @@ impl EditorDocuments {
                         .close_view(&key);
                 });
         }
+        if active_removed {
+            // Prune the whole batch before choosing: the Grid may first select another
+            // deleted tab. Activate its final surviving neighbor through the normal domain
+            // path so image reads and editor snapshots follow the visible document.
+            let next = ui
+                .runtime()
+                .scene()
+                .with_widget(self.tabs, |widget| {
+                    let state = widget
+                        .as_any()
+                        .downcast_ref::<WorkbenchViewGrid>()
+                        .unwrap()
+                        .snapshot();
+                    state
+                        .groups
+                        .iter()
+                        .find(|group| Some(&group.key) == state.active_group.as_ref())
+                        .and_then(|group| group.active_view.clone())
+                        .or_else(|| {
+                            state
+                                .groups
+                                .iter()
+                                .find_map(|group| group.active_view.clone())
+                        })
+                })
+                .flatten();
+            if let Some(record) = next.as_ref().and_then(|key| self.records.get(key))
+                && catalog.iter().any(|(asset, _, _)| *asset == record.asset)
+            {
+                controller.open_document(project, record.asset);
+            }
+        }
+        if self.preview_image.as_ref().is_some_and(|key| {
+            self.records.get(key).is_none_or(|record| {
+                !matches!(record.surface, Surface::Asset { .. })
+                    || controller.image_document_is_pinned(record.asset)
+            })
+        }) {
+            self.preview_image = None;
+        }
         let active = controller.active_document().and_then(|(asset, kind)| {
             catalog
                 .iter()
@@ -133,6 +187,7 @@ impl EditorDocuments {
                 .then_some((asset, kind))
         });
         let active_key = active.map(|(asset, _)| format!("{project}/{asset}"));
+        let changed_active = self.active != active_key;
         if let Some((asset, kind)) = active {
             let key = active_key.as_ref().unwrap();
             if !self.records.contains_key(key) {
@@ -280,9 +335,13 @@ impl EditorDocuments {
                         toolbar.set_padding(Vec2::new(4., 4.));
                         let mut commands = Vec::new();
                         for (label, command, icon) in [
-                            ("缩小", "image-zoom-out", "cell/actions/remove"),
-                            ("放大", "image-zoom-in", "cell/actions/add"),
+                            ("适应视图", "image-fit", "cell/navigation/fit-view"),
                             ("原始尺寸", "image-zoom-reset", "cell/navigation/refresh"),
+                            ("缩小", "image-zoom-out", "cell/navigation/zoom-out"),
+                            ("放大", "image-zoom-in", "cell/navigation/zoom-in"),
+                            ("向左旋转", "image-rotate-left", "cell/actions/undo"),
+                            ("向右旋转", "image-rotate-right", "cell/actions/redo"),
+                            ("背景", "image-background", "cell/navigation/layout-grid"),
                         ] {
                             let button = crate::editor_toolbar::button(label, icon);
                             commands.push((button.id(), command));
@@ -353,9 +412,35 @@ impl EditorDocuments {
                 }
             }
         }
+        if let Some((asset, EditorKind::Asset)) = active
+            && !controller.image_document_is_pinned(asset)
+            && let Some(key) = active_key
+                .as_ref()
+                .filter(|key| self.records.contains_key(*key))
+        {
+            if changed_active
+                && let Some(previous) = self.preview_image.take().filter(|previous| previous != key)
+            {
+                // Insert the new view first, preserving an otherwise empty split group.
+                // Dropping both the record and real widget also releases its raster Arcs.
+                ui.runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut(self.tabs, |widget| {
+                        widget
+                            .as_any_mut()
+                            .downcast_mut::<WorkbenchViewGrid>()
+                            .unwrap()
+                            .close_view(&previous);
+                    });
+                if let Some(record) = self.records.remove(&previous) {
+                    controller.close_document(record.asset);
+                }
+            }
+            self.preview_image = Some(key.clone());
+        }
         // Only an actual domain activation changes Grid focus; synchronization must not undo dragging.
-        let changed_active = self.active != active_key;
         self.active = active_key.clone();
+        let preview_image = self.preview_image.clone();
         let theme = ui.runtime().scene().theme().clone();
         ui.runtime_mut()
             .scene_mut()
@@ -389,6 +474,11 @@ impl EditorDocuments {
                             if let Some((_, title, _)) = catalog.iter().find(|(id, _, _)| {
                                 page.key() == Some(format!("{project}/{id}").as_str())
                             }) {
+                                let title = if page.key() == preview_image.as_deref() {
+                                    format!("{title} · 预览")
+                                } else {
+                                    title.clone()
+                                };
                                 if page.title() != title {
                                     page.set_title(title);
                                 }
@@ -516,9 +606,11 @@ impl EditorDocuments {
                                 .downcast_mut::<crate::image_preview::ImagePreviewCanvas>()
                                 .unwrap();
                             if let Some(preview) = preview {
-                                canvas.set_image(preview.preview, preview.source_size);
+                                canvas.set_preview(preview);
                             } else if let Some(error) = error {
                                 canvas.set_error(error);
+                            } else {
+                                canvas.set_loading();
                             }
                         });
                 }
@@ -627,7 +719,7 @@ impl EditorDocuments {
             })
     }
 
-    /// Image zoom is local tab state; it never issues a Project command.
+    /// Buttons share the same semantic navigation intents as the image Input adapter.
     pub fn image_preview_action(&mut self, ui: &mut DeclarativeUi, action: &UiAction) -> bool {
         if action.kind != UiActionKind::Activated {
             return false;
@@ -654,12 +746,24 @@ impl EditorDocuments {
                     .as_any_mut()
                     .downcast_mut::<crate::image_preview::ImagePreviewCanvas>()
                     .unwrap();
-                match command {
-                    "image-zoom-in" => canvas.zoom_in(),
-                    "image-zoom-out" => canvas.zoom_out(),
-                    "image-zoom-reset" => canvas.reset_original_size(),
+                use crate::image_view_state::ImageViewIntent;
+                let intent = match command {
+                    "image-fit" => ImageViewIntent::Fit,
+                    "image-zoom-in" => ImageViewIntent::ZoomAt {
+                        factor: 1.25,
+                        anchor: None,
+                    },
+                    "image-zoom-out" => ImageViewIntent::ZoomAt {
+                        factor: 0.8,
+                        anchor: None,
+                    },
+                    "image-zoom-reset" => ImageViewIntent::Original,
+                    "image-rotate-left" => ImageViewIntent::Rotate(-1),
+                    "image-rotate-right" => ImageViewIntent::Rotate(1),
+                    "image-background" => ImageViewIntent::CycleBackground,
                     _ => return false,
-                }
+                };
+                canvas.apply_intent(intent);
                 true
             })
             .unwrap_or(false)
@@ -1228,6 +1332,22 @@ impl EditorDocuments {
                         .unwrap()
                         .set_width(available.max(0.).min(720.));
                 });
+            if let Surface::Asset { canvas, .. } = &record.surface {
+                let toolbar_height = ui
+                    .runtime()
+                    .scene()
+                    .with_widget(toolbar, |widget| widget.preferred_size().y)
+                    .unwrap_or(36.0);
+                ui.runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut_preserving_structure(*canvas, |widget| {
+                        changed |= widget
+                            .as_any_mut()
+                            .downcast_mut::<crate::image_preview::ImagePreviewCanvas>()
+                            .unwrap()
+                            .set_toolbar_height(toolbar_height + 24.0);
+                    });
+            }
             if let Surface::Scene { ids, .. } = &record.surface {
                 let toolbar_height = ui
                     .runtime()
@@ -1396,12 +1516,20 @@ impl EditorDocuments {
                     .and_then(|g| g.active_view.clone())
                     .or_else(|| state.groups.iter().find_map(|g| g.active_view.clone()));
             });
-        self.records.remove(&key);
-        if controller
+        let image_closed = self
+            .records
+            .remove(&key)
+            .is_some_and(|record| matches!(record.surface, Surface::Asset { .. }));
+        if self.preview_image.as_ref() == Some(&key) {
+            self.preview_image = None;
+        }
+        let was_active = controller
             .active_document()
-            .is_some_and(|(id, _)| id == asset)
-        {
+            .is_some_and(|(id, _)| id == asset);
+        if was_active || image_closed {
             controller.close_document(asset);
+        }
+        if was_active {
             self.active = None;
             if let Some(record) = next.as_ref().and_then(|key| self.records.get(key)) {
                 return Some(controller.open_document(project, record.asset));

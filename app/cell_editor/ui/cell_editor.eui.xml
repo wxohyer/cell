@@ -13,6 +13,7 @@
               <MenuItem key="file.new-blueprint" icon-ref="cell/resources/blueprint-scene" label="创建蓝图" extra="Ctrl+Alt+B"/>
               <MenuItem key="file.new-ui" icon-ref="cell/resources/ui-scene" label="创建 UI" extra="Ctrl+Alt+U"/>
               <MenuItem key="file.new-scene" icon-ref="cell/resources/scene-3d" label="创建场景" extra="Ctrl+Alt+S"/>
+              <MenuItem key="file.import-images" icon-ref="cell/actions/add" label="导入图片…"/>
             </SubMenu>
             <SubMenu key="menu.edit" label="编辑">
               <MenuItem key="edit.undo" icon-ref="cell/actions/undo" label="撤销" extra="Ctrl+Z"/>

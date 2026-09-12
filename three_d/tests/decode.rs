@@ -436,3 +436,117 @@ fn texture_bad_bytes_and_invalid_mip_or_chunk_layout_reject_without_partial_resu
         ));
     }
 }
+
+fn texture_with_separate_mip_blocks() -> (TextureAsset, BTreeMap<String, Vec<u8>>) {
+    let (mut texture, mut blocks) = texture();
+    let mut middle = vec![0xcc; 4];
+    texture.mips[1].chunks = vec![
+        append(&mut middle, "middle", 40..44),
+        append(&mut middle, "middle", 44..48),
+    ];
+    let mut last = Vec::new();
+    texture.mips[2].chunks = vec![append(&mut last, "last", [10, 20, 30, 40])];
+    blocks.insert("middle".into(), middle);
+    blocks.insert("last".into(), last);
+    texture.blocks = descriptors(&blocks);
+    texture.blocks.reverse();
+    texture.validate().unwrap();
+    (texture, blocks)
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn texture_single_mip_reads_only_its_roles_once_and_matches_all_mip_decode() {
+    let (texture, blocks) = texture_with_separate_mip_blocks();
+    let all = texture
+        .decode_mips(44, |block| blocks.get(&block.role).map(Vec::as_slice))
+        .unwrap();
+    for (level, budget, roles) in [
+        (0, 32, vec!["a", "b"]),
+        (1, 8, vec!["middle"]),
+        (2, 4, vec!["last"]),
+    ] {
+        let calls = RefCell::new(BTreeMap::<String, usize>::new());
+        let decoded = texture
+            .decode_mip(level, budget, |block| {
+                assert!(
+                    roles.contains(&block.role.as_str()),
+                    "another mip's block was read"
+                );
+                *calls.borrow_mut().entry(block.role.clone()).or_default() += 1;
+                blocks.get(&block.role).map(Vec::as_slice)
+            })
+            .unwrap();
+        assert_eq!(decoded, all[level]);
+        assert_eq!(
+            calls.into_inner(),
+            roles.into_iter().map(|role| (role.into(), 1)).collect()
+        );
+    }
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn texture_single_mip_budget_level_and_metadata_are_checked_before_reads() {
+    let (texture, _) = texture_with_separate_mip_blocks();
+    for (level, budget) in [(0, 31), (1, 7), (2, 3)] {
+        assert!(matches!(
+            texture.decode_mip(level, budget, |_| panic!(
+                "budget must precede block access"
+            )),
+            Err(AssetError::Budget)
+        ));
+    }
+    for level in [texture.mips.len(), usize::MAX] {
+        assert!(matches!(
+            texture.decode_mip(level, u64::MAX, |_| panic!(
+                "level must precede block access"
+            )),
+            Err(AssetError::Invalid("mip level"))
+        ));
+    }
+    let mut invalid = texture;
+    invalid.mips[1].chunks[0].offset = 1;
+    assert!(matches!(
+        invalid.decode_mip(0, 32, |_| panic!(
+            "complete metadata validation must precede reads"
+        )),
+        Err(AssetError::Invalid(_))
+    ));
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn texture_single_mip_rejects_missing_wrong_length_and_digest_without_other_mip_reads() {
+    let (texture, blocks) = texture_with_separate_mip_blocks();
+    let calls = RefCell::new(Vec::new());
+    assert!(matches!(
+        texture.decode_mip(1, 8, |block| {
+            calls.borrow_mut().push(block.role.clone());
+            None
+        }),
+        Err(AssetError::Invalid("missing decode block"))
+    ));
+    assert_eq!(*calls.borrow(), ["middle"]);
+    for case in 0..3 {
+        let mut broken = blocks["middle"].clone();
+        match case {
+            0 => {
+                broken.pop();
+            }
+            1 => broken.push(0),
+            _ => broken[0] ^= 1,
+        }
+        calls.borrow_mut().clear();
+        let decoded = texture.decode_mip(1, 8, |block| {
+            calls.borrow_mut().push(block.role.clone());
+            assert_eq!(block.role, "middle", "another mip's block was read");
+            Some(broken.as_slice())
+        });
+        assert!(matches!(
+            decoded,
+            Err(AssetError::Invalid("blob length or digest"))
+        ));
+        assert_eq!(*calls.borrow(), ["middle"]);
+    }
+}

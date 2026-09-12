@@ -1,0 +1,1224 @@
+//! Material-preview pixels, through the same model-only API used by thumbnail hosts.
+//! Native and browser wrappers execute the same asynchronous GPU acceptance bodies.
+#[cfg(target_arch = "wasm32")]
+wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
+
+use cell_3d::{asset::*, projection::*};
+use cell_graphics::paint_image::ExternalImageId;
+use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+use db::BlobId;
+use math::core::Affine3d;
+use render::{RenderContext, UiMeshRenderer, three_d::*, ui::external_image::ExternalImageTarget};
+use std::{cell::Cell, collections::BTreeMap, sync::Arc};
+
+const EDGE: u32 = 64;
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+// Each constant coordinate is safely inside a different texel of a nearest-sampled 4x4 image.
+const UV: [[f32; 2]; 4] = [
+    [0.125, 0.125],
+    [0.375, 0.125],
+    [0.125, 0.375],
+    [0.625, 0.625],
+];
+const USAGES: [TextureUsage; 5] = [
+    TextureUsage::BaseColor,
+    TextureUsage::MetallicRoughness,
+    TextureUsage::Normal,
+    TextureUsage::Occlusion,
+    TextureUsage::Emissive,
+];
+
+async fn context() -> RenderContext<'static> {
+    let descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+    #[cfg(target_arch = "wasm32")]
+    let descriptor = wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::BROWSER_WEBGPU,
+        ..descriptor
+    };
+    let instance = Arc::new(wgpu::Instance::new(descriptor));
+    let adapter = instance
+        .request_adapter(&wgpu::RequestAdapterOptions::default())
+        .await
+        .expect("material-preview acceptance requires a real GPU adapter");
+    #[cfg(target_arch = "wasm32")]
+    wasm_bindgen_test::console_log!("material-preview GPU: {:?}", adapter.get_info());
+    #[cfg(not(target_arch = "wasm32"))]
+    eprintln!("material-preview GPU: {:?}", adapter.get_info());
+    let (device, queue) = adapter
+        .request_device(&wgpu::DeviceDescriptor {
+            required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
+            ..Default::default()
+        })
+        .await
+        .expect("material-preview acceptance requires a real GPU device");
+    RenderContext::new(instance, Arc::new(device), Arc::new(queue), None, None)
+}
+fn local(value: &str) -> LocalId {
+    LocalId::new(value).unwrap()
+}
+fn version(ids: &mut SequenceIdGenerator) -> ResourceVersion {
+    ResourceVersion {
+        asset: ids.generate(),
+        revision: ids.generate(),
+    }
+}
+fn reference(version: ResourceVersion) -> AssetRef {
+    AssetRef {
+        asset: version.asset,
+        revision: Some(version.revision),
+    }
+}
+fn identity_uv() -> TextureTransform {
+    TextureTransform {
+        offset: [0.; 2],
+        scale: [1.; 2],
+        rotation: 0.,
+    }
+}
+fn append(bytes: &mut Vec<u8>, format: ElementFormat, values: Vec<u8>) -> TypedStream {
+    let offset = bytes.len() as u64;
+    let len = values.len() as u64;
+    bytes.extend(values);
+    TypedStream {
+        format,
+        count: 3,
+        stride: format.size() as u32,
+        chunks: vec![BlobSpan {
+            role: "geometry".into(),
+            offset,
+            len,
+        }],
+    }
+}
+fn floats(values: impl IntoIterator<Item = f32>) -> Vec<u8> {
+    values.into_iter().flat_map(f32::to_le_bytes).collect()
+}
+fn triangle(normal: [f32; 3]) -> (ModelAsset, Vec<u8>) {
+    let mut bytes = Vec::new();
+    let positions = append(
+        &mut bytes,
+        ElementFormat::F32x3,
+        floats([-0.8, -0.8, 0.5, 0.8, -0.8, 0.5, 0., 0.8, 0.5]),
+    );
+    let normals = append(&mut bytes, ElementFormat::F32x3, floats(normal.repeat(3)));
+    let tangents = append(
+        &mut bytes,
+        ElementFormat::F32x4,
+        floats([1., 0., 0., 1.].repeat(3)),
+    );
+    let texcoords = UV
+        .into_iter()
+        .map(|uv| append(&mut bytes, ElementFormat::F32x2, floats(uv.repeat(3))))
+        .collect();
+    let indices = append(
+        &mut bytes,
+        ElementFormat::U32,
+        [0_u32, 1, 2]
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .collect(),
+    );
+    let model = ModelAsset {
+        lighting: None,
+        skinning: None,
+        coordinates: CoordinateSystem::RightHandedYUpMeters,
+        blocks: vec![DataBlock {
+            role: "geometry".into(),
+            blob: BlobId::for_bytes(&bytes),
+            len: bytes.len() as u64,
+        }],
+        nodes: vec![ModelNode {
+            id: local("node"),
+            name: "Material test triangle".into(),
+            parent: None,
+            transform: Transform::default(),
+            mesh: Some(local("mesh")),
+        }],
+        meshes: vec![ModelMesh {
+            id: local("mesh"),
+            primitives: vec![MeshPrimitive {
+                id: local("primitive"),
+                positions,
+                normals: Some(normals),
+                tangents: Some(tangents),
+                texcoords,
+                colors: None,
+                indices,
+                material_slot: None,
+                joints: None,
+                weights: None,
+                bounds: Bounds {
+                    min: [-1., -1., 0.5],
+                    max: [1., 1., 0.5],
+                },
+            }],
+        }],
+        material_slots: vec![],
+    };
+    model.validate().unwrap();
+    (model, bytes)
+}
+fn pbr() -> MaterialAsset {
+    MaterialAsset {
+        model: MaterialModel::Pbr {
+            base_color: [0.65, 0.35, 0.15, 1.],
+            metallic: 0.5,
+            roughness: 0.65,
+            emissive: [0.; 3],
+            normal_scale: 1.,
+            occlusion_strength: 1.,
+        },
+        alpha: AlphaMode::Opaque,
+        double_sided: false,
+        textures: vec![],
+    }
+}
+fn for_usage(usage: TextureUsage) -> MaterialAsset {
+    let mut material = pbr();
+    if let MaterialModel::Pbr {
+        metallic,
+        roughness,
+        emissive,
+        ..
+    } = &mut material.model
+    {
+        if usage == TextureUsage::MetallicRoughness {
+            // Exercise the full map range. With factors .5/.65, the selected
+            // roughness/metallic pair nearly cancels the wrong-UV pair's BRDF
+            // change under the fixed lights, making that negative control weak.
+            *metallic = 1.;
+            *roughness = 1.;
+        }
+        if usage == TextureUsage::Occlusion {
+            // Off-specular smooth metal leaves a measurable ambient-only contribution.
+            *metallic = 1.;
+            *roughness = 0.03;
+        }
+        if usage == TextureUsage::Emissive {
+            *emissive = [0.35; 3];
+        }
+    }
+    material
+}
+fn binding(
+    usage: TextureUsage,
+    texture: ResourceVersion,
+    uv_set: u8,
+    transform: TextureTransform,
+) -> TextureBinding {
+    let (color_space, channels) = match usage {
+        TextureUsage::BaseColor => (ColorSpace::Srgb, TextureChannels::Rgba),
+        TextureUsage::MetallicRoughness => (
+            ColorSpace::Linear,
+            TextureChannels::RoughnessGreenMetallicBlue,
+        ),
+        TextureUsage::Normal => (ColorSpace::Linear, TextureChannels::NormalRgbPositiveY),
+        TextureUsage::Occlusion => (ColorSpace::Linear, TextureChannels::Red),
+        TextureUsage::Emissive => (ColorSpace::Srgb, TextureChannels::Rgb),
+        TextureUsage::MatCap => unreachable!(),
+    };
+    TextureBinding {
+        id: local(&format!("map-{usage:?}")),
+        texture: reference(texture),
+        usage,
+        color_space,
+        channels,
+        uv_set,
+        transform,
+        sampler: Sampler {
+            wrap_u: WrapMode::ClampToEdge,
+            wrap_v: WrapMode::ClampToEdge,
+            min: FilterMode::Nearest,
+            mag: FilterMode::Nearest,
+            mip: None,
+        },
+    }
+}
+#[derive(Default)]
+struct Source {
+    models: BTreeMap<ResourceVersion, ModelAsset>,
+    materials: BTreeMap<ResourceVersion, MaterialAsset>,
+    textures: BTreeMap<ResourceVersion, TextureAsset>,
+    blocks: BTreeMap<BlobId, Vec<u8>>,
+    reads: Cell<usize>,
+}
+impl SceneRenderSource for Source {
+    fn resolve(&self, r: &AssetRef) -> Option<ResourceVersion> {
+        r.revision.map(|revision| ResourceVersion {
+            asset: r.asset,
+            revision,
+        })
+    }
+    fn model(&self, v: ResourceVersion) -> Option<&ModelAsset> {
+        self.models.get(&v)
+    }
+    fn material(&self, v: ResourceVersion) -> Option<&MaterialAsset> {
+        self.materials.get(&v)
+    }
+    fn texture(&self, v: ResourceVersion) -> Option<&TextureAsset> {
+        self.textures.get(&v)
+    }
+    fn block(&self, block: &DataBlock) -> Option<&[u8]> {
+        self.reads.set(self.reads.get() + 1);
+        self.blocks.get(&block.blob).map(Vec::as_slice)
+    }
+}
+struct Fixture {
+    ids: SequenceIdGenerator,
+    source: Source,
+    projection: ModelProjection,
+}
+impl Fixture {
+    fn new() -> Self {
+        let mut ids = SequenceIdGenerator::new(950_000);
+        let model = version(&mut ids);
+        let (document, bytes) = triangle([0., 0., 1.]);
+        let source = Source {
+            models: BTreeMap::from([(model, document)]),
+            blocks: BTreeMap::from([(BlobId::for_bytes(&bytes), bytes)]),
+            ..Default::default()
+        };
+        Self {
+            ids,
+            source,
+            projection: ModelProjection {
+                model,
+                draws: vec![ProjectedModelPrimitive {
+                    node: local("node"),
+                    geometry: PrimitiveKey {
+                        model,
+                        primitive: local("primitive"),
+                    },
+                    world: Affine3d::IDENTITY,
+                    material: None,
+                    skin_palette: None,
+                }],
+                bounds: Some(WorldBounds {
+                    min: [-1., -1., 0.5],
+                    max: [1., 1., 0.5],
+                }),
+                model_nodes: 1,
+            },
+        }
+    }
+    fn material(&mut self, material: MaterialAsset) {
+        material.validate().unwrap();
+        let key = version(&mut self.ids);
+        self.source.materials.insert(key, material);
+        self.projection.draws[0].material = Some(reference(key));
+    }
+    fn normal(&mut self, normal: [f32; 3]) {
+        // RGB-decoded tangent-space vectors provide the direction oracle, but
+        // an authored Model normal must satisfy the canonical unit-vector rule.
+        let length = normal[0].hypot(normal[1]).hypot(normal[2]);
+        assert!(length.is_finite() && length > 0.);
+        let normal = normal.map(|value| value / length);
+        let (document, bytes) = triangle(normal);
+        let key = version(&mut self.ids);
+        self.source.blocks.insert(BlobId::for_bytes(&bytes), bytes);
+        self.source.models.insert(key, document);
+        self.projection.model = key;
+        self.projection.draws[0].geometry.model = key;
+    }
+    fn texture(&mut self, pixels: Vec<u8>) -> ResourceVersion {
+        assert_eq!(pixels.len(), 4 * 4 * 4);
+        let key = version(&mut self.ids);
+        let blob = BlobId::for_bytes(&pixels);
+        self.source.textures.insert(
+            key,
+            TextureAsset {
+                format: PixelFormat::Rgba8Unorm,
+                origin: PixelOrigin::TopLeft,
+                blocks: vec![DataBlock {
+                    role: "pixels".into(),
+                    blob,
+                    len: 64,
+                }],
+                mips: vec![TextureMip {
+                    width: 4,
+                    height: 4,
+                    chunks: vec![BlobSpan {
+                        role: "pixels".into(),
+                        offset: 0,
+                        len: 64,
+                    }],
+                }],
+            },
+        );
+        self.source.blocks.insert(blob, pixels);
+        key
+    }
+    fn solid(&mut self, color: [u8; 4]) -> ResourceVersion {
+        self.texture(color.repeat(16))
+    }
+}
+fn target(ctx: &RenderContext<'_>) -> Arc<ExternalImageTarget> {
+    UiMeshRenderer::new_with_format(ctx, FORMAT)
+        .external_images_mut()
+        .create_target(ExternalImageId::new(), EDGE, EDGE, FORMAT)
+        .unwrap()
+}
+fn camera() -> StaticCamera {
+    StaticCamera {
+        view_projection: [
+            [1., 0., 0., 0.],
+            [0., 1., 0., 0.],
+            [0., 0., 1., 0.],
+            [0., 0., 0., 1.],
+        ],
+        origin: [0.; 3],
+        forward: [0., 0., -1.],
+    }
+}
+fn preview(view: &mut StaticSceneView) {
+    view.set_shading(ShadingSettings {
+        mode: ShadingMode::MaterialPreview,
+        exposure: 1.,
+        tone_mapping: false,
+    });
+}
+async fn capture(
+    ctx: &RenderContext<'_>,
+    renderer: &mut StaticSceneRenderer,
+    view: &mut StaticSceneView,
+    output: &ExternalImageTarget,
+    fixture: &Fixture,
+) -> Vec<u8> {
+    renderer
+        .update_model(&fixture.projection, &fixture.source)
+        .unwrap();
+    read_pixels(ctx, renderer, view, output).await
+}
+async fn read_pixels(
+    ctx: &RenderContext<'_>,
+    renderer: &StaticSceneRenderer,
+    view: &mut StaticSceneView,
+    output: &ExternalImageTarget,
+) -> Vec<u8> {
+    let mut encoder = ctx
+        .device()
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("material-preview GPU acceptance"),
+        });
+    renderer
+        .encode(view, &mut encoder, output, camera(), [0., 0., 0., 1.])
+        .unwrap();
+    let buffer = ctx.device().create_buffer(&wgpu::BufferDescriptor {
+        label: Some("material-preview RGBA readback"),
+        size: u64::from(EDGE * EDGE * 4),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture: output.texture(),
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(EDGE * 4),
+                rows_per_image: Some(EDGE),
+            },
+        },
+        wgpu::Extent3d {
+            width: EDGE,
+            height: EDGE,
+            depth_or_array_layers: 1,
+        },
+    );
+    ctx.queue().submit(Some(encoder.finish()));
+    let (tx, rx) = flume::bounded(1);
+    buffer
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, move |result| {
+            tx.send(result).unwrap();
+        });
+    #[cfg(not(target_arch = "wasm32"))]
+    ctx.device()
+        .poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(std::time::Duration::from_secs(10)),
+        })
+        .expect("material-preview readback timed out");
+    rx.recv_async()
+        .await
+        .expect("GPU map callback dropped")
+        .expect("GPU map failed");
+    let rgba = buffer.slice(..).get_mapped_range().to_vec();
+    buffer.unmap();
+    assert!(
+        rgba.chunks_exact(4).all(|p| p[3] == 255),
+        "thumbnail output must stay opaque"
+    );
+    rgba
+}
+fn same_pixels(actual: &[u8], expected: &[u8], label: &str, tolerance: u8) {
+    assert_eq!(actual.len(), expected.len());
+    let max = actual
+        .iter()
+        .zip(expected)
+        .map(|(a, b)| a.abs_diff(*b))
+        .max()
+        .unwrap();
+    assert!(
+        max <= tolerance,
+        "{label}: max channel error {max}, tolerance {tolerance}; center {:?} / {:?}",
+        pixel(actual, 32, 32),
+        pixel(expected, 32, 32)
+    );
+}
+fn different_pixels(a: &[u8], b: &[u8], label: &str) {
+    let count = a
+        .chunks_exact(4)
+        .zip(b.chunks_exact(4))
+        .filter(|(a, b)| a[..3].iter().zip(&b[..3]).any(|(a, b)| a.abs_diff(*b) >= 3))
+        .count();
+    assert!(
+        count > 600,
+        "{label}: only {count} distinguishable pixels; center {:?} / {:?}",
+        pixel(a, 32, 32),
+        pixel(b, 32, 32)
+    );
+}
+fn pixel(bytes: &[u8], x: usize, y: usize) -> &[u8] {
+    let offset = (y * EDGE as usize + x) * 4;
+    &bytes[offset..offset + 4]
+}
+async fn validation(scope: wgpu::ErrorScopeGuard) {
+    let error = scope.pop().await;
+    assert!(error.is_none(), "GPU validation error: {error:?}");
+}
+fn palette(usage: TextureUsage) -> Vec<u8> {
+    (0..16)
+        .flat_map(|index| texel(usage, index % 4, index / 4))
+        .collect()
+}
+fn texel(usage: TextureUsage, x: usize, y: usize) -> [u8; 4] {
+    let (x, y) = (x as u8, y as u8);
+    match usage {
+        TextureUsage::BaseColor | TextureUsage::Emissive => {
+            [32 + 62 * x, 32 + 62 * y, 224 - 24 * x - 24 * y, 255]
+        }
+        TextureUsage::MetallicRoughness => [0, 32 + 62 * y, 32 + 62 * x, 255],
+        TextureUsage::Normal => [72 + 40 * x, 72 + 40 * y, 224, 255],
+        TextureUsage::Occlusion => [16 + 32 * x + 44 * y, 0, 0, 255],
+        TextureUsage::MatCap => unreachable!(),
+    }
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn material_preview_distinguishes_metallic_and_roughness_and_reuses_model_resources() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+    preview(&mut view);
+    let output = target(&ctx);
+    let mut fixture = Fixture::new();
+    let mut material = pbr();
+    if let MaterialModel::Pbr {
+        metallic,
+        roughness,
+        ..
+    } = &mut material.model
+    {
+        *metallic = 0.;
+        *roughness = 0.15;
+    }
+    fixture.material(material.clone());
+    let dielectric = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    assert_eq!(renderer.stats().draws, 1);
+    assert!(
+        renderer
+            .diagnostics_for_shading(ShadingMode::MaterialPreview)
+            .is_empty()
+    );
+    assert!(
+        renderer
+            .diagnostics_for_shading(ShadingMode::BaseColor)
+            .iter()
+            .any(|diagnostic| matches!(diagnostic, PreviewDiagnostic::PbrBaseColorOnly(_)))
+    );
+    assert!(
+        pixel(&dielectric, 32, 32)[0] > 40,
+        "model-only triangle must actually render"
+    );
+    if let MaterialModel::Pbr { metallic, .. } = &mut material.model {
+        *metallic = 1.;
+    }
+    fixture.material(material.clone());
+    let polished = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    different_pixels(&dielectric, &polished, "metallic factor");
+    if let MaterialModel::Pbr { roughness, .. } = &mut material.model {
+        *roughness = 0.95;
+    }
+    fixture.material(material);
+    let rough = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    different_pixels(&polished, &rough, "roughness factor");
+    let texture = fixture.solid([180, 120, 60, 255]);
+    let mut textured = pbr();
+    textured
+        .textures
+        .push(binding(TextureUsage::BaseColor, texture, 0, identity_uv()));
+    fixture.material(textured);
+    let initial = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    assert_eq!(renderer.stats().texture_upload_bytes, 64);
+    let reads = fixture.source.reads.get();
+    let repeated = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    same_pixels(&repeated, &initial, "unchanged model snapshot", 0);
+    let stats = renderer.stats();
+    assert_eq!(
+        (
+            stats.geometry_upload_bytes,
+            stats.texture_upload_bytes,
+            stats.material_upload_bytes
+        ),
+        (0, 0, 0)
+    );
+    assert_eq!(
+        fixture.source.reads.get(),
+        reads,
+        "resource reuse must not reread geometry or texture bytes"
+    );
+    fixture.projection.draws[0].world =
+        Affine3d::from_scale_rotation_translation([1.; 3], [0., 0., 0., 1.], [0.7, 0., 0.]);
+    let moved = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    different_pixels(&moved, &initial, "model node world transform");
+    assert_eq!(fixture.source.reads.get(), reads);
+    assert_eq!(renderer.stats().geometry_upload_bytes, 0);
+    validation(scope).await;
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn material_preview_distinguishes_metallic_and_roughness_and_reuses_model_resources_native() {
+    pollster::block_on(
+        material_preview_distinguishes_metallic_and_roughness_and_reuses_model_resources(),
+    );
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn each_material_map_uses_its_own_uv_selection_and_full_transform() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+    preview(&mut view);
+    let output = target(&ctx);
+    let mut fixture = Fixture::new();
+    for usage in USAGES {
+        let atlas = fixture.texture(palette(usage));
+        let mut material = for_usage(usage);
+        // UV3 = (.625,.625), picking (2,2). An implementation hardcoded to UV0 sees (0,0).
+        material
+            .textures
+            .push(binding(usage, atlas, 3, identity_uv()));
+        fixture.material(material.clone());
+        let selected = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+        let solid = fixture.solid(texel(usage, 2, 2));
+        let mut expected = for_usage(usage);
+        expected
+            .textures
+            .push(binding(usage, solid, 0, identity_uv()));
+        fixture.material(expected);
+        let reference = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+        same_pixels(
+            &selected,
+            &reference,
+            &format!("{usage:?} UV3 selection"),
+            1,
+        );
+        material.textures[0].uv_set = 0;
+        fixture.material(material.clone());
+        let wrong = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+        different_pixels(
+            &selected,
+            &wrong,
+            &format!("{usage:?} UV fixture sensitivity"),
+        );
+
+        // Full transform, not just translation: UV1(.375,.125)*(.5,2) -> (.1875,.25);
+        // rotate +90 degrees -> (-.25,.1875); offset (.875,.6875) -> (.625,.875), texel (2,3).
+        material.textures[0].uv_set = 1;
+        material.textures[0].transform = TextureTransform {
+            offset: [0.875, 0.6875],
+            scale: [0.5, 2.],
+            rotation: std::f64::consts::FRAC_PI_2,
+        };
+        fixture.material(material.clone());
+        let transformed = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+        let solid = fixture.solid(texel(usage, 2, 3));
+        let mut expected = for_usage(usage);
+        expected
+            .textures
+            .push(binding(usage, solid, 0, identity_uv()));
+        fixture.material(expected);
+        let reference = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+        same_pixels(
+            &transformed,
+            &reference,
+            &format!("{usage:?} independent offset/scale/rotation"),
+            1,
+        );
+        material.textures[0].transform = identity_uv();
+        fixture.material(material);
+        let wrong = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+        different_pixels(
+            &transformed,
+            &wrong,
+            &format!("{usage:?} transform fixture sensitivity"),
+        );
+    }
+    validation(scope).await;
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn each_material_map_uses_its_own_uv_selection_and_full_transform_native() {
+    pollster::block_on(each_material_map_uses_its_own_uv_selection_and_full_transform());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn five_simultaneous_maps_do_not_overwrite_base_or_share_emissive_uvs() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+    preview(&mut view);
+    let output = target(&ctx);
+    let mut fixture = Fixture::new();
+    let mut material = pbr();
+    if let MaterialModel::Pbr { emissive, .. } = &mut material.model {
+        *emissive = [0.2; 3];
+    }
+    let mut expected = material.clone();
+    // Every map has its own binding; MR samples (0,2), while emissive samples (3,0).
+    let cases = [
+        (1, [0.25, 0.25], [2, 1]),
+        (2, [0., 0.25], [0, 2]),
+        (3, [0., -0.25], [2, 1]),
+        (0, [0.25, 0.5], [1, 2]),
+        (1, [0.5, 0.], [3, 0]),
+    ];
+    for (usage, (uv_set, offset, texel_xy)) in USAGES.into_iter().zip(cases) {
+        let atlas = fixture.texture(palette(usage));
+        material.textures.push(binding(
+            usage,
+            atlas,
+            uv_set,
+            TextureTransform {
+                offset,
+                ..identity_uv()
+            },
+        ));
+        let solid = fixture.solid(texel(usage, texel_xy[0], texel_xy[1]));
+        expected
+            .textures
+            .push(binding(usage, solid, 0, identity_uv()));
+    }
+    fixture.material(material.clone());
+    let mapped = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    fixture.material(expected);
+    let reference = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    same_pixels(&mapped, &reference, "five independent bindings", 1);
+    // If emission were accidentally sampled using MR's coordinates this strong red output changes.
+    material.textures[4].uv_set = material.textures[1].uv_set;
+    material.textures[4].transform = material.textures[1].transform;
+    fixture.material(material);
+    let wrong = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    different_pixels(&mapped, &wrong, "emissive versus MR UV fixture sensitivity");
+    validation(scope).await;
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn five_simultaneous_maps_do_not_overwrite_base_or_share_emissive_uvs_native() {
+    pollster::block_on(five_simultaneous_maps_do_not_overwrite_base_or_share_emissive_uvs());
+}
+
+fn srgb(byte: u8) -> f64 {
+    let value = f64::from(byte) / 255.;
+    if value <= 0.04045 {
+        value / 12.92
+    } else {
+        ((value + 0.055) / 1.055).powf(2.4)
+    }
+}
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn map_color_spaces_and_normal_xy_scale_match_untextured_materials() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+    preview(&mut view);
+    let output = target(&ctx);
+    let mut fixture = Fixture::new();
+    let encoded = [200, 180, 240, 255];
+    let texture = fixture.solid(encoded);
+    for usage in USAGES {
+        let mut material = for_usage(usage);
+        material
+            .textures
+            .push(binding(usage, texture, 0, identity_uv()));
+        let mut expected = material.clone();
+        expected.textures.clear();
+        if let MaterialModel::Pbr {
+            base_color,
+            metallic,
+            roughness,
+            emissive,
+            occlusion_strength,
+            ..
+        } = &mut expected.model
+        {
+            match usage {
+                TextureUsage::BaseColor => {
+                    for (factor, byte) in base_color[..3].iter_mut().zip(encoded) {
+                        *factor *= srgb(byte);
+                    }
+                }
+                TextureUsage::MetallicRoughness => {
+                    *metallic *= 240. / 255.;
+                    *roughness *= 180. / 255.;
+                }
+                TextureUsage::Occlusion => {
+                    // Grey occlusion at full strength equals black at 1-grey strength.
+                    *occlusion_strength = 1. - 200. / 255.;
+                }
+                TextureUsage::Emissive => {
+                    for (factor, byte) in emissive.iter_mut().zip(encoded) {
+                        *factor *= srgb(byte);
+                    }
+                }
+                TextureUsage::Normal | TextureUsage::MatCap => {}
+            }
+        }
+        if usage == TextureUsage::Occlusion {
+            let black = fixture.solid([0, 0, 0, 255]);
+            expected
+                .textures
+                .push(binding(usage, black, 0, identity_uv()));
+        }
+        fixture.normal([0., 0., 1.]);
+        fixture.material(material.clone());
+        let mapped = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+        if usage == TextureUsage::Normal {
+            // Authored normal oracle avoids reusing texture sampling or normal-scale shader code.
+            fixture.normal([
+                200. / 255. * 2. - 1.,
+                180. / 255. * 2. - 1.,
+                240. / 255. * 2. - 1.,
+            ]);
+        }
+        fixture.material(expected.clone());
+        let baked = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+        same_pixels(
+            &mapped,
+            &baked,
+            &format!("{usage:?} declared color space"),
+            2,
+        );
+        if usage == TextureUsage::Normal {
+            fixture.normal([0., 0., 1.]);
+            if let MaterialModel::Pbr { normal_scale, .. } = &mut material.model {
+                *normal_scale = 0.;
+            }
+            fixture.material(material.clone());
+            let zero = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+            fixture.material(expected.clone());
+            let no_map = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+            same_pixels(
+                &zero,
+                &no_map,
+                "normal scale zero suppresses XY perturbation",
+                1,
+            );
+            different_pixels(&zero, &mapped, "normal scale zero fixture sensitivity");
+            if let MaterialModel::Pbr { normal_scale, .. } = &mut material.model {
+                *normal_scale = 2.;
+            }
+            fixture.material(material);
+            let doubled = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+            fixture.normal([
+                2. * (200. / 255. * 2. - 1.),
+                2. * (180. / 255. * 2. - 1.),
+                240. / 255. * 2. - 1.,
+            ]);
+            fixture.material(expected);
+            let baked = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+            same_pixels(&doubled, &baked, "normal scale two multiplies XY, not Z", 2);
+        }
+    }
+    // The same exact texture revision may supply both sRGB color and linear data maps.
+    // It must use compatible sampling views, not duplicate bytes or force one color space.
+    fixture.normal([0., 0., 1.]);
+    let mut shared = pbr();
+    if let MaterialModel::Pbr { emissive, .. } = &mut shared.model {
+        *emissive = [0.1, 0.15, 0.2];
+    }
+    let mut expected = shared.clone();
+    for usage in USAGES {
+        shared
+            .textures
+            .push(binding(usage, texture, 0, identity_uv()));
+    }
+    fixture.material(shared);
+    let mapped = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    assert_eq!(
+        renderer.stats().textures,
+        1,
+        "one texture revision needs only one allocation"
+    );
+    assert_eq!(renderer.stats().texture_bytes, 64);
+    if let MaterialModel::Pbr {
+        base_color,
+        metallic,
+        roughness,
+        emissive,
+        occlusion_strength,
+        ..
+    } = &mut expected.model
+    {
+        for (factor, byte) in base_color[..3].iter_mut().zip(encoded) {
+            *factor *= srgb(byte);
+        }
+        for (factor, byte) in emissive.iter_mut().zip(encoded) {
+            *factor *= srgb(byte);
+        }
+        *metallic *= 240. / 255.;
+        *roughness *= 180. / 255.;
+        *occlusion_strength = 1. - 200. / 255.;
+    }
+    let black = fixture.solid([0, 0, 0, 255]);
+    expected
+        .textures
+        .push(binding(TextureUsage::Occlusion, black, 0, identity_uv()));
+    fixture.normal([
+        200. / 255. * 2. - 1.,
+        180. / 255. * 2. - 1.,
+        240. / 255. * 2. - 1.,
+    ]);
+    fixture.material(expected);
+    let baked = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    same_pixels(
+        &mapped,
+        &baked,
+        "shared texture has independent sRGB and linear views",
+        2,
+    );
+    validation(scope).await;
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn map_color_spaces_and_normal_xy_scale_match_untextured_materials_native() {
+    pollster::block_on(map_color_spaces_and_normal_xy_scale_match_untextured_materials());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn base_color_mode_keeps_original_pixels_when_pbr_maps_and_factors_change() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+    view.set_shading(ShadingSettings {
+        mode: ShadingMode::BaseColor,
+        exposure: 1.,
+        tone_mapping: false,
+    });
+    let output = target(&ctx);
+    let mut fixture = Fixture::new();
+    let texture = fixture.texture(palette(TextureUsage::BaseColor));
+    let mut material = pbr();
+    material.textures.push(binding(
+        TextureUsage::BaseColor,
+        texture,
+        1,
+        TextureTransform {
+            offset: [0.25, 0.25],
+            ..identity_uv()
+        },
+    ));
+    fixture.material(material.clone());
+    let initial = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    assert!(pixel(&initial, 32, 32)[0] > 50);
+    if let MaterialModel::Pbr {
+        metallic,
+        roughness,
+        normal_scale,
+        emissive,
+        occlusion_strength,
+        ..
+    } = &mut material.model
+    {
+        *metallic = 1.;
+        *roughness = 0.1;
+        *normal_scale = 3.;
+        *emissive = [5., 2., 8.];
+        *occlusion_strength = 0.2;
+    }
+    for usage in USAGES.into_iter().skip(1) {
+        let texture = fixture.texture(palette(usage));
+        material.textures.push(binding(
+            usage,
+            texture,
+            3,
+            TextureTransform {
+                offset: [-0.25, -0.5],
+                ..identity_uv()
+            },
+        ));
+    }
+    fixture.material(material);
+    view.set_shading(ShadingSettings {
+        mode: ShadingMode::BaseColor,
+        exposure: 1.,
+        tone_mapping: true,
+    });
+    let changed = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    same_pixels(
+        &changed,
+        &initial,
+        "BaseColor ignores PBR lighting, extra maps and tone mapping",
+        0,
+    );
+    preview(&mut view);
+    let lit = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    different_pixels(
+        &lit,
+        &initial,
+        "MaterialPreview must apply the configured PBR inputs",
+    );
+    validation(scope).await;
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn base_color_mode_keeps_original_pixels_when_pbr_maps_and_factors_change_native() {
+    pollster::block_on(base_color_mode_keeps_original_pixels_when_pbr_maps_and_factors_change());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn missing_uv_in_any_map_preserves_the_accepted_resources_and_pixels() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+    preview(&mut view);
+    let output = target(&ctx);
+    let mut fixture = Fixture::new();
+    fixture.material(pbr());
+    let accepted = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    let stats = renderer.stats();
+    let (mut document, bytes) = triangle([0., 0., 1.]);
+    document.meshes[0].primitives[0].texcoords.truncate(1);
+    document.validate().unwrap();
+    let model = version(&mut fixture.ids);
+    fixture.source.models.insert(model, document);
+    fixture
+        .source
+        .blocks
+        .insert(BlobId::for_bytes(&bytes), bytes);
+    fixture.projection.model = model;
+    fixture.projection.draws[0].geometry.model = model;
+    for usage in USAGES {
+        let texture = fixture.texture(palette(usage));
+        for missing in 1..=3 {
+            let mut material = for_usage(usage);
+            material
+                .textures
+                .push(binding(usage, texture, missing, identity_uv()));
+            fixture.material(material);
+            let error = renderer
+                .update_model(&fixture.projection, &fixture.source)
+                .unwrap_err();
+            assert!(
+                matches!(
+                    error,
+                    StaticRenderError::Missing("material UV set in primitive")
+                ),
+                "{usage:?}/UV{missing} must fail at preparation, got {error}"
+            );
+            assert_eq!(
+                renderer.stats(),
+                stats,
+                "failed update changed accepted resource stats"
+            );
+            let preserved = read_pixels(&ctx, &renderer, &mut view, &output).await;
+            same_pixels(
+                &preserved,
+                &accepted,
+                &format!("{usage:?}/UV{missing} failure recovery"),
+                0,
+            );
+        }
+    }
+    validation(scope).await;
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn missing_uv_in_any_map_preserves_the_accepted_resources_and_pixels_native() {
+    pollster::block_on(missing_uv_in_any_map_preserves_the_accepted_resources_and_pixels());
+}
+
+fn translated_palette(x: f32) -> Vec<[[f32; 4]; 4]> {
+    vec![[
+        [1., 0., 0., 0.],
+        [0., 1., 0., 0.],
+        [0., 0., 1., 0.],
+        [x, 0., 0., 1.],
+    ]]
+}
+fn skinned_fixture() -> Fixture {
+    let mut fixture = Fixture::new();
+    fixture.material(pbr());
+    let (mut model, mut bytes) = triangle([0., 0., 1.]);
+    let joints = append(
+        &mut bytes,
+        ElementFormat::U16x4,
+        [0_u16; 12].into_iter().flat_map(u16::to_le_bytes).collect(),
+    );
+    let weights = append(
+        &mut bytes,
+        ElementFormat::F32x4,
+        floats([1., 0., 0., 0.].repeat(3)),
+    );
+    model.meshes[0].primitives[0].joints = Some(joints);
+    model.meshes[0].primitives[0].weights = Some(weights);
+    model.blocks[0] = DataBlock {
+        role: "geometry".into(),
+        blob: BlobId::for_bytes(&bytes),
+        len: bytes.len() as u64,
+    };
+    let mut right = model.nodes[0].clone();
+    right.id = local("right");
+    model.nodes.push(right);
+    model.nodes.push(ModelNode {
+        id: local("joint"),
+        name: "Joint".into(),
+        parent: None,
+        transform: Transform::default(),
+        mesh: None,
+    });
+    model.skinning = Some(cell_3d::skinning::SkinnedModel {
+        skeleton: cell_3d::skinning::Skeleton {
+            id: local("skeleton"),
+            joints: vec![local("joint")],
+            parents: vec![None],
+            rest_pose: vec![cell_3d::document::SceneTransform::default()],
+        },
+        bindings: vec![cell_3d::skinning::SkinBinding {
+            skeleton: local("skeleton"),
+            joint_nodes: vec![local("joint")],
+            inverse_bind: vec![[
+                [1., 0., 0., 0.],
+                [0., 1., 0., 0.],
+                [0., 0., 1., 0.],
+                [0., 0., 0., 1.],
+            ]],
+        }],
+    });
+    model.validate().unwrap();
+    let key = version(&mut fixture.ids);
+    fixture.source.models.insert(key, model);
+    fixture
+        .source
+        .blocks
+        .insert(BlobId::for_bytes(&bytes), bytes);
+    fixture.projection.model = key;
+    fixture.projection.model_nodes = 3;
+    fixture.projection.draws[0].geometry.model = key;
+    fixture.projection.draws[0].world =
+        Affine3d::from_scale_rotation_translation([0.25, 0.35, 1.], [0., 0., 0., 1.], [0.; 3]);
+    fixture.projection.draws[0].skin_palette = Some(translated_palette(-1.6));
+    let mut right = fixture.projection.draws[0].clone();
+    right.node = local("right");
+    right.skin_palette = Some(translated_palette(1.6));
+    fixture.projection.draws.push(right);
+    fixture
+}
+fn separated_skinned_pixels(rgba: &[u8], label: &str) {
+    assert!(pixel(rgba, 19, 32)[0] > 40, "{label}: left palette missing");
+    assert!(
+        pixel(rgba, 44, 32)[0] > 40,
+        "{label}: right palette missing"
+    );
+    assert_eq!(
+        pixel(rgba, 32, 32),
+        &[0, 0, 0, 255],
+        "{label}: gap must remain empty"
+    );
+}
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn shared_primitive_keeps_distinct_node_and_scene_instance_skin_palettes() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+    preview(&mut view);
+    let output = target(&ctx);
+    let mut fixture = skinned_fixture();
+    let nodes = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    separated_skinned_pixels(&nodes, "two Model nodes sharing one primitive");
+    assert_eq!(
+        (renderer.stats().draws, renderer.stats().geometries),
+        (2, 1)
+    );
+    let reads = fixture.source.reads.get();
+    // The existing Scene API legitimately has distinct author instances of the same Model node.
+    // Only these test instances use author IDs; the thumbnail Model API above never needs them.
+    let scene = SceneProjection {
+        draws: fixture
+            .projection
+            .draws
+            .iter()
+            .map(|draw| StaticDraw {
+                id: DrawIdentity {
+                    component: ProjectedComponentId::Author(fixture.ids.generate()),
+                    node: local("node"),
+                    primitive: draw.geometry.primitive.clone(),
+                },
+                entity: ProjectedEntityId::Author(fixture.ids.generate()),
+                geometry: draw.geometry.clone(),
+                world: draw.world,
+                material: draw.material,
+                cast_shadows: false,
+                receive_shadows: false,
+                skin_palette: draw.skin_palette.clone(),
+            })
+            .collect(),
+        unique_primitives: 1,
+        ..Default::default()
+    };
+    renderer.update(&scene, &fixture.source).unwrap();
+    let instances = read_pixels(&ctx, &renderer, &mut view, &output).await;
+    separated_skinned_pixels(
+        &instances,
+        "two Scene instances sharing the same Model node",
+    );
+    same_pixels(&instances, &nodes, "node and author instance palettes", 0);
+    assert_eq!(
+        fixture.source.reads.get(),
+        reads,
+        "palettes must reuse immutable geometry"
+    );
+    assert_eq!(renderer.stats().geometry_upload_bytes, 0);
+    let mut moved = scene;
+    moved.draws[1].skin_palette = Some(translated_palette(0.));
+    renderer.update(&moved, &fixture.source).unwrap();
+    let centered = read_pixels(&ctx, &renderer, &mut view, &output).await;
+    assert!(
+        pixel(&centered, 19, 32)[0] > 40,
+        "unchanged left instance remains visible"
+    );
+    assert!(
+        pixel(&centered, 32, 32)[0] > 40,
+        "changed palette moves the right instance to center"
+    );
+    assert_eq!(pixel(&centered, 44, 32), &[0, 0, 0, 255]);
+    validation(scope).await;
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn shared_primitive_keeps_distinct_node_and_scene_instance_skin_palettes_native() {
+    pollster::block_on(shared_primitive_keeps_distinct_node_and_scene_instance_skin_palettes());
+}

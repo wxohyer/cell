@@ -1,4 +1,4 @@
-//! Bounded local 4x MSAA preparation for source-coordinate SVG geometry.
+//! Bounded local 4x MSAA preparation for SVG geometry and general RGBA images.
 //!
 //! Prepared vector textures contain **linear premultiplied** RGB (stored with
 //! sRGB encoding). UI composition must unpremultiply after sampling before its
@@ -14,9 +14,11 @@ use wgpu::util::DeviceExt;
 use crate::core::context::RenderContext;
 
 const VECTOR_LIMIT: u64 = 8 * 1024 * 1024;
-const RASTER_LIMIT: u64 = 4 * 1024 * 1024;
+const RASTER_LIMIT: u64 = 128 * 1024 * 1024;
 const GEOMETRY_LIMIT: u64 = 4 * 1024 * 1024;
-const MAX_TEXTURE_ENTRIES: usize = 16;
+const MAX_VECTOR_ENTRIES: usize = 16;
+const MAX_RASTER_ENTRIES: usize = 256;
+const MAX_RASTER_EDGE: u32 = 4096;
 const MAX_GEOMETRY_ENTRIES: usize = 64;
 const MAX_VERTICES: usize = 65_536;
 const MAX_INDICES: usize = 196_608;
@@ -412,7 +414,10 @@ impl VectorRenderer {
         Ok(prepared)
     }
 
-    /// Explicit bounded raster comparison; bytes are straight sRGB RGBA8.
+    /// Upload a general RGBA image, including a resource preview or thumbnail.
+    /// Bytes are straight sRGB RGBA8. Images have independent byte/entry budgets
+    /// from SVG resolves; sharing the same source Arc and dimensions reuses the
+    /// existing upload. Frame-owned prepared Arcs keep live images resident.
     pub fn upload_raster(
         &mut self,
         ctx: &RenderContext<'_>,
@@ -420,7 +425,7 @@ impl VectorRenderer {
         width: u32,
         height: u32,
     ) -> Result<Arc<PreparedVector>, VectorGpuError> {
-        let bytes = dimensions(ctx, width, height, 512, "raster")?;
+        let bytes = dimensions(ctx, width, height, MAX_RASTER_EDGE, "raster")?;
         if pixels.len() != bytes as usize {
             return Err(VectorGpuError::RasterLength {
                 expected: bytes as usize,
@@ -478,6 +483,36 @@ impl VectorRenderer {
 
     fn reserve_texture(&mut self, raster: bool, bytes: u64) -> Result<(), VectorGpuError> {
         let limit = if raster { RASTER_LIMIT } else { VECTOR_LIMIT };
+        let entry_limit = if raster {
+            MAX_RASTER_ENTRIES
+        } else {
+            MAX_VECTOR_ENTRIES
+        };
+        let resource = if raster { "raster" } else { "vector resolve" };
+        // Check whether reclamation can succeed before evicting anything. A
+        // rejected request must preserve even the unpinned, previously accepted
+        // cache entries; pinned frame resources remain counted throughout.
+        let mut pinned_bytes = 0_u64;
+        let mut pinned_count = 0;
+        for entry in self.textures.iter().filter(|entry| {
+            entry.source.raster() == raster && Arc::strong_count(&entry.prepared) > 1
+        }) {
+            pinned_count += 1;
+            pinned_bytes += u64::from(entry.prepared.width) * u64::from(entry.prepared.height) * 4;
+        }
+        if pinned_count >= entry_limit {
+            return Err(VectorGpuError::EntriesPinned {
+                resource,
+                limit: entry_limit,
+            });
+        }
+        if pinned_bytes.saturating_add(bytes) > limit {
+            return Err(VectorGpuError::BudgetExceeded {
+                resource,
+                requested: pinned_bytes.saturating_add(bytes),
+                limit,
+            });
+        }
         loop {
             let used = if raster {
                 self.stats.raster_bytes
@@ -489,7 +524,7 @@ impl VectorRenderer {
                 .iter()
                 .filter(|entry| entry.source.raster() == raster)
                 .count();
-            if used + bytes <= limit && count < MAX_TEXTURE_ENTRIES {
+            if used.saturating_add(bytes) <= limit && count < entry_limit {
                 return Ok(());
             }
             let oldest = self
@@ -502,15 +537,15 @@ impl VectorRenderer {
                 .min_by_key(|(_, entry)| entry.used)
                 .map(|(index, _)| index);
             let Some(index) = oldest else {
-                if count >= MAX_TEXTURE_ENTRIES {
+                if count >= entry_limit {
                     return Err(VectorGpuError::EntriesPinned {
-                        resource: if raster { "raster" } else { "vector resolve" },
-                        limit: MAX_TEXTURE_ENTRIES,
+                        resource,
+                        limit: entry_limit,
                     });
                 }
                 return Err(VectorGpuError::BudgetExceeded {
-                    resource: if raster { "raster" } else { "vector resolve" },
-                    requested: used + bytes,
+                    resource,
+                    requested: used.saturating_add(bytes),
                     limit,
                 });
             };
@@ -706,7 +741,16 @@ fn dimensions(
             max_edge,
         });
     }
-    Ok(u64::from(width) * u64::from(height) * 4)
+    u64::from(width)
+        .checked_mul(u64::from(height))
+        .and_then(|pixels| pixels.checked_mul(4))
+        .filter(|bytes| usize::try_from(*bytes).is_ok())
+        .ok_or(VectorGpuError::InvalidDimensions {
+            kind,
+            width,
+            height,
+            max_edge,
+        })
 }
 fn validate_geometry(geometry: &VectorGeometry) -> Result<(), VectorGpuError> {
     if !geometry.size.x.is_finite()
@@ -1170,7 +1214,7 @@ mod tests {
         renderer.clear_unused();
         assert_eq!(renderer.stats().vector_bytes, 0);
         let mut pinned = Vec::new();
-        for _ in 0..MAX_TEXTURE_ENTRIES {
+        for _ in 0..MAX_VECTOR_ENTRIES {
             pinned.push(renderer.prepare(&ctx, triangle(), 1, 1).unwrap());
         }
         assert!(matches!(

@@ -1,5 +1,6 @@
 //! Unified Cell editor composition root with one project session and Explorer.
 
+mod asset_thumbnail;
 mod blueprint_actions;
 mod blueprint_messages;
 mod blueprint_paint;
@@ -13,7 +14,13 @@ mod editor_registry;
 mod editor_toolbar;
 mod gltf_source;
 mod hierarchy_views;
+#[cfg(all(feature = "image-browser-acceptance", not(target_arch = "wasm32")))]
+pub mod image_browser_acceptance;
+mod image_decode;
+mod image_file_picker;
 mod image_preview;
+mod image_view_input;
+mod image_view_state;
 mod project_controller;
 #[cfg(not(target_arch = "wasm32"))]
 mod project_picker;
@@ -27,6 +34,7 @@ mod scene_tools;
 mod scene_ui;
 #[cfg(all(feature = "three-d-acceptance", not(target_arch = "wasm32")))]
 pub mod three_d_acceptance;
+mod thumbnail_activity;
 mod ui;
 mod ui_author_preview;
 mod ui_author_view;

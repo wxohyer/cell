@@ -1,0 +1,162 @@
+{
+  "baseline": "88e6c18755c2906097919859cf5b216913053cc2",
+  "status": "complete",
+  "checks": [
+    {
+      "log": "3d.txt",
+      "results": [
+        "Finished `test` profile [unoptimized + debuginfo] target(s) in 3m 06s",
+        "test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s",
+        "test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s",
+        "test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s"
+      ]
+    },
+    {
+      "log": "app-hidden-browser.txt",
+      "results": [
+        "Finished `test` profile [unoptimized + debuginfo] target(s) in 11.37s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 352 filtered out; finished in 16.10s"
+      ]
+    },
+    {
+      "log": "app-image-open.txt",
+      "results": [
+        "Finished `test` profile [unoptimized + debuginfo] target(s) in 0.81s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 353 filtered out; finished in 21.78s"
+      ]
+    },
+    {
+      "log": "app-image-tabs.txt",
+      "results": [
+        "Finished `test` profile [unoptimized + debuginfo] target(s) in 0.34s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 353 filtered out; finished in 23.59s"
+      ]
+    },
+    {
+      "log": "app-lib.txt",
+      "results": [
+        "Finished `test` profile [unoptimized + debuginfo] target(s) in 40.24s",
+        "test result: ok. 346 passed; 0 failed; 6 ignored; 0 measured; 0 filtered out; finished in 1467.33s"
+      ]
+    },
+    {
+      "log": "app-neighbor.txt",
+      "results": [
+        "Finished `test` profile [unoptimized + debuginfo] target(s) in 15.82s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 353 filtered out; finished in 16.88s"
+      ]
+    },
+    {
+      "log": "app-scene-close.txt",
+      "results": [
+        "Finished `test` profile [unoptimized + debuginfo] target(s) in 0.41s",
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 353 filtered out; finished in 21.84s"
+      ]
+    },
+    {
+      "log": "asset-snapshot.txt",
+      "results": [
+        "Finished `test` profile [unoptimized + debuginfo] target(s) in 23m 51s",
+        "test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.23s"
+      ]
+    },
+    {
+      "log": "components.txt",
+      "results": [
+        "Finished `test` profile [unoptimized + debuginfo] target(s) in 0.46s",
+        "test result: ok. 226 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.74s"
+      ]
+    },
+    {
+      "log": "decoder.txt",
+      "results": [
+        "Finished `test` profile [unoptimized + debuginfo] target(s) in 10.86s",
+        "test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 343 filtered out; finished in 0.71s"
+      ]
+    },
+    {
+      "log": "dependencies.txt",
+      "results": []
+    },
+    {
+      "log": "docs.txt",
+      "results": [
+        "Documentation checks passed (253 Markdown files)."
+      ]
+    },
+    {
+      "log": "image-raster-metal.txt",
+      "results": [
+        "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 169.84s"
+      ]
+    },
+    {
+      "log": "material-preview-metal.txt",
+      "results": [
+        "test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.55s"
+      ]
+    },
+    {
+      "log": "native-build.txt",
+      "results": [
+        "Finished `dev` profile [unoptimized + debuginfo] target(s) in 11.28s"
+      ]
+    },
+    {
+      "log": "project-import.txt",
+      "results": [
+        "Finished `test` profile [unoptimized + debuginfo] target(s) in 4.21s",
+        "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s"
+      ]
+    },
+    {
+      "log": "scene-snapshot.txt",
+      "results": [
+        "Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 27s",
+        "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.04s"
+      ]
+    },
+    {
+      "log": "scroll-after.txt",
+      "results": [
+        "Finished `test` profile [unoptimized + debuginfo] target(s) in 3.85s",
+        "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 224 filtered out; finished in 15.74s",
+        "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s"
+      ]
+    },
+    {
+      "log": "scroll-before.txt",
+      "results": [
+        "Finished `test` profile [unoptimized + debuginfo] target(s) in 10.13s",
+        "test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 224 filtered out; finished in 16.08s"
+      ]
+    },
+    {
+      "log": "static-scene-metal.txt",
+      "results": [
+        "test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 235.93s"
+      ]
+    },
+    {
+      "log": "thumbnail-host-metal.txt",
+      "results": [
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 351 filtered out; finished in 38.75s"
+      ]
+    },
+    {
+      "log": "wasm.txt",
+      "results": [
+        "Finished `dev` profile [unoptimized + debuginfo] target(s) in 13.96s"
+      ]
+    }
+  ],
+  "final_checks": {
+    "docs": 0,
+    "dependency_boundaries": 0,
+    "format": 0,
+    "diff_check": 0,
+    "native_build": 0,
+    "wasm_check": 0
+  },
+  "gui_result": "Native Computer Use passed; read-only and final regression flows verified. Browser GUI not run."
+}

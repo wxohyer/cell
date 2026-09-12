@@ -1729,7 +1729,7 @@ mod material_bindings_gpu {
                 None,
                 [Some(red), Some(red)],
                 [RED, RED],
-                112,
+                240,
             ),
             (
                 "definition_override",
@@ -1737,7 +1737,7 @@ mod material_bindings_gpu {
                 None,
                 [Some(green), Some(green)],
                 [GREEN, GREEN],
-                112,
+                240,
             ),
             (
                 "instance_override",
@@ -1745,7 +1745,7 @@ mod material_bindings_gpu {
                 Some(Some(blue)),
                 [Some(blue), Some(green)],
                 [BLUE, GREEN],
-                112,
+                240,
             ),
             (
                 "instance_explicit_none",
@@ -1753,7 +1753,7 @@ mod material_bindings_gpu {
                 Some(None),
                 [None, Some(green)],
                 [WHITE, GREEN],
-                112,
+                240,
             ),
             (
                 "instance_inherit",
@@ -1769,7 +1769,7 @@ mod material_bindings_gpu {
                 None,
                 [None, None],
                 [WHITE, WHITE],
-                112,
+                240,
             ),
             (
                 "definition_inherit",
@@ -1777,7 +1777,7 @@ mod material_bindings_gpu {
                 None,
                 [Some(red), Some(red)],
                 [RED, RED],
-                112,
+                240,
             ),
         ];
         let mut previous: Option<Observation> = None;
@@ -1897,7 +1897,7 @@ mod material_bindings_gpu {
             pinned.resources.geometry_upload_bytes,
             pinned.resources.geometry_bytes
         );
-        assert_eq!(pinned.resources.material_upload_bytes, 224);
+        assert_eq!(pinned.resources.material_upload_bytes, 480);
         assert_eq!(pinned.block_reads, 1);
 
         let yellow = fixture.advance_blue_head();
@@ -1941,7 +1941,7 @@ mod material_bindings_gpu {
             mixed.resources.materials, 2,
             "two revisions of one Material Asset coexist"
         );
-        assert_material_only(&mixed, 112);
+        assert_material_only(&mixed, 240);
         assert_eq!(
             mixed.changed[0], 0,
             "the exact pin must keep all of its pixels"
@@ -2035,7 +2035,7 @@ mod material_bindings_gpu {
             fixture.material(&defaults.projection, 1),
             Some(reference(fixture.red))
         );
-        assert_material_only(&defaults, 112);
+        assert_material_only(&defaults, 240);
         validation(scope).await;
     }
 

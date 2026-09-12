@@ -1,0 +1,154 @@
+//! Authorized immutable Model/Material dependency graphs for disposable previews.
+
+use std::{collections::BTreeMap, sync::Arc};
+
+use cell_3d::{asset::*, projection::ResourceVersion};
+use cell_project::{
+    ProjectRevision, ProjectSessionErrorCode as Code, ProjectSessionPortError as Error,
+    ProjectSessionQueryPort,
+};
+use cell_storage::OperationContext;
+use db::{AssetId, AssetKind, BlobId, ProjectId};
+
+use crate::{
+    SceneSnapshotLimits, SceneSnapshotStats,
+    resource_snapshot::{Loader, Pending, check_generation},
+};
+
+/// A precise saved resource version and its authorized dependencies. This never reads or creates
+/// a Scene, author working copy, session, transaction or history entry. Callers atomically replace
+/// the displayed projection only after checking their current session and request identity.
+#[derive(Clone, Debug)]
+pub struct AssetResourceSnapshot {
+    pub project: ProjectId,
+    pub project_revision: ProjectRevision,
+    pub root: ResourceVersion,
+    pub kind: AssetKind,
+    pub models: BTreeMap<ResourceVersion, Arc<ModelAsset>>,
+    pub materials: BTreeMap<ResourceVersion, Arc<MaterialAsset>>,
+    pub textures: BTreeMap<ResourceVersion, Arc<TextureAsset>>,
+    pub blocks: BTreeMap<BlobId, Arc<[u8]>>,
+    pub current_versions: BTreeMap<AssetId, ResourceVersion>,
+    pub stats: SceneSnapshotStats,
+}
+
+impl AssetResourceSnapshot {
+    /// Load one exact Model or Material plus its complete Material/Texture dependency graph.
+    /// Floating references resolve only through this load's frozen Catalog; explicit pins never
+    /// fall back to a current revision. Even reused blocks require a freshly authorized header.
+    pub async fn load(
+        port: &dyn ProjectSessionQueryPort,
+        project: ProjectId,
+        root: ResourceVersion,
+        kind: AssetKind,
+        revision: ProjectRevision,
+        limits: SceneSnapshotLimits,
+        context: OperationContext,
+        previous: Option<&Self>,
+    ) -> Result<Self, Error> {
+        let error = |code, message| Error::new(code, "load asset resource snapshot", message);
+        if !matches!(kind, AssetKind::Model | AssetKind::Material) {
+            return Err(error(
+                Code::InvalidRequest,
+                "preview root must be Model or Material",
+            ));
+        }
+        let mut loader = Loader::new(port, project, revision, limits, context);
+        loader.check()?;
+        check_generation(port, project, revision)?;
+        let catalog = port.current_catalog()?;
+        if catalog.project_id != project {
+            return Err(error(Code::InvalidTarget, "Catalog project mismatch"));
+        }
+        check_generation(port, project, revision)?;
+        let mut pending = Pending::new(&catalog, limits.max_resources);
+        pending.push(
+            AssetRef {
+                asset: root.asset,
+                revision: Some(root.revision),
+            },
+            kind.clone(),
+        )?;
+        let mut result = Self {
+            project,
+            project_revision: revision,
+            root,
+            kind,
+            models: BTreeMap::new(),
+            materials: BTreeMap::new(),
+            textures: BTreeMap::new(),
+            blocks: BTreeMap::new(),
+            current_versions: BTreeMap::new(),
+            stats: SceneSnapshotStats::default(),
+        };
+        let previous_blocks = previous
+            .filter(|prior| prior.project == project)
+            .map(|prior| &prior.blocks);
+        while let Some((version, expected_kind)) = pending.next() {
+            let bytes = loader
+                .header_from_catalog(version, MAX_DESCRIPTOR_BYTES as u64, &catalog)
+                .await?;
+            let document = loader
+                .asset_document(
+                    version,
+                    &expected_kind,
+                    &catalog,
+                    &bytes,
+                    &mut result.blocks,
+                    previous_blocks,
+                )
+                .await?;
+            for (reference, kind) in document.references() {
+                pending.push(reference, kind)?;
+            }
+            match document.data {
+                AssetData::Model(model) => {
+                    result.models.insert(version, Arc::new(model));
+                }
+                AssetData::Material(material) => {
+                    result.materials.insert(version, Arc::new(material));
+                }
+                AssetData::Texture(texture) => {
+                    result.textures.insert(version, Arc::new(texture));
+                }
+                AssetData::Animation(_) => {
+                    return Err(error(
+                        Code::InvalidRequest,
+                        "unexpected Animation in resource preview graph",
+                    ));
+                }
+            }
+        }
+        result.current_versions = pending.into_current_versions();
+        // Reauthorize the root after all dependency reads and cache reuse. A fresh bounded read
+        // verifies physical Head, epoch, exact version and frozen descriptor digest, including a
+        // resource with no blocks/dependencies. A generation-only check cannot verify physical Head.
+        loader
+            .header_from_catalog(root, MAX_DESCRIPTOR_BYTES as u64, &catalog)
+            .await?;
+        check_generation(port, project, revision)?;
+        loader.check()?;
+        result.stats = loader.stats();
+        Ok(result)
+    }
+
+    pub fn material_version(&self, reference: AssetRef) -> Option<ResourceVersion> {
+        let version = self.resolve_version(reference)?;
+        self.materials.contains_key(&version).then_some(version)
+    }
+
+    pub fn texture_version(&self, reference: AssetRef) -> Option<ResourceVersion> {
+        let version = self.resolve_version(reference)?;
+        self.textures.contains_key(&version).then_some(version)
+    }
+
+    fn resolve_version(&self, reference: AssetRef) -> Option<ResourceVersion> {
+        match reference.revision {
+            Some(revision) => Some(ResourceVersion {
+                asset: reference.asset,
+                revision,
+            }),
+            None => self.current_versions.get(&reference.asset).copied(),
+        }
+    }
+}

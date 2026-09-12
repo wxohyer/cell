@@ -1,0 +1,70 @@
+   Compiling syn v3.0.5
+   Compiling syn v2.0.119
+   Compiling serde_derive v1.0.229
+   Compiling thiserror-impl v2.0.20
+   Compiling thiserror v2.0.20
+   Compiling darling_core v0.23.0
+   Compiling cell_storage v0.1.0 (/Volumes/App/worktrees/ebb7/Cell/storage)
+   Compiling serde v1.0.229
+   Compiling darling_macro v0.23.0
+   Compiling cell_id v0.1.0 (/Volumes/App/worktrees/ebb7/Cell/id)
+   Compiling ron v0.8.1
+   Compiling chrono v0.4.45
+   Compiling cell_permission v0.1.0 (/Volumes/App/worktrees/ebb7/Cell/permission)
+   Compiling darling v0.23.0
+   Compiling serde_with_macros v3.22.0
+   Compiling cell_core v0.1.0 (/Volumes/App/worktrees/ebb7/Cell/core)
+   Compiling serde_with v3.22.0
+   Compiling db v0.1.0 (/Volumes/App/worktrees/ebb7/Cell/db)
+   Compiling cell_3d v0.1.0 (/Volumes/App/worktrees/ebb7/Cell/three_d)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3m 06s
+     Running tests/decode.rs (target/debug/deps/decode-a041b76371a71a2e)
+
+running 10 tests
+test texture_bad_bytes_and_invalid_mip_or_chunk_layout_reject_without_partial_results ... ok
+test missing_truncated_oversized_and_digest_mismatched_blocks_cannot_decode ... ok
+test primitive_decode_preserves_split_order_offsets_little_endian_and_all_attributes ... ok
+test texture_single_mip_budget_level_and_metadata_are_checked_before_reads ... ok
+test texture_single_mip_reads_only_its_roles_once_and_matches_all_mip_decode ... ok
+test texture_single_mip_rejects_missing_wrong_length_and_digest_without_other_mip_reads ... ok
+test texture_mips_decode_every_chunk_once_with_exact_rgba_order_and_cumulative_budget ... ok
+test primitive_budget_and_unknown_identity_reject_before_any_block_is_requested ... ok
+test canonical_minimal_fixture_decodes_without_inventing_optional_attributes ... ok
+test valid_digests_do_not_bypass_index_finite_bounds_or_attribute_validation ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/model_projection.rs (target/debug/deps/model_projection-3ed6494f738854a8)
+
+running 7 tests
+test standalone_node_draw_and_depth_limits_are_inclusive_and_independent_of_scene_limits ... ok
+test standalone_identity_and_material_pins_survive_reordering_without_changing_source ... ok
+test standalone_geometry_free_hierarchy_has_no_bounds_or_draws ... ok
+test standalone_hierarchy_preserves_shear_negative_scale_and_all_bounds_corners ... ok
+test standalone_invalid_models_and_overflowed_worlds_never_produce_a_projection ... ok
+test standalone_skinned_model_keeps_mesh_local_rest_palette_and_source_bytes ... ok
+test standalone_cancellation_preserves_input_and_allows_a_complete_retry ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+     Running tests/projection.rs (target/debug/deps/projection-640d920ef23249b6)
+
+running 15 tests
+test node_animation_overlay_rebuilds_model_worlds_without_mutating_author_projection ... ok
+test inactive_renderers_still_bound_distinct_model_caches_and_count_shared_expansion ... ok
+test legacy_material_lists_skinned_renderers_and_prefab_overrides_are_explicit_errors ... ok
+test missing_mismatched_and_nested_resources_are_never_silently_skipped ... ok
+test document_expansion_draw_and_name_budgets_have_inclusive_boundaries ... ok
+test invalid_stable_slots_never_silently_render_as_inherited_materials ... ok
+test model_material_slots_resolve_by_local_id_and_preserve_exact_resource_pins ... ok
+test model_depth_includes_already_cached_parents_regardless_of_array_order ... ok
+test finite_local_transforms_and_bounds_cannot_publish_overflowed_world_values ... ok
+test prefab_definition_root_transform_does_not_move_authored_children_of_placement ... ok
+test cancellation_before_and_during_projection_preserves_author_input_and_allows_retry ... ok
+test scene_hierarchy_preserves_shear_and_transformed_bounds ... ok
+test prefab_expansion_has_stable_derived_ids_and_never_copies_author_entities ... ok
+test prefab_markers_require_exact_pairs_root_mapping_and_unique_instance_identity ... ok
+test one_thousand_model_instances_share_one_primitive_and_stable_draw_identity ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+

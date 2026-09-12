@@ -7,6 +7,7 @@ default-run = "cell_editor_desktop"
 [features]
 scene-demo = []
 three-d-acceptance = []
+image-browser-acceptance = []
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -19,6 +20,11 @@ path = "src/main.rs"
 name = "cell_3d_acceptance"
 path = "src/bin/three_d_acceptance.rs"
 required-features = ["three-d-acceptance"]
+
+[[bin]]
+name = "cell_image_browser_acceptance"
+path = "src/bin/image_browser_acceptance.rs"
+required-features = ["image-browser-acceptance"]
 
 [dependencies]
 blueprint = { path = "../../blueprint" }
@@ -41,7 +47,10 @@ eui_components = { workspace = true }
 eui_winit = { workspace = true }
 editor = { path = "../../editor" }
 input = { path = "../../input" }
-image = { workspace = true, features = ["png", "jpeg"] }
+image = { workspace = true, features = ["png", "jpeg", "bmp", "tga", "webp", "gif", "tiff", "hdr", "exr"] }
+bcdec_rs = { workspace = true }
+texture2ddecoder = { workspace = true }
+astc-decode = { workspace = true }
 uuid = { workspace = true, features = ["v4", "js"] }
 math = { path = "../../math" }
 serde = { workspace = true }

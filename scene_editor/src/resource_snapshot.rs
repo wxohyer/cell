@@ -10,7 +10,7 @@ use cell_project::{
 use cell_storage::OperationContext;
 use db::{AssetId, AssetKind, BlobId, ProjectId, ResourceCatalog};
 
-const OP: &str = "load scene resource snapshot";
+const OP: &str = "load 3D resource snapshot";
 fn error(code: Code, message: impl Into<String>) -> Error {
     Error::new(code, OP, message)
 }
@@ -118,13 +118,7 @@ impl SceneResourceSnapshot {
             projection: SceneProjection::default(),
             stats: SceneSnapshotStats::default(),
         };
-        let mut pending = Pending {
-            catalog: &catalog,
-            max: limits.max_resources,
-            queue: VecDeque::new(),
-            scheduled: BTreeMap::new(),
-            current: BTreeMap::new(),
-        };
+        let mut pending = Pending::new(&catalog, limits.max_resources);
         pending.scene(&snapshot.scene)?;
         while let Some((version, kind)) = pending.queue.pop_front() {
             loader.check()?;
@@ -133,15 +127,9 @@ impl SceneResourceSnapshot {
             } else {
                 MAX_DESCRIPTOR_BYTES as u64
             };
-            let bytes = loader.header(version, max_bytes).await?;
-            let content = catalog.revisions[&version.revision]
-                .blobs
-                .iter()
-                .find(|blob| blob.role == "content")
-                .ok_or_else(|| invalid("resource has no content role"))?;
-            if content.len != bytes.len() as u64 || content.blob != BlobId::for_bytes(&bytes) {
-                return Err(invalid("resource header disagrees with frozen Catalog"));
-            }
+            let bytes = loader
+                .header_from_catalog(version, max_bytes, &catalog)
+                .await?;
             if kind == AssetKind::Prefab {
                 let prefab: PrefabDocument = serde_json::from_slice(&bytes).map_err(invalid)?;
                 check_scene_size(&prefab.scene, &limits.projection)?;
@@ -156,50 +144,18 @@ impl SceneResourceSnapshot {
                 );
                 continue;
             }
-            let document = AssetDocument::decode(&bytes).map_err(invalid)?;
-            if document.kind() != kind {
-                return Err(invalid("resource envelope kind mismatch"));
-            }
-            let manifest = &catalog.revisions[&version.revision].blobs;
-            let payload: Vec<_> = manifest
-                .iter()
-                .filter(|block| block.role != "content")
-                .cloned()
-                .collect();
-            document.validate_blob_manifest(&payload).map_err(invalid)?;
-            for block in document.blobs() {
-                loader.check()?;
-                if !snapshot.blocks.contains_key(&block.blob) {
-                    if snapshot.blocks.len() >= limits.max_blocks {
-                        return Err(error(Code::BudgetExceeded, "resource blocks"));
-                    }
-                    loader.stats.unique_resource_bytes = checked_bytes(
-                        loader.stats.unique_resource_bytes,
-                        block.len,
-                        limits.max_resource_bytes,
-                    )?;
-                    let reused = previous
+            let document = loader
+                .asset_document(
+                    version,
+                    &kind,
+                    &catalog,
+                    &bytes,
+                    &mut snapshot.blocks,
+                    previous
                         .filter(|prior| prior.project == project)
-                        .and_then(|prior| prior.blocks.get(&block.blob));
-                    let bytes = if let Some(bytes) = reused {
-                        loader.stats.reused_resource_bytes += block.len;
-                        Arc::clone(bytes)
-                    } else {
-                        let read = loader.read(version, &block.role, block.len).await?;
-                        loader.stats.resource_bytes_read += read.len() as u64;
-                        Arc::<[u8]>::from(read)
-                    };
-                    document
-                        .validate_blob(&block.role, &bytes)
-                        .map_err(invalid)?;
-                    snapshot.blocks.insert(block.blob, bytes);
-                } else {
-                    // Sharing a digest does not exempt this descriptor's typed stream validation.
-                    document
-                        .validate_blob(&block.role, &snapshot.blocks[&block.blob])
-                        .map_err(invalid)?;
-                }
-            }
+                        .map(|prior| &prior.blocks),
+                )
+                .await?;
             for (reference, kind) in document.references() {
                 pending.push(reference, kind)?;
             }
@@ -277,15 +233,30 @@ fn projection_error(e: ProjectionError) -> Error {
     };
     error(code, e.to_string())
 }
-struct Pending<'a> {
+pub(crate) struct Pending<'a> {
     catalog: &'a ResourceCatalog,
     max: usize,
     queue: VecDeque<(ResourceVersion, AssetKind)>,
     scheduled: BTreeMap<ResourceVersion, AssetKind>,
     current: BTreeMap<AssetId, ResourceVersion>,
 }
-impl Pending<'_> {
-    fn push(&mut self, reference: AssetRef, kind: AssetKind) -> Result<(), Error> {
+impl<'a> Pending<'a> {
+    pub(crate) fn new(catalog: &'a ResourceCatalog, max: usize) -> Self {
+        Self {
+            catalog,
+            max,
+            queue: VecDeque::new(),
+            scheduled: BTreeMap::new(),
+            current: BTreeMap::new(),
+        }
+    }
+    pub(crate) fn next(&mut self) -> Option<(ResourceVersion, AssetKind)> {
+        self.queue.pop_front()
+    }
+    pub(crate) fn into_current_versions(self) -> BTreeMap<AssetId, ResourceVersion> {
+        self.current
+    }
+    pub(crate) fn push(&mut self, reference: AssetRef, kind: AssetKind) -> Result<(), Error> {
         let version = resolve(self.catalog, reference, &kind)?;
         if reference.revision.is_none() {
             self.current.insert(reference.asset, version);
@@ -363,6 +334,9 @@ fn resolve(
         .assets
         .get(&reference.asset)
         .ok_or_else(|| error(Code::NotFound, "referenced resource is not active"))?;
+    if record.id != reference.asset {
+        return Err(invalid("referenced asset identity mismatch"));
+    }
     if record.kind != *kind {
         return Err(invalid("referenced resource kind mismatch"));
     }
@@ -373,7 +347,7 @@ fn resolve(
     if catalog
         .revisions
         .get(&revision)
-        .is_none_or(|version| version.asset_id != reference.asset)
+        .is_none_or(|version| version.id != revision || version.asset_id != reference.asset)
     {
         return Err(invalid("referenced revision owner mismatch"));
     }
@@ -382,7 +356,7 @@ fn resolve(
         revision,
     })
 }
-fn check_generation(
+pub(crate) fn check_generation(
     port: &dyn ProjectSessionQueryPort,
     project: ProjectId,
     revision: ProjectRevision,
@@ -391,14 +365,11 @@ fn check_generation(
     if current.project_id != project {
         return Err(error(
             Code::InvalidTarget,
-            "scene belongs to another project",
+            "resource snapshot belongs to another project",
         ));
     }
     if current.generation != revision.value() {
-        return Err(error(
-            Code::RevisionConflict,
-            "scene resource snapshot is stale",
-        ));
+        return Err(error(Code::RevisionConflict, "resource snapshot is stale"));
     }
     Ok(())
 }
@@ -406,9 +377,9 @@ fn checked_bytes(current: u64, extra: u64, max: u64) -> Result<u64, Error> {
     current
         .checked_add(extra)
         .filter(|total| *total <= max)
-        .ok_or_else(|| error(Code::BudgetExceeded, "scene snapshot bytes"))
+        .ok_or_else(|| error(Code::BudgetExceeded, "resource snapshot bytes"))
 }
-struct Loader<'a> {
+pub(crate) struct Loader<'a> {
     port: &'a dyn ProjectSessionQueryPort,
     project: ProjectId,
     revision: ProjectRevision,
@@ -416,20 +387,43 @@ struct Loader<'a> {
     context: OperationContext,
     stats: SceneSnapshotStats,
 }
-impl Loader<'_> {
-    fn check(&self) -> Result<(), Error> {
-        self.context
-            .check(self.stats.descriptor_bytes_read + self.stats.resource_bytes_read)
-            .map_err(|e| {
-                error(
-                    if self.context.check(0).is_err() {
-                        Code::Cancelled
-                    } else {
-                        Code::BudgetExceeded
-                    },
-                    e.to_string(),
-                )
-            })
+impl<'a> Loader<'a> {
+    pub(crate) fn new(
+        port: &'a dyn ProjectSessionQueryPort,
+        project: ProjectId,
+        revision: ProjectRevision,
+        limits: SceneSnapshotLimits,
+        context: OperationContext,
+    ) -> Self {
+        Self {
+            port,
+            project,
+            revision,
+            limits,
+            context,
+            stats: SceneSnapshotStats::default(),
+        }
+    }
+    pub(crate) fn stats(&self) -> SceneSnapshotStats {
+        self.stats
+    }
+    fn total_read_bytes(&self) -> Result<u64, Error> {
+        self.stats
+            .descriptor_bytes_read
+            .checked_add(self.stats.resource_bytes_read)
+            .ok_or_else(|| error(Code::BudgetExceeded, "resource snapshot bytes"))
+    }
+    pub(crate) fn check(&self) -> Result<(), Error> {
+        self.context.check(self.total_read_bytes()?).map_err(|e| {
+            error(
+                if self.context.check(0).is_err() {
+                    Code::Cancelled
+                } else {
+                    Code::BudgetExceeded
+                },
+                e.to_string(),
+            )
+        })
     }
     fn bounded(&self, max_bytes: u64) -> Result<OperationContext, Error> {
         self.check()?;
@@ -437,7 +431,7 @@ impl Loader<'_> {
             .context
             .byte_budget
             .unwrap_or(u64::MAX)
-            .saturating_sub(self.stats.descriptor_bytes_read + self.stats.resource_bytes_read);
+            .saturating_sub(self.total_read_bytes()?);
         Ok(self.context.clone().with_budget(remaining.min(max_bytes)))
     }
     async fn author(
@@ -477,6 +471,102 @@ impl Loader<'_> {
         self.check()?;
         Ok(result)
     }
+    /// Every header is authorized anew and bound to the frozen catalog, including cache hits.
+    pub(crate) async fn header_from_catalog(
+        &mut self,
+        version: ResourceVersion,
+        max_bytes: u64,
+        catalog: &ResourceCatalog,
+    ) -> Result<Vec<u8>, Error> {
+        let bytes = self.header(version, max_bytes).await?;
+        let record = catalog
+            .revisions
+            .get(&version.revision)
+            .filter(|record| record.asset_id == version.asset)
+            .ok_or_else(|| invalid("resource revision owner mismatch"))?;
+        let mut contents = record.blobs.iter().filter(|blob| blob.role == "content");
+        let content = contents
+            .next()
+            .ok_or_else(|| invalid("resource has no content role"))?;
+        if contents.next().is_some() {
+            return Err(invalid("resource has duplicate content roles"));
+        }
+        if content.len != bytes.len() as u64 || content.blob != BlobId::for_bytes(&bytes) {
+            return Err(invalid("resource header disagrees with frozen Catalog"));
+        }
+        Ok(bytes)
+    }
+
+    /// Shared Scene and single-resource graph decoder. Callers first authorize this resource's
+    /// header, then may reuse verified immutable blocks from the same project.
+    pub(crate) async fn asset_document(
+        &mut self,
+        version: ResourceVersion,
+        kind: &AssetKind,
+        catalog: &ResourceCatalog,
+        bytes: &[u8],
+        blocks: &mut BTreeMap<BlobId, Arc<[u8]>>,
+        previous: Option<&BTreeMap<BlobId, Arc<[u8]>>>,
+    ) -> Result<AssetDocument, Error> {
+        self.check()?;
+        let document = AssetDocument::decode(bytes).map_err(invalid)?;
+        if document.kind() != *kind {
+            return Err(invalid("resource envelope kind mismatch"));
+        }
+        let manifest = &catalog
+            .revisions
+            .get(&version.revision)
+            .filter(|record| record.asset_id == version.asset)
+            .ok_or_else(|| invalid("resource revision owner mismatch"))?
+            .blobs;
+        let payload: Vec<_> = manifest
+            .iter()
+            .filter(|block| block.role != "content")
+            .cloned()
+            .collect();
+        document.validate_blob_manifest(&payload).map_err(invalid)?;
+        for block in document.blobs() {
+            self.check()?;
+            if !blocks.contains_key(&block.blob) {
+                if blocks.len() >= self.limits.max_blocks {
+                    return Err(error(Code::BudgetExceeded, "resource blocks"));
+                }
+                self.stats.unique_resource_bytes = checked_bytes(
+                    self.stats.unique_resource_bytes,
+                    block.len,
+                    self.limits.max_resource_bytes,
+                )?;
+                let bytes = if let Some(bytes) = previous.and_then(|prior| prior.get(&block.blob)) {
+                    self.stats.reused_resource_bytes = checked_bytes(
+                        self.stats.reused_resource_bytes,
+                        block.len,
+                        self.limits.max_resource_bytes,
+                    )?;
+                    Arc::clone(bytes)
+                } else {
+                    let read = self.read(version, &block.role, block.len).await?;
+                    self.stats.resource_bytes_read = checked_bytes(
+                        self.stats.resource_bytes_read,
+                        read.len() as u64,
+                        self.limits.max_resource_bytes,
+                    )?;
+                    Arc::<[u8]>::from(read)
+                };
+                document
+                    .validate_blob(&block.role, &bytes)
+                    .map_err(invalid)?;
+                blocks.insert(block.blob, bytes);
+            } else {
+                // The same digest may occur in different typed streams; validate every use.
+                document
+                    .validate_blob(&block.role, &blocks[&block.blob])
+                    .map_err(invalid)?;
+            }
+        }
+        self.check()?;
+        Ok(document)
+    }
+
     async fn header(&mut self, version: ResourceVersion, max_bytes: u64) -> Result<Vec<u8>, Error> {
         let max_bytes = max_bytes.min(
             self.limits

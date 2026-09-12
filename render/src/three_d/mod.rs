@@ -1,8 +1,9 @@
-//! Static, revision-keyed geometry and base-color preview. No project or source-file IO.
+//! Revision-keyed Scene and standalone Model previews without project/source-file IO.
 //!
-//! This D2 profile previews PBR base color, vertex color and base-color texture only. It is not
-//! PBR lighting and view-space MatCap shading. Each view
-//! owns its camera/depth/instances; geometry and textures are shared by all views of this scene.
+//! Views choose BaseColor, scene lights or the fixed-light MaterialPreview profile.
+//! PBR factors and five independently bound texture roles use linear HDR shading
+//! followed by one display transform. This is not an IBL or shadow renderer.
+//! Each view owns camera/depth/instances; geometry and textures are shared.
 mod environment;
 mod gizmo;
 mod lighting;

@@ -116,6 +116,10 @@ pub struct CellEditor {
     preview_error: Option<String>,
     pending_preview_status: Option<String>,
     scene_gltf_picker: crate::scene_file_picker::GltfPicker,
+    image_picker: crate::image_file_picker::ImagePicker,
+    asset_thumbnail_host: crate::asset_thumbnail::AssetThumbnailHost,
+    completed_asset_thumbnail: Option<crate::asset_thumbnail::ThumbnailResult>,
+    thumbnail_activity: crate::thumbnail_activity::ThumbnailActivity,
     scene_drop_configuration: Option<(String, math::Rect)>,
     scene_tools_project: Option<db::ProjectId>,
     #[cfg(feature = "scene-demo")]
@@ -281,6 +285,10 @@ impl CellEditor {
             preview_error: None,
             pending_preview_status: None,
             scene_gltf_picker: crate::scene_file_picker::GltfPicker::default(),
+            image_picker: crate::image_file_picker::ImagePicker::default(),
+            asset_thumbnail_host: crate::asset_thumbnail::AssetThumbnailHost::default(),
+            completed_asset_thumbnail: None,
+            thumbnail_activity: crate::thumbnail_activity::ThumbnailActivity::default(),
             scene_drop_configuration: None,
             scene_tools_project: None,
             #[cfg(feature = "scene-demo")]
@@ -502,8 +510,15 @@ impl CellEditor {
         let outcome = self.project_controller.handle(source_id, action);
         if let Some((asset, kind)) = document {
             if self.project_controller.active_document() == Some((asset, kind)) {
-                self.inspector_owner = InspectorOwner::Editor;
-                self.show_hierarchy(kind);
+                if kind == crate::editor_registry::EditorKind::Asset {
+                    self.inspector_owner = InspectorOwner::Project(ProjectBrowserEntryRef {
+                        source_id: source_id.into(),
+                        entry_key: asset.to_string(),
+                    });
+                } else {
+                    self.inspector_owner = InspectorOwner::Editor;
+                    self.show_hierarchy(kind);
+                }
             }
         }
         self.apply_project_outcome(outcome);
@@ -879,13 +894,51 @@ impl CellEditor {
         }
     }
 
+    fn refresh_visible_images(&mut self) -> bool {
+        if !self.project_browser_surface_visible() {
+            let pictures = self.project_controller.set_visible_images(&[]);
+            let assets = self.project_controller.set_visible_asset_thumbnails(&[]);
+            return pictures || assets;
+        }
+        if self.project_controller.has_pending_operation() {
+            return false;
+        }
+        let assets = self
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(self.ids.project_browser, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<ProjectBrowser>()
+                    .expect("project browser")
+                    .visible_asset_entries()
+                    .into_iter()
+                    .filter(|entry| entry.source_id == "project")
+                    .filter_map(|entry| entry.entry_key.parse::<db::AssetId>().ok())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let images_changed = self.project_controller.set_visible_images(&assets);
+        let assets_changed = self
+            .project_controller
+            .set_visible_asset_thumbnails(&assets);
+        images_changed || assets_changed
+    }
+
     fn refresh_scene_ui(&mut self) {
         self.editor_documents.sync(
             &mut self.declarative,
             &mut self.project_controller,
             self.preview_error.is_some(),
         );
-        let image_thumbnails = self.project_controller.image_previews();
+        let mut image_thumbnails = self
+            .project_controller
+            .image_previews()
+            .into_iter()
+            .map(|(asset, preview)| (asset, preview.thumbnail))
+            .collect::<Vec<_>>();
+        image_thumbnails.extend(self.project_controller.asset_thumbnail_previews());
         self.declarative.runtime_mut().scene_mut().with_widget_mut(
             self.ids.project_browser,
             |widget| {
@@ -893,12 +946,17 @@ impl CellEditor {
                     .as_any_mut()
                     .downcast_mut::<ProjectBrowser>()
                     .expect("project-browser id must reference ProjectBrowser");
+                let keys = image_thumbnails
+                    .iter()
+                    .map(|(asset, _)| asset.to_string())
+                    .collect::<Vec<_>>();
+                browser.retain_image_thumbnails(&keys);
                 for (asset, preview) in image_thumbnails {
                     browser.set_image_thumbnail(
                         asset.to_string(),
-                        preview.thumbnail.pixels,
-                        preview.thumbnail.width,
-                        preview.thumbnail.height,
+                        preview.pixels,
+                        preview.width,
+                        preview.height,
                     );
                 }
             },
@@ -1449,6 +1507,11 @@ impl CellEditor {
     }
 
     fn project_browser_project_owner_visible(&self) -> bool {
+        self.project_browser_surface_visible()
+            && matches!(&self.inspector_owner, InspectorOwner::Project(entry) if entry.source_id == "project")
+    }
+
+    fn project_browser_surface_visible(&self) -> bool {
         let Some((region, host_id, container)) = self.tool_view_owner("project") else {
             return false;
         };
@@ -1482,7 +1545,6 @@ impl CellEditor {
                         && host.view_expanded(&container, "project") == Some(true)
                 })
                 .unwrap_or(false)
-            && matches!(&self.inspector_owner, InspectorOwner::Project(entry) if entry.source_id == "project")
     }
 
     fn project_browser_write_context_active(&self) -> bool {
@@ -1586,6 +1648,18 @@ impl CellEditor {
         let mut execution =
             self.commands
                 .execute(command, context.clone(), &mut self.project_controller);
+        if matches!(execution, CellEditorCommandExecution::NeedsImageSelection) {
+            match self
+                .project_controller
+                .image_import_target(context.destination.as_ref())
+            {
+                Ok((project, destination)) => {
+                    self.image_picker.pick(project, destination);
+                }
+                Err(outcome) => self.apply_project_outcome(outcome),
+            }
+            return true;
+        }
         if let CellEditorCommandExecution::NeedsProjectSelection(purpose) = execution {
             #[cfg(target_arch = "wasm32")]
             {
@@ -1646,6 +1720,7 @@ impl CellEditor {
         }
         self.commands
             .is_enabled(command, context, &self.project_controller)
+            && !(command == CellEditorCommand::ImportImages && self.image_picker.is_pending())
             && !(self.text_editor_focused()
                 && matches!(
                     command,
@@ -2104,6 +2179,8 @@ impl EuiApplication for CellEditor {
             || self.project_controller.needs_background_poll()
             || self.pending_preview_status.is_some()
             || self.scene_gltf_picker.is_pending()
+            || self.image_picker.is_pending()
+            || self.asset_thumbnail_host.is_pending()
     }
 
     fn native_menu_groups(&self) -> Vec<NativeMenuGroup> {
@@ -2166,6 +2243,7 @@ impl EuiApplication for CellEditor {
     }
 
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
+        self.thumbnail_activity.observe(input);
         let delta_seconds = input.delta_seconds();
         self.author_views.tick_pan_inertia(delta_seconds);
         self.blueprint_views
@@ -2185,7 +2263,18 @@ impl EuiApplication for CellEditor {
                     .is_none_or(|(id, _)| id != asset)
                 {
                     let outcome = self.project_controller.open_document(project, asset);
-                    self.inspector_owner = InspectorOwner::Editor;
+                    self.inspector_owner = if self
+                        .project_controller
+                        .active_document()
+                        .is_some_and(|(_, kind)| kind == crate::editor_registry::EditorKind::Asset)
+                    {
+                        InspectorOwner::Project(ProjectBrowserEntryRef {
+                            source_id: "project".into(),
+                            entry_key: asset.to_string(),
+                        })
+                    } else {
+                        InspectorOwner::Editor
+                    };
                     self.apply_project_outcome(outcome);
                 }
             }
@@ -2204,6 +2293,38 @@ impl EuiApplication for CellEditor {
         if let Some(outcome) = self.project_controller.poll_async() {
             self.apply_project_outcome(outcome);
         }
+        if let Some(result) = self.asset_thumbnail_host.poll() {
+            self.completed_asset_thumbnail = Some(result);
+        }
+        if !self.project_controller.has_pending_operation()
+            && let Some(result) = self.completed_asset_thumbnail.take()
+        {
+            if self
+                .project_controller
+                .accept_asset_thumbnail_result(result)
+            {
+                self.refresh_scene_ui();
+                self.declarative.apply_bindings();
+            }
+        }
+        if self.thumbnail_activity.allows_background_work()
+            && !self.project_controller.has_pending_operation()
+            && !self.asset_thumbnail_host.is_pending()
+            && !self.editor_documents.scene_camera_inertia_active()
+        {
+            self.project_controller.request_idle_asset_thumbnail();
+            if let Some((key, snapshot)) = self.project_controller.take_ready_asset_thumbnail() {
+                if let Err(message) = self.asset_thumbnail_host.start(key.clone(), snapshot) {
+                    self.project_controller.accept_asset_thumbnail_result(
+                        crate::asset_thumbnail::ThumbnailResult {
+                            key,
+                            result: Err(message),
+                        },
+                    );
+                    self.refresh_scene_ui();
+                }
+            }
+        }
         #[cfg(feature = "scene-demo")]
         if self.scene_demo_request.is_some()
             && self.project_controller.project_service_ready()
@@ -2214,6 +2335,14 @@ impl EuiApplication for CellEditor {
                 .take()
                 .expect("pending demo request");
             let outcome = self.project_controller.create_scene_demo(request);
+            self.apply_project_outcome(outcome);
+        }
+        if let Some(result) = self.image_picker.poll() {
+            let outcome = match result {
+                Ok(Some(selected)) => self.project_controller.import_selected_images(selected),
+                Ok(None) => crate::scene_ui::status("已取消导入图片"),
+                Err(error) => crate::scene_ui::status(error),
+            };
             self.apply_project_outcome(outcome);
         }
         if let Some(result) = self.scene_gltf_picker.poll() {
@@ -2436,8 +2565,15 @@ impl EuiApplication for CellEditor {
                 action,
             ) {
                 self.inspector_owner = InspectorOwner::Editor;
-                if let Some((_, kind)) = self.project_controller.active_document() {
-                    self.show_hierarchy(kind);
+                if let Some((asset, kind)) = self.project_controller.active_document() {
+                    if kind == crate::editor_registry::EditorKind::Asset {
+                        self.inspector_owner = InspectorOwner::Project(ProjectBrowserEntryRef {
+                            source_id: "project".into(),
+                            entry_key: asset.to_string(),
+                        });
+                    } else {
+                        self.show_hierarchy(kind);
+                    }
                 }
                 self.apply_project_outcome(outcome);
                 changed = true;
@@ -2680,6 +2816,10 @@ impl EuiApplication for CellEditor {
         }
         changed |= self.process_basic_edits();
         changed |= self.editor_documents.reflow(&mut self.declarative);
+        if self.refresh_visible_images() {
+            self.refresh_scene_ui();
+            changed = true;
+        }
         self.refresh_scene_drop_target();
         let mesh_changed = changed || frame.mesh_changed;
         let mesh = if changed {
@@ -3366,7 +3506,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["文件", "编辑", "视图", "帮助"]
         );
-        assert_eq!(groups[0].items.len(), 6);
+        assert_eq!(groups[0].items.len(), 7);
         assert_eq!(groups[1].items.len(), 9);
         assert_eq!(groups[2].items.len(), 3);
         assert_eq!(groups[3].items.len(), 2);

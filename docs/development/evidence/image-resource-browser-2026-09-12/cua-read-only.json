@@ -1,0 +1,12 @@
+{
+  "mode": "read-only",
+  "author_files_checked": 41,
+  "changed_author_files": [],
+  "observed_gui": {
+    "project_rows_marked_read_only": true,
+    "save_disabled": true,
+    "import_images_disabled": true,
+    "new_blueprint_ui_scene_disabled": true,
+    "png_1536x768_visible": true
+  }
+}

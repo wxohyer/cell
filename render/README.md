@@ -2,12 +2,12 @@
 
 `render` 提供共享 GPU 设备、UI 绘制、图集、矩阵转换和帧调度能力。
 旧三维实验已按 [ADR-0027](../docs/adr/0027-three-d-domain-and-effects.md) 退役；
-新的静态三维基础颜色预览入口见 [three_d](docs/static-scene-preview.md)，完整光照、编辑器接线与
+静态三维 Scene/Model 预览入口见 [three_d](docs/static-scene-preview.md)，光照档案、编辑器接线与
 其它阶段进度见[实施记录](../docs/development/three-d-implementation-progress.md)。
 
 - `core`：`RenderContext`、设备能力探测和 GPU 初始化。
 - `ui`：正式 `UiMeshRenderer`、二维网格、可缩放 SVG 与外部 GPU 图像合成。
-- `three_d`：规范静态资源、实例共享与多视图基础颜色预览；尚非完整 PBR。
+- `three_d`：规范资源、实例共享、Scene/Model多视图与固定灯光材质预览；含PBR因子和五贴图，尚无IBL/阴影。
 - `altas`：字体/图片图集与素材导出。
 - `frame_scheduler`、`surface_error`：重绘策略与 surface 错误处理。
 - `transform`：共享矩阵转换工具。
@@ -75,8 +75,9 @@ GPU 回归应记录提交、平台、Adapter/后端与实际执行结果；没�
 MSAA resolve 是线性预乘颜色，经 sRGB 纹理存储；UI 合成时还原 straight RGB 后应用 tint，
 避免重复乘 alpha。显式光栅对照使用预乘双线性过滤，透明像素 RGB 不污染边缘。
 
-预算分别为：矢量 resolve 8 MiB、光栅对照4 MiB、GPU几何4 MiB、单份MSAA暂存最多16 MiB；
-矢量目标最长边1024、光栅512，纹理各16项、几何64项。旧帧持有 `Arc<PreparedVector>`，
+预算分别为：矢量 resolve 8 MiB、通用 RGBA 图片128 MiB、GPU几何4 MiB、单份MSAA暂存最多16 MiB；
+矢量目标最长边1024、16项；RGBA 图片最长边4096、256项；几何64项。
+两种纹理分别计数和驱逐，图片尺寸同时受设备上限限制。旧帧持有 `Arc<PreparedVector>`，
 在用纹理不会被淘汰或漏计；预算满时返回明确错误，原有资源仍可用。驱动 staging 和在途
 释放不包含在上述逻辑驻留统计中。`clear_unused` 用于清理，常规活动帧使用 LRU。
 这些驻留/输出预算不是硬实时保证；多来源 CPU 准备、算法临时内存和帧尾延迟应独立测量。
@@ -86,6 +87,8 @@ MSAA resolve 是线性预乘颜色，经 sRGB 纹理存储；UI 合成时还原 
 calls 不包括准备阶段的离屏 pass。GPU颜色与顺序回归见 `render/tests/vector_composition.rs`；
 后端资源/像素回读测试为 `vector_offscreen_msaa_color_cache_and_limits`（显式 ignored GPU测试）。
 渐变与光栅像素对照为 `gradient_pixels_match_raster_and_reuse_geometry`（同样显式 ignored）。
+图片预览与缩略图走相同 `PaintImage::Raster` 正式入口，源 `Arc` 与尺寸相同时复用上传；
+完整预算、颜色、失败和测试合同见[RGBA 图片](docs/raster-images.md)。
 
 ## 外部 GPU 图像
 

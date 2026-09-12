@@ -1,0 +1,26 @@
+   Compiling eui_components v0.1.0 (/Volumes/App/worktrees/ebb7/Cell/eui_components)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 10.13s
+     Running unittests src/lib.rs (target/debug/deps/eui_components-b4c187c234a02f8e)
+
+running 2 tests
+
+thread 'project_browser::interaction_tests::scrolled_asset_selection_reveals_keyboard_targets_in_both_directions' panicked at eui_components/src/project_browser/interaction_tests.rs:252:17:
+List
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test project_browser::interaction_tests::scrolled_asset_selection_reveals_keyboard_targets_in_both_directions ... FAILED
+
+thread 'project_browser::interaction_tests::scrolled_asset_selection_keeps_a_visible_pointer_target_in_place' panicked at eui_components/src/project_browser/interaction_tests.rs:206:13:
+assertion `left == right` failed: List
+  left: Vec2 { x: 0.0, y: 796.0 }
+ right: Vec2 { x: 0.0, y: 532.0 }
+test project_browser::interaction_tests::scrolled_asset_selection_keeps_a_visible_pointer_target_in_place ... FAILED
+
+failures:
+
+failures:
+    project_browser::interaction_tests::scrolled_asset_selection_keeps_a_visible_pointer_target_in_place
+    project_browser::interaction_tests::scrolled_asset_selection_reveals_keyboard_targets_in_both_directions
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 224 filtered out; finished in 16.08s
+
+error: test failed, to rerun pass `-p eui_components --lib`

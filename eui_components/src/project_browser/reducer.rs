@@ -285,15 +285,19 @@ impl ProjectBrowser {
                 .and_then(|index| view.item_bounds(index))
             {
                 let viewport = self.asset_scroll.viewport_rect();
-                let delta = if bounds.min.y < viewport.min.y {
-                    bounds.min.y - viewport.min.y
-                } else if bounds.max.y > viewport.max.y {
-                    bounds.max.y - viewport.max.y
+                let offset = self.asset_scroll.scroll_offset();
+                // ScrollView keeps item layout in content coordinates and translates it
+                // for display. Compare the displayed item with the visible viewport.
+                let top = bounds.min.y - offset.y;
+                let bottom = bounds.max.y - offset.y;
+                let delta = if top < viewport.min.y {
+                    top - viewport.min.y
+                } else if bottom > viewport.max.y {
+                    bottom - viewport.max.y
                 } else {
                     0.0
                 };
                 if delta != 0.0 {
-                    let offset = self.asset_scroll.scroll_offset();
                     self.asset_scroll
                         .set_scroll_offset(offset + Vec2::new(0.0, delta));
                     self.layout_dirty = true;

@@ -15,14 +15,23 @@ Revision、事务与恢复边界执行；本 crate 不提供第二个项目写�
 本 crate 不依赖 ProjectSession、编辑器、UI、窗口、GPU 或具体来源格式 SDK。
 
 `asset` 提供 Model/Material/Texture 的静态 v1 描述、typed Blob 与纯校验，
-`ModelAsset::decode_primitive` / `TextureAsset::decode_mips` 在输出预算内检查元数据、
-Blob 长度/摘要和现有内容不变量，再按小端顺序解码；不会直接将任意字节转成 GPU 顶点。
+`ModelAsset::decode_primitive` / `TextureAsset::decode_mip` / `TextureAsset::decode_mips`
+在输出预算内检查元数据、Blob 长度/摘要和现有内容不变量，再按小端顺序解码。
+`decode_mip` 在读取前验证指定级别及其完整 RGBA8 输出预算，只请求该 mip 引用的块；
+`decode_mips` 的预算覆盖所有级别。块仍由调用方提供，本 crate 不读取来源文件或 Project，
+也不直接将任意字节转成 GPU 顶点。
 `provenance` 提供 SourceMap/ImportReport 和有界记录编解码。正式字段、坐标、字节布局
 和预算见[静态资源格式 v1](docs/asset-format-v1.md)。
 
 `import_record` 提供 [来源记录 v1](docs/import-record-v1.md) 及候选绑定解析。
 `projection` 提供只读静态 Scene/Prefab 展开、稳定实例身份、共享 Primitive 引用与 f64 世界边界；
 契约与限制见[静态场景快照](../scene_editor/docs/static-scene-snapshot.md)。
+`project_static_model` 从已授权的精确 Model 版本生成独立 `ModelProjection`，复用节点变换、
+默认材质槽和 rest-pose skin palette，返回包围盒与具名 Primitive draw。身份只包含 Model 版本与
+node/primitive LocalId，不生成 Scene Entity/Component 或持久 ID，也不读取资源或求值动画。
+该投影与单 mip 解码供[图片、材质和模型缩略图](../docs/development/image-resource-browser-plan.md)
+使用；来源授权属于 scene_editor/Project，显示映射及 GPU 合成属于应用/render，
+见[RGBA 图片合同](../render/docs/raster-images.md)。
 `picking` 提供屏幕射线、AABB 粗筛、三角形求交和最近命中结果；实现和后续 BVH 路线见[三维场景拾取](docs/picking.md)。
 来源转换由 [cell_3d_tools](../three_d_tools/README.md) 实现；动画、动态实例运行、渲染和特效
 尚未实现。设计与实际进度分别见

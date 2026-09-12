@@ -207,39 +207,9 @@ fn imported_png_opens_a_real_image_preview_tab() {
         .find(|asset| asset.kind == db::AssetKind::Image)
         .unwrap()
         .id;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while fixture
-        .app
-        .project_controller
-        .image_preview(asset)
-        .is_none()
-    {
-        let frame = fixture.app.update(&eui::UiInputFrame::default(), SIZE);
-        fixture.app.process_frame(frame, SIZE);
-        assert!(
-            fixture
-                .app
-                .project_controller
-                .image_preview_error(asset)
-                .is_none(),
-            "{:?}",
-            fixture.app.project_controller.image_preview_error(asset)
-        );
-        assert!(
-            std::time::Instant::now() < deadline,
-            "image preview did not load"
-        );
-        std::thread::yield_now();
-    }
-    fixture
-        .app
-        .handle_browser_action(ProjectBrowserAction::Explorer {
-            source_id: "project".into(),
-            action: ProjectExplorerAction::OpenPinned {
-                key: asset.to_string(),
-            },
-        });
-    settle(&mut fixture.app, None);
+    image_show_browser_root(&mut fixture.app);
+    image_double_click_asset(&mut fixture.app, asset);
+    image_wait_preview(&mut fixture.app, asset);
     let key = format!("{project}/{asset}");
     assert!(
         headers(&fixture.app).contains(&(
@@ -263,46 +233,12 @@ fn imported_png_opens_a_real_image_preview_tab() {
                 .is_some())
             .unwrap()
     );
-    fn find_button(widget: &dyn Widget, label: &str) -> Option<eui::WidgetId> {
-        if widget
-            .as_any()
-            .downcast_ref::<eui::Button>()
-            .is_some_and(|button| button.label() == label)
-        {
-            return Some(widget.id());
-        }
-        let mut result = None;
-        widget.visit_all_children(&mut |child| {
-            if result.is_none() {
-                result = find_button(child, label);
-            }
-        });
-        result
-    }
-    let zoom_in = fixture
-        .app
-        .declarative
-        .runtime()
-        .scene()
-        .with_widget(root, |widget| find_button(widget, "放大"))
-        .flatten()
-        .expect("image tab exposes zoom-in control");
-    let reset = fixture
-        .app
-        .declarative
-        .runtime()
-        .scene()
-        .with_widget(root, |widget| find_button(widget, "原始尺寸"))
-        .flatten()
-        .expect("image tab exposes original-size control");
-    assert!(fixture.app.editor_documents.image_preview_action(
-        &mut fixture.app.declarative,
-        &UiAction::new(zoom_in, UiActionKind::Activated),
-    ));
-    assert!(fixture.app.editor_documents.image_preview_action(
-        &mut fixture.app.declarative,
-        &UiAction::new(reset, UiActionKind::Activated),
-    ));
+    image_click_tool(&mut fixture.app, &key, "原始尺寸");
+    let before = image_canvas_state(&fixture.app, &key).zoom();
+    image_click_tool(&mut fixture.app, &key, "放大");
+    assert!(image_canvas_state(&fixture.app, &key).zoom() > before);
+    image_click_tool(&mut fixture.app, &key, "原始尺寸");
+    assert_eq!(image_canvas_state(&fixture.app, &key).zoom(), 1.0);
 }
 
 #[test]
@@ -785,5 +721,886 @@ fn scene_navigation_split_routes_to_owner_and_never_changes_author_revision() {
     assert_eq!(
         model(&fixture.app, second_ids.navigation).selected,
         Some(A::PositiveX)
+    );
+}
+
+fn image_present(app: &mut CellEditor, input: &eui::UiInputFrame) {
+    let frame = app.update(input, SIZE);
+    app.process_frame(frame, SIZE);
+}
+
+fn image_show_browser_root(app: &mut CellEditor) {
+    let project = app.project_controller.current_project_id().unwrap();
+    app.declarative
+        .runtime_mut()
+        .scene_mut()
+        .with_widget_mut(app.ids.project_browser, |widget| {
+            let browser = widget
+                .as_any_mut()
+                .downcast_mut::<ProjectBrowser>()
+                .unwrap();
+            browser.navigate_to(eui_components::ProjectBrowserLocation {
+                source_id: "project".into(),
+                entry_key: project.to_string(),
+            });
+            browser.set_source_tree_visible(true);
+            browser.set_asset_view_visible(true);
+            browser.set_view_mode(eui_components::ProjectBrowserViewMode::Tiles);
+        });
+    app.persist_browser_state();
+    image_present(app, &eui::UiInputFrame::default());
+    image_present(app, &eui::UiInputFrame::default());
+}
+
+fn image_click_point(app: &mut CellEditor, point: Vec2) {
+    let mut input = input::UiInputCollector::default();
+    input.pointer_moved(point);
+    input.primary_pressed();
+    image_present(app, &input.next_frame_with_delta(None, 0.0));
+    input.primary_released();
+    image_present(app, &input.next_frame_with_delta(None, 0.0));
+    settle(app, None);
+}
+
+fn image_click_asset(app: &mut CellEditor, asset: db::AssetId) {
+    let point = image_asset_point(app, asset);
+    image_click_point(app, point);
+}
+
+fn image_double_click_asset(app: &mut CellEditor, asset: db::AssetId) {
+    let point = image_asset_point(app, asset);
+    let mut input = input::UiInputCollector::default();
+    input.pointer_moved(point);
+    input.primary_pressed();
+    input.primary_released();
+    input.primary_pressed();
+    input.primary_released();
+    // Keep both clicks in one ordered input frame. A complete debug workbench redraw
+    // between the clicks can exceed the real 400 ms threshold under parallel testing.
+    image_present(app, &input.next_frame_with_delta(None, 0.0));
+    settle(app, None);
+}
+
+fn image_asset_point(app: &mut CellEditor, asset: db::AssetId) -> Vec2 {
+    let entry = ProjectBrowserEntryRef {
+        source_id: "project".into(),
+        entry_key: asset.to_string(),
+    };
+    let visible_bounds = |app: &CellEditor| {
+        app.declarative
+            .runtime()
+            .scene()
+            .with_widget(app.ids.project_browser, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<ProjectBrowser>()
+                    .unwrap()
+                    .entry_bounds(&entry)
+            })
+            .flatten()
+    };
+    let scroll = |app: &mut CellEditor, delta: f32| {
+        let (browser_bounds, asset_view, before) = app
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(app.ids.project_browser, |widget| {
+                let browser = widget.as_any().downcast_ref::<ProjectBrowser>().unwrap();
+                (
+                    browser.bounds(),
+                    browser.asset_view_id(),
+                    browser.snapshot().asset_scroll_offset[1],
+                )
+            })
+            .unwrap();
+        let asset_bounds = app
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(asset_view, |widget| widget.bounds())
+            .unwrap();
+        let point = Vec2::new(
+            (asset_bounds.min.x + asset_bounds.max.x) * 0.5,
+            browser_bounds.max.y - 16.0,
+        );
+        let mut input = input::UiInputCollector::default();
+        input.pointer_moved(point);
+        input.scroll(Vec2::new(0.0, delta));
+        image_present(app, &input.next_frame_with_delta(None, 0.0));
+        let after = app
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(app.ids.project_browser, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<ProjectBrowser>()
+                    .unwrap()
+                    .snapshot()
+                    .asset_scroll_offset[1]
+            })
+            .unwrap();
+        (after - before).abs() > 0.01
+    };
+    if visible_bounds(app).is_none() {
+        // The real root has six folders before assets. Scroll the actual Asset View;
+        // its overscan interest list deliberately includes rows that cannot yet be clicked.
+        scroll(app, -10_000.0);
+        for _ in 0..16 {
+            if visible_bounds(app).is_some() || !scroll(app, 160.0) {
+                break;
+            }
+        }
+    }
+    let bounds = visible_bounds(app).unwrap_or_else(|| {
+        let state = app.declarative.runtime().scene().with_widget(app.ids.project_browser, |widget| {
+            let browser = widget.as_any().downcast_ref::<ProjectBrowser>().unwrap();
+            (browser.bounds(), browser.snapshot(), browser.visible_asset_entries())
+        });
+        panic!("image must be visible in the real Asset View after scrolling; browser={state:?}; target={:?}; model-state={:?}",
+            app.project_controller.model().items.iter().find(|item| item.key == asset.to_string()),
+            app.project_controller.model().state,
+        );
+    });
+    (bounds.min + bounds.max) * 0.5
+}
+
+fn image_wait_preview(app: &mut CellEditor, asset: db::AssetId) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while app.project_controller.image_preview(asset).is_none() {
+        image_present(app, &eui::UiInputFrame::default());
+        assert!(
+            app.project_controller.image_preview_error(asset).is_none(),
+            "{:?}",
+            app.project_controller.image_preview_error(asset)
+        );
+        assert!(
+            std::time::Instant::now() < deadline,
+            "active image preview did not load"
+        );
+        std::thread::yield_now();
+    }
+    image_present(app, &eui::UiInputFrame::default());
+    image_present(app, &eui::UiInputFrame::default());
+}
+
+fn image_canvas_id(app: &CellEditor, key: &str) -> eui::WidgetId {
+    let root = content_id(app, key);
+    app.declarative
+        .runtime()
+        .scene()
+        .with_widget(root, |widget| {
+            widget
+                .as_any()
+                .downcast_ref::<eui_components::ViewportTools>()
+                .unwrap()
+                .content_id()
+        })
+        .unwrap()
+}
+
+fn image_canvas_state(app: &CellEditor, key: &str) -> crate::image_view_state::ImageViewState {
+    app.declarative
+        .runtime()
+        .scene()
+        .with_widget(image_canvas_id(app, key), |widget| {
+            widget
+                .as_any()
+                .downcast_ref::<crate::image_preview::ImagePreviewCanvas>()
+                .unwrap()
+                .view_state()
+                .clone()
+        })
+        .unwrap()
+}
+
+fn image_click_tool(app: &mut CellEditor, key: &str, label: &str) {
+    fn find(widget: &dyn Widget, label: &str) -> Option<math::Rect> {
+        if widget
+            .as_any()
+            .downcast_ref::<eui::Button>()
+            .is_some_and(|button| button.label() == label)
+        {
+            return Some(widget.bounds());
+        }
+        let mut result = None;
+        widget.visit_all_children(&mut |child| {
+            if result.is_none() {
+                result = find(child, label);
+            }
+        });
+        result
+    }
+    let root = content_id(app, key);
+    let bounds = app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(root, |widget| find(widget, label))
+        .flatten()
+        .expect("image toolbar button");
+    assert!(bounds.width() > 0.0 && bounds.height() > 0.0);
+    image_click_point(app, (bounds.min + bounds.max) * 0.5);
+}
+
+#[test]
+fn image_single_click_replaces_preview_double_click_pins_and_tabs_keep_independent_navigation() {
+    let mut fixture = Fixture::new();
+    let project = fixture.app.project_controller.current_project_id().unwrap();
+    let imported = fixture.app.project_controller.handle(
+        "project",
+        ProjectExplorerAction::ImportFiles {
+            destination_key: project.to_string(),
+            files: ["A-image.png", "B-image.png", "C-image.png"]
+                .into_iter()
+                .map(|name| eui_components::ProjectExplorerImportFile {
+                    name: name.into(),
+                    bytes: include_bytes!("../../fixtures/import-checker.png").to_vec(),
+                })
+                .collect(),
+        },
+    );
+    settle(&mut fixture.app, Some(imported));
+    image_show_browser_root(&mut fixture.app);
+    let catalog_before = fixture
+        .app
+        .project_controller
+        .current_catalog_for_test()
+        .unwrap();
+    let authority_before = fixture.app.project_controller.image_authority_for_test();
+    let assets: Vec<_> = ["A-image.png", "B-image.png", "C-image.png"]
+        .into_iter()
+        .map(|name| {
+            catalog_before
+                .assets
+                .values()
+                .find(|asset| asset.display_name == name)
+                .unwrap()
+                .id
+        })
+        .collect();
+    let keys: Vec<_> = assets
+        .iter()
+        .map(|asset| format!("{project}/{asset}"))
+        .collect();
+    let domain_headers = headers(&fixture.app);
+
+    image_click_asset(&mut fixture.app, assets[0]);
+    image_wait_preview(&mut fixture.app, assets[0]);
+    assert_eq!(
+        fixture.app.project_controller.active_document(),
+        Some((assets[0], EditorKind::Asset))
+    );
+    assert!(
+        !fixture
+            .app
+            .project_controller
+            .image_document_is_pinned(assets[0])
+    );
+    assert!(
+        headers(&fixture.app)
+            .iter()
+            .any(|(key, title, _)| key == &keys[0] && title == "A-image.png · 预览")
+    );
+    image_click_tool(&mut fixture.app, &keys[0], "原始尺寸");
+    image_click_tool(&mut fixture.app, &keys[0], "放大");
+    let a_canvas = image_canvas_id(&fixture.app, &keys[0]);
+    let a_state = image_canvas_state(&fixture.app, &keys[0]);
+    assert_eq!(a_state.zoom(), 1.25);
+
+    // Two genuine pointer clicks pin the same tab, preserving its existing view state.
+    image_double_click_asset(&mut fixture.app, assets[0]);
+    assert!(
+        fixture
+            .app
+            .project_controller
+            .image_document_is_pinned(assets[0])
+    );
+    assert!(
+        headers(&fixture.app)
+            .iter()
+            .any(|(key, title, _)| key == &keys[0] && title == "A-image.png")
+    );
+    assert_eq!(image_canvas_id(&fixture.app, &keys[0]), a_canvas);
+    assert_eq!(image_canvas_state(&fixture.app, &keys[0]), a_state);
+
+    image_click_asset(&mut fixture.app, assets[1]);
+    image_wait_preview(&mut fixture.app, assets[1]);
+    image_click_tool(&mut fixture.app, &keys[1], "原始尺寸");
+    image_click_tool(&mut fixture.app, &keys[1], "向右旋转");
+    let b_canvas = image_canvas_id(&fixture.app, &keys[1]);
+    assert_eq!(
+        image_canvas_state(&fixture.app, &keys[1]).rotation_degrees(),
+        90
+    );
+    assert_eq!(image_canvas_state(&fixture.app, &keys[0]), a_state);
+    assert!(
+        !fixture
+            .app
+            .project_controller
+            .image_document_is_pinned(assets[1])
+    );
+
+    // Moving the temporary tab is a view operation. Repeated sync must not move it back or pin it.
+    split_and_move(&mut fixture.app, &keys[1]);
+    fixture.app.refresh_scene_ui();
+    fixture.app.refresh_scene_ui();
+    let group_before = fixture
+        .app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(fixture.app.editor_documents.tabs, |widget| {
+            widget
+                .as_any()
+                .downcast_ref::<eui_components::WorkbenchViewGrid>()
+                .unwrap()
+                .snapshot()
+                .groups
+        })
+        .unwrap();
+    assert!(
+        group_before
+            .iter()
+            .any(|group| group.key == "right" && group.view_order.contains(&keys[1]))
+    );
+    assert!(
+        !fixture
+            .app
+            .project_controller
+            .image_document_is_pinned(assets[1])
+    );
+
+    let a_split_state = image_canvas_state(&fixture.app, &keys[0]);
+    assert_eq!(a_split_state.zoom(), a_state.zoom());
+    assert_eq!(a_split_state.rotation_degrees(), a_state.rotation_degrees());
+
+    image_click_asset(&mut fixture.app, assets[2]);
+    image_wait_preview(&mut fixture.app, assets[2]);
+    assert!(
+        !headers(&fixture.app)
+            .iter()
+            .any(|(key, _, _)| key == &keys[1])
+    );
+    assert!(
+        fixture
+            .app
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(b_canvas, |_| ())
+            .is_none()
+    );
+    assert_eq!(image_canvas_state(&fixture.app, &keys[0]), a_split_state);
+    assert!(
+        headers(&fixture.app)
+            .iter()
+            .any(|(key, title, _)| key == &keys[2] && title.ends_with(" · 预览"))
+    );
+    let group_after = fixture
+        .app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(fixture.app.editor_documents.tabs, |widget| {
+            widget
+                .as_any()
+                .downcast_ref::<eui_components::WorkbenchViewGrid>()
+                .unwrap()
+                .snapshot()
+                .groups
+        })
+        .unwrap();
+    assert!(
+        group_after
+            .iter()
+            .any(|group| group.key == "right" && group.view_order.contains(&keys[2]))
+    );
+    for original in domain_headers {
+        assert!(headers(&fixture.app).contains(&original));
+    }
+
+    // Closing an inactive pinned image removes its pin. Reopening it is a fresh temporary view.
+    tab_action(
+        &mut fixture.app,
+        keys[0].clone(),
+        UiActionKind::CloseRequested,
+    );
+    assert!(
+        !fixture
+            .app
+            .project_controller
+            .image_document_is_pinned(assets[0])
+    );
+    assert!(
+        fixture
+            .app
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(a_canvas, |_| ())
+            .is_none()
+    );
+    image_click_asset(&mut fixture.app, assets[0]);
+    image_wait_preview(&mut fixture.app, assets[0]);
+    assert!(
+        !headers(&fixture.app)
+            .iter()
+            .any(|(key, _, _)| key == &keys[2])
+    );
+    assert!(
+        headers(&fixture.app)
+            .iter()
+            .any(|(key, title, _)| key == &keys[0] && title.ends_with(" · 预览"))
+    );
+    assert!(image_canvas_state(&fixture.app, &keys[0]).is_fit());
+    assert_eq!(
+        fixture.app.project_controller.image_authority_for_test(),
+        authority_before
+    );
+    assert_eq!(
+        fixture
+            .app
+            .project_controller
+            .current_catalog_for_test()
+            .unwrap(),
+        catalog_before
+    );
+
+    let next_project = fixture
+        .app
+        .project_controller
+        .create_project(ProjectSelection::NativePath(
+            fixture
+                .temporary
+                .path()
+                .join("next-images.cell")
+                .to_string_lossy()
+                .into_owned(),
+        ));
+    settle(&mut fixture.app, Some(next_project));
+    assert!(
+        headers(&fixture.app).is_empty(),
+        "project switch drops all old image widgets and transient tabs"
+    );
+}
+
+#[test]
+fn undo_imported_image_tabs_activates_and_reloads_hidden_pinned_neighbor() {
+    let mut fixture = Fixture::new();
+    let project = fixture.app.project_controller.current_project_id().unwrap();
+    let import = |app: &mut CellEditor, names: &[&str]| {
+        let outcome = app.project_controller.handle(
+            "project",
+            ProjectExplorerAction::ImportFiles {
+                destination_key: project.to_string(),
+                files: names
+                    .iter()
+                    .map(|name| eui_components::ProjectExplorerImportFile {
+                        name: (*name).into(),
+                        bytes: include_bytes!("../../fixtures/import-checker.png").to_vec(),
+                    })
+                    .collect(),
+            },
+        );
+        settle(app, Some(outcome));
+    };
+    import(&mut fixture.app, &["A-kept.png"]);
+    let original = fixture
+        .app
+        .project_controller
+        .current_catalog_for_test()
+        .unwrap();
+    let a = original
+        .assets
+        .values()
+        .find(|asset| asset.display_name == "A-kept.png")
+        .unwrap()
+        .id;
+    image_show_browser_root(&mut fixture.app);
+    image_double_click_asset(&mut fixture.app, a);
+    image_wait_preview(&mut fixture.app, a);
+    let original_pixels = fixture
+        .app
+        .project_controller
+        .image_preview(a)
+        .unwrap()
+        .clone();
+    let a_key = format!("{project}/{a}");
+
+    import(&mut fixture.app, &["B-removed.png", "C-removed.png"]);
+    let imported = fixture
+        .app
+        .project_controller
+        .current_catalog_for_test()
+        .unwrap();
+    let removed: Vec<_> = ["B-removed.png", "C-removed.png"]
+        .into_iter()
+        .map(|name| {
+            imported
+                .assets
+                .values()
+                .find(|asset| asset.display_name == name)
+                .unwrap()
+                .id
+        })
+        .collect();
+    // Keep B open too: batch pruning must not activate this also-deleted neighbor.
+    image_double_click_asset(&mut fixture.app, removed[0]);
+    image_click_asset(&mut fixture.app, removed[1]);
+    image_wait_preview(&mut fixture.app, removed[1]);
+    assert!(
+        !fixture
+            .app
+            .project_controller
+            .image_document_is_pinned(removed[1])
+    );
+    let (region, _, _) = fixture.app.tool_view_owner("project").unwrap();
+    fixture
+        .app
+        .with_workbench_mut(|workbench| workbench.set_region_visible(region, false));
+    fixture.app.refresh_visible_images();
+    assert!(!fixture.app.project_browser_surface_visible());
+    assert!(!fixture.app.project_controller.set_visible_images(&[]));
+
+    for command in ["edit.undo", "edit.redo"] {
+        assert!(fixture.app.execute_command_id(command));
+        settle(&mut fixture.app, None);
+        assert_eq!(
+            fixture.app.project_controller.active_document(),
+            Some((a, EditorKind::Asset))
+        );
+        image_wait_preview(&mut fixture.app, a);
+        let preview = fixture.app.project_controller.image_preview(a).unwrap();
+        assert_eq!(preview.source_size, original_pixels.source_size);
+        assert_eq!(preview.preview.pixels, original_pixels.preview.pixels);
+        let canvas_value = fixture
+            .app
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(image_canvas_id(&fixture.app, &a_key), |widget| {
+                widget.semantics().value.unwrap()
+            })
+            .unwrap();
+        assert!(
+            canvas_value.contains("PNG"),
+            "neighbor canvas must contain decoded pixels: {canvas_value}"
+        );
+        assert!(!canvas_value.contains("正在读取"));
+        let catalog = fixture
+            .app
+            .project_controller
+            .current_catalog_for_test()
+            .unwrap();
+        for (id, asset) in &original.assets {
+            assert_eq!(
+                catalog.assets.get(id),
+                Some(asset),
+                "previously authored assets survive {command}"
+            );
+        }
+        for (id, revision) in &original.revisions {
+            assert_eq!(
+                catalog.revisions.get(id),
+                Some(revision),
+                "original content revisions survive {command}"
+            );
+        }
+        for asset in &removed {
+            assert_eq!(catalog.assets.contains_key(asset), command == "edit.redo");
+            assert!(
+                !headers(&fixture.app)
+                    .iter()
+                    .any(|(key, _, _)| key == &format!("{project}/{asset}"))
+            );
+        }
+        assert!(fixture.app.project_controller.image_document_is_pinned(a));
+        assert!(!fixture.app.project_controller.set_visible_images(&[]));
+    }
+}
+
+#[test]
+fn image_and_asset_thumbnail_interest_tracks_the_actual_project_tool_surface() {
+    use eui_components::{ProjectBrowserLocation, SideBarHost, SideBarPage};
+
+    fn assert_visible_interest(app: &mut CellEditor, visible: &[db::AssetId]) {
+        assert!(app.project_browser_surface_visible());
+        app.refresh_visible_images();
+        // Both setters are idempotent: false proves the production refresh already installed
+        // exactly this interest. No test-only access to controller internals is needed.
+        assert!(!app.project_controller.set_visible_images(visible));
+        assert!(!app.project_controller.set_visible_asset_thumbnails(visible));
+        assert!(!app.refresh_visible_images());
+    }
+
+    fn assert_hidden_interest(app: &mut CellEditor) {
+        assert!(!app.project_browser_surface_visible());
+        assert!(
+            app.refresh_visible_images(),
+            "hiding an interested surface must clear its requests"
+        );
+        assert!(
+            !app.project_controller.set_visible_images(&[]),
+            "image interest must already be empty"
+        );
+        assert!(
+            !app.project_controller.set_visible_asset_thumbnails(&[]),
+            "Model/Material interest must already be empty"
+        );
+        assert!(
+            !app.refresh_visible_images(),
+            "unchanged hidden state must remain idle"
+        );
+    }
+
+    let mut fixture = Fixture::new();
+    let project = fixture.app.project_controller.current_project_id().unwrap();
+    let imported = fixture.app.project_controller.handle(
+        "project",
+        ProjectExplorerAction::ImportFiles {
+            destination_key: project.to_string(),
+            files: vec![eui_components::ProjectExplorerImportFile {
+                name: "interest-image.png".into(),
+                bytes: include_bytes!("../../fixtures/import-checker.png").to_vec(),
+            }],
+        },
+    );
+    settle(&mut fixture.app, Some(imported));
+    let imported = fixture.app.project_controller.scene_import_glb(
+        include_bytes!("../../fixtures/two-material-cube.glb").to_vec(),
+        "interest-model.glb".into(),
+    );
+    settle(&mut fixture.app, Some(imported));
+    let catalog = fixture
+        .app
+        .project_controller
+        .current_catalog_for_test()
+        .unwrap();
+    let subjects: Vec<_> = [
+        db::AssetKind::Image,
+        db::AssetKind::Material,
+        db::AssetKind::Model,
+    ]
+    .into_iter()
+    .map(|kind| {
+        catalog
+            .assets
+            .values()
+            .find(|asset| asset.kind == kind)
+            .expect("real imported resource kind")
+            .id
+    })
+    .collect();
+    let folder = fixture.app.project_controller.handle(
+        "project",
+        ProjectExplorerAction::CreateFolder {
+            parent_key: project.to_string(),
+        },
+    );
+    settle(&mut fixture.app, Some(folder));
+    let folder = fixture
+        .app
+        .project_controller
+        .model()
+        .items
+        .iter()
+        .find(|item| {
+            item.kind == eui_components::ProjectExplorerItemKind::Folder
+                && item.label == "New Folder"
+        })
+        .unwrap()
+        .key
+        .clone();
+    let moved = fixture.app.project_controller.handle(
+        "project",
+        ProjectExplorerAction::DropEntries {
+            keys: subjects.iter().map(ToString::to_string).collect(),
+            destination_key: folder.clone(),
+            copy: false,
+        },
+    );
+    settle(&mut fixture.app, Some(moved));
+    fixture
+        .app
+        .declarative
+        .runtime_mut()
+        .scene_mut()
+        .with_widget_mut(fixture.app.ids.project_browser, |widget| {
+            let browser = widget
+                .as_any_mut()
+                .downcast_mut::<ProjectBrowser>()
+                .unwrap();
+            assert!(browser.navigate_to(ProjectBrowserLocation {
+                source_id: "project".into(),
+                entry_key: folder
+            }));
+            browser.set_source_tree_visible(true);
+            browser.set_asset_view_visible(true);
+        });
+    // Navigation changes the widget's location; the application StateChanged effect queries
+    // that directory and installs its authorized resource projection.
+    fixture
+        .app
+        .handle_browser_action(ProjectBrowserAction::StateChanged);
+    // Only this initial arrangement needs full UI frames. Subsequent assertions intentionally
+    // retain old rectangles, as hidden retained widgets can still report visible-range geometry.
+    image_present(&mut fixture.app, &eui::UiInputFrame::default());
+    image_present(&mut fixture.app, &eui::UiInputFrame::default());
+    fixture.app.inspector_owner = InspectorOwner::Editor;
+    let visible = fixture
+        .app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(fixture.app.ids.project_browser, |widget| {
+            widget
+                .as_any()
+                .downcast_ref::<ProjectBrowser>()
+                .unwrap()
+                .visible_asset_entries()
+                .into_iter()
+                .map(|entry| entry.entry_key.parse::<db::AssetId>().unwrap())
+                .collect::<Vec<_>>()
+        })
+        .unwrap();
+    assert_eq!(visible.len(), 3);
+    assert!(subjects.iter().all(|subject| visible.contains(subject)));
+    assert_visible_interest(&mut fixture.app, &visible);
+
+    let (region, host_id, container) = fixture.app.tool_view_owner("project").unwrap();
+    assert_eq!(region, WorkbenchRegion::Panel);
+    fixture
+        .app
+        .with_workbench_mut(|workbench| workbench.set_region_visible(region, false));
+    assert_eq!(
+        fixture.app.declarative.runtime().scene().with_widget(
+            fixture.app.ids.project_browser,
+            |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<ProjectBrowser>()
+                    .unwrap()
+                    .visible_asset_entries()
+                    .len()
+            }
+        ),
+        Some(3),
+        "stale geometry alone cannot establish that the tool is visible"
+    );
+    assert_hidden_interest(&mut fixture.app);
+    fixture
+        .app
+        .with_workbench_mut(|workbench| workbench.set_region_visible(region, true));
+    assert_visible_interest(&mut fixture.app, &visible);
+
+    fixture
+        .app
+        .declarative
+        .runtime_mut()
+        .scene_mut()
+        .with_widget_mut(host_id, |widget| {
+            assert!(
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<SideBarHost>()
+                    .unwrap()
+                    .set_view_expanded(&container, "project", false)
+            );
+        });
+    assert_hidden_interest(&mut fixture.app);
+    fixture
+        .app
+        .declarative
+        .runtime_mut()
+        .scene_mut()
+        .with_widget_mut(host_id, |widget| {
+            assert!(
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<SideBarHost>()
+                    .unwrap()
+                    .set_view_expanded(&container, "project", true)
+            );
+        });
+    assert_visible_interest(&mut fixture.app, &visible);
+
+    fixture
+        .app
+        .declarative
+        .runtime_mut()
+        .scene_mut()
+        .with_widget_mut(host_id, |widget| {
+            let host = widget.as_any_mut().downcast_mut::<SideBarHost>().unwrap();
+            assert!(host.insert_page(
+                1,
+                SideBarPage::new(
+                    "interest-other",
+                    "Other tool",
+                    Box::new(eui::Label::new("Other tool"))
+                )
+            ));
+            host.set_active_key("interest-other");
+        });
+    assert_hidden_interest(&mut fixture.app);
+    fixture
+        .app
+        .declarative
+        .runtime_mut()
+        .scene_mut()
+        .with_widget_mut(host_id, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<SideBarHost>()
+                .unwrap()
+                .set_active_key(&container);
+        });
+    assert_visible_interest(&mut fixture.app, &visible);
+
+    let project_page = fixture
+        .app
+        .declarative
+        .runtime_mut()
+        .scene_mut()
+        .with_widget_mut(host_id, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<SideBarHost>()
+                .unwrap()
+                .take_page(&container)
+                .unwrap()
+        })
+        .unwrap();
+    fixture
+        .app
+        .declarative
+        .runtime_mut()
+        .scene_mut()
+        .with_widget_mut(fixture.app.ids.secondary_side_bar, |widget| {
+            let host = widget.as_any_mut().downcast_mut::<SideBarHost>().unwrap();
+            assert!(host.insert_page(host.pages().len(), project_page));
+            host.set_active_key(&container);
+        });
+    fixture.app.with_workbench_mut(|workbench| {
+        workbench.set_region_visible(WorkbenchRegion::Panel, false);
+        workbench.set_region_visible(WorkbenchRegion::SecondarySideBar, true);
+    });
+    assert_eq!(
+        fixture.app.tool_view_owner("project").unwrap().0,
+        WorkbenchRegion::SecondarySideBar
+    );
+    assert_visible_interest(&mut fixture.app, &visible);
+    fixture.app.with_workbench_mut(|workbench| {
+        workbench.set_region_visible(WorkbenchRegion::SecondarySideBar, false)
+    });
+    assert_hidden_interest(&mut fixture.app);
+    fixture.app.with_workbench_mut(|workbench| {
+        workbench.set_region_visible(WorkbenchRegion::SecondarySideBar, true)
+    });
+    assert_visible_interest(&mut fixture.app, &visible);
+    assert_eq!(
+        fixture.app.inspector_owner,
+        InspectorOwner::Editor,
+        "thumbnail reads do not require the Project inspector owner"
     );
 }

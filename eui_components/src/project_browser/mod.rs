@@ -189,6 +189,7 @@ impl ProjectBrowser {
 
     /// Installs a disposable decoded thumbnail for one Asset View entry.
     /// The caller owns source identity and invalidation; this widget never reads project bytes.
+    /// Invalid dimensions or RGBA lengths remove a previous thumbnail for the entry.
     pub fn set_image_thumbnail(
         &mut self,
         entry_key: impl Into<String>,
@@ -204,6 +205,39 @@ impl ProjectBrowser {
                 height,
             },
         );
+    }
+
+    /// Retains only thumbnails present in the caller's current authorized cache snapshot.
+    /// Call this when source, revision, permission, or cache residency changes; an empty slice
+    /// clears all decoded images. Entry keys are scoped to the current Asset View source.
+    pub fn retain_image_thumbnails(&mut self, entry_keys: &[String]) {
+        self.asset_view_mut().retain_thumbnails(entry_keys);
+    }
+
+    /// Current Asset View entries in the viewport, plus one row of overscan on either side.
+    /// This reads a bounded item slice, without scanning a source or deciding resource types.
+    /// Hidden or unavailable Asset Views and views without a viewport return no entries.
+    pub fn visible_asset_entries(&self) -> Vec<ProjectBrowserEntryRef> {
+        if !self.state.asset_view_visible || self.body_message().is_some() {
+            return Vec::new();
+        }
+        let Some(location) = self.state.current_location.as_ref() else {
+            return Vec::new();
+        };
+        let viewport = self.asset_scroll.viewport_rect();
+        if viewport.width() <= 0.0 || viewport.height() <= 0.0 {
+            return Vec::new();
+        }
+        let offset = self.asset_scroll.scroll_offset();
+        let clip = Rect::from_min_max(viewport.min + offset, viewport.max + offset);
+        let view = self.asset_view();
+        view.items[view.visible_range(clip, 1)]
+            .iter()
+            .map(|item| ProjectBrowserEntryRef {
+                source_id: location.source_id.clone(),
+                entry_key: item.key.clone(),
+            })
+            .collect()
     }
 
     pub fn set_model(

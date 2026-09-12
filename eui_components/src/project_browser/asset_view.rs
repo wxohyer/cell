@@ -8,6 +8,17 @@ pub struct ProjectAssetThumbnail {
     pub height: u32,
 }
 
+impl ProjectAssetThumbnail {
+    fn is_valid(&self) -> bool {
+        self.width > 0
+            && self.height > 0
+            && (self.width as usize)
+                .checked_mul(self.height as usize)
+                .and_then(|pixels| pixels.checked_mul(4))
+                == Some(self.pixels.len())
+    }
+}
+
 pub(super) struct ProjectAssetView {
     pub(super) id: WidgetId,
     pub(super) items: Vec<ProjectExplorerItem>,
@@ -83,6 +94,10 @@ impl ProjectAssetView {
         thumbnail: ProjectAssetThumbnail,
     ) {
         let key = key.into();
+        if !thumbnail.is_valid() {
+            self.dirty |= self.thumbnails.remove(&key).is_some();
+            return;
+        }
         let changed = self.thumbnails.get(&key).is_none_or(|current| {
             current.width != thumbnail.width
                 || current.height != thumbnail.height
@@ -92,6 +107,14 @@ impl ProjectAssetView {
             self.thumbnails.insert(key, thumbnail);
             self.dirty = true;
         }
+    }
+
+    pub(super) fn retain_thumbnails(&mut self, entry_keys: &[String]) {
+        let retained: BTreeSet<&str> = entry_keys.iter().map(String::as_str).collect();
+        let previous_len = self.thumbnails.len();
+        self.thumbnails
+            .retain(|key, _| retained.contains(key.as_str()));
+        self.dirty |= previous_len != self.thumbnails.len();
     }
 
     pub(super) fn set_mode(&mut self, mode: ProjectBrowserViewMode) {
@@ -276,20 +299,80 @@ impl ProjectAssetView {
         )
     }
 
-    fn thumbnail_bounds(&self, preview: Rect, thumbnail: &ProjectAssetThumbnail) -> Rect {
-        let available = Rect::from_min_max(
-            preview.min + Vec2::splat(5.0),
-            preview.max - Vec2::splat(5.0),
-        );
-        let aspect = thumbnail.width as f32 / thumbnail.height.max(1) as f32;
-        let mut size = available.size();
-        if size.x / size.y.max(1.0) > aspect {
-            size.x = size.y * aspect;
-        } else {
-            size.y = size.x / aspect.max(f32::EPSILON);
+    fn thumbnail_slot(&self, bounds: Rect) -> Rect {
+        match self.mode {
+            ProjectBrowserViewMode::List => {
+                let size = 24.0_f32.min((bounds.height() - 4.0).max(0.0));
+                rect_xywh(
+                    bounds.min.x + 5.0,
+                    (bounds.min.y + bounds.max.y - size) * 0.5,
+                    size,
+                    size,
+                )
+            }
+            ProjectBrowserViewMode::Tiles => {
+                let preview = self.preview_bounds(bounds);
+                rect_xywh(
+                    preview.min.x + 5.0,
+                    preview.min.y + 5.0,
+                    (preview.width() - 10.0).max(0.0),
+                    (preview.height() - 10.0).max(0.0),
+                )
+            }
         }
+    }
+
+    fn thumbnail_bounds(&self, bounds: Rect, thumbnail: &ProjectAssetThumbnail) -> Rect {
+        let available = self.thumbnail_slot(bounds);
+        let scale = (available.width() / thumbnail.width as f32)
+            .min(available.height() / thumbnail.height as f32);
+        let size = Vec2::new(thumbnail.width as f32, thumbnail.height as f32) * scale;
         let center = (available.min + available.max) * 0.5;
         Rect::from_min_max(center - size * 0.5, center + size * 0.5)
+    }
+
+    fn thumbnail(&self, item: &ProjectExplorerItem) -> Option<&ProjectAssetThumbnail> {
+        // The host decides which resource kinds can provide a preview. The generic asset
+        // view always falls back to its own type icon when none is available.
+        self.thumbnails.get(&item.key)
+    }
+
+    fn render_thumbnail(
+        &self,
+        renderer: &mut Renderer,
+        bounds: Rect,
+        thumbnail: &ProjectAssetThumbnail,
+    ) {
+        let image_bounds = self.thumbnail_bounds(bounds, thumbnail);
+        if image_bounds.width() <= 0.0 || image_bounds.height() <= 0.0 {
+            return;
+        }
+        renderer.push_clip(self.thumbnail_slot(bounds));
+        renderer.draw_rect(image_bounds, Some(self.style.header_background), None);
+        // Keep the checkerboard bounded even when a host chooses unusually large tiles.
+        let cell = (image_bounds.width().max(image_bounds.height()) / 24.0).max(4.0);
+        let columns = (image_bounds.width() / cell).ceil() as usize;
+        let rows = (image_bounds.height() / cell).ceil() as usize;
+        for row in 0..rows {
+            for column in 0..columns {
+                if (row + column) % 2 == 0 {
+                    let min = image_bounds.min + Vec2::new(column as f32, row as f32) * cell;
+                    let max = Vec2::new(
+                        (min.x + cell).min(image_bounds.max.x),
+                        (min.y + cell).min(image_bounds.max.y),
+                    );
+                    renderer.draw_rect(Rect::from_min_max(min, max), Some(self.style.border), None);
+                }
+            }
+        }
+        renderer.draw_raster(
+            &thumbnail.pixels,
+            thumbnail.width,
+            thumbnail.height,
+            image_bounds,
+            Color32::white(),
+        );
+        renderer.pop_clip();
     }
 
     pub(super) fn label_bounds(&self, index: usize) -> Option<Rect> {
@@ -330,7 +413,13 @@ impl ProjectAssetView {
     }
 
     pub(super) fn visible_range(&self, clip: Rect, overscan_rows: usize) -> std::ops::Range<usize> {
-        if self.items.is_empty() || clip.max.y < self.bounds.min.y || clip.min.y > self.bounds.max.y
+        if self.items.is_empty()
+            || clip.width() <= 0.0
+            || clip.height() <= 0.0
+            || clip.max.x <= self.bounds.min.x
+            || clip.min.x >= self.bounds.max.x
+            || clip.max.y <= self.bounds.min.y
+            || clip.min.y >= self.bounds.max.y
         {
             return 0..0;
         }
@@ -347,10 +436,7 @@ impl ProjectAssetView {
         let last_row = (((clip.max.y - top) / row_height).ceil().max(0.0) as usize)
             .saturating_add(overscan_rows);
         let start = first_row.saturating_mul(columns).min(self.items.len());
-        let end = last_row
-            .saturating_add(1)
-            .saturating_mul(columns)
-            .min(self.items.len());
+        let end = last_row.saturating_mul(columns).min(self.items.len());
         start..end.max(start)
     }
 }
@@ -399,6 +485,9 @@ pub(super) fn fit_asset_label(
 impl Widget for ProjectAssetView {
     fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
         for index in self.visible_range(collector.clip(), 1) {
+            if self.thumbnail(&self.items[index]).is_some() {
+                continue;
+            }
             let bounds = self
                 .item_bounds(index)
                 .expect("visible range only contains existing items");
@@ -615,15 +704,19 @@ impl Widget for ProjectAssetView {
             renderer.draw_rounded_rect(bounds, CornerRadii::same(4.0), fill, stroke);
             match self.mode {
                 ProjectBrowserViewMode::List => {
-                    renderer.draw_icon(
-                        &item_kind_icon(&item.kind),
-                        self.icon_bounds(bounds),
-                        if selected {
-                            self.style.accent
-                        } else {
-                            self.style.muted
-                        },
-                    );
+                    if let Some(thumbnail) = self.thumbnail(item) {
+                        self.render_thumbnail(renderer, bounds, thumbnail);
+                    } else {
+                        renderer.draw_icon(
+                            &item_kind_icon(&item.kind),
+                            self.icon_bounds(bounds),
+                            if selected {
+                                self.style.accent
+                            } else {
+                                self.style.muted
+                            },
+                        );
+                    }
                     if self.editing_key.as_deref() != Some(item.key.as_str()) {
                         let label = fit_asset_label(
                             renderer,
@@ -659,20 +752,8 @@ impl Widget for ProjectAssetView {
                         }),
                         Some(StrokeStyle::new(self.style.border, 1.0)),
                     );
-                    if let Some(thumbnail) = matches!(
-                        item.kind,
-                        ProjectExplorerItemKind::Image | ProjectExplorerItemKind::Texture
-                    )
-                    .then(|| self.thumbnails.get(&item.key))
-                    .flatten()
-                    {
-                        renderer.draw_raster(
-                            &thumbnail.pixels,
-                            thumbnail.width,
-                            thumbnail.height,
-                            self.thumbnail_bounds(preview, thumbnail),
-                            Color32::white(),
-                        );
+                    if let Some(thumbnail) = self.thumbnail(item) {
+                        self.render_thumbnail(renderer, bounds, thumbnail);
                     } else {
                         renderer.draw_icon(
                             &item_kind_icon(&item.kind),
@@ -750,8 +831,29 @@ impl Widget for ProjectAssetView {
 mod tests {
     use super::*;
     use crate::ProjectExplorerCapabilities;
-    use cell_graphics::paint_image::PaintImage;
+    use cell_graphics::paint_image::{PaintImage, RASTER_IMAGE_MODE};
     use eui::FontAtlas;
+
+    fn image_item(key: &str) -> ProjectExplorerItem {
+        ProjectExplorerItem {
+            key: key.into(),
+            parent_key: None,
+            label: format!("{key}.png"),
+            secondary: None,
+            tooltip: None,
+            kind: ProjectExplorerItemKind::Image,
+            state: ProjectExplorerItemState::Clean,
+            capabilities: ProjectExplorerCapabilities::default(),
+        }
+    }
+
+    fn thumbnail() -> ProjectAssetThumbnail {
+        ProjectAssetThumbnail {
+            pixels: vec![255, 0, 0, 255, 0, 255, 0, 0].into(),
+            width: 2,
+            height: 1,
+        }
+    }
 
     #[test]
     fn image_tiles_paint_the_supplied_raster_thumbnail() {
@@ -789,5 +891,216 @@ mod tests {
                 }
             )
         }));
+    }
+
+    #[test]
+    fn list_images_and_textures_paint_shared_rgba_in_place_of_type_icons() {
+        for kind in [
+            ProjectExplorerItemKind::Image,
+            ProjectExplorerItemKind::Texture,
+            ProjectExplorerItemKind::Material,
+            ProjectExplorerItemKind::Model,
+        ] {
+            let mut view = ProjectAssetView::new(ProjectBrowserStyle::default());
+            let mut item = image_item("image");
+            item.kind = kind;
+            view.set_items(vec![item]);
+            view.set_mode(ProjectBrowserViewMode::List);
+            let thumbnail = thumbnail();
+            view.set_thumbnail("image", thumbnail.clone());
+            view.layout(Vec2::new(10.0, 20.0), Vec2::new(400.0, 100.0));
+            let mut font = FontAtlas::default();
+            let mut renderer = Renderer::new(&mut font, None);
+            view.render(&mut renderer);
+            let mesh = renderer.into_mesh();
+            assert!(matches!(
+                mesh.paint_images.as_slice(),
+                [PaintImage::Raster { pixels, width: 2, height: 1 }]
+                    if Arc::ptr_eq(pixels, &thumbnail.pixels)
+            ));
+            let mut icons = IconRequestCollector::new(view.bounds, 1.0);
+            view.collect_icon_requests(&mut icons);
+            assert!(icons.is_empty());
+            let image_bounds = view.thumbnail_bounds(view.item_bounds(0).unwrap(), &thumbnail);
+            assert!(image_bounds.max.x < view.label_bounds(0).unwrap().min.x);
+        }
+    }
+
+    #[test]
+    fn thumbnail_checkerboard_preserves_alpha_aspect_and_ancestor_clipping() {
+        for mode in [ProjectBrowserViewMode::Tiles, ProjectBrowserViewMode::List] {
+            for (width, height) in [(4, 1), (1, 4)] {
+                let mut view = ProjectAssetView::new(ProjectBrowserStyle::default());
+                view.set_items(vec![image_item("image")]);
+                view.set_mode(mode);
+                view.layout(Vec2::new(10.0, 20.0), Vec2::new(400.0, 160.0));
+                let thumbnail = ProjectAssetThumbnail {
+                    pixels: vec![0; width as usize * height as usize * 4].into(),
+                    width,
+                    height,
+                };
+                let item = view.item_bounds(0).unwrap();
+                let slot = view.thumbnail_slot(item);
+                let image = view.thumbnail_bounds(item, &thumbnail);
+                assert!(
+                    (image.width() / image.height() - width as f32 / height as f32).abs() < 0.0001
+                );
+                assert!(image.min.x >= slot.min.x && image.max.x <= slot.max.x);
+                assert!(image.min.y >= slot.min.y && image.max.y <= slot.max.y);
+                let clip = Rect::from_min_max(slot.min + Vec2::splat(1.0), slot.max);
+                let mut font = FontAtlas::default();
+                let mut renderer = Renderer::new(&mut font, None);
+                renderer.push_clip(clip);
+                view.render_thumbnail(&mut renderer, item, &thumbnail);
+                assert_eq!(
+                    renderer.clip_rect(),
+                    Some(clip),
+                    "thumbnail must restore its parent's clip"
+                );
+                let mesh = renderer.into_mesh();
+                let raster_start = mesh
+                    .vertices
+                    .iter()
+                    .position(|vertex| vertex.mode == RASTER_IMAGE_MODE)
+                    .unwrap();
+                let background = &mesh.vertices[..raster_start];
+                assert!(
+                    background
+                        .iter()
+                        .any(|vertex| vertex.color == view.style.header_background)
+                );
+                assert!(
+                    background
+                        .iter()
+                        .any(|vertex| vertex.color == view.style.border)
+                );
+                assert!(
+                    mesh.vertices
+                        .iter()
+                        .all(|vertex| vertex.clip_min == clip.min && vertex.clip_max == clip.max)
+                );
+                let raster = &mesh.vertices[raster_start..];
+                assert_eq!(raster.len(), 4);
+                assert_eq!(raster[0].pos, image.min);
+                assert_eq!(raster[2].pos, image.max);
+                assert!(
+                    matches!(mesh.paint_images.as_slice(), [PaintImage::Raster { pixels, .. }] if pixels.iter().all(|channel| *channel == 0))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn thumbnail_cache_snapshot_releases_stale_arcs_and_restores_fallback_icons() {
+        let mut browser = ProjectBrowser::new();
+        browser
+            .asset_view_mut()
+            .set_items(vec![image_item("image")]);
+        browser
+            .asset_view_mut()
+            .layout(Vec2::ZERO, Vec2::new(160.0, 140.0));
+        let thumbnail = thumbnail();
+        browser.set_image_thumbnail("image", thumbnail.pixels.clone(), 2, 1);
+        browser.set_image_thumbnail("stale", thumbnail.pixels.clone(), 2, 1);
+        assert_eq!(Arc::strong_count(&thumbnail.pixels), 3);
+        browser.retain_image_thumbnails(&["image".into()]);
+        assert_eq!(Arc::strong_count(&thumbnail.pixels), 2);
+        browser.asset_view_mut().mark_clean();
+        browser.retain_image_thumbnails(&[]);
+        assert_eq!(Arc::strong_count(&thumbnail.pixels), 1);
+        let view = browser.asset_view();
+        assert!(view.is_dirty());
+        let mut icons = IconRequestCollector::new(view.bounds, 1.0);
+        view.collect_icon_requests(&mut icons);
+        assert_eq!(icons.len(), 1);
+        let mut font = FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        view.render(&mut renderer);
+        assert!(renderer.into_mesh().paint_images.is_empty());
+    }
+
+    #[test]
+    fn malformed_replacement_clears_previous_thumbnail_instead_of_painting_stale_pixels() {
+        for (width, height, pixels) in [
+            (0, 1, vec![]),
+            (2, 1, vec![0; 7]),
+            (u32::MAX, u32::MAX, vec![]),
+        ] {
+            let mut view = ProjectAssetView::new(ProjectBrowserStyle::default());
+            view.set_thumbnail("image", thumbnail());
+            view.mark_clean();
+            view.set_thumbnail(
+                "image",
+                ProjectAssetThumbnail {
+                    pixels: pixels.into(),
+                    width,
+                    height,
+                },
+            );
+            assert!(view.thumbnails.is_empty());
+            assert!(view.is_dirty());
+        }
+    }
+
+    #[test]
+    fn visible_asset_entries_follow_scroll_and_hide_without_scanning_the_directory() {
+        let mut items = vec![ProjectExplorerItem {
+            kind: ProjectExplorerItemKind::ProjectRoot,
+            ..image_item("root")
+        }];
+        items.extend((0..10_000).map(|index| ProjectExplorerItem {
+            parent_key: Some("root".into()),
+            ..image_item(&format!("image-{index:05}"))
+        }));
+        let mut browser = ProjectBrowser::new();
+        browser
+            .set_model(ProjectExplorerModel {
+                can_undo: false,
+                can_redo: false,
+                generation: 1,
+                state: ProjectExplorerState::Ready,
+                title: "Images".into(),
+                message: String::new(),
+                items,
+            })
+            .unwrap();
+        assert!(
+            browser.visible_asset_entries().is_empty(),
+            "unlaid-out views have no visible entries"
+        );
+        for mode in [ProjectBrowserViewMode::Tiles, ProjectBrowserViewMode::List] {
+            browser.set_view_mode(mode);
+            browser.layout(Vec2::new(40.0, 60.0), Vec2::new(800.0, 320.0));
+            browser.asset_scroll.set_scroll_offset(Vec2::ZERO);
+            let first = browser.visible_asset_entries();
+            assert!(!first.is_empty() && first.len() < 30);
+            assert_eq!(first[0].entry_key, "image-00000");
+            assert!(
+                first
+                    .iter()
+                    .all(|entry| entry.source_id == DEFAULT_SOURCE_ID)
+            );
+            browser
+                .asset_scroll
+                .set_scroll_offset(Vec2::new(0.0, 5_000.0));
+            let scrolled = browser.visible_asset_entries();
+            assert!(!scrolled.is_empty() && scrolled.len() < 30);
+            assert!(!scrolled.iter().any(|entry| first.contains(entry)));
+            let clip = browser.asset_scroll.viewport_rect();
+            let offset = browser.asset_scroll.scroll_offset();
+            let range = browser
+                .asset_view()
+                .visible_range(Rect::from_min_max(clip.min + offset, clip.max + offset), 1);
+            assert_eq!(scrolled.len(), range.len());
+            assert_eq!(
+                scrolled[0].entry_key,
+                browser.asset_view().items[range.start].key
+            );
+        }
+        browser.set_asset_view_visible(false);
+        assert!(browser.visible_asset_entries().is_empty());
+        browser.set_asset_view_visible(true);
+        browser.layout(Vec2::ZERO, Vec2::new(800.0, browser.style.header_height));
+        assert!(browser.visible_asset_entries().is_empty());
     }
 }

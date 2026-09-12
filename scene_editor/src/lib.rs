@@ -19,6 +19,8 @@ pub use import_record_adapter::ImportRecordAdapter;
 mod static_import;
 pub use static_import::StaticGltfImport;
 
+mod asset_resource_snapshot;
+pub use asset_resource_snapshot::AssetResourceSnapshot;
 mod resource_snapshot;
 pub use resource_snapshot::{SceneResourceSnapshot, SceneSnapshotLimits, SceneSnapshotStats};
 mod picking;

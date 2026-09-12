@@ -167,6 +167,96 @@ impl Harness {
 }
 
 #[test]
+fn scrolled_asset_selection_keeps_a_visible_pointer_target_in_place() {
+    for mode in [ProjectBrowserViewMode::List, ProjectBrowserViewMode::Tiles] {
+        let mut h = Harness::new(mode);
+        h.edit(|browser| {
+            let bounds = browser.asset_view().item_bounds(20).unwrap();
+            let viewport = browser.asset_scroll.viewport_rect();
+            browser.asset_scroll.set_scroll_offset(Vec2::new(
+                0.0,
+                bounds.min.y - viewport.min.y - bounds.height(),
+            ));
+        });
+        h.tick();
+        let (point, key, offset) = h.browser(|browser| {
+            let bounds = browser.asset_view().item_bounds(20).unwrap();
+            let viewport = browser.asset_scroll.viewport_rect();
+            let offset = browser.asset_scroll.scroll_offset();
+            let point = (bounds.min + bounds.max) * 0.5 - offset;
+            assert!(offset.y > 0.0);
+            assert!(point.x >= viewport.min.x && point.x <= viewport.max.x);
+            assert!(bounds.min.y - offset.y >= viewport.min.y);
+            assert!(bounds.max.y - offset.y <= viewport.max.y);
+            (point, browser.asset_view().items[20].key.clone(), offset)
+        });
+        h.runtime.pointer_moved(point);
+        h.runtime.pointer_pressed();
+        h.tick();
+        let actions = h.release(point);
+        assert!(actions.iter().any(|action| matches!(
+            action,
+            ProjectBrowserAction::Explorer {
+                action: ProjectExplorerAction::Select { key: selected }, ..
+            } if selected == &key
+        )));
+        h.tick();
+        h.browser(|browser| {
+            assert_eq!(browser.selected_entry(), Some(&entry(&key)));
+            assert_eq!(browser.asset_scroll.scroll_offset(), offset, "{mode:?}");
+        });
+    }
+}
+
+#[test]
+fn scrolled_asset_selection_reveals_keyboard_targets_in_both_directions() {
+    for mode in [ProjectBrowserViewMode::List, ProjectBrowserViewMode::Tiles] {
+        let mut h = Harness::new(mode);
+        let view_id = h.browser(ProjectBrowser::asset_view_id);
+        h.runtime.focus_widget(view_id);
+        h.tick();
+        for to_end in [true, false] {
+            let index = h.browser(|browser| {
+                let index = if to_end {
+                    browser.asset_view().items.len() - 1
+                } else {
+                    0
+                };
+                let bounds = browser.asset_view().item_bounds(index).unwrap();
+                let viewport = browser.asset_scroll.viewport_rect();
+                let offset = browser.asset_scroll.scroll_offset();
+                assert!(
+                    bounds.max.y - offset.y < viewport.min.y
+                        || bounds.min.y - offset.y > viewport.max.y
+                );
+                index
+            });
+            if to_end {
+                h.runtime.move_to_end();
+            } else {
+                h.runtime.move_to_start();
+            }
+            let actions = h.tick();
+            h.tick();
+            h.browser(|browser| {
+                let key = &browser.asset_view().items[index].key;
+                assert!(actions.iter().any(|action| matches!(
+                    action,
+                    ProjectBrowserAction::Explorer {
+                        action: ProjectExplorerAction::Select { key: selected }, ..
+                    } if selected == key
+                )));
+                let bounds = browser.asset_view().item_bounds(index).unwrap();
+                let viewport = browser.asset_scroll.viewport_rect();
+                let offset = browser.asset_scroll.scroll_offset();
+                assert!(bounds.min.y - offset.y >= viewport.min.y - 0.01, "{mode:?}");
+                assert!(bounds.max.y - offset.y <= viewport.max.y + 0.01, "{mode:?}");
+            });
+        }
+    }
+}
+
+#[test]
 fn inline_rename_uses_the_originating_name_slot_without_reflow() {
     for (pane, mode) in [
         (BrowserPane::SourceTree, ProjectBrowserViewMode::Tiles),

@@ -38,6 +38,10 @@
   重命名直接替换发起操作的树行、列表行或缩略图名称，Enter 提交、Escape/失焦取消；输入框跟随滚动，离开可见名称区域时取消。
   长名称单行省略显示，编辑保留全文。两栏之间的 6 px 分隔区可拖动，空间充足时 Source Tree 最小 120 px、Asset View 最小 160 px；到边界停止。
   拖动释放后保存宽度到浏览器视图状态，Escape/取消恢复原宽度；旧快照继续使用样式默认宽度。
+  Tiles/List 的 Image 与 Texture 条目支持宿主提供的共享 RGBA 缩略图，等比例显示、透明棋盘格与视口裁剪；
+  未加载或失效时保留类型图标。`visible_asset_entries` 仅返回 Asset View 可见范围和一行预取条目，
+  隐藏时为空；宿主用 `set_image_thumbnail` 安装图片，并用 `retain_image_thumbnails` 同步当前缓存快照、
+  清理过期 Arc。读取授权、项目/资源/版本身份及缓存预算由宿主负责，组件不读取项目字节。
 - `ProjectExplorer`：现有 v1 项目树组件，作为 Project Browser 的迁移与兼容基础；它不能在应用中
   与 Project Browser 并列成为第二份项目状态所有者；
   宿主可配置有界外部投放区域与允许资源 key，释放时重新命中并输出 `DropOnTarget`；

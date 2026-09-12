@@ -1,0 +1,28 @@
+{
+  "unchanged_original_author_files": 35,
+  "changed_original_author_files": [],
+  "new_imports_sha256": {
+    "CUA-block-colors-bc1.dds": "d197e5f7ef4754e952612c5527cba3d8c8448bd962acd60c8a9cc35128d8d444",
+    "CUA-corrupt-image.png": "dc4616addc7ed1b4fb58f7b53baf35e22f9b8af4726b77f7868754ab876b4207",
+    "CUA-import-landscape.jpg": "c8c5f82a2b08f8aae49cda9e42d70e794df5628340228fd2fcbc70e599fe9cc3",
+    "CUA-import-transparent.png": "93e6236672ed6964d623ee82d1a13afec8a82067f34fc1c11f7adcf156b1b92a"
+  },
+  "new_import_sources": [
+    {
+      "name": "CUA-import-landscape.jpg",
+      "bytes_match": true
+    },
+    {
+      "name": "CUA-import-transparent.png",
+      "bytes_match": true
+    },
+    {
+      "name": "CUA-block-colors-bc1.dds",
+      "bytes_match": true
+    },
+    {
+      "name": "CUA-corrupt-image.png",
+      "bytes_match": true
+    }
+  ]
+}

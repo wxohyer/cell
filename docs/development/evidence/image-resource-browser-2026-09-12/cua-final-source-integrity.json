@@ -1,0 +1,42 @@
+{
+  "original_author_files_checked": 35,
+  "changed_original_author_files": [],
+  "gui_imports": [
+    {
+      "name": "CUA-import-landscape.jpg",
+      "present": true,
+      "source_bytes_unchanged": true,
+      "sha256": "c8c5f82a2b08f8aae49cda9e42d70e794df5628340228fd2fcbc70e599fe9cc3"
+    },
+    {
+      "name": "CUA-import-transparent.png",
+      "present": true,
+      "source_bytes_unchanged": true,
+      "sha256": "93e6236672ed6964d623ee82d1a13afec8a82067f34fc1c11f7adcf156b1b92a"
+    },
+    {
+      "name": "CUA-block-colors-bc1.dds",
+      "present": true,
+      "source_bytes_unchanged": true,
+      "sha256": "d197e5f7ef4754e952612c5527cba3d8c8448bd962acd60c8a9cc35128d8d444"
+    },
+    {
+      "name": "CUA-corrupt-image.png",
+      "present": true,
+      "source_bytes_unchanged": true,
+      "sha256": "dc4616addc7ed1b4fb58f7b53baf35e22f9b8af4726b77f7868754ab876b4207"
+    },
+    {
+      "name": "zz-cua-neighbor-bc1.dds",
+      "present": true,
+      "source_bytes_unchanged": true,
+      "sha256": "d197e5f7ef4754e952612c5527cba3d8c8448bd962acd60c8a9cc35128d8d444"
+    },
+    {
+      "name": "zz-cua-neighbor-broken.png",
+      "present": true,
+      "source_bytes_unchanged": true,
+      "sha256": "dc4616addc7ed1b4fb58f7b53baf35e22f9b8af4726b77f7868754ab876b4207"
+    }
+  ]
+}

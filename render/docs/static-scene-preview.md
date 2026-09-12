@@ -1,19 +1,31 @@
-# 静态场景基础颜色预览
+# 静态 Scene 与 Model 预览
 
-D2 正式入口为 `render::three_d::StaticSceneRenderer`；CPU 规范资源由 `cell_3d` 拥有，
+正式入口为 `render::three_d::StaticSceneRenderer`；`update` 消费作者 Scene 的只读投影，
+`update_model` 消费单一 Model 的只读投影，二者使用相同资源校验、预算与 GPU 缓存。
+单 Model 路径只保留资源版本与 node/primitive 身份，不创建虚构的 SceneEntity/Component。
+CPU 规范资源由 `cell_3d` 拥有，
 应用经 `SceneRenderSource` 提供一次调用内不变的授权资源快照。接口没有文件路径、URL、
 ProjectSession 或来源 SDK；`update` 不查询实时 Head。调用方必须保证同一 ResourceVersion
 始终对应同一文档与字节。任意引用同时检查 AssetId 和可选 Revision pin。
 
 ## 绘制档案
 
-本档案将线性基础色因子、顶点 RGBA 与 sRGB 基础纹理解码后的颜色相乘。
-支持 UV0–3、offset + rotation × (scale × UV)、每绑定采样器、规范 mip 链，
-无 mip 采样器将 LOD 限制为 0。材质要求但几何未提供的 UV set 会明确拒绝。
+视图通过 `ShadingSettings` 选择 `BaseColor`、`Scene` 或 `MaterialPreview`。
+默认 BaseColor 将线性基础色因子、顶点 RGBA 与 sRGB 基础纹理解码后的颜色相乘，
+保留既有无光照行为。Scene 使用投影提供的方向/点光，MaterialPreview 使用固定双灯，
+适合资源缩略图；不修改作者灯光或创建作者场景。
 
-Unlit 使用自身颜色；PBR 仅预览 base color，并通过 `PbrBaseColorOnly` 返回诊断。
-金属度、粗糙度、法线、AO、emissive、光照、HDR/IBL/阴影不在本档案中。
-MatCap 明确拒绝，不能用普通 UV 基础贴图伪装。完整 PBR/MatCap 属于 D3。
+PBR 灯光路径计算金属度/粗糙度 BRDF、法线贴图、环境项 AO 与 emissive。五个角色
+（基础色、MR、Normal、AO、Emissive）分别保存 UV0–3 选择、offset + rotation × (scale × UV)、
+采样器与 mip 配置；无 mip 采样器将 LOD 限制为 0。所有声明的 UV 集在准备时核对，
+不因未选择灯光视图或缓存命中而忽略缺失 UV。基础色与 emissive 按 sRGB 解码，
+MR/normal/AO 按线性数据采样。同一底层纹理创建兼容的 sRGB/linear 视图，不重复像素上传。
+normal scale 作用于切线空间 XY；AO 按 `mix(1, sample, strength)` 调整环境项，无图为1。
+
+Unlit 保留自身颜色。已有 MatCap 有独立 shader 分支；本次五贴图回归不扩展其能力。
+当前没有 IBL、阴影或完整多层材质。`diagnostics_for_shading(mode)` 只在 BaseColor 模式
+对 PBR 材质返回 `PbrBaseColorOnly`；兼容入口 `diagnostics()` 表示默认 BaseColor 视图，
+不能用它宣称 MaterialPreview 也没有灯光。
 
 Opaque 忽略最终 alpha；Mask 在基础色计算后按 cutoff 丢弃，存活片元 alpha 为 1；
 Blend 输出线性预乘颜色、开启深度测试而不写深度，按每视图实例中心深度从远到近绘制。
@@ -21,8 +33,9 @@ Blend 输出线性预乘颜色、开启深度测试而不写深度，按每视�
 完整世界矩阵的负行列式切换正面绕序；double-sided 禁用背面剔除。
 
 离屏目标须为同一共享 Device Arc 所有权域的 `ExternalImageTarget`，格式固定
-`Rgba8UnormSrgb`。色彩范围是线性 [0,1] 的基础预览；sRGB 目标只负责存储编码。
-目标采样结果为线性预乘颜色，符合 EUI 外部图像合成合同。UI 不额外执行场景曝光。
+`Rgba8UnormSrgb`。场景先在 `Rgba16Float` 线性预乘 HDR 中混合，再一次曝光/可选色调映射，
+sRGB 目标负责最终存储编码。目标采样结果为经过显示变换的线性预乘颜色，符合 EUI 外部
+图像合成合同，UI 不重复曝光。BaseColor 不应用灯光曝光/色调映射，保持旧像素结果。
 
 ## 共享与视图
 
@@ -39,7 +52,10 @@ Blend 输出线性预乘颜色、开启深度测试而不写深度，按每视�
 `StaticSceneView` 分别拥有相机 uniform、实例 buffer 与深度目标。每次 `encode` 使用
 调用方 encoder，按编码顺序复制相机和实例，再编码场景 pass；两个视图以及同一视图
 在一次提交中的多次编码不会通过晚到的 queue write 覆盖先前相机。
-此版本每次编码都传输 64 字节相机和每实例 64 字节矩阵，并不宣称空闲实例零上传。
+此版本每次编码都传输相机/灯光 uniform 和每实例112字节世界/法线矩阵；以
+`camera_upload_bytes` / `instance_upload_bytes` 记录，不宣称空闲实例零上传。
+蒙皮 palette 仅在相同 Model/node 且矩阵内容一致时共享；同几何不同节点或实例的 pose
+保持各自 GPU 绑定，不以 Model 版本或 PrimitiveKey 单独合并。
 
 `StaticCamera` 使用列主序矩阵、右手坐标、WebGPU 深度 0–1。f64 世界平移先减 f64
 camera origin 再转 f32，保留大世界下的局部精度；不可表示的结果在编码前拒绝。
@@ -75,10 +91,10 @@ camera origin 再转 f32，保留大世界下的局部精度；不可表示的�
 
 默认 Scene 上限：20 万 draw、16,384 几何、16,384 材质、4096 纹理、256 MiB 几何、
 128 MiB 纹理和一次更新累积 128 MiB 解码输出。设备实际 buffer/纹理上限同样检查。
-固定内置白纹理 4 字节、材质每项 64 字节和管线开销不计入 geometry/texture byte 字段；
+固定内置白纹理4字节、材质每项240字节和管线开销不计入 geometry/texture byte 字段；
 材质由数量上限约束。CPU 解码输出预算不等于全部临时内存预算。
 
-每视图默认最多 16 MiB 实例 buffer、128 MiB 深度和最长边 8192；外部颜色目标另由
+每视图默认最多16 MiB实例buffer、128 MiB深度、256 MiB HDR/后处理和最长边8192；外部颜色目标另由
 注册表计量。实例 buffer 保留曾需容量，隐藏视图可调用 `release_targets` 释放实例/深度。
 计量是当前逻辑驻留量：不含事务替换时旧/新快照重叠、解码之外的 CPU 临时结构、
 编码上传 buffer、驱动 staging 与在途释放。它不是峰值 GPU/CPU 工作集上限。
@@ -105,7 +121,7 @@ Project/Scene/Revision/实体的手势草稿生成覆盖，并在取消、目标
 每 view 复用 Gizmo 顶点容量，每次编码按 encoder 顺序复制本帧数据；同 view 在一次提交中
 编码不同手柄不会相互覆盖。`release_targets` 同时释放这份容量。独立统计为
 `gizmo_draw_calls`、`gizmo_triangles`、`gizmo_bytes`（驻留容量）与 `gizmo_upload_bytes`；
-它们不混入模型 draw/实例统计。现有模型矩阵仍按每实例 64 字节在每次 encode 上传，
+它们不混入模型 draw/实例统计。现有世界/法线矩阵仍按每实例112字节在每次 encode 上传，
 不能把 CPU 只修改子树外推为 GPU 只上传该子树。旧 `encode` 和 `encode_with_environment`
 不绘制手柄，既有调用方保持原行为。
 
@@ -136,3 +152,29 @@ Gizmo 之前合成，只修改遮罩外侧，不改物体内部材质或作者�
 验证入口：`cargo test --locked -p render --test static_scene_gpu silhouette_hover_and_selection_follow_geometry_and_restore_native`。
 覆盖真实斜边、空角、内部颜色、悬停/选中区别、遮挡、清除以及同 encoder 顺序；输出小型
 GPU 像素样本 `/tmp/cell-outline-selected.png` 与 `/tmp/cell-outline-hover.png`。
+
+
+## 材质与单 Model 缩略图
+
+应用提供以资源版本为根的授权快照；render 不读取项目存储、不发布临时 Scene、Model
+或 Material。单 Model 由 `cell_3d::projection::project_static_model` 展开节点、默认材质与
+rest-pose，再交给 `update_model`。材质球可由窄 Host 提供私有临时几何和原材质引用；
+这些派生产物不会成为 Catalog 或作者文档。模型绘制没有 Scene 身份，不能被 Scene 的
+Transform/Highlight overlay 当作作者实体操作。
+
+缩略图 Host 可复用一个 renderer/view 和192px目标，以不透明深色背景异步回读后输出
+straight RGBA8。若改用透明目标，必须在线性色域解除预乘后再编码 sRGB，不能将预乘
+回读 bytes 直接交给 `PaintImage::Raster`，也不能对 sRGB byte 直接除 alpha。
+GPU readback 行按256字节对齐，宿主负责剥除行 padding。
+
+新的 Native/WebGPU 共用像素回归位于
+[material_preview_gpu.rs](../tests/material_preview_gpu.rs)，覆盖单 Model 可见性/资源复用、
+金属度/粗糙度、五贴图各自 UV/变换与颜色空间、normal scale、emissive、BaseColor兼容、
+缺失 UV 拒绝和不同节点/pose 的 palette 隔离。执行入口：
+
+```bash
+cargo test --locked -p render --test material_preview_gpu -- --nocapture --test-threads=1
+```
+
+历史 D2 文档和旧 `PbrBaseColorOnly` 测试描述的是默认 BaseColor，而非当前全部着色能力。
+本轮实际 GPU/平台执行结果由应用验收记录单列；新增测试源码不等于已经完成浏览器或 GUI 验收。

@@ -1,0 +1,265 @@
+use super::super::tests::{controller_fixture, drain_scene_tasks};
+use super::*;
+use cell_project::{
+    ProjectSessionAdapterPort, ProjectSessionCommandPort, ProjectSessionExternalPort,
+    ProjectSessionFuture, ProjectSessionQueryPort,
+};
+use std::sync::atomic::{AtomicBool, AtomicUsize};
+
+fn import(controller: &mut ProjectController, names: &[&str]) -> Vec<AssetId> {
+    let project = controller.current_project_id().unwrap();
+    let result = controller.handle(
+        "project",
+        ProjectExplorerAction::ImportFiles {
+            destination_key: project.to_string(),
+            files: names
+                .iter()
+                .map(|name| eui_components::ProjectExplorerImportFile {
+                    name: (*name).into(),
+                    bytes: include_bytes!("../../../fixtures/import-checker.png").to_vec(),
+                })
+                .collect(),
+        },
+    );
+    assert!(
+        drain_scene_tasks(controller, result)
+            .iter()
+            .all(|r| r.error_code.is_none())
+    );
+    let catalog = controller.current_catalog().unwrap();
+    names
+        .iter()
+        .map(|name| {
+            catalog
+                .assets
+                .values()
+                .find(|record| record.path.as_str().ends_with(name))
+                .unwrap()
+                .id
+        })
+        .collect()
+}
+
+fn wait_image(controller: &mut ProjectController, asset: AssetId) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while controller.image_preview(asset).is_none() {
+        controller.poll_async();
+        assert!(
+            controller.image_preview_error(asset).is_none(),
+            "{:?}",
+            controller.image_preview_error(asset)
+        );
+        assert!(std::time::Instant::now() < deadline, "image queue stalled");
+        std::thread::yield_now();
+    }
+}
+
+#[test]
+fn only_visible_or_active_images_are_read_and_navigation_does_not_change_authority() {
+    let (_dir, mut controller) = controller_fixture("VisibleImages");
+    let assets = import(&mut controller, &["a.png", "b.png", "c.png"]);
+    assert!(
+        controller.image_previews().is_empty(),
+        "importing a catalog must not eagerly decode it"
+    );
+    let before = controller.image_authority_for_test();
+    controller.set_visible_images(&assets[..1]);
+    wait_image(&mut controller, assets[0]);
+    assert!(controller.image_preview(assets[1]).is_none());
+    assert!(controller.image_preview(assets[2]).is_none());
+    controller.set_visible_images(&assets[1..2]);
+    wait_image(&mut controller, assets[1]);
+    assert!(controller.image_preview(assets[2]).is_none());
+    let opened = controller.handle(
+        "project",
+        ProjectExplorerAction::OpenPreview {
+            key: assets[2].to_string(),
+        },
+    );
+    assert!(opened.error_code.is_none());
+    wait_image(&mut controller, assets[2]);
+    assert_eq!(controller.image_authority_for_test(), before);
+    assert!(controller.images.cache_bytes() <= CACHE_BYTES);
+}
+
+#[test]
+fn over_budget_image_has_a_failure_state_and_does_not_starve_the_next_visible_image() {
+    let (_dir, mut controller) = controller_fixture("RejectedImageQueue");
+    let assets = import(&mut controller, &["too-large.png", "valid.png"]);
+    // Fault injection in disposable query metadata, without allocating or publishing a giant file.
+    controller
+        .images
+        .resources
+        .get_mut(&assets[0])
+        .unwrap()
+        .blobs[0]
+        .len = MAX_SOURCE_BYTES + 1;
+    let before = controller.image_authority_for_test();
+    controller.set_visible_images(&assets);
+    wait_image(&mut controller, assets[1]);
+    assert!(controller.image_preview(assets[0]).is_none());
+    assert!(
+        controller
+            .image_preview_error(assets[0])
+            .unwrap()
+            .contains("上限")
+    );
+    assert_eq!(controller.image_authority_for_test(), before);
+}
+
+#[derive(Default)]
+struct ReadGate {
+    entered: AtomicBool,
+    release: AtomicBool,
+    reads: AtomicUsize,
+}
+
+struct GatedReadPort {
+    inner: ProjectSessionHandle,
+    gate: Arc<ReadGate>,
+}
+impl ProjectSessionQueryPort for GatedReadPort {
+    fn manifest(&self) -> &db::ProjectManifest {
+        self.inner.manifest()
+    }
+    fn current_explorer_snapshot(
+        &self,
+    ) -> Result<ProjectExplorerSnapshot, ProjectSessionPortError> {
+        self.inner.current_explorer_snapshot()
+    }
+    fn current_catalog(&self) -> Result<db::ResourceCatalog, ProjectSessionPortError> {
+        self.inner.current_catalog()
+    }
+    fn history_state(&self) -> Result<cell_project::ProjectHistoryState, ProjectSessionPortError> {
+        self.inner.history_state()
+    }
+    fn read_resource_blob(
+        &self,
+        request: ProjectResourceBlobRequest,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'_, cell_project::ProjectResourceBlob> {
+        Box::pin(async move {
+            let result = self.inner.read_resource_blob(request, context).await;
+            if self.gate.reads.fetch_add(1, Ordering::AcqRel) == 0 {
+                self.gate.entered.store(true, Ordering::Release);
+                let deadline = std::time::Instant::now() + Duration::from_secs(10);
+                while !self.gate.release.load(Ordering::Acquire) {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "test did not release its read gate"
+                    );
+                    std::thread::yield_now();
+                }
+            }
+            result
+        })
+    }
+}
+impl ProjectSessionAdapterPort for GatedReadPort {
+    fn register_domain_adapter(
+        &self,
+        adapter: Arc<dyn cell_project::ProjectDomainAdapter>,
+    ) -> Result<(), ProjectSessionPortError> {
+        self.inner.register_domain_adapter(adapter)
+    }
+    fn registered_domain_adapter_count(&self) -> Result<usize, ProjectSessionPortError> {
+        self.inner.registered_domain_adapter_count()
+    }
+    fn registered_domain_names(&self) -> Result<Vec<String>, ProjectSessionPortError> {
+        self.inner.registered_domain_names()
+    }
+}
+impl ProjectSessionCommandPort for GatedReadPort {
+    fn execute_command<'a>(
+        &'a self,
+        command: ProjectCommand,
+        label: String,
+    ) -> ProjectSessionFuture<'a, cell_project::ProjectCommandResult> {
+        self.inner.execute_command(command, label)
+    }
+}
+impl ProjectSessionExternalPort for GatedReadPort {
+    fn reload_external_changes(&self) -> ProjectSessionFuture<'_, ()> {
+        self.inner.reload_external_changes()
+    }
+}
+
+fn block_first_read(
+    controller: &mut ProjectController,
+    asset: AssetId,
+) -> (ProjectSessionHandle, Arc<ReadGate>) {
+    let inner = controller.session.clone().unwrap();
+    let gate = Arc::new(ReadGate::default());
+    controller.session = Some(Arc::new(GatedReadPort {
+        inner: inner.clone(),
+        gate: gate.clone(),
+    }));
+    controller.set_visible_images(&[asset]);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !gate.entered.load(Ordering::Acquire) {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    (inner, gate)
+}
+
+#[test]
+fn completion_from_an_old_project_is_consumed_and_the_new_queue_resumes() {
+    let (dir, mut controller) = controller_fixture("OldImageProject");
+    let old_asset = import(&mut controller, &["old.png"])[0];
+    let (_old, gate) = block_first_read(&mut controller, old_asset);
+    let closed = controller.close_project();
+    assert!(closed.error_code.is_none());
+    let open = controller.create_project(ProjectSelection::NativePath(
+        dir.path()
+            .join("NewImageProject.cell")
+            .to_string_lossy()
+            .into(),
+    ));
+    gate.release.store(true, Ordering::Release);
+    assert!(
+        drain_scene_tasks(&mut controller, open)
+            .iter()
+            .all(|r| r.error_code.is_none())
+    );
+    let new_asset = import(&mut controller, &["new.png"])[0];
+    controller.set_visible_images(&[new_asset]);
+    wait_image(&mut controller, new_asset);
+    assert!(controller.image_preview(old_asset).is_none());
+    assert_eq!(controller.images.cache.len(), 1);
+    assert_eq!(
+        controller.images.scope.unwrap().project,
+        controller.current_project_id().unwrap()
+    );
+}
+
+#[test]
+fn a_late_read_from_an_older_project_revision_is_not_cached_and_retries_current_revision() {
+    let (_dir, mut controller) = controller_fixture("ImageReadRevision");
+    let asset = import(&mut controller, &["image.png"])[0];
+    let (inner, gate) = block_first_read(&mut controller, asset);
+    let before = controller.image_authority_for_test().0;
+    let changed = pollster::block_on(inner.execute_command(
+        ProjectCommand::CreateFolder {
+            parent: ProjectEntryRef::Project {
+                id: inner.manifest().project_id,
+            },
+            name: "unrelated".into(),
+        },
+        "Other frontend command".into(),
+    ));
+    // Release even when an assertion fails, so the worker never hangs the test suite.
+    gate.release.store(true, Ordering::Release);
+    assert_eq!(changed.unwrap().status, ProjectCommandStatus::Applied);
+    wait_image(&mut controller, asset);
+    assert!(controller.image_authority_for_test().0 > before);
+    assert_eq!(
+        controller.images.cache[&asset].key.scope.revision,
+        controller.image_authority_for_test().0
+    );
+    assert!(
+        gate.reads.load(Ordering::Acquire) >= 2,
+        "old pixels must be re-authorized"
+    );
+    assert!(controller.image_preview_error(asset).is_none());
+}

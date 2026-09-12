@@ -1,0 +1,40 @@
+    Blocking waiting for file lock on build directory
+   Compiling cell_editor v0.1.0 (/Volumes/App/worktrees/ebb7/Cell/app/cell_editor)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 10.86s
+     Running unittests src/lib.rs (target/debug/deps/cell_editor-d57eb753753a0263)
+
+running 10 tests
+image preview (PNG) failed: unexpected end of file
+image preview (PNG) failed: unexpected end of file
+image preview (PNG) failed: Format error decoding Png: Invalid PNG signature.
+image preview (PNG) failed: unexpected end of file
+image preview (HDR / RGBE) failed: Format error decoding Hdr: EOF in header
+image preview (PNG) failed: unexpected end of file
+test image_decode::tests::tga_uses_extension_hint_without_magic_signature ... ok
+image preview (TGA) failed: failed to fill whole buffer
+image preview (TGA) failed: failed to fill whole buffer
+image preview (TGA) failed: failed to fill whole buffer
+image preview (BMP) failed: failed to fill whole buffer
+image preview (BMP) failed: failed to fill whole buffer
+image preview (BMP) failed: failed to fill whole buffer
+test image_decode::tests::sixteen_bit_png_discloses_display_conversion ... ok
+test image_decode::tests::malformed_headers_and_pixel_budgets_fail_before_large_allocation ... ok
+image preview (WebP) failed: failed to fill whole buffer
+image preview (WebP) failed: Format error decoding WebP: Corrupt bitstream
+image preview (WebP) failed: Format error decoding WebP: Corrupt bitstream
+test image_decode::tests::jpeg_exif_orientation_is_applied_to_preview_geometry ... ok
+image preview (TIFF) failed: Format error decoding Tiff: format error: TIFF signature not found
+image preview (TIFF) failed: failed to fill whole buffer
+image preview (TIFF) failed: failed to fill whole buffer
+test image_decode::tests::bmp_gif_and_jpeg_are_decoded_as_images ... ok
+test image_decode::tests::common_lossless_formats_decode_real_bytes_with_rgba ... ok
+test image_decode::tests::hdr_and_exr_preserve_alpha_and_use_explicit_display_mapping ... image preview (OpenEXR) failed: Format error decoding OpenExr: ok
+invalid: reference to missing bytes
+image preview (OpenEXR) failed: Format error decoding OpenExr: invalid: reference to missing bytes
+image preview (OpenEXR) failed: Format error decoding OpenExr: invalid: reference to missing bytes
+test image_decode::tests::truncated_rasters_return_errors ... ok
+test image_decode::tests::large_display_projection_is_bounded_and_disclosed ... ok
+test image_decode::tests::landscape_and_portrait_projections_keep_one_scale_for_both_axes ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 343 filtered out; finished in 0.71s
+

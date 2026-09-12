@@ -2,7 +2,10 @@ use super::*;
 use bytemuck::{Pod, Zeroable};
 use cell_3d::{
     asset::*,
-    projection::{PrimitiveKey, SceneProjection, StaticDraw},
+    projection::{
+        DrawIdentity, ModelProjection, PrimitiveKey, ProjectedModelPrimitive, SceneProjection,
+        StaticDraw,
+    },
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -12,7 +15,7 @@ use wgpu::util::DeviceExt;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PreviewDiagnostic {
-    /// Lighting, metallic/roughness, normal, AO and emission are deferred to the PBR profile.
+    /// This material requires a lit view to preview its PBR properties. Reported only for BaseColor.
     PbrBaseColorOnly(ResourceVersion),
 }
 
@@ -56,15 +59,57 @@ pub(super) struct SkinPalette {
 }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
+struct TextureCoordinates {
+    offset_scale: [f32; 4],
+    // Rotation cos/sin and the exact UV set (0..3), followed by padding.
+    rotation_uv: [f32; 4],
+}
+impl Default for TextureCoordinates {
+    fn default() -> Self {
+        Self {
+            offset_scale: [0., 0., 1., 1.],
+            rotation_uv: [1., 0., 0., 0.],
+        }
+    }
+}
+impl TextureCoordinates {
+    fn from_binding(binding: &TextureBinding) -> Result<Self, StaticRenderError> {
+        let value = Self {
+            offset_scale: [
+                binding.transform.offset[0] as f32,
+                binding.transform.offset[1] as f32,
+                binding.transform.scale[0] as f32,
+                binding.transform.scale[1] as f32,
+            ],
+            rotation_uv: [
+                binding.transform.rotation.cos() as f32,
+                binding.transform.rotation.sin() as f32,
+                binding.uv_set as f32,
+                0.,
+            ],
+        };
+        if !value
+            .offset_scale
+            .iter()
+            .chain(value.rotation_uv.iter())
+            .all(|v| v.is_finite())
+        {
+            return Err(StaticRenderError::NonFinite);
+        }
+        Ok(value)
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
 struct MaterialUniform {
     color: [f32; 4],
-    offset_scale: [f32; 4],
-    // rotation cos/sin, cutoff, alpha mode (0 opaque, 1 mask, 2 blend)
+    // Reserved lanes, cutoff, alpha mode (0 opaque, 1 mask, 2 blend).
     params: [f32; 4],
-    uv_set: [u32; 4],
     factors: [f32; 4],
     emission: [f32; 4],
     map_flags: [u32; 4],
+    // Base color/MatCap, metallic-roughness, normal, occlusion, emissive.
+    coordinates: [TextureCoordinates; 5],
 }
 pub(super) struct Geometry {
     pub vertices: wgpu::Buffer,
@@ -78,6 +123,7 @@ pub(super) struct Geometry {
 pub(super) struct Texture {
     _texture: wgpu::Texture,
     pub view: wgpu::TextureView,
+    pub linear_view: wgpu::TextureView,
     pub bytes: u64,
     pub mips: u32,
 }
@@ -86,9 +132,50 @@ pub(super) struct Material {
     pub bind_group: wgpu::BindGroup,
     pub blend: bool,
     pub double_sided: bool,
-    pub uv_set: Option<usize>,
     texture: Option<ResourceVersion>,
     maps: [Option<ResourceVersion>; 4],
+}
+
+/// Internal draw data shared by Scene and standalone Model projections. Only
+/// real Scene draws carry an editor identity; previews never manufacture one.
+#[derive(Clone)]
+pub(super) struct RenderDraw {
+    pub scene_id: Option<DrawIdentity>,
+    pub node: LocalId,
+    pub geometry: PrimitiveKey,
+    pub world: math::core::Affine3d,
+    pub material: Option<AssetRef>,
+    pub skin_palette: Option<Arc<[[[f32; 4]; 4]]>>,
+}
+impl From<&StaticDraw> for RenderDraw {
+    fn from(draw: &StaticDraw) -> Self {
+        Self {
+            scene_id: Some(draw.id.clone()),
+            node: draw.id.node.clone(),
+            geometry: draw.geometry.clone(),
+            world: draw.world,
+            material: draw.material,
+            skin_palette: draw
+                .skin_palette
+                .as_ref()
+                .map(|values| Arc::from(values.clone())),
+        }
+    }
+}
+impl From<&ProjectedModelPrimitive> for RenderDraw {
+    fn from(draw: &ProjectedModelPrimitive) -> Self {
+        Self {
+            scene_id: None,
+            node: draw.node.clone(),
+            geometry: draw.geometry.clone(),
+            world: draw.world,
+            material: draw.material,
+            skin_palette: draw
+                .skin_palette
+                .as_ref()
+                .map(|values| Arc::from(values.clone())),
+        }
+    }
 }
 
 /// One immutable host snapshot on one device. All camera views share this resource set.
@@ -112,7 +199,7 @@ pub struct StaticSceneRenderer {
     pub(super) geometries: BTreeMap<PrimitiveKey, Arc<Geometry>>,
     pub(super) materials: BTreeMap<Option<ResourceVersion>, Arc<Material>>,
     textures: BTreeMap<ResourceVersion, Arc<Texture>>,
-    pub(super) draws: Vec<(StaticDraw, Option<ResourceVersion>, Arc<SkinPalette>)>,
+    pub(super) draws: Vec<(RenderDraw, Option<ResourceVersion>, Arc<SkinPalette>)>,
     stats: StaticSceneStats,
     diagnostics: Vec<PreviewDiagnostic>,
 }
@@ -316,8 +403,17 @@ impl StaticSceneRenderer {
     pub fn stats(&self) -> StaticSceneStats {
         self.stats
     }
+    /// Diagnostics for the default BaseColor view; lit callers should use
+    /// diagnostics_for_shading because the same resources can serve both modes.
     pub fn diagnostics(&self) -> &[PreviewDiagnostic] {
-        &self.diagnostics
+        self.diagnostics_for_shading(ShadingMode::BaseColor)
+    }
+    pub fn diagnostics_for_shading(&self, mode: ShadingMode) -> &[PreviewDiagnostic] {
+        if mode == ShadingMode::BaseColor {
+            &self.diagnostics
+        } else {
+            &[]
+        }
     }
     pub fn limits(&self) -> StaticSceneLimits {
         self.limits
@@ -328,28 +424,56 @@ impl StaticSceneRenderer {
         projection: &SceneProjection,
         source: &dyn SceneRenderSource,
     ) -> Result<(), StaticRenderError> {
-        if projection.lights.len() > cell_3d::light::MAX_PUNCTUAL_LIGHTS {
+        self.update_draws(
+            projection.draws.iter().map(RenderDraw::from),
+            &projection.lights,
+            source,
+        )
+    }
+
+    /// Update a standalone Model projection without an author Scene, entity or
+    /// component. Uses the same validated resources, budgets and GPU cache as update.
+    pub fn update_model(
+        &mut self,
+        projection: &ModelProjection,
+        source: &dyn SceneRenderSource,
+    ) -> Result<(), StaticRenderError> {
+        if projection
+            .draws
+            .iter()
+            .any(|draw| draw.geometry.model != projection.model)
+        {
+            return Err(StaticRenderError::Missing("model projection identity"));
+        }
+        self.update_draws(projection.draws.iter().map(RenderDraw::from), &[], source)
+    }
+
+    fn update_draws(
+        &mut self,
+        input: impl ExactSizeIterator<Item = RenderDraw>,
+        lights: &[cell_3d::projection::ProjectedLight],
+        source: &dyn SceneRenderSource,
+    ) -> Result<(), StaticRenderError> {
+        if lights.len() > cell_3d::light::MAX_PUNCTUAL_LIGHTS {
             return Err(StaticRenderError::Budget("lights"));
         }
-        for light in &projection.lights {
+        for light in lights {
             light.light.validate()?;
             if !light.world.is_finite() {
                 return Err(StaticRenderError::NonFinite);
             }
         }
-        if projection.draws.len() > self.limits.max_draws
-            || projection.draws.len() > u32::MAX as usize
-        {
+        if input.len() > self.limits.max_draws || input.len() > u32::MAX as usize {
             return Err(StaticRenderError::Budget("draws"));
         }
         let mut stats = StaticSceneStats {
-            draws: projection.draws.len(),
+            draws: input.len(),
             ..Default::default()
         };
-        let mut draws = Vec::with_capacity(projection.draws.len());
+        let mut draws = Vec::with_capacity(input.len());
         let mut geometry_keys = BTreeSet::new();
         let mut material_keys = BTreeSet::new();
-        for draw in &projection.draws {
+        for draw in input {
             if !draw.world.is_finite() || !draw.world.determinant().is_finite() {
                 return Err(StaticRenderError::NonFinite);
             }
@@ -373,7 +497,7 @@ impl StaticSceneRenderer {
                 .transpose()?;
             geometry_keys.insert(draw.geometry.clone());
             material_keys.insert(material);
-            draws.push((draw.clone(), material));
+            draws.push((draw, material));
         }
         if geometry_keys.len() > self.limits.max_geometries {
             return Err(StaticRenderError::Budget("geometries"));
@@ -513,17 +637,13 @@ impl StaticSceneRenderer {
             )?;
         }
         for (draw, key) in &draws {
-            let uv_set = if let Some(old) = self.materials.get(key) {
-                old.uv_set
-            } else {
-                new_materials[key].uv_set
-            };
+            let requested_uv_sets = &new_materials[key].uv_sets;
             let uv_sets = if let Some(old) = self.geometries.get(&draw.geometry) {
                 old.uv_sets
             } else {
                 new_geometry[&draw.geometry].0.texcoords.len()
             };
-            if uv_set.is_some_and(|uv| uv >= uv_sets) {
+            if requested_uv_sets.iter().flatten().any(|&uv| uv >= uv_sets) {
                 return Err(StaticRenderError::Missing("material UV set in primitive"));
             }
         }
@@ -577,17 +697,29 @@ impl StaticSceneRenderer {
             };
             materials.insert(key, material);
         }
-        let mut palette_cache = BTreeMap::<ResourceVersion, Arc<SkinPalette>>::new();
+        // The same Model/node can appear in different Scene instances with a
+        // different pose. Reuse only equal palettes; retained CPU Arc payloads
+        // are shared with RenderDraw, not copied again for this temporary cache.
+        type PaletteVariants = Vec<(Arc<[[[f32; 4]; 4]]>, Arc<SkinPalette>)>;
+        let mut palette_cache = BTreeMap::<(ResourceVersion, LocalId), PaletteVariants>::new();
         let draws = draws
             .into_iter()
             .map(|(draw, material)| {
                 let palette = if let Some(values) = &draw.skin_palette {
-                    palette_cache
-                        .entry(draw.geometry.model)
-                        .or_insert_with(|| {
-                            Arc::new(upload_skin_palette(&self.device, &self.skin_layout, values))
-                        })
-                        .clone()
+                    let variants = palette_cache
+                        .entry((draw.geometry.model, draw.node.clone()))
+                        .or_default();
+                    if let Some((_, palette)) = variants
+                        .iter()
+                        .find(|(saved, _)| saved.as_ref() == values.as_ref())
+                    {
+                        Arc::clone(palette)
+                    } else {
+                        let palette =
+                            Arc::new(upload_skin_palette(&self.device, &self.skin_layout, values));
+                        variants.push((Arc::clone(values), Arc::clone(&palette)));
+                        palette
+                    }
                 } else {
                     Arc::clone(&self.identity_skin)
                 };
@@ -601,7 +733,7 @@ impl StaticSceneRenderer {
         self.materials = materials;
         self.textures = textures;
         self.draws = draws;
-        self.lights = projection.lights.clone();
+        self.lights = lights.to_vec();
         self.stats = stats;
         self.diagnostics = diagnostics;
         Ok(())
@@ -616,7 +748,7 @@ struct CpuMaterial {
     map_samplers: [Option<Sampler>; 4],
     blend: bool,
     double_sided: bool,
-    uv_set: Option<usize>,
+    uv_sets: [Option<usize>; 5],
     diagnostic: Option<PreviewDiagnostic>,
 }
 impl CpuMaterial {
@@ -628,12 +760,11 @@ impl CpuMaterial {
         let mut result = Self {
             uniform: MaterialUniform {
                 color: [1.; 4],
-                offset_scale: [0., 0., 1., 1.],
                 params: [1., 0., 0., 0.],
-                uv_set: [0; 4],
                 factors: [1.; 4],
                 emission: [0., 0., 0., 1.],
                 map_flags: [0; 4],
+                coordinates: [TextureCoordinates::default(); 5],
             },
             sampler: None,
             texture: None,
@@ -641,7 +772,7 @@ impl CpuMaterial {
             map_samplers: [None; 4],
             blend: false,
             double_sided: false,
-            uv_set: None,
+            uv_sets: [None; 5],
             diagnostic: None,
         };
         let Some(document) = document else {
@@ -708,16 +839,11 @@ impl CpuMaterial {
         }) {
             result.texture = Some(resolve(source, &binding.texture)?);
             result.sampler = Some(binding.sampler);
-            result.uv_set = Some(binding.uv_set as usize);
-            result.uniform.uv_set[0] = binding.uv_set as u32;
-            result.uniform.offset_scale = [
-                binding.transform.offset[0] as f32,
-                binding.transform.offset[1] as f32,
-                binding.transform.scale[0] as f32,
-                binding.transform.scale[1] as f32,
-            ];
-            result.uniform.params[0] = binding.transform.rotation.cos() as f32;
-            result.uniform.params[1] = binding.transform.rotation.sin() as f32;
+            // MatCap derives its sampling coordinates from the surface normal.
+            if !matcap {
+                result.uv_sets[0] = Some(binding.uv_set as usize);
+            }
+            result.uniform.coordinates[0] = TextureCoordinates::from_binding(binding)?;
         }
         for (index, usage) in [
             TextureUsage::MetallicRoughness,
@@ -736,14 +862,14 @@ impl CpuMaterial {
                 result.maps[index] = Some(resolve(source, &binding.texture)?);
                 result.map_samplers[index] = Some(binding.sampler);
                 result.uniform.map_flags[index] = 1;
-                result.uniform.uv_set[index] = binding.uv_set as u32;
+                result.uv_sets[index + 1] = Some(binding.uv_set as usize);
+                result.uniform.coordinates[index + 1] = TextureCoordinates::from_binding(binding)?;
             }
         }
         if !result
             .uniform
-            .offset_scale
+            .color
             .iter()
-            .chain(result.uniform.color.iter())
             .chain(result.uniform.params.iter())
             .chain(result.uniform.factors.iter())
             .chain(result.uniform.emission.iter())
@@ -833,7 +959,7 @@ impl CpuMaterial {
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,
-                    resource: wgpu::BindingResource::TextureView(&maps[0].view),
+                    resource: wgpu::BindingResource::TextureView(&maps[0].linear_view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 4,
@@ -841,7 +967,7 @@ impl CpuMaterial {
                 },
                 wgpu::BindGroupEntry {
                     binding: 5,
-                    resource: wgpu::BindingResource::TextureView(&maps[1].view),
+                    resource: wgpu::BindingResource::TextureView(&maps[1].linear_view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 6,
@@ -849,7 +975,7 @@ impl CpuMaterial {
                 },
                 wgpu::BindGroupEntry {
                     binding: 7,
-                    resource: wgpu::BindingResource::TextureView(&maps[2].view),
+                    resource: wgpu::BindingResource::TextureView(&maps[2].linear_view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 8,
@@ -870,7 +996,6 @@ impl CpuMaterial {
             bind_group,
             blend: self.blend,
             double_sided: self.double_sided,
-            uv_set: self.uv_set,
             texture: self.texture,
             maps: self.maps,
         }
@@ -992,7 +1117,7 @@ fn upload_texture(
     mips: &[DecodedTextureMip],
 ) -> Texture {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("render.three_d.texture.srgb"),
+        label: Some("render.three_d.texture.color-and-data"),
         size: wgpu::Extent3d {
             width: mips[0].width,
             height: mips[0].height,
@@ -1003,7 +1128,7 @@ fn upload_texture(
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8UnormSrgb,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
+        view_formats: &[wgpu::TextureFormat::Rgba8Unorm],
     });
     for (level, mip) in mips.iter().enumerate() {
         queue.write_texture(
@@ -1027,9 +1152,14 @@ fn upload_texture(
         );
     }
     let view = texture.create_view(&Default::default());
+    let linear_view = texture.create_view(&wgpu::TextureViewDescriptor {
+        format: Some(wgpu::TextureFormat::Rgba8Unorm),
+        ..Default::default()
+    });
     Texture {
         _texture: texture,
         view,
+        linear_view,
         bytes: mips.iter().map(|m| m.rgba8.len() as u64).sum(),
         mips: mips.len() as u32,
     }

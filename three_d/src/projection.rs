@@ -1,4 +1,4 @@
-//! Read-only static scene expansion. Author documents and persistent identities are never mutated.
+//! Read-only static scene and model expansion. Author documents and identities are never mutated.
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -53,6 +53,25 @@ pub struct ProjectedEntity {
 pub struct PrimitiveKey {
     pub model: ResourceVersion,
     pub primitive: LocalId,
+}
+/// A standalone Model projection, without synthetic Scene entities or components.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModelProjection {
+    pub model: ResourceVersion,
+    pub draws: Vec<ProjectedModelPrimitive>,
+    pub bounds: Option<WorldBounds>,
+    pub model_nodes: usize,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProjectedModelPrimitive {
+    /// Stable Model node identity; paired with `geometry` it identifies a draw.
+    pub node: LocalId,
+    pub geometry: PrimitiveKey,
+    pub world: Affine3d,
+    /// The Model slot's default reference, retaining its explicit pin or floating semantics.
+    pub material: Option<AssetRef>,
+    /// Mesh-local rest-pose joint matrices, using the same convention as `StaticDraw`.
+    pub skin_palette: Option<Vec<[[f32; 4]; 4]>>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct DrawIdentity {
@@ -226,6 +245,33 @@ fn checked_world(matrix: Affine3d) -> Result<Affine3d, ProjectionError> {
         Err(ProjectionError::WorldOverflow)
     }
 }
+fn extend_world_bounds(
+    output: &mut Option<WorldBounds>,
+    local: crate::asset::Bounds,
+    world: Affine3d,
+) -> Result<(), ProjectionError> {
+    for corner in 0..8 {
+        let point = world.transform_point(std::array::from_fn(|axis| {
+            if corner & (1 << axis) == 0 {
+                local.min[axis]
+            } else {
+                local.max[axis]
+            }
+        }));
+        if !point.iter().all(|value| value.is_finite()) {
+            return Err(ProjectionError::WorldOverflow);
+        }
+        let bounds = output.get_or_insert(WorldBounds {
+            min: point,
+            max: point,
+        });
+        for (axis, value) in point.into_iter().enumerate() {
+            bounds.min[axis] = bounds.min[axis].min(value);
+            bounds.max[axis] = bounds.max[axis].max(value);
+        }
+    }
+    Ok(())
+}
 fn check_document(scene: &SceneDocument, limits: &ProjectionLimits) -> Result<(), ProjectionError> {
     add_count(
         0,
@@ -373,6 +419,7 @@ fn prepare_model(
             "model draws",
         )?;
         for primitive in primitives.values() {
+            check_cancel(cancelled)?;
             let material = primitive.material_slot.as_ref().and_then(|id| slots[id]);
             draws.push(ModelDraw {
                 node: node.id.clone(),
@@ -422,6 +469,46 @@ fn prepare_model(
             .map(|slot| slot.id.clone())
             .collect(),
     })
+}
+
+/// Expands one already authorized, exact Model version using its node transforms and material
+/// defaults. Skinned geometry retains the rest-pose palette; animation is not evaluated. This
+/// pure projection performs no resource reads and allocates no persistent identities.
+pub fn project_static_model(
+    model: &Versioned<ModelAsset>,
+    limits: ProjectionLimits,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<ModelProjection, ProjectionError> {
+    check_cancel(cancelled)?;
+    add_count(
+        0,
+        model.document.nodes.len(),
+        limits.max_model_nodes,
+        "model nodes",
+    )?;
+    let prepared = prepare_model(model, &limits, cancelled)?;
+    let mut output = ModelProjection {
+        model: prepared.version,
+        draws: Vec::with_capacity(prepared.draws.len()),
+        bounds: None,
+        model_nodes: prepared.nodes,
+    };
+    for draw in prepared.draws {
+        check_cancel(cancelled)?;
+        extend_world_bounds(&mut output.bounds, draw.bounds, draw.world)?;
+        output.draws.push(ProjectedModelPrimitive {
+            node: draw.node,
+            geometry: PrimitiveKey {
+                model: prepared.version,
+                primitive: draw.primitive,
+            },
+            world: draw.world,
+            material: draw.material,
+            skin_palette: draw.skin_palette,
+        });
+    }
+    check_cancel(cancelled)?;
+    Ok(output)
 }
 
 fn skin_palette_for(
@@ -808,26 +895,7 @@ fn project_static_scene_internal(
                             primitive: draw.primitive.clone(),
                         };
                         unique_primitives.insert(geometry.clone());
-                        for corner in 0..8 {
-                            let point = world.transform_point(std::array::from_fn(|axis| {
-                                if corner & (1 << axis) == 0 {
-                                    draw.bounds.min[axis] as f64
-                                } else {
-                                    draw.bounds.max[axis] as f64
-                                }
-                            }));
-                            if !point.iter().all(|v| v.is_finite()) {
-                                return Err(ProjectionError::WorldOverflow);
-                            }
-                            let bounds = output.bounds.get_or_insert(WorldBounds {
-                                min: point,
-                                max: point,
-                            });
-                            for (axis, value) in point.into_iter().enumerate() {
-                                bounds.min[axis] = bounds.min[axis].min(value);
-                                bounds.max[axis] = bounds.max[axis].max(value);
-                            }
-                        }
+                        extend_world_bounds(&mut output.bounds, draw.bounds, world)?;
                         output.draws.push(StaticDraw {
                             id: DrawIdentity {
                                 component: component_key,

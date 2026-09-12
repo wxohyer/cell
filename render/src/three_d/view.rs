@@ -289,7 +289,9 @@ impl StaticSceneRenderer {
             }
             let mut remaining: std::collections::BTreeSet<_> = overlay.transforms.keys().collect();
             for (draw, _, _) in &self.draws {
-                remaining.remove(&draw.id);
+                if let Some(id) = &draw.scene_id {
+                    remaining.remove(id);
+                }
             }
             if !remaining.is_empty() {
                 return Err(StaticRenderError::Missing("editor transform draw identity"));
@@ -307,7 +309,9 @@ impl StaticSceneRenderer {
             }
             let mut remaining: std::collections::BTreeSet<_> = highlights.keys().collect();
             for (draw, _, _) in &self.draws {
-                remaining.remove(&draw.id);
+                if let Some(id) = &draw.scene_id {
+                    remaining.remove(id);
+                }
             }
             if !remaining.is_empty() {
                 return Err(StaticRenderError::Missing("highlight draw identity"));
@@ -331,12 +335,14 @@ impl StaticSceneRenderer {
         let mut opaque: BTreeMap<BatchKey, Vec<Instance>> = BTreeMap::new();
         let mut transparent = Vec::new();
         let mut palettes = BTreeMap::<usize, &super::scene::SkinPalette>::new();
-        let mut palette_ids = BTreeMap::<PrimitiveKey, usize>::new();
+        let mut palette_ids = BTreeMap::<usize, usize>::new();
         palettes.insert(0, &self.identity_skin);
         for (draw, material_key, skin) in &self.draws {
             let material = &self.materials[material_key];
-            let world = overlay
-                .and_then(|overlay| overlay.transforms.get(&draw.id))
+            let world = draw
+                .scene_id
+                .as_ref()
+                .and_then(|id| overlay.and_then(|overlay| overlay.transforms.get(id)))
                 .unwrap_or(&draw.world);
             let matrix = Instance::new(*world, camera.origin)?;
             let mirror = world.determinant() < 0.;
@@ -344,7 +350,9 @@ impl StaticSceneRenderer {
                 0
             } else {
                 let next = palette_ids.len() + 1;
-                let id = *palette_ids.entry(draw.geometry.clone()).or_insert(next);
+                let id = *palette_ids
+                    .entry(Arc::as_ptr(skin) as usize)
+                    .or_insert(next);
                 palettes.entry(id).or_insert(skin.as_ref());
                 id
             };
@@ -354,9 +362,10 @@ impl StaticSceneRenderer {
                 material: *material_key,
                 pipeline,
                 skin: skin_id,
-                highlight: overlay
-                    .and_then(|o| o.highlights)
-                    .and_then(|h| h.get(&draw.id))
+                highlight: draw
+                    .scene_id
+                    .as_ref()
+                    .and_then(|id| overlay.and_then(|o| o.highlights).and_then(|h| h.get(id)))
                     .copied(),
             };
             if material.blend {

@@ -98,6 +98,41 @@ impl ModelAsset {
 }
 
 impl TextureAsset {
+    /// Decodes one mip without reading blocks referenced only by other levels.
+    /// Metadata, the level, and this mip's complete RGBA8 output budget are checked before reads.
+    /// Each referenced block is requested once and verified for its full length and digest.
+    pub fn decode_mip<'a>(
+        &self,
+        level: usize,
+        max_output_bytes: u64,
+        block: impl Fn(&DataBlock) -> Option<&'a [u8]>,
+    ) -> AssetResult<DecodedTextureMip> {
+        self.validate()?;
+        let mip = self
+            .mips
+            .get(level)
+            .ok_or(AssetError::Invalid("mip level"))?;
+        output_bytes(
+            0,
+            u64::from(mip.width) * u64::from(mip.height),
+            4,
+            max_output_bytes,
+        )?;
+        let roles: BTreeSet<_> = mip.chunks.iter().map(|chunk| chunk.role.as_str()).collect();
+        let mut blocks = BTreeMap::new();
+        for descriptor in self
+            .blocks
+            .iter()
+            .filter(|entry| roles.contains(entry.role.as_str()))
+        {
+            blocks.insert(
+                descriptor.role.as_str(),
+                verified_block(descriptor, &block)?,
+            );
+        }
+        decode_texture_mip(mip, &blocks)
+    }
+
     /// Decodes all consecutive mips without changing channel order, origin or alpha convention.
     /// The output budget covers the sum of RGBA8 bytes across every mip and is checked before reads.
     pub fn decode_mips<'a>(
@@ -123,20 +158,27 @@ impl TextureAsset {
         }
         let mut result = output_vec(self.mips.len() as u64)?;
         for mip in &self.mips {
-            let count = u64::from(mip.width) * u64::from(mip.height) * 4;
-            let mut rgba8 = output_vec(count)?;
-            for chunk in &mip.chunks {
-                rgba8.extend_from_slice(chunk_bytes(chunk, &blocks)?);
-            }
-            require(rgba8.len() as u64 == count, "decoded mip byte count")?;
-            result.push(DecodedTextureMip {
-                width: mip.width,
-                height: mip.height,
-                rgba8,
-            });
+            result.push(decode_texture_mip(mip, &blocks)?);
         }
         Ok(result)
     }
+}
+
+fn decode_texture_mip(
+    mip: &TextureMip,
+    blocks: &BTreeMap<&str, &[u8]>,
+) -> AssetResult<DecodedTextureMip> {
+    let count = u64::from(mip.width) * u64::from(mip.height) * 4;
+    let mut rgba8 = output_vec(count)?;
+    for chunk in &mip.chunks {
+        rgba8.extend_from_slice(chunk_bytes(chunk, blocks)?);
+    }
+    require(rgba8.len() as u64 == count, "decoded mip byte count")?;
+    Ok(DecodedTextureMip {
+        width: mip.width,
+        height: mip.height,
+        rgba8,
+    })
 }
 
 fn primitive_streams(primitive: &MeshPrimitive) -> impl Iterator<Item = &TypedStream> {

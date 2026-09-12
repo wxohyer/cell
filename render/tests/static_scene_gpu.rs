@@ -2142,6 +2142,7 @@ async fn editor_overlay_pixels_restore_resources_and_keep_encoder_order() {
             [0.; 4],
             &environment,
             &StaticEditorOverlay {
+                highlights: None,
                 transforms: &transforms,
                 gizmo: Some(&green),
             },
@@ -2163,6 +2164,7 @@ async fn editor_overlay_pixels_restore_resources_and_keep_encoder_order() {
             [0.; 4],
             &environment,
             &StaticEditorOverlay {
+                highlights: None,
                 transforms: &empty,
                 gizmo: Some(&blue),
             },
@@ -2206,6 +2208,7 @@ async fn editor_overlay_pixels_restore_resources_and_keep_encoder_order() {
                     [0.; 4],
                     &environment,
                     &StaticEditorOverlay {
+                        highlights: None,
                         transforms: &invalid_transforms,
                         gizmo: Some(&invalid_mesh)
                     }
@@ -2279,6 +2282,7 @@ async fn editor_transform_overrides_update_mirror_and_transparent_order() {
             [0.; 4],
             &environment,
             &StaticEditorOverlay {
+                highlights: None,
                 transforms: &transforms,
                 gizmo: None,
             },
@@ -2297,4 +2301,190 @@ async fn editor_transform_overrides_update_mirror_and_transparent_order() {
 #[test]
 fn editor_transform_overrides_update_mirror_and_transparent_order_native() {
     pollster::block_on(editor_transform_overrides_update_mirror_and_transparent_order());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn silhouette_hover_and_selection_follow_geometry_and_restore() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut fixture = Fixture::new(1);
+    let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    renderer
+        .update(&fixture.projection, &fixture.source)
+        .unwrap();
+    let resource_stats = renderer.stats();
+    let reads = fixture.source.reads.get();
+    let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+    let target = target(&ctx);
+    let baseline = pixels(&ctx, &renderer, &mut view, &target, camera()).await;
+    let mut environment = StaticEnvironment::editor(math::Vec2::new(64., 64.), 5.);
+    environment.grid = false;
+    environment.sky = false;
+    let empty = BTreeMap::new();
+    let transforms = BTreeMap::new();
+    let selected = BTreeMap::from([(
+        fixture.projection.draws[0].id.clone(),
+        SceneHighlight::Selected,
+    )]);
+    let hovered = BTreeMap::from([(
+        fixture.projection.draws[0].id.clone(),
+        SceneHighlight::Hovered,
+    )]);
+    // Same view, same encoder: copied uniform/mask operations must retain chronological results.
+    let mut commands = encoder(&ctx);
+    let mut captures = Vec::new();
+    for highlights in [&selected, &hovered, &empty] {
+        renderer
+            .encode_with_editor_overlay(
+                &mut view,
+                &mut commands,
+                &target,
+                camera(),
+                [0.; 4],
+                &environment,
+                &StaticEditorOverlay {
+                    highlights: Some(highlights),
+                    transforms: &transforms,
+                    gizmo: None,
+                },
+            )
+            .unwrap();
+        captures.push(copy(&ctx, &mut commands, &target));
+    }
+    ctx.queue().submit(Some(commands.finish()));
+    let mut results = Vec::new();
+    for capture in captures {
+        results.push(read(&ctx, capture).await);
+    }
+    let (selection, hover) = (&results[0], &results[1]);
+    assert_eq!(
+        results[2], baseline,
+        "no highlight restores original surface pixels"
+    );
+    near(at(selection, 32, 32), [255, 0, 0, 255]); // Interior preserves the red material.
+    near(at(selection, 7, 7), [0; 4]); // Empty bounding-box corner is never outlined.
+    assert!(
+        at(selection, 17, 32)[0] > 150,
+        "actual triangle sloping edge must glow: {:?}",
+        at(selection, 17, 32)
+    );
+    assert!(
+        at(selection, 14, 32)[3] > at(hover, 14, 32)[3],
+        "only selection has a soft outer glow"
+    );
+    assert!(
+        at(hover, 18, 32)[2] > 100,
+        "hover follows the same sloping silhouette"
+    );
+    assert_eq!(renderer.stats(), resource_stats);
+    assert_eq!(fixture.source.reads.get(), reads);
+    #[cfg(not(target_arch = "wasm32"))]
+    for (name, rgba) in [("selected", selection), ("hover", hover)] {
+        image::save_buffer(
+            format!("/tmp/cell-outline-{name}.png"),
+            rgba,
+            WIDTH,
+            HEIGHT,
+            image::ColorType::Rgba8,
+        )
+        .unwrap();
+    }
+    // A complete nearer opaque occluder hides the selected mask, not just its surface.
+    let mut occluder = fixture.projection.draws[0].clone();
+    occluder.id.component = ProjectedComponentId::Author(fixture.ids.generate());
+    occluder.world = world([1.2, 1.2, 1.], [0., 0., 0.25]);
+    fixture.projection.draws.push(occluder);
+    renderer
+        .update(&fixture.projection, &fixture.source)
+        .unwrap();
+    let without = pixels(&ctx, &renderer, &mut view, &target, camera()).await;
+    let mut commands = encoder(&ctx);
+    renderer
+        .encode_with_editor_overlay(
+            &mut view,
+            &mut commands,
+            &target,
+            camera(),
+            [0.; 4],
+            &environment,
+            &StaticEditorOverlay {
+                highlights: Some(&selected),
+                transforms: &transforms,
+                gizmo: None,
+            },
+        )
+        .unwrap();
+    let capture = copy(&ctx, &mut commands, &target);
+    ctx.queue().submit(Some(commands.finish()));
+    assert_eq!(
+        read(&ctx, capture).await,
+        without,
+        "occluded object must not acquire an x-ray rectangle"
+    );
+    // Alpha Mask discard must also remove the highlight; a transparent cutout has no edge.
+    fixture.projection.draws.pop();
+    // Material descriptions are immutable per revision; allocate a new identity for this change.
+    let mask_material = fixture.add_material({
+        let mut m = unlit([1., 0., 0., 0.], AlphaMode::Mask { cutoff: 0.5 });
+        m.double_sided = true;
+        m
+    });
+    fixture.projection.draws[0].material = Some(reference(mask_material));
+    renderer
+        .update(&fixture.projection, &fixture.source)
+        .unwrap();
+    let mut commands = encoder(&ctx);
+    renderer
+        .encode_with_editor_overlay(
+            &mut view,
+            &mut commands,
+            &target,
+            camera(),
+            [0.; 4],
+            &environment,
+            &StaticEditorOverlay {
+                highlights: Some(&selected),
+                transforms: &transforms,
+                gizmo: None,
+            },
+        )
+        .unwrap();
+    let capture = copy(&ctx, &mut commands, &target);
+    ctx.queue().submit(Some(commands.finish()));
+    assert!(
+        read(&ctx, capture).await.iter().all(|v| *v == 0),
+        "alpha-discarded pixels cannot glow"
+    );
+    // Invalid stale identity must leave the accepted view untouched.
+    let prior_stats = view.stats();
+    let mut stale = fixture.projection.draws[0].id.clone();
+    stale.component = ProjectedComponentId::Author(fixture.ids.generate());
+    let stale = BTreeMap::from([(stale, SceneHighlight::Selected)]);
+    let mut commands = encoder(&ctx);
+    assert!(
+        renderer
+            .encode_with_editor_overlay(
+                &mut view,
+                &mut commands,
+                &target,
+                camera(),
+                [0.; 4],
+                &environment,
+                &StaticEditorOverlay {
+                    highlights: Some(&stale),
+                    transforms: &transforms,
+                    gizmo: None
+                }
+            )
+            .is_err()
+    );
+    assert_eq!(view.stats(), prior_stats);
+    view.release_targets();
+    assert_eq!(view.stats().highlight_bytes, 0);
+    validation(scope).await;
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn silhouette_hover_and_selection_follow_geometry_and_restore_native() {
+    pollster::block_on(silhouette_hover_and_selection_follow_geometry_and_restore());
 }

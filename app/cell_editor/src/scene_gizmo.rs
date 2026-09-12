@@ -385,7 +385,6 @@ impl Geometry {
         let Some((start, _)) = self.projection.project(self.pivot) else {
             return mesh;
         };
-        self.selection_frame(&mut mesh, start);
         if matches!(self.tool, Tool::Rotate | Tool::Universal) {
             for axis in 0..3 {
                 let handle = Handle::RotateAxis(axis);
@@ -526,36 +525,6 @@ impl Geometry {
             }
         }
         mesh
-    }
-
-    /// A Unity/UE-style cyan corner frame establishes selection before the transform handles.
-    /// It is screen-space presentation only and follows the selected entity's Draft transform.
-    fn selection_frame(&self, mesh: &mut GizmoMesh, center: Vec2) {
-        let extent = (0..3)
-            .filter_map(|axis| self.axis_pixel(axis))
-            .map(|point| point.distance(center))
-            .fold(0.0_f32, f32::max)
-            .mul_add(1.18, 10.)
-            .clamp(38., 112.);
-        let min = center - Vec2::splat(extent);
-        let max = center + Vec2::splat(extent);
-        let corner = (extent * 0.42).clamp(18., 42.);
-        let glow = [0.012, 0.10, 0.24, 0.30];
-        let bright = [0.06, 0.46, 0.86, 0.90];
-        let corners = [
-            (min, Vec2::new(1., 1.)),
-            (Vec2::new(max.x, min.y), Vec2::new(-1., 1.)),
-            (max, Vec2::new(-1., -1.)),
-            (Vec2::new(min.x, max.y), Vec2::new(1., -1.)),
-        ];
-        for (origin, direction) in corners {
-            let horizontal = origin + Vec2::new(direction.x * corner, 0.);
-            let vertical = origin + Vec2::new(0., direction.y * corner);
-            line(mesh, origin, horizontal, 7.0, glow);
-            line(mesh, origin, vertical, 7.0, glow);
-            outlined_line(mesh, origin, horizontal, 1.8, bright);
-            outlined_line(mesh, origin, vertical, 1.8, bright);
-        }
     }
 
     fn translation_delta(&self, transform: SceneTransform) -> Result<V3, String> {
@@ -1504,25 +1473,6 @@ mod tests {
             }
             assert!(!geometry.mesh(None, None).vertices.is_empty());
         }
-    }
-
-    #[test]
-    fn selected_entity_mesh_includes_a_cyan_corner_frame() {
-        let (snapshot, entity) = fixture(SceneTransform::default(), SceneTransform::default());
-        let geometry = Geometry::new(
-            &snapshot,
-            entity,
-            front_camera(Vec2::new(900., 700.)),
-            Vec2::new(900., 700.),
-        )
-        .unwrap();
-        assert!(
-            geometry
-                .mesh(None, None)
-                .vertices
-                .iter()
-                .any(|vertex| { vertex.color == [0.06, 0.46, 0.86, 0.90] })
-        );
     }
 
     #[test]

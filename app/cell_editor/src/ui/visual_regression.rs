@@ -760,3 +760,134 @@ fn capture_blueprint_fusion_drag_gpu() {
         .await;
     });
 }
+
+#[test]
+#[ignore = "real Metal full-Workbench silhouette/hover review capture"]
+fn capture_scene_selection_and_hover_gpu() {
+    pollster::block_on(async {
+        let (_temporary, mut app) = scene_fixture();
+        let instance = Arc::new(wgpu::Instance::new(
+            wgpu::InstanceDescriptor::new_without_display_handle(),
+        ));
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions::default())
+            .await
+            .unwrap();
+        let info = adapter.get_info();
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                required_limits: wgpu::Limits::downlevel_defaults()
+                    .using_resolution(adapter.limits()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let ctx = render::RenderContext::new(
+            instance,
+            Arc::new(device),
+            Arc::new(queue),
+            None,
+            Some(wgpu::SurfaceConfiguration {
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                format: FORMAT,
+                width: WIDTH,
+                height: HEIGHT,
+                present_mode: wgpu::PresentMode::Fifo,
+                desired_maximum_frame_latency: 2,
+                alpha_mode: wgpu::CompositeAlphaMode::Opaque,
+                view_formats: vec![],
+            }),
+        );
+
+        let result = app.project_controller.scene_import_glb(
+            include_bytes!("../../fixtures/two-material-cube.glb").to_vec(),
+            "OutlineCubes.glb".into(),
+        );
+        settle(&mut app, Some(result));
+        let result = app.project_controller.scene_instantiate_selected_prefab();
+        settle(&mut app, Some(result));
+        let first = app.project_controller.scene_selected_entity().unwrap();
+        let result = app
+            .project_controller
+            .scene_set_translation([-1.3, 0.75, 0.]);
+        settle(&mut app, Some(result));
+        let result = app.project_controller.scene_instantiate_selected_prefab();
+        settle(&mut app, Some(result));
+        let second = app.project_controller.scene_selected_entity().unwrap();
+        let result = app
+            .project_controller
+            .scene_set_translation([1.3, 0.75, 0.]);
+        settle(&mut app, Some(result));
+        let result = app.project_controller.select_scene_entity(first);
+        settle(&mut app, Some(result));
+        app.editor_documents.fit();
+        app.refresh_scene_ui();
+        capture(&mut app,&ctx,&info,"/tmp/cell-scene-outline-selection","Selected first Prefab instance; true silhouette glow, second shared-model instance unchanged.",true).await;
+        let ids = app.editor_documents.active_scene_ids().unwrap();
+        let bounds = app
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(ids.viewport, |w| w.bounds())
+            .unwrap();
+        let snapshot = app.project_controller.scene_snapshot().unwrap();
+        let mut picker = crate::scene_preview::ScenePreview::default();
+        picker.orbit = app.editor_documents.scene_camera_for_test();
+        let mut hover = None;
+        'rows: for y in (160..bounds.height() as usize - 30).step_by(12) {
+            for x in (80..bounds.width() as usize - 100).step_by(12) {
+                let p = Vec2::new(x as f32, y as f32);
+                let hit = picker.pick(snapshot, bounds.size(), p).unwrap();
+                if let Some(hit) = hit.nearest() {
+                    let mut entity = hit.entity;
+                    for _ in 0..snapshot.projection.entities.len() + 1 {
+                        if entity == cell_3d::projection::ProjectedEntityId::Author(second) {
+                            hover = Some(bounds.min + p);
+                            break 'rows;
+                        }
+                        let Some(parent) = snapshot
+                            .projection
+                            .entities
+                            .iter()
+                            .find(|e| e.id == entity)
+                            .and_then(|e| e.parent)
+                        else {
+                            break;
+                        };
+                        entity = parent;
+                    }
+                }
+            }
+        }
+        let mut input = input::UiInputCollector::default();
+        input.pointer_moved(hover.expect("second rendered instance is pickable"));
+        capture_with_input(&mut app,&ctx,&info,"/tmp/cell-scene-outline-hover","First instance selected/glowing; second instance hovered with a thin silhouette; same shared geometry, independent identities.",true,&input.next_frame_with_delta(None,0.)).await;
+        assert!(
+            app.editor_documents
+                .scene_highlight_for_test()
+                .unwrap()
+                .1
+                .is_some()
+        );
+        assert_eq!(app.editor_documents.scene_hovered_for_test(), Some(second));
+        input.pointer_left();
+        capture_with_input(
+            &mut app,
+            &ctx,
+            &info,
+            "/tmp/cell-scene-outline-leave",
+            "Pointer leaves viewport; hover removed while selection remains.",
+            true,
+            &input.next_frame_with_delta(None, 0.),
+        )
+        .await;
+        assert!(
+            app.editor_documents
+                .scene_highlight_for_test()
+                .unwrap()
+                .1
+                .is_none()
+        );
+        assert_eq!(app.editor_documents.scene_hovered_for_test(), None);
+    });
+}

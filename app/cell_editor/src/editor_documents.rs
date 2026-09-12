@@ -432,6 +432,11 @@ impl EditorDocuments {
                     } else {
                         None
                     };
+                    preview.selected = if active && !preview_blocked {
+                        controller.scene_selected_entity()
+                    } else {
+                        None
+                    };
                     preview.interaction.configure_frame(owner, busy);
                     ui.runtime_mut()
                         .scene_mut()
@@ -717,6 +722,62 @@ impl EditorDocuments {
                     .collect()
             })
             .unwrap_or_default()
+    }
+    /// Layout-only input adapter: resolve a passive probe to its visible, unoccluded viewport.
+    pub fn update_scene_hover(&mut self, ui: &DeclarativeUi, point: Option<Vec2>) {
+        let visible = self.visible_keys(ui);
+        for (key, record) in &mut self.records {
+            let Surface::Scene { preview, ids, .. } = &mut record.surface else {
+                continue;
+            };
+            let probe = point
+                .filter(|p| {
+                    visible.contains(key)
+                        && ui
+                            .runtime()
+                            .scene()
+                            .overlay_manager()
+                            .topmost_blocking(*p)
+                            .is_none()
+                })
+                .and_then(|p| {
+                    let bounds = ui
+                        .runtime()
+                        .scene()
+                        .with_widget(ids.viewport, |w| w.bounds())?;
+                    let contains = |r: math::Rect| {
+                        p.x >= r.min.x && p.y >= r.min.y && p.x < r.max.x && p.y < r.max.y
+                    };
+                    let blocked = ui
+                        .runtime()
+                        .scene()
+                        .with_widget(record.root, |w| {
+                            w.as_any()
+                                .downcast_ref::<eui_components::ViewportTools>()
+                                .is_none_or(|t| t.tool_region_bounds().into_iter().any(contains))
+                        })
+                        .unwrap_or(true);
+                    (contains(bounds) && !blocked).then_some((p - bounds.min, bounds))
+                });
+            preview.hover_probe = probe;
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn scene_highlight_for_test(
+        &self,
+    ) -> Option<(Option<SceneEntityId>, Option<(Vec2, math::Rect)>)> {
+        match &self.records.get(self.active.as_ref()?)?.surface {
+            Surface::Scene { preview, .. } => Some((preview.selected, preview.hover_probe)),
+            _ => None,
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn scene_hovered_for_test(&self) -> Option<SceneEntityId> {
+        match &self.records.get(self.active.as_ref()?)?.surface {
+            Surface::Scene { preview, .. } => preview.hovered_for_test(),
+            _ => None,
+        }
     }
     pub fn begin_scene_input(&mut self) {
         for record in self.records.values_mut() {

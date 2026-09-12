@@ -2293,6 +2293,18 @@ impl EuiApplication for CellEditor {
             &self.project_controller,
             self.preview_error.is_some(),
         );
+        let hover = crate::editor_input::scene_hover_probe(
+            input,
+            self.declarative.runtime().scene().is_window_focused(),
+        )
+        .filter(|_| {
+            self.editor_area_visible()
+                && self.preview_error.is_none()
+                && self.project_controller.scene_error().is_none()
+                && !self.project_controller.has_pending_operation()
+        });
+        self.editor_documents
+            .update_scene_hover(&self.declarative, hover);
         self.author_views.merge_platform_frame(&mut frame);
         self.author_views
             .invalidate_changed_views(self.declarative.runtime_mut().scene_mut());

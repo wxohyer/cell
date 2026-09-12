@@ -24,7 +24,14 @@ pub struct GizmoMesh {
 /// Keys identify existing draws, including the instance identity for expanded Prefabs.
 pub struct StaticEditorOverlay<'a> {
     pub transforms: &'a BTreeMap<DrawIdentity, Affine3d>,
+    pub highlights: Option<&'a BTreeMap<DrawIdentity, SceneHighlight>>,
     pub gizmo: Option<&'a GizmoMesh>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SceneHighlight {
+    Hovered,
+    Selected,
 }
 
 /// Per-view screen geometry budget (48 Ki vertices, 1,179,648 bytes).

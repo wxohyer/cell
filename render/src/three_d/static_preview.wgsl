@@ -152,3 +152,25 @@ fn brdf(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, base: vec3<f32>, metallic: f32
     // Finite half-float HDR storage; exposure and display encoding happen exactly once later.
     return vec4<f32>(clamp(radiance,vec3<f32>(0.0),vec3<f32>(60000.0)) * alpha, alpha);
 }
+
+// Reuse exactly the scene vertex deformation, UV transform, winding and alpha cutout.
+fn highlight_alpha(input: VertexOutput) -> f32 {
+    let all_uv = array<vec2<f32>, 4>(input.uv01.xy, input.uv01.zw, input.uv23.xy, input.uv23.zw);
+    let scaled = all_uv[material.uv_set.x] * material.offset_scale.zw;
+    let uv = material.offset_scale.xy + vec2<f32>(
+        material.params.x * scaled.x - material.params.y * scaled.y,
+        material.params.y * scaled.x + material.params.x * scaled.y);
+    return material.color.a * input.color.a * textureSample(base_texture, base_sampler, uv).a;
+}
+@fragment fn fs_selected(input: VertexOutput) -> @location(0) vec4<f32> {
+    let alpha = highlight_alpha(input);
+    if material.params.w == 1.0 && alpha < material.params.z { discard; }
+    if material.params.w == 2.0 && alpha < 0.05 { discard; }
+    return vec4<f32>(1.0, 0.0, 0.0, 1.0);
+}
+@fragment fn fs_hovered(input: VertexOutput) -> @location(0) vec4<f32> {
+    let alpha = highlight_alpha(input);
+    if material.params.w == 1.0 && alpha < material.params.z { discard; }
+    if material.params.w == 2.0 && alpha < 0.05 { discard; }
+    return vec4<f32>(0.0, 1.0, 0.0, 1.0);
+}

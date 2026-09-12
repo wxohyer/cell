@@ -113,3 +113,26 @@ Project/Scene/Revision/实体的手势草稿生成覆盖，并在取消、目标
 `editor_transform_overrides_update_mirror_and_transparent_order` 位于
 [`static_scene_gpu.rs`](../tests/static_scene_gpu.rs)，覆盖失败原子性、恢复、资源复用、末尾覆盖、
 同视图顺序，以及镜像变换后的透明排序；测试源码同时提供 Native 和浏览器入口。
+
+## 悬停轮廓与选中外发光
+
+`StaticEditorOverlay.highlights` 借用 `DrawIdentity → SceneHighlight` 映射；`Hovered` 为浅蓝细边，
+`Selected` 为暖金色轮廓与柔和外发光。映射只能指向本次接受快照中的 draw，未知身份在更改 view
+及 encoder 前拒绝。应用负责按 Author/Prefab 实例子树收集 draw，选中优先于悬停。
+
+轮廓使用真实模型轮廓遮罩，不绘制包围盒或 Gizmo 角框。遮罩复用原场景顶点/索引、骨骼变形、
+临时变换、UV 与 Alpha Mask cutoff，读取场景深度且不写入深度。仅可见片元进入遮罩；Blend
+透明度小于 0.05 的片元跳过，其余保留当前透明排序档案的限制。后处理在曝光/色调映射之后、
+Gizmo 之前合成，只修改遮罩外侧，不改物体内部材质或作者数据。
+
+每视图两张 RGBA8 遮罩/滤波纹理，共 `width × height × 8` 字节，计入 view 的 HDR/后处理
+总预算；无高亮时跳过全部额外 pass，保留同尺寸缓存以免扫过物体时反复分配，隐藏视图可经
+`release_targets` 释放。尺寸不变时复用纹理。两遍分离滤波分别沿横纵轴
+处理约 2 logical px 选中边、1 logical px 悬停边及 6 logical px 渐淡范围，避免逐像素二维
+搜索。DPR 按实际目标/逻辑视口换算，支持 0.25–4，范围外钳制。uniform 通过 encoder 顺序
+复制，同一个 view 在一次提交中多次编码不会相互覆盖。`highlight_draw_calls` 单独计量遮罩
+模型 draw 与两次滤波/合成，`highlight_bytes` 记录两张纹理，不混入作者模型资源计数。
+
+验证入口：`cargo test --locked -p render --test static_scene_gpu silhouette_hover_and_selection_follow_geometry_and_restore_native`。
+覆盖真实斜边、空角、内部颜色、悬停/选中区别、遮挡、清除以及同 encoder 顺序；输出小型
+GPU 像素样本 `/tmp/cell-outline-selected.png` 与 `/tmp/cell-outline-hover.png`。

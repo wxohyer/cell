@@ -1662,3 +1662,83 @@ fn viewport_gizmo_preview_failure_disables_tools_and_recovery_preserves_selectio
     assert!(selected_transform_tool(&f.app, "旋转"));
     assert_eq!(revision(&f.app), before);
 }
+
+#[test]
+fn scene_outline_selection_is_read_only_and_hover_respects_tool_regions() {
+    let name = "SceneOutlineReadOnly";
+    let mut f = Fixture::new(name);
+    let scene = f.app.project_controller.active_scene_asset().unwrap();
+    let saved = f.app.project_controller.scene_save();
+    settle(&mut f.app, Some(saved));
+    let closed = f.app.project_controller.close_project();
+    settle(&mut f.app, Some(closed));
+    let opened = f.app.project_controller.open_project_path_with_access(
+        &f._temporary.path().join(format!("{name}.cell")),
+        "轮廓只读验收",
+        cell_project::ProjectAccessMode::ReadOnly,
+    );
+    settle(&mut f.app, Some(opened));
+    let opened = f.app.project_controller.handle(
+        "project",
+        ProjectExplorerAction::OpenPinned {
+            key: scene.to_string(),
+        },
+    );
+    settle(&mut f.app, Some(opened));
+    let selection = f.app.project_controller.select_scene_entity(f.first);
+    settle(&mut f.app, Some(selection));
+    queue_frame(&mut f.app, &Default::default(), vec![]);
+    let before = revision(&f.app);
+    assert!(!f.app.project_controller.has_project_write_access());
+    assert_eq!(
+        f.app.editor_documents.scene_highlight_for_test().unwrap().0,
+        Some(f.first)
+    );
+    let ids = f.app.editor_documents.active_scene_ids().unwrap();
+    let bounds = f
+        .app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(ids.viewport, |w| w.bounds())
+        .unwrap();
+    let point = (bounds.min + bounds.max) * 0.5;
+    f.app
+        .editor_documents
+        .update_scene_hover(&f.app.declarative, Some(point));
+    assert_eq!(
+        f.app.editor_documents.scene_highlight_for_test().unwrap().1,
+        Some((point - bounds.min, bounds))
+    );
+    let regions = f
+        .app
+        .declarative
+        .runtime()
+        .scene()
+        .with_widget(ids.tools, |w| {
+            w.as_any()
+                .downcast_ref::<eui_components::ViewportTools>()
+                .unwrap()
+                .tool_region_bounds()
+        })
+        .unwrap();
+    for r in regions {
+        if r.width() > 0. && r.height() > 0. {
+            f.app
+                .editor_documents
+                .update_scene_hover(&f.app.declarative, Some((r.min + r.max) * 0.5));
+            assert_eq!(
+                f.app.editor_documents.scene_highlight_for_test().unwrap().1,
+                None
+            );
+        }
+    }
+    f.app
+        .editor_documents
+        .update_scene_hover(&f.app.declarative, None);
+    assert_eq!(
+        f.app.editor_documents.scene_highlight_for_test().unwrap(),
+        (Some(f.first), None)
+    );
+    assert_eq!(revision(&f.app), before);
+}

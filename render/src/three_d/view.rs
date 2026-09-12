@@ -62,6 +62,8 @@ pub struct StaticViewStats {
     pub gizmo_upload_bytes: u64,
     pub hdr_bytes: u64,
     pub display_draw_calls: usize,
+    pub highlight_draw_calls: usize,
+    pub highlight_bytes: u64,
 }
 
 pub struct StaticSceneView {
@@ -82,6 +84,7 @@ pub struct StaticSceneView {
         wgpu::BindGroup,
         (u32, u32),
     )>,
+    outline: Option<super::outline::OutlineTargets>,
     shading: ShadingSettings,
     stats: StaticViewStats,
 }
@@ -129,6 +132,7 @@ impl StaticSceneView {
             gizmo_capacity: 0,
             depth: None,
             hdr: None,
+            outline: None,
             shading: ShadingSettings::default(),
             stats: StaticViewStats::default(),
         }
@@ -154,6 +158,7 @@ impl StaticSceneView {
         self.gizmo_capacity = 0;
         self.depth = None;
         self.hdr = None;
+        self.outline = None;
         self.stats = StaticViewStats::default();
     }
 }
@@ -164,6 +169,7 @@ struct BatchKey {
     material: Option<ResourceVersion>,
     pipeline: usize,
     skin: usize,
+    highlight: Option<SceneHighlight>,
 }
 struct Batch {
     key: BatchKey,
@@ -294,12 +300,26 @@ impl StaticSceneRenderer {
                 }
             }
         }
+        let highlights = overlay.and_then(|o| o.highlights).filter(|h| !h.is_empty());
+        if let Some(highlights) = highlights {
+            if highlights.len() > self.draws.len() {
+                return Err(StaticRenderError::Missing("highlight draw identity"));
+            }
+            let mut remaining: std::collections::BTreeSet<_> = highlights.keys().collect();
+            for (draw, _, _) in &self.draws {
+                remaining.remove(&draw.id);
+            }
+            if !remaining.is_empty() {
+                return Err(StaticRenderError::Missing("highlight draw identity"));
+            }
+        }
         let depth_bytes = u64::from(width) * u64::from(height) * 4;
         let instance_bytes = self.draws.len() as u64 * std::mem::size_of::<Instance>() as u64;
         if width > view.limits.max_dimension
             || height > view.limits.max_dimension
             || depth_bytes > view.limits.max_depth_bytes
-            || u64::from(width) * u64::from(height) * 8 > view.limits.max_hdr_bytes
+            || u64::from(width) * u64::from(height) * if highlights.is_some() { 16 } else { 8 }
+                > view.limits.max_hdr_bytes
         {
             return Err(StaticRenderError::Budget("view depth"));
         }
@@ -334,6 +354,10 @@ impl StaticSceneRenderer {
                 material: *material_key,
                 pipeline,
                 skin: skin_id,
+                highlight: overlay
+                    .and_then(|o| o.highlights)
+                    .and_then(|h| h.get(&draw.id))
+                    .copied(),
             };
             if material.blend {
                 // Rebase translation before adding the local center, matching GPU conversion.
@@ -373,6 +397,21 @@ impl StaticSceneRenderer {
             matrices.push(matrix);
         }
         // All fallible input checks precede changes to view resources or encoder contents.
+        if highlights.is_some() {
+            if view
+                .outline
+                .as_ref()
+                .is_none_or(|v| v.size != (width, height))
+            {
+                view.outline = Some(self.outline.targets(&self.device, (width, height)));
+            }
+        } else if view
+            .outline
+            .as_ref()
+            .is_some_and(|v| v.size != (width, height))
+        {
+            view.outline = None;
+        }
         if view.hdr.as_ref().is_none_or(|v| v.3 != (width, height)) {
             let texture = self.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("render.three_d.linear-hdr"),
@@ -575,6 +614,58 @@ impl StaticSceneRenderer {
             stats.triangles += u64::from(geometry.index_count / 3) * u64::from(batch.count);
         }
         drop(pass);
+        if let Some(outline) = view.outline.as_ref().filter(|_| highlights.is_some()) {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("scene.outline.geometry-mask"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &outline.mask,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &view.depth.as_ref().unwrap().1,
+                    depth_ops: None,
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_vertex_buffer(1, view.instances.as_ref().unwrap().slice(..));
+            for batch in &batches {
+                let pipelines = match batch.key.highlight {
+                    Some(SceneHighlight::Selected) => &self.outline.selected,
+                    Some(SceneHighlight::Hovered) => &self.outline.hovered,
+                    None => continue,
+                };
+                let geometry = &self.geometries[&batch.key.geometry];
+                pass.set_pipeline(&pipelines[batch.key.pipeline]);
+                pass.set_bind_group(0, &view.bind_group, &[]);
+                pass.set_bind_group(1, &self.materials[&batch.key.material].bind_group, &[]);
+                pass.set_bind_group(2, &palettes[&batch.key.skin].bind_group, &[]);
+                pass.set_vertex_buffer(0, geometry.vertices.slice(..));
+                pass.set_vertex_buffer(2, geometry.skin_vertices.slice(..));
+                pass.set_index_buffer(geometry.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(
+                    0..geometry.index_count,
+                    0,
+                    batch.start..batch.start + batch.count,
+                );
+                stats.highlight_draw_calls += 1;
+            }
+            drop(pass);
+            self.outline.filter(
+                &self.device,
+                encoder,
+                outline,
+                environment.unwrap().logical_size,
+            );
+            stats.highlight_draw_calls += 2;
+        }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("render.three_d.display-and-editor-overlay"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -595,6 +686,9 @@ impl StaticSceneRenderer {
         pass.set_bind_group(0, &view.bind_group, &[]);
         pass.set_bind_group(1, &view.hdr.as_ref().unwrap().2, &[]);
         pass.draw(0..3, 0..1);
+        if let Some(outline) = view.outline.as_ref().filter(|_| highlights.is_some()) {
+            self.outline.composite(outline, &mut pass);
+        }
         if !gizmo.is_empty() {
             pass.set_pipeline(&self.gizmo_pipeline);
             pass.set_vertex_buffer(
@@ -606,6 +700,10 @@ impl StaticSceneRenderer {
             stats.gizmo_triangles = gizmo.len() as u64 / 3;
         }
         drop(pass);
+        stats.highlight_bytes = view
+            .outline
+            .as_ref()
+            .map_or(0, |o| u64::from(o.size.0) * u64::from(o.size.1) * 8);
         view.stats = stats;
         Ok(())
     }
@@ -666,6 +764,16 @@ pub(super) fn pipelines(
     material: &wgpu::BindGroupLayout,
     skin: &wgpu::BindGroupLayout,
 ) -> Vec<wgpu::RenderPipeline> {
+    pipelines_for(device, view, material, skin, None)
+}
+
+pub(super) fn pipelines_for(
+    device: &wgpu::Device,
+    view: &wgpu::BindGroupLayout,
+    material: &wgpu::BindGroupLayout,
+    skin: &wgpu::BindGroupLayout,
+    highlight: Option<SceneHighlight>,
+) -> Vec<wgpu::RenderPipeline> {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("render.three_d.static-preview.shader"),
         source: wgpu::ShaderSource::Wgsl(
@@ -705,8 +813,24 @@ pub(super) fn pipelines(
             },
         ];
         let targets = [Some(wgpu::ColorTargetState {
-            format: wgpu::TextureFormat::Rgba16Float,
-            blend: blend.then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+            format: if highlight.is_some() {
+                wgpu::TextureFormat::Rgba8Unorm
+            } else {
+                wgpu::TextureFormat::Rgba16Float
+            },
+            blend: if highlight.is_some() {
+                let max = wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::One,
+                    dst_factor: wgpu::BlendFactor::One,
+                    operation: wgpu::BlendOperation::Max,
+                };
+                Some(wgpu::BlendState {
+                    color: max,
+                    alpha: max,
+                })
+            } else {
+                blend.then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING)
+            },
             write_mask: wgpu::ColorWrites::ALL,
         })];
         result.push(
@@ -721,7 +845,11 @@ pub(super) fn pipelines(
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &shader,
-                    entry_point: Some("fs_main"),
+                    entry_point: Some(match highlight {
+                        Some(SceneHighlight::Selected) => "fs_selected",
+                        Some(SceneHighlight::Hovered) => "fs_hovered",
+                        None => "fs_main",
+                    }),
                     compilation_options: Default::default(),
                     targets: &targets,
                 }),
@@ -737,7 +865,7 @@ pub(super) fn pipelines(
                 },
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: wgpu::TextureFormat::Depth32Float,
-                    depth_write_enabled: Some(!blend),
+                    depth_write_enabled: Some(highlight.is_none() && !blend),
                     depth_compare: Some(wgpu::CompareFunction::LessEqual),
                     stencil: Default::default(),
                     bias: Default::default(),

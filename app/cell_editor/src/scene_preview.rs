@@ -1,5 +1,9 @@
 //! Window-owned preview composition. Author state and resource IO stay in ProjectSession.
 use cell_3d::{asset::*, projection::ResourceVersion};
+use cell_3d::{
+    document::SceneEntityId,
+    projection::{DrawIdentity, ProjectedEntityId, SceneProjection},
+};
 use cell_graphics::paint_image::ExternalImageId;
 use eui_winit::UiGpuFrame;
 use math::Rect;
@@ -8,12 +12,20 @@ use render::three_d::{
     OrbitCamera, SceneRenderSource, StaticEnvironment, StaticSceneLimits, StaticSceneRenderer,
     StaticSceneView, StaticViewLimits,
 };
+use render::three_d::{SceneHighlight, StaticCamera};
 use scene_editor::{SceneResourceSnapshot, SnapshotPickGeometry};
-use std::sync::Arc;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 #[derive(Default)]
 pub struct ScenePreview {
     gpu: Option<PreviewGpu>,
+    pub selected: Option<SceneEntityId>,
+    pub hover_probe: Option<(Vec2, Rect)>,
+    hover_key: Option<(Vec2, Rect, StaticCamera)>,
+    hovered: Option<SceneEntityId>,
     pub orbit: OrbitCamera,
     pub fit_requested: bool,
     pub interaction: crate::scene_interaction::SceneInteraction,
@@ -25,6 +37,7 @@ struct PreviewGpu {
     device: Arc<wgpu::Device>,
     renderer: StaticSceneRenderer,
     view: StaticSceneView,
+    projection: SceneProjection,
     version: Option<(
         db::ProjectId,
         db::AssetId,
@@ -33,6 +46,11 @@ struct PreviewGpu {
     )>,
 }
 impl ScenePreview {
+    #[cfg(test)]
+    pub(crate) fn hovered_for_test(&self) -> Option<SceneEntityId> {
+        self.hovered
+    }
+
     pub fn pick(
         &mut self,
         snapshot: &SceneResourceSnapshot,
@@ -159,6 +177,7 @@ impl ScenePreview {
                 device,
                 renderer,
                 view,
+                projection: Default::default(),
                 version: None,
             });
             self.fit_requested = true;
@@ -200,7 +219,9 @@ impl ScenePreview {
                 gpu.renderer
                     .update(&projection, &SnapshotSource(snapshot))
                     .map_err(|e| e.to_string())?;
+                gpu.projection = projection;
             } else {
+                gpu.projection = Default::default();
                 gpu.renderer
                     .update(&Default::default(), &EmptySource)
                     .map_err(|e| e.to_string())?;
@@ -209,6 +230,7 @@ impl ScenePreview {
                 self.fit_requested = true;
             }
             gpu.version = version;
+            self.hover_key = None;
         }
         if self.fit_requested {
             self.orbit
@@ -238,7 +260,46 @@ impl ScenePreview {
         };
         self.interaction
             .prepare(snapshot, camera, bounds, frame.scale_factor)?;
+        let probe = self
+            .hover_probe
+            .filter(|(_, b)| *b == bounds)
+            .filter(|_| self.interaction.visual_transform().is_none())
+            .filter(|(p, _)| !self.interaction.hovers_gizmo(*p));
+        if let Some((point, bounds)) = probe {
+            let key = (point, bounds, camera);
+            if self.hover_key != Some(key) {
+                self.hover_key = Some(key);
+                self.hovered = snapshot.and_then(|snapshot| {
+                    let request = cell_3d::picking::PickRequest {
+                        viewport: [size.x, size.y],
+                        screen_point: [point.x, point.y],
+                        camera: cell_3d::picking::PickCamera {
+                            view_projection: camera.view_projection,
+                            origin: camera.origin,
+                        },
+                        backface: cell_3d::picking::PickBackfaceMode::IncludeBackFaces,
+                        max_hits: 1,
+                    };
+                    self.picker
+                        .pick(
+                            &gpu.projection,
+                            &request,
+                            &SnapshotPickGeometry::new(snapshot),
+                        )
+                        .ok()
+                        .and_then(|r| {
+                            r.nearest()
+                                .and_then(|hit| author_owner(&gpu.projection, hit.entity))
+                        })
+                });
+            }
+        } else {
+            self.hovered = None;
+            self.hover_key = None;
+        }
+        let highlights = highlight_draws(&gpu.projection, self.selected, self.hovered);
         let overlay = render::three_d::StaticEditorOverlay {
+            highlights: Some(&highlights),
             transforms: &self.interaction.transforms,
             gizmo: Some(&self.interaction.mesh),
         };
@@ -303,3 +364,67 @@ impl SceneRenderSource for EmptySource {
         None
     }
 }
+
+// Projection parent chains preserve Prefab instance identity; geometry sharing does not imply selection.
+fn author_owner(
+    projection: &SceneProjection,
+    mut entity: ProjectedEntityId,
+) -> Option<SceneEntityId> {
+    for _ in 0..=projection.entities.len() {
+        if let ProjectedEntityId::Author(id) = entity {
+            return Some(id);
+        }
+        entity = projection
+            .entities
+            .iter()
+            .find(|e| e.id == entity)?
+            .parent?;
+    }
+    None
+}
+fn highlight_draws(
+    projection: &SceneProjection,
+    selected: Option<SceneEntityId>,
+    hovered: Option<SceneEntityId>,
+) -> BTreeMap<DrawIdentity, SceneHighlight> {
+    if selected.is_none() && hovered.is_none() {
+        return BTreeMap::new();
+    }
+    let mut children: BTreeMap<ProjectedEntityId, Vec<ProjectedEntityId>> = BTreeMap::new();
+    for e in &projection.entities {
+        if let Some(p) = e.parent {
+            children.entry(p).or_default().push(e.id);
+        }
+    }
+    let descendants = |root: Option<SceneEntityId>| {
+        let mut found = BTreeSet::new();
+        let mut pending: Vec<_> = root.map(ProjectedEntityId::Author).into_iter().collect();
+        while let Some(e) = pending.pop() {
+            if found.insert(e) {
+                if let Some(c) = children.get(&e) {
+                    pending.extend(c.iter().copied());
+                }
+            }
+        }
+        found
+    };
+    let selected = descendants(selected);
+    let hovered = descendants(hovered);
+    projection
+        .draws
+        .iter()
+        .filter_map(|d| {
+            if selected.contains(&d.entity) {
+                Some((d.id.clone(), SceneHighlight::Selected))
+            } else if hovered.contains(&d.entity) {
+                Some((d.id.clone(), SceneHighlight::Hovered))
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+#[path = "scene_highlight_tests.rs"]
+mod tests;

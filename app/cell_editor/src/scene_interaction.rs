@@ -197,6 +197,11 @@ impl SceneInteraction {
             _ => false,
         }
     }
+    pub fn hovers_gizmo(&self, point: Vec2) -> bool {
+        self.presented
+            .as_ref()
+            .is_some_and(|p| p.geometry.hit(point).is_some())
+    }
     pub fn hint(&self) -> Option<String> {
         if self.owner.is_none() {
             return None;

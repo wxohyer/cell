@@ -89,6 +89,11 @@ impl ScenePreview {
             playback.play();
         }
     }
+    pub fn is_animation_playing(&self) -> bool {
+        self.playback
+            .as_ref()
+            .is_some_and(|playback| playback.playing)
+    }
     pub fn pause_animation(&mut self) {
         if let Some(playback) = &mut self.playback {
             playback.pause();
@@ -98,16 +103,40 @@ impl ScenePreview {
         &mut self,
         snapshot: &SceneResourceSnapshot,
     ) -> Result<(), String> {
-        if self.playback_clip.is_none() {
-            let clip = snapshot
-                .animations
-                .keys()
-                .next()
-                .copied()
+        if self
+            .playback_clip
+            .is_none_or(|clip| !snapshot.animations.contains_key(&clip))
+        {
+            let clip = available_animation_clips(snapshot)
+                .first()
+                .map(|(id, _)| *id)
                 .ok_or("当前 Scene 没有 Animation 资源")?;
             self.set_animation_clip(Some(clip));
         }
         Ok(())
+    }
+
+    pub fn animation_name<'a>(&self, snapshot: &'a SceneResourceSnapshot) -> Option<&'a str> {
+        self.playback_clip
+            .and_then(|clip| snapshot.animations.get(&clip))
+            .map(|animation| animation.clip.name.as_str())
+    }
+
+    pub fn next_animation_clip(
+        &mut self,
+        snapshot: &SceneResourceSnapshot,
+    ) -> Result<String, String> {
+        let available = available_animation_clips(snapshot);
+        if available.is_empty() {
+            return Err("当前 Scene 没有 Animation 资源".into());
+        }
+        let next = self
+            .playback_clip
+            .and_then(|current| available.iter().position(|(id, _)| *id == current))
+            .map_or(0, |index| (index + 1) % available.len());
+        let (clip, name) = &available[next];
+        self.set_animation_clip(Some(*clip));
+        Ok(name.clone())
     }
     #[allow(dead_code)]
     pub fn seek_animation(
@@ -171,7 +200,12 @@ impl ScenePreview {
             .as_ref()
             .is_none_or(|gpu| !Arc::ptr_eq(&gpu.device, &device))
         {
-            let renderer = StaticSceneRenderer::new(frame.context, StaticSceneLimits::default());
+            let mut limits = StaticSceneLimits::default();
+            if !cfg!(target_arch = "wasm32") {
+                limits.max_texture_bytes = 768 * 1024 * 1024;
+                limits.max_decode_bytes = 768 * 1024 * 1024;
+            }
+            let renderer = StaticSceneRenderer::new(frame.context, limits);
             let view = StaticSceneView::new(&renderer, StaticViewLimits::default());
             self.gpu = Some(PreviewGpu {
                 device,
@@ -315,6 +349,29 @@ impl ScenePreview {
             )
             .map_err(|e| e.to_string())
     }
+}
+
+fn available_animation_clips(snapshot: &SceneResourceSnapshot) -> Vec<(ResourceVersion, String)> {
+    let mut clips: Vec<_> = snapshot
+        .animations
+        .iter()
+        .map(|(id, animation)| (*id, animation.clip.name.clone()))
+        .collect();
+    let rank = |name: &str| match name {
+        "Cycle_720" => 0,
+        "Intake" => 1,
+        "Compression" => 2,
+        "Power" => 3,
+        "Exhaust" => 4,
+        _ => 5,
+    };
+    clips.sort_by(|a, b| {
+        rank(&a.1)
+            .cmp(&rank(&b.1))
+            .then_with(|| a.1.cmp(&b.1))
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    clips
 }
 
 struct SnapshotSource<'a>(&'a SceneResourceSnapshot);

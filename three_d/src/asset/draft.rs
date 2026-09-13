@@ -92,20 +92,30 @@ impl ResourceImportDraft {
         }
     }
     pub fn decode(bytes: &[u8]) -> AssetResult<Self> {
-        if bytes.len() > MAX_DESCRIPTOR_BYTES {
+        if bytes.len() > MAX_ANIMATION_DESCRIPTOR_BYTES {
             return Err(AssetError::Budget);
         }
         let draft: Self = serde_json::from_slice(bytes)?;
+        if bytes.len() > draft.descriptor_budget() {
+            return Err(AssetError::Budget);
+        }
         draft.validate_profile()?;
         Ok(draft)
     }
     pub fn encode(&self) -> AssetResult<Vec<u8>> {
         self.validate_profile()?;
         let bytes = serde_json::to_vec(self)?;
-        if bytes.len() > MAX_DESCRIPTOR_BYTES {
+        if bytes.len() > self.descriptor_budget() {
             return Err(AssetError::Budget);
         }
         Ok(bytes)
+    }
+    fn descriptor_budget(&self) -> usize {
+        if matches!(self.data, ResourceDraftData::Animation(_)) {
+            MAX_ANIMATION_DESCRIPTOR_BYTES
+        } else {
+            MAX_DESCRIPTOR_BYTES
+        }
     }
     pub fn resolve(&self, bindings: &BTreeMap<String, AssetRef>) -> AssetResult<AssetDocument> {
         self.validate_profile()?;

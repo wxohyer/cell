@@ -78,6 +78,10 @@ Enter 提交；失效鼠标手势释放后可直接恢复键盘操作。材质�
 Mac“导入模型”现在也支持 `.gltf` 与包内相对 `.bin`/图片；来源根目录由已打开句柄绑定，
 拒绝目录外路径、符号链接和非普通文件。“取消导入”等待当前任务返回及清理，不丢弃已发布结果。
 项目创建与验收生成共用 `ProjectLifecycleCommands`；已创建但未打开的工程保留明确回执。
+可写项目的文件夹节点右键可选择“导入 3D 资源…”。Desktop 支持 `.gltf`（同目录依赖）与 `.glb`，Web 仅支持自包含 `.glb`；文件选择器保留选择时的项目与目标文件夹，返回后再次核对目标，不会在目录失效时改投项目根目录。导入复用场景的有界暂存、单次 Project Command 和撤销路径；取消不改工程，导入后只选中新 Prefab，不自动放入场景。
+带节点 TRS 动画的来源自动使用动画导入配置；导入期间显示持续提示，完成或失败时以可关闭的消息展示结果，而不只占用状态栏。
+Desktop 扩展导入配置将累计解码与生成资源量分别限制为 768 MiB；这些是累计计费上限，不是同时占用内存的承诺。来源文件仍最多 64 MiB，单次工作内存仍最多 128 MiB。零缩放的来源 Model 节点会在当前帧隐藏，动画缩放恢复后重新绘制；Scene 实体自身仍拒绝零缩放。
+
 导入只选择新 Prefab；放置是独立的显式操作。Project Browser 的 Tiles/List 或全文件树可将单个
 Prefab 拖入当前可见场景视口，创建世界原点实例；目录内拖动仍走资源移动。拖入使用按下时的
 资源身份，释放时重新检查项目、Scene、快照、可写状态与实际可见范围；取消、场景切换、忙碌、
@@ -96,6 +100,10 @@ Web 以 `trunk serve --features scene-demo` 启动并访问 `?cell-scene-demo=cr
 `three-d-acceptance` feature 的原生 `cell_3d_acceptance` 工具通过相同正式命令创建可重开的验收工程，
 使用 `s1` 生成导入案例、`s5` 生成节点动画案例、`s7` 生成内燃机机械预演案例；入口、已验范围与证据见
 [内燃机 3D 实施记录](../../docs/development/engine-courseware-3d-progress.md)。
+`petrol-engine <输出目录> <动画 GLB>` 为真实四冲程 GLB 生成命名为 `Petrol_Engine` 的独立课件工程：
+导入 Model/材质/贴图及五段动画，放置 Prefab 并绑定 Animator，保存 `Main.scene` 后检查周期姿态与重开。
+Scene 工具栏的“片段”按钮按完整周期、进气、压缩、做功、排气切换；播放时维持连续重绘，
+只读资源忙碌时有界重试快照。交付位置和人工验收见[课件交付检查](../../docs/development/petrol-engine-courseware-delivery.md)。
 
 ## 图片浏览与资源缩略图
 

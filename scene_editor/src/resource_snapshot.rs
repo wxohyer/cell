@@ -122,10 +122,10 @@ impl SceneResourceSnapshot {
         pending.scene(&snapshot.scene)?;
         while let Some((version, kind)) = pending.queue.pop_front() {
             loader.check()?;
-            let max_bytes = if kind == AssetKind::Prefab {
-                limits.max_author_bytes
-            } else {
-                MAX_DESCRIPTOR_BYTES as u64
+            let max_bytes = match kind {
+                AssetKind::Prefab => limits.max_author_bytes,
+                AssetKind::Animation => MAX_ANIMATION_DESCRIPTOR_BYTES as u64,
+                _ => MAX_DESCRIPTOR_BYTES as u64,
             };
             let bytes = loader
                 .header_from_catalog(version, max_bytes, &catalog)

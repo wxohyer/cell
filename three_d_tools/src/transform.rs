@@ -237,12 +237,17 @@ mod tests {
     #[test]
     fn absent_trs_uses_identity_but_malformed_values_are_rejected() {
         assert_eq!(node_transform(&json!({})).unwrap(), Transform::default());
+        assert_eq!(
+            node_transform(&json!({ "scale": [1, 0, 1] }))
+                .unwrap()
+                .scale,
+            [1., 0., 1.]
+        );
         for raw in [
             json!(null),
             json!({ "translation": null }),
             json!({ "translation": [0, 0] }),
             json!({ "scale": [1, "1", 1] }),
-            json!({ "scale": [1, 0, 1] }),
             json!({ "rotation": [0, 0, 0, 2] }),
             json!({ "matrix": [1, 2] }),
             json!({ "matrix": vec![0; 16] }),

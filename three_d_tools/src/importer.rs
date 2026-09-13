@@ -318,7 +318,9 @@ async fn import_gltf<R: SourceResolver, S: BlobSink, G: IdGenerator>(
         &mut outcomes,
     )?;
     let document = ResourceImportDraft::new(ResourceDraftData::Model(model));
-    document.encode()?;
+    document
+        .encode()
+        .map_err(|error| invalid(format!("Model descriptor: {error}")))?;
     assets.push(ImportedAsset {
         key: model_key,
         name: crate::transform::name(scene.name(), "Imported Model"),
@@ -359,7 +361,9 @@ async fn import_gltf<R: SourceResolver, S: BlobSink, G: IdGenerator>(
             let document = ResourceImportDraft::new(ResourceDraftData::Animation(
                 cell_3d::animation::AnimationAsset { clip },
             ));
-            document.encode()?;
+            document
+                .encode()
+                .map_err(|error| invalid(format!("Animation {index} descriptor: {error}")))?;
             assets.push(ImportedAsset {
                 key,
                 name: format!("Animation {index}"),

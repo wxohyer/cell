@@ -82,6 +82,7 @@ pub struct ProjectBrowser {
     rename_pane: BrowserPane,
     pending_delete: Option<ProjectBrowserEntryRef>,
     context_menu: ContextMenu,
+    context_import_3d: MenuItemId,
     context_rename: MenuItemId,
     context_delete: MenuItemId,
     context_target: Option<ProjectBrowserEntryRef>,
@@ -115,6 +116,7 @@ impl ProjectBrowser {
         let mut asset_scroll = ScrollView::with_content(Box::new(ProjectAssetView::new(style)));
         configure_scroll_style(&mut asset_scroll, &Theme::default());
         let mut context_menu = ContextMenu::themed();
+        let context_import_3d = context_menu.add_item(ContextMenuItem::new("导入 3D 资源…"));
         let context_rename = context_menu.add_item(ContextMenuItem::new("重命名"));
         let context_delete = context_menu.add_item(ContextMenuItem::new("删除"));
         Self {
@@ -145,6 +147,7 @@ impl ProjectBrowser {
             rename_pane: BrowserPane::Assets,
             pending_delete: None,
             context_menu,
+            context_import_3d,
             context_rename,
             context_delete,
             context_target: None,

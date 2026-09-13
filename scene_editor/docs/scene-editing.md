@@ -104,6 +104,7 @@ Native 与 Web 使用相同领域操作。原生文件对话框、Web File/Array
 `import_gltf_source` 与自包含入口共用准备、取消与一次发布实现，接受一个规范 `.gltf`/`.glb` 文件名、
 root bytes 和 Host 绑定的 `SourceResolver`。根文件仍最多 64 MiB，root + 外部来源累计最多 128 MiB；
 decoded/working/output 仍各自 128 MiB，不作为进程峰值承诺。错误类型统一为 `GltfImportError`。
+Cell Editor 的 `import_gltf_source_auto_into` 由 Host 选择预算配置并检测动画：Web 使用标准配置；Desktop 为多部件模型使用扩展配置，累计 decoded/output 各最多 768 MiB，单次 working 仍最多 128 MiB，根文件和来源包上限不变。Animation 描述最多 2 MiB，其他 3D 描述仍最多 1 MiB；项目图全部描述合计仍最多 16 MiB。
 tools 对 URI 解码和包内规范路径进行校验，Host 必须在实际读取时维持目录身份、拒绝根外访问及超预算读取。
 
 Mac 正式 Editor 用已打开目录 FD 绑定来源，逐级 no-follow 打开依赖，拒绝特殊文件和符号链接。

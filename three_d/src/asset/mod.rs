@@ -17,6 +17,7 @@ use db::{AssetId, AssetKind, AssetRevisionId, BlobReference};
 use serde::{Deserialize, Serialize};
 
 pub const MAX_DESCRIPTOR_BYTES: usize = 1024 * 1024;
+pub const MAX_ANIMATION_DESCRIPTOR_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_ITEMS: usize = 16_384;
 pub const MAX_BLOB_BYTES: u64 = 4 * 1024 * 1024;
 
@@ -93,20 +94,30 @@ impl AssetDocument {
         }
     }
     pub fn decode(bytes: &[u8]) -> AssetResult<Self> {
-        if bytes.len() > MAX_DESCRIPTOR_BYTES {
+        if bytes.len() > MAX_ANIMATION_DESCRIPTOR_BYTES {
             return Err(AssetError::Budget);
         }
         let document: Self = serde_json::from_slice(bytes)?;
+        if bytes.len() > document.descriptor_budget() {
+            return Err(AssetError::Budget);
+        }
         document.validate()?;
         Ok(document)
     }
     pub fn encode(&self) -> AssetResult<Vec<u8>> {
         self.validate()?;
         let bytes = serde_json::to_vec(self)?;
-        if bytes.len() > MAX_DESCRIPTOR_BYTES {
+        if bytes.len() > self.descriptor_budget() {
             return Err(AssetError::Budget);
         }
         Ok(bytes)
+    }
+    fn descriptor_budget(&self) -> usize {
+        if matches!(self.data, AssetData::Animation(_)) {
+            MAX_ANIMATION_DESCRIPTOR_BYTES
+        } else {
+            MAX_DESCRIPTOR_BYTES
+        }
     }
     pub fn kind(&self) -> AssetKind {
         match self.data {

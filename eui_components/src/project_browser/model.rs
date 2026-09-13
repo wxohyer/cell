@@ -152,6 +152,9 @@ pub enum ProjectBrowserAction {
         source_id: String,
         action: ProjectExplorerAction,
     },
+    Import3d {
+        destination: ProjectBrowserEntryRef,
+    },
     MaximizeRequested {
         maximized: bool,
     },

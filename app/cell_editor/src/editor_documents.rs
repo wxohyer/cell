@@ -221,6 +221,7 @@ impl EditorDocuments {
                             ("刷新", "scene-refresh", "cell/navigation/refresh"),
                             ("删除选中", "scene-delete", "cell/actions/trash"),
                             ("保存场景", "scene-save", "cell/actions/save"),
+                            ("片段：无", "scene-next-clip", "cell/actions/step"),
                             ("播放动画", "scene-play", "cell/actions/play"),
                             ("暂停动画", "scene-pause", "cell/actions/pause"),
                             ("动画单步", "scene-step", "cell/actions/step"),
@@ -529,6 +530,7 @@ impl EditorDocuments {
                     snapshot,
                     preview,
                     ids,
+                    commands,
                     ..
                 } => {
                     let active = Some(key) == active_key.as_ref();
@@ -542,6 +544,25 @@ impl EditorDocuments {
                         }) {
                             *snapshot = Some(Arc::new(current.clone()));
                         }
+                    }
+                    if let Some((button, _)) = commands
+                        .iter()
+                        .find(|(_, command)| *command == "scene-next-clip")
+                    {
+                        let name = snapshot.as_ref().and_then(|snapshot| {
+                            preview.ensure_first_animation(snapshot).ok()?;
+                            preview.animation_name(snapshot)
+                        });
+                        let label = name
+                            .map_or_else(|| "片段：无".to_owned(), |name| format!("片段：{name}"));
+                        ui.runtime_mut()
+                            .scene_mut()
+                            .with_widget_mut_preserving_structure(*button, |widget| {
+                                let button =
+                                    widget.as_any_mut().downcast_mut::<eui::Button>().unwrap();
+                                button.set_label(label);
+                                button.set_enabled(name.is_some());
+                            });
                     }
                     let owner = if active
                         && writable
@@ -1395,6 +1416,32 @@ impl EditorDocuments {
         preview.ensure_first_animation(snapshot)?;
         preview.play_animation();
         Ok(())
+    }
+    pub fn scene_animation_playing(&self) -> bool {
+        self.active
+            .as_ref()
+            .and_then(|key| self.records.get(key))
+            .is_some_and(|record| match &record.surface {
+                Surface::Scene { preview, .. } => preview.is_animation_playing(),
+                _ => false,
+            })
+    }
+    pub fn next_scene_animation(&mut self) -> Result<String, String> {
+        let Some(record) = self
+            .active
+            .as_ref()
+            .and_then(|key| self.records.get_mut(key))
+        else {
+            return Err("没有打开的 Scene".into());
+        };
+        let Surface::Scene {
+            preview, snapshot, ..
+        } = &mut record.surface
+        else {
+            return Err("当前文档不是 Scene".into());
+        };
+        let snapshot = snapshot.as_ref().ok_or("Scene 快照尚未就绪")?;
+        preview.next_animation_clip(snapshot)
     }
     pub fn pause_scene_animation(&mut self) -> Result<(), String> {
         let Some(record) = self

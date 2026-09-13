@@ -235,6 +235,45 @@ fn node_animation_overlay_rebuilds_model_worlds_without_mutating_author_projecti
     near(animated.draws[0].world.columns()[3], [1., 0., 0.]);
 }
 
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn zero_scale_rest_node_can_be_revealed_by_scene_animation() {
+    let mut model = triangle();
+    model.nodes[0].transform.scale = [0.; 3];
+    let fixture = ModelFixture::new(model);
+    let projection = fixture.project();
+    assert_eq!(projection.draws[0].world.determinant(), 0.);
+    let clip = cell_3d::animation::AnimationClip {
+        name: "reveal".into(),
+        duration: 1.,
+        tracks: vec![cell_3d::animation::NodeAnimationTrack {
+            node: fixture.resources.models[&fixture.model.asset]
+                .document
+                .nodes[0]
+                .id
+                .clone(),
+            translation: None,
+            rotation: None,
+            scale: Some(cell_3d::animation::AnimationChannel {
+                interpolation: cell_3d::animation::Interpolation::Linear,
+                components: 3,
+                times: vec![0., 1.],
+                values: vec![0., 0., 0., 1., 1., 1.],
+                in_tangents: None,
+                out_tangents: None,
+            }),
+        }],
+    };
+    let animated = apply_node_animation(
+        &projection,
+        &fixture.resources.models[&fixture.model.asset],
+        &clip,
+        1.,
+    )
+    .unwrap();
+    assert_ne!(animated.draws[0].world.determinant(), 0.);
+}
+
 fn projected_entity(projection: &SceneProjection, id: ProjectedEntityId) -> &ProjectedEntity {
     projection
         .entities

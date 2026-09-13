@@ -31,7 +31,11 @@ use scene_editor::{
 };
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::{collections::VecDeque, sync::Arc, time::Duration};
+use std::{
+    collections::VecDeque,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use crate::command::ProjectSelection;
 use crate::editor_registry::{EditorKind, EditorRegistry};
@@ -104,6 +108,8 @@ struct SceneControllerState {
     error: Option<String>,
     generation: Arc<AtomicU64>,
     refresh_requested: bool,
+    refresh_retry_at: Option<Instant>,
+    refresh_retries: u8,
     pending: Option<SceneRequestKey>,
 }
 
@@ -153,6 +159,8 @@ impl CommandCompletionEffects {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ProjectControllerOutcome {
     pub status: String,
+    /// The asynchronous 3D import reached a terminal ProjectSession result.
+    pub scene_import_completed: bool,
     pub model_changed: bool,
     pub finish_rename: bool,
     pub project_list_changed: bool,
@@ -1009,15 +1017,45 @@ impl ProjectController {
         bytes: Vec<u8>,
         source_name: String,
     ) -> ProjectControllerOutcome {
-        self.scene_import_source(crate::gltf_source::GltfSource::self_contained(
-            bytes,
-            source_name,
-        ))
+        self.scene_import_source_into(
+            crate::gltf_source::GltfSource::self_contained(bytes, source_name),
+            None,
+        )
     }
 
-    pub(crate) fn scene_import_source(
+    pub(crate) fn scene_import_target(
+        &self,
+        target: &ProjectBrowserEntryRef,
+    ) -> Result<(ProjectId, ProjectEntryRef), ProjectControllerOutcome> {
+        if self.has_pending_operation() {
+            return Err(scene_controller_error(
+                ProjectSessionErrorCode::Busy,
+                "项目操作正在进行，请稍后导入",
+            ));
+        }
+        if !self.can_modify_project() {
+            return Err(scene_controller_error(
+                ProjectSessionErrorCode::ReadOnly,
+                "项目不可写",
+            ));
+        }
+        let project = self.current_project_id().ok_or_else(|| {
+            scene_controller_error(ProjectSessionErrorCode::NotFound, "请先打开项目")
+        })?;
+        let destination = self.resolve_destination(Some(target))?;
+        if !matches!(destination, ProjectEntryRef::Folder { .. }) {
+            return Err(scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "请选择项目文件夹",
+            ));
+        }
+        Ok((project, destination))
+    }
+
+    pub(crate) fn scene_import_source_into(
         &mut self,
         source: crate::gltf_source::GltfSource,
+        destination: Option<ProjectEntryRef>,
     ) -> ProjectControllerOutcome {
         let crate::gltf_source::GltfSource {
             bytes,
@@ -1052,12 +1090,32 @@ impl ProjectController {
             Err(error) => return scene_port_outcome(error),
         };
         let revision = cell_project::ProjectRevision::new(current.generation);
+        let destination = if let Some(destination) = destination {
+            let target = browser_entry(PROJECT_BROWSER_SOURCE_ID, entry_key(&destination));
+            match self.resolve_destination(Some(&target)) {
+                Ok(current)
+                    if current == destination
+                        && matches!(current, ProjectEntryRef::Folder { .. }) =>
+                {
+                    current
+                }
+                Ok(_) => {
+                    return scene_controller_error(
+                        ProjectSessionErrorCode::InvalidTarget,
+                        "目标目录已改变，未导入模型",
+                    );
+                }
+                Err(error) => return error,
+            }
+        } else {
+            ProjectEntryRef::Project { id: project }
+        };
         self.invalidate_scene_snapshot();
         let context = OperationContext::default();
         self.scene_import_cancel = Some(context.cancellation.clone());
         let dispatched = self.dispatch_task(
             move || async move {
-                let result = scene_editor::import_animated_gltf_source(
+                let result = scene_editor::import_gltf_source_auto_into(
                     session.as_ref(),
                     project,
                     revision,
@@ -1066,6 +1124,12 @@ impl ProjectController {
                     &mut dependencies,
                     &mut cell_id::SystemIdGenerator,
                     context,
+                    destination,
+                    if cfg!(target_arch = "wasm32") {
+                        scene_editor::GltfImportProfile::Standard
+                    } else {
+                        scene_editor::GltfImportProfile::Extended
+                    },
                 )
                 .await;
                 ProjectTaskEvent::SceneImportCompleted { project, result }
@@ -1228,6 +1292,8 @@ impl ProjectController {
     fn invalidate_scene_snapshot(&mut self) {
         self.invalidate_ui_snapshot();
         self.scene.generation.fetch_add(1, Ordering::AcqRel);
+        self.scene.refresh_retry_at = None;
+        self.scene.refresh_retries = 0;
         self.scene.refresh_requested =
             self.active_scene_asset().is_some() && self.session.is_some();
         self.scene.error = self.scene.refresh_requested.then(|| "正在更新场景…".into());
@@ -1362,6 +1428,14 @@ impl ProjectController {
         if !self.scene.refresh_requested || self.tasks.is_pending() {
             return None;
         }
+        if self
+            .scene
+            .refresh_retry_at
+            .is_some_and(|time| Instant::now() < time)
+        {
+            return None;
+        }
+        self.scene.refresh_retry_at = None;
         let Some(key) = self.scene_request_key() else {
             self.scene.refresh_requested = false;
             return None;
@@ -1422,7 +1496,14 @@ impl ProjectController {
                     key.project,
                     key.scene,
                     revision,
-                    SceneSnapshotLimits::default(),
+                    SceneSnapshotLimits {
+                        max_resource_bytes: if cfg!(target_arch = "wasm32") {
+                            512 * 1024 * 1024
+                        } else {
+                            768 * 1024 * 1024
+                        },
+                        ..SceneSnapshotLimits::default()
+                    },
                     OperationContext::default(),
                     previous.as_deref(),
                 )
@@ -2573,9 +2654,9 @@ impl ProjectController {
                     .as_ref()
                     .is_none_or(|session| session.manifest().project_id != project)
                 {
-                    return outcome("原项目导入已结束，当前项目保持不变");
+                    return completed_scene_import(outcome("原项目导入已结束，当前项目保持不变"));
                 }
-                match result {
+                completed_scene_import(match result {
                     Ok(imported) => {
                         self.scene.browser_selection = Some(imported.prefab);
                         self.scene.selected_prefab = Some(imported.prefab);
@@ -2600,7 +2681,9 @@ impl ProjectController {
                             )
                         ) || matches!(&error, scene_editor::GltfImportError::Session(e) if e.code() == ProjectSessionErrorCode::Cancelled)
                         {
-                            return outcome("模型导入已取消，项目保持此前状态");
+                            return completed_scene_import(outcome(
+                                "模型导入已取消，项目保持此前状态",
+                            ));
                         }
                         let code = match &error {
                             scene_editor::GltfImportError::Session(error) => {
@@ -2618,7 +2701,7 @@ impl ProjectController {
                         };
                         controller_error(code, error.to_string())
                     }
-                }
+                })
             }
             ProjectTaskEvent::SceneSnapshotLoaded { key, result } => {
                 if self.scene.pending == Some(key) {
@@ -2629,6 +2712,8 @@ impl ProjectController {
                 }
                 match result {
                     Ok(snapshot) => {
+                        self.scene.refresh_retries = 0;
+                        self.scene.refresh_retry_at = None;
                         if snapshot.project != key.project || snapshot.scene_asset != key.scene {
                             self.scene.error = Some("场景快照身份与请求不一致".into());
                             return scene_controller_error(
@@ -2666,6 +2751,20 @@ impl ProjectController {
                         outcome(self.scene_status())
                     }
                     Err(error) => {
+                        if error.code() == ProjectSessionErrorCode::Busy
+                            && self.scene.refresh_retries < 16
+                        {
+                            self.scene.refresh_retries += 1;
+                            self.scene.refresh_retry_at = Some(
+                                Instant::now()
+                                    + Duration::from_millis(
+                                        200 * u64::from(self.scene.refresh_retries.min(5)),
+                                    ),
+                            );
+                            self.scene.refresh_requested = true;
+                            self.scene.error = Some("资源读取被占用，正在重试场景快照…".into());
+                            return outcome("资源读取被占用，正在重试场景快照…");
+                        }
                         self.scene.error = Some(error.to_string());
                         scene_port_outcome(error)
                     }
@@ -2992,6 +3091,11 @@ fn outcome(status: impl Into<String>) -> ProjectControllerOutcome {
         status: status.into(),
         ..ProjectControllerOutcome::default()
     }
+}
+
+fn completed_scene_import(mut outcome: ProjectControllerOutcome) -> ProjectControllerOutcome {
+    outcome.scene_import_completed = true;
+    outcome
 }
 
 fn scene_controller_error(
@@ -4862,6 +4966,40 @@ mod tests {
     }
 
     #[test]
+    fn busy_scene_snapshot_read_retries_without_discarding_the_last_picture() {
+        let (_temporary, mut controller, first, _) = scene_fixture("SceneSnapshotBusyRetry");
+        open_scene_for_test(&mut controller, first);
+        let accepted = controller.scene.snapshot.clone().unwrap();
+        controller.invalidate_scene_snapshot();
+        let key = controller.scene_request_key().unwrap();
+        controller.scene.refresh_requested = false;
+        let busy = controller.apply_task_event(ProjectTaskEvent::SceneSnapshotLoaded {
+            key,
+            result: Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Busy,
+                "read resource blob",
+                "concurrent thumbnail read",
+            )),
+        });
+        assert!(busy.error_code.is_none());
+        assert!(controller.scene.refresh_requested);
+        assert!(controller.scene.refresh_retry_at.is_some());
+        assert!(Arc::ptr_eq(
+            controller.scene.snapshot.as_ref().unwrap(),
+            &accepted
+        ));
+        controller.scene.refresh_retry_at = Some(Instant::now() - Duration::from_millis(1));
+        let initial = controller.start_scene_refresh().unwrap();
+        let outcomes = drain_scene_tasks(&mut controller, initial);
+        assert!(
+            outcomes.iter().all(|outcome| outcome.error_code.is_none()),
+            "{outcomes:?}"
+        );
+        assert!(controller.scene_error().is_none());
+        assert_eq!(controller.scene_snapshot().unwrap().scene_asset, first);
+    }
+
+    #[test]
     fn snapshot_completed_at_an_older_project_revision_is_reloaded_before_editing() {
         let (_temporary, mut controller, first, _) = scene_fixture("SceneRevision");
         open_scene_for_test(&mut controller, first);
@@ -5108,6 +5246,104 @@ mod tests {
                 .is_some()
         );
         assert_eq!(scene_revision(&controller), revision);
+    }
+
+    #[test]
+    fn folder_3d_import_publishes_assets_in_captured_folder_and_rejects_stale_target() {
+        let (temporary, mut controller, _, _) = scene_fixture("Folder3dImport");
+        let folder_key = item_key(&controller, |item| {
+            item.kind == ProjectExplorerItemKind::Folder && item.label == "UI"
+        });
+        let folder = browser_entry(PROJECT_BROWSER_SOURCE_ID, folder_key);
+        let (project, destination) = controller.scene_import_target(&folder).unwrap();
+        assert_eq!(controller.current_project_id(), Some(project));
+        assert!(matches!(destination, ProjectEntryRef::Folder { .. }));
+
+        let initial = controller.scene_import_source_into(
+            crate::gltf_source::GltfSource::self_contained(scene_test_glb(), "triangle.glb".into()),
+            Some(destination.clone()),
+        );
+        let outcomes = drain_scene_tasks(&mut controller, initial);
+        assert!(
+            outcomes.iter().all(|result| result.error_code.is_none()),
+            "{outcomes:?}"
+        );
+        assert!(outcomes.iter().any(|result| result.scene_import_completed));
+        let prefab = controller.scene_selected_prefab().unwrap();
+        let snapshot = controller
+            .session
+            .as_ref()
+            .unwrap()
+            .current_explorer_snapshot()
+            .unwrap();
+        let imported_parent = snapshot
+            .entries
+            .iter()
+            .find(|entry| entry.key == ProjectEntryRef::Asset { id: prefab })
+            .unwrap()
+            .parent
+            .clone()
+            .unwrap();
+        assert!(matches!(imported_parent, ProjectEntryRef::Folder { .. }));
+        assert_eq!(
+            snapshot
+                .entries
+                .iter()
+                .find(|entry| entry.key == imported_parent)
+                .unwrap()
+                .parent,
+            Some(destination.clone())
+        );
+        assert!(snapshot.entries.iter().any(|entry| {
+            matches!(
+                entry.kind,
+                ProjectEntryKind::Asset {
+                    asset_kind: AssetKind::Model
+                }
+            ) && entry.parent == Some(imported_parent.clone())
+        }));
+
+        let initial = controller.save_project();
+        assert!(complete_task(&mut controller, initial).error_code.is_none());
+        assert!(controller.close_project().error_code.is_none());
+        let initial = controller.open_project(ProjectSelection::NativePath(
+            temporary
+                .path()
+                .join("Folder3dImport.cell")
+                .to_string_lossy()
+                .into_owned(),
+        ));
+        assert!(complete_task(&mut controller, initial).error_code.is_none());
+        let reopened = controller
+            .session
+            .as_ref()
+            .unwrap()
+            .current_explorer_snapshot()
+            .unwrap();
+        assert_eq!(
+            reopened
+                .entries
+                .iter()
+                .find(|entry| entry.key == ProjectEntryRef::Asset { id: prefab })
+                .unwrap()
+                .parent,
+            Some(imported_parent)
+        );
+
+        let revision = scene_revision(&controller);
+        let invalid = controller.scene_import_source_into(
+            crate::gltf_source::GltfSource::self_contained(scene_test_glb(), "triangle.glb".into()),
+            Some(ProjectEntryRef::Folder {
+                path: db::AssetPath::new("Missing").unwrap(),
+            }),
+        );
+        assert!(invalid.error_code.is_some());
+        assert_eq!(scene_revision(&controller), revision);
+        assert!(
+            controller
+                .scene_import_target(&browser_entry("library", folder.entry_key))
+                .is_err()
+        );
     }
 
     fn open_ui_for_test(controller: &mut ProjectController, asset: AssetId) {

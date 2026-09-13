@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::StagedBlob;
 
-pub const IMPORT_DESCRIPTOR_BYTES: usize = 1024 * 1024;
+pub const IMPORT_DESCRIPTOR_BYTES: usize = 2 * 1024 * 1024;
 pub const IMPORT_GRAPH_DESCRIPTOR_BYTES: usize = 16 * 1024 * 1024;
 pub const IMPORT_GRAPH_ASSETS: usize = 2048;
 pub const IMPORT_GRAPH_REFERENCES: usize = 16_384;

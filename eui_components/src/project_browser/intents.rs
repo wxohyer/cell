@@ -24,6 +24,7 @@ impl EntryGesture {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ContextCommand {
+    Import3d,
     Rename,
     Delete,
 }
@@ -91,7 +92,9 @@ impl ProjectBrowser {
                 } => Some(*id),
                 _ => None,
             };
-            let command = if selected == Some(self.context_rename) {
+            let command = if selected == Some(self.context_import_3d) {
+                Some(ContextCommand::Import3d)
+            } else if selected == Some(self.context_rename) {
                 Some(ContextCommand::Rename)
             } else if selected == Some(self.context_delete) {
                 Some(ContextCommand::Delete)

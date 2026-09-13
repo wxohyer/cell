@@ -21,6 +21,23 @@ pub const MAX_SELF_CONTAINED_GLB_BYTES: u64 = 64 * 1024 * 1024;
 /// Maximum combined root and external source bytes in the interactive import profile.
 pub const MAX_GLTF_INPUT_BYTES: u64 = 128 * 1024 * 1024;
 const WORKING_BYTES: u64 = 128 * 1024 * 1024;
+
+/// Host-selected cumulative budgets. Extended is for native projects importing multi-part
+/// models with many RGBA textures; it does not increase the per-file or live working-set limits.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GltfImportProfile {
+    Standard,
+    Extended,
+}
+
+impl GltfImportProfile {
+    const fn cumulative_bytes(self) -> u64 {
+        match self {
+            Self::Standard => WORKING_BYTES,
+            Self::Extended => 768 * 1024 * 1024,
+        }
+    }
+}
 const OPERATION: &str = "import glTF source";
 
 #[derive(Debug)]
@@ -123,6 +140,8 @@ pub async fn import_self_contained_glb<G: IdGenerator>(
         ids,
         context,
         false,
+        ProjectEntryRef::Project { id: project },
+        GltfImportProfile::Standard,
     )
     .await
 }
@@ -141,6 +160,34 @@ pub async fn import_gltf_source<G: IdGenerator, R: SourceResolver>(
     ids: &mut G,
     context: OperationContext,
 ) -> Result<ImportedScenePrefab, GltfImportError> {
+    import_gltf_source_into(
+        port,
+        project,
+        revision,
+        bytes,
+        source_name,
+        resolver,
+        ids,
+        context,
+        ProjectEntryRef::Project { id: project },
+    )
+    .await
+}
+
+/// Import into a specific project directory using the same staged Project Command as the
+/// project-root import. The session checks that the destination still exists at publication.
+#[allow(clippy::too_many_arguments)]
+pub async fn import_gltf_source_into<G: IdGenerator, R: SourceResolver>(
+    port: &dyn ProjectSessionPort,
+    project: ProjectId,
+    revision: ProjectRevision,
+    bytes: &[u8],
+    source_name: &str,
+    resolver: &mut R,
+    ids: &mut G,
+    context: OperationContext,
+    destination: ProjectEntryRef,
+) -> Result<ImportedScenePrefab, GltfImportError> {
     import_gltf_inner(
         port,
         project,
@@ -152,8 +199,93 @@ pub async fn import_gltf_source<G: IdGenerator, R: SourceResolver>(
         ids,
         context,
         false,
+        destination,
+        GltfImportProfile::Standard,
     )
     .await
+}
+
+/// Choose the node-animation profile when the selected source declares animation clips, then
+/// import into the requested project folder through one staged command. Malformed or over-budget
+/// JSON is left to the importer's normal validation path; profile probing never admits it.
+#[allow(clippy::too_many_arguments)]
+pub async fn import_gltf_source_auto_into<G: IdGenerator, R: SourceResolver>(
+    port: &dyn ProjectSessionPort,
+    project: ProjectId,
+    revision: ProjectRevision,
+    bytes: &[u8],
+    source_name: &str,
+    resolver: &mut R,
+    ids: &mut G,
+    context: OperationContext,
+    destination: ProjectEntryRef,
+    profile: GltfImportProfile,
+) -> Result<ImportedScenePrefab, GltfImportError> {
+    let animated = declares_node_animation(bytes);
+    import_gltf_inner(
+        port,
+        project,
+        revision,
+        bytes,
+        source_name,
+        resolver,
+        MAX_GLTF_INPUT_BYTES,
+        ids,
+        context,
+        animated,
+        destination,
+        profile,
+    )
+    .await
+}
+
+fn declares_node_animation(bytes: &[u8]) -> bool {
+    let json = if bytes.starts_with(b"glTF") {
+        if bytes.len() < 20 || bytes.get(16..20) != Some(b"JSON") {
+            return false;
+        }
+        let length = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+        let Some(end) = 20_usize.checked_add(length) else {
+            return false;
+        };
+        let Some(json) = bytes.get(20..end) else {
+            return false;
+        };
+        json
+    } else {
+        bytes
+    };
+    if json.len() > 16 * 1024 * 1024 {
+        return false;
+    }
+    serde_json::from_slice::<serde_json::Value>(json)
+        .ok()
+        .and_then(|root| {
+            root.get("animations")
+                .and_then(|value| value.as_array())
+                .map(|items| !items.is_empty())
+        })
+        .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::declares_node_animation;
+
+    #[test]
+    fn glb_with_clips_selects_animation_profile() {
+        let json = br#"{"asset":{"version":"2.0"},"animations":[{"channels":[]}]}"#;
+        let mut glb = Vec::new();
+        glb.extend_from_slice(b"glTF");
+        glb.extend_from_slice(&2_u32.to_le_bytes());
+        glb.extend_from_slice(&((20 + json.len()) as u32).to_le_bytes());
+        glb.extend_from_slice(&(json.len() as u32).to_le_bytes());
+        glb.extend_from_slice(b"JSON");
+        glb.extend_from_slice(json);
+        assert!(declares_node_animation(&glb));
+        assert!(!declares_node_animation(br#"{"asset":{"version":"2.0"}}"#));
+        assert!(!declares_node_animation(&glb[..glb.len() - 1]));
+    }
 }
 
 /// Import a bounded animated glTF/GLB package. Node TRS clips become Animation resources;
@@ -181,6 +313,8 @@ pub async fn import_animated_gltf_source<G: IdGenerator, R: SourceResolver>(
         ids,
         context,
         true,
+        ProjectEntryRef::Project { id: project },
+        GltfImportProfile::Standard,
     )
     .await
 }
@@ -197,6 +331,8 @@ async fn import_gltf_inner<G: IdGenerator, R: SourceResolver>(
     ids: &mut G,
     context: OperationContext,
     animated: bool,
+    destination: ProjectEntryRef,
+    profile: GltfImportProfile,
 ) -> Result<ImportedScenePrefab, GltfImportError> {
     check_context(&context, 0)?;
     check_project(port, project, revision)?;
@@ -211,9 +347,9 @@ async fn import_gltf_inner<G: IdGenerator, R: SourceResolver>(
     let mut options = ImportOptions::new(format!("{project}:{import_id}"), source_name);
     options.limits.max_root_bytes = MAX_SELF_CONTAINED_GLB_BYTES;
     options.limits.max_input_bytes = input_budget;
-    options.limits.max_decoded_bytes = WORKING_BYTES;
+    options.limits.max_decoded_bytes = profile.cumulative_bytes();
     options.limits.max_working_bytes = WORKING_BYTES;
-    options.limits.max_output_bytes = WORKING_BYTES;
+    options.limits.max_output_bytes = profile.cumulative_bytes();
     let job = if animated {
         StaticGltfImport::begin_animated(&prefixed, options, revision, context.clone()).await?
     } else {
@@ -221,13 +357,7 @@ async fn import_gltf_inner<G: IdGenerator, R: SourceResolver>(
     };
     // StaticGltfImport::prepare already cancels its run when conversion/preparation fails.
     let prepared = job
-        .prepare(
-            &prefixed,
-            bytes,
-            resolver,
-            ids,
-            ProjectEntryRef::Project { id: project },
-        )
+        .prepare(&prefixed, bytes, resolver, ids, destination)
         .await?;
     let prefab = match imported_prefab(&prepared) {
         Some(prefab) => prefab,

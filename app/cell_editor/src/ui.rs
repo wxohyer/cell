@@ -116,6 +116,7 @@ pub struct CellEditor {
     preview_error: Option<String>,
     pending_preview_status: Option<String>,
     scene_gltf_picker: crate::scene_file_picker::GltfPicker,
+    scene_import_feedback_pending: bool,
     image_picker: crate::image_file_picker::ImagePicker,
     gaussian_picker: crate::image_file_picker::ImagePicker,
     asset_thumbnail_host: crate::asset_thumbnail::AssetThumbnailHost,
@@ -286,6 +287,7 @@ impl CellEditor {
             preview_error: None,
             pending_preview_status: None,
             scene_gltf_picker: crate::scene_file_picker::GltfPicker::default(),
+            scene_import_feedback_pending: false,
             image_picker: crate::image_file_picker::ImagePicker::default(),
             gaussian_picker: crate::image_file_picker::ImagePicker::gaussian(),
             asset_thumbnail_host: crate::asset_thumbnail::AssetThumbnailHost::default(),
@@ -457,6 +459,18 @@ impl CellEditor {
                     self.request_project_browser_rename_focus();
                 }
             }
+            ProjectBrowserAction::Import3d { destination } => {
+                match self.project_controller.scene_import_target(&destination) {
+                    Ok((project, target)) => {
+                        if self.scene_gltf_picker.pick_into(project, Some(target)) {
+                            self.apply_project_outcome(crate::scene_ui::status(
+                                "选择 glTF / GLB 模型导入到该文件夹",
+                            ));
+                        }
+                    }
+                    Err(error) => self.apply_project_outcome(error),
+                }
+            }
             ProjectBrowserAction::MaximizeRequested { maximized } => {
                 if maximized
                     && self
@@ -534,6 +548,25 @@ impl CellEditor {
     }
 
     fn apply_project_outcome(&mut self, outcome: ProjectControllerOutcome) {
+        let import_feedback =
+            if self.scene_import_feedback_pending && outcome.scene_import_completed {
+                self.scene_import_feedback_pending = false;
+                let kind = if outcome.error_code.is_some() {
+                    eui::MessageKind::Error
+                } else if outcome.status.starts_with("导入 glTF") {
+                    eui::MessageKind::Success
+                } else {
+                    eui::MessageKind::Warning
+                };
+                let content = if kind == eui::MessageKind::Success {
+                    "3D 资源导入完成，已加入项目文件夹".into()
+                } else {
+                    outcome.status.clone()
+                };
+                Some((content, kind))
+            } else {
+                None
+            };
         if outcome.discard_submitted_edit {
             self.editor_documents.discard_submitted_edits();
             self.blueprint_views.reject_submitted_move();
@@ -591,6 +624,9 @@ impl CellEditor {
         // Completion may arrive during update with no UI actions in the frame.
         // Publish its bindings now instead of waiting for another user input.
         self.declarative.apply_bindings();
+        if let Some((content, kind)) = import_feedback {
+            self.show_scene_import_message(content, kind, true);
+        }
         if outcome.restore_browser_state {
             self.restore_scene_tool_state();
             self.persist_browser_state();
@@ -1238,6 +1274,36 @@ impl CellEditor {
         self.declarative.apply_bindings();
     }
 
+    fn show_scene_import_message(
+        &mut self,
+        content: impl Into<String>,
+        kind: eui::MessageKind,
+        persistent: bool,
+    ) {
+        let Some(id) = self.declarative.output().id("project-import-messages") else {
+            return;
+        };
+        let mut config = eui::MessageConfig::new(content, kind)
+            .with_key("scene-3d-import")
+            .closable(true);
+        config = if persistent {
+            config.persistent()
+        } else {
+            config.with_duration(8.0)
+        };
+        self.declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(id, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<crate::blueprint_messages::BlueprintMessages>()
+                    .expect("project import message host")
+                    .message
+                    .open(config);
+            });
+    }
+
     fn restore_scene_tool_state(&mut self) {
         self.scene_tools_project = self.project_controller.current_project_id();
         let state = self
@@ -1353,6 +1419,12 @@ impl CellEditor {
             "scene-place" => self.project_controller.scene_instantiate_selected_prefab(),
             "scene-delete" => self.project_controller.scene_delete_entity(),
             "scene-save" => self.project_controller.scene_save(),
+            "scene-next-clip" => self
+                .editor_documents
+                .next_scene_animation()
+                .map_or_else(crate::scene_ui::status, |name| {
+                    crate::scene_ui::status(format!("动画片段：{name} · 点击播放动画"))
+                }),
             "scene-play" => self
                 .editor_documents
                 .play_scene_animation()
@@ -2198,6 +2270,7 @@ impl EuiApplication for CellEditor {
 
     fn needs_continuous_redraw(&self) -> bool {
         self.blueprint_run.is_running()
+            || self.editor_documents.scene_animation_playing()
             || self.basic_edits.needs_frame()
             || self.author_views.pan_inertia_active()
             || self.blueprint_views.pan_inertia_active()
@@ -2407,12 +2480,27 @@ impl EuiApplication for CellEditor {
                 Ok(Some(file))
                     if self.project_controller.current_project_id() == Some(file.project) =>
                 {
-                    self.project_controller.scene_import_source(file.source)
+                    self.project_controller
+                        .scene_import_source_into(file.source, file.destination)
                 }
                 Ok(Some(_)) => crate::scene_ui::status("项目已改变，未导入此前选择的文件"),
                 Ok(None) => crate::scene_ui::status("已取消导入"),
                 Err(error) => crate::scene_ui::status(error),
             };
+            if outcome.status.starts_with("正在导入 glTF") {
+                self.scene_import_feedback_pending = true;
+                self.show_scene_import_message(
+                    "正在导入 3D 资源，完成后会显示结果…",
+                    eui::MessageKind::Loading,
+                    true,
+                );
+            } else if outcome.error_code.is_some() {
+                self.show_scene_import_message(
+                    outcome.status.clone(),
+                    eui::MessageKind::Error,
+                    true,
+                );
+            }
             self.apply_project_outcome(outcome);
         }
         if input.cancel_requested() || input.window_focused() == Some(false) {
@@ -2966,6 +3054,59 @@ mod scene_drop_tests;
 #[cfg(test)]
 mod tests {
     #[test]
+    fn model_import_completion_keeps_an_accessible_message_after_bindings() {
+        use super::*;
+        let mut app = CellEditor::new();
+        let id = app
+            .declarative
+            .output()
+            .id("project-import-messages")
+            .unwrap();
+        app.scene_import_feedback_pending = true;
+        app.apply_project_outcome(ProjectControllerOutcome {
+            status: "导入 glTF · Revision 3".into(),
+            scene_import_completed: true,
+            ..Default::default()
+        });
+        app.declarative
+            .runtime()
+            .scene()
+            .with_widget(id, |widget| {
+                let host = widget
+                    .as_any()
+                    .downcast_ref::<crate::blueprint_messages::BlueprintMessages>()
+                    .unwrap();
+                let item = host.message.items().back().unwrap();
+                assert_eq!(item.kind(), eui::MessageKind::Success);
+                assert_eq!(item.content(), "3D 资源导入完成，已加入项目文件夹");
+                assert_eq!(item.remaining(), None);
+            })
+            .unwrap();
+
+        app.scene_import_feedback_pending = true;
+        app.apply_project_outcome(ProjectControllerOutcome {
+            status: "模型描述无效".into(),
+            scene_import_completed: true,
+            error_code: Some(crate::project_controller::ProjectControllerErrorCode::Import),
+            ..Default::default()
+        });
+        app.declarative
+            .runtime()
+            .scene()
+            .with_widget(id, |widget| {
+                let host = widget
+                    .as_any()
+                    .downcast_ref::<crate::blueprint_messages::BlueprintMessages>()
+                    .unwrap();
+                let item = host.message.items().back().unwrap();
+                assert_eq!(item.kind(), eui::MessageKind::Error);
+                assert_eq!(item.content(), "模型描述无效");
+                assert_eq!(item.remaining(), None);
+            })
+            .unwrap();
+    }
+
+    #[test]
     fn any_retained_text_input_blocks_project_edit_shortcuts() {
         use eui::Widget;
         let mut app = CellEditor::new();
@@ -3082,7 +3223,7 @@ mod tests {
                     .downcast_ref::<ApplicationLayerHost>()
                     .expect("application-layers must reference ApplicationLayerHost");
                 assert_eq!(host.content().id(), app.ids.workbench);
-                assert_eq!(host.global_overlays().len(), 2);
+                assert_eq!(host.global_overlays().len(), 3);
                 assert_eq!(host.global_overlays()[0].id(), app.ids.project_modal);
             })
             .unwrap();
@@ -3577,7 +3718,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["文件", "编辑", "视图", "帮助"]
         );
-        assert_eq!(groups[0].items.len(), 7);
+        assert_eq!(groups[0].items.len(), 8);
         assert_eq!(groups[1].items.len(), 9);
         assert_eq!(groups[2].items.len(), 3);
         assert_eq!(groups[3].items.len(), 2);

@@ -3,6 +3,7 @@ use std::{cell::RefCell, rc::Rc};
 
 pub struct SelectedGltf {
     pub project: db::ProjectId,
+    pub destination: Option<cell_project::ProjectEntryRef>,
     pub source: crate::gltf_source::GltfSource,
 }
 
@@ -28,19 +29,27 @@ impl GltfPicker {
     }
 
     pub fn pick(&self, project: db::ProjectId) -> bool {
+        self.pick_into(project, None)
+    }
+
+    pub fn pick_into(
+        &self,
+        project: db::ProjectId,
+        destination: Option<cell_project::ProjectEntryRef>,
+    ) -> bool {
         if self.is_pending() {
             return false;
         }
         self.0.borrow_mut().pending = true;
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.0.borrow_mut().result = Some(pick_native(project));
+            self.0.borrow_mut().result = Some(pick_native(project, destination));
         }
         #[cfg(target_arch = "wasm32")]
         {
             let state = self.0.clone();
             wasm_bindgen_futures::spawn_local(async move {
-                let result = pick_web(project).await;
+                let result = pick_web(project, destination).await;
                 state.borrow_mut().result = Some(result);
             });
         }
@@ -49,7 +58,10 @@ impl GltfPicker {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn pick_native(project: db::ProjectId) -> Result<Option<SelectedGltf>, String> {
+fn pick_native(
+    project: db::ProjectId,
+    destination: Option<cell_project::ProjectEntryRef>,
+) -> Result<Option<SelectedGltf>, String> {
     let Some(path) = rfd::FileDialog::new()
         .set_title("导入 glTF / GLB 模型")
         .add_filter("glTF 2.0", &["glb", "gltf"])
@@ -59,12 +71,16 @@ fn pick_native(project: db::ProjectId) -> Result<Option<SelectedGltf>, String> {
     };
     Ok(Some(SelectedGltf {
         project,
+        destination,
         source: crate::gltf_source::GltfSource::read_native(&path)?,
     }))
 }
 
 #[cfg(target_arch = "wasm32")]
-async fn pick_web(project: db::ProjectId) -> Result<Option<SelectedGltf>, String> {
+async fn pick_web(
+    project: db::ProjectId,
+    destination: Option<cell_project::ProjectEntryRef>,
+) -> Result<Option<SelectedGltf>, String> {
     let Some(file) = rfd::AsyncFileDialog::new()
         .set_title("导入静态 GLB 模型")
         .add_filter("glTF Binary", &["glb"])
@@ -90,6 +106,7 @@ async fn pick_web(project: db::ProjectId) -> Result<Option<SelectedGltf>, String
     }
     Ok(Some(SelectedGltf {
         project,
+        destination,
         source: crate::gltf_source::GltfSource::self_contained(array.to_vec(), file.file_name()),
     }))
 }

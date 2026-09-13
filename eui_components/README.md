@@ -176,6 +176,8 @@ Asset View 当前会输出选择、激活和上下文请求；Browser 已实现�
 F2/菜单聚焦、取消与成功收起、两阶段删除确认和实际右键菜单，也提供复制、程序化
 `begin_drag/drop_on` 和导入 Action 辅助方法。Tiles、List 与隐藏 Asset View 后的资源 Tree 已接入
 真实指针拖放；Browser 与旧 Explorer 共用 6 logical px 阈值、捕获接管、取消和完成意图队列。
+可写项目的文件夹右键菜单还输出携带原文件夹身份的“导入 3D 资源”意图；资源叶子和只读来源不显示该项。
+选择文件及执行 Project Command 由应用负责，Browser 不读取来源文件，也不写工程。
 拖动未选中条目时使用实际按下的条目，已有多选完整保留，后续选择变化不会替换拖动 payload。
 预览进入全局 `DragPreview` 层，内部文件夹目标优先，释放后不会触发原条目的双击打开。
 

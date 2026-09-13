@@ -51,6 +51,11 @@ impl ScenePreview {
         self.hovered
     }
 
+    #[cfg(test)]
+    pub(crate) fn animation_time_for_test(&self) -> Option<f64> {
+        self.playback.as_ref().map(|playback| playback.time)
+    }
+
     pub fn pick(
         &mut self,
         snapshot: &SceneResourceSnapshot,

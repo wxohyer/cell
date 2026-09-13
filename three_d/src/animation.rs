@@ -40,6 +40,56 @@ pub struct AnimationChannel {
 }
 
 impl AnimationChannel {
+    /// glTF LINEAR rotations follow the shortest quaternion arc, unlike vector channels.
+    /// STEP and CUBICSPLINE retain their authored interpolation; spline tangents must not be
+    /// sign-flipped independently of their keys. Every resulting rotation is normalized.
+    fn sample_rotation(&self, time: f64) -> Result<[f64; 4], AnimationError> {
+        self.validate()?;
+        if self.components != 4 {
+            return Err(AnimationError::InvalidChannel);
+        }
+        let normalize = |mut value: [f64; 4]| {
+            let length = value.iter().map(|v| v * v).sum::<f64>().sqrt();
+            if !length.is_finite() || length < 1e-12 {
+                return Err(AnimationError::InvalidRotation);
+            }
+            for component in &mut value {
+                *component /= length;
+            }
+            Ok(value)
+        };
+        if self.interpolation != Interpolation::Linear
+            || time <= self.times[0]
+            || time >= *self.times.last().unwrap()
+        {
+            let value = self.sample(time)?;
+            return normalize(std::array::from_fn(|i| value[i]));
+        }
+        let right = self.times.partition_point(|key| *key <= time);
+        let left = right - 1;
+        let a = normalize(std::array::from_fn(|i| self.values[left * 4 + i]))?;
+        let mut b = normalize(std::array::from_fn(|i| self.values[right * 4 + i]))?;
+        let mut dot: f64 = a.iter().zip(b).map(|(a, b)| a * b).sum();
+        // q and -q encode the same orientation. Align hemispheres before interpolation so
+        // an exporter sign change cannot produce a backward revolution or a zero quaternion.
+        if dot < 0. {
+            b = b.map(|value| -value);
+            dot = -dot;
+        }
+        let u = (time - self.times[left]) / (self.times[right] - self.times[left]);
+        let (wa, wb) = if dot > 0.9995 {
+            (1. - u, u)
+        } else {
+            let angle = dot.clamp(0., 1.).acos();
+            let denominator = angle.sin();
+            (
+                ((1. - u) * angle).sin() / denominator,
+                (u * angle).sin() / denominator,
+            )
+        };
+        normalize(std::array::from_fn(|i| a[i] * wa + b[i] * wb))
+    }
+
     pub fn validate(&self) -> Result<(), AnimationError> {
         let components = usize::from(self.components);
         if !(1..=4).contains(&components)
@@ -216,15 +266,7 @@ impl AnimationClip {
                     transform.translation.copy_from_slice(&value[..3]);
                 }
                 if let Some(channel) = &track.rotation {
-                    let value = channel.sample(time)?;
-                    transform.rotation.copy_from_slice(&value[..4]);
-                    let length = transform.rotation.iter().map(|v| v * v).sum::<f64>().sqrt();
-                    if !length.is_finite() || length < 1e-12 {
-                        return Err(AnimationError::InvalidRotation);
-                    }
-                    for value in &mut transform.rotation {
-                        *value /= length;
-                    }
+                    transform.rotation = channel.sample_rotation(time)?;
                 }
                 if let Some(channel) = &track.scale {
                     let value = channel.sample(time)?;
@@ -355,6 +397,115 @@ mod tests {
                 scale: None,
             }],
         }
+    }
+
+    fn rotation_clip(values: [[f64; 4]; 2], interpolation: Interpolation) -> AnimationClip {
+        AnimationClip {
+            name: "rotation".into(),
+            duration: 1.,
+            tracks: vec![NodeAnimationTrack {
+                node: node(),
+                translation: None,
+                rotation: Some(AnimationChannel {
+                    interpolation,
+                    components: 4,
+                    times: vec![0., 1.],
+                    values: values.into_iter().flatten().collect(),
+                    in_tangents: (interpolation == Interpolation::CubicSpline).then(|| vec![0.; 8]),
+                    out_tangents: (interpolation == Interpolation::CubicSpline)
+                        .then(|| vec![0.; 8]),
+                }),
+                scale: None,
+            }],
+        }
+    }
+
+    fn rotation_at(clip: &AnimationClip, time: f64) -> [f64; 4] {
+        clip.sample(time, rest).unwrap()[0].transform.rotation
+    }
+
+    fn assert_rotation_close(actual: [f64; 4], expected: [f64; 4]) {
+        let dot: f64 = actual.iter().zip(expected).map(|(a, b)| a * b).sum();
+        assert!((dot.abs() - 1.).abs() < 1e-12, "{actual:?} != {expected:?}");
+        let length_squared: f64 = actual.iter().map(|value| value * value).sum();
+        assert!((length_squared - 1.).abs() < 1e-12);
+    }
+
+    #[test]
+    fn linear_rotation_uses_spherical_speed_and_equivalent_hemispheres() {
+        let angle = std::f64::consts::PI / 3.;
+        let end = [0., 0., angle.sin(), angle.cos()]; // 120 degrees around Z
+        for sign in [1., -1.] {
+            let clip = rotation_clip(
+                [[0., 0., 0., 1.], end.map(|v| v * sign)],
+                Interpolation::Linear,
+            );
+            for time in [0., 0.25, 0.5, 0.75, 1.] {
+                assert_rotation_close(
+                    rotation_at(&clip, time),
+                    [0., 0., (angle * time).sin(), (angle * time).cos()],
+                );
+            }
+        }
+        let equivalent =
+            rotation_clip([[0., 0., 0., 1.], [0., 0., 0., -1.]], Interpolation::Linear);
+        for time in [0., 0.499999, 0.5, 0.500001, 1.] {
+            assert_rotation_close(rotation_at(&equivalent, time), [0., 0., 0., 1.]);
+        }
+    }
+
+    #[test]
+    fn engine_intake_compression_sign_change_remains_continuous_without_rewriting_keys() {
+        // The actual Cycle_720 / MECH_Crankshaft boundary from the user's GLB. At the
+        // midpoint naive component lerp nearly cancels and rotates back to zero degrees.
+        let mut clip = rotation_clip(
+            [
+                [0., 0., -0.9996573328971864, 0.026176992803812027],
+                [-0., -0., 1., 4.3711388286737935e-8],
+            ],
+            Interpolation::Linear,
+        );
+        clip.duration = 8.;
+        clip.tracks[0].rotation.as_mut().unwrap().times = vec![1.9666666984558103, 2.];
+        let before = serde_json::to_vec(&clip).unwrap();
+        let mut previous = None::<[f64; 2]>;
+        for step in 0..=60 {
+            let time = 1.9666666984558103 + (2. - 1.9666666984558103) * f64::from(step) / 60.;
+            let q = rotation_at(&clip, time);
+            let x_axis = [1. - 2. * q[2] * q[2], 2. * q[2] * q[3]];
+            assert!(
+                x_axis[0] < -0.998,
+                "spurious half-revolution at {time}: {q:?}"
+            );
+            if let Some(previous) = previous {
+                let cross = previous[0] * x_axis[1] - previous[1] * x_axis[0];
+                let dot = previous[0] * x_axis[0] + previous[1] * x_axis[1];
+                let delta = cross.atan2(dot);
+                assert!(
+                    (-0.00088..-0.00086).contains(&delta),
+                    "nonuniform/backward rotation at {time}: {delta}"
+                );
+            }
+            previous = Some(x_axis);
+        }
+        assert_eq!(serde_json::to_vec(&clip).unwrap(), before);
+    }
+
+    #[test]
+    fn step_and_cubic_rotation_preserve_authored_interpolation() {
+        let s = std::f64::consts::FRAC_1_SQRT_2;
+        let values = [[0., 0., 0., 1.], [-s, 0., 0., -s]];
+        let step = rotation_clip(values, Interpolation::Step);
+        assert_rotation_close(rotation_at(&step, 0.999), values[0]);
+        assert_rotation_close(rotation_at(&step, 1.), values[1]);
+        // Cubic control points retain their signed coordinates; shortest-path correction
+        // applies only to LINEAR, not to the Hermite curve authored by an exporter.
+        let cubic = rotation_clip(values, Interpolation::CubicSpline);
+        let half_angle = -3. * std::f64::consts::PI / 8.;
+        assert_rotation_close(
+            rotation_at(&cubic, 0.5),
+            [half_angle.sin(), 0., 0., half_angle.cos()],
+        );
     }
 
     #[test]

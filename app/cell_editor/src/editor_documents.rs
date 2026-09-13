@@ -20,6 +20,10 @@ use eui_components::{
 use math::Vec2;
 use std::{collections::BTreeMap, sync::Arc};
 
+#[cfg(test)]
+#[path = "editor_document_clock_tests.rs"]
+mod clock_tests;
+
 struct Record {
     asset: AssetId,
     root: WidgetId,
@@ -1426,6 +1430,25 @@ impl EditorDocuments {
                 _ => false,
             })
     }
+    /// Advance the active Scene once per input frame, independently of GPU redraw count.
+    pub fn tick_scene_animation(&mut self, delta_seconds: f32) -> Result<(), String> {
+        let Some(record) = self
+            .active
+            .as_ref()
+            .and_then(|key| self.records.get_mut(key))
+        else {
+            return Ok(());
+        };
+        if let Surface::Scene {
+            preview,
+            snapshot: Some(snapshot),
+            ..
+        } = &mut record.surface
+        {
+            preview.update_animation(snapshot, f64::from(delta_seconds.clamp(0., 0.25)))?;
+        }
+        Ok(())
+    }
     pub fn next_scene_animation(&mut self) -> Result<String, String> {
         let Some(record) = self
             .active
@@ -1606,11 +1629,6 @@ impl EditorDocuments {
                         .with_widget(ids.viewport, |w| w.bounds())
                         .unwrap_or(math::Rect::from_min_max(Vec2::ZERO, Vec2::ZERO));
                     if bounds.width() > 0. && bounds.height() > 0. {
-                        if let Some(snapshot) = snapshot.as_ref() {
-                            preview
-                                .update_animation(snapshot, 1. / 60.)
-                                .map_err(|error| error.to_string())?;
-                        }
                         preview.encode(frame, *image, bounds, snapshot.as_ref())?;
                         encoded = true;
                     }

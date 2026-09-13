@@ -237,6 +237,73 @@ fn node_animation_overlay_rebuilds_model_worlds_without_mutating_author_projecti
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
+fn scene_and_model_preview_agree_through_engine_rotation_sign_boundary() {
+    use cell_3d::animation::{AnimationChannel, AnimationClip, Interpolation, NodeAnimationTrack};
+    let fixture = ModelFixture::new(triangle());
+    let projection = fixture.project();
+    let model = &fixture.resources.models[&fixture.model.asset];
+    let clip = AnimationClip {
+        name: "intake-compression".into(),
+        duration: 8.,
+        tracks: vec![NodeAnimationTrack {
+            node: local("node:root"),
+            translation: None,
+            rotation: Some(AnimationChannel {
+                interpolation: Interpolation::Linear,
+                components: 4,
+                times: vec![1.9666666984558103, 2.],
+                values: vec![
+                    0.,
+                    0.,
+                    -0.9996573328971864,
+                    0.026176992803812027,
+                    -0.,
+                    -0.,
+                    1.,
+                    4.3711388286737935e-8,
+                ],
+                in_tangents: None,
+                out_tangents: None,
+            }),
+            scale: None,
+        }],
+    };
+    let author_before = serde_json::to_vec(&fixture.scene).unwrap();
+    let model_before = model.document.clone();
+    let clip_before = serde_json::to_vec(&clip).unwrap();
+    for time in [1.95, 1.9666666984558103, 1.98, 119. / 60., 1.99, 2., 2.01] {
+        // Scene editor overlays a sampled pose onto a rest Scene projection.
+        let scene_pose = apply_node_animation(&projection, model, &clip, time).unwrap();
+        // Model preview samples transient Model locals before canonical Model projection.
+        let mut posed = model.as_ref().clone();
+        for sample in clip.sample(time, |_| SceneTransform::default()).unwrap() {
+            posed.document.nodes[0].transform = Transform {
+                translation: sample.transform.translation,
+                rotation: sample.transform.rotation,
+                scale: sample.transform.scale,
+            };
+        }
+        let model_pose =
+            project_static_model(&posed, ProjectionLimits::default(), &|| false).unwrap();
+        let point = scene_pose.draws[0].world.transform_point([1., 0., 0.]);
+        near(
+            point,
+            model_pose.draws[0].world.transform_point([1., 0., 0.]),
+        );
+        assert!(
+            point[0] < -0.998,
+            "unexpected half-revolution at {time}: {point:?}"
+        );
+        assert_eq!(scene_pose.draws[0].geometry, projection.draws[0].geometry);
+    }
+    assert_eq!(serde_json::to_vec(&fixture.scene).unwrap(), author_before);
+    assert_eq!(model.document, model_before);
+    assert_eq!(serde_json::to_vec(&clip).unwrap(), clip_before);
+    assert_eq!(fixture.project(), projection);
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
 fn zero_scale_rest_node_can_be_revealed_by_scene_animation() {
     let mut model = triangle();
     model.nodes[0].transform.scale = [0.; 3];

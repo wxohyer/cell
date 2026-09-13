@@ -2349,6 +2349,9 @@ impl EuiApplication for CellEditor {
             .flush_material_feedback(&mut self.declarative);
         self.thumbnail_activity.observe(input);
         let delta_seconds = input.delta_seconds();
+        if let Err(error) = self.editor_documents.tick_scene_animation(delta_seconds) {
+            self.set_scene_preview_error(Some(error));
+        }
         self.editor_documents
             .tick_model_animations(&mut self.declarative, delta_seconds);
         self.author_views.tick_pan_inertia(delta_seconds);

@@ -16,6 +16,7 @@
 | S8 综合交付 | 核心代码与验收生成器已收敛，进入证据汇总 | macOS Metal 包级测试、加权 GPU 蒙皮回读、wasm32 编译、S5/S6/S7 生成器和静态 GPU 回读已通过；浏览器 WebGPU 执行与原生交互仍受外部运行条件限制 | 需补齐可运行环境后的画面、录屏和综合验收报告 |
 | S9 用户模型材质库 | 已接入用户提供的 1k glTF 测试模型 | `generate_model_library` 通过四个 glTF 的外部 BIN/JPEG 导入、材质/贴图资源发布、场景投影和保存；bounds 校验兼容 f32 顶点与 f64 JSON 往返误差 | Blender `.blend` 仅保留来源证据；原生/WebGPU 画面待验 |
 | S10 发动机四冲程 MVP | 已接入 `CELL_Engine_Animated.glb` 的最小教学工程 | `generate_engine_mvp` 通过动画 glTF 导入、`Cycle_720`/`Intake`/`Compression`/`Power`/`Exhaust` 五个片段、Animator 绑定和关闭重开；教学范围冻结为单模型 + 阶段播放 | Blender 特效、CFD、材质动画和实际画面待验 |
+| S11 用户发动机课件 | 已生成 `Petrol_Engine.cell`，原生播放已观察 | 真实 `Petrol_Engine_Reference_V3_PBR_Clips.glb` 经扩展预算导入；`Main.scene` 绑定五段动画，默认 `Cycle_720`；命令路径验证姿态变化与关闭重开，原生界面观察到播放、暂停和四冲程片段切换；见[交付检查](petrol-engine-courseware-delivery.md) | 独立 Metal 像素回读和浏览器 WebGPU 播放待验 |
 
 ## S1 当前变更
 

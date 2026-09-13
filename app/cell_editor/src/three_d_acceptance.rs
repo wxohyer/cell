@@ -18,6 +18,199 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+/// Prepare the user's four-stroke GLB as a saved, replayable Cell lesson project.
+/// The source is copied only after the project and playback checks succeed.
+pub async fn generate_petrol_engine_courseware(output: &Path, glb_path: &Path) -> Result<PathBuf> {
+    let project_path = output.join("projects/Petrol_Engine.cell");
+    if project_path.exists() {
+        return Err("Petrol_Engine 工程已存在；请选择新输出目录，保留原工程".into());
+    }
+    if !glb_path.is_file() {
+        return Err(format!("找不到课件来源：{}", glb_path.display()).into());
+    }
+    std::fs::create_dir_all(project_path.parent().unwrap())?;
+    let provider =
+        cell_project::DesktopProjectStoreProvider::with_user_state_root(output.join("user-state"));
+    let session = ProjectLifecycleCommands::trusted_local(&provider)
+        .execute(ProjectLifecycleRequest::create(ProjectCreateRequest {
+            name: "Petrol_Engine".into(),
+            locator: Some(ProjectLocator::DesktopPath(project_path.clone())),
+        }))
+        .await
+        .into_session()?;
+    let port = session.as_ref();
+    register_adapters(port)?;
+    let scene = create_scene(port, "Main.scene").await?;
+    let mut source = GltfSource::read_native(glb_path)?;
+    let source_hash = db::BlobId::for_bytes(&source.bytes);
+    let imported = scene_editor::import_gltf_source_auto_into(
+        port,
+        port.manifest().project_id,
+        revision(port)?,
+        &source.bytes,
+        &source.name,
+        &mut source.dependencies,
+        &mut SystemIdGenerator,
+        OperationContext::default(),
+        ProjectEntryRef::Folder {
+            path: AssetPath::new("Assets/Models")?,
+        },
+        scene_editor::GltfImportProfile::Extended,
+    )
+    .await?;
+    let entity = edit(
+        port,
+        scene,
+        SceneEditRequest::InstantiatePrefab {
+            parent: None,
+            prefab: imported.prefab,
+            name: "内燃机｜四冲程｜720°".into(),
+        },
+    )
+    .await?
+    .and_then(|result| scene_editor::created_scene_entity(&result, scene))
+    .ok_or("发动机 Prefab 未放入 Main.scene")?;
+    let mut clips: Vec<_> = port
+        .current_catalog()?
+        .assets
+        .values()
+        .filter(|asset| asset.kind == AssetKind::Animation)
+        .map(|asset| (asset.display_name.clone(), asset.id))
+        .collect();
+    clips.sort_by(|a, b| a.0.cmp(&b.0));
+    if clips.len() != 5 {
+        return Err(format!("四冲程片段应为 5 段，实际为 {} 段", clips.len()).into());
+    }
+    edit(
+        port,
+        scene,
+        SceneEditRequest::AddAnimator {
+            entity,
+            clips: clips.iter().map(|(_, id)| *id).collect(),
+        },
+    )
+    .await?;
+    edit(
+        port,
+        scene,
+        SceneEditRequest::Save {
+            message: "Petrol_Engine four-stroke courseware".into(),
+        },
+    )
+    .await?;
+    let limits = SceneSnapshotLimits {
+        max_resource_bytes: 768 * 1024 * 1024,
+        ..SceneSnapshotLimits::default()
+    };
+    let snapshot = SceneResourceSnapshot::load(
+        port,
+        port.manifest().project_id,
+        scene,
+        revision(port)?,
+        limits,
+        OperationContext::default(),
+        None,
+    )
+    .await?;
+    let mut names: Vec<_> = snapshot
+        .animations
+        .values()
+        .map(|animation| animation.clip.name.clone())
+        .collect();
+    names.sort();
+    if names != ["Compression", "Cycle_720", "Exhaust", "Intake", "Power"]
+        || snapshot.resources.models.len() != 1
+        || snapshot.projection.draws.is_empty()
+        || !snapshot.scene.entities.contains_key(&entity)
+    {
+        return Err("课件 Scene 缺少发动机实体、Model 或五段动画".into());
+    }
+    let cycle = snapshot
+        .animations
+        .values()
+        .find(|animation| animation.clip.name == "Cycle_720")
+        .ok_or("缺少 Cycle_720")?;
+    let model = snapshot
+        .resources
+        .models
+        .values()
+        .next()
+        .ok_or("缺少发动机 Model")?;
+    let pose = cell_3d::projection::apply_node_animation(
+        &snapshot.projection,
+        model,
+        &cycle.clip,
+        cycle.clip.duration * 0.25,
+    )?;
+    if !pose
+        .draws
+        .iter()
+        .zip(&snapshot.projection.draws)
+        .any(|(posed, rest)| posed.world != rest.world)
+    {
+        return Err("Cycle_720 未产生可见的节点姿态变化".into());
+    }
+    let project_id = port.manifest().project_id;
+    let saved_revision = revision(port)?;
+    drop(snapshot);
+    drop(session);
+    drop(provider);
+    let reopened_provider =
+        cell_project::DesktopProjectStoreProvider::with_user_state_root(output.join("user-state"));
+    let reopened = reopened_provider
+        .open_project(
+            ProjectLocator::DesktopPath(project_path.clone()),
+            cell_project::ProjectAccessMode::Writable,
+        )
+        .await?;
+    register_adapters(reopened.as_ref())?;
+    let restored = SceneResourceSnapshot::load(
+        reopened.as_ref(),
+        project_id,
+        scene,
+        saved_revision,
+        limits,
+        OperationContext::default(),
+        None,
+    )
+    .await?;
+    if restored.animations.len() != 5 || restored.projection.draws.is_empty() {
+        return Err("课件工程关闭重开后资源不完整".into());
+    }
+    drop(restored);
+    drop(reopened);
+    drop(reopened_provider);
+    let retained = output.join("sources/Petrol_Engine_Reference_V3_PBR_Clips.glb");
+    std::fs::create_dir_all(retained.parent().unwrap())?;
+    std::fs::copy(glb_path, &retained)?;
+    let evidence = output.join("evidence/petrol-engine");
+    std::fs::create_dir_all(&evidence)?;
+    std::fs::write(
+        evidence.join("project-checks.json"),
+        serde_json::to_vec_pretty(&json!({
+            "project": "projects/Petrol_Engine.cell",
+            "scene": "Main.scene",
+            "source": "sources/Petrol_Engine_Reference_V3_PBR_Clips.glb",
+            "input_source": glb_path,
+            "source_hash": source_hash.to_string(),
+            "animations": names,
+            "checks": {
+                "source_import": "passed",
+                "prefab_placement": "passed",
+                "animator_binding": "passed",
+                "cycle_pose_change": "passed",
+                "save_reopen": "passed"
+            },
+            "native_playback_visual": "pending"
+        }))?,
+    )?;
+    std::fs::write(
+        evidence.join("README.md"),
+        "# Petrol_Engine · 四冲程课件\n\n打开 `projects/Petrol_Engine.cell` 的 `Main.scene`。场景中只有一台已绑定 Animator 的内燃机。工具栏先选 `Cycle_720`，点击“播放动画”查看完整 720° 周期；“片段”按钮依次切换进气、压缩、做功和排气，切换后再次点击播放。\n\n来源 GLB 保留在 `sources/`；`project-checks.json` 区分命令、姿态、重开与待做的原生画面验收。\n",
+    )?;
+    Ok(project_path)
+}
+
 pub async fn generate_s1(output: &Path) -> Result<PathBuf> {
     let project_path = output.join("projects/01-gltf-import.cell");
     if project_path.exists() {

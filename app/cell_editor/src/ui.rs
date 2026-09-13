@@ -1412,6 +1412,12 @@ impl CellEditor {
             "scene-place" => self.project_controller.scene_instantiate_selected_prefab(),
             "scene-delete" => self.project_controller.scene_delete_entity(),
             "scene-save" => self.project_controller.scene_save(),
+            "scene-next-clip" => self
+                .editor_documents
+                .next_scene_animation()
+                .map_or_else(crate::scene_ui::status, |name| {
+                    crate::scene_ui::status(format!("动画片段：{name} · 点击播放动画"))
+                }),
             "scene-play" => self
                 .editor_documents
                 .play_scene_animation()
@@ -2245,6 +2251,7 @@ impl EuiApplication for CellEditor {
 
     fn needs_continuous_redraw(&self) -> bool {
         self.blueprint_run.is_running()
+            || self.editor_documents.scene_animation_playing()
             || self.basic_edits.needs_frame()
             || self.author_views.pan_inertia_active()
             || self.blueprint_views.pan_inertia_active()

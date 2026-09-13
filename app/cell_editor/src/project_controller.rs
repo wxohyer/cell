@@ -31,7 +31,11 @@ use scene_editor::{
 };
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::{collections::VecDeque, sync::Arc, time::Duration};
+use std::{
+    collections::VecDeque,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use crate::command::ProjectSelection;
 use crate::editor_registry::{EditorKind, EditorRegistry};
@@ -100,6 +104,8 @@ struct SceneControllerState {
     error: Option<String>,
     generation: Arc<AtomicU64>,
     refresh_requested: bool,
+    refresh_retry_at: Option<Instant>,
+    refresh_retries: u8,
     pending: Option<SceneRequestKey>,
 }
 
@@ -1277,6 +1283,8 @@ impl ProjectController {
     fn invalidate_scene_snapshot(&mut self) {
         self.invalidate_ui_snapshot();
         self.scene.generation.fetch_add(1, Ordering::AcqRel);
+        self.scene.refresh_retry_at = None;
+        self.scene.refresh_retries = 0;
         self.scene.refresh_requested =
             self.active_scene_asset().is_some() && self.session.is_some();
         self.scene.error = self.scene.refresh_requested.then(|| "正在更新场景…".into());
@@ -1406,6 +1414,14 @@ impl ProjectController {
         if !self.scene.refresh_requested || self.tasks.is_pending() {
             return None;
         }
+        if self
+            .scene
+            .refresh_retry_at
+            .is_some_and(|time| Instant::now() < time)
+        {
+            return None;
+        }
+        self.scene.refresh_retry_at = None;
         let Some(key) = self.scene_request_key() else {
             self.scene.refresh_requested = false;
             return None;
@@ -1466,7 +1482,14 @@ impl ProjectController {
                     key.project,
                     key.scene,
                     revision,
-                    SceneSnapshotLimits::default(),
+                    SceneSnapshotLimits {
+                        max_resource_bytes: if cfg!(target_arch = "wasm32") {
+                            512 * 1024 * 1024
+                        } else {
+                            768 * 1024 * 1024
+                        },
+                        ..SceneSnapshotLimits::default()
+                    },
                     OperationContext::default(),
                     previous.as_deref(),
                 )
@@ -2662,6 +2685,8 @@ impl ProjectController {
                 }
                 match result {
                     Ok(snapshot) => {
+                        self.scene.refresh_retries = 0;
+                        self.scene.refresh_retry_at = None;
                         if snapshot.project != key.project || snapshot.scene_asset != key.scene {
                             self.scene.error = Some("场景快照身份与请求不一致".into());
                             return scene_controller_error(
@@ -2699,6 +2724,20 @@ impl ProjectController {
                         outcome(self.scene_status())
                     }
                     Err(error) => {
+                        if error.code() == ProjectSessionErrorCode::Busy
+                            && self.scene.refresh_retries < 16
+                        {
+                            self.scene.refresh_retries += 1;
+                            self.scene.refresh_retry_at = Some(
+                                Instant::now()
+                                    + Duration::from_millis(
+                                        200 * u64::from(self.scene.refresh_retries.min(5)),
+                                    ),
+                            );
+                            self.scene.refresh_requested = true;
+                            self.scene.error = Some("资源读取被占用，正在重试场景快照…".into());
+                            return outcome("资源读取被占用，正在重试场景快照…");
+                        }
                         self.scene.error = Some(error.to_string());
                         scene_port_outcome(error)
                     }
@@ -4890,6 +4929,40 @@ mod tests {
         assert_eq!(scene_revision(&controller), before);
         let initial = controller.scene_refresh();
         drain_scene_tasks(&mut controller, initial);
+        assert!(controller.scene_error().is_none());
+        assert_eq!(controller.scene_snapshot().unwrap().scene_asset, first);
+    }
+
+    #[test]
+    fn busy_scene_snapshot_read_retries_without_discarding_the_last_picture() {
+        let (_temporary, mut controller, first, _) = scene_fixture("SceneSnapshotBusyRetry");
+        open_scene_for_test(&mut controller, first);
+        let accepted = controller.scene.snapshot.clone().unwrap();
+        controller.invalidate_scene_snapshot();
+        let key = controller.scene_request_key().unwrap();
+        controller.scene.refresh_requested = false;
+        let busy = controller.apply_task_event(ProjectTaskEvent::SceneSnapshotLoaded {
+            key,
+            result: Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Busy,
+                "read resource blob",
+                "concurrent thumbnail read",
+            )),
+        });
+        assert!(busy.error_code.is_none());
+        assert!(controller.scene.refresh_requested);
+        assert!(controller.scene.refresh_retry_at.is_some());
+        assert!(Arc::ptr_eq(
+            controller.scene.snapshot.as_ref().unwrap(),
+            &accepted
+        ));
+        controller.scene.refresh_retry_at = Some(Instant::now() - Duration::from_millis(1));
+        let initial = controller.start_scene_refresh().unwrap();
+        let outcomes = drain_scene_tasks(&mut controller, initial);
+        assert!(
+            outcomes.iter().all(|outcome| outcome.error_code.is_none()),
+            "{outcomes:?}"
+        );
         assert!(controller.scene_error().is_none());
         assert_eq!(controller.scene_snapshot().unwrap().scene_asset, first);
     }

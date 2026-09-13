@@ -951,7 +951,6 @@ pub fn apply_node_animation(
         rest.insert(node.id.clone(), node.transform);
         nodes.insert(node.id.clone(), node);
     }
-    let mut rest_world = BTreeMap::new();
     let mut animated_world = BTreeMap::new();
     fn world(
         id: &LocalId,
@@ -979,9 +978,6 @@ pub fn apply_node_animation(
         cache.insert(id.clone(), value);
         Ok(value)
     }
-    for id in nodes.keys() {
-        world(id, &nodes, &rest, &mut rest_world)?;
-    }
     let sampled = clip.sample(time, |id| {
         let transform = rest[id];
         SceneTransform {
@@ -1005,19 +1001,24 @@ pub fn apply_node_animation(
         world(id, &nodes, &locals, &mut animated_world)?;
     }
     let mut result = projection.clone();
+    let entity_worlds: BTreeMap<_, _> = projection
+        .entities
+        .iter()
+        .map(|entity| (entity.id, entity.world))
+        .collect();
     for draw in &mut result.draws {
         if draw.geometry.model != model.version {
             continue;
         }
-        let old = rest_world
-            .get(&draw.id.node)
+        let base = entity_worlds
+            .get(&draw.entity)
             .ok_or(ProjectionError::WorldOverflow)?;
         let new = animated_world
             .get(&draw.id.node)
             .ok_or(ProjectionError::WorldOverflow)?;
-        draw.world = checked_world(
-            draw.world * old.try_inverse().ok_or(ProjectionError::WorldOverflow)? * *new,
-        )?;
+        // Rebuild from the hosting Scene entity. Rest Model nodes may have zero scale to hide
+        // geometry, so their world transform is not invertible.
+        draw.world = checked_world(*base * *new)?;
         if let Some(skinning) = &model.document.skinning {
             let node = nodes
                 .get(&draw.id.node)

@@ -99,6 +99,10 @@ Web 以 `trunk serve --features scene-demo` 启动并访问 `?cell-scene-demo=cr
 `three-d-acceptance` feature 的原生 `cell_3d_acceptance` 工具通过相同正式命令创建可重开的验收工程，
 使用 `s1` 生成导入案例、`s5` 生成节点动画案例、`s7` 生成内燃机机械预演案例；入口、已验范围与证据见
 [内燃机 3D 实施记录](../../docs/development/engine-courseware-3d-progress.md)。
+`petrol-engine <输出目录> <动画 GLB>` 为真实四冲程 GLB 生成命名为 `Petrol_Engine` 的独立课件工程：
+导入 Model/材质/贴图及五段动画，放置 Prefab 并绑定 Animator，保存 `Main.scene` 后检查周期姿态与重开。
+Scene 工具栏的“片段”按钮按完整周期、进气、压缩、做功、排气切换；播放时维持连续重绘，
+只读资源忙碌时有界重试快照。交付位置和人工验收见[课件交付检查](../../docs/development/petrol-engine-courseware-delivery.md)。
 
 ## 图片浏览与资源缩略图
 

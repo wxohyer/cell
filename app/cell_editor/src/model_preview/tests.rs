@@ -95,6 +95,7 @@ fn mesh_snapshot(skinned: bool) -> Arc<AssetResourceSnapshot> {
     mesh.model.document.meshes[0].primitives[0].material_slot = Some(local("original-material"));
     mesh.model.document.validate().unwrap();
     Arc::new(AssetResourceSnapshot {
+        effects: Default::default(),
         project: SystemIdGenerator.generate(),
         project_revision: cell_project::ProjectRevision::INITIAL,
         root: mesh.model.version,

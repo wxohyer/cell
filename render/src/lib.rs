@@ -2,6 +2,7 @@
 
 pub mod altas;
 pub mod core;
+pub mod effects;
 pub mod frame_scheduler;
 pub mod gaussian;
 pub mod surface_error;

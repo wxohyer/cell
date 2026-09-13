@@ -12,6 +12,8 @@
 - [Blueprint Editor PRD V0.1.0](product/blueprint-editor-prd-v0.1.0.md)
 - [3D Scene Editor PRD V0.1.0](product/scene-editor-prd-v0.1.0.md)
 - [CellEditor PRD 待确认项](product/cell-editor-prd-open-questions-v0.1.0.md)
+- [课件特效系统产品设计（已批准）](product/courseware-effects-prd.md)
+- [课件特效系统评审入口与阶段（已批准）](product/courseware-effects-review.md)
 - [UI 产品规范](product/ui/README.md)
 
 ## 视觉设计
@@ -40,7 +42,9 @@
 - [图标管理与二维图形系统（总体提案）](architecture/icon-and-graphics-system.md)
 - [Cell 3D 资源、场景与运行体系（详细设计提案）](architecture/three-d-asset-system.md)
 - [现代三维渲染、材质与高斯泼溅（详细设计提案）](architecture/three-d-rendering-system.md)
-- [课件特效、气流、火焰与流体系统（详细设计提案）](architecture/three-d-effects-system.md)
+- [课件特效系统精简架构（已实施）](architecture/courseware-effects-system.md)
+- [Effect v1 文件与第三方交换规格（草案）](architecture/courseware-effect-format-v1.md)
+- [课件特效、气流、火焰与流体系统（早期总体提案，后续参考）](architecture/three-d-effects-system.md)
 - [Cell Console 系统](architecture/console-system.md)
 - [Editor 输入、Command 与作品权威（强制契约）](architecture/editor-interaction-command-contract.md)
 - [核心数据流](architecture/data-flow.md)
@@ -68,6 +72,8 @@
 - [可缩放 SVG 实施与验收（G0–G4 已实施，待用户验收）](development/canvas-svg-implementation-plan.md)
 - [Cell 3D / 3D Tools / 课件特效实施步骤（提案）](development/three-d-implementation-plan.md)
 - [内燃机课件准备：3D 实施与 Mac 验收计划（已批准，8 步）](development/engine-courseware-3d-plan.md)
+- [课件特效施工与验证记录](development/courseware-effects-implementation.md)
+- [课件特效验收项目生成及播放说明](development/courseware-effects-acceptance.md)
 - [内燃机课件 3D 实施与验收记录](development/engine-courseware-3d-progress.md)
 - [三维与课件特效实施记录](development/three-d-implementation-progress.md)
 - [三维系统源码审计（2026-09-08）](history/three-d-system-audit-2026-09-08.md)

@@ -118,7 +118,7 @@ fn enable(app: &mut CellEditor) {
             .unwrap()
             .scene
             .schema_version,
-        2
+        cell_3d::document::SCENE_EFFECTS_SCHEMA_VERSION
     );
 }
 

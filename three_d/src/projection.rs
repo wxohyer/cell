@@ -936,6 +936,70 @@ fn project_static_scene_internal(
     Ok(output)
 }
 
+/// Sample a Model node, including non-mesh ancestors, in Model-local world space.
+/// The immutable Model must originate from a validated descriptor. No history or frame delta is
+/// consumed, so callers can use the same exact sample time for mechanical and FX anchors.
+pub fn sample_model_node_transform(
+    model: &ModelAsset,
+    node: &LocalId,
+    animation: Option<(&crate::animation::AnimationClip, f64)>,
+) -> Result<Affine3d, ProjectionError> {
+    let mut locals: BTreeMap<_, _> = model
+        .nodes
+        .iter()
+        .map(|n| (n.id.clone(), n.transform))
+        .collect();
+    if let Some((clip, time)) = animation {
+        if !time.is_finite() || clip.tracks.iter().any(|t| !locals.contains_key(&t.node)) {
+            return Err(ProjectionError::WorldOverflow);
+        }
+        let sampled = clip.sample(time, |id| {
+            let t = locals[id];
+            SceneTransform {
+                translation: t.translation,
+                rotation: t.rotation,
+                scale: t.scale,
+            }
+        })?;
+        for sample in sampled {
+            let t = sample.transform;
+            locals.insert(
+                sample.node,
+                Transform {
+                    translation: t.translation,
+                    rotation: t.rotation,
+                    scale: t.scale,
+                },
+            );
+        }
+    }
+    let nodes: BTreeMap<_, _> = model.nodes.iter().map(|n| (&n.id, n)).collect();
+    let mut chain = Vec::new();
+    let mut current = Some(node);
+    let mut seen = BTreeSet::new();
+    while let Some(id) = current {
+        if !seen.insert(id) || chain.len() >= model.nodes.len() {
+            return Err(ProjectionError::WorldOverflow);
+        }
+        let n = nodes.get(id).ok_or(ProjectionError::WorldOverflow)?;
+        chain.push(id);
+        current = n.parent.as_ref();
+    }
+    let mut result = Affine3d::IDENTITY;
+    for id in chain.into_iter().rev() {
+        let t = locals[id];
+        result = checked_world(
+            result
+                * author_matrix(&SceneTransform {
+                    translation: t.translation,
+                    rotation: t.rotation,
+                    scale: t.scale,
+                }),
+        )?;
+    }
+    Ok(result)
+}
+
 /// Apply one node TRS clip as a transient projection overlay. The returned projection owns no
 /// author state; callers may discard it after the frame. Model hierarchy ancestors are evaluated
 /// in full, so non-joint parents and rest transforms remain part of the animated result.
@@ -944,6 +1008,25 @@ pub fn apply_node_animation(
     model: &Versioned<ModelAsset>,
     clip: &crate::animation::AnimationClip,
     time: f64,
+) -> Result<SceneProjection, ProjectionError> {
+    apply_node_animation_filtered(projection, model, clip, time, None)
+}
+/// Sample exactly one renderer instance. Other instances of the same Model retain their poses.
+pub fn apply_node_animation_to_instance(
+    projection: &SceneProjection,
+    model: &Versioned<ModelAsset>,
+    clip: &crate::animation::AnimationClip,
+    time: f64,
+    component: ProjectedComponentId,
+) -> Result<SceneProjection, ProjectionError> {
+    apply_node_animation_filtered(projection, model, clip, time, Some(component))
+}
+fn apply_node_animation_filtered(
+    projection: &SceneProjection,
+    model: &Versioned<ModelAsset>,
+    clip: &crate::animation::AnimationClip,
+    time: f64,
+    component: Option<ProjectedComponentId>,
 ) -> Result<SceneProjection, ProjectionError> {
     let mut rest = BTreeMap::<LocalId, Transform>::new();
     let mut nodes = BTreeMap::<LocalId, &ModelNode>::new();
@@ -978,6 +1061,13 @@ pub fn apply_node_animation(
         cache.insert(id.clone(), value);
         Ok(value)
     }
+    if clip
+        .tracks
+        .iter()
+        .any(|track| !rest.contains_key(&track.node))
+    {
+        return Err(ProjectionError::WorldOverflow);
+    }
     let sampled = clip.sample(time, |id| {
         let transform = rest[id];
         SceneTransform {
@@ -1007,7 +1097,9 @@ pub fn apply_node_animation(
         .map(|entity| (entity.id, entity.world))
         .collect();
     for draw in &mut result.draws {
-        if draw.geometry.model != model.version {
+        if draw.geometry.model != model.version
+            || component.is_some_and(|id| draw.id.component != id)
+        {
             continue;
         }
         let base = entity_worlds
@@ -1026,7 +1118,7 @@ pub fn apply_node_animation(
             draw.skin_palette = Some(skin_palette_for_worlds(&animated_world, node, skinning)?);
         }
     }
-    result.bounds = None;
+    result.bounds = projection.bounds;
     for draw in &result.draws {
         let model_node = model
             .document

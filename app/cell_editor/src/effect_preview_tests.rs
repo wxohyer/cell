@@ -1,0 +1,146 @@
+//! Effect preview CPU preparation and bounds tests; GPU coverage has its own explicit harness.
+use super::*;
+use cell_id::{IdGeneratorExt, SystemIdGenerator};
+use serde_json::json;
+
+fn fixture() -> Arc<AssetResourceSnapshot> {
+    let mut ids = SystemIdGenerator;
+    let root = ResourceVersion {
+        asset: ids.generate(),
+        revision: ids.generate(),
+    };
+    let texture_version = ResourceVersion {
+        asset: ids.generate(),
+        revision: ids.generate(),
+    };
+    let bytes: Arc<[u8]> = Arc::from([255_u8; 4]);
+    let blob = db::BlobId::for_bytes(&bytes);
+    let texture = TextureAsset {
+        format: PixelFormat::Rgba8Unorm,
+        origin: PixelOrigin::TopLeft,
+        blocks: vec![DataBlock {
+            role: "pixels".into(),
+            blob,
+            len: 4,
+        }],
+        mips: vec![TextureMip {
+            width: 1,
+            height: 1,
+            chunks: vec![BlobSpan {
+                role: "pixels".into(),
+                offset: 0,
+                len: 4,
+            }],
+        }],
+    };
+    texture.validate().unwrap();
+    let effect:EffectAsset = serde_json::from_value(json!({
+        "name":"Narrow UV window","profile":"teaching_v1","tick_rate":120,"duration_ticks":960,
+        "play_mode":"periodic","seed":9,
+        "resources":[{"id":"white","kind":"texture","source":{"asset":texture_version.asset,"revision":texture_version.revision}}],
+        "anchors":[{"id":"origin","preview_transform":{"translation":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]}}],
+        "paths":[],"emitters":[],"surfaces":[{
+            "id":"uv","anchor":"origin","transform":{"translation":[1,2,3],"rotation":[0,0,0,1],"scale":[1,1,1]},
+            "window":[137,138],"geometry":{"kind":"quad","size":[2,6]},
+            "output":{"texture":"white","blend":"alpha","intensity":1,
+                "uv":{"scale":[1,1],"offset":[0,0],"rotation_degrees":0,"scroll_per_second":[0,1],"rotation_speed_degrees":0,"address":"repeat"}},
+            "color_over_phase":[{"u":0,"value":[1,1,1,1]},{"u":1,"value":[1,1,1,1]}],
+            "scale_over_phase":[{"u":0,"value":[1,1,1]},{"u":1,"value":[1,1,1]}]
+        }]
+    })).unwrap();
+    effect.compile().unwrap();
+    Arc::new(AssetResourceSnapshot {
+        project: ids.generate(),
+        project_revision: cell_project::ProjectRevision::new(3),
+        root,
+        kind: scene_editor::effect_asset_kind(),
+        effects: BTreeMap::from([(root, Arc::new(effect))]),
+        models: Default::default(),
+        materials: Default::default(),
+        textures: BTreeMap::from([(texture_version, Arc::new(texture))]),
+        blocks: BTreeMap::from([(blob, bytes)]),
+        current_versions: BTreeMap::from([
+            (root.asset, root),
+            (texture_version.asset, texture_version),
+        ]),
+        stats: Default::default(),
+    })
+}
+
+#[test]
+fn uv_only_one_tick_window_still_has_complete_fit_bounds() {
+    let mut preview = EffectPreview::default();
+    let metadata = preview.set_source(fixture()).unwrap();
+    assert_eq!(metadata, (8., true));
+    let bounds = preview
+        .bounds
+        .expect("a narrow UV-only effect must not fit the default empty scene");
+    assert_eq!(bounds.min, [0., -1., 3.]);
+    assert_eq!(bounds.max, [2., 5., 3.]);
+    preview
+        .sample(TimeSample::from_ticks(0., 0).unwrap())
+        .unwrap();
+    assert!(
+        preview.frame.surfaces.is_empty(),
+        "window begins at tick137, not at preview start"
+    );
+    preview
+        .sample(TimeSample::from_ticks(137.5, 0).unwrap())
+        .unwrap();
+    assert_eq!(preview.frame.surfaces.len(), 1);
+    assert_eq!(
+        preview.bounds,
+        Some(bounds),
+        "current empty/nonempty state must not change fit bounds"
+    );
+    preview
+        .sample(TimeSample::from_ticks(138., 0).unwrap())
+        .unwrap();
+    assert!(preview.frame.surfaces.is_empty());
+}
+
+#[test]
+fn repeated_sample_and_source_reuse_preserve_identical_uv_state() {
+    let source = fixture();
+    let mut preview = EffectPreview::default();
+    preview.set_source(source.clone()).unwrap();
+    let sample = TimeSample::from_ticks(137.25, 4).unwrap();
+    preview.sample(sample).unwrap();
+    let expected = preview.frame.clone();
+    for _ in 0..6 {
+        preview.set_source(source.clone()).unwrap();
+        preview.sample(sample).unwrap();
+        assert_eq!(preview.frame, expected);
+    }
+    preview
+        .sample(TimeSample::from_ticks(0., 5).unwrap())
+        .unwrap();
+    assert!(preview.frame.surfaces.is_empty());
+    preview
+        .sample(TimeSample::from_ticks(137.25, 6).unwrap())
+        .unwrap();
+    assert_eq!(
+        preview.frame, expected,
+        "seek request identity must not alter UV phase"
+    );
+}
+
+#[test]
+fn clearing_preview_resources_drops_sampled_output_and_ready_state() {
+    let mut preview = EffectPreview::default();
+    preview.set_source(fixture()).unwrap();
+    preview
+        .sample(TimeSample::from_ticks(137.5, 0).unwrap())
+        .unwrap();
+    assert!(preview.is_ready());
+    assert_eq!(preview.frame.surfaces.len(), 1);
+    preview.clear_resources();
+    assert!(!preview.is_ready());
+    assert!(preview.frame.surfaces.is_empty());
+    assert!(preview.resources.textures.is_empty());
+    assert!(
+        preview
+            .sample(TimeSample::from_ticks(137.5, 0).unwrap())
+            .is_err()
+    );
+}

@@ -1,0 +1,437 @@
+//! Opt-in CPU evidence using a saved project, production adapters and the production Scene path.
+//! This test creates no GPU/window and never issues a Project Command.
+#![cfg(not(target_arch = "wasm32"))]
+
+use crate::scene_effects::SceneEffects;
+use cell_3d::{
+    asset::AssetRef,
+    document::SceneComponentKind,
+    effects::EffectInstance,
+    projection::{
+        ProjectedComponentId, ResourceVersion, apply_node_animation_to_instance,
+        sample_model_node_transform,
+    },
+    runtime::TimeSample,
+};
+use cell_project::{
+    DesktopProjectStoreProvider, ProjectAccessMode, ProjectDomainAdapter, ProjectLocator,
+    ProjectRevision, ProjectSessionPort, ProjectStoreProvider,
+};
+use cell_storage::OperationContext;
+use db::{AssetKind, AssetPath};
+use scene_editor::{SceneResourceSnapshot, SceneSnapshotLimits};
+use serde_json::{Value, json};
+use std::{hint::black_box, path::PathBuf, sync::Arc, time::Instant};
+
+const SAMPLE_COUNT: usize = 120;
+const WARMUP_COUNT: usize = 8;
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+/// Run only when requested, for example:
+/// CELL_FX_PROJECT=/absolute/path/Petrol_Engine_Effects.cell <test-binary>
+/// effect_performance_tests::saved_main_scene_cpu_performance --ignored --nocapture --test-threads=1
+///
+/// Report timings bracket the API call. Returned values and diagnostic counts are inspected and
+/// dropped outside the measured interval. This is CPU evidence, not GPU/first-visible-frame time.
+#[test]
+#[ignore = "requires CELL_FX_PROJECT pointing to the saved FX acceptance project; CPU benchmark"]
+fn saved_main_scene_cpu_performance() -> Result<()> {
+    pollster::block_on(run())
+}
+
+async fn run() -> Result<()> {
+    let path = PathBuf::from(
+        std::env::var_os("CELL_FX_PROJECT")
+            .ok_or("set CELL_FX_PROJECT to the saved .cell project to measure")?,
+    );
+    if !path.is_absolute() || !path.exists() {
+        return Err("CELL_FX_PROJECT must be an existing absolute project path".into());
+    }
+    let started = Instant::now();
+    // Any provider UI bookkeeping is isolated in tmp; the project itself opens ReadOnly.
+    let provider = DesktopProjectStoreProvider::with_user_state_root(
+        std::env::temp_dir().join(format!("cell-fx-performance-state-{}", std::process::id())),
+    );
+    let session = provider
+        .open_project(
+            ProjectLocator::DesktopPath(path.clone()),
+            ProjectAccessMode::ReadOnly,
+        )
+        .await?;
+    let open_ms = started.elapsed().as_secs_f64() * 1000.;
+    let port = session.as_ref();
+    let started = Instant::now();
+    register(port)?;
+    let register_ms = started.elapsed().as_secs_f64() * 1000.;
+    let catalog_before = port.current_catalog()?;
+    let revision = ProjectRevision::new(port.current_explorer_snapshot()?.generation);
+    let project = port.manifest().project_id;
+    let main = catalog_before
+        .asset_by_path(&AssetPath::new("Main.scene")?)
+        .filter(|a| a.kind == AssetKind::Scene)
+        .ok_or("saved project has no Scene asset at Main.scene")?;
+    let engine = catalog_before
+        .asset_by_path(&AssetPath::new("Effects/EngineCycle.celleffect")?)
+        .filter(|a| a.kind == scene_editor::effect_asset_kind())
+        .ok_or("saved project has no Effect at Effects/EngineCycle.celleffect")?;
+    let engine_version = ResourceVersion {
+        asset: engine.id,
+        revision: engine
+            .current_revision
+            .ok_or("EngineCycle has no saved revision")?,
+    };
+    let started = Instant::now();
+    let snapshot = SceneResourceSnapshot::load(
+        port,
+        project,
+        main.id,
+        revision,
+        SceneSnapshotLimits {
+            max_resource_bytes: 768 * 1024 * 1024,
+            ..Default::default()
+        },
+        OperationContext::default(),
+        None,
+    )
+    .await?;
+    let snapshot_load_ms = started.elapsed().as_secs_f64() * 1000.;
+    assert!(!snapshot.author_dirty, "benchmark requires a saved Scene");
+    let clips: Vec<_> = snapshot
+        .animations
+        .iter()
+        .filter(|(_, a)| a.clip.name == "Cycle_720")
+        .collect();
+    assert_eq!(
+        clips.len(),
+        1,
+        "Cycle_720 must resolve to one exact version"
+    );
+    let (clip_version, animation) = clips[0];
+    let clip_ref = AssetRef {
+        asset: clip_version.asset,
+        revision: Some(clip_version.revision),
+    };
+    let effect = snapshot
+        .effects
+        .get(&engine_version)
+        .ok_or("Main.scene does not reference the saved EngineCycle revision")?;
+    let bound = snapshot.effect_instances()?;
+    let engine_bindings: Vec<_> = bound
+        .iter()
+        .filter(|i| i.effect == engine_version)
+        .collect();
+    assert_eq!(
+        engine_bindings.len(),
+        1,
+        "Main.scene must have exactly one EngineCycle instance"
+    );
+    let binding = engine_bindings[0];
+    let animator = binding
+        .animator
+        .ok_or("EngineCycle is not attached to an Animator clock")?;
+    let renderer = snapshot.resolve_animator_renderer(animator, clip_ref)?;
+    let speed = authored_speed(&snapshot, animator).ok_or("Animator speed not found")?;
+    assert!(
+        speed.is_finite() && speed > 0.,
+        "benchmark requires a positive Animator speed"
+    );
+    let model = snapshot
+        .resources
+        .models
+        .get(&renderer.model.asset)
+        .filter(|m| m.version == renderer.model)
+        .ok_or("exact mechanical Model revision missing")?;
+    let mapping = binding
+        .binding
+        .clip_phase_maps
+        .iter()
+        .find(|m| {
+            crate::effect_preview::resolve(&m.clip, &snapshot.current_versions)
+                == Some(*clip_version)
+        })
+        .ok_or("Cycle_720 has no exact Effect phase map")?;
+    assert_eq!(
+        (mapping.phase_start_tick, mapping.phase_end_tick),
+        (0, effect.duration_ticks),
+        "EngineCycle benchmark must use the full-cycle map, not a short stage"
+    );
+
+    let started = Instant::now();
+    let program = effect.compile()?;
+    let isolated_compile_ms = started.elapsed().as_secs_f64() * 1000.;
+    // Preserve authored visual overrides. Preview anchors isolate the pure Effect kernel from
+    // Scene target/animated-node queries; changing an anchor does not change the particle count.
+    let instance = EffectInstance {
+        enabled: binding.binding.enabled,
+        seed_override: binding.binding.seed_override,
+        tint: binding.binding.tint.map(f64::from),
+        intensity: f64::from(binding.binding.intensity),
+        ..Default::default()
+    };
+    let times: Vec<_> = (0..SAMPLE_COUNT)
+        .map(|i| {
+            // Cover all four strokes rather than timing only the first two seconds/intake.
+            // The fractional offset also exercises interpolation between the 120 Hz tick grid.
+            let u = (i as f64 + 0.0375) / SAMPLE_COUNT as f64;
+            let clip_seconds = u * animation.clip.duration;
+            let group = TimeSample::from_ticks(clip_seconds / speed * 120., i as u64).unwrap();
+            let effect_ticks =
+                u * f64::from(effect.duration_ticks) + binding.binding.phase_offset_ticks as f64;
+            (
+                group,
+                TimeSample::from_ticks(effect_ticks, i as u64).unwrap(),
+                clip_seconds,
+            )
+        })
+        .collect();
+    let mut scene = SceneEffects::default();
+    let started = Instant::now();
+    let first_projection = scene.sample(
+        &snapshot,
+        Some(*clip_version),
+        times[0].0,
+        true,
+        false,
+        None,
+    )?;
+    let scene_first_sample_ms = started.elapsed().as_secs_f64() * 1000.;
+    black_box(&first_projection);
+    drop(first_projection);
+    for i in 0..WARMUP_COUNT {
+        let (time, fx_time, clip_seconds) = times[i * SAMPLE_COUNT / WARMUP_COUNT];
+        black_box(scene.sample(&snapshot, Some(*clip_version), time, true, false, None)?);
+        black_box(program.evaluate(fx_time, &instance)?);
+        black_box(apply_node_animation_to_instance(
+            &snapshot.projection,
+            model.as_ref(),
+            &animation.clip,
+            clip_seconds,
+            renderer.component,
+        )?);
+    }
+
+    let mut scene_us = Vec::with_capacity(SAMPLE_COUNT);
+    let mut kernel_us = Vec::with_capacity(SAMPLE_COUNT);
+    let mut mechanical_us = Vec::with_capacity(SAMPLE_COUNT);
+    let mut resolver_us = Vec::with_capacity(SAMPLE_COUNT);
+    let mut anchors_us = Vec::with_capacity(SAMPLE_COUNT);
+    let mut counts = Vec::with_capacity(SAMPLE_COUNT);
+    let node_anchors: Vec<_> = binding
+        .anchors
+        .values()
+        .filter(|a| a.model_node.is_some())
+        .collect();
+    for (index, &(time, fx_time, clip_seconds)) in times.iter().enumerate() {
+        // Rotate call order so one implementation is not always favored by the preceding call's
+        // cache state; each lane still evaluates exactly the same 120 samples once.
+        let mut scene_count = (0usize, 0usize, 0usize);
+        let mut kernel_count = (0usize, 0usize);
+        let mut measured = [0.; 3];
+        for lane in 0..3 {
+            match (index + lane) % 3 {
+                0 => {
+                    let start = Instant::now();
+                    let projection =
+                        scene.sample(&snapshot, Some(*clip_version), time, true, false, None)?;
+                    measured[0] = start.elapsed().as_secs_f64() * 1e6;
+                    black_box(&projection);
+                    let inputs = scene.inputs();
+                    scene_count = (
+                        inputs.iter().map(|i| i.frame.particles.len()).sum(),
+                        inputs.iter().map(|i| i.frame.surfaces.len()).sum(),
+                        projection.draws.len(),
+                    );
+                }
+                1 => {
+                    let start = Instant::now();
+                    let frame = program.evaluate(fx_time, &instance)?;
+                    measured[1] = start.elapsed().as_secs_f64() * 1e6;
+                    black_box(&frame);
+                    kernel_count = (frame.particles.len(), frame.surfaces.len());
+                }
+                _ => {
+                    let start = Instant::now();
+                    let projection = apply_node_animation_to_instance(
+                        &snapshot.projection,
+                        model.as_ref(),
+                        &animation.clip,
+                        clip_seconds,
+                        renderer.component,
+                    )?;
+                    measured[2] = start.elapsed().as_secs_f64() * 1e6;
+                    black_box(&projection);
+                }
+            }
+        }
+        scene_us.push(measured[0]);
+        kernel_us.push(measured[1]);
+        mechanical_us.push(measured[2]);
+        counts.push(
+            json!({"sample":index,"group_ticks":time.ticks(),"effect_ticks":fx_time.ticks(),
+            "scene_particles":scene_count.0,"scene_surfaces":scene_count.1,"draws":scene_count.2,
+            "kernel_particles":kernel_count.0,"kernel_surfaces":kernel_count.1}),
+        );
+        // Separate query probes identify coordination cost without adding those probes to the
+        // Scene sample timing. The production Scene lane already performs these same queries.
+        let start = Instant::now();
+        black_box(snapshot.resolve_animator_renderer(animator, clip_ref)?);
+        resolver_us.push(start.elapsed().as_secs_f64() * 1e6);
+        if !node_anchors.is_empty() {
+            let start = Instant::now();
+            for anchor in &node_anchors {
+                let node = anchor.model_node.as_ref().unwrap();
+                let version =
+                    crate::effect_preview::resolve(&node.model, &snapshot.current_versions)
+                        .ok_or("anchor Model version missing")?;
+                let source = snapshot
+                    .resources
+                    .models
+                    .get(&version.asset)
+                    .filter(|m| m.version == version)
+                    .ok_or("anchor Model not in snapshot")?;
+                let pose = (anchor.component == renderer.component)
+                    .then_some((&animation.clip, clip_seconds));
+                black_box(sample_model_node_transform(
+                    &source.document,
+                    &node.node,
+                    pose,
+                )?);
+            }
+            anchors_us.push(start.elapsed().as_secs_f64() * 1e6);
+        }
+    }
+    let after = port.current_catalog()?;
+    assert_eq!(
+        after.assets, catalog_before.assets,
+        "author catalog changed during read-only probe"
+    );
+    assert_eq!(
+        port.current_explorer_snapshot()?.generation,
+        revision.value(),
+        "saved project revision changed during benchmark; rerun on a stable saved project"
+    );
+    assert!(
+        counts
+            .iter()
+            .any(|c| c["kernel_particles"].as_u64().unwrap_or(0) > 0)
+    );
+    assert!(
+        counts
+            .iter()
+            .any(|c| c["kernel_surfaces"].as_u64().unwrap_or(0) > 0)
+    );
+    let extra: Vec<_> = scene_us
+        .iter()
+        .zip(&mechanical_us)
+        .map(|(a, b)| a - b)
+        .collect();
+    let report = json!({
+        "kind":"cell_effect_cpu_performance_v1","project_path":path,"project":project.to_string(),
+        "project_revision":revision.value(),"scene_asset":snapshot.scene_asset.to_string(),
+        "scene_author_revision":snapshot.author_revision,"schema_version":snapshot.scene.schema_version,
+        "scene_effect_instances":bound.len(),"resolved_asset_versions":snapshot.current_versions.len(),
+        "clip":{"name":animation.clip.name,"asset":clip_version.asset.to_string(),
+            "revision":clip_version.revision.to_string(),"duration_seconds":animation.clip.duration,
+            "authored_speed":speed,"tracks":animation.clip.tracks.len()},
+        "effect":{"name":effect.name,"asset":engine_version.asset.to_string(),
+            "revision":engine_version.revision.to_string(),"profile":effect.profile,
+            "emitters":effect.emitters.len(),"surfaces":effect.surfaces.len(),"anchors":effect.anchors.len(),
+            "model_node_anchors":node_anchors.len(),"resource_refs":effect.resources.len(),
+            "path_segments":effect.paths.iter().map(|p|p.segments.len()).sum::<usize>(),
+            "particle_budget":effect.max_particle_candidates()?},
+        "model":{"asset":renderer.model.asset.to_string(),"revision":renderer.model.revision.to_string(),
+            "nodes":model.document.nodes.len(),"draws":snapshot.projection.draws.len()},
+        "environment":{"arch":std::env::consts::ARCH,"os":std::env::consts::OS,
+            "debug_assertions":cfg!(debug_assertions),"sample_count":SAMPLE_COUNT,"warmup_count":WARMUP_COUNT,
+            "sampling":"120 uniform phases over the full Cycle_720, with a fractional tick offset; no real-time pacing",
+            "load_cache":"first load within this process; OS/filesystem cache was not purged",
+            "gpu":"not initialized or measured"},
+        "first_use_ms":{"open_read_only_project":open_ms,"register_query_adapters":register_ms,
+            "scene_snapshot_load":snapshot_load_ms,"isolated_effect_compile":isolated_compile_ms,
+            "scene_first_sample_including_effect_compile_and_texture_decode":scene_first_sample_ms},
+        "snapshot_bytes":{"descriptors":snapshot.stats.descriptor_bytes_read,
+            "resources":snapshot.stats.resource_bytes_read,"reused":snapshot.stats.reused_resource_bytes,
+            "unique":snapshot.stats.unique_resource_bytes},
+        "warm_api_call_us":{"scene_sample":distribution(&scene_us),"effect_kernel":distribution(&kernel_us),
+            "mechanical_only_api":distribution(&mechanical_us),"renderer_resolution":distribution(&resolver_us),
+            "all_model_node_anchor_queries":distribution(&anchors_us),
+            "paired_scene_minus_mechanical":distribution(&extra)},
+        "comparison_note":"Scene-minus-mechanical includes Scene coordination, lookup, anchor work, extra projection ownership, and FX. It is not a GPU number or an isolated particle cost. Effect-kernel uses the real saved asset and authored appearance overrides with preview anchor transforms, excluding Scene anchor resolution. Timers bracket API calls; output inspection/destruction is outside.",
+        "compiled_source_blobs":{
+            "scene_effects":db::BlobId::for_bytes(include_bytes!("scene_effects.rs")).to_string(),
+            "effect_evaluate":db::BlobId::for_bytes(include_bytes!("../../../three_d/src/effects/evaluate.rs")).to_string(),
+            "effect_validate":db::BlobId::for_bytes(include_bytes!("../../../three_d/src/effects/validate.rs")).to_string(),
+            "effect_schema":db::BlobId::for_bytes(include_bytes!("../../../three_d/docs/effect-format-v1.schema.json")).to_string(),
+            "scene_snapshot":db::BlobId::for_bytes(include_bytes!("../../../scene_editor/src/resource_snapshot.rs")).to_string(),
+            "effect_snapshot":db::BlobId::for_bytes(include_bytes!("../../../scene_editor/src/effect_snapshot.rs")).to_string()},
+        "read_only_author_invariants":"catalog assets and project revision unchanged",
+        "samples":counts,
+    });
+    println!(
+        "CELL_FX_CPU_PERFORMANCE={}",
+        serde_json::to_string(&report)?
+    );
+    Ok(())
+}
+
+fn distribution(samples: &[f64]) -> Value {
+    if samples.is_empty() {
+        return json!({"count":0,"not_applicable":true});
+    }
+    let mut sorted = samples.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    let percentile = |p: f64| {
+        sorted[((p * sorted.len() as f64).ceil() as usize)
+            .saturating_sub(1)
+            .min(sorted.len() - 1)]
+    };
+    json!({"count":samples.len(),"percentile_method":"nearest_rank","p50":percentile(0.5),
+        "p95":percentile(0.95),"min":sorted[0],"max":sorted[sorted.len()-1],
+        "mean":samples.iter().sum::<f64>()/samples.len() as f64,"raw":samples})
+}
+fn register(port: &dyn ProjectSessionPort) -> Result<()> {
+    for adapter in [
+        Arc::new(scene_editor::SceneProjectAdapter::new_effects()) as Arc<dyn ProjectDomainAdapter>,
+        Arc::new(scene_editor::PrefabProjectAdapter::new_effects()),
+        Arc::new(scene_editor::ThreeDResourceAdapter::new()),
+        Arc::new(scene_editor::ImportRecordAdapter::new()),
+        Arc::new(scene_editor::EffectAdapter::new()),
+    ] {
+        port.register_domain_adapter(adapter)?;
+    }
+    Ok(())
+}
+fn authored_speed(snapshot: &SceneResourceSnapshot, id: ProjectedComponentId) -> Option<f64> {
+    let component = match id {
+        ProjectedComponentId::Author(id) => snapshot.scene.components.get(&id)?,
+        ProjectedComponentId::Prefab {
+            instance,
+            component,
+        } => {
+            let prefab = snapshot
+                .scene
+                .components
+                .values()
+                .find_map(|c| match c.kind {
+                    SceneComponentKind::PrefabInstance {
+                        prefab,
+                        instance: i,
+                        ..
+                    } if i == instance => Some(prefab),
+                    _ => None,
+                })?;
+            snapshot
+                .resources
+                .prefabs
+                .get(&prefab)?
+                .document
+                .scene
+                .components
+                .get(&component)?
+        }
+    };
+    match component.kind {
+        SceneComponentKind::Animator { speed, .. } => Some(speed),
+        _ => None,
+    }
+}

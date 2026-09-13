@@ -55,6 +55,9 @@ pub struct SceneResourceSnapshot {
     pub author_dirty: bool,
     pub scene: SceneDocument,
     pub resources: SceneProjectionResources,
+    pub effects: BTreeMap<ResourceVersion, Arc<cell_3d::effects::EffectAsset>>,
+    /// Exact Model versions for FX proxies; these must never shadow a renderer's current Model.
+    pub effect_models: BTreeMap<ResourceVersion, Arc<ModelAsset>>,
     pub materials: BTreeMap<ResourceVersion, Arc<MaterialAsset>>,
     pub textures: BTreeMap<ResourceVersion, Arc<TextureAsset>>,
     pub animations: BTreeMap<ResourceVersion, Arc<cell_3d::animation::AnimationAsset>>,
@@ -110,6 +113,8 @@ impl SceneResourceSnapshot {
             author_dirty: author.document.dirty,
             scene,
             resources: SceneProjectionResources::default(),
+            effects: BTreeMap::new(),
+            effect_models: BTreeMap::new(),
             materials: BTreeMap::new(),
             textures: BTreeMap::new(),
             animations: BTreeMap::new(),
@@ -160,11 +165,25 @@ impl SceneResourceSnapshot {
                 pending.push(reference, kind)?;
             }
             match document.data {
+                AssetData::Effect(effect) => {
+                    effect.validate_committed().map_err(invalid)?;
+                    snapshot.effects.insert(version, Arc::new(effect));
+                }
                 AssetData::Model(document) => {
                     snapshot
-                        .resources
-                        .models
-                        .insert(version.asset, Arc::new(Versioned { version, document }));
+                        .effect_models
+                        .insert(version, Arc::new(document.clone()));
+                    if catalog
+                        .assets
+                        .get(&version.asset)
+                        .and_then(|a| a.current_revision)
+                        == Some(version.revision)
+                    {
+                        snapshot
+                            .resources
+                            .models
+                            .insert(version.asset, Arc::new(Versioned { version, document }));
+                    }
                 }
                 AssetData::Material(material) => {
                     snapshot.materials.insert(version, Arc::new(material));
@@ -178,6 +197,23 @@ impl SceneResourceSnapshot {
             }
         }
         snapshot.current_versions = pending.current;
+        for effect in snapshot.effects.values() {
+            let version = |r: AssetRef| {
+                r.revision
+                    .map(|revision| ResourceVersion {
+                        asset: r.asset,
+                        revision,
+                    })
+                    .or_else(|| snapshot.current_versions.get(&r.asset).copied())
+            };
+            crate::effect_resources::validate(
+                effect,
+                |r| version(r).and_then(|v| snapshot.textures.get(&v).map(AsRef::as_ref)),
+                |r| version(r).and_then(|v| snapshot.effect_models.get(&v).map(AsRef::as_ref)),
+                version,
+            )
+            .map_err(invalid)?;
+        }
         snapshot.projection = project_static_scene(
             &snapshot.scene,
             &snapshot.resources,
@@ -276,6 +312,16 @@ impl<'a> Pending<'a> {
         Ok(())
     }
     fn scene(&mut self, scene: &SceneDocument) -> Result<(), Error> {
+        for reference in crate::effect_bindings::references(scene) {
+            self.push(
+                AssetRef {
+                    asset: reference.asset,
+                    revision: reference.pinned_revision,
+                },
+                reference.expected_kind.expect("typed effect reference"),
+            )?;
+        }
+
         for component in scene.components.values() {
             let (asset, kind) = match &component.kind {
                 SceneComponentKind::MeshRenderer { model, .. } => (*model, AssetKind::Model),

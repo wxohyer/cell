@@ -43,3 +43,16 @@ pub use glb_import::{
     MAX_SELF_CONTAINED_GLB_BYTES, import_animated_gltf_source, import_gltf_source,
     import_gltf_source_auto_into, import_gltf_source_into, import_self_contained_glb,
 };
+
+mod effect_adapter;
+pub use effect_adapter::{
+    EffectAdapter, effect_asset_kind, effect_import_candidate, effect_root_ref,
+};
+pub type EffectResourceSnapshot = AssetResourceSnapshot;
+
+mod effect_bindings;
+
+mod effect_snapshot;
+pub use effect_snapshot::{SceneEffectAnchor, SceneEffectInstance};
+
+mod effect_resources;

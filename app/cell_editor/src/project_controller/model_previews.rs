@@ -32,6 +32,7 @@ pub enum ModelPreviewData {
         animations: Vec<ModelPreviewAnimation>,
     },
     Gaussian(Arc<GaussianCloud>),
+    Effect(Arc<AssetResourceSnapshot>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -244,11 +245,12 @@ impl ProjectController {
         }
         let asset = catalog.assets.get(&id).ok_or("模型资源已不存在")?;
         if asset.id != id
-            || self
-                .editor_registry
-                .route_asset(&asset.kind, asset.path.as_str())
-                .kind
-                != EditorKind::Model
+            || !matches!(
+                self.editor_registry
+                    .route_asset(&asset.kind, asset.path.as_str())
+                    .kind,
+                EditorKind::Model | EditorKind::Effect
+            )
         {
             return Err("预览资源不是模型或高斯来源".into());
         }
@@ -477,6 +479,30 @@ async fn load_preview(
             snapshot: Arc::new(snapshot),
             animations,
         }
+    } else if asset.kind == AssetKind::Custom("cell.effect".into()) {
+        let snapshot = AssetResourceSnapshot::load(
+            session.as_ref(),
+            key.project,
+            key.model,
+            asset.kind.clone(),
+            key.project_revision,
+            SceneSnapshotLimits {
+                max_author_bytes: 0,
+                max_descriptor_bytes: DESCRIPTOR_BYTES,
+                max_resource_bytes: 96 * 1024 * 1024,
+                max_resources: 128,
+                max_blocks: 256,
+                projection: ProjectionLimits {
+                    max_draws: 32,
+                    ..Default::default()
+                },
+            },
+            OperationContext::default().with_budget(DESCRIPTOR_BYTES + 96 * 1024 * 1024),
+            None,
+        )
+        .await
+        .map_err(PreviewReadError::from)?;
+        ModelPreviewData::Effect(Arc::new(snapshot))
     } else {
         let extension = crate::editor_registry::gaussian_extension(asset.path.as_str())
             .ok_or("高斯来源扩展名不支持")?;

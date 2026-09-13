@@ -1,0 +1,294 @@
+//! Bounded, deterministic teaching effects. Pure author data and analytical evaluation.
+mod evaluate;
+mod json;
+pub use json::validate_json;
+mod validate;
+use crate::asset::{AssetRef, LocalId};
+pub use evaluate::*;
+use serde::{Deserialize, Serialize};
+
+pub const TICK_RATE: u32 = 120;
+pub const MAX_PARTICLES: usize = 4096;
+pub const EFFECT_SCHEMA: &str = include_str!("../../docs/effect-format-v1.schema.json");
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EffectAsset {
+    pub name: String,
+    pub profile: String,
+    pub tick_rate: u32,
+    pub duration_ticks: u32,
+    pub play_mode: PlayMode,
+    pub seed: u32,
+    pub resources: Vec<EffectResource>,
+    pub anchors: Vec<EffectAnchor>,
+    pub paths: Vec<EffectPath>,
+    pub emitters: Vec<Emitter>,
+    pub surfaces: Vec<Surface>,
+    #[serde(
+        default,
+        deserialize_with = "crate::asset::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub metadata: Option<EffectMetadata>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlayMode {
+    Once,
+    Periodic,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EffectResource {
+    pub id: LocalId,
+    pub kind: ResourceKind,
+    pub source: EffectResourceSource,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResourceKind {
+    Texture,
+    Model,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum EffectResourceSource {
+    Alias { alias: String },
+    Asset(AssetRef),
+}
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EffectMetadata {
+    #[serde(
+        default,
+        deserialize_with = "crate::asset::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub description: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "crate::asset::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub source_tool: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "crate::asset::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub source_version: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "crate::asset::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub source_asset_label: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "crate::asset::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub bake_view: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "crate::asset::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub license_note: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "crate::asset::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub baked: Option<bool>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EffectTransform {
+    pub translation: [f64; 3],
+    pub rotation: [f64; 4],
+    pub scale: [f64; 3],
+}
+impl Default for EffectTransform {
+    fn default() -> Self {
+        Self {
+            translation: [0.; 3],
+            rotation: [0., 0., 0., 1.],
+            scale: [1.; 3],
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EffectAnchor {
+    pub id: LocalId,
+    pub preview_transform: EffectTransform,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EffectPath {
+    pub id: LocalId,
+    pub segments: Vec<[[f64; 3]; 4]>,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CurveKey<T> {
+    pub u: f64,
+    pub value: T,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ParticleSpace {
+    AnchorLocal,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Emitter {
+    pub id: LocalId,
+    pub anchor: LocalId,
+    pub transform: EffectTransform,
+    pub space: ParticleSpace,
+    pub window: [u32; 2],
+    pub rate_per_second: u32,
+    pub bursts: Vec<Burst>,
+    pub lifetime_ticks: [u32; 2],
+    pub motion: Motion,
+    pub output: EffectOutput,
+    pub size_over_life: Vec<CurveKey<f64>>,
+    pub color_over_life: Vec<CurveKey<[f64; 4]>>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Burst {
+    pub tick: u32,
+    pub count: u32,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Motion {
+    Path {
+        path: LocalId,
+        radius: f64,
+    },
+    Ballistic {
+        speed: [f64; 2],
+        cone_degrees: f64,
+        acceleration: [f64; 3],
+    },
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Surface {
+    pub id: LocalId,
+    pub anchor: LocalId,
+    pub transform: EffectTransform,
+    pub window: [u32; 2],
+    pub geometry: SurfaceGeometry,
+    pub output: EffectOutput,
+    pub color_over_phase: Vec<CurveKey<[f64; 4]>>,
+    pub scale_over_phase: Vec<CurveKey<[f64; 3]>>,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SurfaceGeometry {
+    Quad {
+        size: [f64; 2],
+    },
+    CylinderShell {
+        radius: f64,
+        height: f64,
+        segments: u32,
+        pivot: CylinderPivot,
+    },
+    ModelPrimitive {
+        model: LocalId,
+        node: LocalId,
+        primitive: LocalId,
+    },
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CylinderPivot {
+    Center,
+    Top,
+    Bottom,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EffectOutput {
+    pub texture: LocalId,
+    pub blend: BlendMode,
+    pub intensity: f64,
+    #[serde(
+        default,
+        deserialize_with = "crate::asset::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub uv: Option<UvTransform>,
+    #[serde(
+        default,
+        deserialize_with = "crate::asset::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub flipbook: Option<Flipbook>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BlendMode {
+    Alpha,
+    Additive,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UvTransform {
+    pub scale: [f64; 2],
+    pub offset: [f64; 2],
+    pub rotation_degrees: f64,
+    pub scroll_per_second: [f64; 2],
+    pub rotation_speed_degrees: f64,
+    pub address: UvAddress,
+}
+impl Default for UvTransform {
+    fn default() -> Self {
+        Self {
+            scale: [1.; 2],
+            offset: [0.; 2],
+            rotation_degrees: 0.,
+            scroll_per_second: [0.; 2],
+            rotation_speed_degrees: 0.,
+            address: UvAddress::Clamp,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UvAddress {
+    Repeat,
+    Clamp,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Flipbook {
+    pub columns: u32,
+    pub rows: u32,
+    pub first_frame: u32,
+    pub frame_count: u32,
+    pub padding_pixels: u32,
+    pub order: FlipbookOrder,
+    pub sampling: FlipbookSampling,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FlipbookOrder {
+    RowMajorTopLeft,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
+pub enum FlipbookSampling {
+    Lifetime,
+    Fps { fps: u32, wrap: UvAddress },
+}
+
+#[cfg(test)]
+mod tests;

@@ -292,6 +292,7 @@ impl ModelDocument {
                 "Gaussian · {} splats · 静态 / 烘焙光照",
                 cloud.splats().len()
             ),
+            Some(ModelPreviewData::Effect(_)) => "请在特效预览器中打开此资源".into(),
             None => "正在读取模型及依赖…".into(),
         };
         let message = if let Some(error) = controller
@@ -558,6 +559,7 @@ impl ModelDocument {
                     .map(|a| (&a.clip.clip, self.playback.time)),
             ),
             ModelPreviewData::Gaussian(cloud) => (ModelPreviewSource::Gaussian(cloud), None),
+            ModelPreviewData::Effect(_) => return,
         };
         if let Err(error) = self
             .preview

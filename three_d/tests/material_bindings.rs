@@ -310,7 +310,14 @@ fn prefab_versions_must_match_and_migration_preserves_all_definition_ids() {
     assert_eq!(migrated, expected);
     assert_eq!(migrated.root, prefab.root);
     assert_eq!(migrated.migrate_material_bindings().unwrap(), None);
-    for (outer, inner) in [(1, 2), (2, 1), (4, 4)] {
+    for (outer, inner) in [
+        (1, 2),
+        (2, 1),
+        (
+            SCENE_EFFECTS_SCHEMA_VERSION + 1,
+            SCENE_EFFECTS_SCHEMA_VERSION + 1,
+        ),
+    ] {
         let mut invalid = prefab.clone();
         invalid.schema_version = outer;
         invalid.scene.schema_version = inner;

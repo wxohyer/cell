@@ -1,0 +1,430 @@
+//! Effect inspection is a transient document view. Author writes remain Project Commands.
+use crate::{
+    effect_preview::EffectPreview,
+    project_controller::{ModelPreviewData, ProjectController},
+};
+use cell_3d::{projection::ResourceVersion, runtime::PlaybackGroup};
+use cell_graphics::paint_image::ExternalImageId;
+use db::AssetId;
+use eui::{
+    DeclarativeUi, UiAction, UiActionKind, UiActionValue, UiSelectionKey, Widget, WidgetId,
+    WidgetRef,
+};
+use eui_components::{ImageViewport, ImageViewportAction, ViewportIntent};
+use math::{Rect, Vec2};
+
+pub(crate) struct EffectDocument {
+    pub viewport: WidgetId,
+    pub toolbar: WidgetId,
+    image: ExternalImageId,
+    status: WidgetId,
+    time: WidgetId,
+    timeline: WidgetId,
+    looping: WidgetId,
+    speed: WidgetId,
+    ground: WidgetId,
+    background: WidgetId,
+    guides: WidgetId,
+    commands: Vec<(WidgetId, &'static str)>,
+    preview: EffectPreview,
+    clock: Option<PlaybackGroup>,
+    version: Option<ResourceVersion>,
+    active: bool,
+    error: Option<String>,
+    particles: usize,
+    feedback: bool,
+}
+impl EffectDocument {
+    pub fn new() -> (WidgetRef, Self) {
+        let image = ExternalImageId::new();
+        let mut viewport = ImageViewport::new(image);
+        viewport.set_alt("特效预览 · 拖动旋转 / 右键平移 / 滚轮缩放");
+        let viewport_id = viewport.id();
+        let mut row = eui::WrapBox::new();
+        row.set_padding(Vec2::new(6., 4.));
+        row.set_spacing(Vec2::new(5., 4.));
+        let mut commands = Vec::new();
+        for (label, key, icon) in [
+            ("播放", "play", "cell/actions/play"),
+            ("停止", "stop", "cell/actions/stop"),
+            ("前一帧", "previous", "cell/navigation/back"),
+            ("后一帧", "next", "cell/actions/step-over"),
+            ("适应", "fit", "cell/navigation/fit-view"),
+            ("重试", "retry", "cell/navigation/refresh"),
+        ] {
+            let button = crate::editor_toolbar::button(label, icon);
+            commands.push((button.id(), key));
+            row.push(button);
+        }
+        let mut looping = eui::Checkbox::new("循环");
+        looping.set_checked(true);
+        let looping_id = looping.id();
+        row.push(looping);
+        let mut speed = eui::Select::from_options(
+            [("0.25", "0.25×"), ("0.5", "0.5×"), ("1", "1×"), ("2", "2×")]
+                .into_iter()
+                .map(|(k, l)| eui::SelectOption::new(k, l))
+                .collect(),
+        );
+        speed.set_value(Some("1"));
+        speed.style_mut().size = Vec2::new(72., 28.);
+        let speed_id = speed.id();
+        row.push(speed);
+        let mut slider = eui::Slider::new(0., 1.);
+        slider.style_mut().preferred_size = Vec2::new(200., 28.);
+        let timeline = slider.id();
+        row.push(slider);
+        let mut label = eui::Label::new("帧 0 · 0.00 s · 60fps");
+        label.style_mut().font_size = 11.;
+        let time = label.id();
+        row.push(label);
+        let mut ground = eui::Checkbox::new("地面");
+        ground.set_checked(true);
+        let ground_id = ground.id();
+        row.push(ground);
+        let background = eui::Checkbox::new("白底");
+        let background_id = background.id();
+        row.push(background);
+        let guides = eui::Checkbox::new("路径");
+        let guides_id = guides.id();
+        row.push(guides);
+        let toolbar = crate::editor_toolbar::EditorToolbar::new(Box::new(row));
+        let toolbar_id = toolbar.id();
+        let tools = eui_components::ViewportTools::new(Box::new(viewport), Box::new(toolbar))
+            .expect("effect tools");
+        let mut status = eui::Label::new("正在读取特效…");
+        status.style_mut().font_size = 11.;
+        let status_id = status.id();
+        let mut dock = eui::DockPanel::new();
+        dock.set_center(tools);
+        dock.set_bottom(eui::DockItem::new(status, eui::DockSize::Pixels(32.)));
+        (
+            Box::new(dock),
+            Self {
+                viewport: viewport_id,
+                toolbar: toolbar_id,
+                image,
+                status: status_id,
+                time,
+                timeline,
+                looping: looping_id,
+                speed: speed_id,
+                ground: ground_id,
+                background: background_id,
+                guides: guides_id,
+                commands,
+                preview: EffectPreview::default(),
+                clock: None,
+                version: None,
+                active: false,
+                error: None,
+                particles: 0,
+                feedback: false,
+            },
+        )
+    }
+    pub fn sync(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        controller: &mut ProjectController,
+        asset: AssetId,
+        active: bool,
+    ) {
+        self.active = active;
+        if !active {
+            if let Some(c) = &mut self.clock {
+                c.playing = false;
+            }
+            self.preview.clear_resources();
+            return;
+        }
+        controller.request_model_preview(asset);
+        if let Some(data) = controller.model_preview_data(asset) {
+            if let ModelPreviewData::Effect(snapshot) = data.as_ref() {
+                let preserve_camera =
+                    self.version == Some(snapshot.root) && !self.preview.is_ready();
+                let previous_fit = self.preview.fit_requested;
+                match self.preview.set_source(snapshot.clone()) {
+                    Ok((duration, periodic)) => {
+                        if preserve_camera {
+                            self.preview.fit_requested = previous_fit;
+                        }
+                        if self.version != Some(snapshot.root) {
+                            self.clock = PlaybackGroup::new(duration).ok();
+                            if let Some(c) = &mut self.clock {
+                                c.looping = periodic;
+                            }
+                            self.version = Some(snapshot.root);
+                            self.error = None;
+                        }
+                        self.sample();
+                    }
+                    Err(error) => self.error = Some(error),
+                }
+            }
+        }
+        if let Some(error) = controller.model_preview_error(asset) {
+            self.error = Some(error.into());
+        }
+        self.update_widgets(ui);
+    }
+    fn sample(&mut self) {
+        if let Some(clock) = &self.clock {
+            let sample = if clock.looping && self.preview.is_once() {
+                cell_3d::runtime::TimeSample::from_ticks(
+                    clock.phase_seconds() * 120.,
+                    clock.sample().request_generation,
+                )
+                .unwrap()
+            } else {
+                clock.sample()
+            };
+            match self.preview.sample(sample) {
+                Ok(count) => {
+                    self.particles = count;
+                    self.error = None;
+                }
+                Err(e) => {
+                    self.error = Some(e);
+                }
+            }
+        }
+    }
+    pub fn tick(&mut self, ui: &mut DeclarativeUi, dt: f32) {
+        if !self.is_playing() {
+            return;
+        }
+        if let Some(c) = &mut self.clock {
+            if let Err(e) = c.advance(f64::from(dt.max(0.))) {
+                c.playing = false;
+                self.error = Some(e.to_string());
+            }
+        }
+        self.sample();
+        self.update_widgets(ui);
+    }
+    pub fn action(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        controller: &mut ProjectController,
+        asset: AssetId,
+        action: &UiAction,
+    ) -> bool {
+        if !self.active {
+            return false;
+        }
+        if let Some(nav) = ImageViewportAction::from_ui(action, self.viewport) {
+            let size = ui
+                .runtime()
+                .scene()
+                .with_widget(self.viewport, |w| w.bounds().size())
+                .unwrap_or(Vec2::splat(1.));
+            let result = match nav.intent() {
+                ViewportIntent::Orbit(d) => self.preview.orbit.rotate(d),
+                ViewportIntent::Pan(d) => self.preview.orbit.pan(d, size),
+                ViewportIntent::Zoom(d) => self.preview.orbit.zoom(d.y),
+                _ => Ok(()),
+            };
+            if let Err(e) = result {
+                self.error = Some(e.to_string());
+            }
+            return true;
+        }
+        if action.kind == UiActionKind::Activated {
+            let Some((_, cmd)) = self.commands.iter().find(|(id, _)| *id == action.source) else {
+                return false;
+            };
+            match *cmd {
+                "fit" => self.preview.fit_requested = true,
+                "retry" => {
+                    self.error = None;
+                    self.preview.clear_resources();
+                    controller.retry_model_preview(asset);
+                }
+                "play" => {
+                    if let Some(c) = &mut self.clock {
+                        if !c.playing && !c.looping && c.time_seconds() >= c.last_frame_seconds() {
+                            c.reset();
+                        }
+                        c.playing = !c.playing;
+                    }
+                }
+                "stop" => {
+                    if let Some(c) = &mut self.clock {
+                        c.playing = false;
+                        c.reset();
+                    }
+                }
+                "previous" | "next" => {
+                    if let Some(c) = &mut self.clock {
+                        c.step_frame(*cmd == "next");
+                    }
+                }
+                _ => return false,
+            }
+        } else if action.kind == UiActionKind::ValueChanged {
+            if action.source == self.timeline {
+                let UiActionValue::Number(value) = action.value else {
+                    return false;
+                };
+                if !value.is_finite() {
+                    return false;
+                }
+                if let Some(c) = &mut self.clock {
+                    c.playing = false;
+                    if let Err(e) = c.seek(value.clamp(0., 1.) * c.duration_seconds()) {
+                        self.error = Some(e.to_string());
+                    }
+                }
+            } else {
+                let UiActionValue::Bool(value) = action.value else {
+                    return false;
+                };
+                if action.source == self.looping {
+                    if let Some(c) = &mut self.clock {
+                        let phase = c.phase_seconds();
+                        c.looping = value;
+                        let _ = c.seek(phase);
+                    }
+                } else if action.source == self.ground {
+                    self.preview.ground = value;
+                } else if action.source == self.background {
+                    self.preview.white_background = value;
+                } else if action.source == self.guides {
+                    self.preview.guides = value;
+                } else {
+                    return false;
+                }
+            }
+        } else if action.kind == UiActionKind::SelectionChanged && action.source == self.speed {
+            let UiActionValue::Selection {
+                key: Some(UiSelectionKey::Text(key)),
+                ..
+            } = &action.value
+            else {
+                return false;
+            };
+            let Ok(speed) = key.parse::<f64>() else {
+                return false;
+            };
+            if ![0.25, 0.5, 1., 2.].contains(&speed) {
+                return false;
+            }
+            if let Some(c) = &mut self.clock {
+                c.speed = speed;
+            }
+        } else {
+            return false;
+        }
+        self.sample();
+        self.update_widgets(ui);
+        true
+    }
+    fn update_widgets(&mut self, ui: &mut DeclarativeUi) {
+        let (time, duration, playing, looping) = self
+            .clock
+            .as_ref()
+            .map(|c| {
+                (
+                    if c.looping {
+                        c.time_seconds().rem_euclid(c.duration_seconds())
+                    } else {
+                        c.time_seconds()
+                    },
+                    c.duration_seconds(),
+                    c.playing,
+                    c.looping,
+                )
+            })
+            .unwrap_or((0., 1., false, true));
+        let scene = ui.runtime_mut().scene_mut();
+        scene.with_widget_mut_preserving_structure(self.timeline, |w| {
+            w.as_any_mut()
+                .downcast_mut::<eui::Slider>()
+                .unwrap()
+                .set_value((time / duration) as f32)
+        });
+        scene.with_widget_mut_preserving_structure(self.time, |w| {
+            w.as_any_mut()
+                .downcast_mut::<eui::Label>()
+                .unwrap()
+                .set_text(format!(
+                    "帧 {} · {time:.3} / {duration:.2} s · 60fps",
+                    (time * 60.).floor() as u64
+                ))
+        });
+        scene.with_widget_mut_preserving_structure(self.looping, |w| {
+            w.as_any_mut()
+                .downcast_mut::<eui::Checkbox>()
+                .unwrap()
+                .set_checked(looping)
+        });
+        if let Some((id, _)) = self.commands.iter().find(|(_, key)| *key == "play") {
+            scene.with_widget_mut_preserving_structure(*id, |w| {
+                w.as_any_mut()
+                    .downcast_mut::<eui::Button>()
+                    .unwrap()
+                    .set_label(if playing { "暂停" } else { "播放" })
+            });
+        }
+        let text = self
+            .error
+            .as_ref()
+            .map(|e| format!("特效预览：{e}"))
+            .unwrap_or_else(|| {
+                if self.preview.is_ready() {
+                    format!(
+                        "{} · {} 粒子 / 4096 · {} 表面 · {} · 拖动旋转 / 右键平移 / 滚轮缩放",
+                        self.preview.name(),
+                        self.particles,
+                        self.preview.surface_count(),
+                        self.preview.mode_label()
+                    )
+                } else {
+                    "正在读取特效与贴图…".into()
+                }
+            });
+        scene.with_widget_mut_preserving_structure(self.status, |w| {
+            w.as_any_mut()
+                .downcast_mut::<eui::Label>()
+                .unwrap()
+                .set_text(text)
+        });
+        self.feedback = false;
+    }
+    pub fn encode(&mut self, ui: &DeclarativeUi, frame: &mut eui_winit::UiGpuFrame<'_>) {
+        if !self.active || !self.preview.is_ready() {
+            return;
+        }
+        let bounds = ui
+            .runtime()
+            .scene()
+            .with_widget(self.viewport, |w| w.bounds())
+            .unwrap_or(Rect::from_min_max(Vec2::ZERO, Vec2::ZERO));
+        if let Err(e) = self.preview.encode(frame, self.image, bounds) {
+            self.error = Some(e);
+            self.feedback = true;
+            if let Some(c) = &mut self.clock {
+                c.playing = false;
+            }
+        }
+    }
+    pub fn image(&self) -> ExternalImageId {
+        self.image
+    }
+    pub fn is_playing(&self) -> bool {
+        self.active && self.preview.is_ready() && self.clock.as_ref().is_some_and(|c| c.playing)
+    }
+    pub fn feedback_pending(&self) -> bool {
+        self.feedback
+    }
+    pub fn flush_feedback(&mut self, ui: &mut DeclarativeUi) {
+        if self.feedback {
+            self.update_widgets(ui);
+        }
+    }
+    #[cfg(test)]
+    pub fn is_ready(&self) -> bool {
+        self.preview.is_ready() && self.error.is_none()
+    }
+}

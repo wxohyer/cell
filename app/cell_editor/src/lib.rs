@@ -14,6 +14,12 @@ mod editor_documents;
 mod editor_input;
 mod editor_registry;
 mod editor_toolbar;
+#[cfg(all(any(test, feature = "three-d-acceptance"), not(target_arch = "wasm32")))]
+pub mod effect_acceptance;
+mod effect_binding_dialog;
+mod effect_document;
+mod effect_file_picker;
+mod effect_preview;
 mod gltf_source;
 mod hierarchy_views;
 #[cfg(all(feature = "image-browser-acceptance", not(target_arch = "wasm32")))]
@@ -34,6 +40,7 @@ mod project_controller;
 mod project_picker;
 #[cfg(feature = "scene-demo")]
 mod scene_demo;
+mod scene_effects;
 mod scene_file_picker;
 mod scene_gizmo;
 mod scene_interaction;
@@ -70,3 +77,6 @@ pub fn run_web() -> Result<(), wasm_bindgen::JsValue> {
     console_error_panic_hook::set_once();
     run().map_err(|error| wasm_bindgen::JsValue::from_str(&error.to_string()))
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod effect_performance_tests;

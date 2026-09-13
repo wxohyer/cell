@@ -1,0 +1,530 @@
+//! Read-only FX instances expanded from authorized author documents and Prefab definitions.
+use crate::SceneResourceSnapshot;
+use cell_3d::{asset::LocalId, document::*, projection::*};
+use cell_project::{ProjectSessionErrorCode as Code, ProjectSessionPortError as Error};
+use db::AssetId;
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug)]
+pub struct SceneEffectInstance {
+    pub entity: ProjectedEntityId,
+    pub component: ProjectedComponentId,
+    pub effect: ResourceVersion,
+    pub binding: EffectComponent,
+    pub anchors: BTreeMap<LocalId, SceneEffectAnchor>,
+    pub animator: Option<ProjectedComponentId>,
+}
+#[derive(Clone, Debug)]
+pub struct SceneEffectAnchor {
+    pub entity: ProjectedEntityId,
+    pub component: ProjectedComponentId,
+    pub model_node: Option<EffectModelNode>,
+    pub offset: SceneTransform,
+}
+fn invalid(s: impl Into<String>) -> Error {
+    Error::new(Code::InvalidTarget, "resolve Scene effects", s)
+}
+fn projected(
+    target: &EffectTarget,
+    asset: AssetId,
+    instance: Option<PrefabInstanceId>,
+) -> Result<(ProjectedEntityId, ProjectedComponentId), Error> {
+    let path = match target {
+        EffectTarget::PrefabLocal { .. } => {
+            Some(instance.ok_or_else(|| invalid("Prefab-local target outside instance"))?)
+        }
+        EffectTarget::Scene {
+            scene,
+            instance_path,
+            ..
+        } => {
+            if *scene != asset || instance.is_some() {
+                return Err(invalid("Effect target document mismatch"));
+            }
+            instance_path.first().copied()
+        }
+    };
+    Ok(match path {
+        Some(instance) => (
+            ProjectedEntityId::Prefab {
+                instance,
+                entity: target.entity(),
+            },
+            ProjectedComponentId::Prefab {
+                instance,
+                component: target.component(),
+            },
+        ),
+        None => (
+            ProjectedEntityId::Author(target.entity()),
+            ProjectedComponentId::Author(target.component()),
+        ),
+    })
+}
+impl SceneResourceSnapshot {
+    /// Complete per-instance identities; an unresolved/stale binding fails the whole query.
+    pub fn effect_instances(&self) -> Result<Vec<SceneEffectInstance>, Error> {
+        let mut result = vec![];
+        self.append_effects(&self.scene, None, &mut result)?;
+        for component in self.scene.components.values() {
+            if let SceneComponentKind::PrefabInstance {
+                prefab, instance, ..
+            } = component.kind
+            {
+                let definition = self
+                    .resources
+                    .prefabs
+                    .get(&prefab)
+                    .ok_or_else(|| invalid("missing Effect Prefab definition"))?;
+                self.append_effects(&definition.document.scene, Some(instance), &mut result)?;
+            }
+        }
+        let mut particles = 0usize;
+        for instance in &result {
+            let effect = &self.effects[&instance.effect];
+            particles += effect
+                .max_particle_candidates()
+                .map_err(|e| invalid(e.to_string()))?;
+        }
+        let mut unique_textures = std::collections::BTreeSet::new();
+        for instance in &result {
+            for resource in &self.effects[&instance.effect].resources {
+                if resource.kind != cell_3d::effects::ResourceKind::Texture {
+                    continue;
+                }
+                let cell_3d::effects::EffectResourceSource::Asset(r) = resource.source else {
+                    return Err(invalid("Effect alias unresolved"));
+                };
+                let version = r
+                    .revision
+                    .map(|revision| ResourceVersion {
+                        asset: r.asset,
+                        revision,
+                    })
+                    .or_else(|| self.current_versions.get(&r.asset).copied())
+                    .ok_or_else(|| invalid("Effect texture version absent"))?;
+                unique_textures.insert(version);
+            }
+        }
+        let mut texture_bytes = 0u64;
+        for version in unique_textures {
+            let texture = self
+                .textures
+                .get(&version)
+                .ok_or_else(|| invalid("Effect texture absent"))?;
+            texture_bytes += texture
+                .mips
+                .iter()
+                .map(|m| m.width as u64 * m.height as u64 * 4)
+                .sum::<u64>();
+        }
+        if texture_bytes > 128 * 1024 * 1024 {
+            return Err(invalid("Scene Effect texture residency exceeds 128 MiB"));
+        }
+        if particles > 16384 {
+            return Err(invalid("Scene effect particle budget exceeds 16384"));
+        }
+        if result.len() > 8 {
+            return Err(invalid("Scene effect instance budget exceeds 8"));
+        }
+        Ok(result)
+    }
+    fn append_effects(
+        &self,
+        scene: &SceneDocument,
+        instance: Option<PrefabInstanceId>,
+        out: &mut Vec<SceneEffectInstance>,
+    ) -> Result<(), Error> {
+        for c in scene.components.values() {
+            let SceneComponentKind::Effect(binding) = &c.kind else {
+                continue;
+            };
+            let (entity, component) = match instance {
+                Some(instance) => (
+                    ProjectedEntityId::Prefab {
+                        instance,
+                        entity: c.entity,
+                    },
+                    ProjectedComponentId::Prefab {
+                        instance,
+                        component: c.id,
+                    },
+                ),
+                None => (
+                    ProjectedEntityId::Author(c.entity),
+                    ProjectedComponentId::Author(c.id),
+                ),
+            };
+            if !binding.enabled
+                || !self
+                    .projection
+                    .entities
+                    .iter()
+                    .any(|e| e.id == entity && e.active)
+            {
+                continue;
+            }
+            let effect = match binding.effect.revision {
+                Some(revision) => ResourceVersion {
+                    asset: binding.effect.asset,
+                    revision,
+                },
+                None => *self
+                    .current_versions
+                    .get(&binding.effect.asset)
+                    .ok_or_else(|| invalid("Effect revision missing"))?,
+            };
+            let resource = self
+                .effects
+                .get(&effect)
+                .ok_or_else(|| invalid("Effect resource missing"))?;
+            if resource.anchors.len() != binding.anchors.len() {
+                return Err(invalid("Effect anchor count mismatch"));
+            }
+            let mut anchors = BTreeMap::new();
+            for anchor in &resource.anchors {
+                let bound = binding
+                    .anchors
+                    .get(&anchor.id)
+                    .ok_or_else(|| invalid("Effect anchor missing"))?;
+                let (entity, component) = projected(&bound.target, self.scene_asset, instance)?;
+                if !self.projection.entities.iter().any(|e| e.id == entity) {
+                    return Err(invalid("Effect anchor entity missing"));
+                }
+                if let Some(node) = bound.target.model_node() {
+                    let current = self
+                        .current_versions
+                        .get(&node.model.asset)
+                        .ok_or_else(|| invalid("Effect anchor Model version missing"))?;
+                    if node
+                        .model
+                        .revision
+                        .is_some_and(|pin| pin != current.revision)
+                    {
+                        return Err(invalid("Effect anchor Model pin differs from renderer"));
+                    }
+                }
+                anchors.insert(
+                    anchor.id.clone(),
+                    SceneEffectAnchor {
+                        entity,
+                        component,
+                        model_node: bound.target.model_node().cloned(),
+                        offset: bound.offset,
+                    },
+                );
+            }
+            let animator = match &binding.clock {
+                EffectClockBinding::Scene { .. } => None,
+                EffectClockBinding::Animator { target } => {
+                    Some(projected(target, self.scene_asset, instance)?.1)
+                }
+            };
+            out.push(SceneEffectInstance {
+                entity,
+                component,
+                effect,
+                binding: binding.clone(),
+                anchors,
+                animator,
+            });
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct SceneAnimatorRenderer {
+    pub entity: ProjectedEntityId,
+    pub component: ProjectedComponentId,
+    pub model: ResourceVersion,
+}
+impl SceneResourceSnapshot {
+    /// Resolve one Animator's explicit subtree, rejecting missing/ambiguous renderers and clips
+    /// targeting foreign Model nodes. Matching an asset elsewhere in the Scene is never a fallback.
+    pub fn resolve_animator_renderer(
+        &self,
+        animator: ProjectedComponentId,
+        clip: cell_3d::asset::AssetRef,
+    ) -> Result<SceneAnimatorRenderer, Error> {
+        let (document, id, instance) = match animator {
+            ProjectedComponentId::Author(id) => (&self.scene, id, None),
+            ProjectedComponentId::Prefab {
+                instance,
+                component,
+            } => {
+                let prefab = self
+                    .scene
+                    .components
+                    .values()
+                    .find_map(|c| match c.kind {
+                        SceneComponentKind::PrefabInstance {
+                            instance: i,
+                            prefab,
+                            ..
+                        } if i == instance => Some(prefab),
+                        _ => None,
+                    })
+                    .ok_or_else(|| invalid("Animator Prefab instance missing"))?;
+                (
+                    &self
+                        .resources
+                        .prefabs
+                        .get(&prefab)
+                        .ok_or_else(|| invalid("Animator Prefab definition missing"))?
+                        .document
+                        .scene,
+                    component,
+                    Some(instance),
+                )
+            }
+        };
+        let component = document
+            .components
+            .get(&id)
+            .ok_or_else(|| invalid("Animator component missing"))?;
+        let SceneComponentKind::Animator { clips, .. } = &component.kind else {
+            return Err(invalid("clock target is not Animator"));
+        };
+        if !clips.contains(&clip.asset) {
+            return Err(invalid("clip does not belong to Animator"));
+        }
+        if let Some(pin) = clip.revision {
+            if self
+                .current_versions
+                .get(&clip.asset)
+                .is_none_or(|v| v.revision != pin)
+            {
+                return Err(invalid("clip pin differs from Animator's current revision"));
+            }
+        }
+        let root = instance
+            .map(|instance| ProjectedEntityId::Prefab {
+                instance,
+                entity: component.entity,
+            })
+            .unwrap_or(ProjectedEntityId::Author(component.entity));
+        let parents: BTreeMap<_, _> = self
+            .projection
+            .entities
+            .iter()
+            .map(|e| (e.id, e.parent))
+            .collect();
+        let belongs = |mut entity: ProjectedEntityId| {
+            for _ in 0..=parents.len() {
+                if entity == root {
+                    return true;
+                }
+                let Some(Some(parent)) = parents.get(&entity) else {
+                    return false;
+                };
+                entity = *parent;
+            }
+            false
+        };
+        let mut renderers = BTreeMap::new();
+        for draw in &self.projection.draws {
+            if belongs(draw.entity) {
+                renderers
+                    .entry(draw.id.component)
+                    .or_insert((draw.entity, draw.geometry.model));
+            }
+        }
+        if renderers.len() != 1 {
+            return Err(invalid(
+                "Animator subtree must contain exactly one renderer",
+            ));
+        }
+        let (component, (entity, model)) = renderers.into_iter().next().unwrap();
+        let version = clip
+            .revision
+            .map(|revision| ResourceVersion {
+                asset: clip.asset,
+                revision,
+            })
+            .or_else(|| self.current_versions.get(&clip.asset).copied())
+            .ok_or_else(|| invalid("Animator clip version missing"))?;
+        let clip = self
+            .animations
+            .get(&version)
+            .ok_or_else(|| invalid("Animator clip data missing"))?;
+        let model_data = self
+            .resources
+            .models
+            .get(&model.asset)
+            .filter(|m| m.version == model)
+            .ok_or_else(|| invalid("Animator Model version missing"))?;
+        if clip
+            .clip
+            .tracks
+            .iter()
+            .any(|t| !model_data.document.nodes.iter().any(|n| n.id == t.node))
+        {
+            return Err(invalid(
+                "Animator clip contains nodes outside its renderer Model",
+            ));
+        }
+        Ok(SceneAnimatorRenderer {
+            entity,
+            component,
+            model,
+        })
+    }
+}
+
+impl SceneResourceSnapshot {
+    /// Turn a selected projected component into a complete author binding. Display names are never
+    /// interpreted as identities. Model-node targets pin the currently rendered Model revision.
+    pub fn effect_target_for_component(
+        &self,
+        target: ProjectedComponentId,
+        node: Option<LocalId>,
+    ) -> Result<EffectTarget, Error> {
+        let (component, instance_path) = match target {
+            ProjectedComponentId::Author(id) => (
+                self.scene
+                    .components
+                    .get(&id)
+                    .ok_or_else(|| invalid("Effect target component absent"))?,
+                vec![],
+            ),
+            ProjectedComponentId::Prefab {
+                instance,
+                component,
+            } => {
+                let prefab = self
+                    .scene
+                    .components
+                    .values()
+                    .find_map(|c| match c.kind {
+                        SceneComponentKind::PrefabInstance {
+                            instance: i,
+                            prefab,
+                            ..
+                        } if i == instance => Some(prefab),
+                        _ => None,
+                    })
+                    .ok_or_else(|| invalid("Effect target Prefab instance absent"))?;
+                let definition = self
+                    .resources
+                    .prefabs
+                    .get(&prefab)
+                    .ok_or_else(|| invalid("Effect target Prefab definition absent"))?;
+                (
+                    definition
+                        .document
+                        .scene
+                        .components
+                        .get(&component)
+                        .ok_or_else(|| invalid("Effect target definition component absent"))?,
+                    vec![instance],
+                )
+            }
+        };
+        if !matches!(
+            component.kind,
+            SceneComponentKind::Transform(_)
+                | SceneComponentKind::MeshRenderer { .. }
+                | SceneComponentKind::SkinnedMeshRenderer { .. }
+                | SceneComponentKind::Animator { .. }
+        ) {
+            return Err(invalid(
+                "Effect targets require Transform, renderer or Animator components",
+            ));
+        }
+        let model_node = if let Some(node) = node {
+            let model = match component.kind {
+                SceneComponentKind::MeshRenderer { model, .. }
+                | SceneComponentKind::SkinnedMeshRenderer { model, .. } => model,
+                _ => return Err(invalid("Model-node target requires renderer component")),
+            };
+            let model = self
+                .resources
+                .models
+                .get(&model)
+                .ok_or_else(|| invalid("Effect target Model absent"))?;
+            if !model.document.nodes.iter().any(|n| n.id == node) {
+                return Err(invalid("Effect target Model node absent"));
+            }
+            Some(EffectModelNode {
+                model: cell_3d::asset::AssetRef {
+                    asset: model.version.asset,
+                    revision: Some(model.version.revision),
+                },
+                node,
+            })
+        } else {
+            None
+        };
+        Ok(EffectTarget::Scene {
+            scene: self.scene_asset,
+            entity: component.entity,
+            component: component.id,
+            instance_path,
+            model_node,
+        })
+    }
+    /// A hierarchy selection maps to its unique Transform, including expanded Prefab entities.
+    pub fn effect_transform_target(
+        &self,
+        entity: ProjectedEntityId,
+    ) -> Result<EffectTarget, Error> {
+        let target = match entity {
+            ProjectedEntityId::Author(entity) => {
+                let component = self
+                    .scene
+                    .entities
+                    .get(&entity)
+                    .and_then(|e| {
+                        e.components.iter().find(|id| {
+                            matches!(
+                                self.scene.components[*id].kind,
+                                SceneComponentKind::Transform(_)
+                            )
+                        })
+                    })
+                    .ok_or_else(|| invalid("Effect target Transform absent"))?;
+                ProjectedComponentId::Author(*component)
+            }
+            ProjectedEntityId::Prefab { instance, entity } => {
+                let prefab = self
+                    .scene
+                    .components
+                    .values()
+                    .find_map(|c| match c.kind {
+                        SceneComponentKind::PrefabInstance {
+                            instance: i,
+                            prefab,
+                            ..
+                        } if i == instance => Some(prefab),
+                        _ => None,
+                    })
+                    .ok_or_else(|| invalid("Effect target instance absent"))?;
+                let scene = &self
+                    .resources
+                    .prefabs
+                    .get(&prefab)
+                    .ok_or_else(|| invalid("Effect target definition absent"))?
+                    .document
+                    .scene;
+                let component = scene
+                    .entities
+                    .get(&entity)
+                    .and_then(|e| {
+                        e.components.iter().find(|id| {
+                            scene
+                                .components
+                                .get(*id)
+                                .is_some_and(|c| matches!(c.kind, SceneComponentKind::Transform(_)))
+                        })
+                    })
+                    .ok_or_else(|| invalid("Effect target Transform absent"))?;
+                ProjectedComponentId::Prefab {
+                    instance,
+                    component: *component,
+                }
+            }
+        };
+        self.effect_target_for_component(target, None)
+    }
+}

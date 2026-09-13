@@ -85,6 +85,7 @@ pub enum AssetData {
     Material(MaterialAsset),
     Texture(TextureAsset),
     Animation(crate::animation::AnimationAsset),
+    Effect(crate::effects::EffectAsset),
 }
 
 impl AssetDocument {
@@ -100,6 +101,9 @@ impl AssetDocument {
             return Err(AssetError::Budget);
         }
         let document: Self = serde_json::from_slice(bytes)?;
+        if matches!(document.data, AssetData::Effect(_)) {
+            crate::effects::validate_json(bytes)?;
+        }
         if bytes.len() > document.descriptor_budget() {
             return Err(AssetError::Budget);
         }
@@ -127,6 +131,7 @@ impl AssetDocument {
             AssetData::Material(_) => AssetKind::Material,
             AssetData::Texture(_) => AssetKind::Texture,
             AssetData::Animation(_) => AssetKind::Animation,
+            AssetData::Effect(_) => AssetKind::Custom("cell.effect".into()),
         }
     }
     pub fn validate(&self) -> AssetResult<()> {
@@ -138,6 +143,7 @@ impl AssetDocument {
             AssetData::Material(v) => v.validate(),
             AssetData::Texture(v) => v.validate(),
             AssetData::Animation(v) => v.validate().map_err(|_| AssetError::Invalid("animation")),
+            AssetData::Effect(v) => v.validate(),
         }
     }
     pub fn blobs(&self) -> &[DataBlock] {
@@ -146,6 +152,7 @@ impl AssetDocument {
             AssetData::Texture(v) => &v.blocks,
             AssetData::Material(_) => &[],
             AssetData::Animation(_) => &[],
+            AssetData::Effect(_) => &[],
         }
     }
     /// Match exactly the Revision's auxiliary roles (the primary `content` is excluded).
@@ -204,6 +211,20 @@ impl AssetDocument {
                 .collect(),
             AssetData::Texture(_) => Vec::new(),
             AssetData::Animation(_) => Vec::new(),
+            AssetData::Effect(v) => v
+                .resources
+                .iter()
+                .filter_map(|r| match r.source {
+                    crate::effects::EffectResourceSource::Asset(reference) => Some((
+                        reference,
+                        match r.kind {
+                            crate::effects::ResourceKind::Texture => AssetKind::Texture,
+                            crate::effects::ResourceKind::Model => AssetKind::Model,
+                        },
+                    )),
+                    _ => None,
+                })
+                .collect(),
         }
     }
     /// Slots are stable local IDs in the material slots or texture bindings, never array offsets.
@@ -224,6 +245,14 @@ impl AssetDocument {
                     .find(|s| s.id.as_str() == slot)
                     .ok_or(AssetError::Invalid("unknown texture binding"))?;
                 target.texture = reference;
+            }
+            AssetData::Effect(v) => {
+                let target = v
+                    .resources
+                    .iter_mut()
+                    .find(|r| r.id.as_str() == slot)
+                    .ok_or(AssetError::Invalid("unknown effect resource slot"))?;
+                target.source = crate::effects::EffectResourceSource::Asset(reference);
             }
             AssetData::Texture(_) => {
                 return Err(AssetError::Invalid("texture has no asset binding"));
@@ -263,6 +292,23 @@ impl AssetDocument {
             }
             AssetData::Texture(_) => {}
             AssetData::Animation(_) => {}
+            AssetData::Effect(v) => {
+                // Reject every unsupported pinned remap before changing any resource slot.
+                for r in &v.resources {
+                    if let crate::effects::EffectResourceSource::Asset(reference) = r.source {
+                        if reference.revision.is_some() && assets.contains_key(&reference.asset) {
+                            return Err(AssetError::Invalid(
+                                "pinned copy requires revision mapping",
+                            ));
+                        }
+                    }
+                }
+                for r in &mut v.resources {
+                    if let crate::effects::EffectResourceSource::Asset(reference) = &mut r.source {
+                        remap(reference)?;
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -282,6 +328,7 @@ impl AssetData {
             Self::Material(_) => "cell.material",
             Self::Texture(_) => "cell.texture",
             Self::Animation(_) => "cell.animation",
+            Self::Effect(_) => "cell.effect",
         }
     }
 }

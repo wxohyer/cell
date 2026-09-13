@@ -12,13 +12,26 @@ use std::collections::BTreeMap;
 #[derive(Default)]
 pub struct PrefabProjectAdapter {
     runtime: bool,
+    effects: bool,
 }
 impl PrefabProjectAdapter {
     pub fn new() -> Self {
-        Self { runtime: false }
+        Self {
+            runtime: false,
+            effects: false,
+        }
+    }
+    pub fn new_effects() -> Self {
+        Self {
+            runtime: true,
+            effects: true,
+        }
     }
     pub fn new_runtime() -> Self {
-        Self { runtime: true }
+        Self {
+            runtime: true,
+            effects: false,
+        }
     }
     pub fn encode(&self, prefab: &PrefabDocument) -> Result<Vec<u8>, ProjectCommandError> {
         prefab.validate().map_err(prefab_error)?;
@@ -94,7 +107,13 @@ impl PrefabProjectAdapter {
 }
 impl ProjectDomainAdapter for PrefabProjectAdapter {
     fn minimum_project_epoch(&self) -> u32 {
-        if self.runtime { 6 } else { 2 }
+        if self.effects {
+            7
+        } else if self.runtime {
+            6
+        } else {
+            2
+        }
     }
 
     fn validates_relations(&self) -> bool {
@@ -102,17 +121,31 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
     }
     fn validate_relations(
         &self,
-        _asset: AssetId,
+        asset: AssetId,
         bytes: &[u8],
         descriptors: &cell_project::ProjectDomainDescriptors,
     ) -> Result<cell_project::ProjectDomainRelationCheck, ProjectCommandError> {
-        crate::material_bindings::validate(&self.decode(bytes)?.scene, descriptors)
+        let scene = self.decode(bytes)?.scene;
+        let a = crate::material_bindings::validate(&scene, descriptors)?;
+        let b = crate::effect_bindings::validate(asset, &scene, true, descriptors)?;
+        let mut missing = Vec::new();
+        for c in [a, b] {
+            if let cell_project::ProjectDomainRelationCheck::Require(r) = c {
+                missing.extend(r);
+            }
+        }
+        Ok(if missing.is_empty() {
+            cell_project::ProjectDomainRelationCheck::Complete
+        } else {
+            cell_project::ProjectDomainRelationCheck::Require(missing)
+        })
     }
     fn minimum_document_epoch(&self, bytes: &[u8]) -> Result<u32, ProjectCommandError> {
         Ok(match self.decode(bytes)?.schema_version {
             1 => 2,
             2 => 5,
             3 => 6,
+            4 => 7,
             _ => unreachable!("validated schema"),
         })
     }
@@ -122,7 +155,9 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
         bytes: &[u8],
     ) -> Result<Option<cell_project::ProjectDomainMigration>, ProjectCommandError> {
         let before = self.decode(bytes)?;
-        let Some(after) = (if self.runtime {
+        let Some(after) = (if self.effects {
+            before.migrate_effects()
+        } else if self.runtime {
             before.migrate_runtime()
         } else {
             before.migrate_material_bindings()

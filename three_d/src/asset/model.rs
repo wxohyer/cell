@@ -25,13 +25,19 @@ impl Default for Transform {
 }
 impl Transform {
     pub fn validate(&self) -> AssetResult<()> {
-        crate::document::SceneTransform {
+        // Imported Model nodes can use a zero scale to hide geometry until an animation
+        // reveals it. Scene author transforms still require invertible scales.
+        let mut scene = crate::document::SceneTransform {
             translation: self.translation,
             rotation: self.rotation,
             scale: self.scale,
+        };
+        for value in &mut scene.scale {
+            if *value == 0.0 {
+                *value = 1.0;
+            }
         }
-        .validate()
-        .map_err(|_| AssetError::Invalid("TRS"))
+        scene.validate().map_err(|_| AssetError::Invalid("TRS"))
     }
 }
 

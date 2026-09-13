@@ -43,8 +43,7 @@ Model 的逻辑 span 扫描上限与图的物理块读取预算分别计费：�
 
 - 右手系、Y-up、米；相机约定 local -Z，角度为弧度，quaternion 为 `[x,y,z,w]`。
   列向量，局部矩阵 `T * R * S`，世界矩阵 `parent_world * local`。
-- f64 作者 TRS 复用 Scene 的纯数值不变量：有限值、非零 scale、单位 quaternion。
-  非均匀和负缩放允许；来源 shear 不可静默拆成 TRS，D2 必须拒绝或显式烘焙并报告。
+- f64 Model 节点 TRS 要求有限值和单位 quaternion；允许零 scale 表达来源动画中暂时隐藏的几何，渲染当前姿态时跳过退化绘制，动画恢复非零 scale 后重新显示。Scene 作者实体 TRS 仍要求非零 scale。非均匀和负缩放允许；来源 shear 不可静默拆成 TRS，D2 必须拒绝或显式烘焙并报告。
   世界矩阵到 GPU 精度转换、负行列式的绕序/切线修正由运行编译与 renderer 完成。
 - 父节点使用稳定 ID，校验悬空父级及循环；null parent 构成有序根集。
   多节点可引用同一 mesh。静态档案没有 skin、morph、animation 字段，传入即拒绝。

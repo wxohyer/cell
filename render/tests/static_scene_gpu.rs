@@ -385,6 +385,31 @@ impl Fixture {
         key
     }
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn zero_scale_model_draw_is_hidden_until_animation_reveals_it() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut fixture = Fixture::new(1);
+    fixture.projection.draws[0].world = world([0.; 3], [0., 0., 0.5]);
+    let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    renderer
+        .update(&fixture.projection, &fixture.source)
+        .unwrap();
+    assert_eq!(renderer.stats().draws, 0);
+    fixture.projection.draws[0].world = world([1.; 3], [0., 0., 0.5]);
+    renderer
+        .update(&fixture.projection, &fixture.source)
+        .unwrap();
+    assert_eq!(renderer.stats().draws, 1);
+    validation(scope).await;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn zero_scale_model_draw_is_hidden_until_animation_reveals_it_native() {
+    pollster::block_on(zero_scale_model_draw_is_hidden_until_animation_reveals_it());
+}
 fn target(ctx: &RenderContext<'_>) -> Arc<ExternalImageTarget> {
     // Registry-produced targets exercise the real external-image ownership and format contract.
     UiMeshRenderer::new_with_format(ctx, FORMAT)

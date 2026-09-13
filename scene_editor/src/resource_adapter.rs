@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 
 use cell_3d::asset::{
-    AssetDocument, AssetError, AssetRef, MAX_DESCRIPTOR_BYTES, ResourceImportDraft,
+    AssetDocument, AssetError, AssetRef, MAX_ANIMATION_DESCRIPTOR_BYTES, MAX_DESCRIPTOR_BYTES,
+    ResourceImportDraft,
 };
 use cell_project::{
     ImportDocumentContext, ProjectCommandError, ProjectDomainAdapter, ProjectDomainApplyResult,
@@ -56,7 +57,12 @@ impl ProjectDomainAdapter for ThreeDResourceAdapter {
         bytes: &[u8],
         context: &ImportDocumentContext<'_>,
     ) -> Result<Vec<u8>, ProjectCommandError> {
-        if bytes.len() > MAX_DESCRIPTOR_BYTES {
+        let descriptor_budget = if *context.kind == AssetKind::Animation {
+            MAX_ANIMATION_DESCRIPTOR_BYTES
+        } else {
+            MAX_DESCRIPTOR_BYTES
+        };
+        if bytes.len() > descriptor_budget {
             return Err(asset_error(AssetError::Budget));
         }
         #[derive(serde::Deserialize)]

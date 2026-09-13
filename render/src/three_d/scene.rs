@@ -466,15 +466,13 @@ impl StaticSceneRenderer {
         if input.len() > self.limits.max_draws || input.len() > u32::MAX as usize {
             return Err(StaticRenderError::Budget("draws"));
         }
-        let mut stats = StaticSceneStats {
-            draws: input.len(),
-            ..Default::default()
-        };
+        let mut stats = StaticSceneStats::default();
         let mut draws = Vec::with_capacity(input.len());
         let mut geometry_keys = BTreeSet::new();
         let mut material_keys = BTreeSet::new();
         for draw in input {
-            if !draw.world.is_finite() || !draw.world.determinant().is_finite() {
+            let determinant = draw.world.determinant();
+            if !draw.world.is_finite() || !determinant.is_finite() {
                 return Err(StaticRenderError::NonFinite);
             }
             if let Some(palette) = &draw.skin_palette {
@@ -497,8 +495,13 @@ impl StaticSceneRenderer {
                 .transpose()?;
             geometry_keys.insert(draw.geometry.clone());
             material_keys.insert(material);
-            draws.push((draw, material));
+            // A zero-scale Model node is hidden at this pose. Keep its resources authorized and
+            // resident, then admit its draw when an animation makes the transform invertible.
+            if determinant != 0.0 {
+                draws.push((draw, material));
+            }
         }
+        stats.draws = draws.len();
         if geometry_keys.len() > self.limits.max_geometries {
             return Err(StaticRenderError::Budget("geometries"));
         }

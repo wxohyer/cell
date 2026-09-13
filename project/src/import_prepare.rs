@@ -82,7 +82,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         let mut metadata_bytes = 0usize;
         for node in &graph.assets {
             if node.document.len() > IMPORT_DESCRIPTOR_BYTES {
-                return Err(budget("candidate descriptor exceeds 1 MiB"));
+                return Err(budget("candidate descriptor exceeds 2 MiB"));
             }
             input_bytes = input_bytes
                 .checked_add(node.document.len())

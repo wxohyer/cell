@@ -149,6 +149,8 @@ impl CommandCompletionEffects {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ProjectControllerOutcome {
     pub status: String,
+    /// The asynchronous 3D import reached a terminal ProjectSession result.
+    pub scene_import_completed: bool,
     pub model_changed: bool,
     pub finish_rename: bool,
     pub project_list_changed: bool,
@@ -1099,7 +1101,7 @@ impl ProjectController {
         self.scene_import_cancel = Some(context.cancellation.clone());
         let dispatched = self.dispatch_task(
             move || async move {
-                let result = scene_editor::import_gltf_source_into(
+                let result = scene_editor::import_gltf_source_auto_into(
                     session.as_ref(),
                     project,
                     revision,
@@ -1109,6 +1111,11 @@ impl ProjectController {
                     &mut cell_id::SystemIdGenerator,
                     context,
                     destination,
+                    if cfg!(target_arch = "wasm32") {
+                        scene_editor::GltfImportProfile::Standard
+                    } else {
+                        scene_editor::GltfImportProfile::Extended
+                    },
                 )
                 .await;
                 ProjectTaskEvent::SceneImportCompleted { project, result }
@@ -2597,9 +2604,9 @@ impl ProjectController {
                     .as_ref()
                     .is_none_or(|session| session.manifest().project_id != project)
                 {
-                    return outcome("原项目导入已结束，当前项目保持不变");
+                    return completed_scene_import(outcome("原项目导入已结束，当前项目保持不变"));
                 }
-                match result {
+                completed_scene_import(match result {
                     Ok(imported) => {
                         self.scene.browser_selection = Some(imported.prefab);
                         self.scene.selected_prefab = Some(imported.prefab);
@@ -2624,7 +2631,9 @@ impl ProjectController {
                             )
                         ) || matches!(&error, scene_editor::GltfImportError::Session(e) if e.code() == ProjectSessionErrorCode::Cancelled)
                         {
-                            return outcome("模型导入已取消，项目保持此前状态");
+                            return completed_scene_import(outcome(
+                                "模型导入已取消，项目保持此前状态",
+                            ));
                         }
                         let code = match &error {
                             scene_editor::GltfImportError::Session(error) => {
@@ -2642,7 +2651,7 @@ impl ProjectController {
                         };
                         controller_error(code, error.to_string())
                     }
-                }
+                })
             }
             ProjectTaskEvent::SceneSnapshotLoaded { key, result } => {
                 if self.scene.pending == Some(key) {
@@ -3013,6 +3022,11 @@ fn outcome(status: impl Into<String>) -> ProjectControllerOutcome {
         status: status.into(),
         ..ProjectControllerOutcome::default()
     }
+}
+
+fn completed_scene_import(mut outcome: ProjectControllerOutcome) -> ProjectControllerOutcome {
+    outcome.scene_import_completed = true;
+    outcome
 }
 
 fn scene_controller_error(
@@ -5149,6 +5163,7 @@ mod tests {
             outcomes.iter().all(|result| result.error_code.is_none()),
             "{outcomes:?}"
         );
+        assert!(outcomes.iter().any(|result| result.scene_import_completed));
         let prefab = controller.scene_selected_prefab().unwrap();
         let snapshot = controller
             .session

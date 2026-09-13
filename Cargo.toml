@@ -152,3 +152,11 @@ strip = "none"
 # Keep the interactive research viewer's 200k+ point CPU ordering responsive in dev builds.
 [profile.dev.package.gaussian_splatting]
 opt-level = 3
+
+# Large 3D imports hash hundreds of MiB in bounded staging; keep debug editor feedback timely.
+[profile.dev.package.sha2]
+opt-level = 3
+
+# Large imported textures are resized for Project Browser previews on a background task.
+[profile.dev.package.image]
+opt-level = 3

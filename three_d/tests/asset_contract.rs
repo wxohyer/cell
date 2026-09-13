@@ -53,6 +53,59 @@ fn canonical_v1_fixtures_roundtrip_and_validate_real_blocks() {
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
+fn model_nodes_can_be_hidden_by_zero_scale_without_relaxing_scene_author_transforms() {
+    let mut document = model();
+    mesh(&mut document).nodes[0].transform.scale = [0.; 3];
+    document.validate().unwrap();
+    assert!(
+        cell_3d::document::SceneTransform {
+            scale: [0.; 3],
+            ..Default::default()
+        }
+        .validate()
+        .is_err()
+    );
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn animation_descriptors_can_exceed_one_mib_but_other_assets_keep_their_limit() {
+    use cell_3d::animation::{
+        AnimationAsset, AnimationChannel, AnimationClip, Interpolation, NodeAnimationTrack,
+    };
+    let document = AssetDocument::new(AssetData::Animation(AnimationAsset {
+        clip: AnimationClip {
+            name: "Long TRS clip".into(),
+            duration: 59_999.,
+            tracks: vec![NodeAnimationTrack {
+                node: LocalId::new("node/0").unwrap(),
+                translation: Some(AnimationChannel {
+                    interpolation: Interpolation::Linear,
+                    components: 3,
+                    times: (0..60_000).map(f64::from).collect(),
+                    values: vec![0.; 180_000],
+                    in_tangents: None,
+                    out_tangents: None,
+                }),
+                rotation: None,
+                scale: None,
+            }],
+        },
+    }));
+    let bytes = document.encode().unwrap();
+    assert!(bytes.len() > MAX_DESCRIPTOR_BYTES);
+    assert!(bytes.len() <= MAX_ANIMATION_DESCRIPTOR_BYTES);
+    assert_eq!(AssetDocument::decode(&bytes).unwrap(), document);
+    let mut oversized_model = MODEL.to_vec();
+    oversized_model.extend(vec![b' '; MAX_DESCRIPTOR_BYTES]);
+    assert!(matches!(
+        AssetDocument::decode(&oversized_model),
+        Err(AssetError::Budget)
+    ));
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
 fn unknown_semantics_are_rejected_at_every_nested_boundary() {
     let original: serde_json::Value = serde_json::from_slice(MODEL).unwrap();
     for pointer in [

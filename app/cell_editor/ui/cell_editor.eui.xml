@@ -153,5 +153,6 @@
       </SizeBox>
     </Modal>
     <BlueprintMessages id="blueprint-messages"/>
+    <ProjectImportMessages id="project-import-messages"/>
   </GlobalOverlays>
 </ApplicationLayerHost>

@@ -5,6 +5,7 @@ use math::{Rect, Vec2};
 pub struct BlueprintMessages {
     pub message: Message,
     pub viewport: Option<Rect>,
+    global: bool,
 }
 impl BlueprintMessages {
     pub fn register(
@@ -17,10 +18,28 @@ impl BlueprintMessages {
             Ok(Box::new(Self {
                 message,
                 viewport: None,
+                global: false,
+            }))
+        })?;
+        registry.register("ProjectImportMessages", |_, _| {
+            let mut message = Message::new();
+            message.set_max_count(2);
+            message.set_top(48.);
+            Ok(Box::new(Self {
+                message,
+                viewport: None,
+                global: true,
             }))
         })?;
         registry.register_layout_descriptor(
             "BlueprintMessages",
+            eui::WidgetLayoutDescriptor {
+                participation: Some(eui::LayoutParticipation::Overlay),
+                ..Default::default()
+            },
+        )?;
+        registry.register_layout_descriptor(
+            "ProjectImportMessages",
             eui::WidgetLayoutDescriptor {
                 participation: Some(eui::LayoutParticipation::Overlay),
                 ..Default::default()
@@ -77,6 +96,10 @@ impl Widget for BlueprintMessages {
         self.message.overlay_descriptor()
     }
     fn prepare_overlay(&mut self, viewport: Rect) {
+        if self.global {
+            self.message.set_available_bounds(viewport);
+            return;
+        }
         if let Some(bounds) = self.viewport {
             let min = Vec2::new(
                 bounds.min.x.max(viewport.min.x),

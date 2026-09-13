@@ -1,0 +1,393 @@
+//! A disposable material document view. Resource reads belong to the project controller.
+use crate::{
+    material_preview::{MaterialPreview, PreviewShape},
+    project_controller::ProjectController,
+};
+use cell_graphics::paint_image::ExternalImageId;
+use db::AssetId;
+use eui::{
+    DeclarativeUi, UiAction, UiActionKind, UiActionValue, UiSelectionKey, Widget, WidgetId,
+    WidgetRef,
+};
+use eui_components::{ImageViewport, ImageViewportAction, ViewportIntent};
+use math::{Rect, Vec2};
+use std::sync::Arc;
+
+pub(crate) struct MaterialDocument {
+    pub viewport: WidgetId,
+    pub toolbar: WidgetId,
+    image: ExternalImageId,
+    model_select: WidgetId,
+    ground: WidgetId,
+    status: WidgetId,
+    commands: Vec<(WidgetId, &'static str)>,
+    models: Vec<(AssetId, String)>,
+    selected_model: Option<AssetId>,
+    preview: MaterialPreview,
+    data: Option<Arc<crate::project_controller::MaterialPreviewData>>,
+    active: bool,
+    exposure_ev: f32,
+    message: String,
+    render_error: Option<String>,
+    feedback_pending: bool,
+}
+
+impl MaterialDocument {
+    pub fn new() -> (WidgetRef, Self) {
+        let image = ExternalImageId::new();
+        let mut viewport = ImageViewport::new(image);
+        viewport.set_alt("材质预览 · 拖动旋转，滚轮缩放");
+        let viewport_id = viewport.id();
+        let mut models = eui::Select::from_options(shape_options(&[]));
+        models.set_value(Some("sphere"));
+        models.style_mut().size = Vec2::new(190., 28.);
+        models.style_mut().popup_width = 360.;
+        models.style_mut().font_size = 12.;
+        models.set_show_search(true);
+        let model_select = models.id();
+        let mut ground = eui::Checkbox::new("地面");
+        ground.set_checked(true);
+        let ground_id = ground.id();
+        let mut row = eui::WrapBox::new();
+        row.set_padding(Vec2::new(6., 4.));
+        row.set_spacing(Vec2::new(5., 4.));
+        row.push(models);
+        let mut commands = Vec::new();
+        for (label, key, icon) in [
+            ("导入模型", "scene-import", "cell/resources/model"),
+            ("适应", "fit", "cell/navigation/fit-view"),
+            ("曝光 −", "darker", "cell/navigation/zoom-out"),
+            ("曝光 +", "brighter", "cell/navigation/zoom-in"),
+            ("重试", "retry", "cell/navigation/refresh"),
+        ] {
+            let button = crate::editor_toolbar::button(label, icon);
+            commands.push((button.id(), key));
+            row.push(button);
+        }
+        row.push(ground);
+        let toolbar = crate::editor_toolbar::EditorToolbar::new(Box::new(row));
+        let toolbar_id = toolbar.id();
+        let tools = eui_components::ViewportTools::new(Box::new(viewport), Box::new(toolbar))
+            .expect("material preview toolbar");
+        let mut status = eui::Label::new("正在读取材质…");
+        status.style_mut().font_size = 11.;
+        let status_id = status.id();
+        let mut dock = eui::DockPanel::new();
+        dock.set_center(tools);
+        dock.set_bottom(eui::DockItem::new(status, eui::DockSize::Pixels(32.)));
+        (
+            Box::new(dock),
+            Self {
+                viewport: viewport_id,
+                toolbar: toolbar_id,
+                image,
+                model_select,
+                ground: ground_id,
+                status: status_id,
+                commands,
+                models: Vec::new(),
+                selected_model: None,
+                preview: MaterialPreview::default(),
+                data: None,
+                active: false,
+                exposure_ev: 0.,
+                message: String::new(),
+                render_error: None,
+                feedback_pending: false,
+            },
+        )
+    }
+
+    pub fn sync(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        controller: &mut ProjectController,
+        asset: AssetId,
+        active: bool,
+    ) {
+        self.active = active;
+        if !active {
+            self.data = None;
+            self.preview.clear_resources();
+            self.set_message(ui, "点击此页加载材质预览".into());
+            return;
+        }
+        let models = controller.material_preview_models();
+        if models != self.models {
+            self.models = models;
+            // A removed custom model stays an explicit missing selection; never substitute geometry.
+            let selected = self.shape_key();
+            let mut options = shape_options(&self.models);
+            if let Some(id) = self
+                .selected_model
+                .filter(|id| !self.models.iter().any(|(candidate, _)| candidate == id))
+            {
+                options.push(eui::SelectOption::new(
+                    format!("model:{id}"),
+                    "模型已不可用",
+                ));
+            }
+            ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(self.model_select, |widget| {
+                    let select = widget.as_any_mut().downcast_mut::<eui::Select>().unwrap();
+                    select.set_option_items(options);
+                    select.set_value(Some(&selected));
+                });
+        }
+        controller.request_material_preview(asset, self.selected_model);
+        let selected = self.shape_key();
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(self.model_select, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::Select>()
+                    .unwrap()
+                    .set_value(Some(&selected));
+            });
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(self.ground, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::Checkbox>()
+                    .unwrap()
+                    .set_checked(self.preview.ground());
+            });
+        if let Some((id, _)) = self
+            .commands
+            .iter()
+            .find(|(_, command)| *command == "scene-import")
+        {
+            let enabled = controller.can_modify_project() && !controller.has_pending_operation();
+            ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(*id, |widget| {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<eui::Button>()
+                        .unwrap()
+                        .set_enabled(enabled);
+                });
+        }
+        let data = controller.material_preview_data(asset);
+        if self
+            .data
+            .as_ref()
+            .zip(data.as_ref())
+            .is_none_or(|(a, b)| !Arc::ptr_eq(a, b))
+        {
+            self.render_error = None;
+        }
+        self.data = data;
+        let message = if let Some(error) = controller.material_preview_error(asset) {
+            format!("材质预览失败：{error}")
+        } else if let Some(error) = &self.render_error {
+            format!("材质预览失败：{error}")
+        } else if let Some(data) = &self.data {
+            let material = &data.material.materials[&data.material.root];
+            let description = match &material.model {
+                cell_3d::asset::MaterialModel::Pbr {
+                    metallic,
+                    roughness,
+                    ..
+                } => format!("PBR · 金属度 {metallic:.2} · 粗糙度 {roughness:.2}"),
+                cell_3d::asset::MaterialModel::Unlit { .. } => "无光照材质".into(),
+                cell_3d::asset::MaterialModel::MatCap { .. } => "MatCap 材质".into(),
+            };
+            format!(
+                "{description} · {} 张贴图 · 曝光 {:+.1} EV · 拖动旋转 / 右键平移 / 滚轮缩放",
+                material.textures.len(),
+                self.exposure_ev
+            )
+        } else {
+            "正在读取材质与模型…".into()
+        };
+        self.set_message(ui, message);
+    }
+
+    fn set_message(&mut self, ui: &mut DeclarativeUi, message: String) {
+        if self.message == message {
+            return;
+        }
+        self.message = message.clone();
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(self.status, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::Label>()
+                    .unwrap()
+                    .set_text(message);
+            });
+    }
+
+    fn shape_key(&self) -> String {
+        match self.selected_model {
+            Some(id) => format!("model:{id}"),
+            None if self.preview.shape() == PreviewShape::Cylinder => "cylinder".into(),
+            None => "sphere".into(),
+        }
+    }
+
+    pub fn action(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        controller: &mut ProjectController,
+        asset: AssetId,
+        action: &UiAction,
+    ) -> bool {
+        if !self.active {
+            return false;
+        }
+        if action.source == self.model_select && action.kind == UiActionKind::SelectionChanged {
+            let UiActionValue::Selection {
+                key: Some(UiSelectionKey::Text(key)),
+                ..
+            } = &action.value
+            else {
+                return false;
+            };
+            let (shape, model) = match key.as_str() {
+                "sphere" => (PreviewShape::Sphere, None),
+                "cylinder" => (PreviewShape::Cylinder, None),
+                _ => {
+                    let Some(id) = key
+                        .strip_prefix("model:")
+                        .and_then(|value| value.parse::<AssetId>().ok())
+                    else {
+                        return false;
+                    };
+                    if !self.models.iter().any(|(candidate, _)| *candidate == id) {
+                        return false;
+                    }
+                    (PreviewShape::Model, Some(id))
+                }
+            };
+            self.selected_model = model;
+            self.preview.set_shape(shape);
+            self.preview.fit_requested = true;
+            self.render_error = None;
+            self.data = None;
+            controller.request_material_preview(asset, model);
+            return true;
+        }
+        if action.source == self.ground && action.kind == UiActionKind::ValueChanged {
+            if let UiActionValue::Bool(value) = action.value {
+                self.preview.set_ground(value);
+                return true;
+            }
+        }
+        if action.kind == UiActionKind::Activated {
+            if let Some((_, command)) = self.commands.iter().find(|(id, _)| *id == action.source) {
+                match *command {
+                    "fit" => {
+                        self.preview.orbit = Default::default();
+                        self.preview.fit_requested = true;
+                    }
+                    "darker" => self.exposure_ev = (self.exposure_ev - 0.5).max(-4.),
+                    "brighter" => self.exposure_ev = (self.exposure_ev + 0.5).min(4.),
+                    "retry" => {
+                        self.render_error = None;
+                        self.preview.clear_resources();
+                        controller.retry_material_preview(asset, self.selected_model);
+                    }
+                    _ => return false,
+                }
+                self.preview.set_exposure(2_f32.powf(self.exposure_ev));
+                return true;
+            }
+        }
+        if let Some(action) = ImageViewportAction::from_ui(action, self.viewport) {
+            let size = ui
+                .runtime()
+                .scene()
+                .with_widget(self.viewport, |w| w.bounds().size())
+                .unwrap_or(Vec2::splat(1.));
+            let result = match action.intent() {
+                ViewportIntent::Orbit(delta) => self.preview.orbit.rotate(delta),
+                ViewportIntent::Pan(delta) => self.preview.orbit.pan(delta, size),
+                ViewportIntent::Zoom(delta) => self.preview.orbit.zoom(delta.y),
+                _ => Ok(()),
+            };
+            if let Err(error) = result {
+                self.set_message(ui, error.to_string());
+            }
+            return true;
+        }
+        false
+    }
+
+    pub fn encode(&mut self, ui: &DeclarativeUi, frame: &mut eui_winit::UiGpuFrame<'_>) {
+        if !self.active {
+            return;
+        }
+        if self.render_error.is_some() {
+            return;
+        }
+        if self.data.is_none() {
+            frame.images.unregister(self.image);
+            return;
+        }
+        let bounds = ui
+            .runtime()
+            .scene()
+            .with_widget(self.viewport, |w| w.bounds())
+            .unwrap_or(Rect::from_min_max(Vec2::ZERO, Vec2::ZERO));
+        let material = self.data.as_ref().map(|data| &data.material);
+        let model = self.data.as_ref().and_then(|data| data.model.as_ref());
+        // A preview failure belongs to this tab, not the Scene editor's write gate.
+        if let Err(error) = self
+            .preview
+            .encode(frame, self.image, bounds, material, model)
+        {
+            frame.images.unregister(self.image);
+            self.render_error = Some(error);
+            self.feedback_pending = true;
+        }
+    }
+
+    pub fn feedback_pending(&self) -> bool {
+        self.feedback_pending
+    }
+
+    pub fn image(&self) -> ExternalImageId {
+        self.image
+    }
+
+    #[cfg(test)]
+    pub fn is_ready(&self) -> bool {
+        self.data.is_some() && self.render_error.is_none()
+    }
+
+    pub fn external_command(&self, action: &UiAction) -> Option<&'static str> {
+        self.commands
+            .iter()
+            .find(|(id, command)| *id == action.source && *command == "scene-import")
+            .map(|(_, command)| *command)
+    }
+
+    pub fn flush_feedback(&mut self, ui: &mut DeclarativeUi) {
+        if !self.feedback_pending {
+            return;
+        }
+        self.feedback_pending = false;
+        if let Some(error) = &self.render_error {
+            self.set_message(ui, format!("材质预览失败：{error}"));
+        }
+    }
+}
+
+fn shape_options(models: &[(AssetId, String)]) -> Vec<eui::SelectOption> {
+    let mut options = vec![
+        eui::SelectOption::new("sphere", "球体"),
+        eui::SelectOption::new("cylinder", "圆柱"),
+    ];
+    options.extend(
+        models.iter().map(|(id, name)| {
+            eui::SelectOption::new(format!("model:{id}"), format!("模型 · {name}"))
+        }),
+    );
+    options
+}

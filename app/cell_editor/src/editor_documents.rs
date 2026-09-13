@@ -36,6 +36,7 @@ pub struct SceneCanvasIds {
 }
 
 enum Surface {
+    Material(crate::material_document::MaterialDocument),
     Scene {
         image: ExternalImageId,
         ids: SceneCanvasIds,
@@ -68,6 +69,7 @@ pub struct EditorDocuments {
     /// One disposable image tab. Pinning is owned by the controller's document view session.
     preview_image: Option<String>,
     records: BTreeMap<String, Record>,
+    material_images: std::collections::BTreeSet<ExternalImageId>,
     scene_camera_inertia_active: bool,
 }
 impl EditorDocuments {
@@ -78,6 +80,7 @@ impl EditorDocuments {
             active: None,
             preview_image: None,
             records: BTreeMap::new(),
+            material_images: Default::default(),
             scene_camera_inertia_active: false,
         }
     }
@@ -192,6 +195,10 @@ impl EditorDocuments {
             let key = active_key.as_ref().unwrap();
             if !self.records.contains_key(key) {
                 let (content, surface): (WidgetRef, Surface) = match kind {
+                    EditorKind::Material => {
+                        let (content, document) = crate::material_document::MaterialDocument::new();
+                        (content, Surface::Material(document))
+                    }
                     EditorKind::Scene => {
                         let image = ExternalImageId::new();
                         let mut viewport = ImageViewport::new(image);
@@ -374,6 +381,7 @@ impl EditorDocuments {
                     EditorKind::Ui => cell_icons::builtin::resources::UI_SCENE,
                     EditorKind::Blueprint => cell_icons::builtin::resources::BLUEPRINT_SCENE,
                     EditorKind::Asset => cell_icons::builtin::resources::PROJECT_IDENTITY_THUMBNAIL,
+                    EditorKind::Material => cell_icons::builtin::resources::MATERIAL,
                     _ => cell_icons::builtin::resources::SCENE_3D,
                 };
                 let inserted = ui
@@ -489,8 +497,19 @@ impl EditorDocuments {
             });
         let writable = controller.has_project_write_access();
         let busy = controller.has_pending_operation();
+        if !active.is_some_and(|(_, kind)| kind == EditorKind::Material) {
+            controller.clear_material_preview();
+        }
         for (key, record) in &mut self.records {
             match &mut record.surface {
+                Surface::Material(document) => {
+                    document.sync(
+                        ui,
+                        controller,
+                        record.asset,
+                        Some(key) == active_key.as_ref(),
+                    );
+                }
                 Surface::Scene {
                     snapshot,
                     preview,
@@ -719,8 +738,56 @@ impl EditorDocuments {
                     .iter()
                     .find(|(id, _)| *id == action.source)
                     .map(|(_, command)| (record.asset, *command)),
+                Surface::Material(document) => document
+                    .external_command(action)
+                    .map(|command| (record.asset, command)),
                 _ => None,
             })
+    }
+
+    pub fn material_feedback_pending(&self) -> bool {
+        self.records.values().any(|record| matches!(&record.surface, Surface::Material(document) if document.feedback_pending()))
+    }
+
+    #[cfg(test)]
+    pub fn material_preview_ready(&self, asset: AssetId) -> bool {
+        self.records.values().any(|record| {
+            record.asset == asset
+                && matches!(&record.surface, Surface::Material(document) if document.is_ready())
+        })
+    }
+
+    pub fn flush_material_feedback(&mut self, ui: &mut DeclarativeUi) {
+        for record in self.records.values_mut() {
+            if let Surface::Material(document) = &mut record.surface {
+                document.flush_feedback(ui);
+            }
+        }
+    }
+
+    /// Standard controls express preview-only intents; Project reads retain their own revision.
+    pub fn material_preview_action(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        controller: &mut ProjectController,
+        action: &UiAction,
+    ) -> bool {
+        let Some(record) = self
+            .active
+            .as_ref()
+            .and_then(|key| self.records.get_mut(key))
+        else {
+            return false;
+        };
+        if let Surface::Material(document) = &mut record.surface {
+            let handled = document.action(ui, controller, record.asset, action);
+            if handled && ImageViewportAction::from_ui(action, document.viewport).is_none() {
+                document.sync(ui, controller, record.asset, true);
+            }
+            handled
+        } else {
+            false
+        }
     }
 
     /// Buttons share the same semantic navigation intents as the image Input adapter.
@@ -973,7 +1040,7 @@ impl EditorDocuments {
             match &mut record.surface {
                 Surface::Scene { preview, .. } => preview.interaction.reject_submission(),
                 Surface::Blueprint { views, .. } => views.reject_submitted_move(),
-                Surface::Ui { .. } | Surface::Asset { .. } => {}
+                Surface::Ui { .. } | Surface::Asset { .. } | Surface::Material(_) => {}
             }
         }
     }
@@ -1319,6 +1386,7 @@ impl EditorDocuments {
                 Surface::Scene { toolbar, .. }
                 | Surface::Blueprint { toolbar, .. }
                 | Surface::Asset { toolbar, .. } => *toolbar,
+                Surface::Material(document) => document.toolbar,
                 _ => continue,
             };
             let width = ui
@@ -1384,14 +1452,37 @@ impl EditorDocuments {
         changed
     }
 
+    pub fn release_unused_material_images(&mut self, frame: &mut eui_winit::UiGpuFrame<'_>) {
+        let live_images: std::collections::BTreeSet<_> = self
+            .records
+            .iter()
+            .filter(|(key, _)| Some(*key) == self.active.as_ref())
+            .filter_map(|(_, record)| {
+                if let Surface::Material(document) = &record.surface {
+                    Some(document.image())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        for image in self.material_images.difference(&live_images) {
+            frame.images.unregister(*image);
+        }
+        self.material_images = live_images;
+    }
+
     pub fn encode_gpu(
         &mut self,
         ui: &DeclarativeUi,
         frame: &mut eui_winit::UiGpuFrame<'_>,
     ) -> Result<bool, String> {
+        self.release_unused_material_images(frame);
         let mut encoded = false;
         for key in self.visible_keys(ui) {
             if let Some(record) = self.records.get_mut(&key) {
+                if let Surface::Material(document) = &mut record.surface {
+                    document.encode(ui, frame);
+                }
                 if let Surface::Blueprint { views, .. } = &record.surface {
                     encoded |= views.encode_grid(ui.runtime().scene(), frame)?;
                 }

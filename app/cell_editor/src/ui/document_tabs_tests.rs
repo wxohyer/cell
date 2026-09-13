@@ -9,6 +9,9 @@ use eui_winit::PlatformKind;
 
 const SIZE: Vec2 = Vec2::new(1200., 800.);
 
+#[path = "material_preview_tests.rs"]
+mod material_preview;
+
 struct Fixture {
     app: CellEditor,
     temporary: tempfile::TempDir,

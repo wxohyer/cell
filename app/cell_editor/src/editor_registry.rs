@@ -7,6 +7,7 @@ pub enum EditorKind {
     Ui,
     Scene,
     Prefab,
+    Material,
     Asset,
 }
 
@@ -52,6 +53,11 @@ impl EditorRegistry {
                 title: "Asset Inspector",
                 summary: "通用资源预览与元数据",
             },
+            EditorKind::Material => EditorDescriptor {
+                kind,
+                title: "材质预览器",
+                summary: "球体、圆柱与项目模型的灯光材质预览",
+            },
         }
     }
 
@@ -62,6 +68,7 @@ impl EditorRegistry {
             AssetKind::Custom(value) if value == "ui" => EditorKind::Ui,
             AssetKind::Scene => EditorKind::Scene,
             AssetKind::Prefab => EditorKind::Prefab,
+            AssetKind::Material => EditorKind::Material,
             _ => EditorKind::Asset,
         };
         self.descriptor(editor)

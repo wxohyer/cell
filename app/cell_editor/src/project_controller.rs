@@ -45,9 +45,12 @@ const PROJECT_BROWSER_SOURCE_ID: &str = "project";
 const PROJECT_BROWSER_STATE_DEBOUNCE: Duration = Duration::from_millis(150);
 mod asset_thumbnails;
 mod images;
+mod material_previews;
 pub use crate::image_decode::{ImagePreview, ImageRaster};
 use asset_thumbnails::AssetThumbnailState;
 use images::ImageControllerState;
+pub use material_previews::MaterialPreviewData;
+use material_previews::MaterialPreviewState;
 
 #[derive(Clone, Default, Eq, PartialEq)]
 enum BrowserProjection {
@@ -63,6 +66,7 @@ pub struct ProjectController {
     tasks: ProjectTaskHost<ProjectTaskEvent>,
     images: ImageControllerState,
     asset_thumbnails: AssetThumbnailState,
+    material_previews: MaterialPreviewState,
     browser_state_writer: ProjectUserStateWriter,
     browser_state_warnings: VecDeque<ProjectControllerOutcome>,
     browser_state_poll_pending: bool,
@@ -236,6 +240,7 @@ impl ProjectController {
                 tasks: ProjectTaskHost::new(),
                 images: ImageControllerState::default(),
                 asset_thumbnails: AssetThumbnailState::default(),
+                material_previews: MaterialPreviewState::default(),
                 browser_state_writer: ProjectUserStateWriter::new(PROJECT_BROWSER_STATE_DEBOUNCE),
                 browser_state_warnings: VecDeque::new(),
                 browser_state_poll_pending: false,
@@ -266,6 +271,7 @@ impl ProjectController {
                 tasks: ProjectTaskHost::new(),
                 images: ImageControllerState::default(),
                 asset_thumbnails: AssetThumbnailState::default(),
+                material_previews: MaterialPreviewState::default(),
                 browser_state_writer: ProjectUserStateWriter::new(PROJECT_BROWSER_STATE_DEBOUNCE),
                 browser_state_warnings: VecDeque::new(),
                 browser_state_poll_pending: false,
@@ -380,6 +386,7 @@ impl ProjectController {
         self.tasks.is_pending()
             || self.images.is_pending()
             || self.asset_thumbnails.is_pending()
+            || self.material_previews.is_pending()
             || self.scene.refresh_requested
             || self.ui_author.refresh_requested
             || !self.browser_state_writer.is_idle()
@@ -490,6 +497,7 @@ impl ProjectController {
 
     pub fn close_document(&mut self, asset: AssetId) {
         self.forget_image_document(asset);
+        self.forget_material_preview(asset);
         if self.active_document.is_some_and(|(id, _)| id == asset) {
             self.invalidate_blueprint_work();
             self.active_document = None;
@@ -1197,6 +1205,7 @@ impl ProjectController {
         self.document_revision = None;
         self.images.reset();
         self.asset_thumbnails.reset();
+        self.material_previews.reset();
         self.blueprint_author = BlueprintControllerState::default();
         self.reset_ui_state();
         // Keep the old token alive and invalidated for any completion still held by a caller.
@@ -2104,7 +2113,10 @@ impl ProjectController {
                             let kind = self.editor_registry.route(asset_kind).kind;
                             (matches!(
                                 kind,
-                                EditorKind::Scene | EditorKind::Ui | EditorKind::Blueprint
+                                EditorKind::Scene
+                                    | EditorKind::Ui
+                                    | EditorKind::Blueprint
+                                    | EditorKind::Material
                             ) || is_raster_asset(asset_kind))
                             .then(|| (id, entry.display_name.clone(), kind))
                         })
@@ -2113,6 +2125,7 @@ impl ProjectController {
             }
             self.refresh_image_cache();
             self.refresh_asset_thumbnails();
+            self.refresh_material_preview();
 
             let mut snapshot =
                 snapshot_from_session_projection(session.as_ref(), &self.browser_projection);
@@ -2765,6 +2778,9 @@ impl ProjectController {
             return Some(result);
         }
         if !self.has_pending_operation() {
+            if let Some(outcome) = self.poll_material_preview() {
+                return Some(outcome);
+            }
             if let Some(outcome) = self.poll_images() {
                 return Some(outcome);
             }
@@ -3534,6 +3550,7 @@ mod tests {
             tasks: ProjectTaskHost::new(),
             images: ImageControllerState::default(),
             asset_thumbnails: AssetThumbnailState::default(),
+            material_previews: MaterialPreviewState::default(),
             browser_state_writer: ProjectUserStateWriter::new(debounce),
             browser_state_warnings: VecDeque::new(),
             browser_state_poll_pending: false,
@@ -3979,6 +3996,7 @@ mod tests {
             tasks: ProjectTaskHost::new(),
             images: ImageControllerState::default(),
             asset_thumbnails: AssetThumbnailState::default(),
+            material_previews: MaterialPreviewState::default(),
             browser_state_writer: ProjectUserStateWriter::new(PROJECT_BROWSER_STATE_DEBOUNCE),
             browser_state_warnings: VecDeque::new(),
             browser_state_poll_pending: false,

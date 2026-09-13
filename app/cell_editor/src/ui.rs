@@ -510,7 +510,11 @@ impl CellEditor {
         let outcome = self.project_controller.handle(source_id, action);
         if let Some((asset, kind)) = document {
             if self.project_controller.active_document() == Some((asset, kind)) {
-                if kind == crate::editor_registry::EditorKind::Asset {
+                if matches!(
+                    kind,
+                    crate::editor_registry::EditorKind::Asset
+                        | crate::editor_registry::EditorKind::Material
+                ) {
                     self.inspector_owner = InspectorOwner::Project(ProjectBrowserEntryRef {
                         source_id: source_id.into(),
                         entry_key: asset.to_string(),
@@ -866,6 +870,9 @@ impl CellEditor {
     }
 
     fn show_hierarchy(&mut self, kind: crate::editor_registry::EditorKind) {
+        if kind == crate::editor_registry::EditorKind::Material {
+            return;
+        }
         self.structure_editor = Some(kind);
         let key = Self::hierarchy_key(kind);
         if let Some((region, host_id, container)) = self.tool_view_owner(key) {
@@ -2176,6 +2183,7 @@ impl EuiApplication for CellEditor {
             || self.author_views.pan_inertia_active()
             || self.blueprint_views.pan_inertia_active()
             || self.editor_documents.scene_camera_inertia_active()
+            || self.editor_documents.material_feedback_pending()
             || self.project_controller.needs_background_poll()
             || self.pending_preview_status.is_some()
             || self.scene_gltf_picker.is_pending()
@@ -2243,6 +2251,8 @@ impl EuiApplication for CellEditor {
     }
 
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
+        self.editor_documents
+            .flush_material_feedback(&mut self.declarative);
         self.thumbnail_activity.observe(input);
         let delta_seconds = input.delta_seconds();
         self.author_views.tick_pan_inertia(delta_seconds);
@@ -2263,18 +2273,25 @@ impl EuiApplication for CellEditor {
                     .is_none_or(|(id, _)| id != asset)
                 {
                     let outcome = self.project_controller.open_document(project, asset);
-                    self.inspector_owner = if self
-                        .project_controller
-                        .active_document()
-                        .is_some_and(|(_, kind)| kind == crate::editor_registry::EditorKind::Asset)
-                    {
-                        InspectorOwner::Project(ProjectBrowserEntryRef {
-                            source_id: "project".into(),
-                            entry_key: asset.to_string(),
-                        })
-                    } else {
-                        InspectorOwner::Editor
-                    };
+                    self.inspector_owner =
+                        if self
+                            .project_controller
+                            .active_document()
+                            .is_some_and(|(_, kind)| {
+                                matches!(
+                                    kind,
+                                    crate::editor_registry::EditorKind::Asset
+                                        | crate::editor_registry::EditorKind::Material
+                                )
+                            })
+                        {
+                            InspectorOwner::Project(ProjectBrowserEntryRef {
+                                source_id: "project".into(),
+                                entry_key: asset.to_string(),
+                            })
+                        } else {
+                            InspectorOwner::Editor
+                        };
                     self.apply_project_outcome(outcome);
                 }
             }
@@ -2566,7 +2583,11 @@ impl EuiApplication for CellEditor {
             ) {
                 self.inspector_owner = InspectorOwner::Editor;
                 if let Some((asset, kind)) = self.project_controller.active_document() {
-                    if kind == crate::editor_registry::EditorKind::Asset {
+                    if matches!(
+                        kind,
+                        crate::editor_registry::EditorKind::Asset
+                            | crate::editor_registry::EditorKind::Material
+                    ) {
                         self.inspector_owner = InspectorOwner::Project(ProjectBrowserEntryRef {
                             source_id: "project".into(),
                             entry_key: asset.to_string(),
@@ -2599,6 +2620,14 @@ impl EuiApplication for CellEditor {
                 self.inspector_owner = InspectorOwner::Editor;
                 let result = self.project_controller.select_scene_entity(entity);
                 self.apply_project_outcome(result);
+                changed = true;
+                continue;
+            }
+            if self.editor_documents.material_preview_action(
+                &mut self.declarative,
+                &mut self.project_controller,
+                action,
+            ) {
                 changed = true;
                 continue;
             }
@@ -2843,6 +2872,7 @@ impl EuiApplication for CellEditor {
 
     fn encode_gpu_frame(&mut self, frame: &mut eui_winit::UiGpuFrame<'_>) {
         if !self.editor_area_visible() {
+            self.editor_documents.release_unused_material_images(frame);
             return;
         }
         match self.editor_documents.encode_gpu(&self.declarative, frame) {

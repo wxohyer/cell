@@ -676,13 +676,19 @@ impl Widget for Select {
             } else {
                 1.0
             };
-        renderer.draw_text(
-            origin,
-            text,
-            text_color,
-            self.style.font_size,
-            Some((self.field_bounds.width() - self.style.padding.x * 2.0 - action_space).max(0.0)),
+        // The selected label occupies one line; long options must not paint over
+        // the arrow or escape a compact toolbar field. Keep the full option for
+        // the popup and accessibility value.
+        let text_clip = Rect::from_min_max(
+            Vec2::new(origin.x, self.field_bounds.min.y),
+            Vec2::new(
+                (self.field_bounds.max.x - self.style.padding.x - action_space).max(origin.x),
+                self.field_bounds.max.y,
+            ),
         );
+        renderer.push_clip(text_clip);
+        renderer.draw_text(origin, text, text_color, self.style.font_size, None);
+        renderer.pop_clip();
         if self.allow_clear && self.selected.is_some() && self.enabled {
             draw_centered(
                 renderer,
@@ -991,6 +997,32 @@ impl Select {
 mod tests {
     use super::*;
     use crate::widgets::widget::PointerState;
+
+    #[test]
+    fn long_selected_label_stays_on_one_line_inside_its_text_slot() {
+        let label = "A".repeat(60);
+        let mut select = Select::from_options(vec![SelectOption::new("model", &label)]);
+        select.set_selected(Some(0));
+        select.layout(Vec2::new(10., 20.), Vec2::new(190., 28.));
+        let mut font = crate::font::FontAtlas::default();
+        let mut renderer = Renderer::new(&mut font, None);
+        select.render(&mut renderer);
+        assert_eq!(renderer.clip_rect(), None);
+        let mesh = renderer.into_mesh();
+        let glyphs = &mesh.glyphs[..label.len()];
+        let first = &glyphs[0];
+        assert!(glyphs.iter().all(|glyph| glyph.min.y == first.min.y));
+        assert!(glyphs.iter().all(|glyph| {
+            glyph.clip_min.y == select.field_bounds.min.y
+                && glyph.clip_max.y == select.field_bounds.max.y
+                && glyph.clip_max.x <= select.field_bounds.max.x - select.style.action_width
+        }));
+        assert_eq!(
+            select.selected_option().map(SelectOption::label),
+            Some(label.as_str())
+        );
+        assert_eq!(select.value(), Some("model"));
+    }
 
     fn keyboard(select: &mut Select, edit: TextEditState) -> SelectEvent {
         select.update_interaction(EventState {

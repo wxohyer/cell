@@ -23,6 +23,8 @@ mod image_file_picker;
 mod image_preview;
 mod image_view_input;
 mod image_view_state;
+mod material_document;
+mod material_preview;
 mod project_controller;
 #[cfg(not(target_arch = "wasm32"))]
 mod project_picker;

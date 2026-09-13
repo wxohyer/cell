@@ -5,6 +5,11 @@ use std::collections::BTreeMap;
 #[cfg(not(target_arch = "wasm32"))]
 mod gpu;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn verify_loaded_on_gpu(data: &crate::project_controller::ModelPreviewData) {
+    gpu::verify_loaded_on_gpu(data);
+}
+
 fn local(value: &str) -> LocalId {
     LocalId::new(value).unwrap()
 }

@@ -62,6 +62,8 @@ Mesh 有已授权的动画片段时显示：片段选择、播放/暂停、循�
 ## 预算与生命周期
 
 Mesh 复用现有描述/依赖读取与绘制预算；预览目标最长边 2048，保持宽高比。
+独立 Mesh 预览读取的几何/贴图块合计最多 512 MiB，GPU 几何最多 128 MiB、贴图最多
+512 MiB，累计解码最多 768 MiB；描述预算仍为 8 MiB。此预算不改变材质缩略图或 Gaussian 来源限制。
 Gaussian 来源最多 128 MiB、最多 500,000 个 splat；解析前验证声明数量和实际长度，
 拒绝 NaN/Infinity、退化四元数、无效尺度和不完整球谐属性。CPU 排序仅在来源/相机变化时执行，
 同源 GPU 数据和目标可复用；不承诺该上限下固定帧率。
@@ -99,6 +101,31 @@ Gaussian 均不在已实现承诺中；环境反射不能仅用背景图替代�
 `/tmp/cell-model-preview-{mesh-rest,mesh-skin,mesh-no-floor,gaussian,gaussian-bright,animated-fit,rest-refit}.png`。
 高斯基础椭圆图片位于平台临时目录的 `cell-gaussian-ellipse.png`。这些是实际 GPU 结果，不是设计稿。
 Web 本轮确认编译，未宣称浏览器交互验收；骨骼格式门禁与当前取景限制见上文。
+
+### Petrol Engine 大模型回归
+
+2026-09-13 在实际内燃机项目复现两处阻断：后台缩略图与模型读取争抢同一资源会话，
+瞬时 Busy 被缓存为永久失败；随后模型与贴图的 485,032,804 字节超过旧 128 MiB 读取限制。
+该模型包含 17 材质、32 贴图、406 个唯一块；五段动画合计约 3.38 MB，未超过现有动画描述限制。
+
+Model 读取现在等待已派发的图片/材质/缩略图读取回执，加载期间后台新读取及元数据查询让位；
+自身在途时不重新查询元数据或清除请求 key，尚未取得 key 的请求仍保持可轮询。
+图片重试保留既有缓存，不在等待期间每帧抢占资源会话。仅结构化
+Busy 允许间隔 100ms、最多 32 次重试，预算/格式/身份错误仍明确失败。显式重试重置等待计数。
+读取与 GPU 预算按上文分别约束，保留完整 PBR 贴图，不修改或重新导入项目资源。
+
+模型专项 17 passed、3 ignored，图片读取回归 5 passed；真实项目的显式只读 GPU 回归通过，
+覆盖同时存在目录图片/缩略图兴趣的 Controller 调度，逐段验证 Power、Exhaust、
+Cycle_720、Intake、Compression 的多个时间点，均有实际像素变化；项目 Catalog 与 Revision 保持不变。
+最终原生窗口已打开该内燃机模型，显示 17 材质/5 动画，并观察到 Cycle_720 的 8 秒循环持续播放。
+受影响的资源缩略图回归 13 passed、1 ignored，材质预览回归 10 passed、1 ignored。
+原生构建与 wasm32 编译通过；此处的 Web 结论仅为编译。
+复验入口（需要真实 GPU，项目路径由调用者指定）：
+
+```bash
+CELL_MODEL_PREVIEW_PROJECT_PATH='/path/to/Petrol_Engine.cell' CELL_MODEL_PREVIEW_GPU=1 \
+  cargo test --locked -p cell_editor --lib model_preview_existing_project_read_only -- --ignored --nocapture
+```
 
 ### Gaussian 来源和渲染合同
 

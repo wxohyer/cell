@@ -6,6 +6,83 @@ use render::{
 };
 
 const EDGE: u32 = 192;
+
+/// Opt-in, read-only regression against a caller-selected published project. Exercise the same
+/// shared GPU path as the document, including every clip and full-resolution source textures.
+pub(super) fn verify_loaded_on_gpu(data: &crate::project_controller::ModelPreviewData) {
+    let crate::project_controller::ModelPreviewData::Mesh {
+        snapshot,
+        animations,
+    } = data
+    else {
+        return;
+    };
+    let context = context();
+    let mut ui =
+        render::UiMeshRenderer::new_with_format(&context, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let mut images = ui.external_images_mut();
+    let mut preview = ModelPreview::default();
+    let image = ExternalImageId::new();
+    let source = ModelPreviewSource::Mesh(snapshot);
+    let (_, rest) = pixels(&context, &mut images, &mut preview, image, source, None);
+    assert!(
+        rest.chunks_exact(4)
+            .any(|pixel| pixel[0] != pixel[1] || pixel[1] != pixel[2])
+    );
+    image::save_buffer(
+        std::env::temp_dir().join(format!("model-project-{}.png", snapshot.root.asset)),
+        &rest,
+        EDGE,
+        EDGE,
+        image::ColorType::Rgba8,
+    )
+    .unwrap();
+    for (index, animation) in animations.iter().enumerate() {
+        let clip = &animation.clip.clip;
+        let mut differences = 0;
+        let (_, first) = pixels(
+            &context,
+            &mut images,
+            &mut preview,
+            image,
+            source,
+            Some((clip, 0.)),
+        );
+        for fraction in [0.25, 0.5, 0.75, 1.] {
+            let (_, frame) = pixels(
+                &context,
+                &mut images,
+                &mut preview,
+                image,
+                source,
+                Some((clip, clip.duration * fraction)),
+            );
+            differences += changed(&first, &frame);
+            if fraction == 0.5 {
+                image::save_buffer(
+                    std::env::temp_dir().join(format!(
+                        "model-project-{}-clip-{index}.png",
+                        snapshot.root.asset
+                    )),
+                    &frame,
+                    EDGE,
+                    EDGE,
+                    image::ColorType::Rgba8,
+                )
+                .unwrap();
+            }
+        }
+        eprintln!(
+            "verified clip {} ({:.3}s): {} changed pixels across sampled poses",
+            clip.name, clip.duration, differences
+        );
+        assert!(
+            differences > 0,
+            "animated preview never changed: {}",
+            clip.name
+        );
+    }
+}
 fn context() -> RenderContext<'static> {
     pollster::block_on(async {
         let instance = Arc::new(wgpu::Instance::new(

@@ -112,6 +112,7 @@ struct ReadGate {
     entered: AtomicBool,
     release: AtomicBool,
     reads: AtomicUsize,
+    metadata_reads: AtomicUsize,
 }
 
 struct GatedReadPort {
@@ -125,9 +126,11 @@ impl ProjectSessionQueryPort for GatedReadPort {
     fn current_explorer_snapshot(
         &self,
     ) -> Result<ProjectExplorerSnapshot, ProjectSessionPortError> {
+        self.gate.metadata_reads.fetch_add(1, Ordering::AcqRel);
         self.inner.current_explorer_snapshot()
     }
     fn current_catalog(&self) -> Result<db::ResourceCatalog, ProjectSessionPortError> {
+        self.gate.metadata_reads.fetch_add(1, Ordering::AcqRel);
         self.inner.current_catalog()
     }
     fn history_state(&self) -> Result<cell_project::ProjectHistoryState, ProjectSessionPortError> {
@@ -201,6 +204,61 @@ fn block_first_read(
         std::thread::yield_now();
     }
     (inner, gate)
+}
+
+#[test]
+fn blocked_image_retry_keeps_cache_and_does_not_query_during_model_read() {
+    let (_directory, mut controller) = controller_fixture("ImageRetryDuringModel");
+    let initial = controller.scene_import_glb(
+        include_bytes!("../../../fixtures/two-material-cube.glb").to_vec(),
+        "Mesh.glb".into(),
+    );
+    assert!(
+        drain_scene_tasks(&mut controller, initial)
+            .iter()
+            .all(|result| result.error_code.is_none())
+    );
+    let model = controller.material_preview_models()[0].0;
+    let image = import(&mut controller, &["Cached.png"])[0];
+    controller.set_visible_images(&[image]);
+    wait_image(&mut controller, image);
+    let scope = controller.images.scope;
+    let cached = controller.images.cache.len();
+    let gate = Arc::new(ReadGate::default());
+    controller.session = Some(Arc::new(GatedReadPort {
+        inner: controller.session.clone().unwrap(),
+        gate: gate.clone(),
+    }));
+    controller.request_model_preview(model);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !gate.entered.load(Ordering::Acquire) {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    let queries = gate.metadata_reads.load(Ordering::Acquire);
+    controller.images.scope_error = Some("keep existing feedback until refresh is admitted".into());
+    controller.images.retry_pending = true;
+    for _ in 0..20 {
+        controller.refresh_image_cache();
+        controller.poll_images();
+        controller.set_visible_asset_thumbnails(&[model]);
+        controller.refresh_asset_thumbnails();
+    }
+    assert_eq!(gate.metadata_reads.load(Ordering::Acquire), queries);
+    assert_eq!(controller.images.scope, scope);
+    assert_eq!(controller.images.cache.len(), cached);
+    assert!(controller.images.scope_error.is_some());
+    assert!(controller.images.retry_pending);
+    gate.release.store(true, Ordering::Release);
+    while controller.model_preview_data(model).is_none() {
+        controller.poll_async();
+        assert!(controller.model_preview_error(model).is_none());
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    controller.poll_images();
+    assert!(controller.images.scope_error.is_none());
+    assert!(controller.image_preview(image).is_some());
 }
 
 #[test]

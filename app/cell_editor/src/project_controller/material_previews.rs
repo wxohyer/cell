@@ -73,6 +73,10 @@ impl MaterialPreviewState {
             || (self.key.is_some() && self.data.is_none() && self.error.is_none())
     }
 
+    pub(super) fn read_in_flight(&self) -> bool {
+        self.tasks.is_pending() || self.pending.is_some()
+    }
+
     fn accepts(&self, key: PreviewKey) -> bool {
         self.key == Some(key)
             && self.wanted == Some((key.material.asset, key.model.map(|model| model.asset)))
@@ -232,7 +236,7 @@ impl ProjectController {
         let Some((material, model)) = self.material_previews.wanted else {
             return;
         };
-        if self.has_pending_operation() {
+        if self.has_pending_operation() || self.model_previews.read_in_flight() {
             return;
         }
         match self.material_preview_key(material, model) {
@@ -253,6 +257,7 @@ impl ProjectController {
 
     fn start_material_preview(&mut self) -> bool {
         if self.has_pending_operation()
+            || self.model_previews.is_pending()
             || self.material_previews.pending.is_some()
             || self.material_previews.tasks.is_pending()
             || self.material_previews.data.is_some()

@@ -82,6 +82,10 @@ struct PreparedSource {
     ground: bool,
 }
 impl ModelPreview {
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn verify_loaded_on_gpu(data: &crate::project_controller::ModelPreviewData) {
+        tests::verify_loaded_on_gpu(data);
+    }
     pub fn clear_resources(&mut self) {
         self.gpu = None;
     }
@@ -149,8 +153,10 @@ impl ModelPreview {
                     max_materials: 1025,
                     max_textures: 1024,
                     max_geometry_bytes: 128 * 1024 * 1024,
-                    max_texture_bytes: 128 * 1024 * 1024,
-                    max_decode_bytes: 256 * 1024 * 1024,
+                    // A supported imported model can contain many independent PBR maps.
+                    // Keep the full-fidelity preview bounded without imposing thumbnail budgets.
+                    max_texture_bytes: 512 * 1024 * 1024,
+                    max_decode_bytes: 768 * 1024 * 1024,
                 },
             );
             let view = StaticSceneView::new(

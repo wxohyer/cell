@@ -14,6 +14,8 @@ use std::collections::BTreeSet;
 
 const DESCRIPTOR_BYTES: u64 = 8 * 1024 * 1024;
 const SOURCE_BYTES: u64 = 128 * 1024 * 1024;
+const MESH_SOURCE_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_BUSY_RETRIES: u8 = 32;
 const MAX_ANIMATIONS: usize = 128;
 const MAX_IMPORT_RECORDS: usize = 32;
 
@@ -41,7 +43,32 @@ struct PreviewKey {
 }
 struct PreviewEvent {
     key: PreviewKey,
-    result: Result<Arc<ModelPreviewData>, String>,
+    result: Result<Arc<ModelPreviewData>, PreviewReadError>,
+}
+#[derive(Debug)]
+enum PreviewReadError {
+    Busy(String),
+    Failed(String),
+}
+impl From<ProjectSessionPortError> for PreviewReadError {
+    fn from(error: ProjectSessionPortError) -> Self {
+        let message = error.provider_message().to_owned();
+        if error.code() == ProjectSessionErrorCode::Busy {
+            Self::Busy(message)
+        } else {
+            Self::Failed(message)
+        }
+    }
+}
+impl From<String> for PreviewReadError {
+    fn from(message: String) -> Self {
+        Self::Failed(message)
+    }
+}
+impl From<&str> for PreviewReadError {
+    fn from(message: &str) -> Self {
+        Self::Failed(message.into())
+    }
 }
 pub(super) struct ModelPreviewState {
     tasks: ProjectTaskHost<PreviewEvent>,
@@ -51,6 +78,8 @@ pub(super) struct ModelPreviewState {
     data: Option<Arc<ModelPreviewData>>,
     error: Option<String>,
     generation: u64,
+    busy_retries: u8,
+    retry_at: Option<Instant>,
 }
 impl Default for ModelPreviewState {
     fn default() -> Self {
@@ -62,6 +91,8 @@ impl Default for ModelPreviewState {
             data: None,
             error: None,
             generation: 0,
+            busy_retries: 0,
+            retry_at: None,
         }
     }
 }
@@ -76,16 +107,33 @@ impl ModelPreviewState {
         self.key = None;
         self.data = None;
         self.error = None;
+        self.busy_retries = 0;
+        self.retry_at = None;
     }
     pub(super) fn is_pending(&self) -> bool {
         self.tasks.is_pending()
             || self.pending.is_some()
-            || (self.key.is_some() && self.data.is_none() && self.error.is_none())
+            || (self.wanted.is_some() && self.data.is_none() && self.error.is_none())
+    }
+    pub(super) fn read_in_flight(&self) -> bool {
+        self.tasks.is_pending() || self.pending.is_some()
     }
     fn accepts(&self, key: PreviewKey) -> bool {
         self.key == Some(key)
             && self.wanted == Some(key.model.asset)
             && self.generation == key.generation
+    }
+    fn read_failed(&mut self, error: PreviewReadError) {
+        match error {
+            PreviewReadError::Busy(_) if self.busy_retries < MAX_BUSY_RETRIES => {
+                self.busy_retries += 1;
+                self.retry_at = Some(Instant::now() + Duration::from_millis(100));
+            }
+            PreviewReadError::Busy(message) | PreviewReadError::Failed(message) => {
+                self.retry_at = None;
+                self.error = Some(message.chars().take(512).collect());
+            }
+        }
     }
 }
 impl ProjectController {
@@ -122,6 +170,8 @@ impl ProjectController {
         }
         self.model_previews.error = None;
         self.model_previews.data = None;
+        self.model_previews.busy_retries = 0;
+        self.model_previews.retry_at = None;
         self.refresh_model_preview();
         self.start_model_preview()
     }
@@ -175,17 +225,15 @@ impl ProjectController {
             CommandCompletionEffects::default(),
         )
     }
-    fn model_preview_key(&self, id: AssetId) -> Result<PreviewKey, String> {
+    fn model_preview_key(&self, id: AssetId) -> Result<PreviewKey, PreviewReadError> {
         let session = self.session.as_ref().ok_or("未打开项目")?;
         let snapshot = session
             .current_explorer_snapshot()
-            .map_err(|e| e.provider_message().to_owned())?;
-        let catalog = session
-            .current_catalog()
-            .map_err(|e| e.provider_message().to_owned())?;
+            .map_err(PreviewReadError::from)?;
+        let catalog = session.current_catalog().map_err(PreviewReadError::from)?;
         let latest = session
             .current_explorer_snapshot()
-            .map_err(|e| e.provider_message().to_owned())?;
+            .map_err(PreviewReadError::from)?;
         let project = session.manifest().project_id;
         if catalog.project_id != project
             || snapshot.project_id != project
@@ -222,12 +270,27 @@ impl ProjectController {
             },
         })
     }
-    pub(super) fn refresh_model_preview(&mut self) {
+    /// Metadata queries acquire the same resource session as blob reads. They must use
+    /// the same admission gate, including when a broad controller refresh calls us.
+    fn model_preview_read_admitted(&self) -> bool {
+        !self.has_pending_operation()
+            && !self.asset_thumbnails.read_in_flight()
+            && !self.images.read_in_flight()
+            && !self.material_previews.read_in_flight()
+            && self.model_previews.pending.is_none()
+            && !self.model_previews.tasks.is_pending()
+            && self
+                .model_previews
+                .retry_at
+                .is_none_or(|at| Instant::now() >= at)
+    }
+
+    pub(super) fn refresh_model_preview(&mut self) -> bool {
         let Some(asset) = self.model_previews.wanted else {
-            return;
+            return false;
         };
-        if self.has_pending_operation() {
-            return;
+        if !self.model_preview_read_admitted() {
+            return false;
         }
         match self.model_preview_key(asset) {
             Ok(key) => {
@@ -235,22 +298,29 @@ impl ProjectController {
                     self.model_previews.key = Some(key);
                     self.model_previews.data = None;
                     self.model_previews.error = None;
+                    self.model_previews.busy_retries = 0;
+                    self.model_previews.retry_at = None;
                 }
+                true
             }
             Err(error) => {
                 self.model_previews.key = None;
                 self.model_previews.data = None;
-                self.model_previews.error = Some(error.chars().take(512).collect());
+                self.model_previews.read_failed(error);
+                false
             }
         }
     }
     fn start_model_preview(&mut self) -> bool {
-        if self.has_pending_operation()
-            || self.model_previews.pending.is_some()
-            || self.model_previews.tasks.is_pending()
+        if !self.model_preview_read_admitted()
             || self.model_previews.data.is_some()
             || self.model_previews.error.is_some()
         {
+            return false;
+        }
+        // A queued request may not yet have a key because another reader held the
+        // session at click time. Acquire/revalidate it only after admission succeeds.
+        if !self.refresh_model_preview() {
             return false;
         }
         let Some(key) = self.model_previews.key else {
@@ -260,6 +330,7 @@ impl ProjectController {
             return false;
         };
         self.model_previews.pending = Some(key);
+        self.model_previews.retry_at = None;
         match self.model_previews.tasks.dispatch(move || async move {
             PreviewEvent {
                 key,
@@ -267,6 +338,12 @@ impl ProjectController {
             }
         }) {
             Ok(ProjectTaskDispatch::Pending) => true,
+            Ok(ProjectTaskDispatch::Busy) => {
+                self.model_previews.pending = None;
+                self.model_previews
+                    .read_failed(PreviewReadError::Busy("模型预览读取忙碌，请重试".into()));
+                false
+            }
             result => {
                 self.model_previews.pending = None;
                 self.model_previews.error = Some(match result {
@@ -280,19 +357,25 @@ impl ProjectController {
     pub(super) fn poll_model_preview(&mut self) -> Option<ProjectControllerOutcome> {
         if let Some(event) = self.model_previews.tasks.poll() {
             let pending = self.model_previews.pending.take();
-            self.refresh_model_preview();
+            let verified = self.refresh_model_preview();
             match event {
                 Ok(event)
-                    if pending == Some(event.key) && self.model_previews.accepts(event.key) =>
+                    if verified
+                        && pending == Some(event.key)
+                        && self.model_previews.accepts(event.key) =>
                 {
                     match event.result {
-                        Ok(data) => self.model_previews.data = Some(data),
-                        Err(error) => {
-                            self.model_previews.error = Some(error.chars().take(512).collect())
+                        Ok(data) => {
+                            self.model_previews.data = Some(data);
+                            self.model_previews.busy_retries = 0;
+                            self.model_previews.retry_at = None;
                         }
+                        Err(error) => self.model_previews.read_failed(error),
                     }
                 }
-                Err(error) if pending.is_some_and(|key| self.model_previews.accepts(key)) => {
+                Err(error)
+                    if verified && pending.is_some_and(|key| self.model_previews.accepts(key)) =>
+                {
                     self.model_previews.error = Some(format!("模型预览读取失败：{error}"))
                 }
                 _ => {}
@@ -311,7 +394,7 @@ async fn read_header(
     catalog: &db::ResourceCatalog,
     version: ResourceVersion,
     budget: &mut u64,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, PreviewReadError> {
     let record = catalog
         .revisions
         .get(&version.revision)
@@ -338,7 +421,7 @@ async fn read_header(
             OperationContext::default().with_budget(*budget),
         )
         .await
-        .map_err(|e| e.provider_message().to_owned())?;
+        .map_err(PreviewReadError::from)?;
     if result.project != key.project
         || result.project_revision != key.project_revision
         || result.asset != version.asset
@@ -357,10 +440,8 @@ async fn read_header(
 async fn load_preview(
     session: ProjectSessionHandle,
     key: PreviewKey,
-) -> Result<Arc<ModelPreviewData>, String> {
-    let catalog = session
-        .current_catalog()
-        .map_err(|e| e.provider_message().to_owned())?;
+) -> Result<Arc<ModelPreviewData>, PreviewReadError> {
+    let catalog = session.current_catalog().map_err(PreviewReadError::from)?;
     if catalog.project_id != key.project {
         return Err("模型项目身份不匹配".into());
     }
@@ -378,7 +459,7 @@ async fn load_preview(
             SceneSnapshotLimits {
                 max_author_bytes: 0,
                 max_descriptor_bytes: DESCRIPTOR_BYTES,
-                max_resource_bytes: SOURCE_BYTES,
+                max_resource_bytes: MESH_SOURCE_BYTES,
                 max_resources: 256,
                 max_blocks: 512,
                 projection: ProjectionLimits {
@@ -386,11 +467,11 @@ async fn load_preview(
                     ..Default::default()
                 },
             },
-            OperationContext::default().with_budget(DESCRIPTOR_BYTES + SOURCE_BYTES),
+            OperationContext::default().with_budget(DESCRIPTOR_BYTES + MESH_SOURCE_BYTES),
             None,
         )
         .await
-        .map_err(|e| e.provider_message().to_owned())?;
+        .map_err(PreviewReadError::from)?;
         let animations = load_animations(&session, key, &catalog).await?;
         ModelPreviewData::Mesh {
             snapshot: Arc::new(snapshot),
@@ -409,7 +490,7 @@ async fn load_preview(
     };
     let latest = session
         .current_explorer_snapshot()
-        .map_err(|e| e.provider_message().to_owned())?;
+        .map_err(PreviewReadError::from)?;
     if latest.project_id != key.project || latest.generation != key.project_revision.value() {
         return Err("读取期间项目已改变".into());
     }
@@ -420,7 +501,7 @@ async fn load_animations(
     session: &ProjectSessionHandle,
     key: PreviewKey,
     catalog: &db::ResourceCatalog,
-) -> Result<Vec<ModelPreviewAnimation>, String> {
+) -> Result<Vec<ModelPreviewAnimation>, PreviewReadError> {
     // Only an exact generated baseline associates clips with a model. Paths and names are
     // never identities, and edited/new model versions must not inherit an old rig's clips.
     let mut records = BTreeSet::new();
@@ -502,6 +583,255 @@ async fn load_animations(
 mod tests {
     use super::super::tests::{controller_fixture, drain_scene_tasks};
     use super::*;
+
+    #[test]
+    fn model_preview_waits_for_in_flight_thumbnail_then_takes_read_priority() {
+        let (_directory, mut controller) = controller_fixture("ModelPreviewReadPriority");
+        let initial = controller.scene_import_glb(
+            include_bytes!("../../fixtures/two-material-cube.glb").to_vec(),
+            "Mesh.glb".into(),
+        );
+        assert!(
+            drain_scene_tasks(&mut controller, initial)
+                .iter()
+                .all(|result| result.error_code.is_none())
+        );
+        let asset = controller.material_preview_models()[0].0;
+        let before = controller.image_authority_for_test();
+        controller.set_visible_asset_thumbnails(&[asset]);
+        assert!(controller.request_idle_asset_thumbnail());
+        assert!(controller.asset_thumbnails.read_in_flight());
+        controller.request_model_preview(asset);
+        assert!(
+            controller.model_previews.key.is_none(),
+            "metadata queries must wait for the same resource-session admission as blob reads"
+        );
+        assert!(
+            controller.model_previews.is_pending(),
+            "a wanted model without a key must keep polling and hold read priority"
+        );
+        assert!(
+            controller.model_previews.pending.is_none(),
+            "a new model reader must wait for the already-dispatched thumbnail receipt"
+        );
+        assert!(!controller.request_idle_asset_thumbnail());
+        wait_preview(&mut controller, asset);
+        assert!(controller.model_preview_error(asset).is_none());
+        assert_eq!(controller.image_authority_for_test(), before);
+    }
+
+    #[test]
+    fn model_preview_metadata_refresh_does_not_query_during_its_own_read() {
+        let (_directory, mut controller) = controller_fixture("ModelPreviewOwnRead");
+        let asset = import_splat(&mut controller, "Own.splat", true);
+        controller.request_model_preview(asset);
+        let key = controller
+            .model_previews
+            .pending
+            .expect("reader dispatched");
+        assert!(!controller.refresh_model_preview());
+        assert_eq!(controller.model_previews.key, Some(key));
+        assert!(controller.model_preview_error(asset).is_none());
+        wait_preview(&mut controller, asset);
+        assert!(controller.model_preview_data(asset).is_some());
+    }
+
+    #[test]
+    fn model_preview_busy_before_key_is_available_remains_pollable() {
+        let (_directory, mut controller) = controller_fixture("ModelPreviewMetadataBusy");
+        let asset = import_splat(&mut controller, "Metadata.splat", true);
+        controller.model_previews.wanted = Some(asset);
+        controller.model_previews.read_failed(
+            ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Busy,
+                "current explorer snapshot",
+                "metadata session occupied",
+            )
+            .into(),
+        );
+        assert!(controller.model_previews.key.is_none());
+        assert!(controller.model_previews.is_pending());
+        assert!(controller.model_preview_error(asset).is_none());
+        assert!(!controller.start_model_preview());
+        controller.model_previews.retry_at = Some(Instant::now() - Duration::from_millis(1));
+        controller.poll_model_preview();
+        assert!(controller.model_previews.key.is_some());
+        wait_preview(&mut controller, asset);
+    }
+
+    #[test]
+    fn model_preview_busy_read_retries_but_budget_failure_is_terminal() {
+        let (_directory, mut controller) = controller_fixture("ModelPreviewBusy");
+        let asset = import_splat(&mut controller, "Busy.splat", true);
+        controller.model_previews.wanted = Some(asset);
+        controller.refresh_model_preview();
+        let before = controller.image_authority_for_test();
+        controller.model_previews.read_failed(
+            ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Busy,
+                "read resource blob",
+                "resource session occupied",
+            )
+            .into(),
+        );
+        assert!(controller.model_preview_error(asset).is_none());
+        assert!(controller.model_previews.is_pending());
+        assert!(
+            !controller.start_model_preview(),
+            "backoff must prevent a tight retry loop"
+        );
+        controller.model_previews.retry_at = Some(Instant::now() - Duration::from_millis(1));
+        assert!(controller.start_model_preview());
+        wait_preview(&mut controller, asset);
+        assert_eq!(controller.model_previews.busy_retries, 0);
+        assert_eq!(controller.image_authority_for_test(), before);
+
+        controller.model_previews.data = None;
+        controller.model_previews.read_failed(
+            ProjectSessionPortError::new(
+                ProjectSessionErrorCode::BudgetExceeded,
+                "read resource blob",
+                "resource bytes",
+            )
+            .into(),
+        );
+        assert_eq!(
+            controller.model_preview_error(asset),
+            Some("resource bytes")
+        );
+        assert!(!controller.model_previews.is_pending());
+        assert!(!controller.start_model_preview());
+        assert!(controller.model_previews.retry_at.is_none());
+    }
+
+    #[test]
+    fn model_preview_continuous_busy_is_bounded_and_retry_resets_admission() {
+        let mut state = ModelPreviewState::default();
+        for _ in 0..MAX_BUSY_RETRIES {
+            state.read_failed(PreviewReadError::Busy("busy".into()));
+            assert!(state.error.is_none());
+        }
+        state.read_failed(PreviewReadError::Busy("still busy".into()));
+        assert_eq!(state.error.as_deref(), Some("still busy"));
+        assert!(state.retry_at.is_none());
+        state.reset();
+        assert_eq!(state.busy_retries, 0);
+        assert!(state.error.is_none());
+        assert_eq!(SOURCE_BYTES, 128 * 1024 * 1024);
+        assert_eq!(MESH_SOURCE_BYTES, 512 * 1024 * 1024);
+    }
+
+    #[test]
+    #[ignore = "reads an explicit local project; optional real GPU validation"]
+    fn model_preview_existing_project_read_only() {
+        let root = std::path::PathBuf::from(
+            std::env::var_os("CELL_MODEL_PREVIEW_PROJECT_PATH")
+                .expect("set CELL_MODEL_PREVIEW_PROJECT_PATH"),
+        );
+        let mut controller = ProjectController::new();
+        let initial = controller
+            .apply_startup(DesktopProjectStartup::parse(
+                Some(root.as_os_str()),
+                Some(std::ffi::OsStr::new("read-only")),
+            ))
+            .unwrap();
+        assert!(initial.error_code.is_none(), "{}", initial.status);
+        let deadline = Instant::now() + Duration::from_secs(120);
+        while controller.has_pending_operation() {
+            if let Some(result) = controller.poll_async() {
+                assert!(result.error_code.is_none(), "{}", result.status);
+            }
+            assert!(Instant::now() < deadline, "project open timed out");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(!controller.has_project_write_access());
+        let session = controller.session.clone().unwrap();
+        let catalog = session.current_catalog().unwrap();
+        let revision =
+            ProjectRevision::new(session.current_explorer_snapshot().unwrap().generation);
+        let models = catalog
+            .assets
+            .values()
+            .filter(|asset| asset.kind == AssetKind::Model)
+            .collect::<Vec<_>>();
+        assert!(!models.is_empty(), "project contains no saved Model");
+        for asset in models {
+            controller.clear_model_preview();
+            let folder = asset
+                .path
+                .as_str()
+                .rsplit_once('/')
+                .map(|(parent, _)| parent);
+            let visible = catalog
+                .assets
+                .values()
+                .filter(|candidate| {
+                    candidate
+                        .path
+                        .as_str()
+                        .rsplit_once('/')
+                        .map(|(parent, _)| parent)
+                        == folder
+                })
+                .map(|asset| asset.id)
+                .collect::<Vec<_>>();
+            controller.set_visible_asset_thumbnails(&visible);
+            controller.request_idle_asset_thumbnail();
+            controller.set_visible_images(&visible);
+            controller.request_model_preview(asset.id);
+            let deadline = Instant::now() + Duration::from_secs(120);
+            let data = loop {
+                controller.poll_async();
+                assert!(
+                    controller.model_preview_error(asset.id).is_none(),
+                    "{}: {:?}",
+                    asset.display_name,
+                    controller.model_preview_error(asset.id)
+                );
+                if let Some(data) = controller.model_preview_data(asset.id) {
+                    break data;
+                }
+                controller.refresh_image_cache();
+                controller.set_visible_asset_thumbnails(&visible);
+                controller.request_idle_asset_thumbnail();
+                assert!(
+                    Instant::now() < deadline,
+                    "{}: model controller loading timed out",
+                    asset.display_name
+                );
+                std::thread::sleep(Duration::from_millis(1));
+            };
+            let ModelPreviewData::Mesh {
+                snapshot,
+                animations,
+            } = data.as_ref()
+            else {
+                panic!("mesh expected")
+            };
+            eprintln!(
+                "{} {}: resources={} materials={} textures={} blocks={} bytes={} clips={:?}",
+                asset.display_name,
+                asset.id,
+                snapshot.models.len(),
+                snapshot.materials.len(),
+                snapshot.textures.len(),
+                snapshot.blocks.len(),
+                snapshot.stats.unique_resource_bytes,
+                animations
+                    .iter()
+                    .map(|a| (&a.clip.clip.name, a.clip.clip.duration))
+                    .collect::<Vec<_>>()
+            );
+            if std::env::var("CELL_MODEL_PREVIEW_GPU").as_deref() == Ok("1") {
+                crate::model_preview::ModelPreview::verify_loaded_on_gpu(data.as_ref());
+            }
+        }
+        assert_eq!(
+            session.current_explorer_snapshot().unwrap().generation,
+            revision.value()
+        );
+        assert_eq!(session.current_catalog().unwrap(), catalog);
+    }
 
     fn splat() -> Vec<u8> {
         let mut bytes = Vec::new();

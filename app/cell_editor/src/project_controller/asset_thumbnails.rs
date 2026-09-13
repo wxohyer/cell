@@ -132,6 +132,10 @@ impl AssetThumbnailState {
             || self.next_candidate().is_some()
     }
 
+    pub(super) fn read_in_flight(&self) -> bool {
+        self.tasks.is_pending() || self.pending.is_some()
+    }
+
     fn key_is_current(&self, key: &ThumbnailRequestKey) -> bool {
         self.scope
             == Some(ThumbnailScope {
@@ -261,6 +265,11 @@ impl AssetThumbnailState {
 impl ProjectController {
     /// The Browser supplies visible interest, not a request to scan all project resources.
     pub fn set_visible_asset_thumbnails(&mut self, assets: &[AssetId]) -> bool {
+        // The visible IDs are supplied again on the next frame. Do not mark this interest
+        // accepted before its metadata can be queried after the active model read completes.
+        if self.model_previews.read_in_flight() {
+            return false;
+        }
         let context = InterestContext {
             project: self.current_project_id(),
             revision: self.document_revision,
@@ -298,7 +307,7 @@ impl ProjectController {
     }
 
     pub(super) fn refresh_asset_thumbnails(&mut self) {
-        if self.has_pending_operation() {
+        if self.has_pending_operation() || self.model_previews.read_in_flight() {
             return;
         }
         let Some(session) = self.session.as_ref() else {
@@ -380,6 +389,7 @@ impl ProjectController {
     /// Called only by the App's idle scheduler. Author operations and image reads take priority.
     pub fn request_idle_asset_thumbnail(&mut self) -> bool {
         if self.has_pending_operation()
+            || self.model_previews.is_pending()
             || self.images.is_pending()
             || self.asset_thumbnails.tasks.is_pending()
             || self.asset_thumbnails.pending.is_some()
@@ -391,6 +401,7 @@ impl ProjectController {
         }
         self.refresh_asset_thumbnail_read_context();
         if self.has_pending_operation()
+            || self.model_previews.is_pending()
             || self.images.is_pending()
             || self.asset_thumbnails.tasks.is_pending()
             || self.asset_thumbnails.pending.is_some()
@@ -459,6 +470,7 @@ impl ProjectController {
         &mut self,
     ) -> Option<(ThumbnailRequestKey, Arc<AssetResourceSnapshot>)> {
         if self.has_pending_operation()
+            || self.model_previews.read_in_flight()
             || self.images.is_pending()
             || self.asset_thumbnails.gpu_pending.is_some()
             || self.asset_thumbnails.ready.is_none()
@@ -480,6 +492,14 @@ impl ProjectController {
     }
 
     pub fn accept_asset_thumbnail_result(&mut self, result: ThumbnailResult) -> bool {
+        if self.model_previews.read_in_flight() {
+            // Consume the GPU receipt without querying the session or accepting an
+            // un-revalidated result. Its candidate remains available after the model read.
+            if self.asset_thumbnails.gpu_pending.as_ref() == Some(&result.key) {
+                self.asset_thumbnails.gpu_pending = None;
+            }
+            return false;
+        }
         self.refresh_asset_thumbnail_read_context();
         if self.document_revision != Some(result.key.project_revision) {
             if self.asset_thumbnails.gpu_pending.as_ref() == Some(&result.key) {
@@ -547,6 +567,9 @@ impl ProjectController {
     }
 
     fn refresh_asset_thumbnail_read_context(&mut self) {
+        if self.model_previews.read_in_flight() {
+            return;
+        }
         let changed = self.session.as_ref().is_some_and(|session| {
             session.current_explorer_snapshot().is_ok_and(|snapshot| {
                 self.document_revision != Some(ProjectRevision::new(snapshot.generation))

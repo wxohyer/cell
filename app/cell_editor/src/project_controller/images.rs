@@ -87,6 +87,9 @@ impl Default for ImageControllerState {
 }
 
 impl ImageControllerState {
+    pub(super) fn read_in_flight(&self) -> bool {
+        self.tasks.is_pending() || self.pending.is_some()
+    }
     pub(super) fn is_pending(&self) -> bool {
         self.tasks.is_pending() || self.retry_pending
     }
@@ -270,8 +273,9 @@ impl ProjectController {
     }
 
     pub(super) fn refresh_image_cache(&mut self) {
-        if self.has_pending_operation() {
-            // Optional reads must not steal the session guard from a newly dispatched author read.
+        if self.has_pending_operation() || self.model_previews.is_pending() {
+            // Metadata queries share the blob-read session guard. Defer the whole refresh,
+            // preserving accepted scope/cache, instead of discovering Busy and clearing them.
             self.images.retry_pending = true;
             return;
         }
@@ -386,7 +390,7 @@ impl ProjectController {
     }
 
     fn start_next_image_read(&mut self, session: ProjectSessionHandle) {
-        if self.has_pending_operation() {
+        if self.has_pending_operation() || self.model_previews.is_pending() {
             self.images.retry_pending = true;
             return;
         }
@@ -530,7 +534,10 @@ impl ProjectController {
             self.refresh_image_cache();
             return Some(outcome("图片预览状态已更新"));
         }
-        if self.images.retry_pending && !self.images.tasks.is_pending() {
+        if self.images.retry_pending
+            && !self.images.tasks.is_pending()
+            && !self.model_previews.is_pending()
+        {
             self.images.retry_pending = false;
             self.refresh_image_cache();
         }

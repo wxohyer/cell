@@ -7,7 +7,7 @@
 `ThreeDResourceAdapter` 将 [Model/Material/Texture v1](../three_d/docs/asset-format-v1.md)
 接入候选资源图，校验分块与具名引用。`ImportRecordAdapter` 留存来源与固定 baseline；
 `StaticGltfImport` 将 [静态来源转换](../three_d_tools/docs/static-gltf.md) 接入正式暂存和准备端口；
-其 `begin_animated` 入口沿用同一协议导入嵌入 GLB 的节点 TRS Animation 资源，
+其 `begin_animated` 入口沿用同一协议导入节点 TRS Animation 与骨骼蒙皮 Model 资源，
 同时生成引用真实 Model 的单根 Prefab，并将来源和初始 baseline 纳入同一次发布。
 `SceneResourceSnapshot` 从授权端口读取作者草稿与固定资源版本，展开静态实例并复用不可变几何块，
 见[静态场景快照](docs/static-scene-snapshot.md)。
@@ -23,7 +23,8 @@
 绑定 Project/Scene/Revision 的实体、完整局部 TRS、Prefab 实例化、稳定材质覆盖和保存操作；完整变换修改形成一次历史。
 `import_self_contained_glb` 为无外部依赖 GLB 提供有预算、独立来源身份、暂存清理和原子发布流程。
 `import_gltf_source` 通过 Host 的有界 `SourceResolver` 接入 glTF/GLB 来源包，复用同一原子发布与取消路径。
-这两者由正式 Cell Editor 与独立 Scene Workbench 组合，文件对话框和视口仍属于应用。
+正式 Cell Editor 使用同协议的 `import_animated_gltf_source` 统一接入静态、节点动画和骨骼蒙皮
+来源包；独立 Scene Workbench 保留原有静态入口。morph 动画仍明确拒绝，文件对话框和视口属于应用。
 材质资源编辑 Action 尚未提供。
 基础作者编辑支持有预算的不可变子树片段、同项目跨 Scene 粘贴、完整子树副本和原子批量删除；
 组件、Prefab 实例与稳定材质绑定一并保留，新 Entity/Component/Instance 身份和片段内部实体引用

@@ -1222,3 +1222,225 @@ async fn shared_primitive_keeps_distinct_node_and_scene_instance_skin_palettes()
 fn shared_primitive_keeps_distinct_node_and_scene_instance_skin_palettes_native() {
     pollster::block_on(shared_primitive_keeps_distinct_node_and_scene_instance_skin_palettes());
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn studio_ibl_changes_material_without_background_and_restores_legacy() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+    preview(&mut view);
+    view.set_preview_light_intensity(0.).unwrap();
+    let output = target(&ctx);
+    let mut fixture = Fixture::new();
+    fixture.normal([0.22, 0.31, 0.925]);
+    let mut material = pbr();
+    if let MaterialModel::Pbr {
+        metallic,
+        roughness,
+        ..
+    } = &mut material.model
+    {
+        *metallic = 1.;
+        *roughness = 0.05;
+    }
+    fixture.material(material.clone());
+    let legacy = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    assert_eq!(
+        renderer.studio_environment_bytes(),
+        0,
+        "legacy callers do not upload a studio"
+    );
+    let settings = StudioEnvironment {
+        intensity: 0.3,
+        ..Default::default()
+    };
+    renderer
+        .set_studio_environment(&mut view, Some(settings))
+        .unwrap();
+    let smooth = read_pixels(&ctx, &renderer, &mut view, &output).await;
+    different_pixels(
+        &smooth,
+        &legacy,
+        "IBL lights the material with direct lights and background disabled",
+    );
+    assert_eq!(pixel(&smooth, 0, 0), &[0, 0, 0, 255]);
+    assert_eq!(renderer.studio_environment_bytes(), 274_416);
+    let reads = fixture.source.reads.get();
+    renderer
+        .set_studio_environment(
+            &mut view,
+            Some(StudioEnvironment {
+                background: true,
+                ..settings
+            }),
+        )
+        .unwrap();
+    let background = read_pixels(&ctx, &renderer, &mut view, &output).await;
+    assert_eq!(
+        pixel(&background, 32, 32),
+        pixel(&smooth, 32, 32),
+        "background must not overwrite opaque model"
+    );
+    assert_ne!(pixel(&background, 0, 0), pixel(&smooth, 0, 0));
+    assert_eq!(view.stats().environment_draw_calls, 1);
+    renderer
+        .set_studio_environment(
+            &mut view,
+            Some(StudioEnvironment {
+                rotation_radians: std::f32::consts::PI,
+                ..settings
+            }),
+        )
+        .unwrap();
+    let rotated = read_pixels(&ctx, &renderer, &mut view, &output).await;
+    different_pixels(
+        &smooth,
+        &rotated,
+        "reflection must follow environment rotation",
+    );
+    renderer
+        .set_studio_environment(
+            &mut view,
+            Some(StudioEnvironment {
+                intensity: 0.,
+                ..settings
+            }),
+        )
+        .unwrap();
+    let dark = read_pixels(&ctx, &renderer, &mut view, &output).await;
+    assert_eq!(
+        pixel(&dark, 32, 32),
+        &[0, 0, 0, 255],
+        "zero environment and direct lights yield no radiance"
+    );
+    assert_eq!(
+        fixture.source.reads.get(),
+        reads,
+        "view settings cannot reread source blocks"
+    );
+    renderer
+        .set_studio_environment(&mut view, Some(settings))
+        .unwrap();
+    assert!(
+        renderer
+            .set_studio_environment(
+                &mut view,
+                Some(StudioEnvironment {
+                    intensity: f32::NAN,
+                    ..settings
+                })
+            )
+            .is_err()
+    );
+    assert!(view.set_preview_light_intensity(f32::INFINITY).is_err());
+    assert_eq!(view.studio_environment(), Some(settings));
+    assert_eq!(view.preview_light_intensity(), 0.);
+    same_pixels(
+        &read_pixels(&ctx, &renderer, &mut view, &output).await,
+        &smooth,
+        "invalid settings preserve old pixels",
+        0,
+    );
+    if let MaterialModel::Pbr { roughness, .. } = &mut material.model {
+        *roughness = 0.9;
+    }
+    fixture.material(material.clone());
+    let rough = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    different_pixels(
+        &smooth,
+        &rough,
+        "GGX prefilter changes smooth vs rough metal",
+    );
+    if let MaterialModel::Pbr { metallic, .. } = &mut material.model {
+        *metallic = 0.;
+    }
+    fixture.material(material);
+    let dielectric = capture(&ctx, &mut renderer, &mut view, &output, &fixture).await;
+    different_pixels(
+        &rough,
+        &dielectric,
+        "diffuse dielectric differs from rough metal",
+    );
+    renderer.set_studio_environment(&mut view, None).unwrap();
+    let without = read_pixels(&ctx, &renderer, &mut view, &output).await;
+    let mut fresh = StaticSceneView::new(&renderer, StaticViewLimits::default());
+    preview(&mut fresh);
+    fresh.set_preview_light_intensity(0.).unwrap();
+    same_pixels(
+        &read_pixels(&ctx, &renderer, &mut fresh, &output).await,
+        &without,
+        "None restores original view shading",
+        0,
+    );
+    // BaseColor stays independent of IBL, including normal/material factor variations.
+    fresh.set_shading(ShadingSettings::default());
+    let base = read_pixels(&ctx, &renderer, &mut fresh, &output).await;
+    renderer
+        .set_studio_environment(&mut fresh, Some(settings))
+        .unwrap();
+    same_pixels(
+        &read_pixels(&ctx, &renderer, &mut fresh, &output).await,
+        &base,
+        "BaseColor compatibility",
+        0,
+    );
+    assert_eq!(
+        renderer.studio_environment_bytes(),
+        274_416,
+        "all views share the uploaded studio"
+    );
+    validation(scope).await;
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn studio_ibl_changes_material_without_background_and_restores_legacy_native() {
+    pollster::block_on(studio_ibl_changes_material_without_background_and_restores_legacy());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn independent_models_share_one_budget_and_reject_wrong_identity_atomically() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut renderer = StaticSceneRenderer::new(
+        &ctx,
+        StaticSceneLimits {
+            max_draws: 2,
+            ..Default::default()
+        },
+    );
+    let mut fixture = Fixture::new();
+    fixture.material(pbr());
+    let first = fixture.projection.clone();
+    fixture.normal([0., 1., 0.]);
+    let second = fixture.projection.clone();
+    renderer
+        .update_models(&[first.clone(), second.clone()], &fixture.source)
+        .unwrap();
+    assert_eq!(renderer.stats().draws, 2);
+    assert_eq!(renderer.stats().geometries, 2);
+    let accepted = renderer.stats();
+    assert!(
+        renderer
+            .update_models(
+                &[first.clone(), second.clone(), first.clone()],
+                &fixture.source
+            )
+            .is_err()
+    );
+    assert_eq!(renderer.stats(), accepted);
+    let mut wrong = second;
+    wrong.draws[0].geometry.model = first.model;
+    assert!(
+        renderer
+            .update_models(&[first, wrong], &fixture.source)
+            .is_err()
+    );
+    assert_eq!(renderer.stats(), accepted);
+    validation(scope).await;
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn independent_models_share_one_budget_and_reject_wrong_identity_atomically_native() {
+    pollster::block_on(independent_models_share_one_budget_and_reject_wrong_identity_atomically());
+}

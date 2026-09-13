@@ -23,7 +23,7 @@ MR/normal/AO 按线性数据采样。同一底层纹理创建兼容的 sRGB/line
 normal scale 作用于切线空间 XY；AO 按 `mix(1, sample, strength)` 调整环境项，无图为1。
 
 Unlit 保留自身颜色。已有 MatCap 有独立 shader 分支；本次五贴图回归不扩展其能力。
-当前没有 IBL、阴影或完整多层材质。`diagnostics_for_shading(mode)` 只在 BaseColor 模式
+默认不启用 IBL；可选工作室环境见下文。当前没有投影阴影或完整多层材质。`diagnostics_for_shading(mode)` 只在 BaseColor 模式
 对 PBR 材质返回 `PbrBaseColorOnly`；兼容入口 `diagnostics()` 表示默认 BaseColor 视图，
 不能用它宣称 MaterialPreview 也没有灯光。具体实现以
 [`lighting.rs`](../src/three_d/lighting.rs) 和
@@ -106,6 +106,41 @@ Scene stats 的上传字段属于最近一次成功 update；View stats 属于�
 提交 draw/实例/三角形计数不是可见数、GPU 完成耗时或帧率保证。
 平台真实结果及当前编辑器接入状态见[实施记录](../../docs/development/three-d-implementation-progress.md)。
 
+### HDR 工作室环境光照
+
+`StaticSceneRenderer::set_studio_environment(view, Some(StudioEnvironment { intensity,
+rotation_radians, background }))` 显式启用内置工作室。`None` 恢复原来的固定环境项；
+既有 Scene、Material 和 BaseColor 调用方不改变外观。强度范围 0–16，旋转绕世界 Y 轴，
+背景开关独立于照明。非法设置先拒绝，保留原有视图。`StaticSceneView::set_preview_light_intensity`
+同样接受 0–16，只调节 MaterialPreview 的固定双灯，不改变 Scene 的作者灯光。
+
+工作室包含暖主柔光箱、冷侧柔光箱、顶部光板和暗色穹顶。其线性 HDR 辐射度在 CPU
+确定性生成六面贴图，保留大于 1 的能量，不依赖外部图片、网络或项目内容。64×64×6
+辐射度 cube 的 7 个 mip 按感知粗糙度逐级进行 GGX 重要性采样预滤波；16×16×6 diffuse
+cube 保存余弦卷积的 irradiance/π。每 texel 64 个 Hammersley 样本；生成结果的 packed
+half-float texels 在进程内只计算和保留一份，各 renderer 在首次启用时上传并在视图间复用。
+
+PBR 片元使用法线/反射方向采样环境，经金属度、Fresnel、粗糙度与 AO 合成漫反射和镜面项；
+自发光与直接光仍各自计算。采用 split-sum 与解析 Environment BRDF 近似，参考 Epic 的
+[Real Shading in Unreal Engine 4](https://cdn2.unrealengine.com/Resources/files/2013SiggraphPresentationsNotes-26915738.pdf)
+和 [Physically Based Shading on Mobile](https://www.unrealengine.com/blog/physically-based-shading-on-mobile?lang=en-US)。
+固定分辨率和有限采样用于交互预览，极光滑镜面与掠射角存在近似误差；不是路径追踪或完整多重散射模型。
+
+开启背景时，在不写深度的 fullscreen pass 中采样同一 HDR cube；其旋转与强度和模型反射一致。
+背景先于 opaque/mask/Blend 模型和宿主线性 overlay，因此可与不采用 PBR 的 Gaussian 颜色
+共用环境。显式工作室背景优先于 `StaticEnvironment.sky`，参考网格继续独立工作。
+环境与模型共同经过一次曝光、色调映射和输出编码。地面仍由宿主提供实际几何；IBL 不产生阴影。
+
+每 renderer 的 studio GPU texels 固定为 274,416 字节，可由 `studio_environment_bytes()` 查询，
+未启用为 0。默认黑色 cube 共 96 字节；GPU 对齐/对象开销、首次上传 staging 不在此逻辑字节数中。
+CPU packed 缓存另为 274,416 字节。关闭某视图的 IBL 保留 renderer 共享缓存，释放 renderer
+后释放对应 GPU 资源。它们与作者模型/贴图预算分别计量，不随文档尺寸增加。背景 draw 计入
+`environment_draw_calls`，新增相机矩阵与环境参数计入 `camera_upload_bytes`。
+
+回归 `studio_ibl_changes_material_without_background_and_restores_legacy_native` 覆盖不画背景时的
+真实材料照明、镜面粗糙度、金属与非金属、旋转/强度、背景遮挡、非法设置原子性、复用、None
+和 BaseColor 兼容；Native/WebGPU wrappers 使用同一测试体。测试定义不表示全部平台已执行。
+
 ## 临时编辑覆盖与 Gizmo
 
 `encode_with_editor_overlay` 在环境参数后接收 `StaticEditorOverlay`。其 `transforms`
@@ -168,6 +203,11 @@ Transform/Highlight overlay 当作作者实体操作。
 straight RGBA8。若改用透明目标，必须在线性色域解除预乘后再编码 sRGB，不能将预乘
 回读 bytes 直接交给 `PaintImage::Raster`，也不能对 sRGB byte 直接除 alpha。
 GPU readback 行按256字节对齐，宿主负责剥除行 padding。
+
+`update_models(&[ModelProjection], source)` 可在同一资源集组合多个独立 Model，例如
+带骨骼的模型和不带骨骼的预览地面。先核对每个 projection 的完整 Model 身份，合计 draw
+预算后再统一校验/更新；失败保留先前资源。它不修改源模型，不给普通地面伪造蒙皮数据，
+不引入持久 Scene 身份。回归为 `independent_models_share_one_budget_and_reject_wrong_identity_atomically_native`。
 
 新的 Native/WebGPU 共用像素回归位于
 [material_preview_gpu.rs](../tests/material_preview_gpu.rs)，覆盖单 Model 可见性/资源复用、

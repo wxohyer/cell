@@ -46,11 +46,14 @@ const PROJECT_BROWSER_STATE_DEBOUNCE: Duration = Duration::from_millis(150);
 mod asset_thumbnails;
 mod images;
 mod material_previews;
+mod model_previews;
 pub use crate::image_decode::{ImagePreview, ImageRaster};
 use asset_thumbnails::AssetThumbnailState;
 use images::ImageControllerState;
 pub use material_previews::MaterialPreviewData;
 use material_previews::MaterialPreviewState;
+pub use model_previews::ModelPreviewData;
+use model_previews::ModelPreviewState;
 
 #[derive(Clone, Default, Eq, PartialEq)]
 enum BrowserProjection {
@@ -67,6 +70,7 @@ pub struct ProjectController {
     images: ImageControllerState,
     asset_thumbnails: AssetThumbnailState,
     material_previews: MaterialPreviewState,
+    model_previews: ModelPreviewState,
     browser_state_writer: ProjectUserStateWriter,
     browser_state_warnings: VecDeque<ProjectControllerOutcome>,
     browser_state_poll_pending: bool,
@@ -241,6 +245,7 @@ impl ProjectController {
                 images: ImageControllerState::default(),
                 asset_thumbnails: AssetThumbnailState::default(),
                 material_previews: MaterialPreviewState::default(),
+                model_previews: ModelPreviewState::default(),
                 browser_state_writer: ProjectUserStateWriter::new(PROJECT_BROWSER_STATE_DEBOUNCE),
                 browser_state_warnings: VecDeque::new(),
                 browser_state_poll_pending: false,
@@ -272,6 +277,7 @@ impl ProjectController {
                 images: ImageControllerState::default(),
                 asset_thumbnails: AssetThumbnailState::default(),
                 material_previews: MaterialPreviewState::default(),
+                model_previews: ModelPreviewState::default(),
                 browser_state_writer: ProjectUserStateWriter::new(PROJECT_BROWSER_STATE_DEBOUNCE),
                 browser_state_warnings: VecDeque::new(),
                 browser_state_poll_pending: false,
@@ -387,6 +393,7 @@ impl ProjectController {
             || self.images.is_pending()
             || self.asset_thumbnails.is_pending()
             || self.material_previews.is_pending()
+            || self.model_previews.is_pending()
             || self.scene.refresh_requested
             || self.ui_author.refresh_requested
             || !self.browser_state_writer.is_idle()
@@ -474,7 +481,7 @@ impl ProjectController {
             self.document_metadata
                 .iter()
                 .find(|(id, _, _)| *id == asset)
-                .is_none_or(|(_, _, kind)| *kind != EditorKind::Asset)
+                .is_none_or(|(_, _, kind)| !matches!(kind, EditorKind::Asset | EditorKind::Model))
                 || self.image_document_is_pinned(asset),
         )
     }
@@ -498,6 +505,7 @@ impl ProjectController {
     pub fn close_document(&mut self, asset: AssetId) {
         self.forget_image_document(asset);
         self.forget_material_preview(asset);
+        self.forget_model_preview(asset);
         if self.active_document.is_some_and(|(id, _)| id == asset) {
             self.invalidate_blueprint_work();
             self.active_document = None;
@@ -1049,7 +1057,7 @@ impl ProjectController {
         self.scene_import_cancel = Some(context.cancellation.clone());
         let dispatched = self.dispatch_task(
             move || async move {
-                let result = scene_editor::import_gltf_source(
+                let result = scene_editor::import_animated_gltf_source(
                     session.as_ref(),
                     project,
                     revision,
@@ -1206,6 +1214,7 @@ impl ProjectController {
         self.images.reset();
         self.asset_thumbnails.reset();
         self.material_previews.reset();
+        self.model_previews.reset();
         self.blueprint_author = BlueprintControllerState::default();
         self.reset_ui_state();
         // Keep the old token alive and invalidated for any completion still held by a caller.
@@ -1235,6 +1244,11 @@ impl ProjectController {
                 }
             };
         if matches!(&snapshot.kind, ProjectEntryKind::Asset { asset_kind } if is_raster_asset(asset_kind))
+        {
+            return self.open_asset(entry, false);
+        }
+        if matches!(&snapshot.kind, ProjectEntryKind::Asset { asset_kind }
+            if self.editor_registry.route_asset(asset_kind, snapshot.relative_path.as_ref().map_or("", |path| path.as_str())).kind == EditorKind::Model)
         {
             return self.open_asset(entry, false);
         }
@@ -1799,8 +1813,10 @@ impl ProjectController {
         let Some(asset) = catalog.assets.get(&id) else {
             return outcome("资源已不存在");
         };
-        let descriptor = self.editor_registry.route(&asset.kind);
-        if is_raster_asset(&asset.kind) && pinned {
+        let descriptor = self
+            .editor_registry
+            .route_asset(&asset.kind, asset.path.as_str());
+        if (is_raster_asset(&asset.kind) || descriptor.kind == EditorKind::Model) && pinned {
             self.pin_image_document(id);
         }
         let name = asset.display_name.clone();
@@ -2110,13 +2126,23 @@ impl ProjectController {
                             let ProjectEntryKind::Asset { asset_kind } = &entry.kind else {
                                 return None;
                             };
-                            let kind = self.editor_registry.route(asset_kind).kind;
+                            let kind = self
+                                .editor_registry
+                                .route_asset(
+                                    asset_kind,
+                                    entry
+                                        .relative_path
+                                        .as_ref()
+                                        .map_or("", |path| path.as_str()),
+                                )
+                                .kind;
                             (matches!(
                                 kind,
                                 EditorKind::Scene
                                     | EditorKind::Ui
                                     | EditorKind::Blueprint
                                     | EditorKind::Material
+                                    | EditorKind::Model
                             ) || is_raster_asset(asset_kind))
                             .then(|| (id, entry.display_name.clone(), kind))
                         })
@@ -2126,6 +2152,7 @@ impl ProjectController {
             self.refresh_image_cache();
             self.refresh_asset_thumbnails();
             self.refresh_material_preview();
+            self.refresh_model_preview();
 
             let mut snapshot =
                 snapshot_from_session_projection(session.as_ref(), &self.browser_projection);
@@ -2778,6 +2805,9 @@ impl ProjectController {
             return Some(result);
         }
         if !self.has_pending_operation() {
+            if let Some(outcome) = self.poll_model_preview() {
+                return Some(outcome);
+            }
             if let Some(outcome) = self.poll_material_preview() {
                 return Some(outcome);
             }
@@ -3551,6 +3581,7 @@ mod tests {
             images: ImageControllerState::default(),
             asset_thumbnails: AssetThumbnailState::default(),
             material_previews: MaterialPreviewState::default(),
+            model_previews: ModelPreviewState::default(),
             browser_state_writer: ProjectUserStateWriter::new(debounce),
             browser_state_warnings: VecDeque::new(),
             browser_state_poll_pending: false,
@@ -3997,6 +4028,7 @@ mod tests {
             images: ImageControllerState::default(),
             asset_thumbnails: AssetThumbnailState::default(),
             material_previews: MaterialPreviewState::default(),
+            model_previews: ModelPreviewState::default(),
             browser_state_writer: ProjectUserStateWriter::new(PROJECT_BROWSER_STATE_DEBOUNCE),
             browser_state_warnings: VecDeque::new(),
             browser_state_poll_pending: false,

@@ -1,0 +1,479 @@
+//! Window-owned Model/Gaussian viewer. It consumes authorized immutable data and writes only GPU
+//! targets; camera, lighting and sampled animation are disposable view state, never author state.
+#[path = "material_preview/geometry.rs"]
+#[allow(dead_code)]
+mod geometry;
+mod pose;
+#[cfg(test)]
+mod tests;
+
+use cell_3d::{animation::AnimationClip, asset::*, gaussian::GaussianCloud, projection::*};
+use cell_graphics::paint_image::ExternalImageId;
+use eui_winit::UiGpuFrame;
+use math::{Rect, Vec2};
+use render::{
+    gaussian::{GaussianCamera, GaussianRenderer},
+    three_d::*,
+};
+use scene_editor::AssetResourceSnapshot;
+use std::sync::Arc;
+
+const MAX_EDGE: u32 = 2048;
+const MAX_DRAWS: usize = 4096;
+
+#[derive(Clone, Copy)]
+pub enum ModelPreviewSource<'a> {
+    Mesh(&'a Arc<AssetResourceSnapshot>),
+    Gaussian(&'a Arc<GaussianCloud>),
+}
+
+pub struct ModelPreview {
+    pub orbit: OrbitCamera,
+    pub fit_requested: bool,
+    ground: bool,
+    exposure: f32,
+    light_intensity: f32,
+    environment: Option<StudioEnvironment>,
+    gpu: Option<PreviewGpu>,
+}
+impl Default for ModelPreview {
+    fn default() -> Self {
+        Self {
+            orbit: OrbitCamera::default(),
+            fit_requested: true,
+            ground: true,
+            exposure: 1.,
+            light_intensity: 1.,
+            environment: Some(StudioEnvironment {
+                intensity: 1.,
+                rotation_radians: 0.,
+                background: true,
+            }),
+            gpu: None,
+        }
+    }
+}
+struct PreviewGpu {
+    device: Arc<wgpu::Device>,
+    renderer: StaticSceneRenderer,
+    view: StaticSceneView,
+    prepared: Option<PreparedSource>,
+    gaussian: Option<GaussianRenderer>,
+    gaussian_camera: Option<(StaticCamera, (u32, u32))>,
+    pose_key: Option<(usize, u64)>,
+}
+enum Subject {
+    Mesh {
+        snapshot: Arc<AssetResourceSnapshot>,
+        model: Versioned<ModelAsset>,
+        rest: ModelProjection,
+    },
+    Gaussian(Arc<GaussianCloud>),
+}
+struct PreparedSource {
+    subject: Subject,
+    floor: geometry::PreviewGeometry,
+    neutral: Versioned<MaterialAsset>,
+    floor_projection: ModelProjection,
+    subject_bounds: Option<WorldBounds>,
+    // Current accepted pose bounds, excluding the studio floor. Canonical model projection
+    // accounts for node transforms; it does not compute per-vertex deformed skin bounds.
+    current_subject_bounds: Option<WorldBounds>,
+    ground: bool,
+}
+impl ModelPreview {
+    pub fn clear_resources(&mut self) {
+        self.gpu = None;
+    }
+    pub fn set_ground(&mut self, value: bool) {
+        self.ground = value;
+    }
+    pub fn set_exposure(&mut self, value: f32) {
+        if value.is_finite() {
+            self.exposure = value.clamp(0.0625, 16.);
+        }
+    }
+    pub fn set_light_intensity(&mut self, value: f32) {
+        if value.is_finite() {
+            self.light_intensity = value.clamp(0., 16.);
+        }
+    }
+    pub fn set_environment(&mut self, value: Option<StudioEnvironment>) {
+        self.environment = value;
+    }
+    pub fn encode(
+        &mut self,
+        frame: &mut UiGpuFrame<'_>,
+        image: ExternalImageId,
+        bounds: Rect,
+        source: Option<ModelPreviewSource<'_>>,
+        animation: Option<(&AnimationClip, f64)>,
+    ) -> Result<(), String> {
+        let result = self.encode_inner(frame, image, bounds, source, animation);
+        if result.is_err() {
+            frame.images.unregister(image);
+            self.clear_resources();
+        }
+        result
+    }
+    fn encode_inner(
+        &mut self,
+        frame: &mut UiGpuFrame<'_>,
+        image: ExternalImageId,
+        bounds: Rect,
+        source: Option<ModelPreviewSource<'_>>,
+        animation: Option<(&AnimationClip, f64)>,
+    ) -> Result<(), String> {
+        let size = bounds.size();
+        if size.x <= 0. || size.y <= 0. {
+            frame.images.unregister(image);
+            return Ok(());
+        }
+        let dimensions = target_size(
+            size,
+            frame.scale_factor,
+            frame.context.device().limits().max_texture_dimension_2d,
+        )?;
+        let source = source.ok_or("模型资源尚未就绪")?;
+        let device = frame.context.shared_device();
+        if self
+            .gpu
+            .as_ref()
+            .is_none_or(|gpu| !Arc::ptr_eq(&gpu.device, &device))
+        {
+            let renderer = StaticSceneRenderer::new(
+                frame.context,
+                StaticSceneLimits {
+                    max_draws: MAX_DRAWS + 1,
+                    max_geometries: MAX_DRAWS + 1,
+                    max_materials: 1025,
+                    max_textures: 1024,
+                    max_geometry_bytes: 128 * 1024 * 1024,
+                    max_texture_bytes: 128 * 1024 * 1024,
+                    max_decode_bytes: 256 * 1024 * 1024,
+                },
+            );
+            let view = StaticSceneView::new(
+                &renderer,
+                StaticViewLimits {
+                    max_instance_bytes: 4 * 1024 * 1024,
+                    max_depth_bytes: u64::from(MAX_EDGE).pow(2) * 4,
+                    max_hdr_bytes: u64::from(MAX_EDGE).pow(2) * 8,
+                    max_dimension: MAX_EDGE,
+                },
+            );
+            self.gpu = Some(PreviewGpu {
+                device,
+                renderer,
+                view,
+                prepared: None,
+                gaussian: None,
+                gaussian_camera: None,
+                pose_key: None,
+            });
+        }
+        let gpu = self.gpu.as_mut().unwrap();
+        let source_changed = gpu.prepared.as_ref().is_none_or(|p| !p.matches(source));
+        if source_changed {
+            gpu.prepared = Some(PreparedSource::new(source, self.ground)?);
+            gpu.gaussian_camera = None;
+            gpu.pose_key = None;
+        }
+        let prepared = gpu.prepared.as_mut().unwrap();
+        let ground_changed = prepared.ground != self.ground;
+        prepared.ground = self.ground;
+        let pose_key =
+            animation.map(|(clip, time)| (std::ptr::from_ref(clip) as usize, time.to_bits()));
+        if source_changed || ground_changed || gpu.pose_key != pose_key {
+            let mut projections = Vec::with_capacity(2);
+            match &prepared.subject {
+                Subject::Mesh { model, rest, .. } => projections.push(match animation {
+                    Some((clip, time)) => {
+                        pose::project_pose(model, clip, time, projection_limits())?
+                    }
+                    None => rest.clone(),
+                }),
+                Subject::Gaussian(_) => {
+                    if animation.is_some() {
+                        return Err("静态高斯资源不包含可播放的模型动画".into());
+                    }
+                }
+            }
+            let current_subject_bounds = match &prepared.subject {
+                Subject::Mesh { .. } => {
+                    projections.first().and_then(|projection| projection.bounds)
+                }
+                Subject::Gaussian(_) => prepared.subject_bounds,
+            };
+            if prepared.ground {
+                projections.push(prepared.floor_projection.clone());
+            }
+            gpu.renderer
+                .update_models(&projections, prepared)
+                .map_err(|error| error.to_string())?;
+            prepared.current_subject_bounds = current_subject_bounds;
+            gpu.pose_key = pose_key;
+        }
+        if self.fit_requested {
+            self.orbit
+                .fit(prepared.current_subject_bounds, size)
+                .map_err(|error| error.to_string())?;
+            self.fit_requested = false;
+        }
+        gpu.view.set_shading(ShadingSettings {
+            mode: ShadingMode::MaterialPreview,
+            exposure: self.exposure,
+            tone_mapping: true,
+        });
+        gpu.view
+            .set_preview_light_intensity(self.light_intensity)
+            .map_err(|error| error.to_string())?;
+        gpu.renderer
+            .set_studio_environment(&mut gpu.view, self.environment)
+            .map_err(|error| error.to_string())?;
+        let camera = self
+            .orbit
+            .camera_with_minimum_far(size, self.orbit.distance() * 20.)
+            .map_err(|error| error.to_string())?;
+        if let Subject::Gaussian(cloud) = &prepared.subject {
+            let gaussian = gpu.gaussian.get_or_insert_with(|| {
+                GaussianRenderer::new(
+                    frame.context.device(),
+                    wgpu::TextureFormat::Rgba16Float,
+                    Some(wgpu::TextureFormat::Depth32Float),
+                )
+            });
+            if source_changed || gpu.gaussian_camera != Some((camera, dimensions)) {
+                let focus = self.orbit.focus();
+                let back = self.orbit.basis().back;
+                let eye = std::array::from_fn(|i| {
+                    (focus[i] + back[i] * self.orbit.distance() - camera.origin[i]) as f32
+                });
+                gaussian
+                    .prepare(
+                        frame.context.device(),
+                        frame.context.queue(),
+                        cloud,
+                        GaussianCamera {
+                            view_projection: camera.view_projection,
+                            origin: camera.origin,
+                            eye,
+                            forward: camera.forward.map(|v| v as f32),
+                            viewport: [dimensions.0, dimensions.1],
+                        },
+                    )
+                    .map_err(|error| error.to_string())?;
+                gpu.gaussian_camera = Some((camera, dimensions));
+            }
+        } else {
+            gpu.gaussian = None;
+            gpu.gaussian_camera = None;
+        }
+        let target = match frame.images.get(image) {
+            Some(target) if target.size() == dimensions => target.clone(),
+            _ => frame
+                .images
+                .create_target(
+                    image,
+                    dimensions.0,
+                    dimensions.1,
+                    wgpu::TextureFormat::Rgba8UnormSrgb,
+                )
+                .map_err(|error| error.to_string())?,
+        };
+        if let Some(gaussian) = &gpu.gaussian {
+            gpu.renderer
+                .encode_with_linear_overlay(
+                    &mut gpu.view,
+                    frame.encoder,
+                    &target,
+                    camera,
+                    [0.028, 0.033, 0.043, 1.],
+                    None,
+                    |pass| gaussian.encode_in_linear_pass(pass),
+                )
+                .map_err(|error| error.to_string())
+        } else {
+            gpu.renderer
+                .encode(
+                    &mut gpu.view,
+                    frame.encoder,
+                    &target,
+                    camera,
+                    [0.028, 0.033, 0.043, 1.],
+                )
+                .map_err(|error| error.to_string())
+        }
+    }
+}
+fn projection_limits() -> ProjectionLimits {
+    ProjectionLimits {
+        max_draws: MAX_DRAWS,
+        max_model_nodes: 16384,
+        max_depth: 256,
+        max_name_bytes: 1024 * 1024,
+        ..Default::default()
+    }
+}
+fn target_size(size: Vec2, scale: f32, device_max: u32) -> Result<(u32, u32), String> {
+    if !size.x.is_finite()
+        || !size.y.is_finite()
+        || !scale.is_finite()
+        || scale <= 0.
+        || size.x <= 0.
+        || size.y <= 0.
+    {
+        return Err("模型预览尺寸无效".into());
+    }
+    let max = f64::from(MAX_EDGE.min(device_max).max(1));
+    let width = f64::from(size.x) * f64::from(scale);
+    let height = f64::from(size.y) * f64::from(scale);
+    let factor = (max / width.max(height)).min(1.);
+    Ok((
+        (width * factor).ceil().clamp(1., max) as u32,
+        (height * factor).ceil().clamp(1., max) as u32,
+    ))
+}
+impl PreparedSource {
+    fn matches(&self, source: ModelPreviewSource<'_>) -> bool {
+        match (&self.subject, source) {
+            (Subject::Mesh { snapshot, .. }, ModelPreviewSource::Mesh(other)) => {
+                Arc::ptr_eq(snapshot, other)
+            }
+            (Subject::Gaussian(cloud), ModelPreviewSource::Gaussian(other)) => {
+                Arc::ptr_eq(cloud, other)
+            }
+            _ => false,
+        }
+    }
+    fn new(source: ModelPreviewSource<'_>, ground: bool) -> Result<Self, String> {
+        let (subject, bounds) = match source {
+            ModelPreviewSource::Mesh(snapshot) => {
+                if snapshot.kind != db::AssetKind::Model {
+                    return Err("预览资源不是模型".into());
+                }
+                let model = Versioned {
+                    version: snapshot.root,
+                    document: snapshot
+                        .models
+                        .get(&snapshot.root)
+                        .ok_or("模型快照缺少根版本")?
+                        .as_ref()
+                        .clone(),
+                };
+                let rest = project_static_model(&model, projection_limits(), &|| false)
+                    .map_err(|error| error.to_string())?;
+                let bounds = rest
+                    .bounds
+                    .filter(|_| !rest.draws.is_empty())
+                    .ok_or("模型没有可预览的几何")?;
+                (
+                    Subject::Mesh {
+                        snapshot: snapshot.clone(),
+                        model,
+                        rest,
+                    },
+                    bounds,
+                )
+            }
+            ModelPreviewSource::Gaussian(cloud) => {
+                if cloud.is_empty() {
+                    return Err("高斯资源没有可预览的数据".into());
+                }
+                (Subject::Gaussian(cloud.clone()), cloud.bounds)
+            }
+        };
+        let neutral = Versioned {
+            version: geometry::version(),
+            document: MaterialAsset {
+                model: MaterialModel::Pbr {
+                    base_color: [0.16, 0.18, 0.21, 1.],
+                    metallic: 0.,
+                    roughness: 0.85,
+                    emissive: [0.; 3],
+                    normal_scale: 1.,
+                    occlusion_strength: 1.,
+                },
+                alpha: AlphaMode::Opaque,
+                double_sided: true,
+                textures: Vec::new(),
+            },
+        };
+        let floor = geometry::floor(bounds, &format!("model-floor-{}", neutral.version.asset))?;
+        let mut floor_projection =
+            project_static_model(&floor.model, projection_limits(), &|| false)
+                .map_err(|error| error.to_string())?;
+        for draw in &mut floor_projection.draws {
+            draw.material = Some(AssetRef {
+                asset: neutral.version.asset,
+                revision: Some(neutral.version.revision),
+            });
+        }
+        Ok(Self {
+            subject,
+            floor,
+            neutral,
+            floor_projection,
+            subject_bounds: Some(bounds),
+            current_subject_bounds: Some(bounds),
+            ground,
+        })
+    }
+    fn snapshot(&self) -> Option<&AssetResourceSnapshot> {
+        match &self.subject {
+            Subject::Mesh { snapshot, .. } => Some(snapshot),
+            _ => None,
+        }
+    }
+}
+impl SceneRenderSource for PreparedSource {
+    fn resolve(&self, reference: &AssetRef) -> Option<ResourceVersion> {
+        if reference.asset == self.neutral.version.asset
+            && reference
+                .revision
+                .is_none_or(|v| v == self.neutral.version.revision)
+        {
+            return Some(self.neutral.version);
+        }
+        let snapshot = self.snapshot()?;
+        let version = match reference.revision {
+            Some(revision) => ResourceVersion {
+                asset: reference.asset,
+                revision,
+            },
+            None => *snapshot.current_versions.get(&reference.asset)?,
+        };
+        (snapshot.materials.contains_key(&version)
+            || snapshot.textures.contains_key(&version)
+            || snapshot.models.contains_key(&version))
+        .then_some(version)
+    }
+    fn model(&self, version: ResourceVersion) -> Option<&ModelAsset> {
+        if version == self.floor.model.version {
+            Some(&self.floor.model.document)
+        } else {
+            self.snapshot()?.models.get(&version).map(AsRef::as_ref)
+        }
+    }
+    fn material(&self, version: ResourceVersion) -> Option<&MaterialAsset> {
+        if version == self.neutral.version {
+            Some(&self.neutral.document)
+        } else {
+            self.snapshot()?.materials.get(&version).map(AsRef::as_ref)
+        }
+    }
+    fn texture(&self, version: ResourceVersion) -> Option<&TextureAsset> {
+        self.snapshot()?.textures.get(&version).map(AsRef::as_ref)
+    }
+    fn block(&self, block: &DataBlock) -> Option<&[u8]> {
+        if self.floor.model.document.blocks.contains(block) {
+            Some(&self.floor.bytes)
+        } else {
+            self.snapshot()?
+                .blocks
+                .get(&block.blob)
+                .filter(|bytes| bytes.len() as u64 == block.len)
+                .map(AsRef::as_ref)
+        }
+    }
+}

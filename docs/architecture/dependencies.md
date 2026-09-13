@@ -100,7 +100,8 @@ math 不重导出 graphics，不存在反向依赖。G1 保留旧行为，SVG �
 cell_3d 不依赖 project、editor、UI 或 render；通用 storage/project 不反向依赖三维格式。
 详见[三维内核](../../three_d/README.md)和[模块边界](module-boundaries.md)。
 
-`cell_editor → cell_3d_tools` 仅由来源 Host 实现 `SourceResolver`，向正式领域导入提供有界字节。
+`cell_editor → cell_3d_tools` 由来源 Host 实现 `SourceResolver`，向正式领域导入提供有界字节；
+模型预览读取任务也使用 tools 对 Session 授权的 Gaussian 来源字节执行有界解析，生成可重建显示数据。
 Mac Host 继承 workspace 的 `libc`，以目录 FD/no-follow 读取授权包；格式规则、来源身份和转换仍在 tools，
 项目发布仍在 scene_editor/Project Command。应用生成验收工程复用同一端口，没有正式模块反向依赖应用。
 

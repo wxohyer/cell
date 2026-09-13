@@ -1031,9 +1031,25 @@ pub(crate) fn imported_kind(name: &str) -> db::AssetKind {
         ) => db::AssetKind::Image,
         Some("celltexture") => db::AssetKind::Texture,
         Some("gltf" | "glb" | "fbx" | "cellmodel") => db::AssetKind::Model,
+        Some("ply" | "splat") => db::AssetKind::Custom("gaussian-splat".into()),
         Some("anim" | "animation") => db::AssetKind::Animation,
         Some("wav" | "mp3" | "ogg") => db::AssetKind::Audio,
         _ => db::AssetKind::Binary,
+    }
+}
+
+#[cfg(test)]
+mod gaussian_source_classification_tests {
+    #[test]
+    fn raw_gaussian_sources_use_extensible_kind_without_claiming_mesh_geometry() {
+        for name in ["cloud.ply", "cloud.SPLAT"] {
+            assert_eq!(
+                super::imported_kind(name),
+                db::AssetKind::Custom("gaussian-splat".into())
+            );
+        }
+        assert_eq!(super::imported_kind("cloud.bin"), db::AssetKind::Binary);
+        assert_eq!(super::imported_kind("model.glb"), db::AssetKind::Model);
     }
 }
 

@@ -1,4 +1,4 @@
-//! Platform image selection and bounded reads. The caller imports the complete batch through
+//! Platform source selection and bounded reads. The caller imports the complete batch through
 //! ProjectCommand; this host adapter never writes project state or follows referenced files.
 
 use cell_project::{ProjectEntryRef, ProjectImportFile};
@@ -13,6 +13,34 @@ const EXTENSIONS: &[&str] = &[
     "ktx2",
 ];
 
+#[derive(Clone, Copy)]
+struct SourcePolicy {
+    title: &'static str,
+    label: &'static str,
+    extensions: &'static [&'static str],
+    max_files: usize,
+    max_file_bytes: u64,
+    max_batch_bytes: u64,
+}
+
+const IMAGES: SourcePolicy = SourcePolicy {
+    title: "导入图片 · 最多 32 张",
+    label: "图片与纹理来源",
+    extensions: EXTENSIONS,
+    max_files: MAX_FILES,
+    max_file_bytes: MAX_FILE_BYTES,
+    max_batch_bytes: MAX_BATCH_BYTES,
+};
+
+const GAUSSIAN: SourcePolicy = SourcePolicy {
+    title: "导入高斯模型 · 选择一个 PLY 或 SPLAT 文件",
+    label: "高斯模型来源",
+    extensions: &["ply", "splat"],
+    max_files: 1,
+    max_file_bytes: 128 * 1024 * 1024,
+    max_batch_bytes: 128 * 1024 * 1024,
+};
+
 #[derive(Debug)]
 pub struct SelectedImages {
     pub project: ProjectId,
@@ -26,16 +54,36 @@ struct State {
     result: Option<Result<Option<SelectedImages>, String>>,
 }
 
-#[derive(Default)]
-pub struct ImagePicker(Rc<RefCell<State>>);
+pub struct SourcePicker {
+    state: Rc<RefCell<State>>,
+    policy: SourcePolicy,
+}
 
-impl ImagePicker {
+pub type ImagePicker = SourcePicker;
+
+impl Default for SourcePicker {
+    fn default() -> Self {
+        Self {
+            state: Rc::default(),
+            policy: IMAGES,
+        }
+    }
+}
+
+impl SourcePicker {
+    pub fn gaussian() -> Self {
+        Self {
+            state: Rc::default(),
+            policy: GAUSSIAN,
+        }
+    }
+
     pub fn is_pending(&self) -> bool {
-        self.0.borrow().pending
+        self.state.borrow().pending
     }
 
     pub fn poll(&self) -> Option<Result<Option<SelectedImages>, String>> {
-        let mut state = self.0.borrow_mut();
+        let mut state = self.state.borrow_mut();
         let result = state.result.take()?;
         state.pending = false;
         Some(result)
@@ -45,16 +93,17 @@ impl ImagePicker {
         if self.is_pending() {
             return false;
         }
-        self.0.borrow_mut().pending = true;
+        self.state.borrow_mut().pending = true;
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.0.borrow_mut().result = Some(pick_native(project, destination));
+            self.state.borrow_mut().result = Some(pick_native(project, destination, self.policy));
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let state = self.0.clone();
+            let state = self.state.clone();
+            let policy = self.policy;
             wasm_bindgen_futures::spawn_local(async move {
-                let result = pick_web(project, destination).await;
+                let result = pick_web(project, destination, policy).await;
                 state.borrow_mut().result = Some(result);
             });
         }
@@ -62,31 +111,47 @@ impl ImagePicker {
     }
 }
 
-fn validate_selection<'a>(files: impl IntoIterator<Item = (&'a str, u64)>) -> Result<(), String> {
+fn validate_sources<'a>(
+    files: impl IntoIterator<Item = (&'a str, u64)>,
+    policy: SourcePolicy,
+) -> Result<(), String> {
     let mut count = 0;
     let mut total = 0_u64;
     for (name, size) in files {
         count += 1;
-        if count > MAX_FILES {
-            return Err("一次最多选择 32 张图片，请分批导入".into());
+        if count > policy.max_files {
+            return Err(format!(
+                "一次最多选择 {} 个文件，请分批导入",
+                policy.max_files
+            ));
         }
         let extension = name.rsplit_once('.').map(|(_, value)| value);
         if !extension.is_some_and(|extension| {
-            EXTENSIONS
+            policy
+                .extensions
                 .iter()
                 .any(|supported| supported.eq_ignore_ascii_case(extension))
         }) {
             return Err(format!(
-                "不支持所选文件“{name}”；请选择 PNG、JPG、BMP、TGA、WebP、GIF、TIFF、HDR、EXR、DDS 或 KTX 图片"
+                "不支持所选文件“{name}”；支持的来源格式：{}",
+                policy.extensions.join("、")
             ));
         }
-        if size > MAX_FILE_BYTES {
-            return Err(format!("图片“{name}”超过单文件 64 MiB 导入限制"));
+        if size > policy.max_file_bytes {
+            return Err(format!(
+                "文件“{name}”超过单文件 {} MiB 导入限制",
+                policy.max_file_bytes / (1024 * 1024)
+            ));
         }
         total = total
             .checked_add(size)
-            .filter(|total| *total <= MAX_BATCH_BYTES)
-            .ok_or_else(|| "所选图片总量超过 128 MiB，请分批导入".to_string())?;
+            .filter(|total| *total <= policy.max_batch_bytes)
+            .ok_or_else(|| {
+                format!(
+                    "所选文件总量超过 {} MiB，请分批导入",
+                    policy.max_batch_bytes / (1024 * 1024)
+                )
+            })?;
     }
     Ok(())
 }
@@ -95,12 +160,16 @@ fn validate_selection<'a>(files: impl IntoIterator<Item = (&'a str, u64)>) -> Re
 fn pick_native(
     project: ProjectId,
     destination: ProjectEntryRef,
+    policy: SourcePolicy,
 ) -> Result<Option<SelectedImages>, String> {
-    let Some(paths) = rfd::FileDialog::new()
-        .set_title("导入图片 · 最多 32 张")
-        .add_filter("图片与纹理来源", EXTENSIONS)
-        .pick_files()
-    else {
+    let dialog = rfd::FileDialog::new()
+        .set_title(policy.title)
+        .add_filter(policy.label, policy.extensions);
+    let Some(paths) = (if policy.max_files == 1 {
+        dialog.pick_file().map(|path| vec![path])
+    } else {
+        dialog.pick_files()
+    }) else {
         return Ok(None);
     };
     if paths.is_empty() {
@@ -109,23 +178,29 @@ fn pick_native(
     Ok(Some(SelectedImages {
         project,
         destination,
-        files: read_native_files(&paths)?,
+        files: read_native_sources(&paths, policy)?,
     }))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn read_native_files(paths: &[std::path::PathBuf]) -> Result<Vec<ProjectImportFile>, String> {
+fn read_native_sources(
+    paths: &[std::path::PathBuf],
+    policy: SourcePolicy,
+) -> Result<Vec<ProjectImportFile>, String> {
     use std::{fs::OpenOptions, io::Read};
 
-    if paths.len() > MAX_FILES {
-        return Err("一次最多选择 32 张图片，请分批导入".into());
+    if paths.len() > policy.max_files {
+        return Err(format!(
+            "一次最多选择 {} 个文件，请分批导入",
+            policy.max_files
+        ));
     }
     let mut selected = Vec::with_capacity(paths.len());
     for path in paths {
         let name = path
             .file_name()
             .and_then(|name| name.to_str())
-            .ok_or_else(|| "所选图片文件名不是有效的 Unicode 文本".to_string())?
+            .ok_or_else(|| "所选文件名不是有效的 Unicode 文本".to_string())?
             .to_owned();
         let mut options = OpenOptions::new();
         options.read(true);
@@ -135,22 +210,29 @@ fn read_native_files(paths: &[std::path::PathBuf]) -> Result<Vec<ProjectImportFi
             // Open the selected file once: do not follow symlinks or block on a special file.
             options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
         }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            // FILE_FLAG_OPEN_REPARSE_POINT: inspect the link itself instead of its target.
+            options.custom_flags(0x0020_0000);
+        }
         let file = options
             .open(path)
-            .map_err(|error| format!("无法打开图片“{name}”：{error}"))?;
+            .map_err(|error| format!("无法打开文件“{name}”：{error}"))?;
         let metadata = file
             .metadata()
-            .map_err(|error| format!("无法读取图片“{name}”的信息：{error}"))?;
-        if !metadata.is_file() {
-            return Err(format!("“{name}”不是普通图片文件"));
+            .map_err(|error| format!("无法读取文件“{name}”的信息：{error}"))?;
+        if !metadata.is_file() || metadata.file_type().is_symlink() {
+            return Err(format!("“{name}”不是普通文件"));
         }
         selected.push((name, file, metadata));
     }
     // Reject the whole selection before any payload allocation or read.
-    validate_selection(
+    validate_sources(
         selected
             .iter()
             .map(|(name, _, metadata)| (name.as_str(), metadata.len())),
+        policy,
     )?;
     let mut files = Vec::with_capacity(selected.len());
     for (name, mut file, metadata) in selected {
@@ -158,20 +240,20 @@ fn read_native_files(paths: &[std::path::PathBuf]) -> Result<Vec<ProjectImportFi
         let mut bytes = Vec::new();
         bytes
             .try_reserve_exact((size + 1) as usize)
-            .map_err(|_| format!("没有足够内存读取图片“{name}”"))?;
+            .map_err(|_| format!("没有足够内存读取文件“{name}”"))?;
         (&mut file)
             .take(size + 1)
             .read_to_end(&mut bytes)
-            .map_err(|error| format!("读取图片“{name}”失败：{error}"))?;
+            .map_err(|error| format!("读取文件“{name}”失败：{error}"))?;
         let after = file
             .metadata()
-            .map_err(|error| format!("无法复核图片“{name}”的信息：{error}"))?;
+            .map_err(|error| format!("无法复核文件“{name}”的信息：{error}"))?;
         if bytes.len() as u64 != size
             || after.len() != size
             || !after.is_file()
             || metadata.modified().ok() != after.modified().ok()
         {
-            return Err(format!("图片“{name}”在读取期间发生变化，请重新选择"));
+            return Err(format!("文件“{name}”在读取期间发生变化，请重新选择"));
         }
         files.push(ProjectImportFile { name, bytes });
     }
@@ -182,40 +264,56 @@ fn read_native_files(paths: &[std::path::PathBuf]) -> Result<Vec<ProjectImportFi
 async fn pick_web(
     project: ProjectId,
     destination: ProjectEntryRef,
+    policy: SourcePolicy,
 ) -> Result<Option<SelectedImages>, String> {
-    let Some(selected) = rfd::AsyncFileDialog::new()
-        .set_title("导入图片 · 最多 32 张")
-        .add_filter("图片与纹理来源", EXTENSIONS)
-        .pick_files()
-        .await
-    else {
+    let dialog = rfd::AsyncFileDialog::new()
+        .set_title(policy.title)
+        .add_filter(policy.label, policy.extensions);
+    let Some(selected) = (if policy.max_files == 1 {
+        dialog.pick_file().await.map(|file| vec![file])
+    } else {
+        dialog.pick_files().await
+    }) else {
         return Ok(None);
     };
     if selected.is_empty() {
         return Ok(None);
     }
-    if selected.len() > MAX_FILES {
-        return Err("一次最多选择 32 张图片，请分批导入".into());
+    if selected.len() > policy.max_files {
+        return Err(format!(
+            "一次最多选择 {} 个文件，请分批导入",
+            policy.max_files
+        ));
     }
     let mut entries = Vec::with_capacity(selected.len());
     for file in selected {
         let name = file.file_name();
         let size = file.inner().size();
-        if !size.is_finite() || size < 0.0 || size.fract() != 0.0 || size > MAX_FILE_BYTES as f64 {
-            return Err(format!("图片“{name}”超过单文件 64 MiB 限制或文件长度无效"));
+        if !size.is_finite()
+            || size < 0.0
+            || size.fract() != 0.0
+            || size > policy.max_file_bytes as f64
+        {
+            return Err(format!(
+                "文件“{name}”超过单文件 {} MiB 限制或文件长度无效",
+                policy.max_file_bytes / (1024 * 1024)
+            ));
         }
         entries.push((name, size as u64, file));
     }
     // Browser File objects are immutable. Validate every size before creating any ArrayBuffer.
-    validate_selection(entries.iter().map(|(name, size, _)| (name.as_str(), *size)))?;
+    validate_sources(
+        entries.iter().map(|(name, size, _)| (name.as_str(), *size)),
+        policy,
+    )?;
     let mut files = Vec::with_capacity(entries.len());
     for (name, size, file) in entries {
         let value = wasm_bindgen_futures::JsFuture::from(file.inner().array_buffer())
             .await
-            .map_err(|error| format!("读取图片“{name}”失败：{error:?}"))?;
+            .map_err(|error| format!("读取文件“{name}”失败：{error:?}"))?;
         let array = js_sys::Uint8Array::new(&value);
         if u64::from(array.length()) != size || file.inner().size() != size as f64 {
-            return Err(format!("图片“{name}”的长度与已选择文件不一致"));
+            return Err(format!("文件“{name}”的长度与已选择文件不一致"));
         }
         files.push(ProjectImportFile {
             name,
@@ -232,6 +330,16 @@ async fn pick_web(
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    fn validate_selection<'a>(
+        files: impl IntoIterator<Item = (&'a str, u64)>,
+    ) -> Result<(), String> {
+        validate_sources(files, IMAGES)
+    }
+
+    fn read_native_files(paths: &[std::path::PathBuf]) -> Result<Vec<ProjectImportFile>, String> {
+        read_native_sources(paths, IMAGES)
+    }
 
     #[test]
     fn selected_native_images_keep_names_and_exact_bytes() {
@@ -288,6 +396,37 @@ mod tests {
         assert!(read_native_files(&paths).unwrap_err().contains("128 MiB"));
     }
 
+    #[test]
+    fn gaussian_selection_preserves_source_and_enforces_single_file_budget() {
+        assert!(validate_sources([("capture.PLY", GAUSSIAN.max_file_bytes)], GAUSSIAN).is_ok());
+        assert!(
+            validate_sources([("capture.splat", GAUSSIAN.max_file_bytes + 1)], GAUSSIAN).is_err()
+        );
+        assert!(validate_sources([("one.ply", 1), ("two.splat", 1)], GAUSSIAN).is_err());
+        assert!(validate_sources([("mesh.glb", 1)], GAUSSIAN).is_err());
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("capture.splat");
+        std::fs::write(&source, b"opaque source bytes").unwrap();
+        let files = read_native_sources(&[source.clone()], GAUSSIAN).unwrap();
+        assert_eq!(
+            files,
+            vec![ProjectImportFile {
+                name: "capture.splat".into(),
+                bytes: b"opaque source bytes".to_vec(),
+            }]
+        );
+        std::fs::File::create(&source)
+            .unwrap()
+            .set_len(GAUSSIAN.max_file_bytes + 1)
+            .unwrap();
+        assert!(
+            read_native_sources(&[source], GAUSSIAN)
+                .unwrap_err()
+                .contains("128 MiB")
+        );
+        assert!(read_native_sources(&[directory.path().to_owned()], GAUSSIAN).is_err());
+    }
+
     #[cfg(unix)]
     #[test]
     fn native_selection_does_not_follow_symbolic_links() {
@@ -297,5 +436,8 @@ mod tests {
         std::fs::write(&source, b"source").unwrap();
         std::os::unix::fs::symlink(&source, &selected).unwrap();
         assert!(read_native_files(&[selected]).is_err());
+        let gaussian_link = directory.path().join("linked.ply");
+        std::os::unix::fs::symlink(&source, &gaussian_link).unwrap();
+        assert!(read_native_sources(&[gaussian_link], GAUSSIAN).is_err());
     }
 }

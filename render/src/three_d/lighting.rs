@@ -39,9 +39,11 @@ pub(super) struct LightUniform {
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub(super) struct CameraUniform {
     matrix: [[f32; 4]; 4],
+    inverse: [[f32; 4]; 4],
     eye: [f32; 4],
     forward: [f32; 4],
     settings: [f32; 4],
+    studio: [f32; 4],
     lights: [LightUniform; MAX_PUNCTUAL_LIGHTS],
 }
 pub(super) const CAMERA_BYTES: u64 = std::mem::size_of::<CameraUniform>() as u64;
@@ -49,6 +51,8 @@ pub(super) fn camera_uniform(
     camera: StaticCamera,
     settings: ShadingSettings,
     lights: &[ProjectedLight],
+    studio: Option<super::StudioEnvironment>,
+    preview_light_intensity: f32,
 ) -> Result<CameraUniform, StaticRenderError> {
     if !settings.exposure.is_finite()
         || settings.exposure <= 0.
@@ -69,11 +73,18 @@ pub(super) fn camera_uniform(
     } else {
         [0.; 4]
     };
-    if !eye.iter().all(|v| v.is_finite()) {
+    if !eye.iter().all(|v| v.is_finite())
+        || !inverse
+            .to_cols_array_2d()
+            .iter()
+            .flatten()
+            .all(|v| v.is_finite())
+    {
         return Err(StaticRenderError::NonFinite);
     }
     let mut result = CameraUniform {
         matrix: camera.view_projection,
+        inverse: inverse.to_cols_array_2d(),
         eye,
         forward: [
             camera.forward[0] as f32,
@@ -95,6 +106,7 @@ pub(super) fn camera_uniform(
                 0.
             },
         ],
+        studio: studio.map_or([0.; 4], super::StudioEnvironment::uniform),
         lights: [LightUniform::zeroed(); MAX_PUNCTUAL_LIGHTS],
     };
     if settings.mode == ShadingMode::MaterialPreview {
@@ -109,6 +121,8 @@ pub(super) fn camera_uniform(
             direction_range: [0.7071068, -0.2828427, 0.6480741, 0.],
             color_intensity: [0.65, 0.78, 1., 1.],
         };
+        result.lights[0].color_intensity[3] *= preview_light_intensity;
+        result.lights[1].color_intensity[3] *= preview_light_intensity;
     } else {
         result.settings[2] = lights.len() as f32;
         for (out, projected) in result.lights.iter_mut().zip(lights) {

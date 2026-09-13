@@ -877,7 +877,7 @@ pub async fn generate_s6(output: &Path) -> Result<PathBuf> {
     Ok(project_path)
 }
 
-fn animated_fixture() -> Vec<u8> {
+pub(crate) fn animated_fixture() -> Vec<u8> {
     let (mut source, mut bin) = import_fixture();
     source["nodes"] = json!([
         {"name":"Four-Stroke Fixture", "children":[1,2,3,4,5]},
@@ -956,7 +956,7 @@ fn animated_fixture() -> Vec<u8> {
     encode_glb(&source, &bin)
 }
 
-fn skinned_fixture() -> Vec<u8> {
+pub(crate) fn skinned_fixture() -> Vec<u8> {
     let (mut source, mut bin) = import_fixture();
     source["nodes"] = json!([{"name":"RiggedSimple","mesh":0,"skin":0},{"name":"Joint"}]);
     source["scenes"][0]["nodes"] = json!([0, 1]);

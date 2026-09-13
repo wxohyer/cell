@@ -25,6 +25,10 @@ mod image_view_input;
 mod image_view_state;
 mod material_document;
 mod material_preview;
+mod model_document;
+mod model_preview;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod model_preview_fixtures;
 mod project_controller;
 #[cfg(not(target_arch = "wasm32"))]
 mod project_picker;
@@ -36,7 +40,7 @@ mod scene_interaction;
 mod scene_preview;
 mod scene_tools;
 mod scene_ui;
-#[cfg(all(feature = "three-d-acceptance", not(target_arch = "wasm32")))]
+#[cfg(all(any(test, feature = "three-d-acceptance"), not(target_arch = "wasm32")))]
 pub mod three_d_acceptance;
 mod thumbnail_activity;
 mod ui;

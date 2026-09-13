@@ -34,6 +34,7 @@ EditorRegistry 按 AssetKind 路由：
 - Scene → `SceneProjectAdapter`；Prefab Definition → 独立 `PrefabProjectAdapter`；
 - Image / Texture → 中央图片浏览器；Cell Texture 经描述与像素块读取；
 - Material → 双击打开中央材质预览器；默认球体，可切圆柱或项目模型；
+- Model / Gaussian 来源 → 单击打开中央模型预览器，双击固定；保留原材质或高斯外观，支持模型自带动画；
 - 其它资源 → 通用 Asset Inspector。
 
 切换编辑器不会重新打开项目、复制 Browser 状态或重建 Undo 历史。三个独立 Workbench 位于
@@ -133,6 +134,12 @@ rest pose。临时球体、GPU 设备、渲染目标、读回与缩略图均为�
 双击材质球缩略图打开[材质预览器](../../docs/development/material-previewer.md)。预览页使用
 固定双灯、实际地面与材质自身贴图，支持旋转、缩放、适应、曝光和地面开关；可直接调用
 已有导入模型入口，再从列表选择自定义模型。预览配置不写作品或历史，只读项目同样可浏览。
+
+[模型预览器](../../docs/development/model-previewer.md)使用独立工作室视图，Mesh 保留导入的 PBR
+材质和贴图，通过 HDR 环境贴图提供漫反射与粗糙度相关镜面反射；支持地面、灯光、环境旋转、
+曝光和观察相机。有节点或骨骼动画时提供片段选择、播放/暂停、循环、倍速及时间定位。
+“文件 → 导入高斯模型”导入 `.splat` / Gaussian `.ply`；其透明高斯与球谐颜色使用独立渲染路径，
+不套用 PBR 重照明。上述观察和播放状态均不产生作品修改。
 
 可选 `image-browser-acceptance` feature 提供可重现验收生成器；两个输出位置必须不存在且彼此独立：
 

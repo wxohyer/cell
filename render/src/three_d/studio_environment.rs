@@ -1,0 +1,448 @@
+//! Bounded, deterministic HDR studio image based lighting. No resource or project IO.
+use super::StaticRenderError;
+use std::sync::OnceLock;
+
+/// View-only lighting. The same Y rotation and intensity drive reflection and background.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StudioEnvironment {
+    pub intensity: f32,
+    pub rotation_radians: f32,
+    pub background: bool,
+}
+impl Default for StudioEnvironment {
+    fn default() -> Self {
+        Self {
+            intensity: 1.,
+            rotation_radians: 0.,
+            background: false,
+        }
+    }
+}
+impl StudioEnvironment {
+    pub(super) fn validate(self) -> Result<(), StaticRenderError> {
+        if !self.intensity.is_finite()
+            || !(0. ..=16.).contains(&self.intensity)
+            || !self.rotation_radians.is_finite()
+        {
+            return Err(StaticRenderError::NonFinite);
+        }
+        Ok(())
+    }
+    pub(super) fn uniform(self) -> [f32; 4] {
+        let (sin, cos) = self
+            .rotation_radians
+            .rem_euclid(std::f32::consts::TAU)
+            .sin_cos();
+        [self.intensity, cos, sin, 1.]
+    }
+}
+
+const EDGE: u32 = 64;
+const LEVELS: u32 = 7;
+const DIFFUSE_EDGE: u32 = 16;
+const SAMPLES: u32 = 64;
+pub(super) const IMAGE_BYTES: u64 = 274_416;
+
+pub(super) struct StudioTextures {
+    _radiance: wgpu::Texture,
+    _diffuse: wgpu::Texture,
+    radiance: wgpu::TextureView,
+    diffuse: wgpu::TextureView,
+    sampler: wgpu::Sampler,
+}
+impl StudioTextures {
+    pub(super) fn new(device: &wgpu::Device, queue: &wgpu::Queue, enabled: bool) -> Self {
+        // The CPU convolution is independent of the GPU, model, camera and project. Retain only
+        // packed half-float texels once per process; each renderer uploads at most one copy.
+        static IMAGES: OnceLock<StudioImages> = OnceLock::new();
+        let black = StudioImages {
+            radiance: vec![vec![0; 6 * 4]],
+            diffuse: vec![0; 6 * 4],
+        };
+        let images = if enabled {
+            IMAGES.get_or_init(StudioImages::generate)
+        } else {
+            &black
+        };
+        let upload = |edge, mips: &[Vec<u16>]| {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("render.three_d.studio.hdr-cube"),
+                size: wgpu::Extent3d {
+                    width: edge,
+                    height: edge,
+                    depth_or_array_layers: 6,
+                },
+                mip_level_count: mips.len() as u32,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            for (level, pixels) in mips.iter().enumerate() {
+                let size = (edge >> level).max(1);
+                queue.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &texture,
+                        mip_level: level as u32,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    bytemuck::cast_slice(pixels),
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(size * 8),
+                        rows_per_image: Some(size),
+                    },
+                    wgpu::Extent3d {
+                        width: size,
+                        height: size,
+                        depth_or_array_layers: 6,
+                    },
+                );
+            }
+            let view = texture.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::Cube),
+                ..Default::default()
+            });
+            (texture, view)
+        };
+        let (_radiance, radiance) = upload(if enabled { EDGE } else { 1 }, &images.radiance);
+        let (_diffuse, diffuse) = upload(
+            if enabled { DIFFUSE_EDGE } else { 1 },
+            std::slice::from_ref(&images.diffuse),
+        );
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("render.three_d.studio.trilinear"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        });
+        Self {
+            _radiance,
+            _diffuse,
+            radiance,
+            diffuse,
+            sampler,
+        }
+    }
+    pub(super) fn binding(
+        &self,
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        uniform: &wgpu::Buffer,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("render.three_d.view.camera-studio"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&self.radiance),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&self.diffuse),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+            ],
+        })
+    }
+}
+
+pub(super) fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 3] {
+    let texture = |binding| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::Cube,
+            multisampled: false,
+        },
+        count: None,
+    };
+    [
+        texture(1),
+        texture(2),
+        wgpu::BindGroupLayoutEntry {
+            binding: 3,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            count: None,
+        },
+    ]
+}
+
+pub(super) fn background_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("render.three_d.studio.background"),
+        source: wgpu::ShaderSource::Wgsl(
+            format!(
+                "{}\n{}",
+                include_str!("view_types.wgsl"),
+                include_str!("studio_environment.wgsl")
+            )
+            .into(),
+        ),
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("render.three_d.studio.background-layout"),
+        bind_group_layouts: &[Some(layout)],
+        immediate_size: 0,
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("render.three_d.studio.background"),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_main"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs_main"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: wgpu::TextureFormat::Rgba16Float,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        primitive: Default::default(),
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: wgpu::TextureFormat::Depth32Float,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::Always),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: Default::default(),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+struct StudioImages {
+    radiance: Vec<Vec<u16>>,
+    diffuse: Vec<u16>,
+}
+impl StudioImages {
+    fn generate() -> Self {
+        let radiance = (0..LEVELS)
+            .map(|level| {
+                let roughness = level as f32 / (LEVELS - 1) as f32;
+                cube(EDGE >> level, |n| {
+                    if level == 0 {
+                        studio(n)
+                    } else {
+                        convolve(n, roughness, false, studio)
+                    }
+                })
+            })
+            .collect();
+        let diffuse = cube(DIFFUSE_EDGE, |n| convolve(n, 1., true, studio));
+        Self { radiance, diffuse }
+    }
+}
+type V = [f32; 3];
+fn dot(a: V, b: V) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+fn cross(a: V, b: V) -> V {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+fn unit(v: V) -> V {
+    let inv = 1. / dot(v, v).sqrt();
+    v.map(|x| x * inv)
+}
+fn direction(face: u32, u: f32, v: f32) -> V {
+    unit(match face {
+        0 => [1., -v, -u],
+        1 => [-1., -v, u],
+        2 => [u, 1., v],
+        3 => [u, -1., -v],
+        4 => [u, -v, 1.],
+        _ => [-u, -v, -1.],
+    })
+}
+fn cube(edge: u32, sample: impl Fn(V) -> V) -> Vec<u16> {
+    let mut pixels = Vec::with_capacity((edge * edge * 6 * 4) as usize);
+    for face in 0..6 {
+        for y in 0..edge {
+            for x in 0..edge {
+                let n = direction(
+                    face,
+                    2. * (x as f32 + 0.5) / edge as f32 - 1.,
+                    2. * (y as f32 + 0.5) / edge as f32 - 1.,
+                );
+                pixels.extend(sample(n).map(positive_half));
+                pixels.push(0x3c00);
+            }
+        }
+    }
+    pixels
+}
+// All studio texels are bounded, nonnegative normal half floats. This small conversion avoids
+// a new dependency; underflow is black, and the 60000 ceiling keeps the half exponent finite.
+fn positive_half(value: f32) -> u16 {
+    if value < 0.00006103515625 {
+        return 0;
+    }
+    (((value.min(60000.).to_bits() + 0x1000) >> 13) - (112 << 10)) as u16
+}
+fn studio(n: V) -> V {
+    let mut value = [
+        0.055 + n[1].max(0.) * 0.12,
+        0.06 + n[1].max(0.) * 0.13,
+        0.075 + n[1].max(0.) * 0.16,
+    ];
+    // Finite rectangular emitters at infinity: broad warm key, tall cool fill and ceiling panel.
+    for (center, width, height, color) in [
+        ([0.45, 0.55, 0.705], 0.32, 0.46, [9., 8.1, 6.9]),
+        ([-0.8, 0.15, 0.58], 0.16, 0.65, [3.2, 4.0, 5.5]),
+        ([0.1, 0.95, -0.3], 0.58, 0.30, [3.5, 3.7, 4.0]),
+    ] {
+        let center = unit(center);
+        let facing = dot(n, center);
+        if facing <= 0. {
+            continue;
+        }
+        let right = unit(cross([0., 1., 0.], center));
+        let up = cross(center, right);
+        let horizontal = (dot(n, right) / facing / width).abs();
+        let vertical = (dot(n, up) / facing / height).abs();
+        let edge = ((1. - horizontal.max(vertical)) / 0.12).clamp(0., 1.);
+        let weight = edge * edge * (3. - 2. * edge);
+        for c in 0..3 {
+            value[c] += color[c] * weight;
+        }
+    }
+    value
+}
+fn convolve(n: V, roughness: f32, diffuse: bool, sample: impl Fn(V) -> V) -> V {
+    let tangent = unit(cross(
+        if n[2].abs() < 0.999 {
+            [0., 0., 1.]
+        } else {
+            [1., 0., 0.]
+        },
+        n,
+    ));
+    let bitangent = cross(n, tangent);
+    let mut sum = [0.; 3];
+    let mut weight_sum = 0.;
+    let a2 = roughness.powi(4);
+    for index in 0..SAMPLES {
+        let x = index as f32 / SAMPLES as f32;
+        let y = index.reverse_bits() as f32 * 2.3283064e-10;
+        let cos_theta = if diffuse {
+            (1. - y).sqrt()
+        } else {
+            ((1. - y) / (1. + (a2 - 1.) * y)).sqrt()
+        };
+        let sin_theta = (1. - cos_theta * cos_theta).max(0.).sqrt();
+        let (sin_phi, cos_phi) = (std::f32::consts::TAU * x).sin_cos();
+        let h = std::array::from_fn(|i| {
+            tangent[i] * cos_phi * sin_theta + bitangent[i] * sin_phi * sin_theta + n[i] * cos_theta
+        });
+        let l = if diffuse {
+            h
+        } else {
+            std::array::from_fn(|i| 2. * cos_theta * h[i] - n[i])
+        };
+        let weight = if diffuse { 1. } else { dot(n, l).max(0.) };
+        if weight > 0. {
+            let color = sample(l);
+            for i in 0..3 {
+                sum[i] += color[i] * weight;
+            }
+            weight_sum += weight;
+        }
+    }
+    sum.map(|v| v / weight_sum.max(1e-6))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn studio_convolution_preserves_constant_radiance_and_hdr_bounds() {
+        for n in [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.], unit([1., 2., 3.])] {
+            for roughness in [0.05, 0.5, 1.] {
+                for diffuse in [false, true] {
+                    let color = convolve(n, roughness, diffuse, |_| [2., 3., 4.]);
+                    for (actual, expected) in color.into_iter().zip([2., 3., 4.]) {
+                        assert!((actual - expected).abs() < 1e-5);
+                    }
+                }
+            }
+        }
+        let images = StudioImages::generate();
+        assert_eq!(
+            (images.radiance.iter().map(Vec::len).sum::<usize>() + images.diffuse.len()) as u64 * 2,
+            IMAGE_BYTES
+        );
+        assert!(
+            images.radiance[0].iter().any(|value| *value > 0x3c00),
+            "HDR must retain radiance above one"
+        );
+        assert!(
+            images
+                .radiance
+                .iter()
+                .flatten()
+                .chain(images.diffuse.iter())
+                .all(|value| *value < 0x7c00)
+        );
+        assert_eq!(positive_half(0.), 0);
+        assert_eq!(positive_half(1.), 0x3c00);
+        assert_eq!(positive_half(2.), 0x4000);
+    }
+    #[test]
+    fn studio_settings_reject_nonfinite_and_unbounded_intensity() {
+        for intensity in [-1., 16.1, f32::INFINITY, f32::NAN] {
+            assert!(
+                StudioEnvironment {
+                    intensity,
+                    ..Default::default()
+                }
+                .validate()
+                .is_err()
+            );
+        }
+        assert!(
+            StudioEnvironment {
+                rotation_radians: f32::NAN,
+                ..Default::default()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            StudioEnvironment {
+                intensity: 0.,
+                rotation_radians: f32::MAX,
+                background: true
+            }
+            .uniform()
+            .iter()
+            .all(|v| v.is_finite())
+        );
+    }
+}

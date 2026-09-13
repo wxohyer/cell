@@ -86,6 +86,8 @@ pub struct StaticSceneView {
     )>,
     outline: Option<super::outline::OutlineTargets>,
     shading: ShadingSettings,
+    studio: Option<StudioEnvironment>,
+    preview_light_intensity: f32,
     stats: StaticViewStats,
 }
 impl StaticSceneView {
@@ -97,14 +99,9 @@ impl StaticSceneView {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("render.three_d.view.bind-group"),
-            layout: &renderer.view_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: uniform.as_entire_binding(),
-            }],
-        });
+        let bind_group = renderer
+            .black_studio
+            .binding(&device, &renderer.view_layout, &uniform);
         let environment_uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("render.three_d.view.environment"),
             size: super::environment::UNIFORM_BYTES,
@@ -134,6 +131,8 @@ impl StaticSceneView {
             hdr: None,
             outline: None,
             shading: ShadingSettings::default(),
+            studio: None,
+            preview_light_intensity: 1.,
             stats: StaticViewStats::default(),
         }
     }
@@ -145,6 +144,21 @@ impl StaticSceneView {
     }
     pub fn shading(&self) -> ShadingSettings {
         self.shading
+    }
+    pub fn studio_environment(&self) -> Option<StudioEnvironment> {
+        self.studio
+    }
+    /// Scale only the MaterialPreview profile's fixed pair of lights; zero disables them.
+    /// Scene-projected author lights remain unchanged.
+    pub fn set_preview_light_intensity(&mut self, intensity: f32) -> Result<(), StaticRenderError> {
+        if !intensity.is_finite() || !(0. ..=16.).contains(&intensity) {
+            return Err(StaticRenderError::NonFinite);
+        }
+        self.preview_light_intensity = intensity;
+        Ok(())
+    }
+    pub fn preview_light_intensity(&self) -> f32 {
+        self.preview_light_intensity
     }
     /// Linear premultiplied Rgba16Float output before exposure/display, for diagnostics/readback.
     pub fn linear_color(&self) -> Option<&wgpu::Texture> {
@@ -178,6 +192,45 @@ struct Batch {
 }
 
 impl StaticSceneRenderer {
+    /// Explicitly opt a view into the built-in HDR studio. Validation precedes mutation; images
+    /// are generated/uploaded once per renderer and shared by all its views. None restores the
+    /// original ambient term and does not affect the separate editor grid/sky settings.
+    pub fn set_studio_environment(
+        &self,
+        view: &mut StaticSceneView,
+        settings: Option<StudioEnvironment>,
+    ) -> Result<(), StaticRenderError> {
+        if !Arc::ptr_eq(&self.device, &view.device) {
+            return Err(StaticRenderError::WrongDevice);
+        }
+        if let Some(settings) = settings {
+            settings.validate()?;
+        }
+        if view.studio == settings {
+            return Ok(());
+        }
+        if view.studio.is_some() != settings.is_some() {
+            let textures = if settings.is_some() {
+                self.studio.get_or_init(|| {
+                    super::studio_environment::StudioTextures::new(&self.device, &self.queue, true)
+                })
+            } else {
+                &self.black_studio
+            };
+            view.bind_group = textures.binding(&self.device, &self.view_layout, &view.uniform);
+        }
+        view.studio = settings;
+        Ok(())
+    }
+    /// Logical resident studio texels; excludes the always-bound 96-byte black fallback,
+    /// driver allocation overhead and upload staging. CPU packed texels share one process cache.
+    pub fn studio_environment_bytes(&self) -> u64 {
+        if self.studio.get().is_some() {
+            super::studio_environment::IMAGE_BYTES
+        } else {
+            0
+        }
+    }
     /// Encodes preview production before UI composition. Each encoded call copies its camera and
     /// instances in encoder order, so two views (or two calls on one view) cannot overwrite an
     /// earlier pass through queue writes. The caller submits this encoder on the context queue.
@@ -304,7 +357,13 @@ impl StaticSceneRenderer {
             return Err(StaticRenderError::TargetFormat);
         }
         camera.validate()?;
-        let camera_data = camera_uniform(camera, view.shading, &self.lights)?;
+        let camera_data = camera_uniform(
+            camera,
+            view.shading,
+            &self.lights,
+            view.studio,
+            view.preview_light_intensity,
+        )?;
         if !clear
             .iter()
             .all(|v| v.is_finite() && (0. ..=1.).contains(v))
@@ -634,7 +693,12 @@ impl StaticSceneRenderer {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        if environment.is_some_and(|settings| settings.sky) {
+        if view.studio.is_some_and(|settings| settings.background) {
+            pass.set_pipeline(&self.studio_background);
+            pass.set_bind_group(0, &view.bind_group, &[]);
+            pass.draw(0..3, 0..1);
+            stats.environment_draw_calls += 1;
+        } else if environment.is_some_and(|settings| settings.sky) {
             pass.set_pipeline(&self.environment.sky);
             pass.set_bind_group(0, &view.environment_binding, &[]);
             pass.draw(0..3, 0..1);

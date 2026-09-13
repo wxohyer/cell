@@ -85,6 +85,22 @@ fn brdf(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, base: vec3<f32>, metallic: f32
     let diffuse = (vec3<f32>(1.0)-f)*(1.0-metallic)*base/3.14159265359;
     return (diffuse + f*d*visibility)*nl;
 }
+// Split-sum IBL: Lambert-convolved diffuse and GGX-prefiltered radiance. Perceptual roughness
+// maps to the seven authored mip levels. Environment BRDF uses Karis' bounded analytic fit
+// (Epic, Physically Based Shading on Mobile, 2014), rather than another sampler/LUT.
+fn studio_ibl(n: vec3<f32>, v: vec3<f32>, base: vec3<f32>, metallic: f32, roughness: f32) -> vec3<f32> {
+    let nv = max(dot(n, v), 0.0);
+    let f0 = mix(vec3<f32>(0.04), base, metallic);
+    let fresnel = f0 + (max(vec3<f32>(1.0 - roughness), f0) - f0) * pow(1.0 - nv, 5.0);
+    let diffuse = textureSampleLevel(studio_diffuse, studio_sampler, studio_direction(n), 0.0).rgb;
+    let reflection = reflect(-v, n);
+    let radiance = textureSampleLevel(studio_radiance, studio_sampler, studio_direction(reflection), roughness * 6.0).rgb;
+    let fit = roughness * vec4<f32>(-1.0, -0.0275, -0.572, 0.022) + vec4<f32>(1.0, 0.0425, 1.04, -0.04);
+    let a = min(fit.x * fit.x, exp2(-9.28 * nv)) * fit.x + fit.y;
+    let ab = vec2<f32>(-1.04, 1.04) * a + fit.zw;
+    let specular = radiance * max(f0 * ab.x + vec3<f32>(ab.y), vec3<f32>(0.0));
+    return ((vec3<f32>(1.0) - fresnel) * (1.0 - metallic) * base * diffuse + specular) * camera.studio.x;
+}
 // Each authored binding independently selects and transforms its own UV set.
 fn texture_uv(input: VertexOutput, index: u32) -> vec2<f32> {
     let coordinates = material.coordinates[index];
@@ -142,6 +158,9 @@ fn texture_uv(input: VertexOutput, index: u32) -> vec2<f32> {
         var v = unit(-camera.forward.xyz,n);
         if camera.eye.w > 0.0 { v = unit(camera.eye.xyz-input.world,n); }
         radiance = color.rgb * (0.03 * ao) + emission;
+        if camera.studio.w > 0.0 {
+            radiance = studio_ibl(n, v, color.rgb, metallic, roughness) * ao + emission;
+        }
         for (var i=0u; i<u32(camera.settings.z); i++) {
             let light = camera.lights[i];
             var l = -light.direction_range.xyz;

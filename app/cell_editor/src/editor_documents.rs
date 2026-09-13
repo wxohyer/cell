@@ -37,6 +37,7 @@ pub struct SceneCanvasIds {
 
 enum Surface {
     Material(crate::material_document::MaterialDocument),
+    Model(crate::model_document::ModelDocument),
     Scene {
         image: ExternalImageId,
         ids: SceneCanvasIds,
@@ -177,7 +178,7 @@ impl EditorDocuments {
         }
         if self.preview_image.as_ref().is_some_and(|key| {
             self.records.get(key).is_none_or(|record| {
-                !matches!(record.surface, Surface::Asset { .. })
+                !matches!(record.surface, Surface::Asset { .. } | Surface::Model(_))
                     || controller.image_document_is_pinned(record.asset)
             })
         }) {
@@ -195,6 +196,10 @@ impl EditorDocuments {
             let key = active_key.as_ref().unwrap();
             if !self.records.contains_key(key) {
                 let (content, surface): (WidgetRef, Surface) = match kind {
+                    EditorKind::Model => {
+                        let (content, document) = crate::model_document::ModelDocument::new();
+                        (content, Surface::Model(document))
+                    }
                     EditorKind::Material => {
                         let (content, document) = crate::material_document::MaterialDocument::new();
                         (content, Surface::Material(document))
@@ -382,6 +387,7 @@ impl EditorDocuments {
                     EditorKind::Blueprint => cell_icons::builtin::resources::BLUEPRINT_SCENE,
                     EditorKind::Asset => cell_icons::builtin::resources::PROJECT_IDENTITY_THUMBNAIL,
                     EditorKind::Material => cell_icons::builtin::resources::MATERIAL,
+                    EditorKind::Model => cell_icons::builtin::resources::MODEL,
                     _ => cell_icons::builtin::resources::SCENE_3D,
                 };
                 let inserted = ui
@@ -420,7 +426,7 @@ impl EditorDocuments {
                 }
             }
         }
-        if let Some((asset, EditorKind::Asset)) = active
+        if let Some((asset, EditorKind::Asset | EditorKind::Model)) = active
             && !controller.image_document_is_pinned(asset)
             && let Some(key) = active_key
                 .as_ref()
@@ -500,8 +506,17 @@ impl EditorDocuments {
         if !active.is_some_and(|(_, kind)| kind == EditorKind::Material) {
             controller.clear_material_preview();
         }
+        if !active.is_some_and(|(_, kind)| kind == EditorKind::Model) {
+            controller.clear_model_preview();
+        }
         for (key, record) in &mut self.records {
             match &mut record.surface {
+                Surface::Model(document) => document.sync(
+                    ui,
+                    controller,
+                    record.asset,
+                    Some(key) == active_key.as_ref(),
+                ),
                 Surface::Material(document) => {
                     document.sync(
                         ui,
@@ -746,7 +761,33 @@ impl EditorDocuments {
     }
 
     pub fn material_feedback_pending(&self) -> bool {
-        self.records.values().any(|record| matches!(&record.surface, Surface::Material(document) if document.feedback_pending()))
+        self.records.values().any(|record| match &record.surface {
+            Surface::Material(document) => document.feedback_pending(),
+            Surface::Model(document) => document.feedback_pending(),
+            _ => false,
+        })
+    }
+
+    pub fn model_animation_active(&self) -> bool {
+        self.records.values().any(
+            |record| matches!(&record.surface, Surface::Model(document) if document.is_playing()),
+        )
+    }
+
+    pub fn tick_model_animations(&mut self, ui: &mut DeclarativeUi, dt: f32) {
+        for record in self.records.values_mut() {
+            if let Surface::Model(document) = &mut record.surface {
+                document.tick(ui, dt);
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub fn model_preview_ready(&self, asset: AssetId) -> bool {
+        self.records.values().any(|record| {
+            record.asset == asset
+                && matches!(&record.surface, Surface::Model(document) if document.is_ready())
+        })
     }
 
     #[cfg(test)]
@@ -759,6 +800,9 @@ impl EditorDocuments {
 
     pub fn flush_material_feedback(&mut self, ui: &mut DeclarativeUi) {
         for record in self.records.values_mut() {
+            if let Surface::Model(document) = &mut record.surface {
+                document.flush_feedback(ui);
+            }
             if let Surface::Material(document) = &mut record.surface {
                 document.flush_feedback(ui);
             }
@@ -779,7 +823,13 @@ impl EditorDocuments {
         else {
             return false;
         };
-        if let Surface::Material(document) = &mut record.surface {
+        if let Surface::Model(document) = &mut record.surface {
+            let handled = document.action(ui, controller, record.asset, action);
+            if handled && ImageViewportAction::from_ui(action, document.viewport).is_none() {
+                document.sync(ui, controller, record.asset, true);
+            }
+            handled
+        } else if let Surface::Material(document) = &mut record.surface {
             let handled = document.action(ui, controller, record.asset, action);
             if handled && ImageViewportAction::from_ui(action, document.viewport).is_none() {
                 document.sync(ui, controller, record.asset, true);
@@ -1040,7 +1090,10 @@ impl EditorDocuments {
             match &mut record.surface {
                 Surface::Scene { preview, .. } => preview.interaction.reject_submission(),
                 Surface::Blueprint { views, .. } => views.reject_submitted_move(),
-                Surface::Ui { .. } | Surface::Asset { .. } | Surface::Material(_) => {}
+                Surface::Ui { .. }
+                | Surface::Asset { .. }
+                | Surface::Material(_)
+                | Surface::Model(_) => {}
             }
         }
     }
@@ -1387,6 +1440,7 @@ impl EditorDocuments {
                 | Surface::Blueprint { toolbar, .. }
                 | Surface::Asset { toolbar, .. } => *toolbar,
                 Surface::Material(document) => document.toolbar,
+                Surface::Model(document) => document.toolbar,
                 _ => continue,
             };
             let width = ui
@@ -1460,6 +1514,8 @@ impl EditorDocuments {
             .filter_map(|(_, record)| {
                 if let Surface::Material(document) = &record.surface {
                     Some(document.image())
+                } else if let Surface::Model(document) = &record.surface {
+                    Some(document.image())
                 } else {
                     None
                 }
@@ -1480,6 +1536,9 @@ impl EditorDocuments {
         let mut encoded = false;
         for key in self.visible_keys(ui) {
             if let Some(record) = self.records.get_mut(&key) {
+                if let Surface::Model(document) = &mut record.surface {
+                    document.encode(ui, frame);
+                }
                 if let Surface::Material(document) = &mut record.surface {
                     document.encode(ui, frame);
                 }

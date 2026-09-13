@@ -11,6 +11,8 @@ const SIZE: Vec2 = Vec2::new(1200., 800.);
 
 #[path = "material_preview_tests.rs"]
 mod material_preview;
+#[path = "model_preview_tests.rs"]
+mod model_preview;
 
 struct Fixture {
     app: CellEditor,

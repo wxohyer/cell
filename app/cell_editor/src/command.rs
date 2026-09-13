@@ -27,6 +27,7 @@ pub enum CellEditorCommand {
     NewUi,
     NewScene,
     ImportImages,
+    ImportGaussian,
     Undo,
     Redo,
     Cut,
@@ -53,6 +54,7 @@ impl CellEditorCommand {
             Self::NewUi => "file.new-ui",
             Self::NewScene => "file.new-scene",
             Self::ImportImages => "file.import-images",
+            Self::ImportGaussian => "file.import-gaussian",
             Self::Undo => "edit.undo",
             Self::Redo => "edit.redo",
             Self::Cut => "edit.cut",
@@ -79,6 +81,7 @@ impl CellEditorCommand {
             Self::NewUi => "创建 UI",
             Self::NewScene => "创建场景",
             Self::ImportImages => "导入图片",
+            Self::ImportGaussian => "导入高斯模型",
             Self::Undo => "撤销",
             Self::Redo => "恢复",
             Self::Cut => "剪切",
@@ -114,6 +117,7 @@ impl CellEditorCommand {
             Self::Delete
             | Self::Rename
             | Self::ImportImages
+            | Self::ImportGaussian
             | Self::SceneHierarchy
             | Self::UiHierarchy
             | Self::BlueprintHierarchy
@@ -140,6 +144,7 @@ impl CellEditorCommand {
             Self::Rename => Some("F2"),
             Self::SelectAll => Some("Ctrl+A"),
             Self::ImportImages
+            | Self::ImportGaussian
             | Self::SceneHierarchy
             | Self::UiHierarchy
             | Self::BlueprintHierarchy
@@ -157,6 +162,7 @@ pub const FILE_COMMANDS: &[CellEditorCommand] = &[
     CellEditorCommand::NewUi,
     CellEditorCommand::NewScene,
     CellEditorCommand::ImportImages,
+    CellEditorCommand::ImportGaussian,
 ];
 
 pub const EDIT_COMMANDS: &[CellEditorCommand] = &[
@@ -224,6 +230,7 @@ pub enum CellEditorCommandExecution {
     Completed(ProjectControllerOutcome),
     NeedsProjectSelection(ProjectSelectionPurpose),
     NeedsImageSelection,
+    NeedsGaussianSelection,
     OpenHierarchy(EditorKind),
 }
 
@@ -304,7 +311,8 @@ impl CellEditorCommandRegistry {
             | CellEditorCommand::NewBlueprint
             | CellEditorCommand::NewUi
             | CellEditorCommand::NewScene
-            | CellEditorCommand::ImportImages => project.can_modify_project(),
+            | CellEditorCommand::ImportImages
+            | CellEditorCommand::ImportGaussian => project.can_modify_project(),
             CellEditorCommand::Undo => project.can_undo(),
             CellEditorCommand::Redo => project.can_redo(),
             CellEditorCommand::Cut => {
@@ -346,6 +354,9 @@ impl CellEditorCommandRegistry {
             CellEditorCommand::SaveProject => project.save_project(),
             CellEditorCommand::ImportImages => {
                 return CellEditorCommandExecution::NeedsImageSelection;
+            }
+            CellEditorCommand::ImportGaussian => {
+                return CellEditorCommandExecution::NeedsGaussianSelection;
             }
             CellEditorCommand::NewBlueprint => project.create_asset(
                 context.destination.as_ref(),
@@ -541,6 +552,19 @@ mod tests {
         assert_eq!(
             outcome,
             CellEditorCommandExecution::NeedsProjectSelection(ProjectSelectionPurpose::Create)
+        );
+    }
+
+    #[test]
+    fn gaussian_import_has_a_semantic_selection_request_and_write_gate() {
+        let registry = CellEditorCommandRegistry::new();
+        let mut project = ProjectController::new();
+        let command = registry.resolve("file.import-gaussian").unwrap();
+        assert_eq!(command, CellEditorCommand::ImportGaussian);
+        assert!(!registry.is_enabled(command, &CellEditorCommandContext::default(), &project));
+        assert_eq!(
+            registry.execute(command, CellEditorCommandContext::default(), &mut project),
+            CellEditorCommandExecution::NeedsGaussianSelection
         );
     }
 

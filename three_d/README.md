@@ -14,6 +14,9 @@ Revision、事务与恢复边界执行；本 crate 不提供第二个项目写�
 直接 Cell 依赖为 `cell_id`、`db`（复用现有 AssetId）与 `math`（f64 仿射变换）。
 本 crate 不依赖 ProjectSession、编辑器、UI、窗口、GPU 或具体来源格式 SDK。
 
+`gaussian` 提供静态各向异性高斯与球谐颜色的纯数据、有限值/预算校验和包围盒；
+来源与渲染合同见[模型预览器](../docs/development/model-previewer.md)。它不读取 PLY 或创建作者 Scene。
+
 `asset` 提供 Model/Material/Texture 的静态 v1 描述、typed Blob 与纯校验，
 `ModelAsset::decode_primitive` / `TextureAsset::decode_mip` / `TextureAsset::decode_mips`
 在输出预算内检查元数据、Blob 长度/摘要和现有内容不变量，再按小端顺序解码。
@@ -33,8 +36,9 @@ node/primitive LocalId，不生成 Scene Entity/Component 或持久 ID，也不�
 使用；来源授权属于 scene_editor/Project，显示映射及 GPU 合成属于应用/render，
 见[RGBA 图片合同](../render/docs/raster-images.md)。
 `picking` 提供屏幕射线、AABB 粗筛、三角形求交和最近命中结果；实现和后续 BVH 路线见[三维场景拾取](docs/picking.md)。
-来源转换由 [cell_3d_tools](../three_d_tools/README.md) 实现；动画、动态实例运行、渲染和特效
-尚未实现。设计与实际进度分别见
+`animation` 提供节点 TRS 片段与播放采样，`skin` 提供蒙皮数据与骨骼 palette；
+来源转换由 [cell_3d_tools](../three_d_tools/README.md) 实现，GPU 绘制属于 render。
+动态实例运行和特效仍不属于本 crate 的已实现承诺。设计与实际进度分别见
 [三维资源设计](../docs/architecture/three-d-asset-system.md)和
 [实施记录](../docs/development/three-d-implementation-progress.md)。
 

@@ -192,6 +192,9 @@ pub struct StaticSceneRenderer {
     material_layout: wgpu::BindGroupLayout,
     pub(super) pipelines: Vec<wgpu::RenderPipeline>,
     pub(super) environment: super::environment::EnvironmentRenderer,
+    pub(super) black_studio: super::studio_environment::StudioTextures,
+    pub(super) studio: std::sync::OnceLock<super::studio_environment::StudioTextures>,
+    pub(super) studio_background: wgpu::RenderPipeline,
     pub(super) outline: super::outline::OutlineRenderer,
     pub(super) gizmo_pipeline: wgpu::RenderPipeline,
     pub(super) identity_skin: Arc<SkinPalette>,
@@ -209,11 +212,16 @@ impl StaticSceneRenderer {
         let queue = context.queue().clone();
         let view_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("render.three_d.camera.layout"),
-            entries: &[uniform_entry(
-                0,
-                wgpu::ShaderStages::VERTEX_FRAGMENT,
-                super::lighting::CAMERA_BYTES,
-            )],
+            entries: &[
+                uniform_entry(
+                    0,
+                    wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    super::lighting::CAMERA_BYTES,
+                ),
+                super::studio_environment::layout_entries()[0],
+                super::studio_environment::layout_entries()[1],
+                super::studio_environment::layout_entries()[2],
+            ],
         });
         let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("render.three_d.material.layout"),
@@ -330,6 +338,9 @@ impl StaticSceneRenderer {
         let pipelines =
             super::view::pipelines(&device, &view_layout, &material_layout, &skin_layout);
         let environment = super::environment::EnvironmentRenderer::new(&device);
+        let black_studio = super::studio_environment::StudioTextures::new(&device, &queue, false);
+        let studio_background =
+            super::studio_environment::background_pipeline(&device, &view_layout);
         let outline = super::outline::OutlineRenderer::new(
             &device,
             &view_layout,
@@ -388,6 +399,9 @@ impl StaticSceneRenderer {
             material_layout,
             pipelines,
             environment,
+            black_studio,
+            studio: std::sync::OnceLock::new(),
+            studio_background,
             gizmo_pipeline,
             outline,
             identity_skin,
@@ -446,6 +460,36 @@ impl StaticSceneRenderer {
             return Err(StaticRenderError::Missing("model projection identity"));
         }
         self.update_draws(projection.draws.iter().map(RenderDraw::from), &[], source)
+    }
+
+    /// Compose independent Model projections (for example a skinned subject and preview floor)
+    /// without manufacturing Scene identities. Budgets apply to the complete accepted set.
+    pub fn update_models(
+        &mut self,
+        projections: &[ModelProjection],
+        source: &dyn SceneRenderSource,
+    ) -> Result<(), StaticRenderError> {
+        let count = projections.iter().try_fold(0_usize, |count, projection| {
+            count
+                .checked_add(projection.draws.len())
+                .filter(|count| *count <= self.limits.max_draws && *count <= u32::MAX as usize)
+                .ok_or(StaticRenderError::Budget("draws"))
+        })?;
+        if projections.iter().any(|projection| {
+            projection
+                .draws
+                .iter()
+                .any(|draw| draw.geometry.model != projection.model)
+        }) {
+            return Err(StaticRenderError::Missing("model projection identity"));
+        }
+        let mut draws = Vec::with_capacity(count);
+        draws.extend(
+            projections
+                .iter()
+                .flat_map(|projection| projection.draws.iter().map(RenderDraw::from)),
+        );
+        self.update_draws(draws.into_iter(), &[], source)
     }
 
     fn update_draws(

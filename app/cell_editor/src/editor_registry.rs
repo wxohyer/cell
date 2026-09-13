@@ -8,6 +8,7 @@ pub enum EditorKind {
     Scene,
     Prefab,
     Material,
+    Model,
     Asset,
 }
 
@@ -58,6 +59,11 @@ impl EditorRegistry {
                 title: "材质预览器",
                 summary: "球体、圆柱与项目模型的灯光材质预览",
             },
+            EditorKind::Model => EditorDescriptor {
+                kind,
+                title: "模型预览器",
+                summary: "PBR 模型、动画与 3D Gaussian 预览",
+            },
         }
     }
 
@@ -69,10 +75,27 @@ impl EditorRegistry {
             AssetKind::Scene => EditorKind::Scene,
             AssetKind::Prefab => EditorKind::Prefab,
             AssetKind::Material => EditorKind::Material,
+            AssetKind::Model => EditorKind::Model,
+            AssetKind::Custom(value) if value == "gaussian-splat" => EditorKind::Model,
             _ => EditorKind::Asset,
         };
         self.descriptor(editor)
     }
+
+    /// Older raw Gaussian imports retain their Binary kind; never rewrite the Catalog.
+    pub fn route_asset(&self, kind: &AssetKind, path: &str) -> EditorDescriptor {
+        if *kind == AssetKind::Binary && gaussian_extension(path).is_some() {
+            self.descriptor(EditorKind::Model)
+        } else {
+            self.route(kind)
+        }
+    }
+}
+
+pub(crate) fn gaussian_extension(path: &str) -> Option<&str> {
+    let extension = path.rsplit_once('.')?.1;
+    (extension.eq_ignore_ascii_case("ply") || extension.eq_ignore_ascii_case("splat"))
+        .then_some(extension)
 }
 
 #[cfg(test)]
@@ -96,5 +119,28 @@ mod tests {
         use cell_project::ProjectDomainAdapter;
         assert!(!scene_editor::SceneProjectAdapter::new().supports(&AssetKind::Prefab));
         assert_eq!(registry.route(&AssetKind::Texture).kind, EditorKind::Asset);
+        assert_eq!(registry.route(&AssetKind::Model).kind, EditorKind::Model);
+        assert_eq!(
+            registry
+                .route(&AssetKind::Custom("gaussian-splat".into()))
+                .kind,
+            EditorKind::Model
+        );
+        assert_eq!(
+            registry
+                .route_asset(&AssetKind::Binary, "old/cloud.PLY")
+                .kind,
+            EditorKind::Model
+        );
+        assert_eq!(
+            registry
+                .route_asset(&AssetKind::Binary, "old/data.bin")
+                .kind,
+            EditorKind::Asset
+        );
+        assert_eq!(
+            registry.route_asset(&AssetKind::Image, "image.ply").kind,
+            EditorKind::Asset
+        );
     }
 }

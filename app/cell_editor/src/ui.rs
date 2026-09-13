@@ -117,6 +117,7 @@ pub struct CellEditor {
     pending_preview_status: Option<String>,
     scene_gltf_picker: crate::scene_file_picker::GltfPicker,
     image_picker: crate::image_file_picker::ImagePicker,
+    gaussian_picker: crate::image_file_picker::ImagePicker,
     asset_thumbnail_host: crate::asset_thumbnail::AssetThumbnailHost,
     completed_asset_thumbnail: Option<crate::asset_thumbnail::ThumbnailResult>,
     thumbnail_activity: crate::thumbnail_activity::ThumbnailActivity,
@@ -286,6 +287,7 @@ impl CellEditor {
             pending_preview_status: None,
             scene_gltf_picker: crate::scene_file_picker::GltfPicker::default(),
             image_picker: crate::image_file_picker::ImagePicker::default(),
+            gaussian_picker: crate::image_file_picker::ImagePicker::gaussian(),
             asset_thumbnail_host: crate::asset_thumbnail::AssetThumbnailHost::default(),
             completed_asset_thumbnail: None,
             thumbnail_activity: crate::thumbnail_activity::ThumbnailActivity::default(),
@@ -514,6 +516,7 @@ impl CellEditor {
                     kind,
                     crate::editor_registry::EditorKind::Asset
                         | crate::editor_registry::EditorKind::Material
+                        | crate::editor_registry::EditorKind::Model
                 ) {
                     self.inspector_owner = InspectorOwner::Project(ProjectBrowserEntryRef {
                         source_id: source_id.into(),
@@ -870,7 +873,11 @@ impl CellEditor {
     }
 
     fn show_hierarchy(&mut self, kind: crate::editor_registry::EditorKind) {
-        if kind == crate::editor_registry::EditorKind::Material {
+        if matches!(
+            kind,
+            crate::editor_registry::EditorKind::Material
+                | crate::editor_registry::EditorKind::Model
+        ) {
             return;
         }
         self.structure_editor = Some(kind);
@@ -1655,13 +1662,24 @@ impl CellEditor {
         let mut execution =
             self.commands
                 .execute(command, context.clone(), &mut self.project_controller);
-        if matches!(execution, CellEditorCommandExecution::NeedsImageSelection) {
+        if matches!(
+            execution,
+            CellEditorCommandExecution::NeedsImageSelection
+                | CellEditorCommandExecution::NeedsGaussianSelection
+        ) {
             match self
                 .project_controller
                 .image_import_target(context.destination.as_ref())
             {
                 Ok((project, destination)) => {
-                    self.image_picker.pick(project, destination);
+                    if matches!(
+                        execution,
+                        CellEditorCommandExecution::NeedsGaussianSelection
+                    ) {
+                        self.gaussian_picker.pick(project, destination);
+                    } else {
+                        self.image_picker.pick(project, destination);
+                    }
                 }
                 Err(outcome) => self.apply_project_outcome(outcome),
             }
@@ -1728,6 +1746,7 @@ impl CellEditor {
         self.commands
             .is_enabled(command, context, &self.project_controller)
             && !(command == CellEditorCommand::ImportImages && self.image_picker.is_pending())
+            && !(command == CellEditorCommand::ImportGaussian && self.gaussian_picker.is_pending())
             && !(self.text_editor_focused()
                 && matches!(
                     command,
@@ -2184,10 +2203,12 @@ impl EuiApplication for CellEditor {
             || self.blueprint_views.pan_inertia_active()
             || self.editor_documents.scene_camera_inertia_active()
             || self.editor_documents.material_feedback_pending()
+            || self.editor_documents.model_animation_active()
             || self.project_controller.needs_background_poll()
             || self.pending_preview_status.is_some()
             || self.scene_gltf_picker.is_pending()
             || self.image_picker.is_pending()
+            || self.gaussian_picker.is_pending()
             || self.asset_thumbnail_host.is_pending()
     }
 
@@ -2255,6 +2276,8 @@ impl EuiApplication for CellEditor {
             .flush_material_feedback(&mut self.declarative);
         self.thumbnail_activity.observe(input);
         let delta_seconds = input.delta_seconds();
+        self.editor_documents
+            .tick_model_animations(&mut self.declarative, delta_seconds);
         self.author_views.tick_pan_inertia(delta_seconds);
         self.blueprint_views
             .tick_pan_inertia(self.declarative.runtime_mut().scene_mut(), delta_seconds);
@@ -2282,6 +2305,7 @@ impl EuiApplication for CellEditor {
                                     kind,
                                     crate::editor_registry::EditorKind::Asset
                                         | crate::editor_registry::EditorKind::Material
+                                        | crate::editor_registry::EditorKind::Model
                                 )
                             })
                         {
@@ -2358,6 +2382,22 @@ impl EuiApplication for CellEditor {
             let outcome = match result {
                 Ok(Some(selected)) => self.project_controller.import_selected_images(selected),
                 Ok(None) => crate::scene_ui::status("已取消导入图片"),
+                Err(error) => crate::scene_ui::status(error),
+            };
+            self.apply_project_outcome(outcome);
+        }
+        if let Some(result) = self.gaussian_picker.poll() {
+            let outcome = match result {
+                Ok(Some(mut selected)) => {
+                    let file = selected.files.remove(0);
+                    self.project_controller.import_gaussian_file(
+                        selected.project,
+                        selected.destination,
+                        file.name,
+                        file.bytes,
+                    )
+                }
+                Ok(None) => crate::scene_ui::status("已取消导入高斯模型"),
                 Err(error) => crate::scene_ui::status(error),
             };
             self.apply_project_outcome(outcome);
@@ -2587,6 +2627,7 @@ impl EuiApplication for CellEditor {
                         kind,
                         crate::editor_registry::EditorKind::Asset
                             | crate::editor_registry::EditorKind::Material
+                            | crate::editor_registry::EditorKind::Model
                     ) {
                         self.inspector_owner = InspectorOwner::Project(ProjectBrowserEntryRef {
                             source_id: "project".into(),

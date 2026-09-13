@@ -1,5 +1,6 @@
 //! Bounded, platform-independent source conversion. Hosts own dependency I/O and staging.
 pub mod animation;
+pub mod gaussian;
 mod geometry;
 mod importer;
 mod lighting;

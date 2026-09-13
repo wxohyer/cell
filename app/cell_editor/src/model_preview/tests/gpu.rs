@@ -1,0 +1,350 @@
+use super::*;
+use cell_3d::gaussian::{GaussianSplat, SH_DC};
+use render::{
+    RenderContext,
+    ui::external_image::{ExternalImageRegistry, ExternalImageTarget},
+};
+
+const EDGE: u32 = 192;
+fn context() -> RenderContext<'static> {
+    pollster::block_on(async {
+        let instance = Arc::new(wgpu::Instance::new(
+            wgpu::InstanceDescriptor::new_without_display_handle(),
+        ));
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions::default())
+            .await
+            .expect("model viewer real GPU adapter");
+        eprintln!("model viewer GPU: {:?}", adapter.get_info());
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                required_limits: wgpu::Limits::downlevel_defaults()
+                    .using_resolution(adapter.limits()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        RenderContext::new(instance, Arc::new(device), Arc::new(queue), None, None)
+    })
+}
+fn pixels(
+    context: &RenderContext<'_>,
+    images: &mut ExternalImageRegistry,
+    preview: &mut ModelPreview,
+    image: ExternalImageId,
+    source: ModelPreviewSource<'_>,
+    animation: Option<(&AnimationClip, f64)>,
+) -> (Arc<ExternalImageTarget>, Vec<u8>) {
+    let mut encoder = context.device().create_command_encoder(&Default::default());
+    let mut frame = UiGpuFrame {
+        context,
+        encoder: &mut encoder,
+        images,
+        logical_size: Vec2::splat(EDGE as f32),
+        physical_size: (EDGE, EDGE),
+        scale_factor: 1.,
+    };
+    preview
+        .encode(
+            &mut frame,
+            image,
+            Rect::from_min_max(Vec2::ZERO, Vec2::splat(EDGE as f32)),
+            Some(source),
+            animation,
+        )
+        .unwrap();
+    let target = frame.images.get(image).unwrap().clone();
+    let buffer = context.device().create_buffer(&wgpu::BufferDescriptor {
+        label: Some("model-view-test-readback"),
+        size: u64::from(EDGE * EDGE * 4),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture: target.texture(),
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(EDGE * 4),
+                rows_per_image: Some(EDGE),
+            },
+        },
+        wgpu::Extent3d {
+            width: EDGE,
+            height: EDGE,
+            depth_or_array_layers: 1,
+        },
+    );
+    context.queue().submit([encoder.finish()]);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    buffer
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, move |result| {
+            sender.send(result).unwrap();
+        });
+    context
+        .device()
+        .poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(std::time::Duration::from_secs(20)),
+        })
+        .unwrap();
+    receiver
+        .recv_timeout(std::time::Duration::from_secs(20))
+        .unwrap()
+        .unwrap();
+    let bytes = buffer.slice(..).get_mapped_range().to_vec();
+    buffer.unmap();
+    assert!(bytes.chunks_exact(4).all(|p| p[3] == 255));
+    (target, bytes)
+}
+fn changed(a: &[u8], b: &[u8]) -> usize {
+    a.chunks_exact(4)
+        .zip(b.chunks_exact(4))
+        .filter(|(a, b)| (0..3).any(|i| a[i].abs_diff(b[i]) > 12))
+        .count()
+}
+
+#[test]
+#[ignore = "requires real GPU; explicit animated Model fit acceptance"]
+fn model_fit_uses_current_pose_without_tracking_playback_or_floor() {
+    let context = context();
+    let mut ui =
+        render::UiMeshRenderer::new_with_format(&context, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let images = ui.external_images_mut();
+    let image = ExternalImageId::new();
+    let snapshot = mesh_snapshot(false);
+    let mut animation = clip(snapshot.models[&snapshot.root].nodes[0].id.clone());
+    animation.tracks[0].translation.as_mut().unwrap().values[3] = 20.;
+    let mut preview = ModelPreview::default();
+    preview.set_environment(None);
+    let (_, fitted) = pixels(
+        &context,
+        images,
+        &mut preview,
+        image,
+        ModelPreviewSource::Mesh(&snapshot),
+        Some((&animation, 1.)),
+    );
+    assert_eq!(
+        preview.orbit.focus(),
+        [20., 0., 0.],
+        "initial fit must use the already sampled pose, excluding the floor at origin"
+    );
+    let expected = Some(WorldBounds {
+        min: [19., -1., -1.],
+        max: [21., 1., 1.],
+    });
+    assert_eq!(
+        preview
+            .gpu
+            .as_ref()
+            .unwrap()
+            .prepared
+            .as_ref()
+            .unwrap()
+            .current_subject_bounds,
+        expected
+    );
+    let visible_blue = fitted
+        .chunks_exact(4)
+        .filter(|p| p[2] > p[0].saturating_add(25))
+        .count();
+    assert!(
+        visible_blue > 500,
+        "animated subject must be visibly framed: {visible_blue}"
+    );
+    let fixed_orbit = preview.orbit;
+    pixels(
+        &context,
+        images,
+        &mut preview,
+        image,
+        ModelPreviewSource::Mesh(&snapshot),
+        Some((&animation, 0.)),
+    );
+    assert_eq!(
+        preview.orbit, fixed_orbit,
+        "playback updates must not automatically move or zoom the camera"
+    );
+    preview.fit_requested = true;
+    let (_, refitted) = pixels(
+        &context,
+        images,
+        &mut preview,
+        image,
+        ModelPreviewSource::Mesh(&snapshot),
+        Some((&animation, 0.)),
+    );
+    assert_eq!(
+        preview.orbit.focus(),
+        [0.; 3],
+        "explicit fit must also use a cached paused pose"
+    );
+    assert!(
+        changed(&fitted, &refitted) > 500,
+        "the studio floor remains independent of animated subject fitting"
+    );
+    for (name, bytes) in [("animated-fit", fitted), ("rest-refit", refitted)] {
+        image::save_buffer(
+            format!("/tmp/cell-model-preview-{name}.png"),
+            &bytes,
+            EDGE,
+            EDGE,
+            image::ColorType::Rgba8,
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+#[ignore = "requires real GPU; explicit Mesh/animation/Gaussian viewer acceptance"]
+fn model_viewer_mesh_skin_gaussian_share_frame_and_clear_failed_images() {
+    let context = context();
+    let mut ui =
+        render::UiMeshRenderer::new_with_format(&context, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let images = ui.external_images_mut();
+    let image = ExternalImageId::new();
+    let snapshot = mesh_snapshot(true);
+    let animation = clip(local("joint"));
+    let mut preview = ModelPreview::default();
+    let (target, rest) = pixels(
+        &context,
+        images,
+        &mut preview,
+        image,
+        ModelPreviewSource::Mesh(&snapshot),
+        None,
+    );
+    let (_, animated) = pixels(
+        &context,
+        images,
+        &mut preview,
+        image,
+        ModelPreviewSource::Mesh(&snapshot),
+        Some((&animation, 0.5)),
+    );
+    assert!(
+        changed(&rest, &animated) > 500,
+        "bone pose must change real model pixels"
+    );
+    let (same_target, restored) = pixels(
+        &context,
+        images,
+        &mut preview,
+        image,
+        ModelPreviewSource::Mesh(&snapshot),
+        None,
+    );
+    assert!(Arc::ptr_eq(&target, &same_target));
+    assert_eq!(rest, restored);
+    assert!(Arc::ptr_eq(
+        &preview.gpu.as_ref().unwrap().device,
+        &context.shared_device()
+    ));
+    preview.set_ground(false);
+    let (_, no_floor) = pixels(
+        &context,
+        images,
+        &mut preview,
+        image,
+        ModelPreviewSource::Mesh(&snapshot),
+        None,
+    );
+    assert!(
+        changed(&rest, &no_floor) > 500,
+        "skinned subject and neutral depth floor coexist"
+    );
+    let mut sh = [[0.; 3]; 16];
+    sh[0] = [1.4, -0.4, -0.4].map(|v| v / SH_DC);
+    let cloud = Arc::new(
+        GaussianCloud::new(
+            vec![GaussianSplat {
+                position: [0.; 3],
+                scale: [0.65, 0.25, 0.2],
+                rotation_wxyz: [1., 0., 0., 0.],
+                opacity: 0.98,
+                sh,
+            }],
+            0,
+        )
+        .unwrap(),
+    );
+    preview.set_ground(true);
+    preview.fit_requested = true;
+    let (_, gaussian) = pixels(
+        &context,
+        images,
+        &mut preview,
+        image,
+        ModelPreviewSource::Gaussian(&cloud),
+        None,
+    );
+    assert!(
+        gaussian
+            .chunks_exact(4)
+            .filter(|p| p[0] > p[1].saturating_add(25))
+            .count()
+            > 100,
+        "Gaussian ellipse must be visible in HDR composition"
+    );
+    let cached_camera = preview.gpu.as_ref().unwrap().gaussian_camera;
+    preview.set_exposure(2.);
+    let (_, bright) = pixels(
+        &context,
+        images,
+        &mut preview,
+        image,
+        ModelPreviewSource::Gaussian(&cloud),
+        None,
+    );
+    assert_eq!(cached_camera, preview.gpu.as_ref().unwrap().gaussian_camera);
+    assert!(
+        changed(&gaussian, &bright) > 500,
+        "Gaussian and background share scene exposure"
+    );
+    for (name, bytes) in [
+        ("mesh-rest", rest),
+        ("mesh-skin", animated),
+        ("mesh-no-floor", no_floor),
+        ("gaussian", gaussian),
+        ("gaussian-bright", bright),
+    ] {
+        image::save_buffer(
+            format!("/tmp/cell-model-preview-{name}.png"),
+            &bytes,
+            EDGE,
+            EDGE,
+            image::ColorType::Rgba8,
+        )
+        .unwrap();
+    }
+    let mut encoder = context.device().create_command_encoder(&Default::default());
+    let mut frame = UiGpuFrame {
+        context: &context,
+        encoder: &mut encoder,
+        images,
+        logical_size: Vec2::splat(EDGE as f32),
+        physical_size: (EDGE, EDGE),
+        scale_factor: 1.,
+    };
+    assert!(
+        preview
+            .encode(
+                &mut frame,
+                image,
+                Rect::from_min_max(Vec2::ZERO, Vec2::splat(EDGE as f32)),
+                None,
+                None
+            )
+            .is_err()
+    );
+    assert!(frame.images.get(image).is_none());
+    assert!(preview.gpu.is_none());
+}

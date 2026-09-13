@@ -4,6 +4,9 @@
 导入候选描述，并通过调用方提供的 Sink 逐块输出数据。本库不读取原生文件路径、不写
 ProjectSession/Catalog/Head，不拥有 GPU 或编辑器状态。
 
+`gaussian` 解析有界 `.splat` 和 Graphdeco Gaussian PLY 来源，输出 `cell_3d::gaussian::GaussianCloud`；
+支持范围、预算与不支持的普通点云/压缩格式见[模型预览器](../docs/development/model-previewer.md)。
+
 首个实现为 [静态 glTF/GLB 档案](docs/static-gltf.md)，由 scene_editor 接入包含 Prefab 与来源 baseline 的项目候选图。
 完整验证正在实施，进度与验收见
 [实施记录](../docs/development/three-d-implementation-progress.md)。

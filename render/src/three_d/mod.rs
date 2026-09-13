@@ -2,7 +2,7 @@
 //!
 //! Views choose BaseColor, scene lights or the fixed-light MaterialPreview profile.
 //! PBR factors and five independently bound texture roles use linear HDR shading
-//! followed by one display transform. This is not an IBL or shadow renderer.
+//! followed by one display transform. HDR studio IBL is explicitly opt-in; no shadows.
 //! Each view owns camera/depth/instances; geometry and textures are shared.
 //! Host-owned linear overlay passes can share opaque scene depth before the common display mapping
 //! without becoming scene resources. This module performs no project or source-file IO.
@@ -12,6 +12,7 @@ mod lighting;
 mod orbit;
 mod outline;
 mod scene;
+mod studio_environment;
 mod view;
 
 pub use environment::{GridPlane, StaticEnvironment};
@@ -19,6 +20,7 @@ pub use gizmo::{GizmoMesh, GizmoVertex, MAX_GIZMO_VERTICES, SceneHighlight, Stat
 pub use lighting::{ShadingMode, ShadingSettings};
 pub use orbit::{CameraBasis, CameraProjection, OrbitCamera, StandardView};
 pub use scene::{PreviewDiagnostic, StaticSceneRenderer, StaticSceneStats};
+pub use studio_environment::StudioEnvironment;
 pub use view::{StaticCamera, StaticSceneView, StaticViewLimits, StaticViewStats};
 
 use cell_3d::{

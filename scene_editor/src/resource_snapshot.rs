@@ -524,7 +524,12 @@ impl<'a> Loader<'a> {
             .filter(|block| block.role != "content")
             .cloned()
             .collect();
-        document.validate_blob_manifest(&payload).map_err(invalid)?;
+        // An immutable proof covers this whole read batch; payload identity and every typed use
+        // are still verified individually below.
+        let validated = document.validated().map_err(invalid)?;
+        validated
+            .validate_blob_manifest(&payload)
+            .map_err(invalid)?;
         for block in document.blobs() {
             self.check()?;
             if !blocks.contains_key(&block.blob) {
@@ -552,13 +557,13 @@ impl<'a> Loader<'a> {
                     )?;
                     Arc::<[u8]>::from(read)
                 };
-                document
+                validated
                     .validate_blob(&block.role, &bytes)
                     .map_err(invalid)?;
                 blocks.insert(block.blob, bytes);
             } else {
                 // The same digest may occur in different typed streams; validate every use.
-                document
+                validated
                     .validate_blob(&block.role, &blocks[&block.blob])
                     .map_err(invalid)?;
             }

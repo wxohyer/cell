@@ -7,6 +7,57 @@ use render::{
 
 const EDGE: u32 = 192;
 
+pub(super) fn benchmark_loaded_on_gpu(
+    data: &crate::project_controller::ModelPreviewData,
+    round: usize,
+) {
+    let crate::project_controller::ModelPreviewData::Mesh { snapshot, .. } = data else {
+        return;
+    };
+    // Device/UI creation is application startup, not opening a model in an existing workbench.
+    let context = context();
+    let mut ui =
+        render::UiMeshRenderer::new_with_format(&context, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let images = ui.external_images_mut();
+    let image = ExternalImageId::new();
+    let mut preview = ModelPreview::default();
+    for frame_index in 0..4 {
+        let mut encoder = context.device().create_command_encoder(&Default::default());
+        let start = std::time::Instant::now();
+        preview
+            .encode(
+                &mut UiGpuFrame {
+                    context: &context,
+                    encoder: &mut encoder,
+                    images,
+                    logical_size: Vec2::new(800., 600.),
+                    physical_size: (800, 600),
+                    scale_factor: 1.,
+                },
+                image,
+                Rect::from_min_max(Vec2::ZERO, Vec2::new(800., 600.)),
+                Some(ModelPreviewSource::Mesh(snapshot)),
+                None,
+            )
+            .unwrap();
+        let encode_ms = start.elapsed().as_secs_f64() * 1000.;
+        let wait = std::time::Instant::now();
+        context.queue().submit([encoder.finish()]);
+        context
+            .device()
+            .poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(std::time::Duration::from_secs(30)),
+            })
+            .unwrap();
+        let stats = preview.gpu.as_ref().unwrap().renderer.stats();
+        eprintln!(
+            "MODEL_OPEN_TIMING {}",
+            serde_json::json!({"round":round,"frame":frame_index,"cpu_encode_ms":encode_ms,"submit_wait_ms":wait.elapsed().as_secs_f64()*1000.,"texture_bytes":stats.texture_bytes,"geometry_bytes":stats.geometry_bytes})
+        );
+    }
+}
+
 /// Opt-in, read-only regression against a caller-selected published project. Exercise the same
 /// shared GPU path as the document, including every clip and full-resolution source textures.
 pub(super) fn verify_loaded_on_gpu(data: &crate::project_controller::ModelPreviewData) {

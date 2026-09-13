@@ -38,6 +38,18 @@ impl ModelAsset {
         block: impl Fn(&DataBlock) -> Option<&'a [u8]>,
     ) -> AssetResult<DecodedPrimitive> {
         self.validate()?;
+        self.decode_primitive_validated(primitive, max_output_bytes, block, |role, bytes| {
+            self.validate_blob(role, bytes)
+        })
+    }
+
+    pub(super) fn decode_primitive_validated<'a>(
+        &self,
+        primitive: &LocalId,
+        max_output_bytes: u64,
+        block: impl Fn(&DataBlock) -> Option<&'a [u8]>,
+        validate_contents: impl Fn(&str, &[u8]) -> AssetResult<()>,
+    ) -> AssetResult<DecodedPrimitive> {
         let primitive = self
             .meshes
             .iter()
@@ -57,7 +69,7 @@ impl ModelAsset {
             .filter(|entry| roles.contains(entry.role.as_str()))
         {
             let bytes = verified_block(descriptor, &block)?;
-            self.validate_blob(&descriptor.role, bytes)?;
+            validate_contents(&descriptor.role, bytes)?;
             blocks.insert(descriptor.role.as_str(), bytes);
         }
         Ok(DecodedPrimitive {

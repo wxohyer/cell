@@ -10,6 +10,14 @@ pub(super) fn verify_loaded_on_gpu(data: &crate::project_controller::ModelPrevie
     gpu::verify_loaded_on_gpu(data);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn benchmark_loaded_on_gpu(
+    data: &crate::project_controller::ModelPreviewData,
+    round: usize,
+) {
+    gpu::benchmark_loaded_on_gpu(data, round);
+}
+
 fn local(value: &str) -> LocalId {
     LocalId::new(value).unwrap()
 }

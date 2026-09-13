@@ -86,6 +86,13 @@ impl ModelPreview {
     pub(crate) fn verify_loaded_on_gpu(data: &crate::project_controller::ModelPreviewData) {
         tests::verify_loaded_on_gpu(data);
     }
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn benchmark_loaded_on_gpu(
+        data: &crate::project_controller::ModelPreviewData,
+        round: usize,
+    ) {
+        tests::benchmark_loaded_on_gpu(data, round);
+    }
     pub fn clear_resources(&mut self) {
         self.gpu = None;
     }

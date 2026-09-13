@@ -554,6 +554,7 @@ impl StaticSceneRenderer {
         }
         // Complete input validation and admission before any GPU resource is allocated or uploaded.
         let mut new_geometry = BTreeMap::new();
+        let mut checked_models = BTreeMap::new();
         let mut decode_bytes = 0;
         for key in &geometry_keys {
             // Cache residency is not proof that the current authorized snapshot still contains
@@ -573,7 +574,10 @@ impl StaticSceneRenderer {
                 if primitive.indices.count > u32::MAX as u64 {
                     return Err(StaticRenderError::Budget("index count"));
                 }
-                let decoded = model.decode_primitive(
+                if !checked_models.contains_key(&key.model) {
+                    checked_models.insert(key.model, model.validated()?);
+                }
+                let decoded = checked_models[&key.model].decode_primitive(
                     &key.primitive,
                     self.limits.max_decode_bytes - decode_bytes,
                     |b| source.block(b),

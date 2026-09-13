@@ -833,6 +833,67 @@ mod tests {
         assert_eq!(session.current_catalog().unwrap(), catalog);
     }
 
+    #[test]
+    #[ignore = "explicit read-only real-project timing; requires a GPU"]
+    fn model_open_stage_timings() {
+        let root = std::path::PathBuf::from(
+            std::env::var_os("CELL_MODEL_PREVIEW_PROJECT_PATH").expect("project path"),
+        );
+        let open = Instant::now();
+        let session: ProjectSessionHandle = Arc::new(
+            pollster::block_on(cell_project::DesktopProjectSession::open(
+                root,
+                ProjectAccessMode::ReadOnly,
+            ))
+            .unwrap(),
+        );
+        let catalog = session.current_catalog().unwrap();
+        let revision =
+            ProjectRevision::new(session.current_explorer_snapshot().unwrap().generation);
+        eprintln!(
+            "MODEL_OPEN_TIMING {}",
+            serde_json::json!({"project_open_ms":open.elapsed().as_secs_f64()*1000.})
+        );
+        let asset = catalog
+            .assets
+            .values()
+            .filter(|a| a.kind == AssetKind::Model)
+            .max_by_key(|a| {
+                catalog.revisions[&a.current_revision.unwrap()]
+                    .blobs
+                    .iter()
+                    .map(|b| b.len)
+                    .sum::<u64>()
+            })
+            .expect("Model");
+        for round in 0..3 {
+            let start = Instant::now();
+            let data = pollster::block_on(load_preview(
+                session.clone(),
+                PreviewKey {
+                    project: catalog.project_id,
+                    project_revision: revision,
+                    generation: 0,
+                    model: ResourceVersion {
+                        asset: asset.id,
+                        revision: asset.current_revision.unwrap(),
+                    },
+                },
+            ))
+            .unwrap();
+            eprintln!(
+                "MODEL_OPEN_TIMING {}",
+                serde_json::json!({"round":round,"source_read_validate_ms":start.elapsed().as_secs_f64()*1000.})
+            );
+            crate::model_preview::ModelPreview::benchmark_loaded_on_gpu(data.as_ref(), round);
+        }
+        assert_eq!(session.current_catalog().unwrap(), catalog);
+        assert_eq!(
+            session.current_explorer_snapshot().unwrap().generation,
+            revision.value()
+        );
+    }
+
     fn splat() -> Vec<u8> {
         let mut bytes = Vec::new();
         for value in [0_f32, 0., 0., 0.1, 0.2, 0.3] {

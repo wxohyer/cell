@@ -5,6 +5,7 @@ mod draft;
 mod material;
 mod model;
 mod texture;
+mod validated;
 
 pub use blob::*;
 pub use decode::*;
@@ -12,6 +13,7 @@ pub use draft::*;
 pub use material::*;
 pub use model::*;
 pub use texture::*;
+pub use validated::*;
 
 use db::{AssetId, AssetKind, AssetRevisionId, BlobReference};
 use serde::{Deserialize, Serialize};
@@ -148,7 +150,9 @@ impl AssetDocument {
     }
     /// Match exactly the Revision's auxiliary roles (the primary `content` is excluded).
     pub fn validate_blob_manifest(&self, blobs: &[BlobReference]) -> AssetResult<()> {
-        self.validate()?;
+        self.validated()?.validate_blob_manifest(blobs)
+    }
+    fn validate_blob_manifest_contents(&self, blobs: &[BlobReference]) -> AssetResult<()> {
         if blobs.len() != self.blobs().len() {
             return Err(AssetError::Invalid("blob manifest cardinality"));
         }
@@ -169,6 +173,13 @@ impl AssetDocument {
     /// Validate every span referencing this role; the caller reads one bounded block at a time.
     pub fn validate_blob(&self, role: &str, bytes: &[u8]) -> AssetResult<()> {
         self.validate()?;
+        self.validate_blob_identity(role, bytes)?;
+        if let AssetData::Model(model) = &self.data {
+            model.validate_blob(role, bytes)?;
+        }
+        Ok(())
+    }
+    fn validate_blob_identity(&self, role: &str, bytes: &[u8]) -> AssetResult<()> {
         let block = self
             .blobs()
             .iter()
@@ -176,9 +187,6 @@ impl AssetDocument {
             .ok_or(AssetError::Invalid("unknown blob role"))?;
         if bytes.len() as u64 != block.len || db::BlobId::for_bytes(bytes) != block.blob {
             return Err(AssetError::Invalid("blob length or digest"));
-        }
-        if let AssetData::Model(model) = &self.data {
-            model.validate_blob(role, bytes)?;
         }
         Ok(())
     }

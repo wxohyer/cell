@@ -53,6 +53,59 @@ fn canonical_v1_fixtures_roundtrip_and_validate_real_blocks() {
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
+fn validated_document_retains_manifest_digest_and_typed_content_checks() {
+    let mut document = model();
+    let checked = document.validated().unwrap();
+    checked.validate_blob("geometry", GEOMETRY).unwrap();
+    assert!(checked.validate_blob_manifest(&[]).is_err());
+    assert!(checked.validate_blob("unknown", GEOMETRY).is_err());
+    let mut changed = GEOMETRY.to_vec();
+    changed[44..48].copy_from_slice(&3_u32.to_le_bytes());
+    assert!(checked.validate_blob("geometry", &changed).is_err());
+    mesh(&mut document).blocks[0].blob = BlobId::for_bytes(&changed);
+    // A new immutable metadata proof cannot hide corrupt contents with a matching digest.
+    assert!(matches!(
+        document
+            .validated()
+            .unwrap()
+            .validate_blob("geometry", &changed),
+        Err(AssetError::Invalid("index out of range"))
+    ));
+    document.schema_version = 999;
+    assert!(document.validated().is_err());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn indexed_blob_validation_checks_other_primitives_sharing_the_role() {
+    let mut document = model();
+    let mut second = mesh(&mut document).meshes[0].primitives[0].clone();
+    second.id = LocalId::new("primitive:second").unwrap();
+    // Bytes are valid for the requested first primitive, but violate the second use's bounds.
+    second.bounds.max = [0.5, 0.5, 0.0];
+    mesh(&mut document).meshes[0].primitives.push(second);
+    document.validate().unwrap();
+    assert!(matches!(
+        document
+            .validated()
+            .unwrap()
+            .validate_blob("geometry", GEOMETRY),
+        Err(AssetError::Invalid("position outside bounds"))
+    ));
+    let AssetData::Model(model) = &document.data else {
+        panic!()
+    };
+    let checked = model.validated().unwrap();
+    assert!(matches!(
+        checked.decode_primitive(&LocalId::new("primitive:surface").unwrap(), 48, |_| Some(
+            GEOMETRY
+        )),
+        Err(AssetError::Invalid("position outside bounds"))
+    ));
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
 fn model_nodes_can_be_hidden_by_zero_scale_without_relaxing_scene_author_transforms() {
     let mut document = model();
     mesh(&mut document).nodes[0].transform.scale = [0.; 3];
@@ -204,9 +257,21 @@ fn all_spans_on_shared_role_are_validated_without_loading_a_whole_mesh() {
     data[24..28].copy_from_slice(&f32::NAN.to_le_bytes());
     mesh(&mut doc).blocks[0].blob = BlobId::for_bytes(&data);
     assert!(doc.validate_blob("geometry", &data).is_err());
+    assert!(
+        doc.validated()
+            .unwrap()
+            .validate_blob("geometry", &data)
+            .is_err()
+    );
     data[24..28].copy_from_slice(&2f32.to_le_bytes());
     mesh(&mut doc).blocks[0].blob = BlobId::for_bytes(&data);
     assert!(doc.validate_blob("geometry", &data).is_err());
+    assert!(
+        doc.validated()
+            .unwrap()
+            .validate_blob("geometry", &data)
+            .is_err()
+    );
 }
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]

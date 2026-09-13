@@ -287,7 +287,15 @@ impl ModelAsset {
         require(used.len() == blocks.len(), "unreferenced model block")
     }
     pub(crate) fn validate_blob(&self, role: &str, bytes: &[u8]) -> AssetResult<()> {
-        for primitive in self.meshes.iter().flat_map(|m| &m.primitives) {
+        self.validate_blob_uses(self.meshes.iter().flat_map(|m| &m.primitives), role, bytes)
+    }
+    fn validate_blob_uses<'a>(
+        &self,
+        primitives: impl IntoIterator<Item = &'a MeshPrimitive>,
+        role: &str,
+        bytes: &[u8],
+    ) -> AssetResult<()> {
+        for primitive in primitives {
             for (stream, usage) in primitive.stream_uses() {
                 for chunk in stream.chunks.iter().filter(|c| c.role == role) {
                     for element in chunk.bytes(bytes)?.chunks_exact(stream.stride as usize) {
@@ -364,6 +372,40 @@ impl ModelAsset {
         Ok(())
     }
 }
+
+/// Built only after complete model validation. Every primitive using a role is retained once;
+/// validation within that primitive still visits every matching stream and chunk.
+pub(super) struct ModelBlobUses<'a> {
+    model: &'a ModelAsset,
+    primitives: BTreeMap<&'a str, Vec<&'a MeshPrimitive>>,
+}
+
+impl<'a> ModelBlobUses<'a> {
+    pub(super) fn new(model: &'a ModelAsset) -> Self {
+        let mut primitives: BTreeMap<&str, Vec<&MeshPrimitive>> = BTreeMap::new();
+        for primitive in model.meshes.iter().flat_map(|mesh| &mesh.primitives) {
+            let roles: BTreeSet<_> = primitive
+                .stream_uses()
+                .into_iter()
+                .flat_map(|(stream, _)| stream.chunks.iter().map(|chunk| chunk.role.as_str()))
+                .collect();
+            for role in roles {
+                primitives.entry(role).or_default().push(primitive);
+            }
+        }
+        Self { model, primitives }
+    }
+
+    pub(super) fn validate_blob(&self, role: &str, bytes: &[u8]) -> AssetResult<()> {
+        let primitives = self
+            .primitives
+            .get(role)
+            .ok_or(AssetError::Invalid("unknown blob role"))?;
+        self.model
+            .validate_blob_uses(primitives.iter().copied(), role, bytes)
+    }
+}
+
 enum Usage {
     Position,
     Normal,

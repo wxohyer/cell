@@ -85,6 +85,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn multi_block_sha256_is_identical_on_accelerated_and_portable_targets() {
+        assert_eq!(
+            BlobId::for_bytes(&vec![b'a'; 1_000_000]).hex(),
+            "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+        );
+    }
+
+    #[test]
     fn blob_ids_are_content_addressed_and_serde_stable() {
         let first = BlobId::for_bytes(b"Cell");
         let same = BlobId::for_bytes(b"Cell");

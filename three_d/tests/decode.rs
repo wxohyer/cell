@@ -219,6 +219,39 @@ fn primitive_budget_and_unknown_identity_reject_before_any_block_is_requested() 
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
+fn validated_batch_preserves_output_budget_identity_and_digest_checks() {
+    let (model, blocks) = model();
+    let checked = model.validated().unwrap();
+    let read = |block: &DataBlock| blocks.get(&block.role).map(Vec::as_slice);
+    assert_eq!(
+        model.decode_primitive(&id("primitive"), 228, read).unwrap(),
+        checked
+            .decode_primitive(&id("primitive"), 228, read)
+            .unwrap(),
+    );
+    assert!(matches!(
+        checked.decode_primitive(&id("primitive"), 227, |_| panic!("over budget")),
+        Err(AssetError::Budget)
+    ));
+    assert!(matches!(
+        checked.decode_primitive(&id("absent"), 228, |_| panic!("unknown identity")),
+        Err(AssetError::Invalid("primitive identity"))
+    ));
+    let mut changed = blocks.clone();
+    changed.get_mut("a").unwrap()[0] ^= 1;
+    assert!(matches!(
+        checked.decode_primitive(&id("primitive"), 228, |b| changed
+            .get(&b.role)
+            .map(Vec::as_slice)),
+        Err(AssetError::Invalid("blob length or digest"))
+    ));
+    let mut invalid = model.clone();
+    invalid.meshes[0].primitives[0].positions.stride = 16;
+    assert!(invalid.validated().is_err());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
 fn missing_truncated_oversized_and_digest_mismatched_blocks_cannot_decode() {
     let (model, blocks) = model();
     assert!(matches!(
@@ -310,6 +343,14 @@ fn valid_digests_do_not_bypass_index_finite_bounds_or_attribute_validation() {
         assert!(
             matches!(result, Err(AssetError::Invalid(actual)) if actual == reason),
             "case {case}: {result:?}"
+        );
+        let checked = model.validated().unwrap();
+        let result = checked.decode_primitive(&id("primitive"), 228, |block| {
+            blocks.get(&block.role).map(Vec::as_slice)
+        });
+        assert!(
+            matches!(result, Err(AssetError::Invalid(actual)) if actual == reason),
+            "validated case {case}: {result:?}"
         );
     }
 }

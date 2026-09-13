@@ -123,6 +123,7 @@ pub async fn import_self_contained_glb<G: IdGenerator>(
         ids,
         context,
         false,
+        ProjectEntryRef::Project { id: project },
     )
     .await
 }
@@ -141,6 +142,34 @@ pub async fn import_gltf_source<G: IdGenerator, R: SourceResolver>(
     ids: &mut G,
     context: OperationContext,
 ) -> Result<ImportedScenePrefab, GltfImportError> {
+    import_gltf_source_into(
+        port,
+        project,
+        revision,
+        bytes,
+        source_name,
+        resolver,
+        ids,
+        context,
+        ProjectEntryRef::Project { id: project },
+    )
+    .await
+}
+
+/// Import into a specific project directory using the same staged Project Command as the
+/// project-root import. The session checks that the destination still exists at publication.
+#[allow(clippy::too_many_arguments)]
+pub async fn import_gltf_source_into<G: IdGenerator, R: SourceResolver>(
+    port: &dyn ProjectSessionPort,
+    project: ProjectId,
+    revision: ProjectRevision,
+    bytes: &[u8],
+    source_name: &str,
+    resolver: &mut R,
+    ids: &mut G,
+    context: OperationContext,
+    destination: ProjectEntryRef,
+) -> Result<ImportedScenePrefab, GltfImportError> {
     import_gltf_inner(
         port,
         project,
@@ -152,6 +181,7 @@ pub async fn import_gltf_source<G: IdGenerator, R: SourceResolver>(
         ids,
         context,
         false,
+        destination,
     )
     .await
 }
@@ -181,6 +211,7 @@ pub async fn import_animated_gltf_source<G: IdGenerator, R: SourceResolver>(
         ids,
         context,
         true,
+        ProjectEntryRef::Project { id: project },
     )
     .await
 }
@@ -197,6 +228,7 @@ async fn import_gltf_inner<G: IdGenerator, R: SourceResolver>(
     ids: &mut G,
     context: OperationContext,
     animated: bool,
+    destination: ProjectEntryRef,
 ) -> Result<ImportedScenePrefab, GltfImportError> {
     check_context(&context, 0)?;
     check_project(port, project, revision)?;
@@ -221,13 +253,7 @@ async fn import_gltf_inner<G: IdGenerator, R: SourceResolver>(
     };
     // StaticGltfImport::prepare already cancels its run when conversion/preparation fails.
     let prepared = job
-        .prepare(
-            &prefixed,
-            bytes,
-            resolver,
-            ids,
-            ProjectEntryRef::Project { id: project },
-        )
+        .prepare(&prefixed, bytes, resolver, ids, destination)
         .await?;
     let prefab = match imported_prefab(&prepared) {
         Some(prefab) => prefab,

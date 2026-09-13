@@ -37,6 +37,18 @@ impl ProjectBrowser {
                 self.state.selected_entry = Some(target.clone());
                 self.state.selected_entries = vec![target.clone()];
                 match command {
+                    Some(ContextCommand::Import3d)
+                        if self.entry_can_mutate(&target, |item| {
+                            matches!(item.kind, ProjectExplorerItemKind::Folder)
+                        }) && self
+                            .sources
+                            .get(&target.source_id)
+                            .is_some_and(|source| source.source.capabilities.import) =>
+                    {
+                        vec![ProjectBrowserAction::Import3d {
+                            destination: target,
+                        }]
+                    }
                     Some(ContextCommand::Rename) if self.begin_rename(target.clone()) => vec![
                         ProjectBrowserAction::Explorer {
                             source_id: target.source_id,

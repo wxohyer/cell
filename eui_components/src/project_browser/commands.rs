@@ -256,20 +256,40 @@ impl ProjectBrowser {
     }
 
     pub(super) fn open_context_menu(&mut self, target: ProjectBrowserEntryRef, position: Vec2) {
-        let (rename_enabled, delete_enabled) = self
+        let (import_enabled, rename_enabled, delete_enabled) = self
             .sources
             .get(&target.source_id)
             .and_then(|source| {
                 source.items.get(&target.entry_key).map(|item| {
                     (
+                        source.source.capabilities.browse
+                            && source.source.capabilities.mutate
+                            && source.source.capabilities.import
+                            && matches!(item.kind, ProjectExplorerItemKind::Folder),
                         source.source.capabilities.mutate && item.capabilities.rename,
                         source.source.capabilities.mutate && item.capabilities.delete,
                     )
                 })
             })
-            .unwrap_or((false, false));
+            .unwrap_or((false, false, false));
+        // Only directories offer a 3D import action. Preserve the menu item identity so an
+        // action cannot be mistaken for another entry when the menu is rebuilt.
+        let mut import_item = ContextMenuItem::new("导入 3D 资源…");
+        import_item.id = self.context_import_3d;
+        let mut rename_item = ContextMenuItem::new("重命名");
+        rename_item.id = self.context_rename;
+        let mut delete_item = ContextMenuItem::new("删除");
+        delete_item.id = self.context_delete;
+        self.context_menu.clear_items();
+        if import_enabled {
+            self.context_menu.add_item(import_item);
+        }
+        self.context_menu.add_item(rename_item);
+        self.context_menu.add_item(delete_item);
         for item in self.context_menu.items_mut() {
-            if item.id == self.context_rename {
+            if item.id == self.context_import_3d {
+                item.enabled = import_enabled;
+            } else if item.id == self.context_rename {
                 item.enabled = rename_enabled;
                 item.label = "重命名".into();
             } else if item.id == self.context_delete {

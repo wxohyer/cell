@@ -968,6 +968,85 @@ fn rename_context_menu_and_two_stage_delete_emit_complete_actions() {
 }
 
 #[test]
+fn folder_context_import_captures_exact_target_and_rejects_other_entries() {
+    let mut browser = ProjectBrowser::new();
+    browser.set_model(model()).unwrap();
+    let folder = ProjectBrowserEntryRef {
+        source_id: DEFAULT_SOURCE_ID.into(),
+        entry_key: "materials".into(),
+    };
+    let context = UiAction::new(browser.source_tree_id(), UiActionKind::ContextRequested)
+        .with_value(UiActionValue::Selection {
+            index: 0,
+            key: Some(UiSelectionKey::Text(tree_ui_key(
+                DEFAULT_SOURCE_ID,
+                "materials",
+            ))),
+        });
+    browser.actions_from_ui(&context);
+    assert_eq!(browser.context_target, Some(folder.clone()));
+    assert!(
+        browser
+            .context_menu
+            .items()
+            .iter()
+            .any(|item| { item.id == browser.context_import_3d && item.enabled })
+    );
+    let import = UiAction::new(browser.context_menu.id(), UiActionKind::SelectionChanged)
+        .with_value(UiActionValue::Selection {
+            index: 0,
+            key: Some(UiSelectionKey::StableId(browser.context_import_3d)),
+        });
+    assert_eq!(
+        browser.actions_from_ui(&import),
+        vec![ProjectBrowserAction::Import3d {
+            destination: folder.clone()
+        }]
+    );
+
+    let model_entry = ProjectBrowserEntryRef {
+        source_id: DEFAULT_SOURCE_ID.into(),
+        entry_key: "robot".into(),
+    };
+    browser.open_context_menu(model_entry, Vec2::new(80.0, 80.0));
+    assert!(
+        !browser
+            .context_menu
+            .items()
+            .iter()
+            .any(|item| item.id == browser.context_import_3d)
+    );
+    assert!(browser.actions_from_ui(&import).is_empty());
+
+    browser.open_context_menu(folder, Vec2::new(80.0, 80.0));
+    let mut stale = model();
+    stale
+        .items
+        .retain(|item| item.key != "materials" && item.key != "stone");
+    stale.generation += 1;
+    browser.set_model(stale).unwrap();
+    assert!(browser.actions_from_ui(&import).is_empty());
+
+    let mut read_only = model();
+    read_only.state = ProjectExplorerState::ReadOnly;
+    browser.set_model(read_only).unwrap();
+    browser.open_context_menu(
+        ProjectBrowserEntryRef {
+            source_id: DEFAULT_SOURCE_ID.into(),
+            entry_key: "materials".into(),
+        },
+        Vec2::new(80.0, 80.0),
+    );
+    assert!(
+        !browser
+            .context_menu
+            .items()
+            .iter()
+            .any(|item| item.id == browser.context_import_3d)
+    );
+}
+
+#[test]
 fn maximize_action_preserves_widget_and_browser_state() {
     let mut browser = ProjectBrowser::new();
     browser.set_model(model()).unwrap();

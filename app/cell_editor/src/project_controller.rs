@@ -1001,15 +1001,45 @@ impl ProjectController {
         bytes: Vec<u8>,
         source_name: String,
     ) -> ProjectControllerOutcome {
-        self.scene_import_source(crate::gltf_source::GltfSource::self_contained(
-            bytes,
-            source_name,
-        ))
+        self.scene_import_source_into(
+            crate::gltf_source::GltfSource::self_contained(bytes, source_name),
+            None,
+        )
     }
 
-    pub(crate) fn scene_import_source(
+    pub(crate) fn scene_import_target(
+        &self,
+        target: &ProjectBrowserEntryRef,
+    ) -> Result<(ProjectId, ProjectEntryRef), ProjectControllerOutcome> {
+        if self.has_pending_operation() {
+            return Err(scene_controller_error(
+                ProjectSessionErrorCode::Busy,
+                "项目操作正在进行，请稍后导入",
+            ));
+        }
+        if !self.can_modify_project() {
+            return Err(scene_controller_error(
+                ProjectSessionErrorCode::ReadOnly,
+                "项目不可写",
+            ));
+        }
+        let project = self.current_project_id().ok_or_else(|| {
+            scene_controller_error(ProjectSessionErrorCode::NotFound, "请先打开项目")
+        })?;
+        let destination = self.resolve_destination(Some(target))?;
+        if !matches!(destination, ProjectEntryRef::Folder { .. }) {
+            return Err(scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "请选择项目文件夹",
+            ));
+        }
+        Ok((project, destination))
+    }
+
+    pub(crate) fn scene_import_source_into(
         &mut self,
         source: crate::gltf_source::GltfSource,
+        destination: Option<ProjectEntryRef>,
     ) -> ProjectControllerOutcome {
         let crate::gltf_source::GltfSource {
             bytes,
@@ -1044,12 +1074,32 @@ impl ProjectController {
             Err(error) => return scene_port_outcome(error),
         };
         let revision = cell_project::ProjectRevision::new(current.generation);
+        let destination = if let Some(destination) = destination {
+            let target = browser_entry(PROJECT_BROWSER_SOURCE_ID, entry_key(&destination));
+            match self.resolve_destination(Some(&target)) {
+                Ok(current)
+                    if current == destination
+                        && matches!(current, ProjectEntryRef::Folder { .. }) =>
+                {
+                    current
+                }
+                Ok(_) => {
+                    return scene_controller_error(
+                        ProjectSessionErrorCode::InvalidTarget,
+                        "目标目录已改变，未导入模型",
+                    );
+                }
+                Err(error) => return error,
+            }
+        } else {
+            ProjectEntryRef::Project { id: project }
+        };
         self.invalidate_scene_snapshot();
         let context = OperationContext::default();
         self.scene_import_cancel = Some(context.cancellation.clone());
         let dispatched = self.dispatch_task(
             move || async move {
-                let result = scene_editor::import_gltf_source(
+                let result = scene_editor::import_gltf_source_into(
                     session.as_ref(),
                     project,
                     revision,
@@ -1058,6 +1108,7 @@ impl ProjectController {
                     &mut dependencies,
                     &mut cell_id::SystemIdGenerator,
                     context,
+                    destination,
                 )
                 .await;
                 ProjectTaskEvent::SceneImportCompleted { project, result }
@@ -5076,6 +5127,103 @@ mod tests {
                 .is_some()
         );
         assert_eq!(scene_revision(&controller), revision);
+    }
+
+    #[test]
+    fn folder_3d_import_publishes_assets_in_captured_folder_and_rejects_stale_target() {
+        let (temporary, mut controller, _, _) = scene_fixture("Folder3dImport");
+        let folder_key = item_key(&controller, |item| {
+            item.kind == ProjectExplorerItemKind::Folder && item.label == "UI"
+        });
+        let folder = browser_entry(PROJECT_BROWSER_SOURCE_ID, folder_key);
+        let (project, destination) = controller.scene_import_target(&folder).unwrap();
+        assert_eq!(controller.current_project_id(), Some(project));
+        assert!(matches!(destination, ProjectEntryRef::Folder { .. }));
+
+        let initial = controller.scene_import_source_into(
+            crate::gltf_source::GltfSource::self_contained(scene_test_glb(), "triangle.glb".into()),
+            Some(destination.clone()),
+        );
+        let outcomes = drain_scene_tasks(&mut controller, initial);
+        assert!(
+            outcomes.iter().all(|result| result.error_code.is_none()),
+            "{outcomes:?}"
+        );
+        let prefab = controller.scene_selected_prefab().unwrap();
+        let snapshot = controller
+            .session
+            .as_ref()
+            .unwrap()
+            .current_explorer_snapshot()
+            .unwrap();
+        let imported_parent = snapshot
+            .entries
+            .iter()
+            .find(|entry| entry.key == ProjectEntryRef::Asset { id: prefab })
+            .unwrap()
+            .parent
+            .clone()
+            .unwrap();
+        assert!(matches!(imported_parent, ProjectEntryRef::Folder { .. }));
+        assert_eq!(
+            snapshot
+                .entries
+                .iter()
+                .find(|entry| entry.key == imported_parent)
+                .unwrap()
+                .parent,
+            Some(destination.clone())
+        );
+        assert!(snapshot.entries.iter().any(|entry| {
+            matches!(
+                entry.kind,
+                ProjectEntryKind::Asset {
+                    asset_kind: AssetKind::Model
+                }
+            ) && entry.parent == Some(imported_parent.clone())
+        }));
+
+        let initial = controller.save_project();
+        assert!(complete_task(&mut controller, initial).error_code.is_none());
+        assert!(controller.close_project().error_code.is_none());
+        let initial = controller.open_project(ProjectSelection::NativePath(
+            temporary
+                .path()
+                .join("Folder3dImport.cell")
+                .to_string_lossy()
+                .into_owned(),
+        ));
+        assert!(complete_task(&mut controller, initial).error_code.is_none());
+        let reopened = controller
+            .session
+            .as_ref()
+            .unwrap()
+            .current_explorer_snapshot()
+            .unwrap();
+        assert_eq!(
+            reopened
+                .entries
+                .iter()
+                .find(|entry| entry.key == ProjectEntryRef::Asset { id: prefab })
+                .unwrap()
+                .parent,
+            Some(imported_parent)
+        );
+
+        let revision = scene_revision(&controller);
+        let invalid = controller.scene_import_source_into(
+            crate::gltf_source::GltfSource::self_contained(scene_test_glb(), "triangle.glb".into()),
+            Some(ProjectEntryRef::Folder {
+                path: db::AssetPath::new("Missing").unwrap(),
+            }),
+        );
+        assert!(invalid.error_code.is_some());
+        assert_eq!(scene_revision(&controller), revision);
+        assert!(
+            controller
+                .scene_import_target(&browser_entry("library", folder.entry_key))
+                .is_err()
+        );
     }
 
     fn open_ui_for_test(controller: &mut ProjectController, asset: AssetId) {

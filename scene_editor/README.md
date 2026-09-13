@@ -23,6 +23,7 @@
 绑定 Project/Scene/Revision 的实体、完整局部 TRS、Prefab 实例化、稳定材质覆盖和保存操作；完整变换修改形成一次历史。
 `import_self_contained_glb` 为无外部依赖 GLB 提供有预算、独立来源身份、暂存清理和原子发布流程。
 `import_gltf_source` 通过 Host 的有界 `SourceResolver` 接入 glTF/GLB 来源包，复用同一原子发布与取消路径。
+`import_gltf_source_into` 接受经项目会话验证的目标 `ProjectEntryRef`，在指定文件夹下建立独立的 `import-<id>` 来源目录，并把 Model、Material、Texture、Prefab 和来源记录放入其中；原入口继续使用项目根目录。
 这两者由正式 Cell Editor 与独立 Scene Workbench 组合，文件对话框和视口仍属于应用。
 材质资源编辑 Action 尚未提供。
 基础作者编辑支持有预算的不可变子树片段、同项目跨 Scene 粘贴、完整子树副本和原子批量删除；

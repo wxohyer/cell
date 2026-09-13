@@ -40,5 +40,6 @@ pub use fragment::{
 mod glb_import;
 pub use glb_import::{
     GltfImportError, ImportedScenePrefab, MAX_GLTF_INPUT_BYTES, MAX_SELF_CONTAINED_GLB_BYTES,
-    import_animated_gltf_source, import_gltf_source, import_self_contained_glb,
+    import_animated_gltf_source, import_gltf_source, import_gltf_source_into,
+    import_self_contained_glb,
 };

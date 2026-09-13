@@ -455,6 +455,18 @@ impl CellEditor {
                     self.request_project_browser_rename_focus();
                 }
             }
+            ProjectBrowserAction::Import3d { destination } => {
+                match self.project_controller.scene_import_target(&destination) {
+                    Ok((project, target)) => {
+                        if self.scene_gltf_picker.pick_into(project, Some(target)) {
+                            self.apply_project_outcome(crate::scene_ui::status(
+                                "选择 glTF / GLB 模型导入到该文件夹",
+                            ));
+                        }
+                    }
+                    Err(error) => self.apply_project_outcome(error),
+                }
+            }
             ProjectBrowserAction::MaximizeRequested { maximized } => {
                 if maximized
                     && self
@@ -2367,7 +2379,8 @@ impl EuiApplication for CellEditor {
                 Ok(Some(file))
                     if self.project_controller.current_project_id() == Some(file.project) =>
                 {
-                    self.project_controller.scene_import_source(file.source)
+                    self.project_controller
+                        .scene_import_source_into(file.source, file.destination)
                 }
                 Ok(Some(_)) => crate::scene_ui::status("项目已改变，未导入此前选择的文件"),
                 Ok(None) => crate::scene_ui::status("已取消导入"),

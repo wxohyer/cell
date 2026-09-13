@@ -9,6 +9,7 @@ fn material_snapshot(color: [f64; 4], seed: u128) -> Arc<AssetResourceSnapshot> 
         revision: ids.generate(),
     };
     Arc::new(AssetResourceSnapshot {
+        effects: Default::default(),
         project: ids.generate(),
         project_revision: cell_project::ProjectRevision::INITIAL,
         root,

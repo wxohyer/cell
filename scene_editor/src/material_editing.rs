@@ -131,7 +131,7 @@ pub(crate) fn apply(
     target: &SceneMaterialTarget,
     value: SceneMaterialValue,
 ) -> Result<bool, ProjectCommandError> {
-    if scene.schema_version != 2 {
+    if scene.schema_version < 2 {
         return Err(ProjectCommandError::new(
             ProjectErrorCode::Unsupported,
             "enable Scene material bindings through explicit project migration first",

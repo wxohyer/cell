@@ -314,6 +314,32 @@ impl StaticSceneRenderer {
         )
     }
 
+    /// Editor interaction feedback and a prepared linear effect overlay in the same scene frame.
+    /// The effect pass shares opaque/masked depth and precedes display mapping; the existing
+    /// editor outline/gizmo stages retain their normal order. Preparation must finish first.
+    pub fn encode_with_editor_and_linear_overlay(
+        &self,
+        view: &mut StaticSceneView,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &crate::ui::external_image::ExternalImageTarget,
+        camera: StaticCamera,
+        clear: [f64; 4],
+        environment: &StaticEnvironment,
+        editor: &StaticEditorOverlay<'_>,
+        overlay: impl FnOnce(&mut wgpu::RenderPass<'_>),
+    ) -> Result<(), StaticRenderError> {
+        self.encode_internal(
+            view,
+            encoder,
+            target,
+            camera,
+            clear,
+            Some(environment),
+            Some(editor),
+            Some(overlay),
+        )
+    }
+
     /// One-frame author-independent transform overrides and always-visible screen gizmos.
     /// Overrides affect model matrices, mirror winding and transparent sorting together.
     /// No resource snapshot/cache is changed; the next encode without overrides restores it.

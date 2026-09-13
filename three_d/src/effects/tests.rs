@@ -1,0 +1,263 @@
+use super::*;
+use crate::{
+    asset::{AssetData, AssetDocument, AssetError},
+    runtime::TimeSample,
+};
+fn asset() -> EffectAsset {
+    match AssetDocument::decode(include_bytes!("fixtures/engine.celleffect"))
+        .unwrap()
+        .data
+    {
+        AssetData::Effect(a) => a,
+        _ => panic!(),
+    }
+}
+fn sample(program: &EffectProgram, t: f64) -> EffectFrame {
+    program
+        .evaluate(
+            TimeSample::from_ticks(t, 0).unwrap(),
+            &EffectInstance::default(),
+        )
+        .unwrap()
+}
+#[test]
+fn candidate_roundtrip_and_committed_alias_gate() {
+    let a = asset();
+    a.validate().unwrap();
+    assert!(a.validate_committed().is_err());
+    let d = AssetDocument::new(AssetData::Effect(a));
+    assert_eq!(d, AssetDocument::decode(&d.encode().unwrap()).unwrap());
+    assert_eq!(d.kind(), db::AssetKind::Custom("cell.effect".into()));
+    assert!(d.blobs().is_empty());
+}
+#[test]
+fn random_access_is_independent_of_frame_history() {
+    let p = asset().compile().unwrap();
+    let direct = sample(&p, 500.25);
+    for i in 0..1000 {
+        let _ = sample(&p, i as f64);
+    }
+    assert_eq!(direct, sample(&p, 500.25));
+    assert_eq!(sample(&p, 0.), sample(&p, 0.));
+}
+#[test]
+fn periodic_boundary_has_canonical_smoke_tail() {
+    let p = asset().compile().unwrap();
+    let a = sample(&p, 0.);
+    assert!(
+        a.particles
+            .iter()
+            .any(|p| p.id.emitter.as_str() == "exhaust" && p.id.cycle == -1)
+    );
+    let mut b = sample(&p, 960.);
+    for p in &mut b.particles {
+        p.id.cycle -= 1;
+    }
+    assert_eq!(a, b);
+}
+#[test]
+fn fractional_rate_birth_and_death_are_half_open() {
+    let mut a = asset();
+    a.emitters.truncate(1);
+    a.surfaces.clear();
+    let e = &mut a.emitters[0];
+    e.window = [0, 240];
+    e.rate_per_second = 160;
+    e.lifetime_ticks = [12, 12];
+    let p = a.compile().unwrap();
+    let at = sample(&p, 0.75);
+    assert_eq!(at.particles.len(), 2);
+    assert_eq!(sample(&p, 0.74999).particles.len(), 1);
+    assert!(!sample(&p, 12.).particles.iter().any(|p| p.id.index == 0));
+}
+#[test]
+fn once_rejects_truncated_lifetime_and_does_not_wrap_negative() {
+    let mut a = asset();
+    a.play_mode = PlayMode::Once;
+    assert!(a.validate().is_err());
+    a.emitters.truncate(1);
+    a.surfaces.clear();
+    let p = a.compile().unwrap();
+    assert!(sample(&p, -1.).particles.is_empty());
+    assert!(sample(&p, 960.).particles.is_empty());
+    assert!(!sample(&p, 10.).particles.is_empty());
+}
+#[test]
+fn invalid_ranges_refs_paths_and_budget_rejected() {
+    let base = asset();
+    let mut a = base.clone();
+    a.emitters[0].anchor = LocalId::new("missing").unwrap();
+    assert!(a.validate().is_err());
+    a = base.clone();
+    a.paths[0].segments[0] = [[0.; 3]; 4];
+    assert!(a.validate().is_err());
+    a = base.clone();
+    a.emitters[0].rate_per_second = 4096;
+    a.emitters[0].lifetime_ticks = [960, 960];
+    assert!(matches!(a.validate(), Err(AssetError::Budget)));
+    a = base;
+    a.anchors[0].preview_transform.rotation = [0.; 4];
+    assert!(a.validate().is_err());
+}
+#[test]
+fn parser_rejects_unknown_duplicate_and_nested_fields() {
+    let s = String::from_utf8(include_bytes!("fixtures/engine.celleffect").to_vec()).unwrap();
+    assert!(
+        AssetDocument::decode(
+            s.replace("\"seed\": 42", "\"seed\": 42, \"seed\": 3")
+                .as_bytes()
+        )
+        .is_err()
+    );
+    assert!(
+        AssetDocument::decode(
+            s.replace(
+                "\"alias\": \"fx.smoke\"",
+                "\"alias\": \"fx.smoke\", \"alias\": \"bad\""
+            )
+            .as_bytes()
+        )
+        .is_err()
+    );
+    assert!(
+        AssetDocument::decode(
+            s.replace("\"seed\": 42", "\"seed\": 42, \"shader\": \"code\"")
+                .as_bytes()
+        )
+        .is_err()
+    );
+    let nested = format!("{}0{}", "[".repeat(34), "]".repeat(34));
+    assert!(validate_json(nested.as_bytes()).is_err());
+}
+#[test]
+fn emitter_transform_and_anchor_are_both_applied() {
+    let mut a = asset();
+    a.emitters.truncate(1);
+    a.surfaces.clear();
+    a.emitters[0].motion = Motion::Ballistic {
+        speed: [0., 0.],
+        cone_degrees: 0.,
+        acceleration: [0.; 3],
+    };
+    a.emitters[0].transform.translation = [1., 2., 3.];
+    a.anchors[0].preview_transform.translation = [4., 5., 6.];
+    let f = sample(&a.compile().unwrap(), 0.);
+    assert_eq!(f.particles[0].position, [5., 7., 9.]);
+}
+#[test]
+fn flipbook_uses_age_not_global_time_and_validates_padding() {
+    let mut a = asset();
+    a.emitters.truncate(1);
+    a.surfaces.clear();
+    a.emitters[0].output.flipbook = Some(Flipbook {
+        columns: 4,
+        rows: 4,
+        first_frame: 2,
+        frame_count: 8,
+        padding_pixels: 2,
+        order: FlipbookOrder::RowMajorTopLeft,
+        sampling: FlipbookSampling::Fps {
+            fps: 60,
+            wrap: UvAddress::Repeat,
+        },
+    });
+    let f = sample(&a.compile().unwrap(), 10.);
+    assert_eq!(f.particles[0].output.frame.unwrap().index, 7);
+    let atlas = a.emitters[0].output.flipbook.unwrap();
+    assert!(atlas.validate_dimensions(16, 16).is_err());
+    atlas.validate_dimensions(128, 128).unwrap();
+}
+#[test]
+fn surface_phase_scale_and_uv_time_are_evaluated() {
+    let a = asset();
+    let f = sample(&a.compile().unwrap(), 480.);
+    let s = &f.surfaces[0];
+    assert!((s.transform[1][1] - 0.2).abs() < 1e-12);
+    assert_eq!(s.output.time_seconds, 2.);
+}
+#[test]
+fn random_test_vector_stable() {
+    let id = LocalId::new("intake").unwrap();
+    assert_eq!(random_word(42, &id, 0, 0, 0), 2093972736);
+}
+#[test]
+fn schema_is_versioned_and_strict() {
+    let v: serde_json::Value = serde_json::from_str(EFFECT_SCHEMA).unwrap();
+    assert_eq!(v["additionalProperties"], false);
+    assert_eq!(
+        v["$defs"]["effect"]["properties"]["tick_rate"]["const"],
+        120
+    );
+}
+
+#[test]
+fn stable_resource_bind_reference_discovery_and_copy() {
+    use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+    let mut ids = SequenceIdGenerator::new(770_000);
+    let mut doc = AssetDocument::new(AssetData::Effect(asset()));
+    let sources: Vec<_> = (0..3)
+        .map(|_| crate::asset::AssetRef {
+            asset: ids.generate(),
+            revision: None,
+        })
+        .collect();
+    for (slot, reference) in ["smoke", "spark", "flow"].iter().zip(&sources) {
+        doc.bind(slot, *reference).unwrap();
+    }
+    let AssetData::Effect(effect) = &doc.data else {
+        panic!()
+    };
+    effect.validate_committed().unwrap();
+    assert_eq!(doc.references().len(), 3);
+    let replacement = ids.generate();
+    doc.remap_assets(&[(sources[0].asset, replacement)].into())
+        .unwrap();
+    assert_eq!(doc.references()[0].0.asset, replacement);
+    assert_eq!(doc, AssetDocument::decode(&doc.encode().unwrap()).unwrap());
+    let pinned = crate::asset::AssetRef {
+        asset: replacement,
+        revision: Some(ids.generate()),
+    };
+    doc.bind("flow", pinned).unwrap();
+    let old = doc.clone();
+    assert!(
+        doc.remap_assets(&[(replacement, ids.generate())].into())
+            .is_err()
+    );
+    assert_eq!(doc, old);
+}
+#[test]
+fn maximal_single_burst_is_accepted_and_bounded() {
+    let mut a = asset();
+    a.emitters.truncate(1);
+    a.surfaces.clear();
+    let e = &mut a.emitters[0];
+    e.rate_per_second = 0;
+    e.bursts = vec![Burst {
+        tick: 0,
+        count: 4096,
+    }];
+    let p = a.compile().unwrap();
+    assert_eq!(sample(&p, 0.).particles.len(), 4096);
+}
+
+#[test]
+fn maximal_continuous_rate_is_bounded_at_death_boundary() {
+    let mut a = asset();
+    a.emitters.truncate(1);
+    a.surfaces.clear();
+    let e = &mut a.emitters[0];
+    e.rate_per_second = 4096;
+    e.window = [0, 960];
+    e.lifetime_ticks = [120, 120];
+    let p = a.compile().unwrap();
+    assert_eq!(sample(&p, 120.).particles.len(), 4096);
+    assert_eq!(sample(&p, 120.75).particles.len(), 4096);
+}
+
+#[test]
+fn cusp_between_path_lut_samples_is_rejected() {
+    let mut a = asset();
+    a.paths[0].segments[0] = [[0., 0., 0.], [1., 0., 0.], [-1., 0., 0.], [0., 0., 0.]];
+    assert!(a.compile().is_err());
+}

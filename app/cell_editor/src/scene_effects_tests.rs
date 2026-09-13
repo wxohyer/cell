@@ -1,0 +1,563 @@
+//! CPU frame assembly regressions. Small validated snapshots avoid source IO and large imports.
+use super::*;
+use cell_3d::animation::{
+    AnimationAsset, AnimationChannel, AnimationClip, Interpolation, NodeAnimationTrack,
+};
+use cell_id::{IdGeneratorExt, SystemIdGenerator};
+use serde_json::json;
+use std::sync::Arc;
+
+struct Fixture {
+    snapshot: SceneResourceSnapshot,
+    entity: SceneEntityId,
+    clip: Option<ResourceVersion>,
+    animator: Option<SceneComponentId>,
+}
+fn id(s: &str) -> LocalId {
+    LocalId::new(s).unwrap()
+}
+fn version() -> ResourceVersion {
+    ResourceVersion {
+        asset: SystemIdGenerator.generate(),
+        revision: SystemIdGenerator.generate(),
+    }
+}
+fn tiny_model() -> (ModelAsset, Vec<u8>) {
+    let mut bytes: Vec<_> = [0_f32, 0., 0., 1., 0., 0., 0., 1., 0.]
+        .into_iter()
+        .flat_map(f32::to_le_bytes)
+        .collect();
+    bytes.extend([0_u32, 1, 2].into_iter().flat_map(u32::to_le_bytes));
+    let positions = TypedStream {
+        format: ElementFormat::F32x3,
+        count: 3,
+        stride: 12,
+        chunks: vec![BlobSpan {
+            role: "geometry".into(),
+            offset: 0,
+            len: 36,
+        }],
+    };
+    let indices = TypedStream {
+        format: ElementFormat::U32,
+        count: 3,
+        stride: 4,
+        chunks: vec![BlobSpan {
+            role: "geometry".into(),
+            offset: 36,
+            len: 12,
+        }],
+    };
+    let model = ModelAsset {
+        coordinates: CoordinateSystem::RightHandedYUpMeters,
+        blocks: vec![DataBlock {
+            role: "geometry".into(),
+            blob: db::BlobId::for_bytes(&bytes),
+            len: bytes.len() as u64,
+        }],
+        nodes: vec![
+            ModelNode {
+                id: id("basis"),
+                name: "Import root scale".into(),
+                parent: None,
+                transform: Transform {
+                    scale: [0.03; 3],
+                    ..Default::default()
+                },
+                mesh: None,
+            },
+            ModelNode {
+                id: id("plug"),
+                name: "Animated attachment".into(),
+                parent: Some(id("basis")),
+                transform: Transform {
+                    translation: [2., 0., 0.],
+                    ..Default::default()
+                },
+                mesh: Some(id("mesh")),
+            },
+        ],
+        meshes: vec![ModelMesh {
+            id: id("mesh"),
+            primitives: vec![MeshPrimitive {
+                id: id("triangle"),
+                positions,
+                indices,
+                normals: None,
+                tangents: None,
+                texcoords: vec![],
+                colors: None,
+                joints: None,
+                weights: None,
+                material_slot: None,
+                bounds: Bounds {
+                    min: [0.; 3],
+                    max: [1., 1., 0.],
+                },
+            }],
+        }],
+        material_slots: vec![],
+        lighting: None,
+        skinning: None,
+    };
+    model.validate().unwrap();
+    AssetDocument::new(AssetData::Model(model.clone()))
+        .validate_blob("geometry", &bytes)
+        .unwrap();
+    (model, bytes)
+}
+fn fixture(with_model: bool, model_anchor: bool) -> Fixture {
+    let mut ids = SystemIdGenerator;
+    let scene_asset = ids.generate();
+    let effect_version = version();
+    let texture_version = version();
+    let mut scene = SceneDocument::new("Small FX frame fixture");
+    scene.schema_version = 4;
+    let entity = scene.create_entity(&mut ids, None, "Engine").unwrap();
+    scene
+        .set_transform(
+            entity,
+            SceneTransform {
+                translation: [10., 0., 0.],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let transform = scene.entities[&entity].components[0];
+    let pixel: Arc<[u8]> = Arc::from([255_u8; 4]);
+    let block = DataBlock {
+        role: "pixels".into(),
+        blob: db::BlobId::for_bytes(&pixel),
+        len: 4,
+    };
+    let texture = TextureAsset {
+        format: PixelFormat::Rgba8Unorm,
+        origin: PixelOrigin::TopLeft,
+        blocks: vec![block.clone()],
+        mips: vec![TextureMip {
+            width: 1,
+            height: 1,
+            chunks: vec![BlobSpan {
+                role: "pixels".into(),
+                offset: 0,
+                len: 4,
+            }],
+        }],
+    };
+    texture.validate().unwrap();
+    let effect:EffectAsset = serde_json::from_value(json!({
+        "name":"Pinned particle","profile":"teaching_v1","tick_rate":120,"duration_ticks":960,
+        "play_mode":"periodic","seed":3,
+        "resources":[{"id":"white","kind":"texture","source":{"asset":texture_version.asset,"revision":texture_version.revision}}],
+        "anchors":[{"id":"origin","preview_transform":{"translation":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]}}],
+        "paths":[],"surfaces":[],"emitters":[{
+            "id":"stationary","anchor":"origin","space":"anchor_local",
+            "transform":{"translation":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]},
+            "window":[0,1],"rate_per_second":0,"bursts":[{"tick":0,"count":1}],"lifetime_ticks":[960,960],
+            "motion":{"kind":"ballistic","speed":[0,0],"cone_degrees":0,"acceleration":[0,0,0]},
+            "output":{"texture":"white","blend":"alpha","intensity":1},
+            "size_over_life":[{"u":0,"value":0.04},{"u":1,"value":0.04}],
+            "color_over_life":[{"u":0,"value":[1,1,1,1]},{"u":1,"value":[1,1,1,1]}]
+        }]
+    })).unwrap();
+    effect.compile().unwrap();
+    let mut resources = SceneProjectionResources::default();
+    let mut blocks = BTreeMap::from([(block.blob, pixel)]);
+    let mut current_versions = BTreeMap::from([
+        (texture_version.asset, texture_version),
+        (effect_version.asset, effect_version),
+    ]);
+    let mut animations = BTreeMap::new();
+    let (clip, animator, anchor_component, node) = if with_model {
+        let model_version = version();
+        let clip_version = version();
+        let (model, geometry) = tiny_model();
+        blocks.insert(model.blocks[0].blob, Arc::from(geometry));
+        resources.models.insert(
+            model_version.asset,
+            Arc::new(Versioned {
+                version: model_version,
+                document: model,
+            }),
+        );
+        current_versions.insert(model_version.asset, model_version);
+        current_versions.insert(clip_version.asset, clip_version);
+        let renderer = scene
+            .add_component(
+                &mut ids,
+                entity,
+                SceneComponentKind::MeshRenderer {
+                    model: model_version.asset,
+                    materials: vec![],
+                    material_bindings: vec![],
+                    cast_shadows: false,
+                    receive_shadows: false,
+                },
+            )
+            .unwrap();
+        let animator = scene
+            .add_component(
+                &mut ids,
+                entity,
+                SceneComponentKind::Animator {
+                    controller: None,
+                    clips: vec![clip_version.asset],
+                    autoplay: true,
+                    speed: 1.,
+                },
+            )
+            .unwrap();
+        let clip = AnimationClip {
+            name: "Cycle_720".into(),
+            duration: 8.,
+            tracks: vec![NodeAnimationTrack {
+                node: id("plug"),
+                translation: Some(AnimationChannel {
+                    interpolation: Interpolation::Linear,
+                    components: 3,
+                    times: vec![0., 8.],
+                    values: vec![2., 0., 0., 10., 0., 0.],
+                    in_tangents: None,
+                    out_tangents: None,
+                }),
+                rotation: None,
+                scale: None,
+            }],
+        };
+        clip.validate().unwrap();
+        animations.insert(clip_version, Arc::new(AnimationAsset { clip }));
+        (
+            Some(clip_version),
+            Some(animator),
+            if model_anchor { renderer } else { transform },
+            model_anchor.then(|| EffectModelNode {
+                model: AssetRef {
+                    asset: model_version.asset,
+                    revision: Some(model_version.revision),
+                },
+                node: id("plug"),
+            }),
+        )
+    } else {
+        (None, None, transform, None)
+    };
+    let target = |component, model_node| EffectTarget::Scene {
+        scene: scene_asset,
+        entity,
+        component,
+        instance_path: vec![],
+        model_node,
+    };
+    let clock_target = animator.map(|a| target(a, None));
+    let binding = EffectComponent {
+        effect: AssetRef {
+            asset: effect_version.asset,
+            revision: Some(effect_version.revision),
+        },
+        enabled: true,
+        seed_override: None,
+        tint: [1.; 4],
+        intensity: 1.,
+        anchors: BTreeMap::from([(
+            id("origin"),
+            EffectAnchorBinding {
+                target: target(anchor_component, node),
+                offset: SceneTransform::default(),
+            },
+        )]),
+        clock: clock_target
+            .clone()
+            .map_or(EffectClockBinding::Scene { group: id("fx") }, |target| {
+                EffectClockBinding::Animator { target }
+            }),
+        clip_phase_maps: clip
+            .zip(clock_target)
+            .map(|(clip, target)| {
+                vec![EffectClipPhaseMap {
+                    clip: AssetRef {
+                        asset: clip.asset,
+                        revision: Some(clip.revision),
+                    },
+                    target,
+                    phase_start_tick: 0,
+                    phase_end_tick: 960,
+                }]
+            })
+            .unwrap_or_default(),
+        phase_offset_ticks: 0,
+    };
+    scene
+        .add_component(&mut ids, entity, SceneComponentKind::Effect(binding))
+        .unwrap();
+    scene.validate().unwrap();
+    let projection =
+        project_static_scene(&scene, &resources, Default::default(), &|| false).unwrap();
+    let snapshot = SceneResourceSnapshot {
+        project: ids.generate(),
+        project_revision: cell_project::ProjectRevision::new(7),
+        scene_asset,
+        author_revision: 3,
+        author_dirty: false,
+        scene,
+        resources,
+        effects: BTreeMap::from([(effect_version, Arc::new(effect))]),
+        effect_models: Default::default(),
+        materials: Default::default(),
+        textures: BTreeMap::from([(texture_version, Arc::new(texture))]),
+        animations,
+        blocks,
+        current_versions,
+        projection,
+        stats: Default::default(),
+    };
+    assert_eq!(snapshot.effect_instances().unwrap().len(), 1);
+    Fixture {
+        snapshot,
+        entity,
+        clip,
+        animator,
+    }
+}
+
+#[test]
+fn model_node_anchor_applies_import_scale_exactly_once() {
+    let f = fixture(true, true);
+    let mut effects = SceneEffects::default();
+    let projection = effects
+        .sample(
+            &f.snapshot,
+            f.clip,
+            TimeSample::from_ticks(120., 0).unwrap(),
+            true,
+            true,
+            None,
+        )
+        .unwrap();
+    let particle = &effects.inputs()[0].frame.particles[0];
+    // Scene x=10; imported root scale=.03; animated child x=3 at one second.
+    assert!(
+        (particle.position[0] - 10.09).abs() < 1e-9,
+        "{:?}",
+        particle.position
+    );
+    assert!(
+        (projection.draws[0].world.transform_point([0.; 3])[0] - particle.position[0]).abs() < 1e-9
+    );
+    assert!((particle.size - 0.0012).abs() < 1e-9);
+}
+
+#[test]
+fn repeated_frame_assembly_and_render_inputs_do_not_advance_time() {
+    let f = fixture(true, true);
+    let before = f.snapshot.scene.clone();
+    let sample = TimeSample::from_ticks(123.5, 11).unwrap();
+    let mut effects = SceneEffects::default();
+    let first = effects
+        .sample(&f.snapshot, f.clip, sample, true, true, None)
+        .unwrap();
+    let first_frame = effects.inputs()[0].frame.clone();
+    for _ in 0..8 {
+        assert_eq!(effects.inputs()[0].frame, &first_frame);
+        assert_eq!(
+            effects
+                .sample(&f.snapshot, f.clip, sample, true, false, None)
+                .unwrap(),
+            first
+        );
+        assert_eq!(effects.inputs()[0].frame, &first_frame);
+    }
+    assert_eq!(sample.ticks(), 123.5);
+    assert_eq!(f.snapshot.scene, before);
+    assert!(!f.snapshot.author_dirty);
+}
+
+#[test]
+fn inactive_animator_without_renderer_cannot_break_active_scene() {
+    let mut f = fixture(true, false);
+    let entity = f
+        .snapshot
+        .scene
+        .create_entity(&mut SystemIdGenerator, None, "Inactive invalid subtree")
+        .unwrap();
+    f.snapshot
+        .scene
+        .add_component(
+            &mut SystemIdGenerator,
+            entity,
+            SceneComponentKind::Animator {
+                controller: None,
+                clips: vec![f.clip.unwrap().asset],
+                autoplay: true,
+                speed: 0.25,
+            },
+        )
+        .unwrap();
+    f.snapshot.scene.entities.get_mut(&entity).unwrap().active = false;
+    f.snapshot.projection = project_static_scene(
+        &f.snapshot.scene,
+        &f.snapshot.resources,
+        Default::default(),
+        &|| false,
+    )
+    .unwrap();
+    assert_eq!(group_duration(&f.snapshot, f.clip), 8.);
+    let mut effects = SceneEffects::default();
+    effects
+        .sample(
+            &f.snapshot,
+            f.clip,
+            TimeSample::from_ticks(120., 0).unwrap(),
+            true,
+            true,
+            None,
+        )
+        .unwrap();
+    assert_eq!(effects.inputs().len(), 1);
+}
+
+#[test]
+fn authored_animator_speed_sets_shared_group_duration() {
+    for (speed, expected) in [(0.5, 16.), (2., 4.)] {
+        let mut f = fixture(true, true);
+        let SceneComponentKind::Animator { speed: value, .. } = &mut f
+            .snapshot
+            .scene
+            .components
+            .get_mut(&f.animator.unwrap())
+            .unwrap()
+            .kind
+        else {
+            panic!()
+        };
+        *value = speed;
+        assert_eq!(group_duration(&f.snapshot, f.clip), expected);
+        let mut effects = SceneEffects::default();
+        effects
+            .sample(
+                &f.snapshot,
+                f.clip,
+                TimeSample::from_ticks(120., 0).unwrap(),
+                true,
+                false,
+                None,
+            )
+            .unwrap();
+        assert!(
+            (effects.inputs()[0].frame.particles[0].position[0] - (10. + 0.03 * (2. + speed)))
+                .abs()
+                < 1e-9
+        );
+    }
+}
+
+#[test]
+fn draft_moves_mechanical_draws_and_effects_together_without_author_write() {
+    let f = fixture(true, true);
+    let before = f.snapshot.scene.clone();
+    let sample = TimeSample::from_ticks(120., 0).unwrap();
+    let mut effects = SceneEffects::default();
+    let rest = effects
+        .sample(&f.snapshot, f.clip, sample, true, true, None)
+        .unwrap();
+    let rest_x = effects.inputs()[0].frame.particles[0].position[0];
+    let draft = SceneTransform {
+        translation: [12., 0., 0.],
+        ..Default::default()
+    };
+    let moved = effects
+        .sample(
+            &f.snapshot,
+            f.clip,
+            sample,
+            true,
+            false,
+            Some((f.entity, draft)),
+        )
+        .unwrap();
+    assert!((effects.inputs()[0].frame.particles[0].position[0] - rest_x - 2.).abs() < 1e-9);
+    let a = rest.draws[0].world.transform_point([0.; 3]);
+    let b = moved.draws[0].world.transform_point([0.; 3]);
+    assert!((b[0] - a[0] - 2.).abs() < 1e-9);
+    assert_eq!(f.snapshot.scene, before);
+    assert_eq!(f.snapshot.author_revision, 3);
+    assert!(!f.snapshot.author_dirty);
+    assert_eq!(
+        effects
+            .sample(&f.snapshot, f.clip, sample, true, false, None)
+            .unwrap(),
+        rest
+    );
+}
+
+#[test]
+fn effects_only_scene_has_fit_bounds_and_a_current_frame() {
+    let f = fixture(false, false);
+    assert!(f.snapshot.projection.bounds.is_none());
+    assert!(f.snapshot.animations.is_empty());
+    assert_eq!(group_duration(&f.snapshot, None), 8.);
+    let mut effects = SceneEffects::default();
+    let projection = effects
+        .sample(
+            &f.snapshot,
+            None,
+            TimeSample::from_ticks(120., 0).unwrap(),
+            true,
+            true,
+            None,
+        )
+        .unwrap();
+    assert!(projection.draws.is_empty());
+    let bounds = effects.bounds.expect("FX-only Scene must fit effects");
+    assert!(bounds.min[0] < 10. && bounds.max[0] > 10.);
+    assert_eq!(effects.inputs()[0].frame.particles.len(), 1);
+    assert_eq!(
+        effects.inputs()[0].frame.particles[0].position,
+        [10., 0., 0.]
+    );
+}
+
+#[test]
+fn unmapped_clip_skips_only_effect_and_keeps_mechanics_running() {
+    let mut f = fixture(true, false);
+    let original = f.clip.unwrap();
+    let other = version();
+    let mut clip = (*f.snapshot.animations[&original]).clone();
+    clip.clip.name = "Unmapped".into();
+    f.snapshot.animations.insert(other, Arc::new(clip));
+    f.snapshot.current_versions.insert(other.asset, other);
+    let SceneComponentKind::Animator { clips, .. } = &mut f
+        .snapshot
+        .scene
+        .components
+        .get_mut(&f.animator.unwrap())
+        .unwrap()
+        .kind
+    else {
+        panic!("animator")
+    };
+    clips.push(other.asset);
+    let mut state = SceneEffects::default();
+    let time = TimeSample::from_ticks(60., 0).unwrap();
+    let posed = state
+        .sample(&f.snapshot, Some(other), time, true, false, None)
+        .unwrap();
+    assert!(state.inputs().is_empty());
+    assert!(
+        state
+            .warning
+            .as_deref()
+            .is_some_and(|s| s.contains("Unmapped"))
+    );
+    assert!(
+        posed
+            .draws
+            .iter()
+            .zip(&f.snapshot.projection.draws)
+            .any(|(a, b)| a.world != b.world)
+    );
+    state
+        .sample(&f.snapshot, Some(original), time, true, false, None)
+        .unwrap();
+    assert_eq!(state.inputs().len(), 1);
+    assert!(state.warning.is_none());
+}

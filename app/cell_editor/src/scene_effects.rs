@@ -1,0 +1,455 @@
+//! Scene frame assembly: mechanical poses, attachment transforms and FX share one sample.
+use cell_3d::{asset::*, document::*, effects::*, projection::*, runtime::TimeSample};
+use render::effects::{EffectRenderInput, EffectRenderResources};
+use scene_editor::{SceneEffectInstance, SceneResourceSnapshot};
+use std::collections::BTreeMap;
+
+#[derive(Default)]
+pub(crate) struct SceneEffects {
+    pub warning: Option<String>,
+    pub warning_changed: bool,
+    pub bounds: Option<WorldBounds>,
+    key: Option<(
+        db::ProjectId,
+        db::AssetId,
+        cell_project::ProjectRevision,
+        u64,
+    )>,
+    instances: Vec<SceneEffectInstance>,
+    programs: BTreeMap<ResourceVersion, EffectProgram>,
+    resources: BTreeMap<ResourceVersion, EffectRenderResources>,
+    frames: Vec<(u64, ResourceVersion, EffectFrame)>,
+}
+struct AnimatorSample {
+    clip: ResourceVersion,
+    seconds: f64,
+    cycles: i64,
+    renderer: ProjectedComponentId,
+}
+impl SceneEffects {
+    fn sync(&mut self, snapshot: &SceneResourceSnapshot) -> Result<(), String> {
+        let key = (
+            snapshot.project,
+            snapshot.scene_asset,
+            snapshot.project_revision,
+            snapshot.author_revision,
+        );
+        if self.key == Some(key) {
+            return Ok(());
+        }
+        let instances = snapshot.effect_instances().map_err(|e| e.to_string())?;
+        let mut programs = BTreeMap::new();
+        let mut resources = BTreeMap::new();
+        for instance in &instances {
+            if programs.contains_key(&instance.effect) {
+                continue;
+            }
+            let asset = snapshot
+                .effects
+                .get(&instance.effect)
+                .ok_or("Scene特效资源缺失")?;
+            let program = asset.compile().map_err(|e| e.to_string())?;
+            let inputs = crate::effect_preview::build_render_resources(
+                asset,
+                |r| crate::effect_preview::resolve(r, &snapshot.current_versions),
+                |v| snapshot.textures.get(&v).map(AsRef::as_ref),
+                |v| snapshot.effect_models.get(&v).map(AsRef::as_ref),
+                |b| snapshot.blocks.get(&b.blob).map(AsRef::as_ref),
+            )?;
+            programs.insert(instance.effect, program);
+            resources.insert(instance.effect, inputs);
+        }
+        self.instances = instances;
+        self.programs = programs;
+        self.resources = resources;
+        self.frames.clear();
+        self.key = Some(key);
+        Ok(())
+    }
+    pub fn sample(
+        &mut self,
+        snapshot: &SceneResourceSnapshot,
+        selected: Option<ResourceVersion>,
+        time: TimeSample,
+        looping: bool,
+        fit: bool,
+        draft: Option<(SceneEntityId, SceneTransform)>,
+    ) -> Result<SceneProjection, String> {
+        self.sync(snapshot)?;
+        let mut projection = snapshot.projection.clone();
+        apply_draft(&mut projection, draft)?;
+        let mut animators = BTreeMap::new();
+        let mut configs = Vec::new();
+        append_animators(&snapshot.scene, None, &snapshot.projection, &mut configs);
+        for c in snapshot.scene.components.values() {
+            if let SceneComponentKind::PrefabInstance {
+                prefab, instance, ..
+            } = &c.kind
+            {
+                if let Some(p) = snapshot.resources.prefabs.get(prefab) {
+                    append_animators(
+                        &p.document.scene,
+                        Some(*instance),
+                        &snapshot.projection,
+                        &mut configs,
+                    );
+                }
+            }
+        }
+        let mut rendered = BTreeMap::new();
+        for (id, clips, speed) in configs {
+            let chosen = selected.filter(|v| clips.contains(&v.asset)).or_else(|| {
+                clips.iter().find_map(|asset| {
+                    snapshot
+                        .current_versions
+                        .get(asset)
+                        .copied()
+                        .filter(|v| snapshot.animations.contains_key(v))
+                })
+            });
+            let Some(clip) = chosen else {
+                continue;
+            };
+            let asset = snapshot
+                .animations
+                .get(&clip)
+                .ok_or("Animator动画不在快照中")?;
+            let d = asset.clip.duration;
+            if !d.is_finite() || d <= 0. {
+                continue;
+            }
+            let target = snapshot
+                .resolve_animator_renderer(
+                    id,
+                    AssetRef {
+                        asset: clip.asset,
+                        revision: Some(clip.revision),
+                    },
+                )
+                .map_err(|e| e.to_string())?;
+            if rendered.insert(target.component, id).is_some() {
+                return Err("多个Animator试图驱动同一模型实例".into());
+            }
+            let absolute = time.seconds() * speed;
+            let (seconds, cycles) = if looping {
+                (absolute.rem_euclid(d), (absolute / d).floor() as i64)
+            } else {
+                (absolute.clamp(0., ((d * 60.).ceil() - 1.).max(0.) / 60.), 0)
+            };
+            let model = snapshot
+                .resources
+                .models
+                .get(&target.model.asset)
+                .filter(|m| m.version == target.model)
+                .ok_or("Animator模型版本已失效")?;
+            projection = apply_node_animation_to_instance(
+                &projection,
+                model,
+                &asset.clip,
+                seconds,
+                target.component,
+            )
+            .map_err(|e| e.to_string())?;
+            animators.insert(
+                id,
+                AnimatorSample {
+                    clip,
+                    seconds,
+                    cycles,
+                    renderer: target.component,
+                },
+            );
+        }
+        let mut warnings = Vec::new();
+        let mut frames = Vec::new();
+        let mut particles = 0;
+        let mut bounds = projection.bounds;
+        for instance in &self.instances {
+            let program = &self.programs[&instance.effect];
+            let a = program.asset();
+            let mut evaluated = EffectInstance {
+                enabled: instance.binding.enabled,
+                seed_override: instance.binding.seed_override,
+                tint: instance.binding.tint.map(f64::from),
+                intensity: f64::from(instance.binding.intensity),
+                anchors: BTreeMap::new(),
+            };
+            for (name, anchor) in &instance.anchors {
+                let entity = projection
+                    .entities
+                    .iter()
+                    .find(|e| e.id == anchor.entity && e.active)
+                    .ok_or("特效锚点实体不存在或未启用")?;
+                let node_world = if let Some(node) = &anchor.model_node {
+                    let version =
+                        crate::effect_preview::resolve(&node.model, &snapshot.current_versions)
+                            .ok_or("锚点模型版本不存在")?;
+                    let model = snapshot
+                        .resources
+                        .models
+                        .get(&version.asset)
+                        .filter(|m| m.version == version)
+                        .ok_or("锚点模型身份失效")?;
+                    let animation = animators
+                        .values()
+                        .find(|a| a.renderer == anchor.component)
+                        .and_then(|a| {
+                            snapshot
+                                .animations
+                                .get(&a.clip)
+                                .map(|clip| (&clip.clip, a.seconds))
+                        });
+                    sample_model_node_transform(&model.document, &node.node, animation)
+                        .map_err(|e| e.to_string())?
+                } else {
+                    math::core::Affine3d::IDENTITY
+                };
+                let offset = math::core::Affine3d::from_scale_rotation_translation(
+                    anchor.offset.scale,
+                    anchor.offset.rotation,
+                    anchor.offset.translation,
+                );
+                evaluated
+                    .anchors
+                    .insert(name.clone(), matrix(entity.world * node_world * offset));
+            }
+            if evaluated.anchors.len() != a.anchors.len() {
+                return Err("Scene特效锚点绑定不完整".into());
+            }
+            let ticks = if let Some(animator) = instance.animator {
+                let runtime = animators.get(&animator).ok_or("特效机械时间源尚未就绪")?;
+                let mapping = instance.binding.clip_phase_maps.iter().find(|m| {
+                    crate::effect_preview::resolve(&m.clip, &snapshot.current_versions)
+                        == Some(runtime.clip)
+                });
+                let Some(mapping) = mapping else {
+                    warnings.push(format!(
+                        "{} 未绑定 {}，已跳过",
+                        a.name, snapshot.animations[&runtime.clip].clip.name
+                    ));
+                    continue;
+                };
+                let clip = &snapshot.animations[&runtime.clip];
+                let phase = f64::from(mapping.phase_start_tick)
+                    + runtime.seconds / clip.clip.duration
+                        * f64::from(mapping.phase_end_tick - mapping.phase_start_tick);
+                phase
+                    + if a.play_mode == PlayMode::Periodic {
+                        runtime.cycles as f64 * f64::from(a.duration_ticks)
+                    } else {
+                        0.
+                    }
+            } else if looping && a.play_mode == PlayMode::Once {
+                time.ticks().rem_euclid(f64::from(a.duration_ticks))
+            } else {
+                time.ticks()
+            };
+            let sample = TimeSample::from_ticks(
+                ticks + instance.binding.phase_offset_ticks as f64,
+                time.request_generation,
+            )
+            .map_err(|e| e.to_string())?;
+            if fit {
+                if let Some(b) = crate::effect_preview::program_bounds_instance(
+                    program,
+                    &self.resources[&instance.effect],
+                    &evaluated,
+                )? {
+                    if let Some(previous) = &mut bounds {
+                        for i in 0..3 {
+                            previous.min[i] = previous.min[i].min(b.min[i]);
+                            previous.max[i] = previous.max[i].max(b.max[i]);
+                        }
+                    } else {
+                        bounds = Some(b);
+                    }
+                }
+            }
+            let frame = program
+                .evaluate(sample, &evaluated)
+                .map_err(|e| e.to_string())?;
+            particles += frame.particles.len();
+            if particles > 16_384 {
+                return Err("Scene粒子总量超过16384".into());
+            }
+            let mut id = 14695981039346656037u64;
+            for b in format!("{:?}", instance.component).bytes() {
+                id = (id ^ u64::from(b)).wrapping_mul(1099511628211);
+            }
+            if frames.iter().any(|(existing, _, _)| *existing == id) {
+                return Err("特效运行实例身份冲突".into());
+            }
+            frames.push((id, instance.effect, frame));
+        }
+        // Commit one complete CPU frame; a failed pose/binding/evaluation keeps the previous frame.
+        let warning = (!warnings.is_empty()).then(|| warnings.join("；"));
+        self.warning_changed |= self.warning != warning;
+        self.warning = warning;
+        self.frames = frames;
+        if fit {
+            self.bounds = bounds;
+        }
+        Ok(projection)
+    }
+    pub fn inputs(&self) -> Vec<EffectRenderInput<'_>> {
+        self.frames
+            .iter()
+            .map(|(id, v, frame)| EffectRenderInput {
+                instance_id: *id,
+                frame,
+                resources: &self.resources[v],
+            })
+            .collect()
+    }
+}
+fn matrix(value: math::core::Affine3d) -> [[f64; 4]; 4] {
+    let columns = value.columns();
+    let mut result = [[0.; 4]; 4];
+    for c in 0..4 {
+        result[c][..3].copy_from_slice(&columns[c]);
+    }
+    result[3][3] = 1.;
+    result
+}
+fn append_animators(
+    scene: &SceneDocument,
+    instance: Option<PrefabInstanceId>,
+    projection: &SceneProjection,
+    result: &mut Vec<(ProjectedComponentId, Vec<db::AssetId>, f64)>,
+) {
+    for c in scene.components.values() {
+        if let SceneComponentKind::Animator { clips, speed, .. } = &c.kind {
+            let entity = instance.map_or(ProjectedEntityId::Author(c.entity), |instance| {
+                ProjectedEntityId::Prefab {
+                    instance,
+                    entity: c.entity,
+                }
+            });
+            if !projection
+                .entities
+                .iter()
+                .any(|e| e.id == entity && e.active)
+            {
+                continue;
+            }
+            let id = instance.map_or(ProjectedComponentId::Author(c.id), |instance| {
+                ProjectedComponentId::Prefab {
+                    instance,
+                    component: c.id,
+                }
+            });
+            result.push((id, clips.clone(), *speed));
+        }
+    }
+}
+
+/// Duration of the controlled group, accounting for authored per-Animator speeds.
+pub(crate) fn group_duration(
+    snapshot: &SceneResourceSnapshot,
+    selected: Option<ResourceVersion>,
+) -> f64 {
+    let mut configs = Vec::new();
+    append_animators(&snapshot.scene, None, &snapshot.projection, &mut configs);
+    for c in snapshot.scene.components.values() {
+        if let SceneComponentKind::PrefabInstance {
+            prefab, instance, ..
+        } = &c.kind
+        {
+            if let Some(p) = snapshot.resources.prefabs.get(prefab) {
+                append_animators(
+                    &p.document.scene,
+                    Some(*instance),
+                    &snapshot.projection,
+                    &mut configs,
+                );
+            }
+        }
+    }
+    let mut duration = 0f64;
+    for (_, clips, speed) in configs {
+        if speed.is_finite() && speed > 0. {
+            let chosen = selected.filter(|v| clips.contains(&v.asset)).or_else(|| {
+                clips.iter().find_map(|id| {
+                    snapshot
+                        .current_versions
+                        .get(id)
+                        .copied()
+                        .filter(|v| snapshot.animations.contains_key(v))
+                })
+            });
+            if let Some(a) = chosen.and_then(|v| snapshot.animations.get(&v)) {
+                duration = duration.max(a.clip.duration / speed);
+            }
+        }
+    }
+    if let Ok(instances) = snapshot.effect_instances() {
+        for instance in instances {
+            if instance.animator.is_none() {
+                duration = duration.max(
+                    snapshot
+                        .effects
+                        .get(&instance.effect)
+                        .map_or(0., |a| f64::from(a.duration_ticks) / 120.),
+                );
+            }
+        }
+    }
+    if duration <= 0. {
+        duration = selected
+            .and_then(|v| snapshot.animations.get(&v))
+            .map_or(0., |a| a.clip.duration);
+    }
+    duration
+}
+fn apply_draft(
+    projection: &mut SceneProjection,
+    draft: Option<(SceneEntityId, SceneTransform)>,
+) -> Result<(), String> {
+    let Some((entity, value)) = draft else {
+        return Ok(());
+    };
+    let id = ProjectedEntityId::Author(entity);
+    let original = projection
+        .entities
+        .iter()
+        .find(|e| e.id == id)
+        .ok_or("Draft实体已失效")?;
+    let parent = original
+        .parent
+        .and_then(|id| projection.entities.iter().find(|e| e.id == id))
+        .map_or(math::core::Affine3d::IDENTITY, |e| e.world);
+    let new = parent
+        * math::core::Affine3d::from_scale_rotation_translation(
+            value.scale,
+            value.rotation,
+            value.translation,
+        );
+    let delta = new * original.world.try_inverse().ok_or("Draft根变换不可逆")?;
+    let mut affected = std::collections::BTreeSet::from([id]);
+    loop {
+        let before = affected.len();
+        for e in &projection.entities {
+            if e.parent.is_some_and(|p| affected.contains(&p)) {
+                affected.insert(e.id);
+            }
+        }
+        if affected.len() == before {
+            break;
+        }
+    }
+    for e in &mut projection.entities {
+        if affected.contains(&e.id) {
+            e.world = delta * e.world;
+        }
+    }
+    for d in &mut projection.draws {
+        if affected.contains(&d.entity) {
+            d.world = delta * d.world;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "scene_effects_tests.rs"]
+mod tests;

@@ -43,7 +43,10 @@ node/primitive LocalId，不生成 Scene Entity/Component 或持久 ID，也不�
 `picking` 提供屏幕射线、AABB 粗筛、三角形求交和最近命中结果；实现和后续 BVH 路线见[三维场景拾取](docs/picking.md)。
 `animation` 提供节点 TRS 片段与播放采样，`skin` 提供蒙皮数据与骨骼 palette；
 来源转换由 [cell_3d_tools](../three_d_tools/README.md) 实现，GPU 绘制属于 render。
-动态实例运行和特效仍不属于本 crate 的已实现承诺。设计与实际进度分别见
+`effects` 提供严格 Effect v1 资源、稳定随机数、解析路径/弹道粒子及 UV/flipbook 表面；
+`runtime::PlaybackGroup` 提供 120Hz 时间采样、暂停、前后逐帧和有界 Seek，GPU 与项目写入仍由上层负责。
+机器可读规格见 [Effect JSON Schema](docs/effect-format-v1.schema.json)。
+体积/流体、GPU 模拟、碰撞和粒子图编辑器不在此实现范围。设计与实际进度分别见
 [三维资源设计](../docs/architecture/three-d-asset-system.md)和
 [实施记录](../docs/development/three-d-implementation-progress.md)。
 

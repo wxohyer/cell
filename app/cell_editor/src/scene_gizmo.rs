@@ -1427,6 +1427,8 @@ mod tests {
         }
         (
             SceneResourceSnapshot {
+                effects: Default::default(),
+                effect_models: Default::default(),
                 project: ids.generate(),
                 project_revision: cell_project::ProjectRevision::INITIAL,
                 scene_asset: ids.generate(),

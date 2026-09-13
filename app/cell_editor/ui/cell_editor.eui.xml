@@ -111,7 +111,7 @@
                   </VBox></Tab>
                   <Tab key="legacy" title="启用材质覆盖"><VBox class="ce-material-content">
                     <Label class="ce-material-note" text="启用后可为当前实例单独指定材质。"/>
-                    <Button id="scene-material-enable" class="ce-material-enable" text="启用材质覆盖" enabled="false"/>
+                    <Button id="scene-material-enable" class="ce-material-enable" text="升级场景格式" enabled="false"/>
                     <Label class="ce-material-note" text="保留已保存内容与草稿备份。"/>
                     <Label class="ce-material-note" text="旧撤销历史将归档。"/>
                   </VBox></Tab>
@@ -153,6 +153,7 @@
         </Frame>
       </SizeBox>
     </Modal>
+    <Modal id="effect-binding-modal" open="false" dismiss-on-background="false" dismiss-on-escape="true"><Label text="特效绑定"/></Modal>
     <BlueprintMessages id="blueprint-messages"/>
     <ProjectImportMessages id="project-import-messages"/>
   </GlobalOverlays>

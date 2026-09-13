@@ -29,15 +29,25 @@ pub struct ScenePreview {
     pub orbit: OrbitCamera,
     pub fit_requested: bool,
     pub interaction: crate::scene_interaction::SceneInteraction,
-    playback: Option<cell_3d::animation::PlaybackSession>,
+    playback: Option<cell_3d::runtime::PlaybackGroup>,
     playback_clip: Option<ResourceVersion>,
+    clock_source: Option<(
+        db::ProjectId,
+        db::AssetId,
+        cell_project::ProjectRevision,
+        u64,
+        Option<ResourceVersion>,
+    )>,
     picker: cell_3d::picking::PickService,
+    effects: crate::scene_effects::SceneEffects,
 }
 struct PreviewGpu {
     device: Arc<wgpu::Device>,
     renderer: StaticSceneRenderer,
+    effects_renderer: render::effects::EffectRenderer,
     view: StaticSceneView,
     projection: SceneProjection,
+    draft: Option<(SceneEntityId, cell_3d::document::SceneTransform)>,
     version: Option<(
         db::ProjectId,
         db::AssetId,
@@ -53,7 +63,9 @@ impl ScenePreview {
 
     #[cfg(test)]
     pub(crate) fn animation_time_for_test(&self) -> Option<f64> {
-        self.playback.as_ref().map(|playback| playback.time)
+        self.playback
+            .as_ref()
+            .map(|playback| playback.time_seconds())
     }
 
     pub fn pick(
@@ -87,11 +99,23 @@ impl ScenePreview {
 
     pub fn set_animation_clip(&mut self, clip: Option<ResourceVersion>) {
         self.playback_clip = clip;
-        self.playback = clip.map(|_| Default::default());
+        self.clock_source = None;
+        let old = self.playback.take();
+        self.playback = clip.map(|_| {
+            let mut c = cell_3d::runtime::PlaybackGroup::new(1.).unwrap();
+            if let Some(old) = old {
+                c.speed = old.speed;
+                c.looping = old.looping;
+            }
+            c
+        });
     }
     pub fn play_animation(&mut self) {
         if let Some(playback) = &mut self.playback {
-            playback.play();
+            if !playback.looping && playback.time_seconds() >= playback.last_frame_seconds() {
+                playback.reset();
+            }
+            playback.playing = true;
         }
     }
     pub fn is_animation_playing(&self) -> bool {
@@ -101,13 +125,17 @@ impl ScenePreview {
     }
     pub fn pause_animation(&mut self) {
         if let Some(playback) = &mut self.playback {
-            playback.pause();
+            playback.playing = false;
         }
     }
     pub fn ensure_first_animation(
         &mut self,
         snapshot: &SceneResourceSnapshot,
     ) -> Result<(), String> {
+        if snapshot.animations.is_empty() && !snapshot.effects.is_empty() {
+            self.playback_clip = None;
+            return self.configure_clock(snapshot);
+        }
         if self
             .playback_clip
             .is_none_or(|clip| !snapshot.animations.contains_key(&clip))
@@ -118,13 +146,14 @@ impl ScenePreview {
                 .ok_or("当前 Scene 没有 Animation 资源")?;
             self.set_animation_clip(Some(clip));
         }
-        Ok(())
+        self.configure_clock(snapshot)
     }
 
     pub fn animation_name<'a>(&self, snapshot: &'a SceneResourceSnapshot) -> Option<&'a str> {
         self.playback_clip
             .and_then(|clip| snapshot.animations.get(&clip))
             .map(|animation| animation.clip.name.as_str())
+            .or_else(|| (!snapshot.effects.is_empty()).then_some("特效周期"))
     }
 
     pub fn next_animation_clip(
@@ -132,6 +161,10 @@ impl ScenePreview {
         snapshot: &SceneResourceSnapshot,
     ) -> Result<String, String> {
         let available = available_animation_clips(snapshot);
+        if available.is_empty() && !snapshot.effects.is_empty() {
+            self.ensure_first_animation(snapshot)?;
+            return Ok("特效周期".into());
+        }
         if available.is_empty() {
             return Err("当前 Scene 没有 Animation 资源".into());
         }
@@ -141,52 +174,129 @@ impl ScenePreview {
             .map_or(0, |index| (index + 1) % available.len());
         let (clip, name) = &available[next];
         self.set_animation_clip(Some(*clip));
+        self.configure_clock(snapshot)?;
         Ok(name.clone())
     }
-    #[allow(dead_code)]
+    fn configure_clock(&mut self, snapshot: &SceneResourceSnapshot) -> Result<(), String> {
+        let key = (
+            snapshot.project,
+            snapshot.scene_asset,
+            snapshot.project_revision,
+            snapshot.author_revision,
+            self.playback_clip,
+        );
+        if self.clock_source == Some(key) && self.playback.is_some() {
+            return Ok(());
+        }
+        let duration = crate::scene_effects::group_duration(snapshot, self.playback_clip);
+        if duration <= 0. {
+            return Ok(());
+        }
+        if self
+            .playback
+            .as_ref()
+            .is_none_or(|c| c.duration_seconds() != duration)
+        {
+            let old = self.playback.take();
+            let mut clock =
+                cell_3d::runtime::PlaybackGroup::new(duration).map_err(|e| e.to_string())?;
+            if let Some(old) = old {
+                clock.playing = old.playing;
+                clock.looping = old.looping;
+                clock.speed = old.speed;
+                clock.seek(old.phase_seconds()).map_err(|e| e.to_string())?;
+            }
+            self.playback = Some(clock);
+        }
+        self.clock_source = Some(key);
+        Ok(())
+    }
     pub fn seek_animation(
         &mut self,
         snapshot: &SceneResourceSnapshot,
         time: f64,
     ) -> Result<(), String> {
-        let Some((clip_version, playback)) = self.playback_clip.zip(self.playback.as_mut()) else {
-            return Ok(());
-        };
-        let clip = snapshot
-            .animations
-            .get(&clip_version)
-            .ok_or("animation clip is not in the snapshot")?;
-        playback
-            .seek(&clip.clip, time)
-            .map_err(|error| error.to_string())
+        self.configure_clock(snapshot)?;
+        if let Some(c) = &mut self.playback {
+            c.playing = false;
+            c.seek(time).map_err(|e| e.to_string())?;
+        }
+        Ok(())
     }
     pub fn update_animation(
         &mut self,
         snapshot: &SceneResourceSnapshot,
         dt: f64,
     ) -> Result<(), String> {
-        let Some((clip_version, playback)) = self.playback_clip.zip(self.playback.as_mut()) else {
+        if self.playback.is_none() {
             return Ok(());
-        };
-        let clip = snapshot
-            .animations
-            .get(&clip_version)
-            .ok_or("animation clip is not in the snapshot")?;
-        playback
-            .update(&clip.clip, dt)
-            .map_err(|error| error.to_string())
+        }
+        self.configure_clock(snapshot)?;
+        if let Some(c) = &mut self.playback {
+            c.advance(dt).map_err(|e| e.to_string())?;
+        }
+        Ok(())
     }
     pub fn step_animation(&mut self, snapshot: &SceneResourceSnapshot) -> Result<(), String> {
-        let Some((clip_version, playback)) = self.playback_clip.zip(self.playback.as_mut()) else {
-            return Ok(());
-        };
-        let clip = snapshot
-            .animations
-            .get(&clip_version)
-            .ok_or("animation clip is not in the snapshot")?;
-        playback
-            .step(&clip.clip, 1. / 60.)
-            .map_err(|error| error.to_string())
+        self.step_frame(snapshot, true)
+    }
+    pub fn step_frame(
+        &mut self,
+        snapshot: &SceneResourceSnapshot,
+        forward: bool,
+    ) -> Result<(), String> {
+        self.configure_clock(snapshot)?;
+        if let Some(c) = &mut self.playback {
+            c.step_frame(forward);
+        }
+        Ok(())
+    }
+    pub fn playback_warning(&self) -> Option<&str> {
+        self.effects.warning.as_deref()
+    }
+    pub fn feedback_pending(&self) -> bool {
+        self.effects.warning_changed
+    }
+    pub fn acknowledge_feedback(&mut self) {
+        self.effects.warning_changed = false;
+    }
+    pub fn playback_position(&self) -> (f64, f64) {
+        self.playback
+            .as_ref()
+            .map_or((0., 0.), |c| (c.phase_seconds(), c.duration_seconds()))
+    }
+    pub fn set_looping(
+        &mut self,
+        snapshot: &SceneResourceSnapshot,
+        value: bool,
+    ) -> Result<(), String> {
+        self.ensure_first_animation(snapshot)?;
+        if let Some(c) = &mut self.playback {
+            let phase = c.phase_seconds();
+            c.looping = value;
+            c.seek(phase).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+    pub fn set_speed(
+        &mut self,
+        snapshot: &SceneResourceSnapshot,
+        value: f64,
+    ) -> Result<(), String> {
+        if ![0.25, 0.5, 1., 2.].contains(&value) {
+            return Err("无效播放速度".into());
+        }
+        self.ensure_first_animation(snapshot)?;
+        if let Some(c) = &mut self.playback {
+            c.speed = value;
+        }
+        Ok(())
+    }
+    pub fn stop_animation(&mut self) {
+        if let Some(c) = &mut self.playback {
+            c.playing = false;
+            c.reset();
+        }
     }
     pub fn encode(
         &mut self,
@@ -212,11 +322,15 @@ impl ScenePreview {
             }
             let renderer = StaticSceneRenderer::new(frame.context, limits);
             let view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+            let effects_renderer =
+                render::effects::EffectRenderer::new(device.clone(), Default::default());
             self.gpu = Some(PreviewGpu {
                 device,
+                effects_renderer,
                 renderer,
                 view,
                 projection: Default::default(),
+                draft: None,
                 version: None,
             });
             self.fit_requested = true;
@@ -230,36 +344,28 @@ impl ScenePreview {
                 s.author_revision,
             )
         });
-        if gpu.version != version || self.playback.is_some() {
+        let draft = self.interaction.visual_edit();
+        if gpu.version != version || self.playback.is_some() || gpu.draft != draft {
             if let Some(snapshot) = snapshot {
-                let projection = if let (Some(clip_version), Some(playback)) =
-                    (self.playback_clip, &self.playback)
-                {
-                    let clip = snapshot
-                        .animations
-                        .get(&clip_version)
-                        .ok_or("animation clip is not in the snapshot")?;
-                    let model = snapshot
-                        .projection
-                        .draws
-                        .iter()
-                        .find_map(|draw| snapshot.resources.models.get(&draw.geometry.model.asset))
-                        .ok_or("animation has no model draw")?;
-                    cell_3d::projection::apply_node_animation(
-                        &snapshot.projection,
-                        model,
-                        &clip.clip,
-                        playback.time,
-                    )
-                    .map_err(|error| error.to_string())?
-                } else {
-                    snapshot.projection.clone()
-                };
+                let sample = self
+                    .playback
+                    .as_ref()
+                    .map(|c| c.sample())
+                    .unwrap_or(cell_3d::runtime::TimeSample::from_ticks(0., 0).unwrap());
+                let projection = self.effects.sample(
+                    snapshot,
+                    self.playback_clip,
+                    sample,
+                    self.playback.as_ref().is_none_or(|c| c.looping),
+                    self.fit_requested || gpu.version != version,
+                    draft,
+                )?;
                 gpu.renderer
                     .update(&projection, &SnapshotSource(snapshot))
                     .map_err(|e| e.to_string())?;
                 gpu.projection = projection;
             } else {
+                self.effects = Default::default();
                 gpu.projection = Default::default();
                 gpu.renderer
                     .update(&Default::default(), &EmptySource)
@@ -269,11 +375,17 @@ impl ScenePreview {
                 self.fit_requested = true;
             }
             gpu.version = version;
+            gpu.draft = draft;
             self.hover_key = None;
         }
         if self.fit_requested {
             self.orbit
-                .fit(snapshot.and_then(|s| s.projection.bounds), size)
+                .fit(
+                    self.effects
+                        .bounds
+                        .or_else(|| snapshot.and_then(|s| s.projection.bounds)),
+                    size,
+                )
                 .map_err(|e| e.to_string())?;
             self.fit_requested = false;
         }
@@ -337,13 +449,27 @@ impl ScenePreview {
             self.hover_key = None;
         }
         let highlights = highlight_draws(&gpu.projection, self.selected, self.hovered);
+        let no_overrides = Default::default();
         let overlay = render::three_d::StaticEditorOverlay {
             highlights: Some(&highlights),
-            transforms: &self.interaction.transforms,
+            transforms: &no_overrides,
             gizmo: Some(&self.interaction.mesh),
         };
+        let basis = self.orbit.basis();
+        let prepared = gpu
+            .effects_renderer
+            .prepare(
+                frame.context.queue(),
+                &self.effects.inputs(),
+                render::effects::EffectCamera {
+                    scene: camera,
+                    right: basis.right,
+                    up: basis.up,
+                },
+            )
+            .map_err(|e| e.to_string())?;
         gpu.renderer
-            .encode_with_editor_overlay(
+            .encode_with_editor_and_linear_overlay(
                 &mut gpu.view,
                 frame.encoder,
                 &target,
@@ -351,6 +477,7 @@ impl ScenePreview {
                 [0.018, 0.021, 0.028, 1.],
                 &environment,
                 &overlay,
+                |pass| gpu.effects_renderer.encode(&prepared, pass),
             )
             .map_err(|e| e.to_string())
     }

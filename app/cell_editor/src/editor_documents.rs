@@ -37,9 +37,14 @@ pub struct SceneCanvasIds {
     pub write_buttons: [WidgetId; 4],
     pub transform_tools: WidgetId,
     pub navigation: WidgetId,
+    pub timeline: WidgetId,
+    pub time_label: WidgetId,
+    pub playback_speed: WidgetId,
+    pub playback_loop: WidgetId,
 }
 
 enum Surface {
+    Effect(crate::effect_document::EffectDocument),
     Material(crate::material_document::MaterialDocument),
     Model(crate::model_document::ModelDocument),
     Scene {
@@ -76,6 +81,7 @@ pub struct EditorDocuments {
     records: BTreeMap<String, Record>,
     material_images: std::collections::BTreeSet<ExternalImageId>,
     scene_camera_inertia_active: bool,
+    effect_bindings: Option<crate::effect_binding_dialog::EffectBindingDialog>,
 }
 impl EditorDocuments {
     pub fn new(tabs: WidgetId) -> Self {
@@ -87,15 +93,24 @@ impl EditorDocuments {
             records: BTreeMap::new(),
             material_images: Default::default(),
             scene_camera_inertia_active: false,
+            effect_bindings: None,
         }
     }
 
+    pub fn set_effect_modal(&mut self, modal: WidgetId) {
+        let mut dialog = crate::effect_binding_dialog::EffectBindingDialog::new().1;
+        dialog.modal = modal;
+        self.effect_bindings = Some(dialog);
+    }
     pub fn sync(
         &mut self,
         ui: &mut DeclarativeUi,
         controller: &mut ProjectController,
         preview_blocked: bool,
     ) {
+        if let Some(dialog) = &mut self.effect_bindings {
+            dialog.sync(ui, controller);
+        }
         let project = controller.current_project_id();
         if self.project != project {
             let keys: Vec<_> = self.records.keys().cloned().collect();
@@ -182,8 +197,10 @@ impl EditorDocuments {
         }
         if self.preview_image.as_ref().is_some_and(|key| {
             self.records.get(key).is_none_or(|record| {
-                !matches!(record.surface, Surface::Asset { .. } | Surface::Model(_))
-                    || controller.image_document_is_pinned(record.asset)
+                !matches!(
+                    record.surface,
+                    Surface::Asset { .. } | Surface::Model(_) | Surface::Effect(_)
+                ) || controller.image_document_is_pinned(record.asset)
             })
         }) {
             self.preview_image = None;
@@ -200,6 +217,10 @@ impl EditorDocuments {
             let key = active_key.as_ref().unwrap();
             if !self.records.contains_key(key) {
                 let (content, surface): (WidgetRef, Surface) = match kind {
+                    EditorKind::Effect => {
+                        let (content, document) = crate::effect_document::EffectDocument::new();
+                        (content, Surface::Effect(document))
+                    }
                     EditorKind::Model => {
                         let (content, document) = crate::model_document::ModelDocument::new();
                         (content, Surface::Model(document))
@@ -225,15 +246,42 @@ impl EditorDocuments {
                             ("刷新", "scene-refresh", "cell/navigation/refresh"),
                             ("删除选中", "scene-delete", "cell/actions/trash"),
                             ("保存场景", "scene-save", "cell/actions/save"),
-                            ("片段：无", "scene-next-clip", "cell/actions/step"),
+                            ("片段：无", "scene-next-clip", "cell/actions/step-over"),
                             ("播放动画", "scene-play", "cell/actions/play"),
                             ("暂停动画", "scene-pause", "cell/actions/pause"),
-                            ("动画单步", "scene-step", "cell/actions/step"),
+                            ("后一帧", "scene-step", "cell/actions/step-over"),
+                            ("前一帧", "scene-step-back", "cell/actions/step-over"),
+                            ("停止", "scene-stop", "cell/actions/stop"),
+                            ("导入特效", "effect-import", "cell/actions/add"),
+                            ("升级特效格式", "effect-enable", "cell/navigation/refresh"),
+                            ("特效绑定", "effect-bindings", "cell/resources/model"),
                         ] {
                             let button = crate::editor_toolbar::button(label, icon);
                             commands.push((button.id(), command));
                             toolbar.push(button);
                         }
+                        let mut timeline = eui::Slider::new(0., 1.);
+                        timeline.style_mut().preferred_size = Vec2::new(180., 28.);
+                        let timeline_id = timeline.id();
+                        toolbar.push(timeline);
+                        let mut time_label = eui::Label::new("0.000 s · 60fps");
+                        time_label.style_mut().font_size = 11.;
+                        let time_label_id = time_label.id();
+                        toolbar.push(time_label);
+                        let mut speed = eui::Select::from_options(
+                            [("0.25", "0.25×"), ("0.5", "0.5×"), ("1", "1×"), ("2", "2×")]
+                                .into_iter()
+                                .map(|(k, l)| eui::SelectOption::new(k, l))
+                                .collect(),
+                        );
+                        speed.set_value(Some("1"));
+                        speed.style_mut().size = Vec2::new(72., 28.);
+                        let playback_speed = speed.id();
+                        toolbar.push(speed);
+                        let mut looping = eui::Checkbox::new("循环");
+                        looping.set_checked(true);
+                        let playback_loop = looping.id();
+                        toolbar.push(looping);
                         let viewport_id = viewport.id();
                         let reset =
                             crate::editor_toolbar::button("重置位置", "cell/navigation/refresh");
@@ -271,6 +319,10 @@ impl EditorDocuments {
                             ],
                             transform_tools,
                             navigation,
+                            timeline: timeline_id,
+                            time_label: time_label_id,
+                            playback_speed,
+                            playback_loop,
                         };
                         (
                             Box::new(tools),
@@ -431,7 +483,7 @@ impl EditorDocuments {
                 }
             }
         }
-        if let Some((asset, EditorKind::Asset | EditorKind::Model)) = active
+        if let Some((asset, EditorKind::Asset | EditorKind::Model | EditorKind::Effect)) = active
             && !controller.image_document_is_pinned(asset)
             && let Some(key) = active_key
                 .as_ref()
@@ -511,11 +563,24 @@ impl EditorDocuments {
         if !active.is_some_and(|(_, kind)| kind == EditorKind::Material) {
             controller.clear_material_preview();
         }
-        if !active.is_some_and(|(_, kind)| kind == EditorKind::Model) {
+        let binding_read = self
+            .effect_bindings
+            .as_ref()
+            .is_some_and(|d| d.is_open() && d.wants_preview_read());
+        if !binding_read
+            && !active
+                .is_some_and(|(_, kind)| matches!(kind, EditorKind::Model | EditorKind::Effect))
+        {
             controller.clear_model_preview();
         }
         for (key, record) in &mut self.records {
             match &mut record.surface {
+                Surface::Effect(document) => document.sync(
+                    ui,
+                    controller,
+                    record.asset,
+                    Some(key) == active_key.as_ref(),
+                ),
                 Surface::Model(document) => document.sync(
                     ui,
                     controller,
@@ -679,6 +744,7 @@ impl EditorDocuments {
                 }
             }
         }
+        self.sync_scene_playback_widgets(ui);
     }
 
     pub fn sync_blueprint_toolbar(
@@ -789,19 +855,26 @@ impl EditorDocuments {
         self.records.values().any(|record| match &record.surface {
             Surface::Material(document) => document.feedback_pending(),
             Surface::Model(document) => document.feedback_pending(),
+            Surface::Effect(document) => document.feedback_pending(),
+            Surface::Scene { preview, .. } => preview.feedback_pending(),
             _ => false,
         })
     }
 
     pub fn model_animation_active(&self) -> bool {
-        self.records.values().any(
-            |record| matches!(&record.surface, Surface::Model(document) if document.is_playing()),
-        )
+        self.records.values().any(|record| match &record.surface {
+            Surface::Model(d) => d.is_playing(),
+            Surface::Effect(d) => d.is_playing(),
+            _ => false,
+        })
     }
 
     pub fn tick_model_animations(&mut self, ui: &mut DeclarativeUi, dt: f32) {
         for record in self.records.values_mut() {
             if let Surface::Model(document) = &mut record.surface {
+                document.tick(ui, dt);
+            }
+            if let Surface::Effect(document) = &mut record.surface {
                 document.tick(ui, dt);
             }
         }
@@ -825,7 +898,13 @@ impl EditorDocuments {
 
     pub fn flush_material_feedback(&mut self, ui: &mut DeclarativeUi) {
         for record in self.records.values_mut() {
+            if let Surface::Scene { preview, .. } = &mut record.surface {
+                preview.acknowledge_feedback();
+            }
             if let Surface::Model(document) = &mut record.surface {
+                document.flush_feedback(ui);
+            }
+            if let Surface::Effect(document) = &mut record.surface {
                 document.flush_feedback(ui);
             }
             if let Surface::Material(document) = &mut record.surface {
@@ -841,6 +920,11 @@ impl EditorDocuments {
         controller: &mut ProjectController,
         action: &UiAction,
     ) -> bool {
+        if let Some(dialog) = &mut self.effect_bindings {
+            if dialog.action(ui, controller, action) {
+                return true;
+            }
+        }
         let Some(record) = self
             .active
             .as_ref()
@@ -848,7 +932,10 @@ impl EditorDocuments {
         else {
             return false;
         };
-        if let Surface::Model(document) = &mut record.surface {
+
+        if let Surface::Effect(document) = &mut record.surface {
+            document.action(ui, controller, record.asset, action)
+        } else if let Surface::Model(document) = &mut record.surface {
             let handled = document.action(ui, controller, record.asset, action);
             if handled && ImageViewportAction::from_ui(action, document.viewport).is_none() {
                 document.sync(ui, controller, record.asset, true);
@@ -1118,7 +1205,8 @@ impl EditorDocuments {
                 Surface::Ui { .. }
                 | Surface::Asset { .. }
                 | Surface::Material(_)
-                | Surface::Model(_) => {}
+                | Surface::Model(_)
+                | Surface::Effect(_) => {}
             }
         }
     }
@@ -1402,6 +1490,16 @@ impl EditorDocuments {
             }
         }
     }
+    pub fn open_effect_bindings(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        controller: &mut ProjectController,
+    ) -> Result<(), String> {
+        self.effect_bindings
+            .as_mut()
+            .ok_or("特效弹窗尚未安装")?
+            .open(ui, controller)
+    }
     pub fn play_scene_animation(&mut self) -> Result<(), String> {
         let Some(record) = self
             .active
@@ -1445,7 +1543,7 @@ impl EditorDocuments {
             ..
         } = &mut record.surface
         {
-            preview.update_animation(snapshot, f64::from(delta_seconds.clamp(0., 0.25)))?;
+            preview.update_animation(snapshot, f64::from(delta_seconds.max(0.)))?;
         }
         Ok(())
     }
@@ -1465,6 +1563,117 @@ impl EditorDocuments {
         };
         let snapshot = snapshot.as_ref().ok_or("Scene 快照尚未就绪")?;
         preview.next_animation_clip(snapshot)
+    }
+    pub fn sync_scene_playback_widgets(&mut self, ui: &mut DeclarativeUi) {
+        for record in self.records.values() {
+            if let Surface::Scene { preview, ids, .. } = &record.surface {
+                let (time, duration) = preview.playback_position();
+                ui.runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut_preserving_structure(ids.timeline, |w| {
+                        w.as_any_mut()
+                            .downcast_mut::<eui::Slider>()
+                            .unwrap()
+                            .set_value(if duration > 0. {
+                                (time / duration) as f32
+                            } else {
+                                0.
+                            })
+                    });
+                ui.runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut_preserving_structure(ids.time_label, |w| {
+                        w.as_any_mut()
+                            .downcast_mut::<eui::Label>()
+                            .unwrap()
+                            .set_text(format!(
+                                "帧 {} · {time:.3}/{duration:.2}s{}",
+                                (time * 60.).floor() as u64,
+                                preview
+                                    .playback_warning()
+                                    .map(|s| format!(" · {s}"))
+                                    .unwrap_or_default()
+                            ))
+                    });
+            }
+        }
+    }
+    pub fn scene_playback_action(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        action: &UiAction,
+    ) -> Option<Result<(), String>> {
+        let record = self.records.get_mut(self.active.as_ref()?)?;
+        let Surface::Scene {
+            preview,
+            ids,
+            snapshot: Some(snapshot),
+            ..
+        } = &mut record.surface
+        else {
+            return None;
+        };
+        let result = if action.source == ids.timeline && action.kind == UiActionKind::ValueChanged {
+            let UiActionValue::Number(value) = action.value else {
+                return None;
+            };
+            if !value.is_finite() {
+                return Some(Err("时间必须为有限数".into()));
+            }
+            preview.ensure_first_animation(snapshot).and_then(|_| {
+                let (_, duration) = preview.playback_position();
+                preview.seek_animation(snapshot, value.clamp(0., 1.) * duration)
+            })
+        } else if action.source == ids.playback_loop && action.kind == UiActionKind::ValueChanged {
+            let UiActionValue::Bool(value) = action.value else {
+                return None;
+            };
+            preview.set_looping(snapshot, value)
+        } else if action.source == ids.playback_speed
+            && action.kind == UiActionKind::SelectionChanged
+        {
+            let UiActionValue::Selection {
+                key: Some(UiSelectionKey::Text(key)),
+                ..
+            } = &action.value
+            else {
+                return None;
+            };
+            key.parse::<f64>()
+                .map_err(|_| "无效播放速度".into())
+                .and_then(|value| preview.set_speed(snapshot, value))
+        } else {
+            return None;
+        };
+        self.sync_scene_playback_widgets(ui);
+        Some(result)
+    }
+    pub fn stop_scene_animation(&mut self) -> Result<(), String> {
+        let record = self
+            .records
+            .get_mut(self.active.as_ref().ok_or("没有打开的Scene")?)
+            .ok_or("没有打开的Scene")?;
+        let Surface::Scene { preview, .. } = &mut record.surface else {
+            return Err("当前文档不是Scene".into());
+        };
+        preview.stop_animation();
+        Ok(())
+    }
+    pub fn step_scene_animation_back(&mut self) -> Result<(), String> {
+        let record = self
+            .records
+            .get_mut(self.active.as_ref().ok_or("没有打开的Scene")?)
+            .ok_or("没有打开的Scene")?;
+        let Surface::Scene {
+            preview,
+            snapshot: Some(snapshot),
+            ..
+        } = &mut record.surface
+        else {
+            return Err("Scene尚未就绪".into());
+        };
+        preview.ensure_first_animation(snapshot)?;
+        preview.step_frame(snapshot, false)
     }
     pub fn pause_scene_animation(&mut self) -> Result<(), String> {
         let Some(record) = self
@@ -1511,6 +1720,7 @@ impl EditorDocuments {
                 | Surface::Asset { toolbar, .. } => *toolbar,
                 Surface::Material(document) => document.toolbar,
                 Surface::Model(document) => document.toolbar,
+                Surface::Effect(document) => document.toolbar,
                 _ => continue,
             };
             let width = ui
@@ -1584,6 +1794,8 @@ impl EditorDocuments {
             .filter_map(|(_, record)| {
                 if let Surface::Material(document) = &record.surface {
                     Some(document.image())
+                } else if let Surface::Effect(document) = &record.surface {
+                    Some(document.image())
                 } else if let Surface::Model(document) = &record.surface {
                     Some(document.image())
                 } else {
@@ -1606,6 +1818,9 @@ impl EditorDocuments {
         let mut encoded = false;
         for key in self.visible_keys(ui) {
             if let Some(record) = self.records.get_mut(&key) {
+                if let Surface::Effect(document) = &mut record.surface {
+                    document.encode(ui, frame);
+                }
                 if let Surface::Model(document) = &mut record.surface {
                     document.encode(ui, frame);
                 }

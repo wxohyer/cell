@@ -395,3 +395,20 @@ Prefab 高亮覆盖当前实例的投影子树，不点亮共享模型的其他�
 几何和变换；旧 Gizmo 角框已移除。只读会话保留选中与悬停反馈，不依赖变换工具的写权限。
 指针离开视口、进入浮动工具/菜单、失焦或开始拖动时清除悬停；选中状态保持独立。
 渲染与预算合同见[静态场景预览](../../render/docs/static-scene-preview.md#悬停轮廓与选中外发光)。
+
+
+## 课件特效
+
+Project Browser 的 `.celleffect` 资源使用独立特效页：播放/停止、前后逐帧、时间定位、循环/倍速、
+相机、地面/白底和路径辅助线。核心采用确定性的解析求值，暂停、倒退和重复编码不产生第二套粒子状态。
+Scene 的机械、锚点与特效采样同一时间，并以完整 Renderer/Animator 实例身份隔离同一模型的多个实例。
+
+Scene 工具栏提供“升级特效格式”“导入特效”“特效绑定”。升级是显式 Project 迁移（Scene/Prefab v4、epoch 7），
+保留备份并归档旧历史；打开旧项目不自动升级。应用的显式“升级场景格式”采用当前支持版本。
+导入界面接受引用当前项目资源的 `.celleffect`；来源 alias 必须通过正式候选图和明确映射处理，不能把 alias 当磁盘路径。
+绑定弹窗位于应用 GlobalOverlays，表单是临时 Draft；确认才发一次检查基线的 Command，取消不改作者状态。
+没有粒子节点编辑器，也不执行 Unity/UE/Blender 的原生特效图。
+
+[验收生成器与说明](../../docs/development/courseware-effects-acceptance.md)提供新的 `.cell` 项目，
+包含 Main、DualEngine、单项 Scene 和三种软件的真实烘焙图集。实现/性能/平台证据见
+[施工记录](../../docs/development/courseware-effects-implementation.md)。

@@ -79,11 +79,12 @@ struct Intent {
 }
 impl Intent {
     fn validate_schema(&self) -> Result<(), ProjectCommitError> {
-        if !matches!(self.schema, 1..=4)
+        if !matches!(self.schema, 1..=5)
             || (self.schema == 1 && !self.relation_objects.is_empty())
             || (self.schema < 3 && (self.target_epoch.is_some() || self.head.schema_version > 4))
             || (self.schema == 3 && (self.target_epoch != Some(5) || self.head.schema_version > 5))
             || (self.schema == 4 && (self.target_epoch != Some(6) || self.head.schema_version > 6))
+            || (self.schema == 5 && (self.target_epoch != Some(7) || self.head.schema_version > 7))
         {
             return Err(conflict("unsupported domain migration intent"));
         }
@@ -475,7 +476,7 @@ pub(crate) async fn prepare<S: AsyncStorage>(
     )
     .await?;
     target_epoch = target_epoch.max(relations.minimum_epoch);
-    if !(3..=6).contains(&target_epoch) {
+    if !(3..=7).contains(&target_epoch) {
         return Err(invalid("unsupported migration target epoch"));
     }
     verify_existing_relations(storage, state, &relations.objects).await?;
@@ -588,7 +589,9 @@ pub(crate) async fn install<S: AsyncStorage>(
     let intent = Intent {
         // Older recovery code ignores unknown fields. A distinct intent schema is
         // necessary before publishing a barrier, not only in the final Head format.
-        schema: if plan.target_epoch >= 6 {
+        schema: if plan.target_epoch >= 7 {
+            5
+        } else if plan.target_epoch >= 6 {
             4
         } else if plan.target_epoch >= 5 {
             3

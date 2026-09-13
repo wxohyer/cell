@@ -9,6 +9,7 @@ pub enum EditorKind {
     Prefab,
     Material,
     Model,
+    Effect,
     Asset,
 }
 
@@ -59,6 +60,11 @@ impl EditorRegistry {
                 title: "材质预览器",
                 summary: "球体、圆柱与项目模型的灯光材质预览",
             },
+            EditorKind::Effect => EditorDescriptor {
+                kind,
+                title: "特效预览器",
+                summary: "路径粒子、火花、烟雾与 UV 动画 · 可定位与逐帧回放",
+            },
             EditorKind::Model => EditorDescriptor {
                 kind,
                 title: "模型预览器",
@@ -76,6 +82,7 @@ impl EditorRegistry {
             AssetKind::Prefab => EditorKind::Prefab,
             AssetKind::Material => EditorKind::Material,
             AssetKind::Model => EditorKind::Model,
+            AssetKind::Custom(value) if value == "cell.effect" => EditorKind::Effect,
             AssetKind::Custom(value) if value == "gaussian-splat" => EditorKind::Model,
             _ => EditorKind::Asset,
         };

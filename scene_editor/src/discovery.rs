@@ -33,6 +33,28 @@ pub(crate) fn schema() -> ProjectDomainSchema {
         domain: "cell.scene".parse().unwrap(),
         operations: vec![
             op(
+                "scene.effect_add",
+                entity,
+                "Add a complete typed Effect binding in Scene v4.",
+                vec![p(
+                    "scene.effect",
+                    Some(Text),
+                    true,
+                    "EffectComponent JSON; complete identities and bound resources",
+                )],
+            ),
+            op(
+                "scene.effect_set",
+                component,
+                "Atomically replace a complete typed Effect binding.",
+                vec![p(
+                    "scene.effect",
+                    Some(Text),
+                    true,
+                    "EffectComponent JSON; complete identities and bound resources",
+                )],
+            ),
+            op(
                 "scene.light_create",
                 parent,
                 "Create an entity with a physical light in Scene v3.",
@@ -350,5 +372,6 @@ pub(crate) fn referenced_assets(
         }
     }
     refs.extend(crate::material_bindings::references(scene));
+    refs.extend(crate::effect_bindings::references(scene));
     refs
 }

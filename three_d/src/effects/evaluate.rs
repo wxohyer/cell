@@ -1,0 +1,602 @@
+use super::*;
+use crate::{
+    asset::{AssetError, AssetResult, require},
+    runtime::TimeSample,
+};
+use std::collections::BTreeMap;
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ParticleId {
+    pub emitter: LocalId,
+    pub cycle: i64,
+    pub kind: u8,
+    pub index: u32,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct ParticleDraw {
+    pub id: ParticleId,
+    pub position: [f64; 3],
+    pub size: f64,
+    pub color: [f32; 4],
+    pub output: EvaluatedOutput,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct SurfaceDraw {
+    pub id: LocalId,
+    pub transform: [[f64; 4]; 4],
+    pub geometry: SurfaceGeometry,
+    pub color: [f32; 4],
+    pub output: EvaluatedOutput,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct EvaluatedOutput {
+    pub texture: LocalId,
+    pub blend: BlendMode,
+    pub intensity: f32,
+    pub uv: UvTransform,
+    pub time_seconds: f64,
+    pub frame: Option<AtlasFrame>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AtlasFrame {
+    pub columns: u32,
+    pub rows: u32,
+    pub index: u32,
+    pub padding_pixels: u32,
+}
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EffectFrame {
+    pub particles: Vec<ParticleDraw>,
+    pub surfaces: Vec<SurfaceDraw>,
+}
+#[derive(Clone, Debug)]
+pub struct EffectInstance {
+    pub enabled: bool,
+    pub seed_override: Option<u32>,
+    pub tint: [f64; 4],
+    pub intensity: f64,
+    pub anchors: BTreeMap<LocalId, [[f64; 4]; 4]>,
+}
+impl Default for EffectInstance {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            seed_override: None,
+            tint: [1.; 4],
+            intensity: 1.,
+            anchors: BTreeMap::new(),
+        }
+    }
+}
+#[derive(Clone, Debug)]
+pub struct EffectProgram {
+    asset: EffectAsset,
+    paths: BTreeMap<LocalId, CompiledPath>,
+}
+#[derive(Clone, Debug)]
+struct PathPoint {
+    distance: f64,
+    segment: usize,
+    t: f64,
+    tangent: [f64; 3],
+    normal: [f64; 3],
+}
+#[derive(Clone, Debug)]
+struct CompiledPath {
+    segments: Vec<[[f64; 3]; 4]>,
+    points: Vec<PathPoint>,
+    length: f64,
+}
+impl EffectAsset {
+    pub fn compile(&self) -> AssetResult<EffectProgram> {
+        self.validate()?;
+        let paths = self
+            .paths
+            .iter()
+            .map(|p| (p.id.clone(), CompiledPath::new(p)))
+            .collect();
+        Ok(EffectProgram {
+            asset: self.clone(),
+            paths,
+        })
+    }
+}
+impl EffectProgram {
+    pub fn asset(&self) -> &EffectAsset {
+        &self.asset
+    }
+    pub fn evaluate(
+        &self,
+        time: TimeSample,
+        instance: &EffectInstance,
+    ) -> AssetResult<EffectFrame> {
+        require(
+            time.fraction.is_finite()
+                && (0. ..1.).contains(&time.fraction)
+                && time.absolute_tick.unsigned_abs() <= 1_000_000_000_000,
+            "effect sample time",
+        )?;
+        require(
+            instance
+                .tint
+                .iter()
+                .all(|v| v.is_finite() && (0. ..=1.).contains(v))
+                && instance.intensity.is_finite()
+                && (0. ..=16.).contains(&instance.intensity),
+            "effect instance appearance",
+        )?;
+        if !instance.anchors.is_empty() {
+            require(
+                instance.anchors.len() == self.asset.anchors.len()
+                    && self
+                        .asset
+                        .anchors
+                        .iter()
+                        .all(|a| instance.anchors.contains_key(&a.id)),
+                "incomplete effect anchor snapshot",
+            )?;
+        }
+        for matrix in instance.anchors.values() {
+            require(
+                matrix
+                    .iter()
+                    .flatten()
+                    .all(|v| v.is_finite() && v.abs() <= 1e8)
+                    && matrix[0][3] == 0.
+                    && matrix[1][3] == 0.
+                    && matrix[2][3] == 0.
+                    && matrix[3][3] == 1.,
+                "effect anchor matrix",
+            )?;
+        }
+        let mut frame = EffectFrame::default();
+        let t = time.ticks();
+        let d = self.asset.duration_ticks as f64;
+        if !instance.enabled || (self.asset.play_mode == PlayMode::Once && (t < 0. || t >= d)) {
+            return Ok(frame);
+        }
+        let phase = if self.asset.play_mode == PlayMode::Periodic {
+            time.phase(self.asset.duration_ticks)
+        } else {
+            t
+        };
+        let cycle = if self.asset.play_mode == PlayMode::Periodic {
+            time.cycle(self.asset.duration_ticks)
+        } else {
+            0
+        };
+        let seed = instance.seed_override.unwrap_or(self.asset.seed);
+        for e in &self.asset.emitters {
+            let matrix = matrix_mul(self.anchor(&e.anchor, instance), e.transform.matrix());
+            for birth_cycle in if self.asset.play_mode == PlayMode::Periodic {
+                cycle - 1..=cycle
+            } else {
+                0..=0
+            } {
+                let local_t = phase + (cycle - birth_cycle) as f64 * d;
+                let rate = e.rate_per_second;
+                if rate > 0 {
+                    let total =
+                        ((e.window[1] - e.window[0]) as u64 * rate as u64).div_ceil(120) as u32;
+                    let lo = ((((local_t - e.lifetime_ticks[1] as f64 - e.window[0] as f64)
+                        * rate as f64
+                        / 120.)
+                        .floor()
+                        + 1.)
+                        .max(0.) as u32)
+                        .min(total);
+                    let hi = (((local_t - e.window[0] as f64) * rate as f64 / 120.)
+                        .floor()
+                        .max(-1.) as i64
+                        + 1)
+                    .max(0)
+                    .min(total as i64) as u32;
+                    for k in lo..hi {
+                        self.particle(
+                            e,
+                            seed,
+                            birth_cycle,
+                            0,
+                            k,
+                            (local_t * rate as f64
+                                - (e.window[0] as u64 * rate as u64 + k as u64 * 120) as f64)
+                                / rate as f64,
+                            matrix,
+                            instance,
+                            &mut frame,
+                        );
+                    }
+                }
+                let mut index = 0;
+                for b in &e.bursts {
+                    if local_t >= b.tick as f64
+                        && local_t - (b.tick as f64) < (e.lifetime_ticks[1] as f64)
+                    {
+                        for k in 0..b.count {
+                            self.particle(
+                                e,
+                                seed,
+                                birth_cycle,
+                                1,
+                                index + k,
+                                local_t - b.tick as f64,
+                                matrix,
+                                instance,
+                                &mut frame,
+                            );
+                        }
+                    }
+                    index += b.count;
+                }
+            }
+        }
+        for s in &self.asset.surfaces {
+            if phase < s.window[0] as f64 || phase >= s.window[1] as f64 {
+                continue;
+            }
+            let elapsed = phase - s.window[0] as f64;
+            let u = elapsed / (s.window[1] - s.window[0]) as f64;
+            let mut transform = s.transform;
+            let scale = sample_array(&s.scale_over_phase, u);
+            for (v, m) in transform.scale.iter_mut().zip(scale) {
+                *v *= m;
+            }
+            frame.surfaces.push(SurfaceDraw {
+                id: s.id.clone(),
+                transform: matrix_mul(self.anchor(&s.anchor, instance), transform.matrix()),
+                geometry: s.geometry.clone(),
+                color: color(sample_array(&s.color_over_phase, u), instance.tint),
+                output: output(&s.output, elapsed / 120., u, instance.intensity),
+            });
+        }
+        if frame.particles.len() > MAX_PARTICLES {
+            return Err(AssetError::Budget);
+        }
+        Ok(frame)
+    }
+    fn anchor(&self, id: &LocalId, instance: &EffectInstance) -> [[f64; 4]; 4] {
+        instance.anchors.get(id).copied().unwrap_or_else(|| {
+            self.asset
+                .anchors
+                .iter()
+                .find(|a| &a.id == id)
+                .expect("validated anchor")
+                .preview_transform
+                .matrix()
+        })
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn particle(
+        &self,
+        e: &Emitter,
+        seed: u32,
+        cycle: i64,
+        kind: u8,
+        index: u32,
+        age: f64,
+        matrix: [[f64; 4]; 4],
+        instance: &EffectInstance,
+        frame: &mut EffectFrame,
+    ) {
+        let lifetime = e.lifetime_ticks[0]
+            + random_word(seed, &e.id, kind, index, 0)
+                % (e.lifetime_ticks[1] - e.lifetime_ticks[0] + 1);
+        if age < 0. || age >= lifetime as f64 {
+            return;
+        }
+        let u = age / lifetime as f64;
+        let random = |c| random_unit(seed, &e.id, kind, index, c);
+        let local = match &e.motion {
+            Motion::Path { path, radius } => self.paths[path].sample(
+                u,
+                radius * random(1).sqrt(),
+                random(2) * std::f64::consts::TAU,
+            ),
+            Motion::Ballistic {
+                speed,
+                cone_degrees,
+                acceleration,
+            } => {
+                let cos = 1. - random(1) * (1. - cone_degrees.to_radians().cos());
+                let sin = (1. - cos * cos).max(0.).sqrt();
+                let phi = random(2) * std::f64::consts::TAU;
+                let v = speed[0] + random(3) * (speed[1] - speed[0]);
+                let sec = age / 120.;
+                let dir = [sin * phi.cos(), sin * phi.sin(), cos];
+                std::array::from_fn(|i| dir[i] * v * sec + 0.5 * acceleration[i] * sec * sec)
+            }
+        };
+        let scale = (0..3)
+            .map(|i| matrix[i][0].hypot(matrix[i][1]).hypot(matrix[i][2]))
+            .fold(0., f64::max);
+        frame.particles.push(ParticleDraw {
+            id: ParticleId {
+                emitter: e.id.clone(),
+                cycle,
+                kind,
+                index,
+            },
+            position: transform_point(matrix, local),
+            size: sample_scalar(&e.size_over_life, u) * scale,
+            color: color(sample_array(&e.color_over_life, u), instance.tint),
+            output: output(&e.output, age / 120., u, instance.intensity),
+        });
+    }
+}
+fn color(a: [f64; 4], b: [f64; 4]) -> [f32; 4] {
+    std::array::from_fn(|i| (a[i] * b[i]) as f32)
+}
+fn output(o: &EffectOutput, t: f64, u: f64, intensity: f64) -> EvaluatedOutput {
+    let frame = o.flipbook.map(|f| {
+        let local = match f.sampling {
+            FlipbookSampling::Lifetime => (u * f.frame_count as f64).floor() as u32,
+            FlipbookSampling::Fps { fps, wrap } => {
+                let n = (t * fps as f64).floor() as u32;
+                if wrap == UvAddress::Repeat {
+                    n % f.frame_count
+                } else {
+                    n
+                }
+            }
+        }
+        .min(f.frame_count - 1);
+        AtlasFrame {
+            columns: f.columns,
+            rows: f.rows,
+            index: f.first_frame + local,
+            padding_pixels: f.padding_pixels,
+        }
+    });
+    EvaluatedOutput {
+        texture: o.texture.clone(),
+        blend: o.blend,
+        intensity: (o.intensity * intensity) as f32,
+        uv: o.uv.unwrap_or_default(),
+        time_seconds: t,
+        frame,
+    }
+}
+fn bracket<T>(keys: &[CurveKey<T>], u: f64) -> (usize, f64) {
+    let i = keys
+        .partition_point(|k| k.u <= u)
+        .saturating_sub(1)
+        .min(keys.len() - 2);
+    (
+        i,
+        ((u - keys[i].u) / (keys[i + 1].u - keys[i].u)).clamp(0., 1.),
+    )
+}
+fn sample_scalar(keys: &[CurveKey<f64>], u: f64) -> f64 {
+    let (i, t) = bracket(keys, u);
+    keys[i].value * (1. - t) + keys[i + 1].value * t
+}
+fn sample_array<const N: usize>(keys: &[CurveKey<[f64; N]>], u: f64) -> [f64; N] {
+    let (i, t) = bracket(keys, u);
+    std::array::from_fn(|c| keys[i].value[c] * (1. - t) + keys[i + 1].value[c] * t)
+}
+/// teaching_v1 RNG: FNV-1a 32-bit over LE seed, UTF-8 ID length then bytes, kind,
+/// LE spawn index and LE channel, followed by Murmur3 fmix32. Cycles deliberately omitted.
+pub fn random_word(seed: u32, id: &LocalId, kind: u8, index: u32, channel: u32) -> u32 {
+    let mut h = 2166136261u32;
+    for b in seed
+        .to_le_bytes()
+        .into_iter()
+        .chain((id.as_str().len() as u32).to_le_bytes())
+        .chain(id.as_str().bytes())
+        .chain([kind])
+        .chain(index.to_le_bytes())
+        .chain(channel.to_le_bytes())
+    {
+        h = (h ^ b as u32).wrapping_mul(16777619);
+    }
+    h ^= h >> 16;
+    h = h.wrapping_mul(0x85ebca6b);
+    h ^= h >> 13;
+    h = h.wrapping_mul(0xc2b2ae35);
+    h ^ (h >> 16)
+}
+fn random_unit(seed: u32, id: &LocalId, kind: u8, index: u32, channel: u32) -> f64 {
+    random_word(seed, id, kind, index, channel) as f64 / 4294967296.
+}
+pub(crate) fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
+    sub(a, b).iter().map(|v| v * v).sum::<f64>().sqrt()
+}
+fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    std::array::from_fn(|i| a[i] - b[i])
+}
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    (0..3).map(|i| a[i] * b[i]).sum()
+}
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+fn normalize(a: [f64; 3]) -> [f64; 3] {
+    let len = dot(a, a).sqrt();
+    a.map(|v| v / len)
+}
+fn bezier(s: &[[f64; 3]; 4], t: f64) -> [f64; 3] {
+    let q = 1. - t;
+    std::array::from_fn(|i| {
+        q * q * q * s[0][i]
+            + 3. * q * q * t * s[1][i]
+            + 3. * q * t * t * s[2][i]
+            + t * t * t * s[3][i]
+    })
+}
+fn tangent(s: &[[f64; 3]; 4], t: f64) -> [f64; 3] {
+    let q = 1. - t;
+    std::array::from_fn(|i| {
+        3. * q * q * (s[1][i] - s[0][i])
+            + 6. * q * t * (s[2][i] - s[1][i])
+            + 3. * t * t * (s[3][i] - s[2][i])
+    })
+}
+pub(crate) fn validate_segment(s: &[[f64; 3]; 4]) -> AssetResult<()> {
+    // A cusp can lie between LUT samples. Any zero vector derivative must also be a
+    // root of its strongest scalar component, whose quadratic roots are bounded.
+    let coefficients: [[f64; 3]; 3] = std::array::from_fn(|i| {
+        [
+            -s[0][i] + 3. * s[1][i] - 3. * s[2][i] + s[3][i],
+            2. * (s[0][i] - 2. * s[1][i] + s[2][i]),
+            s[1][i] - s[0][i],
+        ]
+    });
+    let [a, b, c] = coefficients
+        .into_iter()
+        .max_by(|a, b| {
+            a.iter()
+                .map(|x| x.abs())
+                .sum::<f64>()
+                .total_cmp(&b.iter().map(|x| x.abs()).sum::<f64>())
+        })
+        .expect("three axes");
+    let roots = if a.abs() < 1e-15 {
+        if b.abs() < 1e-15 {
+            [f64::NAN; 2]
+        } else {
+            [-c / b, f64::NAN]
+        }
+    } else {
+        let discriminant = b * b - 4. * a * c;
+        if discriminant < 0. {
+            [f64::NAN; 2]
+        } else {
+            let root = discriminant.sqrt();
+            [(-b - root) / (2. * a), (-b + root) / (2. * a)]
+        }
+    };
+    for t in roots {
+        if (0. ..=1.).contains(&t) {
+            require(
+                dot(tangent(s, t), tangent(s, t)) > 1e-18,
+                "degenerate effect path interior tangent",
+            )?;
+        }
+    }
+    let mut previous = s[0];
+    let mut total = 0.;
+    for k in 0..=64 {
+        let t = k as f64 / 64.;
+        require(
+            dot(tangent(s, t), tangent(s, t)) > 1e-18,
+            "degenerate effect path tangent",
+        )?;
+        let p = bezier(s, t);
+        total += distance(p, previous);
+        previous = p;
+    }
+    require(total > 1e-9 && total.is_finite(), "degenerate effect path")
+}
+fn transported(normal: [f64; 3], a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    let axis = cross(a, b);
+    let c = dot(a, b).clamp(-1., 1.);
+    if c < -0.999999 {
+        return normal;
+    }
+    let v = cross(axis, normal);
+    let vv = cross(axis, v);
+    normalize(std::array::from_fn(|i| normal[i] + v[i] + vv[i] / (1. + c)))
+}
+impl CompiledPath {
+    fn new(path: &EffectPath) -> Self {
+        let mut points = Vec::new();
+        let mut previous = path.segments[0][0];
+        let mut length = 0.;
+        let mut prev_tangent = normalize(tangent(&path.segments[0], 0.));
+        let basis = if prev_tangent[1].abs() < 0.9 {
+            [0., 1., 0.]
+        } else {
+            [1., 0., 0.]
+        };
+        let mut normal = normalize(cross(prev_tangent, basis));
+        for (segment, s) in path.segments.iter().enumerate() {
+            for k in 0..=64 {
+                let t = k as f64 / 64.;
+                let p = bezier(s, t);
+                length += distance(p, previous);
+                let tangent = normalize(tangent(s, t));
+                normal = transported(normal, prev_tangent, tangent);
+                points.push(PathPoint {
+                    distance: length,
+                    segment,
+                    t,
+                    tangent,
+                    normal,
+                });
+                previous = p;
+                prev_tangent = tangent;
+            }
+        }
+        Self {
+            segments: path.segments.clone(),
+            points,
+            length,
+        }
+    }
+    fn sample(&self, u: f64, radius: f64, phi: f64) -> [f64; 3] {
+        let d = u.clamp(0., 1.) * self.length;
+        let i = self
+            .points
+            .partition_point(|p| p.distance <= d)
+            .saturating_sub(1)
+            .min(self.points.len() - 2);
+        let a = &self.points[i];
+        let b = &self.points[i + 1];
+        let f = if b.distance > a.distance {
+            (d - a.distance) / (b.distance - a.distance)
+        } else {
+            0.
+        };
+        let (segment, t) = if a.segment == b.segment {
+            (a.segment, a.t + (b.t - a.t) * f)
+        } else {
+            (b.segment, b.t * f)
+        };
+        let p = bezier(&self.segments[segment], t);
+        let tangent = normalize(tangent(&self.segments[segment], t));
+        let n = transported(a.normal, a.tangent, tangent);
+        let binormal = cross(tangent, n);
+        std::array::from_fn(|i| p[i] + radius * (phi.cos() * n[i] + phi.sin() * binormal[i]))
+    }
+}
+impl EffectTransform {
+    pub fn matrix(&self) -> [[f64; 4]; 4] {
+        let [x, y, z, w] = self.rotation;
+        let [sx, sy, sz] = self.scale;
+        [
+            [
+                (1. - 2. * (y * y + z * z)) * sx,
+                2. * (x * y + w * z) * sx,
+                2. * (x * z - w * y) * sx,
+                0.,
+            ],
+            [
+                2. * (x * y - w * z) * sy,
+                (1. - 2. * (x * x + z * z)) * sy,
+                2. * (y * z + w * x) * sy,
+                0.,
+            ],
+            [
+                2. * (x * z + w * y) * sz,
+                2. * (y * z - w * x) * sz,
+                (1. - 2. * (x * x + y * y)) * sz,
+                0.,
+            ],
+            [
+                self.translation[0],
+                self.translation[1],
+                self.translation[2],
+                1.,
+            ],
+        ]
+    }
+}
+pub fn matrix_mul(a: [[f64; 4]; 4], b: [[f64; 4]; 4]) -> [[f64; 4]; 4] {
+    std::array::from_fn(|c| std::array::from_fn(|r| (0..4).map(|k| a[k][r] * b[c][k]).sum()))
+}
+pub fn transform_point(m: [[f64; 4]; 4], p: [f64; 3]) -> [f64; 3] {
+    std::array::from_fn(|r| m[3][r] + (0..3).map(|k| m[k][r] * p[k]).sum::<f64>())
+}

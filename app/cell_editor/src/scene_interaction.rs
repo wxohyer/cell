@@ -108,6 +108,12 @@ impl SceneInteraction {
             self.cancel();
         }
     }
+    pub fn visual_edit(&self) -> Option<(SceneEntityId, SceneTransform)> {
+        self.draft()
+            .zip(self.owner)
+            .map(|(value, lease)| (lease.entity, value))
+            .or_else(|| self.submitted.map(|(lease, value)| (lease.entity, value)))
+    }
     pub fn visual_transform(&self) -> Option<SceneTransform> {
         self.draft()
             .or_else(|| self.submitted.map(|(_, value)| value))

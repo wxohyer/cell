@@ -1,0 +1,327 @@
+use super::*;
+use crate::asset::{AssetError, AssetResult, require};
+use std::collections::BTreeSet;
+fn range(v: f64, min: f64, max: f64) -> bool {
+    v.is_finite() && v >= min && v <= max
+}
+fn ids<'a>(values: impl Iterator<Item = &'a LocalId>) -> AssetResult<()> {
+    let mut ids = BTreeSet::new();
+    for id in values {
+        require(ids.insert(id), "duplicate effect local identity")?;
+    }
+    Ok(())
+}
+fn curve<T>(keys: &[CurveKey<T>], valid: impl Fn(&T) -> bool) -> AssetResult<()> {
+    require((2..=16).contains(&keys.len()), "effect curve key count")?;
+    require(
+        keys[0].u == 0. && keys[keys.len() - 1].u == 1.,
+        "effect curve endpoints",
+    )?;
+    for (i, k) in keys.iter().enumerate() {
+        require(
+            range(k.u, 0., 1.) && valid(&k.value) && (i == 0 || k.u > keys[i - 1].u),
+            "effect curve value/order",
+        )?;
+    }
+    Ok(())
+}
+impl EffectTransform {
+    pub fn validate(&self) -> AssetResult<()> {
+        require(
+            self.translation.iter().all(|v| range(*v, -10000., 10000.))
+                && self
+                    .scale
+                    .iter()
+                    .all(|v| range(*v, f64::MIN_POSITIVE, 100.)),
+            "effect transform range",
+        )?;
+        require(
+            self.rotation.iter().all(|v| v.is_finite())
+                && (self.rotation.iter().map(|v| v * v).sum::<f64>() - 1.).abs() <= 1e-6,
+            "effect unit quaternion",
+        )
+    }
+}
+impl EffectAsset {
+    /// Conservative simultaneous birth bound used by asset validation and Scene admission.
+    pub fn max_particle_candidates(&self) -> AssetResult<usize> {
+        self.validate()?;
+        Ok(self
+            .emitters
+            .iter()
+            .map(|e| particle_bound(e, self.duration_ticks, self.play_mode))
+            .sum())
+    }
+    pub fn validate_committed(&self) -> AssetResult<()> {
+        self.validate()?;
+        require(
+            self.resources
+                .iter()
+                .all(|r| matches!(r.source, EffectResourceSource::Asset(_))),
+            "unresolved effect resource alias",
+        )
+    }
+    pub fn validate(&self) -> AssetResult<()> {
+        require(crate::asset::text_valid(&self.name, 128), "effect name")?;
+        if self.profile != "teaching_v1" || self.tick_rate != 120 {
+            return Err(AssetError::Unsupported);
+        }
+        require((1..=7200).contains(&self.duration_ticks), "effect duration")?;
+        if self.resources.len() > 32
+            || !(1..=8).contains(&self.anchors.len())
+            || self.paths.len() > 8
+            || self.emitters.len() > 8
+            || self.surfaces.len() > 4
+            || self.emitters.len() + self.surfaces.len() == 0
+        {
+            return Err(AssetError::Budget);
+        }
+        ids(self.resources.iter().map(|v| &v.id))?;
+        ids(self.anchors.iter().map(|v| &v.id))?;
+        ids(self.paths.iter().map(|v| &v.id))?;
+        ids(self.emitters.iter().map(|v| &v.id))?;
+        ids(self.surfaces.iter().map(|v| &v.id))?;
+        for r in &self.resources {
+            if let EffectResourceSource::Alias { alias } = &r.source {
+                require(
+                    crate::asset::text_valid(alias, 128),
+                    "effect resource alias",
+                )?;
+            }
+        }
+        for a in &self.anchors {
+            a.preview_transform.validate()?;
+        }
+        let mut points = 0;
+        for p in &self.paths {
+            require((1..=16).contains(&p.segments.len()), "effect path segments")?;
+            points += p.segments.len() * 4;
+            for (i, s) in p.segments.iter().enumerate() {
+                require(
+                    s.iter().flatten().all(|v| range(*v, -10000., 10000.)),
+                    "effect path position",
+                )?;
+                if i > 0 {
+                    require(
+                        super::evaluate::distance(p.segments[i - 1][3], s[0]) <= 1e-7,
+                        "discontinuous effect path",
+                    )?;
+                }
+                super::evaluate::validate_segment(s)?;
+            }
+        }
+        if points > 256 {
+            return Err(AssetError::Budget);
+        }
+        let mut candidates = 0usize;
+        for e in &self.emitters {
+            self.anchor(&e.anchor)?;
+            e.transform.validate()?;
+            self.window(e.window)?;
+            require(
+                e.rate_per_second <= 4096 && e.bursts.len() <= 16,
+                "effect emission range",
+            )?;
+            require(
+                e.lifetime_ticks[0] >= 1
+                    && e.lifetime_ticks[0] <= e.lifetime_ticks[1]
+                    && e.lifetime_ticks[1] <= 3600.min(self.duration_ticks),
+                "effect lifetime",
+            )?;
+            let mut burst_count = 0usize;
+            for (i, b) in e.bursts.iter().enumerate() {
+                require(
+                    b.tick >= e.window[0]
+                        && b.tick < e.window[1]
+                        && (1..=4096).contains(&b.count)
+                        && (i == 0 || b.tick > e.bursts[i - 1].tick),
+                    "effect burst",
+                )?;
+                burst_count += b.count as usize;
+            }
+            require(
+                e.rate_per_second > 0 || burst_count > 0,
+                "empty effect emitter",
+            )?;
+            candidates += particle_bound(e, self.duration_ticks, self.play_mode);
+            if self.play_mode == PlayMode::Once {
+                let n =
+                    ((e.window[1] - e.window[0]) as u64 * e.rate_per_second as u64).div_ceil(120);
+                if n > 0 {
+                    let last = e.window[0] as u64 * e.rate_per_second as u64 + (n - 1) * 120;
+                    require(
+                        last + e.lifetime_ticks[1] as u64 * e.rate_per_second as u64
+                            <= self.duration_ticks as u64 * e.rate_per_second as u64,
+                        "once effect truncates particles",
+                    )?;
+                }
+                for b in &e.bursts {
+                    require(
+                        b.tick + e.lifetime_ticks[1] <= self.duration_ticks,
+                        "once effect truncates burst",
+                    )?;
+                }
+            }
+            match &e.motion {
+                Motion::Path { path, radius } => {
+                    require(
+                        self.paths.iter().any(|p| &p.id == path),
+                        "missing effect path",
+                    )?;
+                    require(range(*radius, 0., 1.), "effect path radius")?;
+                }
+                Motion::Ballistic {
+                    speed,
+                    cone_degrees,
+                    acceleration,
+                } => require(
+                    range(speed[0], 0., 100.)
+                        && range(speed[1], speed[0], 100.)
+                        && range(*cone_degrees, 0., 180.)
+                        && acceleration.iter().all(|v| range(*v, -100., 100.)),
+                    "effect ballistic range",
+                )?,
+            }
+            self.output(&e.output)?;
+            curve(&e.size_over_life, |v| range(*v, 0., 10.))?;
+            curve(&e.color_over_life, |v| v.iter().all(|v| range(*v, 0., 1.)))?;
+        }
+        if candidates > MAX_PARTICLES {
+            return Err(AssetError::Budget);
+        }
+        for s in &self.surfaces {
+            self.anchor(&s.anchor)?;
+            s.transform.validate()?;
+            self.window(s.window)?;
+            self.output(&s.output)?;
+            curve(&s.color_over_phase, |v| v.iter().all(|v| range(*v, 0., 1.)))?;
+            curve(&s.scale_over_phase, |v| {
+                v.iter().all(|v| range(*v, 0., 100.))
+            })?;
+            match &s.geometry {
+                SurfaceGeometry::Quad { size } => require(
+                    size.iter().all(|v| range(*v, f64::MIN_POSITIVE, 10.)),
+                    "effect quad size",
+                )?,
+                SurfaceGeometry::CylinderShell {
+                    radius,
+                    height,
+                    segments,
+                    ..
+                } => require(
+                    range(*radius, f64::MIN_POSITIVE, 10.)
+                        && range(*height, f64::MIN_POSITIVE, 10.)
+                        && (8..=64).contains(segments),
+                    "effect cylinder geometry",
+                )?,
+                SurfaceGeometry::ModelPrimitive { model, .. } => {
+                    self.resource(model, ResourceKind::Model)?
+                }
+            }
+        }
+        if let Some(m) = &self.metadata {
+            for s in [
+                &m.description,
+                &m.source_tool,
+                &m.source_version,
+                &m.source_asset_label,
+                &m.bake_view,
+                &m.license_note,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                require(s.len() <= 2048 && !s.contains('\0'), "effect metadata text")?;
+            }
+            if serde_json::to_vec(m)?.len() > 8192 {
+                return Err(AssetError::Budget);
+            }
+        }
+        Ok(())
+    }
+    fn anchor(&self, id: &LocalId) -> AssetResult<()> {
+        require(
+            self.anchors.iter().any(|a| &a.id == id),
+            "missing effect anchor",
+        )
+    }
+    fn resource(&self, id: &LocalId, kind: ResourceKind) -> AssetResult<()> {
+        require(
+            self.resources.iter().any(|r| &r.id == id && r.kind == kind),
+            "missing/wrong effect resource",
+        )
+    }
+    fn window(&self, w: [u32; 2]) -> AssetResult<()> {
+        require(
+            w[0] < w[1] && w[1] <= self.duration_ticks,
+            "effect emission window",
+        )
+    }
+    fn output(&self, o: &EffectOutput) -> AssetResult<()> {
+        self.resource(&o.texture, ResourceKind::Texture)?;
+        require(range(o.intensity, 0., 16.), "effect intensity")?;
+        if let Some(uv) = o.uv {
+            require(
+                uv.scale.iter().all(|v| range(*v, f64::MIN_POSITIVE, 64.))
+                    && uv.offset.iter().all(|v| range(*v, -64., 64.))
+                    && uv.scroll_per_second.iter().all(|v| range(*v, -64., 64.))
+                    && range(uv.rotation_degrees, -360., 360.)
+                    && range(uv.rotation_speed_degrees, -3600., 3600.),
+                "effect UV range",
+            )?;
+        }
+        if let Some(f) = o.flipbook {
+            require(
+                (1..=32).contains(&f.columns)
+                    && (1..=32).contains(&f.rows)
+                    && f.frame_count > 0
+                    && f.first_frame <= 1024
+                    && f.frame_count <= 1024
+                    && f.first_frame + f.frame_count <= f.columns * f.rows
+                    && f.padding_pixels <= 16,
+                "effect flipbook range",
+            )?;
+            if let FlipbookSampling::Fps { fps, .. } = f.sampling {
+                require((1..=120).contains(&fps), "effect flipbook fps")?;
+            }
+        }
+        Ok(())
+    }
+}
+impl Flipbook {
+    pub fn validate_dimensions(&self, width: u32, height: u32) -> AssetResult<()> {
+        require(
+            self.columns > 0
+                && self.rows > 0
+                && width % self.columns == 0
+                && height % self.rows == 0
+                && width / self.columns > 2 * self.padding_pixels
+                && height / self.rows > 2 * self.padding_pixels,
+            "effect atlas dimensions/padding",
+        )
+    }
+}
+
+// Called only after the containing profile, windows and lifetime bounds have been validated.
+fn particle_bound(e: &Emitter, duration: u32, mode: PlayMode) -> usize {
+    let rate = (e.rate_per_second as u64 * e.lifetime_ticks[1] as u64).div_ceil(120) as usize;
+    let bursts = e
+        .bursts
+        .iter()
+        .map(|at| {
+            e.bursts
+                .iter()
+                .filter(|birth| {
+                    if mode == PlayMode::Periodic {
+                        (at.tick + duration - birth.tick) % duration < e.lifetime_ticks[1]
+                    } else {
+                        birth.tick <= at.tick && at.tick - birth.tick < e.lifetime_ticks[1]
+                    }
+                })
+                .map(|birth| birth.count as usize)
+                .sum::<usize>()
+        })
+        .max()
+        .unwrap_or(0);
+    rate + bursts
+}

@@ -24,6 +24,7 @@ pub struct AssetResourceSnapshot {
     pub project_revision: ProjectRevision,
     pub root: ResourceVersion,
     pub kind: AssetKind,
+    pub effects: BTreeMap<ResourceVersion, Arc<cell_3d::effects::EffectAsset>>,
     pub models: BTreeMap<ResourceVersion, Arc<ModelAsset>>,
     pub materials: BTreeMap<ResourceVersion, Arc<MaterialAsset>>,
     pub textures: BTreeMap<ResourceVersion, Arc<TextureAsset>>,
@@ -47,10 +48,12 @@ impl AssetResourceSnapshot {
         previous: Option<&Self>,
     ) -> Result<Self, Error> {
         let error = |code, message| Error::new(code, "load asset resource snapshot", message);
-        if !matches!(kind, AssetKind::Model | AssetKind::Material) {
+        if !matches!(kind, AssetKind::Model | AssetKind::Material)
+            && kind != crate::effect_asset_kind()
+        {
             return Err(error(
                 Code::InvalidRequest,
-                "preview root must be Model or Material",
+                "preview root must be Model, Material or Effect",
             ));
         }
         let mut loader = Loader::new(port, project, revision, limits, context);
@@ -74,6 +77,7 @@ impl AssetResourceSnapshot {
             project_revision: revision,
             root,
             kind,
+            effects: BTreeMap::new(),
             models: BTreeMap::new(),
             materials: BTreeMap::new(),
             textures: BTreeMap::new(),
@@ -102,6 +106,16 @@ impl AssetResourceSnapshot {
                 pending.push(reference, kind)?;
             }
             match document.data {
+                AssetData::Effect(effect) => {
+                    effect.validate_committed().map_err(|e| {
+                        Error::new(
+                            Code::InvalidRequest,
+                            "validate Effect resource",
+                            e.to_string(),
+                        )
+                    })?;
+                    result.effects.insert(version, Arc::new(effect));
+                }
                 AssetData::Model(model) => {
                     result.models.insert(version, Arc::new(model));
                 }
@@ -120,6 +134,29 @@ impl AssetResourceSnapshot {
             }
         }
         result.current_versions = pending.into_current_versions();
+        for effect in result.effects.values() {
+            crate::effect_resources::validate(
+                effect,
+                |r| {
+                    result
+                        .resolve_version(r)
+                        .and_then(|v| result.textures.get(&v).map(AsRef::as_ref))
+                },
+                |r| {
+                    result
+                        .resolve_version(r)
+                        .and_then(|v| result.models.get(&v).map(AsRef::as_ref))
+                },
+                |r| result.resolve_version(r),
+            )
+            .map_err(|e| {
+                Error::new(
+                    Code::InvalidTarget,
+                    "validate Effect resources",
+                    e.to_string(),
+                )
+            })?;
+        }
         // Reauthorize the root after all dependency reads and cache reuse. A fresh bounded read
         // verifies physical Head, epoch, exact version and frozen descriptor digest, including a
         // resource with no blocks/dependencies. A generation-only check cannot verify physical Head.
@@ -142,7 +179,7 @@ impl AssetResourceSnapshot {
         self.textures.contains_key(&version).then_some(version)
     }
 
-    fn resolve_version(&self, reference: AssetRef) -> Option<ResourceVersion> {
+    pub fn resolve_version(&self, reference: AssetRef) -> Option<ResourceVersion> {
         match reference.revision {
             Some(revision) => Some(ResourceVersion {
                 asset: reference.asset,

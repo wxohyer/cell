@@ -5,6 +5,7 @@ fn material() -> Arc<AssetResourceSnapshot> {
     let mut ids = SystemIdGenerator;
     let root = geometry::version();
     Arc::new(AssetResourceSnapshot {
+        effects: Default::default(),
         project: ids.generate(),
         project_revision: cell_project::ProjectRevision::INITIAL,
         root,

@@ -19,14 +19,27 @@ use cell_3d::document::{
 #[derive(Default)]
 pub struct SceneProjectAdapter {
     runtime: bool,
+    effects: bool,
 }
 
 impl SceneProjectAdapter {
     pub fn new() -> Self {
-        Self { runtime: false }
+        Self {
+            runtime: false,
+            effects: false,
+        }
+    }
+    pub fn new_effects() -> Self {
+        Self {
+            runtime: true,
+            effects: true,
+        }
     }
     pub fn new_runtime() -> Self {
-        Self { runtime: true }
+        Self {
+            runtime: true,
+            effects: false,
+        }
     }
 
     pub fn encode(&self, scene: &SceneDocument) -> Result<Vec<u8>, ProjectCommandError> {
@@ -119,7 +132,13 @@ impl SceneProjectAdapter {
 
 impl ProjectDomainAdapter for SceneProjectAdapter {
     fn minimum_project_epoch(&self) -> u32 {
-        if self.runtime { 6 } else { 2 }
+        if self.effects {
+            7
+        } else if self.runtime {
+            6
+        } else {
+            2
+        }
     }
 
     fn validates_relations(&self) -> bool {
@@ -127,17 +146,31 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
     }
     fn validate_relations(
         &self,
-        _asset: AssetId,
+        asset: AssetId,
         bytes: &[u8],
         descriptors: &cell_project::ProjectDomainDescriptors,
     ) -> Result<cell_project::ProjectDomainRelationCheck, ProjectCommandError> {
-        crate::material_bindings::validate(&self.decode(bytes)?, descriptors)
+        let scene = self.decode(bytes)?;
+        let a = crate::material_bindings::validate(&scene, descriptors)?;
+        let b = crate::effect_bindings::validate(asset, &scene, false, descriptors)?;
+        let mut missing = Vec::new();
+        for c in [a, b] {
+            if let cell_project::ProjectDomainRelationCheck::Require(r) = c {
+                missing.extend(r);
+            }
+        }
+        Ok(if missing.is_empty() {
+            cell_project::ProjectDomainRelationCheck::Complete
+        } else {
+            cell_project::ProjectDomainRelationCheck::Require(missing)
+        })
     }
     fn minimum_document_epoch(&self, bytes: &[u8]) -> Result<u32, ProjectCommandError> {
         Ok(match self.decode(bytes)?.schema_version {
             1 => 2,
             2 => 5,
             3 => 6,
+            4 => 7,
             _ => unreachable!("validated schema"),
         })
     }
@@ -147,7 +180,9 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
         bytes: &[u8],
     ) -> Result<Option<cell_project::ProjectDomainMigration>, ProjectCommandError> {
         let before = self.decode(bytes)?;
-        let Some(after) = (if self.runtime {
+        let Some(after) = (if self.effects {
+            before.migrate_effects()
+        } else if self.runtime {
             before.migrate_runtime()
         } else {
             before.migrate_material_bindings()
@@ -188,6 +223,11 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
                 .filter(|op| {
                     op.target_kinds.contains(&node.reference.kind)
                         && match op.action.operation.as_str() {
+                            "scene.effect_add" => scene.schema_version >= 4,
+                            "scene.effect_set" => {
+                                scene.schema_version >= 4
+                                    && node.kind.as_str() == "scene.component.effect"
+                            }
                             "scene.light_create" => scene.schema_version >= 3,
                             "scene.light_set" => {
                                 scene.schema_version >= 3
@@ -284,6 +324,16 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
                 *id = *copied;
             }
         };
+        let old_instances: BTreeMap<_, _> = scene
+            .components
+            .values()
+            .filter_map(|c| match c.kind {
+                SceneComponentKind::PrefabInstance {
+                    instance, prefab, ..
+                } => Some((instance, prefab)),
+                _ => None,
+            })
+            .collect();
         let old_entities: std::collections::BTreeSet<_> = scene.entities.keys().copied().collect();
         let value = |value: &mut SceneValue| -> Result<(), ProjectCommandError> {
             match value {
@@ -325,6 +375,48 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
             component.id = component_id(component.id);
             component.entity = entity_id(component.entity);
             match &mut component.kind {
+                SceneComponentKind::Effect(effect) => {
+                    crate::effect_bindings::remap_resources(effect, assets)?;
+                    effect.visit_targets_mut(|target| match target {
+                        cell_3d::document::EffectTarget::Scene {
+                            scene,
+                            entity,
+                            component,
+                            instance_path,
+                            ..
+                        } => {
+                            if *scene == _source {
+                                *scene = destination;
+                            } else {
+                                asset_id(scene);
+                            }
+                            if instance_path.is_empty() {
+                                *entity = entity_id(*entity);
+                                *component = component_id(*component);
+                            }
+                            if let Some(prefab) = instance_path
+                                .first()
+                                .and_then(|i| old_instances.get(i))
+                                .and_then(|p| assets.get(p))
+                            {
+                                let definition_ids =
+                                    cell_id::NamespacedIdGenerator::new(*prefab.as_raw());
+                                *entity = definition_ids.derive(format!("entity/{entity}"));
+                                *component =
+                                    definition_ids.derive(format!("component/{component}"));
+                            }
+                            for instance in instance_path {
+                                *instance = instance_id(*instance);
+                            }
+                        }
+                        cell_3d::document::EffectTarget::PrefabLocal {
+                            entity, component, ..
+                        } => {
+                            *entity = entity_id(*entity);
+                            *component = component_id(*component);
+                        }
+                    });
+                }
                 SceneComponentKind::MeshRenderer {
                     model, materials, ..
                 }
@@ -393,6 +485,38 @@ fn apply_request(
 ) -> Result<(), ProjectCommandError> {
     let mut ids = SystemIdGenerator;
     match request.operation.as_str() {
+        "scene.effect_add" | "scene.effect_set" => {
+            if scene.schema_version < 4 {
+                return Err(invalid(
+                    "enable Scene v4 through explicit project migration first",
+                ));
+            }
+            let payload = argument_text(request, "scene.effect")?;
+            if payload.len() > 65536 {
+                return Err(invalid("effect binding exceeds 64 KiB"));
+            }
+            let effect: cell_3d::document::EffectComponent =
+                serde_json::from_str(payload).map_err(adapter_error)?;
+            effect.validate().map_err(adapter_error)?;
+            if request.operation.as_str() == "scene.effect_add" {
+                scene
+                    .add_component(
+                        &mut ids,
+                        target_entity(&request.target)?,
+                        SceneComponentKind::Effect(effect),
+                    )
+                    .map_err(adapter_error)?;
+            } else {
+                let component = scene
+                    .component_mut(target_component(&request.target)?)
+                    .ok_or_else(|| invalid("missing Effect component"))?;
+                if !matches!(component.kind, SceneComponentKind::Effect(_)) {
+                    return Err(invalid("target is not an Effect component"));
+                }
+                component.kind = SceneComponentKind::Effect(effect);
+            }
+        }
+
         "scene.light_create" => {
             if scene.schema_version < 3 {
                 return Err(invalid(
@@ -929,6 +1053,13 @@ fn component_properties(
                 .map(|(key, value)| property(key.as_str(), value))
                 .collect(),
         ),
+        SceneComponentKind::Effect(effect) => (
+            name("scene.component.effect"),
+            BTreeMap::from([property(
+                "scene.effect",
+                SemanticValue::Text(serde_json::to_string(effect).expect("validated effect")),
+            )]),
+        ),
         SceneComponentKind::Transform(transform) => (
             name("scene.component.transform"),
             BTreeMap::from([
@@ -1283,6 +1414,7 @@ fn semantic_value(value: &SceneValue) -> SemanticValue {
 
 fn component_label(kind: &SceneComponentKind) -> &'static str {
     match kind {
+        SceneComponentKind::Effect(_) => "Effect",
         SceneComponentKind::Transform(_) => "Transform",
         SceneComponentKind::MeshRenderer { .. } => "Mesh Renderer",
         SceneComponentKind::SkinnedMeshRenderer { .. } => "Skinned Mesh Renderer",

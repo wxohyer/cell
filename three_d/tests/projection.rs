@@ -1179,3 +1179,118 @@ fn finite_local_transforms_and_bounds_cannot_publish_overflowed_world_values() {
         );
     }
 }
+
+#[test]
+fn targeted_effect_clock_never_animates_a_second_instance_of_the_same_model() {
+    let mut fixture = ModelFixture::new(triangle());
+    let mut ids = SequenceIdGenerator::new(899_000);
+    let second = fixture
+        .scene
+        .create_entity(&mut ids, None, "Second engine")
+        .unwrap();
+    let second_component = add_renderer(&mut fixture.scene, &mut ids, second, fixture.model.asset);
+    let clip = cell_3d::animation::AnimationClip {
+        name: "cycle".into(),
+        duration: 1.,
+        tracks: vec![cell_3d::animation::NodeAnimationTrack {
+            node: local("node:root"),
+            translation: Some(cell_3d::animation::AnimationChannel {
+                interpolation: cell_3d::animation::Interpolation::Linear,
+                components: 3,
+                times: vec![0., 1.],
+                values: vec![0., 0., 0., 2., 0., 0.],
+                in_tangents: None,
+                out_tangents: None,
+            }),
+            rotation: None,
+            scale: None,
+        }],
+    };
+    let rest = fixture.project();
+    let model = &fixture.resources.models[&fixture.model.asset];
+    let first = apply_node_animation_to_instance(
+        &rest,
+        model,
+        &clip,
+        0.5,
+        ProjectedComponentId::Author(fixture.component),
+    )
+    .unwrap();
+    for draw in &first.draws {
+        near(
+            draw.world.columns()[3],
+            if draw.id.component == ProjectedComponentId::Author(fixture.component) {
+                [1., 0., 0.]
+            } else {
+                [0., 0., 0.]
+            },
+        );
+    }
+    let both = apply_node_animation_to_instance(
+        &first,
+        model,
+        &clip,
+        0.25,
+        ProjectedComponentId::Author(second_component),
+    )
+    .unwrap();
+    for draw in &both.draws {
+        near(
+            draw.world.columns()[3],
+            if draw.id.component == ProjectedComponentId::Author(fixture.component) {
+                [1., 0., 0.]
+            } else {
+                [0.5, 0., 0.]
+            },
+        );
+    }
+    near(rest.draws[0].world.columns()[3], [0., 0., 0.]);
+}
+
+#[test]
+fn effect_anchor_samples_non_mesh_ancestors_without_frame_history() {
+    let mut model = triangle();
+    model.nodes[0].parent = Some(local("pivot"));
+    model.nodes.push(ModelNode {
+        id: local("pivot"),
+        name: "Non-mesh anchor".into(),
+        parent: None,
+        transform: Transform {
+            translation: [0., 3., 0.],
+            ..Transform::default()
+        },
+        mesh: None,
+    });
+    model.validate().unwrap();
+    let clip = cell_3d::animation::AnimationClip {
+        name: "pivot".into(),
+        duration: 1.,
+        tracks: vec![cell_3d::animation::NodeAnimationTrack {
+            node: local("pivot"),
+            translation: Some(cell_3d::animation::AnimationChannel {
+                interpolation: cell_3d::animation::Interpolation::Linear,
+                components: 3,
+                times: vec![0., 1.],
+                values: vec![0., 3., 0., 2., 3., 0.],
+                in_tangents: None,
+                out_tangents: None,
+            }),
+            rotation: None,
+            scale: None,
+        }],
+    };
+    near(
+        sample_model_node_transform(&model, &local("pivot"), None)
+            .unwrap()
+            .columns()[3],
+        [0., 3., 0.],
+    );
+    for time in [0.75, 0.25, 0.75, 0., 1.] {
+        near(
+            sample_model_node_transform(&model, &local("node:root"), Some((&clip, time)))
+                .unwrap()
+                .columns()[3],
+            [2. * time, 3., 0.],
+        );
+    }
+}

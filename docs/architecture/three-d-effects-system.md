@@ -1,6 +1,12 @@
 # Cell 课件特效、气流、火焰与流体系统
 
 日期：2026-09-08。状态：**详细设计，待开工评审；尚未实现**。
+2026-09-13 范围说明：本文保留为早期总体提案与后续能力参考。当前用户要求收拢首版，
+以新的[产品设计](../product/courseware-effects-prd.md)、[精简架构](courseware-effects-system.md)和
+[文件规格](courseware-effect-format-v1.md)作为精简首版依据；**该精简方案已于 2026-09-13 获用户批准，现正实施，尚未完成运行验收**。
+本文中的体积/流体求解、完整特效 Inspector、子发射器和通用 Blueprint 桥不构成新首版的前置；
+旧简化发动机及 6 秒周期仅是历史示例，实际课件应绑定当前导入模型和真实动画时长。
+
 本版将特效从远期扩展提升为首个内燃机课件的正式交付内容。
 配套：[三维资源](three-d-asset-system.md)、[渲染管线](three-d-rendering-system.md)、
 [实施步骤与验收](../development/three-d-implementation-plan.md)。

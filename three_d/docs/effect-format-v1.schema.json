@@ -1,0 +1,934 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Cell Effect v1",
+  "description": "Structural schema. Core validation additionally checks strict duplicate keys, nesting, UTF-8 byte limits, unique IDs, resource kinds, path continuity/tangents, curve order/endpoints, once lifetime closure and worst-case particle budget. Committed resources must use AssetRef; aliases are candidates only.",
+  "x-cell-profile": "teaching_v1",
+  "type": "object",
+  "properties": {
+    "schema_id": {
+      "const": "cell.effect"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "data": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "effect"
+        },
+        "value": {
+          "$ref": "#/$defs/effect"
+        }
+      },
+      "required": [
+        "kind",
+        "value"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schema_id",
+    "schema_version",
+    "data"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "localId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "assetRef": {
+      "type": "object",
+      "properties": {
+        "asset": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "asset"
+      ],
+      "additionalProperties": false
+    },
+    "transform": {
+      "type": "object",
+      "properties": {
+        "translation": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -10000,
+            "maximum": 10000
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "rotation": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -1,
+            "maximum": 1
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "scale": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 100
+          },
+          "minItems": 3,
+          "maxItems": 3
+        }
+      },
+      "required": [
+        "translation",
+        "rotation",
+        "scale"
+      ],
+      "additionalProperties": false
+    },
+    "resource": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/localId"
+        },
+        "kind": {
+          "enum": [
+            "texture",
+            "model"
+          ]
+        },
+        "source": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "alias": {
+                  "$ref": "#/$defs/localId"
+                }
+              },
+              "required": [
+                "alias"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "$ref": "#/$defs/assetRef"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "source"
+      ],
+      "additionalProperties": false
+    },
+    "anchor": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/localId"
+        },
+        "preview_transform": {
+          "$ref": "#/$defs/transform"
+        }
+      },
+      "required": [
+        "id",
+        "preview_transform"
+      ],
+      "additionalProperties": false
+    },
+    "path": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/localId"
+        },
+        "segments": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -10000,
+                "maximum": 10000
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "minItems": 4,
+            "maxItems": 4
+          },
+          "minItems": 1,
+          "maxItems": 16
+        }
+      },
+      "required": [
+        "id",
+        "segments"
+      ],
+      "additionalProperties": false
+    },
+    "window": {
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 7200
+      },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "sizeCurve": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "u": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "value": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10
+          }
+        },
+        "required": [
+          "u",
+          "value"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 2,
+      "maxItems": 16
+    },
+    "colorCurve": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "u": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "value": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "minItems": 4,
+            "maxItems": 4
+          }
+        },
+        "required": [
+          "u",
+          "value"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 2,
+      "maxItems": 16
+    },
+    "scaleCurve": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "u": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "value": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "minItems": 3,
+            "maxItems": 3
+          }
+        },
+        "required": [
+          "u",
+          "value"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 2,
+      "maxItems": 16
+    },
+    "uv": {
+      "type": "object",
+      "properties": {
+        "scale": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 64
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "offset": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -64,
+            "maximum": 64
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "rotation_degrees": {
+          "type": "number",
+          "minimum": -360,
+          "maximum": 360
+        },
+        "scroll_per_second": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": -64,
+            "maximum": 64
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "rotation_speed_degrees": {
+          "type": "number",
+          "minimum": -3600,
+          "maximum": 3600
+        },
+        "address": {
+          "enum": [
+            "repeat",
+            "clamp"
+          ]
+        }
+      },
+      "required": [
+        "scale",
+        "offset",
+        "rotation_degrees",
+        "scroll_per_second",
+        "rotation_speed_degrees",
+        "address"
+      ],
+      "additionalProperties": false
+    },
+    "flipbook": {
+      "type": "object",
+      "properties": {
+        "columns": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32
+        },
+        "rows": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32
+        },
+        "first_frame": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1023
+        },
+        "frame_count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1024
+        },
+        "padding_pixels": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16
+        },
+        "order": {
+          "enum": [
+            "row_major_top_left"
+          ]
+        },
+        "sampling": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "mode": {
+                  "enum": [
+                    "lifetime"
+                  ]
+                }
+              },
+              "required": [
+                "mode"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "mode": {
+                  "enum": [
+                    "fps"
+                  ]
+                },
+                "fps": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 120
+                },
+                "wrap": {
+                  "enum": [
+                    "repeat",
+                    "clamp"
+                  ]
+                }
+              },
+              "required": [
+                "mode",
+                "fps",
+                "wrap"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "columns",
+        "rows",
+        "first_frame",
+        "frame_count",
+        "padding_pixels",
+        "order",
+        "sampling"
+      ],
+      "additionalProperties": false
+    },
+    "output": {
+      "type": "object",
+      "properties": {
+        "texture": {
+          "$ref": "#/$defs/localId"
+        },
+        "blend": {
+          "enum": [
+            "alpha",
+            "additive"
+          ]
+        },
+        "intensity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 16
+        },
+        "uv": {
+          "$ref": "#/$defs/uv"
+        },
+        "flipbook": {
+          "$ref": "#/$defs/flipbook"
+        }
+      },
+      "required": [
+        "texture",
+        "blend",
+        "intensity"
+      ],
+      "additionalProperties": false
+    },
+    "motion": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "path"
+              ]
+            },
+            "path": {
+              "$ref": "#/$defs/localId"
+            },
+            "radius": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          },
+          "required": [
+            "kind",
+            "path",
+            "radius"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "ballistic"
+              ]
+            },
+            "speed": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "cone_degrees": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 180
+            },
+            "acceleration": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "minimum": -100,
+                "maximum": 100
+              },
+              "minItems": 3,
+              "maxItems": 3
+            }
+          },
+          "required": [
+            "kind",
+            "speed",
+            "cone_degrees",
+            "acceleration"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "emitter": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/localId"
+        },
+        "anchor": {
+          "$ref": "#/$defs/localId"
+        },
+        "transform": {
+          "$ref": "#/$defs/transform"
+        },
+        "space": {
+          "enum": [
+            "anchor_local"
+          ]
+        },
+        "window": {
+          "$ref": "#/$defs/window"
+        },
+        "rate_per_second": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4096
+        },
+        "bursts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "tick": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 7199
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 4096
+              }
+            },
+            "required": [
+              "tick",
+              "count"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 16
+        },
+        "lifetime_ticks": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3600
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "motion": {
+          "$ref": "#/$defs/motion"
+        },
+        "output": {
+          "$ref": "#/$defs/output"
+        },
+        "size_over_life": {
+          "$ref": "#/$defs/sizeCurve"
+        },
+        "color_over_life": {
+          "$ref": "#/$defs/colorCurve"
+        }
+      },
+      "required": [
+        "id",
+        "anchor",
+        "transform",
+        "space",
+        "window",
+        "rate_per_second",
+        "bursts",
+        "lifetime_ticks",
+        "motion",
+        "output",
+        "size_over_life",
+        "color_over_life"
+      ],
+      "additionalProperties": false
+    },
+    "geometry": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "quad"
+              ]
+            },
+            "size": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 10
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "required": [
+            "kind",
+            "size"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "cylinder_shell"
+              ]
+            },
+            "radius": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 10
+            },
+            "height": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 10
+            },
+            "segments": {
+              "type": "integer",
+              "minimum": 8,
+              "maximum": 64
+            },
+            "pivot": {
+              "enum": [
+                "center",
+                "top",
+                "bottom"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "radius",
+            "height",
+            "segments",
+            "pivot"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "model_primitive"
+              ]
+            },
+            "model": {
+              "$ref": "#/$defs/localId"
+            },
+            "node": {
+              "$ref": "#/$defs/localId"
+            },
+            "primitive": {
+              "$ref": "#/$defs/localId"
+            }
+          },
+          "required": [
+            "kind",
+            "model",
+            "node",
+            "primitive"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "surface": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/localId"
+        },
+        "anchor": {
+          "$ref": "#/$defs/localId"
+        },
+        "transform": {
+          "$ref": "#/$defs/transform"
+        },
+        "window": {
+          "$ref": "#/$defs/window"
+        },
+        "geometry": {
+          "$ref": "#/$defs/geometry"
+        },
+        "output": {
+          "$ref": "#/$defs/output"
+        },
+        "color_over_phase": {
+          "$ref": "#/$defs/colorCurve"
+        },
+        "scale_over_phase": {
+          "$ref": "#/$defs/scaleCurve"
+        }
+      },
+      "required": [
+        "id",
+        "anchor",
+        "transform",
+        "window",
+        "geometry",
+        "output",
+        "color_over_phase",
+        "scale_over_phase"
+      ],
+      "additionalProperties": false
+    },
+    "metadata": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": "string",
+          "maxLength": 2048
+        },
+        "source_tool": {
+          "type": "string",
+          "maxLength": 2048
+        },
+        "source_version": {
+          "type": "string",
+          "maxLength": 2048
+        },
+        "source_asset_label": {
+          "type": "string",
+          "maxLength": 2048
+        },
+        "bake_view": {
+          "type": "string",
+          "maxLength": 2048
+        },
+        "license_note": {
+          "type": "string",
+          "maxLength": 2048
+        },
+        "baked": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "effect": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/localId"
+        },
+        "profile": {
+          "enum": [
+            "teaching_v1"
+          ]
+        },
+        "tick_rate": {
+          "const": 120
+        },
+        "duration_ticks": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 7200
+        },
+        "play_mode": {
+          "enum": [
+            "once",
+            "periodic"
+          ]
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "resources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/resource"
+          },
+          "minItems": 0,
+          "maxItems": 32
+        },
+        "anchors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/anchor"
+          },
+          "minItems": 1,
+          "maxItems": 8
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/path"
+          },
+          "minItems": 0,
+          "maxItems": 8
+        },
+        "emitters": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/emitter"
+          },
+          "minItems": 0,
+          "maxItems": 8
+        },
+        "surfaces": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/surface"
+          },
+          "minItems": 0,
+          "maxItems": 4
+        },
+        "metadata": {
+          "$ref": "#/$defs/metadata"
+        }
+      },
+      "required": [
+        "name",
+        "profile",
+        "tick_rate",
+        "duration_ticks",
+        "play_mode",
+        "seed",
+        "resources",
+        "anchors",
+        "paths",
+        "emitters",
+        "surfaces"
+      ],
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "properties": {
+            "emitters": {
+              "minItems": 1
+            }
+          }
+        },
+        {
+          "properties": {
+            "surfaces": {
+              "minItems": 1
+            }
+          }
+        }
+      ]
+    }
+  },
+  "x-cell-rng": {
+    "algorithm": "FNV-1a32 followed by Murmur3 fmix32",
+    "input_order": [
+      "seed:u32-le",
+      "id_utf8_length:u32-le",
+      "id:utf8",
+      "birth_kind:u8 (rate=0, burst=1)",
+      "birth_index:u32-le",
+      "channel:u32-le"
+    ],
+    "fnv_offset": 2166136261,
+    "fnv_prime": 16777619,
+    "fmix_multipliers": [
+      2246822507,
+      3266489909
+    ],
+    "channels": {
+      "0": "lifetime inclusive integer via word modulo range",
+      "1": "path disk radius / cone solid angle",
+      "2": "azimuth",
+      "3": "ballistic speed"
+    },
+    "unit": "word / 4294967296",
+    "cycle": "omitted for repeatable visual period; retained in ParticleId",
+    "test_vector": {
+      "seed": 42,
+      "id": "intake",
+      "birth_kind": 0,
+      "birth_index": 0,
+      "channel": 0,
+      "word": 2093972736
+    }
+  }
+}

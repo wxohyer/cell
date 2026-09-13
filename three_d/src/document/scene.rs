@@ -313,10 +313,11 @@ impl SceneDocument {
     }
 
     pub fn validate(&self) -> Result<(), SceneDocumentError> {
-        if !matches!(self.schema_version, 1..=3) {
+        if !matches!(self.schema_version, 1..=4) {
             return Err(SceneDocumentError::UnsupportedSchema(self.schema_version));
         }
         self.validate_material_bindings()?;
+        self.validate_effects()?;
         let mut seen = BTreeSet::new();
         let mut components_seen = BTreeSet::new();
         let mut stack: Vec<_> = self.roots.iter().map(|id| (*id, None)).collect();
@@ -428,6 +429,7 @@ pub struct SceneComponent {
 #[serde(rename_all = "snake_case", tag = "component")]
 pub enum SceneComponentKind {
     Transform(SceneTransform),
+    Effect(super::EffectComponent),
     MeshRenderer {
         model: AssetId,
         materials: Vec<AssetId>,
@@ -557,6 +559,8 @@ pub enum SceneValue {
 
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum SceneDocumentError {
+    #[error("invalid effect binding or unsupported Scene effect schema")]
+    InvalidEffect,
     #[error("physical light requires Scene v3 and valid finite parameters")]
     InvalidLight,
     #[error("unsupported Scene schema {0}")]

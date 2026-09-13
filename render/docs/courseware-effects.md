@@ -1,0 +1,78 @@
+# 课件特效 GPU 绘制
+
+`render::effects` 消费 `cell_3d::effects::EffectFrame`，不推进时间、不模拟、不中途查询
+项目或读取文件。路径、弹道、年龄曲线和动画相位全部由共享 CPU 内核求值。
+
+## 正式入口
+
+宿主为每个效果提供 `EffectRenderInput { instance_id, frame, resources }`，一次 `prepare`
+合并 Scene 中全部实例，使用同一 `EffectCamera` 稳定地由远及近排序。不同实例的 LocalId
+资源命名空间隔离；相同深度按实例 ID、粒子出生 ID 或表面 ID 排序。相邻且纹理、几何、
+混合模式相同的记录才合并实例 draw，不能按材质重排而破坏透明顺序。
+
+```rust,ignore
+let basis = orbit.basis();
+let prepared = effects.prepare(queue, &inputs, EffectCamera {
+    scene: camera, right: basis.right, up: basis.up,
+})?;
+scene.encode_with_linear_overlay(
+    view, encoder, target, camera, clear, Some(environment),
+    |pass| effects.encode(&prepared, pass),
+)?;
+```
+
+Scene 编辑器使用 `encode_with_editor_and_linear_overlay` 同时保留现有变换预览、高亮和
+Gizmo。预览页面使用普通线性 overlay。prepare 失败时保留上一完整 sample；encode 不分配、
+不上传、不提交，重复 encode 不改变画面。相机与 `StaticSceneRenderer` 必须一致。
+
+`EffectRenderResources` 接收现有 `DecodedTextureMip` 与 `DecodedPrimitive` 的共享 Arc。
+宿主先按完整 AssetRef/节点/primitive 身份验证并冻结版本；renderer 只做有限数据与预算检查。
+静态 primitive 使用原 UV0，不使用源材质、不重复套原节点的 world transform，不支持蒙皮。
+同一不可变来源跨帧复用 Arc 即复用上传；不同版本必须使用不同 Arc。
+
+## 颜色、深度与表面
+
+贴图粒子使用相机 right/up 构建正方形 billboard。代理表面支持 XY quad、无端盖 Y 轴圆柱壳、
+带 UV0 的静态 Model primitive；全部双面。柱体的 center/top/bottom pivot 和 UV 缝保持规格。
+
+统一管线输出线性预乘颜色到 `Rgba16Float`，读 `Depth32Float`，不写深度。Alpha 模式使用
+`One / OneMinusSrcAlpha`，additive 使用 `One / One`；只写 RGB，保持宿主目标 alpha。
+源 RGBA8 straight-alpha 颜色以 `Rgba8UnormSrgb` 上传，硬件解码一次，alpha 保持线性。
+
+UV scale/rotation/scroll 在帧单元内部执行，repeat/clamp 后映射到当前格首末 texel 中心。
+图集按左上原点逐行编号，限制采样 LOD 0；没有 mip 跨帧混色或 CPU 重新烘焙。padding 是
+源图已有的填充像素；非法网格、越界帧或内容区为空都会拒绝。
+
+此 overlay 位于既有透明 Mesh 之后。与不透明/遮罩场景遮挡正确；透明玻璃、交叉烟片、
+高斯 splat 与所有透明模型的全局交织排序不在本版承诺内。没有 OIT、体积或 soft particles。
+
+## 预算和释放
+
+默认同次准备最多 8 实例、16,384 粒子、32 表面，每实例另限 4,096 粒子、4 表面。
+每实例使用纹理最多 32 个、64 MiB；纹理最长边 2,048，每个 renderer 最多 256 个，GPU 逻辑驻留 128 MiB；代理几何 8 MiB，单个静态代理最多
+20,000 三角形；每个 PreparedEffects 的实例和相机 buffer 合计最多 4 MiB。
+GPU 纹理和几何缓存在用 Arc 保活，旧 prepared frame 仍持有时计入驻留预算。
+`clear_unused` 仅移除无 prepared frame 使用的缓存；关闭视口时丢弃 prepared 后调用它。
+失败准备不会破坏旧帧，也不会留下未使用的新缓存。
+
+每个 prepared frame 持有自身不可变实例/相机 buffer，避免新的 prepare 覆盖在用旧帧；
+切帧时宿主通常最多保留前后两帧。驱动 staging、在途销毁及宿主同时保留的任意数量
+prepared frame 的累计临时内存不属于资源缓存统计，宿主不能无限积压它们。
+`stats` 是提交/上传字节与 draw 数，不代表 GPU 时间或屏幕可见粒子数。
+
+## 验证
+
+```sh
+cargo test --locked -p render --lib effects::tests
+cargo test --locked -p render --test effects_gpu -- --nocapture
+cargo check --locked -p render --target wasm32-unknown-unknown
+```
+
+GPU 回归实际回读线性 HDR，覆盖 sRGB 解码、alpha/additive、目标 alpha 保留、不透明深度
+遮挡、乱序输入稳定排序、重复准备资源复用、旧帧不可变、atlas UV 约束和预算/失败后释放。
+同一异步测试体可在 wasm 浏览器运行，但 native 通过及 wasm 编译不表示浏览器视觉验收通过。
+
+2026-09-13 本批验证：两项定向 CPU 回归通过；`effects_gpu` 在 Apple M4 / Metal 上实际执行
+1 项并通过，回读覆盖上述三种代理/粒子输出。测试总耗时包含 Adapter 初始化、管线创建和
+同步回读，不能据此声称达到每帧 CPU/GPU 性能目标；真实 Cell 项目播放和浏览器视觉仍单列验收。
+生产 `render` 的 `wasm32-unknown-unknown` 目标检查通过；尚未在浏览器执行本项 GPU 测试。

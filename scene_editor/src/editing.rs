@@ -39,6 +39,14 @@ pub struct SceneEditTarget {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SceneEditRequest {
+    AddEffect {
+        entity: SceneEntityId,
+        effect: cell_3d::document::EffectComponent,
+    },
+    SetEffect {
+        component: cell_3d::document::SceneComponentId,
+        effect: cell_3d::document::EffectComponent,
+    },
     CreateLight {
         parent: Option<SceneEntityId>,
         name: String,
@@ -179,6 +187,37 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
     let convert_legacy = matches!(&request, SceneEditRequest::ConvertLegacyLight { .. });
     let clone_entities = matches!(&request, SceneEditRequest::CloneEntities { .. });
     let (reference, operation, arguments) = match request {
+        SceneEditRequest::AddEffect { entity, effect } => (
+            crate::entity_ref(target.scene, entity),
+            "scene.effect_add",
+            BTreeMap::from([(
+                "scene.effect".parse().unwrap(),
+                SemanticValue::Text(
+                    serde_json::to_string(&effect)
+                        .map_err(|e| error(Code::InvalidRequest, e.to_string()))?,
+                ),
+            )]),
+        ),
+        SceneEditRequest::SetEffect { component, effect } => {
+            let owner = scene
+                .components
+                .get(&component)
+                .ok_or_else(|| error(Code::InvalidTarget, "Effect component absent"))?;
+            if owner.kind == cell_3d::document::SceneComponentKind::Effect(effect.clone()) {
+                return Ok(None);
+            }
+            (
+                crate::component_ref(target.scene, owner.entity, component),
+                "scene.effect_set",
+                BTreeMap::from([(
+                    "scene.effect".parse().unwrap(),
+                    SemanticValue::Text(
+                        serde_json::to_string(&effect)
+                            .map_err(|e| error(Code::InvalidRequest, e.to_string()))?,
+                    ),
+                )]),
+            )
+        }
         SceneEditRequest::CreateLight {
             parent,
             name,

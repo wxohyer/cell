@@ -11,7 +11,7 @@
 同时生成引用真实 Model 的单根 Prefab，并将来源和初始 baseline 纳入同一次发布。
 `SceneResourceSnapshot` 从授权端口读取作者草稿与固定资源版本，展开静态实例并复用不可变几何块，
 见[静态场景快照](docs/static-scene-snapshot.md)。
-`AssetResourceSnapshot::load` 以精确 Model 或 Material 版本为根读取完整 Material/Texture 依赖图，
+`AssetResourceSnapshot::load` 以精确 Model、Material 或 Effect 版本为根读取完整 Material/Texture 依赖图，
 供[资源缩略图](../docs/development/image-resource-browser-plan.md)使用，无需作者 Scene 或工作副本。
 它与 Scene 快照共用读取器、来源预算、descriptor/manifest/hash 校验和依赖解析；浮动引用仅在
 本次冻结的 Catalog 中解析，精确版本不回退为 current。复用旧快照的不可变块仍需重新授权描述，
@@ -52,3 +52,17 @@ cargo check --locked -p scene_editor --target wasm32-unknown-unknown
 
 授权查询和审阅后应用使用[项目领域发现端口](../docs/architecture/project-domain-discovery.md)，
 查询读取当前草稿，领域适配器不建立独立历史。
+
+`EffectAdapter` 以 `Custom("cell.effect")` 接入严格特效描述与依赖校验。
+`effect_import_candidate` 把候选的资源别名映射到同次导入的 Candidate 或已有项目资源；
+正式候选图一次发布贴图和特效。`effect.replace_document` 支持完整作者替换、语义 Diff 与历史，
+原始来源路径和运行脚本不会进入播放器。
+`AssetResourceSnapshot` 可直接加载精确 Effect 版本与纹理/静态代理依赖。
+`SceneResourceSnapshot::effect_instances` 展开独立实例身份；
+`resolve_animator_renderer` 校验 Animator 的子树唯一渲染器和动画节点归属，不按第一个 Model 猜测。
+
+Scene/Prefab v4 的 typed `EffectComponent` 通过 `SceneEditRequest::AddEffect/SetEffect` 或相应
+领域 Action 编辑。`SceneProjectAdapter::new_effects` / `PrefabProjectAdapter::new_effects` 注册
+迁移能力，仍不会自动升级作者文档；显式 `ProjectCommand::MigrateDomains` 建立 epoch 7 屏障、
+保留身份和历史备份后才能保存特效绑定。复制重新映射实体、组件与 Prefab 实例路径，无法保持
+精确 revision 的资源复制明确拒绝。格式和预算见[特效规格](../docs/architecture/courseware-effect-format-v1.md)。

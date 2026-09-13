@@ -48,6 +48,7 @@ const PROJECT_BROWSER_VIEW_STATE_SCHEMA_VERSION: u32 = 1;
 const PROJECT_BROWSER_SOURCE_ID: &str = "project";
 const PROJECT_BROWSER_STATE_DEBOUNCE: Duration = Duration::from_millis(150);
 mod asset_thumbnails;
+mod effects;
 mod images;
 mod material_previews;
 mod model_previews;
@@ -489,7 +490,12 @@ impl ProjectController {
             self.document_metadata
                 .iter()
                 .find(|(id, _, _)| *id == asset)
-                .is_none_or(|(_, _, kind)| !matches!(kind, EditorKind::Asset | EditorKind::Model))
+                .is_none_or(|(_, _, kind)| {
+                    !matches!(
+                        kind,
+                        EditorKind::Asset | EditorKind::Model | EditorKind::Effect
+                    )
+                })
                 || self.image_document_is_pinned(asset),
         )
     }
@@ -614,6 +620,28 @@ impl ProjectController {
         )
     }
 
+    pub fn scene_enable_effects(&mut self) -> ProjectControllerOutcome {
+        if self.has_pending_operation() {
+            return scene_controller_error(ProjectSessionErrorCode::Busy, "项目忙碌，请稍候");
+        }
+        if !self.can_modify_project() {
+            return scene_controller_error(ProjectSessionErrorCode::ReadOnly, "项目不可写");
+        }
+        let snapshot = match self.current_scene_snapshot() {
+            Ok(s) => s,
+            Err(e) => return self.reject_stale_scene_input(e),
+        };
+        if snapshot.scene.schema_version >= cell_3d::document::SCENE_EFFECTS_SCHEMA_VERSION {
+            return outcome("场景已支持特效绑定");
+        }
+        self.execute(
+            ProjectCommand::MigrateDomains {
+                assets: vec![snapshot.scene_asset],
+            },
+            "升级场景格式至特效版本（保留备份、归档旧历史）",
+            CommandCompletionEffects::default(),
+        )
+    }
     pub fn scene_enable_material_bindings(&mut self) -> ProjectControllerOutcome {
         if self.has_pending_operation() {
             return scene_controller_error(
@@ -1897,7 +1925,10 @@ impl ProjectController {
         let descriptor = self
             .editor_registry
             .route_asset(&asset.kind, asset.path.as_str());
-        if (is_raster_asset(&asset.kind) || descriptor.kind == EditorKind::Model) && pinned {
+        if (is_raster_asset(&asset.kind)
+            || matches!(descriptor.kind, EditorKind::Model | EditorKind::Effect))
+            && pinned
+        {
             self.pin_image_document(id);
         }
         let name = asset.display_name.clone();
@@ -2224,6 +2255,7 @@ impl ProjectController {
                                     | EditorKind::Blueprint
                                     | EditorKind::Material
                                     | EditorKind::Model
+                                    | EditorKind::Effect
                             ) || is_raster_asset(asset_kind))
                             .then(|| (id, entry.display_name.clone(), kind))
                         })
@@ -2607,6 +2639,7 @@ impl ProjectController {
                 label,
                 effects,
             } => {
+                self.scene_import_cancel = None;
                 self.invalidate_scene_snapshot();
                 if result.status == ProjectCommandStatus::Applied {
                     if let Some(generation) = effects.clear_clipboard_generation {
@@ -2827,7 +2860,10 @@ impl ProjectController {
                     }
                 }
             }
-            ProjectTaskEvent::Failed(failure) => self.apply_task_failure(failure),
+            ProjectTaskEvent::Failed(failure) => {
+                self.scene_import_cancel = None;
+                self.apply_task_failure(failure)
+            }
         }
     }
 
@@ -3162,10 +3198,11 @@ fn register_session_adapters(session: &dyn ProjectSessionPort) -> Result<(), Str
     let adapters: Vec<Arc<dyn cell_project::ProjectDomainAdapter>> = vec![
         Arc::new(editor::BlueprintProjectAdapter::new()),
         Arc::new(ui_editor::UiProjectAdapter::layout_authoring()),
-        Arc::new(scene_editor::SceneProjectAdapter::new()),
-        Arc::new(scene_editor::PrefabProjectAdapter::new()),
+        Arc::new(scene_editor::SceneProjectAdapter::new_effects()),
+        Arc::new(scene_editor::PrefabProjectAdapter::new_effects()),
         Arc::new(scene_editor::ThreeDResourceAdapter::new()),
         Arc::new(scene_editor::ImportRecordAdapter::new()),
+        Arc::new(scene_editor::EffectAdapter::new()),
     ];
     for adapter in adapters {
         if !registered
@@ -3555,7 +3592,10 @@ mod tests {
             outcomes.iter().all(|o| o.error_code.is_none()),
             "{outcomes:?}"
         );
-        assert_eq!(controller.scene_snapshot().unwrap().scene.schema_version, 2);
+        assert_eq!(
+            controller.scene_snapshot().unwrap().scene.schema_version,
+            cell_3d::document::SCENE_EFFECTS_SCHEMA_VERSION
+        );
         let revision = scene_revision(&controller);
         assert!(
             controller

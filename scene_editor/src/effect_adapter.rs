@@ -1,0 +1,295 @@
+//! Effect author operations use the same Project candidate, permission and history boundary.
+use cell_3d::asset::{AssetData, AssetDocument};
+use cell_project::*;
+use cell_semantics::*;
+use db::{AssetId, AssetKind};
+use std::collections::BTreeMap;
+
+#[derive(Default)]
+pub struct EffectAdapter;
+pub fn effect_asset_kind() -> AssetKind {
+    AssetKind::Custom("cell.effect".into())
+}
+pub fn effect_root_ref(asset: AssetId) -> SemanticRef {
+    SemanticRef::document_path(
+        n("effect.document"),
+        asset.into_raw(),
+        SemanticPath::new("effect/root").expect("effect path"),
+    )
+}
+
+fn n(s: &str) -> SemanticName {
+    s.parse().unwrap()
+}
+fn invalid(e: impl std::fmt::Display) -> ProjectCommandError {
+    ProjectCommandError::new(ProjectErrorCode::InvalidRequest, e.to_string())
+}
+impl EffectAdapter {
+    pub fn new() -> Self {
+        Self
+    }
+    pub fn decode(&self, bytes: &[u8]) -> Result<AssetDocument, ProjectCommandError> {
+        let document = AssetDocument::decode(bytes).map_err(invalid)?;
+        let AssetData::Effect(effect) = &document.data else {
+            return Err(invalid("expected cell.effect descriptor"));
+        };
+        effect.validate_committed().map_err(invalid)?;
+        Ok(document)
+    }
+}
+impl ProjectDomainAdapter for EffectAdapter {
+    fn domain(&self) -> SemanticName {
+        n("cell.effect")
+    }
+    fn supports(&self, kind: &AssetKind) -> bool {
+        *kind == effect_asset_kind()
+    }
+    fn minimum_project_epoch(&self) -> u32 {
+        7
+    }
+    fn operation_schema(&self) -> Result<ProjectDomainSchema, ProjectCommandError> {
+        Ok(ProjectDomainSchema {
+            schema_version: SEMANTIC_SCHEMA_VERSION,
+            domain: self.domain(),
+            operations: vec![domain_operation(
+                "effect.replace_document",
+                &["effect.document"],
+                "Replace the complete strictly validated Effect descriptor in one author transaction.",
+                vec![domain_parameter(
+                    "effect.document",
+                    Some(SemanticValueKind::Text),
+                    true,
+                    "Canonical cell.effect JSON; bindings must reference authorized project resources",
+                )],
+            )],
+        })
+    }
+    fn validates_relations(&self) -> bool {
+        true
+    }
+    fn validate_relations(
+        &self,
+        _asset: AssetId,
+        bytes: &[u8],
+        descriptors: &ProjectDomainDescriptors,
+    ) -> Result<ProjectDomainRelationCheck, ProjectCommandError> {
+        let document = self.decode(bytes)?;
+        let mut missing = vec![];
+        let mut textures = BTreeMap::new();
+        let mut models = BTreeMap::new();
+        for (reference, kind) in document.references() {
+            if let Some(d) = descriptors.get(reference.asset, reference.revision) {
+                if d.kind != kind {
+                    return Err(invalid("Effect dependency kind mismatch"));
+                }
+                match AssetDocument::decode(&d.bytes).map_err(invalid)?.data {
+                    AssetData::Texture(t) => {
+                        textures.insert((reference.asset, reference.revision), t);
+                    }
+                    AssetData::Model(m) => {
+                        models.insert((reference.asset, reference.revision), m);
+                    }
+                    _ => return Err(invalid("Effect dependency must be Texture or Model")),
+                }
+            } else {
+                missing.push(ProjectDomainAssetReference {
+                    asset: reference.asset,
+                    pinned_revision: reference.revision,
+                    expected_kind: Some(kind),
+                });
+            }
+        }
+        if !missing.is_empty() {
+            return Ok(ProjectDomainRelationCheck::Require(missing));
+        }
+        let AssetData::Effect(effect) = document.data else {
+            unreachable!()
+        };
+        crate::effect_resources::validate(
+            &effect,
+            |r| textures.get(&(r.asset, r.revision)),
+            |r| models.get(&(r.asset, r.revision)),
+            |r| {
+                descriptors
+                    .get(r.asset, r.revision)
+                    .map(|d| cell_3d::projection::ResourceVersion {
+                        asset: d.asset,
+                        revision: d.revision,
+                    })
+            },
+        )?;
+        Ok(ProjectDomainRelationCheck::Complete)
+    }
+    fn create_document(&self, _: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
+        Err(invalid(
+            "Effect creation requires a complete candidate graph import",
+        ))
+    }
+    fn validate_document(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
+        self.decode(bytes).map(|_| ())
+    }
+    fn prepare_import_document(
+        &self,
+        bytes: &[u8],
+        context: &ImportDocumentContext<'_>,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        if !self.supports(context.kind) || !context.blobs.is_empty() {
+            return Err(invalid(
+                "Effect contains no data blocks and requires cell.effect kind",
+            ));
+        }
+        let mut document = AssetDocument::decode(bytes).map_err(invalid)?;
+        if !matches!(document.data, AssetData::Effect(_)) {
+            return Err(invalid("Effect candidate kind mismatch"));
+        }
+        for (slot, r) in context.bindings {
+            document
+                .bind(
+                    slot,
+                    cell_3d::asset::AssetRef {
+                        asset: r.asset,
+                        revision: r.revision,
+                    },
+                )
+                .map_err(invalid)?;
+        }
+        let bytes = document.encode().map_err(invalid)?;
+        self.validate_document(&bytes)?;
+        Ok(bytes)
+    }
+    fn referenced_assets(
+        &self,
+        bytes: &[u8],
+    ) -> Result<Vec<ProjectDomainAssetReference>, ProjectCommandError> {
+        Ok(self
+            .decode(bytes)?
+            .references()
+            .into_iter()
+            .map(|(r, kind)| ProjectDomainAssetReference {
+                asset: r.asset,
+                pinned_revision: r.revision,
+                expected_kind: Some(kind),
+            })
+            .collect())
+    }
+    fn duplicate_document(
+        &self,
+        source: AssetId,
+        destination: AssetId,
+        bytes: &[u8],
+        assets: &BTreeMap<AssetId, AssetId>,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        self.validate_document(bytes)?;
+        crate::ThreeDResourceAdapter::new().duplicate_document(source, destination, bytes, assets)
+    }
+    fn query_snapshot(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+    ) -> Result<SemanticSnapshot, ProjectCommandError> {
+        let document = self.decode(bytes)?;
+        let AssetData::Effect(effect) = &document.data else {
+            unreachable!()
+        };
+        let mut snapshot = SemanticSnapshot::new(self.domain(), revision);
+        snapshot.nodes.push(SemanticNode {
+            reference: effect_root_ref(asset),
+            kind: n("effect.document"),
+            label: effect.name.clone(),
+            description: Some("Deterministic teaching effect".into()),
+            state: SemanticState {
+                enabled: true,
+                ..Default::default()
+            },
+            properties: BTreeMap::from([(
+                n("effect.document"),
+                SemanticProperty {
+                    value: SemanticValue::Text(
+                        String::from_utf8(document.encode().map_err(invalid)?).map_err(invalid)?,
+                    ),
+                    mutable: true,
+                    sensitive: false,
+                },
+            )]),
+            relations: vec![],
+            affordances: self
+                .operation_schema()?
+                .operations
+                .into_iter()
+                .map(|o| o.action)
+                .collect(),
+            origin: None,
+        });
+        Ok(snapshot)
+    }
+    fn apply_action(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+        request: &SemanticActionRequest,
+    ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+        validate_domain_request(&self.operation_schema()?, request)?;
+        if request.target != effect_root_ref(asset) {
+            return Err(invalid("Effect target identity mismatch"));
+        }
+        if request.expected_revision.is_some_and(|r| r != revision) {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RevisionConflict,
+                "Effect author revision changed",
+            ));
+        }
+        if request.dry_run {
+            return Err(invalid("dry run belongs to Project Command"));
+        }
+        let Some(SemanticValue::Text(candidate)) = request.arguments.get(&n("effect.document"))
+        else {
+            return Err(invalid("missing Effect document"));
+        };
+        let after_bytes = self
+            .decode(candidate.as_bytes())?
+            .encode()
+            .map_err(invalid)?;
+        let before = self.query_snapshot(asset, bytes, revision)?;
+        let after = self.query_snapshot(asset, &after_bytes, revision + 1)?;
+        Ok(ProjectDomainApplyResult {
+            bytes: after_bytes,
+            diff: diff_complete_snapshots(&before, &after).map_err(invalid)?,
+            reverse_diff: diff_complete_snapshots(&after, &before).map_err(invalid)?,
+        })
+    }
+}
+
+/// Build one candidate without writes. Alias targets may reference existing assets or siblings in
+/// the same graph; the Project import operation assigns and validates all persistent identities.
+pub fn effect_import_candidate(
+    bytes: &[u8],
+    key: CandidateAssetKey,
+    path: db::AssetPath,
+    aliases: &BTreeMap<String, ImportAssetTarget>,
+) -> Result<ImportCandidateAsset, ProjectCommandError> {
+    let document = AssetDocument::decode(bytes).map_err(invalid)?;
+    let AssetData::Effect(effect) = &document.data else {
+        return Err(invalid("expected Effect candidate"));
+    };
+    let mut bindings = BTreeMap::new();
+    for resource in &effect.resources {
+        if let cell_3d::effects::EffectResourceSource::Alias { alias } = &resource.source {
+            let target = aliases
+                .get(alias)
+                .ok_or_else(|| invalid(format!("missing authorized Effect alias {alias}")))?;
+            bindings.insert(resource.id.as_str().into(), target.clone());
+        }
+    }
+    Ok(ImportCandidateAsset {
+        key,
+        kind: effect_asset_kind(),
+        path,
+        display_name: effect.name.clone(),
+        tags: Default::default(),
+        document: document.encode().map_err(invalid)?,
+        blobs: vec![],
+        bindings,
+    })
+}

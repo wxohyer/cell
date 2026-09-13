@@ -188,6 +188,7 @@ fn insert<G: IdGenerator>(
     placements: &BTreeMap<SceneEntityId, Option<SceneEntityId>>,
     same_scene: bool,
     duplicate: bool,
+    destination_asset: Option<AssetId>,
     ids: &mut G,
 ) -> Result<Vec<SceneEntityId>, ProjectCommandError> {
     if source.schema_version > destination.schema_version {
@@ -263,6 +264,53 @@ fn insert<G: IdGenerator>(
         component.id = components[&old.id];
         component.entity = entities[&old.entity];
         match &mut component.kind {
+            SceneComponentKind::Effect(effect) => {
+                let mut failure = None;
+                effect.visit_targets_mut(|target| {
+                    let (entity, component, path) = match target {
+                        cell_3d::document::EffectTarget::Scene {
+                            scene,
+                            entity,
+                            component,
+                            instance_path,
+                            ..
+                        } => {
+                            if let Some(asset) = destination_asset {
+                                *scene = asset;
+                            }
+                            (entity, component, Some(instance_path))
+                        }
+                        cell_3d::document::EffectTarget::PrefabLocal {
+                            entity, component, ..
+                        } => (entity, component, None),
+                    };
+                    if let Some(path) = path.filter(|p| !p.is_empty()) {
+                        for instance in path {
+                            if let Some(id) = instances.get(instance) {
+                                *instance = *id;
+                            } else if !same_scene {
+                                failure = Some(invalid(
+                                    "Effect anchor points outside copied Prefab instances",
+                                ));
+                            }
+                        }
+                    } else {
+                        match rewrite_entity(*entity, &entities, destination, same_scene) {
+                            Ok(id) => *entity = id,
+                            Err(e) => failure = Some(e),
+                        };
+                        if let Some(id) = components.get(component) {
+                            *component = *id;
+                        } else if !same_scene || !destination.components.contains_key(component) {
+                            failure =
+                                Some(invalid("Effect target component outside copied fragment"));
+                        }
+                    }
+                });
+                if let Some(error) = failure {
+                    return Err(error);
+                }
+            }
             SceneComponentKind::PrefabInstance {
                 instance,
                 local_to_entity,
@@ -334,6 +382,7 @@ pub(crate) fn paste_scene_fragment<G: IdGenerator>(
         &placements,
         asset == fragment.source_scene,
         false,
+        Some(asset),
         ids,
     )
 }
@@ -349,7 +398,7 @@ pub(crate) fn duplicate_scene_entities<G: IdGenerator>(
         .iter()
         .map(|root| (*root, scene.entities[root].parent))
         .collect();
-    insert(scene, &source, &placements, true, true, ids)
+    insert(scene, &source, &placements, true, true, None, ids)
 }
 
 pub(crate) fn delete_scene_entities(
@@ -367,6 +416,13 @@ pub(crate) fn delete_scene_entities(
     let removed_value = |value: &SceneValue| matches!(value, SceneValue::Entity(id) if removed(id));
     for component in candidate.components.values() {
         let referenced = match &component.kind {
+            SceneComponentKind::Effect(effect) => effect.targets().any(|target| match target {
+                cell_3d::document::EffectTarget::Scene{entity,instance_path,..} if !instance_path.is_empty() => {
+                    let _=entity;
+                    instance_path.iter().any(|instance| !candidate.components.values().any(|c|matches!(c.kind,SceneComponentKind::PrefabInstance{instance:i,..} if i==*instance)))
+                },
+                target=>removed(&target.entity()),
+            }),
             SceneComponentKind::Custom { properties, .. } => properties.values().any(removed_value),
             SceneComponentKind::PrefabInstance {
                 local_to_entity,

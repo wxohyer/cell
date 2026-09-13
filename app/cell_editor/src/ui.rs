@@ -56,6 +56,7 @@ const LAYOUT_CSS: &str = include_str!("../ui/cell_editor.eui.css");
 #[derive(Clone, Copy)]
 struct CellEditorIds {
     application_layers: WidgetId,
+    effect_binding_modal: WidgetId,
     workbench: WidgetId,
     activity_bar: WidgetId,
     primary_side_bar: WidgetId,
@@ -116,6 +117,7 @@ pub struct CellEditor {
     preview_error: Option<String>,
     pending_preview_status: Option<String>,
     scene_gltf_picker: crate::scene_file_picker::GltfPicker,
+    effect_picker: crate::effect_file_picker::EffectPicker,
     scene_import_feedback_pending: bool,
     image_picker: crate::image_file_picker::ImagePicker,
     gaussian_picker: crate::image_file_picker::ImagePicker,
@@ -261,12 +263,13 @@ impl CellEditor {
             });
         let scene_ui = crate::scene_ui::SceneUi::new(declarative.output())
             .expect("Cell Editor Scene layout must have stable ids");
-        let editor_documents = crate::editor_documents::EditorDocuments::new(
+        let mut editor_documents = crate::editor_documents::EditorDocuments::new(
             declarative
                 .output()
                 .id("editor-document-grid")
                 .expect("document tabs"),
         );
+        editor_documents.set_effect_modal(ids.effect_binding_modal);
         let mut app = Self {
             declarative,
             author_views,
@@ -287,6 +290,7 @@ impl CellEditor {
             preview_error: None,
             pending_preview_status: None,
             scene_gltf_picker: crate::scene_file_picker::GltfPicker::default(),
+            effect_picker: Default::default(),
             scene_import_feedback_pending: false,
             image_picker: crate::image_file_picker::ImagePicker::default(),
             gaussian_picker: crate::image_file_picker::ImagePicker::gaussian(),
@@ -531,6 +535,7 @@ impl CellEditor {
                     crate::editor_registry::EditorKind::Asset
                         | crate::editor_registry::EditorKind::Material
                         | crate::editor_registry::EditorKind::Model
+                        | crate::editor_registry::EditorKind::Effect
                 ) {
                     self.inspector_owner = InspectorOwner::Project(ProjectBrowserEntryRef {
                         source_id: source_id.into(),
@@ -913,6 +918,7 @@ impl CellEditor {
             kind,
             crate::editor_registry::EditorKind::Material
                 | crate::editor_registry::EditorKind::Model
+                | crate::editor_registry::EditorKind::Effect
         ) {
             return;
         }
@@ -1437,6 +1443,18 @@ impl CellEditor {
                 .map_or_else(crate::scene_ui::status, |_| {
                     crate::scene_ui::status("动画已暂停")
                 }),
+            "scene-step-back" => self
+                .editor_documents
+                .step_scene_animation_back()
+                .map_or_else(crate::scene_ui::status, |_| {
+                    crate::scene_ui::status("已退回前一帧")
+                }),
+            "scene-stop" => self
+                .editor_documents
+                .stop_scene_animation()
+                .map_or_else(crate::scene_ui::status, |_| {
+                    crate::scene_ui::status("已回到第0帧")
+                }),
             "scene-step" => self
                 .editor_documents
                 .step_scene_animation()
@@ -1444,12 +1462,34 @@ impl CellEditor {
                     crate::scene_ui::status("动画已单步")
                 }),
             "scene-import-cancel" => self.project_controller.scene_cancel_import(),
+            "effect-bindings" => self
+                .editor_documents
+                .open_effect_bindings(&mut self.declarative, &mut self.project_controller)
+                .map_or_else(crate::scene_ui::status, |_| {
+                    crate::scene_ui::status("修改为临时草稿；确认一次写入，取消不改作品")
+                }),
+            "effect-enable" => self.project_controller.scene_enable_effects(),
+            "effect-import" => {
+                let context = self.command_context();
+                match self
+                    .project_controller
+                    .image_import_target(context.destination.as_ref())
+                {
+                    Ok((project, destination)) => {
+                        self.effect_picker.pick(project, destination);
+                    }
+                    Err(error) => self.apply_project_outcome(error),
+                }
+                return;
+            }
             "scene-import" => {
                 self.import_scene_glb();
                 return;
             }
             _ => return,
         };
+        self.editor_documents
+            .sync_scene_playback_widgets(&mut self.declarative);
         self.apply_project_outcome(outcome);
     }
 
@@ -2280,6 +2320,7 @@ impl EuiApplication for CellEditor {
             || self.project_controller.needs_background_poll()
             || self.pending_preview_status.is_some()
             || self.scene_gltf_picker.is_pending()
+            || self.effect_picker.is_pending()
             || self.image_picker.is_pending()
             || self.gaussian_picker.is_pending()
             || self.asset_thumbnail_host.is_pending()
@@ -2354,6 +2395,8 @@ impl EuiApplication for CellEditor {
         }
         self.editor_documents
             .tick_model_animations(&mut self.declarative, delta_seconds);
+        self.editor_documents
+            .sync_scene_playback_widgets(&mut self.declarative);
         self.author_views.tick_pan_inertia(delta_seconds);
         self.blueprint_views
             .tick_pan_inertia(self.declarative.runtime_mut().scene_mut(), delta_seconds);
@@ -2382,6 +2425,7 @@ impl EuiApplication for CellEditor {
                                     crate::editor_registry::EditorKind::Asset
                                         | crate::editor_registry::EditorKind::Material
                                         | crate::editor_registry::EditorKind::Model
+                                        | crate::editor_registry::EditorKind::Effect
                                 )
                             })
                         {
@@ -2474,6 +2518,20 @@ impl EuiApplication for CellEditor {
                     )
                 }
                 Ok(None) => crate::scene_ui::status("已取消导入高斯模型"),
+                Err(error) => crate::scene_ui::status(error),
+            };
+            self.apply_project_outcome(outcome);
+        }
+        if let Some(result) = self.effect_picker.poll() {
+            let outcome = match result {
+                Ok(Some(file)) => self.project_controller.import_effect_descriptor(
+                    file.project,
+                    file.destination,
+                    file.name,
+                    file.bytes,
+                    Default::default(),
+                ),
+                Ok(None) => crate::scene_ui::status("已取消特效导入"),
                 Err(error) => crate::scene_ui::status(error),
             };
             self.apply_project_outcome(outcome);
@@ -2719,6 +2777,7 @@ impl EuiApplication for CellEditor {
                         crate::editor_registry::EditorKind::Asset
                             | crate::editor_registry::EditorKind::Material
                             | crate::editor_registry::EditorKind::Model
+                            | crate::editor_registry::EditorKind::Effect
                     ) {
                         self.inspector_owner = InspectorOwner::Project(ProjectBrowserEntryRef {
                             source_id: "project".into(),
@@ -2752,6 +2811,16 @@ impl EuiApplication for CellEditor {
                 self.inspector_owner = InspectorOwner::Editor;
                 let result = self.project_controller.select_scene_entity(entity);
                 self.apply_project_outcome(result);
+                changed = true;
+                continue;
+            }
+            if let Some(result) = self
+                .editor_documents
+                .scene_playback_action(&mut self.declarative, action)
+            {
+                if let Err(error) = result {
+                    self.apply_project_outcome(crate::scene_ui::status(error));
+                }
                 changed = true;
                 continue;
             }
@@ -3025,6 +3094,7 @@ impl CellEditorIds {
         };
         Ok(Self {
             application_layers: id("application-layers")?,
+            effect_binding_modal: id("effect-binding-modal")?,
             workbench: id("workbench")?,
             activity_bar: id("activity-bar")?,
             primary_side_bar: id("primary-side-bar")?,

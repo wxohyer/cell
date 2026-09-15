@@ -261,3 +261,13 @@ SceneExecutionSession接受授权来源快照，不接收Draft或Project写端�
 生成transient复用槽。导入目标不由图销毁；图签名只作缓存候选，不能替代结构比较或授权。
 17项CPU回归通过，集成模块已通过原生依赖编译；实际GPU编码迁移在R16继续，尚不把描述图视为执行完成。
 证据：[Graph](evidence/render-pipeline/r15-graph.txt)，合同见[渲染图](../../render/docs/render-graph.md)。
+
+## R11b · UI与ExternalImage设备计账（原生已验证）
+
+UI atlas/mesh/uniform、SVG geometry/gradient/resolve/MSAA、RGBA raster及ExternalImage实际分配接总账。
+Host用fallible构造与聚合prepare_frame，后续失败恢复旧atlas和painter plan，避免新atlas配旧UV。
+Queue上传和当前实际采样的ExternalImage用FramePins；跨registry物理目标只计一次，替换的旧Arc/提交仍计费。
+生产者view的目标工作集绑定后续R16接入。驱动内部不可查询的对象开销不伪造为精确显存。
+UI CPU14项通过（4项GPU默认忽略），实际Metal ExternalImage6、vector3、共享atlas1、managedvector1通过；
+Host20项通过。Web待整合门禁；跨类型池统一回收和动态分段上传仍在后续阶段。
+合同见[UI设备资源](../../render/docs/ui-device-resources.md)，证据文件r11b-*。

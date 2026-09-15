@@ -2,7 +2,12 @@ use bytemuck::{Pod, Zeroable, bytes_of};
 use math::{Color32, Rect, Rgba, Vec2};
 use wgpu::util::DeviceExt;
 
+use super::resources::UiResourceScope;
 use crate::core::context::RenderContext;
+use crate::core::resource_budget::{
+    ConsumerBudgetLimits, ConsumerKind, ConsumerLease, FramePins, ResourceBudgetError,
+    ResourceClass, ResourceLease,
+};
 
 /// Describes the state required to render the 2D workspace grid.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -126,10 +131,28 @@ pub struct UiGridRenderer {
     bind_group: wgpu::BindGroup,
     uniform: GridUniform,
     enabled: bool,
+    allocation: ResourceLease,
+    scope: UiResourceScope,
 }
 
 impl UiGridRenderer {
     pub fn new(ctx: &RenderContext) -> Self {
+        let consumer = ctx
+            .device_resources()
+            .budget()
+            .register_consumer(ConsumerKind::Workbench, ConsumerBudgetLimits::default())
+            .expect("UI grid consumer");
+        Self::with_consumer(ctx, consumer).expect("UI grid allocation")
+    }
+    pub fn with_consumer(
+        ctx: &RenderContext,
+        consumer: ConsumerLease,
+    ) -> Result<Self, ResourceBudgetError> {
+        let scope = UiResourceScope::new(ctx.device_resources().clone(), consumer)?;
+        let allocation = scope.allocate(
+            ResourceClass::PipelineAuxiliary,
+            std::mem::size_of::<GridUniform>() as u64,
+        )?;
         let device = ctx.device();
         let format = ctx
             .surface_config()
@@ -211,13 +234,18 @@ impl UiGridRenderer {
             cache: None,
         });
 
-        Self {
+        Ok(Self {
             pipeline,
             uniform_buffer,
             bind_group,
             uniform,
             enabled: false,
-        }
+            allocation,
+            scope,
+        })
+    }
+    pub fn pin_frame(&self, pins: &mut FramePins) -> Result<(), ResourceBudgetError> {
+        pins.retain_resource(&self.allocation)
     }
 
     /// Update the grid parameters based on the current canvas transform.
@@ -229,6 +257,17 @@ impl UiGridRenderer {
             return;
         }
 
+        if !std::sync::Arc::ptr_eq(ctx.device_resources(), &self.scope.domain) {
+            return;
+        }
+        let domain = self.scope.domain.clone();
+        let transaction = domain.allocation_transaction();
+        let Ok(mut pins) = transaction.new_upload_frame() else {
+            return;
+        };
+        if pins.retain_resource(&self.allocation).is_err() {
+            return;
+        }
         let zoom = state.zoom.max(0.0001);
         let style = state.style;
         let (minor_spacing, major_spacing) =
@@ -264,6 +303,14 @@ impl UiGridRenderer {
 
         ctx.queue()
             .write_buffer(&self.uniform_buffer, 0, bytes_of(&self.uniform));
+        let encoder = ctx
+            .device()
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("render.ui.grid-uniforms"),
+            });
+        if transaction.submit_tracked(encoder.finish(), pins).is_err() {
+            return;
+        }
         self.enabled = true;
     }
 

@@ -144,7 +144,11 @@ async fn compose(
         },
         size,
     );
-    ctx.queue().submit(Some(encoder.finish()));
+    let mut pins = ctx.device_resources().new_frame().unwrap();
+    gpu.pin_frame(&mut pins).unwrap();
+    ctx.device_resources()
+        .submit_tracked(encoder.finish(), pins)
+        .unwrap();
     let (tx, rx) = flume::bounded(1);
     buffer
         .slice(..)
@@ -343,7 +347,8 @@ fn resize_rebind_and_unregister_update_pixels_without_uploading_retained_mesh_na
     );
 }
 
-fn registry(device: Arc<wgpu::Device>, limits: ExternalImageLimits) -> ExternalImageRegistry {
+fn registry(ctx: &RenderContext, limits: ExternalImageLimits) -> ExternalImageRegistry {
+    let device = ctx.shared_device();
     let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("external-image regression compatible binding layout"),
         entries: &[
@@ -371,7 +376,22 @@ fn registry(device: Arc<wgpu::Device>, limits: ExternalImageLimits) -> ExternalI
         min_filter: wgpu::FilterMode::Linear,
         ..Default::default()
     });
-    ExternalImageRegistry::with_limits(device, &layout, &sampler, limits)
+    let consumer = ctx
+        .device_resources()
+        .budget()
+        .register_consumer(
+            render::core::resource_budget::ConsumerKind::Workbench,
+            Default::default(),
+        )
+        .unwrap();
+    ExternalImageRegistry::with_consumer(
+        ctx.device_resources().clone(),
+        consumer,
+        &layout,
+        &sampler,
+        limits,
+    )
+    .unwrap()
 }
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
@@ -380,7 +400,7 @@ async fn rejected_budget_and_wrong_device_replacements_leave_registered_pixels_a
     let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
     let id = ExternalImageId::new();
     let mut limited = registry(
-        ctx.shared_device(),
+        &ctx,
         ExternalImageLimits {
             max_images: 1,
             max_bytes: 16,
@@ -405,7 +425,7 @@ async fn rejected_budget_and_wrong_device_replacements_leave_registered_pixels_a
         .device()
         .push_error_scope(wgpu::ErrorFilter::Validation);
     let mut foreign_registry = registry(
-        foreign.shared_device(),
+        &foreign,
         ExternalImageLimits {
             max_images: 1,
             max_bytes: 16,
@@ -502,4 +522,169 @@ async fn glyphs_before_external_images_are_covered_and_glyphs_after_remain_visib
 #[test]
 fn glyphs_before_external_images_are_covered_and_glyphs_after_remain_visible_native() {
     pollster::block_on(glyphs_before_external_images_are_covered_and_glyphs_after_remain_visible());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn managed_targets_share_physical_charge_and_retain_replaced_inflight_targets() {
+    use render::core::resource_budget::{ConsumerBudgetLimits, ConsumerKind};
+    let ctx = context().await;
+    let mut first = UiMeshRenderer::new_with_format(&ctx, FORMAT);
+    let mut second = UiMeshRenderer::new_with_format(&ctx, FORMAT);
+    let baseline = ctx.device_resources().budget().stats().physical_bytes;
+    let id = ExternalImageId::new();
+    let target = first
+        .external_images_mut()
+        .create_target(id, 4, 4, FORMAT)
+        .unwrap();
+    assert_eq!(
+        ctx.device_resources().budget().stats().physical_bytes,
+        baseline + 64
+    );
+    let second_before = second.consumer().stats().working_set_bytes;
+    second
+        .external_images_mut()
+        .register(id, target.clone())
+        .unwrap();
+    assert_eq!(
+        ctx.device_resources().budget().stats().physical_bytes,
+        baseline + 64
+    );
+    assert_eq!(
+        second.consumer().stats().working_set_bytes,
+        second_before + 64
+    );
+    let producer = ctx
+        .device_resources()
+        .budget()
+        .register_consumer(ConsumerKind::Asset, ConsumerBudgetLimits::default())
+        .unwrap();
+    let binding = target
+        .bind_consumer(ctx.device_resources(), &producer)
+        .unwrap();
+    assert_eq!(producer.stats().working_set_bytes, 64);
+    assert_eq!(
+        ctx.device_resources().budget().stats().physical_bytes,
+        baseline + 64
+    );
+    let mut pins = ctx.device_resources().new_frame().unwrap();
+    pins.retain_resource(&binding).unwrap();
+    target.pin_frame(&mut pins).unwrap();
+    // Direct receipt controls retirement deterministically; pixel tests cover real queue submit.
+    let receipt = pins.submit().unwrap();
+    let replacement = first
+        .external_images_mut()
+        .create_target(id, 8, 4, FORMAT)
+        .unwrap();
+    second.external_images_mut().unregister(id);
+    drop(target);
+    drop(binding);
+    assert_eq!(
+        ctx.device_resources().budget().stats().physical_bytes,
+        baseline + 64 + 128
+    );
+    assert_eq!(producer.stats().working_set_bytes, 64);
+    assert!(receipt.complete());
+    assert_eq!(
+        ctx.device_resources().budget().stats().physical_bytes,
+        baseline + 128
+    );
+    assert_eq!(producer.stats().working_set_bytes, 0);
+    first.external_images_mut().unregister(id);
+    drop(replacement);
+    assert_eq!(
+        ctx.device_resources().budget().stats().physical_bytes,
+        baseline
+    );
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn managed_targets_share_physical_charge_and_retain_replaced_inflight_targets_native() {
+    pollster::block_on(
+        managed_targets_share_physical_charge_and_retain_replaced_inflight_targets(),
+    );
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn aggregate_ui_budget_failure_keeps_previous_atlas_and_painter_plan() {
+    use render::core::resource_budget::{
+        PhysicalKey, ResourceBudgetError, ResourceClass, ResourceInfo,
+    };
+    let ctx = context().await;
+    let mut gpu = UiMeshRenderer::new_with_format(&ctx, FORMAT);
+    gpu.update_viewport(&ctx, WIDTH, HEIGHT);
+    let font = FontAtlas::default_shared();
+    let images = Rc::new(RefCell::new(UiTextureAtlas::new(2, 2)));
+    let mesh = {
+        let mut font = font.borrow_mut();
+        let mut paint = Renderer::new(&mut font, None);
+        paint.draw_rect(
+            rect([0., 0.], [128., 64.]),
+            Some(Color32::from_rgb(0, 0, 255)),
+            None,
+        );
+        paint.draw_text(Vec2::new(8., 8.), "Old", Color32::white(), 14., None);
+        paint.into_mesh()
+    };
+    gpu.prepare_frame(&ctx, &font, &images, Some(&mesh))
+        .unwrap();
+    let before = compose(&ctx, &gpu, &[]).await;
+    let original_draws = gpu.current_frame_stats(false).draw_calls;
+    let candidate = {
+        let mut font = font.borrow_mut();
+        let mut paint = Renderer::new(&mut font, None);
+        paint.draw_rect(
+            rect([0., 0.], [128., 64.]),
+            Some(Color32::from_rgb(255, 0, 0)),
+            None,
+        );
+        paint.draw_text(
+            Vec2::new(8., 8.),
+            "New glyphs XYZ",
+            Color32::white(),
+            14.,
+            None,
+        );
+        paint.into_mesh()
+    };
+    let font_size = font.borrow().texture_dimensions();
+    let spare = u64::from(font_size.0) * u64::from(font_size.1) + 128 * 1024;
+    let obstruction = ctx
+        .device_resources()
+        .budget()
+        .reserve(
+            gpu.consumer(),
+            PhysicalKey {
+                digest: [0xfd; 32],
+                representation: [0xfe; 32],
+            },
+            ResourceInfo {
+                class: ResourceClass::Texture,
+                bytes: gpu.consumer().limits().max_working_set_bytes
+                    - gpu.consumer().stats().working_set_bytes
+                    - spare,
+            },
+        )
+        .unwrap();
+    let larger_images = Rc::new(RefCell::new(UiTextureAtlas::new(1024, 1024)));
+    assert_eq!(
+        gpu.prepare_frame(&ctx, &font, &larger_images, Some(&candidate)),
+        Err(ResourceBudgetError::ConsumerBudgetExceeded)
+    );
+    assert_eq!(gpu.current_frame_stats(false).draw_calls, original_draws);
+    let after = compose(&ctx, &gpu, &[]).await;
+    assert_eq!(
+        before, after,
+        "failed later atlas admission must preserve old glyph sampling and old mesh"
+    );
+    drop(obstruction);
+    gpu.prepare_frame(&ctx, &font, &larger_images, Some(&candidate))
+        .unwrap();
+    let recovered = compose(&ctx, &gpu, &[]).await;
+    assert_ne!(before, recovered);
+    assert_eq!(at(&recovered, 127, 63), [255, 0, 0, 255]);
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn aggregate_ui_budget_failure_keeps_previous_atlas_and_painter_plan_native() {
+    pollster::block_on(aggregate_ui_budget_failure_keeps_previous_atlas_and_painter_plan());
 }

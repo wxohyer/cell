@@ -1688,7 +1688,13 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             .context
             .device()
             .push_error_scope(wgpu::ErrorFilter::Validation);
-        let mut renderer = UiMeshRenderer::new(&bootstrap.context);
+        let mut renderer = match UiMeshRenderer::try_new_with_format(
+            &bootstrap.context,
+            bootstrap.config.format,
+        ) {
+            Ok(renderer) => renderer,
+            Err(error) => return Err((error.into(), app)),
+        };
         renderer.update_viewport(
             &bootstrap.context,
             logical_size.x.round() as u32,
@@ -1717,8 +1723,14 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             return Err((error.into(), app));
         }
         app.runtime_mut().set_scale_factor(scale);
-        renderer.update_font_atlas(&bootstrap.context, &app.runtime().font_atlas());
-        renderer.update_image_atlas(&bootstrap.context, &app.runtime().image_atlas());
+        if let Err(error) = renderer
+            .try_update_font_atlas(&bootstrap.context, &app.runtime().font_atlas())
+            .and_then(|()| {
+                renderer.try_update_image_atlas(&bootstrap.context, &app.runtime().image_atlas())
+            })
+        {
+            return Err((error.into(), app));
+        }
 
         let mut input = InputManager::new();
         let config = U::input_config_source()
@@ -1903,14 +1915,22 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         self.renderer.set_debug_mode(self.app.ui_debug_mode());
         self.renderer.begin_frame();
 
-        self.renderer
-            .update_font_atlas(&self.bootstrap.context, &self.app.runtime().font_atlas());
-        self.renderer
-            .update_image_atlas(&self.bootstrap.context, &self.app.runtime().image_atlas());
-        if output.mesh_changed || !self.has_uploaded_mesh {
-            self.renderer
-                .upload_mesh(&self.bootstrap.context, &output.mesh);
-            self.has_uploaded_mesh = true;
+        let mesh = (output.mesh_changed || !self.has_uploaded_mesh).then_some(output.mesh.as_ref());
+        match self.renderer.prepare_frame(
+            &self.bootstrap.context,
+            &self.app.runtime().font_atlas(),
+            &self.app.runtime().image_atlas(),
+            mesh,
+        ) {
+            Ok(()) => {
+                self.has_uploaded_mesh = true;
+            }
+            Err(error) => {
+                // Retain the previous coherent atlas/mesh frame. The next UI evaluation retries
+                // even if its author-independent paint mesh has not changed again.
+                self.has_uploaded_mesh = false;
+                log::warn!("UI GPU preparation deferred: {error}");
+            }
         }
         log::debug!(target: "cell_host_trace", "window={:?} uploaded mesh_bytes={} atlas_bytes={}", self.window.id(), self.renderer.current_frame_stats(false).mesh_upload_bytes, self.renderer.current_frame_stats(false).atlas_upload_bytes);
         // `None` means that this frame did not evaluate a pointer cursor (for
@@ -2029,6 +2049,9 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         // A producer can discover a new error/status while encoding. Schedule its UI update
         // even when the pre-encode UI frame had no animation or pending host work.
         self.animations_active |= self.app.needs_continuous_redraw();
+        self.renderer
+            .pin_frame(&mut pins)
+            .map_err(HostRenderError::Resources)?;
         self.renderer
             .encode_to_view_with_grid(&mut encoder, &view, self.clear_color, None);
         if let Err(error) = context

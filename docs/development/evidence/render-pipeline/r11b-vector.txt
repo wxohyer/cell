@@ -1,0 +1,8 @@
+
+running 3 tests
+test sdf_fusion_has_a_connected_smooth_min_neck_and_soft_edge ... ok
+test transparent_raster_edges_filter_premultiplied_and_apply_tint_alpha_once ... ok
+test vector_composition_preserves_alpha_order_and_reuses_geometry ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.77s
+

@@ -1,5 +1,10 @@
 use super::external_image::ExternalImageRegistry;
+use super::resources::UiResourceScope;
 use super::vector::{PreparedVector, VectorGpuStats, VectorRenderer};
+use crate::core::resource_budget::{
+    ConsumerBudgetLimits, ConsumerKind, ConsumerLease, FramePins, ResourceBudgetError,
+    ResourceClass, ResourceLease,
+};
 use bytemuck::{Pod, Zeroable};
 use cell_graphics::paint_image::{ExternalImageId, PaintImage, prepared_image_mode};
 use cell_graphics::{UiDrawKind, UiMesh, UiPrimitiveKind, UiPrimitiveRange, Vertex};
@@ -274,6 +279,13 @@ pub struct UiMeshRenderer {
     output_needs_srgb_encoding: bool,
     debug_mode: UiDebugMode,
     wireframe_supported: bool,
+    scope: UiResourceScope,
+    base_allocation: ResourceLease,
+    glyph_allocation: ResourceLease,
+    image_allocation: ResourceLease,
+    vertex_allocation: Option<ResourceLease>,
+    index_allocation: Option<ResourceLease>,
+    resource_error: Option<ResourceBudgetError>,
 }
 
 impl UiMeshRenderer {
@@ -289,6 +301,34 @@ impl UiMeshRenderer {
     ///
     /// This is the entry point for offscreen rendering where no surface exists.
     pub fn new_with_format(ctx: &RenderContext, format: TextureFormat) -> Self {
+        Self::try_new_with_format(ctx, format).expect("UI device resource admission")
+    }
+
+    pub fn try_new_with_format(
+        ctx: &RenderContext,
+        format: TextureFormat,
+    ) -> Result<Self, ResourceBudgetError> {
+        let consumer = ctx
+            .device_resources()
+            .budget()
+            .register_consumer(ConsumerKind::Workbench, ConsumerBudgetLimits::default())?;
+        Self::with_consumer(ctx, format, consumer)
+    }
+
+    pub fn with_consumer(
+        ctx: &RenderContext,
+        format: TextureFormat,
+        consumer: ConsumerLease,
+    ) -> Result<Self, ResourceBudgetError> {
+        let scope = UiResourceScope::new(ctx.device_resources().clone(), consumer)?;
+        let base_allocation = scope.allocate(
+            ResourceClass::PipelineAuxiliary,
+            (std::mem::size_of::<ScreenUniform>()
+                + 2 * std::mem::size_of::<WireframeUniform>()
+                + std::mem::size_of::<WireframeOverlayUniform>()) as u64,
+        )?;
+        let glyph_allocation = scope.allocate(ResourceClass::Texture, 1)?;
+        let image_allocation = scope.allocate(ResourceClass::Texture, 4)?;
         let device = ctx.device();
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -670,11 +710,17 @@ impl UiMeshRenderer {
         let vectors = None;
         let mut renderer = Self {
             vectors,
-            external_images: ExternalImageRegistry::new(
-                ctx.shared_device(),
+            external_images: ExternalImageRegistry::with_consumer(
+                ctx.device_resources().clone(),
+                scope.consumer.clone(),
                 &image_layout,
                 &image_sampler,
-            ),
+                Default::default(),
+            )
+            .map_err(|error| match error {
+                super::external_image::ExternalImageError::Resources(error) => error,
+                _ => ResourceBudgetError::WrongDomain,
+            })?,
             draw_images: Vec::new(),
             vector_errors: Vec::new(),
             pipeline_main,
@@ -720,9 +766,124 @@ impl UiMeshRenderer {
             output_needs_srgb_encoding: !format.is_srgb(),
             debug_mode: UiDebugMode::Normal,
             wireframe_supported,
+            scope,
+            base_allocation,
+            glyph_allocation,
+            image_allocation,
+            vertex_allocation: None,
+            index_allocation: None,
+            resource_error: None,
         };
         renderer.update_viewport(ctx, viewport.0, viewport.1);
-        renderer
+        if let Some(error) = renderer.resource_error {
+            return Err(error);
+        }
+        Ok(renderer)
+    }
+
+    /// Atomically publish atlas/mesh preparation. Changed atlas pixels go to candidate textures,
+    /// because normalized old mesh UVs must keep sampling the previous atlas after any failure.
+    /// A size change requires a mesh from the same CPU atlas generation.
+    pub fn prepare_frame(
+        &mut self,
+        ctx: &RenderContext,
+        font: &SharedFontAtlas,
+        images: &SharedImageAtlas,
+        mesh: Option<&UiMesh>,
+    ) -> Result<(), ResourceBudgetError> {
+        let font_changed = self.uploaded_font != Some(font.borrow().texture_version());
+        let images_changed = self.uploaded_images != Some(images.borrow().texture_version());
+        if mesh.is_none()
+            && (font.borrow().texture_dimensions() != self.glyph_size
+                || images.borrow().texture_dimensions() != self.image_size)
+        {
+            return Err(ResourceBudgetError::LimitExceeded(
+                "atlas resize requires matching UI mesh",
+            ));
+        }
+        let old_font = (
+            self.glyph_texture.clone(),
+            self.glyph_view.clone(),
+            self.glyph_bind_group.clone(),
+            self.glyph_size,
+            self.uploaded_font,
+            self.glyph_allocation.clone(),
+        );
+        let old_images = (
+            self.image_texture.clone(),
+            self.image_view.clone(),
+            self.image_bind_group.clone(),
+            self.image_size,
+            self.uploaded_images,
+            self.image_allocation.clone(),
+        );
+        // Force full candidate uploads, including same-size pixel changes. Taking a dirty record
+        // cannot lose another renderer's update: revision mismatch always supports a full upload.
+        if font_changed {
+            self.glyph_size = (0, 0);
+        }
+        if images_changed {
+            self.image_size = (0, 0);
+        }
+        let result = (|| {
+            self.try_update_font_atlas(ctx, font)?;
+            self.try_update_image_atlas(ctx, images)?;
+            if let Some(mesh) = mesh {
+                self.try_upload_mesh(ctx, mesh)?;
+            }
+            Ok(())
+        })();
+        if result.is_err() {
+            (
+                self.glyph_texture,
+                self.glyph_view,
+                self.glyph_bind_group,
+                self.glyph_size,
+                self.uploaded_font,
+                self.glyph_allocation,
+            ) = old_font;
+            (
+                self.image_texture,
+                self.image_view,
+                self.image_bind_group,
+                self.image_size,
+                self.uploaded_images,
+                self.image_allocation,
+            ) = old_images;
+        }
+        self.resource_error = result.as_ref().err().copied();
+        result
+    }
+
+    pub fn consumer(&self) -> &ConsumerLease {
+        &self.scope.consumer
+    }
+    pub fn resource_error(&self) -> Option<ResourceBudgetError> {
+        self.resource_error
+    }
+    /// Call before submitting any encoder that samples this UI. Pending uploads are included.
+    pub fn pin_frame(&self, pins: &mut FramePins) -> Result<(), ResourceBudgetError> {
+        for allocation in [
+            &self.base_allocation,
+            &self.glyph_allocation,
+            &self.image_allocation,
+        ] {
+            pins.retain_resource(allocation)?;
+        }
+        for allocation in [&self.vertex_allocation, &self.index_allocation]
+            .into_iter()
+            .flatten()
+        {
+            pins.retain_resource(allocation)?;
+        }
+        for image in &self.draw_images {
+            match image {
+                DrawImage::Prepared(image) => image.pin_frame(pins)?,
+                DrawImage::External(id) => self.external_images.pin_image(*id, pins)?,
+                DrawImage::Atlas => {}
+            }
+        }
+        Ok(())
     }
 
     pub fn update_viewport(&mut self, ctx: &RenderContext, width: u32, height: u32) {
@@ -751,6 +912,23 @@ impl UiMeshRenderer {
         if self.logical_size == logical_size && self.translation == translation {
             return true;
         }
+        if !Arc::ptr_eq(ctx.device_resources(), &self.scope.domain) {
+            self.resource_error = Some(ResourceBudgetError::WrongDomain);
+            return false;
+        }
+        let domain = self.scope.domain.clone();
+        let transaction = domain.allocation_transaction();
+        let mut pins = match transaction.new_upload_frame() {
+            Ok(pins) => pins,
+            Err(error) => {
+                self.resource_error = Some(error);
+                return false;
+            }
+        };
+        if let Err(error) = pins.retain_resource(&self.base_allocation) {
+            self.resource_error = Some(error);
+            return false;
+        }
         self.logical_size = logical_size;
         self.translation = translation;
         let uniform = ScreenUniform {
@@ -764,6 +942,15 @@ impl UiMeshRenderer {
         self.write_wireframe_uniform(ctx, &self.wireframe_fill_buffer, WIREFRAME_FILL_COLOR);
         self.write_wireframe_uniform(ctx, &self.wireframe_stroke_buffer, WIREFRAME_STROKE_COLOR);
         self.write_wireframe_overlay_uniform(ctx);
+        let encoder = ctx
+            .device()
+            .create_command_encoder(&CommandEncoderDescriptor {
+                label: Some("render.ui.viewport-uniforms"),
+            });
+        if let Err(error) = transaction.submit_tracked(encoder.finish(), pins) {
+            self.resource_error = Some(error);
+            return false;
+        }
         true
     }
 
@@ -802,9 +989,37 @@ impl UiMeshRenderer {
     }
 
     pub fn update_font_atlas(&mut self, ctx: &RenderContext, atlas: &SharedFontAtlas) {
+        if let Err(error) = self.try_update_font_atlas(ctx, atlas) {
+            self.resource_error = Some(error);
+        }
+    }
+
+    pub fn try_update_font_atlas(
+        &mut self,
+        ctx: &RenderContext,
+        atlas: &SharedFontAtlas,
+    ) -> Result<(), ResourceBudgetError> {
+        if !Arc::ptr_eq(ctx.device_resources(), &self.scope.domain) {
+            return Err(ResourceBudgetError::WrongDomain);
+        }
         let mut atlas_ref = atlas.borrow_mut();
         let (width, height) = atlas_ref.texture_dimensions();
         let needs_resize = self.glyph_size != (width, height);
+        if !needs_resize && self.uploaded_font == Some(atlas_ref.texture_version()) {
+            return Ok(());
+        }
+        let allocation = if needs_resize {
+            Some(self.scope.allocate(
+                ResourceClass::Texture,
+                u64::from(width.max(1)) * u64::from(height.max(1)) * 1,
+            )?)
+        } else {
+            None
+        };
+        let domain = self.scope.domain.clone();
+        let transaction = domain.allocation_transaction();
+        let mut pins = transaction.new_upload_frame()?;
+        pins.retain_resource(allocation.as_ref().unwrap_or(&self.glyph_allocation))?;
         let dirty_region = atlas_ref.take_dirty_region_since(if needs_resize {
             None
         } else {
@@ -844,6 +1059,7 @@ impl UiMeshRenderer {
                 ],
             });
             self.glyph_size = (width, height);
+            self.glyph_allocation = allocation.unwrap();
         }
 
         if let Some(region) = dirty_region {
@@ -875,14 +1091,49 @@ impl UiMeshRenderer {
                     },
                 );
             }
+            let encoder = ctx
+                .device()
+                .create_command_encoder(&CommandEncoderDescriptor {
+                    label: Some("render.ui.atlas-upload"),
+                });
+            transaction.submit_tracked(encoder.finish(), pins)?;
             self.uploaded_font = Some(atlas_ref.texture_version());
         }
+        Ok(())
     }
 
     pub fn update_image_atlas(&mut self, ctx: &RenderContext, atlas: &SharedImageAtlas) {
+        if let Err(error) = self.try_update_image_atlas(ctx, atlas) {
+            self.resource_error = Some(error);
+        }
+    }
+
+    pub fn try_update_image_atlas(
+        &mut self,
+        ctx: &RenderContext,
+        atlas: &SharedImageAtlas,
+    ) -> Result<(), ResourceBudgetError> {
+        if !Arc::ptr_eq(ctx.device_resources(), &self.scope.domain) {
+            return Err(ResourceBudgetError::WrongDomain);
+        }
         let mut atlas_ref = atlas.borrow_mut();
         let (width, height) = atlas_ref.texture_dimensions();
         let needs_resize = self.image_size != (width, height);
+        if !needs_resize && self.uploaded_images == Some(atlas_ref.texture_version()) {
+            return Ok(());
+        }
+        let allocation = if needs_resize {
+            Some(self.scope.allocate(
+                ResourceClass::Texture,
+                u64::from(width.max(1)) * u64::from(height.max(1)) * 4,
+            )?)
+        } else {
+            None
+        };
+        let domain = self.scope.domain.clone();
+        let transaction = domain.allocation_transaction();
+        let mut pins = transaction.new_upload_frame()?;
+        pins.retain_resource(allocation.as_ref().unwrap_or(&self.image_allocation))?;
         let dirty_region = atlas_ref.take_dirty_region_since(if needs_resize {
             None
         } else {
@@ -922,6 +1173,7 @@ impl UiMeshRenderer {
                 ],
             });
             self.image_size = (width, height);
+            self.image_allocation = allocation.unwrap();
         }
 
         if let Some(region) = dirty_region {
@@ -953,11 +1205,30 @@ impl UiMeshRenderer {
                     },
                 );
             }
+            let encoder = ctx
+                .device()
+                .create_command_encoder(&CommandEncoderDescriptor {
+                    label: Some("render.ui.atlas-upload"),
+                });
+            transaction.submit_tracked(encoder.finish(), pins)?;
             self.uploaded_images = Some(atlas_ref.texture_version());
         }
+        Ok(())
     }
 
     pub fn upload_mesh(&mut self, ctx: &RenderContext, mesh: &UiMesh) {
+        if let Err(error) = self.try_upload_mesh(ctx, mesh) {
+            self.resource_error = Some(error);
+        }
+    }
+    pub fn try_upload_mesh(
+        &mut self,
+        ctx: &RenderContext,
+        mesh: &UiMesh,
+    ) -> Result<(), ResourceBudgetError> {
+        if !Arc::ptr_eq(ctx.device_resources(), &self.scope.domain) {
+            return Err(ResourceBudgetError::WrongDomain);
+        }
         if mesh.vertices.is_empty() && mesh.indices.is_empty() && mesh.glyphs.is_empty() {
             self.draw_images.clear();
             self.vector_errors.clear();
@@ -970,13 +1241,77 @@ impl UiMeshRenderer {
             self.draw_ranges.clear();
             self.paint_range_count = 0;
             self.mesh_upload_bytes = 0;
-            return;
+            return Ok(());
         }
 
         let compiled = compile_ui_mesh(mesh);
         let vertices = compiled.vertices;
         let indices = compiled.indices;
+        // Admit both growth allocations before either old buffer or painter plan is mutated.
+        let vertex_bytes = std::mem::size_of_val(vertices.as_slice()) as u64;
+        let index_bytes = std::mem::size_of_val(indices.as_slice()) as u64;
+        let vertex_allocation = if vertex_bytes > self.vertex_buffer_capacity {
+            Some(
+                self.scope
+                    .allocate(ResourceClass::Geometry, buffer_capacity(vertex_bytes))?,
+            )
+        } else {
+            None
+        };
+        let index_allocation = if index_bytes > self.index_buffer_capacity {
+            Some(
+                self.scope
+                    .allocate(ResourceClass::Geometry, buffer_capacity(index_bytes))?,
+            )
+        } else {
+            None
+        };
 
+        let old_images = std::mem::take(&mut self.draw_images);
+        let old_ranges = std::mem::take(&mut self.draw_ranges);
+        self.resource_error = None;
+        self.prepare_image_batches(ctx, mesh, &vertices, &indices);
+        if let Some(error) = self.resource_error {
+            self.draw_images = old_images;
+            self.draw_ranges = old_ranges;
+            return Err(error);
+        }
+        if vertices == self.uploaded_vertices && indices == self.uploaded_indices {
+            self.primitive_ranges = compiled.primitive_ranges;
+            self.paint_range_count = compiled.paint_range_count;
+            self.mesh_upload_bytes = 0;
+            return Ok(());
+        }
+        let domain = self.scope.domain.clone();
+        let transaction = domain.allocation_transaction();
+        let mut pins = match transaction.new_upload_frame() {
+            Ok(pins) => pins,
+            Err(error) => {
+                self.draw_images = old_images;
+                self.draw_ranges = old_ranges;
+                return Err(error);
+            }
+        };
+        // Pin the complete candidate before writes. Old buffers remain charged until replacement
+        // and any earlier submission have both released them.
+        for allocation in [
+            &self.base_allocation,
+            &self.glyph_allocation,
+            &self.image_allocation,
+        ] {
+            pins.retain_resource(allocation)?;
+        }
+        for allocation in [
+            vertex_allocation
+                .as_ref()
+                .or(self.vertex_allocation.as_ref()),
+            index_allocation.as_ref().or(self.index_allocation.as_ref()),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            pins.retain_resource(allocation)?;
+        }
         let vertex_upload_bytes = write_buffer_delta(
             ctx,
             &mut self.vertex_buffer,
@@ -996,12 +1331,25 @@ impl UiMeshRenderer {
             wgpu::BufferUsages::INDEX,
         );
 
+        if let Some(allocation) = vertex_allocation {
+            self.vertex_allocation = Some(allocation);
+        }
+        if let Some(allocation) = index_allocation {
+            self.index_allocation = Some(allocation);
+        }
+        let encoder = ctx
+            .device()
+            .create_command_encoder(&CommandEncoderDescriptor {
+                label: Some("render.ui.mesh-upload"),
+            });
+        transaction.submit_tracked(encoder.finish(), pins)?;
         self.primitive_ranges = compiled.primitive_ranges;
-        self.prepare_image_batches(ctx, mesh, &vertices, &indices);
         self.paint_range_count = compiled.paint_range_count;
         self.mesh_upload_bytes = vertex_upload_bytes.saturating_add(index_upload_bytes);
         self.num_vertices = vertices.len() as u32;
         self.num_indices = indices.len() as u32;
+        self.resource_error = None;
+        Ok(())
     }
 
     pub fn vector_stats(&self) -> VectorGpuStats {
@@ -1039,11 +1387,21 @@ impl UiMeshRenderer {
                 .iter()
                 .any(|image| !matches!(image, PaintImage::External(_)))
         {
-            self.vectors = Some(VectorRenderer::new(
+            match VectorRenderer::with_consumer(
                 ctx,
                 &self.image_layout,
                 &self.image_sampler,
-            ));
+                self.scope.consumer.clone(),
+            ) {
+                Ok(renderer) => self.vectors = Some(renderer),
+                Err(error) => {
+                    if let super::vector::VectorGpuError::Resources(reason) = &error {
+                        self.resource_error = Some(*reason);
+                    }
+                    self.vector_errors.push(error.to_string());
+                    return;
+                }
+            }
         }
         let scale = ctx.surface_config().map_or(1.0, |c| {
             (c.width as f32 / self.logical_size.x).max(c.height as f32 / self.logical_size.y)
@@ -1125,6 +1483,10 @@ impl UiMeshRenderer {
                             match result {
                                 Ok(image) => Some(image),
                                 Err(error) => {
+                                    if let super::vector::VectorGpuError::Resources(reason) = &error
+                                    {
+                                        self.resource_error = Some(*reason);
+                                    }
                                     if self.vector_errors.len() < 16 {
                                         self.vector_errors.push(error.to_string());
                                     }
@@ -1259,8 +1621,19 @@ impl UiMeshRenderer {
                 label: Some("render.ui.encoder"),
             });
 
+        let mut pins = match ctx.device_resources().new_frame() {
+            Ok(pins) => pins,
+            Err(_) => return,
+        };
+        if self.pin_frame(&mut pins).is_err()
+            || grid.is_some_and(|grid| grid.pin_frame(&mut pins).is_err())
+        {
+            return;
+        }
         self.encode_to_view_with_grid(&mut encoder, view, clear_color, grid);
-        ctx.queue().submit(Some(encoder.finish()));
+        let _ = ctx
+            .device_resources()
+            .submit_tracked(encoder.finish(), pins);
     }
 
     /// Appends the UI pass after producer passes in the same command encoder.

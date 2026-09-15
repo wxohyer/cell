@@ -86,6 +86,7 @@ pub struct StaticSceneView {
     )>,
     outline: Option<super::outline::OutlineTargets>,
     shading: ShadingSettings,
+    pub(super) scene_lights_enabled: bool,
     studio: Option<StudioEnvironment>,
     preview_light_intensity: f32,
     stats: StaticViewStats,
@@ -131,6 +132,7 @@ impl StaticSceneView {
             hdr: None,
             outline: None,
             shading: ShadingSettings::default(),
+            scene_lights_enabled: true,
             studio: None,
             preview_light_intensity: 1.,
             stats: StaticViewStats::default(),
@@ -386,7 +388,11 @@ impl StaticSceneRenderer {
         let camera_data = camera_uniform(
             camera,
             view.shading,
-            &self.lights,
+            if view.scene_lights_enabled {
+                &self.lights
+            } else {
+                &[]
+            },
             view.studio,
             view.preview_light_intensity,
         )?;

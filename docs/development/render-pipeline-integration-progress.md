@@ -114,3 +114,13 @@ Material 尚无 key 的 wanted 保持轮询，获得准入后自动重新授权�
 控制器92项通过、2项显式忽略；cell_editor wasm32检查通过。
 协作取消不抢占正在同步解码的函数，也不等于底层锁已退出；正式写入仍沿用原Command与回执语义，不自动重试未知写入。
 证据：[R05b控制器](evidence/render-pipeline/r05b-controller.txt)。
+
+## R06 · 正交显示合同（已验证）
+
+cell_3d::display 提供用途、着色、光源、质量、性能、可见状态与显示预设 DTO；运行时钟不进入解析器。
+render 解析 requested/actual/demand/降级原因，兼容旧 BaseColor/Scene/MaterialPreview，双灯与 IBL 分开。
+可将解析结果应用到现有 StaticSceneView；LightingSource::None 仅禁用直接光，不改写作者材质或旧环境项。
+当前未支持的 FlatColor/Shadow/Bloom 如实回退，未提前开放 UI。上传/解码额度在此只是调度输入，R13才执行。
+3项策略/时钟独立性/旧视图兼容回归通过，render + cell_editor wasm32检查通过，文档280篇检查通过。
+R06没有改变默认画面或资源读取；下一阶段补真实 FlatColor，再接按需读取。
+证据：[R06策略](evidence/render-pipeline/r06-policy.txt)，合同见[显示策略](../../render/docs/view-policies.md)。

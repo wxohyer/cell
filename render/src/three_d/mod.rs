@@ -11,6 +11,7 @@ mod gizmo;
 mod lighting;
 mod orbit;
 mod outline;
+mod policy;
 mod scene;
 mod studio_environment;
 mod view;
@@ -19,6 +20,9 @@ pub use environment::{GridPlane, StaticEnvironment};
 pub use gizmo::{GizmoMesh, GizmoVertex, MAX_GIZMO_VERTICES, SceneHighlight, StaticEditorOverlay};
 pub use lighting::{ShadingMode, ShadingSettings};
 pub use orbit::{CameraBasis, CameraProjection, OrbitCamera, StandardView};
+pub use policy::{
+    RenderPolicyBudget, RenderPolicyCapabilities, RenderPolicyReason, ResolvedRenderPlan,
+};
 pub use scene::{PreviewDiagnostic, StaticSceneRenderer, StaticSceneStats};
 pub use studio_environment::StudioEnvironment;
 pub use view::{StaticCamera, StaticSceneView, StaticViewLimits, StaticViewStats};

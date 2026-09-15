@@ -14,6 +14,8 @@ Revision、事务与恢复边界执行；本 crate 不提供第二个项目写�
 直接 Cell 依赖为 `cell_id`、`db`（复用现有 AssetId）与 `math`（f64 仿射变换）。
 本 crate 不依赖 ProjectSession、编辑器、UI、窗口、GPU 或具体来源格式 SDK。
 
+`display` 提供 GPU 无关的临时显示请求与视觉资源需求，不含运行时钟或作品写入。
+
 `gaussian` 提供静态各向异性高斯与球谐颜色的纯数据、有限值/预算校验和包围盒；
 来源与渲染合同见[模型预览器](../docs/development/model-previewer.md)。它不读取 PLY 或创建作者 Scene。
 

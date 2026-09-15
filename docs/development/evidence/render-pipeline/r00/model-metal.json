@@ -1,0 +1,65 @@
+{
+  "source_baseline": "efae72c + b033aef + frozen R00 uncommitted instrumentation",
+  "binary_sha256": "7a9d708bd1f4134701192e668630867413344e7e3e1e83762b97167fc1fcd2ee",
+  "binary_copy": "/private/tmp/r00-current-cell-editor-tests",
+  "project": "/Volumes/App/Cell Projects/Effects_Reference_Flow_Soft_2026-09-15/projects/Petrol_Engine_Effects.cell",
+  "scope": "saved largest Model standalone PBR, 800x600, each round new GPU device excluded from timer; no cold filesystem; no Scene/FX/first visible frame; submit_wait is CPU wall time, not hardware GPU timestamp",
+  "project_open_ms": 86.92025000000001,
+  "rounds": [
+    {
+      "round": 0,
+      "source_read_validate_ms": 2172.3905,
+      "first_cpu_encode_ms": 3438.578375,
+      "first_submit_wait_ms": 302.33629099999996,
+      "complete_first_frame_ms": 5913.305166,
+      "texture_bytes": 473956352,
+      "geometry_bytes": 34857808,
+      "geometry_decode_bytes": 13951096,
+      "texture_decode_bytes": 473956352,
+      "geometry_upload_bytes": 34857808,
+      "texture_upload_bytes": 473956352,
+      "geometry_cache_hits": 0,
+      "texture_cache_hits": 0,
+      "skin_palette_allocations": 0
+    },
+    {
+      "round": 1,
+      "source_read_validate_ms": 2341.397875,
+      "first_cpu_encode_ms": 2129.516708,
+      "first_submit_wait_ms": 140.930416,
+      "complete_first_frame_ms": 4611.844999,
+      "texture_bytes": 473956352,
+      "geometry_bytes": 34857808,
+      "geometry_decode_bytes": 13951096,
+      "texture_decode_bytes": 473956352,
+      "geometry_upload_bytes": 34857808,
+      "texture_upload_bytes": 473956352,
+      "geometry_cache_hits": 0,
+      "texture_cache_hits": 0,
+      "skin_palette_allocations": 0
+    },
+    {
+      "round": 2,
+      "source_read_validate_ms": 2204.628042,
+      "first_cpu_encode_ms": 2141.127667,
+      "first_submit_wait_ms": 85.67354200000001,
+      "complete_first_frame_ms": 4431.4292510000005,
+      "texture_bytes": 473956352,
+      "geometry_bytes": 34857808,
+      "geometry_decode_bytes": 13951096,
+      "texture_decode_bytes": 473956352,
+      "geometry_upload_bytes": 34857808,
+      "texture_upload_bytes": 473956352,
+      "geometry_cache_hits": 0,
+      "texture_cache_hits": 0,
+      "skin_palette_allocations": 0
+    }
+  ],
+  "median": {
+    "source_read_validate_ms": 2204.628042,
+    "first_cpu_encode_ms": 2141.127667,
+    "first_submit_wait_ms": 140.930416,
+    "complete_first_frame_ms": 4611.844999
+  },
+  "resource_update_generation_verified": true
+}

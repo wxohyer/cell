@@ -1,0 +1,45 @@
+# 渲染整合施工记录
+
+用户于 2026-09-15 批准[实施计划](render-pipeline-integration-plan.md)，最终使用四冲程内燃机工程验收场景运行。
+分支 `codex/render-pipeline-integration`；起始源码 `efae72c`；批准计划提交 `b033aef`。
+不自动保存或丢弃用户工程的未保存作者状态。
+
+## R00 · 可观测基线（已验证）
+
+新增每次成功资源更新的 CPU decode bytes、几何/纹理 cache hits 与 skin palette allocation 计数。
+它们不是 GPU timestamp、驱动显存或来源 I/O。补同设备两个独立 renderer 与同 renderer 再次更新的像素/计数基准。
+现有 Scene CPU 基准保留 saved-only 入口，另增 current-author 只读入口并报告 author_dirty。
+
+固定旧二进制 `/private/tmp/cell-1c59-tests6`（SHA256 `ac2d1951208d9586bc3475be70be203b514cc76dffad7bde19f3f64d56aee6e4`）
+测得 Apple M4/Metal、800×600、3轮未清OS文件缓存：FX工程机械模型完整PBR首帧中位3079.07ms；
+原Petrol_Engine工程3076.37ms。纹理逻辑驻留473,956,352B。该二进制完整构建提交未验证，不能作为精确HEAD构建结果。
+读取/校验、CPU准备/编码和submit/wait分开记录；submit/wait不等于硬件GPU计时。
+日志位于 `/private/tmp/r00-fx-model-baseline-metal.log` 与 `/private/tmp/r00-original-model-baseline-metal.log`。
+
+目标工程 Main.scene 当前 author_dirty=true，旧 saved-only CPU 基准因此拒绝；未为了基准执行保存。
+当前源码复测结果如下；后续阶段分别记录。
+
+
+当前源码 Metal 基准 `resource_preparation_metrics_native`：1项实际执行通过。
+两个实例只产生1份几何/纹理；同renderer再次update解码/上传均0，cache hits各1；
+第二个renderer仍重新解码96B几何/16B纹理并上传324B几何/16B纹理，像素与第一个一致。
+这是小fixture的可重现计数，不作为真实模型耗时收益。日志 `/private/tmp/cell-render-r00-gpu2.log`。
+
+
+当前R00源码二进制SHA256 `7a9d708bd1f4134701192e668630867413344e7e3e1e83762b97167fc1fcd2ee`：
+current-author Scene CPU与saved Model Metal基准各1项通过，编译期6项关键源码指纹吻合。
+Project/Author revision=93/7、dirty=true；Scene snapshot 3013.26ms、读取502,837,700B；
+Scene sample P50/P95=6.693/7.156ms，机械only=6.416/6.958ms，FX kernel=0.012/0.023ms。
+Model首帧3轮中位4611.84ms；此数与旧二进制的3079ms不能直接作回归结论，系统负载/构建未对齐。
+后续以固定R00二进制同条件对照。每轮只有首帧资源update，后3帧未将last-update数字重复计为上传。
+持久证据：[Scene CPU](evidence/render-pipeline/r00/scene-cpu.json)、
+[Model Metal](evidence/render-pipeline/r00/model-metal.json)、
+[源码指纹](evidence/render-pipeline/r00/source-manifest.json)、
+[双renderer](evidence/render-pipeline/r00/two-renderers-metal.txt)。
+
+R00共享render接口 wasm32检查通过（`cargo check --locked -p render --target wasm32-unknown-unknown`）；文档检查279篇通过。
+
+## R01 · MatCap正确性（进行中）
+
+非均匀四象限MatCap、无网格UV的新Metal回归已在原shader失败：实际[188,0,0,255]，预期[0,188,0,255]。
+测试继续覆盖相机绕光轴旋转后视空间取样，不以旧纯红贴图测试替代。

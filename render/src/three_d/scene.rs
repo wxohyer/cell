@@ -21,6 +21,8 @@ pub enum PreviewDiagnostic {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StaticSceneStats {
+    /// Monotonic successful update sequence, local to this renderer.
+    pub update_generation: u64,
     pub draws: usize,
     pub geometries: usize,
     pub materials: usize,
@@ -31,6 +33,13 @@ pub struct StaticSceneStats {
     pub geometry_upload_bytes: u64,
     pub texture_upload_bytes: u64,
     pub material_upload_bytes: u64,
+    /// CPU payloads decoded during this successful update, not source IO or GPU time.
+    pub geometry_decode_bytes: u64,
+    pub texture_decode_bytes: u64,
+    pub geometry_cache_hits: usize,
+    pub texture_cache_hits: usize,
+    /// Allocations made by this update; excludes the renderer's identity palette.
+    pub skin_palette_allocations: usize,
 }
 
 #[repr(C)]
@@ -563,6 +572,7 @@ impl StaticSceneRenderer {
                 .model(key.model)
                 .ok_or(StaticRenderError::Missing("model"))?;
             let bytes = if let Some(old) = self.geometries.get(key) {
+                stats.geometry_cache_hits += 1;
                 old.bytes
             } else {
                 let primitive = model
@@ -600,6 +610,7 @@ impl StaticSceneRenderer {
                     self.limits.max_decode_bytes,
                     "CPU decoded resources",
                 )?;
+                stats.geometry_decode_bytes += decoded_bytes;
                 let bytes = (decoded.positions.len() as u64)
                     .checked_mul(
                         (std::mem::size_of::<Vertex>() + std::mem::size_of::<SkinVertex>()) as u64,
@@ -659,6 +670,7 @@ impl StaticSceneRenderer {
                 .texture(*key)
                 .ok_or(StaticRenderError::Missing("texture"))?;
             let bytes = if let Some(old) = self.textures.get(key) {
+                stats.texture_cache_hits += 1;
                 old.bytes
             } else {
                 let mips = texture
@@ -677,6 +689,7 @@ impl StaticSceneRenderer {
                     self.limits.max_decode_bytes,
                     "CPU decoded resources",
                 )?;
+                stats.texture_decode_bytes += bytes;
                 new_textures.insert(*key, mips);
                 bytes
             };
@@ -766,6 +779,7 @@ impl StaticSceneRenderer {
                     {
                         Arc::clone(palette)
                     } else {
+                        stats.skin_palette_allocations += 1;
                         let palette =
                             Arc::new(upload_skin_palette(&self.device, &self.skin_layout, values));
                         variants.push((Arc::clone(values), Arc::clone(&palette)));
@@ -785,6 +799,7 @@ impl StaticSceneRenderer {
         self.textures = textures;
         self.draws = draws;
         self.lights = lights.to_vec();
+        stats.update_generation = self.stats.update_generation.wrapping_add(1);
         self.stats = stats;
         self.diagnostics = diagnostics;
         Ok(())

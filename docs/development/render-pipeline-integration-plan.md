@@ -1,6 +1,6 @@
 # 渲染框架整合与场景运行 · 分阶段实施计划
 
-日期：2026-09-15。状态：**待用户评审；本轮只审计与写计划，尚未实施修复或新功能。**
+日期：2026-09-15。状态：**用户已于2026-09-15批准实施；按下列步骤推进。实际完成与验证见[施工记录](render-pipeline-integration-progress.md)。**
 源码基线：`efae72c`，`worktrees/1c59/Cell`。问题详情见[源码审计](render-pipeline-audit-2026-09-15.md)。
 本计划把[现有三维渲染提案](../architecture/three-d-rendering-system.md)收敛成可逐步提交的工作，
 不重启已退役的 Playground，也不另建一套预览渲染体系。

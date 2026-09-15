@@ -245,3 +245,12 @@ Mesh/环境完成后、曝光与色调映射前，render 开启一个读取已�
 以及恢复旧入口后的资源复用。原生运行入口：
 `cargo test --locked -p render --test linear_overlay_gpu -- --nocapture`；同一异步测试体也提供
 浏览器 WebGPU 入口，实际运行结果须按后端单独记录。
+
+
+### 资源准备计数
+
+`StaticSceneStats` 的 `update_generation` 标识本 renderer 的成功资源更新序号。
+`geometry_decode_bytes` / `texture_decode_bytes`、cache hits、upload bytes 和
+`skin_palette_allocations` 都属于最近一次成功 `update`，不属于每次 encode；没有资源更新的帧不能重复累计它们。
+解码字节不是来源读取量，upload计数不是硬件GPU耗时，palette计数暂不包含初始化的identity palette。
+同设备双renderer与热更新的实际像素/计数入口为 `resource_preparation_metrics_native`。

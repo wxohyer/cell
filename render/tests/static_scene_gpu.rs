@@ -2514,3 +2514,39 @@ async fn silhouette_hover_and_selection_follow_geometry_and_restore() {
 fn silhouette_hover_and_selection_follow_geometry_and_restore_native() {
     pollster::block_on(silhouette_hover_and_selection_follow_geometry_and_restore());
 }
+
+/// Fixed-device baseline: two independent renderers plus a repeated update. This probe deliberately
+/// reports duplication rather than asserting that duplicated allocations must remain the design.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn resource_preparation_metrics_native() {
+    pollster::block_on(async {
+        let ctx = context().await;
+        let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+        let fixture = Fixture::new(2);
+        let mut first = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+        let mut second = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+        first.update(&fixture.projection, &fixture.source).unwrap();
+        let cold = first.stats();
+        assert!(cold.geometry_decode_bytes > 0 && cold.texture_decode_bytes > 0);
+        first.update(&fixture.projection, &fixture.source).unwrap();
+        let warm = first.stats();
+        assert_eq!(warm.geometry_decode_bytes + warm.texture_decode_bytes, 0);
+        assert_eq!(warm.geometry_upload_bytes + warm.texture_upload_bytes, 0);
+        assert_eq!(warm.geometry_cache_hits, cold.geometries);
+        assert_eq!(warm.texture_cache_hits, cold.textures);
+        second.update(&fixture.projection, &fixture.source).unwrap();
+        eprintln!(
+            "RESOURCE_PREPARATION_BASELINE cold={cold:?} warm={warm:?} second={:?}",
+            second.stats()
+        );
+        let mut a = StaticSceneView::new(&first, StaticViewLimits::default());
+        let mut b = StaticSceneView::new(&second, StaticViewLimits::default());
+        let output = target(&ctx);
+        assert_eq!(
+            pixels(&ctx, &first, &mut a, &output, camera()).await,
+            pixels(&ctx, &second, &mut b, &output, camera()).await
+        );
+        validation(scope).await;
+    });
+}

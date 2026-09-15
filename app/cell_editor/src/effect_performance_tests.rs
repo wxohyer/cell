@@ -36,10 +36,17 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 #[test]
 #[ignore = "requires CELL_FX_PROJECT pointing to the saved FX acceptance project; CPU benchmark"]
 fn saved_main_scene_cpu_performance() -> Result<()> {
-    pollster::block_on(run())
+    pollster::block_on(run(false))
 }
 
-async fn run() -> Result<()> {
+/// Read the current authorized author snapshot without saving or discarding its working state.
+#[test]
+#[ignore = "requires CELL_FX_PROJECT; read-only current-author CPU benchmark"]
+fn current_main_scene_cpu_performance() -> Result<()> {
+    pollster::block_on(run(true))
+}
+
+async fn run(allow_author_dirty: bool) -> Result<()> {
     let path = PathBuf::from(
         std::env::var_os("CELL_FX_PROJECT")
             .ok_or("set CELL_FX_PROJECT to the saved .cell project to measure")?,
@@ -95,7 +102,9 @@ async fn run() -> Result<()> {
     )
     .await?;
     let snapshot_load_ms = started.elapsed().as_secs_f64() * 1000.;
-    assert!(!snapshot.author_dirty, "benchmark requires a saved Scene");
+    if !allow_author_dirty {
+        assert!(!snapshot.author_dirty, "benchmark requires a saved Scene");
+    }
     let clips: Vec<_> = snapshot
         .animations
         .iter()
@@ -328,6 +337,7 @@ async fn run() -> Result<()> {
     let report = json!({
         "kind":"cell_effect_cpu_performance_v1","project_path":path,"project":project.to_string(),
         "project_revision":revision.value(),"scene_asset":snapshot.scene_asset.to_string(),
+        "scene_author_dirty":snapshot.author_dirty,"author_source":if allow_author_dirty {"current_author"}else{"saved_only"},
         "scene_author_revision":snapshot.author_revision,"schema_version":snapshot.scene.schema_version,
         "scene_effect_instances":bound.len(),"resolved_asset_versions":snapshot.current_versions.len(),
         "clip":{"name":animation.clip.name,"asset":clip_version.asset.to_string(),

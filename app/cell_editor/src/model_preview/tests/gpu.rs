@@ -21,6 +21,7 @@ pub(super) fn benchmark_loaded_on_gpu(
     let images = ui.external_images_mut();
     let image = ExternalImageId::new();
     let mut preview = ModelPreview::default();
+    let mut previous_update = 0;
     for frame_index in 0..4 {
         let mut encoder = context.device().create_command_encoder(&Default::default());
         let start = std::time::Instant::now();
@@ -53,8 +54,14 @@ pub(super) fn benchmark_loaded_on_gpu(
         let stats = preview.gpu.as_ref().unwrap().renderer.stats();
         eprintln!(
             "MODEL_OPEN_TIMING {}",
-            serde_json::json!({"round":round,"frame":frame_index,"cpu_encode_ms":encode_ms,"submit_wait_ms":wait.elapsed().as_secs_f64()*1000.,"texture_bytes":stats.texture_bytes,"geometry_bytes":stats.geometry_bytes})
+            serde_json::json!({"round":round,"frame":frame_index,"stats_scope":"last_successful_resource_update",
+                "resource_update_this_frame":stats.update_generation != previous_update,"cpu_encode_ms":encode_ms,"submit_wait_ms":wait.elapsed().as_secs_f64()*1000.,"texture_bytes":stats.texture_bytes,"geometry_bytes":stats.geometry_bytes,
+                "geometry_decode_bytes":stats.geometry_decode_bytes,"texture_decode_bytes":stats.texture_decode_bytes,
+                "geometry_upload_bytes":stats.geometry_upload_bytes,"texture_upload_bytes":stats.texture_upload_bytes,
+                "geometry_cache_hits":stats.geometry_cache_hits,"texture_cache_hits":stats.texture_cache_hits,
+                "skin_palette_allocations":stats.skin_palette_allocations})
         );
+        previous_update = stats.update_generation;
     }
 }
 

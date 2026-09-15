@@ -100,9 +100,11 @@ impl StaticSceneView {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let bind_group = renderer
-            .black_studio
-            .binding(&device, &renderer.view_layout, &uniform);
+        let bind_group =
+            renderer
+                .builtins
+                .black_studio
+                .binding(&device, &renderer.view_layout, &uniform);
         let environment_uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("render.three_d.view.environment"),
             size: super::environment::UNIFORM_BYTES,
@@ -111,7 +113,7 @@ impl StaticSceneView {
         });
         let environment_binding = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("render.three_d.view.environment-binding"),
-            layout: &renderer.environment.layout,
+            layout: &renderer.environment_layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
                 resource: environment_uniform.as_entire_binding(),
@@ -195,7 +197,7 @@ struct Batch {
 
 impl StaticSceneRenderer {
     /// Explicitly opt a view into the built-in HDR studio. Validation precedes mutation; images
-    /// are generated/uploaded once per renderer and shared by all its views. None restores the
+    /// are generated/uploaded once per device and shared by all its views. None restores the
     /// original ambient term and does not affect the separate editor grid/sky settings.
     pub fn set_studio_environment(
         &self,
@@ -212,14 +214,14 @@ impl StaticSceneRenderer {
             return Ok(());
         }
         if view.studio.is_some() != settings.is_some() {
-            let textures = if settings.is_some() {
-                self.studio.get_or_init(|| {
-                    super::studio_environment::StudioTextures::new(&self.device, &self.queue, true)
-                })
+            view.bind_group = if settings.is_some() {
+                self.studio_textures()?
+                    .binding(&self.device, &self.view_layout, &view.uniform)
             } else {
-                &self.black_studio
+                self.builtins
+                    .black_studio
+                    .binding(&self.device, &self.view_layout, &view.uniform)
             };
-            view.bind_group = textures.binding(&self.device, &self.view_layout, &view.uniform);
         }
         view.studio = settings;
         Ok(())
@@ -227,7 +229,7 @@ impl StaticSceneRenderer {
     /// Logical resident studio texels; excludes the always-bound 96-byte black fallback,
     /// driver allocation overhead and upload staging. CPU packed texels share one process cache.
     pub fn studio_environment_bytes(&self) -> u64 {
-        if self.studio.get().is_some() {
+        if self.auxiliary.studio.stats().resources != 0 {
             super::studio_environment::IMAGE_BYTES
         } else {
             0
@@ -556,14 +558,60 @@ impl StaticSceneRenderer {
             });
             matrices.push(matrix);
         }
+        // A stale or culled selection does not need mask/filter/composition pipelines.
+        let highlights =
+            highlights.filter(|_| batches.iter().any(|batch| batch.key.highlight.is_some()));
         // All fallible input checks precede changes to view resources or encoder contents.
+        let tonemap = self.auxiliary_pipeline(5, 0)?;
+        let studio_background = view
+            .studio
+            .is_some_and(|v| v.background)
+            .then(|| self.auxiliary_pipeline(7, 0))
+            .transpose()?;
+        let sky_pipeline = (studio_background.is_none() && environment.is_some_and(|v| v.sky))
+            .then(|| self.auxiliary_pipeline(6, 0))
+            .transpose()?;
+        let grid_pipeline = environment
+            .is_some_and(|v| v.grid)
+            .then(|| self.auxiliary_pipeline(6, 1))
+            .transpose()?;
+        let gizmo_pipeline = (gizmo_bytes > 0)
+            .then(|| self.auxiliary_pipeline(8, 0))
+            .transpose()?;
+        let outline_renderer = highlights
+            .is_some()
+            .then(|| self.outline_renderer())
+            .transpose()?;
+        let mut pipelines = std::collections::BTreeMap::new();
+        for batch in &batches {
+            let index = batch.key.pipeline;
+            if let std::collections::btree_map::Entry::Vacant(slot) = pipelines.entry((2, index)) {
+                slot.insert(self.auxiliary_pipeline(2, index)?);
+            }
+            if let Some(highlight) = batch.key.highlight {
+                let family = match highlight {
+                    SceneHighlight::Selected => 3,
+                    SceneHighlight::Hovered => 4,
+                };
+                if let std::collections::btree_map::Entry::Vacant(slot) =
+                    pipelines.entry((family, index))
+                {
+                    slot.insert(self.auxiliary_pipeline(family, index)?);
+                }
+            }
+        }
         if highlights.is_some() {
             if view
                 .outline
                 .as_ref()
                 .is_none_or(|v| v.size != (width, height))
             {
-                view.outline = Some(self.outline.targets(&self.device, (width, height)));
+                view.outline = Some(
+                    outline_renderer
+                        .as_ref()
+                        .unwrap()
+                        .targets(&self.device, (width, height)),
+                );
             }
         } else if view
             .outline
@@ -739,12 +787,12 @@ impl StaticSceneRenderer {
             multiview_mask: None,
         });
         if view.studio.is_some_and(|settings| settings.background) {
-            pass.set_pipeline(&self.studio_background);
+            pass.set_pipeline(&studio_background.as_ref().unwrap().0);
             pass.set_bind_group(0, &view.bind_group, &[]);
             pass.draw(0..3, 0..1);
             stats.environment_draw_calls += 1;
         } else if environment.is_some_and(|settings| settings.sky) {
-            pass.set_pipeline(&self.environment.sky);
+            pass.set_pipeline(&sky_pipeline.as_ref().unwrap().0);
             pass.set_bind_group(0, &view.environment_binding, &[]);
             pass.draw(0..3, 0..1);
             stats.environment_draw_calls += 1;
@@ -755,7 +803,7 @@ impl StaticSceneRenderer {
         // Insert reference lines between opaque and transparent, including an empty scene.
         for index in 0..=batches.len() {
             if index == opaque_batches && environment.is_some_and(|settings| settings.grid) {
-                pass.set_pipeline(&self.environment.grid);
+                pass.set_pipeline(&grid_pipeline.as_ref().unwrap().0);
                 pass.set_bind_group(0, &view.environment_binding, &[]);
                 pass.draw(0..3, 0..1);
                 stats.environment_draw_calls += 1;
@@ -764,7 +812,7 @@ impl StaticSceneRenderer {
                 break;
             };
             let geometry = &self.geometries[&batch.key.geometry];
-            pass.set_pipeline(&self.pipelines[batch.key.pipeline]);
+            pass.set_pipeline(&pipelines[&(2, batch.key.pipeline)].0);
             pass.set_bind_group(0, &view.bind_group, &[]);
             pass.set_bind_group(1, &self.materials[&batch.key.material].bind_group, &[]);
             pass.set_bind_group(2, &palettes[&batch.key.skin].bind_group, &[]);
@@ -825,13 +873,13 @@ impl StaticSceneRenderer {
             });
             pass.set_vertex_buffer(1, view.instances.as_ref().unwrap().slice(..));
             for batch in &batches {
-                let pipelines = match batch.key.highlight {
-                    Some(SceneHighlight::Selected) => &self.outline.selected,
-                    Some(SceneHighlight::Hovered) => &self.outline.hovered,
+                let family = match batch.key.highlight {
+                    Some(SceneHighlight::Selected) => 3,
+                    Some(SceneHighlight::Hovered) => 4,
                     None => continue,
                 };
                 let geometry = &self.geometries[&batch.key.geometry];
-                pass.set_pipeline(&pipelines[batch.key.pipeline]);
+                pass.set_pipeline(&pipelines[&(family, batch.key.pipeline)].0);
                 pass.set_bind_group(0, &view.bind_group, &[]);
                 pass.set_bind_group(1, &self.materials[&batch.key.material].bind_group, &[]);
                 pass.set_bind_group(2, &palettes[&batch.key.skin].bind_group, &[]);
@@ -846,7 +894,7 @@ impl StaticSceneRenderer {
                 stats.highlight_draw_calls += 1;
             }
             drop(pass);
-            self.outline.filter(
+            outline_renderer.as_ref().unwrap().filter(
                 &self.device,
                 encoder,
                 outline,
@@ -870,15 +918,18 @@ impl StaticSceneRenderer {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        pass.set_pipeline(&self.tonemap);
+        pass.set_pipeline(&tonemap.0);
         pass.set_bind_group(0, &view.bind_group, &[]);
         pass.set_bind_group(1, &view.hdr.as_ref().unwrap().2, &[]);
         pass.draw(0..3, 0..1);
         if let Some(outline) = view.outline.as_ref().filter(|_| highlights.is_some()) {
-            self.outline.composite(outline, &mut pass);
+            outline_renderer
+                .as_ref()
+                .unwrap()
+                .composite(outline, &mut pass);
         }
         if !gizmo.is_empty() {
-            pass.set_pipeline(&self.gizmo_pipeline);
+            pass.set_pipeline(&gizmo_pipeline.as_ref().unwrap().0);
             pass.set_vertex_buffer(
                 0,
                 view.gizmo_vertices.as_ref().unwrap().slice(..gizmo_bytes),
@@ -946,22 +997,14 @@ pub(super) fn tonemap_pipeline(
         cache: None,
     })
 }
-pub(super) fn pipelines(
-    device: &wgpu::Device,
-    view: &wgpu::BindGroupLayout,
-    material: &wgpu::BindGroupLayout,
-    skin: &wgpu::BindGroupLayout,
-) -> Vec<wgpu::RenderPipeline> {
-    pipelines_for(device, view, material, skin, None)
-}
-
-pub(super) fn pipelines_for(
+pub(super) fn pipeline_for(
     device: &wgpu::Device,
     view: &wgpu::BindGroupLayout,
     material: &wgpu::BindGroupLayout,
     skin: &wgpu::BindGroupLayout,
     highlight: Option<SceneHighlight>,
-) -> Vec<wgpu::RenderPipeline> {
+    index: usize,
+) -> wgpu::RenderPipeline {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("render.three_d.static-preview.shader"),
         source: wgpu::ShaderSource::Wgsl(
@@ -978,91 +1021,86 @@ pub(super) fn pipelines_for(
         bind_group_layouts: &[Some(view), Some(material), Some(skin)],
         immediate_size: 0,
     });
-    let mut result = Vec::with_capacity(8);
-    for index in 0..8 {
-        let blend = index & 4 != 0;
-        let double_sided = index & 2 != 0;
-        let mirror = index & 1 != 0;
-        let buffers = [
-            wgpu::VertexBufferLayout {
-                array_stride: std::mem::size_of::<Vertex>() as u64,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4, 2 => Float32x2, 3 => Float32x2, 4 => Float32x2, 5 => Float32x2, 10 => Float32x3, 11 => Float32x4],
-            },
-            wgpu::VertexBufferLayout {
-                array_stride: std::mem::size_of::<Instance>() as u64,
-                step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &wgpu::vertex_attr_array![6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x4, 12 => Float32x4, 13 => Float32x4, 14 => Float32x4],
-            },
-            wgpu::VertexBufferLayout {
-                array_stride: std::mem::size_of::<SkinVertex>() as u64,
-                step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &wgpu::vertex_attr_array![15 => Uint32x4],
-            },
-        ];
-        let targets = [Some(wgpu::ColorTargetState {
-            format: if highlight.is_some() {
-                wgpu::TextureFormat::Rgba8Unorm
-            } else {
-                wgpu::TextureFormat::Rgba16Float
-            },
-            blend: if highlight.is_some() {
-                let max = wgpu::BlendComponent {
-                    src_factor: wgpu::BlendFactor::One,
-                    dst_factor: wgpu::BlendFactor::One,
-                    operation: wgpu::BlendOperation::Max,
-                };
-                Some(wgpu::BlendState {
-                    color: max,
-                    alpha: max,
-                })
-            } else {
-                blend.then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING)
-            },
-            write_mask: wgpu::ColorWrites::ALL,
-        })];
-        result.push(
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("render.three_d.static-preview.pipeline"),
-                layout: Some(&layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some("vs_main"),
-                    compilation_options: Default::default(),
-                    buffers: &buffers,
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some(match highlight {
-                        Some(SceneHighlight::Selected) => "fs_selected",
-                        Some(SceneHighlight::Hovered) => "fs_hovered",
-                        None => "fs_main",
-                    }),
-                    compilation_options: Default::default(),
-                    targets: &targets,
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    front_face: if mirror {
-                        wgpu::FrontFace::Cw
-                    } else {
-                        wgpu::FrontFace::Ccw
-                    },
-                    cull_mode: (!double_sided).then_some(wgpu::Face::Back),
-                    ..Default::default()
-                },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: wgpu::TextureFormat::Depth32Float,
-                    depth_write_enabled: Some(highlight.is_none() && !blend),
-                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }),
-                multisample: Default::default(),
-                multiview_mask: None,
-                cache: None,
+
+    let blend = index & 4 != 0;
+    let double_sided = index & 2 != 0;
+    let mirror = index & 1 != 0;
+    let buffers = [
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<Vertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4, 2 => Float32x2, 3 => Float32x2, 4 => Float32x2, 5 => Float32x2, 10 => Float32x3, 11 => Float32x4],
+        },
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<Instance>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &wgpu::vertex_attr_array![6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x4, 12 => Float32x4, 13 => Float32x4, 14 => Float32x4],
+        },
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<SkinVertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &wgpu::vertex_attr_array![15 => Uint32x4],
+        },
+    ];
+    let targets = [Some(wgpu::ColorTargetState {
+        format: if highlight.is_some() {
+            wgpu::TextureFormat::Rgba8Unorm
+        } else {
+            wgpu::TextureFormat::Rgba16Float
+        },
+        blend: if highlight.is_some() {
+            let max = wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Max,
+            };
+            Some(wgpu::BlendState {
+                color: max,
+                alpha: max,
+            })
+        } else {
+            blend.then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING)
+        },
+        write_mask: wgpu::ColorWrites::ALL,
+    })];
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("render.three_d.static-preview.pipeline"),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_main"),
+            compilation_options: Default::default(),
+            buffers: &buffers,
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some(match highlight {
+                Some(SceneHighlight::Selected) => "fs_selected",
+                Some(SceneHighlight::Hovered) => "fs_hovered",
+                None => "fs_main",
             }),
-        );
-    }
-    result
+            compilation_options: Default::default(),
+            targets: &targets,
+        }),
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            front_face: if mirror {
+                wgpu::FrontFace::Cw
+            } else {
+                wgpu::FrontFace::Ccw
+            },
+            cull_mode: (!double_sided).then_some(wgpu::Face::Back),
+            ..Default::default()
+        },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: wgpu::TextureFormat::Depth32Float,
+            depth_write_enabled: Some(highlight.is_none() && !blend),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: Default::default(),
+        multiview_mask: None,
+        cache: None,
+    })
 }

@@ -602,6 +602,7 @@ async fn pixels(
     renderer
         .encode(view, &mut commands, target, camera, [0., 0., 0., 0.])
         .unwrap();
+    renderer.pin_frame(&mut pins).unwrap();
     let buffer = copy(ctx, &mut commands, target);
     ctx.device_resources()
         .submit_tracked(commands.finish(), pins)
@@ -3439,7 +3440,10 @@ fn primitive_cpu_fingerprint_ignores_unrelated_floor_but_tracks_streams_and_blob
 /// Measure this fixture's tracked representation sizes through the real renderer, without
 /// duplicating private vertex/material layout constants in budget tests. Complete its uploads
 /// and draw before dropping the probe; the following tests control their own simulated pins.
-async fn fixture_residency_cost(ctx: &RenderContext<'_>, fixture: &Fixture) -> StaticSceneStats {
+async fn fixture_residency_cost(
+    ctx: &RenderContext<'_>,
+    fixture: &Fixture,
+) -> (StaticSceneStats, u64) {
     let mut probe = StaticSceneRenderer::new(ctx, StaticSceneLimits::default());
     probe.update(&fixture.projection, &fixture.source).unwrap();
     let mut view = StaticSceneView::new(&probe, StaticViewLimits::default());
@@ -3453,7 +3457,7 @@ async fn fixture_residency_cost(ctx: &RenderContext<'_>, fixture: &Fixture) -> S
     );
     let stats = probe.stats();
     assert!(stats.material_upload_bytes > 0);
-    stats
+    (stats, probe.shared_auxiliary_stats().measurable_bytes)
 }
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
@@ -3461,8 +3465,8 @@ async fn scoped_scene_renderers_share_working_set_and_keep_inflight_cost_after_c
     let ctx = context().await;
     let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
     let mut fixture = Fixture::new(1);
-    let cost = fixture_residency_cost(&ctx, &fixture).await;
-    let shared = cost.geometry_bytes + cost.texture_bytes;
+    let (cost, auxiliary) = fixture_residency_cost(&ctx, &fixture).await;
+    let shared = auxiliary + cost.geometry_bytes + cost.texture_bytes;
     let material = cost.material_upload_bytes;
     // Two views' private material uniforms fit. A replacement would fit one isolated view,
     // but must fail against the shared scene while the other view's old material remains live.
@@ -3559,8 +3563,8 @@ async fn failed_candidate_batch_admission_never_uploads_partial_shared_resources
     let ctx = context().await;
     let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
     let mut fixture = Fixture::new(1);
-    let cost = fixture_residency_cost(&ctx, &fixture).await;
-    let initial = cost.geometry_bytes + cost.texture_bytes + cost.material_upload_bytes;
+    let (cost, auxiliary) = fixture_residency_cost(&ctx, &fixture).await;
+    let initial = auxiliary + cost.geometry_bytes + cost.texture_bytes + cost.material_upload_bytes;
     let consumer = ctx
         .device_resources()
         .scoped_consumer(
@@ -3700,4 +3704,121 @@ fn canonical_version_changes_reuse_identical_gpu_representations_without_cpu_pay
     pollster::block_on(
         canonical_version_changes_reuse_identical_gpu_representations_without_cpu_payloads(),
     );
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn static_auxiliary_is_device_shared_and_only_compiles_drawn_variants() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut first = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    let mut second = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    let initial = first.shared_auxiliary_stats();
+    assert_eq!(initial.pipeline_creations, 0);
+    assert_eq!(initial.builtin_uploads, 1);
+    assert_eq!(initial.studio_uploads, 0);
+    assert_eq!(initial.layout_objects, 5);
+    assert!(initial.measurable_bytes > 100);
+    let mut fixture = Fixture::new(1);
+    first.update(&fixture.projection, &fixture.source).unwrap();
+    second.update(&fixture.projection, &fixture.source).unwrap();
+    assert_eq!(first.shared_auxiliary_stats().pipeline_creations, 0);
+    let mut a = StaticSceneView::new(&first, StaticViewLimits::default());
+    let mut b = StaticSceneView::new(&second, StaticViewLimits::default());
+    let output = target(&ctx);
+    let baseline = pixels(&ctx, &first, &mut a, &output, camera()).await;
+    let after_first = first.shared_auxiliary_stats();
+    assert_eq!(after_first.pipeline_creations, 2); // opaque mesh + tonemap only
+    near(at(&baseline, 32, 32), [255, 0, 0, 255]);
+    assert_eq!(
+        pixels(&ctx, &second, &mut b, &output, camera()).await,
+        baseline
+    );
+    assert_eq!(second.shared_auxiliary_stats(), after_first);
+    // Camera remains view-local while immutable pipeline/sampler resources stay shared.
+    let mut away = camera();
+    away.view_projection[3][0] = 3.;
+    assert_ne!(pixels(&ctx, &second, &mut b, &output, away).await, baseline);
+    assert_eq!(
+        pixels(&ctx, &first, &mut a, &output, camera()).await,
+        baseline
+    );
+    assert_eq!(first.shared_auxiliary_stats(), after_first);
+    // Mirror is exactly one additional front-face variant, not another group of eight.
+    fixture.projection.draws[0].world = world([-1., 1., 1.], [0., 0., 0.5]);
+    second.update(&fixture.projection, &fixture.source).unwrap();
+    pixels(&ctx, &second, &mut b, &output, camera()).await;
+    assert_eq!(first.shared_auxiliary_stats().pipeline_creations, 3);
+    first
+        .set_studio_environment(&mut a, Some(StudioEnvironment::default()))
+        .unwrap();
+    let studio = first.shared_auxiliary_stats();
+    assert_eq!(studio.studio_uploads, 1);
+    assert_eq!(studio.pipeline_creations, 3); // lighting alone doesn't request background
+    assert_eq!(studio.measurable_bytes - initial.measurable_bytes, 274_416);
+    second
+        .set_studio_environment(&mut b, Some(StudioEnvironment::default()))
+        .unwrap();
+    assert_eq!(second.shared_auxiliary_stats(), studio);
+    assert_eq!(
+        ctx.device_resources().budget().stats().by_class[&ResourceClass::PipelineAuxiliary],
+        studio.measurable_bytes
+    );
+    validation(scope).await;
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn static_auxiliary_is_device_shared_and_only_compiles_drawn_variants_native() {
+    pollster::block_on(static_auxiliary_is_device_shared_and_only_compiles_drawn_variants());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn studio_budget_rejection_preserves_existing_view() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let fixture = Fixture::new(1);
+    let (cost, auxiliary) = fixture_residency_cost(&ctx, &fixture).await;
+    let consumer = ctx
+        .device_resources()
+        .budget()
+        .register_consumer(
+            ConsumerKind::Asset,
+            ConsumerBudgetLimits {
+                max_working_set_bytes: auxiliary
+                    + cost.geometry_bytes
+                    + cost.texture_bytes
+                    + cost.material_upload_bytes,
+                max_resources: 32,
+            },
+        )
+        .unwrap();
+    let mut renderer =
+        StaticSceneRenderer::with_consumer(&ctx, StaticSceneLimits::default(), consumer.clone())
+            .unwrap();
+    renderer
+        .update(&fixture.projection, &fixture.source)
+        .unwrap();
+    let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+    let output = target(&ctx);
+    let before = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
+    let stats = renderer.shared_auxiliary_stats();
+    let charge = consumer.stats();
+    assert!(matches!(
+        renderer.set_studio_environment(&mut view, Some(StudioEnvironment::default())),
+        Err(StaticRenderError::ResourceBudget(
+            ResourceBudgetError::ConsumerBudgetExceeded
+        ))
+    ));
+    assert_eq!(view.studio_environment(), None);
+    assert_eq!(renderer.shared_auxiliary_stats(), stats);
+    assert_eq!(consumer.stats(), charge);
+    assert_eq!(
+        pixels(&ctx, &renderer, &mut view, &output, camera()).await,
+        before
+    );
+    validation(scope).await;
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn studio_budget_rejection_preserves_existing_view_native() {
+    pollster::block_on(studio_budget_rejection_preserves_existing_view());
 }

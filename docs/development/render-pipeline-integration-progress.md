@@ -224,3 +224,14 @@ Gaussian 源协方差/透明度/SH共享（288 B/splat），各视图相对坐�
 合同：[FX](../../render/docs/courseware-effects.md)、[Gaussian](../../render/docs/shared-gaussian-resources.md)。
 
 调用方原生测试：模型/蒙皮/Gaussian预览2项、暂停Scene含FX的相机/草稿回归1项通过。
+
+## R11a · Mesh 惰性管线与 Studio 共用（原生已验证）
+
+Renderer构造不再预建约30条管线；实际pass/材质/镜像变体按需创建，同设备复用。
+共享布局、默认白图/黑Studio/identity skin、精确wrap/filter/maxLOD sampler与完整Studio图。
+默认资源16484B、Studio274416B计入设备与consumer；未知驱动对象字节不虚构，独立报告创建对象数。
+Material sampler参与整个候选提前预留；默认图/Studio上传用tracked submission；CPU卷积在设备锁外。
+调用方编码后再次pin，覆盖首次惰性创建的辅助租约。动态ViewTarget仍待R16/R13纳管。
+实际Apple M4/Metal30项通过，含构造零管线、首draw两条、第二视图零新增、镜像增加一条、Studio共享及拒绝保旧画面。
+FX/Gaussian辅助管线仍在R11后续小提交完成；Web待整合检查，不声称浏览器验收。
+证据：[Metal](evidence/render-pipeline/r11-static-metal.txt)，合同见[共享辅助资源](../../render/docs/shared-static-auxiliary.md)。

@@ -6,6 +6,7 @@
 //! Each view owns camera/depth/instances; geometry and textures are shared.
 //! Host-owned linear overlay passes can share opaque scene depth before the common display mapping
 //! without becoming scene resources. This module performs no project or source-file IO.
+mod auxiliary;
 mod environment;
 mod gizmo;
 mod lighting;
@@ -17,6 +18,7 @@ mod shared_resources;
 mod studio_environment;
 mod view;
 
+pub use auxiliary::StaticAuxiliaryStats;
 pub use environment::{GridPlane, StaticEnvironment};
 pub use gizmo::{GizmoMesh, GizmoVertex, MAX_GIZMO_VERTICES, SceneHighlight, StaticEditorOverlay};
 pub use lighting::{ShadingMode, ShadingSettings};

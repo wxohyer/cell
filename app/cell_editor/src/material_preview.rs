@@ -226,7 +226,8 @@ impl MaterialPreview {
         gpu.renderer
             .pin_frame(frame.pins)
             .map_err(|e| e.to_string())?;
-        gpu.renderer
+        let result = gpu
+            .renderer
             .encode(
                 &mut gpu.view,
                 frame.encoder,
@@ -234,7 +235,11 @@ impl MaterialPreview {
                 camera,
                 [0.028, 0.033, 0.043, 1.],
             )
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string());
+        gpu.renderer
+            .pin_frame(frame.pins)
+            .map_err(|e| e.to_string())?;
+        result
     }
 }
 

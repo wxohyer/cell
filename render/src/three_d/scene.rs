@@ -153,6 +153,7 @@ pub(super) struct Geometry {
     pub center: [f64; 3],
     pub bytes: u64,
 }
+
 pub(super) struct Material {
     demand: cell_3d::display::ResourceDemand,
     _uniform: wgpu::Buffer,
@@ -221,19 +222,15 @@ pub struct StaticSceneRenderer {
     pub(super) view_layout: wgpu::BindGroupLayout,
     pub(super) hdr_layout: wgpu::BindGroupLayout,
     pub(super) skin_layout: wgpu::BindGroupLayout,
-    pub(super) tonemap: wgpu::RenderPipeline,
     pub(super) lights: Vec<cell_3d::projection::ProjectedLight>,
-    material_layout: wgpu::BindGroupLayout,
-    pub(super) pipelines: Vec<wgpu::RenderPipeline>,
-    pub(super) environment: super::environment::EnvironmentRenderer,
-    pub(super) black_studio: super::studio_environment::StudioTextures,
-    pub(super) studio: std::sync::OnceLock<super::studio_environment::StudioTextures>,
-    pub(super) studio_background: wgpu::RenderPipeline,
-    pub(super) outline: super::outline::OutlineRenderer,
-    pub(super) gizmo_pipeline: wgpu::RenderPipeline,
+    pub(super) material_layout: wgpu::BindGroupLayout,
+    pub(super) auxiliary: Arc<super::auxiliary::StaticAuxiliary>,
+    pub(super) auxiliary_leases:
+        std::sync::Mutex<BTreeMap<crate::core::resource_budget::PhysicalKey, ResourceLease>>,
+    pub(super) environment_layout: wgpu::BindGroupLayout,
+    pub(super) builtins: Arc<SharedGpuResource<Builtins>>,
     pub(super) identity_skin: Arc<SkinPalette>,
     skin_palettes: PaletteCache,
-    white: Texture,
     pub(super) geometries: BTreeMap<PrimitiveKey, Arc<SharedGpuResource<Geometry>>>,
     pub(super) materials: BTreeMap<Option<ResourceVersion>, Arc<Material>>,
     textures: BTreeMap<ResourceVersion, Arc<SharedGpuResource<Texture>>>,
@@ -271,183 +268,55 @@ impl StaticSceneRenderer {
         let texture_pool = resources.shared(|| TexturePool::new(resources.budget().clone()));
         let device = context.shared_device();
         let queue = context.queue().clone();
-        let view_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("render.three_d.camera.layout"),
-            entries: &[
-                uniform_entry(
-                    0,
-                    wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    super::lighting::CAMERA_BYTES,
-                ),
-                super::studio_environment::layout_entries()[0],
-                super::studio_environment::layout_entries()[1],
-                super::studio_environment::layout_entries()[2],
-            ],
-        });
-        let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("render.three_d.material.layout"),
-            entries: &[
-                uniform_entry(
-                    0,
-                    wgpu::ShaderStages::FRAGMENT,
-                    std::mem::size_of::<MaterialUniform>() as u64,
-                ),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 3,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 4,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 5,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 6,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 7,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 8,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 9,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 10,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-            ],
-        });
-        let hdr_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("render.three_d.hdr.layout"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-                count: None,
-            }],
-        });
-        let skin_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("render.three_d.skin.layout"),
-            entries: &[uniform_entry(
-                0,
-                wgpu::ShaderStages::VERTEX,
-                std::mem::size_of::<SkinPaletteUniform>() as u64,
-            )],
-        });
-        let tonemap = super::view::tonemap_pipeline(&device, &view_layout, &hdr_layout);
-        let pipelines =
-            super::view::pipelines(&device, &view_layout, &material_layout, &skin_layout);
-        let environment = super::environment::EnvironmentRenderer::new(&device);
-        let black_studio = super::studio_environment::StudioTextures::new(&device, &queue, false);
-        let studio_background =
-            super::studio_environment::background_pipeline(&device, &view_layout);
-        let outline = super::outline::OutlineRenderer::new(
-            &device,
-            &view_layout,
-            &material_layout,
-            &skin_layout,
-        );
-        let gizmo_pipeline = super::gizmo::pipeline(&device);
-        let white = upload_texture(
-            &device,
-            &queue,
-            &[DecodedTextureMip {
-                width: 1,
-                height: 1,
-                rgba8: vec![255; 4],
-            }],
-        );
-        let identity = SkinPaletteUniform {
-            matrices: std::array::from_fn(|index| {
-                if index == 0 {
-                    [
-                        [1., 0., 0., 0.],
-                        [0., 1., 0., 0.],
-                        [0., 0., 1., 0.],
-                        [0., 0., 0., 1.],
-                    ]
-                } else {
-                    [[0.; 4]; 4]
-                }
-            }),
+        let auxiliary =
+            resources.shared(|| super::auxiliary::StaticAuxiliary::new(resources.budget().clone()));
+        let auxiliary_leases = std::sync::Mutex::new(BTreeMap::new());
+        let layouts = auxiliary.layouts.acquire::<StaticRenderError, _>(
+            &consumer,
+            super::auxiliary::key(0, 0),
+            super::auxiliary::info(0),
+            || Ok(create_layouts(&device)),
+        )?;
+        auxiliary_leases
+            .lock()
+            .unwrap()
+            .insert(layouts.lease.key(), layouts.lease);
+        let view_layout = layouts.resource.view.clone();
+        let material_layout = layouts.resource.material.clone();
+        let hdr_layout = layouts.resource.hdr.clone();
+        let skin_layout = layouts.resource.skin.clone();
+        let environment_layout = layouts.resource.environment.clone();
+        let transaction = resources.allocation_transaction();
+        let cached_builtins = auxiliary.builtins.peek(super::auxiliary::key(1, 0));
+        let mut upload_pins = if cached_builtins.is_none() {
+            Some(transaction.new_upload_frame()?)
+        } else {
+            None
         };
-        let identity_uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("render.three_d.skin.identity"),
-            contents: bytemuck::bytes_of(&identity),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
-        let identity_skin = Arc::new(SkinPalette {
-            bind_group: device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("render.three_d.skin.identity.binding"),
-                layout: &skin_layout,
-                entries: &[wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: identity_uniform.as_entire_binding(),
-                }],
-            }),
-            _uniform: identity_uniform,
-        });
+        let builtins = auxiliary.builtins.acquire::<StaticRenderError, _>(
+            &consumer,
+            super::auxiliary::key(1, 0),
+            super::auxiliary::info(BUILTIN_BYTES),
+            || Ok(create_builtins(&device, &queue, &skin_layout)),
+        )?;
+        if let Some(pins) = &mut upload_pins {
+            pins.retain_resource(&builtins.lease)?;
+        }
+        auxiliary_leases
+            .lock()
+            .unwrap()
+            .insert(builtins.lease.key(), builtins.lease);
+        if builtins.created {
+            let encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("static.builtin-upload"),
+            });
+            transaction.submit_tracked(
+                encoder.finish(),
+                upload_pins.expect("new builtin upload has frame admission"),
+            )?;
+        }
+        drop(transaction);
+        let identity_skin = builtins.resource.identity_skin.clone();
         Ok(Self {
             resources,
             consumer,
@@ -461,19 +330,14 @@ impl StaticSceneRenderer {
             view_layout,
             hdr_layout,
             skin_layout,
-            tonemap,
             lights: Vec::new(),
             material_layout,
-            pipelines,
-            environment,
-            black_studio,
-            studio: std::sync::OnceLock::new(),
-            studio_background,
-            gizmo_pipeline,
-            outline,
+            auxiliary,
+            auxiliary_leases,
+            environment_layout,
+            builtins: builtins.resource,
             identity_skin,
             skin_palettes: BTreeMap::new(),
-            white,
             geometries: BTreeMap::new(),
             materials: BTreeMap::new(),
             textures: BTreeMap::new(),
@@ -491,6 +355,9 @@ impl StaticSceneRenderer {
     pub fn pin_frame(&self, pins: &mut FramePins) -> Result<(), StaticRenderError> {
         if !pins.belongs_to(self.resources.budget()) {
             return Err(ResourceBudgetError::WrongDomain.into());
+        }
+        for lease in self.auxiliary_leases.lock().unwrap().values() {
+            pins.retain_resource(lease)?;
         }
         for lease in &self.resource_leases {
             pins.retain_resource(lease)?;
@@ -951,6 +818,21 @@ impl StaticSceneRenderer {
                 },
             );
         }
+        let mut sampler_specs = BTreeMap::new();
+        for cpu in new_materials.values() {
+            for (spec, texture) in std::iter::once((cpu.sampler, cpu.texture))
+                .chain(cpu.map_samplers.into_iter().zip(cpu.maps))
+            {
+                let mips = texture.map_or(1, |key| {
+                    candidate_textures
+                        .get(&key)
+                        .map_or_else(|| new_textures[&key].len() as u32, |v| v.mips)
+                });
+                let (key, spec, lod) = sampler_signature(spec, mips);
+                requests.insert(key, super::auxiliary::info(0));
+                sampler_specs.insert(key, (spec, lod));
+            }
+        }
         let mut reservations = reserve_candidate(
             resources.budget(),
             &self.consumer,
@@ -959,6 +841,18 @@ impl StaticSceneRenderer {
             &requests,
         )?;
         let mut resource_leases = Vec::new();
+        let mut samplers = BTreeMap::new();
+        for (key, (spec, lod)) in sampler_specs {
+            let reservation = reservations.remove(&key).unwrap();
+            let sampler = self
+                .auxiliary
+                .samplers
+                .acquire_reserved::<StaticRenderError, _>(reservation, || {
+                    Ok(create_sampler(&self.device, spec, lod))
+                })?;
+            resource_leases.push(sampler.lease);
+            samplers.insert(key, sampler.resource);
+        }
         let mut geometries = BTreeMap::new();
         for key in geometry_keys {
             let physical = physical_geometry[&key];
@@ -1040,16 +934,17 @@ impl StaticSceneRenderer {
                 let texture = cpu
                     .texture
                     .map(|key| &**textures[&key])
-                    .unwrap_or(&self.white);
+                    .unwrap_or(&self.builtins.white);
                 let maps = std::array::from_fn(|index| {
                     cpu.maps[index]
                         .map(|key| &**textures[&key])
-                        .unwrap_or(&self.white)
+                        .unwrap_or(&self.builtins.white)
                 });
                 stats.material_upload_bytes += std::mem::size_of::<MaterialUniform>() as u64;
                 Arc::new(cpu.upload(
                     &self.device,
                     &self.material_layout,
+                    &samplers,
                     texture,
                     maps,
                     reservation,
@@ -1283,64 +1178,19 @@ impl CpuMaterial {
         self,
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
+        samplers: &BTreeMap<PhysicalKey, Arc<SharedGpuResource<super::auxiliary::StaticSampler>>>,
         texture: &Texture,
         maps: [&Texture; 4],
         mut reservation: Reservation,
     ) -> Result<Material, StaticRenderError> {
+        let sampler = &samplers[&sampler_signature(self.sampler, texture.mips).0];
+        let map_samplers: [_; 4] = std::array::from_fn(|index| {
+            &samplers[&sampler_signature(self.map_samplers[index], maps[index].mips).0]
+        });
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("render.three_d.material"),
             contents: bytemuck::bytes_of(&self.uniform),
             usage: wgpu::BufferUsages::UNIFORM,
-        });
-        let sampler = self.sampler.unwrap_or(Sampler {
-            wrap_u: WrapMode::Repeat,
-            wrap_v: WrapMode::Repeat,
-            min: FilterMode::Linear,
-            mag: FilterMode::Linear,
-            mip: None,
-        });
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("render.three_d.material.sampler"),
-            address_mode_u: wrap(sampler.wrap_u),
-            address_mode_v: wrap(sampler.wrap_v),
-            min_filter: filter(sampler.min),
-            mag_filter: filter(sampler.mag),
-            mipmap_filter: match sampler.mip {
-                Some(FilterMode::Linear) => wgpu::MipmapFilterMode::Linear,
-                _ => wgpu::MipmapFilterMode::Nearest,
-            },
-            lod_max_clamp: if sampler.mip.is_some() {
-                (texture.mips - 1) as f32
-            } else {
-                0.
-            },
-            ..Default::default()
-        });
-        let map_samplers: [wgpu::Sampler; 4] = std::array::from_fn(|index| {
-            let sampler = self.map_samplers[index].unwrap_or(Sampler {
-                wrap_u: WrapMode::Repeat,
-                wrap_v: WrapMode::Repeat,
-                min: FilterMode::Linear,
-                mag: FilterMode::Linear,
-                mip: None,
-            });
-            device.create_sampler(&wgpu::SamplerDescriptor {
-                label: Some("render.three_d.material.map-sampler"),
-                address_mode_u: wrap(sampler.wrap_u),
-                address_mode_v: wrap(sampler.wrap_v),
-                min_filter: filter(sampler.min),
-                mag_filter: filter(sampler.mag),
-                mipmap_filter: match sampler.mip {
-                    Some(FilterMode::Linear) => wgpu::MipmapFilterMode::Linear,
-                    _ => wgpu::MipmapFilterMode::Nearest,
-                },
-                lod_max_clamp: if sampler.mip.is_some() {
-                    (maps[index].mips - 1) as f32
-                } else {
-                    0.
-                },
-                ..Default::default()
-            })
         });
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("render.three_d.material.bind-group"),
@@ -1356,7 +1206,7 @@ impl CpuMaterial {
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
-                    resource: wgpu::BindingResource::Sampler(&sampler),
+                    resource: wgpu::BindingResource::Sampler(&sampler.0),
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,
@@ -1364,7 +1214,7 @@ impl CpuMaterial {
                 },
                 wgpu::BindGroupEntry {
                     binding: 4,
-                    resource: wgpu::BindingResource::Sampler(&map_samplers[0]),
+                    resource: wgpu::BindingResource::Sampler(&map_samplers[0].0),
                 },
                 wgpu::BindGroupEntry {
                     binding: 5,
@@ -1372,7 +1222,7 @@ impl CpuMaterial {
                 },
                 wgpu::BindGroupEntry {
                     binding: 6,
-                    resource: wgpu::BindingResource::Sampler(&map_samplers[1]),
+                    resource: wgpu::BindingResource::Sampler(&map_samplers[1].0),
                 },
                 wgpu::BindGroupEntry {
                     binding: 7,
@@ -1380,7 +1230,7 @@ impl CpuMaterial {
                 },
                 wgpu::BindGroupEntry {
                     binding: 8,
-                    resource: wgpu::BindingResource::Sampler(&map_samplers[2]),
+                    resource: wgpu::BindingResource::Sampler(&map_samplers[2].0),
                 },
                 wgpu::BindGroupEntry {
                     binding: 9,
@@ -1388,7 +1238,7 @@ impl CpuMaterial {
                 },
                 wgpu::BindGroupEntry {
                     binding: 10,
-                    resource: wgpu::BindingResource::Sampler(&map_samplers[3]),
+                    resource: wgpu::BindingResource::Sampler(&map_samplers[3].0),
                 },
             ],
         });
@@ -1515,9 +1365,253 @@ fn upload_skin_palette(
         bind_group,
     }
 }
+
 pub(super) fn vertex_bytes() -> usize {
     std::mem::size_of::<Vertex>()
 }
 pub(super) fn skin_vertex_bytes() -> usize {
     std::mem::size_of::<SkinVertex>()
+}
+
+pub(super) struct StaticLayouts {
+    pub view: wgpu::BindGroupLayout,
+    pub material: wgpu::BindGroupLayout,
+    pub hdr: wgpu::BindGroupLayout,
+    pub skin: wgpu::BindGroupLayout,
+    pub environment: wgpu::BindGroupLayout,
+}
+pub(super) fn create_layouts(device: &wgpu::Device) -> StaticLayouts {
+    let view_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("render.three_d.camera.layout"),
+        entries: &[
+            uniform_entry(
+                0,
+                wgpu::ShaderStages::VERTEX_FRAGMENT,
+                super::lighting::CAMERA_BYTES,
+            ),
+            super::studio_environment::layout_entries()[0],
+            super::studio_environment::layout_entries()[1],
+            super::studio_environment::layout_entries()[2],
+        ],
+    });
+    let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("render.three_d.material.layout"),
+        entries: &[
+            uniform_entry(
+                0,
+                wgpu::ShaderStages::FRAGMENT,
+                std::mem::size_of::<MaterialUniform>() as u64,
+            ),
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 2,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 3,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 4,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 5,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 6,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 7,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 8,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 9,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 10,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+        ],
+    });
+    let hdr_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("render.three_d.hdr.layout"),
+        entries: &[wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        }],
+    });
+    let skin_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("render.three_d.skin.layout"),
+        entries: &[uniform_entry(
+            0,
+            wgpu::ShaderStages::VERTEX,
+            std::mem::size_of::<SkinPaletteUniform>() as u64,
+        )],
+    });
+    StaticLayouts {
+        view: view_layout,
+        material: material_layout,
+        hdr: hdr_layout,
+        skin: skin_layout,
+        environment: super::environment::layout(device),
+    }
+}
+pub(super) struct Builtins {
+    pub white: Texture,
+    pub black_studio: super::studio_environment::StudioTextures,
+    pub identity_skin: Arc<SkinPalette>,
+}
+pub(super) const BUILTIN_BYTES: u64 = 100 + std::mem::size_of::<SkinPaletteUniform>() as u64;
+pub(super) fn create_builtins(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    skin_layout: &wgpu::BindGroupLayout,
+) -> Builtins {
+    let white = upload_texture(
+        &device,
+        &queue,
+        &[DecodedTextureMip {
+            width: 1,
+            height: 1,
+            rgba8: vec![255; 4],
+        }],
+    );
+    let identity = SkinPaletteUniform {
+        matrices: std::array::from_fn(|index| {
+            if index == 0 {
+                [
+                    [1., 0., 0., 0.],
+                    [0., 1., 0., 0.],
+                    [0., 0., 1., 0.],
+                    [0., 0., 0., 1.],
+                ]
+            } else {
+                [[0.; 4]; 4]
+            }
+        }),
+    };
+    let identity_uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("render.three_d.skin.identity"),
+        contents: bytemuck::bytes_of(&identity),
+        usage: wgpu::BufferUsages::UNIFORM,
+    });
+    let identity_skin = Arc::new(SkinPalette {
+        bind_group: device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("render.three_d.skin.identity.binding"),
+            layout: skin_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: identity_uniform.as_entire_binding(),
+            }],
+        }),
+        _uniform: identity_uniform,
+    });
+    Builtins {
+        white,
+        identity_skin,
+        black_studio: super::studio_environment::StudioTextures::new(device, queue, false),
+    }
+}
+
+fn sampler_signature(sampler: Option<Sampler>, mips: u32) -> (PhysicalKey, Sampler, u32) {
+    let sampler = sampler.unwrap_or(Sampler {
+        wrap_u: WrapMode::Repeat,
+        wrap_v: WrapMode::Repeat,
+        min: FilterMode::Linear,
+        mag: FilterMode::Linear,
+        mip: None,
+    });
+    let wrap_key = |m| match m {
+        WrapMode::Repeat => 0,
+        WrapMode::ClampToEdge => 1,
+        WrapMode::MirroredRepeat => 2,
+    };
+    let filter_key = |m| match m {
+        FilterMode::Nearest => 0,
+        FilterMode::Linear => 1,
+    };
+    let lod = if sampler.mip.is_some() { mips - 1 } else { 0 };
+    let signature = wrap_key(sampler.wrap_u)
+        | (wrap_key(sampler.wrap_v) << 2)
+        | (filter_key(sampler.min) << 4)
+        | (filter_key(sampler.mag) << 5)
+        | (u64::from(matches!(sampler.mip, Some(FilterMode::Linear))) << 6)
+        | (u64::from(lod) << 8);
+    (super::auxiliary::key(11, signature), sampler, lod)
+}
+fn create_sampler(
+    device: &wgpu::Device,
+    sampler: Sampler,
+    lod: u32,
+) -> super::auxiliary::StaticSampler {
+    super::auxiliary::StaticSampler(device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("render.three_d.shared-sampler"),
+        address_mode_u: wrap(sampler.wrap_u),
+        address_mode_v: wrap(sampler.wrap_v),
+        min_filter: filter(sampler.min),
+        mag_filter: filter(sampler.mag),
+        mipmap_filter: match sampler.mip {
+            Some(FilterMode::Linear) => wgpu::MipmapFilterMode::Linear,
+            _ => wgpu::MipmapFilterMode::Nearest,
+        },
+        lod_max_clamp: lod as f32,
+        ..Default::default()
+    }))
 }

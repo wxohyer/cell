@@ -4,6 +4,9 @@
 //! coordinates. Texture bytes are decoded, top-left, straight-alpha sRGB RGBA8. Host snapshots
 //! validate Model node/primitive ownership before supplying the corresponding decoded primitive.
 
+mod auxiliary;
+pub use auxiliary::EffectAuxiliaryStats;
+
 use crate::core::{
     device_resources::DeviceResources,
     gpu_texture::{TextureAllocation, TexturePool, texture_key_from_fingerprint, upload_texture},
@@ -180,87 +183,46 @@ impl PreparedEffects {
     }
 }
 
+struct LegacyPipelines {
+    alpha: wgpu::RenderPipeline,
+    additive: wgpu::RenderPipeline,
+    support: auxiliary::Support,
+}
+
 pub struct EffectRenderer {
     device: Arc<wgpu::Device>,
     limits: EffectRenderLimits,
-    camera_layout: wgpu::BindGroupLayout,
-    texture_layout: wgpu::BindGroupLayout,
-    sampler: wgpu::Sampler,
-    alpha: wgpu::RenderPipeline,
-    additive: wgpu::RenderPipeline,
+    legacy: Option<LegacyPipelines>,
     textures: BTreeMap<usize, Arc<Texture>>,
     geometries: BTreeMap<GeometryKey, Arc<Geometry>>,
     managed: Option<ManagedRenderer>,
 }
 impl EffectRenderer {
     pub fn new(device: Arc<wgpu::Device>, limits: EffectRenderLimits) -> Self {
-        let camera_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("effects.camera.layout"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
-        });
-        let texture_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("effects.texture.layout"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-            ],
-        });
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("effects.linear.base-level"),
-            min_filter: wgpu::FilterMode::Linear,
-            mag_filter: wgpu::FilterMode::Linear,
-            ..Default::default()
-        });
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("effects.billboard-and-proxy"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("effects.wgsl").into()),
-        });
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("effects.pipeline.layout"),
-            bind_group_layouts: &[Some(&camera_layout), Some(&texture_layout)],
-            immediate_size: 0,
-        });
-        let pipeline = |blend| pipeline(&device, &layout, &shader, blend);
-        let alpha = pipeline(BlendMode::Alpha);
-        let additive = pipeline(BlendMode::Additive);
+        let support = auxiliary::Support::new(&device);
+        let alpha = pipeline(&device, &support.layout, &support.shader, BlendMode::Alpha);
+        let additive = pipeline(
+            &device,
+            &support.layout,
+            &support.shader,
+            BlendMode::Additive,
+        );
         Self {
             device,
             limits,
-            camera_layout,
-            texture_layout,
-            sampler,
-            alpha,
-            additive,
+            legacy: Some(LegacyPipelines {
+                alpha,
+                additive,
+                support,
+            }),
             textures: BTreeMap::new(),
             geometries: BTreeMap::new(),
             managed: None,
         }
     }
-    /// Managed production entry: all resource uploads use this domain's own queue. The legacy
-    /// device-only constructor is retained for isolated consumers and does not share/charge a domain.
+    /// Managed production entry: constructor creates no GPU objects. Preparation lazily creates
+    /// only used blend variants after whole-candidate admission and uses the domain's own queue.
+    /// The device-only constructor is eager compatibility and does not share/charge a domain.
     pub fn with_consumer(
         resources: Arc<DeviceResources>,
         limits: EffectRenderLimits,
@@ -275,15 +237,33 @@ impl EffectRenderer {
         let textures = resources.shared(|| TexturePool::new(resources.budget().clone()));
         let geometries =
             resources.shared(|| SharedGpuPool::<Geometry>::new(resources.budget().clone()));
-        let mut renderer = Self::new(resources.shared_device(), limits);
-        renderer.managed = Some(ManagedRenderer {
-            resources,
-            consumer,
-            textures,
-            geometries,
-            bindings: BTreeMap::new(),
-        });
-        Ok(renderer)
+        let auxiliary = resources.shared(|| auxiliary::Auxiliary::new(resources.budget().clone()));
+        Ok(Self {
+            device: resources.shared_device(),
+            limits,
+            legacy: None,
+            textures: BTreeMap::new(),
+            geometries: BTreeMap::new(),
+            managed: Some(ManagedRenderer {
+                resources,
+                consumer,
+                textures,
+                geometries,
+                auxiliary,
+                bindings: BTreeMap::new(),
+            }),
+        })
+    }
+    pub fn shared_auxiliary_stats(&self) -> Option<EffectAuxiliaryStats> {
+        self.managed.as_ref().map(|managed| {
+            let support = managed.auxiliary.support.stats().allocations;
+            EffectAuxiliaryStats {
+                pipeline_creations: managed.auxiliary.pipelines.stats().allocations,
+                layout_creations: support * 3,
+                sampler_creations: support,
+                shader_creations: support,
+            }
+        })
     }
     pub fn shared_pool_stats(&self) -> Option<(SharedGpuPoolStats, SharedGpuPoolStats)> {
         self.managed
@@ -296,6 +276,7 @@ impl EffectRenderer {
             managed.bindings.retain(|_, v| Arc::strong_count(v) > 1);
             managed.textures.clear_unused();
             managed.geometries.clear_unused();
+            managed.auxiliary.clear_unused();
         }
         self.textures.retain(|_, v| Arc::strong_count(v) > 1);
         self.geometries.retain(|_, v| Arc::strong_count(v) > 1);
@@ -538,7 +519,7 @@ impl EffectRenderer {
             });
         let camera = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("effects.frozen.camera.binding"),
-            layout: &self.camera_layout,
+            layout: &self.legacy.as_ref().unwrap().support.camera_layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
                 resource: camera_buffer.as_entire_binding(),
@@ -562,10 +543,7 @@ impl EffectRenderer {
         pass.set_vertex_buffer(1, prepared.instances.slice(..));
         if let Some(managed) = &prepared.managed {
             for draw in &managed.draws {
-                pass.set_pipeline(match draw.blend {
-                    BlendMode::Alpha => &self.alpha,
-                    BlendMode::Additive => &self.additive,
-                });
+                pass.set_pipeline(&managed.pipelines[&auxiliary::variant(draw.blend)].pipeline);
                 pass.set_bind_group(1, &draw.texture.binding, &[]);
                 pass.set_vertex_buffer(0, draw.geometry.vertices.slice(..));
                 pass.set_index_buffer(draw.geometry.indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -575,8 +553,8 @@ impl EffectRenderer {
         }
         for draw in &prepared.draws {
             pass.set_pipeline(match draw.blend {
-                BlendMode::Alpha => &self.alpha,
-                BlendMode::Additive => &self.additive,
+                BlendMode::Alpha => &self.legacy.as_ref().unwrap().alpha,
+                BlendMode::Additive => &self.legacy.as_ref().unwrap().additive,
             });
             pass.set_bind_group(1, &draw.texture.binding, &[]);
             pass.set_vertex_buffer(0, draw.geometry.vertices.slice(..));
@@ -657,7 +635,7 @@ impl EffectRenderer {
         let view = texture.create_view(&Default::default());
         let binding = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("effects.texture.binding"),
-            layout: &self.texture_layout,
+            layout: &self.legacy.as_ref().unwrap().support.texture_layout,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
@@ -665,7 +643,9 @@ impl EffectRenderer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    resource: wgpu::BindingResource::Sampler(
+                        &self.legacy.as_ref().unwrap().support.sampler,
+                    ),
                 },
             ],
         });
@@ -807,6 +787,7 @@ struct ManagedRenderer {
     consumer: ConsumerLease,
     textures: Arc<TexturePool>,
     geometries: Arc<SharedGpuPool<Geometry>>,
+    auxiliary: Arc<auxiliary::Auxiliary>,
     bindings: BTreeMap<PhysicalKey, Arc<ManagedTexture>>,
 }
 struct ManagedTexture {
@@ -815,6 +796,7 @@ struct ManagedTexture {
     _source: Arc<DecodedTextureMip>,
     _verified: Option<Arc<VerifiedTextureMips>>,
     _allocation: Arc<SharedGpuResource<TextureAllocation>>,
+    _support: Arc<SharedGpuResource<auxiliary::Support>>,
 }
 struct ManagedDraw {
     texture: Arc<ManagedTexture>,
@@ -825,6 +807,8 @@ struct ManagedDraw {
 struct ManagedFrame {
     budget: DeviceBudget,
     draws: Vec<ManagedDraw>,
+    pipelines: BTreeMap<u8, Arc<SharedGpuResource<auxiliary::Pipeline>>>,
+    _support: Arc<SharedGpuResource<auxiliary::Support>>,
     leases: Vec<ResourceLease>,
 }
 struct TexturePlan {
@@ -1286,6 +1270,22 @@ impl EffectRenderer {
         let consumer = managed.consumer.clone();
         let texture_pool = managed.textures.clone();
         let geometry_pool = managed.geometries.clone();
+        let auxiliary = managed.auxiliary.clone();
+        let variants: BTreeSet<_> = cpu
+            .draws
+            .iter()
+            .map(|draw| auxiliary::variant(draw.blend))
+            .collect();
+        // Protect existing dependencies through validation and any admission-pressure cleanup.
+        let cached_support = auxiliary.support.peek(auxiliary::key(None));
+        let cached_pipelines: Vec<_> = variants
+            .iter()
+            .filter_map(|v| {
+                auxiliary
+                    .pipelines
+                    .peek(auxiliary::key(Some(auxiliary::blend(*v))))
+            })
+            .collect();
         // This may release only unused view-local bindings. Older PreparedEffects retain theirs;
         // physical pools additionally honor lease-only pins from submitted frames.
         self.managed
@@ -1333,14 +1333,44 @@ impl EffectRenderer {
                 bytes: instance_bytes,
             },
         );
+        requests.insert(auxiliary::key(None), auxiliary::info());
+        for variant in &variants {
+            requests.insert(
+                auxiliary::key(Some(auxiliary::blend(*variant))),
+                auxiliary::info(),
+            );
+        }
+        if requests.len() > resources.budget().limits().max_frame_pins {
+            return Err(ResourceBudgetError::LimitExceeded("FX prepared pin count").into());
+        }
         let mut reservations = reserve_managed_frame(
             resources.budget(),
             &consumer,
             &texture_pool,
             &geometry_pool,
+            &auxiliary,
             &requests,
         )?;
         let mut leases = Vec::new();
+        let support = auxiliary
+            .support
+            .acquire_reserved(reservations.remove(&auxiliary::key(None)).unwrap(), || {
+                Ok::<_, EffectRenderError>(auxiliary::Support::new(&self.device))
+            })?;
+        leases.push(support.lease);
+        let support = support.resource;
+        let mut pipelines = BTreeMap::new();
+        for variant in variants {
+            let blend = auxiliary::blend(variant);
+            let acquired = auxiliary.pipelines.acquire_reserved(
+                reservations.remove(&auxiliary::key(Some(blend))).unwrap(),
+                || auxiliary::Pipeline::new(&self.device, support.clone(), blend),
+            )?;
+            leases.push(acquired.lease);
+            pipelines.insert(variant, acquired.resource);
+        }
+        drop(cached_pipelines);
+        drop(cached_support);
         let mut textures = BTreeMap::new();
         let mut geometries = BTreeMap::new();
         let mut stats = EffectRenderStats {
@@ -1408,7 +1438,7 @@ impl EffectRenderer {
             });
         let camera_binding = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("effects.frozen.camera.binding"),
-            layout: &self.camera_layout,
+            layout: &support.camera_layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
                 resource: camera_buffer.as_entire_binding(),
@@ -1447,7 +1477,7 @@ impl EffectRenderer {
                 let binding = Arc::new(ManagedTexture {
                     binding: self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                         label: Some("effects.shared.texture.binding"),
-                        layout: &self.texture_layout,
+                        layout: &support.texture_layout,
                         entries: &[
                             wgpu::BindGroupEntry {
                                 binding: 0,
@@ -1457,13 +1487,14 @@ impl EffectRenderer {
                             },
                             wgpu::BindGroupEntry {
                                 binding: 1,
-                                resource: wgpu::BindingResource::Sampler(&self.sampler),
+                                resource: wgpu::BindingResource::Sampler(&support.sampler),
                             },
                         ],
                     }),
                     _source: source.base,
                     _verified: source.verified,
                     _allocation: acquired.resource,
+                    _support: support.clone(),
                 });
                 self.managed
                     .as_mut()
@@ -1514,6 +1545,8 @@ impl EffectRenderer {
             managed: Some(ManagedFrame {
                 budget: resources.budget().clone(),
                 draws,
+                pipelines,
+                _support: support,
                 leases,
             }),
         })
@@ -1525,6 +1558,7 @@ fn reserve_managed_frame(
     consumer: &ConsumerLease,
     textures: &TexturePool,
     geometry: &SharedGpuPool<Geometry>,
+    auxiliary: &auxiliary::Auxiliary,
     requests: &BTreeMap<PhysicalKey, ResourceInfo>,
 ) -> Result<BTreeMap<PhysicalKey, Reservation>, EffectRenderError> {
     let attempt = || -> Result<BTreeMap<PhysicalKey, Reservation>, ResourceBudgetError> {
@@ -1586,7 +1620,8 @@ fn reserve_managed_frame(
                 .saturating_add(geometry.reclaimable_bytes());
             let reclaim_count = textures
                 .reclaimable_entries()
-                .saturating_add(geometry.reclaimable_entries());
+                .saturating_add(geometry.reclaimable_entries())
+                .saturating_add(auxiliary.reclaimable_entries());
             if state
                 .physical_bytes
                 .saturating_sub(reclaim)
@@ -1603,6 +1638,7 @@ fn reserve_managed_frame(
             }
             textures.clear_unused();
             geometry.clear_unused();
+            auxiliary.clear_unused();
         }
     }
     attempt().map_err(Into::into)

@@ -1194,3 +1194,190 @@ fn managed_fx_shares_static_full_mips_and_verified_proxy_without_proof_bypass_na
         managed_fx_shares_static_full_mips_and_verified_proxy_without_proof_bypass(),
     );
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn managed_fx_auxiliary_is_lazy_shared_and_admitted_with_the_complete_frame() {
+    let domain = managed_context().await;
+    let scope = domain
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    // First sample needs six ledger entries: image, quad, two frozen buffers,
+    // one five-object support bundle, and its single Alpha pipeline.
+    let consumer = domain
+        .budget()
+        .register_consumer(
+            ConsumerKind::Asset,
+            ConsumerBudgetLimits {
+                max_working_set_bytes: 1024 * 1024,
+                max_resources: 6,
+            },
+        )
+        .unwrap();
+    let mut first =
+        EffectRenderer::with_consumer(domain.clone(), Default::default(), consumer.clone())
+            .unwrap();
+    let mut second = managed_renderer(&domain, 1024 * 1024);
+    assert_eq!(
+        first.shared_auxiliary_stats(),
+        Some(EffectAuxiliaryStats::default())
+    );
+    assert_eq!(
+        domain.budget().stats().physical_resources,
+        0,
+        "construction must not allocate GPU objects"
+    );
+    let white = resources(1, 1, vec![255; 4]);
+    let alpha = one_particle();
+    let too_small = domain
+        .budget()
+        .register_consumer(
+            ConsumerKind::Asset,
+            ConsumerBudgetLimits {
+                max_working_set_bytes: 1024 * 1024,
+                max_resources: 5,
+            },
+        )
+        .unwrap();
+    let mut rejected =
+        EffectRenderer::with_consumer(domain.clone(), Default::default(), too_small.clone())
+            .unwrap();
+    assert!(
+        rejected
+            .prepare_managed(
+                &[EffectRenderInput {
+                    instance_id: 3,
+                    frame: &alpha,
+                    resources: &white
+                }],
+                managed_camera()
+            )
+            .is_err()
+    );
+    assert_eq!(
+        rejected.shared_auxiliary_stats(),
+        Some(EffectAuxiliaryStats::default())
+    );
+    assert_eq!(
+        domain.budget().stats().physical_resources,
+        0,
+        "first batch rejection must create no support, pipeline or source allocations"
+    );
+    assert_eq!(too_small.stats().resources, 0);
+    let old = first
+        .prepare_managed(
+            &[EffectRenderInput {
+                instance_id: 1,
+                frame: &alpha,
+                resources: &white,
+            }],
+            managed_camera(),
+        )
+        .unwrap();
+    let previous = managed_pixels(&domain, &first, &old).await;
+    let first_stats = EffectAuxiliaryStats {
+        pipeline_creations: 1,
+        layout_creations: 3,
+        sampler_creations: 1,
+        shader_creations: 1,
+    };
+    assert_eq!(first.shared_auxiliary_stats(), Some(first_stats));
+    assert_eq!(
+        consumer.stats().resources,
+        6,
+        "support has one record, its real object count is reported separately"
+    );
+
+    let mut additive = alpha.clone();
+    additive.particles[0].output.blend = BlendMode::Additive;
+    let before_pools = first.shared_pool_stats();
+    let error = first
+        .prepare_managed(
+            &[EffectRenderInput {
+                instance_id: 1,
+                frame: &additive,
+                resources: &white,
+            }],
+            managed_camera(),
+        )
+        .err()
+        .unwrap();
+    assert!(
+        matches!(
+            error,
+            EffectRenderError::ResourceBudget(ResourceBudgetError::ConsumerBudgetExceeded)
+        ),
+        "{error}"
+    );
+    assert_eq!(
+        first.shared_auxiliary_stats(),
+        Some(first_stats),
+        "rejected batch must not compile Additive or create a replacement layout"
+    );
+    assert_eq!(first.shared_pool_stats(), before_pools);
+    assert_eq!(consumer.stats().resources, 6);
+    assert_eq!(previous, managed_pixels(&domain, &first, &old).await);
+
+    let reused = second
+        .prepare_managed(
+            &[EffectRenderInput {
+                instance_id: 2,
+                frame: &alpha,
+                resources: &white,
+            }],
+            managed_camera(),
+        )
+        .unwrap();
+    assert_eq!(
+        second.shared_auxiliary_stats(),
+        Some(first_stats),
+        "second view shares all support and Alpha pipeline objects"
+    );
+    assert_eq!(previous, managed_pixels(&domain, &second, &reused).await);
+    let mut pins = domain.new_frame().unwrap();
+    old.pin_frame(&mut pins).unwrap();
+    let receipt = pins.submit().unwrap(); // Explicit completion, independent of callback timing.
+    drop(old);
+    first.clear_unused();
+    assert_eq!(
+        consumer.stats().resources,
+        6,
+        "in-flight frame retains auxiliary consumer responsibilities too"
+    );
+    assert!(receipt.complete());
+    assert_eq!(consumer.stats().resources, 0);
+    drop(first);
+    assert_eq!(previous, managed_pixels(&domain, &second, &reused).await);
+
+    let changed = second
+        .prepare_managed(
+            &[EffectRenderInput {
+                instance_id: 2,
+                frame: &additive,
+                resources: &white,
+            }],
+            managed_camera(),
+        )
+        .unwrap();
+    assert_eq!(
+        second.shared_auxiliary_stats(),
+        Some(EffectAuxiliaryStats {
+            pipeline_creations: 2,
+            ..first_stats
+        })
+    );
+    near(
+        managed_pixels(&domain, &second, &changed).await[16 * WIDTH as usize + 16],
+        [1., 1., 1.25, 0.7],
+    );
+    assert_eq!(
+        previous,
+        managed_pixels(&domain, &second, &reused).await,
+        "new blend must not overwrite old prepared state"
+    );
+    assert!(scope.pop().await.is_none());
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn managed_fx_auxiliary_is_lazy_shared_and_admitted_with_the_complete_frame_native() {
+    pollster::block_on(managed_fx_auxiliary_is_lazy_shared_and_admitted_with_the_complete_frame());
+}

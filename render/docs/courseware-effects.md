@@ -65,7 +65,10 @@ mip 链计费。物理数据在设备计一次，每个消费者计自己的工�
 每个 managed prepared 的相机/实例 buffer 同时计入设备和消费者预算，绘制提交必须
 调用 `PreparedEffects::pin_frame`。驱动内部 staging 的实际开销仍不等于逻辑驻留计数。
 旧 `new(device)` / `prepare(queue, ...)` 仅为兼容入口，不具备跨视图设备预算保证。
-管线/布局/sampler 的惰性共享另在 R11 完成。
+managed构造不创建GPU对象。首次有效prepare按实际Alpha/Additive需求准备共享支持包和管线，
+连同本批源数据一起准入；Prepared持有并pin辅助租约，encode零分配。支持包包含2个BGL、
+sampler、shader及pipeline layout（一个固定组合账目），blend管线各自计账；
+`shared_auxiliary_stats`另报实际对象创建数，驱动未知字节仍不虚构。
 `stats` 是提交/上传字节与 draw 数，不代表 GPU 时间或屏幕可见粒子数。
 
 ## 验证

@@ -271,3 +271,13 @@ Queue上传和当前实际采样的ExternalImage用FramePins；跨registry物理
 UI CPU14项通过（4项GPU默认忽略），实际Metal ExternalImage6、vector3、共享atlas1、managedvector1通过；
 Host20项通过。Web待整合门禁；跨类型池统一回收和动态分段上传仍在后续阶段。
 合同见[UI设备资源](../../render/docs/ui-device-resources.md)，证据文件r11b-*。
+
+## R11c · FX/Gaussian 辅助管线按需共享（原生已验证）
+
+两类managed renderer构造均零GPU对象；第一次有效prepare只建立本批实际管线，随后同设备复用。
+FX固定支持包与实际Alpha/Additive分开；Gaussian按storage ABI、颜色/可选depth格式精确签名，
+布局和shader可跨兼容输出格式复用。所有aux与源/动态view一起预reserve，失败零部分创建；
+Prepared持有consumer租约并pin，encode不再分配。fallback不再嵌套额外Gaussian renderer。
+FX实际Metal5/5、GaussianMetal3/3及CPU3/3通过，含首次0创建、跨view复用、预算拒绝、
+格式差异、inflight保活和驱逐重开像素等价；既有巨大坐标和冻结帧仍通过。Web待整合门禁。
+证据：[FX](evidence/render-pipeline/r11-fx-metal.txt)、[Gaussian](evidence/render-pipeline/r11-gaussian-metal.txt)。

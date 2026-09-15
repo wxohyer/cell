@@ -4120,6 +4120,28 @@ mod tests {
             .clone()
     }
 
+    fn assert_editor_domains(session: &dyn ProjectSessionPort) {
+        let names = session.registered_domain_names().unwrap();
+        let actual: std::collections::BTreeSet<_> = names.iter().map(String::as_str).collect();
+        let expected: std::collections::BTreeSet<_> = [
+            "cell.blueprint",
+            "cell.ui",
+            "cell.scene",
+            "cell.prefab",
+            "cell.resource3d",
+            "cell.import_record",
+            "cell.effect",
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(actual, expected);
+        assert_eq!(
+            names.len(),
+            expected.len(),
+            "registration must stay idempotent"
+        );
+    }
+
     #[test]
     fn managed_readonly_session_registers_query_adapters() {
         let temp = tempfile::tempdir().unwrap();
@@ -4139,12 +4161,7 @@ mod tests {
         .unwrap();
         register_session_adapters(&session).unwrap();
         register_session_adapters(&session).unwrap();
-        assert_eq!(
-            cell_project::ProjectSessionAdapterPort::registered_domain_names(&session)
-                .unwrap()
-                .len(),
-            6
-        );
+        assert_editor_domains(&session);
     }
 
     #[test]
@@ -4162,7 +4179,7 @@ mod tests {
             .unwrap();
         register_session_adapters(session.as_ref()).unwrap();
         register_session_adapters(session.as_ref()).unwrap();
-        assert_eq!(session.registered_domain_adapter_count().unwrap(), 6);
+        assert_editor_domains(session.as_ref());
 
         let mut controller = ProjectController {
             model: model_from_session(session.as_ref()).unwrap(),

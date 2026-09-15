@@ -59,3 +59,11 @@ R01已修复：视空间法线、top-left Y方向、绑定UV变换、只采样�
 全部17项Static Scene Metal像素回归通过；render + cell_editor wasm32调用方检查通过。
 已给Model/Material/Thumbnail显式添加16/4/4MiB动态额度，Scene沿用64MiB默认。
 证据：[R02 Metal](evidence/render-pipeline/r02-metal.txt)。
+
+
+## 已有回归期望维护（已验证，独立提交）
+
+R03调用方全量测试运行462项：443通过、16显式忽略、3失败。3失败分别把已存在的7个Adapter/4个全局浮层
+错误期望为6/3，已在未含R03的固定R00二进制复现，不是Picker修复引入。
+将两项注册测试改为核对完整domain集合与幂等性，浮层测试核对四个具名Widget身份；三项分别复测通过。
+证据：[三项复测](evidence/render-pipeline/stale-expectations.txt)。其余未作无关产品修改。

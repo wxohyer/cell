@@ -3296,8 +3296,21 @@ mod tests {
                     .downcast_ref::<ApplicationLayerHost>()
                     .expect("application-layers must reference ApplicationLayerHost");
                 assert_eq!(host.content().id(), app.ids.workbench);
-                assert_eq!(host.global_overlays().len(), 3);
-                assert_eq!(host.global_overlays()[0].id(), app.ids.project_modal);
+                assert_eq!(
+                    host.global_overlays()
+                        .iter()
+                        .map(|w| w.id())
+                        .collect::<Vec<_>>(),
+                    vec![
+                        app.ids.project_modal,
+                        app.ids.effect_binding_modal,
+                        app.declarative.output().id("blueprint-messages").unwrap(),
+                        app.declarative
+                            .output()
+                            .id("project-import-messages")
+                            .unwrap()
+                    ]
+                );
             })
             .unwrap();
         let activity = scene

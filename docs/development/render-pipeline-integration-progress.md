@@ -79,3 +79,14 @@ R03调用方全量测试运行462项：443通过、16显式忽略、3失败。3�
 cell_3d + scene_editor + cell_editor wasm32检查通过。
 证据：[三维回归](evidence/render-pipeline/r03-three-d.txt)、[Scene Adapter](evidence/render-pipeline/r03-scene-editor.txt)。
 retained统计不含解码转换scratch、分配器开销与查询临时数组，不把它称为整个进程物理峰值。
+
+
+## R04 · 暂停/静止场景不重复求值（已验证）
+
+以完整来源身份、clip、TimeSample（含fraction与request generation）、looping和Draft建立成功求值键；
+相机/选中状态不进入该键，显式Fit是一轮强制边界求值，失败不提交缓存键，空Scene明确清空FX。
+真实Metal小场景回归：初次准备1次，4次暂停相机重绘后仍为1次、时间仍0.5s，像素随相机变化。
+同时验证Fit只增加一次、同刻Seek、播放推进、Draft更新/取消、失败后修复、Scene→空→Scene。
+GPU1项、时钟CPU3项、SceneEffects CPU8项通过；cell_editor wasm32检查通过。
+此处不是内燃机GUI的10秒Orbit验收，也不声称相机重绘GPU上传为0；最终运行覆盖层阶段再做整体验收。
+证据：[R04 Metal](evidence/render-pipeline/r04-metal.txt)。

@@ -582,3 +582,187 @@ fn accepting_a_new_scene_releases_picker_without_hover_or_encode() {
         cell_3d::picking::PickStats::default()
     );
 }
+
+#[test]
+#[ignore = "requires actual GPU; paused ScenePreview evaluation and view redraw regression"]
+fn paused_scene_camera_redraw_reuses_evaluation_and_preserves_drafts() {
+    use cell_graphics::paint_image::ExternalImageId;
+    use eui_winit::UiGpuFrame;
+    use math::{Rect, Vec2};
+    let ctx = pollster::block_on(async {
+        let instance = Arc::new(wgpu::Instance::new(
+            wgpu::InstanceDescriptor::new_without_display_handle(),
+        ));
+        let adapter = instance.request_adapter(&Default::default()).await.unwrap();
+        eprintln!("Scene preparation GPU {:?}", adapter.get_info());
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                required_limits: wgpu::Limits::downlevel_defaults()
+                    .using_resolution(adapter.limits()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        render::RenderContext::new(instance, Arc::new(device), Arc::new(queue), None, None)
+    });
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let f = fixture(true, true);
+    let entity = f.entity;
+    let snapshot = Arc::new(f.snapshot);
+    let authored = snapshot.scene.clone();
+    let mut preview = crate::scene_preview::ScenePreview::default();
+    preview.set_animation_clip(f.clip);
+    preview.seek_animation(&snapshot, 0.5).unwrap();
+    let mut ui = render::UiMeshRenderer::new_with_format(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let images = ui.external_images_mut();
+    let image = ExternalImageId::new();
+    let bounds = Rect::from_min_max(Vec2::ZERO, Vec2::splat(256.));
+    let mut frame = |preview: &mut crate::scene_preview::ScenePreview,
+                     source: Option<&Arc<SceneResourceSnapshot>>|
+     -> Result<Vec<u8>, String> {
+        let mut encoder = ctx.device().create_command_encoder(&Default::default());
+        preview.encode(
+            &mut UiGpuFrame {
+                context: &ctx,
+                encoder: &mut encoder,
+                images,
+                logical_size: Vec2::splat(256.),
+                physical_size: (256, 256),
+                scale_factor: 1.,
+            },
+            image,
+            bounds,
+            source,
+        )?;
+        let target = images.get(image).unwrap();
+        let buffer = ctx.device().create_buffer(&wgpu::BufferDescriptor {
+            label: Some("scene-evaluation-readback"),
+            size: 256 * 256 * 4,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: target.texture(),
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(256 * 4),
+                    rows_per_image: Some(256),
+                },
+            },
+            wgpu::Extent3d {
+                width: 256,
+                height: 256,
+                depth_or_array_layers: 1,
+            },
+        );
+        ctx.queue().submit([encoder.finish()]);
+        let (send, recv) = std::sync::mpsc::channel();
+        buffer.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+            let _ = send.send(r);
+        });
+        ctx.device()
+            .poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(std::time::Duration::from_secs(20)),
+            })
+            .unwrap();
+        recv.recv_timeout(std::time::Duration::from_secs(20))
+            .unwrap()
+            .unwrap();
+        let bytes = buffer.slice(..).get_mapped_range().to_vec();
+        buffer.unmap();
+        Ok(bytes)
+    };
+    let first = frame(&mut preview, Some(&snapshot)).unwrap();
+    let generation = preview.resource_update_generation();
+    assert_eq!(generation, 1);
+    let frozen = preview.animation_time_for_test();
+    for _ in 0..4 {
+        preview.orbit.rotate(Vec2::new(11., 4.)).unwrap();
+        preview.update_animation(&snapshot, 1.).unwrap();
+        let changed = frame(&mut preview, Some(&snapshot)).unwrap();
+        assert_ne!(changed, first, "camera must still redraw while paused");
+        assert_eq!(preview.resource_update_generation(), generation);
+        assert_eq!(preview.animation_time_for_test(), frozen);
+    }
+    eprintln!(
+        "PAUSED_SCENE_PREPARATION initial={generation} after_camera_redraws={} frozen_time={frozen:?}",
+        preview.resource_update_generation()
+    );
+    preview.fit_requested = true;
+    frame(&mut preview, Some(&snapshot)).unwrap();
+    assert_eq!(preview.resource_update_generation(), generation + 1);
+    frame(&mut preview, Some(&snapshot)).unwrap();
+    assert_eq!(preview.resource_update_generation(), generation + 1);
+    preview.seek_animation(&snapshot, 0.5).unwrap();
+    frame(&mut preview, Some(&snapshot)).unwrap();
+    let sought = preview.resource_update_generation();
+    assert_eq!(sought, generation + 2);
+    preview.play_animation();
+    frame(&mut preview, Some(&snapshot)).unwrap();
+    assert_eq!(preview.resource_update_generation(), sought);
+    preview.update_animation(&snapshot, 0.02).unwrap();
+    frame(&mut preview, Some(&snapshot)).unwrap();
+    preview.pause_animation();
+    let playing = preview.resource_update_generation();
+    assert_eq!(playing, sought + 1);
+    frame(&mut preview, Some(&snapshot)).unwrap();
+    assert_eq!(preview.resource_update_generation(), playing);
+    preview.selected = Some(entity);
+    preview
+        .interaction
+        .configure(Some(crate::scene_interaction::Lease::new(
+            &snapshot, entity,
+        )));
+    frame(&mut preview, Some(&snapshot)).unwrap();
+    let point = preview
+        .interaction
+        .test_axis_point()
+        .expect("fixture has visible transform handle");
+    use eui_components::ImageViewportGestureAction as G;
+    preview
+        .interaction
+        .gesture(G::Begin {
+            button: eui::PointerButton::Primary,
+            position: point,
+        })
+        .unwrap();
+    preview
+        .interaction
+        .gesture(G::Update {
+            button: eui::PointerButton::Primary,
+            position: point + Vec2::new(12., 0.),
+        })
+        .unwrap();
+    assert!(preview.interaction.visual_edit().is_some());
+    frame(&mut preview, Some(&snapshot)).unwrap();
+    assert_eq!(preview.resource_update_generation(), playing + 1);
+    preview.interaction.cancel();
+    frame(&mut preview, Some(&snapshot)).unwrap();
+    assert_eq!(preview.resource_update_generation(), playing + 2);
+    let mut bad = (*snapshot).clone();
+    bad.author_revision += 1;
+    bad.resources.models.clear();
+    let accepted = preview.resource_update_generation();
+    assert!(frame(&mut preview, Some(&Arc::new(bad))).is_err());
+    assert_eq!(preview.resource_update_generation(), accepted);
+    let mut repaired = (*snapshot).clone();
+    repaired.author_revision += 1;
+    frame(&mut preview, Some(&Arc::new(repaired))).unwrap();
+    assert_eq!(preview.resource_update_generation(), accepted + 1);
+    frame(&mut preview, None).unwrap();
+    let empty = preview.resource_update_generation();
+    frame(&mut preview, None).unwrap();
+    assert_eq!(preview.resource_update_generation(), empty);
+    frame(&mut preview, Some(&snapshot)).unwrap();
+    assert_eq!(preview.resource_update_generation(), empty + 1);
+    assert_eq!(snapshot.scene, authored);
+    assert!(pollster::block_on(scope.pop()).is_none());
+}

@@ -42,13 +42,30 @@ pub struct ScenePreview {
     picker_scope: Option<(db::ProjectId, db::AssetId)>,
     effects: crate::scene_effects::SceneEffects,
 }
+type SceneSourceKey = (
+    db::ProjectId,
+    db::AssetId,
+    cell_project::ProjectRevision,
+    u64,
+);
+#[derive(Clone, Debug, PartialEq)]
+enum SceneEvaluationKey {
+    Empty,
+    Scene {
+        source: SceneSourceKey,
+        clip: Option<ResourceVersion>,
+        sample: cell_3d::runtime::TimeSample,
+        looping: bool,
+        draft: Option<(SceneEntityId, cell_3d::document::SceneTransform)>,
+    },
+}
 struct PreviewGpu {
     device: Arc<wgpu::Device>,
     renderer: StaticSceneRenderer,
     effects_renderer: render::effects::EffectRenderer,
     view: StaticSceneView,
     projection: SceneProjection,
-    draft: Option<(SceneEntityId, cell_3d::document::SceneTransform)>,
+    evaluation: Option<SceneEvaluationKey>,
     version: Option<(
         db::ProjectId,
         db::AssetId,
@@ -64,6 +81,12 @@ impl ScenePreview {
             self.picker_scope = Some(scope);
         }
         self.picker.retain_for_projection(&snapshot.projection);
+    }
+    #[cfg(test)]
+    pub(crate) fn resource_update_generation(&self) -> u64 {
+        self.gpu
+            .as_ref()
+            .map_or(0, |g| g.renderer.stats().update_generation)
     }
     #[cfg(test)]
     pub(crate) fn pick_cache_stats(&self) -> cell_3d::picking::PickStats {
@@ -344,7 +367,7 @@ impl ScenePreview {
                 renderer,
                 view,
                 projection: Default::default(),
-                draft: None,
+                evaluation: None,
                 version: None,
             });
             self.fit_requested = true;
@@ -359,18 +382,30 @@ impl ScenePreview {
             )
         });
         let draft = self.interaction.visual_edit();
-        if gpu.version != version || self.playback.is_some() || gpu.draft != draft {
+        let sample = self
+            .playback
+            .as_ref()
+            .map(|c| c.sample())
+            .unwrap_or(cell_3d::runtime::TimeSample::from_ticks(0., 0).unwrap());
+        let looping = self.playback.as_ref().is_none_or(|c| c.looping);
+        let requested = version.map_or(SceneEvaluationKey::Empty, |source| {
+            SceneEvaluationKey::Scene {
+                source,
+                clip: self.playback_clip,
+                sample,
+                looping,
+                draft,
+            }
+        });
+        // Camera/highlight changes still run the view path below, but do not resample a frozen
+        // scene. Fit is a one-shot bounds request, not a true/false component of the saved key.
+        if gpu.evaluation.as_ref() != Some(&requested) || self.fit_requested {
             if let Some(snapshot) = snapshot {
-                let sample = self
-                    .playback
-                    .as_ref()
-                    .map(|c| c.sample())
-                    .unwrap_or(cell_3d::runtime::TimeSample::from_ticks(0., 0).unwrap());
                 let projection = self.effects.sample(
                     snapshot,
                     self.playback_clip,
                     sample,
-                    self.playback.as_ref().is_none_or(|c| c.looping),
+                    looping,
                     self.fit_requested || gpu.version != version,
                     draft,
                 )?;
@@ -389,7 +424,7 @@ impl ScenePreview {
                 self.fit_requested = true;
             }
             gpu.version = version;
-            gpu.draft = draft;
+            gpu.evaluation = Some(requested);
             self.hover_key = None;
         }
         if self.fit_requested {

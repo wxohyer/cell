@@ -89,6 +89,21 @@ impl Default for AssetThumbnailState {
 }
 
 impl AssetThumbnailState {
+    pub(super) fn cancel_read(&self) {
+        self.read.cancel();
+    }
+    pub(super) fn worker_pending(&self) -> bool {
+        self.tasks.is_pending()
+    }
+    pub(super) fn drain_cancelled_read(&mut self) -> bool {
+        if !self.read.is_cancelled() || self.tasks.poll().is_none() {
+            return false;
+        }
+        self.pending = None;
+        self.read.finish();
+        true
+    }
+
     pub(super) fn reset(&mut self) {
         // Keep both in-flight receipts until consumed. Switching projects must not create a
         // second snapshot reader/GPU job or allow an old receipt to release a newer job.
@@ -280,7 +295,7 @@ impl ProjectController {
         }
         // The visible IDs are supplied again on the next frame. Do not mark this interest
         // accepted before its metadata can be queried after the active model read completes.
-        if self.model_previews.read_in_flight() {
+        if !self.read_metadata_admitted(super::read_tasks::ReadLane::Thumbnail) {
             return false;
         }
         let context = InterestContext {
@@ -320,7 +335,7 @@ impl ProjectController {
     }
 
     pub(super) fn refresh_asset_thumbnails(&mut self) {
-        if self.has_pending_operation() || self.model_previews.read_in_flight() {
+        if !self.read_metadata_admitted(super::read_tasks::ReadLane::Thumbnail) {
             return;
         }
         let Some(session) = self.session.as_ref() else {
@@ -401,9 +416,7 @@ impl ProjectController {
 
     /// Called only by the App's idle scheduler. Author operations and image reads take priority.
     pub fn request_idle_asset_thumbnail(&mut self) -> bool {
-        if self.has_pending_operation()
-            || self.model_previews.is_pending()
-            || self.images.is_pending()
+        if !self.read_metadata_admitted(super::read_tasks::ReadLane::Thumbnail)
             || self.asset_thumbnails.tasks.is_pending()
             || self.asset_thumbnails.pending.is_some()
             || self.asset_thumbnails.ready.is_some()
@@ -412,10 +425,8 @@ impl ProjectController {
         {
             return false;
         }
-        self.refresh_asset_thumbnail_read_context();
-        if self.has_pending_operation()
-            || self.model_previews.is_pending()
-            || self.images.is_pending()
+        if !self.refresh_asset_thumbnail_read_context()
+            || !self.read_metadata_admitted(super::read_tasks::ReadLane::Thumbnail)
             || self.asset_thumbnails.tasks.is_pending()
             || self.asset_thumbnails.pending.is_some()
             || self.asset_thumbnails.ready.is_some()
@@ -488,16 +499,13 @@ impl ProjectController {
     pub fn take_ready_asset_thumbnail(
         &mut self,
     ) -> Option<(ThumbnailRequestKey, Arc<AssetResourceSnapshot>)> {
-        if self.has_pending_operation()
-            || self.model_previews.read_in_flight()
-            || self.images.is_pending()
+        if !self.read_metadata_admitted(super::read_tasks::ReadLane::Thumbnail)
             || self.asset_thumbnails.gpu_pending.is_some()
             || self.asset_thumbnails.ready.is_none()
         {
             return None;
         }
-        self.refresh_asset_thumbnail_read_context();
-        if self.has_pending_operation() || self.images.is_pending() {
+        if !self.refresh_asset_thumbnail_read_context() {
             return None;
         }
         let (key, snapshot) = self.asset_thumbnails.ready.take()?;
@@ -511,7 +519,7 @@ impl ProjectController {
     }
 
     pub fn accept_asset_thumbnail_result(&mut self, result: ThumbnailResult) -> bool {
-        if self.model_previews.read_in_flight() {
+        if !self.refresh_asset_thumbnail_read_context() {
             // Consume the GPU receipt without querying the session or accepting an
             // un-revalidated result. Its candidate remains available after the model read.
             if self.asset_thumbnails.gpu_pending.as_ref() == Some(&result.key) {
@@ -519,7 +527,6 @@ impl ProjectController {
             }
             return false;
         }
-        self.refresh_asset_thumbnail_read_context();
         if self.document_revision != Some(result.key.project_revision) {
             if self.asset_thumbnails.gpu_pending.as_ref() == Some(&result.key) {
                 self.asset_thumbnails.gpu_pending = None;
@@ -548,7 +555,9 @@ impl ProjectController {
         if self.asset_thumbnails.read.finish() {
             return Some(outcome("已丢弃取消的缩略图读取回执"));
         }
-        self.refresh_asset_thumbnail_read_context();
+        if !self.refresh_asset_thumbnail_read_context() {
+            return Some(outcome("缩略图读取回执等待重新授权，稍后重试"));
+        }
         match event {
             Ok(event)
                 if pending.as_ref() == Some(&event.key)
@@ -588,9 +597,9 @@ impl ProjectController {
         Some(outcome("资源缩略图状态已更新"))
     }
 
-    fn refresh_asset_thumbnail_read_context(&mut self) {
-        if self.model_previews.read_in_flight() {
-            return;
+    fn refresh_asset_thumbnail_read_context(&mut self) -> bool {
+        if !self.read_metadata_admitted(super::read_tasks::ReadLane::Thumbnail) {
+            return false;
         }
         let changed = self.session.as_ref().is_some_and(|session| {
             session.current_explorer_snapshot().is_ok_and(|snapshot| {
@@ -607,6 +616,8 @@ impl ProjectController {
             self.refresh();
         }
         self.refresh_asset_thumbnails();
+        self.read_metadata_admitted(super::read_tasks::ReadLane::Thumbnail)
+            && self.asset_thumbnails.scope.is_some()
     }
 }
 

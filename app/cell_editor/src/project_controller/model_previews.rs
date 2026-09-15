@@ -114,6 +114,21 @@ impl Default for ModelPreviewState {
     }
 }
 impl ModelPreviewState {
+    pub(super) fn cancel_read(&self) {
+        self.read.cancel();
+    }
+    pub(super) fn worker_pending(&self) -> bool {
+        self.tasks.is_pending()
+    }
+    pub(super) fn drain_cancelled_read(&mut self) -> bool {
+        if !self.read.is_cancelled() || self.tasks.poll().is_none() {
+            return false;
+        }
+        self.pending = None;
+        self.read.finish();
+        true
+    }
+
     pub(super) fn reset(&mut self) {
         self.read.cancel();
         // Keep in-flight receipts alive until consumed, including across project changes.
@@ -182,7 +197,6 @@ impl ProjectController {
             self.model_previews.reset();
             self.model_previews.wanted = Some(asset);
         }
-        self.refresh_model_preview();
         self.start_model_preview();
         true
     }
@@ -296,10 +310,7 @@ impl ProjectController {
     /// Metadata queries acquire the same resource session as blob reads. They must use
     /// the same admission gate, including when a broad controller refresh calls us.
     fn model_preview_read_admitted(&self) -> bool {
-        !self.has_pending_operation()
-            && !self.asset_thumbnails.read_in_flight()
-            && !self.images.read_in_flight()
-            && !self.material_previews.read_in_flight()
+        self.read_metadata_admitted(super::read_tasks::ReadLane::Model)
             && self.model_previews.pending.is_none()
             && !self.model_previews.tasks.is_pending()
             && self

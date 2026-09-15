@@ -102,3 +102,15 @@ Scene读取使用独立pending_read，不触碰SceneEdit/Project Command；模�
 Scene取消回执保留与已发布编辑跨场景消费回归同时通过。控制器90项通过、2项真实项目/GPU测试按声明忽略；
 cell_editor wasm32检查通过。证据：[R05a控制器](evidence/render-pipeline/r05a-controller.txt)。
 本提交仅接取消与priority标记；真正只读优先调度/取消回执无条件drain在R05b完成，不能把字段当作已生效调度器。
+
+## R05b · 只读优先调度与回执排空（已验证）
+
+统一顺序为作者刷新/已派发根任务、Model、Material、Image、Thumbnail；需求与实际占槽分开。
+高优先需求先取消低优先只读，再无条件消费所有取消回执，避免根读取等待后台退出而后台回执无法消费的循环。
+Scene/UI/Blueprint 等待被取消读完成后才查询作者数据；Blueprint 用 key/attempted 判断实际刷新需求。
+Material 尚无 key 的 wanted 保持轮询，获得准入后自动重新授权；Image 完成时保留防重复 pending 仍能重新授权。
+缩略图的直接 refresh 和 GPU 移交/回执也使用同一门禁；未重授权不发布，匹配回执仍消费，不误释放其他 key。
+新增门闩回归覆盖三个作者视图抢占、图片恢复、keyless 材质自动继续、等待期间缩略图不查询 metadata。
+控制器92项通过、2项显式忽略；cell_editor wasm32检查通过。
+协作取消不抢占正在同步解码的函数，也不等于底层锁已退出；正式写入仍沿用原Command与回执语义，不自动重试未知写入。
+证据：[R05b控制器](evidence/render-pipeline/r05b-controller.txt)。

@@ -116,7 +116,14 @@ impl ProjectController {
             None => "正在读取 Blueprint…".into(),
         }
     }
+    pub(super) fn blueprint_refresh_needed(&self) -> bool {
+        self.blueprint_key()
+            .is_some_and(|key| self.blueprint_author.attempted != Some(key))
+    }
     pub(super) fn start_blueprint_refresh(&mut self) -> Option<ProjectControllerOutcome> {
+        if self.background_read_in_flight() {
+            return None;
+        }
         let key = self.blueprint_key()?;
         if self.tasks.is_pending() || self.blueprint_author.attempted == Some(key) {
             return None;

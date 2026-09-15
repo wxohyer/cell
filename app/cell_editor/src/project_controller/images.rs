@@ -89,6 +89,22 @@ impl Default for ImageControllerState {
 }
 
 impl ImageControllerState {
+    pub(super) fn cancel_read(&self) {
+        self.read.cancel();
+    }
+    pub(super) fn worker_pending(&self) -> bool {
+        self.tasks.is_pending()
+    }
+    pub(super) fn drain_cancelled_read(&mut self) -> bool {
+        if !self.read.is_cancelled() || self.tasks.poll().is_none() {
+            return false;
+        }
+        self.pending = None;
+        self.read.finish();
+        self.retry_pending = true;
+        true
+    }
+
     pub(super) fn read_in_flight(&self) -> bool {
         self.tasks.is_pending() || self.pending.is_some()
     }
@@ -297,7 +313,7 @@ impl ProjectController {
         }) {
             self.images.read.cancel();
         }
-        if self.has_pending_operation() || self.model_previews.is_pending() {
+        if !self.read_metadata_admitted(super::read_tasks::ReadLane::Image) {
             // Metadata queries share the blob-read session guard. Defer the whole refresh,
             // preserving accepted scope/cache, instead of discovering Busy and clearing them.
             self.images.retry_pending = true;
@@ -414,7 +430,7 @@ impl ProjectController {
     }
 
     fn start_next_image_read(&mut self, session: ProjectSessionHandle) {
-        if self.has_pending_operation() || self.model_previews.is_pending() {
+        if !self.read_metadata_admitted(super::read_tasks::ReadLane::Image) {
             self.images.retry_pending = true;
             return;
         }
@@ -583,6 +599,10 @@ impl ProjectController {
     }
 
     fn refresh_image_metadata_after_read(&mut self) {
+        if !self.read_metadata_admitted(super::read_tasks::ReadLane::Image) {
+            self.images.retry_pending = true;
+            return;
+        }
         // Refresh without scheduling a duplicate of the completion that is being accepted.
         let Some(session) = self.session.as_ref() else {
             self.images.reset();

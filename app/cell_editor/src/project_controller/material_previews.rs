@@ -57,6 +57,21 @@ impl Default for MaterialPreviewState {
 }
 
 impl MaterialPreviewState {
+    pub(super) fn cancel_read(&self) {
+        self.read.cancel();
+    }
+    pub(super) fn worker_pending(&self) -> bool {
+        self.tasks.is_pending()
+    }
+    pub(super) fn drain_cancelled_read(&mut self) -> bool {
+        if !self.read.is_cancelled() || self.tasks.poll().is_none() {
+            return false;
+        }
+        self.pending = None;
+        self.read.finish();
+        true
+    }
+
     pub(super) fn reset(&mut self) {
         self.read.cancel();
         // Consume old in-flight receipts before starting another reader, including across
@@ -74,7 +89,7 @@ impl MaterialPreviewState {
     pub(super) fn is_pending(&self) -> bool {
         self.tasks.is_pending()
             || self.pending.is_some()
-            || (self.key.is_some() && self.data.is_none() && self.error.is_none())
+            || (self.wanted.is_some() && self.data.is_none() && self.error.is_none())
     }
 
     pub(super) fn read_in_flight(&self) -> bool {
@@ -114,7 +129,6 @@ impl ProjectController {
             self.material_previews.reset();
             self.material_previews.wanted = wanted;
         }
-        self.refresh_material_preview();
         self.start_material_preview();
         true
     }
@@ -125,7 +139,6 @@ impl ProjectController {
         }
         self.material_previews.error = None;
         self.material_previews.data = None;
-        self.refresh_material_preview();
         self.start_material_preview()
     }
 
@@ -247,7 +260,9 @@ impl ProjectController {
         let Some((material, model)) = self.material_previews.wanted else {
             return;
         };
-        if self.has_pending_operation() || self.model_previews.read_in_flight() {
+        if !self.read_metadata_admitted(super::read_tasks::ReadLane::Material)
+            || self.material_previews.read_in_flight()
+        {
             return;
         }
         match self.material_preview_key(material, model) {
@@ -267,8 +282,7 @@ impl ProjectController {
     }
 
     fn start_material_preview(&mut self) -> bool {
-        if self.has_pending_operation()
-            || self.model_previews.is_pending()
+        if !self.read_metadata_admitted(super::read_tasks::ReadLane::Material)
             || self.material_previews.pending.is_some()
             || self.material_previews.tasks.is_pending()
             || self.material_previews.data.is_some()
@@ -276,6 +290,7 @@ impl ProjectController {
         {
             return false;
         }
+        self.refresh_material_preview();
         let Some(key) = self.material_previews.key else {
             return false;
         };

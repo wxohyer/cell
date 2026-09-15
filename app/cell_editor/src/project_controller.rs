@@ -397,7 +397,7 @@ impl ProjectController {
     }
 
     pub fn has_pending_operation(&self) -> bool {
-        self.tasks.is_pending() || self.scene.refresh_requested || self.ui_author.refresh_requested
+        self.tasks.is_pending() || self.author_read_requested()
     }
 
     pub fn needs_background_poll(&self) -> bool {
@@ -408,6 +408,7 @@ impl ProjectController {
             || self.model_previews.is_pending()
             || self.scene.refresh_requested
             || self.ui_author.refresh_requested
+            || self.blueprint_refresh_needed()
             || !self.browser_state_writer.is_idle()
             || !self.browser_state_warnings.is_empty()
             || self.browser_state_poll_pending
@@ -1453,6 +1454,9 @@ impl ProjectController {
 
     /// At most one coalesced snapshot request waits behind the shared project task host.
     fn start_scene_refresh(&mut self) -> Option<ProjectControllerOutcome> {
+        if self.background_read_in_flight() {
+            return None;
+        }
         if let Some(result) = self.start_blueprint_refresh() {
             return Some(result);
         }
@@ -2529,6 +2533,7 @@ impl ProjectController {
         Factory: FnOnce() -> F + Send + 'static,
         F: std::future::Future<Output = ProjectTaskEvent> + 'static,
     {
+        self.cancel_background_reads();
         match self.tasks.dispatch(factory) {
             Ok(ProjectTaskDispatch::Pending) => outcome(pending_status),
             Ok(ProjectTaskDispatch::Busy) => outcome("项目操作正在进行，请稍候"),
@@ -2546,6 +2551,7 @@ impl ProjectController {
         Factory: FnOnce() -> F + 'static,
         F: std::future::Future<Output = ProjectTaskEvent> + 'static,
     {
+        self.cancel_background_reads();
         match self.tasks.dispatch(factory) {
             Ok(ProjectTaskDispatch::Pending) => outcome(pending_status),
             Ok(ProjectTaskDispatch::Busy) => outcome("项目操作正在进行，请稍候"),
@@ -2942,6 +2948,7 @@ impl ProjectController {
     }
 
     pub fn poll_async(&mut self) -> Option<ProjectControllerOutcome> {
+        let cancelled_reads_drained = self.schedule_read_priority();
         self.collect_browser_state_completions();
         if let Some(event) = self.tasks.poll() {
             let mut result = match event {
@@ -2983,7 +2990,9 @@ impl ProjectController {
                 return Some(outcome);
             }
         }
-        self.browser_state_warnings.pop_front()
+        self.browser_state_warnings
+            .pop_front()
+            .or_else(|| cancelled_reads_drained.then(|| outcome("取消的后台读取已退出")))
     }
 
     fn collect_browser_state_completions(&mut self) {
@@ -4126,7 +4135,7 @@ mod tests {
             .clone()
     }
 
-    fn create_asset_for_test(
+    pub(super) fn create_asset_for_test(
         controller: &mut ProjectController,
         parent: Option<&ProjectBrowserEntryRef>,
         template: ProjectAssetTemplate,

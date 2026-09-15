@@ -5,6 +5,7 @@ pub mod core;
 pub mod effects;
 pub mod frame_scheduler;
 pub mod gaussian;
+pub mod graph;
 pub mod surface_error;
 pub mod three_d;
 pub mod transform;

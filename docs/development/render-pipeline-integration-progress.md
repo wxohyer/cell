@@ -253,3 +253,11 @@ SceneExecutionSession接受授权来源快照，不接收Draft或Project写端�
 10项执行会话及既有SceneEffects8项CPU测试通过（另1项GPU默认忽略）；覆盖多Animator、
 20次Start/Stop释放、取消、无效dt及dirty不变。运行层UI和真实项目尚待接入/验收。
 证据：[Session](evidence/render-pipeline/r19-session.txt)、[FX兼容](evidence/render-pipeline/r19-effects.txt)。
+
+## R15 · 可验证渲染图编译器（CPU已验证）
+
+类型化纹理/缓冲句柄含图身份与版本；校验格式、尺寸、采样、使用方式、初始化、反馈冲突和环。
+输出/副作用反向追踪剔除无用pass，保留读后覆盖执行顺序；确定性拓扑和完整描述符生命区间
+生成transient复用槽。导入目标不由图销毁；图签名只作缓存候选，不能替代结构比较或授权。
+17项CPU回归通过，集成模块已通过原生依赖编译；实际GPU编码迁移在R16继续，尚不把描述图视为执行完成。
+证据：[Graph](evidence/render-pipeline/r15-graph.txt)，合同见[渲染图](../../render/docs/render-graph.md)。

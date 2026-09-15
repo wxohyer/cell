@@ -321,3 +321,64 @@ fn a_late_read_from_an_older_project_revision_is_not_cached_and_retries_current_
     );
     assert!(controller.image_preview_error(asset).is_none());
 }
+
+#[test]
+fn hidden_image_cancels_at_read_gate_without_poisoning_retry() {
+    let (_dir, mut controller) = controller_fixture("ImageReadCancellation");
+    let asset = import(&mut controller, &["cancel.png"])[0];
+    let before = controller.image_authority_for_test();
+    let (_inner, gate) = block_first_read(&mut controller, asset);
+    let token = controller.images.read.token().unwrap();
+    controller.set_visible_images(&[]);
+    assert!(token.is_cancelled());
+    assert!(controller.images.read_in_flight());
+    gate.release.store(true, Ordering::Release);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while controller.images.read_in_flight() {
+        controller.poll_async();
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    assert!(controller.images.failures.is_empty());
+    assert!(controller.images.retries.is_empty());
+    assert_eq!(gate.reads.load(Ordering::Acquire), 1);
+    controller.set_visible_images(&[asset]);
+    wait_image(&mut controller, asset);
+    assert_eq!(controller.image_authority_for_test(), before);
+}
+
+#[test]
+fn active_unpinned_image_keeps_its_read_when_browser_interest_changes() {
+    let (_dir, mut controller) = controller_fixture("ActiveImageReadInterest");
+    let asset = import(&mut controller, &["active.png"])[0];
+    let gate = Arc::new(ReadGate::default());
+    controller.session = Some(Arc::new(GatedReadPort {
+        inner: controller.session.clone().unwrap(),
+        gate: gate.clone(),
+    }));
+    let opened = controller.handle(
+        "project",
+        ProjectExplorerAction::OpenPreview {
+            key: asset.to_string(),
+        },
+    );
+    assert!(opened.error_code.is_none());
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !gate.entered.load(Ordering::Acquire) {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    assert!(!controller.image_document_is_pinned(asset));
+    assert!(controller.images.pending.as_ref().unwrap().full);
+    let token = controller.images.read.token().unwrap();
+    controller.set_visible_images(&[asset]);
+    controller.set_visible_images(&[]);
+    assert!(
+        !token.is_cancelled(),
+        "active preview is still a consumer outside Browser visible range"
+    );
+    gate.release.store(true, Ordering::Release);
+    wait_image(&mut controller, asset);
+    assert!(!token.is_cancelled());
+    assert_eq!(gate.reads.load(Ordering::Acquire), 1);
+}

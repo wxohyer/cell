@@ -1,3 +1,5 @@
+mod read_tasks;
+use read_tasks::ReadTaskControl;
 mod blueprint_author;
 use blueprint_author::{BlueprintControllerState, BlueprintTaskEvent};
 mod ui_author;
@@ -112,6 +114,7 @@ struct SceneControllerState {
     refresh_retry_at: Option<Instant>,
     refresh_retries: u8,
     pending: Option<SceneRequestKey>,
+    pending_read: Option<(SceneRequestKey, ReadTaskControl)>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1318,6 +1321,9 @@ impl ProjectController {
     }
 
     fn invalidate_scene_snapshot(&mut self) {
+        if let Some((_, read)) = &self.scene.pending_read {
+            read.cancel();
+        }
         self.invalidate_ui_snapshot();
         self.scene.generation.fetch_add(1, Ordering::AcqRel);
         self.scene.refresh_retry_at = None;
@@ -1517,6 +1523,9 @@ impl ProjectController {
         let previous = self.scene.snapshot.clone();
         self.scene.refresh_requested = false;
         self.scene.pending = Some(key);
+        let mut read = ReadTaskControl::default();
+        let context = read.begin(cell_storage::OperationPriority::High);
+        self.scene.pending_read = Some((key, read));
         let result = self.dispatch_task(
             move || async move {
                 let result = SceneResourceSnapshot::load(
@@ -1532,7 +1541,7 @@ impl ProjectController {
                         },
                         ..SceneSnapshotLimits::default()
                     },
-                    OperationContext::default(),
+                    context,
                     previous.as_deref(),
                 )
                 .await
@@ -1542,6 +1551,7 @@ impl ProjectController {
             "正在读取场景快照…".into(),
         );
         if result.error_code.is_some() {
+            self.scene.pending_read = None;
             self.scene.pending = None;
             self.scene.error = Some(result.status.clone());
         }
@@ -2737,11 +2747,30 @@ impl ProjectController {
                 })
             }
             ProjectTaskEvent::SceneSnapshotLoaded { key, result } => {
+                let cancelled = if self
+                    .scene
+                    .pending_read
+                    .as_ref()
+                    .is_some_and(|(pending, _)| *pending == key)
+                {
+                    self.scene.pending_read.take().unwrap().1.finish()
+                } else {
+                    false
+                };
                 if self.scene.pending == Some(key) {
                     self.scene.pending = None;
                 }
                 if !self.scene_request_is_current(key) {
                     return outcome(self.scene_status());
+                }
+                if cancelled
+                    || result
+                        .as_ref()
+                        .err()
+                        .is_some_and(|e| e.code() == ProjectSessionErrorCode::Cancelled)
+                {
+                    self.scene.refresh_requested = true;
+                    return outcome("场景只读任务已取消，等待重新调度");
                 }
                 match result {
                     Ok(snapshot) => {
@@ -2920,6 +2949,7 @@ impl ProjectController {
                 Err(error) => {
                     self.ui_task_failed();
                     self.blueprint_task_failed();
+                    self.scene.pending_read = None;
                     if self.scene.pending.take().is_some() {
                         self.refresh();
                         self.invalidate_scene_snapshot();
@@ -4975,6 +5005,36 @@ mod tests {
         assert!(scene_document(&controller, second).entities.is_empty());
         assert_eq!(controller.scene_snapshot().unwrap().scene_asset, second);
         assert!(controller.scene_selected_entity().is_none());
+    }
+
+    #[test]
+    fn scene_read_cancellation_keeps_receipt_and_authority() {
+        let (_dir, mut controller, first, _) = scene_fixture("SceneReadCancellation");
+        open_scene_for_test(&mut controller, first);
+        let before = controller.image_authority_for_test();
+        let started = controller.scene_refresh();
+        let token = controller
+            .scene
+            .pending_read
+            .as_ref()
+            .unwrap()
+            .1
+            .token()
+            .unwrap();
+        controller.invalidate_scene_snapshot();
+        assert!(token.is_cancelled());
+        assert!(
+            controller.tasks.is_pending(),
+            "cancel must not release an unconsumed root receipt"
+        );
+        let outcomes = drain_scene_tasks(&mut controller, started);
+        assert!(
+            outcomes.iter().all(|o| o.error_code.is_none()),
+            "{outcomes:?}"
+        );
+        assert_eq!(controller.scene_snapshot().unwrap().scene_asset, first);
+        assert!(controller.scene.pending_read.is_none());
+        assert_eq!(controller.image_authority_for_test(), before);
     }
 
     #[test]

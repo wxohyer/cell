@@ -51,6 +51,7 @@ struct ThumbnailReadEvent {
 pub(super) struct AssetThumbnailState {
     tasks: ProjectTaskHost<ThumbnailReadEvent>,
     pending: Option<ThumbnailRequestKey>,
+    read: ReadTaskControl,
     ready: Option<(ThumbnailRequestKey, Arc<AssetResourceSnapshot>)>,
     gpu_pending: Option<ThumbnailRequestKey>,
     scope: Option<ThumbnailScope>,
@@ -70,6 +71,7 @@ impl Default for AssetThumbnailState {
         Self {
             tasks: ProjectTaskHost::new(),
             pending: None,
+            read: ReadTaskControl::default(),
             ready: None,
             gpu_pending: None,
             scope: None,
@@ -101,6 +103,7 @@ impl AssetThumbnailState {
     }
 
     fn invalidate_scope(&mut self) {
+        self.read.cancel();
         self.scope = None;
         self.resources.clear();
         self.ready = None;
@@ -218,6 +221,9 @@ impl AssetThumbnailState {
     }
 
     fn read_failed(&mut self, key: &ThumbnailRequestKey, error: &ProjectSessionPortError) {
+        if error.code() == ProjectSessionErrorCode::Cancelled {
+            return;
+        }
         if matches!(
             error.code(),
             ProjectSessionErrorCode::Busy | ProjectSessionErrorCode::RevisionConflict
@@ -265,6 +271,13 @@ impl AssetThumbnailState {
 impl ProjectController {
     /// The Browser supplies visible interest, not a request to scan all project resources.
     pub fn set_visible_asset_thumbnails(&mut self, assets: &[AssetId]) -> bool {
+        if self.asset_thumbnails.pending.as_ref().is_some_and(|p| {
+            !assets.contains(&p.asset)
+                || Some(p.project) != self.current_project_id()
+                || Some(p.project_revision) != self.document_revision
+        }) {
+            self.asset_thumbnails.read.cancel();
+        }
         // The visible IDs are supplied again on the next frame. Do not mark this interest
         // accepted before its metadata can be queried after the active model read completes.
         if self.model_previews.read_in_flight() {
@@ -420,6 +433,10 @@ impl ProjectController {
             return false;
         };
         self.asset_thumbnails.pending = Some(key.clone());
+        let context = self
+            .asset_thumbnails
+            .read
+            .begin(cell_storage::OperationPriority::Low);
         let worker_key = key.clone();
         let dispatch = self.asset_thumbnails.tasks.dispatch(move || async move {
             let result = AssetResourceSnapshot::load(
@@ -432,7 +449,7 @@ impl ProjectController {
                 kind,
                 worker_key.project_revision,
                 thumbnail_limits(),
-                OperationContext::default().with_budget(DESCRIPTOR_BYTES + SOURCE_BYTES),
+                context.with_budget(DESCRIPTOR_BYTES + SOURCE_BYTES),
                 None,
             )
             .await
@@ -446,6 +463,7 @@ impl ProjectController {
             Ok(ProjectTaskDispatch::Pending) => true,
             Ok(ProjectTaskDispatch::Busy) => {
                 self.asset_thumbnails.pending = None;
+                self.asset_thumbnails.read.finish();
                 self.asset_thumbnails.read_failed(
                     &key,
                     &ProjectSessionPortError::new(
@@ -458,6 +476,7 @@ impl ProjectController {
             }
             Err(error) => {
                 self.asset_thumbnails.pending = None;
+                self.asset_thumbnails.read.finish();
                 self.asset_thumbnails
                     .fail(&key, format!("缩略图读取任务未启动：{error}"));
                 false
@@ -526,6 +545,9 @@ impl ProjectController {
     pub(super) fn poll_asset_thumbnails(&mut self) -> Option<ProjectControllerOutcome> {
         let event = self.asset_thumbnails.tasks.poll()?;
         let pending = self.asset_thumbnails.pending.take();
+        if self.asset_thumbnails.read.finish() {
+            return Some(outcome("已丢弃取消的缩略图读取回执"));
+        }
         self.refresh_asset_thumbnail_read_context();
         match event {
             Ok(event)
@@ -756,7 +778,9 @@ mod tests {
                 touched: 1,
             },
         );
+        let context = current.read.begin(cell_storage::OperationPriority::Low);
         current.reset();
+        assert!(context.cancellation.is_cancelled());
         assert_eq!(current.generation, old.generation + 1);
         assert_eq!(current.pending, Some(old.clone()));
         assert_eq!(current.gpu_pending, Some(old.clone()));
@@ -877,5 +901,17 @@ mod tests {
         current.reset();
         assert!(current.raw_interest.is_empty());
         assert!(current.update_interest(&ids, context));
+    }
+    #[test]
+    fn cancelled_thumbnail_remains_retryable_without_failure_or_busy_attempt() {
+        let key = key(10);
+        let mut current = state(std::slice::from_ref(&key));
+        current.read_failed(
+            &key,
+            &ProjectSessionPortError::new(ProjectSessionErrorCode::Cancelled, "read", "cancelled"),
+        );
+        assert!(current.failures.is_empty());
+        assert!(current.retries.is_empty());
+        assert_eq!(current.next_candidate().unwrap().0, key);
     }
 }

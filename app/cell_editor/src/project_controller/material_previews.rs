@@ -1,5 +1,6 @@
 //! One active, disposable material preview. Reads never create author documents or history.
 
+use super::model_previews::PreviewReadError;
 use super::*;
 use cell_3d::projection::{ProjectionLimits, ResourceVersion};
 use cell_project::ProjectRevision;
@@ -26,12 +27,13 @@ struct PreviewKey {
 
 struct PreviewEvent {
     key: PreviewKey,
-    result: Result<Arc<MaterialPreviewData>, String>,
+    result: Result<Arc<MaterialPreviewData>, PreviewReadError>,
 }
 
 pub(super) struct MaterialPreviewState {
     tasks: ProjectTaskHost<PreviewEvent>,
     pending: Option<PreviewKey>,
+    read: ReadTaskControl,
     wanted: Option<(AssetId, Option<AssetId>)>,
     key: Option<PreviewKey>,
     data: Option<Arc<MaterialPreviewData>>,
@@ -44,6 +46,7 @@ impl Default for MaterialPreviewState {
         Self {
             tasks: ProjectTaskHost::new(),
             pending: None,
+            read: ReadTaskControl::default(),
             wanted: None,
             key: None,
             data: None,
@@ -55,6 +58,7 @@ impl Default for MaterialPreviewState {
 
 impl MaterialPreviewState {
     pub(super) fn reset(&mut self) {
+        self.read.cancel();
         // Consume old in-flight receipts before starting another reader, including across
         // project switches. At most one bundle plus one bounded read can be alive here.
         self.generation = self
@@ -105,6 +109,7 @@ impl ProjectController {
         if unchanged {
             return false;
         }
+        self.material_previews.read.cancel();
         if self.material_previews.wanted != wanted {
             self.material_previews.reset();
             self.material_previews.wanted = wanted;
@@ -233,6 +238,12 @@ impl ProjectController {
     }
 
     pub(super) fn refresh_material_preview(&mut self) {
+        if self.material_previews.pending.is_some_and(|p| {
+            Some(p.project) != self.current_project_id()
+                || Some(p.project_revision) != self.document_revision
+        }) {
+            self.material_previews.read.cancel();
+        }
         let Some((material, model)) = self.material_previews.wanted else {
             return;
         };
@@ -272,14 +283,19 @@ impl ProjectController {
             return false;
         };
         self.material_previews.pending = Some(key);
+        let context = self
+            .material_previews
+            .read
+            .begin(cell_storage::OperationPriority::Normal);
         let dispatch = self.material_previews.tasks.dispatch(move || async move {
-            let result = load_preview(session, key).await;
+            let result = load_preview_with_context(session, key, context).await;
             PreviewEvent { key, result }
         });
         match dispatch {
             Ok(ProjectTaskDispatch::Pending) => true,
             result => {
                 self.material_previews.pending = None;
+                self.material_previews.read.finish();
                 self.material_previews.error = Some(match result {
                     Err(error) => format!("材质预览任务未启动：{error}"),
                     _ => "材质预览读取忙碌，请重试".into(),
@@ -292,6 +308,11 @@ impl ProjectController {
     pub(super) fn poll_material_preview(&mut self) -> Option<ProjectControllerOutcome> {
         if let Some(event) = self.material_previews.tasks.poll() {
             let pending = self.material_previews.pending.take();
+            if self.material_previews.read.finish() {
+                self.refresh_material_preview();
+                self.start_material_preview();
+                return Some(outcome("已丢弃取消的材质读取回执"));
+            }
             // Reauthorize the complete key before publishing an asynchronous read result.
             self.refresh_material_preview();
             match event {
@@ -300,8 +321,10 @@ impl ProjectController {
                 {
                     match event.result {
                         Ok(data) => self.material_previews.data = Some(data),
+                        Err(PreviewReadError::Cancelled) => {}
                         Err(error) => {
-                            self.material_previews.error = Some(error.chars().take(512).collect())
+                            self.material_previews.error =
+                                Some(error.to_string().chars().take(512).collect())
                         }
                     }
                 }
@@ -318,10 +341,12 @@ impl ProjectController {
     }
 }
 
-async fn load_preview(
+async fn load_preview_with_context(
     session: ProjectSessionHandle,
     key: PreviewKey,
-) -> Result<Arc<MaterialPreviewData>, String> {
+    context: OperationContext,
+) -> Result<Arc<MaterialPreviewData>, PreviewReadError> {
+    super::read_tasks::checkpoint(&context)?;
     let limits = SceneSnapshotLimits {
         max_author_bytes: 0,
         max_descriptor_bytes: DESCRIPTOR_BYTES,
@@ -341,22 +366,17 @@ async fn load_preview(
             kind,
             key.project_revision,
             limits,
-            OperationContext::default().with_budget(DESCRIPTOR_BYTES + SOURCE_BYTES),
+            context.clone().with_budget(DESCRIPTOR_BYTES + SOURCE_BYTES),
             None,
         )
     };
-    let material = read(key.material, AssetKind::Material)
-        .await
-        .map_err(|e| e.provider_message().to_owned())?;
+    let material = read(key.material, AssetKind::Material).await?;
     let model = if let Some(version) = key.model {
-        Some(Arc::new(
-            read(version, AssetKind::Model)
-                .await
-                .map_err(|e| e.provider_message().to_owned())?,
-        ))
+        Some(Arc::new(read(version, AssetKind::Model).await?))
     } else {
         None
     };
+    super::read_tasks::checkpoint(&context)?;
     Ok(Arc::new(MaterialPreviewData {
         material: Arc::new(material),
         model,
@@ -568,7 +588,10 @@ mod tests {
         let (material, _) = import_resources(&mut controller);
         controller.request_material_preview(material, None);
         let old_key = controller.material_previews.pending.unwrap();
+        let cancellation = controller.material_previews.read.token().unwrap();
         controller.close_document(material);
+        assert!(cancellation.is_cancelled());
+        assert!(controller.material_previews.read_in_flight());
         assert!(!controller.material_previews.accepts(old_key));
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         while controller.material_previews.is_pending() {
@@ -632,5 +655,28 @@ mod tests {
         wait_preview(&mut reader, material);
         assert_eq!(reader.image_authority_for_test(), before);
         assert!(!reader.has_project_write_access());
+    }
+    #[test]
+    fn material_graph_read_stops_at_cancellation_checkpoint() {
+        use super::super::read_tasks::test_support::CancelAfterBlob;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (_dir, mut controller) = controller_fixture("MaterialReadCancellation");
+        let (material, model) = import_resources(&mut controller);
+        let key = controller
+            .material_preview_key(material, Some(model))
+            .unwrap();
+        let before = controller.image_authority_for_test();
+        let reads = Arc::new(AtomicUsize::new(0));
+        let session: ProjectSessionHandle = Arc::new(CancelAfterBlob {
+            inner: controller.session.clone().unwrap(),
+            reads: reads.clone(),
+        });
+        let context = OperationContext::default();
+        let token = context.cancellation.clone();
+        let result = pollster::block_on(load_preview_with_context(session, key, context));
+        assert!(matches!(result, Err(PreviewReadError::Cancelled)));
+        assert!(token.is_cancelled());
+        assert_eq!(reads.load(Ordering::SeqCst), 1);
+        assert_eq!(controller.image_authority_for_test(), before);
     }
 }

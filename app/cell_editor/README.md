@@ -419,3 +419,9 @@ Web 启动排障、本地运行与发布命令见[Web 启动与 Sites 发布](..
 参考图驱动的内燃机资源样板另提供 `cell_3d_acceptance effects-reference <output> <animated-glb>`，
 使用连续流带、管外汇聚/扩散、分层云气与强化点火；原 `effects` 生成模式保留。
 制作边界、运行证据与尚未通过的视觉项见[参考图样板记录](../../docs/development/engine-effects-reference-redesign.md)。
+
+
+只读预览任务在项目/请求失效后传递协作取消到Scene、模型/动画、材质、图片和缩略图读取。
+取消后仍保留任务槽直到消费回执，不把Cancelled缓存为资源损坏；已发出的Project Command不由此机制取消。
+同步解码在预算内执行并于前后检查取消，尚不支持任意指令抢占。调度与渲染整合进度见
+[施工记录](../../docs/development/render-pipeline-integration-progress.md)。

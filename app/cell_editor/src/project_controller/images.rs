@@ -53,6 +53,7 @@ struct ImageTaskEvent {
 pub(super) struct ImageControllerState {
     tasks: ProjectTaskHost<ImageTaskEvent>,
     pending: Option<ImageRequestKey>,
+    read: ReadTaskControl,
     scope: Option<ImageScope>,
     generation: u64,
     resources: BTreeMap<AssetId, ImageResource>,
@@ -71,6 +72,7 @@ impl Default for ImageControllerState {
         Self {
             tasks: ProjectTaskHost::new(),
             pending: None,
+            read: ReadTaskControl::default(),
             scope: None,
             generation: 0,
             resources: BTreeMap::new(),
@@ -101,6 +103,7 @@ impl ImageControllerState {
     }
 
     pub(super) fn reset(&mut self) {
+        self.read.cancel();
         // Keep the one in-flight read until its completion is consumed. Repeated project switches
         // must not spawn an unbounded number of old decoders or retain their result caches.
         self.generation = self
@@ -179,6 +182,14 @@ impl ProjectController {
     }
     pub(super) fn forget_image_document(&mut self, asset: AssetId) {
         self.images.pinned.remove(&asset);
+        if self
+            .images
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.asset == asset && (p.full || !self.images.visible.contains(&asset)))
+        {
+            self.images.read.cancel();
+        }
     }
 
     pub fn image_import_target(
@@ -238,6 +249,13 @@ impl ProjectController {
             return false;
         }
         self.images.visible = visible;
+        if self.images.pending.as_ref().is_some_and(|p| {
+            !self.images.visible.contains(&p.asset)
+                && !self.images.pinned.contains(&p.asset)
+                && self.active_document != Some((p.asset, EditorKind::Asset))
+        }) {
+            self.images.read.cancel();
+        }
         self.images.tick = self.images.tick.wrapping_add(1);
         for asset in &self.images.visible {
             if let Some(cached) = self.images.cache.get_mut(asset) {
@@ -273,6 +291,12 @@ impl ProjectController {
     }
 
     pub(super) fn refresh_image_cache(&mut self) {
+        if self.images.pending.as_ref().is_some_and(|p| {
+            Some(p.scope.project) != self.current_project_id()
+                || Some(p.scope.revision) != self.document_revision
+        }) {
+            self.images.read.cancel();
+        }
         if self.has_pending_operation() || self.model_previews.is_pending() {
             // Metadata queries share the blob-read session guard. Defer the whole refresh,
             // preserving accepted scope/cache, instead of discovering Busy and clearing them.
@@ -436,9 +460,14 @@ impl ProjectController {
             return;
         };
         self.images.pending = Some(key.clone());
+        let context = self.images.read.begin(if key.full {
+            cell_storage::OperationPriority::Normal
+        } else {
+            cell_storage::OperationPriority::Low
+        });
         let worker_key = key.clone();
         match self.images.tasks.dispatch(move || async move {
-            let result = read_preview(session, &worker_key, &resource).await;
+            let result = read_preview_with_context(session, &worker_key, &resource, context).await;
             ImageTaskEvent {
                 key: worker_key,
                 result,
@@ -447,10 +476,12 @@ impl ProjectController {
             Ok(ProjectTaskDispatch::Pending) => self.images.retry_pending = false,
             Ok(ProjectTaskDispatch::Busy) => {
                 self.images.pending = None;
+                self.images.read.finish();
                 self.images.retry_pending = true;
             }
             Err(error) => {
                 self.images.pending = None;
+                self.images.read.finish();
                 self.images.failures.insert(
                     key.asset,
                     (key.revision, format!("图片读取任务未启动：{error}")),
@@ -463,6 +494,12 @@ impl ProjectController {
     pub(super) fn poll_images(&mut self) -> Option<ProjectControllerOutcome> {
         if let Some(event) = self.images.tasks.poll() {
             let pending = self.images.pending.clone();
+            if self.images.read.finish() {
+                self.images.pending = None;
+                self.images.retry_pending = true;
+                self.refresh_image_cache();
+                return Some(outcome("已丢弃取消的图片读取回执"));
+            }
             match event {
                 Ok(event) => {
                     // Refresh metadata before accepting the reply. This also restarts the current
@@ -492,6 +529,7 @@ impl ProjectController {
                                 self.images.failures.remove(&event.key.asset);
                                 self.images.retries.remove(&event.key.asset);
                             }
+                            Err(error) if error.code() == ProjectSessionErrorCode::Cancelled => {}
                             Err(error)
                                 if matches!(
                                     error.code(),
@@ -579,7 +617,9 @@ async fn read_block(
     key: &ImageRequestKey,
     reference: &db::BlobReference,
     budget: u64,
+    context: &OperationContext,
 ) -> Result<Vec<u8>, ProjectSessionPortError> {
+    super::read_tasks::checkpoint(context)?;
     if reference.len > budget {
         return Err(image_error(format!(
             "图片数据超过读取上限（{} MiB）",
@@ -596,7 +636,7 @@ async fn read_block(
                 max_bytes: budget,
                 expected_project_revision: Some(key.scope.revision),
             },
-            OperationContext::default().with_budget(budget),
+            context.clone().with_budget(budget),
         )
         .await?;
     if result.project != key.scope.project
@@ -610,14 +650,17 @@ async fn read_block(
     {
         return Err(image_error("图片读取返回的资源身份、版本或摘要不匹配"));
     }
+    super::read_tasks::checkpoint(context)?;
     Ok(result.bytes)
 }
 
-async fn read_preview(
+async fn read_preview_with_context(
     session: ProjectSessionHandle,
     key: &ImageRequestKey,
     resource: &ImageResource,
+    context: OperationContext,
 ) -> Result<ImagePreview, ProjectSessionPortError> {
+    super::read_tasks::checkpoint(&context)?;
     debug_assert_eq!(resource.asset, key.asset);
     let content = resource
         .blobs
@@ -629,9 +672,11 @@ async fn read_preview(
     } else {
         MAX_SOURCE_BYTES
     };
-    let bytes = read_block(&session, key, content, limit).await?;
+    let bytes = read_block(&session, key, content, limit, &context).await?;
     if !resource.cell_texture {
-        return decode_image_preview(&bytes, &resource.name).map_err(image_error);
+        let preview = decode_image_preview(&bytes, &resource.name).map_err(image_error);
+        super::read_tasks::checkpoint(&context)?;
+        return preview;
     }
     let document = cell_3d::asset::AssetDocument::decode(&bytes)
         .map_err(|e| image_error(format!("Cell 贴图描述无效：{e}")))?;
@@ -667,7 +712,7 @@ async fn read_preview(
             .iter()
             .find(|blob| blob.role == block.role)
             .ok_or_else(|| image_error("Cell 贴图缺少像素块"))?;
-        let bytes = read_block(&session, key, reference, remaining).await?;
+        let bytes = read_block(&session, key, reference, remaining, &context).await?;
         remaining = remaining
             .checked_sub(bytes.len() as u64)
             .ok_or_else(|| image_error("Cell 贴图超过读取预算"))?;
@@ -695,5 +740,6 @@ async fn read_preview(
             .note
             .push_str(&format!("Base mip · 共 {} 级 mip", texture.mips.len()));
     }
+    super::read_tasks::checkpoint(&context)?;
     Ok(preview)
 }

@@ -90,3 +90,15 @@ retained统计不含解码转换scratch、分配器开销与查询临时数组�
 GPU1项、时钟CPU3项、SceneEffects CPU8项通过；cell_editor wasm32检查通过。
 此处不是内燃机GUI的10秒Orbit验收，也不声称相机重绘GPU上传为0；最终运行覆盖层阶段再做整体验收。
 证据：[R04 Metal](evidence/render-pipeline/r04-metal.txt)。
+
+
+## R05a · 过期只读任务协作取消（已验证）
+
+Scene读取使用独立pending_read，不触碰SceneEdit/Project Command；模型、动画、材质、图片和缩略图使用每job新token。
+取消不释放TaskHost/pending槽；完成回执消费后才能启动下一job，Cancelled不进入永久失败或Busy重试计数。
+所有payload与ImportRecord/Animation链保留同一Context；同步Gaussian/图片解码只在前后检查点协作取消，不称为可抢占。
+首块后取消使用真实授权Port证明：Model主体、动画关联和Material只读取1个blob。图片门闩验证取消可重试，
+当前未固定图片即使离开Browser可见范围仍保持读取；显式关闭不再需要的full读会取消。
+Scene取消回执保留与已发布编辑跨场景消费回归同时通过。控制器90项通过、2项真实项目/GPU测试按声明忽略；
+cell_editor wasm32检查通过。证据：[R05a控制器](evidence/render-pipeline/r05a-controller.txt)。
+本提交仅接取消与priority标记；真正只读优先调度/取消回执无条件drain在R05b完成，不能把字段当作已生效调度器。

@@ -47,19 +47,33 @@ struct PreviewEvent {
     result: Result<Arc<ModelPreviewData>, PreviewReadError>,
 }
 #[derive(Debug)]
-enum PreviewReadError {
+pub(super) enum PreviewReadError {
+    Cancelled,
     Busy(String),
     Failed(String),
 }
 impl From<ProjectSessionPortError> for PreviewReadError {
     fn from(error: ProjectSessionPortError) -> Self {
         let message = error.provider_message().to_owned();
-        if error.code() == ProjectSessionErrorCode::Busy {
+        if error.code() == ProjectSessionErrorCode::Cancelled {
+            Self::Cancelled
+        } else if error.code() == ProjectSessionErrorCode::Busy {
             Self::Busy(message)
         } else {
             Self::Failed(message)
         }
     }
+}
+impl std::fmt::Display for PreviewReadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Cancelled => f.write_str("preview read cancelled"),
+            Self::Busy(message) | Self::Failed(message) => f.write_str(message),
+        }
+    }
+}
+fn checkpoint(context: &OperationContext) -> Result<(), PreviewReadError> {
+    context.check(0).map_err(|_| PreviewReadError::Cancelled)
 }
 impl From<String> for PreviewReadError {
     fn from(message: String) -> Self {
@@ -74,6 +88,7 @@ impl From<&str> for PreviewReadError {
 pub(super) struct ModelPreviewState {
     tasks: ProjectTaskHost<PreviewEvent>,
     pending: Option<PreviewKey>,
+    read: ReadTaskControl,
     wanted: Option<AssetId>,
     key: Option<PreviewKey>,
     data: Option<Arc<ModelPreviewData>>,
@@ -87,6 +102,7 @@ impl Default for ModelPreviewState {
         Self {
             tasks: ProjectTaskHost::new(),
             pending: None,
+            read: ReadTaskControl::default(),
             wanted: None,
             key: None,
             data: None,
@@ -99,6 +115,7 @@ impl Default for ModelPreviewState {
 }
 impl ModelPreviewState {
     pub(super) fn reset(&mut self) {
+        self.read.cancel();
         // Keep in-flight receipts alive until consumed, including across project changes.
         self.generation = self
             .generation
@@ -126,6 +143,9 @@ impl ModelPreviewState {
     }
     fn read_failed(&mut self, error: PreviewReadError) {
         match error {
+            PreviewReadError::Cancelled => {
+                self.retry_at = None;
+            }
             PreviewReadError::Busy(_) if self.busy_retries < MAX_BUSY_RETRIES => {
                 self.busy_retries += 1;
                 self.retry_at = Some(Instant::now() + Duration::from_millis(100));
@@ -157,6 +177,7 @@ impl ProjectController {
         if unchanged {
             return false;
         }
+        self.model_previews.read.cancel();
         if self.model_previews.wanted != Some(asset) {
             self.model_previews.reset();
             self.model_previews.wanted = Some(asset);
@@ -288,6 +309,12 @@ impl ProjectController {
     }
 
     pub(super) fn refresh_model_preview(&mut self) -> bool {
+        if self.model_previews.pending.is_some_and(|p| {
+            Some(p.project) != self.current_project_id()
+                || Some(p.project_revision) != self.document_revision
+        }) {
+            self.model_previews.read.cancel();
+        }
         let Some(asset) = self.model_previews.wanted else {
             return false;
         };
@@ -332,22 +359,28 @@ impl ProjectController {
             return false;
         };
         self.model_previews.pending = Some(key);
+        let context = self
+            .model_previews
+            .read
+            .begin(cell_storage::OperationPriority::Normal);
         self.model_previews.retry_at = None;
         match self.model_previews.tasks.dispatch(move || async move {
             PreviewEvent {
                 key,
-                result: load_preview(session, key).await,
+                result: load_preview_with_context(session, key, context).await,
             }
         }) {
             Ok(ProjectTaskDispatch::Pending) => true,
             Ok(ProjectTaskDispatch::Busy) => {
                 self.model_previews.pending = None;
+                self.model_previews.read.finish();
                 self.model_previews
                     .read_failed(PreviewReadError::Busy("模型预览读取忙碌，请重试".into()));
                 false
             }
             result => {
                 self.model_previews.pending = None;
+                self.model_previews.read.finish();
                 self.model_previews.error = Some(match result {
                     Err(error) => format!("模型预览任务未启动：{error}"),
                     _ => "模型预览读取忙碌，请重试".into(),
@@ -359,6 +392,10 @@ impl ProjectController {
     pub(super) fn poll_model_preview(&mut self) -> Option<ProjectControllerOutcome> {
         if let Some(event) = self.model_previews.tasks.poll() {
             let pending = self.model_previews.pending.take();
+            if self.model_previews.read.finish() {
+                self.start_model_preview();
+                return Some(outcome("已丢弃取消的模型读取回执"));
+            }
             let verified = self.refresh_model_preview();
             match event {
                 Ok(event)
@@ -396,7 +433,9 @@ async fn read_header(
     catalog: &db::ResourceCatalog,
     version: ResourceVersion,
     budget: &mut u64,
+    context: &OperationContext,
 ) -> Result<Vec<u8>, PreviewReadError> {
+    checkpoint(context)?;
     let record = catalog
         .revisions
         .get(&version.revision)
@@ -420,7 +459,7 @@ async fn read_header(
                 max_bytes: *budget,
                 expected_project_revision: Some(key.project_revision),
             },
-            OperationContext::default().with_budget(*budget),
+            context.clone().with_budget(*budget),
         )
         .await
         .map_err(PreviewReadError::from)?;
@@ -435,14 +474,24 @@ async fn read_header(
     {
         return Err("模型预览返回的身份、版本或摘要不匹配".into());
     }
+    checkpoint(context)?;
     *budget -= reference.len;
     Ok(result.bytes)
 }
 
+#[cfg(test)]
 async fn load_preview(
     session: ProjectSessionHandle,
     key: PreviewKey,
 ) -> Result<Arc<ModelPreviewData>, PreviewReadError> {
+    load_preview_with_context(session, key, OperationContext::default()).await
+}
+async fn load_preview_with_context(
+    session: ProjectSessionHandle,
+    key: PreviewKey,
+    context: OperationContext,
+) -> Result<Arc<ModelPreviewData>, PreviewReadError> {
+    checkpoint(&context)?;
     let catalog = session.current_catalog().map_err(PreviewReadError::from)?;
     if catalog.project_id != key.project {
         return Err("模型项目身份不匹配".into());
@@ -469,12 +518,14 @@ async fn load_preview(
                     ..Default::default()
                 },
             },
-            OperationContext::default().with_budget(DESCRIPTOR_BYTES + MESH_SOURCE_BYTES),
+            context
+                .clone()
+                .with_budget(DESCRIPTOR_BYTES + MESH_SOURCE_BYTES),
             None,
         )
         .await
         .map_err(PreviewReadError::from)?;
-        let animations = load_animations(&session, key, &catalog).await?;
+        let animations = load_animations(&session, key, &catalog, &context).await?;
         ModelPreviewData::Mesh {
             snapshot: Arc::new(snapshot),
             animations,
@@ -497,7 +548,9 @@ async fn load_preview(
                     ..Default::default()
                 },
             },
-            OperationContext::default().with_budget(DESCRIPTOR_BYTES + 96 * 1024 * 1024),
+            context
+                .clone()
+                .with_budget(DESCRIPTOR_BYTES + 96 * 1024 * 1024),
             None,
         )
         .await
@@ -508,12 +561,13 @@ async fn load_preview(
             .ok_or("高斯来源扩展名不支持")?;
         let format = GaussianFormat::from_extension(extension).ok_or("高斯来源格式不支持")?;
         let mut budget = SOURCE_BYTES;
-        let bytes = read_header(&session, key, &catalog, key.model, &mut budget).await?;
+        let bytes = read_header(&session, key, &catalog, key.model, &mut budget, &context).await?;
         ModelPreviewData::Gaussian(Arc::new(
             decode_gaussian(&bytes, format, GaussianDecodeLimits::default())
                 .map_err(|e| e.to_string())?,
         ))
     };
+    checkpoint(&context)?;
     let latest = session
         .current_explorer_snapshot()
         .map_err(PreviewReadError::from)?;
@@ -527,11 +581,14 @@ async fn load_animations(
     session: &ProjectSessionHandle,
     key: PreviewKey,
     catalog: &db::ResourceCatalog,
+    context: &OperationContext,
 ) -> Result<Vec<ModelPreviewAnimation>, PreviewReadError> {
+    checkpoint(context)?;
     // Only an exact generated baseline associates clips with a model. Paths and names are
     // never identities, and edited/new model versions must not inherit an old rig's clips.
     let mut records = BTreeSet::new();
     for edge in &catalog.dependencies {
+        checkpoint(context)?;
         if edge.target == key.model.asset
             && edge.pinned_revision == Some(key.model.revision)
             && catalog
@@ -548,6 +605,7 @@ async fn load_animations(
     let mut budget = DESCRIPTOR_BYTES;
     let mut versions = BTreeSet::new();
     for id in records {
+        checkpoint(context)?;
         let revision = catalog
             .assets
             .get(&id)
@@ -562,6 +620,7 @@ async fn load_animations(
                 revision,
             },
             &mut budget,
+            context,
         )
         .await?;
         let record = ImportRecord::decode(&bytes).map_err(|e| e.to_string())?;
@@ -591,7 +650,7 @@ async fn load_animations(
     }
     let mut result = Vec::new();
     for version in versions {
-        let bytes = read_header(session, key, catalog, version, &mut budget).await?;
+        let bytes = read_header(session, key, catalog, version, &mut budget, context).await?;
         let document = AssetDocument::decode(&bytes).map_err(|e| e.to_string())?;
         document.validate().map_err(|e| e.to_string())?;
         let AssetData::Animation(clip) = document.data else {
@@ -655,6 +714,12 @@ mod tests {
             .model_previews
             .pending
             .expect("reader dispatched");
+        let cancellation = controller.model_previews.read.token().unwrap();
+        controller.request_model_preview(asset);
+        assert!(
+            !cancellation.is_cancelled(),
+            "unchanged demand must not cancel its own read"
+        );
         assert!(!controller.refresh_model_preview());
         assert_eq!(controller.model_previews.key, Some(key));
         assert!(controller.model_preview_error(asset).is_none());
@@ -1176,7 +1241,13 @@ mod tests {
         let second = import_splat(&mut controller, "Second.splat", true);
         controller.request_model_preview(first);
         let key = controller.model_previews.pending.unwrap();
+        let cancellation = controller.model_previews.read.token().unwrap();
         controller.close_document(first);
+        assert!(cancellation.is_cancelled());
+        assert!(
+            controller.model_previews.read_in_flight(),
+            "cancel must not release the unread receipt slot"
+        );
         assert!(!controller.model_previews.accepts(key));
         controller.request_model_preview(second);
         wait_preview(&mut controller, second);
@@ -1246,6 +1317,53 @@ mod tests {
             std::thread::yield_now();
         }
         assert!(controller.model_preview_data(asset).is_none());
+        assert_eq!(controller.image_authority_for_test(), before);
+    }
+    #[test]
+    fn model_and_animation_read_share_cancellation_after_first_blob() {
+        use super::super::read_tasks::test_support::CancelAfterBlob;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (_dir, mut controller) = controller_fixture("ModelReadCancellation");
+        let imported = controller.scene_import_glb(
+            crate::model_preview_fixtures::animated_fixture(),
+            "Animated.glb".into(),
+        );
+        assert!(
+            drain_scene_tasks(&mut controller, imported)
+                .iter()
+                .all(|r| r.error_code.is_none())
+        );
+        let asset = controller.material_preview_models()[0].0;
+        let key = controller.model_preview_key(asset).unwrap();
+        let session = controller.session.clone().unwrap();
+        let catalog = session.current_catalog().unwrap();
+        let before = controller.image_authority_for_test();
+        for animations_only in [false, true] {
+            let reads = Arc::new(AtomicUsize::new(0));
+            let wrapped: ProjectSessionHandle = Arc::new(CancelAfterBlob {
+                inner: session.clone(),
+                reads: reads.clone(),
+            });
+            let context = OperationContext::default();
+            let token = context.cancellation.clone();
+            let result = pollster::block_on(async {
+                if animations_only {
+                    load_animations(&wrapped, key, &catalog, &context)
+                        .await
+                        .map(|_| ())
+                } else {
+                    load_preview_with_context(wrapped, key, context)
+                        .await
+                        .map(|_| ())
+                }
+            });
+            assert!(
+                matches!(result, Err(PreviewReadError::Cancelled)),
+                "{result:?}"
+            );
+            assert!(token.is_cancelled());
+            assert_eq!(reads.load(Ordering::SeqCst), 1);
+        }
         assert_eq!(controller.image_authority_for_test(), before);
     }
 }

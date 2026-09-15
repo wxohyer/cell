@@ -220,9 +220,11 @@ async fn capture_with_input(
         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("CellEditor grid, full UI, readback"),
         });
+    let mut pins = ctx.device_resources().new_frame().unwrap();
     app.encode_gpu_frame(&mut eui_winit::UiGpuFrame {
         context: ctx,
         encoder: &mut encoder,
+        pins: &mut pins,
         images: gpu.external_images_mut(),
         logical_size: SIZE,
         physical_size: (WIDTH, HEIGHT),
@@ -258,7 +260,9 @@ async fn capture_with_input(
         },
         extent,
     );
-    ctx.queue().submit(Some(encoder.finish()));
+    ctx.device_resources()
+        .submit_tracked(encoder.finish(), pins)
+        .unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
     readback
         .slice(..)

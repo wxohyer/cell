@@ -1,4 +1,6 @@
+use super::shared_resources::*;
 use super::*;
+use crate::core::{resource_budget::*, shared_gpu_pool::*};
 use bytemuck::{Pod, Zeroable};
 use cell_3d::{
     asset::*,
@@ -40,6 +42,8 @@ pub struct StaticSceneStats {
     pub geometry_cpu_cache_hits: usize,
     pub texture_cpu_cache_hits: usize,
     pub texture_cache_hits: usize,
+    pub shared_geometry_hits: usize,
+    pub shared_texture_hits: usize,
     /// Allocations made by this update; excludes the renderer's identity palette.
     pub skin_palette_allocations: usize,
     pub skin_palette_bytes: u64,
@@ -163,6 +167,7 @@ pub(super) struct Material {
     pub double_sided: bool,
     texture: Option<ResourceVersion>,
     maps: [Option<ResourceVersion>; 4],
+    allocation: ResourceLease,
 }
 
 /// Internal draw data shared by Scene and standalone Model projections. Only
@@ -210,6 +215,11 @@ impl From<&ProjectedModelPrimitive> for RenderDraw {
 /// One immutable host snapshot on one device. All camera views share this resource set.
 /// Input/limit errors preserve the prior scene; GPU allocation/device errors use wgpu's scopes.
 pub struct StaticSceneRenderer {
+    pub(super) resources: Arc<crate::DeviceResources>,
+    consumer: ConsumerLease,
+    geometry_pool: Arc<GeometryPool>,
+    texture_pool: Arc<TexturePool>,
+    resource_leases: Vec<ResourceLease>,
     pub(super) prepared_demand: cell_3d::display::ResourceDemand,
     pub(super) device: Arc<wgpu::Device>,
     pub(super) queue: wgpu::Queue,
@@ -230,15 +240,41 @@ pub struct StaticSceneRenderer {
     pub(super) identity_skin: Arc<SkinPalette>,
     skin_palettes: PaletteCache,
     white: Texture,
-    pub(super) geometries: BTreeMap<PrimitiveKey, Arc<Geometry>>,
+    pub(super) geometries: BTreeMap<PrimitiveKey, Arc<SharedGpuResource<Geometry>>>,
     pub(super) materials: BTreeMap<Option<ResourceVersion>, Arc<Material>>,
-    textures: BTreeMap<ResourceVersion, Arc<Texture>>,
+    textures: BTreeMap<ResourceVersion, Arc<SharedGpuResource<Texture>>>,
     pub(super) draws: Vec<(RenderDraw, Option<ResourceVersion>, Arc<SkinPalette>)>,
     stats: StaticSceneStats,
     diagnostics: Vec<PreviewDiagnostic>,
 }
 impl StaticSceneRenderer {
     pub fn new(context: &crate::RenderContext<'_>, limits: StaticSceneLimits) -> Self {
+        Self::try_new(context, limits).expect("renderer resource consumer admission")
+    }
+    pub fn try_new(
+        context: &crate::RenderContext<'_>,
+        limits: StaticSceneLimits,
+    ) -> Result<Self, StaticRenderError> {
+        let consumer = context
+            .device_resources()
+            .budget()
+            .register_consumer(ConsumerKind::Other, Default::default())?;
+        Self::with_consumer(context, limits, consumer)
+    }
+    pub fn with_consumer(
+        context: &crate::RenderContext<'_>,
+        limits: StaticSceneLimits,
+        consumer: ConsumerLease,
+    ) -> Result<Self, StaticRenderError> {
+        let resources = context.device_resources().clone();
+        if !resources.budget().owns_consumer(&consumer) {
+            return Err(ResourceBudgetError::WrongDomain.into());
+        }
+        if !consumer.is_valid() {
+            return Err(ResourceBudgetError::DeviceLost.into());
+        }
+        let geometry_pool = resources.shared(|| GeometryPool::new(resources.budget().clone()));
+        let texture_pool = resources.shared(|| TexturePool::new(resources.budget().clone()));
         let device = context.shared_device();
         let queue = context.queue().clone();
         let view_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -418,7 +454,12 @@ impl StaticSceneRenderer {
             }),
             _uniform: identity_uniform,
         });
-        Self {
+        Ok(Self {
+            resources,
+            consumer,
+            geometry_pool,
+            texture_pool,
+            resource_leases: Vec::new(),
             prepared_demand: cell_3d::display::ResourceDemand::FULL,
             device,
             queue,
@@ -445,7 +486,25 @@ impl StaticSceneRenderer {
             draws: Vec::new(),
             stats: StaticSceneStats::default(),
             diagnostics: Vec::new(),
+        })
+    }
+    pub fn consumer(&self) -> &ConsumerLease {
+        &self.consumer
+    }
+    pub fn shared_pool_stats(&self) -> (SharedGpuPoolStats, SharedGpuPoolStats) {
+        (self.geometry_pool.stats(), self.texture_pool.stats())
+    }
+    pub fn pin_frame(&self, pins: &mut FramePins) -> Result<(), StaticRenderError> {
+        if !pins.belongs_to(self.resources.budget()) {
+            return Err(ResourceBudgetError::WrongDomain.into());
         }
+        for lease in &self.resource_leases {
+            pins.retain_resource(lease)?;
+        }
+        for material in self.materials.values() {
+            pins.retain_resource(&material.allocation)?;
+        }
+        Ok(())
     }
     pub fn stats(&self) -> StaticSceneStats {
         self.stats
@@ -608,7 +667,11 @@ impl StaticSceneRenderer {
             }
         }
         // Complete input validation and admission before any GPU resource is allocated or uploaded.
+        let mut physical_geometry = GeometryKeys::new();
+        let mut candidate_geometry = BTreeMap::new();
+        let mut counted_geometry = BTreeSet::new();
         let mut new_geometry = BTreeMap::new();
+        let mut cpu_geometry: BTreeMap<PhysicalKey, Arc<VerifiedPrimitive>> = BTreeMap::new();
         let mut checked_models = BTreeMap::new();
         let mut decode_bytes = 0;
         for key in &geometry_keys {
@@ -617,8 +680,27 @@ impl StaticSceneRenderer {
             let model = source
                 .model(key.model)
                 .ok_or(StaticRenderError::Missing("model"))?;
-            let bytes = if let Some(old) = self.geometries.get(key) {
-                stats.geometry_cache_hits += 1;
+            if !checked_models.contains_key(&key.model) {
+                checked_models.insert(key.model, model.validated()?);
+            }
+            let physical = geometry_key(model, &key.primitive)?;
+            physical_geometry.insert(key.clone(), physical);
+            let cached = self
+                .geometries
+                .get(key)
+                .filter(|old| old.key() == physical)
+                .cloned()
+                .or_else(|| self.geometry_pool.peek(physical));
+            let bytes = if let Some(old) = cached {
+                candidate_geometry.insert(key.clone(), old.clone());
+
+                if self
+                    .geometries
+                    .get(key)
+                    .is_some_and(|old| old.key() == physical)
+                {
+                    stats.geometry_cache_hits += 1;
+                }
                 old.bytes
             } else {
                 let primitive = model
@@ -633,7 +715,10 @@ impl StaticSceneRenderer {
                 if !checked_models.contains_key(&key.model) {
                     checked_models.insert(key.model, model.validated()?);
                 }
-                let (decoded, cpu_hit) = if let Some(prepared) = source.decoded_primitive(&key) {
+                let (decoded, cpu_hit) = if let Some(prepared) = cpu_geometry.get(&physical) {
+                    stats.geometry_cpu_cache_hits += 1;
+                    (prepared.clone(), true)
+                } else if let Some(prepared) = source.decoded_primitive(&key) {
                     if prepared.fingerprint() != model.primitive_fingerprint(&key.primitive)? {
                         return Err(StaticRenderError::Missing(
                             "shared decoded primitive identity",
@@ -663,12 +748,15 @@ impl StaticSceneRenderer {
                         .iter()
                         .map(|v| v.len() as u64 * 8)
                         .sum::<u64>();
-                add_bytes(
-                    &mut decode_bytes,
-                    decoded_bytes,
-                    self.limits.max_decode_bytes,
-                    "CPU decoded resources",
-                )?;
+                if cpu_geometry.insert(physical, decoded.clone()).is_none() {
+                    add_bytes(
+                        &mut decode_bytes,
+                        decoded_bytes,
+                        self.limits.max_decode_bytes,
+                        "CPU decoded resources",
+                    )?;
+                }
+
                 if !cpu_hit {
                     stats.geometry_decode_bytes += decoded_bytes;
                 }
@@ -690,12 +778,14 @@ impl StaticSceneRenderer {
             if bytes > self.device.limits().max_buffer_size {
                 return Err(StaticRenderError::Budget("device geometry buffer"));
             }
-            add_bytes(
-                &mut stats.geometry_bytes,
-                bytes,
-                self.limits.max_geometry_bytes,
-                "geometry bytes",
-            )?;
+            if counted_geometry.insert(physical) {
+                add_bytes(
+                    &mut stats.geometry_bytes,
+                    bytes,
+                    self.limits.max_geometry_bytes,
+                    "geometry bytes",
+                )?;
+            }
         }
         let mut new_materials = BTreeMap::new();
         let mut texture_keys = BTreeSet::new();
@@ -725,16 +815,40 @@ impl StaticSceneRenderer {
         if texture_keys.len() > self.limits.max_textures {
             return Err(StaticRenderError::Budget("textures"));
         }
+        let mut physical_textures = BTreeMap::new();
+        let mut candidate_textures = BTreeMap::new();
+        let mut counted_textures = BTreeSet::new();
         let mut new_textures = BTreeMap::new();
+        let mut cpu_textures: BTreeMap<PhysicalKey, Arc<VerifiedTextureMips>> = BTreeMap::new();
         for key in &texture_keys {
             let texture = source
                 .texture(*key)
                 .ok_or(StaticRenderError::Missing("texture"))?;
-            let bytes = if let Some(old) = self.textures.get(key) {
-                stats.texture_cache_hits += 1;
+            texture.validate()?;
+            let physical = texture_key(texture)?;
+            physical_textures.insert(*key, physical);
+            let cached = self
+                .textures
+                .get(key)
+                .filter(|old| old.key() == physical)
+                .cloned()
+                .or_else(|| self.texture_pool.peek(physical));
+            let bytes = if let Some(old) = cached {
+                candidate_textures.insert(*key, old.clone());
+
+                if self
+                    .textures
+                    .get(key)
+                    .is_some_and(|old| old.key() == physical)
+                {
+                    stats.texture_cache_hits += 1;
+                }
                 old.bytes
             } else {
-                let (mips, cpu_hit) = if let Some(prepared) = source.decoded_mips(*key) {
+                let (mips, cpu_hit) = if let Some(prepared) = cpu_textures.get(&physical) {
+                    stats.texture_cpu_cache_hits += 1;
+                    (prepared.clone(), true)
+                } else if let Some(prepared) = source.decoded_mips(*key) {
                     if prepared.fingerprint() != texture.mip_fingerprint()? {
                         return Err(StaticRenderError::Missing("shared decoded mip identity"));
                     }
@@ -755,28 +869,33 @@ impl StaticSceneRenderer {
                     return Err(StaticRenderError::Budget("device texture dimensions"));
                 }
                 let bytes = mips.iter().map(|m| m.rgba8.len() as u64).sum();
-                add_bytes(
-                    &mut decode_bytes,
-                    bytes,
-                    self.limits.max_decode_bytes,
-                    "CPU decoded resources",
-                )?;
+                if cpu_textures.insert(physical, mips.clone()).is_none() {
+                    add_bytes(
+                        &mut decode_bytes,
+                        bytes,
+                        self.limits.max_decode_bytes,
+                        "CPU decoded resources",
+                    )?;
+                }
+
                 if !cpu_hit {
                     stats.texture_decode_bytes += bytes;
                 }
                 new_textures.insert(*key, mips);
                 bytes
             };
-            add_bytes(
-                &mut stats.texture_bytes,
-                bytes,
-                self.limits.max_texture_bytes,
-                "texture bytes",
-            )?;
+            if counted_textures.insert(physical) {
+                add_bytes(
+                    &mut stats.texture_bytes,
+                    bytes,
+                    self.limits.max_texture_bytes,
+                    "texture bytes",
+                )?;
+            }
         }
         for (draw, key) in &draws {
             let requested_uv_sets = &new_materials[key].uv_sets;
-            let uv_sets = if let Some(old) = self.geometries.get(&draw.geometry) {
+            let uv_sets = if let Some(old) = candidate_geometry.get(&draw.geometry) {
                 old.uv_sets
             } else {
                 new_geometry[&draw.geometry].0.texcoords.len()
@@ -785,53 +904,173 @@ impl StaticSceneRenderer {
                 return Err(StaticRenderError::Missing("material UV set in primitive"));
             }
         }
+        let resources = self.resources.clone();
+        let transaction = resources.allocation_transaction();
+        // Queued texture writes are flushed in one tracked upload submission below. All formal
+        // submissions share this gate, so no other submit can consume this checked slot.
+        let mut upload_pins = transaction.new_upload_frame()?;
+        if texture_keys.len() > resources.budget().limits().max_frame_pins {
+            return Err(ResourceBudgetError::LimitExceeded("texture upload pins").into());
+        }
+        let mut requests = BTreeMap::new();
+        for key in &geometry_keys {
+            let bytes = candidate_geometry
+                .get(key)
+                .map_or_else(|| new_geometry[key].2, |v| v.bytes);
+            requests.insert(
+                physical_geometry[key],
+                ResourceInfo {
+                    class: ResourceClass::Geometry,
+                    bytes,
+                },
+            );
+        }
+        for key in &texture_keys {
+            let bytes = candidate_textures.get(key).map_or_else(
+                || new_textures[key].iter().map(|m| m.rgba8.len() as u64).sum(),
+                |v| v.bytes,
+            );
+            requests.insert(
+                physical_textures[key],
+                ResourceInfo {
+                    class: ResourceClass::Texture,
+                    bytes,
+                },
+            );
+        }
+        let mut material_allocations = BTreeMap::new();
+        for key in &material_keys {
+            let cpu = &new_materials[key];
+            let allocation = self
+                .materials
+                .get(key)
+                .filter(|old| {
+                    old.texture == cpu.texture && old.maps == cpu.maps && old.demand == cpu.demand
+                })
+                .map_or_else(material_key, |old| old.allocation.key());
+            material_allocations.insert(*key, allocation);
+            requests.insert(
+                allocation,
+                ResourceInfo {
+                    class: ResourceClass::Material,
+                    bytes: std::mem::size_of::<MaterialUniform>() as u64,
+                },
+            );
+        }
+        let mut reservations = reserve_candidate(
+            resources.budget(),
+            &self.consumer,
+            &self.geometry_pool,
+            &self.texture_pool,
+            &requests,
+        )?;
+        let mut resource_leases = Vec::new();
         let mut geometries = BTreeMap::new();
         for key in geometry_keys {
-            let geometry = if let Some(old) = self.geometries.get(&key) {
-                Arc::clone(old)
+            let physical = physical_geometry[&key];
+            let reservation = take_reservation(
+                &mut reservations,
+                resources.budget(),
+                &self.consumer,
+                physical,
+                requests[&physical],
+            )?;
+            let acquired = self.geometry_pool.acquire_reserved(
+                reservation,
+                || -> Result<Geometry, StaticRenderError> {
+                    let (decoded, center, bytes) = new_geometry
+                        .remove(&key)
+                        .ok_or(StaticRenderError::Missing("prepared shared geometry"))?;
+                    Ok(upload_geometry(&self.device, &decoded, center, bytes))
+                },
+            )?;
+            if acquired.created {
+                stats.geometry_upload_bytes += acquired.resource.bytes;
             } else {
-                let (decoded, center, bytes) = new_geometry.remove(&key).unwrap();
-                stats.geometry_upload_bytes += bytes;
-                Arc::new(upload_geometry(&self.device, &decoded, center, bytes))
-            };
-            geometries.insert(key, geometry);
+                stats.shared_geometry_hits += 1;
+            }
+            resource_leases.push(acquired.lease);
+            geometries.insert(key, acquired.resource);
         }
         let mut textures = BTreeMap::new();
+        let mut uploaded = false;
         for key in texture_keys {
-            let texture = if let Some(old) = self.textures.get(&key) {
-                Arc::clone(old)
+            let physical = physical_textures[&key];
+            let reservation = take_reservation(
+                &mut reservations,
+                resources.budget(),
+                &self.consumer,
+                physical,
+                requests[&physical],
+            )?;
+            let acquired = self.texture_pool.acquire_reserved(
+                reservation,
+                || -> Result<Texture, StaticRenderError> {
+                    let mips = new_textures
+                        .remove(&key)
+                        .ok_or(StaticRenderError::Missing("prepared shared texture"))?;
+                    Ok(upload_texture(
+                        &self.device,
+                        &self.queue,
+                        mips.iter().map(AsRef::as_ref),
+                    ))
+                },
+            )?;
+            if acquired.created {
+                stats.texture_upload_bytes += acquired.resource.bytes;
+                upload_pins.retain_resource(&acquired.lease)?;
+                uploaded = true;
             } else {
-                let texture = upload_texture(
-                    &self.device,
-                    &self.queue,
-                    new_textures.remove(&key).unwrap().iter().map(AsRef::as_ref),
-                );
-                stats.texture_upload_bytes += texture.bytes;
-                Arc::new(texture)
-            };
-            textures.insert(key, texture);
+                stats.shared_texture_hits += 1;
+            }
+            resource_leases.push(acquired.lease);
+            textures.insert(key, acquired.resource);
         }
         let mut materials = BTreeMap::new();
         for key in material_keys {
             let cpu = new_materials.remove(&key).unwrap();
+            let physical = material_allocations[&key];
+            let reservation = take_reservation(
+                &mut reservations,
+                resources.budget(),
+                &self.consumer,
+                physical,
+                requests[&physical],
+            )?;
             let material = if let Some(old) = self.materials.get(&key).filter(|old| {
                 old.texture == cpu.texture && old.maps == cpu.maps && old.demand == cpu.demand
             }) {
-                Arc::clone(old)
+                drop(reservation.commit()?);
+                old.clone()
             } else {
                 let texture = cpu
                     .texture
-                    .map(|key| textures[&key].as_ref())
+                    .map(|key| &**textures[&key])
                     .unwrap_or(&self.white);
                 let maps = std::array::from_fn(|index| {
                     cpu.maps[index]
-                        .map(|key| textures[&key].as_ref())
+                        .map(|key| &**textures[&key])
                         .unwrap_or(&self.white)
                 });
                 stats.material_upload_bytes += std::mem::size_of::<MaterialUniform>() as u64;
-                Arc::new(cpu.upload(&self.device, &self.material_layout, texture, maps))
+                Arc::new(cpu.upload(
+                    &self.device,
+                    &self.material_layout,
+                    texture,
+                    maps,
+                    reservation,
+                )?)
             };
             materials.insert(key, material);
+        }
+        if uploaded {
+            let commands = self
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("render.static.resource.upload"),
+                })
+                .finish();
+            transaction.submit_tracked(commands, upload_pins)?;
         }
         // Retain only the current accepted pose set, never every animation frame seen so far.
         let mut palette_cache = PaletteCache::new();
@@ -871,6 +1110,7 @@ impl StaticSceneRenderer {
         stats.geometries = geometries.len();
         stats.materials = materials.len();
         stats.textures = textures.len();
+        self.resource_leases = resource_leases;
         self.geometries = geometries;
         self.materials = materials;
         self.textures = textures;
@@ -1051,7 +1291,8 @@ impl CpuMaterial {
         layout: &wgpu::BindGroupLayout,
         texture: &Texture,
         maps: [&Texture; 4],
-    ) -> Material {
+        mut reservation: Reservation,
+    ) -> Result<Material, StaticRenderError> {
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("render.three_d.material"),
             contents: bytemuck::bytes_of(&self.uniform),
@@ -1157,7 +1398,8 @@ impl CpuMaterial {
                 },
             ],
         });
-        Material {
+        Ok(Material {
+            allocation: reservation.try_commit()?,
             demand: self.demand,
             _uniform: uniform,
             bind_group,
@@ -1165,9 +1407,10 @@ impl CpuMaterial {
             double_sided: self.double_sided,
             texture: self.texture,
             maps: self.maps,
-        }
+        })
     }
 }
+
 fn wrap(mode: WrapMode) -> wgpu::AddressMode {
     match mode {
         WrapMode::Repeat => wgpu::AddressMode::Repeat,
@@ -1331,4 +1574,11 @@ fn upload_texture<'a>(
         bytes: mips.iter().map(|m| m.rgba8.len() as u64).sum(),
         mips: mips.len() as u32,
     }
+}
+
+pub(super) fn vertex_bytes() -> usize {
+    std::mem::size_of::<Vertex>()
+}
+pub(super) fn skin_vertex_bytes() -> usize {
+    std::mem::size_of::<SkinVertex>()
 }

@@ -51,9 +51,11 @@ async fn capture(
         mapped_at_creation: false,
     });
     let mut encoder = ctx.device().create_command_encoder(&Default::default());
+    let mut pins = ctx.device_resources().new_frame().unwrap();
     app.encode_gpu_frame(&mut eui_winit::UiGpuFrame {
         context: ctx,
         encoder: &mut encoder,
+        pins: &mut pins,
         images: renderer.external_images_mut(),
         logical_size: SIZE,
         physical_size: (WIDTH, HEIGHT),
@@ -82,7 +84,10 @@ async fn capture(
         },
         extent,
     );
-    let submission = ctx.queue().submit(Some(encoder.finish()));
+    let submission = ctx
+        .device_resources()
+        .submit_tracked(encoder.finish(), pins)
+        .unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
     readback
         .slice(..)

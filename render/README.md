@@ -7,6 +7,7 @@
 
 - `core`：`RenderContext`、设备能力探测和 GPU 初始化；[设备资源域与预算](docs/device-resources.md)说明显式共享、准入和在途生命周期。
 - `ui`：正式 `UiMeshRenderer`、二维网格、可缩放 SVG 与外部 GPU 图像合成。
+- [静态GPU资源共享](docs/shared-static-resources.md)：内容表示键、Scene工作集、设备共池和上传/绘制保活。
 - [视图显示策略](docs/view-policies.md)：执行状态之外的请求、能力解析、实际需求与降级原因。
 - `three_d`：规范资源、实例共享、Scene/Model多视图与固定灯光材质预览；含PBR因子和五贴图，
   可显式启用内置 HDR 工作室 IBL，尚无投影阴影。

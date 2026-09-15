@@ -184,7 +184,15 @@ impl GpuState {
         let allocation = context
             .device()
             .push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-        let renderer = StaticSceneRenderer::new(
+        let consumer = context
+            .device_resources()
+            .budget()
+            .register_consumer(
+                render::core::resource_budget::ConsumerKind::Thumbnail,
+                Default::default(),
+            )
+            .map_err(|e| e.to_string())?;
+        let renderer = StaticSceneRenderer::with_consumer(
             &context,
             StaticSceneLimits {
                 max_draws: MAX_DRAWS,
@@ -196,7 +204,9 @@ impl GpuState {
                 max_decode_bytes: 64 * 1024 * 1024,
                 max_skin_palette_bytes: 4 * 1024 * 1024,
             },
-        );
+            consumer,
+        )
+        .map_err(|e| e.to_string())?;
         let mut view = StaticSceneView::new(
             &renderer,
             StaticViewLimits {
@@ -324,6 +334,14 @@ impl GpuState {
                     .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                         label: Some("cell.asset-thumbnail.encode"),
                     });
+            let mut pins = self
+                .context
+                .device_resources()
+                .new_frame()
+                .map_err(|e| e.to_string())?;
+            self.renderer
+                .pin_frame(&mut pins)
+                .map_err(|e| e.to_string())?;
             self.renderer
                 .encode(
                     &mut self.view,
@@ -354,7 +372,10 @@ impl GpuState {
                     depth_or_array_layers: 1,
                 },
             );
-            self.context.queue().submit([encoder.finish()]);
+            self.context
+                .device_resources()
+                .submit_tracked(encoder.finish(), pins)
+                .map_err(|e| e.to_string())?;
             Ok(())
         })();
         let allocation_error = allocation.pop().await;

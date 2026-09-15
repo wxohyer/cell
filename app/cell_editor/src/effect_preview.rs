@@ -165,7 +165,21 @@ impl EffectPreview {
             .as_ref()
             .is_none_or(|g| !Arc::ptr_eq(&g.device, &device))
         {
-            let mut scene = StaticSceneRenderer::new(frame.context, StaticSceneLimits::default());
+            let consumer = frame
+                .context
+                .device_resources()
+                .budget()
+                .register_consumer(
+                    render::core::resource_budget::ConsumerKind::Asset,
+                    Default::default(),
+                )
+                .map_err(|e| e.to_string())?;
+            let mut scene = StaticSceneRenderer::with_consumer(
+                frame.context,
+                StaticSceneLimits::default(),
+                consumer,
+            )
+            .map_err(|e| e.to_string())?;
             scene
                 .update(&Default::default(), &EmptySource)
                 .map_err(|e| e.to_string())?;
@@ -229,6 +243,7 @@ impl EffectPreview {
         } else {
             [0.018, 0.021, 0.028, 1.]
         };
+        gpu.scene.pin_frame(frame.pins).map_err(|e| e.to_string())?;
         gpu.scene
             .encode_with_linear_overlay(
                 &mut gpu.view,

@@ -6,3 +6,5 @@ pub mod resource_pool;
 
 pub mod device_resources;
 pub mod resource_budget;
+
+pub mod shared_gpu_pool;

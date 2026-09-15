@@ -56,11 +56,13 @@ async fn capture() -> anyhow::Result<()> {
         scene.settings.occluder = occluder;
         let start = std::time::Instant::now();
         let mut encoder = ctx.device().create_command_encoder(&Default::default());
+        let mut pins = ctx.device_resources().new_frame()?;
         scene
             .encode(
                 &mut eui_winit::UiGpuFrame {
                     context: &ctx,
                     encoder: &mut encoder,
+                    pins: &mut pins,
                     images: ui.external_images_mut(),
                     logical_size: size,
                     physical_size: (width, height),
@@ -99,7 +101,8 @@ async fn capture() -> anyhow::Result<()> {
                 depth_or_array_layers: 1,
             },
         );
-        ctx.queue().submit([encoder.finish()]);
+        ctx.device_resources()
+            .submit_tracked(encoder.finish(), pins)?;
         let (tx, rx) = std::sync::mpsc::channel();
         buffer.slice(..).map_async(wgpu::MapMode::Read, move |r| {
             let _ = tx.send(r);

@@ -1,12 +1,34 @@
 //! Explicit owner of one wgpu Device/Queue and its resource accounting domain.
-use super::resource_budget::{DeviceBudget, DeviceBudgetLimits, FramePins, ResourceBudgetError};
+use super::resource_budget::{
+    ConsumerBudgetLimits, ConsumerKind, ConsumerLease, DeviceBudget, DeviceBudgetLimits, FramePins,
+    ResourceBudgetError, WeakConsumerLease,
+};
 use std::sync::{
-    Arc,
+    Arc, Mutex, MutexGuard, OnceLock,
     atomic::{AtomicU64, Ordering},
 };
+use std::{
+    any::{Any, TypeId},
+    collections::BTreeMap,
+};
 
-#[derive(Debug)]
+#[cfg(not(target_arch = "wasm32"))]
+type PoolEntry = dyn Any + Send + Sync;
+#[cfg(target_arch = "wasm32")]
+type PoolEntry = dyn Any;
+#[cfg(not(target_arch = "wasm32"))]
+pub trait DeviceResourceValue: Any + Send + Sync {}
+#[cfg(not(target_arch = "wasm32"))]
+impl<T: Any + Send + Sync> DeviceResourceValue for T {}
+#[cfg(target_arch = "wasm32")]
+pub trait DeviceResourceValue: Any {}
+#[cfg(target_arch = "wasm32")]
+impl<T: Any> DeviceResourceValue for T {}
+
 pub struct DeviceResources {
+    pools: Mutex<BTreeMap<TypeId, Box<PoolEntry>>>,
+    allocation_gate: Mutex<()>,
+    consumers: Mutex<BTreeMap<String, WeakConsumerLease>>,
     instance: Arc<wgpu::Instance>,
     device: Arc<wgpu::Device>,
     queue: Arc<wgpu::Queue>,
@@ -32,11 +54,68 @@ impl DeviceResources {
             lost_budget.invalidate();
         });
         Arc::new(Self {
+            pools: Mutex::new(BTreeMap::new()),
+            allocation_gate: Mutex::new(()),
+            consumers: Mutex::new(BTreeMap::new()),
             instance,
             device: Arc::new(device),
             queue: Arc::new(queue),
             budget,
         })
+    }
+    /// One typed service per device. Initializers run outside the registry lock and must not
+    /// capture this domain in their returned value (that would create an ownership cycle).
+    pub fn shared<T: DeviceResourceValue>(&self, create: impl FnOnce() -> T) -> Arc<T> {
+        let cell = {
+            let mut pools = self.pools.lock().unwrap_or_else(|e| e.into_inner());
+            pools
+                .entry(TypeId::of::<T>())
+                .or_insert_with(|| Box::new(Arc::new(OnceLock::<Arc<T>>::new())))
+                .downcast_ref::<Arc<OnceLock<Arc<T>>>>()
+                .expect("typed device pool identity")
+                .clone()
+        };
+        cell.get_or_init(|| Arc::new(create())).clone()
+    }
+    /// Serialize cross-pool admission/eviction transactions after CPU validation. Never hold this
+    /// during storage/asset decoding, polling the queue, or recursively starting a transaction.
+    pub fn allocation_transaction(&self) -> AllocationTransaction<'_> {
+        AllocationTransaction {
+            owner: self,
+            _guard: self
+                .allocation_gate
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+        }
+    }
+    /// Reopen/split views of a Scene reuse its live consumer, including work still pinned by
+    /// submitted frames. The weak registry cannot keep closed scopes alive indefinitely.
+    pub fn scoped_consumer(
+        &self,
+        scope: &str,
+        kind: ConsumerKind,
+        limits: ConsumerBudgetLimits,
+    ) -> Result<ConsumerLease, ResourceBudgetError> {
+        if !self.budget.is_valid() {
+            return Err(ResourceBudgetError::DeviceLost);
+        }
+        if scope.is_empty() || scope.len() > 256 {
+            return Err(ResourceBudgetError::LimitExceeded("consumer scope key"));
+        }
+        let mut consumers = self.consumers.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(consumer) = consumers.get(scope).and_then(WeakConsumerLease::upgrade) {
+            if consumer.stats().kind != kind
+                || consumer.limits().max_working_set_bytes != limits.max_working_set_bytes
+                || consumer.limits().max_resources != limits.max_resources
+            {
+                return Err(ResourceBudgetError::KeyConflict);
+            }
+            return Ok(consumer);
+        }
+        consumers.retain(|_, value| value.upgrade().is_some());
+        let consumer = self.budget.register_consumer(kind, limits)?;
+        consumers.insert(scope.to_owned(), consumer.downgrade());
+        Ok(consumer)
     }
     pub fn instance(&self) -> &wgpu::Instance {
         &self.instance
@@ -63,20 +142,55 @@ impl DeviceResources {
         command: wgpu::CommandBuffer,
         pins: FramePins,
     ) -> Result<wgpu::SubmissionIndex, ResourceBudgetError> {
-        if !pins.belongs_to(&self.budget) {
-            return Err(ResourceBudgetError::WrongDomain);
-        }
-        if !self.budget.is_valid() {
-            return Err(ResourceBudgetError::DeviceLost);
-        }
-        let receipt = pins.submit()?;
-        let index = self.queue.submit([command]);
-        self.queue.on_submitted_work_done(move || {
-            receipt.complete();
-        });
-        Ok(index)
+        self.allocation_transaction().submit_tracked(command, pins)
     }
     pub fn has_pending_frames(&self) -> bool {
         self.budget.stats().submitted_frames != 0
+    }
+}
+
+impl std::fmt::Debug for DeviceResources {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DeviceResources")
+            .field("generation", &self.budget.generation())
+            .field("budget", &self.budget.stats())
+            .finish()
+    }
+}
+
+/// A device-wide allocation/submission admission transaction. GPU completion may retire prior
+/// frames concurrently, but other formal submissions cannot steal an already checked frame slot.
+pub struct AllocationTransaction<'a> {
+    owner: &'a DeviceResources,
+    _guard: MutexGuard<'a, ()>,
+}
+impl AllocationTransaction<'_> {
+    pub fn new_upload_frame(&self) -> Result<FramePins, ResourceBudgetError> {
+        if self.owner.budget.stats().submitted_frames
+            >= self.owner.budget.limits().max_inflight_frames
+        {
+            return Err(ResourceBudgetError::LimitExceeded(
+                "submitted frame count exceeded",
+            ));
+        }
+        self.owner.new_frame()
+    }
+    pub fn submit_tracked(
+        &self,
+        command: wgpu::CommandBuffer,
+        pins: FramePins,
+    ) -> Result<wgpu::SubmissionIndex, ResourceBudgetError> {
+        if !pins.belongs_to(&self.owner.budget) {
+            return Err(ResourceBudgetError::WrongDomain);
+        }
+        if !self.owner.budget.is_valid() {
+            return Err(ResourceBudgetError::DeviceLost);
+        }
+        let receipt = pins.submit()?;
+        let index = self.owner.queue.submit([command]);
+        self.owner.queue.on_submitted_work_done(move || {
+            receipt.complete();
+        });
+        Ok(index)
     }
 }

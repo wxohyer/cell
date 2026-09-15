@@ -138,6 +138,7 @@ pub enum ResourceBudgetError {
     LimitExceeded(&'static str),
     Overflow,
     Busy,
+    AlreadyCommitted,
 }
 impl fmt::Display for ResourceBudgetError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -150,6 +151,7 @@ impl fmt::Display for ResourceBudgetError {
             Self::LimitExceeded(name) => name,
             Self::Overflow => "resource budget arithmetic overflow",
             Self::Busy => "shared physical preparation is not ready or is retiring",
+            Self::AlreadyCommitted => "resource reservation was already committed",
         })
     }
 }
@@ -211,6 +213,17 @@ struct ConsumerBinding {
 #[derive(Clone)]
 pub struct ConsumerLease {
     owner: Arc<ConsumerOwner>,
+}
+/// A scope registry can recover the same consumer while views or submitted frames still own it,
+/// without keeping a retired consumer slot alive itself. Upgrade does not imply device validity.
+#[derive(Clone, Debug)]
+pub struct WeakConsumerLease {
+    owner: Weak<ConsumerOwner>,
+}
+impl WeakConsumerLease {
+    pub fn upgrade(&self) -> Option<ConsumerLease> {
+        self.owner.upgrade().map(|owner| ConsumerLease { owner })
+    }
 }
 #[derive(Clone)]
 pub struct PhysicalLease {
@@ -296,6 +309,15 @@ impl DeviceBudget {
     }
     pub fn generation(&self) -> u64 {
         self.inner.generation
+    }
+    pub fn limits(&self) -> DeviceBudgetLimits {
+        self.inner.limits
+    }
+    pub fn resource_info(&self, key: PhysicalKey) -> Option<ResourceInfo> {
+        lock(&self.inner.state)
+            .physical
+            .get(&key)
+            .map(|record| record.info)
     }
     pub fn is_valid(&self) -> bool {
         lock(&self.inner.state).valid
@@ -489,6 +511,11 @@ impl DeviceBudget {
 }
 
 impl ConsumerLease {
+    pub fn downgrade(&self) -> WeakConsumerLease {
+        WeakConsumerLease {
+            owner: Arc::downgrade(&self.owner),
+        }
+    }
     pub fn id(&self) -> ConsumerId {
         self.owner.id
     }
@@ -497,6 +524,19 @@ impl ConsumerLease {
     }
     pub fn is_valid(&self) -> bool {
         lock(&self.owner.inner.state).valid
+    }
+    pub fn limits(&self) -> ConsumerBudgetLimits {
+        lock(&self.owner.inner.state)
+            .consumers
+            .get(&self.owner.id)
+            .expect("live consumer record")
+            .limits
+    }
+    pub fn contains_resource(&self, key: PhysicalKey) -> bool {
+        lock(&self.owner.inner.state)
+            .consumers
+            .get(&self.owner.id)
+            .is_some_and(|record| record.members.contains_key(&key))
     }
     pub fn stats(&self) -> ConsumerBudgetStats {
         let state = lock(&self.owner.inner.state);
@@ -528,6 +568,11 @@ impl PhysicalLease {
     pub fn is_valid(&self) -> bool {
         lock(&self.allocation.inner.state).valid
     }
+    /// True only when no consumer, frame, reservation or other physical lease retains this
+    /// allocation. A GPU pool must also check its resource Arc before evicting the actual object.
+    pub fn is_exclusive(&self) -> bool {
+        Arc::strong_count(&self.allocation) == 1
+    }
 }
 
 impl ResourceLease {
@@ -555,6 +600,9 @@ impl ResourceLease {
 }
 
 impl Reservation {
+    pub fn belongs_to(&self, budget: &DeviceBudget) -> bool {
+        Arc::ptr_eq(&self.binding.allocation.inner, &budget.inner)
+    }
     pub fn key(&self) -> PhysicalKey {
         self.binding.allocation.key
     }
@@ -587,6 +635,14 @@ impl Reservation {
     /// A waiting non-owner cannot publish before the shared allocation is committed. An error
     /// consumes and rolls back this reservation, without affecting any other consumer.
     pub fn commit(mut self) -> Result<ResourceLease> {
+        self.try_commit()
+    }
+    /// On error, keep the reservation active so an already-created GPU candidate can be
+    /// destroyed before its physical charge is released. Successful commits are single-use.
+    pub fn try_commit(&mut self) -> Result<ResourceLease> {
+        if !self.active {
+            return Err(ResourceBudgetError::AlreadyCommitted);
+        }
         {
             let mut state = lock(&self.binding.allocation.inner.state);
             valid(&state)?;
@@ -1247,5 +1303,92 @@ mod tests {
         );
         assert_eq!(budget.stats().physical_bytes, 0);
         assert_eq!(a.stats().working_set_bytes, 0);
+    }
+
+    #[test]
+    fn weak_consumer_preserves_one_scope_budget_through_frames_then_expires() {
+        let budget = device(8);
+        let a = consumer(&budget, 4);
+        let original_id = a.id();
+        let weak = a.downgrade();
+        assert_eq!(weak.upgrade().unwrap().id(), original_id);
+        let value = resource(&budget, &a, 1, 4);
+        let mut frame = FramePins::new(&budget).unwrap();
+        frame.retain_resource(&value).unwrap();
+        drop(value);
+        drop(a);
+        assert_eq!(
+            weak.upgrade().unwrap().id(),
+            original_id,
+            "unsubmitted FramePins also retain their consumer"
+        );
+        let completion = frame.submit().unwrap();
+        let reopened = weak.upgrade().unwrap();
+        assert_eq!(reopened.id(), original_id);
+        assert_eq!(reopened.stats().working_set_bytes, 4);
+        assert_eq!(
+            budget.reserve(&reopened, key(2), info(4)).unwrap_err(),
+            ResourceBudgetError::ConsumerBudgetExceeded
+        );
+        assert_eq!(
+            budget.stats().consumers,
+            1,
+            "reopening cannot bypass the old in-flight working set"
+        );
+        drop(reopened);
+        assert!(completion.complete());
+        assert!(weak.upgrade().is_none());
+        assert_eq!(budget.stats().consumers, 0);
+        assert_eq!(budget.stats().physical_bytes, 0);
+    }
+
+    #[test]
+    fn try_commit_failure_retains_preparation_charge_and_success_is_single_use() {
+        let budget = device(8);
+        let a = consumer(&budget, 8);
+        let mut owner = budget.reserve(&a, key(1), info(4)).unwrap();
+        let mut follower = budget.reserve(&a, key(1), info(4)).unwrap();
+        let before = budget.stats();
+        assert_eq!(
+            follower.try_commit().unwrap_err(),
+            ResourceBudgetError::Busy
+        );
+        assert_eq!(
+            budget.stats(),
+            before,
+            "failed try_commit must retain its active reservation"
+        );
+        let accepted = owner.try_commit().unwrap();
+        let after = budget.stats();
+        assert_eq!(
+            owner.try_commit().unwrap_err(),
+            ResourceBudgetError::AlreadyCommitted
+        );
+        assert_eq!(
+            budget.stats(),
+            after,
+            "a duplicate commit cannot decrement reservations again"
+        );
+        let duplicate = follower.try_commit().unwrap();
+        assert_eq!(budget.stats().reservations, 0);
+        drop(owner);
+        drop(follower);
+        drop(accepted);
+        drop(duplicate);
+        assert_eq!(budget.stats().physical_bytes, 0);
+
+        let mut lost = budget.reserve(&a, key(2), info(4)).unwrap();
+        budget.invalidate();
+        assert_eq!(
+            lost.try_commit().unwrap_err(),
+            ResourceBudgetError::DeviceLost
+        );
+        assert_eq!(budget.stats().physical_bytes, 4);
+        assert_eq!(budget.stats().reserved_bytes, 4);
+        assert_eq!(budget.stats().reservations, 1);
+        assert_eq!(a.stats().working_set_bytes, 4);
+        drop(lost);
+        assert_eq!(budget.stats().physical_bytes, 0);
+        assert_eq!(budget.stats().reservations, 0);
     }
 }

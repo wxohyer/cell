@@ -194,3 +194,15 @@ cell_editor/render/gaussian_splatting原生all-targets检查通过；Web共享�
 未为此加无关依赖，改用上述正确目标门禁。记录见[原始限制](evidence/render-pipeline/r09-wasm-all-targets-limit.txt)。
 R09是账本/生命周期完成，原有GPU分配尚未逐类纳管，不宣称整应用GPU总预算已生效；从R10开始迁移实际分配。
 证据：[账本](evidence/render-pipeline/r09-budget.txt)、[Metal](evidence/render-pipeline/r09-domain-metal.txt)，合同见[设备资源域](../../render/docs/device-resources.md)。
+
+## R10a · 静态 GPU 共池与 Host 提交保活（已验证）
+
+Geometry/Texture使用设备级SharedGpuPool，Material uniform私有但计费；同Scene弱scope复用consumer，跨版本同内容表示复用。
+整批候选先reserve再创建；新纹理用upload fence，实际绘制由UiGpuFrame.pins绑定对应encoder提交。
+Host的Native poll-only与关闭前有界Wait已接入，pending不制造持续新帧。
+交叉审查修复了commit失败提前退账：try_commit失败保留reservation，GPU值先析构再回滚。
+目前27项pool/ledger、28项Metal、材质/模型预览Metal、暂停Scene Metal和Host20项测试已通过；
+Web生产库与cell_editor/eui_winit/gaussian_splatting Native all-targets调用方检查通过。
+初次回归中的旧“换Model版本必重上传”期望已改为按内容表示验证；空Scene恢复采用新scoped renderer，计数从1开始。
+纳管范围为Geometry/Texture/Material uniform，动态skin/instance、view targets、FX/Gaussian/UI与pipeline辅助分配按后续阶段迁移。
+证据：[设备池](evidence/render-pipeline/r10a-pool.txt)、[Metal](evidence/render-pipeline/r10a-metal.txt)、[Host](evidence/render-pipeline/r10a-host.txt)、[暂停](evidence/render-pipeline/r10a-paused.txt)。

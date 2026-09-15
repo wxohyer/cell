@@ -24,12 +24,14 @@ pub(super) fn benchmark_loaded_on_gpu(
     let mut previous_update = 0;
     for frame_index in 0..4 {
         let mut encoder = context.device().create_command_encoder(&Default::default());
+        let mut pins = context.device_resources().new_frame().unwrap();
         let start = std::time::Instant::now();
         preview
             .encode(
                 &mut UiGpuFrame {
                     context: &context,
                     encoder: &mut encoder,
+                    pins: &mut pins,
                     images,
                     logical_size: Vec2::new(800., 600.),
                     physical_size: (800, 600),
@@ -43,7 +45,10 @@ pub(super) fn benchmark_loaded_on_gpu(
             .unwrap();
         let encode_ms = start.elapsed().as_secs_f64() * 1000.;
         let wait = std::time::Instant::now();
-        context.queue().submit([encoder.finish()]);
+        context
+            .device_resources()
+            .submit_tracked(encoder.finish(), pins)
+            .unwrap();
         context
             .device()
             .poll(wgpu::PollType::Wait {
@@ -171,9 +176,11 @@ fn pixels(
     animation: Option<(&AnimationClip, f64)>,
 ) -> (Arc<ExternalImageTarget>, Vec<u8>) {
     let mut encoder = context.device().create_command_encoder(&Default::default());
+    let mut pins = context.device_resources().new_frame().unwrap();
     let mut frame = UiGpuFrame {
         context,
         encoder: &mut encoder,
+        pins: &mut pins,
         images,
         logical_size: Vec2::splat(EDGE as f32),
         physical_size: (EDGE, EDGE),
@@ -216,7 +223,10 @@ fn pixels(
             depth_or_array_layers: 1,
         },
     );
-    context.queue().submit([encoder.finish()]);
+    context
+        .device_resources()
+        .submit_tracked(encoder.finish(), pins)
+        .unwrap();
     let (sender, receiver) = std::sync::mpsc::channel();
     buffer
         .slice(..)
@@ -461,9 +471,11 @@ fn model_viewer_mesh_skin_gaussian_share_frame_and_clear_failed_images() {
         .unwrap();
     }
     let mut encoder = context.device().create_command_encoder(&Default::default());
+    let mut pins = context.device_resources().new_frame().unwrap();
     let mut frame = UiGpuFrame {
         context: &context,
         encoder: &mut encoder,
+        pins: &mut pins,
         images,
         logical_size: Vec2::splat(EDGE as f32),
         physical_size: (EDGE, EDGE),

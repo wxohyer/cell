@@ -623,10 +623,12 @@ fn paused_scene_camera_redraw_reuses_evaluation_and_preserves_drafts() {
                      source: Option<&Arc<SceneResourceSnapshot>>|
      -> Result<Vec<u8>, String> {
         let mut encoder = ctx.device().create_command_encoder(&Default::default());
+        let mut pins = ctx.device_resources().new_frame().unwrap();
         preview.encode(
             &mut UiGpuFrame {
                 context: &ctx,
                 encoder: &mut encoder,
+                pins: &mut pins,
                 images,
                 logical_size: Vec2::splat(256.),
                 physical_size: (256, 256),
@@ -664,7 +666,9 @@ fn paused_scene_camera_redraw_reuses_evaluation_and_preserves_drafts() {
                 depth_or_array_layers: 1,
             },
         );
-        ctx.queue().submit([encoder.finish()]);
+        ctx.device_resources()
+            .submit_tracked(encoder.finish(), pins)
+            .unwrap();
         let (send, recv) = std::sync::mpsc::channel();
         buffer.slice(..).map_async(wgpu::MapMode::Read, move |r| {
             let _ = send.send(r);
@@ -764,7 +768,8 @@ fn paused_scene_camera_redraw_reuses_evaluation_and_preserves_drafts() {
     frame(&mut preview, None).unwrap();
     assert_eq!(preview.resource_update_generation(), empty);
     frame(&mut preview, Some(&snapshot)).unwrap();
-    assert_eq!(preview.resource_update_generation(), empty + 1);
+    let restored = preview.resource_update_generation();
+    assert_eq!(restored, 1, "restored Scene owns a fresh scoped renderer");
     let evaluations = preview.scene_evaluations;
     let frozen = preview.animation_time_for_test();
     let mut fast = (*snapshot).clone();
@@ -776,9 +781,9 @@ fn paused_scene_camera_redraw_reuses_evaluation_and_preserves_drafts() {
         ))
         .unwrap();
     frame(&mut preview, Some(&Arc::new(fast))).unwrap();
-    assert_eq!(preview.resource_update_generation(), empty + 2);
+    assert_eq!(preview.resource_update_generation(), restored + 1);
     frame(&mut preview, Some(&snapshot)).unwrap();
-    assert_eq!(preview.resource_update_generation(), empty + 3);
+    assert_eq!(preview.resource_update_generation(), restored + 2);
     assert_eq!(
         preview.scene_evaluations, evaluations,
         "display demand must not resample animation or FX"

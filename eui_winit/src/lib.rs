@@ -252,6 +252,8 @@ impl FrameOutput {
 pub struct UiGpuFrame<'a> {
     pub context: &'a render::core::context::RenderContext<'a>,
     pub encoder: &'a mut wgpu::CommandEncoder,
+    /// Resources referenced by this encoder remain pinned until its tracked submission completes.
+    pub pins: &'a mut render::core::resource_budget::FramePins,
     pub images: &'a mut render::ui::external_image::ExternalImageRegistry,
     pub logical_size: Vec2,
     pub physical_size: (u32, u32),
@@ -537,7 +539,10 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
                                 scheduler.set_frame_policy(state.app.frame_policy());
                                 scheduler.set_continuous_redraw(state.animations_active);
                             }
-                            Err(error) => match surface_error_action(&error) {
+                            Err(HostRenderError::Resources(error)) => {
+                                log::error!("GPU frame submission rejected: {error}");
+                            }
+                            Err(HostRenderError::Surface(error)) => match surface_error_action(&error) {
                                 SurfaceErrorAction::Reconfigure => state.reconfigure_surface(),
                                 SurfaceErrorAction::SkipFrame => {}
                                 SurfaceErrorAction::PauseUntilVisible => {
@@ -606,7 +611,12 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
                 }
             }
             scheduler.request_redraw_if_due(&window);
-            target.set_control_flow(scheduler.control_flow());
+            let pending = state.poll_gpu_completions(scheduler.is_active());
+            target.set_control_flow(completion_control_flow(
+                scheduler.control_flow(),
+                pending,
+                Instant::now(),
+            ));
         }
         _ => {}
     })?;
@@ -710,7 +720,10 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
                                     host.scheduler
                                         .set_continuous_redraw(host.state.animations_active);
                                 }
-                                Err(error) => match surface_error_action(&error) {
+                                Err(HostRenderError::Resources(error)) => {
+                                    log::error!("GPU frame submission rejected: {error}");
+                                }
+                                Err(HostRenderError::Surface(error)) => match surface_error_action(&error) {
                                     SurfaceErrorAction::Reconfigure => {
                                         host.state.reconfigure_surface()
                                     }
@@ -854,7 +867,11 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
             let mut control_flow = ControlFlow::Wait;
             for host in windows.values_mut() {
                 host.scheduler.request_redraw_if_due(&host.state.window);
-                control_flow = merge_control_flow(control_flow, host.scheduler.control_flow());
+                let pending = host.state.poll_gpu_completions(host.scheduler.is_active());
+                control_flow = merge_control_flow(
+                    control_flow,
+                    completion_control_flow(host.scheduler.control_flow(), pending, Instant::now()),
+                );
             }
             target.set_control_flow(control_flow);
         }
@@ -918,6 +935,20 @@ fn merge_control_flow(left: ControlFlow, right: ControlFlow) -> ControlFlow {
         (ControlFlow::WaitUntil(left), ControlFlow::WaitUntil(right)) => {
             ControlFlow::WaitUntil(Instant::min(left, right))
         }
+    }
+}
+
+/// GPU retirement may need another device poll even when the UI is completely idle or hidden.
+/// This changes only the event-loop wakeup deadline, never the scheduler's redraw demand.
+#[cfg(not(target_arch = "wasm32"))]
+fn completion_control_flow(flow: ControlFlow, pending: bool, now: Instant) -> ControlFlow {
+    if pending {
+        merge_control_flow(
+            flow,
+            ControlFlow::WaitUntil(now + std::time::Duration::from_millis(16)),
+        )
+    } else {
+        flow
     }
 }
 
@@ -1260,17 +1291,27 @@ mod web {
                                 self.scheduler
                                     .set_continuous_redraw(state.animations_active);
                             }
-                            Err(error) => match surface_error_action(&error) {
-                                SurfaceErrorAction::Reconfigure => state.reconfigure_surface(),
-                                SurfaceErrorAction::SkipFrame => {}
-                                SurfaceErrorAction::PauseUntilVisible => {
-                                    retry_occluded_surface(&mut self.scheduler)
+                            Err(HostRenderError::Resources(error)) => {
+                                log::error!("GPU frame submission rejected: {error}");
+                                if !state.gpu_submission_deferred {
+                                    show_runtime_error(&format!(
+                                        "GPU frame submission rejected: {error}"
+                                    ));
                                 }
-                                SurfaceErrorAction::Report => {
-                                    log::error!("render error: {error:?}");
-                                    show_runtime_error(&format!("render error: {error:?}"));
+                            }
+                            Err(HostRenderError::Surface(error)) => {
+                                match surface_error_action(&error) {
+                                    SurfaceErrorAction::Reconfigure => state.reconfigure_surface(),
+                                    SurfaceErrorAction::SkipFrame => {}
+                                    SurfaceErrorAction::PauseUntilVisible => {
+                                        retry_occluded_surface(&mut self.scheduler)
+                                    }
+                                    SurfaceErrorAction::Report => {
+                                        log::error!("render error: {error:?}");
+                                        show_runtime_error(&format!("render error: {error:?}"));
+                                    }
                                 }
-                            },
+                            }
                         }
                     }
                 }
@@ -1279,7 +1320,10 @@ mod web {
         }
 
         fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-            if let Some(state) = self.state.borrow().as_ref() {
+            if let Some(state) = self.state.borrow_mut().as_mut() {
+                // WebGPU delivers completion callbacks through the browser event loop. Do not
+                // request frames merely to pump them; only retry a previously rejected frame.
+                state.retry_deferred_gpu_frame(self.scheduler.is_active());
                 self.scheduler.request_redraw_if_due(&state.window);
             }
             // Browser event loops do not reliably wake a suspended wasm task
@@ -1551,7 +1595,41 @@ impl OverlayTitleBarInteraction {
     }
 }
 
+#[derive(Debug)]
+enum HostRenderError {
+    Surface(CurrentSurfaceTexture),
+    Resources(render::core::resource_budget::ResourceBudgetError),
+}
+
+/// Drops before the host's render resources, including when an auxiliary host returns its app.
+/// Ordinary window closure is not device loss: a timeout must keep the conservative frame pins.
+#[cfg(not(target_arch = "wasm32"))]
+struct GpuCompletionGuard(Arc<render::DeviceResources>);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for GpuCompletionGuard {
+    fn drop(&mut self) {
+        if !self.0.has_pending_frames() {
+            return;
+        }
+        if let Err(error) = self.0.device().poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(std::time::Duration::from_secs(5)),
+        }) {
+            log::error!(
+                "GPU completion drain on host close failed: {error}; submitted pins remain retained"
+            );
+        } else if self.0.has_pending_frames() {
+            log::warn!(
+                "GPU submissions remain after host completion drain; submitted pins remain retained"
+            );
+        }
+    }
+}
+
 struct HostState<'a, U: EuiApplication> {
+    #[cfg(not(target_arch = "wasm32"))]
+    _gpu_completion: GpuCompletionGuard,
     window: Arc<Window>,
     bootstrap: RenderBootstrap<'a>,
     renderer: UiMeshRenderer,
@@ -1565,6 +1643,7 @@ struct HostState<'a, U: EuiApplication> {
     current_frame_interval_ms: f64,
     has_uploaded_mesh: bool,
     animations_active: bool,
+    gpu_submission_deferred: bool,
     #[cfg(not(target_arch = "wasm32"))]
     overlay_title_bar: OverlayTitleBarInteraction,
     clipboard: clipboard::HostClipboard,
@@ -1594,6 +1673,8 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             Ok(bootstrap) => bootstrap,
             Err(error) => return Err((error.into(), app)),
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        let gpu_completion = GpuCompletionGuard(bootstrap.context.device_resources().clone());
         let scale = window.scale_factor() as f32;
         let logical_size = Vec2::new(
             bootstrap.config.width as f32 / scale,
@@ -1652,6 +1733,8 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         let clipboard = clipboard::HostClipboard::new(&window);
         let accessibility = accessibility::HostAccessibility::new(&window);
         let mut state = Self {
+            #[cfg(not(target_arch = "wasm32"))]
+            _gpu_completion: gpu_completion,
             window,
             bootstrap,
             renderer,
@@ -1665,6 +1748,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             current_frame_interval_ms: 0.0,
             has_uploaded_mesh: false,
             animations_active: false,
+            gpu_submission_deferred: false,
             #[cfg(not(target_arch = "wasm32"))]
             overlay_title_bar: OverlayTitleBarInteraction::new(title_bar_style),
             clipboard,
@@ -1879,7 +1963,37 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         self.resize(self.physical_size);
     }
 
-    fn render(&mut self) -> Result<HostFrameStats, CurrentSurfaceTexture> {
+    /// Polls outside DeviceResources' allocation gate. In particular, a paused/occluded host
+    /// must retire upload submissions without encoding another frame to do so.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn poll_gpu_completions(&mut self, drawing_allowed: bool) -> bool {
+        let resources = self.bootstrap.context.device_resources();
+        if resources.has_pending_frames() {
+            if let Err(error) = resources.device().poll(wgpu::PollType::Poll) {
+                log::error!("GPU completion poll failed: {error}");
+            }
+        }
+        self.retry_deferred_gpu_frame(drawing_allowed);
+        self.bootstrap
+            .context
+            .device_resources()
+            .has_pending_frames()
+    }
+
+    fn retry_deferred_gpu_frame(&mut self, drawing_allowed: bool) {
+        let resources = self.bootstrap.context.device_resources();
+        if !resources.budget().is_valid() {
+            self.gpu_submission_deferred = false;
+        } else if drawing_allowed && !resources.has_pending_frames() && self.gpu_submission_deferred
+        {
+            // This is the one frame that was rejected, not a redraw for every pending fence.
+            self.gpu_submission_deferred = false;
+            self.window.request_redraw();
+        }
+    }
+
+    fn render(&mut self) -> Result<HostFrameStats, HostRenderError> {
+        self.gpu_submission_deferred = false;
         let context = &self.bootstrap.context;
         let surface = context.surface().expect("EUI host requires a surface");
         let output = match surface.get_current_texture() {
@@ -1887,7 +2001,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             | CurrentSurfaceTexture::Suboptimal(texture) => texture,
             error => {
                 log::debug!(target: "cell_host_trace", "window={:?} acquire result={:?}", self.window.id(), error);
-                return Err(error);
+                return Err(HostRenderError::Surface(error));
             }
         };
         let view = output
@@ -1899,9 +2013,14 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                     label: Some("eui.host.frame.encoder"),
                 });
+        let mut pins = context
+            .device_resources()
+            .new_frame()
+            .map_err(HostRenderError::Resources)?;
         self.app.encode_gpu_frame(&mut UiGpuFrame {
             context,
             encoder: &mut encoder,
+            pins: &mut pins,
             images: self.renderer.external_images_mut(),
             logical_size: self.logical_size,
             physical_size: (output.texture.width(), output.texture.height()),
@@ -1912,7 +2031,28 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         self.animations_active |= self.app.needs_continuous_redraw();
         self.renderer
             .encode_to_view_with_grid(&mut encoder, &view, self.clear_color, None);
-        context.queue().submit(Some(encoder.finish()));
+        if let Err(error) = context
+            .device_resources()
+            .submit_tracked(encoder.finish(), pins)
+        {
+            self.gpu_submission_deferred = matches!(
+                error,
+                render::core::resource_budget::ResourceBudgetError::LimitExceeded(_)
+                    | render::core::resource_budget::ResourceBudgetError::Busy
+            ) && context.device_resources().has_pending_frames();
+            #[cfg(target_arch = "wasm32")]
+            if self.gpu_submission_deferred {
+                // A dirty Web host may otherwise be asleep when the browser retires the queue.
+                // Wake only this failed frame, not every successful tracked submission.
+                let window = Arc::downgrade(&self.window);
+                context.queue().on_submitted_work_done(move || {
+                    if let Some(window) = window.upgrade() {
+                        window.request_redraw();
+                    }
+                });
+            }
+            return Err(HostRenderError::Resources(error));
+        }
         output.present();
         log::debug!(target: "cell_host_trace", "window={:?} present result=Ok", self.window.id());
         let stats = HostFrameStats {
@@ -2136,6 +2276,42 @@ mod tests {
         );
         assert_eq!(
             merge_control_flow(ControlFlow::Poll, ControlFlow::WaitUntil(earlier)),
+            ControlFlow::Poll
+        );
+    }
+
+    #[test]
+    fn pending_gpu_retirement_wakes_without_enabling_idle_or_hidden_redraws() {
+        let mut scheduler = FrameScheduler::default();
+        scheduler.set_frame_policy(FramePolicy::Dirty);
+        scheduler.set_continuous_redraw(false);
+        for hidden in [false, true] {
+            scheduler.set_occluded(hidden);
+            let now = Instant::now();
+            assert_eq!(scheduler.control_flow(), ControlFlow::Wait);
+            assert_eq!(
+                completion_control_flow(scheduler.control_flow(), true, now),
+                ControlFlow::WaitUntil(now + std::time::Duration::from_millis(16))
+            );
+            assert!(!scheduler.continuous_redraw());
+            assert_eq!(scheduler.frame_policy(), FramePolicy::Dirty);
+            assert_eq!(
+                completion_control_flow(scheduler.control_flow(), false, now),
+                ControlFlow::Wait
+            );
+        }
+    }
+
+    #[test]
+    fn completion_polls_preserve_earlier_frame_deadlines() {
+        let now = Instant::now();
+        let render_deadline = now + std::time::Duration::from_millis(3);
+        assert_eq!(
+            completion_control_flow(ControlFlow::WaitUntil(render_deadline), true, now),
+            ControlFlow::WaitUntil(render_deadline)
+        );
+        assert_eq!(
+            completion_control_flow(ControlFlow::Poll, true, now),
             ControlFlow::Poll
         );
     }

@@ -7,6 +7,9 @@ use cell_graphics::paint_image::ExternalImageId;
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use db::{AssetId, BlobId};
 use math::core::Affine3d;
+use render::core::resource_budget::{
+    ConsumerBudgetLimits, ConsumerKind, ResourceBudgetError, ResourceClass,
+};
 use render::{RenderContext, UiMeshRenderer, three_d::*, ui::external_image::ExternalImageTarget};
 use std::{cell::Cell, collections::BTreeMap, sync::Arc};
 
@@ -593,12 +596,16 @@ async fn pixels(
     target: &ExternalImageTarget,
     camera: StaticCamera,
 ) -> Vec<u8> {
+    let mut pins = ctx.device_resources().new_frame().unwrap();
+    renderer.pin_frame(&mut pins).unwrap();
     let mut commands = encoder(ctx);
     renderer
         .encode(view, &mut commands, target, camera, [0., 0., 0., 0.])
         .unwrap();
     let buffer = copy(ctx, &mut commands, target);
-    ctx.queue().submit(Some(commands.finish()));
+    ctx.device_resources()
+        .submit_tracked(commands.finish(), pins)
+        .unwrap();
     read(ctx, buffer).await
 }
 fn at(bytes: &[u8], x: usize, y: usize) -> &[u8] {
@@ -2119,8 +2126,8 @@ mod material_bindings_gpu {
             mixed.resources.geometry_bytes
         );
         assert_eq!(
-            reordered.resources.geometry_upload_bytes, reordered.resources.geometry_bytes,
-            "a new Model revision has a new geometry cache key; do not claim zero upload across versions"
+            reordered.resources.geometry_upload_bytes, 0,
+            "slot order changes do not change the immutable geometry representation"
         );
         assert_eq!(
             (
@@ -2129,7 +2136,10 @@ mod material_bindings_gpu {
             ),
             (0, 0)
         );
-        assert_eq!(reordered.block_reads, 1);
+        assert_eq!(
+            reordered.block_reads, 0,
+            "identical GPU geometry needs no source re-decode"
+        );
 
         fixture.set_instance(0, None);
         let inherited = observe(
@@ -2997,10 +3007,13 @@ fn resource_demand_switches_prepare_only_required_maps_and_reuse_geometry_native
 async fn flat_resource_demand_keeps_only_mask_and_blend_base_alpha_payloads() {
     let ctx = context().await;
     let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
-    for (alpha, expected) in [
+    for (index, (alpha, expected)) in [
         (AlphaMode::Mask { cutoff: 0.5 }, [0; 4]),
         (AlphaMode::Blend, [0, 137, 0, 64]),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let mut fixture = Fixture::pbr_with_five_maps(alpha, 64);
         fixture.source.demand = cell_3d::display::ResourceDemand::FLAT;
         fixture.omit_texture_payloads_except(Some(TextureUsage::BaseColor));
@@ -3011,8 +3024,12 @@ async fn flat_resource_demand_keeps_only_mask_and_blend_base_alpha_payloads() {
         let stats = renderer.stats();
         assert_eq!(stats.textures, 1);
         assert_eq!(stats.texture_bytes, 16);
-        assert_eq!(stats.texture_decode_bytes, 16);
-        assert_eq!(stats.texture_upload_bytes, 16);
+        let new_bytes = if index == 0 { 16 } else { 0 };
+        assert_eq!(stats.texture_decode_bytes, new_bytes);
+        assert_eq!(stats.texture_upload_bytes, new_bytes);
+        if index != 0 {
+            assert_eq!(stats.shared_texture_hits, 1);
+        }
         let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
         view.set_shading(ShadingSettings {
             mode: ShadingMode::FlatColor,
@@ -3150,18 +3167,23 @@ async fn verified_cpu_payloads_are_reused_by_two_independent_gpu_renderers() {
     let mut first = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
     let mut second = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
     let mut observations = Vec::new();
-    for renderer in [&mut first, &mut second] {
+    for (index, renderer) in [&mut first, &mut second].into_iter().enumerate() {
         renderer
             .update(&fixture.projection, &fixture.source)
             .unwrap();
         let stats = renderer.stats();
         assert_eq!(stats.geometry_decode_bytes, 0);
         assert_eq!(stats.texture_decode_bytes, 0);
-        assert_eq!(stats.geometry_cpu_cache_hits, 1);
-        assert_eq!(stats.texture_cpu_cache_hits, 1);
-        // R08 shares CPU values. These are still two independently allocated GPU resource sets.
-        assert!(stats.geometry_upload_bytes > 0);
-        assert_eq!(stats.texture_upload_bytes, 16);
+        if index == 0 {
+            assert_eq!(stats.geometry_cpu_cache_hits, 1);
+            assert_eq!(stats.texture_cpu_cache_hits, 1);
+            assert!(stats.geometry_upload_bytes > 0);
+            assert_eq!(stats.texture_upload_bytes, 16);
+        } else {
+            assert_eq!(stats.geometry_upload_bytes + stats.texture_upload_bytes, 0);
+            assert_eq!(stats.shared_geometry_hits, 1);
+            assert_eq!(stats.shared_texture_hits, 1);
+        }
         let mut view = StaticSceneView::new(renderer, StaticViewLimits::default());
         let output = target(&ctx);
         let raster = pixels(&ctx, renderer, &mut view, &output, camera()).await;
@@ -3170,13 +3192,47 @@ async fn verified_cpu_payloads_are_reused_by_two_independent_gpu_renderers() {
     }
     assert_eq!(fixture.source.reads.get(), 0);
     assert_eq!(observations[0].1, observations[1].1);
-    assert_eq!(
-        observations[0].0.geometry_upload_bytes,
-        observations[1].0.geometry_upload_bytes
-    );
+    assert!(observations[0].0.geometry_upload_bytes > 0);
+    assert_eq!(observations[1].0.geometry_upload_bytes, 0);
     assert_eq!(
         observations[0].0.texture_bytes,
         observations[1].0.texture_bytes
+    );
+    let budget = ctx.device_resources().budget();
+    let charged = budget.stats();
+    assert_eq!(
+        charged.by_class[&ResourceClass::Geometry],
+        observations[0].0.geometry_bytes
+    );
+    assert_eq!(
+        charged.by_class[&ResourceClass::Texture],
+        observations[0].0.texture_bytes
+    );
+    assert_eq!(
+        charged.by_class[&ResourceClass::Material],
+        observations[0].0.material_upload_bytes + observations[1].0.material_upload_bytes
+    );
+    // Pipelines, default white, skin and view targets are outside this stage's ledger coverage.
+    drop(first);
+    let remaining = budget.stats();
+    assert_eq!(
+        remaining.by_class[&ResourceClass::Geometry],
+        observations[1].0.geometry_bytes
+    );
+    assert_eq!(
+        remaining.by_class[&ResourceClass::Texture],
+        observations[1].0.texture_bytes
+    );
+    assert!(
+        remaining.by_class[&ResourceClass::Material] >= observations[1].0.material_upload_bytes
+    );
+    assert!(
+        remaining.by_class[&ResourceClass::Material] <= charged.by_class[&ResourceClass::Material]
+    );
+    let mut view = StaticSceneView::new(&second, StaticViewLimits::default());
+    assert_eq!(
+        pixels(&ctx, &second, &mut view, &target(&ctx), camera()).await,
+        observations[1].1
     );
     validation(scope).await;
 }
@@ -3206,10 +3262,10 @@ async fn mismatched_verified_payloads_reject_without_replacing_accepted_gpu_stat
             .unwrap(),
     );
     assert_ne!(alternate_geometry.fingerprint(), geometry.fingerprint());
-    fixture
-        .source
-        .verified_primitives
-        .insert(fixture.projection.draws[0].geometry.clone(), geometry);
+    fixture.source.verified_primitives.insert(
+        fixture.projection.draws[0].geometry.clone(),
+        geometry.clone(),
+    );
     fixture
         .source
         .verified_mips
@@ -3226,14 +3282,14 @@ async fn mismatched_verified_payloads_reject_without_replacing_accepted_gpu_stat
 
     for geometry_mismatch in [true, false] {
         let expected = if geometry_mismatch {
-            // A fresh GPU key ensures this provided Arc is actually consulted, not ignored
-            // because an already accepted immutable GPU version is resident.
+            // A changed descriptor produces a fresh physical key. A new canonical version
+            // alone is intentionally insufficient now that identical GPU representations share.
             let model = version(&mut fixture.ids);
-            fixture.source.models.insert(model, original_model.clone());
+            fixture.source.models.insert(model, alternate_model.clone());
             fixture.projection.draws[0].geometry.model = model;
             fixture.source.verified_primitives.insert(
                 fixture.projection.draws[0].geometry.clone(),
-                alternate_geometry.clone(),
+                geometry.clone(),
             );
             "shared decoded primitive identity"
         } else {
@@ -3377,5 +3433,271 @@ async fn primitive_cpu_fingerprint_ignores_unrelated_floor_but_tracks_streams_an
 fn primitive_cpu_fingerprint_ignores_unrelated_floor_but_tracks_streams_and_blobs_native() {
     pollster::block_on(
         primitive_cpu_fingerprint_ignores_unrelated_floor_but_tracks_streams_and_blobs(),
+    );
+}
+
+/// Measure this fixture's tracked representation sizes through the real renderer, without
+/// duplicating private vertex/material layout constants in budget tests. Complete its uploads
+/// and draw before dropping the probe; the following tests control their own simulated pins.
+async fn fixture_residency_cost(ctx: &RenderContext<'_>, fixture: &Fixture) -> StaticSceneStats {
+    let mut probe = StaticSceneRenderer::new(ctx, StaticSceneLimits::default());
+    probe.update(&fixture.projection, &fixture.source).unwrap();
+    let mut view = StaticSceneView::new(&probe, StaticViewLimits::default());
+    near(
+        at(
+            &pixels(ctx, &probe, &mut view, &target(ctx), camera()).await,
+            32,
+            32,
+        ),
+        [255, 0, 0, 255],
+    );
+    let stats = probe.stats();
+    assert!(stats.material_upload_bytes > 0);
+    stats
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn scoped_scene_renderers_share_working_set_and_keep_inflight_cost_after_close() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut fixture = Fixture::new(1);
+    let cost = fixture_residency_cost(&ctx, &fixture).await;
+    let shared = cost.geometry_bytes + cost.texture_bytes;
+    let material = cost.material_upload_bytes;
+    // Two views' private material uniforms fit. A replacement would fit one isolated view,
+    // but must fail against the shared scene while the other view's old material remains live.
+    let limits = ConsumerBudgetLimits {
+        max_working_set_bytes: shared + 2 * material + material / 2,
+        max_resources: 16,
+    };
+    assert!(shared + material + cost.texture_bytes + material <= limits.max_working_set_bytes);
+    assert!(shared + 2 * material + cost.texture_bytes + material > limits.max_working_set_bytes);
+    let resources = ctx.device_resources();
+    let first_consumer = resources
+        .scoped_consumer("gpu-test/same-scene", ConsumerKind::Scene, limits)
+        .unwrap();
+    let second_consumer = resources
+        .scoped_consumer("gpu-test/same-scene", ConsumerKind::Scene, limits)
+        .unwrap();
+    assert_eq!(first_consumer.id(), second_consumer.id());
+    let consumer = second_consumer.clone();
+    let mut first =
+        StaticSceneRenderer::with_consumer(&ctx, StaticSceneLimits::default(), first_consumer)
+            .unwrap();
+    let mut second =
+        StaticSceneRenderer::with_consumer(&ctx, StaticSceneLimits::default(), second_consumer)
+            .unwrap();
+    first.update(&fixture.projection, &fixture.source).unwrap();
+    second.update(&fixture.projection, &fixture.source).unwrap();
+    assert_eq!(consumer.stats().working_set_bytes, shared + 2 * material);
+    let mut view = StaticSceneView::new(&second, StaticViewLimits::default());
+    let output = target(&ctx);
+    let old_pixels = pixels(&ctx, &second, &mut view, &output, camera()).await;
+    let mut simulated_pending = resources.new_frame().unwrap();
+    first.pin_frame(&mut simulated_pending).unwrap();
+    // This explicit logical receipt deliberately has no GPU callback: actual draw readbacks
+    // use pixels(), and cannot accidentally retire this independently held submission.
+    let completion = simulated_pending.submit().unwrap();
+    drop(first);
+    assert_eq!(consumer.stats().working_set_bytes, shared + 2 * material);
+    let reopened = resources
+        .scoped_consumer("gpu-test/same-scene", ConsumerKind::Scene, limits)
+        .unwrap();
+    assert_eq!(reopened.id(), consumer.id());
+    fixture.replace_texture([0, 255, 0, 255].repeat(4).try_into().unwrap());
+    let before = second.stats();
+    let pools_before = second.shared_pool_stats();
+    let charge_before = resources.budget().stats().by_class;
+    let error = second
+        .update(&fixture.projection, &fixture.source)
+        .unwrap_err();
+    assert!(
+        matches!(
+            error,
+            StaticRenderError::ResourceBudget(ResourceBudgetError::ConsumerBudgetExceeded)
+        ),
+        "{error}"
+    );
+    assert_eq!(second.stats(), before);
+    assert_eq!(second.shared_pool_stats(), pools_before);
+    let charge_after = resources.budget().stats().by_class;
+    for class in [ResourceClass::Geometry, ResourceClass::Texture] {
+        assert_eq!(charge_after[&class], charge_before[&class]);
+    }
+    assert!(charge_after[&ResourceClass::Material] <= charge_before[&ResourceClass::Material]);
+    assert_eq!(
+        pixels(&ctx, &second, &mut view, &output, camera()).await,
+        old_pixels
+    );
+    assert_eq!(consumer.stats().working_set_bytes, shared + 2 * material);
+    assert!(completion.complete());
+    assert_eq!(consumer.stats().working_set_bytes, shared + material);
+    second.update(&fixture.projection, &fixture.source).unwrap();
+    near(
+        at(
+            &pixels(&ctx, &second, &mut view, &output, camera()).await,
+            32,
+            32,
+        ),
+        [0, 255, 0, 255],
+    );
+    assert!(consumer.stats().working_set_bytes >= shared + material);
+    assert!(consumer.stats().working_set_bytes <= limits.max_working_set_bytes);
+    validation(scope).await;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn scoped_scene_renderers_share_working_set_and_keep_inflight_cost_after_close_native() {
+    pollster::block_on(
+        scoped_scene_renderers_share_working_set_and_keep_inflight_cost_after_close(),
+    );
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn failed_candidate_batch_admission_never_uploads_partial_shared_resources() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut fixture = Fixture::new(1);
+    let cost = fixture_residency_cost(&ctx, &fixture).await;
+    let initial = cost.geometry_bytes + cost.texture_bytes + cost.material_upload_bytes;
+    let consumer = ctx
+        .device_resources()
+        .scoped_consumer(
+            "gpu-test/batch-admission",
+            ConsumerKind::Scene,
+            ConsumerBudgetLimits {
+                max_working_set_bytes: initial + cost.texture_bytes,
+                max_resources: 16,
+            },
+        )
+        .unwrap();
+    let mut renderer =
+        StaticSceneRenderer::with_consumer(&ctx, StaticSceneLimits::default(), consumer.clone())
+            .unwrap();
+    renderer
+        .update(&fixture.projection, &fixture.source)
+        .unwrap();
+    let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+    let output = target(&ctx);
+    let prior = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
+    assert_eq!(consumer.stats().working_set_bytes, initial);
+    fixture.replace_texture([0, 255, 0, 255].repeat(4).try_into().unwrap());
+    let changed_material =
+        fixture.add_material(fixture.source.materials[&fixture.material].clone());
+    fixture.projection.draws[0].material = Some(reference(changed_material));
+    // The new texture alone fits. Its material uniform does not: a sequential upload-then-
+    // admission implementation would create an observable partial shared-pool allocation.
+    let stats = renderer.stats();
+    let pools = renderer.shared_pool_stats();
+    let physical = ctx.device_resources().budget().stats().by_class;
+    let logical = consumer.stats();
+    let error = renderer
+        .update(&fixture.projection, &fixture.source)
+        .unwrap_err();
+    assert!(
+        matches!(
+            error,
+            StaticRenderError::ResourceBudget(ResourceBudgetError::ConsumerBudgetExceeded)
+        ),
+        "{error}"
+    );
+    assert_eq!(renderer.stats(), stats);
+    assert_eq!(renderer.shared_pool_stats(), pools);
+    let after = ctx.device_resources().budget().stats().by_class;
+    for class in [ResourceClass::Geometry, ResourceClass::Texture] {
+        assert_eq!(after[&class], physical[&class]);
+    }
+    // Completed probe-frame uniforms may retire independently; failed admission cannot add any.
+    assert!(after[&ResourceClass::Material] <= physical[&ResourceClass::Material]);
+    assert_eq!(ctx.device_resources().budget().stats().reservations, 0);
+    assert_eq!(consumer.stats(), logical);
+    assert_eq!(
+        pixels(&ctx, &renderer, &mut view, &output, camera()).await,
+        prior
+    );
+    validation(scope).await;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn failed_candidate_batch_admission_never_uploads_partial_shared_resources_native() {
+    pollster::block_on(failed_candidate_batch_admission_never_uploads_partial_shared_resources());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn canonical_version_changes_reuse_identical_gpu_representations_without_cpu_payloads() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut fixture = Fixture::new(1);
+    let mut first = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    first.update(&fixture.projection, &fixture.source).unwrap();
+    let mut first_view = StaticSceneView::new(&first, StaticViewLimits::default());
+    let before = pixels(&ctx, &first, &mut first_view, &target(&ctx), camera()).await;
+    let pools_before = first.shared_pool_stats();
+    let reads_before = fixture.source.reads.get();
+    let mut renamed = fixture.source.models[&fixture.model].clone();
+    renamed.nodes[0].name = "Renamed in another canonical model revision".into();
+    let changed_model = ResourceVersion {
+        asset: fixture.model.asset,
+        revision: fixture.ids.generate(),
+    };
+    assert_eq!(
+        renamed.primitive_fingerprint(&local("primitive")).unwrap(),
+        fixture.source.models[&fixture.model]
+            .primitive_fingerprint(&local("primitive"))
+            .unwrap()
+    );
+    fixture.source.models.insert(changed_model, renamed);
+    fixture
+        .source
+        .heads
+        .insert(changed_model.asset, changed_model);
+    fixture.projection.draws[0].geometry.model = changed_model;
+    let changed_texture = fixture.replace_texture([255, 0, 0, 255].repeat(4).try_into().unwrap());
+    assert_ne!(changed_texture, fixture.texture);
+    assert_eq!(
+        fixture.source.textures[&changed_texture]
+            .mip_fingerprint()
+            .unwrap(),
+        fixture.source.textures[&fixture.texture]
+            .mip_fingerprint()
+            .unwrap()
+    );
+    fixture.source.blocks.clear();
+    let mut second = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    second.update(&fixture.projection, &fixture.source).unwrap();
+    assert_eq!(second.stats().geometry_upload_bytes, 0);
+    assert_eq!(second.stats().texture_upload_bytes, 0);
+    assert_eq!(second.stats().geometry_decode_bytes, 0);
+    assert_eq!(second.stats().texture_decode_bytes, 0);
+    assert_eq!(second.stats().shared_geometry_hits, 1);
+    assert_eq!(second.stats().shared_texture_hits, 1);
+    let pools_after = second.shared_pool_stats();
+    assert_eq!(pools_after.0.allocations, pools_before.0.allocations);
+    assert_eq!(pools_after.1.allocations, pools_before.1.allocations);
+    assert_eq!(fixture.source.reads.get(), reads_before);
+    let mut second_view = StaticSceneView::new(&second, StaticViewLimits::default());
+    assert_eq!(
+        pixels(&ctx, &second, &mut second_view, &target(&ctx), camera()).await,
+        before
+    );
+    let charged = ctx.device_resources().budget().stats().by_class;
+    assert_eq!(
+        charged[&ResourceClass::Geometry],
+        first.stats().geometry_bytes
+    );
+    assert_eq!(
+        charged[&ResourceClass::Texture],
+        first.stats().texture_bytes
+    );
+    validation(scope).await;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn canonical_version_changes_reuse_identical_gpu_representations_without_cpu_payloads_native() {
+    pollster::block_on(
+        canonical_version_changes_reuse_identical_gpu_representations_without_cpu_payloads(),
     );
 }

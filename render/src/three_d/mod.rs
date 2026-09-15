@@ -13,6 +13,7 @@ mod orbit;
 mod outline;
 mod policy;
 mod scene;
+mod shared_resources;
 mod studio_environment;
 mod view;
 
@@ -89,6 +90,8 @@ impl Default for StaticSceneLimits {
 
 #[derive(Debug, thiserror::Error)]
 pub enum StaticRenderError {
+    #[error(transparent)]
+    ResourceBudget(#[from] crate::core::resource_budget::ResourceBudgetError),
     #[error("invalid canonical resource: {0}")]
     Asset(#[from] cell_3d::asset::AssetError),
     #[error("missing or mismatched snapshot resource: {0}")]

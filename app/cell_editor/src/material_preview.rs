@@ -124,7 +124,16 @@ impl MaterialPreview {
             .as_ref()
             .is_none_or(|gpu| !Arc::ptr_eq(&gpu.device, &device))
         {
-            let renderer = StaticSceneRenderer::new(
+            let consumer = frame
+                .context
+                .device_resources()
+                .budget()
+                .register_consumer(
+                    render::core::resource_budget::ConsumerKind::Asset,
+                    Default::default(),
+                )
+                .map_err(|e| e.to_string())?;
+            let renderer = StaticSceneRenderer::with_consumer(
                 frame.context,
                 StaticSceneLimits {
                     max_draws: MAX_DRAWS + 1,
@@ -136,7 +145,9 @@ impl MaterialPreview {
                     max_decode_bytes: 128 * 1024 * 1024,
                     max_skin_palette_bytes: 4 * 1024 * 1024,
                 },
-            );
+                consumer,
+            )
+            .map_err(|e| e.to_string())?;
             let view = StaticSceneView::new(
                 &renderer,
                 StaticViewLimits {
@@ -212,6 +223,9 @@ impl MaterialPreview {
         };
         // Neutral opaque studio background. The floor is actual depth-writing model geometry;
         // lighting is the renderer's fixed two-light profile, not an author Scene or IBL.
+        gpu.renderer
+            .pin_frame(frame.pins)
+            .map_err(|e| e.to_string())?;
         gpu.renderer
             .encode(
                 &mut gpu.view,

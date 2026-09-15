@@ -152,7 +152,16 @@ impl ModelPreview {
             .as_ref()
             .is_none_or(|gpu| !Arc::ptr_eq(&gpu.device, &device))
         {
-            let renderer = StaticSceneRenderer::new(
+            let consumer = frame
+                .context
+                .device_resources()
+                .budget()
+                .register_consumer(
+                    render::core::resource_budget::ConsumerKind::Asset,
+                    Default::default(),
+                )
+                .map_err(|e| e.to_string())?;
+            let renderer = StaticSceneRenderer::with_consumer(
                 frame.context,
                 StaticSceneLimits {
                     max_draws: MAX_DRAWS + 1,
@@ -166,7 +175,9 @@ impl ModelPreview {
                     max_decode_bytes: 768 * 1024 * 1024,
                     max_skin_palette_bytes: 16 * 1024 * 1024,
                 },
-            );
+                consumer,
+            )
+            .map_err(|e| e.to_string())?;
             let view = StaticSceneView::new(
                 &renderer,
                 StaticViewLimits {
@@ -295,6 +306,9 @@ impl ModelPreview {
                 )
                 .map_err(|error| error.to_string())?,
         };
+        gpu.renderer
+            .pin_frame(frame.pins)
+            .map_err(|e| e.to_string())?;
         if let Some(gaussian) = &gpu.gaussian {
             gpu.renderer
                 .encode_with_linear_overlay(

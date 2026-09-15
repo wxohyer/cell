@@ -63,6 +63,7 @@ enum SceneEvaluationKey {
     },
 }
 struct PreviewGpu {
+    scope: Option<(db::ProjectId, db::AssetId)>,
     device: Arc<wgpu::Device>,
     renderer: StaticSceneRenderer,
     effects_renderer: render::effects::EffectRenderer,
@@ -380,21 +381,36 @@ impl ScenePreview {
         }
         let plan = self.resolved_display_plan()?;
         let device = frame.context.shared_device();
+        let scope = snapshot.map(|s| (s.project, s.scene_asset));
         if self
             .gpu
             .as_ref()
-            .is_none_or(|gpu| !Arc::ptr_eq(&gpu.device, &device))
+            .is_none_or(|gpu| !Arc::ptr_eq(&gpu.device, &device) || gpu.scope != scope)
         {
             let mut limits = StaticSceneLimits::default();
             if !cfg!(target_arch = "wasm32") {
                 limits.max_texture_bytes = 768 * 1024 * 1024;
                 limits.max_decode_bytes = 768 * 1024 * 1024;
             }
-            let renderer = StaticSceneRenderer::new(frame.context, limits);
+            let consumer = match scope {
+                Some((project, scene)) => frame.context.device_resources().scoped_consumer(
+                    &format!("scene:{project}:{scene}"),
+                    render::core::resource_budget::ConsumerKind::Scene,
+                    Default::default(),
+                ),
+                None => frame.context.device_resources().budget().register_consumer(
+                    render::core::resource_budget::ConsumerKind::Other,
+                    Default::default(),
+                ),
+            }
+            .map_err(|e| e.to_string())?;
+            let renderer = StaticSceneRenderer::with_consumer(frame.context, limits, consumer)
+                .map_err(|e| e.to_string())?;
             let view = StaticSceneView::new(&renderer, StaticViewLimits::default());
             let effects_renderer =
                 render::effects::EffectRenderer::new(device.clone(), Default::default());
             self.gpu = Some(PreviewGpu {
+                scope,
                 device,
                 effects_renderer,
                 renderer,
@@ -568,6 +584,9 @@ impl ScenePreview {
                     up: basis.up,
                 },
             )
+            .map_err(|e| e.to_string())?;
+        gpu.renderer
+            .pin_frame(frame.pins)
             .map_err(|e| e.to_string())?;
         gpu.renderer
             .encode_with_editor_and_linear_overlay(

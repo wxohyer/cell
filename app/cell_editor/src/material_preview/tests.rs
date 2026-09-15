@@ -194,9 +194,11 @@ fn gpu_studio_renders_shapes_floor_reuses_target_and_clears_failed_image() {
                   images: &mut render::ui::external_image::ExternalImageRegistry| {
         const EDGE: u32 = 192;
         let mut encoder = context.device().create_command_encoder(&Default::default());
+        let mut pins = context.device_resources().new_frame().unwrap();
         let mut frame = UiGpuFrame {
             context: &context,
             encoder: &mut encoder,
+            pins: &mut pins,
             images,
             logical_size: Vec2::splat(EDGE as f32),
             physical_size: (EDGE, EDGE),
@@ -239,7 +241,10 @@ fn gpu_studio_renders_shapes_floor_reuses_target_and_clears_failed_image() {
                 depth_or_array_layers: 1,
             },
         );
-        context.queue().submit([encoder.finish()]);
+        context
+            .device_resources()
+            .submit_tracked(encoder.finish(), pins)
+            .unwrap();
         let (sender, receiver) = std::sync::mpsc::channel();
         buffer
             .slice(..)
@@ -303,9 +308,11 @@ fn gpu_studio_renders_shapes_floor_reuses_target_and_clears_failed_image() {
         .unwrap();
     }
     let mut encoder = context.device().create_command_encoder(&Default::default());
+    let mut pins = context.device_resources().new_frame().unwrap();
     let mut frame = UiGpuFrame {
         context: &context,
         encoder: &mut encoder,
+        pins: &mut pins,
         images,
         logical_size: Vec2::splat(192.),
         physical_size: (192, 192),

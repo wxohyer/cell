@@ -1,6 +1,21 @@
 //! Anisotropic Gaussian splats composed into a host-owned linear scene render pass.
 //! Hosts call `prepare` only when the frozen cloud/camera changes. No device creation or submission.
+use crate::core::resource_budget::{DeviceBudget, Reservation};
+use crate::core::{
+    device_resources::DeviceResources,
+    resource_budget::{
+        ConsumerLease, FramePins, PhysicalKey, ResourceBudgetError, ResourceClass, ResourceInfo,
+        ResourceLease,
+    },
+    shared_gpu_pool::{SharedGpuPool, SharedGpuPoolStats, SharedGpuResource},
+};
 use cell_3d::gaussian::{GaussianCloud, MAX_GAUSSIANS};
+use std::collections::BTreeMap;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
+use wgpu::util::DeviceExt;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GaussianCamera {
@@ -18,12 +33,15 @@ pub enum GaussianRenderError {
     InvalidCamera,
     #[error("Gaussian GPU buffer exceeds device or 500000-splat budget")]
     Budget,
+    #[error(transparent)]
+    Resources(#[from] ResourceBudgetError),
 }
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Uniform {
     view_projection: [[f32; 4]; 4],
     viewport: [f32; 4],
+    eye_degree: [f32; 4],
 }
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -33,13 +51,65 @@ struct Instance {
     covariance_b: [f32; 4],
     color: [f32; 4],
 }
-pub struct GaussianRenderer {
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct SourceSplat {
+    covariance_a: [f32; 4],
+    covariance_b: [f32; 4],
+    sh: [[f32; 4]; 16],
+}
+// Relative positions remain a view-dependent CPU projection: doing the f64-origin subtraction
+// before one f32 cast preserves subunit precision even far from the cloud's first point.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct SortedSplat {
+    center: [f32; 3],
+    index: u32,
+}
+struct GaussianGpuSource {
+    buffer: wgpu::Buffer,
+}
+type SourcePool = SharedGpuPool<GaussianGpuSource>;
+/// Immutable view preparation. Retaining this Arc keeps an earlier encoded frame independent
+/// from subsequent camera/cloud preparations. Pin it into every submitted frame that uses it.
+pub struct PreparedGaussian {
     pipeline: wgpu::RenderPipeline,
-    uniform: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     instances: wgpu::Buffer,
-    capacity: u64,
+    _uniform: wgpu::Buffer,
+    _source: Option<Arc<SharedGpuResource<GaussianGpuSource>>>,
     count: u32,
+    bytes: u64,
+    leases: Vec<ResourceLease>,
+}
+impl PreparedGaussian {
+    pub fn uses_shared_source(&self) -> bool {
+        self._source.is_some()
+    }
+    pub fn pin_frame(&self, pins: &mut FramePins) -> Result<(), GaussianRenderError> {
+        for lease in &self.leases {
+            pins.retain_resource(lease)?;
+        }
+        Ok(())
+    }
+    pub fn encode_in_linear_pass(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if self.count == 0 {
+            return;
+        }
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &self.bind_group, &[]);
+        pass.set_vertex_buffer(0, self.instances.slice(..));
+        pass.draw(0..6, 0..self.count);
+    }
+}
+pub struct GaussianRenderer {
+    pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+    current: Option<Arc<PreparedGaussian>>,
+    managed: Option<(Arc<DeviceResources>, ConsumerLease, Arc<SourcePool>)>,
+    storage: bool,
+    formats: (wgpu::TextureFormat, Option<wgpu::TextureFormat>),
+    fallback: Option<Box<GaussianRenderer>>,
 }
 impl GaussianRenderer {
     pub fn new(
@@ -47,36 +117,75 @@ impl GaussianRenderer {
         color_format: wgpu::TextureFormat,
         depth_format: Option<wgpu::TextureFormat>,
     ) -> Self {
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("gaussian.camera.layout"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
+        Self::build(device, color_format, depth_format, false)
+    }
+    /// Managed views share immutable Gaussian source buffers in this exact device domain.
+    /// Devices without vertex storage, or clouds larger than one storage binding, use the
+    /// budgeted private-instance fallback. Inspect PreparedGaussian::uses_shared_source.
+    pub fn with_consumer(
+        domain: Arc<DeviceResources>,
+        color_format: wgpu::TextureFormat,
+        depth_format: Option<wgpu::TextureFormat>,
+        consumer: ConsumerLease,
+    ) -> Result<Self, GaussianRenderError> {
+        if !domain.budget().owns_consumer(&consumer) {
+            return Err(ResourceBudgetError::WrongDomain.into());
+        }
+        if !consumer.is_valid() {
+            return Err(ResourceBudgetError::DeviceLost.into());
+        }
+        let storage = domain
+            .device()
+            .limits()
+            .max_storage_buffers_per_shader_stage
+            > 0;
+        let mut renderer = Self::build(domain.device(), color_format, depth_format, storage);
+        let pool = domain.shared(|| SourcePool::new(domain.budget().clone()));
+        renderer.managed = Some((domain, consumer, pool));
+        Ok(renderer)
+    }
+    fn build(
+        device: &wgpu::Device,
+        color_format: wgpu::TextureFormat,
+        depth_format: Option<wgpu::TextureFormat>,
+        storage: bool,
+    ) -> Self {
+        let mut entries = vec![wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::VERTEX,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        }];
+        if storage {
+            entries.push(wgpu::BindGroupLayoutEntry {
+                binding: 1,
                 visibility: wgpu::ShaderStages::VERTEX,
                 ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
                     has_dynamic_offset: false,
                     min_binding_size: None,
                 },
                 count: None,
-            }],
-        });
-        let uniform = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("gaussian.camera"),
-            size: std::mem::size_of::<Uniform>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("gaussian.camera.bind"),
-            layout: &layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: uniform.as_entire_binding(),
-            }],
+            });
+        }
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("gaussian.camera.layout"),
+            entries: &entries,
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("gaussian.ellipse"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("gaussian.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(
+                (if storage {
+                    include_str!("gaussian_storage.wgsl")
+                } else {
+                    include_str!("gaussian.wgsl")
+                })
+                .into(),
+            ),
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("gaussian.pipeline.layout"),
@@ -85,6 +194,7 @@ impl GaussianRenderer {
         });
         let attributes =
             wgpu::vertex_attr_array![0=>Float32x4,1=>Float32x4,2=>Float32x4,3=>Float32x4];
+        let index_attributes = wgpu::vertex_attr_array![0=>Float32x3,1=>Uint32];
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("gaussian.elliptical.radiance"),
             layout: Some(&pipeline_layout),
@@ -93,9 +203,13 @@ impl GaussianRenderer {
                 entry_point: Some("vs_main"),
                 compilation_options: Default::default(),
                 buffers: &[wgpu::VertexBufferLayout {
-                    array_stride: 64,
+                    array_stride: if storage { 16 } else { 64 },
                     step_mode: wgpu::VertexStepMode::Instance,
-                    attributes: &attributes,
+                    attributes: if storage {
+                        &index_attributes
+                    } else {
+                        &attributes
+                    },
                 }],
             },
             fragment: Some(wgpu::FragmentState {
@@ -123,76 +237,353 @@ impl GaussianRenderer {
             multiview_mask: None,
             cache: None,
         });
-        let instances = instance_buffer(device, 64);
         Self {
             pipeline,
-            uniform,
-            bind_group,
-            instances,
-            capacity: 64,
-            count: 0,
+            layout,
+            current: None,
+            managed: None,
+            storage,
+            formats: (color_format, depth_format),
+            fallback: None,
         }
     }
-
+    pub fn uses_shared_source(&self) -> bool {
+        self.current
+            .as_ref()
+            .map_or(self.storage, |v| v.uses_shared_source())
+    }
+    pub fn shared_source_stats(&self) -> Option<SharedGpuPoolStats> {
+        self.managed.as_ref().map(|(_, _, pool)| pool.stats())
+    }
+    pub fn prepared(&self) -> Option<Arc<PreparedGaussian>> {
+        self.current.clone()
+    }
+    pub fn pin_frame(&self, pins: &mut FramePins) -> Result<(), GaussianRenderError> {
+        if let Some(current) = &self.current {
+            current.pin_frame(pins)?;
+        }
+        Ok(())
+    }
     pub fn prepare(
         &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        _queue: &wgpu::Queue,
         cloud: &GaussianCloud,
         camera: GaussianCamera,
     ) -> Result<(), GaussianRenderError> {
-        self.count = 0;
-        validate_camera(camera)?;
-        let bytes = (cloud.len() as u64)
-            .checked_mul(64)
-            .ok_or(GaussianRenderError::Budget)?;
-        if cloud.len() > MAX_GAUSSIANS || bytes > device.limits().max_buffer_size {
-            return Err(GaussianRenderError::Budget);
+        if self.managed.is_some() {
+            return self.prepare_managed(cloud, camera);
         }
-        let ordered = ordered_instances(cloud, camera)?;
-        if bytes > self.capacity {
-            self.instances = instance_buffer(device, bytes);
-            self.capacity = bytes;
-        }
-        queue.write_buffer(
-            &self.uniform,
-            0,
-            bytemuck::bytes_of(&Uniform {
-                view_projection: camera.view_projection,
-                viewport: [camera.viewport[0] as f32, camera.viewport[1] as f32, 0., 0.],
-            }),
-        );
-        if !ordered.is_empty() {
-            queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&ordered));
-        }
-        self.count = ordered.len() as u32;
+        let prepared = self.prepare_view(device, cloud, camera, None)?;
+        self.current = Some(Arc::new(prepared));
         Ok(())
     }
-    /// Requires the same target format/depth format and single-sampling as `new`.
-    /// The host must compose this before its scene tone map, after opaque geometry/floor.
-    pub fn encode_in_linear_pass(&self, pass: &mut wgpu::RenderPass<'_>) {
-        if self.count == 0 {
-            return;
+    /// Validate and admit the complete candidate before allocating frozen buffers. Failures
+    /// preserve the current view; callers may retain older prepared views for in-flight frames.
+    /// Mapped-at-creation initialization performs no Queue writes and needs no upload submit.
+    pub fn prepare_managed(
+        &mut self,
+        cloud: &GaussianCloud,
+        camera: GaussianCamera,
+    ) -> Result<(), GaussianRenderError> {
+        validate_camera(camera)?;
+        let (domain, consumer, pool) = self
+            .managed
+            .as_ref()
+            .ok_or(ResourceBudgetError::WrongDomain)?;
+        let fallback_required = self.storage
+            && cloud.len() as u64 * std::mem::size_of::<SourceSplat>() as u64
+                > (domain.device().limits().max_storage_buffer_binding_size as u64)
+                    .min(domain.device().limits().max_buffer_size);
+        if fallback_required && self.fallback.is_none() {
+            self.fallback = Some(Box::new(Self::build(
+                domain.device(),
+                self.formats.0,
+                self.formats.1,
+                false,
+            )));
         }
-        pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &self.bind_group, &[]);
-        pass.set_vertex_buffer(0, self.instances.slice(..));
-        pass.draw(0..6, 0..self.count);
+        let renderer = if fallback_required {
+            self.fallback.as_deref().unwrap()
+        } else {
+            &*self
+        };
+        let _transaction = domain.allocation_transaction();
+        let prepared = renderer.prepare_view(
+            domain.device(),
+            cloud,
+            camera,
+            Some((domain, consumer, pool)),
+        )?;
+        self.current = Some(Arc::new(prepared));
+        Ok(())
+    }
+    fn prepare_view(
+        &self,
+        device: &wgpu::Device,
+        cloud: &GaussianCloud,
+        camera: GaussianCamera,
+        managed: Option<(&Arc<DeviceResources>, &ConsumerLease, &Arc<SourcePool>)>,
+    ) -> Result<PreparedGaussian, GaussianRenderError> {
+        validate_camera(camera)?;
+        let order = ordered_indices(cloud, camera)?;
+        let instances: Vec<u8> = if self.storage {
+            bytemuck::cast_slice(
+                &order
+                    .iter()
+                    .map(|(i, _, center)| SortedSplat {
+                        center: *center,
+                        index: *i as u32,
+                    })
+                    .collect::<Vec<_>>(),
+            )
+            .to_vec()
+        } else {
+            bytemuck::cast_slice(&ordered_instances(cloud, camera)?).to_vec()
+        };
+        let bytes = instances.len().max(4) as u64;
+        let source_bytes = cloud.len() as u64 * std::mem::size_of::<SourceSplat>() as u64;
+        if cloud.len() > MAX_GAUSSIANS
+            || bytes > device.limits().max_buffer_size
+            || (self.storage
+                && (source_bytes > device.limits().max_buffer_size
+                    || source_bytes > device.limits().max_storage_buffer_binding_size as u64))
+        {
+            return Err(GaussianRenderError::Budget);
+        }
+        let mut source_reservation = None;
+        let mut view_reservation = None;
+        // Do not evict a requested resident source during aggregate candidate preflight.
+        let _candidate = managed.and_then(|(_, _, pool)| pool.peek(source_key(cloud)));
+        if let Some((domain, consumer, pool)) = managed {
+            let view_key = view_key();
+            let mut requests = std::collections::BTreeMap::new();
+            requests.insert(
+                view_key,
+                ResourceInfo {
+                    class: ResourceClass::Gaussian,
+                    bytes: bytes + std::mem::size_of::<Uniform>() as u64,
+                },
+            );
+            if self.storage {
+                requests.insert(
+                    source_key(cloud),
+                    ResourceInfo {
+                        class: ResourceClass::Gaussian,
+                        bytes: source_bytes,
+                    },
+                );
+            }
+            let mut reserved = reserve_candidate(domain.budget(), consumer, pool, &requests)?;
+            view_reservation = reserved.remove(&view_key);
+            if self.storage {
+                source_reservation = reserved.remove(&source_key(cloud));
+            }
+        }
+        let mut leases = Vec::new();
+        let source = if let (Some(reservation), Some((_, _, pool))) = (source_reservation, managed)
+        {
+            let acquired = pool.acquire_reserved(reservation, || {
+                let values: Vec<_> = cloud
+                    .splats()
+                    .iter()
+                    .map(|s| {
+                        let c = s.covariance();
+                        SourceSplat {
+                            covariance_a: [c[0], c[1], c[2], c[3]],
+                            covariance_b: [c[4], c[5], s.opacity, 0.],
+                            sh: s.sh.map(|v| [v[0], v[1], v[2], 0.]),
+                        }
+                    })
+                    .collect();
+                Ok::<_, GaussianRenderError>(GaussianGpuSource {
+                    buffer: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("gaussian.shared.source"),
+                        contents: bytemuck::cast_slice(&values),
+                        usage: wgpu::BufferUsages::STORAGE,
+                    }),
+                })
+            })?;
+            leases.push(acquired.lease);
+            Some(acquired.resource)
+        } else {
+            None
+        };
+        let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("gaussian.frozen.camera"),
+            usage: wgpu::BufferUsages::UNIFORM,
+            contents: bytemuck::bytes_of(&Uniform {
+                view_projection: camera.view_projection,
+                viewport: [camera.viewport[0] as f32, camera.viewport[1] as f32, 0., 0.],
+                eye_degree: [
+                    camera.eye[0],
+                    camera.eye[1],
+                    camera.eye[2],
+                    cloud.sh_degree() as f32,
+                ],
+            }),
+        });
+        let instances = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("gaussian.frozen.order"),
+            usage: wgpu::BufferUsages::VERTEX,
+            contents: if instances.is_empty() {
+                &[0; 4]
+            } else {
+                &instances
+            },
+        });
+        let mut entries = vec![wgpu::BindGroupEntry {
+            binding: 0,
+            resource: uniform.as_entire_binding(),
+        }];
+        if let Some(source) = &source {
+            entries.push(wgpu::BindGroupEntry {
+                binding: 1,
+                resource: source.buffer.as_entire_binding(),
+            });
+        }
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("gaussian.frozen.bind"),
+            layout: &self.layout,
+            entries: &entries,
+        });
+        // Own allocations before attempting commit so failure drops GPU handles before reservation.
+        let mut result = PreparedGaussian {
+            pipeline: self.pipeline.clone(),
+            bind_group,
+            instances,
+            _uniform: uniform,
+            _source: source,
+            count: order.len() as u32,
+            bytes,
+            leases,
+        };
+        if let Some(reservation) = &mut view_reservation {
+            match reservation.try_commit() {
+                Ok(lease) => result.leases.push(lease),
+                Err(error) => {
+                    drop(result);
+                    return Err(error.into());
+                }
+            }
+        }
+        Ok(result)
+    }
+    pub fn encode_in_linear_pass(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if let Some(current) = &self.current {
+            current.encode_in_linear_pass(pass);
+        }
     }
     pub fn visible_count(&self) -> u32 {
-        self.count
+        self.current.as_ref().map_or(0, |v| v.count)
     }
     pub fn instance_bytes(&self) -> u64 {
-        self.capacity
+        self.current.as_ref().map_or(0, |v| v.bytes)
     }
 }
-fn instance_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
-    device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("gaussian.sorted.instances"),
-        size,
-        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    })
+fn reserve_candidate(
+    budget: &DeviceBudget,
+    consumer: &ConsumerLease,
+    pool: &SourcePool,
+    requests: &BTreeMap<PhysicalKey, ResourceInfo>,
+) -> Result<BTreeMap<PhysicalKey, Reservation>, GaussianRenderError> {
+    use crate::core::resource_budget::AllocationState;
+    let attempt = || -> Result<BTreeMap<PhysicalKey, Reservation>, ResourceBudgetError> {
+        let mut pending = BTreeMap::new();
+        for (&key, &info) in requests {
+            let reservation = budget.reserve(consumer, key, info)?;
+            if reservation.allocation_state()? == AllocationState::Waiting {
+                return Err(ResourceBudgetError::Busy);
+            }
+            pending.insert(key, reservation);
+        }
+        Ok(pending)
+    };
+    match attempt() {
+        Ok(value) => return Ok(value),
+        Err(error) => {
+            if !matches!(
+                error,
+                ResourceBudgetError::DeviceBudgetExceeded | ResourceBudgetError::LimitExceeded(_)
+            ) {
+                return Err(error.into());
+            }
+            let stats = budget.stats();
+            let logical = consumer.stats();
+            let extra_logical = requests
+                .iter()
+                .filter(|(key, _)| !consumer.contains_resource(**key))
+                .try_fold(0u64, |n, (_, i)| {
+                    n.checked_add(i.bytes).ok_or(ResourceBudgetError::Overflow)
+                })?;
+            let extra_logical_count = requests
+                .keys()
+                .filter(|key| !consumer.contains_resource(**key))
+                .count();
+            if logical
+                .working_set_bytes
+                .checked_add(extra_logical)
+                .is_none_or(|n| n > consumer.limits().max_working_set_bytes)
+                || logical.resources.saturating_add(extra_logical_count)
+                    > consumer.limits().max_resources
+            {
+                return Err(ResourceBudgetError::ConsumerBudgetExceeded.into());
+            }
+            let extra_physical = requests
+                .iter()
+                .filter(|(key, _)| budget.resource_info(**key).is_none())
+                .try_fold(0u64, |n, (_, i)| {
+                    n.checked_add(i.bytes).ok_or(ResourceBudgetError::Overflow)
+                })?;
+            let extra_physical_count = requests
+                .keys()
+                .filter(|key| budget.resource_info(**key).is_none())
+                .count();
+            let reclaim = pool.reclaimable_bytes();
+            let reclaim_count = pool.reclaimable_entries();
+            if stats
+                .physical_bytes
+                .saturating_sub(reclaim)
+                .checked_add(extra_physical)
+                .is_none_or(|n| n > budget.limits().max_physical_bytes)
+                || stats
+                    .physical_resources
+                    .saturating_sub(reclaim_count)
+                    .saturating_add(extra_physical_count)
+                    > budget.limits().max_resources
+                || reclaim_count == 0
+            {
+                return Err(error.into());
+            }
+            pool.clear_unused();
+        }
+    }
+    attempt().map_err(Into::into)
+}
+
+fn source_key(cloud: &GaussianCloud) -> PhysicalKey {
+    let mut representation = [0; 32];
+    representation[..26].copy_from_slice(b"cell.gaussian.storage.v1__");
+    PhysicalKey {
+        digest: cloud.fingerprint(),
+        representation,
+    }
+}
+fn view_key() -> PhysicalKey {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let mut digest = [0; 32];
+    digest[..8].copy_from_slice(
+        &NEXT
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
+            .expect("Gaussian view identity exhausted")
+            .to_le_bytes(),
+    );
+    let mut representation = [0; 32];
+    representation[..22].copy_from_slice(b"cell.gaussian.view.v1_");
+    PhysicalKey {
+        digest,
+        representation,
+    }
 }
 fn validate_camera(camera: GaussianCamera) -> Result<(), GaussianRenderError> {
     let norm = camera.forward.iter().map(|v| v * v).sum::<f32>();
@@ -212,10 +603,10 @@ fn validate_camera(camera: GaussianCamera) -> Result<(), GaussianRenderError> {
     }
     Ok(())
 }
-fn ordered_instances(
+fn ordered_indices(
     cloud: &GaussianCloud,
     camera: GaussianCamera,
-) -> Result<Vec<Instance>, GaussianRenderError> {
+) -> Result<Vec<(usize, f32, [f32; 3])>, GaussianRenderError> {
     let mut order = Vec::with_capacity(cloud.len());
     for (index, splat) in cloud.splats().iter().enumerate() {
         let position: [f32; 3] =
@@ -231,6 +622,13 @@ fn ordered_instances(
         }
     }
     order.sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    Ok(order)
+}
+fn ordered_instances(
+    cloud: &GaussianCloud,
+    camera: GaussianCamera,
+) -> Result<Vec<Instance>, GaussianRenderError> {
+    let order = ordered_indices(cloud, camera)?;
     Ok(order
         .into_iter()
         .map(|(index, _, position)| {
@@ -388,10 +786,214 @@ mod tests {
             assert!(renderer.prepare(&device, &queue, &cloud, invalid).is_err());
             assert_eq!(
                 renderer.visible_count(),
-                0,
-                "failed prepare cannot draw stale instances"
+                1,
+                "failed prepare preserves the last valid frozen view"
             );
         });
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "requires a real GPU adapter and pixel readback"]
+    fn gaussian_managed_shares_source_freezes_views_and_preserves_rejected_frame() {
+        use crate::core::resource_budget::{ConsumerBudgetLimits, ConsumerKind};
+        pollster::block_on(async {
+            let instance = Arc::new(wgpu::Instance::new(
+                wgpu::InstanceDescriptor::new_without_display_handle(),
+            ));
+            let adapter = instance.request_adapter(&Default::default()).await.unwrap();
+            eprintln!("Gaussian shared GPU: {:?}", adapter.get_info());
+            let descriptor = wgpu::DeviceDescriptor {
+                required_limits: wgpu::Limits {
+                    max_storage_buffer_binding_size: 1024,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let (device, queue) = adapter.request_device(&descriptor).await.unwrap();
+            let domain = DeviceResources::new(instance, device, queue, Default::default());
+            let a = domain
+                .budget()
+                .register_consumer(ConsumerKind::Asset, Default::default())
+                .unwrap();
+            let b = domain
+                .budget()
+                .register_consumer(ConsumerKind::Asset, Default::default())
+                .unwrap();
+            let mut first = GaussianRenderer::with_consumer(
+                domain.clone(),
+                wgpu::TextureFormat::Rgba8Unorm,
+                Some(wgpu::TextureFormat::Depth32Float),
+                a,
+            )
+            .unwrap();
+            let mut second = GaussianRenderer::with_consumer(
+                domain.clone(),
+                wgpu::TextureFormat::Rgba8Unorm,
+                Some(wgpu::TextureFormat::Depth32Float),
+                b,
+            )
+            .unwrap();
+            assert!(
+                first.uses_shared_source(),
+                "this regression requires vertex-storage support"
+            );
+            let mut near = point(0.2, [1., 0., 0.]);
+            near.sh[3] = [0.2, 0.1, 0.];
+            let cloud = GaussianCloud::new(vec![near, point(0.8, [0., 0., 1.])], 1).unwrap();
+            first.prepare_managed(&cloud, camera()).unwrap();
+            let original = first.prepared().unwrap();
+            let baseline = read_pixels(domain.device(), domain.queue(), &first, 1.).await;
+            let mut legacy = GaussianRenderer::new(
+                domain.device(),
+                wgpu::TextureFormat::Rgba8Unorm,
+                Some(wgpu::TextureFormat::Depth32Float),
+            );
+            legacy
+                .prepare(domain.device(), domain.queue(), &cloud, camera())
+                .unwrap();
+            let cpu = read_pixels(domain.device(), domain.queue(), &legacy, 1.).await;
+            assert!(
+                baseline.iter().zip(&cpu).all(|(a, b)| a.abs_diff(*b) <= 1),
+                "GPU SH/source path must match validated CPU projection"
+            );
+            let mut other = camera();
+            other.eye = [0., 0., 1.];
+            other.forward = [0., 0., -1.];
+            second.prepare_managed(&cloud, other).unwrap();
+            let stats = first.shared_source_stats().unwrap();
+            assert_eq!(stats.allocations, 1);
+            assert_eq!(stats.hits, 1);
+            assert_eq!(stats.bytes, 2 * std::mem::size_of::<SourceSplat>() as u64);
+            assert!(Arc::ptr_eq(
+                original._source.as_ref().unwrap(),
+                second.prepared().unwrap()._source.as_ref().unwrap()
+            ));
+            let reverse = read_pixels(domain.device(), domain.queue(), &second, 1.).await;
+            assert_ne!(baseline, reverse);
+            first.prepare_managed(&cloud, other).unwrap();
+            let newer = first.current.replace(original.clone()).unwrap();
+            let frozen = read_pixels(domain.device(), domain.queue(), &first, 1.).await;
+            assert_eq!(
+                baseline, frozen,
+                "later preparation must not overwrite previous view buffers"
+            );
+            first.current = Some(newer);
+            let before = first.prepared().unwrap();
+            let before_stats = domain.budget().stats();
+            let mut invalid = camera();
+            invalid.viewport = [0, 64];
+            assert!(first.prepare_managed(&cloud, invalid).is_err());
+            assert!(Arc::ptr_eq(&before, &first.prepared().unwrap()));
+            assert_eq!(
+                before_stats.physical_bytes,
+                domain.budget().stats().physical_bytes
+            );
+            let tiny = domain
+                .budget()
+                .register_consumer(
+                    ConsumerKind::Asset,
+                    ConsumerBudgetLimits {
+                        max_working_set_bytes: 1,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let mut rejected = GaussianRenderer::with_consumer(
+                domain.clone(),
+                wgpu::TextureFormat::Rgba8Unorm,
+                None,
+                tiny,
+            )
+            .unwrap();
+            assert!(rejected.prepare_managed(&cloud, camera()).is_err());
+            assert_eq!(
+                stats.allocations,
+                first.shared_source_stats().unwrap().allocations
+            );
+            let exact = domain
+                .budget()
+                .register_consumer(
+                    ConsumerKind::Asset,
+                    ConsumerBudgetLimits {
+                        max_working_set_bytes: stats.bytes
+                            + 32
+                            + std::mem::size_of::<Uniform>() as u64,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let mut bounded = GaussianRenderer::with_consumer(
+                domain.clone(),
+                wgpu::TextureFormat::Rgba8Unorm,
+                Some(wgpu::TextureFormat::Depth32Float),
+                exact,
+            )
+            .unwrap();
+            bounded.prepare_managed(&cloud, camera()).unwrap();
+            let accepted = bounded.prepared().unwrap();
+            assert!(
+                bounded.prepare_managed(&cloud, other).is_err(),
+                "old + replacement view peak must be admitted"
+            );
+            assert!(Arc::ptr_eq(&accepted, &bounded.prepared().unwrap()));
+            drop(accepted);
+            drop(bounded);
+            let larger = GaussianCloud::new(vec![point(0.2, [1., 0., 0.]); 4], 0).unwrap();
+            second.prepare_managed(&larger, camera()).unwrap();
+            assert!(
+                !second.prepared().unwrap().uses_shared_source(),
+                "oversized binding falls back without truncating"
+            );
+            assert_eq!(second.visible_count(), 4);
+            assert_eq!(second.shared_source_stats().unwrap().allocations, 1);
+            let mut far = point(0.2, [1., 0., 0.]);
+            far.position[0] = 1e12;
+            let distant = GaussianCloud::new(vec![point(0.2, [0., 0., 0.]), far], 0).unwrap();
+            let mut relative = camera();
+            relative.origin[0] = distant.splats()[1].position[0] as f64 - 0.25;
+            second.prepare_managed(&distant, relative).unwrap();
+            legacy
+                .prepare(domain.device(), domain.queue(), &distant, relative)
+                .unwrap();
+            let gpu_far = read_pixels(domain.device(), domain.queue(), &second, 1.).await;
+            let cpu_far = read_pixels(domain.device(), domain.queue(), &legacy, 1.).await;
+            assert!(cpu_far.iter().any(|v| *v != 0));
+            assert!(
+                gpu_far
+                    .iter()
+                    .zip(&cpu_far)
+                    .all(|(a, b)| a.abs_diff(*b) <= 1),
+                "view-relative centers preserve subunit coordinates far from source origin"
+            );
+            // Drop the extra precision-test source before checking the pinned baseline below.
+            second.prepare_managed(&cloud, camera()).unwrap();
+            second.managed.as_ref().unwrap().2.clear_unused();
+            // An encoded frame's ledger pins keep the immutable source resident after all views
+            // close, even when the backend has not been submitted/polled yet.
+            let mut pins = domain.new_frame().unwrap();
+            original.pin_frame(&mut pins).unwrap();
+            let pool = first.managed.as_ref().unwrap().2.clone();
+            drop(before);
+            drop(original);
+            drop(first);
+            drop(second);
+            drop(rejected);
+            assert_eq!(pool.clear_unused(), 0);
+            drop(pins);
+            assert_eq!(pool.clear_unused(), 1);
+        });
+    }
+    #[test]
+    fn gaussian_sort_preserves_source_relative_large_coordinates() {
+        let mut a = point(0.5, [1., 0., 0.]);
+        a.position[0] = 1e12;
+        let cloud = GaussianCloud::new(vec![a], 0).unwrap();
+        let mut view = camera();
+        view.origin[0] = cloud.splats()[0].position[0] as f64 - 0.25;
+        let positions = ordered_indices(&cloud, view).unwrap();
+        assert_eq!(positions[0].2[0], 0.25);
+        let origin = cloud.splats()[0].position.map(f64::from);
+        assert_eq!((origin[0] - view.origin[0]) as f32, 0.25);
     }
     #[cfg(not(target_arch = "wasm32"))]
     async fn read_pixels(

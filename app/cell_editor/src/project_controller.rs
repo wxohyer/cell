@@ -59,8 +59,8 @@ use asset_thumbnails::AssetThumbnailState;
 use images::ImageControllerState;
 pub use material_previews::MaterialPreviewData;
 use material_previews::MaterialPreviewState;
-pub use model_previews::ModelPreviewData;
 use model_previews::ModelPreviewState;
+pub use model_previews::{GaussianPreviewResource, ModelPreviewData};
 
 #[derive(Clone, Default, Eq, PartialEq)]
 enum BrowserProjection {

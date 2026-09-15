@@ -184,7 +184,12 @@ impl EffectPreview {
                 .update(&Default::default(), &EmptySource)
                 .map_err(|e| e.to_string())?;
             let view = StaticSceneView::new(&scene, StaticViewLimits::default());
-            let effects = EffectRenderer::new(device.clone(), EffectRenderLimits::default());
+            let effects = EffectRenderer::with_consumer(
+                frame.context.device_resources().clone(),
+                EffectRenderLimits::default(),
+                scene.consumer().clone(),
+            )
+            .map_err(|e| e.to_string())?;
             self.gpu = Some(PreviewGpu {
                 device,
                 scene,
@@ -223,8 +228,7 @@ impl EffectPreview {
         }
         let prepared = gpu
             .effects
-            .prepare(
-                frame.context.queue(),
+            .prepare_managed(
                 &inputs,
                 EffectCamera {
                     scene: camera,
@@ -243,8 +247,10 @@ impl EffectPreview {
         } else {
             [0.018, 0.021, 0.028, 1.]
         };
+        prepared.pin_frame(frame.pins).map_err(|e| e.to_string())?;
         gpu.scene.pin_frame(frame.pins).map_err(|e| e.to_string())?;
-        gpu.scene
+        let result = gpu
+            .scene
             .encode_with_linear_overlay(
                 &mut gpu.view,
                 frame.encoder,
@@ -254,7 +260,9 @@ impl EffectPreview {
                 environment.as_ref(),
                 |pass| gpu.effects.encode(&prepared, pass),
             )
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string());
+        gpu.scene.pin_frame(frame.pins).map_err(|e| e.to_string())?;
+        result
     }
 }
 pub(crate) fn resolve(
@@ -311,6 +319,11 @@ pub(crate) fn build_render_resources<'a>(
                 decoded.insert(v, value.clone());
                 value
             };
+            if let Some(shared) = texture(v).and_then(|source| prepared.mips(v, source)) {
+                result
+                    .verified_textures
+                    .insert(resource.id.clone(), shared.clone());
+            }
             result.textures.insert(resource.id.clone(), value);
         }
     }
@@ -368,6 +381,9 @@ pub(crate) fn build_render_resources<'a>(
                 {
                     return Err("特效几何超过CPU工作集预算".into());
                 }
+                result
+                    .verified_primitives
+                    .insert(key.clone(), shared.clone());
                 shared.decoded_arc()
             } else {
                 Arc::new(

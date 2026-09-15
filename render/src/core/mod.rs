@@ -8,3 +8,5 @@ pub mod device_resources;
 pub mod resource_budget;
 
 pub mod shared_gpu_pool;
+
+pub(crate) mod gpu_texture;

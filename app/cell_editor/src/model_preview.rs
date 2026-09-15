@@ -7,7 +7,8 @@ mod pose;
 #[cfg(test)]
 mod tests;
 
-use cell_3d::{animation::AnimationClip, asset::*, gaussian::GaussianCloud, projection::*};
+use crate::project_controller::GaussianPreviewResource;
+use cell_3d::{animation::AnimationClip, asset::*, projection::*};
 use cell_graphics::paint_image::ExternalImageId;
 use eui_winit::UiGpuFrame;
 use math::{Rect, Vec2};
@@ -24,7 +25,7 @@ const MAX_DRAWS: usize = 4096;
 #[derive(Clone, Copy)]
 pub enum ModelPreviewSource<'a> {
     Mesh(&'a Arc<AssetResourceSnapshot>),
-    Gaussian(&'a Arc<GaussianCloud>),
+    Gaussian(&'a Arc<GaussianPreviewResource>),
 }
 
 pub struct ModelPreview {
@@ -55,6 +56,7 @@ impl Default for ModelPreview {
 }
 struct PreviewGpu {
     device: Arc<wgpu::Device>,
+    scope: (db::ProjectId, db::AssetId),
     renderer: StaticSceneRenderer,
     view: StaticSceneView,
     prepared: Option<PreparedSource>,
@@ -68,7 +70,7 @@ enum Subject {
         model: Versioned<ModelAsset>,
         rest: ModelProjection,
     },
-    Gaussian(Arc<GaussianCloud>),
+    Gaussian(Arc<GaussianPreviewResource>),
 }
 struct PreparedSource {
     subject: Subject,
@@ -147,10 +149,14 @@ impl ModelPreview {
         )?;
         let source = source.ok_or("模型资源尚未就绪")?;
         let device = frame.context.shared_device();
+        let scope = match source {
+            ModelPreviewSource::Mesh(snapshot) => (snapshot.project, snapshot.root.asset),
+            ModelPreviewSource::Gaussian(source) => (source.project, source.version.asset),
+        };
         if self
             .gpu
             .as_ref()
-            .is_none_or(|gpu| !Arc::ptr_eq(&gpu.device, &device))
+            .is_none_or(|gpu| !Arc::ptr_eq(&gpu.device, &device) || gpu.scope != scope)
         {
             let consumer = frame
                 .context
@@ -189,6 +195,7 @@ impl ModelPreview {
             );
             self.gpu = Some(PreviewGpu {
                 device,
+                scope,
                 renderer,
                 view,
                 prepared: None,
@@ -261,13 +268,18 @@ impl ModelPreview {
             .camera_with_minimum_far(size, self.orbit.distance() * 20.)
             .map_err(|error| error.to_string())?;
         if let Subject::Gaussian(cloud) = &prepared.subject {
-            let gaussian = gpu.gaussian.get_or_insert_with(|| {
-                GaussianRenderer::new(
-                    frame.context.device(),
-                    wgpu::TextureFormat::Rgba16Float,
-                    Some(wgpu::TextureFormat::Depth32Float),
-                )
-            });
+            if gpu.gaussian.is_none() {
+                gpu.gaussian = Some(
+                    GaussianRenderer::with_consumer(
+                        frame.context.device_resources().clone(),
+                        wgpu::TextureFormat::Rgba16Float,
+                        Some(wgpu::TextureFormat::Depth32Float),
+                        gpu.renderer.consumer().clone(),
+                    )
+                    .map_err(|error| error.to_string())?,
+                );
+            }
+            let gaussian = gpu.gaussian.as_mut().unwrap();
             if source_changed || gpu.gaussian_camera != Some((camera, dimensions)) {
                 let focus = self.orbit.focus();
                 let back = self.orbit.basis().back;
@@ -275,9 +287,7 @@ impl ModelPreview {
                     (focus[i] + back[i] * self.orbit.distance() - camera.origin[i]) as f32
                 });
                 gaussian
-                    .prepare(
-                        frame.context.device(),
-                        frame.context.queue(),
+                    .prepare_managed(
                         cloud,
                         GaussianCamera {
                             view_projection: camera.view_projection,
@@ -309,7 +319,8 @@ impl ModelPreview {
         gpu.renderer
             .pin_frame(frame.pins)
             .map_err(|e| e.to_string())?;
-        if let Some(gaussian) = &gpu.gaussian {
+        let result = if let Some(gaussian) = &gpu.gaussian {
+            gaussian.pin_frame(frame.pins).map_err(|e| e.to_string())?;
             gpu.renderer
                 .encode_with_linear_overlay(
                     &mut gpu.view,
@@ -331,7 +342,11 @@ impl ModelPreview {
                     [0.028, 0.033, 0.043, 1.],
                 )
                 .map_err(|error| error.to_string())
-        }
+        };
+        gpu.renderer
+            .pin_frame(frame.pins)
+            .map_err(|e| e.to_string())?;
+        result
     }
 }
 fn projection_limits() -> ProjectionLimits {

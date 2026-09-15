@@ -1,5 +1,6 @@
 //! Validated, source-independent static anisotropic Gaussian radiance fields.
 use crate::projection::WorldBounds;
+use sha2::{Digest, Sha256};
 
 pub const MAX_GAUSSIANS: usize = 500_000;
 pub const SH_DC: f32 = 0.282_094_8;
@@ -20,6 +21,7 @@ pub struct GaussianSplat {
 pub struct GaussianCloud {
     splats: Vec<GaussianSplat>,
     sh_degree: u8,
+    fingerprint: [u8; 32],
     pub bounds: WorldBounds,
 }
 
@@ -77,11 +79,31 @@ impl GaussianCloud {
                 bounds.max[axis] = bounds.max[axis].max(splat.position[axis] as f64 + radius);
             }
         }
+        let mut digest = Sha256::new();
+        digest.update(b"cell.gaussian.validated.v1");
+        digest.update([sh_degree]);
+        digest.update((splats.len() as u64).to_le_bytes());
+        for splat in &splats {
+            for value in splat
+                .position
+                .iter()
+                .chain(&splat.scale)
+                .chain(&splat.rotation_wxyz)
+                .chain(std::iter::once(&splat.opacity))
+                .chain(splat.sh.iter().flatten())
+            {
+                digest.update(value.to_le_bytes());
+            }
+        }
         Ok(Self {
+            fingerprint: digest.finalize().into(),
             splats,
             sh_degree,
             bounds,
         })
+    }
+    pub fn fingerprint(&self) -> [u8; 32] {
+        self.fingerprint
     }
     pub fn splats(&self) -> &[GaussianSplat] {
         &self.splats
@@ -168,6 +190,25 @@ mod tests {
             opacity: 0.7,
             sh: [[0.; 3]; 16],
         }
+    }
+    #[test]
+    fn fingerprint_tracks_validated_content_and_sh_degree() {
+        let a = GaussianCloud::new(vec![splat()], 0).unwrap();
+        assert_eq!(a.fingerprint(), a.clone().fingerprint());
+        assert_eq!(
+            a.fingerprint(),
+            GaussianCloud::new(vec![splat()], 0).unwrap().fingerprint()
+        );
+        assert_ne!(
+            a.fingerprint(),
+            GaussianCloud::new(vec![splat()], 1).unwrap().fingerprint()
+        );
+        let mut changed = splat();
+        changed.sh[15][2] = 0.25;
+        assert_ne!(
+            a.fingerprint(),
+            GaussianCloud::new(vec![changed], 0).unwrap().fingerprint()
+        );
     }
     #[test]
     fn covariance_rotates_anisotropy_and_bounds_include_three_sigma() {

@@ -31,8 +31,22 @@ pub enum ModelPreviewData {
         snapshot: Arc<AssetResourceSnapshot>,
         animations: Vec<ModelPreviewAnimation>,
     },
-    Gaussian(Arc<GaussianCloud>),
+    Gaussian(Arc<GaussianPreviewResource>),
     Effect(Arc<AssetResourceSnapshot>),
+}
+
+/// Authorized source identity is retained separately from physical content sharing.
+#[derive(Clone, Debug)]
+pub struct GaussianPreviewResource {
+    pub project: ProjectId,
+    pub version: ResourceVersion,
+    pub cloud: GaussianCloud,
+}
+impl std::ops::Deref for GaussianPreviewResource {
+    type Target = GaussianCloud;
+    fn deref(&self) -> &Self::Target {
+        &self.cloud
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -587,10 +601,12 @@ async fn load_preview_with_cache(
         let format = GaussianFormat::from_extension(extension).ok_or("高斯来源格式不支持")?;
         let mut budget = SOURCE_BYTES;
         let bytes = read_header(&session, key, &catalog, key.model, &mut budget, &context).await?;
-        ModelPreviewData::Gaussian(Arc::new(
-            decode_gaussian(&bytes, format, GaussianDecodeLimits::default())
+        ModelPreviewData::Gaussian(Arc::new(GaussianPreviewResource {
+            project: key.project,
+            version: key.model,
+            cloud: decode_gaussian(&bytes, format, GaussianDecodeLimits::default())
                 .map_err(|e| e.to_string())?,
-        ))
+        }))
     };
     checkpoint(&context)?;
     let latest = session

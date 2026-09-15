@@ -1,4 +1,5 @@
 use super::*;
+use cell_3d::gaussian::GaussianCloud;
 use cell_3d::gaussian::{GaussianSplat, SH_DC};
 use render::{
     RenderContext,
@@ -421,6 +422,11 @@ fn model_viewer_mesh_skin_gaussian_share_frame_and_clear_failed_images() {
         )
         .unwrap(),
     );
+    let cloud = Arc::new(GaussianPreviewResource {
+        project: snapshot.project,
+        version: snapshot.root,
+        cloud: (*cloud).clone(),
+    });
     preview.set_ground(true);
     preview.fit_requested = true;
     let (_, gaussian) = pixels(

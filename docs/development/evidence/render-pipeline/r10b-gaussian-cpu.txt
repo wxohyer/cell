@@ -1,0 +1,9 @@
+
+running 4 tests
+test gaussian::tests::gaussian_gpu_ellipse_alpha_sort_and_depth_occlusion ... ignored, requires a real GPU adapter and pixel readback
+test gaussian::tests::gaussian_managed_shares_source_freezes_views_and_preserves_rejected_frame ... ignored, requires a real GPU adapter and pixel readback
+test gaussian::tests::gaussian_sort_preserves_source_relative_large_coordinates ... ok
+test gaussian::tests::camera_sort_reverses_with_view_and_converts_display_rgb_to_linear ... ok
+
+test result: ok. 2 passed; 0 failed; 2 ignored; 0 measured; 87 filtered out; finished in 0.00s
+

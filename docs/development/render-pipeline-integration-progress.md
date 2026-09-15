@@ -206,3 +206,21 @@ Web生产库与cell_editor/eui_winit/gaussian_splatting Native all-targets调用
 初次回归中的旧“换Model版本必重上传”期望已改为按内容表示验证；空Scene恢复采用新scoped renderer，计数从1开始。
 纳管范围为Geometry/Texture/Material uniform，动态skin/instance、view targets、FX/Gaussian/UI与pipeline辅助分配按后续阶段迁移。
 证据：[设备池](evidence/render-pipeline/r10a-pool.txt)、[Metal](evidence/render-pipeline/r10a-metal.txt)、[Host](evidence/render-pipeline/r10a-host.txt)、[暂停](evidence/render-pipeline/r10a-paused.txt)。
+
+## R10b · FX/Gaussian 不可变源共池（原生验证完成，Web待整合门禁）
+
+FX 与 Mesh 规范完整 mip 表示共池；FX 代理按自己的20B布局共享，原纹理atlas仍显式LOD0。
+每帧相机/实例在整批准入后创建、计费并冻结，上传和绘制均有FramePins。共享规范包装和
+plain child对应关系验证失败不能触发GPU分配。场景/特效预览复用所属consumer。
+Gaussian 源协方差/透明度/SH共享（288 B/splat），各视图相对坐标和排序索引独立（16 B/可见splat）。
+先CPU f64减原点后转换，避免GPU高低位浮点重结合导致大坐标精度回退；Metal已实际验证
+1e12坐标下0.25位移。storage不支持或单绑定超限采用完整私有实例fallback，不截断。
+准备失败保留旧画面；项目/精确来源版本单独保留，不用物理指纹代替授权身份。
+
+实际Metal FX4/4、Gaussian2/2；Gaussian渲染CPU2/2、指纹3/3通过。FX初轮新夹具的bounds
+未保守覆盖f32编码值，修正夹具后全绿。图形管线/布局/sampler后续R11迁移，不能据此声明全应用GPU覆盖。
+证据：[FX](evidence/render-pipeline/r10b-fx-metal.txt)、[Gaussian](evidence/render-pipeline/r10b-gaussian-metal.txt)、
+[CPU](evidence/render-pipeline/r10b-gaussian-cpu.txt)、[指纹](evidence/render-pipeline/r10b-gaussian-fingerprint.txt)。
+合同：[FX](../../render/docs/courseware-effects.md)、[Gaussian](../../render/docs/shared-gaussian-resources.md)。
+
+调用方原生测试：模型/蒙皮/Gaussian预览2项、暂停Scene含FX的相机/草稿回归1项通过。

@@ -407,8 +407,12 @@ impl ScenePreview {
             let renderer = StaticSceneRenderer::with_consumer(frame.context, limits, consumer)
                 .map_err(|e| e.to_string())?;
             let view = StaticSceneView::new(&renderer, StaticViewLimits::default());
-            let effects_renderer =
-                render::effects::EffectRenderer::new(device.clone(), Default::default());
+            let effects_renderer = render::effects::EffectRenderer::with_consumer(
+                frame.context.device_resources().clone(),
+                Default::default(),
+                renderer.consumer().clone(),
+            )
+            .map_err(|e| e.to_string())?;
             self.gpu = Some(PreviewGpu {
                 scope,
                 device,
@@ -575,8 +579,7 @@ impl ScenePreview {
         let basis = self.orbit.basis();
         let prepared = gpu
             .effects_renderer
-            .prepare(
-                frame.context.queue(),
+            .prepare_managed(
                 &self.effects.inputs(),
                 render::effects::EffectCamera {
                     scene: camera,
@@ -585,10 +588,12 @@ impl ScenePreview {
                 },
             )
             .map_err(|e| e.to_string())?;
+        prepared.pin_frame(frame.pins).map_err(|e| e.to_string())?;
         gpu.renderer
             .pin_frame(frame.pins)
             .map_err(|e| e.to_string())?;
-        gpu.renderer
+        let result = gpu
+            .renderer
             .encode_with_editor_and_linear_overlay(
                 &mut gpu.view,
                 frame.encoder,
@@ -599,7 +604,11 @@ impl ScenePreview {
                 &overlay,
                 |pass| gpu.effects_renderer.encode(&prepared, pass),
             )
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string());
+        gpu.renderer
+            .pin_frame(frame.pins)
+            .map_err(|e| e.to_string())?;
+        result
     }
 }
 

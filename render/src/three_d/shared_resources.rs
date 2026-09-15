@@ -1,8 +1,5 @@
 //! Static resource representation keys and atomic cross-pool admission for one renderer update.
-use super::{
-    StaticRenderError,
-    scene::{Geometry, Texture},
-};
+use super::{StaticRenderError, scene::Geometry};
 use crate::core::{resource_budget::*, shared_gpu_pool::*};
 use cell_3d::{
     asset::{LocalId, ModelAsset, TextureAsset},
@@ -14,7 +11,7 @@ use std::{
 };
 
 pub(super) type GeometryPool = SharedGpuPool<Geometry>;
-pub(super) type TexturePool = SharedGpuPool<Texture>;
+pub(super) type TexturePool = crate::core::gpu_texture::TexturePool;
 fn representation(tag: &[u8]) -> [u8; 32] {
     let mut result = [0; 32];
     result[..tag.len()].copy_from_slice(tag);
@@ -34,10 +31,9 @@ pub(super) fn geometry_key(
 }
 pub(super) fn texture_key(texture: &TextureAsset) -> Result<PhysicalKey, StaticRenderError> {
     // Canonical RGBA8, complete mips, 2D, sRGB + linear views, texture binding + upload.
-    Ok(PhysicalKey {
-        digest: *texture.mip_fingerprint()?.as_bytes(),
-        representation: representation(b"cell.rgba8.srgb-linear.v1"),
-    })
+    Ok(crate::core::gpu_texture::texture_key_from_fingerprint(
+        *texture.mip_fingerprint()?.as_bytes(),
+    ))
 }
 pub(super) fn material_key() -> PhysicalKey {
     static NEXT: AtomicU64 = AtomicU64::new(1);

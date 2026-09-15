@@ -1,6 +1,6 @@
 // Analytic perspective Jacobian applied to R diag(scale²) Rᵀ, then a screen-space
 // Cholesky factor maps a 3-sigma unit disk to the anisotropic projected ellipse.
-struct Camera { view_projection:mat4x4<f32>, viewport:vec4<f32> }
+struct Camera { view_projection:mat4x4<f32>, viewport:vec4<f32>, eye_degree:vec4<f32> }
 @group(0) @binding(0) var<uniform> camera:Camera;
 struct Input {
     @location(0) center_opacity:vec4<f32>,

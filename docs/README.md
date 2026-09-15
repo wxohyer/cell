@@ -55,6 +55,9 @@
 
 ## 开发
 
+- [渲染整合源码审计（2026-09-15）](development/render-pipeline-audit-2026-09-15.md)
+- [渲染框架整合与场景运行实施计划（待评审）](development/render-pipeline-integration-plan.md)
+
 - [内燃机特效参考图重设计与样板验证](development/engine-effects-reference-redesign.md)
 
 - [构建与测试](development/build-and-test.md)

@@ -5,7 +5,7 @@
 静态三维 Scene/Model 预览入口见 [three_d](docs/static-scene-preview.md)，光照档案、编辑器接线与
 其它阶段进度见[实施记录](../docs/development/three-d-implementation-progress.md)。
 
-- `core`：`RenderContext`、设备能力探测和 GPU 初始化。
+- `core`：`RenderContext`、设备能力探测和 GPU 初始化；[设备资源域与预算](docs/device-resources.md)说明显式共享、准入和在途生命周期。
 - `ui`：正式 `UiMeshRenderer`、二维网格、可缩放 SVG 与外部 GPU 图像合成。
 - [视图显示策略](docs/view-policies.md)：执行状态之外的请求、能力解析、实际需求与降级原因。
 - `three_d`：规范资源、实例共享、Scene/Model多视图与固定灯光材质预览；含PBR因子和五贴图，

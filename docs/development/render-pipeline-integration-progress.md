@@ -178,3 +178,19 @@ Static Scene Metal25项及Material、Mesh/skin/Gaussian、Scene FX三个调用�
 证据：[CPU缓存](evidence/render-pipeline/r08-cache.txt)、[Editor](evidence/render-pipeline/r08-editor.txt)、
 [Metal](evidence/render-pipeline/r08-metal.txt)、[预览调用方](evidence/render-pipeline/r08-preview-metal.txt)、
 [内燃机摘要](evidence/render-pipeline/r08-engine-summary.json)。
+
+## R09 · 设备域、双层账本与显式提交寿命（已验证）
+
+DeviceResources拥有同一Instance/Device/Queue与预算域，RenderContext新建设备接owned handles，额外Context克隆域。
+已迁全部25处既有构造点（含Editor/测试/benchmark/高斯示例），避免每个Context暗建一份独立预算。
+DeviceBudget提供消费者工作集、兼容physical key去重、reservation/commit/rollback、PhysicalLease与逐提交FramePins。
+实际Metal探针先reserve再分配128B buffer，两Context共享域、两消费者各自完整计费，队列完成回调后退账。
+foreign pins即使generation数值相同也拒绝；device lost仅处理确认终端状态，不拿surface resize当销毁。
+普通Context drop不保证lost callback；Host仍须poll至完成或确认destroy后invalidate，该接线在后续正式分配迁移中落实。
+
+账本14项（独立rustc及Cargo两种构建）通过；真实Metal队列/跨域2项通过。
+cell_editor/render/gaussian_splatting原生all-targets检查通过；Web共享库及新增device_resource_domain测试编译通过。
+一次过宽的wasm all-targets检查包含已有原生专用atlas/vector单测和criterion benchmark，因pollster/criterion在Web不提供而失败；
+未为此加无关依赖，改用上述正确目标门禁。记录见[原始限制](evidence/render-pipeline/r09-wasm-all-targets-limit.txt)。
+R09是账本/生命周期完成，原有GPU分配尚未逐类纳管，不宣称整应用GPU总预算已生效；从R10开始迁移实际分配。
+证据：[账本](evidence/render-pipeline/r09-budget.txt)、[Metal](evidence/render-pipeline/r09-domain-metal.txt)，合同见[设备资源域](../../render/docs/device-resources.md)。

@@ -1,0 +1,70 @@
+    Checking serde_json v1.0.151
+    Checking db v0.1.0 (/Volumes/App/worktrees/1c59/Cell/db)
+    Checking cell_icons v0.1.0 (/Volumes/App/worktrees/1c59/Cell/icons)
+    Checking animation v0.1.0 (/Volumes/App/worktrees/1c59/Cell/animation)
+    Checking wasm-bindgen-test v0.3.78
+    Checking gltf-json v1.4.1
+    Checking eui v0.1.0 (/Volumes/App/worktrees/1c59/Cell/eui)
+    Checking cell_3d v0.1.0 (/Volumes/App/worktrees/1c59/Cell/three_d)
+    Checking cell_project v0.1.0 (/Volumes/App/worktrees/1c59/Cell/project)
+    Checking gltf v1.4.1
+    Checking cell_3d_tools v0.1.0 (/Volumes/App/worktrees/1c59/Cell/three_d_tools)
+    Checking render v0.1.0 (/Volumes/App/worktrees/1c59/Cell/render)
+    Checking eui_components v0.1.0 (/Volumes/App/worktrees/1c59/Cell/eui_components)
+    Checking editor v0.1.0 (/Volumes/App/worktrees/1c59/Cell/editor)
+    Checking ui_editor v0.1.0 (/Volumes/App/worktrees/1c59/Cell/ui_editor)
+    Checking scene_editor v0.1.0 (/Volumes/App/worktrees/1c59/Cell/scene_editor)
+    Checking eui_winit v0.1.0 (/Volumes/App/worktrees/1c59/Cell/eui_winit)
+    Checking eui_project v0.1.0 (/Volumes/App/worktrees/1c59/Cell/eui_project)
+error[E0433]: failed to resolve: use of unresolved module or unlinked crate `pollster`
+   --> render/src/altas/atlas.rs:589:9
+    |
+589 |         pollster::block_on(async {
+    |         ^^^^^^^^ use of unresolved module or unlinked crate `pollster`
+    |
+    = help: if you wanted to use a crate named `pollster`, use `cargo add pollster` to add it to your `Cargo.toml`
+
+error[E0433]: failed to resolve: use of unresolved module or unlinked crate `pollster`
+   --> render/src/ui/vector.rs:882:9
+    |
+882 |         pollster::block_on(async {
+    |         ^^^^^^^^ use of unresolved module or unlinked crate `pollster`
+    |
+    = help: if you wanted to use a crate named `pollster`, use `cargo add pollster` to add it to your `Cargo.toml`
+
+For more information about this error, try `rustc --explain E0433`.
+error: could not compile `render` (lib test) due to 2 previous errors
+warning: build failed, waiting for other jobs to finish...
+error[E0432]: unresolved import `criterion`
+ --> render/benches/ui_offscreen.rs:4:5
+  |
+4 | use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
+  |     ^^^^^^^^^ use of unresolved module or unlinked crate `criterion`
+  |
+  = help: if you wanted to use a crate named `criterion`, use `cargo add criterion` to add it to your `Cargo.toml`
+
+error[E0601]: `main` function not found in crate `ui_offscreen`
+   --> render/benches/ui_offscreen.rs:141:31
+    |
+141 | criterion_main!(ui_offscreen);
+    |                               ^ consider adding a `main` function to `render/benches/ui_offscreen.rs`
+
+error[E0433]: failed to resolve: use of unresolved module or unlinked crate `pollster`
+   --> render/benches/ui_offscreen.rs:108:21
+    |
+108 |     let mut state = pollster::block_on(OffscreenRenderer::new());
+    |                     ^^^^^^^^ use of unresolved module or unlinked crate `pollster`
+    |
+    = help: if you wanted to use a crate named `pollster`, use `cargo add pollster` to add it to your `Cargo.toml`
+
+error[E0433]: failed to resolve: use of unresolved module or unlinked crate `pollster`
+   --> render/benches/ui_offscreen.rs:124:21
+    |
+124 |     let mut state = pollster::block_on(OffscreenRenderer::new());
+    |                     ^^^^^^^^ use of unresolved module or unlinked crate `pollster`
+    |
+    = help: if you wanted to use a crate named `pollster`, use `cargo add pollster` to add it to your `Cargo.toml`
+
+Some errors have detailed explanations: E0432, E0433, E0601.
+For more information about an error, try `rustc --explain E0432`.
+error: could not compile `render` (bench "ui_offscreen") due to 4 previous errors

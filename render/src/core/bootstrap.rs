@@ -91,9 +91,6 @@ pub async fn initialize<'a>(window: Arc<Window>) -> Result<RenderBootstrap<'a>, 
         .await
         .map_err(BootstrapError::RequestDevice)?;
 
-    let device = Arc::new(device);
-    let queue = Arc::new(queue);
-
     let surface_caps = surface.get_capabilities(&adapter);
     let format = surface_caps
         .formats

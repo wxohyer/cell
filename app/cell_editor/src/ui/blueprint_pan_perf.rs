@@ -251,8 +251,8 @@ fn blueprint_pan_performance() {
             .unwrap();
         let ctx = render::RenderContext::new(
             instance,
-            Arc::new(device),
-            Arc::new(queue),
+            device,
+            queue,
             None,
             Some(wgpu::SurfaceConfiguration {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,

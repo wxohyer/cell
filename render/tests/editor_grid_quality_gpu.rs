@@ -119,7 +119,7 @@ async fn context() -> RenderContext<'static> {
         })
         .await
         .expect("grid quality requires an actual GPU device");
-    RenderContext::new(instance, Arc::new(device), Arc::new(queue), None, None)
+    RenderContext::new(instance, device, queue, None, None)
 }
 
 fn report(message: &str) {

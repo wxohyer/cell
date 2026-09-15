@@ -375,8 +375,8 @@ fn capture_scene_viewport_environment_gpu() {
             .unwrap();
         let ctx = render::RenderContext::new(
             instance,
-            Arc::new(device),
-            Arc::new(queue),
+            device,
+            queue,
             None,
             Some(wgpu::SurfaceConfiguration {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -540,8 +540,8 @@ fn capture_full_cell_editor_blueprint_gpu() {
         // contract used by UiGridRenderer while all passes target offscreen textures.
         let ctx = render::RenderContext::new(
             instance,
-            Arc::new(device),
-            Arc::new(queue),
+            device,
+            queue,
             None,
             Some(wgpu::SurfaceConfiguration {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -632,8 +632,8 @@ fn capture_blueprint_fusion_drag_gpu() {
         // contract used by UiGridRenderer while all passes target offscreen textures.
         let ctx = render::RenderContext::new(
             instance,
-            Arc::new(device),
-            Arc::new(queue),
+            device,
+            queue,
             None,
             Some(wgpu::SurfaceConfiguration {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -784,8 +784,8 @@ fn capture_scene_selection_and_hover_gpu() {
             .unwrap();
         let ctx = render::RenderContext::new(
             instance,
-            Arc::new(device),
-            Arc::new(queue),
+            device,
+            queue,
             None,
             Some(wgpu::SurfaceConfiguration {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,

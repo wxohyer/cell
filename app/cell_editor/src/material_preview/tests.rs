@@ -182,7 +182,7 @@ fn gpu_studio_renders_shapes_floor_reuses_target_and_clears_failed_image() {
             })
             .await
             .unwrap();
-        render::RenderContext::new(instance, Arc::new(device), Arc::new(queue), None, None)
+        render::RenderContext::new(instance, device, queue, None, None)
     });
     let mut ui =
         render::UiMeshRenderer::new_with_format(&context, wgpu::TextureFormat::Rgba8UnormSrgb);

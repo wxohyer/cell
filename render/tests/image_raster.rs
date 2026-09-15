@@ -38,7 +38,7 @@ async fn context() -> RenderContext<'static> {
         })
         .await
         .expect("image-raster regression requires a real GPU device");
-    RenderContext::new(instance, Arc::new(device), Arc::new(queue), None, None)
+    RenderContext::new(instance, device, queue, None, None)
 }
 
 fn renderer(ctx: &RenderContext<'_>) -> UiMeshRenderer {

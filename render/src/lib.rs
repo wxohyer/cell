@@ -12,6 +12,7 @@ pub mod ui;
 
 pub use core::context::RenderContext;
 pub use core::device_caps::DeviceCaps;
+pub use core::device_resources::DeviceResources;
 pub use frame_scheduler::{ActivityTransition, FramePolicy, FrameScheduler, frame_time_seconds};
 pub use surface_error::{SurfaceErrorAction, surface_error_action};
 

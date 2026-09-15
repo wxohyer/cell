@@ -219,8 +219,8 @@ fn blueprint_pan_layer_transitions_match_cpu_pixels() {
             .unwrap();
         let ctx = render::RenderContext::new(
             instance,
-            Arc::new(device),
-            Arc::new(queue),
+            device,
+            queue,
             None,
             Some(wgpu::SurfaceConfiguration {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,

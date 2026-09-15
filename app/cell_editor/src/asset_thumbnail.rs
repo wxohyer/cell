@@ -177,7 +177,7 @@ impl GpuState {
             })
             .await
             .map_err(|error| format!("无法创建缩略图 GPU 设备：{error}"))?;
-        let context = RenderContext::new(instance, Arc::new(device), Arc::new(queue), None, None);
+        let context = RenderContext::new(instance, device, queue, None, None);
         let scope = context
             .device()
             .push_error_scope(wgpu::ErrorFilter::Validation);

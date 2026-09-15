@@ -420,8 +420,7 @@ mod gpu {
                 })
                 .await
                 .unwrap();
-            let ctx =
-                render::RenderContext::new(instance, Arc::new(device), Arc::new(queue), None, None);
+            let ctx = render::RenderContext::new(instance, device, queue, None, None);
             let font = FontAtlas::default_shared();
             let document = graph(2);
             let selected = Some(document.nodes[2].id);

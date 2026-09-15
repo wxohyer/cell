@@ -895,7 +895,7 @@ mod tests {
                 })
                 .await
                 .unwrap();
-            RenderContext::new(instance, Arc::new(device), Arc::new(queue), None, None)
+            RenderContext::new(instance, device, queue, None, None)
         })
     }
 

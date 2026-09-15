@@ -605,7 +605,7 @@ fn paused_scene_camera_redraw_reuses_evaluation_and_preserves_drafts() {
             })
             .await
             .unwrap();
-        render::RenderContext::new(instance, Arc::new(device), Arc::new(queue), None, None)
+        render::RenderContext::new(instance, device, queue, None, None)
     });
     let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
     let f = fixture(true, true);

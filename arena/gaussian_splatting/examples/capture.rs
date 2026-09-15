@@ -37,7 +37,7 @@ async fn capture() -> anyhow::Result<()> {
             ..Default::default()
         })
         .await?;
-    let ctx = RenderContext::new(instance, Arc::new(device), Arc::new(queue), None, None);
+    let ctx = RenderContext::new(instance, device, queue, None, None);
     let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
     let (cloud, label) = host::initial_cloud().map_err(anyhow::Error::msg)?;
     let mut scene = LabScene::new(cloud, label.clone()).map_err(anyhow::Error::msg)?;

@@ -111,7 +111,7 @@ fn retained_gpu_translation_matches_cpu_without_reuploading_vertices() {
             })
             .await
             .unwrap();
-        let ctx = RenderContext::new(instance, Arc::new(device), Arc::new(queue), None, None);
+        let ctx = RenderContext::new(instance, device, queue, None, None);
         let font = eui::FontAtlas::default_shared();
         font.borrow_mut().set_scale_factor(2.);
         let source = {

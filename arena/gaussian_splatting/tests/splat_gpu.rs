@@ -45,7 +45,7 @@ async fn context() -> RenderContext<'static> {
         })
         .await
         .expect("Gaussian acceptance requires a real GPU device");
-    RenderContext::new(instance, Arc::new(device), Arc::new(queue), None, None)
+    RenderContext::new(instance, device, queue, None, None)
 }
 
 struct EmptySource;

@@ -3,3 +3,6 @@ pub mod bootstrap;
 pub mod context;
 pub mod device_caps;
 pub mod resource_pool;
+
+pub mod device_resources;
+pub mod resource_budget;

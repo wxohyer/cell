@@ -302,8 +302,9 @@ impl ProjectController {
             .material_previews
             .read
             .begin(cell_storage::OperationPriority::Normal);
+        let cache = self.resource_cache.clone();
         let dispatch = self.material_previews.tasks.dispatch(move || async move {
-            let result = load_preview_with_context(session, key, context).await;
+            let result = load_preview_with_cache(session, key, context, Some(cache)).await;
             PreviewEvent { key, result }
         });
         match dispatch {
@@ -361,6 +362,15 @@ async fn load_preview_with_context(
     key: PreviewKey,
     context: OperationContext,
 ) -> Result<Arc<MaterialPreviewData>, PreviewReadError> {
+    load_preview_with_cache(session, key, context, None).await
+}
+
+async fn load_preview_with_cache(
+    session: ProjectSessionHandle,
+    key: PreviewKey,
+    context: OperationContext,
+    cache: Option<Arc<scene_editor::resource_cache::ResourceCache>>,
+) -> Result<Arc<MaterialPreviewData>, PreviewReadError> {
     super::read_tasks::checkpoint(&context)?;
     let limits = SceneSnapshotLimits {
         max_author_bytes: 0,
@@ -374,7 +384,7 @@ async fn load_preview_with_context(
         },
     };
     let read = |root, kind, demand| {
-        AssetResourceSnapshot::load_with_demand(
+        AssetResourceSnapshot::load_with_cache(
             session.as_ref(),
             key.project,
             root,
@@ -384,6 +394,7 @@ async fn load_preview_with_context(
             context.clone().with_budget(DESCRIPTOR_BYTES + SOURCE_BYTES),
             None,
             demand,
+            cache.clone(),
         )
     };
     let material = read(

@@ -1,0 +1,22 @@
+
+running 17 tests
+test flat_opaque_skips_all_pbr_payloads_but_authorizes_every_descriptor ... ok
+test budgets_cancellation_wrong_catalog_owner_and_poisoned_cached_blocks_are_rejected ... ok
+test flat_mask_and_blend_read_only_the_base_alpha_payload ... ok
+test geometry_only_skips_original_material_payloads_including_alpha_maps ... ok
+test old_pins_and_floating_material_texture_versions_coexist_without_current_version_guessing ... ok
+test full_demand_loads_missing_maps_and_reuses_only_requested_previous_payloads ... ok
+test ignored_texture_descriptor_denial_still_rejects_a_flat_cached_load ... ok
+test shared_cpu_cache_does_not_hide_a_poisoned_previous_snapshot_even_on_a_warm_hit ... ok
+test shared_cpu_cache_keeps_fixed_texture_revisions_distinct_and_rechecks_pin_ownership ... ok
+test shared_blob_readiness_does_not_prepare_an_unrequested_texture_layout ... ok
+test shared_cpu_cache_reuses_model_material_raw_and_mips_without_previous_snapshot ... ok
+test shared_cpu_geometry_survives_other_snapshot_close_and_stays_charged_through_decoded_arc ... ok
+test shared_texture_demands_merge_across_material_roles_in_either_dependency_order ... ok
+test standalone_model_and_material_load_without_author_port_and_reuse_only_authorized_blocks ... ok
+test warm_shared_cpu_cache_does_not_bypass_texture_descriptor_authorization ... ok
+test wrong_response_identity_integrity_and_final_root_change_never_replace_the_prior_snapshot ... ok
+test real_project_model_and_material_preview_preserve_history_head_and_read_only_reopen ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.68s
+

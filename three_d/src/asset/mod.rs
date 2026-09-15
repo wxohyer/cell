@@ -6,6 +6,7 @@ mod material;
 mod model;
 mod texture;
 mod validated;
+mod verified_decode;
 
 pub use blob::*;
 pub use decode::*;
@@ -14,6 +15,7 @@ pub use material::*;
 pub use model::*;
 pub use texture::*;
 pub use validated::*;
+pub use verified_decode::*;
 
 use db::{AssetId, AssetKind, AssetRevisionId, BlobReference};
 use serde::{Deserialize, Serialize};

@@ -1,0 +1,18 @@
+
+running 13 tests
+test resource_cache::tests::cancellation_during_synchronous_prepare_does_not_publish_an_unwanted_value ... ok
+test resource_cache::tests::cancelled_follower_cannot_cancel_an_interested_leader ... ok
+test resource_cache::tests::cancelled_leader_finishes_original_producer_for_interested_followers ... ok
+test resource_cache::tests::concurrent_consumers_prepare_once_and_share_one_charged_allocation ... ok
+test resource_cache::tests::decoded_mips_and_escaped_child_mips_remain_charged_separately_from_raw ... ok
+test resource_cache::tests::escaped_verified_geometry_payload_keeps_its_cache_entry_charged ... ok
+test resource_cache::tests::forced_leader_drop_wakes_followers_to_retry_without_stranded_reservation ... ok
+test resource_cache::tests::last_cancel_rolls_back_after_producer_exit_and_does_not_cache_failure ... ok
+test resource_cache::tests::overflowing_reservation_is_rejected_before_allocating_or_changing_the_ledger ... ok
+test resource_cache::tests::producer_error_reaches_existing_waiters_but_a_later_call_can_retry ... ok
+test resource_cache::tests::rejected_admission_preserves_cache_and_lru_never_evicts_live_values ... ok
+test resource_cache::tests::simultaneous_reservations_and_waiters_obey_the_same_limits ... ok
+test resource_cache::tests::wrong_identity_class_and_oversized_outputs_rollback_and_remain_retryable ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.01s
+

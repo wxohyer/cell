@@ -154,3 +154,27 @@ OS缓存未清，不能将此作为稳态加速倍数或首个真实画面时间
 证据：[实测摘要](evidence/render-pipeline/r07-engine-summary.json)、[完整读取](evidence/render-pipeline/r07-engine-full.txt)、
 [Fast读取](evidence/render-pipeline/r07-engine-fast.txt)、[Metal](evidence/render-pipeline/r07-metal.txt)、
 [文档同步](evidence/render-pipeline/r07-document-sync.txt)、[暂停](evidence/render-pipeline/r07-paused-metal.txt)。
+
+## R08 · 共享且有界的已验证 CPU 资源（已验证）
+
+新增ResourceCache：raw/decoded/scratch/总预算，先reserve后prepare，single-flight、独立取消、失败回滚与未引用LRU。
+leader仅token取消时不会中断其他等待者；异常强制drop才唤醒followers重新选举，明确不承诺这种drop仍只读一次。
+返回的mip叶/geometry decoded Arc也保活并继续收费。ProjectController统一注入服务，快照/FX保活owner，
+缓存命中仍授权descriptor、校验typed用途和污染previous，准备完再核对根与revision。
+VerifiedPrimitive/Mips只有规范decoder能构造，renderer核对内容/布局指纹后复用，不从任意数组声称已验证。
+Scene、Model、Material、Thumbnail、FX与Picker接规范Mesh/Texture结果；高斯源数据共池仍属R10b。
+需求集合显式传入解码：同Blob异布局不等于两份纹理都已被请求。
+
+缓存生命周期13项、Asset快照17项、Scene快照6项通过；Editor全量458通过/19显式忽略。
+3个Gizmo测试超过60秒最终均通过，原因是测试辅助逐像素搜索手柄，不是cache死锁；全量耗时243.58s。
+Static Scene Metal25项及Material、Mesh/skin/Gaussian、Scene FX三个调用方Metal检查通过；wasm32检查通过。
+
+内燃机同一只读会话、两次FULL快照且previous=None：首轮643次准备，第二轮仍643、643次cache hit，
+第二次payload读取0B；两份全部几何/原始块Arc共用。raw502,837,700B + decoded505,805,820B = 1,008,643,520B，
+关闭第一份仍保活，全部关闭clear_unused归零。Project93/author7、dirty=true不变。
+首份含CPU解码6,528.40ms，第二份授权/校验+cache1,449.30ms；不是GPU首帧，不能与R07仅读取计时直接比较。
+原始固定二进制SHA256 5db395b62cd3ef7242270a1fa18377d6e6648e827aa8a6e443a3f4be26d0a98a。
+后续R14解决完整就绪等待；R09/R10开始GPU设备账本和实际分配共池，不将CPU共用称为GPU共用。
+证据：[CPU缓存](evidence/render-pipeline/r08-cache.txt)、[Editor](evidence/render-pipeline/r08-editor.txt)、
+[Metal](evidence/render-pipeline/r08-metal.txt)、[预览调用方](evidence/render-pipeline/r08-preview-metal.txt)、
+[内燃机摘要](evidence/render-pipeline/r08-engine-summary.json)。

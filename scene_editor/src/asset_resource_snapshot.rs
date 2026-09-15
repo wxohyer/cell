@@ -32,6 +32,7 @@ pub struct AssetResourceSnapshot {
     pub current_versions: BTreeMap<AssetId, ResourceVersion>,
     pub stats: SceneSnapshotStats,
     pub demand: cell_3d::display::ResourceDemand,
+    pub prepared: crate::PreparedResources,
 }
 
 impl AssetResourceSnapshot {
@@ -73,6 +74,24 @@ impl AssetResourceSnapshot {
         previous: Option<&Self>,
         demand: cell_3d::display::ResourceDemand,
     ) -> Result<Self, Error> {
+        Self::load_with_cache(
+            port, project, root, kind, revision, limits, context, previous, demand, None,
+        )
+        .await
+    }
+
+    pub async fn load_with_cache(
+        port: &dyn ProjectSessionQueryPort,
+        project: ProjectId,
+        root: ResourceVersion,
+        kind: AssetKind,
+        revision: ProjectRevision,
+        limits: SceneSnapshotLimits,
+        context: OperationContext,
+        previous: Option<&Self>,
+        demand: cell_3d::display::ResourceDemand,
+        cache: Option<Arc<crate::resource_cache::ResourceCache>>,
+    ) -> Result<Self, Error> {
         let error = |code, message| Error::new(code, "load asset resource snapshot", message);
         if !matches!(kind, AssetKind::Model | AssetKind::Material)
             && kind != crate::effect_asset_kind()
@@ -82,7 +101,8 @@ impl AssetResourceSnapshot {
                 "preview root must be Model, Material or Effect",
             ));
         }
-        let mut loader = Loader::new(port, project, revision, limits, context);
+        let mut loader = Loader::new(port, project, revision, limits, context.clone());
+        loader.cache = cache.clone();
         loader.check()?;
         check_generation(port, project, revision)?;
         let catalog = port.current_catalog()?;
@@ -111,6 +131,7 @@ impl AssetResourceSnapshot {
             current_versions: BTreeMap::new(),
             stats: SceneSnapshotStats::default(),
             demand,
+            prepared: Default::default(),
         };
         let previous_blocks = previous
             .filter(|prior| prior.project == project)
@@ -197,6 +218,21 @@ impl AssetResourceSnapshot {
                 )
             })?;
         }
+        let requested_textures = if demand == cell_3d::display::ResourceDemand::FULL {
+            result.textures.keys().copied().collect()
+        } else {
+            textures
+        };
+        drop(payload_documents);
+        result.prepared = crate::PreparedResources::prepare(
+            cache,
+            &result.models,
+            &result.textures,
+            &requested_textures,
+            &result.blocks,
+            &context,
+        )
+        .await?;
         // Reauthorize the root after all dependency reads and cache reuse. A fresh bounded read
         // verifies physical Head, epoch, exact version and frozen descriptor digest, including a
         // resource with no blocks/dependencies. A generation-only check cannot verify physical Head.

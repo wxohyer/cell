@@ -441,6 +441,20 @@ impl PreparedSource {
     }
 }
 impl SceneRenderSource for PreparedSource {
+    fn decoded_primitive(
+        &self,
+        key: &cell_3d::projection::PrimitiveKey,
+    ) -> Option<Arc<VerifiedPrimitive>> {
+        self.snapshot()?
+            .prepared
+            .primitive(key, self.model(key.model)?)
+    }
+    fn decoded_mips(&self, version: ResourceVersion) -> Option<Arc<VerifiedTextureMips>> {
+        self.snapshot()?
+            .prepared
+            .mips(version, self.texture(version)?)
+    }
+
     fn resolve(&self, reference: &AssetRef) -> Option<ResourceVersion> {
         if reference.asset == self.neutral.version.asset
             && reference

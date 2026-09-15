@@ -115,6 +115,7 @@ impl EffectPreview {
             |v| snapshot.textures.get(&v).map(AsRef::as_ref),
             |v| snapshot.models.get(&v).map(AsRef::as_ref),
             |b| snapshot.blocks.get(&b.blob).map(AsRef::as_ref),
+            &snapshot.prepared,
         )?;
         let bounds = program_bounds(&program, &resources)?;
         let (guide_frame, guide_resources) = path_guides(asset, bounds);
@@ -260,6 +261,7 @@ pub(crate) fn build_render_resources<'a>(
     texture: impl Fn(ResourceVersion) -> Option<&'a TextureAsset>,
     model: impl Fn(ResourceVersion) -> Option<&'a ModelAsset>,
     block: impl Fn(&DataBlock) -> Option<&'a [u8]>,
+    prepared: &scene_editor::PreparedResources,
 ) -> Result<EffectRenderResources, String> {
     let mut result = EffectRenderResources::default();
     let mut decoded = BTreeMap::<ResourceVersion, Arc<DecodedTextureMip>>::new();
@@ -278,11 +280,18 @@ pub(crate) fn build_render_resources<'a>(
                 if base.width > 2048 || base.height > 2048 {
                     return Err("特效贴图边长超过2048".into());
                 }
-                let value = Arc::new(
-                    source
-                        .decode_mip(0, 64 * 1024 * 1024 - texture_bytes, &block)
-                        .map_err(|e| e.to_string())?,
-                );
+                let value = if let Some(shared) = prepared.mips(v, source) {
+                    shared.first().ok_or("共享贴图没有mip")?.clone()
+                } else {
+                    Arc::new(
+                        source
+                            .decode_mip(0, 64 * 1024 * 1024 - texture_bytes, &block)
+                            .map_err(|e| e.to_string())?,
+                    )
+                };
+                if value.rgba8.len() as u64 > 64 * 1024 * 1024 - texture_bytes {
+                    return Err("特效贴图超过CPU工作集预算".into());
+                }
                 texture_bytes += value.rgba8.len() as u64;
                 decoded.insert(v, value.clone());
                 value
@@ -315,8 +324,8 @@ pub(crate) fn build_render_resources<'a>(
             let EffectResourceSource::Asset(reference) = &resource.source else {
                 return Err("代理模型别名未解析".into());
             };
-            let source =
-                model(version(reference).ok_or("代理模型版本未解析")?).ok_or("代理模型缺失")?;
+            let version = version(reference).ok_or("代理模型版本未解析")?;
+            let source = model(version).ok_or("代理模型缺失")?;
             let owner = source
                 .nodes
                 .iter()
@@ -330,9 +339,28 @@ pub(crate) fn build_render_resources<'a>(
             if !mesh.primitives.iter().any(|p| p.id == *primitive) {
                 return Err("代理Primitive不属于该节点".into());
             }
-            let value = source
-                .decode_primitive(primitive, 8 * 1024 * 1024 - geometry_bytes, &block)
-                .map_err(|e| e.to_string())?;
+            let value = if let Some(shared) = prepared.primitive(
+                &cell_3d::projection::PrimitiveKey {
+                    model: version,
+                    primitive: primitive.clone(),
+                },
+                source,
+            ) {
+                if source
+                    .primitive_output_bytes(primitive)
+                    .map_err(|e| e.to_string())?
+                    > 8 * 1024 * 1024 - geometry_bytes
+                {
+                    return Err("特效几何超过CPU工作集预算".into());
+                }
+                shared.decoded_arc()
+            } else {
+                Arc::new(
+                    source
+                        .decode_primitive(primitive, 8 * 1024 * 1024 - geometry_bytes, &block)
+                        .map_err(|e| e.to_string())?,
+                )
+            };
             if value.joints.is_some() || value.weights.is_some() || value.texcoords.is_empty() {
                 return Err("特效代理仅支持有UV0的静态几何".into());
             }
@@ -344,7 +372,7 @@ pub(crate) fn build_render_resources<'a>(
             if geometry_bytes > 8 * 1024 * 1024 {
                 return Err("特效代理超过8MiB".into());
             }
-            result.primitives.insert(key, Arc::new(value));
+            result.primitives.insert(key, value);
         }
     }
     Ok(result)

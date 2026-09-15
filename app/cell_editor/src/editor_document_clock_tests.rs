@@ -48,6 +48,7 @@ fn scene_document_clock_uses_elapsed_time_and_stops_for_inactive_or_paused_views
         projection: Default::default(),
         stats: Default::default(),
         demand: cell_3d::display::ResourceDemand::FULL,
+        prepared: Default::default(),
     });
     let author_before = snapshot.scene.clone();
     for deltas in [
@@ -166,6 +167,7 @@ fn playback_fixture() -> scene_editor::SceneResourceSnapshot {
         projection: Default::default(),
         stats: Default::default(),
         demand: cell_3d::display::ResourceDemand::FULL,
+        prepared: Default::default(),
     }
 }
 

@@ -449,8 +449,9 @@ impl ProjectController {
             .read
             .begin(cell_storage::OperationPriority::Low);
         let worker_key = key.clone();
+        let cache = self.resource_cache.clone();
         let dispatch = self.asset_thumbnails.tasks.dispatch(move || async move {
-            let result = AssetResourceSnapshot::load(
+            let result = AssetResourceSnapshot::load_with_cache(
                 session.as_ref(),
                 worker_key.project,
                 ResourceVersion {
@@ -462,6 +463,8 @@ impl ProjectController {
                 thumbnail_limits(),
                 context.with_budget(DESCRIPTOR_BYTES + SOURCE_BYTES),
                 None,
+                cell_3d::display::ResourceDemand::FULL,
+                Some(cache),
             )
             .await
             .map(Arc::new);

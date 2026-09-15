@@ -37,6 +37,8 @@ pub struct StaticSceneStats {
     pub geometry_decode_bytes: u64,
     pub texture_decode_bytes: u64,
     pub geometry_cache_hits: usize,
+    pub geometry_cpu_cache_hits: usize,
+    pub texture_cpu_cache_hits: usize,
     pub texture_cache_hits: usize,
     /// Allocations made by this update; excludes the renderer's identity palette.
     pub skin_palette_allocations: usize,
@@ -631,17 +633,30 @@ impl StaticSceneRenderer {
                 if !checked_models.contains_key(&key.model) {
                     checked_models.insert(key.model, model.validated()?);
                 }
-                let decoded = checked_models[&key.model].decode_primitive(
-                    &key.primitive,
-                    self.limits.max_decode_bytes - decode_bytes,
-                    |b| source.block(b),
-                )?;
+                let (decoded, cpu_hit) = if let Some(prepared) = source.decoded_primitive(&key) {
+                    if prepared.fingerprint() != model.primitive_fingerprint(&key.primitive)? {
+                        return Err(StaticRenderError::Missing(
+                            "shared decoded primitive identity",
+                        ));
+                    }
+                    stats.geometry_cpu_cache_hits += 1;
+                    (prepared, true)
+                } else {
+                    (
+                        Arc::new(checked_models[&key.model].decode_verified_primitive(
+                            &key.primitive,
+                            self.limits.max_decode_bytes - decode_bytes,
+                            |b| source.block(b),
+                        )?),
+                        false,
+                    )
+                };
                 let decoded_bytes = decoded.positions.len() as u64 * 12
                     + decoded.indices.len() as u64 * 4
                     + decoded.normals.as_ref().map_or(0, |v| v.len() as u64 * 12)
                     + decoded.tangents.as_ref().map_or(0, |v| v.len() as u64 * 16)
                     + decoded.colors.as_ref().map_or(0, |v| v.len() as u64 * 16)
-                    + decoded.joints.as_ref().map_or(0, |v| v.len() as u64 * 16)
+                    + decoded.joints.as_ref().map_or(0, |v| v.len() as u64 * 8)
                     + decoded.weights.as_ref().map_or(0, |v| v.len() as u64 * 16)
                     + decoded
                         .texcoords
@@ -654,7 +669,9 @@ impl StaticSceneRenderer {
                     self.limits.max_decode_bytes,
                     "CPU decoded resources",
                 )?;
-                stats.geometry_decode_bytes += decoded_bytes;
+                if !cpu_hit {
+                    stats.geometry_decode_bytes += decoded_bytes;
+                }
                 let bytes = (decoded.positions.len() as u64)
                     .checked_mul(
                         (std::mem::size_of::<Vertex>() + std::mem::size_of::<SkinVertex>()) as u64,
@@ -717,10 +734,21 @@ impl StaticSceneRenderer {
                 stats.texture_cache_hits += 1;
                 old.bytes
             } else {
-                let mips = texture
-                    .decode_mips(self.limits.max_decode_bytes - decode_bytes, |b| {
-                        source.block(b)
-                    })?;
+                let (mips, cpu_hit) = if let Some(prepared) = source.decoded_mips(*key) {
+                    if prepared.fingerprint() != texture.mip_fingerprint()? {
+                        return Err(StaticRenderError::Missing("shared decoded mip identity"));
+                    }
+                    stats.texture_cpu_cache_hits += 1;
+                    (prepared, true)
+                } else {
+                    (
+                        Arc::new(texture.decode_verified_mips(
+                            self.limits.max_decode_bytes - decode_bytes,
+                            |b| source.block(b),
+                        )?),
+                        false,
+                    )
+                };
                 if mips[0].width > self.device.limits().max_texture_dimension_2d
                     || mips[0].height > self.device.limits().max_texture_dimension_2d
                 {
@@ -733,7 +761,9 @@ impl StaticSceneRenderer {
                     self.limits.max_decode_bytes,
                     "CPU decoded resources",
                 )?;
-                stats.texture_decode_bytes += bytes;
+                if !cpu_hit {
+                    stats.texture_decode_bytes += bytes;
+                }
                 new_textures.insert(*key, mips);
                 bytes
             };
@@ -762,7 +792,7 @@ impl StaticSceneRenderer {
             } else {
                 let (decoded, center, bytes) = new_geometry.remove(&key).unwrap();
                 stats.geometry_upload_bytes += bytes;
-                Arc::new(upload_geometry(&self.device, decoded, center, bytes))
+                Arc::new(upload_geometry(&self.device, &decoded, center, bytes))
             };
             geometries.insert(key, geometry);
         }
@@ -774,7 +804,7 @@ impl StaticSceneRenderer {
                 let texture = upload_texture(
                     &self.device,
                     &self.queue,
-                    &new_textures.remove(&key).unwrap(),
+                    new_textures.remove(&key).unwrap().iter().map(AsRef::as_ref),
                 );
                 stats.texture_upload_bytes += texture.bytes;
                 Arc::new(texture)
@@ -1169,7 +1199,7 @@ fn uniform_entry(
 }
 fn upload_geometry(
     device: &wgpu::Device,
-    decoded: DecodedPrimitive,
+    decoded: &DecodedPrimitive,
     center: [f64; 3],
     bytes: u64,
 ) -> Geometry {
@@ -1248,11 +1278,12 @@ fn upload_skin_palette(
         bind_group,
     }
 }
-fn upload_texture(
+fn upload_texture<'a>(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    mips: &[DecodedTextureMip],
+    mips: impl IntoIterator<Item = &'a DecodedTextureMip>,
 ) -> Texture {
+    let mips: Vec<_> = mips.into_iter().collect();
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("render.three_d.texture.color-and-data"),
         size: wgpu::Extent3d {

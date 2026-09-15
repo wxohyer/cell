@@ -66,3 +66,5 @@ Scene/Prefab v4 的 typed `EffectComponent` 通过 `SceneEditRequest::AddEffect/
 迁移能力，仍不会自动升级作者文档；显式 `ProjectCommand::MigrateDomains` 建立 epoch 7 屏障、
 保留身份和历史备份后才能保存特效绑定。复制重新映射实体、组件与 Prefab 实例路径，无法保持
 精确 revision 的资源复制明确拒绝。格式和预算见[特效规格](../docs/architecture/courseware-effect-format-v1.md)。
+
+[共享 CPU 资源](docs/shared-cpu-resources.md)说明有界共享读取、验证后的解码结果、single-flight取消与保活计费。

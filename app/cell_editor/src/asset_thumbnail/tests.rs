@@ -36,6 +36,7 @@ fn material_snapshot(color: [f64; 4], seed: u128) -> Arc<AssetResourceSnapshot> 
         current_versions: BTreeMap::from([(root.asset, root)]),
         stats: Default::default(),
         demand: cell_3d::display::ResourceDemand::FULL,
+        prepared: Default::default(),
     })
 }
 fn key(snapshot: &AssetResourceSnapshot) -> ThumbnailRequestKey {

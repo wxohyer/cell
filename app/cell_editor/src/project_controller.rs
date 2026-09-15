@@ -70,6 +70,7 @@ enum BrowserProjection {
 }
 
 pub struct ProjectController {
+    resource_cache: Arc<scene_editor::resource_cache::ResourceCache>,
     model: ProjectExplorerModel,
     session: Option<ProjectSessionHandle>,
     provider: Option<ProjectStoreProviderHandle>,
@@ -251,6 +252,12 @@ impl ProjectController {
         {
             let provider: ProjectStoreProviderHandle = Arc::new(DesktopProjectStoreProvider::new());
             let mut controller = Self {
+                resource_cache: Arc::new(scene_editor::resource_cache::ResourceCache::new(
+                    scene_editor::resource_cache::ResourceCacheLimits {
+                        max_total_bytes: 1536 * 1024 * 1024,
+                        ..Default::default()
+                    },
+                )),
                 model: ProjectExplorerModel::default(),
                 session: None,
                 provider: Some(provider),
@@ -283,6 +290,12 @@ impl ProjectController {
         #[cfg(target_arch = "wasm32")]
         {
             let mut controller = Self {
+                resource_cache: Arc::new(scene_editor::resource_cache::ResourceCache::new(
+                    scene_editor::resource_cache::ResourceCacheLimits {
+                        max_total_bytes: 1536 * 1024 * 1024,
+                        ..Default::default()
+                    },
+                )),
                 model: ProjectExplorerModel::default(),
                 session: None,
                 provider: None,
@@ -1544,6 +1557,7 @@ impl ProjectController {
             .display_demand
             .unwrap_or(cell_3d::display::ResourceDemand::UNLIT);
         let previous = self.scene.snapshot.clone();
+        let cache = self.resource_cache.clone();
         self.scene.refresh_requested = false;
         self.scene.pending = Some(key);
         let mut read = ReadTaskControl::default();
@@ -1551,7 +1565,7 @@ impl ProjectController {
         self.scene.pending_read = Some((key, read));
         let result = self.dispatch_task(
             move || async move {
-                let result = SceneResourceSnapshot::load_with_demand(
+                let result = SceneResourceSnapshot::load_with_cache(
                     session.as_ref(),
                     key.project,
                     key.scene,
@@ -1567,6 +1581,7 @@ impl ProjectController {
                     context,
                     previous.as_deref(),
                     demand,
+                    Some(cache),
                 )
                 .await
                 .map(Arc::new);
@@ -2968,6 +2983,7 @@ impl ProjectController {
     }
 
     pub fn poll_async(&mut self) -> Option<ProjectControllerOutcome> {
+        self.resource_cache.wake_cancelled_waiters();
         let cancelled_reads_drained = self.schedule_read_priority();
         self.collect_browser_state_completions();
         if let Some(event) = self.tasks.poll() {
@@ -3777,6 +3793,9 @@ mod tests {
         register_session_adapters(session.as_ref()).unwrap();
         let project = session.manifest().project_id;
         let controller = ProjectController {
+            resource_cache: Arc::new(scene_editor::resource_cache::ResourceCache::new(
+                Default::default(),
+            )),
             model: model_from_session(session.as_ref()).unwrap(),
             session: Some(session),
             provider: Some(provider.clone()),
@@ -4241,6 +4260,9 @@ mod tests {
         assert_editor_domains(session.as_ref());
 
         let mut controller = ProjectController {
+            resource_cache: Arc::new(scene_editor::resource_cache::ResourceCache::new(
+                Default::default(),
+            )),
             model: model_from_session(session.as_ref()).unwrap(),
             session: Some(session),
             provider: Some(provider),

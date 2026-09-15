@@ -32,6 +32,7 @@ fn material() -> Arc<AssetResourceSnapshot> {
         current_versions: BTreeMap::from([(root.asset, root)]),
         stats: Default::default(),
         demand: cell_3d::display::ResourceDemand::FULL,
+        prepared: Default::default(),
     })
 }
 #[test]

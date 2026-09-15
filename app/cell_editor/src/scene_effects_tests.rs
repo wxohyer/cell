@@ -310,6 +310,7 @@ fn fixture(with_model: bool, model_anchor: bool) -> Fixture {
         projection,
         stats: Default::default(),
         demand: cell_3d::display::ResourceDemand::FULL,
+        prepared: Default::default(),
     };
     assert_eq!(snapshot.effect_instances().unwrap().len(), 1);
     Fixture {

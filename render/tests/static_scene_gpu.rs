@@ -271,6 +271,8 @@ fn binding(texture: ResourceVersion) -> TextureBinding {
 #[derive(Default)]
 struct Source {
     demand: cell_3d::display::ResourceDemand,
+    verified_primitives: BTreeMap<PrimitiveKey, Arc<VerifiedPrimitive>>,
+    verified_mips: BTreeMap<ResourceVersion, Arc<VerifiedTextureMips>>,
     models: BTreeMap<ResourceVersion, ModelAsset>,
     materials: BTreeMap<ResourceVersion, MaterialAsset>,
     textures: BTreeMap<ResourceVersion, TextureAsset>,
@@ -280,6 +282,12 @@ struct Source {
     ignore_pin: bool,
 }
 impl SceneRenderSource for Source {
+    fn decoded_primitive(&self, key: &PrimitiveKey) -> Option<Arc<VerifiedPrimitive>> {
+        self.verified_primitives.get(key).cloned()
+    }
+    fn decoded_mips(&self, version: ResourceVersion) -> Option<Arc<VerifiedTextureMips>> {
+        self.verified_mips.get(&version).cloned()
+    }
     fn resource_demand(&self) -> cell_3d::display::ResourceDemand {
         self.demand
     }
@@ -387,6 +395,17 @@ impl Fixture {
             .insert(BlobId::for_bytes(&pixels), pixels.to_vec());
         self.source.heads.insert(key.asset, key);
         key
+    }
+
+    fn verified_inputs(&self) -> (Arc<VerifiedPrimitive>, Arc<VerifiedTextureMips>) {
+        let block = |block: &DataBlock| self.source.blocks.get(&block.blob).map(Vec::as_slice);
+        let geometry = self.source.models[&self.model]
+            .decode_verified_primitive(&local("primitive"), 1024 * 1024, block)
+            .unwrap();
+        let mips = self.source.textures[&self.texture]
+            .decode_verified_mips(1024 * 1024, block)
+            .unwrap();
+        (Arc::new(geometry), Arc::new(mips))
     }
 
     fn pbr_with_five_maps(alpha: AlphaMode, base_alpha: u8) -> Self {
@@ -3113,4 +3132,250 @@ async fn omitted_visual_payloads_still_validate_every_declared_material_uv_set()
 #[test]
 fn omitted_visual_payloads_still_validate_every_declared_material_uv_set_native() {
     pollster::block_on(omitted_visual_payloads_still_validate_every_declared_material_uv_set());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn verified_cpu_payloads_are_reused_by_two_independent_gpu_renderers() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut fixture = Fixture::new(1);
+    let (geometry, mips) = fixture.verified_inputs();
+    fixture
+        .source
+        .verified_primitives
+        .insert(fixture.projection.draws[0].geometry.clone(), geometry);
+    fixture.source.verified_mips.insert(fixture.texture, mips);
+    // A fallback decode cannot accidentally make the shared-input test pass.
+    fixture.source.blocks.clear();
+    let mut first = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    let mut second = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    let mut observations = Vec::new();
+    for renderer in [&mut first, &mut second] {
+        renderer
+            .update(&fixture.projection, &fixture.source)
+            .unwrap();
+        let stats = renderer.stats();
+        assert_eq!(stats.geometry_decode_bytes, 0);
+        assert_eq!(stats.texture_decode_bytes, 0);
+        assert_eq!(stats.geometry_cpu_cache_hits, 1);
+        assert_eq!(stats.texture_cpu_cache_hits, 1);
+        // R08 shares CPU values. These are still two independently allocated GPU resource sets.
+        assert!(stats.geometry_upload_bytes > 0);
+        assert_eq!(stats.texture_upload_bytes, 16);
+        let mut view = StaticSceneView::new(renderer, StaticViewLimits::default());
+        let output = target(&ctx);
+        let raster = pixels(&ctx, renderer, &mut view, &output, camera()).await;
+        near(at(&raster, 32, 32), [255, 0, 0, 255]);
+        observations.push((stats, raster));
+    }
+    assert_eq!(fixture.source.reads.get(), 0);
+    assert_eq!(observations[0].1, observations[1].1);
+    assert_eq!(
+        observations[0].0.geometry_upload_bytes,
+        observations[1].0.geometry_upload_bytes
+    );
+    assert_eq!(
+        observations[0].0.texture_bytes,
+        observations[1].0.texture_bytes
+    );
+    validation(scope).await;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn verified_cpu_payloads_are_reused_by_two_independent_gpu_renderers_native() {
+    pollster::block_on(verified_cpu_payloads_are_reused_by_two_independent_gpu_renderers());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn mismatched_verified_payloads_reject_without_replacing_accepted_gpu_state() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut fixture = Fixture::new(1);
+    let (geometry, mips) = fixture.verified_inputs();
+    let original_model = fixture.source.models[&fixture.model].clone();
+    let mut alternate_bytes = fixture.source.blocks[&original_model.blocks[0].blob].clone();
+    alternate_bytes[..4].copy_from_slice(&(-0.25_f32).to_le_bytes());
+    let mut alternate_model = original_model.clone();
+    alternate_model.blocks[0].blob = BlobId::for_bytes(&alternate_bytes);
+    let alternate_geometry = Arc::new(
+        alternate_model
+            .decode_verified_primitive(&local("primitive"), 1024 * 1024, |_| {
+                Some(alternate_bytes.as_slice())
+            })
+            .unwrap(),
+    );
+    assert_ne!(alternate_geometry.fingerprint(), geometry.fingerprint());
+    fixture
+        .source
+        .verified_primitives
+        .insert(fixture.projection.draws[0].geometry.clone(), geometry);
+    fixture
+        .source
+        .verified_mips
+        .insert(fixture.texture, mips.clone());
+    fixture.source.blocks.clear();
+    let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    renderer
+        .update(&fixture.projection, &fixture.source)
+        .unwrap();
+    let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+    let output = target(&ctx);
+    let prior = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
+    let stats = renderer.stats();
+
+    for geometry_mismatch in [true, false] {
+        let expected = if geometry_mismatch {
+            // A fresh GPU key ensures this provided Arc is actually consulted, not ignored
+            // because an already accepted immutable GPU version is resident.
+            let model = version(&mut fixture.ids);
+            fixture.source.models.insert(model, original_model.clone());
+            fixture.projection.draws[0].geometry.model = model;
+            fixture.source.verified_primitives.insert(
+                fixture.projection.draws[0].geometry.clone(),
+                alternate_geometry.clone(),
+            );
+            "shared decoded primitive identity"
+        } else {
+            fixture.projection.draws[0].geometry.model = fixture.model;
+            let changed = fixture.replace_texture([0, 255, 0, 255].repeat(4).try_into().unwrap());
+            assert_ne!(
+                fixture.source.textures[&changed].mip_fingerprint().unwrap(),
+                mips.fingerprint()
+            );
+            fixture.source.verified_mips.insert(changed, mips.clone());
+            "shared decoded mip identity"
+        };
+        let view_stats = view.stats();
+        let error = renderer
+            .update(&fixture.projection, &fixture.source)
+            .unwrap_err();
+        assert!(
+            matches!(error, StaticRenderError::Missing(message) if message == expected),
+            "{error}"
+        );
+        assert_eq!(renderer.stats(), stats);
+        assert_eq!(view.stats(), view_stats);
+        assert_eq!(
+            pixels(&ctx, &renderer, &mut view, &output, camera()).await,
+            prior
+        );
+        assert_eq!(
+            fixture.source.reads.get(),
+            0,
+            "mismatched verified values must not silently fall back"
+        );
+    }
+    validation(scope).await;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn mismatched_verified_payloads_reject_without_replacing_accepted_gpu_state_native() {
+    pollster::block_on(mismatched_verified_payloads_reject_without_replacing_accepted_gpu_state());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn primitive_cpu_fingerprint_ignores_unrelated_floor_but_tracks_streams_and_blobs() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut fixture = Fixture::new(1);
+    let (geometry, mips) = fixture.verified_inputs();
+    let mut expanded = fixture.source.models[&fixture.model].clone();
+    let original_bytes = fixture.source.blocks[&expanded.blocks[0].blob].clone();
+    let mut floor_bytes = original_bytes.clone();
+    floor_bytes[..4].copy_from_slice(&(-0.5_f32).to_le_bytes());
+    let mut floor = expanded.meshes[0].primitives[0].clone();
+    floor.id = local("unrelated-floor");
+    for stream in [&mut floor.positions, &mut floor.indices]
+        .into_iter()
+        .chain(floor.texcoords.iter_mut())
+    {
+        for chunk in &mut stream.chunks {
+            chunk.role = "floor-geometry".into();
+        }
+    }
+    expanded.meshes[0].primitives.push(floor);
+    expanded.blocks.push(DataBlock {
+        role: "floor-geometry".into(),
+        blob: BlobId::for_bytes(&floor_bytes),
+        len: floor_bytes.len() as u64,
+    });
+    expanded.validate().unwrap();
+    assert_eq!(
+        expanded.primitive_fingerprint(&local("primitive")).unwrap(),
+        geometry.fingerprint()
+    );
+    let expanded_version = version(&mut fixture.ids);
+    fixture
+        .source
+        .models
+        .insert(expanded_version, expanded.clone());
+    fixture.projection.draws[0].geometry.model = expanded_version;
+    fixture.source.verified_primitives.insert(
+        fixture.projection.draws[0].geometry.clone(),
+        geometry.clone(),
+    );
+    fixture.source.verified_mips.insert(fixture.texture, mips);
+    fixture.source.blocks.clear();
+    let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    renderer
+        .update(&fixture.projection, &fixture.source)
+        .unwrap();
+    assert_eq!(renderer.stats().geometry_cpu_cache_hits, 1);
+    assert_eq!(renderer.stats().geometry_decode_bytes, 0);
+    let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+    let output = target(&ctx);
+    let prior = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
+    near(at(&prior, 32, 32), [255, 0, 0, 255]);
+    let stats = renderer.stats();
+
+    for change_stream in [true, false] {
+        let mut changed = expanded.clone();
+        if change_stream {
+            // Both streams remain individually valid, but UV0 now identifies different bytes.
+            changed.meshes[0].primitives[0].texcoords.swap(0, 1);
+        } else {
+            let mut changed_bytes = original_bytes.clone();
+            changed_bytes[..4].copy_from_slice(&(-0.25_f32).to_le_bytes());
+            changed.blocks[0].blob = BlobId::for_bytes(&changed_bytes);
+        }
+        changed.validate().unwrap();
+        assert_ne!(
+            changed.primitive_fingerprint(&local("primitive")).unwrap(),
+            geometry.fingerprint()
+        );
+        let changed_version = version(&mut fixture.ids);
+        fixture.source.models.insert(changed_version, changed);
+        fixture.projection.draws[0].geometry.model = changed_version;
+        fixture.source.verified_primitives.insert(
+            fixture.projection.draws[0].geometry.clone(),
+            geometry.clone(),
+        );
+        let error = renderer
+            .update(&fixture.projection, &fixture.source)
+            .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                StaticRenderError::Missing("shared decoded primitive identity")
+            ),
+            "{error}"
+        );
+        assert_eq!(renderer.stats(), stats);
+        assert_eq!(
+            pixels(&ctx, &renderer, &mut view, &output, camera()).await,
+            prior
+        );
+    }
+    assert_eq!(fixture.source.reads.get(), 0);
+    validation(scope).await;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn primitive_cpu_fingerprint_ignores_unrelated_floor_but_tracks_streams_and_blobs_native() {
+    pollster::block_on(
+        primitive_cpu_fingerprint_ignores_unrelated_floor_but_tracks_streams_and_blobs(),
+    );
 }

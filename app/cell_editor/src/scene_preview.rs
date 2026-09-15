@@ -609,6 +609,16 @@ fn available_animation_clips(snapshot: &SceneResourceSnapshot) -> Vec<(ResourceV
 
 struct SnapshotSource<'a>(&'a SceneResourceSnapshot);
 impl SceneRenderSource for SnapshotSource<'_> {
+    fn decoded_primitive(
+        &self,
+        key: &cell_3d::projection::PrimitiveKey,
+    ) -> Option<Arc<VerifiedPrimitive>> {
+        self.0.prepared.primitive(key, self.model(key.model)?)
+    }
+    fn decoded_mips(&self, version: ResourceVersion) -> Option<Arc<VerifiedTextureMips>> {
+        self.0.prepared.mips(version, self.texture(version)?)
+    }
+
     fn resource_demand(&self) -> cell_3d::display::ResourceDemand {
         self.0.demand
     }

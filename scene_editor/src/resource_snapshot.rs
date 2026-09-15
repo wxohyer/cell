@@ -66,6 +66,7 @@ pub struct SceneResourceSnapshot {
     pub projection: SceneProjection,
     pub stats: SceneSnapshotStats,
     pub demand: cell_3d::display::ResourceDemand,
+    pub prepared: crate::PreparedResources,
 }
 impl SceneResourceSnapshot {
     /// Scene/Prefab v1 references float to the Catalog version frozen for this load. Explicit
@@ -103,6 +104,31 @@ impl SceneResourceSnapshot {
         previous: Option<&Self>,
         demand: cell_3d::display::ResourceDemand,
     ) -> Result<Self, Error> {
+        Self::load_with_cache(
+            port,
+            project,
+            scene_asset,
+            revision,
+            limits,
+            context,
+            previous,
+            demand,
+            None,
+        )
+        .await
+    }
+
+    pub async fn load_with_cache(
+        port: &dyn ProjectSessionQueryPort,
+        project: ProjectId,
+        scene_asset: AssetId,
+        revision: ProjectRevision,
+        limits: SceneSnapshotLimits,
+        context: OperationContext,
+        previous: Option<&Self>,
+        demand: cell_3d::display::ResourceDemand,
+        cache: Option<Arc<crate::resource_cache::ResourceCache>>,
+    ) -> Result<Self, Error> {
         context
             .check(0)
             .map_err(|e| error(Code::Cancelled, e.to_string()))?;
@@ -114,6 +140,7 @@ impl SceneResourceSnapshot {
             limits,
             context,
             stats: SceneSnapshotStats::default(),
+            cache: cache.clone(),
         };
         let author = loader.author(scene_asset).await?;
         if author.document.domain != "cell.scene" {
@@ -147,6 +174,7 @@ impl SceneResourceSnapshot {
             projection: SceneProjection::default(),
             stats: SceneSnapshotStats::default(),
             demand,
+            prepared: Default::default(),
         };
         let mut pending = Pending::new(&catalog, limits.max_resources);
         pending.scene(&snapshot.scene)?;
@@ -268,6 +296,21 @@ impl SceneResourceSnapshot {
                     .await?;
             }
         }
+        let requested_textures = if demand == cell_3d::display::ResourceDemand::FULL {
+            snapshot.textures.keys().copied().collect()
+        } else {
+            textures
+        };
+        drop(payload_documents);
+        snapshot.prepared = crate::PreparedResources::prepare(
+            cache,
+            &snapshot.effect_models,
+            &snapshot.textures,
+            &requested_textures,
+            &snapshot.blocks,
+            &loader.context,
+        )
+        .await?;
         // Recheck persistent Head as well as in-memory revision after all reads and cache reuse.
         // This also covers an empty scene and a provider which changes its draft without advancing.
         let final_author = loader.author(scene_asset).await?;
@@ -473,6 +516,7 @@ fn checked_bytes(current: u64, extra: u64, max: u64) -> Result<u64, Error> {
         .ok_or_else(|| error(Code::BudgetExceeded, "resource snapshot bytes"))
 }
 pub(crate) struct Loader<'a> {
+    pub(crate) cache: Option<Arc<crate::resource_cache::ResourceCache>>,
     port: &'a dyn ProjectSessionQueryPort,
     project: ProjectId,
     revision: ProjectRevision,
@@ -489,6 +533,7 @@ impl<'a> Loader<'a> {
         context: OperationContext,
     ) -> Self {
         Self {
+            cache: None,
             port,
             project,
             revision,
@@ -643,7 +688,74 @@ impl<'a> Loader<'a> {
                     block.len,
                     self.limits.max_resource_bytes,
                 )?;
-                let bytes = if let Some(bytes) = previous.and_then(|prior| prior.get(&block.blob)) {
+                let bytes = if let Some(cache) = self.cache.clone() {
+                    use crate::resource_cache::*;
+                    // A caller-supplied previous snapshot is still an input. A warm service hit
+                    // must not conceal corrupted bytes in that explicitly supplied input.
+                    if let Some(prior) = previous.and_then(|p| p.get(&block.blob)) {
+                        validated
+                            .validate_blob(&block.role, prior)
+                            .map_err(invalid)?;
+                    }
+                    let did_read = std::cell::Cell::new(false);
+                    let bounded = self.bounded(block.len)?;
+                    let value = cache
+                        .get_or_prepare(
+                            ResourceCacheKey {
+                                class: ResourceCacheClass::Raw,
+                                digest: block.blob,
+                            },
+                            ResourcePrepareBudget {
+                                value_bytes: block.len,
+                                scratch_bytes: block.len,
+                            },
+                            self.context.clone(),
+                            |shared| async {
+                                let bytes = if let Some(bytes) =
+                                    previous.and_then(|p| p.get(&block.blob))
+                                {
+                                    bytes.clone()
+                                } else {
+                                    did_read.set(true);
+                                    let context = OperationContext {
+                                        cancellation: shared.cancellation,
+                                        ..bounded
+                                    };
+                                    Arc::<[u8]>::from(
+                                        self.read_in_context(
+                                            version,
+                                            &block.role,
+                                            block.len,
+                                            context,
+                                        )
+                                        .await?,
+                                    )
+                                };
+                                validated
+                                    .validate_blob(&block.role, &bytes)
+                                    .map_err(invalid)?;
+                                Ok(ResourceCacheValue::Raw(bytes))
+                            },
+                        )
+                        .await?;
+                    let ResourceCacheValue::Raw(bytes) = value else {
+                        return Err(invalid("shared raw resource type"));
+                    };
+                    if did_read.get() {
+                        self.stats.resource_bytes_read = checked_bytes(
+                            self.stats.resource_bytes_read,
+                            block.len,
+                            self.limits.max_resource_bytes,
+                        )?;
+                    } else {
+                        self.stats.reused_resource_bytes = checked_bytes(
+                            self.stats.reused_resource_bytes,
+                            block.len,
+                            self.limits.max_resource_bytes,
+                        )?;
+                    }
+                    bytes
+                } else if let Some(bytes) = previous.and_then(|prior| prior.get(&block.blob)) {
                     self.stats.reused_resource_bytes = checked_bytes(
                         self.stats.reused_resource_bytes,
                         block.len,
@@ -696,6 +808,16 @@ impl<'a> Loader<'a> {
         max_bytes: u64,
     ) -> Result<Vec<u8>, Error> {
         let context = self.bounded(max_bytes)?;
+        self.read_in_context(version, role, max_bytes, context)
+            .await
+    }
+    async fn read_in_context(
+        &self,
+        version: ResourceVersion,
+        role: &str,
+        max_bytes: u64,
+        context: OperationContext,
+    ) -> Result<Vec<u8>, Error> {
         let result = self
             .port
             .read_resource_blob(

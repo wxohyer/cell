@@ -25,6 +25,7 @@ Revision、事务与恢复边界执行；本 crate 不提供第二个项目写�
 `decode_mip` 在读取前验证指定级别及其完整 RGBA8 输出预算，只请求该 mip 引用的块；
 `decode_mips` 的预算覆盖所有级别。块仍由调用方提供，本 crate 不读取来源文件或 Project，
 也不直接将任意字节转成 GPU 顶点。
+`VerifiedPrimitive` / `VerifiedTextureMips` 由规范decoder构造不可变结果并携带内容/布局指纹，供宿主共享和renderer核对；不能从任意数组直接构造。
 批量读取可使用 `AssetDocument::validated()` / `ModelAsset::validated()` 返回的不可变借用：
 完整元数据在借用建立时验证一次，后续逐块校验与逐 Primitive 解码仍检查预算、长度、摘要和所有
 typed 内容约束。借用期间不能修改描述符，不持久化或跨作者修改复用“已验证”标记。

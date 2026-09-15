@@ -21,6 +21,9 @@ pub use static_import::StaticGltfImport;
 
 mod asset_resource_snapshot;
 pub use asset_resource_snapshot::AssetResourceSnapshot;
+mod prepared_resources;
+pub mod resource_cache;
+pub use prepared_resources::PreparedResources;
 mod resource_snapshot;
 pub use resource_snapshot::{SceneResourceSnapshot, SceneSnapshotLimits, SceneSnapshotStats};
 mod picking;

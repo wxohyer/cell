@@ -35,6 +35,19 @@ use cell_3d::{
 /// A host supplies one authorized, immutable snapshot. A version must always identify the same
 /// document and bytes. References are resolved within that snapshot, never against live heads.
 pub trait SceneRenderSource {
+    fn decoded_primitive(
+        &self,
+        _key: &cell_3d::projection::PrimitiveKey,
+    ) -> Option<std::sync::Arc<cell_3d::asset::VerifiedPrimitive>> {
+        None
+    }
+    fn decoded_mips(
+        &self,
+        _version: ResourceVersion,
+    ) -> Option<std::sync::Arc<cell_3d::asset::VerifiedTextureMips>> {
+        None
+    }
+
     fn resource_demand(&self) -> cell_3d::display::ResourceDemand {
         cell_3d::display::ResourceDemand::FULL
     }

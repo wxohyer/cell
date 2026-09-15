@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub(crate) struct SceneEffects {
+    cache_owner: Option<std::sync::Arc<scene_editor::resource_cache::ResourceCache>>,
     pub warning: Option<String>,
     pub warning_changed: bool,
     pub bounds: Option<WorldBounds>,
@@ -55,10 +56,12 @@ impl SceneEffects {
                 |v| snapshot.textures.get(&v).map(AsRef::as_ref),
                 |v| snapshot.effect_models.get(&v).map(AsRef::as_ref),
                 |b| snapshot.blocks.get(&b.blob).map(AsRef::as_ref),
+                &snapshot.prepared,
             )?;
             programs.insert(instance.effect, program);
             resources.insert(instance.effect, inputs);
         }
+        self.cache_owner = snapshot.prepared.cache.clone();
         self.instances = instances;
         self.programs = programs;
         self.resources = resources;

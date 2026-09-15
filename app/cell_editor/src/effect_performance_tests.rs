@@ -453,3 +453,108 @@ fn authored_speed(snapshot: &SceneResourceSnapshot, id: ProjectedComponentId) ->
         _ => None,
     }
 }
+
+#[test]
+#[ignore = "requires CELL_FX_PROJECT; two read-only full snapshots sharing CPU resources"]
+fn current_main_scene_shared_cpu_resources() -> Result<()> {
+    pollster::block_on(async {
+        let path = PathBuf::from(std::env::var_os("CELL_FX_PROJECT").ok_or("set CELL_FX_PROJECT")?);
+        let provider = DesktopProjectStoreProvider::with_user_state_root(
+            std::env::temp_dir().join(format!("cell-r08-state-{}", std::process::id())),
+        );
+        let port = provider
+            .open_project(
+                ProjectLocator::DesktopPath(path),
+                ProjectAccessMode::ReadOnly,
+            )
+            .await?;
+        register(port.as_ref())?;
+        let catalog = port.current_catalog()?;
+        let revision = ProjectRevision::new(port.current_explorer_snapshot()?.generation);
+        let scene = catalog
+            .asset_by_path(&AssetPath::new("Main.scene")?)
+            .ok_or("missing Main.scene")?
+            .id;
+        let cache = Arc::new(scene_editor::resource_cache::ResourceCache::new(
+            scene_editor::resource_cache::ResourceCacheLimits {
+                max_total_bytes: 1536 * 1024 * 1024,
+                ..Default::default()
+            },
+        ));
+        let load = || {
+            SceneResourceSnapshot::load_with_cache(
+                port.as_ref(),
+                port.manifest().project_id,
+                scene,
+                revision,
+                SceneSnapshotLimits {
+                    max_resource_bytes: 768 * 1024 * 1024,
+                    ..Default::default()
+                },
+                OperationContext::default(),
+                None,
+                cell_3d::display::ResourceDemand::FULL,
+                Some(cache.clone()),
+            )
+        };
+        let start = Instant::now();
+        let first = load().await?;
+        let first_ms = start.elapsed().as_secs_f64() * 1000.;
+        let prepared = cache.stats();
+        let start = Instant::now();
+        let second = load().await?;
+        let second_ms = start.elapsed().as_secs_f64() * 1000.;
+        let reused = cache.stats();
+        assert_eq!(second.stats.resource_bytes_read, 0);
+        assert_eq!(
+            prepared.preparations, reused.preparations,
+            "second view must not decode or read again"
+        );
+        for (blob, bytes) in &first.blocks {
+            assert!(Arc::ptr_eq(bytes, &second.blocks[blob]));
+        }
+        for draw in &first.projection.draws {
+            let model = &first.resources.models[&draw.geometry.model.asset].document;
+            let a = first
+                .prepared
+                .primitive(&draw.geometry, model)
+                .ok_or("missing prepared primitive")?;
+            let b = second
+                .prepared
+                .primitive(&draw.geometry, model)
+                .ok_or("missing shared primitive")?;
+            assert!(Arc::ptr_eq(&a, &b));
+        }
+        assert_eq!(first.scene, second.scene);
+        assert_eq!(first.author_revision, second.author_revision);
+        assert_eq!(first.author_dirty, second.author_dirty);
+        assert_eq!(port.current_catalog()?.assets, catalog.assets);
+        assert_eq!(
+            port.current_explorer_snapshot()?.generation,
+            revision.value()
+        );
+        eprintln!(
+            "CELL_SHARED_CPU_RESOURCES={}",
+            json!({
+                "project_revision": revision.value(), "author_revision": first.author_revision, "author_dirty": first.author_dirty,
+                "first_snapshot_including_decode_ms": first_ms, "second_snapshot_including_cache_ms": second_ms,
+                "first_payload_read_bytes": first.stats.resource_bytes_read, "second_payload_read_bytes": second.stats.resource_bytes_read,
+                "cache_raw_bytes": reused.raw_bytes, "cache_decoded_bytes": reused.decoded_bytes,
+                "cache_total_bytes": reused.total_bytes, "cache_entries": reused.entries,
+                "preparations_before_second": prepared.preparations, "preparations_after_second": reused.preparations,
+                "cache_hits_after_second": reused.cache_hits, "shared_waits": reused.shared_waits,
+                "scope": "CPU snapshots only; same cache, previous=None; OS cache not purged; no GPU/GUI timing"
+            })
+        );
+        drop(first);
+        cache.clear_unused();
+        assert!(
+            cache.stats().total_bytes > 0,
+            "second snapshot still owns the cache data"
+        );
+        drop(second);
+        cache.clear_unused();
+        assert_eq!(cache.stats().total_bytes, 0);
+        Ok(())
+    })
+}

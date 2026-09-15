@@ -391,6 +391,23 @@ impl<'a> StudioSource<'a> {
     }
 }
 impl SceneRenderSource for StudioSource<'_> {
+    fn decoded_primitive(
+        &self,
+        key: &cell_3d::projection::PrimitiveKey,
+    ) -> Option<Arc<VerifiedPrimitive>> {
+        let snapshot = self.model_snapshot?;
+        let canonical = cell_3d::projection::PrimitiveKey {
+            model: snapshot.root,
+            primitive: key.primitive.clone(),
+        };
+        snapshot
+            .prepared
+            .primitive(&canonical, self.model(key.model)?)
+    }
+    fn decoded_mips(&self, version: ResourceVersion) -> Option<Arc<VerifiedTextureMips>> {
+        self.material.prepared.mips(version, self.texture(version)?)
+    }
+
     fn resolve(&self, reference: &AssetRef) -> Option<ResourceVersion> {
         if reference.asset == self.neutral.version.asset
             && reference

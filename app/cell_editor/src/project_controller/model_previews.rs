@@ -375,10 +375,11 @@ impl ProjectController {
             .read
             .begin(cell_storage::OperationPriority::Normal);
         self.model_previews.retry_at = None;
+        let cache = self.resource_cache.clone();
         match self.model_previews.tasks.dispatch(move || async move {
             PreviewEvent {
                 key,
-                result: load_preview_with_context(session, key, context).await,
+                result: load_preview_with_cache(session, key, context, Some(cache)).await,
             }
         }) {
             Ok(ProjectTaskDispatch::Pending) => true,
@@ -502,6 +503,15 @@ async fn load_preview_with_context(
     key: PreviewKey,
     context: OperationContext,
 ) -> Result<Arc<ModelPreviewData>, PreviewReadError> {
+    load_preview_with_cache(session, key, context, None).await
+}
+
+async fn load_preview_with_cache(
+    session: ProjectSessionHandle,
+    key: PreviewKey,
+    context: OperationContext,
+    cache: Option<Arc<scene_editor::resource_cache::ResourceCache>>,
+) -> Result<Arc<ModelPreviewData>, PreviewReadError> {
     checkpoint(&context)?;
     let catalog = session.current_catalog().map_err(PreviewReadError::from)?;
     if catalog.project_id != key.project {
@@ -512,7 +522,7 @@ async fn load_preview_with_context(
         .get(&key.model.asset)
         .ok_or("模型资源已不存在")?;
     let data = if asset.kind == AssetKind::Model {
-        let snapshot = AssetResourceSnapshot::load(
+        let snapshot = AssetResourceSnapshot::load_with_cache(
             session.as_ref(),
             key.project,
             key.model,
@@ -533,6 +543,8 @@ async fn load_preview_with_context(
                 .clone()
                 .with_budget(DESCRIPTOR_BYTES + MESH_SOURCE_BYTES),
             None,
+            cell_3d::display::ResourceDemand::FULL,
+            cache.clone(),
         )
         .await
         .map_err(PreviewReadError::from)?;
@@ -542,7 +554,7 @@ async fn load_preview_with_context(
             animations,
         }
     } else if asset.kind == AssetKind::Custom("cell.effect".into()) {
-        let snapshot = AssetResourceSnapshot::load(
+        let snapshot = AssetResourceSnapshot::load_with_cache(
             session.as_ref(),
             key.project,
             key.model,
@@ -563,6 +575,8 @@ async fn load_preview_with_context(
                 .clone()
                 .with_budget(DESCRIPTOR_BYTES + 96 * 1024 * 1024),
             None,
+            cell_3d::display::ResourceDemand::FULL,
+            cache.clone(),
         )
         .await
         .map_err(PreviewReadError::from)?;

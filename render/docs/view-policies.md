@@ -27,3 +27,6 @@ MatCap为RGB用途。GeometryOnly用于被替换材质的自定义工作室模�
 现有Scene默认保留BaseColor，只裁掉MR/normal/AO/emissive的无用数据；显式Edit Fast才采用FlatColor。
 需求变化使用独立的读请求generation取消旧任务，在相同作者revision下也安装新显示快照；不会增加作品revision。
 显示数据升级可以重新准备GPU资源，但不会重新采样同一时刻的动画/FX。渐进就绪、共享CPU解码与每帧上传分块仍在后续阶段。
+
+正式资源快照可提供经过验证并带指纹的共享CPU几何/mip；renderer核对指纹后直接上传。
+`geometry_cpu_cache_hits` / `texture_cpu_cache_hits` 与GPU缓存命中分开统计；CPU命中不代表GPU上传为零。

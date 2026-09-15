@@ -58,6 +58,17 @@ impl ModelAsset {
 }
 
 impl ValidatedModelAsset<'_> {
+    pub fn decode_verified_primitive<'a>(
+        &self,
+        primitive: &LocalId,
+        max_output_bytes: u64,
+        block: impl Fn(&DataBlock) -> Option<&'a [u8]>,
+    ) -> AssetResult<VerifiedPrimitive> {
+        Ok(VerifiedPrimitive::from_checked(
+            self.model.primitive_fingerprint(primitive)?,
+            self.decode_primitive(primitive, max_output_bytes, block)?,
+        ))
+    }
     pub fn decode_primitive<'a>(
         &self,
         primitive: &LocalId,

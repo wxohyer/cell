@@ -18,3 +18,5 @@ app/cell_ui_editor/generated/dashboard.eui.xml
 
 # Python validation scripts
 __pycache__/
+/.playwright-cli/
+/output/playwright/

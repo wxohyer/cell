@@ -12,6 +12,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="app-icons/apple-touch-icon.png" />
   <script>
     function showCellEditorStartupError(reason) {
+      document.body?.removeAttribute("data-eui-ready");
       if (document.getElementById("workbench-startup-error")) return;
       const splash = document.getElementById("workbench-startup-status");
       if (splash) {

@@ -1,5 +1,20 @@
 [build]
 dist = "dist"
+locked = true
 
 [watch]
+# Shared crates own shaders and the Web host. Watching only this application
+# directory leaves the running development server on stale dependency code.
+# Explicit source roots avoid watching target/ or requiring ignored generated
+# directories to exist in a fresh checkout.
+watch = [
+    ".", "../../Cargo.toml", "../../Cargo.lock",
+    "../../id", "../../permission", "../../semantics", "../../storage",
+    "../../db", "../../project", "../../core", "../../math",
+    "../../graphics", "../../icons", "../../input", "../../animation",
+    "../../eui", "../../eui_components", "../../eui_project", "../../eui_control",
+    "../../eui_winit", "../../render", "../../editor", "../../ui_editor",
+    "../../scene_editor", "../../three_d", "../../three_d_tools",
+    "../../blueprint", "../../console", "../../perf",
+]
 ignore = ["dist"]

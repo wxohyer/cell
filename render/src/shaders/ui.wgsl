@@ -124,6 +124,17 @@ fn fs_main(input: VSOut) -> @location(0) vec4<f32> {
     let sdf_distance_px = (sdf_sample.a - 0.5) * 2.0 * sdf_distance_range;
     let sdf_distance_aa = max(fwidth(sdf_distance_px), 0.5);
 
+    // Fusion edges also need neighboring fragments. Compute their distance and
+    // footprint before clipping or selecting a per-primitive paint mode; Dawn
+    // rejects derivatives in either of those potentially divergent branches.
+    let fusion_softness = max(-input.mode - 4.0, 0.1);
+    let fusion_source = length(input.uv) - max(input.data.z, 0.0);
+    let fusion_target = length(input.uv - input.data.xy) - max(input.data.w, 0.0);
+    let fusion_blend = clamp(0.5 + 0.5 * (fusion_target - fusion_source) / fusion_softness, 0.0, 1.0);
+    let fusion_distance = mix(fusion_target, fusion_source, fusion_blend)
+        - fusion_softness * fusion_blend * (1.0 - fusion_blend);
+    let fusion_aa = max(fwidth(fusion_distance), 0.5);
+
     if (
         input.screen_pos.x < input.clip_min.x || input.screen_pos.x > input.clip_max.x ||
         input.screen_pos.y < input.clip_min.y || input.screen_pos.y > input.clip_max.y
@@ -132,17 +143,7 @@ fn fs_main(input: VSOut) -> @location(0) vec4<f32> {
     }
 
     if (input.mode < -3.5) {
-        let target_center = input.data.xy;
-        let source_radius = max(input.data.z, 0.0);
-        let target_radius = max(input.data.w, 0.0);
-        let softness = max(-input.mode - 4.0, 0.1);
-        let source_distance = length(input.uv) - source_radius;
-        let target_distance = length(input.uv - target_center) - target_radius;
-        let blend = clamp(0.5 + 0.5 * (target_distance - source_distance) / softness, 0.0, 1.0);
-        let distance = mix(target_distance, source_distance, blend)
-            - softness * blend * (1.0 - blend);
-        let aa = max(fwidth(distance), 0.5);
-        let coverage = 1.0 - smoothstep(-aa, aa, distance);
+        let coverage = 1.0 - smoothstep(-fusion_aa, fusion_aa, fusion_distance);
         return encode_output(vec4<f32>(input.color.rgb, input.color.a * coverage));
     }
 

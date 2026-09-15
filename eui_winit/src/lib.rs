@@ -1020,6 +1020,39 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
     web::run_app::<U>(spec)
 }
 
+/// Readiness is terminal after a GPU error, including a late asynchronous error.
+#[cfg(any(target_arch = "wasm32", test))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum WebGpuStartup {
+    #[default]
+    AwaitingFrame,
+    Validating,
+    Ready,
+    Failed,
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+impl WebGpuStartup {
+    fn begin_frame(&mut self) -> bool {
+        if *self != Self::AwaitingFrame {
+            return false;
+        }
+        *self = Self::Validating;
+        true
+    }
+
+    fn complete_frame(&mut self, valid: bool) -> bool {
+        if !valid {
+            *self = Self::Failed;
+        }
+        if *self != Self::Validating {
+            return false;
+        }
+        *self = Self::Ready;
+        true
+    }
+}
+
 #[cfg(target_arch = "wasm32")]
 mod web {
     use std::{cell::RefCell, rc::Rc};
@@ -1031,6 +1064,16 @@ mod web {
         platform::web::{EventLoopExtWebSys, WindowAttributesExtWebSys, WindowExtWebSys},
         window::WindowId,
     };
+
+    thread_local! {
+        static GPU_STARTUP: RefCell<WebGpuStartup> = RefCell::new(WebGpuStartup::default());
+    }
+
+    pub(super) fn install_gpu_error_handler(device: &wgpu::Device) {
+        device.on_uncaptured_error(Arc::new(|error| {
+            show_runtime_error(&format!("GPU error: {error}"));
+        }));
+    }
 
     struct WebHost<U: EuiApplication> {
         spec: WindowSpec,
@@ -1170,12 +1213,49 @@ mod web {
                         state.advance_frame();
                     }
                     if self.scheduler.is_active() {
-                        match state.render() {
+                        if GPU_STARTUP.with(|startup| *startup.borrow() == WebGpuStartup::Failed) {
+                            return;
+                        }
+                        let validation = GPU_STARTUP
+                            .with(|startup| startup.borrow_mut().begin_frame())
+                            .then(|| {
+                                state
+                                    .bootstrap
+                                    .context
+                                    .device()
+                                    .push_error_scope(wgpu::ErrorFilter::Validation)
+                            });
+                        let rendered = state.render();
+                        // Pop synchronously before yielding: scopes must never remain stacked
+                        // across unrelated browser tasks or RefCell host borrows.
+                        if let Some(validation) = validation {
+                            let result = validation.pop();
+                            let submitted = rendered.is_ok();
+                            wasm_bindgen_futures::spawn_local(async move {
+                                if let Some(error) = result.await {
+                                    show_runtime_error(&format!(
+                                        "First frame GPU validation failed: {error}"
+                                    ));
+                                } else if submitted {
+                                    if GPU_STARTUP
+                                        .with(|startup| startup.borrow_mut().complete_frame(true))
+                                    {
+                                        clear_startup_status();
+                                    }
+                                } else {
+                                    GPU_STARTUP.with(|startup| {
+                                        if *startup.borrow() == WebGpuStartup::Validating {
+                                            *startup.borrow_mut() = WebGpuStartup::AwaitingFrame;
+                                        }
+                                    });
+                                }
+                            });
+                        }
+                        match rendered {
                             Ok(stats) => {
                                 publish_render_diagnostics(state, stats);
-                                // A successfully presented clear-only frame is valid. In
-                                // particular, external images may be registered on a later frame.
-                                clear_startup_status();
+                                // First-frame readiness is published by its asynchronous
+                                // validation completion, not by CPU submission alone.
                                 self.scheduler.set_frame_policy(state.app.frame_policy());
                                 self.scheduler
                                     .set_continuous_redraw(state.animations_active);
@@ -1300,6 +1380,9 @@ mod web {
     }
 
     fn set_startup_status(message: &str) {
+        if GPU_STARTUP.with(|startup| *startup.borrow() == WebGpuStartup::Failed) {
+            return;
+        }
         let Some(document) = web_sys::window().and_then(|window| window.document()) else {
             return;
         };
@@ -1327,10 +1410,22 @@ mod web {
     }
 
     fn clear_startup_status() {
+        if !GPU_STARTUP.with(|startup| *startup.borrow() == WebGpuStartup::Ready) {
+            return;
+        }
         let Some(document) = web_sys::window().and_then(|window| window.document()) else {
             return;
         };
+        if document
+            .get_element_by_id("workbench-startup-error")
+            .is_some()
+        {
+            return;
+        }
         if let Some(status) = document.get_element_by_id("workbench-startup-status") {
+            if status.get_attribute("data-stage").as_deref() == Some("error") {
+                return;
+            }
             if document
                 .get_element_by_id("workbench-startup-status-text")
                 .is_some()
@@ -1346,9 +1441,19 @@ mod web {
     }
 
     fn show_runtime_error(message: &str) {
+        GPU_STARTUP.with(|startup| *startup.borrow_mut() = WebGpuStartup::Failed);
         let Some(document) = web_sys::window().and_then(|window| window.document()) else {
             return;
         };
+        if let Some(body) = document.body() {
+            let _ = body.remove_attribute("data-eui-ready");
+        }
+        if document
+            .get_element_by_id("workbench-startup-error")
+            .is_some()
+        {
+            return;
+        }
         if let Some(status) = document.get_element_by_id("workbench-startup-status")
             && let Some(text) = document.get_element_by_id("workbench-startup-status-text")
         {
@@ -1357,8 +1462,6 @@ mod web {
             if let Some(detail) = document.get_element_by_id("workbench-startup-status-detail") {
                 detail.set_text_content(Some("ERROR · STARTUP DIAGNOSTICS AVAILABLE"));
             }
-        } else {
-            clear_startup_status();
         }
         let Ok(panel) = document.create_element("pre") else {
             return;
@@ -1497,12 +1600,27 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             bootstrap.config.height as f32 / scale,
         );
         let physical_size = PhysicalSize::new(bootstrap.config.width, bootstrap.config.height);
+        #[cfg(target_arch = "wasm32")]
+        web::install_gpu_error_handler(bootstrap.context.device());
+        #[cfg(target_arch = "wasm32")]
+        let validation = bootstrap
+            .context
+            .device()
+            .push_error_scope(wgpu::ErrorFilter::Validation);
         let mut renderer = UiMeshRenderer::new(&bootstrap.context);
         renderer.update_viewport(
             &bootstrap.context,
             logical_size.x.round() as u32,
             logical_size.y.round() as u32,
         );
+
+        #[cfg(target_arch = "wasm32")]
+        if let Some(error) = validation.pop().await {
+            return Err((
+                anyhow::anyhow!("UI GPU initialization failed: {error}"),
+                app,
+            ));
+        }
 
         // Keep CPU atlas growth within the actual device limit before any upload.
         let image_limits = {
@@ -2086,5 +2204,34 @@ mod tests {
             None
         );
         assert!(!interaction.consume_left_release);
+    }
+}
+
+#[cfg(test)]
+mod web_gpu_startup_tests {
+    use super::WebGpuStartup;
+
+    #[test]
+    fn readiness_requires_one_validated_frame() {
+        let mut state = WebGpuStartup::default();
+        assert!(!state.complete_frame(true));
+        assert!(state.begin_frame());
+        assert!(!state.begin_frame());
+        assert!(state.complete_frame(true));
+        assert_eq!(state, WebGpuStartup::Ready);
+        assert!(!state.begin_frame());
+        assert!(!state.complete_frame(true));
+    }
+
+    #[test]
+    fn asynchronous_error_cannot_be_overwritten_by_late_success() {
+        for initial in [WebGpuStartup::Validating, WebGpuStartup::Ready] {
+            let mut state = initial;
+            assert!(!state.complete_frame(false));
+            assert_eq!(state, WebGpuStartup::Failed);
+            assert!(!state.complete_frame(true));
+            assert!(!state.begin_frame());
+            assert_eq!(state, WebGpuStartup::Failed);
+        }
     }
 }

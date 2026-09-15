@@ -412,3 +412,5 @@ Scene 工具栏提供“升级特效格式”“导入特效”“特效绑定�
 [验收生成器与说明](../../docs/development/courseware-effects-acceptance.md)提供新的 `.cell` 项目，
 包含 Main、DualEngine、单项 Scene 和三种软件的真实烘焙图集。实现/性能/平台证据见
 [施工记录](../../docs/development/courseware-effects-implementation.md)。
+
+Web 启动排障、本地运行与发布命令见[Web 启动与 Sites 发布](../../docs/development/web-startup-and-sites.md)。

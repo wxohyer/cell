@@ -117,7 +117,6 @@ fn texture_uv(input: VertexOutput, index: u32) -> vec2<f32> {
     let geometric = unit(cross(dpdy(input.world),dpdx(input.world)),vec3<f32>(0.0,0.0,1.0));
     let uv = texture_uv(input, 0u);
     let color = material.color * input.color * textureSample(base_texture, base_sampler, uv);
-    if material.params.w == 1.0 && color.a < material.params.z { discard; }
     var alpha = 1.0;
     if material.params.w == 2.0 { alpha = color.a; }
     var radiance = color.rgb;
@@ -177,6 +176,9 @@ fn texture_uv(input: VertexOutput, index: u32) -> vec2<f32> {
                 * light.color_intensity.rgb * light.color_intensity.w * attenuation;
         }
     }
+    // Keep implicit texture derivatives above alpha-dependent discard. Discarding
+    // earlier makes subsequent PBR/matcap sampling non-uniform on browser WebGPU.
+    if material.params.w == 1.0 && color.a < material.params.z { discard; }
     // Finite half-float HDR storage; exposure and display encoding happen exactly once later.
     return vec4<f32>(clamp(radiance,vec3<f32>(0.0),vec3<f32>(60000.0)) * alpha, alpha);
 }

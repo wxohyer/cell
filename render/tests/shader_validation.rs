@@ -1,0 +1,57 @@
+//! Parse production shaders on the actual backend; wasm tests use browser WGSL validation.
+#[cfg(target_arch = "wasm32")]
+wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
+
+async fn validate_shaders() {
+    let descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+    #[cfg(target_arch = "wasm32")]
+    let descriptor = wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::BROWSER_WEBGPU,
+        ..descriptor
+    };
+    let instance = wgpu::Instance::new(descriptor);
+    let adapter = instance
+        .request_adapter(&Default::default())
+        .await
+        .expect("GPU adapter");
+    let (device, _) = adapter
+        .request_device(&Default::default())
+        .await
+        .expect("GPU device");
+    let scene = format!(
+        "{}\n{}",
+        include_str!("../src/three_d/view_types.wgsl"),
+        include_str!("../src/three_d/static_preview.wgsl")
+    );
+    for (label, code) in [
+        ("render.ui.shader", include_str!("../src/shaders/ui.wgsl")),
+        ("render.scene.shader", scene.as_str()),
+    ] {
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some(label),
+            source: wgpu::ShaderSource::Wgsl(code.into()),
+        });
+        let info = module.get_compilation_info().await;
+        let errors: Vec<_> = info
+            .messages
+            .iter()
+            .filter(|m| m.message_type == wgpu::CompilationMessageType::Error)
+            .collect();
+        assert!(errors.is_empty(), "{label}: {errors:?}");
+        assert!(
+            scope.pop().await.is_none(),
+            "{label}: backend shader validation failed"
+        );
+    }
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn production_shaders_pass_backend_validation() {
+    pollster::block_on(validate_shaders());
+}
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen_test::wasm_bindgen_test]
+async fn production_shaders_pass_browser_validation() {
+    validate_shaders().await;
+}

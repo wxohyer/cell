@@ -41,6 +41,7 @@ mod project_picker;
 #[cfg(feature = "scene-demo")]
 mod scene_demo;
 mod scene_effects;
+mod scene_execution;
 mod scene_file_picker;
 mod scene_gizmo;
 mod scene_interaction;

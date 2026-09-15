@@ -2,7 +2,14 @@
 use cell_3d::{asset::*, document::*, effects::*, projection::*, runtime::TimeSample};
 use render::effects::{EffectRenderInput, EffectRenderResources};
 use scene_editor::{SceneEffectInstance, SceneResourceSnapshot};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Runtime-only choices. These never alter Animator author components.
+#[derive(Default)]
+pub(crate) struct ExecutionAnimationSampling {
+    pub clips: BTreeMap<ProjectedComponentId, ResourceVersion>,
+    pub held: BTreeSet<ProjectedComponentId>,
+}
 
 #[derive(Default)]
 pub(crate) struct SceneEffects {
@@ -78,6 +85,27 @@ impl SceneEffects {
         fit: bool,
         draft: Option<(SceneEntityId, SceneTransform)>,
     ) -> Result<SceneProjection, String> {
+        self.sample_inner(snapshot, selected, time, looping, fit, draft, None)
+    }
+    pub(crate) fn sample_execution(
+        &mut self,
+        snapshot: &SceneResourceSnapshot,
+        time: TimeSample,
+        fit: bool,
+        animation: &ExecutionAnimationSampling,
+    ) -> Result<SceneProjection, String> {
+        self.sample_inner(snapshot, None, time, true, fit, None, Some(animation))
+    }
+    fn sample_inner(
+        &mut self,
+        snapshot: &SceneResourceSnapshot,
+        selected: Option<ResourceVersion>,
+        time: TimeSample,
+        looping: bool,
+        fit: bool,
+        draft: Option<(SceneEntityId, SceneTransform)>,
+        execution: Option<&ExecutionAnimationSampling>,
+    ) -> Result<SceneProjection, String> {
         self.sync(snapshot)?;
         let mut projection = snapshot.projection.clone();
         apply_draft(&mut projection, draft)?;
@@ -101,6 +129,14 @@ impl SceneEffects {
         }
         let mut rendered = BTreeMap::new();
         for (id, clips, speed) in configs {
+            let selected = execution
+                .and_then(|a| a.clips.get(&id).copied())
+                .or(selected);
+            let speed = if execution.is_some_and(|a| a.held.contains(&id)) {
+                0.
+            } else {
+                speed
+            };
             let chosen = selected.filter(|v| clips.contains(&v.asset)).or_else(|| {
                 clips.iter().find_map(|asset| {
                     snapshot

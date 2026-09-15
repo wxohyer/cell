@@ -243,3 +243,13 @@ all tree仍供数据绑定和回执寻址。进入时取消分隔条/页签拖�
 46项Workbench回归通过，含带计数器的隐藏树验证、原几何恢复、原Panel最大化时标题仍保留。
 这不代表应用的GPU预览/逻辑时钟已暂停，后续VisibleViewSet/FrameDemand仍需接线。
 证据：[Workbench](evidence/render-pipeline/r20-workbench.txt)。
+
+## R19 · 独立场景执行会话（CPU已验证，界面接入待R21）
+
+SceneExecutionSession接受授权来源快照，不接收Draft或Project写端口；拥有独立run_id、取消token、
+观察相机、时钟、逐Animator选择和SceneEffects运行态。Start返回独立高质量读取ticket，
+完成后核对来源/闭包身份；Stop隔离迟到回执。默认播放顺序遵守Animator.clips作者配置。
+暂停不推进求值且保留相机交互；失败保留上一完整样本；已确认dirty作者状态保持原样。
+10项执行会话及既有SceneEffects8项CPU测试通过（另1项GPU默认忽略）；覆盖多Animator、
+20次Start/Stop释放、取消、无效dt及dirty不变。运行层UI和真实项目尚待接入/验收。
+证据：[Session](evidence/render-pipeline/r19-session.txt)、[FX兼容](evidence/render-pipeline/r19-effects.txt)。

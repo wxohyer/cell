@@ -403,3 +403,12 @@ cargo test -p cell_eui_console
 
 Workbench 的私有实现按布局与 splitter、工具视图拖放、chrome 同步及测试分离，
 `Workbench` 的公共 API 和应用业务边界保持统一。
+
+## 工作区独占内容
+
+`Workbench::set_exclusive_body` 临时用一个控件覆盖标题栏以下的全部空间，含原状态栏。
+标题栏保持可见，即使原 Panel 正处于最大化。原布局状态、控件身份和编辑内容不被替换。
+独占期间 active children 只有标题栏与新内容；底树不参与布局、绘制、输入、辅助功能和动画遍历。
+`visit_all_children` 保留底树可寻址，用于权威项目回执和数据绑定；旧正面积bounds不能当作可见性。
+关闭独占内容恢复原几何和最大化状态。应用仍须单独停用被遮挡预览的GPU编码、时钟、缩略图
+和提前于Widget树的命令路由；本控件不拥有这些业务。

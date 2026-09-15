@@ -235,3 +235,11 @@ Material sampler参与整个候选提前预留；默认图/Studio上传用tracke
 实际Apple M4/Metal30项通过，含构造零管线、首draw两条、第二视图零新增、镜像增加一条、Studio共享及拒绝保旧画面。
 FX/Gaussian辅助管线仍在R11后续小提交完成；Web待整合检查，不声称浏览器验收。
 证据：[Metal](evidence/render-pipeline/r11-static-metal.txt)，合同见[共享辅助资源](../../render/docs/shared-static-auxiliary.md)。
+
+## R20a · 通用独占工作区容器（已验证，应用暂停接线待R20b）
+
+Workbench保留原控件和布局权威，独占层占满标题以下至底边；active tree只含标题与运行内容，
+all tree仍供数据绑定和回执寻址。进入时取消分隔条/页签拖动，底树无layout/paint/input traversal。
+46项Workbench回归通过，含带计数器的隐藏树验证、原几何恢复、原Panel最大化时标题仍保留。
+这不代表应用的GPU预览/逻辑时钟已暂停，后续VisibleViewSet/FrameDemand仍需接线。
+证据：[Workbench](evidence/render-pipeline/r20-workbench.txt)。

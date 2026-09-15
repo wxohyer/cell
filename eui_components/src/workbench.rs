@@ -493,6 +493,7 @@ pub struct Workbench {
     bottom_bar: WorkbenchBottomBar,
     overlay: Option<WidgetRef>,
     modal: Option<WidgetRef>,
+    exclusive_body: Option<WidgetRef>,
     geometry: WorkbenchGeometry,
     splitters: Vec<WorkbenchSplitter>,
     hovered_splitter: Option<SplitterKind>,
@@ -586,6 +587,7 @@ impl Workbench {
             bottom_bar: WorkbenchBottomBar::new(),
             overlay: None,
             modal: None,
+            exclusive_body: None,
             geometry: WorkbenchGeometry::default(),
             splitters: Vec::new(),
             hovered_splitter: None,
@@ -610,6 +612,30 @@ impl Workbench {
     pub fn with_chrome(mut self, chrome: WorkbenchChrome) -> Self {
         self.chrome = chrome;
         self
+    }
+
+    /// Temporarily owns all space below the title bar without replacing editor state.
+    /// Covered widgets remain discoverable through visit_all_children for authoritative updates,
+    /// but do not participate in layout, paint, input, accessibility or animation traversal.
+    pub fn set_exclusive_body(&mut self, body: Option<WidgetRef>) -> Option<WidgetRef> {
+        self.clear_competing_drag_interactions();
+        self.cancel_side_bar_view_interactions();
+        self.side_bar_drag_candidate = None;
+        self.side_bar_drag = None;
+        self.side_bar_drop_target = None;
+        self.splitters.clear();
+        if let Some(activity) = self
+            .activity_bar
+            .as_mut()
+            .and_then(|widget| widget.as_any_mut().downcast_mut::<ActivityBar>())
+        {
+            activity.cancel_drag();
+        }
+        std::mem::replace(&mut self.exclusive_body, body)
+    }
+
+    pub fn has_exclusive_body(&self) -> bool {
+        self.exclusive_body.is_some()
     }
 
     pub fn set_activity_bar(&mut self, activity_bar: Option<WidgetRef>) {
@@ -930,6 +956,18 @@ impl Workbench {
     }
 
     fn children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        if let Some(body) = &self.exclusive_body {
+            visitor(&self.title_bar);
+            visitor(body.as_ref());
+            return;
+        }
+        self.all_children(visitor);
+    }
+
+    fn all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        if let Some(body) = &self.exclusive_body {
+            visitor(body.as_ref());
+        }
         if let Some(child) = &self.activity_bar {
             visitor(child.as_ref());
         }
@@ -948,6 +986,18 @@ impl Workbench {
     }
 
     fn children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        if let Some(body) = &mut self.exclusive_body {
+            visitor(&mut self.title_bar);
+            visitor(body.as_mut());
+            return;
+        }
+        self.all_children_mut(visitor);
+    }
+
+    fn all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        if let Some(body) = &mut self.exclusive_body {
+            visitor(body.as_mut());
+        }
         if let Some(child) = &mut self.activity_bar {
             visitor(child.as_mut());
         }
@@ -994,6 +1044,18 @@ impl Widget for Workbench {
             self.bounds = next;
             self.dirty = true;
             self.layout_dirty = true;
+        }
+        if let Some(body) = &mut self.exclusive_body {
+            // Runtime chrome keeps the title bar even when the covered panel was maximized.
+            let title_height = self.style.title_bar_height.min(max_size.y.max(0.));
+            self.geometry.title_bar = rect_xywh(origin.x, origin.y, max_size.x, title_height);
+            self.title_bar
+                .layout(self.geometry.title_bar.min, self.geometry.title_bar.size());
+            body.layout(
+                origin + Vec2::new(0., title_height),
+                Vec2::new(max_size.x, (max_size.y - title_height).max(0.)),
+            );
+            return;
         }
         self.normalize_layout_state();
         let panel_fills_workbench =
@@ -1081,6 +1143,11 @@ impl Widget for Workbench {
 
     fn render(&self, renderer: &mut Renderer) {
         renderer.draw_rect(self.bounds, Some(self.style.background), None);
+        if let Some(body) = &self.exclusive_body {
+            renderer.render_widget(&self.title_bar);
+            renderer.render_widget(body.as_ref());
+            return;
+        }
         for (rect, color) in [(self.geometry.activity_bar, self.style.activity_background)] {
             if rect.width() > 0.0 && rect.height() > 0.0 {
                 renderer.draw_rect(rect, Some(color), None);
@@ -1222,6 +1289,9 @@ impl Widget for Workbench {
     }
 
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if self.exclusive_body.is_some() {
+            return;
+        }
         if let UiEventKind::Pointer(pointer) = &event.kind
             && pointer.button == PointerButton::Primary
             && pointer.kind == PointerEventKind::Down
@@ -1456,6 +1526,14 @@ impl Widget for Workbench {
 
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
         self.children_mut(visitor);
+    }
+
+    fn visit_all_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
+        self.all_children(visitor);
+    }
+
+    fn visit_all_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
+        self.all_children_mut(visitor);
     }
 
     fn apply_theme(&mut self, theme: &Theme) {

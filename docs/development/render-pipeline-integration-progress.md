@@ -281,3 +281,14 @@ Prepared持有consumer租约并pin，encode不再分配。fallback不再嵌套�
 FX实际Metal5/5、GaussianMetal3/3及CPU3/3通过，含首次0创建、跨view复用、预算拒绝、
 格式差异、inflight保活和驱逐重开像素等价；既有巨大坐标和冻结帧仍通过。Web待整合门禁。
 证据：[FX](evidence/render-pipeline/r11-fx-metal.txt)、[Gaussian](evidence/render-pipeline/r11-gaussian-metal.txt)。
+
+## R16 · 实际pass迁图与视图目标计账（原生已验证）
+
+编译图的pass顺序直接驱动Clear、环境、Opaque、Grid、Transparent、线性FX/Gaussian回调、
+Selection Mask/Filter、Display、Selection Composite、Gizmo。关闭Feature不注册pass与目标。
+HDR/depth/selection目标及16B filter uniform按compiled transient slots统一准入；显示输出通过
+bind_consumer共享物理账。resize预算拒绝保留原目标/图/统计；关闭selection立即退役资源，提交pins保活。
+调用方编码后调用view.pin_frame与renderer.pin_frame。camera/instance分配及分段上传仍属R13。
+实际Metal旧静态30/30、新图目标2/2、图模板CPU3/3通过；3个旧预算夹具改为纳入真实view成本，
+保留原先拒绝阈值目的。Web整合检查曾被并行R13 callback的非Send staging捕获阻断，已交其修复，不标作通过。
+证据：[原有像素](evidence/render-pipeline/r16-static-metal.txt)、[目标](evidence/render-pipeline/r16-target-metal.txt)。

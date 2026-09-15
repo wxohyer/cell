@@ -239,6 +239,7 @@ impl MaterialPreview {
         gpu.renderer
             .pin_frame(frame.pins)
             .map_err(|e| e.to_string())?;
+        gpu.view.pin_frame(frame.pins).map_err(|e| e.to_string())?;
         result
     }
 }

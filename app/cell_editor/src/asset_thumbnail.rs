@@ -220,7 +220,7 @@ impl GpuState {
             mode: ShadingMode::MaterialPreview,
             ..Default::default()
         });
-        let target = make_target(&context)?;
+        let target = make_target(&context, renderer.consumer().clone())?;
         let readback = context.device().create_buffer(&wgpu::BufferDescriptor {
             label: Some("cell.asset-thumbnail.readback"),
             size: READBACK_BYTES,
@@ -351,6 +351,13 @@ impl GpuState {
                     BACKGROUND,
                 )
                 .map_err(|error| format!("缩略图绘制失败：{error}"))?;
+            self.target
+                .pin_frame(&mut pins)
+                .map_err(|e| e.to_string())?;
+            self.renderer
+                .pin_frame(&mut pins)
+                .map_err(|e| e.to_string())?;
+            self.view.pin_frame(&mut pins).map_err(|e| e.to_string())?;
             encoder.copy_texture_to_buffer(
                 wgpu::TexelCopyTextureInfo {
                     texture: self.target.texture(),
@@ -422,7 +429,10 @@ impl GpuState {
     }
 }
 
-fn make_target(context: &RenderContext<'_>) -> Result<Arc<ExternalImageTarget>, String> {
+fn make_target(
+    context: &RenderContext<'_>,
+    consumer: render::core::resource_budget::ConsumerLease,
+) -> Result<Arc<ExternalImageTarget>, String> {
     let layout = context
         .device()
         .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -449,8 +459,9 @@ fn make_target(context: &RenderContext<'_>) -> Result<Arc<ExternalImageTarget>, 
     let sampler = context
         .device()
         .create_sampler(&wgpu::SamplerDescriptor::default());
-    ExternalImageRegistry::with_limits(
-        context.shared_device(),
+    ExternalImageRegistry::with_consumer(
+        context.device_resources().clone(),
+        consumer,
         &layout,
         &sampler,
         ExternalImageLimits {
@@ -459,6 +470,7 @@ fn make_target(context: &RenderContext<'_>) -> Result<Arc<ExternalImageTarget>, 
             max_dimension: THUMBNAIL_EDGE,
         },
     )
+    .map_err(|e| e.to_string())?
     .create_target(
         ExternalImageId::new(),
         THUMBNAIL_EDGE,

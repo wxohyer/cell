@@ -603,6 +603,7 @@ async fn pixels(
         .encode(view, &mut commands, target, camera, [0., 0., 0., 0.])
         .unwrap();
     renderer.pin_frame(&mut pins).unwrap();
+    view.pin_frame(&mut pins).unwrap();
     let buffer = copy(ctx, &mut commands, target);
     ctx.device_resources()
         .submit_tracked(commands.finish(), pins)
@@ -3443,13 +3444,14 @@ fn primitive_cpu_fingerprint_ignores_unrelated_floor_but_tracks_streams_and_blob
 async fn fixture_residency_cost(
     ctx: &RenderContext<'_>,
     fixture: &Fixture,
-) -> (StaticSceneStats, u64) {
+) -> (StaticSceneStats, u64, u64) {
     let mut probe = StaticSceneRenderer::new(ctx, StaticSceneLimits::default());
     probe.update(&fixture.projection, &fixture.source).unwrap();
     let mut view = StaticSceneView::new(&probe, StaticViewLimits::default());
+    let output = target(ctx);
     near(
         at(
-            &pixels(ctx, &probe, &mut view, &target(ctx), camera()).await,
+            &pixels(ctx, &probe, &mut view, &output, camera()).await,
             32,
             32,
         ),
@@ -3457,7 +3459,11 @@ async fn fixture_residency_cost(
     );
     let stats = probe.stats();
     assert!(stats.material_upload_bytes > 0);
-    (stats, probe.shared_auxiliary_stats().measurable_bytes)
+    (
+        stats,
+        probe.shared_auxiliary_stats().measurable_bytes,
+        view.stats().hdr_bytes + view.stats().depth_bytes + output.estimated_bytes(),
+    )
 }
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
@@ -3465,8 +3471,8 @@ async fn scoped_scene_renderers_share_working_set_and_keep_inflight_cost_after_c
     let ctx = context().await;
     let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
     let mut fixture = Fixture::new(1);
-    let (cost, auxiliary) = fixture_residency_cost(&ctx, &fixture).await;
-    let shared = auxiliary + cost.geometry_bytes + cost.texture_bytes;
+    let (cost, auxiliary, view_targets) = fixture_residency_cost(&ctx, &fixture).await;
+    let shared = auxiliary + cost.geometry_bytes + cost.texture_bytes + view_targets;
     let material = cost.material_upload_bytes;
     // Two views' private material uniforms fit. A replacement would fit one isolated view,
     // but must fail against the shared scene while the other view's old material remains live.
@@ -3493,7 +3499,10 @@ async fn scoped_scene_renderers_share_working_set_and_keep_inflight_cost_after_c
             .unwrap();
     first.update(&fixture.projection, &fixture.source).unwrap();
     second.update(&fixture.projection, &fixture.source).unwrap();
-    assert_eq!(consumer.stats().working_set_bytes, shared + 2 * material);
+    assert_eq!(
+        consumer.stats().working_set_bytes,
+        shared - view_targets + 2 * material
+    );
     let mut view = StaticSceneView::new(&second, StaticViewLimits::default());
     let output = target(&ctx);
     let old_pixels = pixels(&ctx, &second, &mut view, &output, camera()).await;
@@ -3563,8 +3572,12 @@ async fn failed_candidate_batch_admission_never_uploads_partial_shared_resources
     let ctx = context().await;
     let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
     let mut fixture = Fixture::new(1);
-    let (cost, auxiliary) = fixture_residency_cost(&ctx, &fixture).await;
-    let initial = auxiliary + cost.geometry_bytes + cost.texture_bytes + cost.material_upload_bytes;
+    let (cost, auxiliary, view_targets) = fixture_residency_cost(&ctx, &fixture).await;
+    let initial = auxiliary
+        + cost.geometry_bytes
+        + cost.texture_bytes
+        + cost.material_upload_bytes
+        + view_targets;
     let consumer = ctx
         .device_resources()
         .scoped_consumer(
@@ -3776,7 +3789,7 @@ async fn studio_budget_rejection_preserves_existing_view() {
     let ctx = context().await;
     let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
     let fixture = Fixture::new(1);
-    let (cost, auxiliary) = fixture_residency_cost(&ctx, &fixture).await;
+    let (cost, auxiliary, view_targets) = fixture_residency_cost(&ctx, &fixture).await;
     let consumer = ctx
         .device_resources()
         .budget()
@@ -3786,7 +3799,8 @@ async fn studio_budget_rejection_preserves_existing_view() {
                 max_working_set_bytes: auxiliary
                     + cost.geometry_bytes
                     + cost.texture_bytes
-                    + cost.material_upload_bytes,
+                    + cost.material_upload_bytes
+                    + view_targets,
                 max_resources: 32,
             },
         )

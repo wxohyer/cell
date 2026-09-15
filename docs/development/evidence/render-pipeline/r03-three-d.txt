@@ -1,0 +1,52 @@
+
+running 47 tests
+test animation::tests::step_linear_and_cubic_channels_sample_at_shared_clip_time ... ok
+test animation::tests::playback_loop_once_seek_pause_and_step_are_instance_local ... ok
+test animation::tests::step_and_cubic_rotation_preserve_authored_interpolation ... ok
+test document::scene::tests::invalid_cycles_and_non_normalized_rotations_are_rejected ... ok
+test animation::tests::linear_rotation_uses_spherical_speed_and_equivalent_hemispheres ... ok
+test animation::tests::engine_intake_compression_sign_change_remains_continuous_without_rewriting_keys ... ok
+test document::scene::tests::hierarchy_components_and_prefab_ids_are_stable ... ok
+test effects::tests::emitter_transform_and_anchor_are_both_applied ... ok
+test effects::tests::invalid_ranges_refs_paths_and_budget_rejected ... ok
+test effects::tests::once_rejects_truncated_lifetime_and_does_not_wrap_negative ... ok
+test effects::tests::cusp_between_path_lut_samples_is_rejected ... ok
+test effects::tests::flipbook_uses_age_not_global_time_and_validates_padding ... ok
+test effects::tests::fractional_rate_birth_and_death_are_half_open ... ok
+test effects::tests::random_test_vector_stable ... ok
+test effects::tests::parser_rejects_unknown_duplicate_and_nested_fields ... ok
+test gaussian::tests::covariance_rotates_anisotropy_and_bounds_include_three_sigma ... ok
+test effects::tests::candidate_roundtrip_and_committed_alias_gate ... ok
+test effects::tests::schema_is_versioned_and_strict ... ok
+test gaussian::tests::sh_is_view_dependent_and_invalid_values_fail ... ok
+test mechanical::tests::four_strokes_share_one_720_degree_clock_and_keep_the_rod_constraint ... ok
+test mechanical::tests::teaching_time_loops_without_author_state_and_rejects_invalid_inputs ... ok
+test picking::tests::failed_replacement_preserves_previous_cache_and_index ... ok
+test picking::tests::geometry_budget_includes_triangle_bvh_before_construction ... ok
+test picking::tests::invalid_refit_preserves_all_previous_bounds ... ok
+test picking::tests::nearest_hit_sorts_overlapping_objects_and_respects_backface ... ok
+test picking::tests::primitive_bvh_splits_large_triangle_sets ... ok
+test picking::tests::retaining_empty_projection_releases_cache_without_pick ... ok
+test picking::tests::replacement_revisions_release_obsolete_primitives ... ok
+test picking::tests::revision_undo_redo_keeps_only_current_geometry ... ok
+test picking::tests::scene_bvh_splits_large_draw_sets_before_triangle_tests ... ok
+test picking::tests::screen_ray_and_nearest_triangle_are_stable ... ok
+test effects::tests::stable_resource_bind_reference_discovery_and_copy ... ok
+test effects::tests::surface_phase_scale_and_uv_time_are_evaluated ... ok
+test picking::tests::uninvertible_candidate_and_refit_fail_before_retiring_previous_geometry ... ok
+test runtime::tests::non_integer_clip_holds_last_frame_until_elapsed_end ... ok
+test runtime::tests::pause_preserves_fraction_and_step_is_strict ... ok
+test picking::tests::zero_scale_draws_are_hidden_and_can_reappear ... ok
+test picking::tests::shared_primitive_is_charged_once_per_projection ... ok
+test runtime::tests::second_cycle_uses_local_step_grid ... ok
+test runtime::tests::repeated_grid_steps_do_not_stick_due_to_float_roundoff ... ok
+test runtime::tests::stalls_advance_full_time ... ok
+test skinning::tests::cpu_skinning_blends_four_influences_and_rejects_invalid_weights ... ok
+test skinning::tests::skeleton_keeps_joint_order_and_rejects_cycles_or_mismatched_inverse_bind ... ok
+test effects::tests::periodic_boundary_has_canonical_smoke_tail ... ok
+test effects::tests::maximal_single_burst_is_accepted_and_bounded ... ok
+test effects::tests::maximal_continuous_rate_is_bounded_at_death_boundary ... ok
+test effects::tests::random_access_is_independent_of_frame_history ... ok
+
+test result: ok. 47 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.59s
+

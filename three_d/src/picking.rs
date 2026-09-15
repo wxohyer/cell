@@ -6,7 +6,10 @@
 use crate::asset::{AssetRef, Bounds};
 use crate::projection::{DrawIdentity, PrimitiveKey, ProjectedEntityId, SceneProjection};
 use math::core::Affine3d;
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PickCamera {
@@ -60,6 +63,18 @@ impl PickPrimitive {
         normals: Option<Arc<[[f32; 3]]>>,
         texcoords: Option<Arc<[[f32; 2]]>>,
     ) -> Result<Self, PickError> {
+        Self::new_with_budget(positions, indices, normals, texcoords, 128 * 1024 * 1024)
+    }
+
+    /// Limit retained vertex payload and the conservative preallocated triangle BVH before
+    /// constructing it. Input Arc payloads are already owned by the authorized source.
+    pub fn new_with_budget(
+        positions: Arc<[[f32; 3]]>,
+        indices: Arc<[u32]>,
+        normals: Option<Arc<[[f32; 3]]>>,
+        texcoords: Option<Arc<[[f32; 2]]>>,
+        max_bytes: u64,
+    ) -> Result<Self, PickError> {
         if positions.is_empty()
             || indices.is_empty()
             || indices.len() % 3 != 0
@@ -79,6 +94,20 @@ impl PickPrimitive {
                 .any(|index| *index as usize >= positions.len())
         {
             return Err(PickError::InvalidGeometry);
+        }
+        let triangles = indices.len() / 3;
+        let node_capacity = bvh_capacity(triangles)?;
+        let bytes = byte_sum(&[
+            (positions.len(), 12),
+            (indices.len(), 4),
+            (normals.as_ref().map_or(0, |v| v.len()), 12),
+            (texcoords.as_ref().map_or(0, |v| v.len()), 8),
+            (triangles, std::mem::size_of::<[[f64; 3]; 2]>()),
+            (triangles, std::mem::size_of::<usize>()),
+            (node_capacity, std::mem::size_of::<PickBvhNode>()),
+        ])?;
+        if bytes > max_bytes {
+            return Err(PickError::Budget);
         }
         let mut min = [f64::INFINITY; 3];
         let mut max = [f64::NEG_INFINITY; 3];
@@ -105,7 +134,7 @@ impl PickPrimitive {
             })
             .collect();
         let mut triangle_order: Vec<_> = (0..triangle_bounds.len()).collect();
-        let mut triangle_nodes = Vec::new();
+        let mut triangle_nodes = Vec::with_capacity(node_capacity);
         let triangle_len = triangle_order.len();
         build_generic_bvh(
             &triangle_bounds,
@@ -129,8 +158,62 @@ impl PickPrimitive {
     }
 }
 
+impl PickPrimitive {
+    pub fn retained_bytes(&self) -> Result<u64, PickError> {
+        byte_sum(&[
+            (self.positions.len(), 12),
+            (self.indices.len(), 4),
+            (self.normals.as_ref().map_or(0, |v| v.len()), 12),
+            (self.texcoords.as_ref().map_or(0, |v| v.len()), 8),
+            (
+                self.triangle_bvh.bounds.capacity(),
+                std::mem::size_of::<[[f64; 3]; 2]>(),
+            ),
+            (
+                self.triangle_bvh.order.capacity(),
+                std::mem::size_of::<usize>(),
+            ),
+            (
+                self.triangle_bvh.nodes.capacity(),
+                std::mem::size_of::<PickBvhNode>(),
+            ),
+        ])
+    }
+}
+fn byte_sum(parts: &[(usize, usize)]) -> Result<u64, PickError> {
+    parts.iter().try_fold(0u64, |sum, (count, size)| {
+        (*count as u64)
+            .checked_mul(*size as u64)
+            .and_then(|n| sum.checked_add(n))
+            .ok_or(PickError::Budget)
+    })
+}
+fn bvh_capacity(count: usize) -> Result<usize, PickError> {
+    if count == 0 {
+        return Ok(0);
+    }
+    count
+        .div_ceil(8)
+        .checked_next_power_of_two()
+        .and_then(|n| n.checked_mul(2))
+        .and_then(|n| n.checked_sub(1))
+        .ok_or(PickError::Budget)
+}
 pub trait PickGeometrySource {
     fn primitive(&self, key: &PrimitiveKey) -> Result<Arc<PickPrimitive>, PickError>;
+    /// Sources which decode on demand should enforce this limit before allocating their BVH.
+    /// The compatibility default checks already-created immutable geometry.
+    fn primitive_with_budget(
+        &self,
+        key: &PrimitiveKey,
+        max_bytes: u64,
+    ) -> Result<Arc<PickPrimitive>, PickError> {
+        let primitive = self.primitive(key)?;
+        if primitive.retained_bytes()? > max_bytes {
+            return Err(PickError::Budget);
+        }
+        Ok(primitive)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -171,14 +254,42 @@ pub enum PickError {
     InvalidGeometry,
     #[error("pick primitive is missing")]
     MissingPrimitive,
-    #[error("pick result budget exceeded")]
+    #[error("pick resource or result budget exceeded")]
     Budget,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct PickLimits {
+    pub max_primitives: usize,
+    pub max_geometry_bytes: u64,
+    pub max_scene_draws: usize,
+    pub max_scene_index_bytes: u64,
+    /// Conservative old + candidate retained payloads; shared references may be charged twice.
+    pub max_prepare_bytes: u64,
+}
+impl Default for PickLimits {
+    fn default() -> Self {
+        Self {
+            max_primitives: 16_384,
+            max_geometry_bytes: 256 * 1024 * 1024,
+            max_scene_draws: 200_000,
+            max_scene_index_bytes: 128 * 1024 * 1024,
+            max_prepare_bytes: 768 * 1024 * 1024,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PickStats {
+    pub cached_primitives: usize,
+    pub geometry_bytes: u64,
+    pub scene_index_bytes: u64,
+}
 #[derive(Default)]
 pub struct PickService {
     cache: BTreeMap<PrimitiveKey, Arc<PickPrimitive>>,
     scene_index: Option<ScenePickIndex>,
+    limits: PickLimits,
+    stats: PickStats,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -212,9 +323,46 @@ struct PickBvhNode {
 }
 
 impl PickService {
+    pub fn with_limits(limits: PickLimits) -> Self {
+        Self {
+            limits,
+            ..Default::default()
+        }
+    }
+    pub fn stats(&self) -> PickStats {
+        self.stats
+    }
+    /// Called when the host accepts a new author projection, even if no hover/render follows.
+    /// This does not load geometry or authorize an old hit against the new author state.
+    pub fn retain_for_projection(&mut self, projection: &SceneProjection) {
+        if projection.draws.len() > self.limits.max_scene_draws {
+            self.clear();
+            return;
+        }
+        let keys: BTreeSet<_> = projection.draws.iter().map(|d| &d.geometry).collect();
+        self.cache.retain(|k, _| keys.contains(k));
+        if self.scene_index.as_ref().is_some_and(|i| {
+            i.topology.len() != projection.draws.len()
+                || !i
+                    .topology
+                    .iter()
+                    .zip(&projection.draws)
+                    .all(|((id, key), d)| *id == d.id && *key == d.geometry)
+        }) {
+            self.scene_index = None;
+            self.stats.scene_index_bytes = 0;
+        }
+        self.stats.cached_primitives = self.cache.len();
+        self.stats.geometry_bytes = self
+            .cache
+            .values()
+            .map(|p| p.retained_bytes().expect("admitted immutable primitive"))
+            .sum();
+    }
     pub fn clear(&mut self) {
         self.cache.clear();
         self.scene_index = None;
+        self.stats = PickStats::default();
     }
 
     pub fn ray_for_screen(request: &PickRequest) -> Result<PickRay, PickError> {
@@ -359,33 +507,95 @@ impl PickService {
         projection: &SceneProjection,
         source: &S,
     ) -> Result<(), PickError> {
+        if projection.draws.len() > self.limits.max_scene_draws {
+            return Err(PickError::Budget);
+        }
+        if self.scene_index.as_ref().is_some_and(|i| {
+            i.signature.len() == projection.draws.len()
+                && i.signature.iter().zip(&projection.draws).all(|(s, d)| {
+                    s.draw == d.id
+                        && s.geometry == d.geometry
+                        && s.world == d.world.columns().map(|c| c.map(f64::to_bits))
+                })
+        }) {
+            return Ok(());
+        }
+        let count = projection.draws.len();
+        let mut visible_count = 0;
+        for draw in &projection.draws {
+            let determinant = draw.world.determinant();
+            if !draw.world.is_finite() || !determinant.is_finite() {
+                return Err(PickError::InvalidGeometry);
+            }
+            // Match the renderer: zero-scale animation nodes are hidden, not pick failures.
+            if determinant == 0. {
+                continue;
+            }
+            draw.world.try_inverse().ok_or(PickError::InvalidGeometry)?;
+            visible_count += 1;
+        }
+        let node_capacity = bvh_capacity(visible_count)?;
+        let mut index_bytes = byte_sum(&[
+            (count, std::mem::size_of::<ScenePickKey>()),
+            (count, std::mem::size_of::<(DrawIdentity, PrimitiveKey)>()),
+            (visible_count, std::mem::size_of::<ScenePickEntry>()),
+            (visible_count, std::mem::size_of::<usize>()),
+            (node_capacity, std::mem::size_of::<PickBvhNode>()),
+        ])?;
+        for d in &projection.draws {
+            let strings = byte_sum(&[
+                (d.id.node.as_str().len(), 2),
+                (d.id.primitive.as_str().len(), 2),
+                (d.geometry.primitive.as_str().len(), 2),
+            ])?;
+            index_bytes = index_bytes.checked_add(strings).ok_or(PickError::Budget)?;
+        }
+        let old_bytes = self
+            .stats
+            .geometry_bytes
+            .checked_add(self.stats.scene_index_bytes)
+            .ok_or(PickError::Budget)?;
+        if index_bytes > self.limits.max_scene_index_bytes
+            || old_bytes
+                .checked_add(index_bytes)
+                .is_none_or(|n| n > self.limits.max_prepare_bytes)
+        {
+            return Err(PickError::Budget);
+        }
         let signature: Vec<_> = projection
             .draws
             .iter()
-            .map(|draw| ScenePickKey {
-                draw: draw.id.clone(),
-                geometry: draw.geometry.clone(),
-                world: draw.world.columns().map(|column| column.map(f64::to_bits)),
+            .map(|d| ScenePickKey {
+                draw: d.id.clone(),
+                geometry: d.geometry.clone(),
+                world: d.world.columns().map(|c| c.map(f64::to_bits)),
             })
             .collect();
-        let topology: Vec<_> = projection
-            .draws
-            .iter()
-            .map(|draw| (draw.id.clone(), draw.geometry.clone()))
-            .collect();
-        if self
-            .scene_index
-            .as_ref()
-            .is_some_and(|index| index.signature == signature)
-        {
-            return Ok(());
-        }
         if let Some(index) = &mut self.scene_index {
-            if index.topology == topology {
-                for entry in &mut index.entries {
-                    let draw = &projection.draws[entry.draw_index];
-                    entry.bounds = world_bounds(draw.world, entry.primitive.bounds)
-                        .ok_or(PickError::InvalidGeometry)?;
+            if index.topology.len() == count
+                && index.entries.iter().map(|e| e.draw_index).eq(projection
+                    .draws
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, d)| d.world.determinant() != 0.)
+                    .map(|(i, _)| i))
+                && index
+                    .topology
+                    .iter()
+                    .zip(&projection.draws)
+                    .all(|((id, key), d)| *id == d.id && *key == d.geometry)
+            {
+                // Validate all bounds before changing even one accepted entry.
+                let bounds: Result<Vec<_>, _> = index
+                    .entries
+                    .iter()
+                    .map(|e| {
+                        world_bounds(projection.draws[e.draw_index].world, e.primitive.bounds)
+                            .ok_or(PickError::InvalidGeometry)
+                    })
+                    .collect();
+                for (entry, bounds) in index.entries.iter_mut().zip(bounds?) {
+                    entry.bounds = bounds;
                 }
                 if !index.nodes.is_empty() {
                     refit_bvh(0, index);
@@ -394,15 +604,45 @@ impl PickService {
                 return Ok(());
             }
         }
-        let mut entries = Vec::with_capacity(projection.draws.len());
+        let mut next_cache = BTreeMap::<PrimitiveKey, Arc<PickPrimitive>>::new();
+        let mut stats = PickStats {
+            scene_index_bytes: index_bytes,
+            ..Default::default()
+        };
+        let mut entries = Vec::with_capacity(visible_count);
         for (draw_index, draw) in projection.draws.iter().enumerate() {
-            let primitive = if let Some(primitive) = self.cache.get(&draw.geometry) {
-                Arc::clone(primitive)
+            if draw.world.determinant() == 0. {
+                continue;
+            }
+            let primitive = if let Some(p) = next_cache.get(&draw.geometry) {
+                p.clone()
             } else {
-                let primitive = source.primitive(&draw.geometry)?;
-                self.cache
-                    .insert(draw.geometry.clone(), Arc::clone(&primitive));
-                primitive
+                if next_cache.len() >= self.limits.max_primitives {
+                    return Err(PickError::Budget);
+                }
+                let available = self
+                    .limits
+                    .max_geometry_bytes
+                    .checked_sub(stats.geometry_bytes)
+                    .ok_or(PickError::Budget)?
+                    .min(
+                        self.limits
+                            .max_prepare_bytes
+                            .checked_sub(old_bytes + index_bytes + stats.geometry_bytes)
+                            .ok_or(PickError::Budget)?,
+                    );
+                let p = if let Some(p) = self.cache.get(&draw.geometry) {
+                    p.clone()
+                } else {
+                    source.primitive_with_budget(&draw.geometry, available)?
+                };
+                let bytes = p.retained_bytes()?;
+                if bytes > available {
+                    return Err(PickError::Budget);
+                }
+                stats.geometry_bytes += bytes;
+                next_cache.insert(draw.geometry.clone(), p.clone());
+                p
             };
             let bounds =
                 world_bounds(draw.world, primitive.bounds).ok_or(PickError::InvalidGeometry)?;
@@ -412,12 +652,17 @@ impl PickService {
                 primitive,
             });
         }
-        let mut order: Vec<_> = (0..entries.len()).collect();
-        let mut nodes = Vec::new();
-        if !order.is_empty() {
-            let order_len = order.len();
-            build_bvh(&entries, &mut order, &mut nodes, 0, order_len);
+        let topology = projection
+            .draws
+            .iter()
+            .map(|d| (d.id.clone(), d.geometry.clone()))
+            .collect();
+        let mut order: Vec<_> = (0..visible_count).collect();
+        let mut nodes = Vec::with_capacity(node_capacity);
+        if visible_count > 0 {
+            build_bvh(&entries, &mut order, &mut nodes, 0, visible_count);
         }
+        stats.cached_primitives = next_cache.len();
         self.scene_index = Some(ScenePickIndex {
             signature,
             topology,
@@ -425,6 +670,8 @@ impl PickService {
             order,
             nodes,
         });
+        self.cache = next_cache;
+        self.stats = stats;
         Ok(())
     }
 }
@@ -545,7 +792,7 @@ fn build_bvh(
                     .total_cmp(&(centroid_max[*right] - centroid_min[*right]))
             })
             .unwrap();
-        order[start..end].sort_by(|left, right| {
+        order[start..end].sort_unstable_by(|left, right| {
             centroid(entries[*left].bounds)[axis]
                 .total_cmp(&centroid(entries[*right].bounds)[axis])
                 .then_with(|| left.cmp(right))
@@ -595,7 +842,7 @@ fn build_generic_bvh(
                     .total_cmp(&(centroid_max[*right] - centroid_min[*right]))
             })
             .unwrap();
-        order[start..end].sort_by(|left, right| {
+        order[start..end].sort_unstable_by(|left, right| {
             centroid(bounds[*left])[axis]
                 .total_cmp(&centroid(bounds[*right])[axis])
                 .then_with(|| left.cmp(right))
@@ -1011,5 +1258,287 @@ mod tests {
         let primitive =
             PickPrimitive::new(Arc::from(positions), Arc::from(indices), None, None).unwrap();
         assert!(primitive.triangle_bvh.nodes.len() > 1);
+    }
+    fn cache_primitive(offset: f32) -> Arc<PickPrimitive> {
+        Arc::new(
+            PickPrimitive::new(
+                Arc::from(vec![
+                    [-0.5 + offset, -0.5, 0.],
+                    [0.5 + offset, -0.5, 0.],
+                    [offset, 0.5, 0.],
+                ]),
+                Arc::from(vec![0, 1, 2]),
+                None,
+                None,
+            )
+            .unwrap(),
+        )
+    }
+    fn cache_fixture() -> (Source, SceneProjection) {
+        let mut ids = SequenceIdGenerator::new(901_000);
+        let key = PrimitiveKey {
+            model: ResourceVersion {
+                asset: ids.generate(),
+                revision: ids.generate(),
+            },
+            primitive: local("triangle"),
+        };
+        let source = Source {
+            key: key.clone(),
+            primitive: cache_primitive(0.),
+        };
+        let draw = StaticDraw {
+            id: DrawIdentity {
+                component: ProjectedComponentId::Author(ids.generate()),
+                node: local("node"),
+                primitive: key.primitive.clone(),
+            },
+            entity: ProjectedEntityId::Author(ids.generate()),
+            geometry: key,
+            world: Affine3d::from_columns([
+                [1., 0., 0.],
+                [0., 1., 0.],
+                [0., 0., 1.],
+                [0., 0., 0.5],
+            ]),
+            material: None,
+            cast_shadows: false,
+            receive_shadows: false,
+            skin_palette: None,
+        };
+        (
+            source,
+            SceneProjection {
+                draws: vec![draw],
+                ..Default::default()
+            },
+        )
+    }
+    #[test]
+    fn replacement_revisions_release_obsolete_primitives() {
+        let (mut source, mut projection) = cache_fixture();
+        let mut picker = PickService::default();
+        let mut ids = SequenceIdGenerator::new(902_000);
+        let mut weak = Vec::new();
+        for _ in 0..16 {
+            source.key.model.revision = ids.generate();
+            source.primitive = cache_primitive(0.);
+            projection.draws[0].geometry = source.key.clone();
+            weak.push(Arc::downgrade(&source.primitive));
+            assert_eq!(
+                picker
+                    .pick(&projection, &request(50.), &source)
+                    .unwrap()
+                    .hits
+                    .len(),
+                1
+            );
+        }
+        drop(source);
+        assert_eq!(weak.iter().filter(|w| w.upgrade().is_some()).count(), 1);
+        assert_eq!(picker.stats().cached_primitives, 1);
+        picker.clear();
+        assert!(weak.iter().all(|w| w.upgrade().is_none()));
+    }
+    #[test]
+    fn shared_primitive_is_charged_once_per_projection() {
+        let (source, mut projection) = cache_fixture();
+        struct Counting<'a> {
+            source: &'a Source,
+            reads: std::cell::Cell<usize>,
+        }
+        impl PickGeometrySource for Counting<'_> {
+            fn primitive(&self, key: &PrimitiveKey) -> Result<Arc<PickPrimitive>, PickError> {
+                self.reads.set(self.reads.get() + 1);
+                self.source.primitive(key)
+            }
+        }
+        let counted = Counting {
+            source: &source,
+            reads: std::cell::Cell::new(0),
+        };
+        projection.draws = (0..16)
+            .map(|n| {
+                let mut d = projection.draws[0].clone();
+                d.id.node = local(&format!("copy{n}"));
+                d
+            })
+            .collect();
+        let mut picker = PickService::default();
+        picker.pick(&projection, &request(50.), &counted).unwrap();
+        assert_eq!(counted.reads.get(), 1);
+        assert_eq!(picker.stats().cached_primitives, 1);
+        assert_eq!(
+            picker.stats().geometry_bytes,
+            source.primitive.retained_bytes().unwrap()
+        );
+    }
+    #[test]
+    fn failed_replacement_preserves_previous_cache_and_index() {
+        let (source, projection) = cache_fixture();
+        for primitive_limit in [1, 16] {
+            let mut picker = PickService::with_limits(PickLimits {
+                max_primitives: primitive_limit,
+                ..Default::default()
+            });
+            picker.pick(&projection, &request(50.), &source).unwrap();
+            let old = picker.stats();
+            let signature = picker.scene_index.as_ref().unwrap().signature.clone();
+            let mut bad = projection.clone();
+            bad.draws[0].geometry.primitive = local("replacement");
+            let candidate = Source {
+                key: bad.draws[0].geometry.clone(),
+                primitive: cache_primitive(0.),
+            };
+            let mut missing = bad.draws[0].clone();
+            missing.geometry.primitive = local("missing");
+            bad.draws.push(missing);
+            let error = picker.pick(&bad, &request(50.), &candidate).unwrap_err();
+            assert_eq!(
+                error,
+                if primitive_limit == 1 {
+                    PickError::Budget
+                } else {
+                    PickError::MissingPrimitive
+                }
+            );
+            assert_eq!(Arc::strong_count(&candidate.primitive), 1);
+            assert_eq!(picker.stats(), old);
+            assert_eq!(picker.scene_index.as_ref().unwrap().signature, signature);
+            assert_eq!(
+                picker
+                    .pick(&projection, &request(50.), &source)
+                    .unwrap()
+                    .hits
+                    .len(),
+                1
+            );
+        }
+    }
+    #[test]
+    fn invalid_refit_preserves_all_previous_bounds() {
+        let (source, mut projection) = cache_fixture();
+        let mut other = projection.draws[0].clone();
+        other.id.node = local("other");
+        projection.draws.push(other);
+        let mut picker = PickService::default();
+        picker.pick(&projection, &request(50.), &source).unwrap();
+        let before: Vec<_> = picker
+            .scene_index
+            .as_ref()
+            .unwrap()
+            .entries
+            .iter()
+            .map(|e| e.bounds)
+            .collect();
+        let signature = picker.scene_index.as_ref().unwrap().signature.clone();
+        projection.draws[0].world =
+            Affine3d::from_columns([[1., 0., 0.], [0., 1., 0.], [0., 0., 1.], [1., 0., 0.5]]);
+        projection.draws[1].world = Affine3d::from_columns([
+            [1., 0., 0.],
+            [0., 1., 0.],
+            [0., 0., 1.],
+            [f64::NAN, 0., 0.5],
+        ]);
+        assert_eq!(
+            picker
+                .pick(&projection, &request(50.), &source)
+                .unwrap_err(),
+            PickError::InvalidGeometry
+        );
+        assert_eq!(
+            picker
+                .scene_index
+                .as_ref()
+                .unwrap()
+                .entries
+                .iter()
+                .map(|e| e.bounds)
+                .collect::<Vec<_>>(),
+            before
+        );
+        assert_eq!(picker.scene_index.as_ref().unwrap().signature, signature);
+    }
+    #[test]
+    fn retaining_empty_projection_releases_cache_without_pick() {
+        let (source, projection) = cache_fixture();
+        let weak = Arc::downgrade(&source.primitive);
+        let mut picker = PickService::default();
+        picker.pick(&projection, &request(50.), &source).unwrap();
+        drop(source);
+        assert!(weak.upgrade().is_some());
+        picker.retain_for_projection(&SceneProjection::default());
+        assert!(weak.upgrade().is_none());
+        assert_eq!(picker.stats(), PickStats::default());
+    }
+    #[test]
+    fn geometry_budget_includes_triangle_bvh_before_construction() {
+        let positions = Arc::from(vec![[-0.5, -0.5, 0.], [0.5, -0.5, 0.], [0., 0.5, 0.]]);
+        let indices = Arc::from(vec![0, 1, 2]);
+        assert!(matches!(
+            PickPrimitive::new_with_budget(positions, indices, None, None, 48),
+            Err(PickError::Budget)
+        ));
+        assert!(cache_primitive(0.).retained_bytes().unwrap() > 48);
+    }
+    #[test]
+    fn revision_undo_redo_keeps_only_current_geometry() {
+        let (a, projection) = cache_fixture();
+        let mut other = projection.clone();
+        other.draws[0].geometry.primitive = local("other");
+        let b = Source {
+            key: other.draws[0].geometry.clone(),
+            primitive: cache_primitive(2.),
+        };
+        let mut picker = PickService::default();
+        for (p, s, count) in [(&projection, &a, 1), (&other, &b, 0), (&projection, &a, 1)] {
+            assert_eq!(picker.pick(p, &request(50.), s).unwrap().hits.len(), count);
+            assert_eq!(picker.stats().cached_primitives, 1);
+        }
+    }
+    #[test]
+    fn uninvertible_candidate_and_refit_fail_before_retiring_previous_geometry() {
+        let (source, projection) = cache_fixture();
+        for replace in [false, true] {
+            let mut picker = PickService::default();
+            picker.pick(&projection, &request(50.), &source).unwrap();
+            let old = picker.stats();
+            let signature = picker.scene_index.as_ref().unwrap().signature.clone();
+            let mut bad = projection.clone();
+            if replace {
+                bad.draws[0].geometry.primitive = local("replacement");
+            }
+            bad.draws[0].world = Affine3d::from_columns([
+                [1e-16, 0., 0.],
+                [0., 1., 0.],
+                [0., 0., 1.],
+                [0., 0., 0.5],
+            ]);
+            let candidate = Source {
+                key: bad.draws[0].geometry.clone(),
+                primitive: cache_primitive(0.),
+            };
+            assert_eq!(
+                picker.pick(&bad, &request(50.), &candidate).unwrap_err(),
+                PickError::InvalidGeometry
+            );
+            assert_eq!(picker.stats(), old);
+            assert_eq!(picker.scene_index.as_ref().unwrap().signature, signature);
+            assert!(picker.cache.contains_key(&source.key));
+        }
+    }
+    #[test]
+    fn zero_scale_draws_are_hidden_and_can_reappear() {
+        let (source, projection) = cache_fixture();
+        let mut hidden = projection.clone();
+        hidden.draws[0].world =
+            Affine3d::from_columns([[0., 0., 0.], [0., 1., 0.], [0., 0., 1.], [0., 0., 0.5]]);
+        let mut picker = PickService::default();
+        for (p, count) in [(&projection, 1), (&hidden, 0), (&projection, 1)] {
+            assert_eq!(
+                picker.pick(p, &request(50.), &source).unwrap().hits.len(),
+                count
+            );
+        }
     }
 }

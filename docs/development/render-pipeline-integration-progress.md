@@ -67,3 +67,15 @@ R03调用方全量测试运行462项：443通过、16显式忽略、3失败。3�
 错误期望为6/3，已在未含R03的固定R00二进制复现，不是Picker修复引入。
 将两项注册测试改为核对完整domain集合与幂等性，浮层测试核对四个具名Widget身份；三项分别复测通过。
 证据：[三项复测](evidence/render-pipeline/stale-expectations.txt)。其余未作无关产品修改。
+
+
+## R03 · 有限Picker缓存与快照退租（已验证）
+
+为primitive、几何/BVH、场景索引与旧+候选retained增加限额；BVH构建前准入。
+替换和refit在完整验证后原子生效；host接受新快照即退租，不依赖hover/encode。
+按renderer约定跳过零缩放；非零不可逆变换在缓存替换前拒绝。
+独立Weak探针：16次revision替换只保留1份，失败候选保留旧primitive，clear后全部释放。
+三维lib47项、Scene Adapter lib12项通过；app新增接受快照退租测试通过，其他全量结果见上一节；
+cell_3d + scene_editor + cell_editor wasm32检查通过。
+证据：[三维回归](evidence/render-pipeline/r03-three-d.txt)、[Scene Adapter](evidence/render-pipeline/r03-scene-editor.txt)。
+retained统计不含解码转换scratch、分配器开销与查询临时数组，不把它称为整个进程物理峰值。

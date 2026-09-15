@@ -611,6 +611,7 @@ impl EditorDocuments {
                             old.project_revision != current.project_revision
                                 || old.author_revision != current.author_revision
                         }) {
+                            preview.accept_snapshot(current);
                             *snapshot = Some(Arc::new(current.clone()));
                         }
                     }
@@ -1237,6 +1238,7 @@ impl EditorDocuments {
                         old.project_revision != current.project_revision
                             || old.author_revision != current.author_revision
                     }) {
+                        preview.accept_snapshot(current);
                         *snapshot = Some(Arc::new(current.clone()));
                     }
                 }

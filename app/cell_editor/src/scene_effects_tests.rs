@@ -561,3 +561,24 @@ fn unmapped_clip_skips_only_effect_and_keeps_mechanics_running() {
     assert_eq!(state.inputs().len(), 1);
     assert!(state.warning.is_none());
 }
+
+#[test]
+fn accepting_a_new_scene_releases_picker_without_hover_or_encode() {
+    let first = fixture(true, false);
+    let mut preview = crate::scene_preview::ScenePreview::default();
+    preview.accept_snapshot(&first.snapshot);
+    preview
+        .pick(
+            &first.snapshot,
+            math::Vec2::new(200., 200.),
+            math::Vec2::new(100., 100.),
+        )
+        .unwrap();
+    assert!(preview.pick_cache_stats().cached_primitives > 0);
+    let empty = fixture(false, false);
+    preview.accept_snapshot(&empty.snapshot);
+    assert_eq!(
+        preview.pick_cache_stats(),
+        cell_3d::picking::PickStats::default()
+    );
+}

@@ -39,6 +39,7 @@ pub struct ScenePreview {
         Option<ResourceVersion>,
     )>,
     picker: cell_3d::picking::PickService,
+    picker_scope: Option<(db::ProjectId, db::AssetId)>,
     effects: crate::scene_effects::SceneEffects,
 }
 struct PreviewGpu {
@@ -56,6 +57,19 @@ struct PreviewGpu {
     )>,
 }
 impl ScenePreview {
+    pub(crate) fn accept_snapshot(&mut self, snapshot: &SceneResourceSnapshot) {
+        let scope = (snapshot.project, snapshot.scene_asset);
+        if self.picker_scope != Some(scope) {
+            self.picker.clear();
+            self.picker_scope = Some(scope);
+        }
+        self.picker.retain_for_projection(&snapshot.projection);
+    }
+    #[cfg(test)]
+    pub(crate) fn pick_cache_stats(&self) -> cell_3d::picking::PickStats {
+        self.picker.stats()
+    }
+
     #[cfg(test)]
     pub(crate) fn hovered_for_test(&self) -> Option<SceneEntityId> {
         self.hovered

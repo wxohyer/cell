@@ -55,6 +55,8 @@
 
 ## 开发
 
+- [内燃机特效参考图重设计与样板验证](development/engine-effects-reference-redesign.md)
+
 - [构建与测试](development/build-and-test.md)
 - [验证矩阵与平台验收入口](development/validation-matrix.md)
 - [Editor 边界收敛记录与待办里程碑](development/editor-boundary-adoption.md)

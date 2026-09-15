@@ -40,6 +40,9 @@ use std::{
     sync::Arc,
 };
 
+#[path = "effect_reference.rs"]
+mod reference;
+
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const PERIOD: u32 = 960;
 const PLUG: [f64; 3] = [0.0003, 0.221, 0.0003];
@@ -74,6 +77,19 @@ pub async fn generate_effects_acceptance(
     source_glb: &Path,
     interop_dir: Option<&Path>,
 ) -> Result<PathBuf> {
+    generate(output, source_glb, interop_dir, false).await
+}
+
+pub async fn generate_reference_effects(output: &Path, source_glb: &Path) -> Result<PathBuf> {
+    generate(output, source_glb, None, true).await
+}
+
+async fn generate(
+    output: &Path,
+    source_glb: &Path,
+    interop_dir: Option<&Path>,
+    reference_style: bool,
+) -> Result<PathBuf> {
     if output
         .ancestors()
         .any(|p| p.extension().is_some_and(|e| e == "cell"))
@@ -91,6 +107,12 @@ pub async fn generate_effects_acceptance(
     write_new(&mechanical_path, &mechanical)?;
     let mut textures = native_textures();
     let mut effects = native_effects()?;
+    let models = if reference_style {
+        textures = reference::textures();
+        reference::restyle(&mut effects)?
+    } else {
+        vec![]
+    };
     let interop = append_interop(interop_dir, &mut textures, &mut effects)?;
     for fixture in &effects {
         let bytes = serde_json::to_vec_pretty(&fixture.document)?;
@@ -186,7 +208,7 @@ pub async fn generate_effects_acceptance(
         )
         .await?,
     )?;
-    let effect_assets = import_fixtures(port, &textures, &effects).await?;
+    let effect_assets = import_fixtures(port, &textures, &effects, &models).await?;
 
     let clips = read_animation_clips(port).await?;
     for fixture in &scenes {
@@ -370,7 +392,12 @@ pub async fn generate_effects_acceptance(
         }
         let mut preserved_plug_meshes = 0;
         if fixture.engines != 0 {
-            for model in snapshot.resources.models.values() {
+            for model in snapshot.resources.models.values().filter(|m| {
+                m.document
+                    .nodes
+                    .iter()
+                    .any(|n| n.name.starts_with("CHARGE_"))
+            }) {
                 let old_fx: Vec<_> = model
                     .document
                     .nodes
@@ -786,19 +813,21 @@ async fn import_fixtures(
     port: &dyn ProjectSessionPort,
     textures: &[TextureFixture],
     effects: &[EffectFixture],
+    models: &[reference::ModelFixture],
 ) -> Result<BTreeMap<String, AssetId>> {
     let baseline = revision(port)?;
-    let total = textures.iter().map(|t| t.image.as_raw().len() as u64).sum();
+    let sizes: Vec<u64> = textures
+        .iter()
+        .map(|t| t.image.as_raw().len() as u64)
+        .chain(models.iter().map(|m| m.bytes.len() as u64))
+        .collect();
+    let total = sizes.iter().sum();
     let run = port
         .begin_import(
             ImportBudget {
-                chunk_bytes: textures
-                    .iter()
-                    .map(|t| t.image.as_raw().len() as u64)
-                    .max()
-                    .ok_or("贴图清单为空")?,
+                chunk_bytes: *sizes.iter().max().ok_or("资源清单为空")?,
                 total_bytes: total,
-                chunks: textures.len() as u32,
+                chunks: sizes.len() as u32,
             },
             baseline,
             OperationContext::default(),
@@ -847,6 +876,9 @@ async fn import_fixtures(
                 format!("fx.{}", fixture.key),
                 ImportAssetTarget::candidate(key),
             );
+        }
+        for fixture in models {
+            reference::stage_model(port, &run, fixture, &mut graph, &mut aliases).await?;
         }
         for fixture in effects {
             graph.assets.push(scene_editor::effect_import_candidate(

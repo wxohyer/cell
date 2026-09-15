@@ -414,3 +414,8 @@ Scene 工具栏提供“升级特效格式”“导入特效”“特效绑定�
 [施工记录](../../docs/development/courseware-effects-implementation.md)。
 
 Web 启动排障、本地运行与发布命令见[Web 启动与 Sites 发布](../../docs/development/web-startup-and-sites.md)。
+
+
+参考图驱动的内燃机资源样板另提供 `cell_3d_acceptance effects-reference <output> <animated-glb>`，
+使用连续流带、管外汇聚/扩散、分层云气与强化点火；原 `effects` 生成模式保留。
+制作边界、运行证据与尚未通过的视觉项见[参考图样板记录](../../docs/development/engine-effects-reference-redesign.md)。

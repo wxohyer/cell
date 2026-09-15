@@ -255,3 +255,12 @@ Mesh/环境完成后、曝光与色调映射前，render 开启一个读取已�
 `skin_palette_allocations` 都属于最近一次成功 `update`，不属于每次 encode；没有资源更新的帧不能重复累计它们。
 解码字节不是来源读取量，upload计数不是硬件GPU耗时，palette计数暂不包含初始化的identity palette。
 同设备双renderer与热更新的实际像素/计数入口为 `resource_preparation_metrics_native`。
+
+
+### 动态蒙皮准入
+
+`max_skin_palette_bytes` 限制当前接受的不同 Model/node/矩阵内容对应的动态 palette，每份按实际16KiB uniform计费。
+同一姿态跨update复用；哈希只加速查找，仍比较完整矩阵。新成功快照只保留当前需要的pose，不积累所有动画帧。
+`skin_palette_bytes` / `skin_palette_upload_bytes` 记录动态驻留与本次上传；固定identity palette另为16KiB。
+此局部限额尚不包括旧新快照短暂并存、驱动in-flight退休或其它renderer，设备总账将在后续阶段接入。
+预算拒绝发生在新GPU资源分配前，保留之前已接受的画面与统计。

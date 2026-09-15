@@ -2625,3 +2625,85 @@ async fn matcap_is_view_space_without_mesh_uv_or_double_sampling() {
 fn matcap_is_view_space_without_mesh_uv_or_double_sampling_native() {
     pollster::block_on(matcap_is_view_space_without_mesh_uv_or_double_sampling());
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn dynamic_skin_palettes_reuse_budget_and_retire() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut fixture = Fixture::new(2);
+    let (model, bytes, translated) = skinned_triangle();
+    fixture
+        .source
+        .blocks
+        .insert(BlobId::for_bytes(&bytes), bytes);
+    fixture.source.models.insert(fixture.model, model);
+    let identity = [
+        [1., 0., 0., 0.],
+        [0., 1., 0., 0.],
+        [0., 0., 1., 0.],
+        [0., 0., 0., 1.],
+    ];
+    for draw in &mut fixture.projection.draws {
+        draw.skin_palette = Some(vec![identity, translated]);
+    }
+    let same = fixture.projection.clone();
+    let bytes = cell_3d::skinning::MAX_JOINTS as u64 * 64;
+    let mut renderer = StaticSceneRenderer::new(
+        &ctx,
+        StaticSceneLimits {
+            max_skin_palette_bytes: bytes * 2,
+            ..Default::default()
+        },
+    );
+    renderer.update(&same, &fixture.source).unwrap();
+    assert_eq!(renderer.stats().skin_palette_allocations, 1);
+    assert_eq!(renderer.stats().skin_palette_bytes, bytes);
+    renderer.update(&same, &fixture.source).unwrap();
+    assert_eq!(renderer.stats().skin_palette_allocations, 0);
+    assert_eq!(renderer.stats().skin_palette_upload_bytes, 0);
+    let output = target(&ctx);
+    let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+    let before = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
+    fixture.projection.draws[1].skin_palette.as_mut().unwrap()[1][3][0] = -0.5;
+    renderer
+        .update(&fixture.projection, &fixture.source)
+        .unwrap();
+    assert_eq!(renderer.stats().skin_palette_bytes, bytes * 2);
+    assert_eq!(renderer.stats().skin_palette_allocations, 1);
+    let changed = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
+    assert_ne!(changed, before);
+    near(at(&changed, 20, 32), [255, 0, 0, 255]);
+    near(at(&changed, 40, 32), [255, 0, 0, 255]);
+    renderer.update(&same, &fixture.source).unwrap();
+    assert_eq!(renderer.stats().skin_palette_bytes, bytes);
+    assert_eq!(renderer.stats().skin_palette_allocations, 0);
+    assert_eq!(
+        pixels(&ctx, &renderer, &mut view, &output, camera()).await,
+        before
+    );
+    let mut limited = StaticSceneRenderer::new(
+        &ctx,
+        StaticSceneLimits {
+            max_skin_palette_bytes: bytes,
+            ..Default::default()
+        },
+    );
+    limited.update(&same, &fixture.source).unwrap();
+    let accepted = limited.stats();
+    assert!(matches!(
+        limited.update(&fixture.projection, &fixture.source),
+        Err(StaticRenderError::Budget("skin palette bytes"))
+    ));
+    assert_eq!(limited.stats(), accepted);
+    let mut limited_view = StaticSceneView::new(&limited, StaticViewLimits::default());
+    assert_eq!(
+        pixels(&ctx, &limited, &mut limited_view, &output, camera()).await,
+        before
+    );
+    validation(scope).await;
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn dynamic_skin_palettes_reuse_budget_and_retire_native() {
+    pollster::block_on(dynamic_skin_palettes_reuse_budget_and_retire());
+}

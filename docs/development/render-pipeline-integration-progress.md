@@ -49,3 +49,13 @@ R01已修复：视空间法线、top-left Y方向、绑定UV变换、只采样�
 原综合回归的注释误称纯红素材，但实际浮动引用已是四象限；修正了依赖二次采样错误的旧红色期望。
 全部16项Static Scene Metal像素测试通过，render wasm32检查通过。
 证据：[R01 Metal](evidence/render-pipeline/r01-metal.txt)。
+
+
+## R02 · 蒙皮预算与复用（已验证）
+
+新增动态palette准入、驻留/上传计数和只保留当前姿态的跨update缓存。
+同姿态两个实例只分配1份；再次update上传0；一个实例换pose只分配新增1份，恢复旧pose时淘汰不再使用的变体。
+超限拒绝保留旧统计和像素。固定identity与在途峰值仍明确不属于本阶段动态预算。
+全部17项Static Scene Metal像素回归通过；render + cell_editor wasm32调用方检查通过。
+已给Model/Material/Thumbnail显式添加16/4/4MiB动态额度，Scene沿用64MiB默认。
+证据：[R02 Metal](evidence/render-pipeline/r02-metal.txt)。

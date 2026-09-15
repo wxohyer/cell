@@ -49,6 +49,8 @@ pub struct StaticSceneLimits {
     pub max_geometry_bytes: u64,
     pub max_texture_bytes: u64,
     pub max_decode_bytes: u64,
+    /// Dynamic pose uniforms; excludes the fixed 16 KiB identity palette.
+    pub max_skin_palette_bytes: u64,
 }
 impl Default for StaticSceneLimits {
     fn default() -> Self {
@@ -60,6 +62,7 @@ impl Default for StaticSceneLimits {
             max_geometry_bytes: 256 * 1024 * 1024,
             max_texture_bytes: 128 * 1024 * 1024,
             max_decode_bytes: 128 * 1024 * 1024,
+            max_skin_palette_bytes: 64 * 1024 * 1024,
         }
     }
 }

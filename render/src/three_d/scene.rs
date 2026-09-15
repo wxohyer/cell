@@ -40,6 +40,8 @@ pub struct StaticSceneStats {
     pub texture_cache_hits: usize,
     /// Allocations made by this update; excludes the renderer's identity palette.
     pub skin_palette_allocations: usize,
+    pub skin_palette_bytes: u64,
+    pub skin_palette_upload_bytes: u64,
 }
 
 #[repr(C)]
@@ -66,6 +68,21 @@ pub(super) struct SkinPalette {
     _uniform: wgpu::Buffer,
     pub bind_group: wgpu::BindGroup,
 }
+const SKIN_PALETTE_BYTES: u64 = std::mem::size_of::<SkinPaletteUniform>() as u64;
+type PaletteValues = Arc<[[[f32; 4]; 4]]>;
+type PaletteKey = (ResourceVersion, LocalId, u64);
+type PaletteCache = BTreeMap<PaletteKey, Vec<(PaletteValues, Arc<SkinPalette>)>>;
+fn palette_key(draw: &RenderDraw, values: &PaletteValues) -> PaletteKey {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    values.len().hash(&mut hash);
+    for value in values.iter().flatten().flatten() {
+        // Equality considers -0 equal to +0; use the same normalization in the accelerator.
+        (if *value == 0. { 0 } else { value.to_bits() }).hash(&mut hash);
+    }
+    (draw.geometry.model, draw.node.clone(), hash.finish())
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct TextureCoordinates {
@@ -207,6 +224,7 @@ pub struct StaticSceneRenderer {
     pub(super) outline: super::outline::OutlineRenderer,
     pub(super) gizmo_pipeline: wgpu::RenderPipeline,
     pub(super) identity_skin: Arc<SkinPalette>,
+    skin_palettes: PaletteCache,
     white: Texture,
     pub(super) geometries: BTreeMap<PrimitiveKey, Arc<Geometry>>,
     pub(super) materials: BTreeMap<Option<ResourceVersion>, Arc<Material>>,
@@ -414,6 +432,7 @@ impl StaticSceneRenderer {
             gizmo_pipeline,
             outline,
             identity_skin,
+            skin_palettes: BTreeMap::new(),
             white,
             geometries: BTreeMap::new(),
             materials: BTreeMap::new(),
@@ -560,6 +579,28 @@ impl StaticSceneRenderer {
         }
         if material_keys.len() > self.limits.max_materials {
             return Err(StaticRenderError::Budget("materials"));
+        }
+        // Bound all unique dynamic poses before decoding or allocating GPU resources. Hashes
+        // only accelerate lookup; compare complete matrices to make collisions harmless.
+        let mut required_palettes = BTreeMap::<PaletteKey, Vec<PaletteValues>>::new();
+        for (draw, _) in &draws {
+            if let Some(values) = &draw.skin_palette {
+                let variants = required_palettes
+                    .entry(palette_key(draw, values))
+                    .or_default();
+                if !variants
+                    .iter()
+                    .any(|saved| saved.as_ref() == values.as_ref())
+                {
+                    add_bytes(
+                        &mut stats.skin_palette_bytes,
+                        SKIN_PALETTE_BYTES,
+                        self.limits.max_skin_palette_bytes,
+                        "skin palette bytes",
+                    )?;
+                    variants.push(values.clone());
+                }
+            }
         }
         // Complete input validation and admission before any GPU resource is allocated or uploaded.
         let mut new_geometry = BTreeMap::new();
@@ -761,32 +802,37 @@ impl StaticSceneRenderer {
             };
             materials.insert(key, material);
         }
-        // The same Model/node can appear in different Scene instances with a
-        // different pose. Reuse only equal palettes; retained CPU Arc payloads
-        // are shared with RenderDraw, not copied again for this temporary cache.
-        type PaletteVariants = Vec<(Arc<[[[f32; 4]; 4]]>, Arc<SkinPalette>)>;
-        let mut palette_cache = BTreeMap::<(ResourceVersion, LocalId), PaletteVariants>::new();
+        // Retain only the current accepted pose set, never every animation frame seen so far.
+        let mut palette_cache = PaletteCache::new();
         let draws = draws
             .into_iter()
             .map(|(draw, material)| {
                 let palette = if let Some(values) = &draw.skin_palette {
-                    let variants = palette_cache
-                        .entry((draw.geometry.model, draw.node.clone()))
-                        .or_default();
+                    let key = palette_key(&draw, values);
+                    let variants = palette_cache.entry(key.clone()).or_default();
                     if let Some((_, palette)) = variants
                         .iter()
                         .find(|(saved, _)| saved.as_ref() == values.as_ref())
                     {
-                        Arc::clone(palette)
+                        palette.clone()
                     } else {
-                        stats.skin_palette_allocations += 1;
-                        let palette =
-                            Arc::new(upload_skin_palette(&self.device, &self.skin_layout, values));
-                        variants.push((Arc::clone(values), Arc::clone(&palette)));
+                        let previous = self.skin_palettes.get(&key).and_then(|variants| {
+                            variants
+                                .iter()
+                                .find(|(saved, _)| saved.as_ref() == values.as_ref())
+                        });
+                        let palette = if let Some((_, palette)) = previous {
+                            palette.clone()
+                        } else {
+                            stats.skin_palette_allocations += 1;
+                            stats.skin_palette_upload_bytes += SKIN_PALETTE_BYTES;
+                            Arc::new(upload_skin_palette(&self.device, &self.skin_layout, values))
+                        };
+                        variants.push((values.clone(), palette.clone()));
                         palette
                     }
                 } else {
-                    Arc::clone(&self.identity_skin)
+                    self.identity_skin.clone()
                 };
                 (draw, material, palette)
             })
@@ -798,6 +844,7 @@ impl StaticSceneRenderer {
         self.materials = materials;
         self.textures = textures;
         self.draws = draws;
+        self.skin_palettes = palette_cache;
         self.lights = lights.to_vec();
         stats.update_generation = self.stats.update_generation.wrapping_add(1);
         self.stats = stats;

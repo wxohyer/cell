@@ -194,6 +194,7 @@ impl GpuState {
                 max_geometry_bytes: 16 * 1024 * 1024,
                 max_texture_bytes: 32 * 1024 * 1024,
                 max_decode_bytes: 64 * 1024 * 1024,
+                max_skin_palette_bytes: 4 * 1024 * 1024,
             },
         );
         let mut view = StaticSceneView::new(

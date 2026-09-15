@@ -164,6 +164,7 @@ impl ModelPreview {
                     // Keep the full-fidelity preview bounded without imposing thumbnail budgets.
                     max_texture_bytes: 512 * 1024 * 1024,
                     max_decode_bytes: 768 * 1024 * 1024,
+                    max_skin_palette_bytes: 16 * 1024 * 1024,
                 },
             );
             let view = StaticSceneView::new(

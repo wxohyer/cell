@@ -119,13 +119,18 @@ fn texture_uv(input: VertexOutput, index: u32) -> vec2<f32> {
     // WebGPU screen Y points down, hence dy x dx. Evaluate derivatives before alpha discard.
     let geometric = unit(cross(dpdy(input.world),dpdx(input.world)),vec3<f32>(0.0,0.0,1.0));
     var color = material.color * input.color;
+    let flat_color = camera.settings.x == 2.0;
     if material.emission.w != 2.0 {
-        color *= textureSample(base_texture, base_sampler, texture_uv(input, 0u));
+        if !flat_color {
+            color *= textureSample(base_texture, base_sampler, texture_uv(input, 0u));
+        } else if material.params.w != 0.0 {
+            color.a *= textureSample(base_texture, base_sampler, texture_uv(input, 0u)).a;
+        }
     }
     var alpha = 1.0;
     if material.params.w == 2.0 { alpha = color.a; }
     var radiance = color.rgb;
-    if material.emission.w == 2.0 {
+    if !flat_color && material.emission.w == 2.0 {
         var matcap_normal = geometric;
         if dot(input.normal, input.normal) > 1e-20 {
             matcap_normal = unit(input.normal, geometric);
@@ -138,7 +143,7 @@ fn texture_uv(input: VertexOutput, index: u32) -> vec2<f32> {
         let matcap_uv = vec2<f32>(0.5 + 0.5 * dot(matcap_normal, right),
                                  0.5 - 0.5 * dot(matcap_normal, up));
         radiance = textureSample(base_texture, base_sampler, transform_uv(matcap_uv, 0u)).rgb * color.rgb;
-    } else if camera.settings.x > 0.0 && material.emission.w > 0.0 {
+    } else if camera.settings.x == 1.0 && material.emission.w > 0.0 {
         var n = geometric;
         if dot(input.normal,input.normal) > 1e-20 { n = unit(input.normal,geometric); if !front { n = -n; } }
         let uv_mr = texture_uv(input, 1u);
@@ -195,6 +200,9 @@ fn texture_uv(input: VertexOutput, index: u32) -> vec2<f32> {
 
 // Reuse exactly the scene vertex deformation, UV transform, winding and alpha cutout.
 fn highlight_alpha(input: VertexOutput) -> f32 {
+    if material.params.w == 0.0 || material.emission.w == 2.0 {
+        return material.color.a * input.color.a;
+    }
     let uv = texture_uv(input, 0u);
     return material.color.a * input.color.a * textureSample(base_texture, base_sampler, uv).a;
 }

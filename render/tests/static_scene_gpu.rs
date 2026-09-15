@@ -2707,3 +2707,98 @@ async fn dynamic_skin_palettes_reuse_budget_and_retire() {
 fn dynamic_skin_palettes_reuse_budget_and_retire_native() {
     pollster::block_on(dynamic_skin_palettes_reuse_budget_and_retire());
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn flat_color_overrides_rgb_but_preserves_alpha_coverage() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut fixture = Fixture::new(1);
+    let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+    let output = target(&ctx);
+    for alpha in [
+        AlphaMode::Opaque,
+        AlphaMode::Mask { cutoff: 0.5 },
+        AlphaMode::Blend,
+    ] {
+        let tex = fixture.replace_texture([255, 0, 0, 64].repeat(4).try_into().unwrap());
+        let mut material = unlit([0., 1., 0., 1.], alpha.clone());
+        material.textures.push(binding(tex));
+        let key = fixture.add_material(material);
+        fixture.projection.draws[0].material = Some(reference(key));
+        renderer
+            .update(&fixture.projection, &fixture.source)
+            .unwrap();
+        view.set_shading(ShadingSettings::default());
+        let old = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
+        let plan = ResolvedRenderPlan::resolve(
+            cell_3d::display::DisplayRequest::preset(
+                cell_3d::display::DisplayPreset::EditFast,
+                cell_3d::display::ViewPurpose::SceneEdit,
+            ),
+            Default::default(),
+            Default::default(),
+        )
+        .unwrap();
+        plan.apply_to_view(&renderer, &mut view).unwrap();
+        // Exposure and tone mapping must not alter FlatColor, even through the legacy setter.
+        view.set_shading(ShadingSettings {
+            mode: ShadingMode::FlatColor,
+            exposure: 10.,
+            tone_mapping: true,
+        });
+        let flat = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
+        match alpha {
+            AlphaMode::Opaque => {
+                near(at(&old, 32, 32), [0, 0, 0, 255]);
+                near(at(&flat, 32, 32), [0, 255, 0, 255]);
+            }
+            AlphaMode::Mask { .. } => near(at(&flat, 32, 32), [0; 4]),
+            AlphaMode::Blend => near(at(&flat, 32, 32), [0, 137, 0, 64]),
+        }
+    }
+    // MatCap declares RGB, so its stored alpha must never cut holes in the material.
+    let tex = fixture.replace_texture([255, 0, 0, 0].repeat(4).try_into().unwrap());
+    let mut matcap = binding(tex);
+    matcap.usage = TextureUsage::MatCap;
+    matcap.channels = TextureChannels::Rgb;
+    let key = fixture.add_material(MaterialAsset {
+        model: MaterialModel::MatCap {
+            tint: [0.5, 0.5, 0.5, 1.],
+        },
+        alpha: AlphaMode::Mask { cutoff: 0.5 },
+        double_sided: true,
+        textures: vec![matcap],
+    });
+    fixture.projection.draws[0].material = Some(reference(key));
+    renderer
+        .update(&fixture.projection, &fixture.source)
+        .unwrap();
+    view.set_shading(ShadingSettings::default());
+    near(
+        at(
+            &pixels(&ctx, &renderer, &mut view, &output, camera()).await,
+            32,
+            32,
+        ),
+        [188, 0, 0, 255],
+    );
+    view.set_shading(ShadingSettings {
+        mode: ShadingMode::FlatColor,
+        ..Default::default()
+    });
+    near(
+        at(
+            &pixels(&ctx, &renderer, &mut view, &output, camera()).await,
+            32,
+            32,
+        ),
+        [188, 188, 188, 255],
+    );
+    validation(scope).await;
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn flat_color_overrides_rgb_but_preserves_alpha_coverage_native() {
+    pollster::block_on(flat_color_overrides_rgb_but_preserves_alpha_coverage());
+}

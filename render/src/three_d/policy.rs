@@ -16,7 +16,7 @@ pub struct RenderPolicyCapabilities {
 impl Default for RenderPolicyCapabilities {
     fn default() -> Self {
         Self {
-            flat_color: false,
+            flat_color: true,
             studio_ibl: true,
             shadows: false,
             bloom: false,
@@ -67,6 +67,7 @@ impl ResolvedRenderPlan {
     ) -> DisplayRequest {
         let mut request = DisplayRequest::preset(DisplayPreset::EditPreview, purpose);
         (request.shading, request.lighting) = match settings.mode {
+            LegacyShading::FlatColor => (ShadingMode::FlatColor, LightingSource::None),
             LegacyShading::BaseColor => (ShadingMode::UnlitTextured, LightingSource::None),
             LegacyShading::Scene => (ShadingMode::SceneLit, LightingSource::Scene),
             LegacyShading::MaterialPreview => (ShadingMode::SceneLit, LightingSource::StudioLights),
@@ -158,6 +159,7 @@ impl ResolvedRenderPlan {
         view: &mut StaticSceneView,
     ) -> Result<(), StaticRenderError> {
         let mode = match (self.actual.shading, self.actual.lighting) {
+            (ShadingMode::FlatColor, _) => LegacyShading::FlatColor,
             (ShadingMode::SceneLit, LightingSource::StudioLights) => LegacyShading::MaterialPreview,
             (ShadingMode::SceneLit, _) => LegacyShading::Scene,
             _ => LegacyShading::BaseColor,
@@ -233,8 +235,15 @@ mod tests {
     #[test]
     fn resolved_demand_reports_fallback_and_budget_constraints() {
         let mut request = DisplayRequest::preset(DisplayPreset::EditFast, ViewPurpose::RunPreview);
-        let plan =
-            ResolvedRenderPlan::resolve(request, Default::default(), Default::default()).unwrap();
+        let plan = ResolvedRenderPlan::resolve(
+            request,
+            RenderPolicyCapabilities {
+                flat_color: false,
+                ..Default::default()
+            },
+            Default::default(),
+        )
+        .unwrap();
         assert!(
             plan.reasons
                 .contains(&RenderPolicyReason::FlatColorUnavailable)

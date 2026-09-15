@@ -6,7 +6,7 @@
 不改写现有 PBR 的低强度环境项；工作室双灯与 IBL 分别开关。
 
 调用方可查询 requested、actual、demand 与 reasons。缺少的 Feature 必须降级并报告，不能以枚举或请求值
-宣称已实现。当前 FlatColor、Shadow、Bloom 仍受能力标记限制；R06b 实现后才开放 FlatColor。
+宣称已实现。当前 FlatColor 已实现，Shadow、Bloom 仍受能力标记限制。
 `legacy_request` 保留 BaseColor、Scene、MaterialPreview 的直接光设置，IBL 仍显式 opt-in。
 `apply_to_view` 只应用已支持的着色/直接光/工作室配置，不修改作者 Material。
 

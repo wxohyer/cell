@@ -124,3 +124,12 @@ render 解析 requested/actual/demand/降级原因，兼容旧 BaseColor/Scene/M
 3项策略/时钟独立性/旧视图兼容回归通过，render + cell_editor wasm32检查通过，文档280篇检查通过。
 R06没有改变默认画面或资源读取；下一阶段补真实 FlatColor，再接按需读取。
 证据：[R06策略](evidence/render-pipeline/r06-policy.txt)，合同见[显示策略](../../render/docs/view-policies.md)。
+
+## R06b · 真正的 FlatColor 覆盖（已验证）
+
+Shader 的 FlatColor 分支先于作者 MatCap/PBR：Opaque 不采base，Mask/Blend仅保留base alpha，RGB使用因子×顶点色。
+MatCap 为RGB纹理，alpha来自tint×顶点色；同时修正选择遮罩错误读取MatCap存储alpha的问题。
+FlatColor不受曝光/tonemap影响，旧BaseColor继续可用；显示解析器已支持此模式，尚未提前切换默认编辑预设。
+18项真实Metal像素测试通过（含新增Opaque/Mask/Blend/MatCap覆盖），render + cell_editor wasm32检查通过。
+此阶段减少shader采样，不声称已减少资源I/O或上传；它们由R07接入。
+证据：[R06b Metal](evidence/render-pipeline/r06b-metal.txt)。

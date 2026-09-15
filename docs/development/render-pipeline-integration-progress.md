@@ -39,7 +39,13 @@ Model首帧3轮中位4611.84ms；此数与旧二进制的3079ms不能直接作�
 
 R00共享render接口 wasm32检查通过（`cargo check --locked -p render --target wasm32-unknown-unknown`）；文档检查279篇通过。
 
-## R01 · MatCap正确性（进行中）
+## R01 · MatCap正确性（已验证）
 
 非均匀四象限MatCap、无网格UV的新Metal回归已在原shader失败：实际[188,0,0,255]，预期[0,188,0,255]。
 测试继续覆盖相机绕光轴旋转后视空间取样，不以旧纯红贴图测试替代。
+
+
+R01已修复：视空间法线、top-left Y方向、绑定UV变换、只采样一次MatCap。
+原综合回归的注释误称纯红素材，但实际浮动引用已是四象限；修正了依赖二次采样错误的旧红色期望。
+全部16项Static Scene Metal像素测试通过，render wasm32检查通过。
+证据：[R01 Metal](evidence/render-pipeline/r01-metal.txt)。

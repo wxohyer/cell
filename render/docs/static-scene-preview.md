@@ -22,7 +22,8 @@ PBR 灯光路径计算金属度/粗糙度 BRDF、法线贴图、环境项 AO 与
 MR/normal/AO 按线性数据采样。同一底层纹理创建兼容的 sRGB/linear 视图，不重复像素上传。
 normal scale 作用于切线空间 XY；AO 按 `mix(1, sample, strength)` 调整环境项，无图为1。
 
-Unlit 保留自身颜色。已有 MatCap 有独立 shader 分支；本次五贴图回归不扩展其能力。
+Unlit 保留自身颜色。MatCap 按视空间法线生成 top-left UV，再应用绑定变换，只采样一次捕获贴图；
+不读取网格 UV、不重复叠加场景灯光。无 UV 几何与相机绕转由非均匀贴图像素回归覆盖。
 默认不启用 IBL；可选工作室环境见下文。当前没有投影阴影或完整多层材质。`diagnostics_for_shading(mode)` 只在 BaseColor 模式
 对 PBR 材质返回 `PbrBaseColorOnly`；兼容入口 `diagnostics()` 表示默认 BaseColor 视图，
 不能用它宣称 MaterialPreview 也没有灯光。具体实现以

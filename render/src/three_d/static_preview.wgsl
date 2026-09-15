@@ -101,22 +101,27 @@ fn studio_ibl(n: vec3<f32>, v: vec3<f32>, base: vec3<f32>, metallic: f32, roughn
     let specular = radiance * max(f0 * ab.x + vec3<f32>(ab.y), vec3<f32>(0.0));
     return ((vec3<f32>(1.0) - fresnel) * (1.0 - metallic) * base * diffuse + specular) * camera.studio.x;
 }
-// Each authored binding independently selects and transforms its own UV set.
-fn texture_uv(input: VertexOutput, index: u32) -> vec2<f32> {
+// Binding transforms apply equally to mesh UVs and generated MatCap coordinates.
+fn transform_uv(uv: vec2<f32>, index: u32) -> vec2<f32> {
     let coordinates = material.coordinates[index];
-    let all_uv = array<vec2<f32>, 4>(input.uv01.xy, input.uv01.zw, input.uv23.xy, input.uv23.zw);
-    let scaled = all_uv[u32(coordinates.rotation_uv.z)] * coordinates.offset_scale.zw;
+    let scaled = uv * coordinates.offset_scale.zw;
     let rotation = coordinates.rotation_uv.xy;
     return coordinates.offset_scale.xy + vec2<f32>(
         rotation.x * scaled.x - rotation.y * scaled.y,
         rotation.y * scaled.x + rotation.x * scaled.y);
 }
+fn texture_uv(input: VertexOutput, index: u32) -> vec2<f32> {
+    let all_uv = array<vec2<f32>, 4>(input.uv01.xy, input.uv01.zw, input.uv23.xy, input.uv23.zw);
+    return transform_uv(all_uv[u32(material.coordinates[index].rotation_uv.z)], index);
+}
 @fragment fn fs_main(input: VertexOutput, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     // With no authored normals glTF calls for flat faces, not averaged smoothing across edges.
     // WebGPU screen Y points down, hence dy x dx. Evaluate derivatives before alpha discard.
     let geometric = unit(cross(dpdy(input.world),dpdx(input.world)),vec3<f32>(0.0,0.0,1.0));
-    let uv = texture_uv(input, 0u);
-    let color = material.color * input.color * textureSample(base_texture, base_sampler, uv);
+    var color = material.color * input.color;
+    if material.emission.w != 2.0 {
+        color *= textureSample(base_texture, base_sampler, texture_uv(input, 0u));
+    }
     var alpha = 1.0;
     if material.params.w == 2.0 { alpha = color.a; }
     var radiance = color.rgb;
@@ -126,8 +131,13 @@ fn texture_uv(input: VertexOutput, index: u32) -> vec2<f32> {
             matcap_normal = unit(input.normal, geometric);
             if !front { matcap_normal = -matcap_normal; }
         }
-        let matcap_uv = clamp(matcap_normal.xy * 0.5 + vec2<f32>(0.5), vec2<f32>(0.0), vec2<f32>(1.0));
-        radiance = textureSample(base_texture, base_sampler, matcap_uv).rgb * color.rgb;
+        // Inverse projection columns provide camera right/up in world space; normalize away
+        // projection scale. The canonical top-left texture origin flips view-space normal Y.
+        let right = unit(camera.inverse[0].xyz, vec3<f32>(1.0, 0.0, 0.0));
+        let up = unit(camera.inverse[1].xyz, vec3<f32>(0.0, 1.0, 0.0));
+        let matcap_uv = vec2<f32>(0.5 + 0.5 * dot(matcap_normal, right),
+                                 0.5 - 0.5 * dot(matcap_normal, up));
+        radiance = textureSample(base_texture, base_sampler, transform_uv(matcap_uv, 0u)).rgb * color.rgb;
     } else if camera.settings.x > 0.0 && material.emission.w > 0.0 {
         var n = geometric;
         if dot(input.normal,input.normal) > 1e-20 { n = unit(input.normal,geometric); if !front { n = -n; } }

@@ -1102,10 +1102,10 @@ async fn linear_texture_alpha_depth_sort_and_mirror_contracts_match_pixels() {
         .update(&fixture.projection, &fixture.source)
         .unwrap();
     assert!(renderer.diagnostics().is_empty());
-    // The fixture texture is solid red and the triangle normal points toward the center of
-    // the MatCap, so the view-space lookup is deterministic and independent of scene lights.
+    // The floating texture head was replaced with four quadrants above. The center lookup
+    // selects yellow; multiplying a second mesh-UV red sample incorrectly used to hide it.
     let matcap_pixels = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
-    near(at(&matcap_pixels, 32, 32), [255, 0, 0, 255]);
+    near(at(&matcap_pixels, 32, 32), [255, 255, 0, 255]);
     assert_ne!(matcap_pixels, pbr_pixels);
     validation(scope).await;
 }
@@ -2549,4 +2549,79 @@ fn resource_preparation_metrics_native() {
         );
         validation(scope).await;
     });
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn matcap_is_view_space_without_mesh_uv_or_double_sampling() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut fixture = Fixture::new(1);
+    let (mut model, mut bytes) = triangle();
+    let normal = append(
+        &mut bytes,
+        ElementFormat::F32x3,
+        [0.6_f32, 0.8, 0.]
+            .repeat(3)
+            .into_iter()
+            .flat_map(f32::to_le_bytes)
+            .collect(),
+    );
+    let primitive = &mut model.meshes[0].primitives[0];
+    primitive.normals = Some(normal);
+    primitive.texcoords.clear();
+    model.blocks[0].blob = BlobId::for_bytes(&bytes);
+    model.blocks[0].len = bytes.len() as u64;
+    model.validate().unwrap();
+    fixture.source.blocks.insert(model.blocks[0].blob, bytes);
+    fixture.source.models.insert(fixture.model, model);
+    // Top-left red, top-right green, bottom-left blue, bottom-right yellow.
+    let rgba = [
+        255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255,
+    ];
+    let tex = texture(rgba);
+    fixture
+        .source
+        .blocks
+        .insert(tex.blocks[0].blob, rgba.to_vec());
+    fixture.source.textures.insert(fixture.texture, tex);
+    let mut binding = binding(fixture.texture);
+    binding.usage = TextureUsage::MatCap;
+    binding.channels = TextureChannels::Rgb;
+    let material = fixture.add_material(MaterialAsset {
+        model: MaterialModel::MatCap {
+            tint: [0.5, 0.5, 0.5, 1.],
+        },
+        alpha: AlphaMode::Opaque,
+        double_sided: true,
+        textures: vec![binding],
+    });
+    fixture.projection.draws[0].material = Some(reference(material));
+    let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    renderer
+        .update(&fixture.projection, &fixture.source)
+        .unwrap();
+    let output = target(&ctx);
+    let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+    let front = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
+    near(at(&front, 32, 32), [0, 188, 0, 255]);
+    let mut rolled = camera();
+    rolled.view_projection[0] = [0., -1., 0., 0.];
+    rolled.view_projection[1] = [1., 0., 0., 0.];
+    let turned = pixels(&ctx, &renderer, &mut view, &output, rolled).await;
+    near(at(&turned, 32, 32), [188, 188, 0, 255]);
+    let mut shifted = fixture.source.materials[&material].clone();
+    shifted.textures[0].transform.offset = [-0.5, 0.];
+    let shifted = fixture.add_material(shifted);
+    fixture.projection.draws[0].material = Some(reference(shifted));
+    renderer
+        .update(&fixture.projection, &fixture.source)
+        .unwrap();
+    let transformed = pixels(&ctx, &renderer, &mut view, &output, rolled).await;
+    near(at(&transformed, 32, 32), [0, 0, 188, 255]);
+    validation(scope).await;
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn matcap_is_view_space_without_mesh_uv_or_double_sampling_native() {
+    pollster::block_on(matcap_is_view_space_without_mesh_uv_or_double_sampling());
 }

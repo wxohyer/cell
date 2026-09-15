@@ -154,6 +154,7 @@ pub(super) struct Texture {
     pub mips: u32,
 }
 pub(super) struct Material {
+    demand: cell_3d::display::ResourceDemand,
     _uniform: wgpu::Buffer,
     pub bind_group: wgpu::BindGroup,
     pub blend: bool,
@@ -207,6 +208,7 @@ impl From<&ProjectedModelPrimitive> for RenderDraw {
 /// One immutable host snapshot on one device. All camera views share this resource set.
 /// Input/limit errors preserve the prior scene; GPU allocation/device errors use wgpu's scopes.
 pub struct StaticSceneRenderer {
+    pub(super) prepared_demand: cell_3d::display::ResourceDemand,
     pub(super) device: Arc<wgpu::Device>,
     pub(super) queue: wgpu::Queue,
     limits: StaticSceneLimits,
@@ -415,6 +417,7 @@ impl StaticSceneRenderer {
             _uniform: identity_uniform,
         });
         Self {
+            prepared_demand: cell_3d::display::ResourceDemand::FULL,
             device,
             queue,
             limits,
@@ -781,11 +784,9 @@ impl StaticSceneRenderer {
         let mut materials = BTreeMap::new();
         for key in material_keys {
             let cpu = new_materials.remove(&key).unwrap();
-            let material = if let Some(old) = self
-                .materials
-                .get(&key)
-                .filter(|old| old.texture == cpu.texture && old.maps == cpu.maps)
-            {
+            let material = if let Some(old) = self.materials.get(&key).filter(|old| {
+                old.texture == cpu.texture && old.maps == cpu.maps && old.demand == cpu.demand
+            }) {
                 Arc::clone(old)
             } else {
                 let texture = cpu
@@ -848,12 +849,14 @@ impl StaticSceneRenderer {
         self.lights = lights.to_vec();
         stats.update_generation = self.stats.update_generation.wrapping_add(1);
         self.stats = stats;
+        self.prepared_demand = source.resource_demand();
         self.diagnostics = diagnostics;
         Ok(())
     }
 }
 
 struct CpuMaterial {
+    demand: cell_3d::display::ResourceDemand,
     uniform: MaterialUniform,
     sampler: Option<Sampler>,
     texture: Option<ResourceVersion>,
@@ -871,6 +874,7 @@ impl CpuMaterial {
         source: &dyn SceneRenderSource,
     ) -> Result<Self, StaticRenderError> {
         let mut result = Self {
+            demand: source.resource_demand(),
             uniform: MaterialUniform {
                 color: [1.; 4],
                 params: [1., 0., 0., 0.],
@@ -978,6 +982,25 @@ impl CpuMaterial {
                 result.uv_sets[index + 1] = Some(binding.uv_set as usize);
                 result.uniform.coordinates[index + 1] = TextureCoordinates::from_binding(binding)?;
             }
+        }
+        // Keep UV sets and coordinate validation for every declared binding even when no
+        // payload is requested. Residency is a separate display choice.
+        let demand = source.resource_demand();
+        if let Some(binding) = document.textures.iter().find(|t| {
+            t.usage
+                == if matcap {
+                    TextureUsage::MatCap
+                } else {
+                    TextureUsage::BaseColor
+                }
+        }) {
+            if !demand.needs_texture(document, binding.usage) {
+                result.texture = None;
+            }
+        }
+        if !demand.pbr_maps {
+            result.maps = [None; 4];
+            result.uniform.map_flags = [0; 4];
         }
         if !result
             .uniform
@@ -1105,6 +1128,7 @@ impl CpuMaterial {
             ],
         });
         Material {
+            demand: self.demand,
             _uniform: uniform,
             bind_group,
             blend: self.blend,

@@ -21,7 +21,10 @@ use std::{
 
 #[derive(Default)]
 pub struct ScenePreview {
+    #[cfg(test)]
+    pub(crate) scene_evaluations: usize,
     gpu: Option<PreviewGpu>,
+    display_request: Option<cell_3d::display::DisplayRequest>,
     pub selected: Option<SceneEntityId>,
     pub hover_probe: Option<(Vec2, Rect)>,
     hover_key: Option<(Vec2, Rect, StaticCamera)>,
@@ -66,6 +69,7 @@ struct PreviewGpu {
     view: StaticSceneView,
     projection: SceneProjection,
     evaluation: Option<SceneEvaluationKey>,
+    prepared_demand: Option<cell_3d::display::ResourceDemand>,
     version: Option<(
         db::ProjectId,
         db::AssetId,
@@ -74,6 +78,34 @@ struct PreviewGpu {
     )>,
 }
 impl ScenePreview {
+    pub fn set_display_request(
+        &mut self,
+        request: cell_3d::display::DisplayRequest,
+    ) -> Result<(), String> {
+        render::three_d::ResolvedRenderPlan::resolve(
+            request,
+            Default::default(),
+            Default::default(),
+        )
+        .map_err(|e| e.to_string())?;
+        self.display_request = Some(request);
+        Ok(())
+    }
+    pub fn resolved_display_plan(&self) -> Result<render::three_d::ResolvedRenderPlan, String> {
+        let request = self.display_request.unwrap_or_else(|| {
+            render::three_d::ResolvedRenderPlan::legacy_request(
+                Default::default(),
+                None,
+                cell_3d::display::ViewPurpose::SceneEdit,
+            )
+        });
+        render::three_d::ResolvedRenderPlan::resolve(
+            request,
+            Default::default(),
+            Default::default(),
+        )
+        .map_err(|e| e.to_string())
+    }
     pub(crate) fn accept_snapshot(&mut self, snapshot: &SceneResourceSnapshot) {
         let scope = (snapshot.project, snapshot.scene_asset);
         if self.picker_scope != Some(scope) {
@@ -346,6 +378,7 @@ impl ScenePreview {
         if size.x <= 0. || size.y <= 0. {
             return Ok(());
         }
+        let plan = self.resolved_display_plan()?;
         let device = frame.context.shared_device();
         if self
             .gpu
@@ -368,11 +401,14 @@ impl ScenePreview {
                 view,
                 projection: Default::default(),
                 evaluation: None,
+                prepared_demand: None,
                 version: None,
             });
             self.fit_requested = true;
         }
         let gpu = self.gpu.as_mut().unwrap();
+        plan.apply_to_view(&gpu.renderer, &mut gpu.view)
+            .map_err(|e| e.to_string())?;
         let version = snapshot.map(|s| {
             (
                 s.project,
@@ -401,6 +437,10 @@ impl ScenePreview {
         // scene. Fit is a one-shot bounds request, not a true/false component of the saved key.
         if gpu.evaluation.as_ref() != Some(&requested) || self.fit_requested {
             if let Some(snapshot) = snapshot {
+                #[cfg(test)]
+                {
+                    self.scene_evaluations += 1;
+                }
                 let projection = self.effects.sample(
                     snapshot,
                     self.playback_clip,
@@ -412,6 +452,7 @@ impl ScenePreview {
                 gpu.renderer
                     .update(&projection, &SnapshotSource(snapshot))
                     .map_err(|e| e.to_string())?;
+                gpu.prepared_demand = Some(snapshot.demand);
                 gpu.projection = projection;
             } else {
                 self.effects = Default::default();
@@ -419,6 +460,7 @@ impl ScenePreview {
                 gpu.renderer
                     .update(&Default::default(), &EmptySource)
                     .map_err(|e| e.to_string())?;
+                gpu.prepared_demand = None;
             }
             if gpu.version.map(|v| (v.0, v.1)) != version.map(|v| (v.0, v.1)) {
                 self.fit_requested = true;
@@ -426,6 +468,16 @@ impl ScenePreview {
             gpu.version = version;
             gpu.evaluation = Some(requested);
             self.hover_key = None;
+        }
+        // A visual payload upgrade does not change animation or FX time. Prepare resources
+        // from the new authorized snapshot without evaluating the frozen projection again.
+        if let Some(snapshot) = snapshot {
+            if gpu.prepared_demand != Some(snapshot.demand) {
+                gpu.renderer
+                    .update(&gpu.projection, &SnapshotSource(snapshot))
+                    .map_err(|e| e.to_string())?;
+                gpu.prepared_demand = Some(snapshot.demand);
+            }
         }
         if self.fit_requested {
             self.orbit
@@ -557,6 +609,9 @@ fn available_animation_clips(snapshot: &SceneResourceSnapshot) -> Vec<(ResourceV
 
 struct SnapshotSource<'a>(&'a SceneResourceSnapshot);
 impl SceneRenderSource for SnapshotSource<'_> {
+    fn resource_demand(&self) -> cell_3d::display::ResourceDemand {
+        self.0.demand
+    }
     fn resolve(&self, reference: &AssetRef) -> Option<ResourceVersion> {
         reference
             .revision

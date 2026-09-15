@@ -373,8 +373,8 @@ async fn load_preview_with_context(
             ..Default::default()
         },
     };
-    let read = |root, kind| {
-        AssetResourceSnapshot::load(
+    let read = |root, kind, demand| {
+        AssetResourceSnapshot::load_with_demand(
             session.as_ref(),
             key.project,
             root,
@@ -383,11 +383,24 @@ async fn load_preview_with_context(
             limits,
             context.clone().with_budget(DESCRIPTOR_BYTES + SOURCE_BYTES),
             None,
+            demand,
         )
     };
-    let material = read(key.material, AssetKind::Material).await?;
+    let material = read(
+        key.material,
+        AssetKind::Material,
+        cell_3d::display::ResourceDemand::FULL,
+    )
+    .await?;
     let model = if let Some(version) = key.model {
-        Some(Arc::new(read(version, AssetKind::Model).await?))
+        Some(Arc::new(
+            read(
+                version,
+                AssetKind::Model,
+                cell_3d::display::ResourceDemand::GEOMETRY_ONLY,
+            )
+            .await?,
+        ))
     } else {
         None
     };

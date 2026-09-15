@@ -64,6 +64,7 @@ fn fixture() -> Arc<AssetResourceSnapshot> {
             (texture_version.asset, texture_version),
         ]),
         stats: Default::default(),
+        demand: cell_3d::display::ResourceDemand::FULL,
     })
 }
 

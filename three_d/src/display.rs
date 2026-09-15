@@ -50,6 +50,7 @@ pub enum DisplayPreset {
 /// Visual payload roles, independent of descriptor/identity validation and simulation inputs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ResourceDemand {
+    pub alpha_coverage: bool,
     pub base_color: bool,
     pub pbr_maps: bool,
     pub matcap: bool,
@@ -57,6 +58,7 @@ pub struct ResourceDemand {
 }
 impl ResourceDemand {
     pub const FULL: Self = Self {
+        alpha_coverage: true,
         base_color: true,
         pbr_maps: true,
         matcap: true,
@@ -64,7 +66,7 @@ impl ResourceDemand {
     };
     /// Alpha-bearing geometry still needs its base alpha map even if base RGB is not requested.
     pub fn needs_base_texture(self, alpha_coverage: bool) -> bool {
-        self.base_color || alpha_coverage
+        self.base_color || (self.alpha_coverage && alpha_coverage)
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -123,5 +125,52 @@ impl DisplayRequest {
             editor_overlay: purpose == ViewPurpose::SceneEdit,
             exposure: 1.,
         }
+    }
+}
+
+impl Default for ResourceDemand {
+    fn default() -> Self {
+        Self::FULL
+    }
+}
+impl ResourceDemand {
+    pub const UNLIT: Self = Self {
+        pbr_maps: false,
+        studio_ibl: false,
+        ..Self::FULL
+    };
+    pub const FLAT: Self = Self {
+        alpha_coverage: true,
+        base_color: false,
+        pbr_maps: false,
+        matcap: false,
+        studio_ibl: false,
+    };
+    pub const GEOMETRY_ONLY: Self = Self {
+        alpha_coverage: false,
+        ..Self::FLAT
+    };
+    pub fn needs_texture(
+        self,
+        material: &crate::asset::MaterialAsset,
+        usage: crate::asset::TextureUsage,
+    ) -> bool {
+        use crate::asset::{AlphaMode, MaterialModel, TextureUsage};
+        match usage {
+            TextureUsage::BaseColor => {
+                !matches!(material.model, MaterialModel::MatCap { .. })
+                    && self.needs_base_texture(material.alpha != AlphaMode::Opaque)
+            }
+            TextureUsage::MatCap => {
+                self.matcap && matches!(material.model, MaterialModel::MatCap { .. })
+            }
+            _ => self.pbr_maps && matches!(material.model, MaterialModel::Pbr { .. }),
+        }
+    }
+    pub fn covers(self, other: Self) -> bool {
+        (!other.alpha_coverage || self.alpha_coverage)
+            && (!other.base_color || self.base_color)
+            && (!other.pbr_maps || self.pbr_maps)
+            && (!other.matcap || self.matcap)
     }
 }

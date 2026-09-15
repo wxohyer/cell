@@ -270,6 +270,7 @@ fn binding(texture: ResourceVersion) -> TextureBinding {
 }
 #[derive(Default)]
 struct Source {
+    demand: cell_3d::display::ResourceDemand,
     models: BTreeMap<ResourceVersion, ModelAsset>,
     materials: BTreeMap<ResourceVersion, MaterialAsset>,
     textures: BTreeMap<ResourceVersion, TextureAsset>,
@@ -279,6 +280,9 @@ struct Source {
     ignore_pin: bool,
 }
 impl SceneRenderSource for Source {
+    fn resource_demand(&self) -> cell_3d::display::ResourceDemand {
+        self.demand
+    }
     fn resolve(&self, r: &AssetRef) -> Option<ResourceVersion> {
         if !self.ignore_pin {
             if let Some(revision) = r.revision {
@@ -383,6 +387,88 @@ impl Fixture {
             .insert(BlobId::for_bytes(&pixels), pixels.to_vec());
         self.source.heads.insert(key.asset, key);
         key
+    }
+
+    fn pbr_with_five_maps(alpha: AlphaMode, base_alpha: u8) -> Self {
+        let mut fixture = Self::new(1);
+        let mut material = MaterialAsset {
+            model: MaterialModel::Pbr {
+                base_color: [0., 1., 0., 1.],
+                metallic: 0.2,
+                roughness: 0.7,
+                emissive: [0.2; 3],
+                normal_scale: 1.,
+                occlusion_strength: 1.,
+            },
+            alpha,
+            double_sided: false,
+            textures: Vec::new(),
+        };
+        for (index, (usage, pixel, space, channels)) in [
+            (
+                TextureUsage::BaseColor,
+                [255, 0, 0, base_alpha],
+                ColorSpace::Srgb,
+                TextureChannels::Rgba,
+            ),
+            (
+                TextureUsage::MetallicRoughness,
+                [0, 96, 32, 255],
+                ColorSpace::Linear,
+                TextureChannels::RoughnessGreenMetallicBlue,
+            ),
+            (
+                TextureUsage::Normal,
+                [128, 128, 255, 255],
+                ColorSpace::Linear,
+                TextureChannels::NormalRgbPositiveY,
+            ),
+            (
+                TextureUsage::Occlusion,
+                [204, 0, 0, 255],
+                ColorSpace::Linear,
+                TextureChannels::Red,
+            ),
+            (
+                TextureUsage::Emissive,
+                [20, 10, 0, 255],
+                ColorSpace::Srgb,
+                TextureChannels::Rgb,
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let key = version(&mut fixture.ids);
+            let pixels: [u8; 16] = pixel.repeat(4).try_into().unwrap();
+            fixture.source.textures.insert(key, texture(pixels));
+            fixture.source.heads.insert(key.asset, key);
+            fixture
+                .source
+                .blocks
+                .insert(BlobId::for_bytes(&pixels), pixels.to_vec());
+            let mut map = binding(key);
+            map.id = local(&format!("pbr-map-{index}"));
+            map.usage = usage;
+            map.color_space = space;
+            map.channels = channels;
+            material.textures.push(map);
+        }
+        material.validate().unwrap();
+        fixture.source.materials.insert(fixture.material, material);
+        fixture
+    }
+
+    /// Omitted payloads must never be fetched merely to validate their descriptor/UV binding.
+    fn omit_texture_payloads_except(&mut self, retained: Option<TextureUsage>) {
+        for map in &self.source.materials[&self.material].textures {
+            if Some(map.usage) != retained {
+                let key = self.source.resolve(&map.texture).unwrap();
+                for block in &self.source.textures[&key].blocks {
+                    self.source.blocks.remove(&block.blob);
+                }
+            }
+        }
     }
 }
 
@@ -2801,4 +2887,230 @@ async fn flat_color_overrides_rgb_but_preserves_alpha_coverage() {
 #[test]
 fn flat_color_overrides_rgb_but_preserves_alpha_coverage_native() {
     pollster::block_on(flat_color_overrides_rgb_but_preserves_alpha_coverage());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn resource_demand_switches_prepare_only_required_maps_and_reuse_geometry() {
+    use cell_3d::display::ResourceDemand;
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut fixture = Fixture::pbr_with_five_maps(AlphaMode::Opaque, 255);
+    let full_blocks = fixture.source.blocks.clone();
+    fixture.source.demand = ResourceDemand::FLAT;
+    fixture.omit_texture_payloads_except(None);
+    let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    renderer
+        .update(&fixture.projection, &fixture.source)
+        .unwrap();
+    let flat_stats = renderer.stats();
+    assert_eq!(flat_stats.textures, 0);
+    assert_eq!(flat_stats.texture_bytes, 0);
+    assert_eq!(flat_stats.texture_decode_bytes, 0);
+    assert_eq!(flat_stats.texture_upload_bytes, 0);
+    assert!(flat_stats.geometry_upload_bytes > 0);
+    let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+    view.set_shading(ShadingSettings {
+        mode: ShadingMode::FlatColor,
+        ..Default::default()
+    });
+    let output = target(&ctx);
+    let flat = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
+    near(at(&flat, 32, 32), [0, 255, 0, 255]);
+
+    fixture.source.demand = ResourceDemand::FULL;
+    fixture.source.blocks = full_blocks;
+    let reads_before = fixture.source.reads.get();
+    renderer
+        .update(&fixture.projection, &fixture.source)
+        .unwrap();
+    let full_stats = renderer.stats();
+    assert_eq!(full_stats.geometries, 1);
+    assert_eq!(full_stats.geometry_decode_bytes, 0);
+    assert_eq!(full_stats.geometry_upload_bytes, 0);
+    assert_eq!(full_stats.geometry_cache_hits, 1);
+    assert_eq!(full_stats.textures, 5);
+    assert_eq!(full_stats.texture_bytes, 5 * 16);
+    assert_eq!(full_stats.texture_decode_bytes, 5 * 16);
+    assert_eq!(full_stats.texture_upload_bytes, 5 * 16);
+    assert_eq!(fixture.source.reads.get() - reads_before, 5);
+    view.set_shading(ShadingSettings {
+        mode: ShadingMode::MaterialPreview,
+        ..Default::default()
+    });
+    let lit = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
+    assert_eq!(at(&lit, 32, 32)[3], 255);
+    assert_ne!(at(&lit, 32, 32), at(&flat, 32, 32));
+
+    fixture.source.demand = ResourceDemand::FLAT;
+    fixture.omit_texture_payloads_except(None);
+    let reads_before = fixture.source.reads.get();
+    renderer
+        .update(&fixture.projection, &fixture.source)
+        .unwrap();
+    let returned = renderer.stats();
+    assert_eq!(returned.geometry_upload_bytes, 0);
+    assert_eq!(returned.geometry_decode_bytes, 0);
+    assert_eq!(returned.geometry_bytes, flat_stats.geometry_bytes);
+    assert_eq!(returned.textures, 0);
+    assert_eq!(returned.texture_bytes, 0);
+    assert_eq!(returned.texture_decode_bytes, 0);
+    assert_eq!(returned.texture_upload_bytes, 0);
+    assert_eq!(fixture.source.reads.get(), reads_before);
+    view.set_shading(ShadingSettings {
+        mode: ShadingMode::FlatColor,
+        ..Default::default()
+    });
+    assert_eq!(
+        pixels(&ctx, &renderer, &mut view, &output, camera()).await,
+        flat,
+        "returning to Flat must also replace the Full material binding"
+    );
+    validation(scope).await;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn resource_demand_switches_prepare_only_required_maps_and_reuse_geometry_native() {
+    pollster::block_on(resource_demand_switches_prepare_only_required_maps_and_reuse_geometry());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn flat_resource_demand_keeps_only_mask_and_blend_base_alpha_payloads() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    for (alpha, expected) in [
+        (AlphaMode::Mask { cutoff: 0.5 }, [0; 4]),
+        (AlphaMode::Blend, [0, 137, 0, 64]),
+    ] {
+        let mut fixture = Fixture::pbr_with_five_maps(alpha, 64);
+        fixture.source.demand = cell_3d::display::ResourceDemand::FLAT;
+        fixture.omit_texture_payloads_except(Some(TextureUsage::BaseColor));
+        let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+        renderer
+            .update(&fixture.projection, &fixture.source)
+            .unwrap();
+        let stats = renderer.stats();
+        assert_eq!(stats.textures, 1);
+        assert_eq!(stats.texture_bytes, 16);
+        assert_eq!(stats.texture_decode_bytes, 16);
+        assert_eq!(stats.texture_upload_bytes, 16);
+        let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+        view.set_shading(ShadingSettings {
+            mode: ShadingMode::FlatColor,
+            ..Default::default()
+        });
+        near(
+            at(
+                &pixels(&ctx, &renderer, &mut view, &target(&ctx), camera()).await,
+                32,
+                32,
+            ),
+            expected,
+        );
+    }
+    validation(scope).await;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn flat_resource_demand_keeps_only_mask_and_blend_base_alpha_payloads_native() {
+    pollster::block_on(flat_resource_demand_keeps_only_mask_and_blend_base_alpha_payloads());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn unprepared_lit_view_rejects_without_mutating_pixels_or_accepted_stats() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut fixture = Fixture::pbr_with_five_maps(AlphaMode::Opaque, 255);
+    fixture.source.demand = cell_3d::display::ResourceDemand::FLAT;
+    fixture.omit_texture_payloads_except(None);
+    let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    renderer
+        .update(&fixture.projection, &fixture.source)
+        .unwrap();
+    let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+    view.set_shading(ShadingSettings {
+        mode: ShadingMode::FlatColor,
+        ..Default::default()
+    });
+    let output = target(&ctx);
+    let prior = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
+    let scene_stats = renderer.stats();
+    let view_stats = view.stats();
+    for mode in [ShadingMode::Scene, ShadingMode::MaterialPreview] {
+        view.set_shading(ShadingSettings {
+            mode,
+            ..Default::default()
+        });
+        let mut commands = encoder(&ctx);
+        let error = renderer
+            .encode(&mut view, &mut commands, &output, camera(), [1.; 4])
+            .unwrap_err();
+        assert!(matches!(error, StaticRenderError::Missing(_)), "{error}");
+        assert_eq!(renderer.stats(), scene_stats);
+        assert_eq!(view.stats(), view_stats);
+        let readback = copy(&ctx, &mut commands, &output);
+        ctx.queue().submit(Some(commands.finish()));
+        assert_eq!(read(&ctx, readback).await, prior);
+    }
+    validation(scope).await;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn unprepared_lit_view_rejects_without_mutating_pixels_or_accepted_stats_native() {
+    pollster::block_on(unprepared_lit_view_rejects_without_mutating_pixels_or_accepted_stats());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn omitted_visual_payloads_still_validate_every_declared_material_uv_set() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut fixture = Fixture::pbr_with_five_maps(AlphaMode::Opaque, 255);
+    fixture.source.demand = cell_3d::display::ResourceDemand::FLAT;
+    fixture.omit_texture_payloads_except(None);
+    let material = fixture.source.materials[&fixture.material].clone();
+    let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    renderer
+        .update(&fixture.projection, &fixture.source)
+        .unwrap();
+    let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
+    view.set_shading(ShadingSettings {
+        mode: ShadingMode::FlatColor,
+        ..Default::default()
+    });
+    let output = target(&ctx);
+    let prior = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
+    let stats = renderer.stats();
+    for index in 0..material.textures.len() {
+        let mut invalid = material.clone();
+        // This is a valid material declaration, but the fixture only supplies UV0 and UV1.
+        invalid.textures[index].uv_set = 3;
+        invalid.validate().unwrap();
+        let key = fixture.add_material(invalid);
+        fixture.projection.draws[0].material = Some(reference(key));
+        let error = renderer
+            .update(&fixture.projection, &fixture.source)
+            .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                StaticRenderError::Missing("material UV set in primitive")
+            ),
+            "omitted {:?} binding bypassed geometry validation: {error}",
+            material.textures[index].usage
+        );
+        assert_eq!(renderer.stats(), stats);
+        assert_eq!(
+            pixels(&ctx, &renderer, &mut view, &output, camera()).await,
+            prior
+        );
+    }
+    validation(scope).await;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn omitted_visual_payloads_still_validate_every_declared_material_uv_set_native() {
+    pollster::block_on(omitted_visual_payloads_still_validate_every_declared_material_uv_set());
 }

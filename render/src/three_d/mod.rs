@@ -35,6 +35,9 @@ use cell_3d::{
 /// A host supplies one authorized, immutable snapshot. A version must always identify the same
 /// document and bytes. References are resolved within that snapshot, never against live heads.
 pub trait SceneRenderSource {
+    fn resource_demand(&self) -> cell_3d::display::ResourceDemand {
+        cell_3d::display::ResourceDemand::FULL
+    }
     fn resolve(&self, reference: &AssetRef) -> Option<ResourceVersion>;
     fn model(&self, version: ResourceVersion) -> Option<&ModelAsset>;
     fn material(&self, version: ResourceVersion) -> Option<&MaterialAsset>;

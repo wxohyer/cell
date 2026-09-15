@@ -610,6 +610,7 @@ impl EditorDocuments {
                         if snapshot.as_ref().is_none_or(|old| {
                             old.project_revision != current.project_revision
                                 || old.author_revision != current.author_revision
+                                || old.demand != current.demand
                         }) {
                             preview.accept_snapshot(current);
                             *snapshot = Some(Arc::new(current.clone()));
@@ -1117,6 +1118,13 @@ impl EditorDocuments {
             _ => None,
         }
     }
+    #[cfg(test)]
+    pub(crate) fn scene_demand_for_test(&self) -> Option<cell_3d::display::ResourceDemand> {
+        match &self.records.get(self.active.as_ref()?)?.surface {
+            Surface::Scene { snapshot, .. } => snapshot.as_ref().map(|s| s.demand),
+            _ => None,
+        }
+    }
     pub fn begin_scene_input(&mut self) {
         for record in self.records.values_mut() {
             if let Surface::Scene { preview, .. } = &mut record.surface {
@@ -1237,6 +1245,7 @@ impl EditorDocuments {
                     if snapshot.as_ref().is_none_or(|old| {
                         old.project_revision != current.project_revision
                             || old.author_revision != current.author_revision
+                            || old.demand != current.demand
                     }) {
                         preview.accept_snapshot(current);
                         *snapshot = Some(Arc::new(current.clone()));

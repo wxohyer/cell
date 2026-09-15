@@ -124,6 +124,7 @@ fn mesh_snapshot(skinned: bool) -> Arc<AssetResourceSnapshot> {
             (mesh.model.version.asset, mesh.model.version),
         ]),
         stats: Default::default(),
+        demand: cell_3d::display::ResourceDemand::FULL,
     })
 }
 fn clip(node: LocalId) -> AnimationClip {

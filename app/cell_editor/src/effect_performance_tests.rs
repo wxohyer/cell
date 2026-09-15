@@ -36,17 +36,23 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 #[test]
 #[ignore = "requires CELL_FX_PROJECT pointing to the saved FX acceptance project; CPU benchmark"]
 fn saved_main_scene_cpu_performance() -> Result<()> {
-    pollster::block_on(run(false))
+    pollster::block_on(run(false, cell_3d::display::ResourceDemand::FULL))
 }
 
 /// Read the current authorized author snapshot without saving or discarding its working state.
 #[test]
 #[ignore = "requires CELL_FX_PROJECT; read-only current-author CPU benchmark"]
 fn current_main_scene_cpu_performance() -> Result<()> {
-    pollster::block_on(run(true))
+    pollster::block_on(run(true, cell_3d::display::ResourceDemand::FULL))
 }
 
-async fn run(allow_author_dirty: bool) -> Result<()> {
+#[test]
+#[ignore = "requires CELL_FX_PROJECT; read-only Edit Fast CPU benchmark"]
+fn current_main_scene_edit_fast_cpu_performance() -> Result<()> {
+    pollster::block_on(run(true, cell_3d::display::ResourceDemand::FLAT))
+}
+
+async fn run(allow_author_dirty: bool, demand: cell_3d::display::ResourceDemand) -> Result<()> {
     let path = PathBuf::from(
         std::env::var_os("CELL_FX_PROJECT")
             .ok_or("set CELL_FX_PROJECT to the saved .cell project to measure")?,
@@ -88,7 +94,7 @@ async fn run(allow_author_dirty: bool) -> Result<()> {
             .ok_or("EngineCycle has no saved revision")?,
     };
     let started = Instant::now();
-    let snapshot = SceneResourceSnapshot::load(
+    let snapshot = SceneResourceSnapshot::load_with_demand(
         port,
         project,
         main.id,
@@ -99,6 +105,7 @@ async fn run(allow_author_dirty: bool) -> Result<()> {
         },
         OperationContext::default(),
         None,
+        demand,
     )
     .await?;
     let snapshot_load_ms = started.elapsed().as_secs_f64() * 1000.;
@@ -336,6 +343,7 @@ async fn run(allow_author_dirty: bool) -> Result<()> {
         .collect();
     let report = json!({
         "kind":"cell_effect_cpu_performance_v1","project_path":path,"project":project.to_string(),
+        "visual_payload_demand":if demand == cell_3d::display::ResourceDemand::FLAT {"edit_fast"}else{"legacy_full"},
         "project_revision":revision.value(),"scene_asset":snapshot.scene_asset.to_string(),
         "scene_author_dirty":snapshot.author_dirty,"author_source":if allow_author_dirty {"current_author"}else{"saved_only"},
         "scene_author_revision":snapshot.author_revision,"schema_version":snapshot.scene.schema_version,

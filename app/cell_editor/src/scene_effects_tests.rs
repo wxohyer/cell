@@ -309,6 +309,7 @@ fn fixture(with_model: bool, model_anchor: bool) -> Fixture {
         current_versions,
         projection,
         stats: Default::default(),
+        demand: cell_3d::display::ResourceDemand::FULL,
     };
     assert_eq!(snapshot.effect_instances().unwrap().len(), 1);
     Fixture {
@@ -763,6 +764,25 @@ fn paused_scene_camera_redraw_reuses_evaluation_and_preserves_drafts() {
     assert_eq!(preview.resource_update_generation(), empty);
     frame(&mut preview, Some(&snapshot)).unwrap();
     assert_eq!(preview.resource_update_generation(), empty + 1);
+    let evaluations = preview.scene_evaluations;
+    let frozen = preview.animation_time_for_test();
+    let mut fast = (*snapshot).clone();
+    fast.demand = cell_3d::display::ResourceDemand::FLAT;
+    preview
+        .set_display_request(cell_3d::display::DisplayRequest::preset(
+            cell_3d::display::DisplayPreset::EditFast,
+            cell_3d::display::ViewPurpose::SceneEdit,
+        ))
+        .unwrap();
+    frame(&mut preview, Some(&Arc::new(fast))).unwrap();
+    assert_eq!(preview.resource_update_generation(), empty + 2);
+    frame(&mut preview, Some(&snapshot)).unwrap();
+    assert_eq!(preview.resource_update_generation(), empty + 3);
+    assert_eq!(
+        preview.scene_evaluations, evaluations,
+        "display demand must not resample animation or FX"
+    );
+    assert_eq!(preview.animation_time_for_test(), frozen);
     assert_eq!(snapshot.scene, authored);
     assert!(pollster::block_on(scope.pop()).is_none());
 }

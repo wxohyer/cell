@@ -1744,3 +1744,73 @@ fn scene_outline_selection_is_read_only_and_hover_respects_tool_regions() {
     );
     assert_eq!(revision(&f.app), before);
 }
+
+#[test]
+fn visual_payload_revision_installs_through_both_scene_document_sync_paths() {
+    use cell_3d::display::ResourceDemand;
+    let mut f = Fixture::new("SceneDisplayPayloadUpgrade");
+    let before = revision(&f.app);
+    let before_author = f
+        .app
+        .project_controller
+        .scene_snapshot()
+        .unwrap()
+        .author_revision;
+    assert_eq!(
+        f.app.editor_documents.scene_demand_for_test(),
+        Some(ResourceDemand::UNLIT)
+    );
+    assert!(
+        f.app
+            .project_controller
+            .set_scene_resource_demand(ResourceDemand::FULL)
+    );
+    settle(&mut f.app, None);
+    f.app.refresh_scene_ui();
+    assert_eq!(
+        f.app.editor_documents.scene_demand_for_test(),
+        Some(ResourceDemand::FULL)
+    );
+    assert!(
+        f.app
+            .project_controller
+            .set_scene_resource_demand(ResourceDemand::UNLIT)
+    );
+    // Consume controller work without UI sync. Input validation must install the new visual base.
+    for _ in 0..8 {
+        if !f.app.project_controller.has_pending_operation() {
+            break;
+        }
+        let outcome = f
+            .app
+            .project_controller
+            .complete_pending_for_test(ProjectControllerOutcome::default());
+        assert!(outcome.error_code.is_none(), "{outcome:?}");
+    }
+    assert_eq!(
+        f.app.project_controller.scene_snapshot().unwrap().demand,
+        ResourceDemand::UNLIT
+    );
+    assert_eq!(
+        f.app.editor_documents.scene_demand_for_test(),
+        Some(ResourceDemand::FULL)
+    );
+    f.app.editor_documents.validate_scene_gestures(
+        &f.app.declarative,
+        &f.app.project_controller,
+        false,
+    );
+    assert_eq!(
+        f.app.editor_documents.scene_demand_for_test(),
+        Some(ResourceDemand::UNLIT)
+    );
+    assert_eq!(revision(&f.app), before);
+    assert_eq!(
+        f.app
+            .project_controller
+            .scene_snapshot()
+            .unwrap()
+            .author_revision,
+        before_author
+    );
+}

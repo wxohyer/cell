@@ -384,6 +384,19 @@ impl StaticSceneRenderer {
         if target.format() != wgpu::TextureFormat::Rgba8UnormSrgb {
             return Err(StaticRenderError::TargetFormat);
         }
+        let required = match view.shading.mode {
+            ShadingMode::FlatColor => cell_3d::display::ResourceDemand::FLAT,
+            ShadingMode::BaseColor => cell_3d::display::ResourceDemand {
+                pbr_maps: false,
+                ..cell_3d::display::ResourceDemand::FULL
+            },
+            _ => cell_3d::display::ResourceDemand::FULL,
+        };
+        if !self.prepared_demand.covers(required) {
+            return Err(StaticRenderError::Missing(
+                "view requires unprepared visual payloads",
+            ));
+        }
         camera.validate()?;
         let camera_data = camera_uniform(
             camera,

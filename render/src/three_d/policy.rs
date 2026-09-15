@@ -138,6 +138,7 @@ impl ResolvedRenderPlan {
             reasons.push(RenderPolicyReason::DimensionLimited);
         }
         let demand = ResourceDemand {
+            alpha_coverage: true,
             base_color: actual.shading != ShadingMode::FlatColor,
             pbr_maps: actual.shading == ShadingMode::SceneLit,
             matcap: actual.shading != ShadingMode::FlatColor,

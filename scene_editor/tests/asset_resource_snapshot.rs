@@ -2,7 +2,7 @@
 
 use std::{cell::RefCell, collections::BTreeMap, sync::Arc};
 
-use cell_3d::{asset::*, projection::ResourceVersion};
+use cell_3d::{asset::*, display::ResourceDemand, projection::ResourceVersion};
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_project::{
     ProjectExplorerSnapshot, ProjectHistoryState, ProjectResourceBlob, ProjectResourceBlobRequest,
@@ -339,6 +339,340 @@ fn material_document(texture: AssetRef) -> AssetDocument {
             },
         }],
     }))
+}
+
+fn demand_texture_binding(version: ResourceVersion, usage: TextureUsage) -> TextureBinding {
+    let (id, color_space, channels) = match usage {
+        TextureUsage::BaseColor => ("base", ColorSpace::Srgb, TextureChannels::Rgba),
+        TextureUsage::MetallicRoughness => (
+            "mr",
+            ColorSpace::Linear,
+            TextureChannels::RoughnessGreenMetallicBlue,
+        ),
+        TextureUsage::Normal => (
+            "normal",
+            ColorSpace::Linear,
+            TextureChannels::NormalRgbPositiveY,
+        ),
+        TextureUsage::Occlusion => ("ao", ColorSpace::Linear, TextureChannels::Red),
+        TextureUsage::Emissive => ("emissive", ColorSpace::Srgb, TextureChannels::Rgb),
+        TextureUsage::MatCap => unreachable!("PBR demand fixture"),
+    };
+    TextureBinding {
+        id: local(id),
+        texture: AssetRef {
+            asset: version.asset,
+            revision: None,
+        },
+        usage,
+        color_space,
+        channels,
+        uv_set: 0,
+        transform: TextureTransform {
+            offset: [0.; 2],
+            scale: [1.; 2],
+            rotation: 0.,
+        },
+        sampler: Sampler {
+            wrap_u: WrapMode::Repeat,
+            wrap_v: WrapMode::Repeat,
+            min: FilterMode::Linear,
+            mag: FilterMode::Linear,
+            mip: None,
+        },
+    }
+}
+
+fn pbr_demand_document(alpha: AlphaMode, textures: Vec<TextureBinding>) -> AssetDocument {
+    AssetDocument::new(AssetData::Material(MaterialAsset {
+        model: MaterialModel::Pbr {
+            base_color: [0.6, 0.4, 0.2, 0.8],
+            metallic: 0.5,
+            roughness: 0.7,
+            emissive: [0.2; 3],
+            normal_scale: 1.,
+            occlusion_strength: 1.,
+        },
+        alpha,
+        double_sided: false,
+        textures,
+    }))
+}
+
+fn pbr_demand_fixture(alpha: AlphaMode) -> (Port, [ResourceVersion; 5]) {
+    let mut port = Port::new();
+    let mut ids = SequenceIdGenerator::new(89_000_000);
+    let textures = std::array::from_fn(|index| {
+        if index == 0 {
+            port.texture
+        } else {
+            ResourceVersion {
+                asset: ids.generate(),
+                revision: ids.generate(),
+            }
+        }
+    });
+    for (index, version) in textures.iter().copied().enumerate() {
+        // Different blobs ensure byte deduplication cannot hide an unwanted role read.
+        let pixels = vec![11 + index as u8, 71 + index as u8, 131 + index as u8, 170];
+        port.insert(
+            version,
+            pixel_texture(&pixels),
+            vec![("pixels/0", pixels)],
+            true,
+        );
+    }
+    let bindings = [
+        TextureUsage::BaseColor,
+        TextureUsage::MetallicRoughness,
+        TextureUsage::Normal,
+        TextureUsage::Occlusion,
+        TextureUsage::Emissive,
+    ]
+    .into_iter()
+    .zip(textures)
+    .map(|(usage, version)| demand_texture_binding(version, usage))
+    .collect();
+    port.insert(
+        port.material,
+        pbr_demand_document(alpha, bindings),
+        vec![],
+        true,
+    );
+    (port, textures)
+}
+
+async fn load_model_demand(
+    port: &Port,
+    demand: ResourceDemand,
+    previous: Option<&AssetResourceSnapshot>,
+) -> Result<AssetResourceSnapshot, Error> {
+    AssetResourceSnapshot::load_with_demand(
+        port,
+        port.manifest.project_id,
+        port.root,
+        AssetKind::Model,
+        port.revision,
+        SceneSnapshotLimits::default(),
+        OperationContext::default(),
+        previous,
+        demand,
+    )
+    .await
+}
+
+fn payload_reads(port: &Port) -> Vec<(ResourceVersion, String)> {
+    port.reads
+        .borrow()
+        .iter()
+        .filter(|(_, role)| role != "content")
+        .cloned()
+        .collect()
+}
+
+fn assert_demand_headers_authorized(port: &Port, textures: &[ResourceVersion]) {
+    let reads = port.reads.borrow();
+    for version in textures.iter().copied().chain([port.material]) {
+        assert_eq!(
+            reads
+                .iter()
+                .filter(|(v, role)| *v == version && role == "content")
+                .count(),
+            1,
+            "every referenced descriptor must be authorized: {version:?}"
+        );
+    }
+    assert_eq!(
+        reads
+            .iter()
+            .filter(|(v, role)| *v == port.root && role == "content")
+            .count(),
+        2,
+        "root authorization must be rechecked after preparing demanded payloads"
+    );
+}
+
+#[test]
+fn flat_opaque_skips_all_pbr_payloads_but_authorizes_every_descriptor() {
+    pollster::block_on(async {
+        let (port, textures) = pbr_demand_fixture(AlphaMode::Opaque);
+        let snapshot = load_model_demand(&port, ResourceDemand::FLAT, None)
+            .await
+            .unwrap();
+        assert!(payload_reads(&port).is_empty());
+        assert!(snapshot.blocks.is_empty());
+        assert_eq!(snapshot.textures.len(), 5);
+        assert_eq!(snapshot.stats.resource_bytes_read, 0);
+        assert_eq!(snapshot.stats.unique_resource_bytes, 0);
+        assert_demand_headers_authorized(&port, &textures);
+    });
+}
+
+#[test]
+fn flat_mask_and_blend_read_only_the_base_alpha_payload() {
+    pollster::block_on(async {
+        for alpha in [AlphaMode::Mask { cutoff: 0.5 }, AlphaMode::Blend] {
+            let (port, textures) = pbr_demand_fixture(alpha);
+            let snapshot = load_model_demand(&port, ResourceDemand::FLAT, None)
+                .await
+                .unwrap();
+            assert_eq!(payload_reads(&port), vec![(textures[0], "pixels/0".into())]);
+            assert_eq!(snapshot.blocks.len(), 1);
+            assert_eq!(snapshot.stats.resource_bytes_read, 4);
+            assert_eq!(snapshot.stats.unique_resource_bytes, 4);
+            assert_demand_headers_authorized(&port, &textures);
+        }
+    });
+}
+
+#[test]
+fn geometry_only_skips_original_material_payloads_including_alpha_maps() {
+    pollster::block_on(async {
+        let (port, textures) = pbr_demand_fixture(AlphaMode::Mask { cutoff: 0.5 });
+        let snapshot = load_model_demand(&port, ResourceDemand::GEOMETRY_ONLY, None)
+            .await
+            .unwrap();
+        assert_eq!(snapshot.models.len(), 1);
+        assert_eq!(snapshot.materials.len(), 1);
+        assert_eq!(snapshot.textures.len(), 5);
+        assert!(snapshot.blocks.is_empty());
+        assert!(payload_reads(&port).is_empty());
+        assert_eq!(snapshot.stats.resource_bytes_read, 0);
+        assert_demand_headers_authorized(&port, &textures);
+    });
+}
+
+#[test]
+fn full_demand_loads_missing_maps_and_reuses_only_requested_previous_payloads() {
+    pollster::block_on(async {
+        let (port, textures) = pbr_demand_fixture(AlphaMode::Mask { cutoff: 0.5 });
+        let flat = load_model_demand(&port, ResourceDemand::FLAT, None)
+            .await
+            .unwrap();
+        port.reads.borrow_mut().clear();
+        let full = load_model_demand(&port, ResourceDemand::FULL, Some(&flat))
+            .await
+            .unwrap();
+        let mut actual = payload_reads(&port);
+        actual.sort();
+        let mut expected: Vec<_> = textures[1..]
+            .iter()
+            .map(|v| (*v, "pixels/0".into()))
+            .collect();
+        expected.sort();
+        assert_eq!(actual, expected);
+        assert_eq!(full.blocks.len(), 5);
+        assert_eq!(full.stats.resource_bytes_read, 16);
+        assert_eq!(full.stats.reused_resource_bytes, 4);
+        assert_eq!(full.stats.unique_resource_bytes, 20);
+        for (blob, bytes) in &flat.blocks {
+            assert!(Arc::ptr_eq(bytes, &full.blocks[blob]));
+        }
+        assert_demand_headers_authorized(&port, &textures);
+
+        port.reads.borrow_mut().clear();
+        let warm = load_model_demand(&port, ResourceDemand::FULL, Some(&full))
+            .await
+            .unwrap();
+        assert!(payload_reads(&port).is_empty());
+        assert_eq!(warm.stats.resource_bytes_read, 0);
+        assert_eq!(warm.stats.reused_resource_bytes, 20);
+        for (blob, bytes) in &full.blocks {
+            assert!(Arc::ptr_eq(bytes, &warm.blocks[blob]));
+        }
+        assert_demand_headers_authorized(&port, &textures);
+
+        port.reads.borrow_mut().clear();
+        let flat_again = load_model_demand(&port, ResourceDemand::FLAT, Some(&warm))
+            .await
+            .unwrap();
+        assert!(payload_reads(&port).is_empty());
+        assert_eq!(flat_again.blocks.len(), 1);
+        assert_eq!(flat_again.stats.reused_resource_bytes, 4);
+        assert_eq!(flat_again.stats.unique_resource_bytes, 4);
+        assert_demand_headers_authorized(&port, &textures);
+    });
+}
+
+#[test]
+fn ignored_texture_descriptor_denial_still_rejects_a_flat_cached_load() {
+    pollster::block_on(async {
+        let (mut port, textures) = pbr_demand_fixture(AlphaMode::Opaque);
+        let previous = load_model_demand(&port, ResourceDemand::FULL, None)
+            .await
+            .unwrap();
+        port.reads.borrow_mut().clear();
+        port.fault = Fault::Deny(textures[2].asset);
+        let error = load_model_demand(&port, ResourceDemand::FLAT, Some(&previous))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), Code::PermissionDenied);
+        assert!(
+            port.reads
+                .borrow()
+                .contains(&(textures[2], "content".into()))
+        );
+        assert!(payload_reads(&port).is_empty());
+        assert_eq!(previous.blocks.len(), 5);
+        assert_eq!(previous.stats.resource_bytes_read, 20);
+    });
+}
+
+#[test]
+fn shared_texture_demands_merge_across_material_roles_in_either_dependency_order() {
+    pollster::block_on(async {
+        for normal_first in [true, false] {
+            let (mut port, textures) = pbr_demand_fixture(AlphaMode::Mask { cutoff: 0.5 });
+            let mut ids = SequenceIdGenerator::new(90_000_000);
+            let normal_material = ResourceVersion {
+                asset: ids.generate(),
+                revision: ids.generate(),
+            };
+            port.insert(
+                normal_material,
+                pbr_demand_document(
+                    AlphaMode::Opaque,
+                    vec![demand_texture_binding(textures[0], TextureUsage::Normal)],
+                ),
+                vec![],
+                true,
+            );
+            let mut document =
+                AssetDocument::decode(&port.bytes[&(port.root, "content".into())]).unwrap();
+            let AssetData::Model(model) = &mut document.data else {
+                panic!("model fixture")
+            };
+            model.material_slots.push(MaterialSlot {
+                id: local("normal-only-material"),
+                material: Some(AssetRef {
+                    asset: normal_material.asset,
+                    revision: None,
+                }),
+            });
+            if normal_first {
+                model.material_slots.reverse();
+            }
+            port.insert(port.root, document, vec![], true);
+
+            let snapshot = load_model_demand(&port, ResourceDemand::FLAT, None)
+                .await
+                .unwrap();
+            assert_eq!(payload_reads(&port), vec![(textures[0], "pixels/0".into())]);
+            assert_eq!(snapshot.materials.len(), 2);
+            assert_eq!(snapshot.textures.len(), 5);
+            assert_eq!(snapshot.blocks.len(), 1);
+            assert_eq!(snapshot.stats.resource_bytes_read, 4);
+            assert_demand_headers_authorized(&port, &textures);
+            assert_eq!(
+                port.reads
+                    .borrow()
+                    .iter()
+                    .filter(|(v, role)| *v == normal_material && role == "content")
+                    .count(),
+                1
+            );
+        }
+    });
 }
 
 #[test]

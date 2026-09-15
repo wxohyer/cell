@@ -102,6 +102,7 @@ pub struct ProjectController {
 /// Transient editor selection and immutable display input. The project port owns all author data.
 #[derive(Default)]
 struct SceneControllerState {
+    display_demand: Option<cell_3d::display::ResourceDemand>,
     asset: Option<AssetId>,
     browser_selection: Option<AssetId>,
     selected_entity: Option<SceneEntityId>,
@@ -559,6 +560,20 @@ impl ProjectController {
 
     /// Last successful immutable input. If `scene_error` is set this may represent an older
     /// revision or previously opened Scene: retain its picture, but do not edit its properties.
+    pub fn set_scene_resource_demand(&mut self, demand: cell_3d::display::ResourceDemand) -> bool {
+        if self
+            .scene
+            .display_demand
+            .unwrap_or(cell_3d::display::ResourceDemand::UNLIT)
+            == demand
+        {
+            return false;
+        }
+        self.scene.display_demand = Some(demand);
+        self.invalidate_scene_snapshot();
+        true
+    }
+
     pub fn scene_snapshot(&self) -> Option<&SceneResourceSnapshot> {
         self.scene.snapshot.as_deref()
     }
@@ -1524,6 +1539,10 @@ impl ProjectController {
             ));
         }
         let revision = cell_project::ProjectRevision::new(current.generation);
+        let demand = self
+            .scene
+            .display_demand
+            .unwrap_or(cell_3d::display::ResourceDemand::UNLIT);
         let previous = self.scene.snapshot.clone();
         self.scene.refresh_requested = false;
         self.scene.pending = Some(key);
@@ -1532,7 +1551,7 @@ impl ProjectController {
         self.scene.pending_read = Some((key, read));
         let result = self.dispatch_task(
             move || async move {
-                let result = SceneResourceSnapshot::load(
+                let result = SceneResourceSnapshot::load_with_demand(
                     session.as_ref(),
                     key.project,
                     key.scene,
@@ -1547,6 +1566,7 @@ impl ProjectController {
                     },
                     context,
                     previous.as_deref(),
+                    demand,
                 )
                 .await
                 .map(Arc::new);
@@ -5014,6 +5034,42 @@ mod tests {
         assert!(scene_document(&controller, second).entities.is_empty());
         assert_eq!(controller.scene_snapshot().unwrap().scene_asset, second);
         assert!(controller.scene_selected_entity().is_none());
+    }
+
+    #[test]
+    fn scene_visual_demand_change_cancels_old_generation_without_author_edit() {
+        use cell_3d::display::ResourceDemand;
+        let (_dir, mut controller, first, _) = scene_fixture("SceneDemandGeneration");
+        open_scene_for_test(&mut controller, first);
+        assert_eq!(
+            controller.scene_snapshot().unwrap().demand,
+            ResourceDemand::UNLIT
+        );
+        let before = controller.image_authority_for_test();
+        let started = controller.scene_refresh();
+        let old_key = controller.scene_request_key().unwrap();
+        let token = controller
+            .scene
+            .pending_read
+            .as_ref()
+            .unwrap()
+            .1
+            .token()
+            .unwrap();
+        assert!(controller.set_scene_resource_demand(ResourceDemand::FULL));
+        assert!(token.is_cancelled());
+        assert!(!controller.scene_request_is_current(old_key));
+        assert!(!controller.set_scene_resource_demand(ResourceDemand::FULL));
+        let results = drain_scene_tasks(&mut controller, started);
+        assert!(
+            results.iter().all(|o| o.error_code.is_none()),
+            "{results:?}"
+        );
+        assert_eq!(
+            controller.scene_snapshot().unwrap().demand,
+            ResourceDemand::FULL
+        );
+        assert_eq!(controller.image_authority_for_test(), before);
     }
 
     #[test]

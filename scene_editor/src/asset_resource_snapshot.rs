@@ -31,6 +31,7 @@ pub struct AssetResourceSnapshot {
     pub blocks: BTreeMap<BlobId, Arc<[u8]>>,
     pub current_versions: BTreeMap<AssetId, ResourceVersion>,
     pub stats: SceneSnapshotStats,
+    pub demand: cell_3d::display::ResourceDemand,
 }
 
 impl AssetResourceSnapshot {
@@ -46,6 +47,31 @@ impl AssetResourceSnapshot {
         limits: SceneSnapshotLimits,
         context: OperationContext,
         previous: Option<&Self>,
+    ) -> Result<Self, Error> {
+        Self::load_with_demand(
+            port,
+            project,
+            root,
+            kind,
+            revision,
+            limits,
+            context,
+            previous,
+            cell_3d::display::ResourceDemand::FULL,
+        )
+        .await
+    }
+
+    pub async fn load_with_demand(
+        port: &dyn ProjectSessionQueryPort,
+        project: ProjectId,
+        root: ResourceVersion,
+        kind: AssetKind,
+        revision: ProjectRevision,
+        limits: SceneSnapshotLimits,
+        context: OperationContext,
+        previous: Option<&Self>,
+        demand: cell_3d::display::ResourceDemand,
     ) -> Result<Self, Error> {
         let error = |code, message| Error::new(code, "load asset resource snapshot", message);
         if !matches!(kind, AssetKind::Model | AssetKind::Material)
@@ -84,24 +110,18 @@ impl AssetResourceSnapshot {
             blocks: BTreeMap::new(),
             current_versions: BTreeMap::new(),
             stats: SceneSnapshotStats::default(),
+            demand,
         };
         let previous_blocks = previous
             .filter(|prior| prior.project == project)
             .map(|prior| &prior.blocks);
+        let mut payload_documents = Vec::new();
         while let Some((version, expected_kind)) = pending.next() {
             let bytes = loader
                 .header_from_catalog(version, MAX_DESCRIPTOR_BYTES as u64, &catalog)
                 .await?;
-            let document = loader
-                .asset_document(
-                    version,
-                    &expected_kind,
-                    &catalog,
-                    &bytes,
-                    &mut result.blocks,
-                    previous_blocks,
-                )
-                .await?;
+            let document = loader.asset_descriptor(version, &expected_kind, &catalog, &bytes)?;
+            payload_documents.push((version, document.clone()));
             for (reference, kind) in document.references() {
                 pending.push(reference, kind)?;
             }
@@ -134,6 +154,26 @@ impl AssetResourceSnapshot {
             }
         }
         result.current_versions = pending.into_current_versions();
+        let textures = crate::resource_snapshot::demanded_textures(
+            demand,
+            result
+                .materials
+                .values()
+                .filter(|_| result.kind != crate::effect_asset_kind())
+                .map(AsRef::as_ref),
+            result.effects.values().map(AsRef::as_ref),
+            |r| result.resolve_version(r),
+        );
+        for (version, document) in &payload_documents {
+            if demand == cell_3d::display::ResourceDemand::FULL
+                || !matches!(document.data, AssetData::Texture(_))
+                || textures.contains(version)
+            {
+                loader
+                    .asset_payloads(*version, document, &mut result.blocks, previous_blocks)
+                    .await?;
+            }
+        }
         for effect in result.effects.values() {
             crate::effect_resources::validate(
                 effect,

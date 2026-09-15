@@ -65,6 +65,7 @@ pub struct SceneResourceSnapshot {
     pub current_versions: BTreeMap<AssetId, ResourceVersion>,
     pub projection: SceneProjection,
     pub stats: SceneSnapshotStats,
+    pub demand: cell_3d::display::ResourceDemand,
 }
 impl SceneResourceSnapshot {
     /// Scene/Prefab v1 references float to the Catalog version frozen for this load. Explicit
@@ -78,6 +79,29 @@ impl SceneResourceSnapshot {
         limits: SceneSnapshotLimits,
         context: OperationContext,
         previous: Option<&Self>,
+    ) -> Result<Self, Error> {
+        Self::load_with_demand(
+            port,
+            project,
+            scene_asset,
+            revision,
+            limits,
+            context,
+            previous,
+            cell_3d::display::ResourceDemand::FULL,
+        )
+        .await
+    }
+
+    pub async fn load_with_demand(
+        port: &dyn ProjectSessionQueryPort,
+        project: ProjectId,
+        scene_asset: AssetId,
+        revision: ProjectRevision,
+        limits: SceneSnapshotLimits,
+        context: OperationContext,
+        previous: Option<&Self>,
+        demand: cell_3d::display::ResourceDemand,
     ) -> Result<Self, Error> {
         context
             .check(0)
@@ -122,9 +146,11 @@ impl SceneResourceSnapshot {
             current_versions: BTreeMap::new(),
             projection: SceneProjection::default(),
             stats: SceneSnapshotStats::default(),
+            demand,
         };
         let mut pending = Pending::new(&catalog, limits.max_resources);
         pending.scene(&snapshot.scene)?;
+        let mut payload_documents = Vec::new();
         while let Some((version, kind)) = pending.queue.pop_front() {
             loader.check()?;
             let max_bytes = match kind {
@@ -149,18 +175,8 @@ impl SceneResourceSnapshot {
                 );
                 continue;
             }
-            let document = loader
-                .asset_document(
-                    version,
-                    &kind,
-                    &catalog,
-                    &bytes,
-                    &mut snapshot.blocks,
-                    previous
-                        .filter(|prior| prior.project == project)
-                        .map(|prior| &prior.blocks),
-                )
-                .await?;
+            let document = loader.asset_descriptor(version, &kind, &catalog, &bytes)?;
+            payload_documents.push((version, document.clone()));
             for (reference, kind) in document.references() {
                 pending.push(reference, kind)?;
             }
@@ -221,6 +237,37 @@ impl SceneResourceSnapshot {
             &|| loader.context.check(0).is_err(),
         )
         .map_err(projection_error)?;
+        let active_materials: std::collections::BTreeSet<_> = snapshot
+            .projection
+            .draws
+            .iter()
+            .filter_map(|draw| draw.material.and_then(|r| snapshot.material_version(r)))
+            .collect();
+        let textures = demanded_textures(
+            demand,
+            snapshot
+                .materials
+                .iter()
+                .filter(|(v, _)| active_materials.contains(v))
+                .map(|(_, m)| m.as_ref()),
+            snapshot.effects.values().map(AsRef::as_ref),
+            |r| snapshot.resolve_version(r),
+        );
+        for (version, document) in &payload_documents {
+            if demand == cell_3d::display::ResourceDemand::FULL
+                || !matches!(document.data, AssetData::Texture(_))
+                || textures.contains(version)
+            {
+                loader
+                    .asset_payloads(
+                        *version,
+                        document,
+                        &mut snapshot.blocks,
+                        previous.filter(|p| p.project == project).map(|p| &p.blocks),
+                    )
+                    .await?;
+            }
+        }
         // Recheck persistent Head as well as in-memory revision after all reads and cache reuse.
         // This also covers an empty scene and a provider which changes its draft without advancing.
         let final_author = loader.author(scene_asset).await?;
@@ -545,14 +592,12 @@ impl<'a> Loader<'a> {
 
     /// Shared Scene and single-resource graph decoder. Callers first authorize this resource's
     /// header, then may reuse verified immutable blocks from the same project.
-    pub(crate) async fn asset_document(
+    pub(crate) fn asset_descriptor(
         &mut self,
         version: ResourceVersion,
         kind: &AssetKind,
         catalog: &ResourceCatalog,
         bytes: &[u8],
-        blocks: &mut BTreeMap<BlobId, Arc<[u8]>>,
-        previous: Option<&BTreeMap<BlobId, Arc<[u8]>>>,
     ) -> Result<AssetDocument, Error> {
         self.check()?;
         let document = AssetDocument::decode(bytes).map_err(invalid)?;
@@ -576,6 +621,17 @@ impl<'a> Loader<'a> {
         validated
             .validate_blob_manifest(&payload)
             .map_err(invalid)?;
+        Ok(document)
+    }
+
+    pub(crate) async fn asset_payloads(
+        &mut self,
+        version: ResourceVersion,
+        document: &AssetDocument,
+        blocks: &mut BTreeMap<BlobId, Arc<[u8]>>,
+        previous: Option<&BTreeMap<BlobId, Arc<[u8]>>>,
+    ) -> Result<(), Error> {
+        let validated = document.validated().map_err(invalid)?;
         for block in document.blobs() {
             self.check()?;
             if !blocks.contains_key(&block.blob) {
@@ -615,7 +671,7 @@ impl<'a> Loader<'a> {
             }
         }
         self.check()?;
-        Ok(document)
+        Ok(())
     }
 
     async fn header(&mut self, version: ResourceVersion, max_bytes: u64) -> Result<Vec<u8>, Error> {
@@ -668,4 +724,32 @@ impl<'a> Loader<'a> {
         }
         Ok(result.bytes)
     }
+}
+
+/// Merge usages only after the complete descriptor graph is authorized; queue order cannot hide
+/// a Texture needed by another material. Effect images retain their independent rendering role.
+pub(crate) fn demanded_textures<'a>(
+    demand: cell_3d::display::ResourceDemand,
+    materials: impl Iterator<Item = &'a MaterialAsset>,
+    effects: impl Iterator<Item = &'a cell_3d::effects::EffectAsset>,
+    resolve: impl Fn(AssetRef) -> Option<ResourceVersion>,
+) -> std::collections::BTreeSet<ResourceVersion> {
+    let mut result = std::collections::BTreeSet::new();
+    for material in materials {
+        for binding in &material.textures {
+            if demand.needs_texture(material, binding.usage) {
+                result.extend(resolve(binding.texture));
+            }
+        }
+    }
+    for effect in effects {
+        for resource in &effect.resources {
+            if resource.kind == cell_3d::effects::ResourceKind::Texture {
+                if let cell_3d::effects::EffectResourceSource::Asset(reference) = resource.source {
+                    result.extend(resolve(reference));
+                }
+            }
+        }
+    }
+    result
 }

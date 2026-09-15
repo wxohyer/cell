@@ -133,3 +133,24 @@ FlatColor不受曝光/tonemap影响，旧BaseColor继续可用；显示解析器
 18项真实Metal像素测试通过（含新增Opaque/Mask/Blend/MatCap覆盖），render + cell_editor wasm32检查通过。
 此阶段减少shader采样，不声称已减少资源I/O或上传；它们由R07接入。
 证据：[R06b Metal](evidence/render-pipeline/r06b-metal.txt)。
+
+## R07 · 同一需求贯穿读取和 GPU 准备（已验证）
+
+先授权完整descriptor/manifest图，再合并实际Material与Effect用途后读取payload；旧load保持FULL兼容。
+默认Scene保留BaseColor/UNLIT，仅裁无关PBR maps；显式Edit Fast才使用FLAT。MatCap维持RGB语义，
+Mask/Blend只保留base alpha；工作室自定义Model用GeometryOnly，不读随后被替换的原材质贴图。
+GPU准备消费source同一需求，裁texture decode/upload而保留完整声明UV校验；材质cache纳入需求变体。
+未准备的Lit要求在修改目标前拒绝。策略变更取消旧generation，两处EditorDocuments同步均接受同作者revision的新demand；
+资源升级只重做资源准备，不重采样冻结动画/FX。
+
+快照读取17项（Asset11+Scene6）、控制器93项、实际文档双入口同步1项、Metal22项、暂停需求切换Metal1项通过；
+策略3项通过，render + cell_editor wasm32检查通过。生成物为正式测试证据，不以编译代替GUI验收。
+
+内燃机FX验收项目只读实测，仍是Project93/author7、dirty=true，未保存/丢弃已有编辑：
+完整payload 502,837,700B，Edit Fast 28,881,348B（减少94.26%）；两次descriptor均668,017B，
+120个机械/FX相位输出数量完全一致。单次顺序实测快照读取3,933.80ms→1,409.89ms；
+OS缓存未清，不能将此作为稳态加速倍数或首个真实画面时间。尚未解决全部快照等待，渐进加载在R14。
+固定同一二进制SHA256 e9d86945b5ef6d0b1b9d3afd98ea87b2b5af67c65d349ca6925c59e8094e03ae。
+证据：[实测摘要](evidence/render-pipeline/r07-engine-summary.json)、[完整读取](evidence/render-pipeline/r07-engine-full.txt)、
+[Fast读取](evidence/render-pipeline/r07-engine-fast.txt)、[Metal](evidence/render-pipeline/r07-metal.txt)、
+[文档同步](evidence/render-pipeline/r07-document-sync.txt)、[暂停](evidence/render-pipeline/r07-paused-metal.txt)。

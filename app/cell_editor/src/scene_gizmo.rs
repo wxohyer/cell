@@ -1443,6 +1443,7 @@ mod tests {
                 current_versions: Default::default(),
                 projection,
                 stats: Default::default(),
+                demand: cell_3d::display::ResourceDemand::FULL,
             },
             child,
         )

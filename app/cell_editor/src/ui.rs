@@ -2470,7 +2470,7 @@ impl EuiApplication for CellEditor {
         }
         if self.thumbnail_activity.allows_background_work()
             && !self.project_controller.has_pending_operation()
-            && !self.asset_thumbnail_host.is_pending()
+            && self.asset_thumbnail_host.allows_background_work()
             && !self.editor_documents.scene_camera_inertia_active()
         {
             self.project_controller.request_idle_asset_thumbnail();
@@ -3072,6 +3072,8 @@ impl EuiApplication for CellEditor {
     }
 
     fn encode_gpu_frame(&mut self, frame: &mut eui_winit::UiGpuFrame<'_>) {
+        self.asset_thumbnail_host
+            .set_device_resources(frame.context.device_resources().clone());
         if !self.editor_area_visible() {
             self.editor_documents.release_unused_material_images(frame);
             return;

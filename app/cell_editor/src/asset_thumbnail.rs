@@ -18,6 +18,7 @@ use cell_project::task_host::{ProjectTaskDispatch, ProjectTaskHost};
 use db::{AssetId, AssetKind, AssetRevisionId, ProjectId};
 use render::{
     RenderContext,
+    core::device_resources::DeviceResources,
     three_d::*,
     ui::external_image::{ExternalImageLimits, ExternalImageRegistry, ExternalImageTarget},
 };
@@ -57,9 +58,29 @@ pub struct AssetThumbnailHost {
     tasks: ProjectTaskHost<Completed>,
     state: Option<GpuState>,
     pending: Option<ThumbnailRequestKey>,
+    resources: Option<Arc<DeviceResources>>,
 }
 
 impl AssetThumbnailHost {
+    /// The host owns the device. Thumbnails may never request a second adapter/device.
+    pub fn set_device_resources(&mut self, resources: Arc<DeviceResources>) {
+        if self
+            .resources
+            .as_ref()
+            .is_none_or(|old| !Arc::ptr_eq(old, &resources))
+        {
+            self.state = None;
+            self.resources = Some(resources);
+        }
+    }
+
+    pub fn allows_background_work(&self) -> bool {
+        !self.is_pending()
+            && self.resources.as_ref().is_some_and(|resources| {
+                resources.budget().is_valid() && !resources.has_pending_frames()
+            })
+    }
+
     pub fn is_pending(&self) -> bool {
         self.pending.is_some()
     }
@@ -73,11 +94,12 @@ impl AssetThumbnailHost {
             return Err("缩略图任务仍在处理".into());
         }
         validate_request(&key, &snapshot)?;
+        let resources = self.resources.clone().ok_or("主窗口 GPU 尚未就绪")?;
         let state = self.state.take();
         match self.tasks.dispatch(move || async move {
             let mut state = match state {
                 Some(state) => state,
-                None => match GpuState::new().await {
+                None => match GpuState::new(resources).await {
                     Ok(state) => state,
                     Err(error) => {
                         return Completed {
@@ -111,7 +133,11 @@ impl AssetThumbnailHost {
         let key = self.pending.take()?;
         let result = match completed {
             Ok(completed) => {
-                self.state = completed.state;
+                self.state = completed.state.filter(|state| {
+                    self.resources.as_ref().is_some_and(|resources| {
+                        Arc::ptr_eq(resources, state.context.device_resources())
+                    })
+                });
                 if let Some(state) = self.state.as_mut() {
                     state.release_expired_source();
                 }
@@ -153,31 +179,8 @@ struct GpuState {
 }
 
 impl GpuState {
-    async fn new() -> Result<Self, String> {
-        let descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
-        #[cfg(target_arch = "wasm32")]
-        let descriptor = wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::BROWSER_WEBGPU,
-            ..descriptor
-        };
-        let instance = Arc::new(wgpu::Instance::new(descriptor));
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::LowPower,
-                ..Default::default()
-            })
-            .await
-            .map_err(|error| format!("无法创建缩略图 GPU 适配器：{error}"))?;
-        let (device, queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor {
-                label: Some("cell.asset-thumbnail.device"),
-                required_limits: wgpu::Limits::downlevel_defaults()
-                    .using_resolution(adapter.limits()),
-                ..Default::default()
-            })
-            .await
-            .map_err(|error| format!("无法创建缩略图 GPU 设备：{error}"))?;
-        let context = RenderContext::new(instance, device, queue, None, None);
+    async fn new(resources: Arc<DeviceResources>) -> Result<Self, String> {
+        let context = RenderContext::from_device_resources(resources, None, None);
         let scope = context
             .device()
             .push_error_scope(wgpu::ErrorFilter::Validation);
@@ -339,6 +342,9 @@ impl GpuState {
                 .device_resources()
                 .new_frame()
                 .map_err(|e| e.to_string())?;
+            self.target
+                .pin_frame(&mut pins)
+                .map_err(|e| e.to_string())?;
             self.renderer
                 .pin_frame(&mut pins)
                 .map_err(|e| e.to_string())?;
@@ -351,9 +357,6 @@ impl GpuState {
                     BACKGROUND,
                 )
                 .map_err(|error| format!("缩略图绘制失败：{error}"))?;
-            self.target
-                .pin_frame(&mut pins)
-                .map_err(|e| e.to_string())?;
             self.renderer
                 .pin_frame(&mut pins)
                 .map_err(|e| e.to_string())?;
@@ -470,7 +473,7 @@ fn make_target(
             max_dimension: THUMBNAIL_EDGE,
         },
     )
-    .map_err(|e| e.to_string())?
+    .map_err(|error| error.to_string())?
     .create_target(
         ExternalImageId::new(),
         THUMBNAIL_EDGE,

@@ -305,3 +305,12 @@ Scene快照11/11、Asset17/17及scene_editor Web库检查通过；step_with_yiel
 浏览器timer让步，Ready Future不算让步。应用渐进显示后续R14接入。
 证据：[Scene](evidence/render-pipeline/r13-plan.txt)、[Asset](evidence/render-pipeline/r13-asset.txt)，
 合同见[分批加载](../../scene_editor/docs/progressive-scene-loading.md)。
+
+## R12 · 缩略图使用窗口设备（原生已验证）
+
+AssetThumbnailHost从窗口UiGpuFrame安装DeviceResources，删除私建adapter/device路径；后台worker只借同一域。
+主设备尚未就绪、前台仍有在途GPU工作或用户手势活跃时不启动缩略图；完成回执始终消费。
+设备替换时不接收旧GpuState缓存；目标在Thumbnail消费者下创建并pin。保留已有来源身份/版本重验。
+实际Metal与CPU共5项通过，证实host和生成器同一设备Arc、前台fence退役后恢复背景资格、
+不同材质/模型输出及过期来源释放；异步worker故障回执不遗留pending门禁。Web待整合验证。
+证据：[缩略图](evidence/render-pipeline/r12-thumbnails.txt)。

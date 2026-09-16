@@ -151,18 +151,49 @@ fn wait(host: &mut AssetThumbnailHost) -> ThumbnailResult {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+fn test_device_resources() -> Arc<DeviceResources> {
+    pollster::block_on(async {
+        let instance = Arc::new(wgpu::Instance::new(
+            wgpu::InstanceDescriptor::new_without_display_handle(),
+        ));
+        let adapter = instance.request_adapter(&Default::default()).await.unwrap();
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                required_limits: wgpu::Limits::downlevel_defaults()
+                    .using_resolution(adapter.limits()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        DeviceResources::new(instance, device, queue, Default::default())
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires a real GPU adapter; run explicitly for thumbnail acceptance"]
 fn gpu_thumbnail_host_reuses_device_and_renders_distinct_materials_and_models() {
     let red = material_snapshot([0.85, 0.015, 0.01, 1.], 1000);
     let blue = material_snapshot([0.01, 0.04, 0.85, 1.], 2000);
     let mut host = AssetThumbnailHost::default();
+    let resources = test_device_resources();
+    host.set_device_resources(resources.clone());
+    assert!(host.allows_background_work());
+    // Outstanding foreground work defers admission; retirement restores background eligibility.
+    let submitted = resources.new_frame().unwrap().submit().unwrap();
+    assert!(!host.allows_background_work());
+    submitted.complete();
+    assert!(host.allows_background_work());
     host.start(key(&red), Arc::clone(&red)).unwrap();
     assert!(host.is_pending());
     assert!(host.start(key(&blue), Arc::clone(&blue)).is_err());
     let first = wait(&mut host);
     assert_eq!(first.key, key(&red));
     let red_image = first.result.unwrap();
+    assert!(Arc::ptr_eq(
+        &resources,
+        host.state.as_ref().unwrap().context.device_resources()
+    ));
     let device = host.state.as_ref().unwrap().context.shared_device();
     let target = Arc::clone(&host.state.as_ref().unwrap().target);
     let rendered_materials = [(&red_image, 0usize, 2usize)];
@@ -265,18 +296,12 @@ fn gpu_thumbnail_host_reuses_device_and_renders_distinct_materials_and_models() 
 fn thumbnail_worker_failure_reports_request_and_releases_pending_gate() {
     let snapshot = material_snapshot([1.; 4], 5000);
     let request = key(&snapshot);
-    let mut host = AssetThumbnailHost {
-        tasks: ProjectTaskHost::with_spawner(Arc::new(|_, _| {
-            Err(std::io::Error::other(
-                "injected thumbnail worker unavailable",
-            ))
-        })),
-        ..Default::default()
-    };
+    let mut host = AssetThumbnailHost::default();
+    assert!(!host.allows_background_work());
     assert!(
         host.start(request.clone(), snapshot)
             .unwrap_err()
-            .contains("worker unavailable")
+            .contains("GPU 尚未就绪")
     );
     assert!(!host.is_pending());
 

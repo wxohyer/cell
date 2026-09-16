@@ -116,6 +116,7 @@ struct SceneControllerState {
     /// One strong snapshot per open Scene document. These Arcs are the CPU-side
     /// resource reference counts; tab activation never changes them and close removes one.
     cached_snapshots: BTreeMap<AssetId, Arc<SceneResourceSnapshot>>,
+    cached_load_plans: BTreeMap<AssetId, scene_editor::SceneLoadPlan>,
     error: Option<String>,
     generation: Arc<AtomicU64>,
     refresh_requested: bool,
@@ -615,6 +616,7 @@ impl ProjectController {
             self.invalidate_scene_snapshot();
         }
         self.scene.cached_snapshots.remove(&asset);
+        self.scene.cached_load_plans.remove(&asset);
         self.resource_cache.clear_unused();
     }
 
@@ -646,7 +648,42 @@ impl ProjectController {
             return false;
         }
         self.scene.display_demand = Some(demand);
-        self.invalidate_scene_snapshot();
+        if self.scene.snapshot.as_ref().is_some_and(|snapshot| {
+            snapshot.demand.covers(demand) && (!demand.studio_ibl || snapshot.demand.studio_ibl)
+        }) {
+            // Most preset/tab switches are already covered. Do not even clone the retained
+            // author/projection maps just to discover that there is no residency work.
+            return true;
+        }
+        // A display preference is not an author invalidation. A running batch will
+        // consume the latest demand on completion; otherwise extend the retained plan.
+        if !self.scene.refresh_requested
+            && self.scene.pending.is_none()
+            && let Some(asset) = self.active_scene_asset()
+            && let Some(mut plan) = self
+                .scene
+                .load_plan
+                .take()
+                .or_else(|| self.scene.cached_load_plans.get(&asset).cloned())
+        {
+            match plan.request_demand(demand) {
+                Ok(changed) => {
+                    if changed {
+                        let snapshot = Arc::new(plan.snapshot().clone());
+                        self.scene.cached_snapshots.insert(asset, snapshot.clone());
+                        self.scene.snapshot = Some(snapshot);
+                        self.scene.cached_load_plans.insert(asset, plan.clone());
+                    }
+                    if !plan.is_complete() {
+                        self.scene.load_plan = Some(plan);
+                    }
+                }
+                Err(error) => {
+                    self.scene.load_plan = (!plan.is_complete()).then_some(plan);
+                    self.scene.loading_notice = Some(error.to_string());
+                }
+            }
+        }
         true
     }
 
@@ -2055,6 +2092,8 @@ impl ProjectController {
                 // snapshots remain retained by their open document entry below.
                 self.invalidate_scene_snapshot();
                 self.scene.snapshot = self.scene.cached_snapshots.get(&id).cloned();
+                // The arriving document owns its demand, independent of the departed tab.
+                self.scene.display_demand = self.scene.snapshot.as_ref().map(|s| s.demand);
             }
             let current = self
                 .session
@@ -2070,6 +2109,16 @@ impl ProjectController {
             if reusable {
                 self.scene.refresh_requested = false;
                 self.scene.error = None;
+                if self.scene.load_plan.is_none()
+                    && self.scene.pending.is_none_or(|pending| pending.scene != id)
+                {
+                    self.scene.load_plan = self
+                        .scene
+                        .cached_load_plans
+                        .get(&id)
+                        .filter(|plan| !plan.is_complete())
+                        .cloned();
+                }
             } else {
                 if !changed_scene {
                     self.invalidate_scene_snapshot();
@@ -4844,6 +4893,92 @@ mod tests {
         assert_eq!(controller.active_scene_asset(), Some(second));
     }
 
+    #[test]
+    fn moving_loaded_entity_keeps_residency_and_presets_and_tabs_do_not_reload() {
+        use cell_3d::display::ResourceDemand;
+        let (_dir, mut controller, first, second) = scene_fixture("RetainedSceneResources");
+        open_scene_for_test(&mut controller, first);
+        let imported = controller.scene_import_glb(scene_test_glb(), "triangle.glb".into());
+        drain_scene_tasks(&mut controller, imported);
+        let placed = controller.scene_instantiate_selected_prefab();
+        drain_scene_tasks(&mut controller, placed);
+        let original = controller.scene.snapshot.clone().unwrap();
+        assert!(!original.blocks.is_empty());
+        let moved = controller.scene_set_translation([3., 4., 5.]);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        assert!(moved.error_code.is_none(), "{moved:?}");
+        while controller.has_pending_operation() || controller.scene.load_plan.is_some() {
+            if let Some(result) = controller.poll_async() {
+                assert!(result.error_code.is_none(), "{result:?}");
+                let snapshot = controller.scene_snapshot().unwrap();
+                assert_eq!(
+                    snapshot.ready_projection().draws.len(),
+                    original.ready_projection().draws.len()
+                );
+                for (id, bytes) in &original.blocks {
+                    assert!(Arc::ptr_eq(bytes, &snapshot.blocks[id]));
+                }
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert_eq!(
+            controller
+                .scene_snapshot()
+                .unwrap()
+                .stats
+                .resource_bytes_read,
+            0
+        );
+        assert_eq!(
+            controller
+                .scene_snapshot()
+                .unwrap()
+                .scene
+                .transform(controller.scene_selected_entity().unwrap())
+                .unwrap()
+                .translation,
+            [3., 4., 5.]
+        );
+        let baseline = controller.image_authority_for_test();
+        let generation = controller.scene.generation.load(Ordering::Acquire);
+        controller.set_scene_resource_demand(ResourceDemand::FULL);
+        drain_scene_tasks(&mut controller, ProjectControllerOutcome::default());
+        let loaded = controller.scene.snapshot.clone().unwrap();
+        for demand in [
+            ResourceDemand::FLAT,
+            ResourceDemand::UNLIT,
+            ResourceDemand::FULL,
+        ] {
+            controller.set_scene_resource_demand(demand);
+            assert!(!controller.has_pending_operation());
+            assert!(controller.scene.load_plan.is_none());
+            assert!(Arc::ptr_eq(
+                &loaded,
+                controller.scene.snapshot.as_ref().unwrap()
+            ));
+        }
+        assert_eq!(
+            controller.scene.generation.load(Ordering::Acquire),
+            generation
+        );
+        open_scene_for_test(&mut controller, second);
+        controller.set_scene_resource_demand(ResourceDemand::FLAT);
+        open_scene_for_test(&mut controller, first);
+        controller.set_scene_resource_demand(ResourceDemand::UNLIT);
+        // Exercise delayed background polling after activation, not just the immediate frame.
+        for _ in 0..120 {
+            controller.poll_async();
+            assert!(!controller.scene.refresh_requested);
+            assert!(controller.scene.load_plan.is_none());
+            assert!(Arc::ptr_eq(
+                &loaded,
+                controller.scene.snapshot.as_ref().unwrap()
+            ));
+        }
+        assert_eq!(controller.image_authority_for_test(), baseline);
+    }
+
     fn create_scene_entity_for_test(controller: &mut ProjectController) -> SceneEntityId {
         let initial = controller.scene_create_entity();
         let outcomes = drain_scene_tasks(controller, initial);
@@ -5163,7 +5298,7 @@ mod tests {
     }
 
     #[test]
-    fn scene_visual_demand_change_cancels_old_generation_without_author_edit() {
+    fn scene_visual_demand_extends_inflight_plan_without_restarting_author_read() {
         use cell_3d::display::ResourceDemand;
         let (_dir, mut controller, first, _) = scene_fixture("SceneDemandGeneration");
         open_scene_for_test(&mut controller, first);
@@ -5183,8 +5318,8 @@ mod tests {
             .token()
             .unwrap();
         assert!(controller.set_scene_resource_demand(ResourceDemand::FULL));
-        assert!(token.is_cancelled());
-        assert!(!controller.scene_request_is_current(old_key));
+        assert!(!token.is_cancelled());
+        assert!(controller.scene_request_is_current(old_key));
         assert!(!controller.set_scene_resource_demand(ResourceDemand::FULL));
         let results = drain_scene_tasks(&mut controller, started);
         assert!(
@@ -5435,6 +5570,8 @@ mod tests {
         drain_scene_tasks(&mut controller, place);
         assert!(!controller.scene_snapshot().unwrap().blocks.is_empty());
         let authority = controller.image_authority_for_test();
+        // This test exercises a cold load; retained plans are covered separately.
+        controller.scene.cached_load_plans.clear();
         controller.invalidate_scene_snapshot();
         controller.start_scene_refresh().unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -5488,6 +5625,7 @@ mod tests {
         drain_scene_tasks(&mut controller, import);
         let place = controller.scene_instantiate_selected_prefab();
         drain_scene_tasks(&mut controller, place);
+        controller.scene.cached_load_plans.clear();
         controller.invalidate_scene_snapshot();
         controller.start_scene_refresh().unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);

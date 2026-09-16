@@ -90,10 +90,30 @@ fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutcome>) {
         assert!(outcome.error_code.is_none(), "{outcome:?}");
         app.apply_project_outcome(outcome);
     }
-    // A Scene edit is followed by a separate snapshot request on the same task host.
-    for _ in 0..8 {
-        if !app.project_controller.has_pending_operation() {
+    // Descriptor publication is not completion of a first load. Drain its payload
+    // queue too, so the next explicit UI gesture does not race the first read batch.
+    let pending = |app: &CellEditor| {
+        app.project_controller.has_pending_operation()
+            || app
+                .project_controller
+                .scene_snapshot()
+                .is_some_and(|snapshot| {
+                    snapshot
+                        .readiness
+                        .values()
+                        .any(|state| matches!(state, scene_editor::SceneResourceReadiness::Pending))
+                })
+    };
+    for _ in 0..32 {
+        if !pending(app) {
             return;
+        }
+        if !app.project_controller.has_pending_operation() {
+            if let Some(outcome) = app.project_controller.poll_async() {
+                assert!(outcome.error_code.is_none(), "{outcome:?}");
+                app.apply_project_outcome(outcome);
+            }
+            continue;
         }
         let outcome = app
             .project_controller
@@ -101,10 +121,7 @@ fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutcome>) {
         assert!(outcome.error_code.is_none(), "{outcome:?}");
         app.apply_project_outcome(outcome);
     }
-    assert!(
-        !app.project_controller.has_pending_operation(),
-        "Scene edit and snapshot did not settle"
-    );
+    assert!(!pending(app), "Scene edit and snapshot did not settle");
 }
 
 fn queue_frame(app: &mut CellEditor, input: &eui::UiInputFrame, actions: Vec<UiAction>) {
@@ -1776,7 +1793,7 @@ fn visual_payload_revision_installs_through_both_scene_document_sync_paths() {
             .project_controller
             .set_scene_resource_demand(ResourceDemand::UNLIT)
     );
-    // Consume controller work without UI sync. Input validation must install the new visual base.
+    // Lower quality must retain the high-quality payloads and schedule no author reload.
     for _ in 0..8 {
         if !f.app.project_controller.has_pending_operation() {
             break;
@@ -1789,7 +1806,7 @@ fn visual_payload_revision_installs_through_both_scene_document_sync_paths() {
     }
     assert_eq!(
         f.app.project_controller.scene_snapshot().unwrap().demand,
-        ResourceDemand::UNLIT
+        ResourceDemand::FULL
     );
     assert_eq!(
         f.app.editor_documents.scene_demand_for_test(),
@@ -1802,7 +1819,7 @@ fn visual_payload_revision_installs_through_both_scene_document_sync_paths() {
     );
     assert_eq!(
         f.app.editor_documents.scene_demand_for_test(),
-        Some(ResourceDemand::UNLIT)
+        Some(ResourceDemand::FULL)
     );
     assert_eq!(revision(&f.app), before);
     assert_eq!(

@@ -15,6 +15,11 @@
 4. `snapshot.ready_projection()`：只保留模型和显示所需材质贴图都 Ready 的 draw；不会修改完整 projection
    或作者 Scene。`effect_resources_are_ready(version)` 供宿主单独延迟尚未就绪的 FX 实例绑定。
 5. `is_complete()` 包含局部 Failed 的终态；`into_complete_snapshot()` 是严格兼容出口，会拒绝任何 Failed。
+6. `request_demand` 在原 descriptor 图上追加此前未请求的贴图任务，先校验合并后的预算；已 Ready 的
+   模型和贴图保持原 Arc。需求只累加，降低显示质量不减少驻留资源。
+7. `reuse_residency` 将旧计划中版本和完整 descriptor 均相同的已验证数据转移到重新授权的新计划。
+   变换等作者修改仍读取新的作者输入，但首个发布快照就包含原来 Ready 的资源，无须重新分批加载。
+8. `resume` 给未关闭文档的计划安装新的读取 context；后续批次仍核对原作者/项目基线及资源身份。
 
 `SceneResourceReadiness` 包括 Pending、Ready、NotRequested 和携带原始错误的 Failed。
 Readiness 描述该资源自身 payload；`ready_projection` 和 FX helper 才执行相应显示依赖检查。
@@ -44,7 +49,8 @@ macrotask/帧让步。默认 `step` 的 ready future 不能被宣称为浏览器
 
 取消、权限、身份错配、作者/项目改变、Session/预算错误属于 fatal：计划中止且保留上一次已发布快照。
 只有 payload 的 NotFound、校验失败或规范 CPU 内容解码失败标记为该资源 Failed；独立资源继续加载。
-错误终态不自动重试。切项目、换作者、改变需求由宿主取消旧 context 并创建新计划；宿主还需核对自己的
+错误终态不自动重试。切项目、换作者由宿主取消旧 context 并创建新计划；显示需求扩展复用原计划，
+切换文档保留已完成或尚未完成的计划，返回时续载。宿主还需核对自己的
 request generation，不能把迟到结果安装到新视图。
 
 批次候选只复制 Arc 支持的 residency maps，不为每个 blob 复制整个作者文档和 projection。

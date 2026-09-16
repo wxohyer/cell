@@ -32,6 +32,28 @@ fn invalid(e: impl std::fmt::Display) -> ProjectSessionPortError {
     )
 }
 impl PreparedResources {
+    /// Only the loader calls this after comparing complete, newly authorized descriptors
+    /// with a retained plan. Cloning these sealed values does not decode or allocate payloads.
+    pub(crate) fn retain_versions(
+        &self,
+        versions: &std::collections::BTreeSet<ResourceVersion>,
+    ) -> Self {
+        Self {
+            cache: self.cache.clone(),
+            primitives: self
+                .primitives
+                .iter()
+                .filter(|(k, _)| versions.contains(&k.model))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
+            mips: self
+                .mips
+                .iter()
+                .filter(|(k, _)| versions.contains(k))
+                .map(|(k, v)| (*k, v.clone()))
+                .collect(),
+        }
+    }
     /// Assemble values already sealed by the canonical decoder, for offline/procedural sources.
     /// This performs no IO, decoding or authorization. The host owns source authorization and
     /// budgets; lookups still compare each sealed fingerprint with the requested descriptor.

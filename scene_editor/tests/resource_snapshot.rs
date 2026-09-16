@@ -814,6 +814,130 @@ fn pixel_texture(bytes: &[u8]) -> AssetDocument {
 }
 
 #[test]
+fn display_demand_adds_only_missing_texture_and_keeps_verified_geometry() {
+    use cell_3d::{display::ResourceDemand, projection::ResourceVersion};
+    pollster::block_on(async {
+        let f = Fixture::new().await;
+        let imported = f.load(None).await;
+        let mut ids = SequenceIdGenerator::new(32_000_000);
+        let texture: AssetId = ids.generate();
+        let revision = ids.generate();
+        let material_revision = ids.generate();
+        let mut port = VersionHistory {
+            session: &f.session,
+            catalog: f.session.current_catalog(),
+            bytes: Default::default(),
+        };
+        let mut record = port.catalog.assets[&f.material].clone();
+        record.id = texture;
+        record.kind = AssetKind::Texture;
+        record.path = AssetPath::new("Demand.celltexture").unwrap();
+        record.current_revision = Some(revision);
+        port.catalog.assets.insert(texture, record);
+        port.catalog
+            .assets
+            .get_mut(&f.material)
+            .unwrap()
+            .current_revision = Some(material_revision);
+        let pixels = vec![255, 0, 0, 255];
+        port.insert(
+            texture,
+            revision,
+            pixel_texture(&pixels),
+            vec![("pixels/0", pixels)],
+        );
+        let mut material = imported.materials.values().next().unwrap().as_ref().clone();
+        material.textures = vec![texture_binding(AssetRef {
+            asset: texture,
+            revision: None,
+        })];
+        port.insert(
+            f.material,
+            material_revision,
+            AssetDocument::new(AssetData::Material(material)),
+            vec![],
+        );
+        let mut plan = scene_editor::SceneLoadPlan::describe(
+            &port,
+            f.session.manifest().project_id,
+            f.scene,
+            f.session.revision(),
+            Default::default(),
+            OperationContext::default(),
+            ResourceDemand::FLAT,
+            Some(Arc::new(
+                scene_editor::resource_cache::ResourceCache::default(),
+            )),
+        )
+        .await
+        .unwrap();
+        while !plan.is_complete() {
+            plan.step(&port, one_job(), None).await.unwrap();
+        }
+        let before = plan.snapshot().clone();
+        let version = ResourceVersion {
+            asset: texture,
+            revision,
+        };
+        assert_eq!(
+            before.readiness[&version],
+            scene_editor::SceneResourceReadiness::NotRequested
+        );
+        let primitive = before.projection.draws[0].geometry.clone();
+        let model = &before.resources.models[&f.model].document;
+        let geometry = before.prepared.primitive(&primitive, model).unwrap();
+        assert!(plan.request_demand(ResourceDemand::FULL).unwrap());
+        assert!(Arc::ptr_eq(
+            &geometry,
+            &plan
+                .snapshot()
+                .prepared
+                .primitive(&primitive, model)
+                .unwrap()
+        ));
+        let mut objects = 0;
+        while !plan.is_complete() {
+            let progress = plan.step(&port, one_job(), None).await.unwrap();
+            objects += progress.processed_objects;
+        }
+        assert_eq!(
+            objects, 2,
+            "only the texture blob and mip preparation may run"
+        );
+        assert_eq!(
+            plan.snapshot().stats.resource_bytes_read - before.stats.resource_bytes_read,
+            4
+        );
+        let loaded = plan.snapshot().clone();
+        assert!(!plan.request_demand(ResourceDemand::FLAT).unwrap());
+        assert!(!plan.request_demand(ResourceDemand::FULL).unwrap());
+        assert_eq!(
+            loaded.residency_generation,
+            plan.snapshot().residency_generation
+        );
+        assert!(Arc::ptr_eq(
+            &geometry,
+            &plan
+                .snapshot()
+                .prepared
+                .primitive(&primitive, model)
+                .unwrap()
+        ));
+        assert!(Arc::ptr_eq(
+            &loaded
+                .prepared
+                .mips(version, &loaded.textures[&version])
+                .unwrap(),
+            &plan
+                .snapshot()
+                .prepared
+                .mips(version, &loaded.textures[&version])
+                .unwrap()
+        ));
+    });
+}
+
+#[test]
 fn floating_material_and_texture_resolve_current_when_older_pins_coexist() {
     use cell_3d::projection::ResourceVersion;
     pollster::block_on(async {

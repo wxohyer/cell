@@ -31,15 +31,14 @@ impl ProjectController {
         let plan = self.scene.load_plan.take();
         self.scene.pending_payload = plan.is_some();
         let previous = self.scene.snapshot.clone();
+        let retained = plan
+            .is_none()
+            .then(|| self.scene.cached_load_plans.get(&key.scene).cloned())
+            .flatten();
         let cache = self.resource_cache.clone();
         let mut read = ReadTaskControl::default();
-        let context = if plan.is_some() {
-            read.attach(
-                self.scene
-                    .load_context
-                    .clone()
-                    .expect("progressive plan has generation context"),
-            )
+        let context = if plan.is_some() && self.scene.load_context.is_some() {
+            read.attach(self.scene.load_context.clone().unwrap())
         } else {
             let context = read.begin(cell_storage::OperationPriority::High);
             self.scene.load_context = Some(context.clone());
@@ -60,15 +59,22 @@ impl ProjectController {
         let result = self.dispatch_task(
             move || async move {
                 let result = match plan {
-                    Some(mut plan) => plan
-                        .step_with_yield(
-                            session.as_ref(),
-                            budget,
-                            previous.as_deref(),
-                            yield_scene_batch,
-                        )
+                    Some(mut plan) => {
+                        async {
+                            plan.resume(context)?;
+                            plan.request_demand(demand)?;
+                            let progress = plan
+                                .step_with_yield(
+                                    session.as_ref(),
+                                    budget,
+                                    previous.as_deref(),
+                                    yield_scene_batch,
+                                )
+                                .await?;
+                            Ok((plan, progress))
+                        }
                         .await
-                        .map(|progress| (plan, progress)),
+                    }
                     None => SceneLoadPlan::describe(
                         session.as_ref(),
                         key.project,
@@ -83,7 +89,11 @@ impl ProjectController {
                         Some(cache),
                     )
                     .await
-                    .map(|plan| {
+                    .and_then(|mut plan| {
+                        if let Some(previous) = &retained {
+                            plan.request_demand(previous.snapshot().demand)?;
+                            plan.reuse_residency(previous);
+                        }
                         let pending = plan
                             .snapshot()
                             .readiness
@@ -95,7 +105,7 @@ impl ProjectController {
                             complete: plan.is_complete(),
                             ..Default::default()
                         };
-                        (plan, progress)
+                        Ok((plan, progress))
                     }),
                 };
                 ProjectTaskEvent::SceneLoadAdvanced { key, result }
@@ -130,7 +140,23 @@ impl ProjectController {
                 }
                 result
             }
-            Ok((plan, progress)) => {
+            Ok((mut plan, mut progress)) => {
+                let mut demand_error = None;
+                if self.scene_request_is_current(key) {
+                    // A preset may change while a read is in flight. Retain its result and
+                    // append missing payloads instead of cancel/re-describe/re-upload.
+                    let demand = self.scene.display_demand.unwrap_or(plan.snapshot().demand);
+                    if let Err(error) = plan.request_demand(demand) {
+                        demand_error = Some(error.to_string());
+                    }
+                    progress.complete = plan.is_complete();
+                    progress.pending_resources = plan
+                        .snapshot()
+                        .readiness
+                        .values()
+                        .filter(|s| matches!(s, SceneResourceReadiness::Pending))
+                        .count();
+                }
                 // Reuse the existing receipt drain and authority/identity installation checks.
                 let mut result = self.apply_task_event(ProjectTaskEvent::SceneSnapshotLoaded {
                     key,
@@ -147,13 +173,16 @@ impl ProjectController {
                 }) {
                     return result;
                 }
-                self.scene.loading_notice = if progress.failed_resources > 0 {
+                self.scene.loading_notice = if demand_error.is_some() {
+                    demand_error
+                } else if progress.failed_resources > 0 {
                     Some(format!("{} 项资源未能加载", progress.failed_resources))
                 } else if !progress.complete {
                     Some(format!("正在加载 {} 项资源", progress.pending_resources))
                 } else {
                     None
                 };
+                self.scene.cached_load_plans.insert(key.scene, plan.clone());
                 if !progress.complete {
                     // No implicit oversize-first-task exception: the worker reported no progress.
                     // Explicitly admit the required whole-blob background IO batch within Scene cap.

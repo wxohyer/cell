@@ -671,7 +671,22 @@ impl ScenePreview {
             residency: snapshot.map(|s| s.residency_generation),
             demand: snapshot.map(|s| s.demand),
         };
-        if gpu.requested_gpu_key != Some(key) {
+        // A quality upgrade must not first replace an accepted model with a partial
+        // projection just because its additional maps are still arriving. Keep rendering
+        // the previous complete resource set until the added demand is ready.
+        let waiting_for_maps = snapshot.is_some_and(|snapshot| {
+            gpu.accepted_source.as_ref().is_some_and(|old| {
+                old.project == snapshot.project
+                    && old.scene_asset == snapshot.scene_asset
+                    && old.project_revision == snapshot.project_revision
+                    && old.author_revision == snapshot.author_revision
+                    && !old.demand.covers(snapshot.demand)
+            }) && snapshot
+                .readiness
+                .values()
+                .any(|state| matches!(state, scene_editor::SceneResourceReadiness::Pending))
+        });
+        if gpu.requested_gpu_key != Some(key) && !waiting_for_maps {
             let mut ready_projection = gpu.projection.clone();
             if let Some(snapshot) = snapshot {
                 snapshot.retain_ready_draws(&mut ready_projection);

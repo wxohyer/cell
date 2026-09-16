@@ -62,8 +62,10 @@ struct PayloadTask {
 }
 /// An owned plan returned only after the entire descriptor/reference graph is authorized and
 /// validated. Public snapshots are immutable borrows; callers cannot mutate the internal proof.
+#[derive(Clone)]
 pub struct SceneLoadPlan {
     snapshot: SceneResourceSnapshot,
+    documents: BTreeMap<ResourceVersion, Arc<AssetDocument>>,
     tasks: VecDeque<PayloadTask>,
     requested_textures: BTreeSet<ResourceVersion>,
     catalog: ResourceCatalog,
@@ -121,8 +123,11 @@ impl SceneLoadPlan {
         let mut tasks = VecDeque::new();
         let mut unique = BTreeMap::new();
         let mut unique_bytes = 0;
+        let mut retained_documents = BTreeMap::new();
 
         for (version, document) in documents {
+            let document = Arc::new(document);
+            retained_documents.insert(version, document.clone());
             let requested = !matches!(document.data, AssetData::Texture(_))
                 || requested_textures.contains(&version);
             if requested {
@@ -147,7 +152,7 @@ impl SceneLoadPlan {
             } else if needs_work {
                 tasks.push_back(PayloadTask {
                     version,
-                    document: Arc::new(document),
+                    document,
                     next_block: 0,
                 });
                 SceneResourceReadiness::Pending
@@ -158,6 +163,7 @@ impl SceneLoadPlan {
         }
         Ok(Self {
             snapshot,
+            documents: retained_documents,
             tasks,
             requested_textures,
             catalog,
@@ -167,6 +173,103 @@ impl SceneLoadPlan {
             cache,
             fatal: None,
         })
+    }
+    /// Resume an open document's immutable plan under a new read lifetime. Each subsequent
+    /// step still reauthorizes the frozen project, author document and resource identities.
+    pub fn resume(&mut self, context: OperationContext) -> Result<(), Error> {
+        if let Some(error) = &self.fatal {
+            return Err(error.clone());
+        }
+        self.context = context;
+        Ok(())
+    }
+
+    /// Expand visual residency without rereading descriptors or dropping already ready data.
+    /// Lower quality is a render preference: resources remain retained until document close.
+    pub fn request_demand(
+        &mut self,
+        requested: cell_3d::display::ResourceDemand,
+    ) -> Result<bool, Error> {
+        use cell_3d::display::ResourceDemand;
+        if let Some(error) = &self.fatal {
+            return Err(error.clone());
+        }
+        let old = self.snapshot.demand;
+        let demand = ResourceDemand {
+            alpha_coverage: old.alpha_coverage || requested.alpha_coverage,
+            base_color: old.base_color || requested.base_color,
+            pbr_maps: old.pbr_maps || requested.pbr_maps,
+            matcap: old.matcap || requested.matcap,
+            studio_ibl: old.studio_ibl || requested.studio_ibl,
+        };
+        if demand == old {
+            return Ok(false);
+        }
+        let active: BTreeSet<_> = self
+            .snapshot
+            .projection
+            .draws
+            .iter()
+            .filter_map(|draw| {
+                draw.material
+                    .and_then(|r| self.snapshot.material_version(r))
+            })
+            .collect();
+        let mut textures = demanded_textures(
+            demand,
+            self.snapshot
+                .materials
+                .iter()
+                .filter(|(v, _)| active.contains(v))
+                .map(|(_, m)| m.as_ref()),
+            self.snapshot.effects.values().map(AsRef::as_ref),
+            |r| self.snapshot.resolve_version(r),
+        );
+        if demand == ResourceDemand::FULL {
+            textures.extend(self.snapshot.textures.keys().copied());
+        }
+        textures.extend(self.requested_textures.iter().copied());
+        // Admit the union before changing any readiness, task or demand state.
+        let mut unique = BTreeMap::new();
+        let mut bytes = 0;
+        for (version, document) in &self.documents {
+            if matches!(document.data, AssetData::Texture(_)) && !textures.contains(version) {
+                continue;
+            }
+            for block in document.blobs() {
+                if let Some(len) = unique.insert(block.blob, block.len) {
+                    if len != block.len {
+                        return Err(invalid("same blob has inconsistent descriptor lengths"));
+                    }
+                } else {
+                    bytes = checked_bytes(bytes, block.len, self.limits.max_resource_bytes)?;
+                    if unique.len() > self.limits.max_blocks {
+                        return Err(error(Code::BudgetExceeded, "resource blocks"));
+                    }
+                }
+            }
+        }
+        for version in &textures {
+            if self.snapshot.readiness.get(version) == Some(&SceneResourceReadiness::NotRequested) {
+                let document = self
+                    .documents
+                    .get(version)
+                    .ok_or_else(|| invalid("missing texture descriptor"))?
+                    .clone();
+                self.tasks.push_back(PayloadTask {
+                    version: *version,
+                    document,
+                    next_block: 0,
+                });
+                self.snapshot
+                    .readiness
+                    .insert(*version, SceneResourceReadiness::Pending);
+            }
+        }
+        self.requested_textures = textures;
+        self.snapshot.demand = demand;
+        self.snapshot.residency_generation += 1;
+        Ok(true)
     }
     /// View priority only, not an author edit. Ready/unknown versions are ignored.
     pub fn prioritize_resources(&mut self, versions: &[ResourceVersion]) -> Result<(), Error> {
@@ -185,6 +288,54 @@ impl SceneLoadPlan {
     }
     pub fn snapshot(&self) -> &SceneResourceSnapshot {
         &self.snapshot
+    }
+    /// Transfer verified residency after a fresh descriptor/author authorization. Transform
+    /// edits keep exact versions and descriptors, so they publish a complete picture immediately.
+    pub fn reuse_residency(&mut self, previous: &Self) {
+        if self.snapshot.project != previous.snapshot.project {
+            return;
+        }
+        if !match (&self.cache, &previous.cache) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        } {
+            return;
+        }
+        let versions: BTreeSet<_> = self
+            .documents
+            .iter()
+            .filter(|(v, d)| {
+                previous.documents.get(v) == Some(d)
+                    && self.snapshot.readiness.get(v) != Some(&SceneResourceReadiness::NotRequested)
+            })
+            .map(|(v, _)| *v)
+            .collect();
+        for version in &versions {
+            let document = &self.documents[version];
+            for block in document.blobs() {
+                if let Some(bytes) = previous.snapshot.blocks.get(&block.blob)
+                    && !self.snapshot.blocks.contains_key(&block.blob)
+                {
+                    self.snapshot.blocks.insert(block.blob, bytes.clone());
+                    self.snapshot.stats.unique_resource_bytes += block.len;
+                    self.snapshot.stats.reused_resource_bytes += block.len;
+                }
+            }
+            if previous.snapshot.readiness.get(version) == Some(&SceneResourceReadiness::Ready) {
+                self.snapshot
+                    .readiness
+                    .insert(*version, SceneResourceReadiness::Ready);
+            }
+        }
+        self.snapshot
+            .prepared
+            .extend(previous.snapshot.prepared.retain_versions(&versions));
+        self.tasks.retain(|task| {
+            self.snapshot.readiness.get(&task.version) != Some(&SceneResourceReadiness::Ready)
+        });
+        // Avoid a generation regression when a newly authorized author frame reuses its payloads.
+        self.snapshot.residency_generation = previous.snapshot.residency_generation + 1;
     }
     pub fn is_complete(&self) -> bool {
         self.tasks.is_empty() && self.fatal.is_none()

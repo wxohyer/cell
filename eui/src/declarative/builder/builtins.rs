@@ -845,11 +845,15 @@ impl Builder<'_> {
         );
         let mut target = LabelStyle::default();
         styles::apply_label_style(element, style, &mut target)?;
-        Ok(if visual_override {
+        let mut label = if visual_override {
             Label::with_style(element_text(element), target)
         } else {
             Label::new(element_text(element))
-        })
+        };
+        if let Some(format) = element.attribute("format") {
+            label.set_format(format);
+        }
+        Ok(label)
     }
 
     pub(super) fn build_text(
@@ -1472,6 +1476,9 @@ impl Builder<'_> {
         }
         if let Some(value) = number(element, style, "step")? {
             input.set_step(f64::from(value));
+        }
+        if let Some(format) = element.attribute("format") {
+            input.set_format(format);
         }
         if let Some(value) = number(element, style, "value")? {
             input.set_value(f64::from(value));

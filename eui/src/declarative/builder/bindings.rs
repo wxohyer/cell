@@ -97,6 +97,11 @@ pub(super) fn apply_label_binding(
     let Some(widget) = widget.as_any_mut().downcast_mut::<Label>() else {
         return false;
     };
+    if let UiValue::Number(number) = value {
+        let before = widget.text().to_owned();
+        widget.set_numeric_value(*number);
+        return widget.text() != before;
+    }
     let value = value.display_text();
     if widget.text() == value {
         return false;

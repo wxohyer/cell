@@ -259,6 +259,19 @@ impl Breadcrumb {
         !self.declarative_managed
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_labels_are_ellipsized_without_wrapping() {
+        let text = ellipsize("这是一个非常长的层级名称", 55.0, 10.5);
+        assert!(text.ends_with("..."));
+        assert!(estimate_text_size(&text, 10.5).x <= 55.0);
+        assert_eq!(ellipsize("短", 55.0, 10.5), "短");
+    }
+}
 impl Default for Breadcrumb {
     fn default() -> Self {
         Self::new(Vec::new())
@@ -270,6 +283,26 @@ fn finite(value: f32) -> f32 {
     } else {
         0.0
     }
+}
+
+fn ellipsize(text: &str, max_width: f32, font_size: f32) -> String {
+    if estimate_text_size(text, font_size).x <= max_width {
+        return text.to_owned();
+    }
+    let suffix = "...";
+    let suffix_width = estimate_text_size(suffix, font_size).x;
+    if max_width <= suffix_width {
+        return suffix.to_owned();
+    }
+    let mut result = String::new();
+    for ch in text.chars() {
+        let candidate = format!("{result}{ch}{suffix}");
+        if estimate_text_size(&candidate, font_size).x > max_width {
+            break;
+        }
+        result.push(ch);
+    }
+    format!("{result}{suffix}")
 }
 
 impl Widget for Breadcrumb {
@@ -368,19 +401,21 @@ impl Widget for Breadcrumb {
                 fill,
                 stroke,
             );
+            let text_width = (rect.width() - finite(self.style.padding) * 2.0).max(0.0);
+            let display_label = ellipsize(&item.label, text_width, finite(self.style.font_size));
             renderer.draw_text(
                 Vec2::new(
                     rect.min.x + finite(self.style.padding),
                     rect.min.y + (rect.height() - finite(self.style.font_size)) * 0.5,
                 ),
-                &item.label,
+                &display_label,
                 if enabled {
                     self.style.text
                 } else {
                     self.style.muted
                 },
                 finite(self.style.font_size),
-                Some((rect.width() - finite(self.style.padding) * 2.0).max(0.0)),
+                Some(text_width),
             );
         }
         renderer.pop_clip();

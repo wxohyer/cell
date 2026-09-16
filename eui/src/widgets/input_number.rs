@@ -47,6 +47,7 @@ pub struct InputNumber {
     min: Option<f64>,
     max: Option<f64>,
     step: f64,
+    format: Option<String>,
     hovered: Option<InputRegion>,
     active: Option<InputRegion>,
     dragging: bool,
@@ -97,6 +98,7 @@ impl InputNumber {
             min: None,
             max: None,
             step: 1.0,
+            format: None,
             hovered: None,
             active: None,
             dragging: false,
@@ -158,6 +160,23 @@ impl InputNumber {
                 self.dirty = true;
             }
         }
+    }
+
+    /// Sets the display format. Supported formats are decimal patterns such as
+    /// `0.00`, `#.##`, `%.2f` and `{:.2}`. An absent format shows integers
+    /// without a fractional part and other values with one decimal place.
+    pub fn set_format(&mut self, format: impl Into<String>) {
+        let format = format.into();
+        let format = format.trim();
+        let next = (!format.is_empty()).then(|| format.to_owned());
+        if self.format != next {
+            self.format = next;
+            self.sync_buffer_with_value();
+        }
+    }
+
+    pub fn format(&self) -> Option<&str> {
+        self.format.as_deref()
     }
 
     pub fn is_enabled(&self) -> bool {
@@ -285,11 +304,22 @@ impl InputNumber {
     }
 
     fn format_value(&self) -> String {
-        if (self.value.fract()).abs() < f64::EPSILON {
-            format!("{:.0}", self.value)
-        } else {
-            format!("{}", self.value)
-        }
+        let decimals = self
+            .format
+            .as_deref()
+            .and_then(decimal_places)
+            .unwrap_or_else(|| {
+                if self.value.fract().abs() < f64::EPSILON {
+                    0
+                } else {
+                    1
+                }
+            });
+        format!(
+            "{value:.decimals$}",
+            value = self.value,
+            decimals = decimals
+        )
     }
 
     fn format_delta(&self, value: f64) -> String {
@@ -616,6 +646,26 @@ impl InputNumber {
 
         result
     }
+}
+
+fn decimal_places(format: &str) -> Option<usize> {
+    if let Some(percent) = format.rfind('%')
+        && let Some(dot) = format[percent..].find('.')
+    {
+        let digits = format[percent + dot + 1..]
+            .chars()
+            .take_while(|ch| ch.is_ascii_digit())
+            .collect::<String>();
+        if !digits.is_empty() {
+            return digits.parse().ok();
+        }
+    }
+    let dot = format.rfind('.')?;
+    let digits = format[dot + 1..]
+        .chars()
+        .take_while(|ch| *ch == '0' || *ch == '#')
+        .count();
+    (digits > 0).then_some(digits)
 }
 
 impl Widget for InputNumber {
@@ -1382,6 +1432,21 @@ mod tests {
         input.set_enabled(false);
         assert!(!input.is_focusable());
         assert_eq!(input.invalidation(), WidgetInvalidation::Paint);
+    }
+
+    #[test]
+    fn default_and_explicit_number_formats_are_stable() {
+        let mut input = InputNumber::new();
+        input.set_value(12.345);
+        assert_eq!(input.edit_buffer, "12.3");
+        input.set_format("0.00");
+        assert_eq!(input.format(), Some("0.00"));
+        assert_eq!(input.edit_buffer, "12.35");
+        input.set_format("%.0f");
+        assert_eq!(input.edit_buffer, "12");
+        input.set_format("");
+        assert_eq!(input.format(), None);
+        assert_eq!(input.edit_buffer, "12.3");
     }
 
     #[test]

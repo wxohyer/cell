@@ -17,6 +17,7 @@ use crate::{
 pub struct Label {
     id: WidgetId,
     text: String,
+    format: Option<String>,
     style: LabelStyle,
     bounds: Rect,
     text_origin: Vec2,
@@ -37,6 +38,7 @@ impl Label {
         let mut label = Self {
             id: Uuid::new_v4(),
             text: text.into(),
+            format: None,
             style,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             text_origin: Vec2::ZERO,
@@ -45,6 +47,7 @@ impl Label {
             theme_managed: false,
             declarative_managed: false,
         };
+        label.text = label.format_text(label.text.clone());
         label.update_text_origin();
         label
     }
@@ -54,13 +57,56 @@ impl Label {
     }
 
     pub fn set_text(&mut self, text: impl Into<String>) {
-        let new_text = text.into();
+        let new_text = self.format_text(text.into());
         if self.text != new_text {
             self.text = new_text;
             self.update_text_origin();
             self.dirty = true;
             self.layout_dirty = true;
         }
+    }
+
+    /// Sets the numeric display format. Decimal patterns (`0.00`, `#.##`,
+    /// `%.2f`, `{:.2}`) are supported. Non-numeric label text is unchanged.
+    pub fn set_format(&mut self, format: impl Into<String>) {
+        let format = format.into();
+        let format = format.trim();
+        self.format = (!format.is_empty()).then(|| format.to_owned());
+        let current = std::mem::take(&mut self.text);
+        self.text = self.format_text(current);
+        self.update_text_origin();
+        self.dirty = true;
+        self.layout_dirty = true;
+    }
+
+    pub fn format(&self) -> Option<&str> {
+        self.format.as_deref()
+    }
+
+    pub fn set_numeric_value(&mut self, value: f64) {
+        self.set_text(self.format_number(value));
+    }
+
+    fn format_text(&self, text: String) -> String {
+        text.parse::<f64>()
+            .ok()
+            .map(|value| self.format_number(value))
+            .unwrap_or(text)
+    }
+
+    fn format_number(&self, value: f64) -> String {
+        let decimals = self
+            .format
+            .as_deref()
+            .and_then(decimal_places)
+            .unwrap_or_else(|| {
+                if value.fract().abs() < f64::EPSILON {
+                    0
+                } else {
+                    1
+                }
+            });
+        format!("{value:.decimals$}")
     }
 
     pub fn style(&self) -> &LabelStyle {
@@ -93,6 +139,26 @@ impl Label {
         }
         self.update_text_origin();
     }
+}
+
+fn decimal_places(format: &str) -> Option<usize> {
+    if let Some(percent) = format.rfind('%')
+        && let Some(dot) = format[percent..].find('.')
+    {
+        let digits: String = format[percent + dot + 1..]
+            .chars()
+            .take_while(|ch| ch.is_ascii_digit())
+            .collect();
+        if !digits.is_empty() {
+            return digits.parse().ok();
+        }
+    }
+    let dot = format.rfind('.')?;
+    let digits = format[dot + 1..]
+        .chars()
+        .take_while(|ch| *ch == '0' || *ch == '#')
+        .count();
+    (digits > 0).then_some(digits)
 }
 
 impl Widget for Label {
@@ -301,6 +367,18 @@ impl Label {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numeric_labels_default_to_one_fractional_digit_and_support_format() {
+        let mut label = Label::new("12.345");
+        label.set_text("12.345");
+        assert_eq!(label.text(), "12.3");
+        label.set_format("0.00");
+        label.set_text("12.345");
+        assert_eq!(label.text(), "12.35");
+        label.set_text("rpm");
+        assert_eq!(label.text(), "rpm");
+    }
 
     #[test]
     fn slot_label_keeps_padding_and_honors_external_size_without_changing_legacy_layout() {

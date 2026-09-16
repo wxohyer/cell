@@ -16,6 +16,7 @@ pub(super) struct StaticAuxiliary {
     pub samplers: SharedGpuPool<StaticSampler>,
     pub studio: SharedGpuPool<super::studio_environment::StudioTextures>,
     pub outline: SharedGpuPool<super::outline::OutlineRenderer>,
+    pub shadow: SharedGpuPool<super::shadow::ShadowShared>,
 }
 impl StaticAuxiliary {
     pub fn new(budget: DeviceBudget) -> Self {
@@ -25,7 +26,8 @@ impl StaticAuxiliary {
             pipelines: SharedGpuPool::new(budget.clone()),
             samplers: SharedGpuPool::new(budget.clone()),
             studio: SharedGpuPool::new(budget.clone()),
-            outline: SharedGpuPool::new(budget),
+            outline: SharedGpuPool::new(budget.clone()),
+            shadow: SharedGpuPool::new(budget),
         }
     }
 }
@@ -36,7 +38,7 @@ pub(super) fn key(family: u8, variant: u64) -> PhysicalKey {
     digest[0] = family;
     digest[1..9].copy_from_slice(&variant.to_le_bytes());
     let mut representation = [0; 32];
-    let tag = b"cell.static.aux.abi.v1";
+    let tag = b"cell.static.aux.abi.v2";
     representation[..tag.len()].copy_from_slice(tag);
     PhysicalKey {
         digest,
@@ -48,6 +50,37 @@ pub(super) fn info(bytes: u64) -> ResourceInfo {
         class: ResourceClass::PipelineAuxiliary,
         bytes,
     }
+}
+
+pub(super) fn initialization_fits(
+    budget: Option<&crate::core::frame_resources::FrameResourceBudget>,
+    required: u64,
+) -> Result<bool, StaticRenderError> {
+    let Some(budget) = budget else {
+        return Ok(true);
+    };
+    if budget.stats().upload_pump_calls != 0 {
+        return Err(crate::core::frame_resources::FrameResourceError::AlreadyPumped.into());
+    }
+    if required > budget.limits().upload_bytes {
+        return Err(StaticRenderError::InitializationBudgetExceeded {
+            required,
+            limit: budget.limits().upload_bytes,
+        });
+    }
+    Ok(required <= budget.upload_remaining())
+}
+pub(super) fn reserve_initialization(
+    budget: Option<&mut crate::core::frame_resources::FrameResourceBudget>,
+    required: u64,
+) -> Result<bool, StaticRenderError> {
+    if !initialization_fits(budget.as_deref(), required)? {
+        return Ok(false);
+    }
+    if let Some(budget) = budget {
+        budget.reserve_dynamic_upload(required)?;
+    }
+    Ok(true)
 }
 
 /// Device pool statistics. Driver pipeline/sampler/layout byte sizes are not reported by wgpu.
@@ -67,15 +100,33 @@ impl StaticSceneRenderer {
                 + 2 * self.auxiliary.outline.stats().allocations,
             sampler_creations: self.auxiliary.samplers.stats().allocations
                 + self.auxiliary.builtins.stats().allocations
-                + self.auxiliary.studio.stats().allocations,
+                + self.auxiliary.studio.stats().allocations
+                + self.auxiliary.shadow.stats().allocations,
             studio_uploads: self.auxiliary.studio.stats().allocations,
             builtin_uploads: self.auxiliary.builtins.stats().allocations,
             layout_objects: self.auxiliary.layouts.stats().allocations * 5
                 + self.auxiliary.pipelines.stats().allocations
-                + 2 * self.auxiliary.outline.stats().allocations,
+                + 2 * self.auxiliary.outline.stats().allocations
+                + self.auxiliary.shadow.stats().allocations,
             measurable_bytes: self.auxiliary.builtins.stats().bytes
                 + self.auxiliary.studio.stats().bytes,
         }
+    }
+    pub(super) fn shadow_shared(
+        &self,
+    ) -> Result<Arc<SharedGpuResource<super::shadow::ShadowShared>>, StaticRenderError> {
+        let _transaction = self.resources.allocation_transaction();
+        let acquire =
+            self.auxiliary
+                .shadow
+                .acquire(self.consumer(), key(11, 0), info(0), || {
+                    Ok::<_, StaticRenderError>(super::shadow::ShadowShared::new(&self.device))
+                })?;
+        self.auxiliary_leases
+            .lock()
+            .unwrap()
+            .insert(acquire.lease.key(), acquire.lease);
+        Ok(acquire.resource)
     }
     pub(super) fn auxiliary_pipeline(
         &self,
@@ -89,6 +140,9 @@ impl StaticSceneRenderer {
         } else {
             variant
         };
+        let shadow = (family == 2 && variant & 8 != 0)
+            .then(|| self.shadow_shared())
+            .transpose()?;
         let _transaction = self.resources.allocation_transaction();
         let acquire = self.auxiliary.pipelines.acquire(
             self.consumer(),
@@ -96,7 +150,7 @@ impl StaticSceneRenderer {
             info(0),
             || {
                 let pipeline = match family {
-                    2..=4 => super::view::pipeline_for(
+                    2..=4 | 12 => super::view::pipeline_for(
                         &self.device,
                         &self.view_layout,
                         &self.material_layout,
@@ -107,6 +161,8 @@ impl StaticSceneRenderer {
                             _ => None,
                         },
                         variant,
+                        shadow.as_ref().map(|s| &s.layout),
+                        family == 12,
                     ),
                     5 => super::view::tonemap_pipeline(
                         &self.device,
@@ -152,11 +208,38 @@ impl StaticSceneRenderer {
     }
     pub(super) fn studio_textures(
         &self,
-    ) -> Result<Arc<SharedGpuResource<super::studio_environment::StudioTextures>>, StaticRenderError>
-    {
-        super::studio_environment::prepare_images();
+        budget: Option<&mut crate::core::frame_resources::FrameResourceBudget>,
+    ) -> Result<
+        Option<Arc<SharedGpuResource<super::studio_environment::StudioTextures>>>,
+        StaticRenderError,
+    > {
+        // Preflight before CPU convolution, but keep expensive CPU work outside the device gate.
+        let needs_images = {
+            let _transaction = self.resources.allocation_transaction();
+            let needs_images = self.auxiliary.studio.peek(key(10, 0)).is_none();
+            let bytes = if needs_images {
+                super::studio_environment::IMAGE_BYTES
+            } else {
+                0
+            };
+            if !initialization_fits(budget.as_deref(), bytes)? {
+                return Ok(None);
+            }
+            needs_images
+        };
+        if needs_images {
+            super::studio_environment::prepare_images();
+        }
         let transaction = self.resources.allocation_transaction();
         let cached = self.auxiliary.studio.peek(key(10, 0));
+        let required = if cached.is_none() {
+            super::studio_environment::IMAGE_BYTES
+        } else {
+            0
+        };
+        if !reserve_initialization(budget, required)? {
+            return Ok(None);
+        }
         let mut pins = if cached.is_none() {
             Some(transaction.new_upload_frame()?)
         } else {
@@ -192,6 +275,6 @@ impl StaticSceneRenderer {
                 pins.expect("new studio upload has frame admission"),
             )?;
         }
-        Ok(acquire.resource)
+        Ok(Some(acquire.resource))
     }
 }

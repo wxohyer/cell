@@ -32,6 +32,20 @@ fn invalid(e: impl std::fmt::Display) -> ProjectSessionPortError {
     )
 }
 impl PreparedResources {
+    /// Assemble values already sealed by the canonical decoder, for offline/procedural sources.
+    /// This performs no IO, decoding or authorization. The host owns source authorization and
+    /// budgets; lookups still compare each sealed fingerprint with the requested descriptor.
+    /// Cache-backed callers must also retain that cache owner (the public `cache` field).
+    pub fn from_verified(
+        primitives: BTreeMap<PrimitiveKey, Arc<VerifiedPrimitive>>,
+        mips: BTreeMap<ResourceVersion, Arc<VerifiedTextureMips>>,
+    ) -> Self {
+        Self {
+            cache: None,
+            primitives,
+            mips,
+        }
+    }
     pub(crate) fn extend(&mut self, other: Self) {
         if self.cache.is_none() {
             self.cache = other.cache;

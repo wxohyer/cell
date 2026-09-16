@@ -18,7 +18,7 @@ impl Default for RenderPolicyCapabilities {
         Self {
             flat_color: true,
             studio_ibl: true,
-            shadows: false,
+            shadows: true,
             bloom: false,
             max_dimension: 8192,
         }
@@ -75,6 +75,8 @@ impl ResolvedRenderPlan {
         request.shadows = false;
         request.studio_ibl = studio.is_some();
         request.environment_background = studio.is_some_and(|s| s.background);
+        request.environment_intensity = studio.map_or(1., |s| s.intensity);
+        request.environment_rotation_radians = studio.map_or(0., |s| s.rotation_radians);
         request.exposure = settings.exposure;
         request.tone_mapping = settings.tone_mapping;
         request
@@ -84,7 +86,12 @@ impl ResolvedRenderPlan {
         caps: RenderPolicyCapabilities,
         budget: RenderPolicyBudget,
     ) -> Result<Self, StaticRenderError> {
-        if !request.exposure.is_finite()
+        if !request.studio_light_intensity.is_finite()
+            || !(0. ..=16.).contains(&request.studio_light_intensity)
+            || !request.environment_intensity.is_finite()
+            || !(0. ..=16.).contains(&request.environment_intensity)
+            || !request.environment_rotation_radians.is_finite()
+            || !request.exposure.is_finite()
             || !(0. ..=1e6).contains(&request.exposure)
             || request.exposure == 0.
             || caps.max_dimension == 0
@@ -159,26 +166,82 @@ impl ResolvedRenderPlan {
         renderer: &StaticSceneRenderer,
         view: &mut StaticSceneView,
     ) -> Result<(), StaticRenderError> {
+        self.apply_to_view_inner(renderer, view, None).map(|_| ())
+    }
+    /// Atomically defer all display settings when first-time IBL cannot fit this frame.
+    pub fn apply_to_view_with_budget(
+        &self,
+        renderer: &StaticSceneRenderer,
+        view: &mut StaticSceneView,
+        budget: &mut crate::core::frame_resources::FrameResourceBudget,
+    ) -> Result<bool, StaticRenderError> {
+        self.apply_to_view_inner(renderer, view, Some(budget))
+    }
+    fn apply_to_view_inner(
+        &self,
+        renderer: &StaticSceneRenderer,
+        view: &mut StaticSceneView,
+        budget: Option<&mut crate::core::frame_resources::FrameResourceBudget>,
+    ) -> Result<bool, StaticRenderError> {
+        if !self.actual.exposure.is_finite()
+            || !(0. ..=1e6).contains(&self.actual.exposure)
+            || self.actual.exposure == 0.
+        {
+            return Err(StaticRenderError::NonFinite);
+        }
+        if [
+            self.actual.studio_light_intensity,
+            self.actual.environment_intensity,
+        ]
+        .iter()
+        .any(|v| !v.is_finite() || !(0. ..=16.).contains(v))
+            || !self.actual.environment_rotation_radians.is_finite()
+        {
+            return Err(StaticRenderError::NonFinite);
+        }
         let mode = match (self.actual.shading, self.actual.lighting) {
             (ShadingMode::FlatColor, _) => LegacyShading::FlatColor,
             (ShadingMode::SceneLit, LightingSource::StudioLights) => LegacyShading::MaterialPreview,
             (ShadingMode::SceneLit, _) => LegacyShading::Scene,
             _ => LegacyShading::BaseColor,
         };
-        renderer.set_studio_environment(
-            view,
-            self.actual.studio_ibl.then_some(StudioEnvironment {
-                background: self.actual.environment_background,
+        let studio = self.actual.studio_ibl.then_some(StudioEnvironment {
+            intensity: self.actual.environment_intensity,
+            rotation_radians: self.actual.environment_rotation_radians,
+            background: self.actual.environment_background,
+        });
+        let shadows = self
+            .actual
+            .shadows
+            .then_some(super::DirectionalShadowSettings {
+                resolution: match self.actual.quality {
+                    QualityProfile::Low => 512,
+                    QualityProfile::Balanced => 1024,
+                    QualityProfile::High => 2048,
+                },
                 ..Default::default()
-            }),
-        )?;
+            });
+        if let Some(settings) = shadows {
+            settings.validate()?;
+        }
+        let applied = if let Some(budget) = budget {
+            renderer.set_studio_environment_with_budget(view, studio, budget)?
+        } else {
+            renderer.set_studio_environment(view, studio)?;
+            true
+        };
+        if !applied {
+            return Ok(false);
+        }
+        view.set_directional_shadows(shadows)?;
+        view.set_preview_light_intensity(self.actual.studio_light_intensity)?;
         view.scene_lights_enabled = self.actual.lighting == LightingSource::Scene;
         view.set_shading(ShadingSettings {
             mode,
             exposure: self.actual.exposure,
             tone_mapping: self.actual.tone_mapping,
         });
-        Ok(())
+        Ok(true)
     }
 }
 
@@ -229,7 +292,13 @@ mod tests {
                 assert_eq!(clock.playing, playing);
                 assert_eq!(clock.sample(), before);
                 assert_eq!(plan.actual.editor_overlay, true);
-                assert!(!plan.actual.shadows);
+                assert_eq!(
+                    plan.actual.shadows,
+                    matches!(
+                        preset,
+                        DisplayPreset::EditPreview | DisplayPreset::RuntimeQuality
+                    )
+                );
             }
         }
     }

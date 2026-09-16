@@ -44,3 +44,23 @@ Renderer 持有已使用辅助资源的 consumer leases。每次成功或失败�
 创建 mesh + tonemap 两条；第二视图和相机移动不增加创建；镜像只新增一条；工作室只上传
 一份；相机输出独立；工作室预算不足不改原 View 和已有画面。已有材质 UV、alpha、mask、
 镜像、轮廓、skin 与浮点 HDR 像素回归继续适用。
+
+## Host 帧内的初始化准入
+
+正式 producer 使用 `StaticSceneRenderer::with_consumer_and_frame_budget`；返回 None 表示本帧
+剩余不足，尚未创建任何 GPU 布局或默认资源。冷初始化一次收取 16,484 字节（白图/黑 cube 100 字节，
+identity uniform 16,384 字节），同设备共享命中为 0。设备 allocation gate 内检查命中并预留
+FrameResourceBudget，不能依赖上层先估算后调用不受预算约束的构造器。
+
+`set_studio_environment_with_budget` 及 `ResolvedRenderPlan::apply_to_view_with_budget` 在第一次
+Studio miss 时收取 274,416 字节。false 表示暂时 Deferred，旧环境、曝光、着色、阴影和工作室灯光
+强度保持不变。显示参数全部先校验，再进行资源准入与设置提交。环境强度/旋转及工作室灯光强度
+是视图参数，不修改作者 Light。
+
+单项初始化大于整个 frame cap 返回 `InitializationBudgetExceeded { required, limit }`，不永久
+等待、不加隐藏的初始化额度。4 KiB 冷启动因此明确失败；已在先前正常额度帧完成初始化后，4 KiB
+帧可复用共享资源并测试分段资产上传。暂不支持用小于整幅 Studio 的额度分层上传 RGBA16 cube。
+
+兼容的 `with_consumer`、`set_studio_environment`、`apply_to_view` 保留给非 Host 调用方。
+CPU Studio 卷积仍是进程内一次同步准备，但预算前置检查可避免在明确拒绝/Deferred 时执行它；
+卷积位于设备/pool 锁外。本节只补帧数据初始化准入，不把 GPU 字节额度解释为 CPU 毫秒上限。

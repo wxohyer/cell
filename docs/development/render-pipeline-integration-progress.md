@@ -339,3 +339,20 @@ Static/Gaussian、正式 App 调用方与小额初始化仍按后续提交闭合
 ApplicationLayerHost 可挂起全局编辑浮层的活动遍历、布局、绘制与脏状态传播，保留完整对象树供必要回执更新。
 独立回归验证挂起期间不参加活动树、几何不变、完整树仍可找到同一身份、恢复后对象复用；1项通过。
 [原始测试结果](evidence/render-pipeline/r20-global-overlays.txt)。独占工作区主体沿用 R20a；运行状态接线与实际界面验收另行记录。
+
+## R13 / R18 · 三维资源分帧与实际视图 Pass（后端验证完成）
+
+Static 几何/纹理从规范解码结果按帧打包并加入共享上传队列；候选完全就绪后才原子替换。
+动态相机、实例、材质与骨骼数据在上传前准入；视图、地面辅助资源及首个工作室环境都纳入设备工作集。
+首次内置初始化 16,484 B、Studio 274,416 B 也先预留帧额度，命中共池为 0；小于完整初始化的整帧额度
+明确拒绝，不虚构额外额度。Studio 的一次 CPU 卷积仍同步执行，字节额度不等于时间片保证。
+
+实际方向光 shadow pass 使用相同姿态与 alpha 裁剪，支持 cast/receive、3×3 PCF 和质量对应的分辨率。
+Point-only、预算不足和没有有效投影对象有明确状态；没有实现多灯种阴影或 Bloom。
+资源打包、动态视图与阴影共用候选/帧保活边界，本次在同一后端提交收拢，App 交互接线独立提交。
+
+动画热路径对强保活的不可变模型只验证一次并复用几何身份；新模型 owner、同版本替换及骨骼上下文仍校验。
+最终完整 Metal 验证：[Static 38项](evidence/render-pipeline/animation-prepare-static-metal.txt)、
+[Streaming 6项](evidence/render-pipeline/animation-prepare-streamed-metal.txt)通过。
+包含显式初始化额度、低额度流式、暂停后台 producer、目标预算、阴影像素、透明与骨骼等回归。
+当前实际工程 CPU/GUI性能对照及新组合根的 Web运行仍在后续整合中，不以这44项称全链验收完成。

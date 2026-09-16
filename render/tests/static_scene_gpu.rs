@@ -610,6 +610,37 @@ async fn pixels(
         .unwrap();
     read(ctx, buffer).await
 }
+/// Delay only the logical completion receipt after a real GPU draw. This models an in-flight
+/// frame while the resource replacement under test runs; every captured upload is a real buffer.
+async fn pixels_with_delayed_completion(
+    ctx: &RenderContext<'_>,
+    renderer: &StaticSceneRenderer,
+    view: &mut StaticSceneView,
+    target: &ExternalImageTarget,
+    extra: Option<&StaticSceneRenderer>,
+) -> (Vec<u8>, render::core::resource_budget::FrameSubmission) {
+    let mut commands = encoder(ctx);
+    renderer
+        .encode(view, &mut commands, target, camera(), [0.; 4])
+        .unwrap();
+    let mut pins = ctx.device_resources().new_frame().unwrap();
+    renderer.pin_frame(&mut pins).unwrap();
+    if let Some(other) = extra {
+        other.pin_frame(&mut pins).unwrap();
+    }
+    view.pin_frame(&mut pins).unwrap();
+    let buffer = copy(ctx, &mut commands, target);
+    let completion = pins.submit().unwrap();
+    ctx.queue().submit(Some(commands.finish()));
+    (read(ctx, buffer).await, completion)
+}
+async fn existing_pixels(ctx: &RenderContext<'_>, target: &ExternalImageTarget) -> Vec<u8> {
+    let mut commands = encoder(ctx);
+    let buffer = copy(ctx, &mut commands, target);
+    ctx.queue().submit(Some(commands.finish()));
+    read(ctx, buffer).await
+}
+
 fn at(bytes: &[u8], x: usize, y: usize) -> &[u8] {
     let offset = (y * WIDTH as usize + x) * 4;
     &bytes[offset..offset + 4]
@@ -3444,7 +3475,7 @@ fn primitive_cpu_fingerprint_ignores_unrelated_floor_but_tracks_streams_and_blob
 async fn fixture_residency_cost(
     ctx: &RenderContext<'_>,
     fixture: &Fixture,
-) -> (StaticSceneStats, u64, u64) {
+) -> (StaticSceneStats, u64, u64, u64) {
     let mut probe = StaticSceneRenderer::new(ctx, StaticSceneLimits::default());
     probe.update(&fixture.projection, &fixture.source).unwrap();
     let mut view = StaticSceneView::new(&probe, StaticViewLimits::default());
@@ -3462,7 +3493,13 @@ async fn fixture_residency_cost(
     (
         stats,
         probe.shared_auxiliary_stats().measurable_bytes,
-        view.stats().hdr_bytes + view.stats().depth_bytes + output.estimated_bytes(),
+        view.stats().hdr_bytes
+            + view.stats().depth_bytes
+            + output.estimated_bytes()
+            + view.constant_buffer_bytes()
+            + view.stats().instance_bytes
+            + view.stats().gizmo_bytes,
+        view.stats().dynamic_upload_bytes,
     )
 }
 
@@ -3471,17 +3508,24 @@ async fn scoped_scene_renderers_share_working_set_and_keep_inflight_cost_after_c
     let ctx = context().await;
     let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
     let mut fixture = Fixture::new(1);
-    let (cost, auxiliary, view_targets) = fixture_residency_cost(&ctx, &fixture).await;
+    let (cost, auxiliary, view_targets, frame_upload) =
+        fixture_residency_cost(&ctx, &fixture).await;
     let shared = auxiliary + cost.geometry_bytes + cost.texture_bytes + view_targets;
     let material = cost.material_upload_bytes;
     // Two views' private material uniforms fit. A replacement would fit one isolated view,
     // but must fail against the shared scene while the other view's old material remains live.
     let limits = ConsumerBudgetLimits {
-        max_working_set_bytes: shared + 2 * material + material / 2,
-        max_resources: 16,
+        max_working_set_bytes: shared + 2 * material + material / 2 + frame_upload,
+        max_resources: 64,
     };
-    assert!(shared + material + cost.texture_bytes + material <= limits.max_working_set_bytes);
-    assert!(shared + 2 * material + cost.texture_bytes + material > limits.max_working_set_bytes);
+    assert!(
+        shared + material + cost.texture_bytes + material + frame_upload
+            <= limits.max_working_set_bytes
+    );
+    assert!(
+        shared + 2 * material + cost.texture_bytes + material + frame_upload
+            > limits.max_working_set_bytes
+    );
     let resources = ctx.device_resources();
     let first_consumer = resources
         .scoped_consumer("gpu-test/same-scene", ConsumerKind::Scene, limits)
@@ -3505,14 +3549,13 @@ async fn scoped_scene_renderers_share_working_set_and_keep_inflight_cost_after_c
     );
     let mut view = StaticSceneView::new(&second, StaticViewLimits::default());
     let output = target(&ctx);
-    let old_pixels = pixels(&ctx, &second, &mut view, &output, camera()).await;
-    let mut simulated_pending = resources.new_frame().unwrap();
-    first.pin_frame(&mut simulated_pending).unwrap();
-    // This explicit logical receipt deliberately has no GPU callback: actual draw readbacks
-    // use pixels(), and cannot accidentally retire this independently held submission.
-    let completion = simulated_pending.submit().unwrap();
+    let (old_pixels, completion) =
+        pixels_with_delayed_completion(&ctx, &second, &mut view, &output, Some(&first)).await;
     drop(first);
-    assert_eq!(consumer.stats().working_set_bytes, shared + 2 * material);
+    assert_eq!(
+        consumer.stats().working_set_bytes,
+        shared + 2 * material + frame_upload
+    );
     let reopened = resources
         .scoped_consumer("gpu-test/same-scene", ConsumerKind::Scene, limits)
         .unwrap();
@@ -3538,11 +3581,11 @@ async fn scoped_scene_renderers_share_working_set_and_keep_inflight_cost_after_c
         assert_eq!(charge_after[&class], charge_before[&class]);
     }
     assert!(charge_after[&ResourceClass::Material] <= charge_before[&ResourceClass::Material]);
+    assert_eq!(existing_pixels(&ctx, &output).await, old_pixels);
     assert_eq!(
-        pixels(&ctx, &second, &mut view, &output, camera()).await,
-        old_pixels
+        consumer.stats().working_set_bytes,
+        shared + 2 * material + frame_upload
     );
-    assert_eq!(consumer.stats().working_set_bytes, shared + 2 * material);
     assert!(completion.complete());
     assert_eq!(consumer.stats().working_set_bytes, shared + material);
     second.update(&fixture.projection, &fixture.source).unwrap();
@@ -3572,7 +3615,8 @@ async fn failed_candidate_batch_admission_never_uploads_partial_shared_resources
     let ctx = context().await;
     let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
     let mut fixture = Fixture::new(1);
-    let (cost, auxiliary, view_targets) = fixture_residency_cost(&ctx, &fixture).await;
+    let (cost, auxiliary, view_targets, frame_upload) =
+        fixture_residency_cost(&ctx, &fixture).await;
     let initial = auxiliary
         + cost.geometry_bytes
         + cost.texture_bytes
@@ -3584,8 +3628,8 @@ async fn failed_candidate_batch_admission_never_uploads_partial_shared_resources
             "gpu-test/batch-admission",
             ConsumerKind::Scene,
             ConsumerBudgetLimits {
-                max_working_set_bytes: initial + cost.texture_bytes,
-                max_resources: 16,
+                max_working_set_bytes: initial + cost.texture_bytes + frame_upload,
+                max_resources: 64,
             },
         )
         .unwrap();
@@ -3597,8 +3641,9 @@ async fn failed_candidate_batch_admission_never_uploads_partial_shared_resources
         .unwrap();
     let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
     let output = target(&ctx);
-    let prior = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
-    assert_eq!(consumer.stats().working_set_bytes, initial);
+    let (prior, completion) =
+        pixels_with_delayed_completion(&ctx, &renderer, &mut view, &output, None).await;
+    assert_eq!(consumer.stats().working_set_bytes, initial + frame_upload);
     fixture.replace_texture([0, 255, 0, 255].repeat(4).try_into().unwrap());
     let changed_material =
         fixture.add_material(fixture.source.materials[&fixture.material].clone());
@@ -3629,6 +3674,7 @@ async fn failed_candidate_batch_admission_never_uploads_partial_shared_resources
     assert!(after[&ResourceClass::Material] <= physical[&ResourceClass::Material]);
     assert_eq!(ctx.device_resources().budget().stats().reservations, 0);
     assert_eq!(consumer.stats(), logical);
+    assert!(completion.complete());
     assert_eq!(
         pixels(&ctx, &renderer, &mut view, &output, camera()).await,
         prior
@@ -3789,7 +3835,8 @@ async fn studio_budget_rejection_preserves_existing_view() {
     let ctx = context().await;
     let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
     let fixture = Fixture::new(1);
-    let (cost, auxiliary, view_targets) = fixture_residency_cost(&ctx, &fixture).await;
+    let (cost, auxiliary, view_targets, frame_upload) =
+        fixture_residency_cost(&ctx, &fixture).await;
     let consumer = ctx
         .device_resources()
         .budget()
@@ -3800,7 +3847,8 @@ async fn studio_budget_rejection_preserves_existing_view() {
                     + cost.geometry_bytes
                     + cost.texture_bytes
                     + cost.material_upload_bytes
-                    + view_targets,
+                    + view_targets
+                    + frame_upload,
                 max_resources: 32,
             },
         )
@@ -3835,4 +3883,192 @@ async fn studio_budget_rejection_preserves_existing_view() {
 #[test]
 fn studio_budget_rejection_preserves_existing_view_native() {
     pollster::block_on(studio_budget_rejection_preserves_existing_view());
+}
+
+#[path = "static_scene/shadow.rs"]
+mod shadow_tests;
+
+#[path = "static_scene/dynamic_view.rs"]
+mod dynamic_view_tests;
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn fixed_static_initialization_obeys_frame_allowance_and_shared_hits_are_free() {
+    use render::core::frame_resources::{FrameResourceBudget, FrameResourceLimits};
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let consumer = ctx
+        .device_resources()
+        .budget()
+        .register_consumer(ConsumerKind::Scene, Default::default())
+        .unwrap();
+    let before = ctx.device_resources().budget().stats();
+    let mut tiny = FrameResourceBudget::new(FrameResourceLimits {
+        cpu_prepare_bytes: 0,
+        upload_bytes: 4096,
+    });
+    assert!(matches!(
+        StaticSceneRenderer::with_consumer_and_frame_budget(
+            &ctx,
+            Default::default(),
+            consumer.clone(),
+            &mut tiny
+        ),
+        Err(StaticRenderError::InitializationBudgetExceeded {
+            required: 16_484,
+            limit: 4096
+        })
+    ));
+    assert_eq!(tiny.stats().dynamic_upload_reserved_bytes, 0);
+    assert_eq!(
+        ctx.device_resources().budget().stats(),
+        before,
+        "reject before any layout/builtin allocation"
+    );
+    let mut full = FrameResourceBudget::new(FrameResourceLimits {
+        cpu_prepare_bytes: 0,
+        upload_bytes: 16_484,
+    });
+    full.reserve_dynamic_upload(1).unwrap();
+    assert!(
+        StaticSceneRenderer::with_consumer_and_frame_budget(
+            &ctx,
+            Default::default(),
+            consumer.clone(),
+            &mut full
+        )
+        .unwrap()
+        .is_none()
+    );
+    assert_eq!(full.stats().dynamic_upload_reserved_bytes, 1);
+    assert_eq!(ctx.device_resources().budget().stats(), before);
+    let mut frame = FrameResourceBudget::new(FrameResourceLimits {
+        cpu_prepare_bytes: 0,
+        upload_bytes: 16_484,
+    });
+    let first = StaticSceneRenderer::with_consumer_and_frame_budget(
+        &ctx,
+        Default::default(),
+        consumer.clone(),
+        &mut frame,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(frame.stats().dynamic_upload_reserved_bytes, 16_484);
+    assert_eq!(first.shared_auxiliary_stats().builtin_uploads, 1);
+    let mut zero = FrameResourceBudget::new(FrameResourceLimits {
+        cpu_prepare_bytes: 0,
+        upload_bytes: 0,
+    });
+    let second = StaticSceneRenderer::with_consumer_and_frame_budget(
+        &ctx,
+        Default::default(),
+        consumer,
+        &mut zero,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(zero.stats().dynamic_upload_reserved_bytes, 0);
+    assert_eq!(second.shared_auxiliary_stats().builtin_uploads, 1);
+    let mut view = StaticSceneView::try_new(&second, Default::default()).unwrap();
+    pixels(&ctx, &second, &mut view, &target(&ctx), camera()).await;
+    validation(scope).await;
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn fixed_static_initialization_obeys_frame_allowance_and_shared_hits_are_free_native() {
+    pollster::block_on(
+        fixed_static_initialization_obeys_frame_allowance_and_shared_hits_are_free(),
+    );
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn studio_initialization_defers_display_atomically_and_charges_once() {
+    use cell_3d::display::{DisplayPreset, DisplayRequest, ViewPurpose};
+    use render::core::frame_resources::{FrameResourceBudget, FrameResourceLimits};
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let renderer = StaticSceneRenderer::new(&ctx, Default::default());
+    let mut view = StaticSceneView::try_new(&renderer, Default::default()).unwrap();
+    view.set_preview_light_intensity(0.25).unwrap();
+    let target = target(&ctx);
+    let prior = pixels(&ctx, &renderer, &mut view, &target, camera()).await;
+    let old_shading = view.shading();
+    let old_shadow = view.shadow_status();
+    let stats = renderer.shared_auxiliary_stats();
+    let mut request = DisplayRequest::preset(DisplayPreset::AssetStudio, ViewPurpose::ModelPreview);
+    request.exposure = 2.;
+    request.shadows = true;
+    request.studio_light_intensity = 1.75;
+    request.environment_intensity = 0.65;
+    request.environment_rotation_radians = 0.4;
+    let plan =
+        ResolvedRenderPlan::resolve(request, Default::default(), Default::default()).unwrap();
+    let mut tiny = FrameResourceBudget::new(FrameResourceLimits {
+        cpu_prepare_bytes: 0,
+        upload_bytes: 4096,
+    });
+    assert!(matches!(
+        plan.apply_to_view_with_budget(&renderer, &mut view, &mut tiny),
+        Err(StaticRenderError::InitializationBudgetExceeded {
+            required: 274_416,
+            limit: 4096
+        })
+    ));
+    assert_eq!(view.shading(), old_shading);
+    assert_eq!(view.studio_environment(), None);
+    assert_eq!(view.preview_light_intensity(), 0.25);
+    assert_eq!(renderer.shared_auxiliary_stats(), stats);
+    let mut occupied = FrameResourceBudget::new(FrameResourceLimits {
+        cpu_prepare_bytes: 0,
+        upload_bytes: 274_416,
+    });
+    occupied.reserve_dynamic_upload(1).unwrap();
+    assert!(
+        !plan
+            .apply_to_view_with_budget(&renderer, &mut view, &mut occupied)
+            .unwrap()
+    );
+    assert_eq!(view.shading(), old_shading);
+    assert_eq!(view.studio_environment(), None);
+    assert_eq!(view.preview_light_intensity(), 0.25);
+    assert_eq!(occupied.stats().dynamic_upload_reserved_bytes, 1);
+    assert_eq!(renderer.shared_auxiliary_stats(), stats);
+    assert_eq!(
+        pixels(&ctx, &renderer, &mut view, &target, camera()).await,
+        prior
+    );
+    assert_eq!(view.shadow_status(), old_shadow);
+    let mut admitted = FrameResourceBudget::new(FrameResourceLimits {
+        cpu_prepare_bytes: 0,
+        upload_bytes: 274_416,
+    });
+    assert!(
+        plan.apply_to_view_with_budget(&renderer, &mut view, &mut admitted)
+            .unwrap()
+    );
+    assert_eq!(admitted.stats().dynamic_upload_reserved_bytes, 274_416);
+    assert_eq!(view.studio_environment().unwrap().intensity, 0.65);
+    assert_eq!(view.studio_environment().unwrap().rotation_radians, 0.4);
+    assert_eq!(view.preview_light_intensity(), 1.75);
+    assert_eq!(view.shading().exposure, 2.);
+    assert_eq!(renderer.shared_auxiliary_stats().studio_uploads, 1);
+    let second = StaticSceneRenderer::new(&ctx, Default::default());
+    let mut second_view = StaticSceneView::try_new(&second, Default::default()).unwrap();
+    let mut zero = FrameResourceBudget::new(FrameResourceLimits {
+        cpu_prepare_bytes: 0,
+        upload_bytes: 0,
+    });
+    assert!(
+        plan.apply_to_view_with_budget(&second, &mut second_view, &mut zero)
+            .unwrap()
+    );
+    assert_eq!(zero.stats().dynamic_upload_reserved_bytes, 0);
+    assert_eq!(second.shared_auxiliary_stats().studio_uploads, 1);
+    pixels(&ctx, &second, &mut second_view, &target, camera()).await;
+    validation(scope).await;
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn studio_initialization_defers_display_atomically_and_charges_once_native() {
+    pollster::block_on(studio_initialization_defers_display_atomically_and_charges_once());
 }

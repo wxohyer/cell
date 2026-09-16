@@ -47,6 +47,7 @@ struct VertexOutput {
     @location(3) world: vec3<f32>,
     @location(4) normal: vec3<f32>,
     @location(5) tangent: vec4<f32>,
+    @location(6) @interpolate(flat) receive_shadow:f32,
 }
 @vertex fn vs_main(input: VertexInput) -> VertexOutput {
     var output: VertexOutput;
@@ -65,6 +66,7 @@ struct VertexOutput {
     output.normal = mat3x3<f32>(input.normal0.xyz,input.normal1.xyz,input.normal2.xyz) * local_normal;
     output.tangent = vec4<f32>((world * vec4<f32>(local_tangent,0.0)).xyz, input.tangent.w * input.normal0.w);
     output.color = input.color;
+    output.receive_shadow=input.normal1.w;
     output.uv01 = vec4<f32>(input.uv0, input.uv1);
     output.uv23 = vec4<f32>(input.uv2, input.uv3);
     return output;
@@ -188,7 +190,7 @@ fn texture_uv(input: VertexOutput, index: u32) -> vec2<f32> {
                 }
             }
             radiance += brdf(n,v,l,color.rgb,metallic,roughness)
-                * light.color_intensity.rgb * light.color_intensity.w * attenuation;
+                * light.color_intensity.rgb * light.color_intensity.w * attenuation * direct_shadow(input.world,n,l,i,input.receive_shadow);
         }
     }
     // Keep implicit texture derivatives above alpha-dependent discard. Discarding
@@ -217,4 +219,9 @@ fn highlight_alpha(input: VertexOutput) -> f32 {
     if material.params.w == 1.0 && alpha < material.params.z { discard; }
     if material.params.w == 2.0 && alpha < 0.05 { discard; }
     return vec4<f32>(0.0, 1.0, 0.0, 1.0);
+}
+
+@fragment fn fs_shadow(input:VertexOutput) {
+    let alpha=highlight_alpha(input);
+    if material.params.w==1.0&&alpha<material.params.z {discard;}
 }

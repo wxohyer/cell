@@ -2,7 +2,7 @@
 //!
 //! Views choose BaseColor, scene lights or the fixed-light MaterialPreview profile.
 //! PBR factors and five independently bound texture roles use linear HDR shading
-//! followed by one display transform. HDR studio IBL is explicitly opt-in; no shadows.
+//! followed by one display transform. HDR studio IBL and a budgeted main-directional shadow are opt-in.
 //! Each view owns camera/depth/instances; geometry and textures are shared.
 //! Host-owned linear overlay passes can share opaque scene depth before the common display mapping
 //! without becoming scene resources. This module performs no project or source-file IO.
@@ -14,6 +14,7 @@ mod orbit;
 mod outline;
 mod policy;
 mod scene;
+mod shadow;
 mod shared_resources;
 mod studio_environment;
 mod view;
@@ -26,7 +27,12 @@ pub use orbit::{CameraBasis, CameraProjection, OrbitCamera, StandardView};
 pub use policy::{
     RenderPolicyBudget, RenderPolicyCapabilities, RenderPolicyReason, ResolvedRenderPlan,
 };
-pub use scene::{PreviewDiagnostic, StaticSceneRenderer, StaticSceneStats};
+pub use scene::{
+    PreviewDiagnostic, StaticSceneRenderer, StaticSceneStats, StreamedPumpReport,
+    StreamedResourceError, StreamedResourceStatus,
+};
+pub use shadow::{DirectionalShadowSettings, DirectionalShadowStatus};
+pub use shared_resources::StaticPreparationStats;
 pub use studio_environment::StudioEnvironment;
 pub use view::{StaticCamera, StaticSceneView, StaticViewLimits, StaticViewStats};
 
@@ -35,9 +41,39 @@ use cell_3d::{
     projection::ResourceVersion,
 };
 
+/// Strong immutable owner for a Model borrow. The renderer still validates new owners;
+/// this is a lifetime token, never a caller assertion that the document is valid or authorized.
+#[derive(Clone)]
+pub enum SourceModelOwner {
+    Plain(std::sync::Arc<ModelAsset>),
+    Versioned(std::sync::Arc<cell_3d::projection::Versioned<ModelAsset>>),
+}
+impl SourceModelOwner {
+    pub fn model(&self) -> &ModelAsset {
+        match self {
+            Self::Plain(value) => value,
+            Self::Versioned(value) => &value.document,
+        }
+    }
+    pub(crate) fn matches(&self, version: ResourceVersion, model: &ModelAsset) -> bool {
+        (!matches!(self,Self::Versioned(value) if value.version!=version))
+            && std::ptr::eq(self.model(), model)
+    }
+    pub(crate) fn same_allocation(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Plain(a), Self::Plain(b)) => std::sync::Arc::ptr_eq(a, b),
+            (Self::Versioned(a), Self::Versioned(b)) => std::sync::Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+}
+
 /// A host supplies one authorized, immutable snapshot. A version must always identify the same
 /// document and bytes. References are resolved within that snapshot, never against live heads.
 pub trait SceneRenderSource {
+    fn model_owner(&self, _version: ResourceVersion) -> Option<SourceModelOwner> {
+        None
+    }
     fn decoded_primitive(
         &self,
         _key: &cell_3d::projection::PrimitiveKey,
@@ -92,6 +128,12 @@ impl Default for StaticSceneLimits {
 
 #[derive(Debug, thiserror::Error)]
 pub enum StaticRenderError {
+    #[error(transparent)]
+    FrameResource(#[from] crate::core::frame_resources::FrameResourceError),
+    #[error(
+        "fixed initialization {required} bytes exceeds whole frame upload allowance {limit} bytes"
+    )]
+    InitializationBudgetExceeded { required: u64, limit: u64 },
     #[error(transparent)]
     ResourceBudget(#[from] crate::core::resource_budget::ResourceBudgetError),
     #[error("invalid canonical resource: {0}")]

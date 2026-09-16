@@ -24,7 +24,7 @@ normal scale 作用于切线空间 XY；AO 按 `mix(1, sample, strength)` 调整
 
 Unlit 保留自身颜色。MatCap 按视空间法线生成 top-left UV，再应用绑定变换，只采样一次捕获贴图；
 不读取网格 UV、不重复叠加场景灯光。无 UV 几何与相机绕转由非均匀贴图像素回归覆盖。
-默认不启用 IBL；可选工作室环境见下文。当前没有投影阴影或完整多层材质。`diagnostics_for_shading(mode)` 只在 BaseColor 模式
+默认不启用 IBL；可选工作室环境见下文。可选[单主方向光阴影](directional-shadows.md)共享相同骨骼与 alpha 裁剪；尚无完整多层材质。`diagnostics_for_shading(mode)` 只在 BaseColor 模式
 对 PBR 材质返回 `PbrBaseColorOnly`；兼容入口 `diagnostics()` 表示默认 BaseColor 视图，
 不能用它宣称 MaterialPreview 也没有灯光。具体实现以
 [`lighting.rs`](../src/three_d/lighting.rs) 和

@@ -3,7 +3,7 @@ use super::{StaticRenderError, scene::Geometry};
 use crate::core::{resource_budget::*, shared_gpu_pool::*};
 use cell_3d::{
     asset::{LocalId, ModelAsset, TextureAsset},
-    projection::PrimitiveKey,
+    projection::{PrimitiveKey, ResourceVersion},
 };
 use std::{
     collections::BTreeMap,
@@ -147,3 +147,117 @@ pub(super) fn take_reservation(
 }
 
 pub(super) type GeometryKeys = BTreeMap<PrimitiveKey, PhysicalKey>;
+
+/// Cumulative CPU preparation work, separate from uploaded bytes and GPU frame timings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StaticPreparationStats {
+    pub preparation_calls: u64,
+    pub model_metadata_validations: u64,
+    pub model_owner_hits: u64,
+    pub geometry_fingerprints: u64,
+    pub geometry_identity_hits: u64,
+    pub decoded_source_queries: u64,
+    pub pending_decoded_reuses: u64,
+}
+#[derive(Default)]
+pub(super) struct PreparationCache {
+    models: BTreeMap<ResourceVersion, ModelIdentity>,
+    stats: StaticPreparationStats,
+}
+struct ModelIdentity {
+    owner: super::SourceModelOwner,
+    keys: BTreeMap<LocalId, PhysicalKey>,
+}
+impl super::StaticSceneRenderer {
+    pub fn preparation_stats(&self) -> StaticPreparationStats {
+        self.preparation_cache.lock().unwrap().stats
+    }
+    pub(super) fn preparation_work(&self, change: impl FnOnce(&mut StaticPreparationStats)) {
+        change(&mut self.preparation_cache.lock().unwrap().stats);
+    }
+    pub(super) fn retain_preparation_models(
+        &self,
+        versions: &std::collections::BTreeSet<ResourceVersion>,
+    ) {
+        self.preparation_cache
+            .lock()
+            .unwrap()
+            .models
+            .retain(|version, _| versions.contains(version));
+    }
+    pub(super) fn prepare_model_identity(
+        &self,
+        version: ResourceVersion,
+        model: &ModelAsset,
+        source: &dyn super::SceneRenderSource,
+    ) -> Result<Option<super::SourceModelOwner>, StaticRenderError> {
+        let mut cache = self.preparation_cache.lock().unwrap();
+        if let Some(owner) = cache
+            .models
+            .get(&version)
+            .filter(|entry| entry.owner.matches(version, model))
+            .map(|entry| entry.owner.clone())
+        {
+            cache.stats.model_owner_hits += 1;
+            return Ok(Some(owner));
+        }
+        drop(cache);
+        let Some(owner) = source.model_owner(version) else {
+            return Ok(None);
+        };
+        if !owner.matches(version, model) {
+            return Err(StaticRenderError::Missing("model owner identity"));
+        }
+        // A strong owner is not a validation assertion. Only this renderer seals a new owner.
+        model.validate()?;
+        let mut cache = self.preparation_cache.lock().unwrap();
+        cache.stats.model_metadata_validations += 1;
+        cache.models.insert(
+            version,
+            ModelIdentity {
+                owner: owner.clone(),
+                keys: BTreeMap::new(),
+            },
+        );
+        Ok(Some(owner))
+    }
+    pub(super) fn prepare_geometry_identity(
+        &self,
+        version: ResourceVersion,
+        owner: Option<&super::SourceModelOwner>,
+        model: &ModelAsset,
+        primitive: &LocalId,
+    ) -> Result<PhysicalKey, StaticRenderError> {
+        if let Some(owner) = owner {
+            if !owner.matches(version, model) {
+                return Err(StaticRenderError::Missing(
+                    "model changed during preparation",
+                ));
+            }
+            let mut cache = self.preparation_cache.lock().unwrap();
+            if let Some(key) = cache
+                .models
+                .get(&version)
+                .filter(|entry| entry.owner.same_allocation(owner))
+                .and_then(|entry| entry.keys.get(primitive))
+                .copied()
+            {
+                cache.stats.geometry_identity_hits += 1;
+                return Ok(key);
+            }
+        }
+        let key = geometry_key(model, primitive)?;
+        let mut cache = self.preparation_cache.lock().unwrap();
+        cache.stats.geometry_fingerprints += 1;
+        if let Some(owner) = owner {
+            if let Some(entry) = cache
+                .models
+                .get_mut(&version)
+                .filter(|entry| entry.owner.same_allocation(owner))
+            {
+                entry.keys.insert(primitive.clone(), key);
+            }
+        }
+        Ok(key)
+    }
+}

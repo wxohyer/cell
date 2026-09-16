@@ -84,6 +84,10 @@ pub struct DisplayRequest {
     pub effects: bool,
     pub editor_overlay: bool,
     pub exposure: f32,
+    /// View-only fixed studio light gain; authored scene light intensities are unchanged.
+    pub studio_light_intensity: f32,
+    pub environment_intensity: f32,
+    pub environment_rotation_radians: f32,
 }
 impl DisplayRequest {
     pub fn preset(preset: DisplayPreset, purpose: ViewPurpose) -> Self {
@@ -124,6 +128,9 @@ impl DisplayRequest {
             effects: true,
             editor_overlay: purpose == ViewPurpose::SceneEdit,
             exposure: 1.,
+            studio_light_intensity: 1.,
+            environment_intensity: 1.,
+            environment_rotation_radians: 0.,
         }
     }
 }

@@ -3,6 +3,7 @@ use crate::graph::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Stage {
+    ShadowDepth,
     Clear,
     Background,
     Opaque,
@@ -18,6 +19,7 @@ pub(super) enum Stage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Features {
     pub size: (u32, u32),
+    pub shadow_resolution: Option<u32>,
     pub background: bool,
     pub opaque: bool,
     pub grid: bool,
@@ -30,6 +32,7 @@ pub(super) struct ViewGraph {
     pub features: Features,
     pub compiled: CompiledGraph,
     stages: Vec<Stage>,
+    shadow_resource: Option<usize>,
 }
 impl ViewGraph {
     pub fn stages(&self) -> impl Iterator<Item = Stage> + '_ {
@@ -42,6 +45,12 @@ impl ViewGraph {
     pub fn target_bytes(&self) -> [u64; 3] {
         let mut bytes = [0; 3];
         for slot in &self.compiled.transient_slots {
+            if self
+                .shadow_resource
+                .is_some_and(|r| slot.resources.contains(&r))
+            {
+                continue;
+            }
             let ResourceDescriptor::Texture(d) = &slot.descriptor else {
                 unreachable!("view targets are textures")
             };
@@ -98,6 +107,25 @@ impl ViewGraph {
         let mut hdr = graph.texture(hdr_desc.clone(), ResourceLifetime::Transient, false)?;
         let mut depth = graph.texture(depth_desc.clone(), ResourceLifetime::Transient, false)?;
         let mut output = graph.texture(out_desc.clone(), ResourceLifetime::External, false)?;
+        let shadow = if let Some(resolution) = features.shadow_resolution {
+            let mut d = depth_desc.clone();
+            d.extent.width = resolution;
+            d.extent.height = resolution;
+            d.usages.insert(TextureUsage::Sampled);
+            let h = graph.texture(d.clone(), ResourceLifetime::Transient, false)?;
+            let p = pass(&mut graph, &mut stages, Stage::ShadowDepth)?;
+            Some((
+                graph.write_texture(
+                    p,
+                    h,
+                    d.binding(TextureUsage::DepthAttachment),
+                    WriteMode::Discard,
+                )?,
+                d,
+            ))
+        } else {
+            None
+        };
         let clear = pass(&mut graph, &mut stages, Stage::Clear)?;
         hdr = graph.write_texture(
             clear,
@@ -122,6 +150,11 @@ impl ViewGraph {
                 continue;
             }
             let p = pass(&mut graph, &mut stages, stage)?;
+            if matches!(stage, Stage::Opaque | Stage::Transparent) {
+                if let Some((h, d)) = &shadow {
+                    graph.read_texture(p, *h, d.binding(TextureUsage::Sampled))?;
+                }
+            }
             hdr = graph.write_texture(
                 p,
                 hdr,
@@ -198,6 +231,7 @@ impl ViewGraph {
             features,
             compiled: graph.compile()?,
             stages,
+            shadow_resource: shadow.map(|(h, _)| h.resource_index()),
         })
     }
 }
@@ -207,6 +241,7 @@ mod tests {
     fn features() -> Features {
         Features {
             size: (64, 64),
+            shadow_resolution: None,
             background: false,
             opaque: false,
             grid: false,
@@ -271,5 +306,21 @@ mod tests {
             .compiled
             .signature
         );
+    }
+    #[test]
+    fn shadow_target_is_only_kept_when_a_lit_draw_consumes_it() {
+        let off = ViewGraph::compile(features()).unwrap();
+        let on = ViewGraph::compile(Features {
+            opaque: true,
+            shadow_resolution: Some(512),
+            ..features()
+        })
+        .unwrap();
+        assert_eq!(on.stages().next(), Some(Stage::ShadowDepth));
+        assert_eq!(
+            on.compiled.transient_slots.len(),
+            off.compiled.transient_slots.len() + 1
+        );
+        assert_eq!(on.target_bytes(), off.target_bytes());
     }
 }

@@ -5,26 +5,34 @@
 
 ## 正式入口
 
-宿主为每个效果提供 `EffectRenderInput { instance_id, frame, resources }`，一次 `prepare`
+宿主为每个效果提供 `EffectRenderInput { instance_id, frame, resources }`，一次 `prepare_managed_with_budget`
 合并 Scene 中全部实例，使用同一 `EffectCamera` 稳定地由远及近排序。不同实例的 LocalId
 资源命名空间隔离；相同深度按实例 ID、粒子出生 ID 或表面 ID 排序。相邻且纹理、几何、
 混合模式相同的记录才合并实例 draw，不能按材质重排而破坏透明顺序。
 
 ```rust,ignore
 let basis = orbit.basis();
-let prepared = effects.prepare_managed(&inputs, EffectCamera {
+let candidate = effects.prepare_managed_with_budget(&inputs, EffectCamera {
     scene: camera, right: basis.right, up: basis.up,
-})?;
-prepared.pin_frame(frame_pins)?;
+}, frame.resources)?;
+if let Some(prepared) = candidate {
+    // 接受与该FX相同的机械姿态、相机及时间样本，再替换旧prepared。
+    accept_sample(prepared);
+}
+accepted.pin_frame(frame.pins)?;
 scene.encode_with_linear_overlay(
-    view, encoder, target, camera, clear, Some(environment),
-    |pass| effects.encode(&prepared, pass),
+    view, frame.encoder, target, accepted_camera, clear, Some(environment),
+    |pass| effects.encode(&accepted, pass),
 )?;
+// Host在全部producer结束后才执行一次共享上传pump。
 ```
 
 Scene 编辑器使用 `encode_with_editor_and_linear_overlay` 同时保留现有变换预览、高亮和
-Gizmo。预览页面使用普通线性 overlay。prepare 失败时保留上一完整 sample；encode 不分配、
-不上传、不提交，重复 encode 不改变画面。相机与 `StaticSceneRenderer` 必须一致。
+Gizmo。预览页面使用普通线性 overlay。`Ok(None)`表示静态GPU源尚未Ready或当前帧动态余额不足，
+不代表空特效；caller保留上一接受的机械姿态、FX、相机与时间组合，首次可先显示无FX场景。
+失败同样不替换旧sample。encode不分配、不上传、不提交；相机与`StaticSceneRenderer`必须一致。
+`cpu_preparation_pending()`及`budget_deferred()`汇入Host的FrameDemand；单项超过整帧上限是错误，
+不能无限延期。`resource_warnings()`按实例报告坏资源，合法实例仍可准备；授权和来源身份仍归宿主。
 
 正式宿主通过 `EffectRenderer::with_consumer(DeviceResources, limits, consumer)` 接入窗口设备，
 与所属 Scene 或 Asset 共享工作集消费者。`EffectRenderResources` 接收已授权的 decoded Arc，
@@ -33,7 +41,14 @@ Gizmo。预览页面使用普通线性 overlay。prepare 失败时保留上一�
 静态 primitive 使用原 UV0，不使用源材质、不重复套原节点的 world transform，不支持蒙皮。
 设备共池按内容及 GPU 表示共享，不依赖 Arc 地址。规范纹理的完整 mip 链与 Static Mesh
 共享同一 RGBA8 sRGB/linear 表示；图集仍仅采样 LOD 0。未提供规范包装的兼容输入按
-像素/几何内容生成独立键。FX 代理的 20 B 顶点布局不与 Mesh 的不同布局混用。
+像素/几何内容生成独立键，不伪造Verified包装。plain sRGB图使用真实dual视图的独立v2表示。
+FX代理的20 B顶点布局不与Mesh的不同布局混用。
+
+正式路径按PhysicalKey保留源上传，时间或相机变化不重启同一上传。规范纹理保留原mip Arc，
+plain纹理有界验证/哈希但不复制整个RGBA分配。proxy按共享CPU额度增量打包，多个视图复用同一pack；
+队列在Host帧额度内分块复制，完整fence完成后才adopt到typed pool。
+`cancel_pending_uploads()`或Drop只释放本消费者请求，其他消费者及已提交复制仍正常完成。
+数据验证和plain哈希仍受原有输入规模限制，不能将packing字节上限表述成全部CPU耗时上限。
 
 ## 颜色、深度与表面
 
@@ -56,15 +71,19 @@ UV scale/rotation/scroll 在帧单元内部执行，repeat/clamp 后映射到当
 默认同次准备最多 8 实例、16,384 粒子、32 表面，每实例另限 4,096 粒子、4 表面。
 每实例使用纹理最多 32 个、64 MiB；纹理最长边 2,048，每个 renderer 最多 256 个，GPU 逻辑驻留 128 MiB；代理几何 8 MiB，单个静态代理最多
 20,000 三角形；每个 PreparedEffects 的实例和相机 buffer 合计最多 4 MiB。
-managed 路径在创建 GPU 对象前统一预留本批完整静态资源及相机/实例数据；纹理按完整
-mip 链计费。物理数据在设备计一次，每个消费者计自己的工作集。旧 prepared 和提交帧
+managed路径在创建GPU对象前统一预留本批完整静态资源及相机/实例数据；纹理按完整
+mip链计费。正式帧路径还在创建冻结camera/instance buffer前准确预留其动态上传字节，
+只剩本帧余额不足时返回None。静态源不得绕过scheduler即时全量上传。
+物理数据在设备计一次，每个消费者计自己的工作集。旧 prepared 和提交帧
 持有租约时不可驱逐。Queue 写入由独立上传提交保活，即使后续没有绘制也不能提前释放。
 `clear_unused` 仅释放没有 prepared/提交租约的缓存；失败准备保留旧帧。
 
 每个 prepared frame 持有自身不可变实例/相机 buffer，避免新的 prepare 覆盖在用旧帧；
 每个 managed prepared 的相机/实例 buffer 同时计入设备和消费者预算，绘制提交必须
 调用 `PreparedEffects::pin_frame`。驱动内部 staging 的实际开销仍不等于逻辑驻留计数。
-旧 `new(device)` / `prepare(queue, ...)` 仅为兼容入口，不具备跨视图设备预算保证。
+旧`new(device)`/`prepare(queue,...)`不具备跨视图设备预算保证；`prepare_managed`虽有设备驻留预算，
+仍是同步兼容入口，不受Host上传速率限制。正式应用使用`prepare_managed_with_budget`。
+共享CPU打包许可、上传额度及完成通知见[分帧上传](frame-resource-uploads.md)。
 managed构造不创建GPU对象。首次有效prepare按实际Alpha/Additive需求准备共享支持包和管线，
 连同本批源数据一起准入；Prepared持有并pin辅助租约，encode零分配。支持包包含2个BGL、
 sampler、shader及pipeline layout（一个固定组合账目），blend管线各自计账；
@@ -83,7 +102,6 @@ GPU 回归实际回读线性 HDR，覆盖 sRGB 解码、alpha/additive、目标 
 遮挡、乱序输入稳定排序、重复准备资源复用、旧帧不可变、atlas UV 约束和预算/失败后释放。
 同一异步测试体可在 wasm 浏览器运行，但 native 通过及 wasm 编译不表示浏览器视觉验收通过。
 
-2026-09-13 本批验证：两项定向 CPU 回归通过；`effects_gpu` 在 Apple M4 / Metal 上实际执行
-1 项并通过，回读覆盖上述三种代理/粒子输出。测试总耗时包含 Adapter 初始化、管线创建和
-同步回读，不能据此声称达到每帧 CPU/GPU 性能目标；真实 Cell 项目播放和浏览器视觉仍单列验收。
-生产 `render` 的 `wasm32-unknown-unknown` 目标检查通过；尚未在浏览器执行本项 GPU 测试。
+R13当前证据见[分块FX验证](../../docs/development/evidence/render-pipeline/r13-streamed-effects.md)：
+Apple M4/Metal 8项实际GPU回归通过，同测试体wasm编译通过。它们不替代真实Cell项目播放、
+浏览器运行或用户视觉验收，也不构成每帧性能承诺。

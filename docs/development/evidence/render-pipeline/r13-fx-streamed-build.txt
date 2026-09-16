@@ -1,0 +1,4 @@
+   Compiling render v0.1.0 (/Volumes/App/worktrees/1c59/Cell/render)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 56.28s
+  Executable unittests src/lib.rs (/Volumes/App/Cell/target/debug/deps/render-5841203e6f69d962)
+  Executable tests/effects_gpu.rs (/Volumes/App/Cell/target/debug/deps/effects_gpu-0de0ea066734c552)

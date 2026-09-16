@@ -5,16 +5,19 @@
 //! validate Model node/primitive ownership before supplying the corresponding decoded primitive.
 
 mod auxiliary;
+mod streamed;
 pub use auxiliary::EffectAuxiliaryStats;
+pub use streamed::EffectResourceWarning;
 
 use crate::core::{
     device_resources::DeviceResources,
-    gpu_texture::{TextureAllocation, TexturePool, texture_key_from_fingerprint, upload_texture},
+    gpu_texture::{TextureAllocation, TexturePool, upload_texture},
     resource_budget::{
         ConsumerLease, DeviceBudget, FramePins, PhysicalKey, Reservation, ResourceBudgetError,
         ResourceClass, ResourceInfo, ResourceLease,
     },
     shared_gpu_pool::{SharedGpuPool, SharedGpuPoolStats, SharedGpuResource},
+    upload_scheduler::{PreparedUpload, UploadError},
 };
 use crate::three_d::StaticCamera;
 use cell_3d::{
@@ -104,6 +107,10 @@ pub struct EffectRenderStats {
 }
 #[derive(Debug, thiserror::Error)]
 pub enum EffectRenderError {
+    #[error(transparent)]
+    Upload(#[from] UploadError),
+    #[error(transparent)]
+    FrameBudget(#[from] crate::core::frame_resources::FrameResourceError),
     #[error("effect resource admission failed: {0}")]
     ResourceBudget(#[from] ResourceBudgetError),
     #[error("effect rendering budget exceeded: {0}")]
@@ -144,7 +151,9 @@ enum GeometryKey {
 struct Geometry {
     _source: Option<Arc<DecodedPrimitive>>,
     vertices: wgpu::Buffer,
+    vertex_range: std::ops::Range<u64>,
     indices: wgpu::Buffer,
+    index_range: std::ops::Range<u64>,
     count: u32,
     center: [f64; 3],
     bytes: u64,
@@ -238,6 +247,7 @@ impl EffectRenderer {
         let geometries =
             resources.shared(|| SharedGpuPool::<Geometry>::new(resources.budget().clone()));
         let auxiliary = resources.shared(|| auxiliary::Auxiliary::new(resources.budget().clone()));
+        let streamed = streamed::StreamedEffects::new(&resources)?;
         Ok(Self {
             device: resources.shared_device(),
             limits,
@@ -250,6 +260,7 @@ impl EffectRenderer {
                 textures,
                 geometries,
                 auxiliary,
+                streamed,
                 bindings: BTreeMap::new(),
             }),
         })
@@ -545,8 +556,18 @@ impl EffectRenderer {
             for draw in &managed.draws {
                 pass.set_pipeline(&managed.pipelines[&auxiliary::variant(draw.blend)].pipeline);
                 pass.set_bind_group(1, &draw.texture.binding, &[]);
-                pass.set_vertex_buffer(0, draw.geometry.vertices.slice(..));
-                pass.set_index_buffer(draw.geometry.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.set_vertex_buffer(
+                    0,
+                    draw.geometry
+                        .vertices
+                        .slice(draw.geometry.vertex_range.clone()),
+                );
+                pass.set_index_buffer(
+                    draw.geometry
+                        .indices
+                        .slice(draw.geometry.index_range.clone()),
+                    wgpu::IndexFormat::Uint32,
+                );
                 pass.draw_indexed(0..draw.geometry.count, 0, draw.range.clone());
             }
             return;
@@ -557,8 +578,18 @@ impl EffectRenderer {
                 BlendMode::Additive => &self.legacy.as_ref().unwrap().additive,
             });
             pass.set_bind_group(1, &draw.texture.binding, &[]);
-            pass.set_vertex_buffer(0, draw.geometry.vertices.slice(..));
-            pass.set_index_buffer(draw.geometry.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.set_vertex_buffer(
+                0,
+                draw.geometry
+                    .vertices
+                    .slice(draw.geometry.vertex_range.clone()),
+            );
+            pass.set_index_buffer(
+                draw.geometry
+                    .indices
+                    .slice(draw.geometry.index_range.clone()),
+                wgpu::IndexFormat::Uint32,
+            );
             pass.draw_indexed(0..draw.geometry.count, 0, draw.range.clone());
         }
     }
@@ -773,6 +804,8 @@ impl EffectRenderer {
                     contents: bytemuck::cast_slice(&indices),
                     usage: wgpu::BufferUsages::INDEX,
                 }),
+            vertex_range: 0..vertices.len() as u64 * std::mem::size_of::<Vertex>() as u64,
+            index_range: 0..indices.len() as u64 * 4,
             count: indices.len() as u32,
             center,
             bytes,
@@ -788,6 +821,7 @@ struct ManagedRenderer {
     textures: Arc<TexturePool>,
     geometries: Arc<SharedGpuPool<Geometry>>,
     auxiliary: Arc<auxiliary::Auxiliary>,
+    streamed: streamed::StreamedEffects,
     bindings: BTreeMap<PhysicalKey, Arc<ManagedTexture>>,
 }
 struct ManagedTexture {
@@ -812,11 +846,13 @@ struct ManagedFrame {
     leases: Vec<ResourceLease>,
 }
 struct TexturePlan {
+    upload: Arc<PreparedUpload>,
     base: Arc<DecodedTextureMip>,
     verified: Option<Arc<VerifiedTextureMips>>,
     bytes: u64,
 }
 struct GeometryPlan {
+    shape: SurfaceGeometry,
     source: Option<Arc<DecodedPrimitive>>,
     // Keeps a cached allocation alive through full-candidate validation/admission.
     cached: Option<Arc<SharedGpuResource<Geometry>>>,
@@ -833,6 +869,7 @@ struct CpuDraw {
     blend: BlendMode,
 }
 struct CpuFrame {
+    defer_geometry: bool,
     textures: BTreeMap<PhysicalKey, TexturePlan>,
     geometries: BTreeMap<PhysicalKey, GeometryPlan>,
     texture_memo: BTreeMap<(usize, Option<[u8; 32]>), PhysicalKey>,
@@ -859,8 +896,9 @@ fn private_frame_key(tag: &[u8]) -> Result<PhysicalKey, EffectRenderError> {
     Ok(physical_key(tag, digest))
 }
 impl CpuFrame {
-    fn new() -> Self {
+    fn new(defer_geometry: bool) -> Self {
         Self {
+            defer_geometry,
             textures: BTreeMap::new(),
             geometries: BTreeMap::new(),
             texture_memo: BTreeMap::new(),
@@ -908,26 +946,13 @@ impl CpuFrame {
         {
             return Err(EffectRenderError::Budget("texture dimensions"));
         }
-        let (key, bytes) = if let Some(verified) = verified {
-            let bytes = verified
-                .iter()
-                .try_fold(0u64, |n, mip| n.checked_add(mip.rgba8.len() as u64))
-                .ok_or(EffectRenderError::Budget("texture mips"))?;
-            (
-                texture_key_from_fingerprint(*verified.fingerprint().as_bytes()),
-                bytes,
-            )
+        let upload = if let Some(verified) = verified {
+            PreparedUpload::verified_rgba8_mips(verified.clone())?
         } else {
-            let mut hash = Sha256::new();
-            hash.update(b"cell.fx.base-only-rgba8.v1");
-            hash.update(source.width.to_le_bytes());
-            hash.update(source.height.to_le_bytes());
-            hash.update(&source.rgba8);
-            (
-                physical_key(b"cell.fx.base-only.v1", hash.finalize().into()),
-                base_bytes,
-            )
+            PreparedUpload::decoded_rgba8_base(source.clone())?
         };
+        let key = upload.physical_key();
+        let bytes = upload.info().bytes;
         if !self.textures.contains_key(&key) {
             self.texture_bytes = self
                 .texture_bytes
@@ -941,6 +966,7 @@ impl CpuFrame {
             self.textures.insert(
                 key,
                 TexturePlan {
+                    upload,
                     base: source.clone(),
                     verified: verified.cloned(),
                     bytes,
@@ -1078,9 +1104,17 @@ impl CpuFrame {
                 {
                     return Err(EffectRenderError::Budget("proxy geometry working set"));
                 }
-                let (vertices, indices) = geometry_data(shape, source.as_deref())?;
-                let center = geometry_center(&vertices);
-                (expected, Some((vertices, indices)), center)
+                if self.defer_geometry {
+                    (
+                        expected,
+                        None,
+                        streamed::geometry_center(shape, source.as_deref()),
+                    )
+                } else {
+                    let (vertices, indices) = geometry_data(shape, source.as_deref())?;
+                    let center = geometry_center(&vertices);
+                    (expected, Some((vertices, indices)), center)
+                }
             };
             self.geometry_bytes = self
                 .geometry_bytes
@@ -1092,6 +1126,7 @@ impl CpuFrame {
             self.geometries.insert(
                 key,
                 GeometryPlan {
+                    shape: shape.clone(),
                     source,
                     cached,
                     data,
@@ -1156,13 +1191,23 @@ fn geometry_center(vertices: &[Vertex]) -> [f64; 3] {
 }
 
 impl EffectRenderer {
-    /// Managed preparation validates the complete submitted frame before admission/allocation.
-    /// Its camera/order/instances remain frozen and private; only immutable texture/proxy data share.
+    /// Synchronous compatibility preparation; source uploads are immediate and do not consume
+    /// a host frame allowance. Formal hosts use prepare_managed_with_budget instead.
+    /// Camera/order/instances remain frozen and private; immutable texture/proxy data share.
     pub fn prepare_managed(
         &mut self,
         inputs: &[EffectRenderInput<'_>],
         camera: EffectCamera,
     ) -> Result<PreparedEffects, EffectRenderError> {
+        let (cpu, particles, surfaces) = self.collect_cpu_frame(inputs, camera, false)?;
+        self.prepare_cpu_frame(cpu, particles, surfaces, camera)
+    }
+    fn collect_cpu_frame(
+        &self,
+        inputs: &[EffectRenderInput<'_>],
+        camera: EffectCamera,
+        defer_geometry: bool,
+    ) -> Result<(CpuFrame, usize, usize), EffectRenderError> {
         validate_camera(camera)?;
         let managed = self.managed.as_ref().ok_or(EffectRenderError::Invalid(
             "managed prepare requires a device resource domain",
@@ -1205,7 +1250,7 @@ impl EffectRenderer {
         {
             return Err(EffectRenderError::Budget("frame upload"));
         }
-        let mut cpu = CpuFrame::new();
+        let mut cpu = CpuFrame::new(defer_geometry);
         for input in inputs {
             let mut texture_keys = BTreeSet::new();
             let mut particle_ids = BTreeSet::new();
@@ -1262,6 +1307,22 @@ impl EffectRenderer {
         }
         cpu.draws
             .sort_unstable_by(|a, b| b.depth.total_cmp(&a.depth).then(a.id.cmp(&b.id)));
+        Ok((cpu, particles, surfaces))
+    }
+    fn prepare_cpu_frame(
+        &mut self,
+        cpu: CpuFrame,
+        particles: usize,
+        surfaces: usize,
+        camera: EffectCamera,
+    ) -> Result<PreparedEffects, EffectRenderError> {
+        let managed = self
+            .managed
+            .as_ref()
+            .ok_or(EffectRenderError::Invalid("managed resource domain"))?;
+        let instance_bytes =
+            (particles + surfaces).max(1) as u64 * std::mem::size_of::<Instance>() as u64;
+        let frame_bytes = instance_bytes + 64;
         let mut instances: Vec<_> = cpu.draws.iter().map(|draw| draw.instance).collect();
         if instances.is_empty() {
             instances.push(bytemuck::Zeroable::zeroed());
@@ -1407,6 +1468,9 @@ impl EffectRenderer {
                                 usage: wgpu::BufferUsages::INDEX,
                             },
                         ),
+                        vertex_range: 0..vertices.len() as u64
+                            * std::mem::size_of::<Vertex>() as u64,
+                        index_range: 0..indices.len() as u64 * 4,
                         count: indices.len() as u32,
                         center: value.center,
                         bytes: value.bytes,

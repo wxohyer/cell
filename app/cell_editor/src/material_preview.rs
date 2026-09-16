@@ -32,6 +32,7 @@ pub struct MaterialPreview {
     ground: bool,
     exposure: f32,
     gpu: Option<PreviewGpu>,
+    deferred: bool,
 }
 impl Default for MaterialPreview {
     fn default() -> Self {
@@ -42,6 +43,7 @@ impl Default for MaterialPreview {
             ground: true,
             exposure: 1.,
             gpu: None,
+            deferred: false,
         }
     }
 }
@@ -50,6 +52,7 @@ struct PreviewGpu {
     renderer: StaticSceneRenderer,
     view: StaticSceneView,
     prepared: Option<Prepared>,
+    needs_resource_update: bool,
 }
 struct Prepared {
     material: Arc<AssetResourceSnapshot>,
@@ -98,6 +101,21 @@ impl MaterialPreview {
         }
         result
     }
+    pub(crate) fn suspend_gpu_preparation(&mut self) {
+        if let Some(gpu) = self.gpu.as_mut() {
+            gpu.renderer.cancel_streamed_update();
+            gpu.needs_resource_update = true;
+        }
+        self.deferred = false;
+    }
+    pub(crate) fn cpu_preparation_pending(&self) -> bool {
+        self.gpu
+            .as_ref()
+            .is_some_and(|gpu| gpu.renderer.streamed_cpu_preparation_pending())
+    }
+    pub(crate) fn budget_deferred(&self) -> bool {
+        self.deferred
+    }
     fn encode_inner(
         &mut self,
         frame: &mut UiGpuFrame<'_>,
@@ -106,6 +124,7 @@ impl MaterialPreview {
         material: Option<&Arc<AssetResourceSnapshot>>,
         model: Option<&Arc<AssetResourceSnapshot>>,
     ) -> Result<(), String> {
+        self.deferred = false;
         let size = bounds.size();
         if size.x <= 0. || size.y <= 0. {
             frame.images.unregister(image);
@@ -133,7 +152,7 @@ impl MaterialPreview {
                     Default::default(),
                 )
                 .map_err(|e| e.to_string())?;
-            let renderer = StaticSceneRenderer::with_consumer(
+            let Some(renderer) = StaticSceneRenderer::with_consumer_and_frame_budget(
                 frame.context,
                 StaticSceneLimits {
                     max_draws: MAX_DRAWS + 1,
@@ -146,9 +165,14 @@ impl MaterialPreview {
                     max_skin_palette_bytes: 4 * 1024 * 1024,
                 },
                 consumer,
+                frame.resources,
             )
-            .map_err(|e| e.to_string())?;
-            let view = StaticSceneView::new(
+            .map_err(|e| e.to_string())?
+            else {
+                self.deferred = true;
+                return Ok(());
+            };
+            let view = StaticSceneView::try_new(
                 &renderer,
                 StaticViewLimits {
                     max_instance_bytes: 1024 * 1024,
@@ -156,12 +180,14 @@ impl MaterialPreview {
                     max_hdr_bytes: u64::from(MAX_EDGE).pow(2) * 8,
                     max_dimension: MAX_EDGE,
                 },
-            );
+            )
+            .map_err(|e| e.to_string())?;
             self.gpu = Some(PreviewGpu {
                 device,
                 renderer,
                 view,
                 prepared: None,
+                needs_resource_update: true,
             });
         }
         let gpu = self.gpu.as_mut().unwrap();
@@ -178,11 +204,11 @@ impl MaterialPreview {
                     _ => false,
                 }
         });
-        if !unchanged {
+        if !unchanged || gpu.needs_resource_update {
             let studio =
                 StudioSource::new(material, model.map(Arc::as_ref), self.shape, self.ground)?;
             gpu.renderer
-                .update_model(&studio.projection, &studio)
+                .begin_streamed_models(&[studio.projection.clone()], &studio)
                 .map_err(|e| e.to_string())?;
             if !gpu
                 .renderer
@@ -191,6 +217,7 @@ impl MaterialPreview {
             {
                 return Err("材质含当前预览不支持的特性".into());
             }
+            gpu.needs_resource_update = false;
             gpu.prepared = Some(Prepared {
                 material: material.clone(),
                 model: model.cloned(),
@@ -198,6 +225,11 @@ impl MaterialPreview {
                 ground: self.ground,
                 subject_bounds: studio.subject_bounds,
             });
+        }
+        let preparation = crate::preview_resource_frame::prepare(&mut gpu.renderer, frame)?;
+        self.deferred = preparation.budget_deferred;
+        if !preparation.ready {
+            return Ok(());
         }
         if self.fit_requested {
             self.orbit
@@ -214,6 +246,14 @@ impl MaterialPreview {
             .orbit
             .camera_with_minimum_far(size, self.orbit.distance() * 20.)
             .map_err(|e| e.to_string())?;
+        let dynamic = gpu
+            .renderer
+            .estimated_dynamic_upload_bytes(&gpu.view, None, None)
+            .map_err(|e| e.to_string())?;
+        if !crate::preview_resource_frame::reserve_draw(frame, dynamic)? {
+            self.deferred = true;
+            return Ok(());
+        }
         let target = match frame.images.get(image) {
             Some(target) if target.size() == (width, height) => target.clone(),
             _ => frame
@@ -305,6 +345,10 @@ impl<'a> StudioSource<'a> {
             PreviewShape::Sphere => {
                 let sphere = sphere::PreviewSphere::new();
                 geometry::PreviewGeometry {
+                    verified: std::collections::BTreeMap::from([(
+                        sphere.model.document.meshes[0].primitives[0].id.clone(),
+                        sphere.verified,
+                    )]),
                     model: sphere.model,
                     bytes: sphere.bytes,
                 }
@@ -324,6 +368,7 @@ impl<'a> StudioSource<'a> {
                         document,
                     },
                     bytes: Arc::from([]),
+                    verified: Default::default(),
                 }
             }
         };
@@ -368,7 +413,7 @@ impl<'a> StudioSource<'a> {
         };
         let floor = if ground {
             // A fresh local identifier avoids collisions with user supplied node/primitive IDs.
-            let prefix = format!("studio-{}", neutral.version.asset);
+            let prefix = studio_floor_prefix(&geometry.model.document);
             let mut floor = geometry::floor(bounds, &prefix)?;
             floor.model.version = geometry.model.version;
             let mut floor_projection =
@@ -415,6 +460,22 @@ impl SceneRenderSource for StudioSource<'_> {
         &self,
         key: &cell_3d::projection::PrimitiveKey,
     ) -> Option<Arc<VerifiedPrimitive>> {
+        if let Some(value) = self.geometry.verified.get(&key.primitive).or_else(|| {
+            self.floor
+                .as_ref()
+                .and_then(|floor| floor.verified.get(&key.primitive))
+        }) {
+            if self
+                .geometry
+                .model
+                .document
+                .primitive_fingerprint(&key.primitive)
+                .ok()
+                == Some(value.fingerprint())
+            {
+                return Some(value.clone());
+            }
+        }
         let snapshot = self.model_snapshot?;
         let canonical = cell_3d::projection::PrimitiveKey {
             model: snapshot.root,
@@ -476,4 +537,31 @@ impl SceneRenderSource for StudioSource<'_> {
             .filter(|b| b.len() as u64 == block.len)
             .map(AsRef::as_ref)
     }
+}
+
+fn studio_floor_prefix(model: &ModelAsset) -> String {
+    let names: std::collections::BTreeSet<&str> = model
+        .blocks
+        .iter()
+        .map(|b| b.role.as_str())
+        .chain(model.nodes.iter().map(|n| n.id.as_str()))
+        .chain(model.meshes.iter().map(|m| m.id.as_str()))
+        .chain(
+            model
+                .meshes
+                .iter()
+                .flat_map(|m| m.primitives.iter().map(|p| p.id.as_str())),
+        )
+        .chain(model.material_slots.iter().map(|m| m.id.as_str()))
+        .collect();
+    for index in 0..=names.len() {
+        let prefix = format!("cell-studio-floor-{index}");
+        if ["", "-node", "-mesh", "-primitive"]
+            .iter()
+            .all(|suffix| !names.contains(format!("{prefix}{suffix}").as_str()))
+        {
+            return prefix;
+        }
+    }
+    unreachable!("one more candidate than existing identifiers")
 }

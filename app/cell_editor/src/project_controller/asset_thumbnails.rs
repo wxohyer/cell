@@ -150,6 +150,14 @@ impl AssetThumbnailState {
             || self.next_candidate().is_some()
     }
 
+    /// GPU work is advanced by the Host's frame budget and completion signals. A candidate
+    /// remains visible while its GPU task owns the serial gate; that is not new CPU work.
+    pub(super) fn needs_background_poll(&self) -> bool {
+        self.read_in_flight()
+            || (self.gpu_pending.is_none()
+                && (self.ready.is_some() || self.next_candidate().is_some()))
+    }
+
     pub(super) fn read_in_flight(&self) -> bool {
         self.tasks.is_pending() || self.pending.is_some()
     }
@@ -714,6 +722,45 @@ mod tests {
             width: THUMBNAIL_EDGE,
             height: THUMBNAIL_EDGE,
         }
+    }
+
+    #[test]
+    fn gpu_wait_does_not_request_continuous_poll_but_cpu_work_and_next_candidate_do() {
+        let first = key(10);
+        let second = key(11);
+        let mut current = state(&[first.clone(), second.clone()]);
+        assert!(
+            current.needs_background_poll(),
+            "an idle candidate still needs scheduling"
+        );
+        current.gpu_pending = Some(first.clone());
+        assert!(current.is_pending(), "the one-task gate must remain held");
+        assert!(current.next_candidate().is_some());
+        assert!(
+            !current.needs_background_poll(),
+            "queued candidates cannot bypass the active GPU gate"
+        );
+        current.pending = Some(second.clone());
+        assert!(
+            current.needs_background_poll(),
+            "CPU read receipts must still be drained"
+        );
+        current.pending = None;
+        assert!(current.complete_gpu(ThumbnailResult {
+            key: first,
+            result: Ok(raster())
+        }));
+        assert!(
+            current.needs_background_poll(),
+            "GPU completion must allow the next idle candidate"
+        );
+        current.gpu_pending = Some(second.clone());
+        assert!(!current.needs_background_poll());
+        assert!(current.complete_gpu(ThumbnailResult {
+            key: second,
+            result: Err("test failure".into())
+        }));
+        assert!(!current.needs_background_poll());
     }
 
     #[test]

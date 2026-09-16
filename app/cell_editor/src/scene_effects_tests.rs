@@ -292,7 +292,7 @@ fn fixture(with_model: bool, model_anchor: bool) -> Fixture {
     scene.validate().unwrap();
     let projection =
         project_static_scene(&scene, &resources, Default::default(), &|| false).unwrap();
-    let snapshot = SceneResourceSnapshot {
+    let mut snapshot = SceneResourceSnapshot {
         residency_generation: 0,
         readiness: Default::default(),
         project: ids.generate(),
@@ -314,6 +314,45 @@ fn fixture(with_model: bool, model_anchor: bool) -> Fixture {
         demand: cell_3d::display::ResourceDemand::FULL,
         prepared: Default::default(),
     };
+    // Offline fixture preparation: production ScenePreview never falls back to UI-thread decode.
+    let mut primitives = BTreeMap::new();
+    for model in snapshot.resources.models.values() {
+        for primitive in model
+            .document
+            .meshes
+            .iter()
+            .flat_map(|mesh| &mesh.primitives)
+        {
+            let key = PrimitiveKey {
+                model: model.version,
+                primitive: primitive.id.clone(),
+            };
+            let decoded = model
+                .document
+                .decode_verified_primitive(&primitive.id, 1024 * 1024, |block| {
+                    snapshot.blocks.get(&block.blob).map(AsRef::as_ref)
+                })
+                .unwrap();
+            primitives.insert(key, Arc::new(decoded));
+        }
+    }
+    let mips = snapshot
+        .textures
+        .iter()
+        .map(|(version, texture)| {
+            (
+                *version,
+                Arc::new(
+                    texture
+                        .decode_verified_mips(1024 * 1024, |block| {
+                            snapshot.blocks.get(&block.blob).map(AsRef::as_ref)
+                        })
+                        .unwrap(),
+                ),
+            )
+        })
+        .collect();
+    snapshot.prepared = scene_editor::PreparedResources::from_verified(primitives, mips);
     assert_eq!(snapshot.effect_instances().unwrap().len(), 1);
     Fixture {
         snapshot,
@@ -571,13 +610,18 @@ fn accepting_a_new_scene_releases_picker_without_hover_or_encode() {
     let first = fixture(true, false);
     let mut preview = crate::scene_preview::ScenePreview::default();
     preview.accept_snapshot(&first.snapshot);
-    preview
-        .pick(
-            &first.snapshot,
-            math::Vec2::new(200., 200.),
-            math::Vec2::new(100., 100.),
-        )
-        .unwrap();
+    assert!(
+        preview
+            .pick(
+                &first.snapshot,
+                math::Vec2::splat(200.),
+                math::Vec2::splat(100.)
+            )
+            .unwrap()
+            .hits
+            .is_empty()
+    );
+    preview.seed_picker_for_test(&first.snapshot);
     assert!(preview.pick_cache_stats().cached_primitives > 0);
     let empty = fixture(false, false);
     preview.accept_snapshot(&empty.snapshot);
@@ -621,72 +665,93 @@ fn paused_scene_camera_redraw_reuses_evaluation_and_preserves_drafts() {
     let images = ui.external_images_mut();
     let image = ExternalImageId::new();
     let bounds = Rect::from_min_max(Vec2::ZERO, Vec2::splat(256.));
+    let settle_uploads = std::cell::Cell::new(true);
+    let frame_limits = std::cell::Cell::new(eui_winit::FrameResourceLimits::default());
     let mut frame = |preview: &mut crate::scene_preview::ScenePreview,
                      source: Option<&Arc<SceneResourceSnapshot>>|
      -> Result<Vec<u8>, String> {
-        let mut encoder = ctx.device().create_command_encoder(&Default::default());
-        let mut pins = ctx.device_resources().new_frame().unwrap();
-        preview.encode(
-            &mut UiGpuFrame {
-                context: &ctx,
-                encoder: &mut encoder,
-                pins: &mut pins,
-                images,
-                logical_size: Vec2::splat(256.),
-                physical_size: (256, 256),
-                scale_factor: 1.,
-            },
-            image,
-            bounds,
-            source,
-        )?;
-        let target = images.get(image).unwrap();
-        let buffer = ctx.device().create_buffer(&wgpu::BufferDescriptor {
-            label: Some("scene-evaluation-readback"),
-            size: 256 * 256 * 4,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        encoder.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo {
-                texture: target.texture(),
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            wgpu::TexelCopyBufferInfo {
-                buffer: &buffer,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(256 * 4),
-                    rows_per_image: Some(256),
+        for _ in 0..32 {
+            let mut resources = eui_winit::FrameResourceBudget::new(frame_limits.get());
+            let mut encoder = ctx.device().create_command_encoder(&Default::default());
+            let mut pins = ctx.device_resources().new_frame().unwrap();
+            preview.encode(
+                &mut UiGpuFrame {
+                    context: &ctx,
+                    encoder: &mut encoder,
+                    pins: &mut pins,
+                    resources: &mut resources,
+                    images,
+                    logical_size: Vec2::splat(256.),
+                    physical_size: (256, 256),
+                    scale_factor: 1.,
                 },
-            },
-            wgpu::Extent3d {
-                width: 256,
-                height: 256,
-                depth_or_array_layers: 1,
-            },
-        );
-        ctx.device_resources()
-            .submit_tracked(encoder.finish(), pins)
-            .unwrap();
-        let (send, recv) = std::sync::mpsc::channel();
-        buffer.slice(..).map_async(wgpu::MapMode::Read, move |r| {
-            let _ = send.send(r);
-        });
-        ctx.device()
-            .poll(wgpu::PollType::Wait {
-                submission_index: None,
-                timeout: Some(std::time::Duration::from_secs(20)),
-            })
-            .unwrap();
-        recv.recv_timeout(std::time::Duration::from_secs(20))
-            .unwrap()
-            .unwrap();
-        let bytes = buffer.slice(..).get_mapped_range().to_vec();
-        buffer.unmap();
-        Ok(bytes)
+                image,
+                bounds,
+                source,
+            )?;
+            let uploads =
+                render::core::upload_scheduler::UploadScheduler::shared(ctx.device_resources())
+                    .unwrap();
+            let cap = resources.begin_upload_pump().unwrap();
+            let pumped = uploads.pump(cap).unwrap();
+            resources
+                .finish_upload_pump(
+                    pumped.staging_bytes,
+                    pumped.payload_bytes,
+                    pumped.blocked.is_some(),
+                )
+                .unwrap();
+            let target = images.get(image).unwrap();
+            let buffer = ctx.device().create_buffer(&wgpu::BufferDescriptor {
+                label: Some("scene-evaluation-readback"),
+                size: 256 * 256 * 4,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            encoder.copy_texture_to_buffer(
+                wgpu::TexelCopyTextureInfo {
+                    texture: target.texture(),
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &buffer,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(256 * 4),
+                        rows_per_image: Some(256),
+                    },
+                },
+                wgpu::Extent3d {
+                    width: 256,
+                    height: 256,
+                    depth_or_array_layers: 1,
+                },
+            );
+            ctx.device_resources()
+                .submit_tracked(encoder.finish(), pins)
+                .unwrap();
+            let (send, recv) = std::sync::mpsc::channel();
+            buffer.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+                let _ = send.send(r);
+            });
+            ctx.device()
+                .poll(wgpu::PollType::Wait {
+                    submission_index: None,
+                    timeout: Some(std::time::Duration::from_secs(20)),
+                })
+                .unwrap();
+            recv.recv_timeout(std::time::Duration::from_secs(20))
+                .unwrap()
+                .unwrap();
+            let bytes = buffer.slice(..).get_mapped_range().to_vec();
+            buffer.unmap();
+            if !settle_uploads.get() || !preview.gpu_resources_pending_for_test() {
+                return Ok(bytes);
+            }
+        }
+        Err("streamed scene did not settle in 32 test host frames".into())
     };
     let first = frame(&mut preview, Some(&snapshot)).unwrap();
     let generation = preview.resource_update_generation();
@@ -813,6 +878,258 @@ fn paused_scene_camera_redraw_reuses_evaluation_and_preserves_drafts() {
     );
     assert_eq!(preview.animation_time_for_test(), frozen);
     assert_eq!(snapshot.scene, authored);
+    // A large new MatCap map needs several host frames. While it uploads, draw the accepted
+    // old pose + old FX frame through the current camera, rather than mixing in a newer sample.
+    preview.selected = None;
+    preview.interaction.configure(None);
+    preview
+        .set_display_request(render::three_d::ResolvedRenderPlan::legacy_request(
+            Default::default(),
+            None,
+            cell_3d::display::ViewPurpose::SceneEdit,
+        ))
+        .unwrap();
+    let baseline = frame(&mut preview, Some(&snapshot)).unwrap();
+    let accepted_generation = preview.resource_update_generation();
+    let mut changed = (*snapshot).clone();
+    changed.project_revision =
+        cell_project::ProjectRevision::new(snapshot.project_revision.value() + 1);
+    let map_version = version();
+    let pixels: Arc<[u8]> = Arc::from([0_u8, 255, 0, 255].repeat(64 * 64));
+    let map = TextureAsset {
+        format: PixelFormat::Rgba8Unorm,
+        origin: PixelOrigin::TopLeft,
+        blocks: vec![DataBlock {
+            role: "pixels".into(),
+            blob: db::BlobId::for_bytes(&pixels),
+            len: pixels.len() as u64,
+        }],
+        mips: vec![TextureMip {
+            width: 64,
+            height: 64,
+            chunks: vec![BlobSpan {
+                role: "pixels".into(),
+                offset: 0,
+                len: pixels.len() as u64,
+            }],
+        }],
+    };
+    changed.blocks.insert(map.blocks[0].blob, pixels);
+    changed.textures.insert(map_version, Arc::new(map));
+    changed
+        .current_versions
+        .insert(map_version.asset, map_version);
+    let material_version = version();
+    changed.materials.insert(
+        material_version,
+        Arc::new(MaterialAsset {
+            model: MaterialModel::MatCap { tint: [1.; 4] },
+            alpha: AlphaMode::Opaque,
+            double_sided: false,
+            textures: vec![TextureBinding {
+                id: id("matcap"),
+                texture: AssetRef {
+                    asset: map_version.asset,
+                    revision: Some(map_version.revision),
+                },
+                usage: TextureUsage::MatCap,
+                color_space: ColorSpace::Srgb,
+                channels: TextureChannels::Rgb,
+                uv_set: 0,
+                transform: TextureTransform {
+                    offset: [0.; 2],
+                    scale: [1.; 2],
+                    rotation: 0.,
+                },
+                sampler: Sampler {
+                    wrap_u: WrapMode::ClampToEdge,
+                    wrap_v: WrapMode::ClampToEdge,
+                    min: FilterMode::Linear,
+                    mag: FilterMode::Linear,
+                    mip: None,
+                },
+            }],
+        }),
+    );
+    changed
+        .current_versions
+        .insert(material_version.asset, material_version);
+    for draw in &mut changed.projection.draws {
+        draw.material = Some(AssetRef {
+            asset: material_version.asset,
+            revision: Some(material_version.revision),
+        });
+    }
+    // Offline canonical preparation; this is a frozen view fixture, not a Project author write.
+    let primitives = changed
+        .projection
+        .draws
+        .iter()
+        .map(|draw| {
+            let model = &changed.resources.models[&draw.geometry.model.asset].document;
+            (
+                draw.geometry.clone(),
+                changed.prepared.primitive(&draw.geometry, model).unwrap(),
+            )
+        })
+        .collect();
+    let mips = changed
+        .textures
+        .iter()
+        .map(|(version, texture)| {
+            (
+                *version,
+                Arc::new(
+                    texture
+                        .decode_verified_mips(1024 * 1024, |block| {
+                            changed.blocks.get(&block.blob).map(AsRef::as_ref)
+                        })
+                        .unwrap(),
+                ),
+            )
+        })
+        .collect();
+    changed.prepared = scene_editor::PreparedResources::from_verified(primitives, mips);
+    let changed = Arc::new(changed);
+    frame_limits.set(eui_winit::FrameResourceLimits {
+        cpu_prepare_bytes: 1024 * 1024,
+        upload_bytes: 4096,
+    });
+    settle_uploads.set(false);
+    preview.seek_animation(&changed, 1.).unwrap();
+    let pending = frame(&mut preview, Some(&changed)).unwrap();
+    assert!(preview.gpu_resources_pending_for_test());
+    assert_eq!(preview.resource_update_generation(), accepted_generation);
+    assert_eq!(
+        pending, baseline,
+        "pending must retain both old material and old FX sample"
+    );
+    let pending_evaluations = preview.scene_evaluations;
+    preview.orbit.rotate(Vec2::new(12., 3.)).unwrap();
+    let panned = frame(&mut preview, Some(&changed)).unwrap();
+    assert_ne!(
+        panned, pending,
+        "pending camera movement must redraw accepted resources"
+    );
+    assert_eq!(preview.scene_evaluations, pending_evaluations);
+    let suspended_time = preview.animation_time_for_test();
+    preview.suspend_gpu_preparation();
+    assert!(!preview.gpu_resources_pending_for_test());
+    assert_eq!(preview.resource_update_generation(), accepted_generation);
+    assert_eq!(preview.animation_time_for_test(), suspended_time);
+    assert_eq!(
+        preview.gpu_frame_demand(),
+        eui_winit::FrameDemand::default()
+    );
+    settle_uploads.set(true);
+    let committed = frame(&mut preview, Some(&changed)).unwrap();
+    assert!(!preview.gpu_resources_pending_for_test());
+    assert_ne!(committed, panned);
+    assert_eq!(preview.scene_evaluations, pending_evaluations);
+    // An impossible whole-frame commit is remembered across ordinary playback ticks; increasing
+    // the budget admits a fresh current sample, rather than retrying the same doomed work forever.
+    let mut too_large = (*changed).clone();
+    too_large.project_revision =
+        cell_project::ProjectRevision::new(changed.project_revision.value() + 1);
+    let material = version();
+    too_large.materials.insert(
+        material,
+        Arc::new(MaterialAsset {
+            model: MaterialModel::Unlit {
+                color: [0., 0., 1., 1.],
+            },
+            alpha: AlphaMode::Opaque,
+            double_sided: false,
+            textures: Vec::new(),
+        }),
+    );
+    too_large.current_versions.insert(material.asset, material);
+    for draw in &mut too_large.projection.draws {
+        draw.material = Some(AssetRef {
+            asset: material.asset,
+            revision: Some(material.revision),
+        });
+    }
+    let too_large = Arc::new(too_large);
+    frame_limits.set(eui_winit::FrameResourceLimits {
+        cpu_prepare_bytes: 1024 * 1024,
+        upload_bytes: 100,
+    });
+    preview.seek_animation(&too_large, 1.).unwrap();
+    let rejected = frame(&mut preview, Some(&too_large)).unwrap_err();
+    assert!(rejected.contains("frame allowance"), "{rejected}");
+    let rejected_evaluations = preview.scene_evaluations;
+    let rejected_generation = preview.resource_update_generation();
+    preview.play_animation();
+    for _ in 0..3 {
+        preview.update_animation(&too_large, 0.01).unwrap();
+        assert_eq!(frame(&mut preview, Some(&too_large)).unwrap_err(), rejected);
+        assert_eq!(preview.scene_evaluations, rejected_evaluations);
+        assert_eq!(preview.resource_update_generation(), rejected_generation);
+        assert!(!preview.gpu_resources_pending_for_test());
+    }
+    preview.pause_animation();
+    frame_limits.set(eui_winit::FrameResourceLimits {
+        cpu_prepare_bytes: 1024 * 1024,
+        upload_bytes: 4096,
+    });
+    frame(&mut preview, Some(&too_large)).unwrap();
+    assert_eq!(
+        preview.resource_update_generation(),
+        rejected_generation + 1
+    );
+    assert_eq!(preview.scene_evaluations, rejected_evaluations + 1);
+    // A selected animated zero-scale mesh retains validated resources but has no accepted draw.
+    // Its CPU descriptor must not leak into the geometry highlight mask or picking projection.
+    let mut hidden = (*too_large).clone();
+    hidden.project_revision =
+        cell_project::ProjectRevision::new(too_large.project_revision.value() + 1);
+    hidden.author_revision += 1;
+    let old_clip = f.clip.unwrap();
+    let hidden_clip = ResourceVersion {
+        asset: old_clip.asset,
+        revision: version().revision,
+    };
+    let mut animation = (**hidden.animations.get(&old_clip).unwrap()).clone();
+    animation.clip.tracks.push(NodeAnimationTrack {
+        node: id("basis"),
+        translation: None,
+        rotation: None,
+        scale: Some(AnimationChannel {
+            interpolation: Interpolation::Linear,
+            components: 3,
+            times: vec![0., 8.],
+            values: vec![0.; 6],
+            in_tangents: None,
+            out_tangents: None,
+        }),
+    });
+    animation.clip.validate().unwrap();
+    hidden.animations.remove(&old_clip);
+    hidden.animations.insert(hidden_clip, Arc::new(animation));
+    hidden
+        .current_versions
+        .insert(hidden_clip.asset, hidden_clip);
+    for component in hidden.scene.components.values_mut() {
+        if let SceneComponentKind::Effect(binding) = &mut component.kind {
+            for mapping in &mut binding.clip_phase_maps {
+                if mapping.clip.asset == old_clip.asset {
+                    mapping.clip.revision = Some(hidden_clip.revision);
+                }
+            }
+        }
+    }
+    let hidden = Arc::new(hidden);
+    preview.selected = Some(entity);
+    preview.set_animation_clip(Some(hidden_clip));
+    frame(&mut preview, Some(&hidden)).unwrap();
+    assert!(
+        preview
+            .pick(&hidden, Vec2::splat(256.), Vec2::splat(128.))
+            .unwrap()
+            .hits
+            .is_empty()
+    );
     assert!(pollster::block_on(scope.pop()).is_none());
 }
 

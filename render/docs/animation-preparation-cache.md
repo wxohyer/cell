@@ -31,3 +31,13 @@ project read-only, samples 60 animated projections over the clip duration in run
 sources in one debug binary. Device creation and projection sampling are outside measured
 intervals. It measures pending CPU preparation without uploads, command submission or GUI
 presentation; it cannot establish an end-to-end frame rate or first-visible-frame time.
+
+## Measured Engine result
+
+On the 199-draw Engine project, the same debug binary's interleaved 60-sample CPU comparison
+measured owned preparation at p50 **30.836 ms**, p95 **47.222 ms**, versus the borrowed compatibility
+path at p50 **250.967 ms**, p95 **334.916 ms**. The owned warm samples added zero metadata
+validations, geometry fingerprints or decoded source queries. Initial preparation remained about
+236 ms. The remaining approximately 31 ms median is still a performance cost; these are pending
+CPU preparation times, not GUI/GPU frame times or project-opening times. See the
+[full evidence and limitations](../../docs/development/evidence/render-pipeline/animation-prepare-performance.md).

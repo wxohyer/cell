@@ -695,3 +695,144 @@ fn dropping_session_cancels_pending_preparation_and_low_quality_cannot_start_run
             .contains("资源")
     );
 }
+
+#[test]
+fn paused_progressive_resources_reveal_current_fx_without_advancing_or_replacing_authority() {
+    use scene_editor::SceneResourceReadiness::{Pending, Ready};
+    let f = fixture(true, true);
+    let mut ready_source = f.snapshot;
+    ready_source.author_dirty = true;
+    ready_source.readiness = ready_source
+        .current_versions
+        .values()
+        .copied()
+        .map(|v| (v, Ready))
+        .collect();
+    ready_source.residency_generation = 2;
+    let complete = Arc::new(ready_source);
+    let mut partial = (*complete).clone();
+    partial.residency_generation = 0;
+    partial
+        .readiness
+        .values_mut()
+        .for_each(|state| *state = Pending);
+    partial.blocks.clear();
+    partial.prepared = Default::default();
+    let partial = Arc::new(partial);
+    let mut session = ready(partial.clone(), Default::default());
+    session.advance(0.5).unwrap();
+    session.control(SceneExecutionControl::Pause).unwrap();
+    session.observer.rotate(math::Vec2::new(13., 7.)).unwrap();
+    let time = session.sample();
+    let pose = session.projection().cloned();
+    let camera = session.observer;
+    assert!(session.effect_inputs().is_empty());
+    assert_eq!(
+        session.projection().unwrap().draws.len(),
+        1,
+        "logical pose exists even before geometry arrives"
+    );
+    let mut reference = ready(complete.clone(), Default::default());
+    reference.advance(0.5).unwrap();
+    let expected = reference.effect_inputs()[0].frame.clone();
+    assert!(session.update_resources(complete.clone()).unwrap());
+    assert_eq!(session.state(), SceneExecutionState::Paused);
+    assert_eq!(session.sample(), time);
+    assert_eq!(session.projection(), pose.as_ref());
+    assert_eq!(session.observer, camera);
+    assert_eq!(session.effect_inputs()[0].frame, &expected);
+    assert!(Arc::ptr_eq(session.source().unwrap(), &complete));
+    assert!(
+        !session.update_resources(partial).unwrap(),
+        "late generation cannot regress the ready view"
+    );
+    assert!(!session.update_resources(complete.clone()).unwrap());
+    assert_eq!(session.sample(), time);
+    assert!(complete.author_dirty);
+}
+
+#[test]
+fn progressive_foreign_baseline_or_residency_loss_preserves_live_session() {
+    use scene_editor::SceneResourceReadiness::{Pending, Ready};
+    let mut source = fixture(false, false).snapshot;
+    source.readiness = source
+        .current_versions
+        .values()
+        .copied()
+        .map(|v| (v, Ready))
+        .collect();
+    source.residency_generation = 2;
+    let source = Arc::new(source);
+    let mut session = ready(source.clone(), Default::default());
+    session.advance(0.25).unwrap();
+    session.control(SceneExecutionControl::Pause).unwrap();
+    let time = session.sample();
+    let old_frame = session.effect_inputs()[0].frame.clone();
+    let mut foreign = (*source).clone();
+    foreign.residency_generation += 1;
+    foreign.author_revision += 1;
+    assert!(session.update_resources(Arc::new(foreign)).is_err());
+    let mut regressed = (*source).clone();
+    regressed.residency_generation += 1;
+    *regressed.readiness.values_mut().next().unwrap() = Pending;
+    assert!(session.update_resources(Arc::new(regressed)).is_err());
+    let mut dropped = (*source).clone();
+    dropped.residency_generation += 1;
+    dropped.blocks.clear();
+    assert!(session.update_resources(Arc::new(dropped)).is_err());
+    assert!(Arc::ptr_eq(session.source().unwrap(), &source));
+    assert_eq!(session.sample(), time);
+    assert_eq!(session.effect_inputs()[0].frame, &old_frame);
+    assert_eq!(session.state(), SceneExecutionState::Paused);
+}
+
+#[test]
+fn stop_and_drop_cancel_remaining_reads_after_initial_runtime_frame_is_ready() {
+    for drop_session in [false, true] {
+        let source = Arc::new(fixture(false, false).snapshot);
+        let mut session = SceneExecutionSession::default();
+        let ticket = begin(&mut session, source.clone(), Default::default());
+        session
+            .complete_preparation(ticket.run_id, Ok(source.clone()))
+            .unwrap();
+        assert!(!ticket.context.cancellation.is_cancelled());
+        session.control(SceneExecutionControl::Pause).unwrap();
+        let mut next = (*source).clone();
+        next.residency_generation += 1;
+        assert!(session.update_resources(Arc::new(next)).unwrap());
+        assert!(!ticket.context.cancellation.is_cancelled());
+        if drop_session {
+            drop(session);
+        } else {
+            session.control(SceneExecutionControl::Stop).unwrap();
+        }
+        assert!(
+            ticket.context.cancellation.is_cancelled(),
+            "ready/paused runtime still owns the progressive read lifetime"
+        );
+    }
+}
+
+#[test]
+fn authority_revalidation_stops_changed_source_and_cancels_running_reads() {
+    let source = Arc::new(fixture(true, true).snapshot);
+    let mut session = SceneExecutionSession::default();
+    let ticket = begin(&mut session, source.clone(), Default::default());
+    session
+        .complete_preparation(ticket.run_id, Ok(source.clone()))
+        .unwrap();
+    session.advance(0.5).unwrap();
+    session.control(SceneExecutionControl::Pause).unwrap();
+    // Resource admission errors deliberately preserve the last valid Run; authority invalidation
+    // is a separate decision and must invoke reauthorize/Stop in the composition root.
+    let mut changed = (*source).clone();
+    changed.author_revision += 1;
+    changed.residency_generation += 1;
+    assert!(session.update_resources(Arc::new(changed.clone())).is_err());
+    assert_eq!(session.state(), SceneExecutionState::Paused);
+    assert!(!ticket.context.cancellation.is_cancelled());
+    assert!(!session.reauthorize(&changed));
+    assert_eq!(session.state(), SceneExecutionState::Stopped);
+    assert!(session.source().is_none());
+    assert!(ticket.context.cancellation.is_cancelled());
+}

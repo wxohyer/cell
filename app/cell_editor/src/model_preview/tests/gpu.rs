@@ -30,6 +30,9 @@ pub(super) fn benchmark_loaded_on_gpu(
         preview
             .encode(
                 &mut UiGpuFrame {
+                    resources: &mut render::core::frame_resources::FrameResourceBudget::new(
+                        Default::default(),
+                    ),
                     context: &context,
                     encoder: &mut encoder,
                     pins: &mut pins,
@@ -176,9 +179,25 @@ fn pixels(
     source: ModelPreviewSource<'_>,
     animation: Option<(&AnimationClip, f64)>,
 ) -> (Arc<ExternalImageTarget>, Vec<u8>) {
+    crate::preview_resource_frame::settle(context, images, |frame| {
+        preview.encode(
+            frame,
+            image,
+            Rect::from_min_max(Vec2::ZERO, Vec2::splat(EDGE as f32)),
+            Some(source),
+            animation,
+        )?;
+        Ok(preview.gpu.as_ref().is_some_and(|g| {
+            !g.renderer.streamed_status().pending
+                && g.gaussian
+                    .as_ref()
+                    .is_none_or(|cloud| !cloud.streamed_status().pending)
+        }) && !preview.budget_deferred())
+    });
     let mut encoder = context.device().create_command_encoder(&Default::default());
     let mut pins = context.device_resources().new_frame().unwrap();
     let mut frame = UiGpuFrame {
+        resources: &mut render::core::frame_resources::FrameResourceBudget::new(Default::default()),
         context,
         encoder: &mut encoder,
         pins: &mut pins,
@@ -425,7 +444,7 @@ fn model_viewer_mesh_skin_gaussian_share_frame_and_clear_failed_images() {
     let cloud = Arc::new(GaussianPreviewResource {
         project: snapshot.project,
         version: snapshot.root,
-        cloud: (*cloud).clone(),
+        cloud: cloud.clone(),
     });
     preview.set_ground(true);
     preview.fit_requested = true;
@@ -479,6 +498,7 @@ fn model_viewer_mesh_skin_gaussian_share_frame_and_clear_failed_images() {
     let mut encoder = context.device().create_command_encoder(&Default::default());
     let mut pins = context.device_resources().new_frame().unwrap();
     let mut frame = UiGpuFrame {
+        resources: &mut render::core::frame_resources::FrameResourceBudget::new(Default::default()),
         context: &context,
         encoder: &mut encoder,
         pins: &mut pins,

@@ -1,4 +1,6 @@
 //! Real document views in the shared Workbench grid. ProjectSession owns all edits.
+#[path = "scene_display.rs"]
+mod scene_display;
 use crate::{
     blueprint_surface::BlueprintViews,
     editor_registry::EditorKind,
@@ -53,6 +55,7 @@ enum Surface {
         commands: Vec<(WidgetId, &'static str)>,
         toolbar: WidgetId,
         preview: ScenePreview,
+        display_controls: scene_display::DisplayControls,
         snapshot: Option<Arc<scene_editor::SceneResourceSnapshot>>,
     },
     Ui {
@@ -243,6 +246,16 @@ impl EditorDocuments {
                             ("创建实体", "scene-create", "cell/actions/add"),
                             ("放置 Prefab", "scene-place", "cell/resources/prefab"),
                             ("适应场景", "scene-fit", "cell/editor/axis"),
+                            (
+                                "Edit Fast",
+                                "scene-display-fast",
+                                "cell/navigation/layout-grid",
+                            ),
+                            (
+                                "Edit Preview",
+                                "scene-display-preview",
+                                "cell/resources/material",
+                            ),
                             ("刷新", "scene-refresh", "cell/navigation/refresh"),
                             ("删除选中", "scene-delete", "cell/actions/trash"),
                             ("保存场景", "scene-save", "cell/actions/save"),
@@ -307,16 +320,34 @@ impl EditorDocuments {
                                 crate::scene_tools::fixed_slot(Vec2::splat(104.), true, 14.),
                             )
                             .expect("valid navigation region");
+                        let (display_panel, display_controls) =
+                            scene_display::DisplayControls::new();
+                        let mut display_slot =
+                            crate::scene_tools::fixed_slot(Vec2::new(296., 28.), true, 132.);
+                        display_slot.item.size.height = eui::layout::LayoutLength::Auto;
+                        let mut display_host =
+                            crate::editor_toolbar::EditorToolbar::new(display_panel);
+                        display_host.set_width(296.);
+                        tools
+                            .add_anchored_tool(Box::new(display_host), display_slot)
+                            .expect("display settings region");
                         let ids = SceneCanvasIds {
                             viewport: viewport_id,
                             tools: tools.id(),
                             import_button: commands[0].0,
                             write_buttons: [
-                                commands[1].0,
-                                commands[2].0,
-                                commands[5].0,
-                                commands[6].0,
-                            ],
+                                "scene-create",
+                                "scene-place",
+                                "scene-delete",
+                                "scene-save",
+                            ]
+                            .map(|name| {
+                                commands
+                                    .iter()
+                                    .find(|(_, command)| *command == name)
+                                    .expect("scene write command is registered")
+                                    .0
+                            }),
                             transform_tools,
                             navigation,
                             timeline: timeline_id,
@@ -332,6 +363,7 @@ impl EditorDocuments {
                                 commands,
                                 toolbar: toolbar_id,
                                 preview: ScenePreview::default(),
+                                display_controls,
                                 snapshot: None,
                             },
                         )
@@ -748,6 +780,7 @@ impl EditorDocuments {
             }
         }
         self.sync_scene_playback_widgets(ui);
+        self.sync_scene_display_widgets(ui);
     }
 
     pub fn sync_blueprint_toolbar(
@@ -823,6 +856,101 @@ impl EditorDocuments {
             Surface::Blueprint { views, .. } => Some(views.clone()),
             _ => None,
         }
+    }
+    pub(crate) fn active_scene_observer(&self) -> Option<render::three_d::OrbitCamera> {
+        match &self.records.get(self.active.as_ref()?)?.surface {
+            Surface::Scene { preview, .. } => Some(preview.orbit),
+            _ => None,
+        }
+    }
+    /// View preference only. The caller forwards returned demand to the disposable resource loader.
+    pub(crate) fn active_scene_display_demand(&self) -> Option<cell_3d::display::ResourceDemand> {
+        let Surface::Scene { preview, .. } = &self.records.get(self.active.as_ref()?)?.surface
+        else {
+            return None;
+        };
+        preview.resolved_display_plan().ok().map(|plan| plan.demand)
+    }
+
+    pub(crate) fn set_scene_display_preset(
+        &mut self,
+        preset: cell_3d::display::DisplayPreset,
+    ) -> Option<cell_3d::display::ResourceDemand> {
+        let Surface::Scene { preview, .. } =
+            &mut self.records.get_mut(self.active.as_ref()?)?.surface
+        else {
+            return None;
+        };
+        preview
+            .set_display_request(cell_3d::display::DisplayRequest::preset(
+                preset,
+                cell_3d::display::ViewPurpose::SceneEdit,
+            ))
+            .ok()?;
+        Some(preview.resolved_display_plan().ok()?.demand)
+    }
+    /// Display preferences never issue author Commands. The caller forwards only a changed
+    /// resource demand to the existing disposable loader and requests a repaint.
+    pub(crate) fn scene_display_action(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        action: &UiAction,
+    ) -> Option<Result<cell_3d::display::ResourceDemand, String>> {
+        let record = self.records.get_mut(self.active.as_ref()?)?;
+        let Surface::Scene {
+            preview,
+            display_controls,
+            ..
+        } = &mut record.surface
+        else {
+            return None;
+        };
+        let intent = display_controls.action(action)?;
+        let result = intent
+            .and_then(|intent| intent.apply(preview.display_request()))
+            .and_then(|request| {
+                preview.set_display_request(request)?;
+                Ok(preview.resolved_display_plan()?.demand)
+            });
+        self.sync_scene_display_widgets(ui);
+        Some(result)
+    }
+    pub(crate) fn sync_scene_display_widgets(&self, ui: &mut DeclarativeUi) {
+        for record in self.records.values() {
+            if let Surface::Scene {
+                preview,
+                display_controls,
+                ..
+            } = &record.surface
+            {
+                display_controls.sync(
+                    ui,
+                    preview.display_request(),
+                    preview.display_shadow_status(),
+                    preview.display_preparing(),
+                );
+            }
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn scene_display_ids_for_test(&self) -> Option<BTreeMap<&'static str, WidgetId>> {
+        let Surface::Scene {
+            display_controls, ..
+        } = &self.records.get(self.active.as_ref()?)?.surface
+        else {
+            return None;
+        };
+        Some(display_controls.test_ids().into_iter().collect())
+    }
+    #[cfg(test)]
+    pub(crate) fn scene_display_request_for_test(
+        &self,
+    ) -> Option<cell_3d::display::DisplayRequest> {
+        let Surface::Scene { preview, .. } = &self.records.get(self.active.as_ref()?)?.surface
+        else {
+            return None;
+        };
+        Some(preview.display_request())
     }
     pub fn active_scene_ids(&self) -> Option<SceneCanvasIds> {
         match &self.records.get(self.active.as_ref()?)?.surface {
@@ -1046,6 +1174,51 @@ impl EditorDocuments {
                 .flatten()
         })
     }
+    /// Resource work for the same visible panes that encode_gpu_frame will visit. Execution
+    /// state is not inspected here; the exclusive runtime host chooses its own demand instead.
+    pub(crate) fn suspend_gpu_preparation(&mut self) {
+        for record in self.records.values_mut() {
+            match &mut record.surface {
+                Surface::Scene { preview, .. } => preview.suspend_gpu_preparation(),
+                Surface::Model(document) => document.suspend_gpu_preparation(),
+                Surface::Material(document) => document.suspend_gpu_preparation(),
+                Surface::Effect(document) => document.suspend_gpu_preparation(),
+                _ => {}
+            }
+        }
+    }
+    pub(crate) fn scene_gpu_frame_demand(&self, ui: &DeclarativeUi) -> eui_winit::FrameDemand {
+        let mut demand = eui_winit::FrameDemand::default();
+        for key in self.visible_keys(ui) {
+            let Some(record) = self.records.get(&key) else {
+                continue;
+            };
+            let view = match &record.surface {
+                Surface::Scene { preview, ids, .. } => {
+                    let drawable = ui
+                        .runtime()
+                        .scene()
+                        .with_widget(ids.viewport, |widget| {
+                            let bounds = widget.bounds();
+                            bounds.width() > 0. && bounds.height() > 0.
+                        })
+                        .unwrap_or(false);
+                    if drawable {
+                        preview.gpu_frame_demand()
+                    } else {
+                        Default::default()
+                    }
+                }
+                Surface::Effect(document) => document.gpu_frame_demand(),
+                Surface::Model(document) => document.gpu_frame_demand(),
+                Surface::Material(document) => document.gpu_frame_demand(),
+                _ => Default::default(),
+            };
+            demand.cpu_preparation_pending |= view.cpu_preparation_pending;
+            demand.budget_deferred |= view.budget_deferred;
+        }
+        demand
+    }
     fn visible_keys(&self, ui: &DeclarativeUi) -> Vec<String> {
         ui.runtime()
             .scene()
@@ -1163,6 +1336,7 @@ impl EditorDocuments {
         for record in self.records.values_mut() {
             if let Surface::Scene { preview, .. } = &mut record.surface {
                 preview.interaction.cancel();
+                preview.orbit.cancel_pan_inertia();
             }
         }
     }

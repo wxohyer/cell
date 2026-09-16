@@ -26,6 +26,7 @@ pub(crate) struct EffectPreview {
     guide_resources: EffectRenderResources,
     bounds: Option<WorldBounds>,
     gpu: Option<PreviewGpu>,
+    deferred: bool,
 }
 struct PreviewGpu {
     device: Arc<wgpu::Device>,
@@ -49,6 +50,7 @@ impl Default for EffectPreview {
             guide_resources: Default::default(),
             bounds: None,
             gpu: None,
+            deferred: false,
         }
     }
 }
@@ -143,12 +145,33 @@ impl EffectPreview {
         self.frame = frame;
         Ok(count)
     }
+    pub(crate) fn suspend_gpu_preparation(&mut self) {
+        if let Some(gpu) = self.gpu.as_mut() {
+            gpu.effects.cancel_pending_uploads();
+        }
+        self.deferred = false;
+    }
+    pub(crate) fn gpu_frame_demand(&self) -> eui_winit::FrameDemand {
+        eui_winit::FrameDemand {
+            cpu_preparation_pending: self
+                .gpu
+                .as_ref()
+                .is_some_and(|gpu| gpu.effects.cpu_preparation_pending()),
+            budget_deferred: self.deferred
+                || self
+                    .gpu
+                    .as_ref()
+                    .is_some_and(|gpu| gpu.effects.budget_deferred()),
+            ..Default::default()
+        }
+    }
     pub fn encode(
         &mut self,
         frame: &mut UiGpuFrame<'_>,
         image: ExternalImageId,
         bounds: Rect,
     ) -> Result<(), String> {
+        self.deferred = false;
         let size = bounds.size();
         if size.x <= 0. || size.y <= 0. {
             return Ok(());
@@ -174,16 +197,19 @@ impl EffectPreview {
                     Default::default(),
                 )
                 .map_err(|e| e.to_string())?;
-            let mut scene = StaticSceneRenderer::with_consumer(
+            let Some(scene) = StaticSceneRenderer::with_consumer_and_frame_budget(
                 frame.context,
                 StaticSceneLimits::default(),
                 consumer,
+                frame.resources,
             )
-            .map_err(|e| e.to_string())?;
-            scene
-                .update(&Default::default(), &EmptySource)
+            .map_err(|e| e.to_string())?
+            else {
+                self.deferred = true;
+                return Ok(());
+            };
+            let view = StaticSceneView::try_new(&scene, StaticViewLimits::default())
                 .map_err(|e| e.to_string())?;
-            let view = StaticSceneView::new(&scene, StaticViewLimits::default());
             let effects = EffectRenderer::with_consumer(
                 frame.context.device_resources().clone(),
                 EffectRenderLimits::default(),
@@ -202,13 +228,6 @@ impl EffectPreview {
         let down = (2048. / raw.x.max(raw.y).max(1.)).min(1.);
         let width = (raw.x * down).ceil().clamp(1., 2048.) as u32;
         let height = (raw.y * down).ceil().clamp(1., 2048.) as u32;
-        let target = match frame.images.get(image) {
-            Some(t) if t.size() == (width, height) => t.clone(),
-            _ => frame
-                .images
-                .create_target(image, width, height, wgpu::TextureFormat::Rgba8UnormSrgb)
-                .map_err(|e| e.to_string())?,
-        };
         let camera = self
             .orbit
             .camera(Vec2::new(width as f32, height as f32))
@@ -226,22 +245,42 @@ impl EffectPreview {
                 resources: &self.guide_resources,
             });
         }
-        let prepared = gpu
+        let environment = self.ground.then(|| {
+            let mut e = StaticEnvironment::editor(size, self.orbit.distance());
+            e.sky = false;
+            e
+        });
+        let dynamic = gpu
+            .scene
+            .estimated_dynamic_upload_bytes(&gpu.view, environment.as_ref(), None)
+            .map_err(|e| e.to_string())?;
+        if !crate::preview_resource_frame::reserve_draw(frame, dynamic)? {
+            self.deferred = true;
+            return Ok(());
+        }
+        let Some(prepared) = gpu
             .effects
-            .prepare_managed(
+            .prepare_managed_with_budget(
                 &inputs,
                 EffectCamera {
                     scene: camera,
                     right: basis.right,
                     up: basis.up,
                 },
+                frame.resources,
             )
-            .map_err(|e| e.to_string())?;
-        let environment = self.ground.then(|| {
-            let mut e = StaticEnvironment::editor(size, self.orbit.distance());
-            e.sky = false;
-            e
-        });
+            .map_err(|e| e.to_string())?
+        else {
+            return Ok(());
+        };
+        let target = match frame.images.get(image) {
+            Some(t) if t.size() == (width, height) => t.clone(),
+            _ => frame
+                .images
+                .create_target(image, width, height, wgpu::TextureFormat::Rgba8UnormSrgb)
+                .map_err(|e| e.to_string())?,
+        };
+
         let clear = if self.white_background {
             [0.9, 0.9, 0.9, 1.]
         } else {
@@ -568,25 +607,6 @@ fn path_guides(
     }
     (frame, resources)
 }
-struct EmptySource;
-impl SceneRenderSource for EmptySource {
-    fn resolve(&self, _: &AssetRef) -> Option<ResourceVersion> {
-        None
-    }
-    fn model(&self, _: ResourceVersion) -> Option<&ModelAsset> {
-        None
-    }
-    fn material(&self, _: ResourceVersion) -> Option<&MaterialAsset> {
-        None
-    }
-    fn texture(&self, _: ResourceVersion) -> Option<&TextureAsset> {
-        None
-    }
-    fn block(&self, _: &DataBlock) -> Option<&[u8]> {
-        None
-    }
-}
-
 #[cfg(test)]
 #[path = "effect_preview_tests.rs"]
 mod tests;

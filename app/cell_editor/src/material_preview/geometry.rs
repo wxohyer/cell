@@ -7,6 +7,7 @@ use std::sync::Arc;
 pub(super) struct PreviewGeometry {
     pub model: Versioned<ModelAsset>,
     pub bytes: Arc<[u8]>,
+    pub verified: std::collections::BTreeMap<LocalId, Arc<VerifiedPrimitive>>,
 }
 pub(super) fn version() -> ResourceVersion {
     let mut ids = SystemIdGenerator;
@@ -83,7 +84,16 @@ impl Mesh {
             lighting: None,
             skinning: None,
         };
+        // This host-owned primitive is bounded by the fixed sphere/cylinder/floor generators.
+        // Validate once here; the foreground renderer never performs a source decode fallback.
+        let primitive = model.meshes[0].primitives[0].id.clone();
+        let verified = Arc::new(
+            model
+                .decode_verified_primitive(&primitive, 4 * 1024 * 1024, |_| Some(bytes.as_slice()))
+                .expect("valid bounded preview geometry"),
+        );
         PreviewGeometry {
+            verified: std::collections::BTreeMap::from([(primitive, verified)]),
             model: Versioned {
                 version: version(),
                 document: model,

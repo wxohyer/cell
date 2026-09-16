@@ -85,6 +85,7 @@ fn scene_document_clock_uses_elapsed_time_and_stops_for_inactive_or_paused_views
                         playback_loop: id,
                     },
                     commands: vec![],
+                    display_controls: scene_display::DisplayControls::new().1,
                     toolbar: id,
                     preview,
                     snapshot: Some(snapshot.clone()),

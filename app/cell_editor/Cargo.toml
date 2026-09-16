@@ -27,6 +27,7 @@ path = "src/bin/image_browser_acceptance.rs"
 required-features = ["image-browser-acceptance"]
 
 [dependencies]
+log = { workspace = true }
 blueprint = { path = "../../blueprint" }
 eui_project = { workspace = true }
 anyhow = { workspace = true }

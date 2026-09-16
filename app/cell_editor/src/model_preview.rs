@@ -36,6 +36,7 @@ pub struct ModelPreview {
     light_intensity: f32,
     environment: Option<StudioEnvironment>,
     gpu: Option<PreviewGpu>,
+    deferred: bool,
 }
 impl Default for ModelPreview {
     fn default() -> Self {
@@ -51,6 +52,7 @@ impl Default for ModelPreview {
                 background: true,
             }),
             gpu: None,
+            deferred: false,
         }
     }
 }
@@ -63,6 +65,7 @@ struct PreviewGpu {
     gaussian: Option<GaussianRenderer>,
     gaussian_camera: Option<(StaticCamera, (u32, u32))>,
     pose_key: Option<(usize, u64)>,
+    needs_resource_update: bool,
 }
 enum Subject {
     Mesh {
@@ -129,6 +132,32 @@ impl ModelPreview {
         }
         result
     }
+    pub(crate) fn suspend_gpu_preparation(&mut self) {
+        if let Some(gpu) = self.gpu.as_mut() {
+            gpu.renderer.cancel_streamed_update();
+            if let Some(gaussian) = gpu.gaussian.as_mut() {
+                gaussian.cancel_streamed();
+            }
+            gpu.needs_resource_update = true;
+        }
+        self.deferred = false;
+    }
+    pub(crate) fn cpu_preparation_pending(&self) -> bool {
+        self.gpu.as_ref().is_some_and(|gpu| {
+            gpu.renderer.streamed_cpu_preparation_pending()
+                || gpu
+                    .gaussian
+                    .as_ref()
+                    .is_some_and(|g| g.cpu_preparation_pending())
+        })
+    }
+    pub(crate) fn budget_deferred(&self) -> bool {
+        self.deferred
+            || self
+                .gpu
+                .as_ref()
+                .is_some_and(|gpu| gpu.gaussian.as_ref().is_some_and(|g| g.budget_deferred()))
+    }
     fn encode_inner(
         &mut self,
         frame: &mut UiGpuFrame<'_>,
@@ -137,12 +166,13 @@ impl ModelPreview {
         source: Option<ModelPreviewSource<'_>>,
         animation: Option<(&AnimationClip, f64)>,
     ) -> Result<(), String> {
+        self.deferred = false;
         let size = bounds.size();
         if size.x <= 0. || size.y <= 0. {
             frame.images.unregister(image);
             return Ok(());
         }
-        let dimensions = target_size(
+        let mut dimensions = target_size(
             size,
             frame.scale_factor,
             frame.context.device().limits().max_texture_dimension_2d,
@@ -167,7 +197,7 @@ impl ModelPreview {
                     Default::default(),
                 )
                 .map_err(|e| e.to_string())?;
-            let renderer = StaticSceneRenderer::with_consumer(
+            let Some(renderer) = StaticSceneRenderer::with_consumer_and_frame_budget(
                 frame.context,
                 StaticSceneLimits {
                     max_draws: MAX_DRAWS + 1,
@@ -182,9 +212,14 @@ impl ModelPreview {
                     max_skin_palette_bytes: 16 * 1024 * 1024,
                 },
                 consumer,
+                frame.resources,
             )
-            .map_err(|e| e.to_string())?;
-            let view = StaticSceneView::new(
+            .map_err(|e| e.to_string())?
+            else {
+                self.deferred = true;
+                return Ok(());
+            };
+            let view = StaticSceneView::try_new(
                 &renderer,
                 StaticViewLimits {
                     max_instance_bytes: 4 * 1024 * 1024,
@@ -192,7 +227,8 @@ impl ModelPreview {
                     max_hdr_bytes: u64::from(MAX_EDGE).pow(2) * 8,
                     max_dimension: MAX_EDGE,
                 },
-            );
+            )
+            .map_err(|e| e.to_string())?;
             self.gpu = Some(PreviewGpu {
                 device,
                 scope,
@@ -202,11 +238,15 @@ impl ModelPreview {
                 gaussian: None,
                 gaussian_camera: None,
                 pose_key: None,
+                needs_resource_update: true,
             });
         }
         let gpu = self.gpu.as_mut().unwrap();
         let source_changed = gpu.prepared.as_ref().is_none_or(|p| !p.matches(source));
         if source_changed {
+            if let Some(gaussian) = gpu.gaussian.as_mut() {
+                gaussian.cancel_streamed();
+            }
             gpu.prepared = Some(PreparedSource::new(source, self.ground)?);
             gpu.gaussian_camera = None;
             gpu.pose_key = None;
@@ -216,7 +256,8 @@ impl ModelPreview {
         prepared.ground = self.ground;
         let pose_key =
             animation.map(|(clip, time)| (std::ptr::from_ref(clip) as usize, time.to_bits()));
-        if source_changed || ground_changed || gpu.pose_key != pose_key {
+        if source_changed || ground_changed || gpu.pose_key != pose_key || gpu.needs_resource_update
+        {
             let mut projections = Vec::with_capacity(2);
             match &prepared.subject {
                 Subject::Mesh { model, rest, .. } => projections.push(match animation {
@@ -241,10 +282,16 @@ impl ModelPreview {
                 projections.push(prepared.floor_projection.clone());
             }
             gpu.renderer
-                .update_models(&projections, prepared)
+                .begin_streamed_models(&projections, prepared)
                 .map_err(|error| error.to_string())?;
             prepared.current_subject_bounds = current_subject_bounds;
             gpu.pose_key = pose_key;
+            gpu.needs_resource_update = false;
+        }
+        let preparation = crate::preview_resource_frame::prepare(&mut gpu.renderer, frame)?;
+        self.deferred = preparation.budget_deferred;
+        if !preparation.ready {
+            return Ok(());
         }
         if self.fit_requested {
             self.orbit
@@ -260,10 +307,15 @@ impl ModelPreview {
         gpu.view
             .set_preview_light_intensity(self.light_intensity)
             .map_err(|error| error.to_string())?;
-        gpu.renderer
-            .set_studio_environment(&mut gpu.view, self.environment)
-            .map_err(|error| error.to_string())?;
-        let camera = self
+        if !gpu
+            .renderer
+            .set_studio_environment_with_budget(&mut gpu.view, self.environment, frame.resources)
+            .map_err(|error| error.to_string())?
+        {
+            self.deferred = true;
+            return Ok(());
+        }
+        let mut camera = self
             .orbit
             .camera_with_minimum_far(size, self.orbit.distance() * 20.)
             .map_err(|error| error.to_string())?;
@@ -280,29 +332,46 @@ impl ModelPreview {
                 );
             }
             let gaussian = gpu.gaussian.as_mut().unwrap();
-            if source_changed || gpu.gaussian_camera != Some((camera, dimensions)) {
-                let focus = self.orbit.focus();
-                let back = self.orbit.basis().back;
-                let eye = std::array::from_fn(|i| {
-                    (focus[i] + back[i] * self.orbit.distance() - camera.origin[i]) as f32
-                });
-                gaussian
-                    .prepare_managed(
-                        cloud,
-                        GaussianCamera {
-                            view_projection: camera.view_projection,
-                            origin: camera.origin,
-                            eye,
-                            forward: camera.forward.map(|v| v as f32),
-                            viewport: [dimensions.0, dimensions.1],
-                        },
-                    )
-                    .map_err(|error| error.to_string())?;
-                gpu.gaussian_camera = Some((camera, dimensions));
-            }
+            let focus = self.orbit.focus();
+            let back = self.orbit.basis().back;
+            let eye = std::array::from_fn(|i| {
+                (focus[i] + back[i] * self.orbit.distance() - camera.origin[i]) as f32
+            });
+            let Some(frozen) = gaussian
+                .prepare_managed_with_budget(
+                    cloud.cloud.clone(),
+                    GaussianCamera {
+                        view_projection: camera.view_projection,
+                        origin: camera.origin,
+                        eye,
+                        forward: camera.forward.map(|v| v as f32),
+                        viewport: [dimensions.0, dimensions.1],
+                    },
+                    frame.resources,
+                )
+                .map_err(|e| e.to_string())?
+            else {
+                return Ok(());
+            };
+            let frozen_camera = frozen.camera();
+            camera = StaticCamera {
+                view_projection: frozen_camera.view_projection,
+                origin: frozen_camera.origin,
+                forward: frozen_camera.forward.map(f64::from),
+            };
+            dimensions = (frozen_camera.viewport[0], frozen_camera.viewport[1]);
+            gpu.gaussian_camera = Some((camera, dimensions));
         } else {
             gpu.gaussian = None;
             gpu.gaussian_camera = None;
+        }
+        let dynamic = gpu
+            .renderer
+            .estimated_dynamic_upload_bytes(&gpu.view, None, None)
+            .map_err(|e| e.to_string())?;
+        if !crate::preview_resource_frame::reserve_draw(frame, dynamic)? {
+            self.deferred = true;
+            return Ok(());
         }
         let target = match frame.images.get(image) {
             Some(target) if target.size() == dimensions => target.clone(),
@@ -471,10 +540,23 @@ impl PreparedSource {
     }
 }
 impl SceneRenderSource for PreparedSource {
+    fn model_owner(&self, version: ResourceVersion) -> Option<SourceModelOwner> {
+        if version == self.floor.model.version {
+            return None;
+        }
+        self.snapshot()?
+            .models
+            .get(&version)
+            .cloned()
+            .map(SourceModelOwner::Plain)
+    }
     fn decoded_primitive(
         &self,
         key: &cell_3d::projection::PrimitiveKey,
     ) -> Option<Arc<VerifiedPrimitive>> {
+        if key.model == self.floor.model.version {
+            return self.floor.verified.get(&key.primitive).cloned();
+        }
         self.snapshot()?
             .prepared
             .primitive(key, self.model(key.model)?)

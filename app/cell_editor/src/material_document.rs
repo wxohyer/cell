@@ -352,6 +352,19 @@ impl MaterialDocument {
         self.feedback_pending
     }
 
+    pub(crate) fn suspend_gpu_preparation(&mut self) {
+        self.preview.suspend_gpu_preparation();
+    }
+    pub(crate) fn gpu_frame_demand(&self) -> eui_winit::FrameDemand {
+        if !self.active || self.render_error.is_some() {
+            return Default::default();
+        }
+        eui_winit::FrameDemand {
+            cpu_preparation_pending: self.preview.cpu_preparation_pending(),
+            budget_deferred: self.preview.budget_deferred(),
+            ..Default::default()
+        }
+    }
     pub fn image(&self) -> ExternalImageId {
         self.image
     }

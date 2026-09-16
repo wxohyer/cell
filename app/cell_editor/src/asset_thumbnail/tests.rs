@@ -137,16 +137,72 @@ fn source_resolves_exact_pins_without_current_version_fallback() {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn wait(host: &mut AssetThumbnailHost) -> ThumbnailResult {
+    let resources = host.resources.as_ref().unwrap().clone();
+    let context = RenderContext::from_device_resources(resources.clone(), None, None);
+    let mut ui =
+        render::UiMeshRenderer::new_with_format(&context, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let uploads = render::core::upload_scheduler::UploadScheduler::shared(&resources).unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(40);
+    let small_limits = render::core::frame_resources::FrameResourceLimits {
+        cpu_prepare_bytes: 4096,
+        upload_bytes: 8192,
+    };
     loop {
+        resources.device().poll(wgpu::PollType::Poll).unwrap();
+        uploads.collect_completed();
         if let Some(result) = host.poll() {
             return result;
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "thumbnail background task timed out"
+            "thumbnail host frames timed out"
         );
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        // Simulate the Host's two-slot admission, not a thumbnail-owned pump or submission.
+        if resources.budget().stats().submitted_frames + 2
+            <= resources.budget().limits().max_inflight_frames
+        {
+            let limits = if host.state.is_none() {
+                render::core::frame_resources::FrameResourceLimits {
+                    cpu_prepare_bytes: 0,
+                    ..Default::default()
+                }
+            } else {
+                small_limits
+            };
+            let mut budget = render::core::frame_resources::FrameResourceBudget::new(limits);
+            let mut pins = resources.new_frame().unwrap();
+            let mut encoder = resources
+                .device()
+                .create_command_encoder(&Default::default());
+            let _ = host.encode_pending(&mut eui_winit::UiGpuFrame {
+                context: &context,
+                encoder: &mut encoder,
+                pins: &mut pins,
+                images: ui.external_images_mut(),
+                resources: &mut budget,
+                logical_size: math::Vec2::splat(192.),
+                physical_size: (192, 192),
+                scale_factor: 1.,
+            });
+            let cap = budget.begin_upload_pump().unwrap();
+            let report = uploads.pump(cap).unwrap();
+            budget
+                .finish_upload_pump(
+                    report.staging_bytes,
+                    report.payload_bytes,
+                    report.blocked.is_some(),
+                )
+                .unwrap();
+            assert_eq!(budget.stats().upload_pump_calls, 1);
+            assert!(budget.stats().cpu_prepared_bytes <= limits.cpu_prepare_bytes);
+            assert!(
+                budget.stats().dynamic_upload_reserved_bytes
+                    + budget.stats().scheduled_upload_bytes
+                    <= limits.upload_bytes
+            );
+            resources.submit_tracked(encoder.finish(), pins).unwrap();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
     }
 }
 
@@ -157,6 +213,7 @@ fn test_device_resources() -> Arc<DeviceResources> {
             wgpu::InstanceDescriptor::new_without_display_handle(),
         ));
         let adapter = instance.request_adapter(&Default::default()).await.unwrap();
+        eprintln!("Thumbnail Host GPU: {:?}", adapter.get_info());
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 required_limits: wgpu::Limits::downlevel_defaults()
@@ -241,7 +298,7 @@ fn gpu_thumbnail_host_reuses_device_and_renders_distinct_materials_and_models() 
     round.kind = AssetKind::Model;
     round.blocks.insert(model.blocks[0].blob, sphere.bytes);
     round.models.insert(round.root, Arc::new(model.clone()));
-    let round = Arc::new(round);
+    let round = prepare_model_snapshot(round);
     host.start(key(&round), Arc::clone(&round)).unwrap();
     let round_image = wait(&mut host).result.unwrap();
     let mut elongated = (*round).clone();
@@ -249,7 +306,7 @@ fn gpu_thumbnail_host_reuses_device_and_renders_distinct_materials_and_models() 
     model.nodes[0].transform.scale = [0.22, 1.8, 0.22];
     elongated.models.clear();
     elongated.models.insert(elongated.root, Arc::new(model));
-    let elongated = Arc::new(elongated);
+    let elongated = prepare_model_snapshot(elongated);
     host.start(key(&elongated), Arc::clone(&elongated)).unwrap();
     let elongated_image = wait(&mut host).result.unwrap();
     let changed = round_image
@@ -269,10 +326,9 @@ fn gpu_thumbnail_host_reuses_device_and_renders_distinct_materials_and_models() 
     assert!(Arc::ptr_eq(&target, &host.state.as_ref().unwrap().target));
     drop(elongated);
     host.poll();
-    assert_eq!(host.state.as_ref().unwrap().renderer.stats().draws, 0);
-    assert_eq!(
-        host.state.as_ref().unwrap().renderer.stats().geometry_bytes,
-        0
+    assert!(
+        host.state.is_none(),
+        "expired input releases the reusable thumbnail view and its leases"
     );
     for (name, image) in [
         ("red", red_image),
@@ -291,32 +347,365 @@ fn gpu_thumbnail_host_reuses_device_and_renders_distinct_materials_and_models() 
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
-fn thumbnail_worker_failure_reports_request_and_releases_pending_gate() {
+fn thumbnail_queue_requires_device_and_cancel_releases_pending_gate() {
     let snapshot = material_snapshot([1.; 4], 5000);
     let request = key(&snapshot);
     let mut host = AssetThumbnailHost::default();
     assert!(!host.allows_background_work());
     assert!(
-        host.start(request.clone(), snapshot)
+        host.start(request.clone(), snapshot.clone())
             .unwrap_err()
             .contains("GPU 尚未就绪")
     );
     assert!(!host.is_pending());
-
-    let mut host = AssetThumbnailHost::default();
-    host.tasks
-        .dispatch(|| async { panic!("injected thumbnail panic") })
-        .unwrap();
-    host.pending = Some(request.clone());
-    let completion = wait(&mut host);
+    host.pending = Some(PendingThumbnail {
+        key: request.clone(),
+        snapshot,
+        camera: None,
+        mapping: None,
+        cancelled: None,
+        completed: None,
+    });
+    assert!(host.cancel_pending());
+    let completion = host.poll().unwrap();
     assert_eq!(completion.key, request);
-    assert!(
-        completion
-            .result
-            .unwrap_err()
-            .contains("injected thumbnail panic")
-    );
+    assert!(completion.result.unwrap_err().contains("取消"));
     assert!(!host.is_pending());
+    assert_eq!(host.frame_demand(), FrameDemand::default());
+}
+
+#[test]
+fn map_callback_drop_marks_only_an_unsubmitted_request_as_abandoned() {
+    let abandoned = MapSignal::default();
+    drop(MapCallback(abandoned.clone()));
+    assert!(matches!(
+        abandoned.0.lock().unwrap().take(),
+        Some(MapOutcome::Abandoned)
+    ));
+    assert!(abandoned.2.is_complete());
+    let mapped = MapSignal::default();
+    MapCallback(mapped.clone()).complete(Ok(()));
+    assert!(matches!(
+        mapped.0.lock().unwrap().take(),
+        Some(MapOutcome::Finished(Ok(())))
+    ));
+    assert!(mapped.2.is_complete());
+    assert_ne!(mapped.1, abandoned.1);
+}
+
+// A real authorized loader creates opaque VerifiedPrimitive values before the Host frame.
+// Hand-constructed Model snapshots without prepared CPU data must not trigger GPU-thread decode.
+#[cfg(not(target_arch = "wasm32"))]
+fn prepare_model_snapshot(snapshot: AssetResourceSnapshot) -> Arc<AssetResourceSnapshot> {
+    use cell_project::{
+        ProjectExplorerSnapshot, ProjectHistoryState, ProjectResourceBlob,
+        ProjectResourceBlobRequest, ProjectSessionFuture, ProjectSessionPortError,
+        ProjectSessionQueryPort,
+    };
+    use db::{
+        AssetPath, AssetRecord, AssetRevision, BlobId, BlobReference, ProjectManifest,
+        ResourceCatalog,
+    };
+    struct Source {
+        manifest: ProjectManifest,
+        catalog: ResourceCatalog,
+        bytes: BTreeMap<(ResourceVersion, String), Vec<u8>>,
+        revision: cell_project::ProjectRevision,
+    }
+    impl ProjectSessionQueryPort for Source {
+        fn manifest(&self) -> &ProjectManifest {
+            &self.manifest
+        }
+        fn current_catalog(&self) -> Result<ResourceCatalog, ProjectSessionPortError> {
+            Ok(self.catalog.clone())
+        }
+        fn history_state(&self) -> Result<ProjectHistoryState, ProjectSessionPortError> {
+            Ok(Default::default())
+        }
+        fn current_explorer_snapshot(
+            &self,
+        ) -> Result<ProjectExplorerSnapshot, ProjectSessionPortError> {
+            Ok(ProjectExplorerSnapshot {
+                project_id: self.manifest.project_id,
+                generation: self.revision.value(),
+                entries: vec![],
+            })
+        }
+        fn read_resource_blob(
+            &self,
+            request: ProjectResourceBlobRequest,
+            context: cell_storage::OperationContext,
+        ) -> ProjectSessionFuture<'_, ProjectResourceBlob> {
+            Box::pin(async move {
+                assert_eq!(request.project, self.manifest.project_id);
+                assert_eq!(request.expected_project_revision, Some(self.revision));
+                let version = ResourceVersion {
+                    asset: request.asset,
+                    revision: request.revision,
+                };
+                let bytes = self.bytes[&(version, request.role.clone())].clone();
+                context.check(bytes.len() as u64).unwrap();
+                assert!(bytes.len() as u64 <= request.max_bytes);
+                Ok(ProjectResourceBlob {
+                    project: request.project,
+                    project_revision: self.revision,
+                    asset: request.asset,
+                    revision: request.revision,
+                    role: request.role,
+                    blob: BlobId::for_bytes(&bytes),
+                    bytes,
+                })
+            })
+        }
+    }
+    let mut source = Source {
+        manifest: ProjectManifest::new(snapshot.project, "Thumbnail CPU fixture"),
+        catalog: ResourceCatalog::new(snapshot.project, "Thumbnail CPU fixture"),
+        bytes: BTreeMap::new(),
+        revision: snapshot.project_revision,
+    };
+    let mut documents: Vec<_> = snapshot
+        .models
+        .iter()
+        .map(|(v, m)| (*v, AssetDocument::new(AssetData::Model((**m).clone()))))
+        .collect();
+    documents.extend(
+        snapshot
+            .materials
+            .iter()
+            .map(|(v, m)| (*v, AssetDocument::new(AssetData::Material((**m).clone())))),
+    );
+    let mut ids = SequenceIdGenerator::new(991000);
+    for (version, document) in documents {
+        let now = serde_json::from_str("\"2026-09-16T00:00:00Z\"").unwrap();
+        source.catalog.assets.insert(
+            version.asset,
+            AssetRecord {
+                id: version.asset,
+                kind: document.kind(),
+                path: AssetPath::new(&format!("{}.asset", version.asset.as_raw())).unwrap(),
+                display_name: "Thumbnail test".into(),
+                tags: Default::default(),
+                current_revision: Some(version.revision),
+                created_at: now,
+                updated_at: now,
+            },
+        );
+        let mut payloads = vec![("content".to_owned(), document.encode().unwrap())];
+        payloads.extend(
+            document
+                .blobs()
+                .iter()
+                .map(|b| (b.role.clone(), snapshot.blocks[&b.blob].to_vec())),
+        );
+        let mut blobs = Vec::new();
+        for (role, bytes) in payloads {
+            blobs.push(BlobReference {
+                role: role.clone(),
+                blob: BlobId::for_bytes(&bytes),
+                len: bytes.len() as u64,
+            });
+            source.bytes.insert((version, role), bytes);
+        }
+        source.catalog.revisions.insert(
+            version.revision,
+            AssetRevision {
+                id: version.revision,
+                asset_id: version.asset,
+                parent: None,
+                author: ids.generate(),
+                created_at: now,
+                message: "Thumbnail fixture".into(),
+                blobs,
+            },
+        );
+    }
+    Arc::new(
+        pollster::block_on(AssetResourceSnapshot::load_with_cache(
+            &source,
+            snapshot.project,
+            snapshot.root,
+            AssetKind::Model,
+            snapshot.project_revision,
+            Default::default(),
+            Default::default(),
+            None,
+            snapshot.demand,
+            Some(Arc::new(
+                scene_editor::resource_cache::ResourceCache::default(),
+            )),
+        ))
+        .unwrap(),
+    )
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn encode_without_submit(
+    host: &mut AssetThumbnailHost,
+    resources: &Arc<DeviceResources>,
+    limits: render::core::frame_resources::FrameResourceLimits,
+) -> (
+    wgpu::CommandBuffer,
+    render::core::resource_budget::FramePins,
+    render::core::frame_resources::FrameResourceStats,
+) {
+    encode_with_budget(
+        host,
+        resources,
+        render::core::frame_resources::FrameResourceBudget::new(limits),
+    )
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn encode_with_budget(
+    host: &mut AssetThumbnailHost,
+    resources: &Arc<DeviceResources>,
+    mut budget: render::core::frame_resources::FrameResourceBudget,
+) -> (
+    wgpu::CommandBuffer,
+    render::core::resource_budget::FramePins,
+    render::core::frame_resources::FrameResourceStats,
+) {
+    let context = RenderContext::from_device_resources(resources.clone(), None, None);
+    let mut ui =
+        render::UiMeshRenderer::new_with_format(&context, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let mut encoder = resources
+        .device()
+        .create_command_encoder(&Default::default());
+    let mut pins = resources.new_frame().unwrap();
+    host.encode_pending(&mut eui_winit::UiGpuFrame {
+        context: &context,
+        encoder: &mut encoder,
+        pins: &mut pins,
+        images: ui.external_images_mut(),
+        resources: &mut budget,
+        logical_size: math::Vec2::splat(192.),
+        physical_size: (192, 192),
+        scale_factor: 1.,
+    })
+    .unwrap();
+    (encoder.finish(), pins, budget.stats())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[ignore = "requires a real GPU adapter; shared Host-frame cancellation and readback lifecycle"]
+fn gpu_thumbnail_queue_defers_cancels_and_drains_old_device_readback() {
+    use render::core::frame_resources::FrameResourceLimits;
+    let red = material_snapshot([0.85, 0.015, 0.01, 1.], 12000);
+    let blue = material_snapshot([0.01, 0.04, 0.85, 1.], 13000);
+    let resources = test_device_resources();
+    let mut host = AssetThumbnailHost::default();
+    host.set_device_resources(resources.clone());
+    let before = resources.budget().stats().physical_bytes;
+    host.start(key(&red), red.clone()).unwrap();
+    assert!(
+        host.state.is_none(),
+        "start must only queue input, not initialize GPU state"
+    );
+    assert_eq!(resources.budget().stats().physical_bytes, before);
+    let mut exhausted = render::core::frame_resources::FrameResourceBudget::default();
+    exhausted
+        .reserve_dynamic_upload(exhausted.limits().upload_bytes)
+        .unwrap();
+    let (deferred, deferred_pins, _) = encode_with_budget(&mut host, &resources, exhausted);
+    assert!(
+        host.state.is_none(),
+        "insufficient remaining allowance defers initialization"
+    );
+    assert!(host.is_pending(), "deferral must preserve the request");
+    assert!(host.frame_demand().budget_deferred);
+    drop(deferred);
+    drop(deferred_pins);
+    let (initialization, initialization_pins, initialization_stats) = encode_without_submit(
+        &mut host,
+        &resources,
+        FrameResourceLimits {
+            cpu_prepare_bytes: 0,
+            ..Default::default()
+        },
+    );
+    assert!(initialization_stats.dynamic_upload_reserved_bytes > 0);
+    assert!(
+        initialization_stats.dynamic_upload_reserved_bytes
+            <= FrameResourceLimits::default().upload_bytes
+    );
+    assert_eq!(initialization_stats.cpu_prepared_bytes, 0);
+    drop(initialization);
+    drop(initialization_pins);
+    let (command, pins, stats) = encode_without_submit(
+        &mut host,
+        &resources,
+        FrameResourceLimits {
+            cpu_prepare_bytes: 0,
+            upload_bytes: 0,
+        },
+    );
+    assert_eq!(stats.cpu_prepared_bytes, 0);
+    assert_eq!(stats.dynamic_upload_reserved_bytes, 0);
+    assert_eq!(stats.upload_pump_calls, 0, "only the Host may pump");
+    assert!(host.frame_demand().cpu_preparation_pending);
+    assert_eq!(
+        resources.budget().stats().by_class[&ResourceClass::Readback],
+        READBACK_BYTES
+    );
+    drop(command);
+    drop(pins);
+    assert!(host.cancel_pending());
+    let cancelled = host.poll().unwrap();
+    assert_eq!(cancelled.key, key(&red));
+    assert!(cancelled.result.unwrap_err().contains("取消"));
+
+    host.start(key(&blue), blue.clone()).unwrap();
+    wait(&mut host).result.unwrap();
+    host.start(key(&red), red.clone()).unwrap();
+    let (command, pins, stats) =
+        encode_without_submit(&mut host, &resources, FrameResourceLimits::default());
+    assert_eq!(stats.upload_pump_calls, 0);
+    assert!(host.frame_demand().gpu_readback_pending);
+    drop(command); // Host rejected this frame before submit; mapping must not start early.
+    drop(pins);
+    assert!(host.poll().is_none());
+    assert!(!host.frame_demand().gpu_readback_pending);
+    assert!(host.frame_demand().budget_deferred);
+    let retried = wait(&mut host);
+    assert_eq!(retried.key, key(&red));
+    retried.result.unwrap();
+
+    host.start(key(&blue), blue.clone()).unwrap();
+    let (command, pins, _) =
+        encode_without_submit(&mut host, &resources, FrameResourceLimits::default());
+    assert!(host.frame_demand().gpu_readback_pending);
+    resources.submit_tracked(command, pins).unwrap();
+    assert!(host.cancel_pending());
+    let mapped_cancel = wait(&mut host);
+    assert_eq!(mapped_cancel.key, key(&blue));
+    assert!(mapped_cancel.result.unwrap_err().contains("取消"));
+    assert!(!host.is_pending());
+
+    host.start(key(&red), red.clone()).unwrap();
+    let (command, pins, _) =
+        encode_without_submit(&mut host, &resources, FrameResourceLimits::default());
+    resources.submit_tracked(command, pins).unwrap();
+    let replacement = test_device_resources();
+    host.set_device_resources(replacement.clone());
+    assert!(
+        host.start(key(&blue), blue.clone()).is_err(),
+        "old mapping must drain before another task starts"
+    );
+    let late = wait(&mut host);
+    assert_eq!(late.key, key(&red));
+    assert!(late.result.unwrap_err().contains("设备已更换"));
+    assert!(host.state.is_none());
+    host.start(key(&blue), blue.clone()).unwrap();
+    wait(&mut host).result.unwrap();
+    assert!(Arc::ptr_eq(
+        &replacement,
+        host.state.as_ref().unwrap().context.device_resources()
+    ));
+    assert!(!Arc::ptr_eq(
+        &resources,
+        host.state.as_ref().unwrap().context.device_resources()
+    ));
 }

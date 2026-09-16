@@ -1,36 +1,34 @@
-//! Disposable Model/Material thumbnails. This narrow GPU host has no Session or storage access.
-//! One task moves the reusable GPU state to the existing serial worker and returns it with pixels.
+//! Disposable Model/Material thumbnails advanced only by the host's shared GPU frame.
+//! Start queues authorized immutable input; the host alone pumps and submits GPU uploads.
 
 mod sphere;
 #[cfg(test)]
 mod tests;
 
-use std::{
-    future::Future,
-    pin::Pin,
-    sync::{Arc, Mutex, Weak},
-    task::{Context, Poll, Waker},
-};
-
+use crate::image_decode::ImageRaster;
 use cell_3d::{asset::*, projection::*};
 use cell_graphics::paint_image::ExternalImageId;
-use cell_project::task_host::{ProjectTaskDispatch, ProjectTaskHost};
 use db::{AssetId, AssetKind, AssetRevisionId, ProjectId};
 use render::{
     RenderContext,
-    core::device_resources::DeviceResources,
+    core::{
+        device_resources::DeviceResources,
+        frame_resources::{FrameDemand, FrameResourceError, GpuReadbackSignal},
+        resource_budget::{PhysicalKey, ResourceClass, ResourceInfo, ResourceLease},
+    },
     three_d::*,
     ui::external_image::{ExternalImageLimits, ExternalImageRegistry, ExternalImageTarget},
 };
 use scene_editor::AssetResourceSnapshot;
-
-use crate::image_decode::ImageRaster;
+use std::sync::{
+    Arc, Mutex, Weak,
+    atomic::{AtomicU64, Ordering},
+};
 
 pub const THUMBNAIL_EDGE: u32 = 192;
 pub const THUMBNAIL_PROFILE: u32 = 1;
 const READBACK_BYTES: u64 = (THUMBNAIL_EDGE * THUMBNAIL_EDGE * 4) as u64;
 const MAX_DRAWS: usize = 1024;
-// Opaque linear studio background. Display transform/sRGB encoding is performed by the renderer.
 const BACKGROUND: [f64; 4] = [0.023, 0.027, 0.034, 1.];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,110 +40,362 @@ pub struct ThumbnailRequestKey {
     pub generation: u64,
     pub profile: u32,
 }
-
 pub struct ThumbnailResult {
     pub key: ThumbnailRequestKey,
     pub result: Result<ImageRaster, String>,
 }
-
-struct Completed {
-    state: Option<GpuState>,
-    result: Result<ImageRaster, String>,
+struct PendingThumbnail {
+    key: ThumbnailRequestKey,
+    snapshot: Arc<AssetResourceSnapshot>,
+    camera: Option<StaticCamera>,
+    mapping: Option<MapSignal>,
+    cancelled: Option<String>,
+    completed: Option<Result<ImageRaster, String>>,
 }
-
 #[derive(Default)]
 pub struct AssetThumbnailHost {
-    tasks: ProjectTaskHost<Completed>,
     state: Option<GpuState>,
-    pending: Option<ThumbnailRequestKey>,
+    pending: Option<PendingThumbnail>,
     resources: Option<Arc<DeviceResources>>,
+    demand: FrameDemand,
 }
-
 impl AssetThumbnailHost {
-    /// The host owns the device. Thumbnails may never request a second adapter/device.
     pub fn set_device_resources(&mut self, resources: Arc<DeviceResources>) {
         if self
             .resources
             .as_ref()
             .is_none_or(|old| !Arc::ptr_eq(old, &resources))
         {
-            self.state = None;
+            self.cancel_with_reason("缩略图设备已更换".into());
+            // A submitted mapping keeps its old device/buffer until its callback is drained.
+            if self.pending.as_ref().is_none_or(|p| p.mapping.is_none()) {
+                self.state = None;
+            }
             self.resources = Some(resources);
         }
     }
-
     pub fn allows_background_work(&self) -> bool {
         !self.is_pending()
-            && self.resources.as_ref().is_some_and(|resources| {
-                resources.budget().is_valid() && !resources.has_pending_frames()
-            })
+            && self
+                .resources
+                .as_ref()
+                .is_some_and(|r| r.budget().is_valid() && !r.has_pending_frames())
     }
-
     pub fn is_pending(&self) -> bool {
         self.pending.is_some()
     }
-
+    pub fn frame_demand(&self) -> FrameDemand {
+        FrameDemand {
+            gpu_readback_generation: self.readback_ticket().unwrap_or(0),
+            gpu_readback_pending: self
+                .pending
+                .as_ref()
+                .and_then(|p| p.mapping.as_ref())
+                .is_some_and(|signal| signal.0.lock().unwrap_or_else(|e| e.into_inner()).is_none()),
+            ..self.demand
+        }
+    }
+    /// Unique across host/project/device changes, including a retried abandoned encoder.
+    /// Kept until poll consumes the mapping, so a fast completion cannot hide its wake ticket.
+    pub fn readback_ticket(&self) -> Option<u64> {
+        self.pending
+            .as_ref()?
+            .mapping
+            .as_ref()
+            .map(|signal| signal.1)
+    }
     pub fn start(
         &mut self,
         key: ThumbnailRequestKey,
         snapshot: Arc<AssetResourceSnapshot>,
     ) -> Result<(), String> {
-        if self.is_pending() || self.tasks.is_pending() {
+        if self.is_pending() {
             return Err("缩略图任务仍在处理".into());
         }
         validate_request(&key, &snapshot)?;
-        let resources = self.resources.clone().ok_or("主窗口 GPU 尚未就绪")?;
-        let state = self.state.take();
-        match self.tasks.dispatch(move || async move {
-            let mut state = match state {
-                Some(state) => state,
-                None => match GpuState::new(resources).await {
-                    Ok(state) => state,
-                    Err(error) => {
-                        return Completed {
-                            state: None,
-                            result: Err(error),
-                        };
-                    }
-                },
-            };
-            state.release_expired_source();
-            let result = state.render(&snapshot).await;
-            Completed {
-                state: Some(state),
-                result,
-            }
-        }) {
-            Ok(ProjectTaskDispatch::Pending) => {
-                self.pending = Some(key);
-                Ok(())
-            }
-            Ok(ProjectTaskDispatch::Busy) => Err("缩略图任务仍在处理".into()),
-            Err(error) => Err(format!("缩略图任务启动失败：{error}")),
+        let resources = self.resources.as_ref().ok_or("主窗口 GPU 尚未就绪")?;
+        if !resources.budget().is_valid() {
+            return Err("缩略图设备已失效".into());
         }
-    }
-
-    pub fn poll(&mut self) -> Option<ThumbnailResult> {
-        if let Some(state) = self.state.as_mut() {
-            state.release_expired_source();
-        }
-        let completed = self.tasks.poll()?;
-        let key = self.pending.take()?;
-        let result = match completed {
-            Ok(completed) => {
-                self.state = completed.state.filter(|state| {
-                    self.resources.as_ref().is_some_and(|resources| {
-                        Arc::ptr_eq(resources, state.context.device_resources())
-                    })
-                });
-                if let Some(state) = self.state.as_mut() {
-                    state.release_expired_source();
-                }
-                completed.result
-            }
-            Err(error) => Err(format!("缩略图任务失败：{error}")),
+        self.pending = Some(PendingThumbnail {
+            key,
+            snapshot,
+            camera: None,
+            mapping: None,
+            cancelled: None,
+            completed: None,
+        });
+        self.demand = FrameDemand {
+            cpu_preparation_pending: true,
+            ..Default::default()
         };
-        Some(ThumbnailResult { key, result })
+        Ok(())
+    }
+    pub fn cancel_pending(&mut self) -> bool {
+        self.cancel_with_reason("缩略图任务已取消".into())
+    }
+    fn cancel_with_reason(&mut self, reason: String) -> bool {
+        let Some(pending) = self.pending.as_mut() else {
+            return false;
+        };
+        if let Some(state) = self.state.as_mut() {
+            state.renderer.cancel_streamed_update();
+        }
+        pending.cancelled = Some(reason.clone());
+        if pending.mapping.is_none() {
+            pending.completed = Some(Err(reason));
+        }
+        self.demand = Default::default();
+        true
+    }
+    /// Low-priority producer. Never calls UploadScheduler::pump or Queue::submit.
+    pub fn encode_pending(&mut self, frame: &mut eui_winit::UiGpuFrame<'_>) -> Result<(), String> {
+        self.demand = Default::default();
+        if self
+            .pending
+            .as_ref()
+            .is_none_or(|p| p.cancelled.is_some() || p.completed.is_some() || p.mapping.is_some())
+        {
+            return Ok(());
+        }
+        if self
+            .resources
+            .as_ref()
+            .is_none_or(|r| !Arc::ptr_eq(r, frame.context.device_resources()))
+        {
+            self.cancel_with_reason("缩略图帧与请求设备不一致".into());
+            return Ok(());
+        }
+        let result = self.encode_inner(frame);
+        if let Err(error) = &result {
+            if let Some(state) = self.state.as_mut() {
+                state.renderer.cancel_streamed_update();
+            }
+            if let Some(pending) = self.pending.as_mut() {
+                pending.completed = Some(Err(error.clone()));
+            }
+            self.demand = Default::default();
+        }
+        result
+    }
+    fn encode_inner(&mut self, frame: &mut eui_winit::UiGpuFrame<'_>) -> Result<(), String> {
+        if self.state.is_none() {
+            let Some(state) =
+                GpuState::new(frame.context.device_resources().clone(), frame.resources)?
+            else {
+                self.demand.budget_deferred = true;
+                return Ok(());
+            };
+            self.state = Some(state);
+        }
+        let pending = self.pending.as_mut().unwrap();
+        let state = self.state.as_mut().unwrap();
+        if pending.camera.is_none() {
+            pending.camera = Some(state.begin(&pending.snapshot)?);
+        }
+        if state.renderer.streamed_status().pending {
+            let minimum = StaticSceneRenderer::minimum_cpu_prepare_bytes();
+            let cap = frame.resources.cpu_prepare_remaining();
+            let cap = if cap >= minimum { cap } else { 0 };
+            if frame.resources.limits().cpu_prepare_bytes > 0
+                && frame.resources.limits().cpu_prepare_bytes < minimum
+            {
+                return Err("缩略图 CPU 帧额度不足以准备一个顶点".into());
+            }
+            let report = state
+                .renderer
+                .prepare_streamed_uploads(cap)
+                .map_err(|e| e.to_string())?;
+            frame
+                .resources
+                .report_cpu_prepared(report.cpu_packed_bytes)
+                .map_err(|e| e.to_string())?;
+            match state
+                .renderer
+                .finish_streamed_uploads_with_budget(frame.resources)
+            {
+                Ok(_) => {}
+                Err(StreamedResourceError::Frame(FrameResourceError::UploadBudgetExceeded)) => {
+                    self.demand.budget_deferred = true;
+                    return Ok(());
+                }
+                Err(error) => return Err(error.to_string()),
+            }
+            let status = state.renderer.streamed_status();
+            self.demand.cpu_preparation_pending = status.cpu_preparation_pending;
+            self.demand.budget_deferred |= status.cpu_preparation_pending
+                && cap == 0
+                && frame.resources.limits().cpu_prepare_bytes >= minimum;
+            if status.pending {
+                return Ok(());
+            }
+        }
+        let upload = state
+            .renderer
+            .estimated_dynamic_upload_bytes(&state.view, None, None)
+            .map_err(|e| e.to_string())?;
+        if upload > frame.resources.limits().upload_bytes {
+            return Err(format!("缩略图绘制需要 {upload} 字节，超过整帧上传额度"));
+        }
+        if upload > frame.resources.upload_remaining() {
+            self.demand.budget_deferred = true;
+            return Ok(());
+        }
+        frame
+            .resources
+            .reserve_dynamic_upload(upload)
+            .map_err(|e| e.to_string())?;
+        let signal = MapSignal::default();
+        frame
+            .resources
+            .register_readback(signal.2.clone())
+            .map_err(|e| e.to_string())?;
+        let token = MapCallback(signal.clone());
+        state
+            .target
+            .pin_frame(frame.pins)
+            .map_err(|e| e.to_string())?;
+        state
+            .renderer
+            .pin_frame(frame.pins)
+            .map_err(|e| e.to_string())?;
+        frame
+            .pins
+            .retain_resource(&state.readback_lease)
+            .map_err(|e| e.to_string())?;
+        state
+            .renderer
+            .encode(
+                &mut state.view,
+                frame.encoder,
+                &state.target,
+                pending.camera.unwrap(),
+                BACKGROUND,
+            )
+            .map_err(|e| e.to_string())?;
+        state
+            .renderer
+            .pin_frame(frame.pins)
+            .map_err(|e| e.to_string())?;
+        state
+            .view
+            .pin_frame(frame.pins)
+            .map_err(|e| e.to_string())?;
+        frame.encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: state.target.texture(),
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &state.readback,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(THUMBNAIL_EDGE * 4),
+                    rows_per_image: Some(THUMBNAIL_EDGE),
+                },
+            },
+            wgpu::Extent3d {
+                width: THUMBNAIL_EDGE,
+                height: THUMBNAIL_EDGE,
+                depth_or_array_layers: 1,
+            },
+        );
+        // The host may still reject/drop this encoder. Deferred mapping is tied to its actual
+        // submission; the callback guard marks an abandoned encoder so the request can retry.
+        frame.encoder.map_buffer_on_submit(
+            &state.readback,
+            wgpu::MapMode::Read,
+            ..,
+            move |result| {
+                token.complete(result.map_err(|e| format!("缩略图像素读取失败：{e}")));
+            },
+        );
+        pending.mapping = Some(signal);
+        Ok(())
+    }
+    pub fn poll(&mut self) -> Option<ThumbnailResult> {
+        if self
+            .state
+            .as_ref()
+            .is_some_and(|state| !state.context.device_resources().budget().is_valid())
+        {
+            // Terminal loss cannot require a successful map callback to release the task gate.
+            // Any late callback owns only its portable signal, never this replacement state.
+            self.state = None;
+            if let Some(pending) = self.pending.as_mut() {
+                pending.mapping = None;
+                pending.completed = Some(Err(pending
+                    .cancelled
+                    .clone()
+                    .unwrap_or_else(|| "缩略图设备已失效".into())));
+            }
+            self.demand = Default::default();
+        }
+        if let Some(pending) = self.pending.as_mut() {
+            if let Some(signal) = pending.mapping.as_ref() {
+                // A replaced device no longer belongs to the active Host polling loop. Drain it
+                // without a blocking wait; all normal mappings are polled by the shared Host.
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(state) = self.state.as_ref().filter(|s| {
+                    self.resources
+                        .as_ref()
+                        .is_none_or(|r| !Arc::ptr_eq(r, s.context.device_resources()))
+                }) {
+                    let _ = state.context.device().poll(wgpu::PollType::Poll);
+                }
+                let outcome = signal.0.lock().unwrap_or_else(|e| e.into_inner()).take();
+                if let Some(outcome) = outcome {
+                    pending.mapping = None;
+                    match outcome {
+                        MapOutcome::Abandoned if pending.cancelled.is_none() => {
+                            self.demand.budget_deferred = true;
+                        }
+                        MapOutcome::Abandoned => {
+                            pending.completed = Some(Err(pending.cancelled.clone().unwrap()))
+                        }
+                        MapOutcome::Finished(result) => {
+                            let state = self.state.as_mut().unwrap();
+                            pending.completed = Some(match (&pending.cancelled, result) {
+                                (Some(reason), _) => {
+                                    state.readback.unmap();
+                                    Err(reason.clone())
+                                }
+                                (None, Err(error)) => {
+                                    state.readback.unmap();
+                                    Err(error)
+                                }
+                                (None, Ok(())) => state.read_pixels(),
+                            });
+                        }
+                    }
+                }
+            }
+            if pending.completed.is_some() {
+                let mut pending = self.pending.take().unwrap();
+                let result = pending.completed.take().unwrap();
+                self.demand = Default::default();
+                if self.state.as_ref().is_some_and(|s| {
+                    self.resources
+                        .as_ref()
+                        .is_none_or(|r| !Arc::ptr_eq(r, s.context.device_resources()))
+                }) {
+                    self.state = None;
+                }
+                return Some(ThumbnailResult {
+                    key: pending.key,
+                    result,
+                });
+            }
+        } else if self
+            .state
+            .as_ref()
+            .is_some_and(|s| s.source.upgrade().is_none())
+        {
+            self.state = None;
+        }
+        None
     }
 }
 
@@ -174,19 +424,17 @@ struct GpuState {
     view: StaticSceneView,
     target: Arc<ExternalImageTarget>,
     readback: wgpu::Buffer,
+    // Drop the buffer before its physical accounting.
+    readback_lease: ResourceLease,
     sphere: sphere::PreviewSphere,
     source: Weak<AssetResourceSnapshot>,
 }
-
 impl GpuState {
-    async fn new(resources: Arc<DeviceResources>) -> Result<Self, String> {
+    fn new(
+        resources: Arc<DeviceResources>,
+        budget: &mut render::core::frame_resources::FrameResourceBudget,
+    ) -> Result<Option<Self>, String> {
         let context = RenderContext::from_device_resources(resources, None, None);
-        let scope = context
-            .device()
-            .push_error_scope(wgpu::ErrorFilter::Validation);
-        let allocation = context
-            .device()
-            .push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let consumer = context
             .device_resources()
             .budget()
@@ -195,7 +443,7 @@ impl GpuState {
                 Default::default(),
             )
             .map_err(|e| e.to_string())?;
-        let renderer = StaticSceneRenderer::with_consumer(
+        let Some(renderer) = StaticSceneRenderer::with_consumer_and_frame_budget(
             &context,
             StaticSceneLimits {
                 max_draws: MAX_DRAWS,
@@ -208,9 +456,13 @@ impl GpuState {
                 max_skin_palette_bytes: 4 * 1024 * 1024,
             },
             consumer,
+            budget,
         )
-        .map_err(|e| e.to_string())?;
-        let mut view = StaticSceneView::new(
+        .map_err(|e| e.to_string())?
+        else {
+            return Ok(None);
+        };
+        let mut view = StaticSceneView::try_new(
             &renderer,
             StaticViewLimits {
                 max_instance_bytes: 1024 * 1024,
@@ -218,52 +470,62 @@ impl GpuState {
                 max_hdr_bytes: READBACK_BYTES * 2,
                 max_dimension: THUMBNAIL_EDGE,
             },
-        );
+        )
+        .map_err(|e| e.to_string())?;
         view.set_shading(ShadingSettings {
             mode: ShadingMode::MaterialPreview,
             ..Default::default()
         });
         let target = make_target(&context, renderer.consumer().clone())?;
+        static NEXT_READBACK: AtomicU64 = AtomicU64::new(1);
+        let serial = NEXT_READBACK
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
+            .expect("thumbnail readback identity exhausted");
+        let mut digest = [0; 32];
+        digest[..8].copy_from_slice(&serial.to_le_bytes());
+        let mut representation = [0; 32];
+        let tag = b"cell.thumbnail.readback.v1";
+        representation[..tag.len()].copy_from_slice(tag);
+        let mut reservation = context
+            .device_resources()
+            .budget()
+            .reserve(
+                renderer.consumer(),
+                PhysicalKey {
+                    digest,
+                    representation,
+                },
+                ResourceInfo {
+                    class: ResourceClass::Readback,
+                    bytes: READBACK_BYTES,
+                },
+            )
+            .map_err(|e| e.to_string())?;
         let readback = context.device().create_buffer(&wgpu::BufferDescriptor {
             label: Some("cell.asset-thumbnail.readback"),
             size: READBACK_BYTES,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        let allocation_error = allocation.pop().await;
-        let validation_error = scope.pop().await;
-        if let Some(error) = allocation_error.or(validation_error) {
-            return Err(format!("缩略图 GPU 初始化失败：{error}"));
-        }
-        Ok(Self {
+        let readback_lease = match reservation.try_commit() {
+            Ok(lease) => lease,
+            Err(error) => {
+                drop(readback);
+                return Err(error.to_string());
+            }
+        };
+        Ok(Some(Self {
             context,
             renderer,
             view,
             target,
             readback,
+            readback_lease,
             sphere: sphere::PreviewSphere::new(),
             source: Weak::new(),
-        })
+        }))
     }
-
-    fn release_expired_source(&mut self) {
-        if self.source.upgrade().is_none() && self.renderer.stats().draws != 0 {
-            // An empty standalone projection drops resource caches without destroying the reusable
-            // device, pipelines, view, target or readback. No synthetic Scene is constructed.
-            let empty = ModelProjection {
-                model: self.sphere.model.version,
-                draws: Vec::new(),
-                bounds: None,
-                model_nodes: 0,
-            };
-            let _ = self.renderer.update_model(&empty, &EmptySource);
-        }
-    }
-
-    async fn render(
-        &mut self,
-        snapshot: &Arc<AssetResourceSnapshot>,
-    ) -> Result<ImageRaster, String> {
+    fn begin(&mut self, snapshot: &Arc<AssetResourceSnapshot>) -> Result<StaticCamera, String> {
         let source = SnapshotSource {
             snapshot,
             sphere: &self.sphere,
@@ -293,7 +555,7 @@ impl GpuState {
             AssetKind::Material => project_static_model(&self.sphere.model, limits, &|| false),
             _ => return Err("该资源类型不支持三维缩略图".into()),
         }
-        .map_err(|error| format!("无法展开缩略图模型：{error}"))?;
+        .map_err(|e| format!("无法展开缩略图模型：{e}"))?;
         if projection.draws.is_empty() || projection.bounds.is_none() {
             return Err("模型没有可预览的几何".into());
         }
@@ -309,119 +571,18 @@ impl GpuState {
         let size = math::Vec2::splat(THUMBNAIL_EDGE as f32);
         camera
             .fit(projection.bounds, size)
-            .map_err(|error| error.to_string())?;
-        let camera = camera.camera(size).map_err(|error| error.to_string())?;
-        let validation = self
-            .context
-            .device()
-            .push_error_scope(wgpu::ErrorFilter::Validation);
-        let allocation = self
-            .context
-            .device()
-            .push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-        let encoded: Result<(), String> = (|| {
-            self.renderer
-                .update_model(&projection, &source)
-                .map_err(|error| format!("缩略图资源无法渲染：{error}"))?;
-            self.source = Arc::downgrade(snapshot);
-            if !self
-                .renderer
-                .diagnostics_for_shading(ShadingMode::MaterialPreview)
-                .is_empty()
-            {
-                return Err("材质含当前预览不支持的特性".into());
-            }
-            let mut encoder =
-                self.context
-                    .device()
-                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                        label: Some("cell.asset-thumbnail.encode"),
-                    });
-            let mut pins = self
-                .context
-                .device_resources()
-                .new_frame()
-                .map_err(|e| e.to_string())?;
-            self.target
-                .pin_frame(&mut pins)
-                .map_err(|e| e.to_string())?;
-            self.renderer
-                .pin_frame(&mut pins)
-                .map_err(|e| e.to_string())?;
-            self.renderer
-                .encode(
-                    &mut self.view,
-                    &mut encoder,
-                    &self.target,
-                    camera,
-                    BACKGROUND,
-                )
-                .map_err(|error| format!("缩略图绘制失败：{error}"))?;
-            self.renderer
-                .pin_frame(&mut pins)
-                .map_err(|e| e.to_string())?;
-            self.view.pin_frame(&mut pins).map_err(|e| e.to_string())?;
-            encoder.copy_texture_to_buffer(
-                wgpu::TexelCopyTextureInfo {
-                    texture: self.target.texture(),
-                    mip_level: 0,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                wgpu::TexelCopyBufferInfo {
-                    buffer: &self.readback,
-                    layout: wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(THUMBNAIL_EDGE * 4),
-                        rows_per_image: Some(THUMBNAIL_EDGE),
-                    },
-                },
-                wgpu::Extent3d {
-                    width: THUMBNAIL_EDGE,
-                    height: THUMBNAIL_EDGE,
-                    depth_or_array_layers: 1,
-                },
-            );
-            self.context
-                .device_resources()
-                .submit_tracked(encoder.finish(), pins)
-                .map_err(|e| e.to_string())?;
-            Ok(())
-        })();
-        let allocation_error = allocation.pop().await;
-        let validation_error = validation.pop().await;
-        if let Some(error) = allocation_error.or(validation_error) {
-            return Err(format!("缩略图 GPU 绘制失败：{error}"));
-        }
-        encoded?;
-        let mapped = MapCompletion::default();
-        let callback = Arc::clone(&mapped.0);
-        self.readback
-            .slice(..)
-            .map_async(wgpu::MapMode::Read, move |result| {
-                let mut state = callback
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                state.result = Some(result.map_err(|error| format!("缩略图像素读取失败：{error}")));
-                if let Some(waker) = state.waker.take() {
-                    waker.wake();
-                }
-            });
-        // Only the native background worker waits for the GPU. Browser mapping completes through
-        // its asynchronous callback; no blocking device poll or busy loop runs on its UI thread.
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Err(error) = self.context.device().poll(wgpu::PollType::Wait {
-            submission_index: None,
-            timeout: Some(std::time::Duration::from_secs(10)),
-        }) {
-            self.readback.unmap();
-            return Err(format!("缩略图 GPU 回读超时或设备失效：{error}"));
-        }
-        mapped.await?;
+            .map_err(|e| e.to_string())?;
+        let camera = camera.camera(size).map_err(|e| e.to_string())?;
+        self.renderer
+            .begin_streamed_models(&[projection], &source)
+            .map_err(|e| format!("缩略图资源无法渲染：{e}"))?;
+        self.source = Arc::downgrade(snapshot);
+        Ok(camera)
+    }
+    fn read_pixels(&mut self) -> Result<ImageRaster, String> {
         let pixels: Arc<[u8]> = self.readback.slice(..).get_mapped_range().to_vec().into();
         self.readback.unmap();
-        // The target has an opaque background, so stored RGBA is also valid straight RGBA.
-        if !pixels.chunks_exact(4).all(|pixel| pixel[3] == 255) {
+        if pixels.len() as u64 != READBACK_BYTES || !pixels.chunks_exact(4).all(|p| p[3] == 255) {
             return Err("缩略图 GPU 输出不满足不透明 RGBA 合同".into());
         }
         Ok(ImageRaster {
@@ -429,6 +590,39 @@ impl GpuState {
             width: THUMBNAIL_EDGE,
             height: THUMBNAIL_EDGE,
         })
+    }
+}
+#[derive(Clone)]
+struct MapSignal(Arc<Mutex<Option<MapOutcome>>>, u64, Arc<GpuReadbackSignal>);
+impl Default for MapSignal {
+    fn default() -> Self {
+        static NEXT_MAPPING: AtomicU64 = AtomicU64::new(1);
+        let id = NEXT_MAPPING
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
+            .expect("thumbnail mapping identity exhausted");
+        Self(Arc::new(Mutex::new(None)), id, GpuReadbackSignal::new())
+    }
+}
+enum MapOutcome {
+    Finished(Result<(), String>),
+    Abandoned,
+}
+struct MapCallback(MapSignal);
+impl MapCallback {
+    fn complete(self, result: Result<(), String>) {
+        *self.0.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(MapOutcome::Finished(result));
+        self.0.2.complete();
+    }
+}
+impl Drop for MapCallback {
+    fn drop(&mut self) {
+        {
+            let mut state = self.0.0.lock().unwrap_or_else(|e| e.into_inner());
+            if state.is_none() {
+                *state = Some(MapOutcome::Abandoned);
+            }
+        }
+        self.0.2.complete();
     }
 }
 
@@ -488,10 +682,23 @@ struct SnapshotSource<'a> {
     sphere: &'a sphere::PreviewSphere,
 }
 impl SceneRenderSource for SnapshotSource<'_> {
+    fn model_owner(&self, version: ResourceVersion) -> Option<SourceModelOwner> {
+        self.snapshot
+            .models
+            .get(&version)
+            .cloned()
+            .map(SourceModelOwner::Plain)
+    }
     fn decoded_primitive(
         &self,
         key: &cell_3d::projection::PrimitiveKey,
     ) -> Option<Arc<VerifiedPrimitive>> {
+        if self.snapshot.kind == AssetKind::Material
+            && key.model == self.sphere.model.version
+            && key.primitive == self.sphere.model.document.meshes[0].primitives[0].id
+        {
+            return Some(self.sphere.verified.clone());
+        }
         self.snapshot
             .prepared
             .primitive(key, self.model(key.model)?)
@@ -537,49 +744,6 @@ impl SceneRenderSource for SnapshotSource<'_> {
                 .get(&block.blob)
                 .filter(|bytes| bytes.len() as u64 == block.len)
                 .map(AsRef::as_ref)
-        }
-    }
-}
-
-struct EmptySource;
-impl SceneRenderSource for EmptySource {
-    fn resolve(&self, _: &AssetRef) -> Option<ResourceVersion> {
-        None
-    }
-    fn model(&self, _: ResourceVersion) -> Option<&ModelAsset> {
-        None
-    }
-    fn material(&self, _: ResourceVersion) -> Option<&MaterialAsset> {
-        None
-    }
-    fn texture(&self, _: ResourceVersion) -> Option<&TextureAsset> {
-        None
-    }
-    fn block(&self, _: &DataBlock) -> Option<&[u8]> {
-        None
-    }
-}
-
-#[derive(Default)]
-struct MapState {
-    result: Option<Result<(), String>>,
-    waker: Option<Waker>,
-}
-#[derive(Default)]
-struct MapCompletion(Arc<Mutex<MapState>>);
-impl Future for MapCompletion {
-    type Output = Result<(), String>;
-    fn poll(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Self::Output> {
-        let mut state = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        match state.result.take() {
-            Some(result) => Poll::Ready(result),
-            None => {
-                state.waker = Some(context.waker().clone());
-                Poll::Pending
-            }
         }
     }
 }

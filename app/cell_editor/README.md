@@ -136,6 +136,13 @@ Scene 工具栏的“片段”按钮按完整周期、进气、压缩、做功�
 Material/Model 使用 `AssetResourceSnapshot` 读取授权依赖，空闲时一次只推进一个离屏任务；Material
 在临时球体上使用自身参数和贴图，Model 使用自身几何、节点变换和默认材质，skinned Model 显示
 rest pose。临时球体、GPU 设备、渲染目标、读回与缩略图均为可重建缓存，不创建作者 Scene 或项目资源。
+缩略图启动只排队已授权快照；GPU 准备与绘制在窗口的正式 Host 帧中以低优先级推进，共用该帧的
+CPU 打包与上传额度。Host 每帧统一 pump/submit，缩略图不另开 GPU worker、不自行提交或阻塞等待。
+默认渲染资源初始化也先预留上传额度；当前帧余额不足保留请求延期，超过整帧额度则明确报错。
+192×192 读回缓冲计入设备与 Thumbnail 消费方预算，并随提交保活；`map_buffer_on_submit` 完成后
+由独立信号唤醒一次 UI，`poll` 取回像素。取消、未提交命令与换设备均保留原请求身份并排空迟到结果。
+GPU 等待不触发持续重绘，CPU 读取回执和空闲候选仍正常调度。验证见
+[Host 帧缩略图证据](../../docs/development/evidence/render-pipeline/r13-thumbnails-host.txt)。
 通用图片的 straight RGBA8、GPU 容量、复用与失败合同见
 [RGBA 图片预览与缩略图](../../render/docs/raster-images.md)。
 
@@ -159,6 +166,8 @@ cargo run --locked -p cell_editor --features image-browser-acceptance --bin cell
 包含大图、透明图、HDR/EXR 及 DDS/KTX 样本。来源目录的 `picker/` 另有两张未导入图片供实际文件对话框
 操作，`acceptance.json` 列出身份、来源与重开核对结果。GPU 像素、实际应用和 Computer Use 交互仍需
 按规划分别验收并记录，生成器不会将这些项目标记为通过。
+
+场景视图的光照、工作室、曝光、环境与阴影控制见[Scene 显示设置](docs/scene-display-settings.md)。
 
 ## 文档编辑区与层级视图
 

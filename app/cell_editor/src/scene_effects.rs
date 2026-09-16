@@ -2,7 +2,10 @@
 use cell_3d::{asset::*, document::*, effects::*, projection::*, runtime::TimeSample};
 use render::effects::{EffectRenderInput, EffectRenderResources};
 use scene_editor::{SceneEffectInstance, SceneResourceSnapshot};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 /// Runtime-only choices. These never alter Animator author components.
 #[derive(Default)]
@@ -25,9 +28,9 @@ pub(crate) struct SceneEffects {
     )>,
     instances: Vec<SceneEffectInstance>,
     programs: BTreeMap<ResourceVersion, EffectProgram>,
-    resources: BTreeMap<ResourceVersion, EffectRenderResources>,
+    resources: Arc<BTreeMap<ResourceVersion, EffectRenderResources>>,
     residency: Option<(u64, cell_3d::display::ResourceDemand)>,
-    frames: Vec<(u64, ResourceVersion, EffectFrame)>,
+    frames: Arc<Vec<(u64, ResourceVersion, EffectFrame)>>,
 }
 struct AnimatorSample {
     clip: ResourceVersion,
@@ -63,9 +66,9 @@ impl SceneEffects {
         self.cache_owner = snapshot.prepared.cache.clone();
         self.instances = instances;
         self.programs = programs;
-        self.resources = resources;
+        self.resources = Arc::new(resources);
         self.residency = Some((snapshot.residency_generation, snapshot.demand));
-        self.frames.clear();
+        self.frames = Default::default();
         self.key = Some(key);
         Ok(())
     }
@@ -79,7 +82,7 @@ impl SceneEffects {
             return Ok(());
         }
         let resources = ready_effect_resources(snapshot, &self.instances, Some(&self.resources))?;
-        self.resources = resources;
+        self.resources = Arc::new(resources);
         self.cache_owner = snapshot.prepared.cache.clone();
         self.residency = Some(generation);
         Ok(())
@@ -330,11 +333,20 @@ impl SceneEffects {
         let warning = (!warnings.is_empty()).then(|| warnings.join("；"));
         self.warning_changed |= self.warning != warning;
         self.warning = warning;
-        self.frames = frames;
+        self.frames = Arc::new(frames);
         if fit {
             self.bounds = bounds;
         }
         Ok(projection)
+    }
+    /// Cheap immutable frame for a GPU-accepted mechanical projection. A newer CPU sample can
+    /// prepare in parallel without moving effects relative to the still-displayed old pose.
+    pub(crate) fn freeze_frame(&self) -> SceneEffectsFrame {
+        SceneEffectsFrame {
+            frames: self.frames.clone(),
+            resources: self.resources.clone(),
+            _cache_owner: self.cache_owner.clone(),
+        }
     }
     pub fn inputs(&self) -> Vec<EffectRenderInput<'_>> {
         self.frames
@@ -345,6 +357,28 @@ impl SceneEffects {
                     frame,
                     resources,
                 })
+            })
+            .collect()
+    }
+}
+#[derive(Clone, Default)]
+pub(crate) struct SceneEffectsFrame {
+    frames: Arc<Vec<(u64, ResourceVersion, EffectFrame)>>,
+    resources: Arc<BTreeMap<ResourceVersion, EffectRenderResources>>,
+    _cache_owner: Option<Arc<scene_editor::resource_cache::ResourceCache>>,
+}
+impl SceneEffectsFrame {
+    pub(crate) fn inputs(&self) -> Vec<EffectRenderInput<'_>> {
+        self.frames
+            .iter()
+            .filter_map(|(id, version, frame)| {
+                self.resources
+                    .get(version)
+                    .map(|resources| EffectRenderInput {
+                        instance_id: *id,
+                        frame,
+                        resources,
+                    })
             })
             .collect()
     }

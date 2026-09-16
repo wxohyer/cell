@@ -40,7 +40,7 @@ pub enum ModelPreviewData {
 pub struct GaussianPreviewResource {
     pub project: ProjectId,
     pub version: ResourceVersion,
-    pub cloud: GaussianCloud,
+    pub cloud: Arc<GaussianCloud>,
 }
 impl std::ops::Deref for GaussianPreviewResource {
     type Target = GaussianCloud;
@@ -604,8 +604,10 @@ async fn load_preview_with_cache(
         ModelPreviewData::Gaussian(Arc::new(GaussianPreviewResource {
             project: key.project,
             version: key.model,
-            cloud: decode_gaussian(&bytes, format, GaussianDecodeLimits::default())
-                .map_err(|e| e.to_string())?,
+            cloud: Arc::new(
+                decode_gaussian(&bytes, format, GaussianDecodeLimits::default())
+                    .map_err(|e| e.to_string())?,
+            ),
         }))
     };
     checkpoint(&context)?;

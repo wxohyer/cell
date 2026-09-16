@@ -55,6 +55,7 @@ mod effects;
 mod images;
 mod material_previews;
 mod model_previews;
+mod scene_execution_read;
 pub use crate::image_decode::{ImagePreview, ImageRaster};
 use asset_thumbnails::AssetThumbnailState;
 use images::ImageControllerState;
@@ -62,6 +63,7 @@ pub use material_previews::MaterialPreviewData;
 use material_previews::MaterialPreviewState;
 use model_previews::ModelPreviewState;
 pub use model_previews::{GaussianPreviewResource, ModelPreviewData};
+pub(crate) use scene_execution_read::{SceneExecutionRead, SceneExecutionReadStep};
 
 #[derive(Clone, Default, Eq, PartialEq)]
 enum BrowserProjection {
@@ -434,6 +436,16 @@ impl ProjectController {
         self.author_read_requested() || (self.tasks.is_pending() && !self.scene.pending_payload)
     }
 
+    /// Runtime has its own task host, but shares the Session's exclusive resource-read gate.
+    /// Let cancelled/previous editor readers drain before starting the next runtime batch.
+    pub(crate) fn scene_execution_read_gate_busy(&self) -> bool {
+        self.has_pending_operation()
+            || self.images.is_pending()
+            || self.asset_thumbnails.read_in_flight()
+            || self.material_previews.is_pending()
+            || self.model_previews.is_pending()
+    }
+
     pub fn set_scene_payload_loading_suspended(&mut self, suspended: bool) {
         self.scene.payload_loading_suspended = suspended;
     }
@@ -441,7 +453,7 @@ impl ProjectController {
     pub fn needs_background_poll(&self) -> bool {
         self.tasks.is_pending()
             || self.images.is_pending()
-            || self.asset_thumbnails.is_pending()
+            || self.asset_thumbnails.needs_background_poll()
             || self.material_previews.is_pending()
             || self.model_previews.is_pending()
             || self.scene.refresh_requested

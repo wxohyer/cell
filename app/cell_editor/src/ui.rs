@@ -15,6 +15,8 @@ mod hierarchy;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/hierarchy_tests.rs"]
 mod hierarchy_tests;
+#[path = "ui/scene_run.rs"]
+mod scene_run;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/visual_regression.rs"]
 mod visual_regression;
@@ -107,6 +109,7 @@ pub struct CellEditor {
     platform: PlatformCapabilities,
     project_controller: ProjectController,
     scene_ui: crate::scene_ui::SceneUi,
+    scene_run: scene_run::SceneRunUi,
     editor_documents: crate::editor_documents::EditorDocuments,
     structure_editor: Option<crate::editor_registry::EditorKind>,
     presented_document: Option<(
@@ -284,6 +287,7 @@ impl CellEditor {
             platform,
             project_controller,
             scene_ui,
+            scene_run: Default::default(),
             editor_documents,
             structure_editor: None,
             presented_document: None,
@@ -553,6 +557,17 @@ impl CellEditor {
     }
 
     fn apply_project_outcome(&mut self, outcome: ProjectControllerOutcome) {
+        if self.scene_run.active() {
+            let invalid = self.scene_run.session.source().and_then(|source| {
+                self.project_controller
+                    .scene_execution_source_is_current(source)
+                    .err()
+            });
+            if let Some(error) = invalid {
+                self.stop_scene_run();
+                self.set_scene_preview_error(Some(error));
+            }
+        }
         let import_feedback =
             if self.scene_import_feedback_pending && outcome.scene_import_completed {
                 self.scene_import_feedback_pending = false;
@@ -1129,6 +1144,9 @@ impl CellEditor {
     }
 
     fn editor_area_visible(&self) -> bool {
+        if self.scene_run.active() {
+            return false;
+        }
         self.declarative
             .runtime()
             .scene()
@@ -1377,6 +1395,22 @@ impl CellEditor {
             return;
         }
         let outcome = match command {
+            "scene-display-fast" | "scene-display-preview" => {
+                let fast = command == "scene-display-fast";
+                let preset = if fast {
+                    cell_3d::display::DisplayPreset::EditFast
+                } else {
+                    cell_3d::display::DisplayPreset::EditPreview
+                };
+                if let Some(demand) = self.editor_documents.set_scene_display_preset(preset) {
+                    self.project_controller.set_scene_resource_demand(demand);
+                }
+                crate::scene_ui::status(if fast {
+                    "Edit Fast · 简洁着色"
+                } else {
+                    "Edit Preview · 材质和场景光照预览"
+                })
+            }
             "scene-tool-move"
             | "scene-tool-rotate"
             | "scene-tool-scale"
@@ -1490,6 +1524,8 @@ impl CellEditor {
         };
         self.editor_documents
             .sync_scene_playback_widgets(&mut self.declarative);
+        self.editor_documents
+            .sync_scene_display_widgets(&mut self.declarative);
         self.apply_project_outcome(outcome);
     }
 
@@ -1759,6 +1795,9 @@ impl CellEditor {
     }
 
     fn execute_command_id(&mut self, id: &str) -> bool {
+        if self.scene_run.active() {
+            return false;
+        }
         let Some(command) = self.commands.resolve(id) else {
             return false;
         };
@@ -1852,6 +1891,9 @@ impl CellEditor {
         command: CellEditorCommand,
         context: &CellEditorCommandContext,
     ) -> bool {
+        if self.scene_run.active() {
+            return false;
+        }
         if basic_edit::is_basic(command) && self.basic_command_enabled(command) {
             return true;
         }
@@ -2250,6 +2292,10 @@ impl EuiApplication for CellEditor {
     }
 
     fn process_input(&mut self, input: &InputFrame, _size: Vec2) {
+        if self.scene_run.active() {
+            self.input_state = EditorInputState::default();
+            return;
+        }
         self.input_state = EditorInputState {
             delete: input.just_triggered("editor.delete"),
             rename: input.just_triggered("editor.rename"),
@@ -2308,7 +2354,33 @@ impl EuiApplication for CellEditor {
         self.execute_command_id(command.id());
     }
 
+    fn gpu_frame_demand(&self) -> eui_winit::FrameDemand {
+        let mut demand = if self.scene_run.active() {
+            eui_winit::FrameDemand {
+                cpu_preparation_pending: self.scene_run.view.cpu_preparation_pending(),
+                budget_deferred: self.scene_run.view.budget_deferred(),
+                ..Default::default()
+            }
+        } else if self.editor_area_visible() {
+            self.editor_documents
+                .scene_gpu_frame_demand(&self.declarative)
+        } else {
+            Default::default()
+        };
+        let thumbnail = self.asset_thumbnail_host.frame_demand();
+        demand.gpu_readback_pending = thumbnail.gpu_readback_pending;
+        demand.gpu_readback_generation = self.asset_thumbnail_host.readback_ticket().unwrap_or(0);
+        if !self.scene_run.active() && self.thumbnail_activity.allows_background_work() {
+            demand.cpu_preparation_pending |= thumbnail.cpu_preparation_pending;
+            demand.budget_deferred |= thumbnail.budget_deferred;
+        }
+        demand
+    }
+
     fn needs_continuous_redraw(&self) -> bool {
+        if self.scene_run.active() {
+            return self.scene_run.needs_frame() || self.project_controller.needs_background_poll();
+        }
         self.blueprint_run.is_running()
             || self.editor_documents.scene_animation_playing()
             || self.basic_edits.needs_frame()
@@ -2323,7 +2395,6 @@ impl EuiApplication for CellEditor {
             || self.effect_picker.is_pending()
             || self.image_picker.is_pending()
             || self.gaussian_picker.is_pending()
-            || self.asset_thumbnail_host.is_pending()
     }
 
     fn native_menu_groups(&self) -> Vec<NativeMenuGroup> {
@@ -2386,6 +2457,24 @@ impl EuiApplication for CellEditor {
     }
 
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
+        self.update_scene_run(input.delta_seconds());
+        if self.scene_run.active() {
+            if let Some(outcome) = self.project_controller.poll_async() {
+                self.apply_project_outcome(outcome);
+            }
+            if let Some(result) = self.asset_thumbnail_host.poll() {
+                self.project_controller
+                    .accept_asset_thumbnail_result(result);
+            }
+            self.sync_scene_run_toolbar();
+            return self
+                .declarative
+                .runtime_mut()
+                .update_with_input(size, input);
+        }
+        if let Some(demand) = self.editor_documents.active_scene_display_demand() {
+            self.project_controller.set_scene_resource_demand(demand);
+        }
         self.editor_documents
             .flush_material_feedback(&mut self.declarative);
         self.thumbnail_activity.observe(input);
@@ -2397,6 +2486,8 @@ impl EuiApplication for CellEditor {
             .tick_model_animations(&mut self.declarative, delta_seconds);
         self.editor_documents
             .sync_scene_playback_widgets(&mut self.declarative);
+        self.editor_documents
+            .sync_scene_display_widgets(&mut self.declarative);
         self.author_views.tick_pan_inertia(delta_seconds);
         self.blueprint_views
             .tick_pan_inertia(self.declarative.runtime_mut().scene_mut(), delta_seconds);
@@ -2626,6 +2717,7 @@ impl EuiApplication for CellEditor {
                     .is_none()
         });
         let disconnect_cursor = self.blueprint_views.update_disconnect_cursor(point);
+        self.sync_scene_run_toolbar();
         let mut frame = self
             .declarative
             .runtime_mut()
@@ -2664,6 +2756,9 @@ impl EuiApplication for CellEditor {
     }
 
     fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> FrameOutput {
+        if let Some(output) = self.scene_run_frame(&frame, size) {
+            return output;
+        }
         let mut changed = self.declarative.capture_bindings(&frame);
         changed |= self.process_author_actions();
         for edit in self.blueprint_views.take_edit_actions() {
@@ -2811,6 +2906,19 @@ impl EuiApplication for CellEditor {
                 self.inspector_owner = InspectorOwner::Editor;
                 let result = self.project_controller.select_scene_entity(entity);
                 self.apply_project_outcome(result);
+                changed = true;
+                continue;
+            }
+            if let Some(result) = self
+                .editor_documents
+                .scene_display_action(&mut self.declarative, action)
+            {
+                match result {
+                    Ok(demand) => {
+                        self.project_controller.set_scene_resource_demand(demand);
+                    }
+                    Err(error) => self.apply_project_outcome(crate::scene_ui::status(error)),
+                }
                 changed = true;
                 continue;
             }
@@ -3051,6 +3159,7 @@ impl EuiApplication for CellEditor {
             changed = true;
         }
         self.refresh_scene_drop_target();
+        changed |= self.sync_scene_run_toolbar();
         let mesh_changed = changed || frame.mesh_changed;
         let mesh = if changed {
             self.declarative.apply_bindings();
@@ -3074,14 +3183,25 @@ impl EuiApplication for CellEditor {
     fn encode_gpu_frame(&mut self, frame: &mut eui_winit::UiGpuFrame<'_>) {
         self.asset_thumbnail_host
             .set_device_resources(frame.context.device_resources().clone());
-        if !self.editor_area_visible() {
-            self.editor_documents.release_unused_material_images(frame);
+        if self.encode_scene_run(frame) {
             return;
         }
-        match self.editor_documents.encode_gpu(&self.declarative, frame) {
-            Ok(true) => self.set_scene_preview_error(None),
-            Ok(false) => {}
-            Err(error) => self.set_scene_preview_error(Some(error)),
+        if self.editor_area_visible() {
+            match self.editor_documents.encode_gpu(&self.declarative, frame) {
+                Ok(true) => self.set_scene_preview_error(None),
+                Ok(false) => {}
+                Err(error) => self.set_scene_preview_error(Some(error)),
+            }
+        } else {
+            self.editor_documents.release_unused_material_images(frame);
+        }
+        if self.thumbnail_activity.allows_background_work()
+            && !self.project_controller.has_pending_author_operation()
+            && !self.editor_documents.scene_camera_inertia_active()
+        {
+            if let Err(error) = self.asset_thumbnail_host.encode_pending(frame) {
+                log::warn!("thumbnail preparation deferred: {error}");
+            }
         }
     }
 }

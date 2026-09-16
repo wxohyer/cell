@@ -9,8 +9,8 @@ use eui_winit::UiGpuFrame;
 use math::Rect;
 use math::Vec2;
 use render::three_d::{
-    OrbitCamera, SceneRenderSource, StaticEnvironment, StaticSceneLimits, StaticSceneRenderer,
-    StaticSceneView, StaticViewLimits,
+    OrbitCamera, SceneRenderSource, SourceModelOwner, StaticEnvironment, StaticSceneLimits,
+    StaticSceneRenderer, StaticSceneView, StaticViewLimits,
 };
 use render::three_d::{SceneHighlight, StaticCamera};
 use scene_editor::{SceneResourceSnapshot, SnapshotPickGeometry};
@@ -44,6 +44,8 @@ pub struct ScenePreview {
     picker: cell_3d::picking::PickService,
     picker_scope: Option<(db::ProjectId, db::AssetId)>,
     effects: crate::scene_effects::SceneEffects,
+    gpu_budget_deferred: bool,
+    gpu_prepare_warning: Option<String>,
 }
 type SceneSourceKey = (
     db::ProjectId,
@@ -62,6 +64,28 @@ enum SceneEvaluationKey {
         draft: Option<(SceneEntityId, cell_3d::document::SceneTransform)>,
     },
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct GpuPreparationKey {
+    evaluation_revision: u64,
+    residency: Option<u64>,
+    demand: Option<cell_3d::display::ResourceDemand>,
+}
+#[derive(Clone, PartialEq)]
+struct CommitFailureKey {
+    source: Option<SceneSourceKey>,
+    residency: Option<u64>,
+    demand: Option<cell_3d::display::ResourceDemand>,
+    display: cell_3d::display::DisplayRequest,
+    upload_limit: u64,
+    clip: Option<ResourceVersion>,
+    seek_generation: u64,
+}
+struct PendingGpuScene {
+    key: GpuPreparationKey,
+    projection: SceneProjection,
+    source: Option<Arc<SceneResourceSnapshot>>,
+    effects: crate::scene_effects::SceneEffectsFrame,
+}
 struct PreviewGpu {
     scope: Option<(db::ProjectId, db::AssetId)>,
     device: Arc<wgpu::Device>,
@@ -71,6 +95,14 @@ struct PreviewGpu {
     projection: SceneProjection,
     ready_projection: SceneProjection,
     prepared_residency: Option<u64>,
+    evaluation_revision: u64,
+    requested_gpu_key: Option<GpuPreparationKey>,
+    pending_scene: Option<PendingGpuScene>,
+    commit_rejection: Option<(CommitFailureKey, String)>,
+    accepted_source: Option<Arc<SceneResourceSnapshot>>,
+    presented_source: Option<Arc<SceneResourceSnapshot>>,
+    presented_projection: SceneProjection,
+    accepted_effects: crate::scene_effects::SceneEffectsFrame,
     evaluation: Option<SceneEvaluationKey>,
     prepared_demand: Option<cell_3d::display::ResourceDemand>,
     version: Option<(
@@ -81,6 +113,39 @@ struct PreviewGpu {
     )>,
 }
 impl ScenePreview {
+    /// Hidden editor views release only unfinished work. Accepted GPU/presented images and the
+    /// CPU evaluation/clock remain intact; the same source can restart preparation after Stop.
+    pub(crate) fn suspend_gpu_preparation(&mut self) {
+        if let Some(gpu) = &mut self.gpu {
+            gpu.renderer.cancel_streamed_update();
+            gpu.effects_renderer.cancel_pending_uploads();
+            gpu.pending_scene = None;
+            gpu.requested_gpu_key = None;
+            gpu.commit_rejection = None;
+        }
+        self.gpu_budget_deferred = false;
+        self.gpu_prepare_warning = None;
+    }
+    pub(crate) fn gpu_frame_demand(&self) -> eui_winit::FrameDemand {
+        eui_winit::FrameDemand {
+            cpu_preparation_pending: self.gpu.as_ref().is_some_and(|g| {
+                g.renderer.streamed_cpu_preparation_pending()
+                    || g.effects_renderer.cpu_preparation_pending()
+            }),
+            budget_deferred: self.gpu_budget_deferred
+                || self
+                    .gpu
+                    .as_ref()
+                    .is_some_and(|g| g.effects_renderer.budget_deferred()),
+            ..Default::default()
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn gpu_resources_pending_for_test(&self) -> bool {
+        self.gpu.as_ref().is_some_and(|g| {
+            g.renderer.streamed_status().pending || g.effects_renderer.pending_resources() > 0
+        })
+    }
     pub fn set_display_request(
         &mut self,
         request: cell_3d::display::DisplayRequest,
@@ -92,7 +157,32 @@ impl ScenePreview {
         )
         .map_err(|e| e.to_string())?;
         self.display_request = Some(request);
+        if let Some(gpu) = &mut self.gpu {
+            gpu.commit_rejection = None;
+        }
         Ok(())
+    }
+    pub(crate) fn display_request(&self) -> cell_3d::display::DisplayRequest {
+        self.display_request.unwrap_or_else(|| {
+            render::three_d::ResolvedRenderPlan::legacy_request(
+                Default::default(),
+                None,
+                cell_3d::display::ViewPurpose::SceneEdit,
+            )
+        })
+    }
+    pub(crate) fn display_shadow_status(&self) -> Option<render::three_d::DirectionalShadowStatus> {
+        self.gpu.as_ref().map(|gpu| gpu.view.shadow_status())
+    }
+    pub(crate) fn display_preparing(&self) -> bool {
+        self.gpu.as_ref().is_some_and(|gpu| {
+            gpu.pending_scene.is_some()
+                || gpu.renderer.streamed_status().pending
+                || self
+                    .resolved_display_plan()
+                    .ok()
+                    .is_some_and(|plan| gpu.prepared_demand.is_some_and(|d| !d.covers(plan.demand)))
+        })
     }
     pub fn resolved_display_plan(&self) -> Result<render::three_d::ResolvedRenderPlan, String> {
         let request = self.display_request.unwrap_or_else(|| {
@@ -115,7 +205,17 @@ impl ScenePreview {
             self.picker.clear();
             self.picker_scope = Some(scope);
         }
-        self.picker.retain_for_projection(&snapshot.projection);
+        // Old geometry remains a legitimate pick dependency while its accepted image is shown.
+        // Retire it when a successful encode replaces that image, not at an earlier CPU descriptor batch.
+        if let Some(gpu) = self.gpu.as_ref().filter(|gpu| gpu.scope == Some(scope)) {
+            let mut retained = snapshot.projection.clone();
+            retained
+                .draws
+                .extend(gpu.presented_projection.draws.iter().cloned());
+            self.picker.retain_for_projection(&retained);
+        } else {
+            self.picker.retain_for_projection(&snapshot.projection);
+        }
     }
     #[cfg(test)]
     pub(crate) fn resource_update_generation(&self) -> u64 {
@@ -146,6 +246,26 @@ impl ScenePreview {
         viewport: Vec2,
         point: Vec2,
     ) -> Result<cell_3d::picking::PickResult, String> {
+        let Some(gpu) = &self.gpu else {
+            return Ok(Default::default());
+        };
+        let Some(accepted) = &gpu.presented_source else {
+            return Ok(Default::default());
+        };
+        if (accepted.project, accepted.scene_asset) != (snapshot.project, snapshot.scene_asset) {
+            return Ok(Default::default());
+        }
+        let projection = gpu.presented_projection.clone();
+        let accepted = accepted.clone();
+        self.pick_projection(&accepted, &projection, viewport, point)
+    }
+    fn pick_projection(
+        &mut self,
+        snapshot: &SceneResourceSnapshot,
+        projection: &SceneProjection,
+        viewport: Vec2,
+        point: Vec2,
+    ) -> Result<cell_3d::picking::PickResult, String> {
         let camera = self
             .orbit
             .camera_with_minimum_far(viewport, 0.)
@@ -161,12 +281,18 @@ impl ScenePreview {
             max_hits: 64,
         };
         self.picker
-            .pick(
-                &snapshot.ready_projection(),
-                &request,
-                &SnapshotPickGeometry::new(snapshot),
-            )
+            .pick(projection, &request, &SnapshotPickGeometry::new(snapshot))
             .map_err(|error| error.to_string())
+    }
+    #[cfg(test)]
+    pub(crate) fn seed_picker_for_test(&mut self, snapshot: &SceneResourceSnapshot) {
+        self.pick_projection(
+            snapshot,
+            &snapshot.ready_projection(),
+            Vec2::splat(200.),
+            Vec2::splat(100.),
+        )
+        .unwrap();
     }
 
     pub fn set_animation_clip(&mut self, clip: Option<ResourceVersion>) {
@@ -377,6 +503,7 @@ impl ScenePreview {
         bounds: Rect,
         snapshot: Option<&Arc<SceneResourceSnapshot>>,
     ) -> Result<(), String> {
+        self.gpu_budget_deferred = false;
         let size = bounds.size();
         if size.x <= 0. || size.y <= 0. {
             return Ok(());
@@ -384,11 +511,25 @@ impl ScenePreview {
         let plan = self.resolved_display_plan()?;
         let device = frame.context.shared_device();
         let scope = snapshot.map(|s| (s.project, s.scene_asset));
+        if self.picker_scope != scope {
+            self.picker.clear();
+            self.picker_scope = scope;
+            self.hover_key = None;
+            self.hovered = None;
+        }
         if self
             .gpu
             .as_ref()
             .is_none_or(|gpu| !Arc::ptr_eq(&gpu.device, &device) || gpu.scope != scope)
         {
+            if self
+                .gpu
+                .as_ref()
+                .is_some_and(|gpu| gpu.scope != scope || !Arc::ptr_eq(&gpu.device, &device))
+            {
+                self.gpu = None;
+                frame.images.unregister(image);
+            }
             let mut limits = StaticSceneLimits::default();
             if !cfg!(target_arch = "wasm32") {
                 limits.max_texture_bytes = 768 * 1024 * 1024;
@@ -406,9 +547,19 @@ impl ScenePreview {
                 ),
             }
             .map_err(|e| e.to_string())?;
-            let renderer = StaticSceneRenderer::with_consumer(frame.context, limits, consumer)
+            let Some(renderer) = StaticSceneRenderer::with_consumer_and_frame_budget(
+                frame.context,
+                limits,
+                consumer,
+                frame.resources,
+            )
+            .map_err(|e| e.to_string())?
+            else {
+                self.gpu_budget_deferred = true;
+                return Ok(());
+            };
+            let view = StaticSceneView::try_new(&renderer, StaticViewLimits::default())
                 .map_err(|e| e.to_string())?;
-            let view = StaticSceneView::new(&renderer, StaticViewLimits::default());
             let effects_renderer = render::effects::EffectRenderer::with_consumer(
                 frame.context.device_resources().clone(),
                 Default::default(),
@@ -424,6 +575,14 @@ impl ScenePreview {
                 projection: Default::default(),
                 ready_projection: Default::default(),
                 prepared_residency: None,
+                evaluation_revision: 0,
+                requested_gpu_key: None,
+                pending_scene: None,
+                commit_rejection: None,
+                accepted_source: None,
+                presented_source: None,
+                presented_projection: Default::default(),
+                accepted_effects: Default::default(),
                 evaluation: None,
                 prepared_demand: None,
                 version: None,
@@ -431,8 +590,6 @@ impl ScenePreview {
             self.fit_requested = true;
         }
         let gpu = self.gpu.as_mut().unwrap();
-        plan.apply_to_view(&gpu.renderer, &mut gpu.view)
-            .map_err(|e| e.to_string())?;
         let version = snapshot.map(|s| {
             (
                 s.project,
@@ -448,6 +605,21 @@ impl ScenePreview {
             .map(|c| c.sample())
             .unwrap_or(cell_3d::runtime::TimeSample::from_ticks(0., 0).unwrap());
         let looping = self.playback.as_ref().is_none_or(|c| c.looping);
+        let failure_key = CommitFailureKey {
+            source: version,
+            residency: snapshot.map(|s| s.residency_generation),
+            demand: snapshot.map(|s| s.demand),
+            display: plan.actual,
+            upload_limit: frame.resources.limits().upload_bytes,
+            clip: self.playback_clip,
+            seek_generation: sample.request_generation,
+        };
+        if let Some((rejected, message)) = &gpu.commit_rejection {
+            if *rejected == failure_key {
+                return Err(message.clone());
+            }
+            gpu.commit_rejection = None;
+        }
         let requested = version.map_or(SceneEvaluationKey::Empty, |source| {
             SceneEvaluationKey::Scene {
                 source,
@@ -473,25 +645,15 @@ impl ScenePreview {
                     self.fit_requested || gpu.version != version,
                     draft,
                 )?;
-                let mut ready_projection = projection.clone();
-                snapshot.retain_ready_draws(&mut ready_projection);
-                gpu.renderer
-                    .update(&ready_projection, &SnapshotSource(snapshot))
-                    .map_err(|e| e.to_string())?;
-                gpu.prepared_demand = Some(snapshot.demand);
-                gpu.prepared_residency = Some(snapshot.residency_generation);
-                gpu.ready_projection = ready_projection;
                 gpu.projection = projection;
             } else {
                 self.effects = Default::default();
                 gpu.projection = Default::default();
-                gpu.ready_projection = Default::default();
-                gpu.prepared_residency = None;
-                gpu.renderer
-                    .update(&Default::default(), &EmptySource)
-                    .map_err(|e| e.to_string())?;
-                gpu.prepared_demand = None;
             }
+            gpu.evaluation_revision = gpu
+                .evaluation_revision
+                .checked_add(1)
+                .ok_or("scene evaluation generation exhausted")?;
             if gpu.version.map(|v| (v.0, v.1)) != version.map(|v| (v.0, v.1)) {
                 self.fit_requested = true;
             }
@@ -499,26 +661,135 @@ impl ScenePreview {
             gpu.evaluation = Some(requested);
             self.hover_key = None;
         }
-        // A visual payload upgrade does not change animation or FX time. Prepare resources
-        // from the new authorized snapshot without evaluating the frozen projection again.
+        // CPU evaluation and resource residency have independent keys. GPU acceptance is a
+        // third boundary: retain its projection/source/FX until all copies and commit succeed.
         if let Some(snapshot) = snapshot {
-            if gpu.prepared_demand != Some(snapshot.demand)
-                || gpu.prepared_residency != Some(snapshot.residency_generation)
-            {
-                self.effects.refresh_resources(snapshot)?;
-                let mut ready_projection = gpu.projection.clone();
+            self.effects.refresh_resources(snapshot)?;
+        }
+        let key = GpuPreparationKey {
+            evaluation_revision: gpu.evaluation_revision,
+            residency: snapshot.map(|s| s.residency_generation),
+            demand: snapshot.map(|s| s.demand),
+        };
+        if gpu.requested_gpu_key != Some(key) {
+            let mut ready_projection = gpu.projection.clone();
+            if let Some(snapshot) = snapshot {
                 snapshot.retain_ready_draws(&mut ready_projection);
-                if gpu.prepared_demand != Some(snapshot.demand)
-                    || ready_projection != gpu.ready_projection
-                {
-                    gpu.renderer
-                        .update(&ready_projection, &SnapshotSource(snapshot))
-                        .map_err(|e| e.to_string())?;
+            }
+            let residency_only_unchanged = gpu.pending_scene.is_none()
+                && gpu
+                    .requested_gpu_key
+                    .is_some_and(|old| old.evaluation_revision == key.evaluation_revision)
+                && key.demand == gpu.prepared_demand
+                && ready_projection == gpu.ready_projection;
+            if residency_only_unchanged {
+                gpu.accepted_source = snapshot.cloned();
+                gpu.accepted_effects = self.effects.freeze_frame();
+                gpu.prepared_residency = key.residency;
+                gpu.requested_gpu_key = Some(key);
+            } else {
+                let started = match snapshot {
+                    Some(snapshot) => gpu
+                        .renderer
+                        .begin_streamed_update(&ready_projection, &SnapshotSource(snapshot)),
+                    None => gpu
+                        .renderer
+                        .begin_streamed_update(&ready_projection, &EmptySource),
+                };
+                if let Err(error) = started {
+                    gpu.renderer.cancel_streamed_update();
+                    gpu.pending_scene = None;
+                    return Err(error.to_string());
                 }
-                gpu.prepared_demand = Some(snapshot.demand);
-                gpu.prepared_residency = Some(snapshot.residency_generation);
-                gpu.ready_projection = ready_projection;
-                self.hover_key = None;
+                gpu.pending_scene = Some(PendingGpuScene {
+                    key,
+                    projection: ready_projection,
+                    source: snapshot.cloned(),
+                    effects: self.effects.freeze_frame(),
+                });
+                gpu.requested_gpu_key = Some(key);
+            }
+        }
+        if gpu.pending_scene.is_some() {
+            let remaining = frame.resources.cpu_prepare_remaining();
+            let cap = if remaining < StaticSceneRenderer::minimum_cpu_prepare_bytes() {
+                0
+            } else {
+                remaining
+            };
+            let report = gpu
+                .renderer
+                .prepare_streamed_uploads(cap)
+                .map_err(|e| e.to_string())?;
+            frame
+                .resources
+                .report_cpu_prepared(report.cpu_packed_bytes)
+                .map_err(|e| e.to_string())?;
+            if report.blocked != self.gpu_prepare_warning {
+                if let Some(blocked) = &report.blocked {
+                    eprintln!("Scene resource preparation deferred: {blocked}");
+                }
+                self.gpu_prepare_warning = report.blocked;
+            }
+            match gpu
+                .renderer
+                .finish_streamed_uploads_with_budget(frame.resources)
+            {
+                Ok(true) => {
+                    let mut accepted = gpu.pending_scene.take().unwrap();
+                    // The renderer also omits hidden (for example zero-scale animated) draws.
+                    // Keep its exact accepted identities instead of duplicating visibility rules.
+                    let identities: BTreeSet<_> =
+                        gpu.renderer.scene_draw_identities().cloned().collect();
+                    accepted
+                        .projection
+                        .draws
+                        .retain(|draw| identities.contains(&draw.id));
+                    accepted.projection.unique_primitives = accepted
+                        .projection
+                        .draws
+                        .iter()
+                        .map(|draw| &draw.geometry)
+                        .collect::<BTreeSet<_>>()
+                        .len();
+                    gpu.ready_projection = accepted.projection;
+                    gpu.prepared_demand = accepted.key.demand;
+                    gpu.prepared_residency = accepted.key.residency;
+                    gpu.accepted_source = accepted.source;
+                    gpu.accepted_effects = accepted.effects;
+                    self.hover_key = None;
+                }
+                Ok(false) => {}
+                Err(render::three_d::StreamedResourceError::Frame(
+                    render::core::frame_resources::FrameResourceError::UploadBudgetExceeded,
+                )) => {
+                    self.gpu_budget_deferred = true;
+                }
+                Err(
+                    error @ render::three_d::StreamedResourceError::CommitBudgetExceeded { .. },
+                ) => {
+                    let message = error.to_string();
+                    gpu.pending_scene = None;
+                    gpu.commit_rejection = Some((failure_key, message.clone()));
+                    return Err(message);
+                }
+                Err(error) => {
+                    if !gpu.renderer.streamed_status().pending {
+                        gpu.pending_scene = None;
+                    }
+                    return Err(error.to_string());
+                }
+            }
+        }
+        // A requested richer mode never starts sampling maps which are only CPU-ready or still
+        // being uploaded. Until GPU acceptance, the previous view's shading settings stay intact.
+        if gpu.prepared_demand.is_some_and(|d| d.covers(plan.demand)) || snapshot.is_none() {
+            if !plan
+                .apply_to_view_with_budget(&gpu.renderer, &mut gpu.view, frame.resources)
+                .map_err(|e| e.to_string())?
+            {
+                self.gpu_budget_deferred = true;
+                return Ok(());
             }
         }
         if self.fit_requested {
@@ -563,7 +834,7 @@ impl ScenePreview {
             let key = (point, bounds, camera);
             if self.hover_key != Some(key) {
                 self.hover_key = Some(key);
-                self.hovered = snapshot.and_then(|snapshot| {
+                self.hovered = gpu.accepted_source.as_ref().and_then(|snapshot| {
                     let request = cell_3d::picking::PickRequest {
                         viewport: [size.x, size.y],
                         screen_point: [point.x, point.y],
@@ -598,18 +869,40 @@ impl ScenePreview {
             transforms: &no_overrides,
             gizmo: Some(&self.interaction.mesh),
         };
+        let dynamic_bytes = gpu
+            .renderer
+            .estimated_dynamic_upload_bytes(&gpu.view, Some(&environment), Some(&overlay))
+            .map_err(|e| e.to_string())?;
+        if dynamic_bytes > frame.resources.limits().upload_bytes {
+            return Err(format!(
+                "scene view upload {dynamic_bytes} exceeds frame allowance {}",
+                frame.resources.limits().upload_bytes
+            ));
+        }
+        match frame.resources.reserve_dynamic_upload(dynamic_bytes) {
+            Ok(()) => {}
+            Err(render::core::frame_resources::FrameResourceError::UploadBudgetExceeded) => {
+                self.gpu_budget_deferred = true;
+                return Ok(());
+            }
+            Err(error) => return Err(error.to_string()),
+        }
         let basis = self.orbit.basis();
         let prepared = gpu
             .effects_renderer
-            .prepare_managed(
-                &self.effects.inputs(),
+            .prepare_managed_with_budget(
+                &gpu.accepted_effects.inputs(),
                 render::effects::EffectCamera {
                     scene: camera,
                     right: basis.right,
                     up: basis.up,
                 },
+                frame.resources,
             )
             .map_err(|e| e.to_string())?;
+        let Some(prepared) = prepared else {
+            return Ok(());
+        };
         prepared.pin_frame(frame.pins).map_err(|e| e.to_string())?;
         gpu.renderer
             .pin_frame(frame.pins)
@@ -631,6 +924,11 @@ impl ScenePreview {
             .pin_frame(frame.pins)
             .map_err(|e| e.to_string())?;
         gpu.view.pin_frame(frame.pins).map_err(|e| e.to_string())?;
+        if result.is_ok() {
+            gpu.presented_projection = gpu.ready_projection.clone();
+            gpu.presented_source = gpu.accepted_source.clone();
+            self.picker.retain_for_projection(&gpu.presented_projection);
+        }
         result
     }
 }
@@ -660,6 +958,15 @@ fn available_animation_clips(snapshot: &SceneResourceSnapshot) -> Vec<(ResourceV
 
 pub(crate) struct SnapshotSource<'a>(pub(crate) &'a SceneResourceSnapshot);
 impl SceneRenderSource for SnapshotSource<'_> {
+    fn model_owner(&self, version: ResourceVersion) -> Option<SourceModelOwner> {
+        self.0
+            .resources
+            .models
+            .get(&version.asset)
+            .filter(|model| model.version == version)
+            .cloned()
+            .map(SourceModelOwner::Versioned)
+    }
     fn decoded_primitive(
         &self,
         key: &cell_3d::projection::PrimitiveKey,
@@ -782,3 +1089,44 @@ fn highlight_draws(
 #[cfg(test)]
 #[path = "scene_highlight_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod display_preference_tests {
+    use super::*;
+    use cell_3d::display::*;
+    #[test]
+    fn display_changes_preserve_clock_and_other_scene_view_preferences() {
+        let mut first = ScenePreview::default();
+        let second = ScenePreview::default();
+        let mut clock = cell_3d::runtime::PlaybackGroup::new(2.).unwrap();
+        clock.seek(0.75).unwrap();
+        clock.playing = true;
+        first.playback = Some(clock);
+        let sample = first.playback.as_ref().unwrap().sample();
+        let other = second.display_request();
+        let mut request =
+            DisplayRequest::preset(DisplayPreset::AssetStudio, ViewPurpose::SceneEdit);
+        request.exposure = 4.;
+        request.environment_intensity = 0.5;
+        request.environment_rotation_radians = 1.;
+        first.set_display_request(request).unwrap();
+        assert_eq!(first.playback.as_ref().unwrap().sample(), sample);
+        assert!(first.playback.as_ref().unwrap().playing);
+        assert_eq!(first.scene_evaluations, 0);
+        assert_eq!(second.display_request(), other);
+        first.playback.as_mut().unwrap().playing = false;
+        first
+            .set_display_request(DisplayRequest::preset(
+                DisplayPreset::EditFast,
+                ViewPurpose::SceneEdit,
+            ))
+            .unwrap();
+        assert_eq!(first.playback.as_ref().unwrap().sample(), sample);
+        assert!(!first.playback.as_ref().unwrap().playing);
+        let accepted = first.display_request();
+        let mut invalid = accepted;
+        invalid.environment_intensity = f32::NAN;
+        assert!(first.set_display_request(invalid).is_err());
+        assert_eq!(first.display_request(), accepted);
+    }
+}

@@ -2,6 +2,9 @@
 use super::*;
 use scene_editor::{SceneLoadPlan, SceneLoadProgress, SceneLoadStepBudget, SceneResourceReadiness};
 const DEFAULT_BATCH_BYTES: u64 = 16 * 1024 * 1024;
+/// Shared Editor/Runtime background step cap. Blob-byte admission and per-blob yield/cancellation
+/// remain independent; 64 avoids reauthorizing a large Model after every four tiny/duplicate blobs.
+pub(super) const DEFAULT_SCENE_LOAD_OBJECTS: usize = 64;
 fn scene_payload_limit() -> u64 {
     if cfg!(target_arch = "wasm32") {
         512 * 1024 * 1024
@@ -49,7 +52,7 @@ impl ProjectController {
                 .load_batch_bytes
                 .max(DEFAULT_BATCH_BYTES)
                 .min(scene_payload_limit()),
-            max_objects: 4,
+            max_objects: DEFAULT_SCENE_LOAD_OBJECTS,
         };
         self.scene.refresh_requested = false;
         self.scene.pending = Some(key);

@@ -53,6 +53,7 @@ async fn capture(
     let mut encoder = ctx.device().create_command_encoder(&Default::default());
     let mut pins = ctx.device_resources().new_frame().unwrap();
     app.encode_gpu_frame(&mut eui_winit::UiGpuFrame {
+        resources: &mut render::core::frame_resources::FrameResourceBudget::new(Default::default()),
         context: ctx,
         encoder: &mut encoder,
         pins: &mut pins,

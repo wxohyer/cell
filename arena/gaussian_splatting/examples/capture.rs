@@ -60,6 +60,9 @@ async fn capture() -> anyhow::Result<()> {
         scene
             .encode(
                 &mut eui_winit::UiGpuFrame {
+                    resources: &mut render::core::frame_resources::FrameResourceBudget::new(
+                        Default::default(),
+                    ),
                     context: &ctx,
                     encoder: &mut encoder,
                     pins: &mut pins,

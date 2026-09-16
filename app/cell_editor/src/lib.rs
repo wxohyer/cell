@@ -35,6 +35,7 @@ mod model_document;
 mod model_preview;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod model_preview_fixtures;
+mod preview_resource_frame;
 mod project_controller;
 #[cfg(not(target_arch = "wasm32"))]
 mod project_picker;
@@ -42,6 +43,7 @@ mod project_picker;
 mod scene_demo;
 mod scene_effects;
 mod scene_execution;
+mod scene_execution_view;
 mod scene_file_picker;
 mod scene_gizmo;
 mod scene_interaction;

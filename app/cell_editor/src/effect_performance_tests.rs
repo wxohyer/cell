@@ -1,5 +1,6 @@
 //! Opt-in CPU evidence using a saved project, production adapters and the production Scene path.
-//! This test creates no GPU/window and never issues a Project Command.
+//! No test issues a Project Command. The opt-in renderer preparation comparison creates a GPU
+//! device but does not encode or present frames; the other probes are CPU-only.
 #![cfg(not(target_arch = "wasm32"))]
 
 use crate::scene_effects::SceneEffects;
@@ -404,7 +405,7 @@ fn distribution(samples: &[f64]) -> Value {
             .min(sorted.len() - 1)]
     };
     json!({"count":samples.len(),"percentile_method":"nearest_rank","p50":percentile(0.5),
-        "p95":percentile(0.95),"min":sorted[0],"max":sorted[sorted.len()-1],
+        "p95":percentile(0.95),"p99":percentile(0.99),"min":sorted[0],"max":sorted[sorted.len()-1],
         "mean":samples.iter().sum::<f64>()/samples.len() as f64,"raw":samples})
 }
 fn register(port: &dyn ProjectSessionPort) -> Result<()> {
@@ -555,6 +556,168 @@ fn current_main_scene_shared_cpu_resources() -> Result<()> {
         drop(second);
         cache.clear_unused();
         assert_eq!(cache.stats().total_bytes, 0);
+        Ok(())
+    })
+}
+
+/// Read-only CPU preparation comparison on real animated projections. A Metal device exists,
+/// but no GPU uploads, command encoding or presentation occur inside this benchmark.
+#[test]
+#[ignore = "requires CELL_FX_PROJECT and native GPU; CPU prepare comparison only"]
+fn current_main_scene_animation_prepare_cache() -> Result<()> {
+    use cell_3d::asset::*;
+    use cell_3d::projection::PrimitiveKey;
+    use render::three_d::{SceneRenderSource, StaticSceneRenderer};
+    struct Borrowed<'a>(crate::scene_preview::SnapshotSource<'a>);
+    impl SceneRenderSource for Borrowed<'_> {
+        fn resolve(&self, r: &AssetRef) -> Option<ResourceVersion> {
+            self.0.resolve(r)
+        }
+        fn model(&self, v: ResourceVersion) -> Option<&ModelAsset> {
+            self.0.model(v)
+        }
+        fn material(&self, v: ResourceVersion) -> Option<&MaterialAsset> {
+            self.0.material(v)
+        }
+        fn texture(&self, v: ResourceVersion) -> Option<&TextureAsset> {
+            self.0.texture(v)
+        }
+        fn block(&self, b: &DataBlock) -> Option<&[u8]> {
+            self.0.block(b)
+        }
+        fn decoded_primitive(&self, k: &PrimitiveKey) -> Option<Arc<VerifiedPrimitive>> {
+            self.0.decoded_primitive(k)
+        }
+        fn decoded_mips(&self, v: ResourceVersion) -> Option<Arc<VerifiedTextureMips>> {
+            self.0.decoded_mips(v)
+        }
+        fn resource_demand(&self) -> cell_3d::display::ResourceDemand {
+            self.0.resource_demand()
+        }
+    }
+    pollster::block_on(async {
+        let path = PathBuf::from(std::env::var_os("CELL_FX_PROJECT").ok_or("set CELL_FX_PROJECT")?);
+        let provider = DesktopProjectStoreProvider::with_user_state_root(
+            std::env::temp_dir().join(format!("cell-prepare-proof-{}", std::process::id())),
+        );
+        let port = provider
+            .open_project(
+                ProjectLocator::DesktopPath(path),
+                ProjectAccessMode::ReadOnly,
+            )
+            .await?;
+        register(port.as_ref())?;
+        let catalog = port.current_catalog()?;
+        let revision = ProjectRevision::new(port.current_explorer_snapshot()?.generation);
+        let scene = catalog
+            .asset_by_path(&AssetPath::new("Main.scene")?)
+            .ok_or("missing Main.scene")?
+            .id;
+        let snapshot = SceneResourceSnapshot::load_with_cache(
+            port.as_ref(),
+            port.manifest().project_id,
+            scene,
+            revision,
+            SceneSnapshotLimits {
+                max_resource_bytes: 768 * 1024 * 1024,
+                ..Default::default()
+            },
+            OperationContext::default(),
+            None,
+            cell_3d::display::ResourceDemand::FULL,
+            Some(Arc::new(scene_editor::resource_cache::ResourceCache::new(
+                scene_editor::resource_cache::ResourceCacheLimits {
+                    max_total_bytes: 1536 * 1024 * 1024,
+                    ..Default::default()
+                },
+            ))),
+        )
+        .await?;
+        let instance = Arc::new(wgpu::Instance::new(
+            wgpu::InstanceDescriptor::new_without_display_handle(),
+        ));
+        let adapter = instance.request_adapter(&Default::default()).await?;
+        let adapter_info = format!("{:?}", adapter.get_info());
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                required_limits: wgpu::Limits::downlevel_defaults()
+                    .using_resolution(adapter.limits()),
+                ..Default::default()
+            })
+            .await?;
+        let context = render::RenderContext::new(instance, device, queue, None, None);
+        // Match the production native Scene runtime limits for this 500 MiB project.
+        let limits = render::three_d::StaticSceneLimits {
+            max_texture_bytes: 768 * 1024 * 1024,
+            max_decode_bytes: 768 * 1024 * 1024,
+            ..Default::default()
+        };
+        let mut owned = StaticSceneRenderer::new(&context, limits);
+        let mut borrowed = StaticSceneRenderer::new(&context, limits);
+        let source = crate::scene_preview::SnapshotSource(&snapshot);
+        let legacy = Borrowed(crate::scene_preview::SnapshotSource(&snapshot));
+        let clip = snapshot
+            .animations
+            .iter()
+            .find(|(_, a)| a.clip.name == "Cycle_720")
+            .ok_or("missing Cycle_720")?;
+        let mut samples = SceneEffects::default();
+        let mut timings = [Vec::new(), Vec::new()];
+        let initial = samples.sample(
+            &snapshot,
+            Some(*clip.0),
+            TimeSample::from_ticks(0., 0).unwrap(),
+            true,
+            false,
+            None,
+        )?;
+        let mut first_ms = [0.; 2];
+        for lane in 0..2 {
+            let start = Instant::now();
+            if lane == 0 {
+                owned.begin_streamed_update(&initial, &source)?;
+            } else {
+                borrowed.begin_streamed_update(&initial, &legacy)?;
+            }
+            first_ms[lane] = start.elapsed().as_secs_f64() * 1000.;
+        }
+        let before = owned.preparation_stats();
+        for i in 0..60 {
+            let projection = samples.sample(
+                &snapshot,
+                Some(*clip.0),
+                TimeSample::from_ticks(i as f64 * clip.1.clip.duration * 2., i).unwrap(),
+                true,
+                false,
+                None,
+            )?;
+            for offset in 0..2 {
+                let lane = (i as usize + offset) % 2;
+                let start = Instant::now();
+                if lane == 0 {
+                    black_box(owned.update_streamed_projection(&projection, &source)?);
+                } else {
+                    black_box(borrowed.update_streamed_projection(&projection, &legacy)?);
+                }
+                timings[lane].push(start.elapsed().as_secs_f64() * 1000.);
+            }
+        }
+        let after = owned.preparation_stats();
+        assert_eq!(before.geometry_fingerprints, after.geometry_fingerprints);
+        assert_eq!(
+            before.model_metadata_validations,
+            after.model_metadata_validations
+        );
+        assert_eq!(before.decoded_source_queries, after.decoded_source_queries);
+        assert_eq!(port.current_catalog()?.assets, catalog.assets);
+        assert_eq!(
+            port.current_explorer_snapshot()?.generation,
+            revision.value()
+        );
+        eprintln!(
+            "CELL_ANIMATION_PREPARE={}",
+            json!({"scope":"debug CPU pending-resource prepare only; no GPU upload/submission or GUI frame timing; interleaved lanes on identical sampled projections", "adapter":adapter_info,"project_revision":revision.value(),"author_revision":snapshot.author_revision,"author_dirty":snapshot.author_dirty,"draws":initial.draws.len(),"first_owned_ms":first_ms[0],"first_borrowed_ms":first_ms[1],"owned_ms":distribution(&timings[0]),"borrowed_ms":distribution(&timings[1]),"owned_stats":format!("{after:?}"),"borrowed_stats":format!("{:?}",borrowed.preparation_stats())})
+        );
         Ok(())
     })
 }

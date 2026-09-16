@@ -80,11 +80,18 @@ struct Preparing {
     start: SceneExecutionStart,
 }
 struct Running {
+    // Initial readiness does not end the run's progressive read lifetime.
+    read_cancellation: cell_storage::CancellationToken,
     source: Arc<SceneResourceSnapshot>,
     animation: ExecutionAnimationSampling,
     clock: PlaybackGroup,
     effects: SceneEffects,
     projection: SceneProjection,
+}
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.read_cancellation.cancel();
+    }
 }
 #[derive(Default)]
 pub(crate) struct SceneExecutionSession {
@@ -221,6 +228,7 @@ impl SceneExecutionSession {
             let projection = effects.sample_execution(&source, clock.sample(), true, &animation)?;
             Ok::<_, String>((
                 Running {
+                    read_cancellation: preparing.ticket.context.cancellation.clone(),
                     source,
                     animation,
                     clock,
@@ -244,6 +252,40 @@ impl SceneExecutionSession {
                 Err(error)
             }
         }
+    }
+    /// Install a newer resident payload batch from the same immutable author/dependency baseline.
+    /// Late generations are harmless; foreign baselines and residency loss leave the current Run
+    /// completely untouched. FX frames were already evaluated, so only their ready bindings change.
+    pub fn update_resources(&mut self, source: Arc<SceneResourceSnapshot>) -> Result<bool, String> {
+        let Some(running) = self.running.as_mut() else {
+            return Ok(false);
+        };
+        if !same_source(&running.source, &source) {
+            return Err("运行资源不属于冻结的场景或依赖版本".into());
+        }
+        if source.residency_generation <= running.source.residency_generation {
+            return Ok(false);
+        }
+        if !source.demand.covers(running.source.demand)
+            || running
+                .source
+                .blocks
+                .keys()
+                .any(|blob| !source.blocks.contains_key(blob))
+            || running.source.readiness.iter().any(|(version, state)| {
+                matches!(state, scene_editor::SceneResourceReadiness::Ready)
+                    && !source.resource_is_ready(*version)
+            })
+            || (running.source.readiness.is_empty()
+                && source.readiness.iter().any(|(_, state)| {
+                    !matches!(state, scene_editor::SceneResourceReadiness::Ready)
+                }))
+        {
+            return Err("运行资源批次不能撤回已就绪的资源".into());
+        }
+        running.effects.refresh_resources(&source)?;
+        running.source = source;
+        Ok(true)
     }
     /// Advance only simulation. Camera/resize/readiness redraws do not call the evaluator while paused.
     /// A failed frame preserves the last complete projection, FX frame, and logical time.

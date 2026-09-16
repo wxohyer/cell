@@ -356,3 +356,26 @@ Point-only、预算不足和没有有效投影对象有明确状态；没有实�
 [Streaming 6项](evidence/render-pipeline/animation-prepare-streamed-metal.txt)通过。
 包含显式初始化额度、低额度流式、暂停后台 producer、目标预算、阴影像素、透明与骨骼等回归。
 当前实际工程 CPU/GUI性能对照及新组合根的 Web运行仍在后续整合中，不以这44项称全链验收完成。
+
+## R17-R22 · 显示设置、独立运行与最终验收（已验证）
+
+Scene 的显示面板复用同一 DisplayRequest，提供 Fast/Preview/Studio、着色、直接光、曝光、IBL、
+环境背景/强度/旋转、方向光阴影和质量设置。它们是视图偏好，不改作者正文、播放时钟、Revision、
+dirty 或 Undo；只读项目仍可调整显示。运行、暂停、终止位于活动 Scene 的 Workbench 顶栏。
+
+Run 使用当前已确认作者快照及独立 run_id、时钟、Animator/FX 状态和相机，覆盖顶栏以下工作区；
+旧编辑读取回执先排空再启动运行读取。Pause 冻结逻辑但保留相机交互；Stop 取消读取、释放运行视图并
+恢复原 Scene、Project 面板、编辑相机、焦点和第 0 帧时间轴。20 次真实 GPU Run/Stop 后设备账本
+保持 291,497 B、17 个物理资源、2 个消费者，reserved/submitted 为 0，作者状态不变。
+
+内燃机分批读取由每批 4 个对象调整为 64 个对象，仍受 16 MiB、逐 blob yield 与取消检查约束；
+同一二进制热缓存对照从 245 步/30.706 s 降到 34 步/4.066 s。不可变模型动画准备 p50 从
+250.967 ms 降到 30.836 ms，热帧不再新增 metadata 校验、geometry fingerprint 或 decoded 查询；
+该数据是 debug CPU prepare，不是 GPU/GUI 帧率，约 31 ms 残余仍是后续优化项。
+
+最终原生只读工程实际观察到蓝色丝带进气、点火/燃烧、完整 PBR 机械模型和方向光阴影；动画持续播放，
+暂停后可换视角，终止恢复编辑态。Web 本地 Trunk 构建成功，Chrome 实际完成 Wasm/WebGPU 启动、
+创建并绘制双立方体 Scene 和显示面板；canvas 无可操作语义节点，因此未宣称 Web Run/Pause/Stop 自动化通过。
+完整自动化及视觉范围见[应用整合证据](evidence/render-pipeline/r17-r22-app-integration.md)、
+[动画准备性能](evidence/render-pipeline/animation-prepare-performance.md)和
+[缩略图 Host 帧验证](evidence/render-pipeline/r13-thumbnails-host.txt)。

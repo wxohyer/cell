@@ -206,6 +206,19 @@ pub struct EffectRenderer {
     geometries: BTreeMap<GeometryKey, Arc<Geometry>>,
     managed: Option<ManagedRenderer>,
 }
+impl Drop for EffectRenderer {
+    fn drop(&mut self) {
+        self.cancel_pending_uploads();
+        self.textures.clear();
+        self.geometries.clear();
+        if let Some(managed) = &mut self.managed {
+            managed.bindings.clear();
+            managed.textures.clear_unused();
+            managed.geometries.clear_unused();
+            managed.auxiliary.clear_unused();
+        }
+    }
+}
 impl EffectRenderer {
     pub fn new(device: Arc<wgpu::Device>, limits: EffectRenderLimits) -> Self {
         let support = auxiliary::Support::new(&device);

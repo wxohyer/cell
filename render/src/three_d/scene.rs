@@ -287,6 +287,22 @@ pub struct StaticSceneRenderer {
     streamed_last_status: StreamedResourceStatus,
     streamed_upload_priority: crate::core::upload_scheduler::UploadPriority,
 }
+impl Drop for StaticSceneRenderer {
+    fn drop(&mut self) {
+        // A document owns these working-set Arcs. Release them before pruning the
+        // device-wide pools so another open Scene keeps shared versions alive.
+        self.streamed = None;
+        self.draws.clear();
+        self.materials.clear();
+        self.textures.clear();
+        self.geometries.clear();
+        self.skin_palettes.clear();
+        self.resource_leases.clear();
+        self.auxiliary_leases.lock().unwrap().clear();
+        self.geometry_pool.clear_unused();
+        self.texture_pool.clear_unused();
+    }
+}
 #[derive(Clone)]
 struct PreparedUpdate {
     model_owners: BTreeMap<ResourceVersion, SourceModelOwner>,

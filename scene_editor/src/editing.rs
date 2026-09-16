@@ -39,6 +39,11 @@ pub struct SceneEditTarget {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SceneEditRequest {
+    InstantiateEffect {
+        parent: Option<SceneEntityId>,
+        effect: AssetId,
+        name: String,
+    },
     AddEffect {
         entity: SceneEntityId,
         effect: cell_3d::document::EffectComponent,
@@ -187,6 +192,49 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
     let convert_legacy = matches!(&request, SceneEditRequest::ConvertLegacyLight { .. });
     let clone_entities = matches!(&request, SceneEditRequest::CloneEntities { .. });
     let (reference, operation, arguments) = match request {
+        SceneEditRequest::InstantiateEffect {
+            parent,
+            effect,
+            name,
+        } => {
+            let reference = parent_reference(target.scene, &scene, parent)?;
+            let definition = read_author(
+                port,
+                target,
+                effect,
+                "cell.effect",
+                &context,
+                &mut read_bytes,
+            )
+            .await?;
+            let document = crate::EffectAdapter::new()
+                .decode(&definition.document.bytes)
+                .map_err(adapter_error)?;
+            let cell_3d::asset::AssetData::Effect(asset) = document.data else {
+                unreachable!("EffectAdapter guarantees Effect data")
+            };
+            (
+                reference,
+                "scene.effect_instantiate",
+                BTreeMap::from([
+                    (
+                        semantic_name("scene.effect_asset"),
+                        SemanticValue::Text(effect.to_string()),
+                    ),
+                    (
+                        semantic_name("scene.effect_anchors"),
+                        SemanticValue::List(
+                            asset
+                                .anchors
+                                .iter()
+                                .map(|anchor| SemanticValue::Text(anchor.id.as_str().to_owned()))
+                                .collect(),
+                        ),
+                    ),
+                    (semantic_name("scene.name"), SemanticValue::Text(name)),
+                ]),
+            )
+        }
         SceneEditRequest::AddEffect { entity, effect } => (
             crate::entity_ref(target.scene, entity),
             "scene.effect_add",

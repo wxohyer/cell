@@ -33,6 +33,26 @@ pub(crate) fn schema() -> ProjectDomainSchema {
         domain: "cell.scene".parse().unwrap(),
         operations: vec![
             op(
+                "scene.effect_instantiate",
+                parent,
+                "Create an entity and bind every declared Effect anchor to its Transform.",
+                vec![
+                    p(
+                        "scene.effect_asset",
+                        Some(Text),
+                        true,
+                        "Effect AssetId string",
+                    ),
+                    p(
+                        "scene.effect_anchors",
+                        Some(List),
+                        true,
+                        "Declared Effect anchor IDs",
+                    ),
+                    p("scene.name", Some(Text), false, "Instance name"),
+                ],
+            ),
+            op(
                 "scene.effect_add",
                 entity,
                 "Add a complete typed Effect binding in Scene v4.",

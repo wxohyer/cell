@@ -2142,17 +2142,16 @@ impl EditorDocuments {
                     .and_then(|g| g.active_view.clone())
                     .or_else(|| state.groups.iter().find_map(|g| g.active_view.clone()));
             });
-        let image_closed = self
-            .records
-            .remove(&key)
-            .is_some_and(|record| matches!(record.surface, Surface::Asset { .. }));
+        let document_closed = self.records.remove(&key).is_some();
         if self.preview_image.as_ref() == Some(&key) {
             self.preview_image = None;
         }
         let was_active = controller
             .active_document()
             .is_some_and(|(id, _)| id == asset);
-        if was_active || image_closed {
+        if document_closed {
+            // Every open document owns one set of CPU/GPU resource references. Closing an
+            // inactive tab must release those references too; activation never does.
             controller.close_document(asset);
         }
         if was_active {

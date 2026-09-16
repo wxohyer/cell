@@ -30,6 +30,9 @@
 - Effect Adapter、AssetRef/Revision 关系、正式导入/替换、Scene/Prefab 类型化绑定、复制与显式迁移。
 - `render::effects` CPU 帧上传、实例绘制、稳定透明排序、HDR alpha/additive，与既有 Scene 高亮/Gizmo 合成。
 - Workbench 独立效果页、Scene 播放工具、文件导入、应用 GlobalOverlays 中的绑定 Draft 表单。
+- Project Browser 特效拖放与 Prefab 共用 Scene 投放边界；单次事务创建实体、Transform 和完整锚点绑定，
+  Scene Run 使用既有 `SceneEffects` 运行时钟自动播放。打开 Scene 文档以 Arc 强引用保留资源快照，
+  活动页签切换不改变引用计数；关闭文档才减引用，共享 CPU/GPU 池仅回收无消费者的资源版本。
 - 真实内燃机载体去除精确白名单中的 65 个旧效果节点的 mesh/动画通道，保留机械、原索引/BIN 和真实火花塞。
   原始文件不改；读取真实 AnimationAsset 名称/时长与版本建映射，不使用 Catalog 的“Animation 0”等显示名。
 

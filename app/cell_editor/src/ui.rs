@@ -1215,7 +1215,11 @@ impl CellEditor {
                 .model()
                 .items
                 .iter()
-                .filter(|item| item.kind == eui_components::ProjectExplorerItemKind::Prefab)
+                .filter(|item| {
+                    item.kind == eui_components::ProjectExplorerItemKind::Prefab
+                        || item.kind
+                            == eui_components::ProjectExplorerItemKind::Custom("cell.effect".into())
+                })
                 .map(|item| ProjectBrowserEntryRef {
                     source_id: "project".into(),
                     entry_key: item.key.clone(),
@@ -1270,7 +1274,7 @@ impl CellEditor {
                 .canvas_point_available(&self.declarative, position)
         {
             self.apply_project_outcome(crate::scene_ui::status(
-                "请将单个 Prefab 拖入当前可编辑的场景视口",
+                "请将单个 Prefab 或特效拖入当前可编辑的场景视口",
             ));
             return;
         }
@@ -1278,7 +1282,7 @@ impl CellEditor {
             source_id,
             entry_key: keys.into_iter().next().unwrap(),
         };
-        let outcome = self.project_controller.scene_drop_prefab(&target, entry);
+        let outcome = self.project_controller.scene_drop_resource(&target, entry);
         self.inspector_owner = InspectorOwner::Editor;
         self.apply_project_outcome(outcome);
     }

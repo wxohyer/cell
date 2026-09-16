@@ -307,6 +307,51 @@ fn fixture_with_effect(name: &str) -> (Fixture, db::AssetId) {
     queue_frame(&mut fixture.app, &eui::UiInputFrame::default(), vec![]);
     (fixture, effect)
 }
+
+#[test]
+fn effect_resource_drop_creates_playable_scene_instance_in_one_command() {
+    let (mut fixture, effect) = fixture_with_effect("EffectResourceDrop");
+    fixture.app.refresh_scene_drop_target();
+    let before = author_state(&fixture.app);
+    let target = fixture
+        .app
+        .project_controller
+        .scene_drop_target_id()
+        .unwrap();
+    let dropped = fixture.app.project_controller.scene_drop_resource(
+        &target,
+        ProjectBrowserEntryRef {
+            source_id: "project".into(),
+            entry_key: effect.to_string(),
+        },
+    );
+    settle(&mut fixture.app, Some(dropped));
+    let snapshot = fixture.app.project_controller.scene_snapshot().unwrap();
+    let (entity, binding) = snapshot
+        .scene
+        .components
+        .values()
+        .find_map(|component| match &component.kind {
+            SceneComponentKind::Effect(binding) if binding.effect.asset == effect => {
+                Some((component.entity, binding))
+            }
+            _ => None,
+        })
+        .expect("dropped Effect must create a typed scene component");
+    assert_eq!(snapshot.scene.entities[&entity].name, "Binding Test Flow");
+    assert_eq!(binding.anchors.len(), 1);
+    assert!(binding.enabled);
+    assert!(snapshot.project_revision.value() > before.0);
+    assert_eq!(
+        fixture
+            .app
+            .project_controller
+            .history_state_for_test()
+            .undo_len,
+        before.2.undo_len + 1,
+        "entity, Transform and Effect component must be one author transaction"
+    );
+}
 fn edit_draft(app: &mut CellEditor) {
     let actions = vec![
         text_action(app, "强度 0…16", "2.5"),

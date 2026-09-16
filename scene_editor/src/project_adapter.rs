@@ -223,7 +223,9 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
                 .filter(|op| {
                     op.target_kinds.contains(&node.reference.kind)
                         && match op.action.operation.as_str() {
-                            "scene.effect_add" => scene.schema_version >= 4,
+                            "scene.effect_instantiate" | "scene.effect_add" => {
+                                scene.schema_version >= 4
+                            }
                             "scene.effect_set" => {
                                 scene.schema_version >= 4
                                     && node.kind.as_str() == "scene.component.effect"
@@ -485,6 +487,82 @@ fn apply_request(
 ) -> Result<(), ProjectCommandError> {
     let mut ids = SystemIdGenerator;
     match request.operation.as_str() {
+        "scene.effect_instantiate" => {
+            if scene.schema_version < 4 {
+                return Err(invalid(
+                    "enable Scene v4 through explicit project migration first",
+                ));
+            }
+            let parent = target_parent(&request.target)?;
+            let effect = argument_asset(request, "scene.effect_asset")?;
+            let instance_name = request
+                .arguments
+                .get(&name("scene.name"))
+                .map(text)
+                .transpose()?
+                .unwrap_or("Effect Instance");
+            let anchor_values = match argument(request, "scene.effect_anchors")? {
+                SemanticValue::List(values) if !values.is_empty() && values.len() <= 16 => values,
+                _ => return Err(invalid("Effect requires between 1 and 16 anchors")),
+            };
+            let entity = scene
+                .create_entity(&mut ids, parent, instance_name)
+                .map_err(adapter_error)?;
+            let transform = scene
+                .entity(entity)
+                .and_then(|entity| {
+                    entity.components.iter().copied().find(|component| {
+                        scene.component(*component).is_some_and(|component| {
+                            matches!(component.kind, SceneComponentKind::Transform(_))
+                        })
+                    })
+                })
+                .ok_or_else(|| invalid("Effect entity Transform absent"))?;
+            let mut anchors = BTreeMap::new();
+            for value in anchor_values {
+                let id =
+                    cell_3d::asset::LocalId::new(text(value)?.to_owned()).map_err(adapter_error)?;
+                if anchors
+                    .insert(
+                        id,
+                        cell_3d::document::EffectAnchorBinding {
+                            target: cell_3d::document::EffectTarget::Scene {
+                                scene: asset,
+                                entity,
+                                component: transform,
+                                instance_path: vec![],
+                                model_node: None,
+                            },
+                            offset: SceneTransform::default(),
+                        },
+                    )
+                    .is_some()
+                {
+                    return Err(invalid("Effect anchor IDs must be unique"));
+                }
+            }
+            let binding = cell_3d::document::EffectComponent {
+                effect: cell_3d::asset::AssetRef {
+                    asset: effect,
+                    revision: None,
+                },
+                enabled: true,
+                seed_override: None,
+                tint: [1.0; 4],
+                intensity: 1.0,
+                anchors,
+                clock: cell_3d::document::EffectClockBinding::Scene {
+                    group: cell_3d::asset::LocalId::new("scene")
+                        .expect("static Effect clock group"),
+                },
+                clip_phase_maps: vec![],
+                phase_offset_ticks: 0,
+            };
+            binding.validate().map_err(adapter_error)?;
+            scene
+                .add_component(&mut ids, entity, SceneComponentKind::Effect(binding))
+                .map_err(adapter_error)?;
+        }
         "scene.effect_add" | "scene.effect_set" => {
             if scene.schema_version < 4 {
                 return Err(invalid(
@@ -1516,6 +1594,64 @@ mod contract_tests {
         );
         action.target.kind = name("scene.component");
         assert!(adapter.apply_action(asset, &bytes, 0, &action).is_err());
+    }
+
+    #[test]
+    fn effect_instantiate_creates_one_entity_with_transform_and_complete_binding() {
+        let mut ids = SequenceIdGenerator::new(100);
+        let scene_asset = ids.generate();
+        let effect_asset: AssetId = ids.generate();
+        let adapter = SceneProjectAdapter::new_effects();
+        let scene = SceneDocument::new("test")
+            .migrate_effects()
+            .unwrap()
+            .unwrap();
+        let bytes = adapter.encode(&scene).unwrap();
+        let action = request(
+            &mut ids,
+            scene_root_ref(scene_asset),
+            "scene.effect_instantiate",
+            vec![
+                (
+                    "scene.effect_asset",
+                    SemanticValue::Text(effect_asset.to_string()),
+                ),
+                (
+                    "scene.effect_anchors",
+                    SemanticValue::List(vec![
+                        SemanticValue::Text("root".into()),
+                        SemanticValue::Text("exhaust".into()),
+                    ]),
+                ),
+                ("scene.name", SemanticValue::Text("Engine FX".into())),
+            ],
+        );
+        let applied = adapter
+            .apply_action(scene_asset, &bytes, 0, &action)
+            .unwrap();
+        let scene = adapter.decode(&applied.bytes).unwrap();
+        assert_eq!(scene.entities.len(), 1);
+        let entity = scene.entities.values().next().unwrap();
+        assert_eq!(entity.name, "Engine FX");
+        let effect = entity
+            .components
+            .iter()
+            .find_map(|id| match &scene.components[id].kind {
+                SceneComponentKind::Effect(effect) => Some(effect),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(effect.effect.asset, effect_asset);
+        assert_eq!(effect.anchors.len(), 2);
+        assert!(effect.anchors.values().all(|anchor| {
+            matches!(
+                anchor.target,
+                cell_3d::document::EffectTarget::Scene { entity: owner, .. }
+                    if owner == entity.id
+            )
+        }));
+        assert!(!applied.diff.changes.is_empty());
+        assert!(!applied.reverse_diff.changes.is_empty());
     }
     #[test]
     fn order_material_and_colliding_custom_names_are_observable() {

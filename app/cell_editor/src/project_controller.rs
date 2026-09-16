@@ -35,7 +35,7 @@ use scene_editor::{
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -113,6 +113,9 @@ struct SceneControllerState {
     selected_entities: Vec<SceneEntityId>,
     selected_prefab: Option<AssetId>,
     snapshot: Option<Arc<SceneResourceSnapshot>>,
+    /// One strong snapshot per open Scene document. These Arcs are the CPU-side
+    /// resource reference counts; tab activation never changes them and close removes one.
+    cached_snapshots: BTreeMap<AssetId, Arc<SceneResourceSnapshot>>,
     error: Option<String>,
     generation: Arc<AtomicU64>,
     refresh_requested: bool,
@@ -508,8 +511,29 @@ impl ProjectController {
                 EditorKind::Ui => self.ui_author.asset.map(|asset| (asset, editor)),
                 _ => None,
             };
-            self.invalidate_scene_snapshot();
-            self.start_scene_refresh();
+            if editor == EditorKind::Scene {
+                let reusable = self.scene.asset.is_some_and(|asset| {
+                    self.scene.snapshot.as_ref().is_some_and(|snapshot| {
+                        self.session
+                            .as_ref()
+                            .and_then(|session| session.current_explorer_snapshot().ok())
+                            .is_some_and(|current| {
+                                snapshot.project == current.project_id
+                                    && snapshot.scene_asset == asset
+                                    && snapshot.project_revision.value() == current.generation
+                            })
+                    })
+                });
+                if !reusable {
+                    self.invalidate_scene_snapshot();
+                    self.start_scene_refresh();
+                }
+            } else if editor == EditorKind::Ui {
+                self.invalidate_ui_snapshot();
+                self.start_ui_refresh();
+            } else if editor == EditorKind::Blueprint {
+                self.start_blueprint_refresh();
+            }
         }
         outcome(self.active_editor_status())
     }
@@ -590,6 +614,8 @@ impl ProjectController {
             self.scene.snapshot = None;
             self.invalidate_scene_snapshot();
         }
+        self.scene.cached_snapshots.remove(&asset);
+        self.resource_cache.clear_unused();
     }
 
     pub fn scene_selected_entity(&self) -> Option<SceneEntityId> {
@@ -1035,7 +1061,7 @@ impl ProjectController {
     }
 
     /// Place the entry carried by the completed gesture, independent of Browser selection.
-    pub fn scene_drop_prefab(
+    pub fn scene_drop_resource(
         &mut self,
         target: &str,
         entry: ProjectBrowserEntryRef,
@@ -1051,31 +1077,38 @@ impl ProjectController {
                 Ok(resource) => resource,
                 Err(error) => return error,
             };
-        let prefab = match (resource.key, resource.kind) {
+        let name = resource.display_name.clone();
+        let request = match (resource.key, resource.kind) {
             (
                 ProjectEntryRef::Asset { id },
                 ProjectEntryKind::Asset {
                     asset_kind: AssetKind::Prefab,
                 },
-            ) => id,
+            ) => SceneEditRequest::InstantiatePrefab {
+                parent: None,
+                prefab: id,
+                name: name.clone(),
+            },
+            (
+                ProjectEntryRef::Asset { id },
+                ProjectEntryKind::Asset {
+                    asset_kind: AssetKind::Custom(kind),
+                },
+            ) if kind == "cell.effect" => SceneEditRequest::InstantiateEffect {
+                parent: None,
+                effect: id,
+                name: name.clone(),
+            },
             _ => {
                 return scene_controller_error(
                     ProjectSessionErrorCode::InvalidTarget,
-                    "场景拖入只接受当前项目的单个 Prefab",
+                    "场景拖入只接受当前项目的单个 Prefab 或特效",
                 );
             }
         };
         // execute_scene_edit rechecks the live project revision, then prepares and applies
         // through the existing task host. A stale display credential never retargets itself.
-        self.execute_scene_edit(
-            SceneEditRequest::InstantiatePrefab {
-                parent: None,
-                prefab,
-                name: "Prefab Instance".into(),
-            },
-            "拖入 Prefab",
-            true,
-        )
+        self.execute_scene_edit(request, "拖入场景资源", true)
     }
 
     pub fn scene_delete_entity(&mut self) -> ProjectControllerOutcome {
@@ -1362,7 +1395,7 @@ impl ProjectController {
     fn scene_request_key(&self) -> Option<SceneRequestKey> {
         Some(SceneRequestKey {
             project: self.session.as_ref()?.manifest().project_id,
-            scene: self.active_scene_asset()?,
+            scene: self.scene.asset?,
             generation: self.scene.generation.load(Ordering::Acquire),
         })
     }
@@ -2005,16 +2038,45 @@ impl ProjectController {
                 self.reset_ui_state();
             }
             self.ui_author.asset = Some(id);
+            self.invalidate_ui_snapshot();
+            self.start_ui_refresh();
+        } else if descriptor.kind == EditorKind::Blueprint {
+            self.start_blueprint_refresh();
         }
         if descriptor.kind == EditorKind::Scene {
-            if self.scene.asset != Some(id) {
+            let changed_scene = self.scene.asset != Some(id);
+            if changed_scene {
                 self.scene.selected_entity = None;
                 self.scene.selected_entities.clear();
             }
             self.scene.asset = Some(id);
+            if changed_scene {
+                // Cancel only the previous Scene's unfinished reader. Completed immutable
+                // snapshots remain retained by their open document entry below.
+                self.invalidate_scene_snapshot();
+                self.scene.snapshot = self.scene.cached_snapshots.get(&id).cloned();
+            }
+            let current = self
+                .session
+                .as_ref()
+                .and_then(|session| session.current_explorer_snapshot().ok());
+            let reusable = self.scene.snapshot.as_ref().is_some_and(|snapshot| {
+                current.as_ref().is_some_and(|current| {
+                    snapshot.project == current.project_id
+                        && snapshot.scene_asset == id
+                        && snapshot.project_revision.value() == current.generation
+                })
+            });
+            if reusable {
+                self.scene.refresh_requested = false;
+                self.scene.error = None;
+            } else {
+                if !changed_scene {
+                    self.invalidate_scene_snapshot();
+                }
+                self.start_scene_refresh();
+            }
         }
-        self.invalidate_scene_snapshot();
-        self.start_scene_refresh();
         if is_raster_asset(&asset.kind) {
             self.refresh_image_cache();
         }
@@ -2862,6 +2924,9 @@ impl ProjectController {
                             self.scene.selected_entity =
                                 self.scene.selected_entities.last().copied();
                         }
+                        self.scene
+                            .cached_snapshots
+                            .insert(snapshot.scene_asset, snapshot.clone());
                         self.scene.snapshot = Some(snapshot);
                         self.scene.error = None;
                         outcome(self.scene_status())
@@ -4753,6 +4818,30 @@ mod tests {
             controller.scene_status()
         );
         assert_eq!(controller.scene_snapshot().unwrap().scene_asset, asset);
+    }
+
+    #[test]
+    fn open_scene_documents_retain_snapshots_until_close_and_switch_without_reload() {
+        let (_temporary, mut controller, first, second) = scene_fixture("SceneDocumentResidency");
+        open_scene_for_test(&mut controller, first);
+        let first_snapshot = controller.scene.snapshot.clone().unwrap();
+        assert_eq!(controller.scene.cached_snapshots.len(), 1);
+
+        open_scene_for_test(&mut controller, second);
+        assert_eq!(controller.scene.cached_snapshots.len(), 2);
+        open_scene_for_test(&mut controller, first);
+        assert!(Arc::ptr_eq(
+            controller.scene.snapshot.as_ref().unwrap(),
+            &first_snapshot
+        ));
+        assert!(!controller.has_pending_operation());
+        assert!(controller.scene.load_plan.is_none());
+
+        open_scene_for_test(&mut controller, second);
+        controller.close_document(first);
+        assert!(!controller.scene.cached_snapshots.contains_key(&first));
+        assert!(controller.scene.cached_snapshots.contains_key(&second));
+        assert_eq!(controller.active_scene_asset(), Some(second));
     }
 
     fn create_scene_entity_for_test(controller: &mut ProjectController) -> SceneEntityId {

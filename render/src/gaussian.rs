@@ -1,8 +1,10 @@
 //! Anisotropic Gaussian splats composed into a host-owned linear scene render pass.
 //! Hosts call `prepare` only when the frozen cloud/camera changes. No device creation or submission.
 mod auxiliary;
+mod streamed;
 pub use auxiliary::GaussianAuxiliaryStats;
 use auxiliary::{GaussianAuxiliary, LegacyProgram, PreparedAuxiliary, Signature};
+pub use streamed::GaussianResourceStatus;
 
 use crate::core::resource_budget::{DeviceBudget, Reservation};
 use crate::core::{
@@ -39,6 +41,12 @@ pub enum GaussianRenderError {
     Budget,
     #[error(transparent)]
     Resources(#[from] ResourceBudgetError),
+    #[error(transparent)]
+    Upload(#[from] crate::core::upload_scheduler::UploadError),
+    #[error(transparent)]
+    Frame(#[from] crate::core::frame_resources::FrameResourceError),
+    #[error("Gaussian CPU preparation needs a {required}-byte step, frame limit is {limit}")]
+    CpuBudgetTooSmall { required: u64, limit: u64 },
 }
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -85,9 +93,14 @@ pub struct PreparedGaussian {
     auxiliary: Option<PreparedAuxiliary>,
     count: u32,
     bytes: u64,
+    instance_offset: u64,
+    camera: GaussianCamera,
     leases: Vec<ResourceLease>,
 }
 impl PreparedGaussian {
+    pub fn camera(&self) -> GaussianCamera {
+        self.camera
+    }
     pub fn uses_shared_source(&self) -> bool {
         self._source.is_some()
     }
@@ -106,7 +119,11 @@ impl PreparedGaussian {
         }
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.bind_group, &[]);
-        pass.set_vertex_buffer(0, self.instances.slice(..));
+        pass.set_vertex_buffer(
+            0,
+            self.instances
+                .slice(self.instance_offset..self.instance_offset + self.bytes),
+        );
         pass.draw(0..6, 0..self.count);
     }
 }
@@ -121,6 +138,10 @@ pub struct GaussianRenderer {
     )>,
     storage: bool,
     formats: (wgpu::TextureFormat, Option<wgpu::TextureFormat>),
+    streamed: Option<streamed::Pending>,
+    streamed_latest: Option<(Arc<GaussianCloud>, GaussianCamera)>,
+    streamed_status: GaussianResourceStatus,
+    current_fingerprint: Option<[u8; 32]>,
 }
 impl GaussianRenderer {
     pub fn new(
@@ -141,6 +162,10 @@ impl GaussianRenderer {
             managed: None,
             storage: false,
             formats: (color_format, depth_format),
+            streamed: None,
+            streamed_latest: None,
+            streamed_status: Default::default(),
+            current_fingerprint: None,
         }
     }
     /// Managed views share immutable Gaussian source buffers in this exact device domain.
@@ -171,6 +196,10 @@ impl GaussianRenderer {
             managed: Some((domain, consumer, pool, auxiliary)),
             storage,
             formats: (color_format, depth_format),
+            streamed: None,
+            streamed_latest: None,
+            streamed_status: Default::default(),
+            current_fingerprint: None,
         })
     }
     pub fn shared_auxiliary_stats(&self) -> Option<GaussianAuxiliaryStats> {
@@ -206,6 +235,8 @@ impl GaussianRenderer {
             return self.prepare_managed(cloud, camera);
         }
         let prepared = self.prepare_view(device, cloud, camera, None)?;
+        self.cancel_streamed();
+        self.current_fingerprint = Some(cloud.fingerprint());
         self.current = Some(Arc::new(prepared));
         Ok(())
     }
@@ -229,6 +260,9 @@ impl GaussianRenderer {
             camera,
             Some((domain, consumer, pool, auxiliary)),
         )?;
+        drop(_transaction);
+        self.cancel_streamed();
+        self.current_fingerprint = Some(cloud.fingerprint());
         self.current = Some(Arc::new(prepared));
         Ok(())
     }
@@ -406,6 +440,8 @@ impl GaussianRenderer {
             auxiliary: prepared_auxiliary,
             count: order.len() as u32,
             bytes,
+            instance_offset: 0,
+            camera,
             leases,
         };
         if let Some(reservation) = &mut view_reservation {
@@ -1144,6 +1180,356 @@ mod tests {
         assert_eq!(positions[0].2[0], 0.25);
         let origin = cloud.splats()[0].position.map(f64::from);
         assert_eq!((origin[0] - view.origin[0]) as f32, 0.25);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "requires a real GPU adapter and pixel readback"]
+    fn gaussian_streamed_budget_large_source_suspended_owner_and_fallback() {
+        use crate::core::resource_budget::ConsumerKind;
+        use crate::core::{
+            frame_resources::{FrameResourceBudget, FrameResourceLimits},
+            upload_scheduler::UploadScheduler,
+        };
+        pollster::block_on(async {
+            let instance = Arc::new(wgpu::Instance::new(
+                wgpu::InstanceDescriptor::new_without_display_handle(),
+            ));
+            let adapter = instance.request_adapter(&Default::default()).await.unwrap();
+            eprintln!("Gaussian streamed GPU: {:?}", adapter.get_info());
+            let (device, queue) = adapter
+                .request_device(&wgpu::DeviceDescriptor {
+                    required_limits: wgpu::Limits {
+                        max_storage_buffer_binding_size: 65536,
+                        max_uniform_buffer_binding_size: 1024,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+            let domain = DeviceResources::new(instance, device, queue, Default::default());
+            let scheduler = UploadScheduler::shared(&domain).unwrap();
+            let consumer = || {
+                domain
+                    .budget()
+                    .register_consumer(ConsumerKind::Asset, Default::default())
+                    .unwrap()
+            };
+            let mut a = GaussianRenderer::with_consumer(
+                domain.clone(),
+                wgpu::TextureFormat::Rgba8Unorm,
+                Some(wgpu::TextureFormat::Depth32Float),
+                consumer(),
+            )
+            .unwrap();
+            let mut b = GaussianRenderer::with_consumer(
+                domain.clone(),
+                wgpu::TextureFormat::Rgba8Unorm,
+                Some(wgpu::TextureFormat::Depth32Float),
+                consumer(),
+            )
+            .unwrap();
+            let cloud = Arc::new(
+                GaussianCloud::new(
+                    (0..128)
+                        .map(|i| {
+                            let mut p = point(0.2 + i as f32 / 256., [0.6, 0.2, 0.1]);
+                            p.sh[3] = [0.1, 0., 0.];
+                            p
+                        })
+                        .collect(),
+                    1,
+                )
+                .unwrap(),
+            );
+            let mut total_upload = 0;
+            let limits = FrameResourceLimits {
+                cpu_prepare_bytes: 2048,
+                upload_bytes: 512,
+            };
+            // A claims the first candidate, then stops progressing. B must take the shared source
+            // all the way to Ready without depending on hidden A to submit its creation ticket.
+            for _ in 0..3 {
+                let mut frame = FrameResourceBudget::new(limits);
+                assert!(
+                    a.prepare_managed_with_budget(cloud.clone(), camera(), &mut frame)
+                        .unwrap()
+                        .is_none()
+                );
+                assert!(frame.stats().cpu_prepared_bytes <= 2048);
+                let report = scheduler.pump(frame.begin_upload_pump().unwrap()).unwrap();
+                total_upload += report.payload_bytes;
+                domain
+                    .device()
+                    .poll(wgpu::PollType::Wait {
+                        submission_index: None,
+                        timeout: Some(std::time::Duration::from_secs(5)),
+                    })
+                    .unwrap();
+            }
+            let mut accepted = false;
+            let mut b_camera = camera();
+            b_camera.eye[0] = 0.1;
+            for _ in 0..2000 {
+                let mut frame = FrameResourceBudget::new(limits);
+                let ready = b
+                    .prepare_managed_with_budget(cloud.clone(), b_camera, &mut frame)
+                    .unwrap();
+                assert!(frame.stats().cpu_prepared_bytes <= 2048);
+                assert_eq!(frame.stats().dynamic_upload_reserved_bytes, 0);
+                if let Some(ready) = ready {
+                    assert_eq!(ready.camera(), b_camera);
+                    accepted = true;
+                    break;
+                }
+                let report = scheduler.pump(frame.begin_upload_pump().unwrap()).unwrap();
+                assert!(report.staging_bytes <= 512);
+                total_upload += report.payload_bytes;
+                domain
+                    .device()
+                    .poll(wgpu::PollType::Wait {
+                        submission_index: None,
+                        timeout: Some(std::time::Duration::from_secs(5)),
+                    })
+                    .unwrap();
+            }
+            assert!(accepted);
+            assert_eq!(b.visible_count(), 128);
+            assert_eq!(b.shared_source_stats().unwrap().adoptions, 1);
+            assert_eq!(
+                total_upload,
+                128 * std::mem::size_of::<SourceSplat>() as u64 + 256 + 128 * 16
+            );
+            let streamed = read_pixels(domain.device(), domain.queue(), &b, 1.).await;
+            let mut legacy = GaussianRenderer::new(
+                domain.device(),
+                wgpu::TextureFormat::Rgba8Unorm,
+                Some(wgpu::TextureFormat::Depth32Float),
+            );
+            legacy
+                .prepare(domain.device(), domain.queue(), &cloud, b_camera)
+                .unwrap();
+            let expected = read_pixels(domain.device(), domain.queue(), &legacy, 1.).await;
+            assert!(
+                streamed
+                    .iter()
+                    .zip(&expected)
+                    .all(|(a, b)| a.abs_diff(*b) <= 1)
+            );
+            let mut latest = camera();
+            latest.eye[0] = -0.2;
+            let mut caught_up = false;
+            let mut saw_frozen = false;
+            for _ in 0..2000 {
+                let mut frame = FrameResourceBudget::new(limits);
+                if let Some(ready) = a
+                    .prepare_managed_with_budget(cloud.clone(), latest, &mut frame)
+                    .unwrap()
+                {
+                    if ready.camera() == latest {
+                        caught_up = true;
+                        break;
+                    } else {
+                        assert_eq!(ready.camera(), camera());
+                        saw_frozen = true;
+                    }
+                }
+                let report = scheduler.pump(frame.begin_upload_pump().unwrap()).unwrap();
+                assert!(report.staging_bytes <= 512);
+                domain
+                    .device()
+                    .poll(wgpu::PollType::Wait {
+                        submission_index: None,
+                        timeout: Some(std::time::Duration::from_secs(5)),
+                    })
+                    .unwrap();
+            }
+            assert!(
+                caught_up && saw_frozen,
+                "camera changes publish an internally coherent frozen candidate then catch the latest request without restarting the source"
+            );
+            assert_eq!(a.shared_source_stats().unwrap().adoptions, 1);
+            let frozen = b.prepared().unwrap();
+            let before = domain.budget().stats();
+            let mut invalid = camera();
+            invalid.viewport = [0, 64];
+            assert!(
+                b.prepare_managed_with_budget(
+                    cloud.clone(),
+                    invalid,
+                    &mut FrameResourceBudget::new(limits)
+                )
+                .is_err()
+            );
+            assert!(Arc::ptr_eq(&frozen, &b.prepared().unwrap()));
+            assert_eq!(
+                domain.budget().stats().physical_bytes,
+                before.physical_bytes
+            );
+            // Two-record fallback data exceed a binding limit independently of frame upload cap.
+            let fallback = Arc::new(
+                GaussianCloud::new(
+                    (0..512)
+                        .map(|i| point(0.2 + i as f32 / 1024., [0.1, 0.5, 0.2]))
+                        .collect(),
+                    0,
+                )
+                .unwrap(),
+            );
+            let mut fallback_upload = 0;
+            let mut done = false;
+            for _ in 0..4000 {
+                let mut frame = FrameResourceBudget::new(limits);
+                if let Some(ready) = b
+                    .prepare_managed_with_budget(fallback.clone(), camera(), &mut frame)
+                    .unwrap()
+                {
+                    assert!(!ready.uses_shared_source());
+                    done = true;
+                    break;
+                }
+                assert!(
+                    Arc::ptr_eq(&frozen, &b.prepared().unwrap()),
+                    "unfinished replacement preserves previous frozen view"
+                );
+                let report = scheduler.pump(frame.begin_upload_pump().unwrap()).unwrap();
+                assert!(report.staging_bytes <= 512);
+                fallback_upload += report.payload_bytes;
+                domain
+                    .device()
+                    .poll(wgpu::PollType::Wait {
+                        submission_index: None,
+                        timeout: Some(std::time::Duration::from_secs(5)),
+                    })
+                    .unwrap();
+            }
+            assert!(done);
+            assert_eq!(b.visible_count(), 512);
+            assert_eq!(fallback_upload, 256 + 512 * 64);
+            assert!(
+                b.instance_bytes()
+                    > domain.device().limits().max_uniform_buffer_binding_size as u64,
+                "large combined buffer uses only its 96-byte uniform prefix"
+            );
+            let actual = read_pixels(domain.device(), domain.queue(), &b, 1.).await;
+            legacy
+                .prepare(domain.device(), domain.queue(), &fallback, camera())
+                .unwrap();
+            assert_eq!(
+                actual,
+                read_pixels(domain.device(), domain.queue(), &legacy, 1.).await
+            );
+            let limited = domain
+                .budget()
+                .register_consumer(
+                    ConsumerKind::Asset,
+                    crate::core::resource_budget::ConsumerBudgetLimits {
+                        max_working_set_bytes: 50000,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let mut bounded = GaussianRenderer::with_consumer(
+                domain.clone(),
+                wgpu::TextureFormat::Rgba8Unorm,
+                Some(wgpu::TextureFormat::Depth32Float),
+                limited,
+            )
+            .unwrap();
+            for _ in 0..2000 {
+                let mut frame = FrameResourceBudget::new(limits);
+                if bounded
+                    .prepare_managed_with_budget(cloud.clone(), camera(), &mut frame)
+                    .unwrap()
+                    .is_some()
+                {
+                    break;
+                }
+                scheduler.pump(frame.begin_upload_pump().unwrap()).unwrap();
+                domain
+                    .device()
+                    .poll(wgpu::PollType::Wait {
+                        submission_index: None,
+                        timeout: Some(std::time::Duration::from_secs(5)),
+                    })
+                    .unwrap();
+            }
+            let accepted = bounded.prepared().unwrap();
+            let before = domain.budget().stats().physical_bytes;
+            assert!(matches!(
+                bounded.prepare_managed_with_budget(
+                    fallback.clone(),
+                    camera(),
+                    &mut FrameResourceBudget::default()
+                ),
+                Err(GaussianRenderError::Resources(
+                    ResourceBudgetError::ConsumerBudgetExceeded
+                ))
+            ));
+            assert!(Arc::ptr_eq(&accepted, &bounded.prepared().unwrap()));
+            assert_eq!(domain.budget().stats().physical_bytes, before);
+            bounded.cancel_streamed();
+            drop(accepted);
+            drop(bounded);
+            let mut far = point(0.2, [1., 0., 0.]);
+            far.position[0] = 1e12;
+            let distant =
+                Arc::new(GaussianCloud::new(vec![point(0.2, [0., 0., 0.]), far], 0).unwrap());
+            let mut relative = camera();
+            relative.origin[0] = distant.splats()[1].position[0] as f64 - 0.25;
+            let mut precision = GaussianRenderer::with_consumer(
+                domain.clone(),
+                wgpu::TextureFormat::Rgba8Unorm,
+                Some(wgpu::TextureFormat::Depth32Float),
+                consumer(),
+            )
+            .unwrap();
+            for _ in 0..2000 {
+                let mut frame = FrameResourceBudget::new(limits);
+                if precision
+                    .prepare_managed_with_budget(distant.clone(), relative, &mut frame)
+                    .unwrap()
+                    .is_some()
+                {
+                    break;
+                }
+                scheduler.pump(frame.begin_upload_pump().unwrap()).unwrap();
+                domain
+                    .device()
+                    .poll(wgpu::PollType::Wait {
+                        submission_index: None,
+                        timeout: Some(std::time::Duration::from_secs(5)),
+                    })
+                    .unwrap();
+            }
+            assert_eq!(precision.visible_count(), 2);
+            let actual = read_pixels(domain.device(), domain.queue(), &precision, 1.).await;
+            legacy
+                .prepare(domain.device(), domain.queue(), &distant, relative)
+                .unwrap();
+            let expected = read_pixels(domain.device(), domain.queue(), &legacy, 1.).await;
+            assert!(expected.iter().any(|v| *v != 0));
+            assert!(
+                actual
+                    .iter()
+                    .zip(&expected)
+                    .all(|(a, b)| a.abs_diff(*b) <= 1),
+                "incremental scan preserves f64-origin subunit precision"
+            );
+            drop(precision);
+            a.managed.as_ref().unwrap().2.clear_unused();
+            let mut pins = domain.new_frame().unwrap();
+            frozen.pin_frame(&mut pins).unwrap();
+            let source_pool = a.managed.as_ref().unwrap().2.clone();
+            drop(frozen);
+            drop(a);
+            drop(b);
+            assert_eq!(source_pool.clear_unused(), 0);
+            drop(pins);
+            assert_eq!(source_pool.clear_unused(), 1);
+            scheduler.collect_unused();
+            assert_eq!(scheduler.cpu_source_bytes(), 0);
+        });
     }
     #[cfg(not(target_arch = "wasm32"))]
     async fn read_pixels(

@@ -1105,6 +1105,7 @@ impl EuiApplication for UiShowcase {
                 frame_interval_ms: self.metric_elapsed_ms / sample_count,
                 cpu_frame_ms: self.metric_cpu_total_ms / sample_count,
                 ui: stats.ui,
+                resources: stats.resources,
             };
             self.metric_elapsed_ms = 0.0;
             self.metric_cpu_total_ms = 0.0;

@@ -637,7 +637,10 @@ impl EuiApplication for CellSceneWorkbench {
                         self.preview.orbit.pan(delta, viewport_size)
                     }
                     ImageViewportAction::Wheel(delta) => self.preview.orbit.zoom(delta.y),
-                    ImageViewportAction::Activate(_) | ImageViewportAction::Cancel => Ok(()),
+                    ImageViewportAction::Activate(_)
+                    | ImageViewportAction::ActivateToggle(_)
+                    | ImageViewportAction::ActivateAdd(_)
+                    | ImageViewportAction::Cancel => Ok(()),
                 };
                 if let Err(error) = result {
                     self.apply_project_outcome(eui_project::outcome(error.to_string()));

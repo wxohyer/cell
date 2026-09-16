@@ -51,6 +51,7 @@ struct ThumbnailReadEvent {
 pub(super) struct AssetThumbnailState {
     tasks: ProjectTaskHost<ThumbnailReadEvent>,
     pending: Option<ThumbnailRequestKey>,
+    read: ReadTaskControl,
     ready: Option<(ThumbnailRequestKey, Arc<AssetResourceSnapshot>)>,
     gpu_pending: Option<ThumbnailRequestKey>,
     scope: Option<ThumbnailScope>,
@@ -70,6 +71,7 @@ impl Default for AssetThumbnailState {
         Self {
             tasks: ProjectTaskHost::new(),
             pending: None,
+            read: ReadTaskControl::default(),
             ready: None,
             gpu_pending: None,
             scope: None,
@@ -87,6 +89,21 @@ impl Default for AssetThumbnailState {
 }
 
 impl AssetThumbnailState {
+    pub(super) fn cancel_read(&self) {
+        self.read.cancel();
+    }
+    pub(super) fn worker_pending(&self) -> bool {
+        self.tasks.is_pending()
+    }
+    pub(super) fn drain_cancelled_read(&mut self) -> bool {
+        if !self.read.is_cancelled() || self.tasks.poll().is_none() {
+            return false;
+        }
+        self.pending = None;
+        self.read.finish();
+        true
+    }
+
     pub(super) fn reset(&mut self) {
         // Keep both in-flight receipts until consumed. Switching projects must not create a
         // second snapshot reader/GPU job or allow an old receipt to release a newer job.
@@ -101,6 +118,7 @@ impl AssetThumbnailState {
     }
 
     fn invalidate_scope(&mut self) {
+        self.read.cancel();
         self.scope = None;
         self.resources.clear();
         self.ready = None;
@@ -130,6 +148,14 @@ impl AssetThumbnailState {
             || self.ready.is_some()
             || self.gpu_pending.is_some()
             || self.next_candidate().is_some()
+    }
+
+    /// GPU work is advanced by the Host's frame budget and completion signals. A candidate
+    /// remains visible while its GPU task owns the serial gate; that is not new CPU work.
+    pub(super) fn needs_background_poll(&self) -> bool {
+        self.read_in_flight()
+            || (self.gpu_pending.is_none()
+                && (self.ready.is_some() || self.next_candidate().is_some()))
     }
 
     pub(super) fn read_in_flight(&self) -> bool {
@@ -218,6 +244,9 @@ impl AssetThumbnailState {
     }
 
     fn read_failed(&mut self, key: &ThumbnailRequestKey, error: &ProjectSessionPortError) {
+        if error.code() == ProjectSessionErrorCode::Cancelled {
+            return;
+        }
         if matches!(
             error.code(),
             ProjectSessionErrorCode::Busy | ProjectSessionErrorCode::RevisionConflict
@@ -265,9 +294,16 @@ impl AssetThumbnailState {
 impl ProjectController {
     /// The Browser supplies visible interest, not a request to scan all project resources.
     pub fn set_visible_asset_thumbnails(&mut self, assets: &[AssetId]) -> bool {
+        if self.asset_thumbnails.pending.as_ref().is_some_and(|p| {
+            !assets.contains(&p.asset)
+                || Some(p.project) != self.current_project_id()
+                || Some(p.project_revision) != self.document_revision
+        }) {
+            self.asset_thumbnails.read.cancel();
+        }
         // The visible IDs are supplied again on the next frame. Do not mark this interest
         // accepted before its metadata can be queried after the active model read completes.
-        if self.model_previews.read_in_flight() {
+        if !self.read_metadata_admitted(super::read_tasks::ReadLane::Thumbnail) {
             return false;
         }
         let context = InterestContext {
@@ -307,7 +343,7 @@ impl ProjectController {
     }
 
     pub(super) fn refresh_asset_thumbnails(&mut self) {
-        if self.has_pending_operation() || self.model_previews.read_in_flight() {
+        if !self.read_metadata_admitted(super::read_tasks::ReadLane::Thumbnail) {
             return;
         }
         let Some(session) = self.session.as_ref() else {
@@ -388,9 +424,7 @@ impl ProjectController {
 
     /// Called only by the App's idle scheduler. Author operations and image reads take priority.
     pub fn request_idle_asset_thumbnail(&mut self) -> bool {
-        if self.has_pending_operation()
-            || self.model_previews.is_pending()
-            || self.images.is_pending()
+        if !self.read_metadata_admitted(super::read_tasks::ReadLane::Thumbnail)
             || self.asset_thumbnails.tasks.is_pending()
             || self.asset_thumbnails.pending.is_some()
             || self.asset_thumbnails.ready.is_some()
@@ -399,10 +433,8 @@ impl ProjectController {
         {
             return false;
         }
-        self.refresh_asset_thumbnail_read_context();
-        if self.has_pending_operation()
-            || self.model_previews.is_pending()
-            || self.images.is_pending()
+        if !self.refresh_asset_thumbnail_read_context()
+            || !self.read_metadata_admitted(super::read_tasks::ReadLane::Thumbnail)
             || self.asset_thumbnails.tasks.is_pending()
             || self.asset_thumbnails.pending.is_some()
             || self.asset_thumbnails.ready.is_some()
@@ -420,9 +452,14 @@ impl ProjectController {
             return false;
         };
         self.asset_thumbnails.pending = Some(key.clone());
+        let context = self
+            .asset_thumbnails
+            .read
+            .begin(cell_storage::OperationPriority::Low);
         let worker_key = key.clone();
+        let cache = self.resource_cache.clone();
         let dispatch = self.asset_thumbnails.tasks.dispatch(move || async move {
-            let result = AssetResourceSnapshot::load(
+            let result = AssetResourceSnapshot::load_with_cache(
                 session.as_ref(),
                 worker_key.project,
                 ResourceVersion {
@@ -432,8 +469,10 @@ impl ProjectController {
                 kind,
                 worker_key.project_revision,
                 thumbnail_limits(),
-                OperationContext::default().with_budget(DESCRIPTOR_BYTES + SOURCE_BYTES),
+                context.with_budget(DESCRIPTOR_BYTES + SOURCE_BYTES),
                 None,
+                cell_3d::display::ResourceDemand::FULL,
+                Some(cache),
             )
             .await
             .map(Arc::new);
@@ -446,6 +485,7 @@ impl ProjectController {
             Ok(ProjectTaskDispatch::Pending) => true,
             Ok(ProjectTaskDispatch::Busy) => {
                 self.asset_thumbnails.pending = None;
+                self.asset_thumbnails.read.finish();
                 self.asset_thumbnails.read_failed(
                     &key,
                     &ProjectSessionPortError::new(
@@ -458,6 +498,7 @@ impl ProjectController {
             }
             Err(error) => {
                 self.asset_thumbnails.pending = None;
+                self.asset_thumbnails.read.finish();
                 self.asset_thumbnails
                     .fail(&key, format!("缩略图读取任务未启动：{error}"));
                 false
@@ -469,16 +510,13 @@ impl ProjectController {
     pub fn take_ready_asset_thumbnail(
         &mut self,
     ) -> Option<(ThumbnailRequestKey, Arc<AssetResourceSnapshot>)> {
-        if self.has_pending_operation()
-            || self.model_previews.read_in_flight()
-            || self.images.is_pending()
+        if !self.read_metadata_admitted(super::read_tasks::ReadLane::Thumbnail)
             || self.asset_thumbnails.gpu_pending.is_some()
             || self.asset_thumbnails.ready.is_none()
         {
             return None;
         }
-        self.refresh_asset_thumbnail_read_context();
-        if self.has_pending_operation() || self.images.is_pending() {
+        if !self.refresh_asset_thumbnail_read_context() {
             return None;
         }
         let (key, snapshot) = self.asset_thumbnails.ready.take()?;
@@ -492,7 +530,7 @@ impl ProjectController {
     }
 
     pub fn accept_asset_thumbnail_result(&mut self, result: ThumbnailResult) -> bool {
-        if self.model_previews.read_in_flight() {
+        if !self.refresh_asset_thumbnail_read_context() {
             // Consume the GPU receipt without querying the session or accepting an
             // un-revalidated result. Its candidate remains available after the model read.
             if self.asset_thumbnails.gpu_pending.as_ref() == Some(&result.key) {
@@ -500,7 +538,6 @@ impl ProjectController {
             }
             return false;
         }
-        self.refresh_asset_thumbnail_read_context();
         if self.document_revision != Some(result.key.project_revision) {
             if self.asset_thumbnails.gpu_pending.as_ref() == Some(&result.key) {
                 self.asset_thumbnails.gpu_pending = None;
@@ -526,7 +563,12 @@ impl ProjectController {
     pub(super) fn poll_asset_thumbnails(&mut self) -> Option<ProjectControllerOutcome> {
         let event = self.asset_thumbnails.tasks.poll()?;
         let pending = self.asset_thumbnails.pending.take();
-        self.refresh_asset_thumbnail_read_context();
+        if self.asset_thumbnails.read.finish() {
+            return Some(outcome("已丢弃取消的缩略图读取回执"));
+        }
+        if !self.refresh_asset_thumbnail_read_context() {
+            return Some(outcome("缩略图读取回执等待重新授权，稍后重试"));
+        }
         match event {
             Ok(event)
                 if pending.as_ref() == Some(&event.key)
@@ -566,9 +608,9 @@ impl ProjectController {
         Some(outcome("资源缩略图状态已更新"))
     }
 
-    fn refresh_asset_thumbnail_read_context(&mut self) {
-        if self.model_previews.read_in_flight() {
-            return;
+    fn refresh_asset_thumbnail_read_context(&mut self) -> bool {
+        if !self.read_metadata_admitted(super::read_tasks::ReadLane::Thumbnail) {
+            return false;
         }
         let changed = self.session.as_ref().is_some_and(|session| {
             session.current_explorer_snapshot().is_ok_and(|snapshot| {
@@ -585,6 +627,8 @@ impl ProjectController {
             self.refresh();
         }
         self.refresh_asset_thumbnails();
+        self.read_metadata_admitted(super::read_tasks::ReadLane::Thumbnail)
+            && self.asset_thumbnails.scope.is_some()
     }
 }
 
@@ -681,6 +725,45 @@ mod tests {
     }
 
     #[test]
+    fn gpu_wait_does_not_request_continuous_poll_but_cpu_work_and_next_candidate_do() {
+        let first = key(10);
+        let second = key(11);
+        let mut current = state(&[first.clone(), second.clone()]);
+        assert!(
+            current.needs_background_poll(),
+            "an idle candidate still needs scheduling"
+        );
+        current.gpu_pending = Some(first.clone());
+        assert!(current.is_pending(), "the one-task gate must remain held");
+        assert!(current.next_candidate().is_some());
+        assert!(
+            !current.needs_background_poll(),
+            "queued candidates cannot bypass the active GPU gate"
+        );
+        current.pending = Some(second.clone());
+        assert!(
+            current.needs_background_poll(),
+            "CPU read receipts must still be drained"
+        );
+        current.pending = None;
+        assert!(current.complete_gpu(ThumbnailResult {
+            key: first,
+            result: Ok(raster())
+        }));
+        assert!(
+            current.needs_background_poll(),
+            "GPU completion must allow the next idle candidate"
+        );
+        current.gpu_pending = Some(second.clone());
+        assert!(!current.needs_background_poll());
+        assert!(current.complete_gpu(ThumbnailResult {
+            key: second,
+            result: Err("test failure".into())
+        }));
+        assert!(!current.needs_background_poll());
+    }
+
+    #[test]
     fn gpu_completion_requires_all_identity_fields_and_current_visibility() {
         let original = key(10);
         let mut variants = Vec::new();
@@ -756,7 +839,9 @@ mod tests {
                 touched: 1,
             },
         );
+        let context = current.read.begin(cell_storage::OperationPriority::Low);
         current.reset();
+        assert!(context.cancellation.is_cancelled());
         assert_eq!(current.generation, old.generation + 1);
         assert_eq!(current.pending, Some(old.clone()));
         assert_eq!(current.gpu_pending, Some(old.clone()));
@@ -877,5 +962,17 @@ mod tests {
         current.reset();
         assert!(current.raw_interest.is_empty());
         assert!(current.update_interest(&ids, context));
+    }
+    #[test]
+    fn cancelled_thumbnail_remains_retryable_without_failure_or_busy_attempt() {
+        let key = key(10);
+        let mut current = state(std::slice::from_ref(&key));
+        current.read_failed(
+            &key,
+            &ProjectSessionPortError::new(ProjectSessionErrorCode::Cancelled, "read", "cancelled"),
+        );
+        assert!(current.failures.is_empty());
+        assert!(current.retries.is_empty());
+        assert_eq!(current.next_candidate().unwrap().0, key);
     }
 }

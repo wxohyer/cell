@@ -2752,3 +2752,124 @@ fn narrow_windows_preserve_editor_before_requested_side_sizes() {
 
     assert!(workbench.region_bounds(WorkbenchRegion::Editor).width() >= 320.0);
 }
+
+#[test]
+fn exclusive_body_suspends_layout_paint_and_active_tree_but_preserves_editor_identity() {
+    use std::{cell::Cell, rc::Rc};
+    struct Probe {
+        label: Label,
+        bounds: Rect,
+        layouts: Rc<Cell<usize>>,
+        paints: Rc<Cell<usize>>,
+    }
+    impl Widget for Probe {
+        fn id(&self) -> WidgetId {
+            self.label.id()
+        }
+        fn bounds(&self) -> Rect {
+            self.bounds
+        }
+        fn preferred_size(&self) -> Vec2 {
+            self.label.preferred_size()
+        }
+        fn layout(&mut self, origin: Vec2, size: Vec2) {
+            self.layouts.set(self.layouts.get() + 1);
+            self.bounds = Rect::from_min_max(origin, origin + size);
+            self.label.layout(origin, size);
+        }
+        fn render(&self, renderer: &mut Renderer) {
+            self.paints.set(self.paints.get() + 1);
+            self.label.render(renderer);
+        }
+        fn is_dirty(&self) -> bool {
+            self.label.is_dirty()
+        }
+        fn mark_clean(&mut self) {
+            self.label.mark_clean();
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+    let layouts = Rc::new(Cell::new(0));
+    let paints = Rc::new(Cell::new(0));
+    let probe = || {
+        Box::new(Probe {
+            label: Label::new("covered"),
+            bounds: zero_rect(),
+            layouts: layouts.clone(),
+            paints: paints.clone(),
+        }) as WidgetRef
+    };
+    let mut workbench = Workbench::new(probe(), probe(), probe(), probe());
+    let size = Vec2::new(1200., 800.);
+    workbench.layout(Vec2::ZERO, size);
+    let before = workbench.layout_state().clone();
+    let editor_id = workbench.editor.id();
+    let editor_bounds = workbench.editor.bounds();
+    let body = Probe {
+        label: Label::new("running"),
+        bounds: zero_rect(),
+        layouts: Rc::new(Cell::new(0)),
+        paints: Rc::new(Cell::new(0)),
+    };
+    let body_id = body.id();
+    workbench.set_exclusive_body(Some(Box::new(body)));
+    layouts.set(0);
+    paints.set(0);
+    workbench.layout(Vec2::ZERO, Vec2::new(1300., 900.));
+    let mut font = FontAtlas::default();
+    let mut renderer = Renderer::new(&mut font, None);
+    workbench.render(&mut renderer);
+    assert_eq!(
+        layouts.get(),
+        0,
+        "covered widgets must not be laid out even on resize"
+    );
+    assert_eq!(paints.get(), 0, "covered widgets must not be painted");
+    assert_eq!(
+        workbench.editor.bounds(),
+        editor_bounds,
+        "old geometry is retained, not visibility"
+    );
+    let mut active = Vec::new();
+    workbench.visit_children(&mut |child| active.push(child.id()));
+    assert_eq!(active, vec![workbench.title_bar.id(), body_id]);
+    let mut all = Vec::new();
+    workbench.visit_all_children(&mut |child| all.push(child.id()));
+    assert!(all.contains(&editor_id));
+    assert!(all.contains(&body_id));
+    assert_eq!(
+        workbench.exclusive_body.as_ref().unwrap().bounds().max,
+        Vec2::new(1300., 900.)
+    );
+    assert_eq!(
+        workbench.exclusive_body.as_ref().unwrap().bounds().min.y,
+        workbench.title_bar.bounds().max.y
+    );
+    assert_eq!(workbench.set_exclusive_body(None).unwrap().id(), body_id);
+    workbench.layout(Vec2::ZERO, size);
+    assert_eq!(workbench.editor.id(), editor_id);
+    assert_eq!(workbench.editor.bounds(), editor_bounds);
+    assert_eq!(workbench.layout_state(), &before);
+    assert_eq!(layouts.get(), 4);
+}
+
+#[test]
+fn exclusive_body_keeps_title_above_maximized_panel_and_restores_maximization() {
+    let mut workbench = workbench();
+    workbench.set_panel_maximized(true);
+    workbench.layout(Vec2::ZERO, Vec2::new(1200., 800.));
+    assert_eq!(workbench.title_bar.bounds().height(), 0.);
+    workbench.set_exclusive_body(Some(Box::new(Label::new("running"))));
+    workbench.layout(Vec2::ZERO, Vec2::new(1200., 800.));
+    assert_eq!(workbench.title_bar.bounds().height(), 35.);
+    assert!(workbench.layout_state().panel_maximized);
+    workbench.set_exclusive_body(None);
+    workbench.layout(Vec2::ZERO, Vec2::new(1200., 800.));
+    assert_eq!(workbench.title_bar.bounds().height(), 0.);
+    assert!(workbench.layout_state().panel_maximized);
+}

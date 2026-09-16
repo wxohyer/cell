@@ -1,0 +1,19 @@
+
+running 7 tests
+test core::upload_scheduler::tests::aging_serves_background_under_continuous_critical_work ... upload scheduler GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: true }
+ok
+test core::upload_scheduler::tests::bounded_buffer_upload_single_flight_and_fence_publication ... upload scheduler GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: true }
+ok
+test core::upload_scheduler::tests::cancellation_close_and_failed_destination_admission_release_exactly ... upload scheduler GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: true }
+ok
+test core::upload_scheduler::tests::completion_epoch_survives_another_producer_retiring_the_batch ... upload scheduler GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: true }
+ok
+test core::upload_scheduler::tests::shared_initialization_failure_is_retryable_and_service_does_not_own_domain ... upload scheduler GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: true }
+ok
+test core::upload_scheduler::tests::staging_admission_denial_does_not_advance_or_publish_destination ... upload scheduler GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: true }
+ok
+test core::upload_scheduler::tests::tiled_texture_upload_with_row_larger_than_pump_cap ... upload scheduler GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: true }
+ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 128 filtered out; finished in 0.37s
+

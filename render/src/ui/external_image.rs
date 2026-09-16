@@ -6,6 +6,13 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
+use super::resources::UiResourceScope;
+use crate::core::{
+    device_resources::DeviceResources,
+    resource_budget::{
+        ConsumerLease, FramePins, ResourceBudgetError, ResourceClass, ResourceLease,
+    },
+};
 use cell_graphics::paint_image::ExternalImageId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +51,8 @@ pub struct ExternalImageStats {
 
 #[derive(Clone, Debug, thiserror::Error, PartialEq, Eq)]
 pub enum ExternalImageError {
+    #[error("external image device budget: {0}")]
+    Resources(#[from] ResourceBudgetError),
     #[error("invalid external image size {width}x{height}; maximum dimension {max_dimension}")]
     InvalidSize {
         width: u32,
@@ -75,9 +84,38 @@ pub struct ExternalImageTarget {
     size: (u32, u32),
     format: wgpu::TextureFormat,
     estimated_bytes: u64,
+    allocation: Option<ResourceLease>,
 }
 
 impl ExternalImageTarget {
+    /// Producers and UI consumers pin the same physical target, so it is never charged twice.
+    pub fn pin_frame(&self, pins: &mut FramePins) -> Result<(), ResourceBudgetError> {
+        if let Some(lease) = &self.allocation {
+            pins.retain_resource(lease)?;
+        }
+        Ok(())
+    }
+
+    /// Add a consuming view's working-set charge without allocating another texture. Keep this
+    /// lease as long as that view owns the target and pin it with each producer submission.
+    pub fn bind_consumer(
+        &self,
+        domain: &DeviceResources,
+        consumer: &ConsumerLease,
+    ) -> Result<ResourceLease, ResourceBudgetError> {
+        let allocation = self
+            .allocation
+            .as_ref()
+            .ok_or(ResourceBudgetError::WrongDomain)?;
+        if !domain.budget().owns_resource(allocation) {
+            return Err(ResourceBudgetError::WrongDomain);
+        }
+        domain
+            .budget()
+            .reserve(consumer, allocation.key(), allocation.info())?
+            .commit()
+    }
+
     pub(crate) fn belongs_to(&self, device: &Arc<wgpu::Device>) -> bool {
         Arc::ptr_eq(&self.device, device)
     }
@@ -105,8 +143,9 @@ impl ExternalImageTarget {
 
 #[derive(Debug)]
 struct RegisteredImage {
-    target: Arc<ExternalImageTarget>,
     bind_group: wgpu::BindGroup,
+    target: Arc<ExternalImageTarget>,
+    binding: Option<ResourceLease>,
 }
 
 /// Maps transient UI identities to typed targets from one shared GPU device ownership domain.
@@ -124,9 +163,46 @@ pub struct ExternalImageRegistry {
     limits: ExternalImageLimits,
     images: BTreeMap<ExternalImageId, RegisteredImage>,
     stats: ExternalImageStats,
+    scope: Option<UiResourceScope>,
 }
 
 impl ExternalImageRegistry {
+    pub fn with_consumer(
+        domain: Arc<DeviceResources>,
+        consumer: ConsumerLease,
+        layout: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+        limits: ExternalImageLimits,
+    ) -> Result<Self, ExternalImageError> {
+        let scope = UiResourceScope::new(domain.clone(), consumer)?;
+        let mut result = Self::with_limits(domain.shared_device(), layout, sampler, limits);
+        result.scope = Some(scope);
+        Ok(result)
+    }
+    pub fn pin_frame(&self, pins: &mut FramePins) -> Result<(), ResourceBudgetError> {
+        for image in self.images.values() {
+            image.target.pin_frame(pins)?;
+            if let Some(binding) = &image.binding {
+                pins.retain_resource(binding)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn pin_image(
+        &self,
+        id: ExternalImageId,
+        pins: &mut FramePins,
+    ) -> Result<(), ResourceBudgetError> {
+        if let Some(image) = self.images.get(&id) {
+            image.target.pin_frame(pins)?;
+            if let Some(binding) = &image.binding {
+                pins.retain_resource(binding)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Use the host's shared `Arc<Device>`; device-handle equality alone cannot establish ownership
     /// across wgpu instances. `layout` and `sampler` must belong to this device. The layout uses a
     /// filterable float 2D texture at binding 0 and a filtering sampler at binding 1, matching the
@@ -155,6 +231,7 @@ impl ExternalImageRegistry {
             limits,
             images: BTreeMap::new(),
             stats: ExternalImageStats::default(),
+            scope: None,
         }
     }
 
@@ -169,6 +246,11 @@ impl ExternalImageRegistry {
     ) -> Result<Arc<ExternalImageTarget>, ExternalImageError> {
         let estimated_bytes = checked_size(width, height, format, self.limits.max_dimension)?;
         let stats = self.preflight(id, estimated_bytes)?;
+        let allocation = self
+            .scope
+            .as_ref()
+            .map(|scope| scope.allocate(ResourceClass::ViewTarget, estimated_bytes))
+            .transpose()?;
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("render.ui.external-image.target"),
             size: wgpu::Extent3d {
@@ -194,8 +276,9 @@ impl ExternalImageRegistry {
             size: (width, height),
             format,
             estimated_bytes,
+            allocation,
         });
-        self.insert(id, Arc::clone(&target), stats);
+        self.insert(id, Arc::clone(&target), stats)?;
         Ok(target)
     }
 
@@ -217,7 +300,7 @@ impl ExternalImageRegistry {
             self.limits.max_dimension,
         )?;
         let stats = self.preflight(id, bytes)?;
-        self.insert(id, target, stats);
+        self.insert(id, target, stats)?;
         Ok(())
     }
 
@@ -260,7 +343,19 @@ impl ExternalImageRegistry {
         id: ExternalImageId,
         target: Arc<ExternalImageTarget>,
         stats: ExternalImageStats,
-    ) {
+    ) -> Result<(), ExternalImageError> {
+        let binding = match (&self.scope, &target.allocation) {
+            (Some(scope), Some(lease)) => Some(
+                scope
+                    .domain
+                    .budget()
+                    .reserve(&scope.consumer, lease.key(), lease.info())?
+                    .commit()?,
+            ),
+            // A legacy allocation has no globally trustworthy physical ownership record.
+            (Some(_), None) => return Err(ExternalImageError::WrongDevice),
+            _ => None,
+        };
         let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("render.ui.external-image.bind-group"),
             layout: &self.layout,
@@ -275,9 +370,16 @@ impl ExternalImageRegistry {
                 },
             ],
         });
-        self.images
-            .insert(id, RegisteredImage { target, bind_group });
+        self.images.insert(
+            id,
+            RegisteredImage {
+                target,
+                bind_group,
+                binding,
+            },
+        );
         self.stats = stats;
+        Ok(())
     }
 }
 

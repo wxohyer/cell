@@ -10,6 +10,7 @@ use math::core::{Mat4, Vec4};
 pub enum ShadingMode {
     #[default]
     BaseColor,
+    FlatColor,
     Scene,
     MaterialPreview,
 }
@@ -93,14 +94,19 @@ pub(super) fn camera_uniform(
             0.,
         ],
         settings: [
-            if settings.mode != ShadingMode::BaseColor {
-                1.
-            } else {
-                0.
+            match settings.mode {
+                ShadingMode::BaseColor => 0.,
+                ShadingMode::FlatColor => 2.,
+                ShadingMode::Scene | ShadingMode::MaterialPreview => 1.,
             },
             settings.exposure,
             0.,
-            if settings.tone_mapping && settings.mode != ShadingMode::BaseColor {
+            if settings.tone_mapping
+                && matches!(
+                    settings.mode,
+                    ShadingMode::Scene | ShadingMode::MaterialPreview
+                )
+            {
                 1.
             } else {
                 0.

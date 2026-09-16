@@ -5,10 +5,14 @@
 静态三维 Scene/Model 预览入口见 [three_d](docs/static-scene-preview.md)，光照档案、编辑器接线与
 其它阶段进度见[实施记录](../docs/development/three-d-implementation-progress.md)。
 
-- `core`：`RenderContext`、设备能力探测和 GPU 初始化。
-- `ui`：正式 `UiMeshRenderer`、二维网格、可缩放 SVG 与外部 GPU 图像合成。
+- `core`：`RenderContext`、设备能力探测和 GPU 初始化；[设备资源域与预算](docs/device-resources.md)说明显式共享、准入和在途生命周期。
+- `ui`：正式 `UiMeshRenderer`、二维网格、可缩放 SVG 与外部 GPU 图像合成；见[UI设备记账](docs/ui-device-resources.md)。
+- [动画静态数据复用](docs/animation-preparation-cache.md)：不可变模型身份、验证缓存和逐帧准备计数。
+- [分帧高斯预览](docs/streamed-gaussian.md)：扫描、排序、共享上传及冻结相机。
+- [静态GPU资源共享](docs/shared-static-resources.md)：内容表示键、Scene工作集、设备共池和上传/绘制保活。
+- [视图显示策略](docs/view-policies.md)：执行状态之外的请求、能力解析、实际需求与降级原因。
 - `three_d`：规范资源、实例共享、Scene/Model多视图与固定灯光材质预览；含PBR因子和五贴图，
-  可显式启用内置 HDR 工作室 IBL，尚无投影阴影。
+  可显式启用内置 HDR 工作室 IBL 与[单主方向光阴影](docs/directional-shadows.md)。
 - `effects`：冻结课件粒子与 UV 代理表面、线性 HDR/只读深度绘制；见[特效绘制合同](docs/courseware-effects.md)。
 - `altas`：字体/图片图集与素材导出。
 - `frame_scheduler`、`surface_error`：重绘策略与 surface 错误处理。
@@ -107,8 +111,9 @@ calls 不包括准备阶段的离屏 pass。GPU颜色与顺序回归见 `render/
 创建 bind group 前拒绝。注册表之间须传同一设备 `Arc` 的 clone；单独包装相同 wgpu handle
 也按不同所有权域处理。不能依赖 wgpu 设备 handle 的 Eq 判断跨 Instance 身份。目标的尺寸、格式和预算错误不会覆盖旧注册。
 默认限制 64 个注册图像、256 MiB、最长边 8192（同时受设备上限约束）。
-这些计数是注册表的逻辑驻留量；调用方保留的旧 `Arc`、resize 的临时峰值和驱动在途
-资源不在此预算内，生产者须单独管理其完整工作集。
+这些注册表计数仍是逻辑驻留量；managed registry 同时将实际分配纳入设备总账，包含调用方
+保留的旧 `Arc`、resize 重叠和在途保活。生产者通过目标消费租约接入自身工作集，见
+[UI设备记账](docs/ui-device-resources.md)。仅接收 `Arc<Device>` 的旧构造器仍为未记账兼容入口。
 
 `encode_to_view_with_grid` 只编码 UI pass，不提交；宿主可先在同一个 encoder 编码
 离屏生产，再编码 UI，最后统一提交。现有 `render_to_view` / `render_to_surface`

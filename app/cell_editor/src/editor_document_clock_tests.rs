@@ -9,6 +9,8 @@ fn scene_document_clock_uses_elapsed_time_and_stops_for_inactive_or_paused_views
         revision: SystemIdGenerator.generate(),
     };
     let snapshot = Arc::new(scene_editor::SceneResourceSnapshot {
+        residency_generation: 0,
+        readiness: Default::default(),
         project: SystemIdGenerator.generate(),
         project_revision: cell_project::ProjectRevision::new(7),
         scene_asset: SystemIdGenerator.generate(),
@@ -47,6 +49,8 @@ fn scene_document_clock_uses_elapsed_time_and_stops_for_inactive_or_paused_views
         current_versions: Default::default(),
         projection: Default::default(),
         stats: Default::default(),
+        demand: cell_3d::display::ResourceDemand::FULL,
+        prepared: Default::default(),
     });
     let author_before = snapshot.scene.clone();
     for deltas in [
@@ -81,6 +85,7 @@ fn scene_document_clock_uses_elapsed_time_and_stops_for_inactive_or_paused_views
                         playback_loop: id,
                     },
                     commands: vec![],
+                    display_controls: scene_display::DisplayControls::new().1,
                     toolbar: id,
                     preview,
                     snapshot: Some(snapshot.clone()),
@@ -148,6 +153,8 @@ fn playback_fixture() -> scene_editor::SceneResourceSnapshot {
     let animations: BTreeMap<_, _> = [make_clip("Cycle_720", 8.), make_clip("Intake", 2.)].into();
     let current_versions = animations.keys().map(|v| (v.asset, *v)).collect();
     scene_editor::SceneResourceSnapshot {
+        residency_generation: 0,
+        readiness: Default::default(),
         project: SystemIdGenerator.generate(),
         project_revision: cell_project::ProjectRevision::new(7),
         scene_asset: SystemIdGenerator.generate(),
@@ -164,6 +171,8 @@ fn playback_fixture() -> scene_editor::SceneResourceSnapshot {
         current_versions,
         projection: Default::default(),
         stats: Default::default(),
+        demand: cell_3d::display::ResourceDemand::FULL,
+        prepared: Default::default(),
     }
 }
 

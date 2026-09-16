@@ -220,9 +220,12 @@ async fn capture_with_input(
         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("CellEditor grid, full UI, readback"),
         });
+    let mut pins = ctx.device_resources().new_frame().unwrap();
     app.encode_gpu_frame(&mut eui_winit::UiGpuFrame {
+        resources: &mut render::core::frame_resources::FrameResourceBudget::new(Default::default()),
         context: ctx,
         encoder: &mut encoder,
+        pins: &mut pins,
         images: gpu.external_images_mut(),
         logical_size: SIZE,
         physical_size: (WIDTH, HEIGHT),
@@ -258,7 +261,9 @@ async fn capture_with_input(
         },
         extent,
     );
-    ctx.queue().submit(Some(encoder.finish()));
+    ctx.device_resources()
+        .submit_tracked(encoder.finish(), pins)
+        .unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
     readback
         .slice(..)
@@ -375,8 +380,8 @@ fn capture_scene_viewport_environment_gpu() {
             .unwrap();
         let ctx = render::RenderContext::new(
             instance,
-            Arc::new(device),
-            Arc::new(queue),
+            device,
+            queue,
             None,
             Some(wgpu::SurfaceConfiguration {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -540,8 +545,8 @@ fn capture_full_cell_editor_blueprint_gpu() {
         // contract used by UiGridRenderer while all passes target offscreen textures.
         let ctx = render::RenderContext::new(
             instance,
-            Arc::new(device),
-            Arc::new(queue),
+            device,
+            queue,
             None,
             Some(wgpu::SurfaceConfiguration {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -632,8 +637,8 @@ fn capture_blueprint_fusion_drag_gpu() {
         // contract used by UiGridRenderer while all passes target offscreen textures.
         let ctx = render::RenderContext::new(
             instance,
-            Arc::new(device),
-            Arc::new(queue),
+            device,
+            queue,
             None,
             Some(wgpu::SurfaceConfiguration {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -784,8 +789,8 @@ fn capture_scene_selection_and_hover_gpu() {
             .unwrap();
         let ctx = render::RenderContext::new(
             instance,
-            Arc::new(device),
-            Arc::new(queue),
+            device,
+            queue,
             None,
             Some(wgpu::SurfaceConfiguration {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,

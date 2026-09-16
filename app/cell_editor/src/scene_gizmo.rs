@@ -1427,6 +1427,8 @@ mod tests {
         }
         (
             SceneResourceSnapshot {
+                residency_generation: 0,
+                readiness: Default::default(),
                 effects: Default::default(),
                 effect_models: Default::default(),
                 project: ids.generate(),
@@ -1443,6 +1445,8 @@ mod tests {
                 current_versions: Default::default(),
                 projection,
                 stats: Default::default(),
+                demand: cell_3d::display::ResourceDemand::FULL,
+                prepared: Default::default(),
             },
             child,
         )

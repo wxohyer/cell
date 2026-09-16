@@ -1,0 +1,261 @@
+//! Cancellation ownership for disposable reads only. TaskHost/pending keys still own admission
+//! until the completion is drained; cancelling this control never releases a task slot.
+use cell_storage::{CancellationToken, OperationContext, OperationPriority};
+
+#[derive(Default)]
+pub(super) struct ReadTaskControl {
+    token: Option<CancellationToken>,
+}
+impl ReadTaskControl {
+    pub fn begin(&mut self, priority: OperationPriority) -> OperationContext {
+        assert!(
+            self.token.is_none(),
+            "read receipt must be consumed before replacing its token"
+        );
+        let context = OperationContext::default().with_priority(priority);
+        self.token = Some(context.cancellation.clone());
+        context
+    }
+    /// Reattach a progressive generation token after the previous batch receipt was drained.
+    pub fn attach(&mut self, context: OperationContext) -> OperationContext {
+        assert!(
+            self.token.is_none(),
+            "read receipt must be consumed before reattaching"
+        );
+        self.token = Some(context.cancellation.clone());
+        context
+    }
+    pub fn cancel(&self) {
+        if let Some(token) = &self.token {
+            token.cancel();
+        }
+    }
+    pub fn finish(&mut self) -> bool {
+        self.token.take().is_some_and(|token| token.is_cancelled())
+    }
+    pub fn is_cancelled(&self) -> bool {
+        self.token.as_ref().is_some_and(|t| t.is_cancelled())
+    }
+    #[cfg(test)]
+    pub fn token(&self) -> Option<CancellationToken> {
+        self.token.clone()
+    }
+}
+impl Drop for ReadTaskControl {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+
+pub(super) fn checkpoint(
+    context: &OperationContext,
+) -> Result<(), cell_project::ProjectSessionPortError> {
+    context.check(0).map_err(|error| {
+        cell_project::ProjectSessionPortError::new(
+            cell_project::ProjectSessionErrorCode::Cancelled,
+            "preview read",
+            error.to_string(),
+        )
+    })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ReadLane {
+    Model,
+    Material,
+    Image,
+    Thumbnail,
+}
+impl super::ProjectController {
+    pub(super) fn author_read_requested(&self) -> bool {
+        self.scene.refresh_requested
+            || self.ui_author.refresh_requested
+            || self.blueprint_refresh_needed()
+    }
+    pub(super) fn background_read_in_flight(&self) -> bool {
+        self.model_previews.read_in_flight()
+            || self.material_previews.read_in_flight()
+            || self.images.read_in_flight()
+            || self.asset_thumbnails.read_in_flight()
+    }
+    pub(super) fn cancel_background_reads(&self) {
+        self.model_previews.cancel_read();
+        self.material_previews.cancel_read();
+        self.images.cancel_read();
+        self.asset_thumbnails.cancel_read();
+    }
+    /// Queries may run after their own worker completes, even while the completion's key
+    /// remains held against duplicate dispatch (notably Image). Other lanes remain excluded.
+    pub(super) fn read_metadata_admitted(&self, lane: ReadLane) -> bool {
+        if self.has_pending_operation() {
+            return false;
+        }
+        let others = (lane == ReadLane::Model || !self.model_previews.read_in_flight())
+            && (lane == ReadLane::Material || !self.material_previews.read_in_flight())
+            && (lane == ReadLane::Image || !self.images.read_in_flight())
+            && (lane == ReadLane::Thumbnail || !self.asset_thumbnails.read_in_flight());
+        let own = match lane {
+            ReadLane::Model => self.model_previews.worker_pending(),
+            ReadLane::Material => self.material_previews.worker_pending(),
+            ReadLane::Image => self.images.worker_pending(),
+            ReadLane::Thumbnail => self.asset_thumbnails.worker_pending(),
+        };
+        let priority = match lane {
+            ReadLane::Model => true,
+            ReadLane::Material => !self.model_previews.is_pending(),
+            ReadLane::Image => {
+                !self.model_previews.is_pending() && !self.material_previews.is_pending()
+            }
+            ReadLane::Thumbnail => {
+                !self.model_previews.is_pending()
+                    && !self.material_previews.is_pending()
+                    && !self.images.is_pending()
+            }
+        };
+        others && !own && priority
+    }
+    /// Pure cancellation/drain. Never query metadata, start another task, or touch root writes.
+    pub(super) fn schedule_read_priority(&mut self) -> bool {
+        if self.has_pending_operation() {
+            self.cancel_background_reads();
+        } else if self.model_previews.is_pending() {
+            self.material_previews.cancel_read();
+            self.images.cancel_read();
+            self.asset_thumbnails.cancel_read();
+        } else if self.material_previews.is_pending() {
+            self.images.cancel_read();
+            self.asset_thumbnails.cancel_read();
+        } else if self.images.is_pending() {
+            self.asset_thumbnails.cancel_read();
+        }
+        let a = self.model_previews.drain_cancelled_read();
+        let b = self.material_previews.drain_cancelled_read();
+        let c = self.images.drain_cancelled_read();
+        let d = self.asset_thumbnails.drain_cancelled_read();
+        a || b || c || d
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn cancelled_read_keeps_control_until_receipt_and_next_read_gets_a_fresh_token() {
+        let mut read = ReadTaskControl::default();
+        let context = read.begin(OperationPriority::High);
+        let limited = context.clone().with_budget(10);
+        read.cancel();
+        assert!(read.token().is_some());
+        assert!(matches!(
+            limited.check(0),
+            Err(cell_storage::StorageError::Cancelled)
+        ));
+        assert!(read.finish());
+        let next = read.begin(OperationPriority::Low);
+        assert!(next.check(0).is_ok());
+        assert_eq!(next.priority, OperationPriority::Low);
+        assert!(!read.finish());
+    }
+    #[test]
+    fn dropping_read_owner_cancels_the_disposable_worker() {
+        let context = {
+            let mut read = ReadTaskControl::default();
+            read.begin(OperationPriority::Normal)
+        };
+        assert!(context.cancellation.is_cancelled());
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(super) mod test_support {
+    use cell_project::*;
+    use cell_storage::OperationContext;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    /// A real authorized port with one deterministic cancellation point after the first blob.
+    pub struct CancelAfterBlob {
+        pub inner: ProjectSessionHandle,
+        pub reads: Arc<AtomicUsize>,
+    }
+    impl ProjectSessionQueryPort for CancelAfterBlob {
+        fn manifest(&self) -> &db::ProjectManifest {
+            self.inner.manifest()
+        }
+        fn current_explorer_snapshot(
+            &self,
+        ) -> Result<ProjectExplorerSnapshot, ProjectSessionPortError> {
+            self.inner.current_explorer_snapshot()
+        }
+        fn history_state(&self) -> Result<ProjectHistoryState, ProjectSessionPortError> {
+            self.inner.history_state()
+        }
+        fn current_catalog(&self) -> Result<db::ResourceCatalog, ProjectSessionPortError> {
+            self.inner.current_catalog()
+        }
+        fn read_author_document(
+            &self,
+            request: ProjectAuthorDocumentRequest,
+            context: OperationContext,
+        ) -> ProjectSessionFuture<'_, ProjectAuthorDocument> {
+            self.inner.read_author_document(request, context)
+        }
+        fn read_resource_blob(
+            &self,
+            request: ProjectResourceBlobRequest,
+            context: OperationContext,
+        ) -> ProjectSessionFuture<'_, ProjectResourceBlob> {
+            Box::pin(async move {
+                let result = self
+                    .inner
+                    .read_resource_blob(request, context.clone())
+                    .await;
+                if result.is_ok() && self.reads.fetch_add(1, Ordering::SeqCst) == 0 {
+                    context.cancellation.cancel();
+                }
+                result
+            })
+        }
+    }
+    impl ProjectSessionAdapterPort for CancelAfterBlob {
+        fn register_domain_adapter(
+            &self,
+            adapter: Arc<dyn ProjectDomainAdapter>,
+        ) -> Result<(), ProjectSessionPortError> {
+            self.inner.register_domain_adapter(adapter)
+        }
+        fn registered_domain_adapter_count(&self) -> Result<usize, ProjectSessionPortError> {
+            self.inner.registered_domain_adapter_count()
+        }
+        fn registered_domain_names(&self) -> Result<Vec<String>, ProjectSessionPortError> {
+            self.inner.registered_domain_names()
+        }
+    }
+    impl ProjectSessionCommandPort for CancelAfterBlob {
+        fn execute_command<'a>(
+            &'a self,
+            _: ProjectCommand,
+            _: String,
+        ) -> ProjectSessionFuture<'a, ProjectCommandResult> {
+            Box::pin(async {
+                Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::ReadOnly,
+                    "probe",
+                    "read-only cancellation probe",
+                ))
+            })
+        }
+    }
+    impl ProjectSessionExternalPort for CancelAfterBlob {
+        fn reload_external_changes(&self) -> ProjectSessionFuture<'_, ()> {
+            Box::pin(async {
+                Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::ReadOnly,
+                    "probe",
+                    "read-only cancellation probe",
+                ))
+            })
+        }
+    }
+}

@@ -1,0 +1,12 @@
+Read-only sampling of the pre-metadata-fix benchmark. Diagnostic sample, not performance benchmark.
+Warm call is effect_performance_tests.rs:505. Its 6245 samples include 5310 at scene_load_plan.rs:314 (4358 full metadata validation + 952 use-index construction).
+
+      !                     6245 cell_editor::effect_performance_tests::current_main_scene_shared_cpu_resources::_$u7b$$u7b$closure$u7d$$u7d$::h99d5fb37afaad575  (in cell-payload-proof-editor) + 3812  [0x1004c8b04]  effect_performance_tests.rs:505
+      !                     : |     5310 scene_editor::resource_snapshot::load_plan::SceneLoadPlan::step_inner::_$u7b$$u7b$closure$u7d$$u7d$::hce539db115014d64  (in cell-payload-proof-editor) + 3628  [0x1002eec58]  scene_load_plan.rs:314
+      !                     : |     + 4358 cell_3d::asset::validated::_$LT$impl$u20$cell_3d..asset..AssetDocument$GT$::validated::h3823309b22dbb66f  (in cell-payload-proof-editor) + 52  [0x1032640a8]
+      !                     : |     + 952 cell_3d::asset::validated::_$LT$impl$u20$cell_3d..asset..AssetDocument$GT$::validated::h3823309b22dbb66f  (in cell-payload-proof-editor) + 188  [0x103264130]
+      !                     : |     3940 scene_editor::resource_snapshot::load_plan::SceneLoadPlan::step_inner::_$u7b$$u7b$closure$u7d$$u7d$::hce539db115014d64  (in cell-payload-proof-editor) + 3628  [0x1002eec58]  scene_load_plan.rs:314
+      !                     : |     + 3236 cell_3d::asset::validated::_$LT$impl$u20$cell_3d..asset..AssetDocument$GT$::validated::h3823309b22dbb66f  (in cell-payload-proof-editor) + 52  [0x1032640a8]
+      !                     : |     + 704 cell_3d::asset::validated::_$LT$impl$u20$cell_3d..asset..AssetDocument$GT$::validated::h3823309b22dbb66f  (in cell-payload-proof-editor) + 188  [0x103264130]
+      !                     : |     1 scene_editor::resource_snapshot::load_plan::SceneLoadPlan::step_inner::_$u7b$$u7b$closure$u7d$$u7d$::hce539db115014d64  (in cell-payload-proof-editor) + 3660  [0x1002eec78]  scene_load_plan.rs:314
+      !                     : |     + 1 scene_editor::resource_snapshot::load_plan::SceneLoadPlan::step_inner::_$u7b$$u7b$closure$u7d$$u7d$::hce539db115014d64  (in cell-payload-proof-editor) + 3768  [0x1002eece4]  scene_load_plan.rs:314

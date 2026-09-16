@@ -1,4 +1,11 @@
+#[path = "streamed_resources.rs"]
+mod streamed_resources;
+pub use streamed_resources::{StreamedPumpReport, StreamedResourceError, StreamedResourceStatus};
+
+use super::shared_resources::*;
 use super::*;
+use crate::core::gpu_texture::{TextureAllocation as Texture, upload_texture};
+use crate::core::{resource_budget::*, shared_gpu_pool::*};
 use bytemuck::{Pod, Zeroable};
 use cell_3d::{
     asset::*,
@@ -21,6 +28,8 @@ pub enum PreviewDiagnostic {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StaticSceneStats {
+    /// Monotonic successful update sequence, local to this renderer.
+    pub update_generation: u64,
     pub draws: usize,
     pub geometries: usize,
     pub materials: usize,
@@ -31,6 +40,19 @@ pub struct StaticSceneStats {
     pub geometry_upload_bytes: u64,
     pub texture_upload_bytes: u64,
     pub material_upload_bytes: u64,
+    /// CPU payloads decoded during this successful update, not source IO or GPU time.
+    pub geometry_decode_bytes: u64,
+    pub texture_decode_bytes: u64,
+    pub geometry_cache_hits: usize,
+    pub geometry_cpu_cache_hits: usize,
+    pub texture_cpu_cache_hits: usize,
+    pub texture_cache_hits: usize,
+    pub shared_geometry_hits: usize,
+    pub shared_texture_hits: usize,
+    /// Allocations made by this update; excludes the renderer's identity palette.
+    pub skin_palette_allocations: usize,
+    pub skin_palette_bytes: u64,
+    pub skin_palette_upload_bytes: u64,
 }
 
 #[repr(C)]
@@ -56,7 +78,38 @@ struct SkinPaletteUniform {
 pub(super) struct SkinPalette {
     _uniform: wgpu::Buffer,
     pub bind_group: wgpu::BindGroup,
+    allocation: Option<ResourceLease>,
 }
+const SKIN_PALETTE_BYTES: u64 = std::mem::size_of::<SkinPaletteUniform>() as u64;
+type PaletteValues = Arc<[[[f32; 4]; 4]]>;
+type PaletteKey = (ResourceVersion, LocalId, u64);
+type PaletteCache = BTreeMap<PaletteKey, Vec<(PaletteValues, Arc<SkinPalette>)>>;
+fn palette_allocation_key() -> PhysicalKey {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let id = NEXT
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
+        .expect("palette identity exhausted");
+    let mut digest = [0; 32];
+    digest[..8].copy_from_slice(&id.to_le_bytes());
+    let mut representation = [0; 32];
+    representation[..20].copy_from_slice(b"cell.skin.palette.v1");
+    PhysicalKey {
+        digest,
+        representation,
+    }
+}
+fn palette_key(draw: &RenderDraw, values: &PaletteValues) -> PaletteKey {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    values.len().hash(&mut hash);
+    for value in values.iter().flatten().flatten() {
+        // Equality considers -0 equal to +0; use the same normalization in the accelerator.
+        (if *value == 0. { 0 } else { value.to_bits() }).hash(&mut hash);
+    }
+    (draw.geometry.model, draw.node.clone(), hash.finish())
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct TextureCoordinates {
@@ -111,35 +164,51 @@ struct MaterialUniform {
     // Base color/MatCap, metallic-roughness, normal, occlusion, emissive.
     coordinates: [TextureCoordinates; 5],
 }
+pub(super) struct GeometryBuffer {
+    buffer: wgpu::Buffer,
+    range: std::ops::Range<u64>,
+}
+impl GeometryBuffer {
+    fn whole(buffer: wgpu::Buffer) -> Self {
+        let size = buffer.size();
+        Self {
+            buffer,
+            range: 0..size,
+        }
+    }
+    pub fn slice(&self, _: std::ops::RangeFull) -> wgpu::BufferSlice<'_> {
+        self.buffer.slice(self.range.clone())
+    }
+}
 pub(super) struct Geometry {
-    pub vertices: wgpu::Buffer,
-    pub skin_vertices: wgpu::Buffer,
-    pub indices: wgpu::Buffer,
+    pub vertices: GeometryBuffer,
+    pub skin_vertices: GeometryBuffer,
+    pub indices: GeometryBuffer,
     pub index_count: u32,
     pub uv_sets: usize,
     pub center: [f64; 3],
+    pub bounds: Bounds,
+    pub max_joint_index: Option<u16>,
     pub bytes: u64,
 }
-pub(super) struct Texture {
-    _texture: wgpu::Texture,
-    pub view: wgpu::TextureView,
-    pub linear_view: wgpu::TextureView,
-    pub bytes: u64,
-    pub mips: u32,
-}
+
 pub(super) struct Material {
+    demand: cell_3d::display::ResourceDemand,
     _uniform: wgpu::Buffer,
     pub bind_group: wgpu::BindGroup,
     pub blend: bool,
     pub double_sided: bool,
     texture: Option<ResourceVersion>,
     maps: [Option<ResourceVersion>; 4],
+    allocation: ResourceLease,
 }
 
 /// Internal draw data shared by Scene and standalone Model projections. Only
 /// real Scene draws carry an editor identity; previews never manufacture one.
 #[derive(Clone)]
 pub(super) struct RenderDraw {
+    pub cast_shadows: bool,
+    pub receive_shadows: bool,
     pub scene_id: Option<DrawIdentity>,
     pub node: LocalId,
     pub geometry: PrimitiveKey,
@@ -151,6 +220,8 @@ impl From<&StaticDraw> for RenderDraw {
     fn from(draw: &StaticDraw) -> Self {
         Self {
             scene_id: Some(draw.id.clone()),
+            cast_shadows: draw.cast_shadows,
+            receive_shadows: draw.receive_shadows,
             node: draw.id.node.clone(),
             geometry: draw.geometry.clone(),
             world: draw.world,
@@ -166,6 +237,8 @@ impl From<&ProjectedModelPrimitive> for RenderDraw {
     fn from(draw: &ProjectedModelPrimitive) -> Self {
         Self {
             scene_id: None,
+            cast_shadows: true,
+            receive_shadows: true,
             node: draw.node.clone(),
             geometry: draw.geometry.clone(),
             world: draw.world,
@@ -181,238 +254,235 @@ impl From<&ProjectedModelPrimitive> for RenderDraw {
 /// One immutable host snapshot on one device. All camera views share this resource set.
 /// Input/limit errors preserve the prior scene; GPU allocation/device errors use wgpu's scopes.
 pub struct StaticSceneRenderer {
+    pub(super) preparation_cache: std::sync::Mutex<super::shared_resources::PreparationCache>,
+    pub(super) resources: Arc<crate::DeviceResources>,
+    consumer: ConsumerLease,
+    geometry_pool: Arc<GeometryPool>,
+    texture_pool: Arc<TexturePool>,
+    resource_leases: Vec<ResourceLease>,
+    pub(super) prepared_demand: cell_3d::display::ResourceDemand,
     pub(super) device: Arc<wgpu::Device>,
     pub(super) queue: wgpu::Queue,
     limits: StaticSceneLimits,
     pub(super) view_layout: wgpu::BindGroupLayout,
     pub(super) hdr_layout: wgpu::BindGroupLayout,
     pub(super) skin_layout: wgpu::BindGroupLayout,
-    pub(super) tonemap: wgpu::RenderPipeline,
     pub(super) lights: Vec<cell_3d::projection::ProjectedLight>,
-    material_layout: wgpu::BindGroupLayout,
-    pub(super) pipelines: Vec<wgpu::RenderPipeline>,
-    pub(super) environment: super::environment::EnvironmentRenderer,
-    pub(super) black_studio: super::studio_environment::StudioTextures,
-    pub(super) studio: std::sync::OnceLock<super::studio_environment::StudioTextures>,
-    pub(super) studio_background: wgpu::RenderPipeline,
-    pub(super) outline: super::outline::OutlineRenderer,
-    pub(super) gizmo_pipeline: wgpu::RenderPipeline,
+    pub(super) material_layout: wgpu::BindGroupLayout,
+    pub(super) auxiliary: Arc<super::auxiliary::StaticAuxiliary>,
+    pub(super) auxiliary_leases:
+        std::sync::Mutex<BTreeMap<crate::core::resource_budget::PhysicalKey, ResourceLease>>,
+    pub(super) environment_layout: wgpu::BindGroupLayout,
+    pub(super) builtins: Arc<SharedGpuResource<Builtins>>,
     pub(super) identity_skin: Arc<SkinPalette>,
-    white: Texture,
-    pub(super) geometries: BTreeMap<PrimitiveKey, Arc<Geometry>>,
+    skin_palettes: PaletteCache,
+    pub(super) geometries: BTreeMap<PrimitiveKey, Arc<SharedGpuResource<Geometry>>>,
     pub(super) materials: BTreeMap<Option<ResourceVersion>, Arc<Material>>,
-    textures: BTreeMap<ResourceVersion, Arc<Texture>>,
+    textures: BTreeMap<ResourceVersion, Arc<SharedGpuResource<Texture>>>,
     pub(super) draws: Vec<(RenderDraw, Option<ResourceVersion>, Arc<SkinPalette>)>,
     stats: StaticSceneStats,
     diagnostics: Vec<PreviewDiagnostic>,
+    streamed: Option<streamed_resources::PendingUpdate>,
+    streamed_generation: u64,
+    streamed_last_status: StreamedResourceStatus,
+    streamed_upload_priority: crate::core::upload_scheduler::UploadPriority,
+}
+#[derive(Clone)]
+struct PreparedUpdate {
+    model_owners: BTreeMap<ResourceVersion, SourceModelOwner>,
+    stats: StaticSceneStats,
+    draws: Vec<(RenderDraw, Option<ResourceVersion>)>,
+    geometry_keys: BTreeSet<PrimitiveKey>,
+    material_keys: BTreeSet<Option<ResourceVersion>>,
+    texture_keys: BTreeSet<ResourceVersion>,
+    physical_geometry: GeometryKeys,
+    candidate_geometry: BTreeMap<PrimitiveKey, Arc<SharedGpuResource<Geometry>>>,
+    new_geometry: BTreeMap<PrimitiveKey, (Arc<VerifiedPrimitive>, [f64; 3], u64)>,
+    new_materials: BTreeMap<Option<ResourceVersion>, CpuMaterial>,
+    physical_textures: BTreeMap<ResourceVersion, PhysicalKey>,
+    candidate_textures: BTreeMap<ResourceVersion, Arc<SharedGpuResource<Texture>>>,
+    new_textures: BTreeMap<ResourceVersion, Arc<VerifiedTextureMips>>,
+    lights: Vec<cell_3d::projection::ProjectedLight>,
+    diagnostics: Vec<PreviewDiagnostic>,
+    demand: cell_3d::display::ResourceDemand,
 }
 impl StaticSceneRenderer {
     pub fn new(context: &crate::RenderContext<'_>, limits: StaticSceneLimits) -> Self {
+        Self::try_new(context, limits).expect("renderer resource consumer admission")
+    }
+    pub fn try_new(
+        context: &crate::RenderContext<'_>,
+        limits: StaticSceneLimits,
+    ) -> Result<Self, StaticRenderError> {
+        let consumer = context
+            .device_resources()
+            .budget()
+            .register_consumer(ConsumerKind::Other, Default::default())?;
+        Self::with_consumer(context, limits, consumer)
+    }
+    /// Compatibility constructor. Formal frame producers use the budgeted entry point below.
+    pub fn with_consumer(
+        context: &crate::RenderContext<'_>,
+        limits: StaticSceneLimits,
+        consumer: ConsumerLease,
+    ) -> Result<Self, StaticRenderError> {
+        Self::with_consumer_inner(context, limits, consumer, None)
+            .map(|value| value.expect("unbudgeted initialization cannot defer"))
+    }
+    /// None is temporary frame exhaustion. A cold defaults bundle larger than the whole frame
+    /// limit is an explicit InitializationBudgetExceeded error; a shared cache hit costs zero.
+    pub fn with_consumer_and_frame_budget(
+        context: &crate::RenderContext<'_>,
+        limits: StaticSceneLimits,
+        consumer: ConsumerLease,
+        budget: &mut crate::core::frame_resources::FrameResourceBudget,
+    ) -> Result<Option<Self>, StaticRenderError> {
+        Self::with_consumer_inner(context, limits, consumer, Some(budget))
+    }
+    fn with_consumer_inner(
+        context: &crate::RenderContext<'_>,
+        limits: StaticSceneLimits,
+        consumer: ConsumerLease,
+        budget: Option<&mut crate::core::frame_resources::FrameResourceBudget>,
+    ) -> Result<Option<Self>, StaticRenderError> {
+        let resources = context.device_resources().clone();
+        if !resources.budget().owns_consumer(&consumer) {
+            return Err(ResourceBudgetError::WrongDomain.into());
+        }
+        if !consumer.is_valid() {
+            return Err(ResourceBudgetError::DeviceLost.into());
+        }
+        let geometry_pool = resources.shared(|| GeometryPool::new(resources.budget().clone()));
+        let texture_pool = resources.shared(|| TexturePool::new(resources.budget().clone()));
         let device = context.shared_device();
         let queue = context.queue().clone();
-        let view_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("render.three_d.camera.layout"),
-            entries: &[
-                uniform_entry(
-                    0,
-                    wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    super::lighting::CAMERA_BYTES,
-                ),
-                super::studio_environment::layout_entries()[0],
-                super::studio_environment::layout_entries()[1],
-                super::studio_environment::layout_entries()[2],
-            ],
-        });
-        let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("render.three_d.material.layout"),
-            entries: &[
-                uniform_entry(
-                    0,
-                    wgpu::ShaderStages::FRAGMENT,
-                    std::mem::size_of::<MaterialUniform>() as u64,
-                ),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 3,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 4,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 5,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 6,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 7,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 8,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 9,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 10,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-            ],
-        });
-        let hdr_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("render.three_d.hdr.layout"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-                count: None,
-            }],
-        });
-        let skin_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("render.three_d.skin.layout"),
-            entries: &[uniform_entry(
-                0,
-                wgpu::ShaderStages::VERTEX,
-                std::mem::size_of::<SkinPaletteUniform>() as u64,
-            )],
-        });
-        let tonemap = super::view::tonemap_pipeline(&device, &view_layout, &hdr_layout);
-        let pipelines =
-            super::view::pipelines(&device, &view_layout, &material_layout, &skin_layout);
-        let environment = super::environment::EnvironmentRenderer::new(&device);
-        let black_studio = super::studio_environment::StudioTextures::new(&device, &queue, false);
-        let studio_background =
-            super::studio_environment::background_pipeline(&device, &view_layout);
-        let outline = super::outline::OutlineRenderer::new(
-            &device,
-            &view_layout,
-            &material_layout,
-            &skin_layout,
-        );
-        let gizmo_pipeline = super::gizmo::pipeline(&device);
-        let white = upload_texture(
-            &device,
-            &queue,
-            &[DecodedTextureMip {
-                width: 1,
-                height: 1,
-                rgba8: vec![255; 4],
-            }],
-        );
-        let identity = SkinPaletteUniform {
-            matrices: std::array::from_fn(|index| {
-                if index == 0 {
-                    [
-                        [1., 0., 0., 0.],
-                        [0., 1., 0., 0.],
-                        [0., 0., 1., 0.],
-                        [0., 0., 0., 1.],
-                    ]
-                } else {
-                    [[0.; 4]; 4]
-                }
-            }),
+        let auxiliary =
+            resources.shared(|| super::auxiliary::StaticAuxiliary::new(resources.budget().clone()));
+        let transaction = resources.allocation_transaction();
+        let cached_builtins = auxiliary.builtins.peek(super::auxiliary::key(1, 0));
+        let required = if cached_builtins.is_none() {
+            BUILTIN_BYTES
+        } else {
+            0
         };
-        let identity_uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("render.three_d.skin.identity"),
-            contents: bytemuck::bytes_of(&identity),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
-        let identity_skin = Arc::new(SkinPalette {
-            bind_group: device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("render.three_d.skin.identity.binding"),
-                layout: &skin_layout,
-                entries: &[wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: identity_uniform.as_entire_binding(),
-                }],
-            }),
-            _uniform: identity_uniform,
-        });
-        Self {
+        if !super::auxiliary::reserve_initialization(budget, required)? {
+            return Ok(None);
+        }
+        let auxiliary_leases = std::sync::Mutex::new(BTreeMap::new());
+        let layouts = auxiliary.layouts.acquire::<StaticRenderError, _>(
+            &consumer,
+            super::auxiliary::key(0, 0),
+            super::auxiliary::info(0),
+            || Ok(create_layouts(&device)),
+        )?;
+        auxiliary_leases
+            .lock()
+            .unwrap()
+            .insert(layouts.lease.key(), layouts.lease);
+        let view_layout = layouts.resource.view.clone();
+        let material_layout = layouts.resource.material.clone();
+        let hdr_layout = layouts.resource.hdr.clone();
+        let skin_layout = layouts.resource.skin.clone();
+        let environment_layout = layouts.resource.environment.clone();
+        let mut upload_pins = if cached_builtins.is_none() {
+            Some(transaction.new_upload_frame()?)
+        } else {
+            None
+        };
+        let builtins = auxiliary.builtins.acquire::<StaticRenderError, _>(
+            &consumer,
+            super::auxiliary::key(1, 0),
+            super::auxiliary::info(BUILTIN_BYTES),
+            || Ok(create_builtins(&device, &queue, &skin_layout)),
+        )?;
+        if let Some(pins) = &mut upload_pins {
+            pins.retain_resource(&builtins.lease)?;
+        }
+        auxiliary_leases
+            .lock()
+            .unwrap()
+            .insert(builtins.lease.key(), builtins.lease);
+        if builtins.created {
+            let encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("static.builtin-upload"),
+            });
+            transaction.submit_tracked(
+                encoder.finish(),
+                upload_pins.expect("new builtin upload has frame admission"),
+            )?;
+        }
+        drop(transaction);
+        let identity_skin = builtins.resource.identity_skin.clone();
+        let streamed_upload_priority = if consumer.stats().kind == ConsumerKind::Thumbnail {
+            crate::core::upload_scheduler::UploadPriority::Background
+        } else {
+            crate::core::upload_scheduler::UploadPriority::Visible
+        };
+        Ok(Some(Self {
+            preparation_cache: Default::default(),
+            resources,
+            consumer,
+            geometry_pool,
+            texture_pool,
+            resource_leases: Vec::new(),
+            prepared_demand: cell_3d::display::ResourceDemand::FULL,
             device,
             queue,
             limits,
             view_layout,
             hdr_layout,
             skin_layout,
-            tonemap,
             lights: Vec::new(),
             material_layout,
-            pipelines,
-            environment,
-            black_studio,
-            studio: std::sync::OnceLock::new(),
-            studio_background,
-            gizmo_pipeline,
-            outline,
+            auxiliary,
+            auxiliary_leases,
+            environment_layout,
+            builtins: builtins.resource,
             identity_skin,
-            white,
+            skin_palettes: BTreeMap::new(),
             geometries: BTreeMap::new(),
             materials: BTreeMap::new(),
             textures: BTreeMap::new(),
             draws: Vec::new(),
             stats: StaticSceneStats::default(),
             diagnostics: Vec::new(),
+            streamed: None,
+            streamed_generation: 0,
+            streamed_last_status: Default::default(),
+            streamed_upload_priority,
+        }))
+    }
+    pub fn consumer(&self) -> &ConsumerLease {
+        &self.consumer
+    }
+    pub fn shared_pool_stats(&self) -> (SharedGpuPoolStats, SharedGpuPoolStats) {
+        (self.geometry_pool.stats(), self.texture_pool.stats())
+    }
+    pub fn pin_frame(&self, pins: &mut FramePins) -> Result<(), StaticRenderError> {
+        if !pins.belongs_to(self.resources.budget()) {
+            return Err(ResourceBudgetError::WrongDomain.into());
         }
+        for lease in self.auxiliary_leases.lock().unwrap().values() {
+            pins.retain_resource(lease)?;
+        }
+        for lease in &self.resource_leases {
+            pins.retain_resource(lease)?;
+        }
+        for material in self.materials.values() {
+            pins.retain_resource(&material.allocation)?;
+        }
+        for (_, palette) in self.skin_palettes.values().flatten() {
+            if let Some(lease) = &palette.allocation {
+                pins.retain_resource(lease)?;
+            }
+        }
+        Ok(())
+    }
+    /// Exact author identities currently accepted for drawing (including the zero-scale filter).
+    pub fn scene_draw_identities(&self) -> impl Iterator<Item = &DrawIdentity> {
+        self.draws
+            .iter()
+            .filter_map(|(draw, _, _)| draw.scene_id.as_ref())
     }
     pub fn stats(&self) -> StaticSceneStats {
         self.stats
@@ -498,6 +568,18 @@ impl StaticSceneRenderer {
         lights: &[cell_3d::projection::ProjectedLight],
         source: &dyn SceneRenderSource,
     ) -> Result<(), StaticRenderError> {
+        let prepared = self.prepare_update(input, lights, source, false)?;
+        self.cancel_streamed_update();
+        self.commit_update(prepared)
+    }
+    fn prepare_update(
+        &self,
+        input: impl ExactSizeIterator<Item = RenderDraw>,
+        lights: &[cell_3d::projection::ProjectedLight],
+        source: &dyn SceneRenderSource,
+        require_prepared: bool,
+    ) -> Result<PreparedUpdate, StaticRenderError> {
+        self.preparation_work(|stats| stats.preparation_calls += 1);
         if lights.len() > cell_3d::light::MAX_PUNCTUAL_LIGHTS {
             return Err(StaticRenderError::Budget("lights"));
         }
@@ -552,9 +634,48 @@ impl StaticSceneRenderer {
         if material_keys.len() > self.limits.max_materials {
             return Err(StaticRenderError::Budget("materials"));
         }
+        // Bound all unique dynamic poses before decoding or allocating GPU resources. Hashes
+        // only accelerate lookup; compare complete matrices to make collisions harmless.
+        let mut required_palettes = BTreeMap::<PaletteKey, Vec<PaletteValues>>::new();
+        for (draw, _) in &draws {
+            if let Some(values) = &draw.skin_palette {
+                let variants = required_palettes
+                    .entry(palette_key(draw, values))
+                    .or_default();
+                if !variants
+                    .iter()
+                    .any(|saved| saved.as_ref() == values.as_ref())
+                {
+                    add_bytes(
+                        &mut stats.skin_palette_bytes,
+                        SKIN_PALETTE_BYTES,
+                        self.limits.max_skin_palette_bytes,
+                        "skin palette bytes",
+                    )?;
+                    variants.push(values.clone());
+                }
+            }
+        }
         // Complete input validation and admission before any GPU resource is allocated or uploaded.
+        let mut physical_geometry = GeometryKeys::new();
+        let mut candidate_geometry = BTreeMap::new();
+        let mut counted_geometry = BTreeSet::new();
         let mut new_geometry = BTreeMap::new();
+        let mut cpu_geometry: BTreeMap<PhysicalKey, Arc<VerifiedPrimitive>> = BTreeMap::new();
         let mut checked_models = BTreeMap::new();
+        let mut model_owners = BTreeMap::new();
+        let mut checked_model_versions = BTreeSet::new();
+        let mut live_models: BTreeSet<_> = geometry_keys.iter().map(|key| key.model).collect();
+        live_models.extend(self.draws.iter().map(|(draw, _, _)| draw.geometry.model));
+        if let Some(pending) = self
+            .streamed
+            .as_ref()
+            .and_then(|pending| pending.prepared.as_ref())
+        {
+            live_models.extend(pending.geometry_keys.iter().map(|key| key.model));
+        }
+        self.retain_preparation_models(&live_models);
+
         let mut decode_bytes = 0;
         for key in &geometry_keys {
             // Cache residency is not proof that the current authorized snapshot still contains
@@ -562,7 +683,38 @@ impl StaticSceneRenderer {
             let model = source
                 .model(key.model)
                 .ok_or(StaticRenderError::Missing("model"))?;
-            let bytes = if let Some(old) = self.geometries.get(key) {
+            if checked_model_versions.insert(key.model) {
+                if let Some(owner) = self.prepare_model_identity(key.model, model, source)? {
+                    model_owners.insert(key.model, owner);
+                } else {
+                    checked_models.insert(key.model, model.validated()?);
+                    self.preparation_work(|stats| stats.model_metadata_validations += 1);
+                }
+            }
+            let physical = self.prepare_geometry_identity(
+                key.model,
+                model_owners.get(&key.model),
+                model,
+                &key.primitive,
+            )?;
+            physical_geometry.insert(key.clone(), physical);
+            let cached = self
+                .geometries
+                .get(key)
+                .filter(|old| old.key() == physical)
+                .cloned()
+                .or_else(|| self.geometry_pool.peek(physical));
+            let bytes = if let Some(old) = cached {
+                validate_joint_context(model, old.max_joint_index)?;
+                candidate_geometry.insert(key.clone(), old.clone());
+
+                if self
+                    .geometries
+                    .get(key)
+                    .is_some_and(|old| old.key() == physical)
+                {
+                    stats.geometry_cache_hits += 1;
+                }
                 old.bytes
             } else {
                 let primitive = model
@@ -574,32 +726,80 @@ impl StaticSceneRenderer {
                 if primitive.indices.count > u32::MAX as u64 {
                     return Err(StaticRenderError::Budget("index count"));
                 }
-                if !checked_models.contains_key(&key.model) {
-                    checked_models.insert(key.model, model.validated()?);
+                let pending_decoded = self
+                    .streamed
+                    .as_ref()
+                    .and_then(|pending| pending.prepared.as_ref())
+                    .filter(|pending| {
+                        model_owners
+                            .get(&key.model)
+                            .zip(pending.model_owners.get(&key.model))
+                            .is_some_and(|(a, b)| a.same_allocation(b))
+                            && pending.physical_geometry.get(key) == Some(&physical)
+                    })
+                    .and_then(|pending| pending.new_geometry.get(key))
+                    .map(|value| value.0.clone());
+                let reused_pending = pending_decoded.is_some();
+                let (decoded, cpu_hit) = if let Some(prepared) = cpu_geometry.get(&physical) {
+                    stats.geometry_cpu_cache_hits += 1;
+                    (prepared.clone(), true)
+                } else if let Some(prepared) = pending_decoded.or_else(|| {
+                    self.preparation_work(|stats| stats.decoded_source_queries += 1);
+                    source.decoded_primitive(&key)
+                }) {
+                    if reused_pending {
+                        self.preparation_work(|stats| stats.pending_decoded_reuses += 1);
+                    }
+                    if prepared.fingerprint().as_bytes() != &physical.digest {
+                        return Err(StaticRenderError::Missing(
+                            "shared decoded primitive identity",
+                        ));
+                    }
+                    stats.geometry_cpu_cache_hits += 1;
+                    (prepared, true)
+                } else {
+                    if require_prepared {
+                        return Err(StaticRenderError::Missing("streamed decoded primitive"));
+                    }
+                    if !checked_models.contains_key(&key.model) {
+                        checked_models.insert(key.model, model.validated()?);
+                    }
+                    (
+                        Arc::new(checked_models[&key.model].decode_verified_primitive(
+                            &key.primitive,
+                            self.limits.max_decode_bytes - decode_bytes,
+                            |b| source.block(b),
+                        )?),
+                        false,
+                    )
+                };
+                if !reused_pending {
+                    validate_joint_context(model, decoded_max_joint(&decoded))?;
                 }
-                let decoded = checked_models[&key.model].decode_primitive(
-                    &key.primitive,
-                    self.limits.max_decode_bytes - decode_bytes,
-                    |b| source.block(b),
-                )?;
                 let decoded_bytes = decoded.positions.len() as u64 * 12
                     + decoded.indices.len() as u64 * 4
                     + decoded.normals.as_ref().map_or(0, |v| v.len() as u64 * 12)
                     + decoded.tangents.as_ref().map_or(0, |v| v.len() as u64 * 16)
                     + decoded.colors.as_ref().map_or(0, |v| v.len() as u64 * 16)
-                    + decoded.joints.as_ref().map_or(0, |v| v.len() as u64 * 16)
+                    + decoded.joints.as_ref().map_or(0, |v| v.len() as u64 * 8)
                     + decoded.weights.as_ref().map_or(0, |v| v.len() as u64 * 16)
                     + decoded
                         .texcoords
                         .iter()
                         .map(|v| v.len() as u64 * 8)
                         .sum::<u64>();
-                add_bytes(
-                    &mut decode_bytes,
-                    decoded_bytes,
-                    self.limits.max_decode_bytes,
-                    "CPU decoded resources",
-                )?;
+                if cpu_geometry.insert(physical, decoded.clone()).is_none() {
+                    add_bytes(
+                        &mut decode_bytes,
+                        decoded_bytes,
+                        self.limits.max_decode_bytes,
+                        "CPU decoded resources",
+                    )?;
+                }
+
+                if !cpu_hit {
+                    stats.geometry_decode_bytes += decoded_bytes;
+                }
                 let bytes = (decoded.positions.len() as u64)
                     .checked_mul(
                         (std::mem::size_of::<Vertex>() + std::mem::size_of::<SkinVertex>()) as u64,
@@ -618,12 +818,14 @@ impl StaticSceneRenderer {
             if bytes > self.device.limits().max_buffer_size {
                 return Err(StaticRenderError::Budget("device geometry buffer"));
             }
-            add_bytes(
-                &mut stats.geometry_bytes,
-                bytes,
-                self.limits.max_geometry_bytes,
-                "geometry bytes",
-            )?;
+            if counted_geometry.insert(physical) {
+                add_bytes(
+                    &mut stats.geometry_bytes,
+                    bytes,
+                    self.limits.max_geometry_bytes,
+                    "geometry bytes",
+                )?;
+            }
         }
         let mut new_materials = BTreeMap::new();
         let mut texture_keys = BTreeSet::new();
@@ -653,43 +855,90 @@ impl StaticSceneRenderer {
         if texture_keys.len() > self.limits.max_textures {
             return Err(StaticRenderError::Budget("textures"));
         }
+        let mut physical_textures = BTreeMap::new();
+        let mut candidate_textures = BTreeMap::new();
+        let mut counted_textures = BTreeSet::new();
         let mut new_textures = BTreeMap::new();
+        let mut cpu_textures: BTreeMap<PhysicalKey, Arc<VerifiedTextureMips>> = BTreeMap::new();
         for key in &texture_keys {
             let texture = source
                 .texture(*key)
                 .ok_or(StaticRenderError::Missing("texture"))?;
-            let bytes = if let Some(old) = self.textures.get(key) {
+            texture.validate()?;
+            let physical = texture_key(texture)?;
+            physical_textures.insert(*key, physical);
+            let cached = self
+                .textures
+                .get(key)
+                .filter(|old| old.key() == physical)
+                .cloned()
+                .or_else(|| self.texture_pool.peek(physical));
+            let bytes = if let Some(old) = cached {
+                candidate_textures.insert(*key, old.clone());
+
+                if self
+                    .textures
+                    .get(key)
+                    .is_some_and(|old| old.key() == physical)
+                {
+                    stats.texture_cache_hits += 1;
+                }
                 old.bytes
             } else {
-                let mips = texture
-                    .decode_mips(self.limits.max_decode_bytes - decode_bytes, |b| {
-                        source.block(b)
-                    })?;
+                let (mips, cpu_hit) = if let Some(prepared) = cpu_textures.get(&physical) {
+                    stats.texture_cpu_cache_hits += 1;
+                    (prepared.clone(), true)
+                } else if let Some(prepared) = source.decoded_mips(*key) {
+                    if prepared.fingerprint() != texture.mip_fingerprint()? {
+                        return Err(StaticRenderError::Missing("shared decoded mip identity"));
+                    }
+                    stats.texture_cpu_cache_hits += 1;
+                    (prepared, true)
+                } else {
+                    if require_prepared {
+                        return Err(StaticRenderError::Missing("streamed decoded mips"));
+                    }
+                    (
+                        Arc::new(texture.decode_verified_mips(
+                            self.limits.max_decode_bytes - decode_bytes,
+                            |b| source.block(b),
+                        )?),
+                        false,
+                    )
+                };
                 if mips[0].width > self.device.limits().max_texture_dimension_2d
                     || mips[0].height > self.device.limits().max_texture_dimension_2d
                 {
                     return Err(StaticRenderError::Budget("device texture dimensions"));
                 }
                 let bytes = mips.iter().map(|m| m.rgba8.len() as u64).sum();
-                add_bytes(
-                    &mut decode_bytes,
-                    bytes,
-                    self.limits.max_decode_bytes,
-                    "CPU decoded resources",
-                )?;
+                if cpu_textures.insert(physical, mips.clone()).is_none() {
+                    add_bytes(
+                        &mut decode_bytes,
+                        bytes,
+                        self.limits.max_decode_bytes,
+                        "CPU decoded resources",
+                    )?;
+                }
+
+                if !cpu_hit {
+                    stats.texture_decode_bytes += bytes;
+                }
                 new_textures.insert(*key, mips);
                 bytes
             };
-            add_bytes(
-                &mut stats.texture_bytes,
-                bytes,
-                self.limits.max_texture_bytes,
-                "texture bytes",
-            )?;
+            if counted_textures.insert(physical) {
+                add_bytes(
+                    &mut stats.texture_bytes,
+                    bytes,
+                    self.limits.max_texture_bytes,
+                    "texture bytes",
+                )?;
+            }
         }
         for (draw, key) in &draws {
             let requested_uv_sets = &new_materials[key].uv_sets;
-            let uv_sets = if let Some(old) = self.geometries.get(&draw.geometry) {
+            let uv_sets = if let Some(old) = candidate_geometry.get(&draw.geometry) {
                 old.uv_sets
             } else {
                 new_geometry[&draw.geometry].0.texcoords.len()
@@ -698,100 +947,346 @@ impl StaticSceneRenderer {
                 return Err(StaticRenderError::Missing("material UV set in primitive"));
             }
         }
+        Ok(PreparedUpdate {
+            model_owners,
+            stats,
+            draws,
+            geometry_keys,
+            material_keys,
+            texture_keys,
+            physical_geometry,
+            candidate_geometry,
+            new_geometry,
+            new_materials,
+            physical_textures,
+            candidate_textures,
+            new_textures,
+            lights: lights.to_vec(),
+            diagnostics,
+            demand: source.resource_demand(),
+        })
+    }
+    fn commit_update(&mut self, prepared: PreparedUpdate) -> Result<(), StaticRenderError> {
+        let PreparedUpdate {
+            model_owners: _,
+            mut stats,
+            draws,
+            geometry_keys,
+            material_keys,
+            texture_keys,
+            physical_geometry,
+            candidate_geometry,
+            mut new_geometry,
+            mut new_materials,
+            physical_textures,
+            candidate_textures,
+            mut new_textures,
+            lights,
+            diagnostics,
+            demand,
+        } = prepared;
+        let resources = self.resources.clone();
+        let transaction = resources.allocation_transaction();
+        // Queued texture writes are flushed in one tracked upload submission below. All formal
+        // submissions share this gate, so no other submit can consume this checked slot.
+        let mut upload_pins = transaction.new_upload_frame()?;
+        if texture_keys.len() > resources.budget().limits().max_frame_pins {
+            return Err(ResourceBudgetError::LimitExceeded("texture upload pins").into());
+        }
+        let mut requests = BTreeMap::new();
+        for key in &geometry_keys {
+            let bytes = candidate_geometry
+                .get(key)
+                .map_or_else(|| new_geometry[key].2, |v| v.bytes);
+            requests.insert(
+                physical_geometry[key],
+                ResourceInfo {
+                    class: ResourceClass::Geometry,
+                    bytes,
+                },
+            );
+        }
+        for key in &texture_keys {
+            let bytes = candidate_textures.get(key).map_or_else(
+                || new_textures[key].iter().map(|m| m.rgba8.len() as u64).sum(),
+                |v| v.bytes,
+            );
+            requests.insert(
+                physical_textures[key],
+                ResourceInfo {
+                    class: ResourceClass::Texture,
+                    bytes,
+                },
+            );
+        }
+        let mut material_allocations = BTreeMap::new();
+        for key in &material_keys {
+            let cpu = &new_materials[key];
+            let allocation = self
+                .materials
+                .get(key)
+                .filter(|old| {
+                    old.texture == cpu.texture && old.maps == cpu.maps && old.demand == cpu.demand
+                })
+                .map_or_else(material_key, |old| old.allocation.key());
+            material_allocations.insert(*key, allocation);
+            requests.insert(
+                allocation,
+                ResourceInfo {
+                    class: ResourceClass::Material,
+                    bytes: std::mem::size_of::<MaterialUniform>() as u64,
+                },
+            );
+        }
+        let mut palette_allocations: BTreeMap<PaletteKey, Vec<(PaletteValues, PhysicalKey)>> =
+            BTreeMap::new();
+        for (draw, _) in &draws {
+            if let Some(values) = &draw.skin_palette {
+                let key = palette_key(draw, values);
+                let variants = palette_allocations.entry(key.clone()).or_default();
+                if variants
+                    .iter()
+                    .any(|(old, _)| old.as_ref() == values.as_ref())
+                {
+                    continue;
+                }
+                let previous = self.skin_palettes.get(&key).and_then(|variants| {
+                    variants
+                        .iter()
+                        .find(|(old, _)| old.as_ref() == values.as_ref())
+                });
+                let allocation = previous
+                    .and_then(|(_, palette)| palette.allocation.as_ref())
+                    .map_or_else(palette_allocation_key, ResourceLease::key);
+                requests.insert(
+                    allocation,
+                    ResourceInfo {
+                        class: ResourceClass::Instance,
+                        bytes: SKIN_PALETTE_BYTES,
+                    },
+                );
+                variants.push((values.clone(), allocation));
+            }
+        }
+        let mut sampler_specs = BTreeMap::new();
+        for cpu in new_materials.values() {
+            for (spec, texture) in std::iter::once((cpu.sampler, cpu.texture))
+                .chain(cpu.map_samplers.into_iter().zip(cpu.maps))
+            {
+                let mips = texture.map_or(1, |key| {
+                    candidate_textures
+                        .get(&key)
+                        .map_or_else(|| new_textures[&key].len() as u32, |v| v.mips)
+                });
+                let (key, spec, lod) = sampler_signature(spec, mips);
+                requests.insert(key, super::auxiliary::info(0));
+                sampler_specs.insert(key, (spec, lod));
+            }
+        }
+        let mut reservations = reserve_candidate(
+            resources.budget(),
+            &self.consumer,
+            &self.geometry_pool,
+            &self.texture_pool,
+            &requests,
+        )?;
+        let mut resource_leases = Vec::new();
+        let mut samplers = BTreeMap::new();
+        for (key, (spec, lod)) in sampler_specs {
+            let reservation = reservations.remove(&key).unwrap();
+            let sampler = self
+                .auxiliary
+                .samplers
+                .acquire_reserved::<StaticRenderError, _>(reservation, || {
+                    Ok(create_sampler(&self.device, spec, lod))
+                })?;
+            resource_leases.push(sampler.lease);
+            samplers.insert(key, sampler.resource);
+        }
         let mut geometries = BTreeMap::new();
         for key in geometry_keys {
-            let geometry = if let Some(old) = self.geometries.get(&key) {
-                Arc::clone(old)
+            let physical = physical_geometry[&key];
+            let reservation = take_reservation(
+                &mut reservations,
+                resources.budget(),
+                &self.consumer,
+                physical,
+                requests[&physical],
+            )?;
+            let acquired = self.geometry_pool.acquire_reserved(
+                reservation,
+                || -> Result<Geometry, StaticRenderError> {
+                    let (decoded, center, bytes) = new_geometry
+                        .remove(&key)
+                        .ok_or(StaticRenderError::Missing("prepared shared geometry"))?;
+                    Ok(upload_geometry(&self.device, &decoded, center, bytes))
+                },
+            )?;
+            if acquired.created {
+                stats.geometry_upload_bytes += acquired.resource.bytes;
             } else {
-                let (decoded, center, bytes) = new_geometry.remove(&key).unwrap();
-                stats.geometry_upload_bytes += bytes;
-                Arc::new(upload_geometry(&self.device, decoded, center, bytes))
-            };
-            geometries.insert(key, geometry);
+                stats.shared_geometry_hits += 1;
+            }
+            resource_leases.push(acquired.lease);
+            geometries.insert(key, acquired.resource);
         }
         let mut textures = BTreeMap::new();
+        let mut uploaded = false;
         for key in texture_keys {
-            let texture = if let Some(old) = self.textures.get(&key) {
-                Arc::clone(old)
+            let physical = physical_textures[&key];
+            let reservation = take_reservation(
+                &mut reservations,
+                resources.budget(),
+                &self.consumer,
+                physical,
+                requests[&physical],
+            )?;
+            let acquired = self.texture_pool.acquire_reserved(
+                reservation,
+                || -> Result<Texture, StaticRenderError> {
+                    let mips = new_textures
+                        .remove(&key)
+                        .ok_or(StaticRenderError::Missing("prepared shared texture"))?;
+                    Ok(upload_texture(
+                        &self.device,
+                        &self.queue,
+                        mips.iter().map(AsRef::as_ref),
+                    ))
+                },
+            )?;
+            if acquired.created {
+                stats.texture_upload_bytes += acquired.resource.bytes;
+                upload_pins.retain_resource(&acquired.lease)?;
+                uploaded = true;
             } else {
-                let texture = upload_texture(
-                    &self.device,
-                    &self.queue,
-                    &new_textures.remove(&key).unwrap(),
-                );
-                stats.texture_upload_bytes += texture.bytes;
-                Arc::new(texture)
-            };
-            textures.insert(key, texture);
+                stats.shared_texture_hits += 1;
+            }
+            resource_leases.push(acquired.lease);
+            textures.insert(key, acquired.resource);
         }
         let mut materials = BTreeMap::new();
         for key in material_keys {
             let cpu = new_materials.remove(&key).unwrap();
-            let material = if let Some(old) = self
-                .materials
-                .get(&key)
-                .filter(|old| old.texture == cpu.texture && old.maps == cpu.maps)
-            {
-                Arc::clone(old)
+            let physical = material_allocations[&key];
+            let reservation = take_reservation(
+                &mut reservations,
+                resources.budget(),
+                &self.consumer,
+                physical,
+                requests[&physical],
+            )?;
+            let material = if let Some(old) = self.materials.get(&key).filter(|old| {
+                old.texture == cpu.texture && old.maps == cpu.maps && old.demand == cpu.demand
+            }) {
+                drop(reservation.commit()?);
+                old.clone()
             } else {
                 let texture = cpu
                     .texture
-                    .map(|key| textures[&key].as_ref())
-                    .unwrap_or(&self.white);
+                    .map(|key| &**textures[&key])
+                    .unwrap_or(&self.builtins.white);
                 let maps = std::array::from_fn(|index| {
                     cpu.maps[index]
-                        .map(|key| textures[&key].as_ref())
-                        .unwrap_or(&self.white)
+                        .map(|key| &**textures[&key])
+                        .unwrap_or(&self.builtins.white)
                 });
                 stats.material_upload_bytes += std::mem::size_of::<MaterialUniform>() as u64;
-                Arc::new(cpu.upload(&self.device, &self.material_layout, texture, maps))
+                Arc::new(cpu.upload(
+                    &self.device,
+                    &self.material_layout,
+                    &samplers,
+                    texture,
+                    maps,
+                    reservation,
+                )?)
             };
             materials.insert(key, material);
         }
-        // The same Model/node can appear in different Scene instances with a
-        // different pose. Reuse only equal palettes; retained CPU Arc payloads
-        // are shared with RenderDraw, not copied again for this temporary cache.
-        type PaletteVariants = Vec<(Arc<[[[f32; 4]; 4]]>, Arc<SkinPalette>)>;
-        let mut palette_cache = BTreeMap::<(ResourceVersion, LocalId), PaletteVariants>::new();
+        if uploaded {
+            let commands = self
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("render.static.resource.upload"),
+                })
+                .finish();
+            transaction.submit_tracked(commands, upload_pins)?;
+        }
+        // Retain only the current accepted pose set, never every animation frame seen so far.
+        let mut palette_cache = PaletteCache::new();
         let draws = draws
             .into_iter()
             .map(|(draw, material)| {
                 let palette = if let Some(values) = &draw.skin_palette {
-                    let variants = palette_cache
-                        .entry((draw.geometry.model, draw.node.clone()))
-                        .or_default();
+                    let key = palette_key(&draw, values);
+                    let variants = palette_cache.entry(key.clone()).or_default();
                     if let Some((_, palette)) = variants
                         .iter()
                         .find(|(saved, _)| saved.as_ref() == values.as_ref())
                     {
-                        Arc::clone(palette)
+                        palette.clone()
                     } else {
-                        let palette =
-                            Arc::new(upload_skin_palette(&self.device, &self.skin_layout, values));
-                        variants.push((Arc::clone(values), Arc::clone(&palette)));
+                        let previous = self.skin_palettes.get(&key).and_then(|variants| {
+                            variants
+                                .iter()
+                                .find(|(saved, _)| saved.as_ref() == values.as_ref())
+                        });
+                        let palette = if let Some((_, palette)) = previous {
+                            let allocation = palette
+                                .allocation
+                                .as_ref()
+                                .expect("managed dynamic palette")
+                                .key();
+                            if let Some(reservation) = reservations.remove(&allocation) {
+                                drop(reservation.commit()?);
+                            }
+                            palette.clone()
+                        } else {
+                            stats.skin_palette_allocations += 1;
+                            stats.skin_palette_upload_bytes += SKIN_PALETTE_BYTES;
+                            let allocation = palette_allocations[&key]
+                                .iter()
+                                .find(|(old, _)| old.as_ref() == values.as_ref())
+                                .unwrap()
+                                .1;
+                            let reservation =
+                                reservations.remove(&allocation).expect("admitted palette");
+                            Arc::new(upload_managed_skin_palette(
+                                &self.device,
+                                &self.skin_layout,
+                                values,
+                                reservation,
+                            )?)
+                        };
+                        variants.push((values.clone(), palette.clone()));
                         palette
                     }
                 } else {
-                    Arc::clone(&self.identity_skin)
+                    self.identity_skin.clone()
                 };
-                (draw, material, palette)
+                Ok((draw, material, palette))
             })
-            .collect();
+            .collect::<Result<Vec<_>, StaticRenderError>>()?;
         stats.geometries = geometries.len();
         stats.materials = materials.len();
         stats.textures = textures.len();
+        self.resource_leases = resource_leases;
         self.geometries = geometries;
         self.materials = materials;
         self.textures = textures;
         self.draws = draws;
+        self.skin_palettes = palette_cache;
         self.lights = lights.to_vec();
+        stats.update_generation = self.stats.update_generation.wrapping_add(1);
         self.stats = stats;
+        self.prepared_demand = demand;
         self.diagnostics = diagnostics;
         Ok(())
     }
 }
 
+#[derive(Clone)]
 struct CpuMaterial {
+    demand: cell_3d::display::ResourceDemand,
     uniform: MaterialUniform,
     sampler: Option<Sampler>,
     texture: Option<ResourceVersion>,
@@ -809,6 +1304,7 @@ impl CpuMaterial {
         source: &dyn SceneRenderSource,
     ) -> Result<Self, StaticRenderError> {
         let mut result = Self {
+            demand: source.resource_demand(),
             uniform: MaterialUniform {
                 color: [1.; 4],
                 params: [1., 0., 0., 0.],
@@ -917,6 +1413,25 @@ impl CpuMaterial {
                 result.uniform.coordinates[index + 1] = TextureCoordinates::from_binding(binding)?;
             }
         }
+        // Keep UV sets and coordinate validation for every declared binding even when no
+        // payload is requested. Residency is a separate display choice.
+        let demand = source.resource_demand();
+        if let Some(binding) = document.textures.iter().find(|t| {
+            t.usage
+                == if matcap {
+                    TextureUsage::MatCap
+                } else {
+                    TextureUsage::BaseColor
+                }
+        }) {
+            if !demand.needs_texture(document, binding.usage) {
+                result.texture = None;
+            }
+        }
+        if !demand.pbr_maps {
+            result.maps = [None; 4];
+            result.uniform.map_flags = [0; 4];
+        }
         if !result
             .uniform
             .color
@@ -934,63 +1449,19 @@ impl CpuMaterial {
         self,
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
+        samplers: &BTreeMap<PhysicalKey, Arc<SharedGpuResource<super::auxiliary::StaticSampler>>>,
         texture: &Texture,
         maps: [&Texture; 4],
-    ) -> Material {
+        mut reservation: Reservation,
+    ) -> Result<Material, StaticRenderError> {
+        let sampler = &samplers[&sampler_signature(self.sampler, texture.mips).0];
+        let map_samplers: [_; 4] = std::array::from_fn(|index| {
+            &samplers[&sampler_signature(self.map_samplers[index], maps[index].mips).0]
+        });
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("render.three_d.material"),
             contents: bytemuck::bytes_of(&self.uniform),
             usage: wgpu::BufferUsages::UNIFORM,
-        });
-        let sampler = self.sampler.unwrap_or(Sampler {
-            wrap_u: WrapMode::Repeat,
-            wrap_v: WrapMode::Repeat,
-            min: FilterMode::Linear,
-            mag: FilterMode::Linear,
-            mip: None,
-        });
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("render.three_d.material.sampler"),
-            address_mode_u: wrap(sampler.wrap_u),
-            address_mode_v: wrap(sampler.wrap_v),
-            min_filter: filter(sampler.min),
-            mag_filter: filter(sampler.mag),
-            mipmap_filter: match sampler.mip {
-                Some(FilterMode::Linear) => wgpu::MipmapFilterMode::Linear,
-                _ => wgpu::MipmapFilterMode::Nearest,
-            },
-            lod_max_clamp: if sampler.mip.is_some() {
-                (texture.mips - 1) as f32
-            } else {
-                0.
-            },
-            ..Default::default()
-        });
-        let map_samplers: [wgpu::Sampler; 4] = std::array::from_fn(|index| {
-            let sampler = self.map_samplers[index].unwrap_or(Sampler {
-                wrap_u: WrapMode::Repeat,
-                wrap_v: WrapMode::Repeat,
-                min: FilterMode::Linear,
-                mag: FilterMode::Linear,
-                mip: None,
-            });
-            device.create_sampler(&wgpu::SamplerDescriptor {
-                label: Some("render.three_d.material.map-sampler"),
-                address_mode_u: wrap(sampler.wrap_u),
-                address_mode_v: wrap(sampler.wrap_v),
-                min_filter: filter(sampler.min),
-                mag_filter: filter(sampler.mag),
-                mipmap_filter: match sampler.mip {
-                    Some(FilterMode::Linear) => wgpu::MipmapFilterMode::Linear,
-                    _ => wgpu::MipmapFilterMode::Nearest,
-                },
-                lod_max_clamp: if sampler.mip.is_some() {
-                    (maps[index].mips - 1) as f32
-                } else {
-                    0.
-                },
-                ..Default::default()
-            })
         });
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("render.three_d.material.bind-group"),
@@ -1006,7 +1477,7 @@ impl CpuMaterial {
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
-                    resource: wgpu::BindingResource::Sampler(&sampler),
+                    resource: wgpu::BindingResource::Sampler(&sampler.0),
                 },
                 wgpu::BindGroupEntry {
                     binding: 3,
@@ -1014,7 +1485,7 @@ impl CpuMaterial {
                 },
                 wgpu::BindGroupEntry {
                     binding: 4,
-                    resource: wgpu::BindingResource::Sampler(&map_samplers[0]),
+                    resource: wgpu::BindingResource::Sampler(&map_samplers[0].0),
                 },
                 wgpu::BindGroupEntry {
                     binding: 5,
@@ -1022,7 +1493,7 @@ impl CpuMaterial {
                 },
                 wgpu::BindGroupEntry {
                     binding: 6,
-                    resource: wgpu::BindingResource::Sampler(&map_samplers[1]),
+                    resource: wgpu::BindingResource::Sampler(&map_samplers[1].0),
                 },
                 wgpu::BindGroupEntry {
                     binding: 7,
@@ -1030,7 +1501,7 @@ impl CpuMaterial {
                 },
                 wgpu::BindGroupEntry {
                     binding: 8,
-                    resource: wgpu::BindingResource::Sampler(&map_samplers[2]),
+                    resource: wgpu::BindingResource::Sampler(&map_samplers[2].0),
                 },
                 wgpu::BindGroupEntry {
                     binding: 9,
@@ -1038,20 +1509,23 @@ impl CpuMaterial {
                 },
                 wgpu::BindGroupEntry {
                     binding: 10,
-                    resource: wgpu::BindingResource::Sampler(&map_samplers[3]),
+                    resource: wgpu::BindingResource::Sampler(&map_samplers[3].0),
                 },
             ],
         });
-        Material {
+        Ok(Material {
+            allocation: reservation.try_commit()?,
+            demand: self.demand,
             _uniform: uniform,
             bind_group,
             blend: self.blend,
             double_sided: self.double_sided,
             texture: self.texture,
             maps: self.maps,
-        }
+        })
     }
 }
+
 fn wrap(mode: WrapMode) -> wgpu::AddressMode {
     match mode {
         WrapMode::Repeat => wgpu::AddressMode::Repeat,
@@ -1081,9 +1555,30 @@ fn uniform_entry(
         count: None,
     }
 }
+fn decoded_max_joint(decoded: &DecodedPrimitive) -> Option<u16> {
+    decoded
+        .joints
+        .as_ref()
+        .and_then(|joints| joints.iter().flatten().copied().max())
+}
+fn validate_joint_context(
+    model: &ModelAsset,
+    max_joint: Option<u16>,
+) -> Result<(), StaticRenderError> {
+    if max_joint.is_some_and(|joint| {
+        usize::from(joint)
+            >= model
+                .skinning
+                .as_ref()
+                .map_or(0, |skin| skin.skeleton.joints.len())
+    }) {
+        return Err(AssetError::Invalid("joint index in current model context").into());
+    }
+    Ok(())
+}
 fn upload_geometry(
     device: &wgpu::Device,
-    decoded: DecodedPrimitive,
+    decoded: &DecodedPrimitive,
     center: [f64; 3],
     bytes: u64,
 ) -> Geometry {
@@ -1116,24 +1611,47 @@ fn upload_geometry(
         })
         .collect();
     Geometry {
-        vertices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("render.three_d.geometry.vertices"),
-            contents: bytemuck::cast_slice(&vertices),
-            usage: wgpu::BufferUsages::VERTEX,
-        }),
-        skin_vertices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("render.three_d.geometry.skin-vertices"),
-            contents: bytemuck::cast_slice(&skin_vertices),
-            usage: wgpu::BufferUsages::VERTEX,
-        }),
-        indices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("render.three_d.geometry.indices"),
-            contents: bytemuck::cast_slice(&decoded.indices),
-            usage: wgpu::BufferUsages::INDEX,
-        }),
+        vertices: GeometryBuffer::whole(device.create_buffer_init(
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("render.three_d.geometry.vertices"),
+                contents: bytemuck::cast_slice(&vertices),
+                usage: wgpu::BufferUsages::VERTEX,
+            },
+        )),
+        skin_vertices: GeometryBuffer::whole(device.create_buffer_init(
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("render.three_d.geometry.skin-vertices"),
+                contents: bytemuck::cast_slice(&skin_vertices),
+                usage: wgpu::BufferUsages::VERTEX,
+            },
+        )),
+        indices: GeometryBuffer::whole(device.create_buffer_init(
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("render.three_d.geometry.indices"),
+                contents: bytemuck::cast_slice(&decoded.indices),
+                usage: wgpu::BufferUsages::INDEX,
+            },
+        )),
         index_count: decoded.indices.len() as u32,
         uv_sets: decoded.texcoords.len(),
         center,
+        max_joint_index: decoded_max_joint(decoded),
+        bounds: Bounds {
+            min: std::array::from_fn(|i| {
+                decoded
+                    .positions
+                    .iter()
+                    .map(|p| f64::from(p[i]))
+                    .fold(f64::INFINITY, f64::min)
+            }),
+            max: std::array::from_fn(|i| {
+                decoded
+                    .positions
+                    .iter()
+                    .map(|p| f64::from(p[i]))
+                    .fold(f64::NEG_INFINITY, f64::max)
+            }),
+        },
         bytes,
     }
 }
@@ -1160,58 +1678,274 @@ fn upload_skin_palette(
     SkinPalette {
         _uniform: uniform,
         bind_group,
+        allocation: None,
     }
 }
-fn upload_texture(
+
+fn upload_managed_skin_palette(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    values: &[[[f32; 4]; 4]],
+    mut reservation: Reservation,
+) -> Result<SkinPalette, StaticRenderError> {
+    let mut palette = upload_skin_palette(device, layout, values);
+    match reservation.try_commit() {
+        Ok(lease) => palette.allocation = Some(lease),
+        Err(error) => {
+            drop(palette);
+            return Err(error.into());
+        }
+    }
+    Ok(palette)
+}
+
+pub(super) fn vertex_bytes() -> usize {
+    std::mem::size_of::<Vertex>()
+}
+pub(super) fn skin_vertex_bytes() -> usize {
+    std::mem::size_of::<SkinVertex>()
+}
+
+pub(super) struct StaticLayouts {
+    pub view: wgpu::BindGroupLayout,
+    pub material: wgpu::BindGroupLayout,
+    pub hdr: wgpu::BindGroupLayout,
+    pub skin: wgpu::BindGroupLayout,
+    pub environment: wgpu::BindGroupLayout,
+}
+pub(super) fn create_layouts(device: &wgpu::Device) -> StaticLayouts {
+    let view_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("render.three_d.camera.layout"),
+        entries: &[
+            uniform_entry(
+                0,
+                wgpu::ShaderStages::VERTEX_FRAGMENT,
+                super::lighting::CAMERA_BYTES,
+            ),
+            super::studio_environment::layout_entries()[0],
+            super::studio_environment::layout_entries()[1],
+            super::studio_environment::layout_entries()[2],
+        ],
+    });
+    let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("render.three_d.material.layout"),
+        entries: &[
+            uniform_entry(
+                0,
+                wgpu::ShaderStages::FRAGMENT,
+                std::mem::size_of::<MaterialUniform>() as u64,
+            ),
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 2,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 3,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 4,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 5,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 6,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 7,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 8,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 9,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 10,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+        ],
+    });
+    let hdr_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("render.three_d.hdr.layout"),
+        entries: &[wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        }],
+    });
+    let skin_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("render.three_d.skin.layout"),
+        entries: &[uniform_entry(
+            0,
+            wgpu::ShaderStages::VERTEX,
+            std::mem::size_of::<SkinPaletteUniform>() as u64,
+        )],
+    });
+    StaticLayouts {
+        view: view_layout,
+        material: material_layout,
+        hdr: hdr_layout,
+        skin: skin_layout,
+        environment: super::environment::layout(device),
+    }
+}
+pub(super) struct Builtins {
+    pub white: Texture,
+    pub black_studio: super::studio_environment::StudioTextures,
+    pub identity_skin: Arc<SkinPalette>,
+}
+pub(super) const BUILTIN_BYTES: u64 = 100 + std::mem::size_of::<SkinPaletteUniform>() as u64;
+pub(super) fn create_builtins(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    mips: &[DecodedTextureMip],
-) -> Texture {
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("render.three_d.texture.color-and-data"),
-        size: wgpu::Extent3d {
-            width: mips[0].width,
-            height: mips[0].height,
-            depth_or_array_layers: 1,
+    skin_layout: &wgpu::BindGroupLayout,
+) -> Builtins {
+    let white = upload_texture(
+        &device,
+        &queue,
+        &[DecodedTextureMip {
+            width: 1,
+            height: 1,
+            rgba8: vec![255; 4],
+        }],
+    );
+    let identity = SkinPaletteUniform {
+        matrices: std::array::from_fn(|index| {
+            if index == 0 {
+                [
+                    [1., 0., 0., 0.],
+                    [0., 1., 0., 0.],
+                    [0., 0., 1., 0.],
+                    [0., 0., 0., 1.],
+                ]
+            } else {
+                [[0.; 4]; 4]
+            }
+        }),
+    };
+    let identity_uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("render.three_d.skin.identity"),
+        contents: bytemuck::bytes_of(&identity),
+        usage: wgpu::BufferUsages::UNIFORM,
+    });
+    let identity_skin = Arc::new(SkinPalette {
+        allocation: None,
+        bind_group: device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("render.three_d.skin.identity.binding"),
+            layout: skin_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: identity_uniform.as_entire_binding(),
+            }],
+        }),
+        _uniform: identity_uniform,
+    });
+    Builtins {
+        white,
+        identity_skin,
+        black_studio: super::studio_environment::StudioTextures::new(device, queue, false),
+    }
+}
+
+fn sampler_signature(sampler: Option<Sampler>, mips: u32) -> (PhysicalKey, Sampler, u32) {
+    let sampler = sampler.unwrap_or(Sampler {
+        wrap_u: WrapMode::Repeat,
+        wrap_v: WrapMode::Repeat,
+        min: FilterMode::Linear,
+        mag: FilterMode::Linear,
+        mip: None,
+    });
+    let wrap_key = |m| match m {
+        WrapMode::Repeat => 0,
+        WrapMode::ClampToEdge => 1,
+        WrapMode::MirroredRepeat => 2,
+    };
+    let filter_key = |m| match m {
+        FilterMode::Nearest => 0,
+        FilterMode::Linear => 1,
+    };
+    let lod = if sampler.mip.is_some() { mips - 1 } else { 0 };
+    let signature = wrap_key(sampler.wrap_u)
+        | (wrap_key(sampler.wrap_v) << 2)
+        | (filter_key(sampler.min) << 4)
+        | (filter_key(sampler.mag) << 5)
+        | (u64::from(matches!(sampler.mip, Some(FilterMode::Linear))) << 6)
+        | (u64::from(lod) << 8);
+    (super::auxiliary::key(11, signature), sampler, lod)
+}
+fn create_sampler(
+    device: &wgpu::Device,
+    sampler: Sampler,
+    lod: u32,
+) -> super::auxiliary::StaticSampler {
+    super::auxiliary::StaticSampler(device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("render.three_d.shared-sampler"),
+        address_mode_u: wrap(sampler.wrap_u),
+        address_mode_v: wrap(sampler.wrap_v),
+        min_filter: filter(sampler.min),
+        mag_filter: filter(sampler.mag),
+        mipmap_filter: match sampler.mip {
+            Some(FilterMode::Linear) => wgpu::MipmapFilterMode::Linear,
+            _ => wgpu::MipmapFilterMode::Nearest,
         },
-        mip_level_count: mips.len() as u32,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8UnormSrgb,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[wgpu::TextureFormat::Rgba8Unorm],
-    });
-    for (level, mip) in mips.iter().enumerate() {
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &texture,
-                mip_level: level as u32,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            &mip.rgba8,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(mip.width * 4),
-                rows_per_image: Some(mip.height),
-            },
-            wgpu::Extent3d {
-                width: mip.width,
-                height: mip.height,
-                depth_or_array_layers: 1,
-            },
-        );
-    }
-    let view = texture.create_view(&Default::default());
-    let linear_view = texture.create_view(&wgpu::TextureViewDescriptor {
-        format: Some(wgpu::TextureFormat::Rgba8Unorm),
+        lod_max_clamp: lod as f32,
         ..Default::default()
-    });
-    Texture {
-        _texture: texture,
-        view,
-        linear_view,
-        bytes: mips.iter().map(|m| m.rgba8.len() as u64).sum(),
-        mips: mips.len() as u32,
-    }
+    }))
 }

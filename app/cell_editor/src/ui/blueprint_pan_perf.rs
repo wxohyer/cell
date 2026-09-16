@@ -251,8 +251,8 @@ fn blueprint_pan_performance() {
             .unwrap();
         let ctx = render::RenderContext::new(
             instance,
-            Arc::new(device),
-            Arc::new(queue),
+            device,
+            queue,
             None,
             Some(wgpu::SurfaceConfiguration {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -371,12 +371,17 @@ fn blueprint_pan_performance() {
                         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                             label: Some("Blueprint benchmark frame"),
                         });
+                let mut pins = ctx.device_resources().new_frame().unwrap();
                 if let Some(probe) = &probe {
                     probe.begin(&mut encoder);
                 }
                 app.encode_gpu_frame(&mut eui_winit::UiGpuFrame {
+                    resources: &mut render::core::frame_resources::FrameResourceBudget::new(
+                        Default::default(),
+                    ),
                     context: &ctx,
                     encoder: &mut encoder,
+                    pins: &mut pins,
                     images: renderer.external_images_mut(),
                     logical_size: SIZE,
                     physical_size: (WIDTH, HEIGHT),
@@ -387,7 +392,9 @@ fn blueprint_pan_performance() {
                     probe.end(&mut encoder);
                 }
                 let encode_at = Instant::now();
-                ctx.queue().submit(Some(encoder.finish()));
+                ctx.device_resources()
+                    .submit_tracked(encoder.finish(), pins)
+                    .unwrap();
                 let submitted_at = Instant::now();
                 observe_gpu_completion(&ctx);
                 let complete_at = Instant::now();

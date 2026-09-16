@@ -240,6 +240,10 @@ impl OrbitCamera {
         Ok(self.pan_inertia.is_active())
     }
 
+    pub fn cancel_pan_inertia(&mut self) {
+        self.pan_inertia.cancel();
+    }
+
     pub fn pan_inertia_active(&self) -> bool {
         self.pan_inertia.is_active()
     }

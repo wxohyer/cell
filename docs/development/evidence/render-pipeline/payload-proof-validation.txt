@@ -1,0 +1,106 @@
+Cache regressions (16 passed)
+
+running 16 tests
+test resource_cache::tests::overflowing_reservation_is_rejected_before_allocating_or_changing_the_ledger ... ok
+test resource_cache::tests::producer_cannot_attach_a_proof_from_another_allocation ... ok
+test resource_cache::tests::oversized_raw_result_is_rejected_before_hashing ... ok
+test resource_cache::tests::cancellation_during_synchronous_prepare_does_not_publish_an_unwanted_value ... ok
+test resource_cache::tests::concurrent_consumers_prepare_once_and_share_one_charged_allocation ... ok
+test resource_cache::tests::forced_leader_drop_wakes_followers_to_retry_without_stranded_reservation ... ok
+test resource_cache::tests::last_cancel_rolls_back_after_producer_exit_and_does_not_cache_failure ... ok
+test resource_cache::tests::producer_error_reaches_existing_waiters_but_a_later_call_can_retry ... ok
+test resource_cache::tests::cancelled_follower_cannot_cancel_an_interested_leader ... ok
+test resource_cache::tests::cancelled_leader_finishes_original_producer_for_interested_followers ... ok
+test resource_cache::tests::rejected_admission_preserves_cache_and_lru_never_evicts_live_values ... ok
+test resource_cache::tests::sealed_raw_proof_keeps_cache_bytes_charged_without_a_raw_consumer ... ok
+test resource_cache::tests::simultaneous_reservations_and_waiters_obey_the_same_limits ... ok
+test resource_cache::tests::wrong_identity_class_and_oversized_outputs_rollback_and_remain_retryable ... ok
+test resource_cache::tests::decoded_mips_and_escaped_child_mips_remain_charged_separately_from_raw ... ok
+test resource_cache::tests::escaped_verified_geometry_payload_keeps_its_cache_entry_charged ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.00s
+
+
+
+Asset snapshot regressions (19 passed)
+
+running 19 tests
+test old_pins_and_floating_material_texture_versions_coexist_without_current_version_guessing ... ok
+test geometry_only_skips_original_material_payloads_including_alpha_maps ... ok
+test flat_opaque_skips_all_pbr_payloads_but_authorizes_every_descriptor ... ok
+test previous_without_shared_cache_is_still_rehashed_on_the_next_load ... ok
+test ignored_texture_descriptor_denial_still_rejects_a_flat_cached_load ... ok
+test payload_identity_is_hashed_once_cold_and_not_rescanned_on_authorized_warm_arcs ... ok
+test flat_mask_and_blend_read_only_the_base_alpha_payload ... ok
+test budgets_cancellation_wrong_catalog_owner_and_poisoned_cached_blocks_are_rejected ... ok
+test shared_cpu_cache_reuses_model_material_raw_and_mips_without_previous_snapshot ... ok
+test shared_cpu_cache_keeps_fixed_texture_revisions_distinct_and_rechecks_pin_ownership ... ok
+test standalone_model_and_material_load_without_author_port_and_reuse_only_authorized_blocks ... ok
+test wrong_response_identity_integrity_and_final_root_change_never_replace_the_prior_snapshot ... ok
+test full_demand_loads_missing_maps_and_reuses_only_requested_previous_payloads ... ok
+test shared_cpu_cache_does_not_hide_a_poisoned_previous_snapshot_even_on_a_warm_hit ... ok
+test shared_blob_readiness_does_not_prepare_an_unrequested_texture_layout ... ok
+test warm_shared_cpu_cache_does_not_bypass_texture_descriptor_authorization ... ok
+test shared_cpu_geometry_survives_other_snapshot_close_and_stays_charged_through_decoded_arc ... ok
+test shared_texture_demands_merge_across_material_roles_in_either_dependency_order ... ok
+test real_project_model_and_material_preview_preserve_history_head_and_read_only_reopen ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.69s
+
+
+
+Scene/progressive regressions (12 passed)
+
+running 12 tests
+test floating_material_and_texture_resolve_current_when_older_pins_coexist ... ok
+test missing_material_bad_pin_provider_identity_and_mid_load_changes_reject_without_replacing_prior ... ok
+test cached_blocks_do_not_bypass_authorization_and_recovery_reuses_the_original_bytes ... ok
+test progressive_complete_descriptors_then_bounded_jobs_match_full_snapshot_and_preserve_author ... ok
+test progressive_oversized_blob_reports_backpressure_without_reading_or_advancing ... ok
+test budgets_cancellation_and_stale_revision_leave_prior_snapshot_intact ... ok
+test externally_replaced_cached_bytes_are_verified_before_reuse ... ok
+test progressive_permission_identity_cancel_and_changed_author_poison_without_partial_publish ... ok
+test progressive_metadata_validation_is_lazy_and_once_per_resource_per_batch ... ok
+test progressive_corrupt_or_missing_payload_isolated_from_independent_model ... ok
+test real_import_author_edits_reuse_geometry_and_read_only_reopen_preserves_draws ... ok
+test progressive_slow_later_resource_keeps_previously_published_draws_available ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.80s
+
+
+
+Sealed proof regressions (3 passed)
+
+running 3 tests
+test asset::validated::blob_proof_tests::proof_retains_original_allocation_and_cannot_follow_make_mut ... ok
+test asset::validated::blob_proof_tests::proof_rejects_wrong_digest_and_cannot_match_a_replacement_allocation ... ok
+test asset::validated::blob_proof_tests::same_content_proof_does_not_skip_new_descriptor_typed_bounds ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 48 filtered out; finished in 0.00s
+
+
+
+Engine before batch metadata fix, unprofiled
+
+running 1 test
+CELL_SHARED_CPU_RESOURCES={"author_dirty":true,"author_revision":7,"cache_decoded_bytes":505805820,"cache_entries":643,"cache_hits_after_second":643,"cache_raw_bytes":502837700,"cache_total_bytes":1008643520,"first_payload_read_bytes":502837700,"first_snapshot_including_decode_ms":19292.773458,"preparations_after_second":643,"preparations_before_second":643,"project_revision":93,"scope":"CPU snapshots only; same cache, previous=None; OS cache not purged; no GPU/GUI timing","second_payload_read_bytes":0,"second_snapshot_including_cache_ms":13980.100708,"shared_waits":0}
+test effect_performance_tests::current_main_scene_shared_cpu_resources ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 499 filtered out; finished in 33.71s
+
+
+
+Engine final, unprofiled
+
+running 1 test
+CELL_SHARED_CPU_RESOURCES={"author_dirty":true,"author_revision":7,"cache_decoded_bytes":505805820,"cache_entries":643,"cache_hits_after_second":643,"cache_raw_bytes":502837700,"cache_total_bytes":1008643520,"first_payload_read_bytes":502837700,"first_snapshot_including_decode_ms":7237.402792,"preparations_after_second":643,"preparations_before_second":643,"project_revision":93,"scope":"CPU snapshots only; same cache, previous=None; OS cache not purged; no GPU/GUI timing","second_payload_read_bytes":0,"second_snapshot_including_cache_ms":1944.4685000000002,"shared_waits":0}
+test effect_performance_tests::current_main_scene_shared_cpu_resources ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 499 filtered out; finished in 9.61s
+
+
+
+Final Web library check
+    Blocking waiting for file lock on build directory
+    Checking scene_editor v0.1.0 (/Volumes/App/worktrees/1c59/Cell/scene_editor)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 39s

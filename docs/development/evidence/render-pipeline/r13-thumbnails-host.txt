@@ -1,0 +1,87 @@
+R13 Thumbnail Host-frame validation
+Date: 2026-09-16
+Build baseline: 5846c7a60eeca79dd03b3f77688d12a750f8c0f4 plus the reviewed working changes; exact thumbnail source and binary hashes below.
+Toolchain: rustc/cargo 1.90.0; locked dependencies.
+
+Coverage: start queues immutable input without GPU allocation. The first host frame explicitly reserves cold renderer defaults under the normal 16 MiB allowance with CPU packing disabled. Subsequent test frames use 4096 CPU packing bytes and 8192 total upload bytes; every frame asserts its CPU/upload counts and one Host-owned pump. Tests cover material/model pixels, initialization deferral, readback residency/pins, cancelled and abandoned mapping, device replacement, exact request identity, and releasing the serial gate. Production thumbnails never pump/submit/wait; the retiring old-device path uses only nonblocking Poll.
+
+Native GPU execution: sandboxed Metal adapter lookup was unavailable (NotFound/no_adapter_backends METAL); the exact copied binary was run with approved outside-sandbox Metal access. This is not a browser runtime result.
+
+Commands:
+ cargo test --locked -p cell_editor --lib gpu_thumbnail_ --no-run
+ /private/tmp/cell-r13-thumbnail-tests asset_thumbnail::tests::gpu_thumbnail_ --ignored --nocapture --test-threads=1
+ /private/tmp/cell-r13-thumbnail-tests asset_thumbnail::tests --test-threads=1
+ /private/tmp/cell-r13-thumbnail-tests project_controller::asset_thumbnails::tests::gpu_wait_does_not_request_continuous_poll_but_cpu_work_and_next_candidate_do --exact --nocapture
+ cargo check --locked -p cell_editor --lib --target wasm32-unknown-unknown
+
+SHA-256:
+ e2dfa2c425e844006ddc044e288eb4454347e61646d0fac06899cc75d79bed1d  /private/tmp/cell-r13-thumbnail-tests
+ d973646f71f4b51fc14a593836a0204c85f957f0214a892a77631058276d0148  app/cell_editor/src/asset_thumbnail.rs
+ e35640fed7f4cc6fc775318ee528b55b174d6a5e2880f9b4b3a8a854220415e7  app/cell_editor/src/asset_thumbnail/tests.rs
+ 37a18d8d46fa3f5b60d15fb7e20868d048b28fa2f6e4216c76fbe60c47eec184  app/cell_editor/src/asset_thumbnail/sphere.rs
+ 889777b7dbda8ac2083e3b931059d79c61d82829b0135fa745ea84e432423634  app/cell_editor/src/project_controller/asset_thumbnails.rs
+
+Native Metal GPU
+
+running 2 tests
+test asset_thumbnail::tests::gpu_thumbnail_host_reuses_device_and_renders_distinct_materials_and_models ... Thumbnail Host GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: true }
+ok
+test asset_thumbnail::tests::gpu_thumbnail_queue_defers_cancels_and_drains_old_device_readback ... Thumbnail Host GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: true }
+Thumbnail Host GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: true }
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 509 filtered out; finished in 3.00s
+
+
+Thumbnail CPU
+
+running 7 tests
+test asset_thumbnail::tests::gpu_thumbnail_host_reuses_device_and_renders_distinct_materials_and_models ... ignored, requires a real GPU adapter; run explicitly for thumbnail acceptance
+test asset_thumbnail::tests::gpu_thumbnail_queue_defers_cancels_and_drains_old_device_readback ... ignored, requires a real GPU adapter; shared Host-frame cancellation and readback lifecycle
+test asset_thumbnail::tests::map_callback_drop_marks_only_an_unsubmitted_request_as_abandoned ... ok
+test asset_thumbnail::tests::mismatched_snapshot_identity_is_rejected_before_gpu_dispatch ... ok
+test asset_thumbnail::tests::source_resolves_exact_pins_without_current_version_fallback ... ok
+test asset_thumbnail::tests::sphere_has_valid_unit_basis_uv_seam_and_outward_winding ... ok
+test asset_thumbnail::tests::thumbnail_queue_requires_device_and_cancel_releases_pending_gate ... ok
+
+test result: ok. 5 passed; 0 failed; 2 ignored; 0 measured; 504 filtered out; finished in 0.09s
+
+
+Controller idle classification
+
+running 1 test
+test project_controller::asset_thumbnails::tests::gpu_wait_does_not_request_continuous_poll_but_cpu_work_and_next_candidate_do ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 510 filtered out; finished in 0.01s
+
+
+Web library check (compile only):
+    |            ^^^^^^^^^^^
+
+warning: `cell_editor` (lib) generated 7 warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 12.85s
+
+Environment precheck: locked metadata succeeded. Full LFS inventory reported 135 pre-existing missing/mismatched assets; it is not marked passed. No EUI-path font failure was reported. The actual native tests above executed.
+
+Local scene-demo Web artifact build (2026-09-16):
+ Command: NO_COLOR=true /Users/wcr/.cargo/bin/trunk build --features scene-demo
+ CWD: app/cell_editor; Trunk.toml build.locked=true.
+ Exit status: 0. Local dist only; no deployment or dependency/tool installation.
+ Installed wasm-bindgen 0.2.128 matched Cargo.lock. Existing NO_COLOR=1 was rejected by Trunk, so this invocation used its accepted boolean value.
+ An initial build was blocked by the parallel R17 ScrollView path; after its owner corrected eui::widgets::ScrollView, the final rerun succeeded.
+ App code generation: 1m07s; final wasm-bindgen generation followed. Browser Run/Pause/Stop acceptance is separate and is not claimed here.
+ Artifacts:
+{
+  "app/cell_editor/dist/index.html": {
+    "bytes": 12182,
+    "sha256": "eeded74989c9c44038ce080f8f8f91a29aa6a659eef925c7ac1ff0579d8614e8"
+  },
+  "app/cell_editor/dist/cell_editor-1d365030d0023367.js": {
+    "bytes": 176767,
+    "sha256": "db6380fb1bbb10895e0b31e282c06639510eb24c71f8733fe9f7580971ef5725"
+  },
+  "app/cell_editor/dist/cell_editor-1d365030d0023367_bg.wasm": {
+    "bytes": 126098269,
+    "sha256": "d9598ed6bf1830f7569069db6bbc54c2c25e5934b82cf9f5a918f2ced3864f68"
+  }
+}

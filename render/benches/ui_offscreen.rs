@@ -51,7 +51,7 @@ impl OffscreenRenderer {
             })
             .await
             .expect("offscreen benchmark requires a wgpu device");
-        let context = RenderContext::new(instance, Arc::new(device), Arc::new(queue), None, None);
+        let context = RenderContext::new(instance, device, queue, None, None);
         let format = TextureFormat::Rgba8UnormSrgb;
         let renderer = UiMeshRenderer::new_with_format(&context, format);
         let target = context.device().create_texture(&wgpu::TextureDescriptor {

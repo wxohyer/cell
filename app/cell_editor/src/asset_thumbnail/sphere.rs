@@ -7,6 +7,7 @@ use std::sync::Arc;
 pub(super) struct PreviewSphere {
     pub model: Versioned<ModelAsset>,
     pub bytes: Arc<[u8]>,
+    pub verified: Arc<VerifiedPrimitive>,
 }
 
 impl PreviewSphere {
@@ -92,8 +93,18 @@ impl PreviewSphere {
             lighting: None,
             skinning: None,
         };
+        let verified = Arc::new(
+            model
+                .decode_verified_primitive(
+                    &model.meshes[0].primitives[0].id,
+                    4 * 1024 * 1024,
+                    |_| Some(bytes.as_slice()),
+                )
+                .expect("valid bounded preview sphere"),
+        );
         let mut ids = SystemIdGenerator;
         Self {
+            verified,
             model: Versioned {
                 version: ResourceVersion {
                     asset: ids.generate(),

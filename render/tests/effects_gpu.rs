@@ -2,13 +2,26 @@
 #[cfg(target_arch = "wasm32")]
 wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
 use cell_3d::{
-    asset::{DecodedTextureMip, LocalId},
+    asset::*,
     effects::{
         AtlasFrame, BlendMode, EffectFrame, EvaluatedOutput, ParticleDraw, ParticleId, SurfaceDraw,
         SurfaceGeometry, UvTransform,
     },
+    projection::{PrimitiveKey, ResourceVersion, Versioned, project_static_model},
 };
-use render::{effects::*, three_d::StaticCamera};
+use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+use db::BlobId;
+use render::core::{
+    device_resources::DeviceResources,
+    frame_resources::{FrameResourceBudget, FrameResourceLimits},
+    resource_budget::{ConsumerBudgetLimits, ConsumerKind, ResourceBudgetError, ResourceClass},
+    upload_scheduler::{UploadPumpReport, UploadScheduler},
+};
+use render::{
+    RenderContext,
+    effects::*,
+    three_d::{SceneRenderSource, StaticCamera, StaticSceneRenderer},
+};
 use std::{collections::BTreeMap, sync::Arc};
 const WIDTH: u32 = 32;
 fn id(value: &str) -> LocalId {
@@ -92,12 +105,83 @@ async fn context() -> (Arc<wgpu::Device>, wgpu::Queue) {
         .unwrap();
     (Arc::new(device), queue)
 }
+async fn managed_context() -> Arc<DeviceResources> {
+    let descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+    #[cfg(target_arch = "wasm32")]
+    let descriptor = wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::BROWSER_WEBGPU,
+        ..descriptor
+    };
+    let instance = Arc::new(wgpu::Instance::new(descriptor));
+    let adapter = instance
+        .request_adapter(&Default::default())
+        .await
+        .expect("managed FX needs real GPU");
+    let (device, queue) = adapter
+        .request_device(&wgpu::DeviceDescriptor {
+            required_limits: wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    DeviceResources::new(instance, device, queue, Default::default())
+}
+fn managed_renderer(domain: &Arc<DeviceResources>, bytes: u64) -> EffectRenderer {
+    let consumer = domain
+        .budget()
+        .register_consumer(
+            ConsumerKind::Asset,
+            ConsumerBudgetLimits {
+                max_working_set_bytes: bytes,
+                max_resources: 128,
+            },
+        )
+        .unwrap();
+    EffectRenderer::with_consumer(domain.clone(), Default::default(), consumer).unwrap()
+}
+fn managed_camera() -> EffectCamera {
+    let mut camera = camera();
+    camera.scene.forward = [0., 0., 1.];
+    camera.right = [-1., 0., 0.];
+    camera
+}
+fn one_particle() -> EffectFrame {
+    EffectFrame {
+        particles: vec![particle(0, 0.2, [1.; 4], BlendMode::Alpha)],
+        surfaces: vec![],
+    }
+}
+async fn managed_pixels(
+    domain: &DeviceResources,
+    renderer: &EffectRenderer,
+    frame: &PreparedEffects,
+) -> Vec<[f32; 4]> {
+    pixels_in_domain(
+        domain.device(),
+        domain.queue(),
+        renderer,
+        frame,
+        1.,
+        Some(domain),
+    )
+    .await
+}
 async fn pixels(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     renderer: &EffectRenderer,
     frame: &PreparedEffects,
     depth: f32,
+) -> Vec<[f32; 4]> {
+    pixels_in_domain(device, queue, renderer, frame, depth, None).await
+}
+async fn pixels_in_domain(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    renderer: &EffectRenderer,
+    frame: &PreparedEffects,
+    depth: f32,
+    domain: Option<&render::core::device_resources::DeviceResources>,
 ) -> Vec<[f32; 4]> {
     let size = wgpu::Extent3d {
         width: WIDTH,
@@ -203,7 +287,13 @@ async fn pixels(
         },
         size,
     );
-    queue.submit(Some(encoder.finish()));
+    if let Some(domain) = domain {
+        let mut pins = domain.new_frame().unwrap();
+        frame.pin_frame(&mut pins).unwrap();
+        domain.submit_tracked(encoder.finish(), pins).unwrap();
+    } else {
+        queue.submit(Some(encoder.finish()));
+    }
     let (tx, rx) = flume::bounded(1);
     buffer
         .slice(..)
@@ -535,4 +625,1276 @@ fn effects_hdr_depth_atlas_sort_and_resource_lifetime() {
 #[wasm_bindgen_test::wasm_bindgen_test]
 async fn effects_hdr_depth_atlas_sort_and_resource_lifetime() {
     regression().await;
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn managed_fx_shares_immutable_data_but_keeps_frozen_cameras_and_frame_leases() {
+    let domain = managed_context().await;
+    let scope = domain
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut first = managed_renderer(&domain, 1024 * 1024);
+    let mut second = managed_renderer(&domain, 1024 * 1024);
+    let a = resources(1, 1, vec![255; 4]);
+    let b = resources(1, 1, vec![255; 4]); // Equal content, deliberately different Arc identity.
+    let frame = one_particle();
+    let camera = managed_camera();
+    let before = first
+        .prepare_managed(
+            &[EffectRenderInput {
+                instance_id: 1,
+                frame: &frame,
+                resources: &a,
+            }],
+            camera,
+        )
+        .unwrap();
+    assert_eq!(before.stats().texture_upload_bytes, 4);
+    assert!(before.stats().geometry_upload_bytes > 0);
+    let old_pixels = managed_pixels(&domain, &first, &before).await;
+    near(old_pixels[16 * WIDTH as usize + 16], [1., 1., 1., 0.7]);
+    let mut moved = camera;
+    moved.scene.view_projection[3][0] = 0.8;
+    let other = second
+        .prepare_managed(
+            &[EffectRenderInput {
+                instance_id: 2,
+                frame: &frame,
+                resources: &b,
+            }],
+            moved,
+        )
+        .unwrap();
+    assert_eq!(other.stats().texture_upload_bytes, 0);
+    assert_eq!(other.stats().geometry_upload_bytes, 0);
+    let moved_pixels = managed_pixels(&domain, &second, &other).await;
+    assert_ne!(old_pixels, moved_pixels);
+    assert_eq!(managed_pixels(&domain, &first, &before).await, old_pixels);
+    let private_bytes = before.stats().frame_upload_bytes + other.stats().frame_upload_bytes;
+    assert_eq!(
+        domain.budget().stats().by_class[&ResourceClass::Instance],
+        private_bytes
+    );
+    assert_eq!(domain.budget().stats().by_class[&ResourceClass::Texture], 4);
+    assert_eq!(
+        domain.budget().stats().by_class[&ResourceClass::Geometry],
+        before.stats().geometry_bytes
+    );
+
+    let pools = first.shared_pool_stats().unwrap();
+    let new_image = resources(1, 1, vec![0, 255, 0, 255]);
+    let mut invalid = frame.clone();
+    let mut late = particle(1, 0.3, [1.; 4], BlendMode::Alpha);
+    late.color[0] = f32::NAN;
+    invalid.particles.push(late);
+    assert!(
+        first
+            .prepare_managed(
+                &[EffectRenderInput {
+                    instance_id: 1,
+                    frame: &invalid,
+                    resources: &new_image
+                }],
+                camera
+            )
+            .is_err()
+    );
+    assert_eq!(
+        first.shared_pool_stats().unwrap(),
+        pools,
+        "late validation must precede all GPU creation"
+    );
+    assert_eq!(managed_pixels(&domain, &first, &before).await, old_pixels);
+
+    let mut pins = domain.new_frame().unwrap();
+    before.pin_frame(&mut pins).unwrap();
+    let receipt = pins.submit().unwrap(); // Deterministic simulated outstanding frame.
+    drop(before);
+    drop(other);
+    first.clear_unused();
+    second.clear_unused();
+    assert!(
+        domain
+            .budget()
+            .stats()
+            .by_class
+            .get(&ResourceClass::Instance)
+            .copied()
+            .unwrap_or(0)
+            >= private_bytes / 2
+    );
+    assert_eq!(domain.budget().stats().by_class[&ResourceClass::Texture], 4);
+    assert!(receipt.complete());
+    first.clear_unused();
+    second.clear_unused();
+    assert!(scope.pop().await.is_none());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn managed_fx_shares_immutable_data_but_keeps_frozen_cameras_and_frame_leases_native() {
+    pollster::block_on(
+        managed_fx_shares_immutable_data_but_keeps_frozen_cameras_and_frame_leases(),
+    );
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn managed_fx_batch_budget_rejection_preserves_prior_frame_without_new_uploads() {
+    let domain = managed_context().await;
+    let scope = domain
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    let white = resources(1, 1, vec![255; 4]);
+    let frame = one_particle();
+    let camera = managed_camera();
+    let mut probe = managed_renderer(&domain, 1024 * 1024);
+    let sample = probe
+        .prepare_managed(
+            &[EffectRenderInput {
+                instance_id: 1,
+                frame: &frame,
+                resources: &white,
+            }],
+            camera,
+        )
+        .unwrap();
+    let cost = sample.stats().texture_bytes
+        + sample.stats().geometry_bytes
+        + sample.stats().frame_upload_bytes;
+    managed_pixels(&domain, &probe, &sample).await;
+    drop(sample);
+    drop(probe);
+    let mut renderer = managed_renderer(&domain, cost + 4);
+    let old = renderer
+        .prepare_managed(
+            &[EffectRenderInput {
+                instance_id: 1,
+                frame: &frame,
+                resources: &white,
+            }],
+            camera,
+        )
+        .unwrap();
+    let previous = managed_pixels(&domain, &renderer, &old).await;
+    let pools = renderer.shared_pool_stats().unwrap();
+    let green = resources(1, 1, vec![0, 255, 0, 255]);
+    let error = renderer
+        .prepare_managed(
+            &[EffectRenderInput {
+                instance_id: 1,
+                frame: &frame,
+                resources: &green,
+            }],
+            camera,
+        )
+        .err()
+        .unwrap();
+    assert!(
+        matches!(
+            error,
+            EffectRenderError::ResourceBudget(ResourceBudgetError::ConsumerBudgetExceeded)
+        ),
+        "{error}"
+    );
+    assert_eq!(renderer.shared_pool_stats().unwrap(), pools);
+    assert_eq!(domain.budget().stats().reservations, 0);
+    assert_eq!(managed_pixels(&domain, &renderer, &old).await, previous);
+    assert!(scope.pop().await.is_none());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn managed_fx_batch_budget_rejection_preserves_prior_frame_without_new_uploads_native() {
+    pollster::block_on(
+        managed_fx_batch_budget_rejection_preserves_prior_frame_without_new_uploads(),
+    );
+}
+
+/// Canonical two-level texture and static triangle, prepared through the authoritative decoder.
+/// Static and FX consume the same immutable proofs with different binding/vertex layouts.
+struct CanonicalFxFixture {
+    model: Versioned<ModelAsset>,
+    material: Versioned<MaterialAsset>,
+    texture: Versioned<TextureAsset>,
+    primitive: Arc<VerifiedPrimitive>,
+    mips: Arc<VerifiedTextureMips>,
+}
+impl CanonicalFxFixture {
+    fn new() -> Self {
+        let mut ids = SequenceIdGenerator::new(8_200_000);
+        let mut version = || ResourceVersion {
+            asset: ids.generate(),
+            revision: ids.generate(),
+        };
+        let model_version = version();
+        let material_version = version();
+        let texture_version = version();
+        let mut bytes = Vec::new();
+        let mut append = |format: ElementFormat, data: Vec<u8>| {
+            let offset = bytes.len() as u64;
+            let len = data.len() as u64;
+            bytes.extend(data);
+            TypedStream {
+                format,
+                count: 3,
+                stride: format.size() as u32,
+                chunks: vec![BlobSpan {
+                    role: "geometry".into(),
+                    offset,
+                    len,
+                }],
+            }
+        };
+        let positions = append(
+            ElementFormat::F32x3,
+            [-0.8_f32, -0.8, 0., 0.8, -0.8, 0., 0., 0.8, 0.]
+                .into_iter()
+                .flat_map(f32::to_le_bytes)
+                .collect(),
+        );
+        let uv = append(
+            ElementFormat::F32x2,
+            [0_f32, 1., 1., 1., 0.5, 0.]
+                .into_iter()
+                .flat_map(f32::to_le_bytes)
+                .collect(),
+        );
+        let indices = append(
+            ElementFormat::U32,
+            [0_u32, 1, 2]
+                .into_iter()
+                .flat_map(u32::to_le_bytes)
+                .collect(),
+        );
+        let model = ModelAsset {
+            lighting: None,
+            skinning: None,
+            coordinates: CoordinateSystem::RightHandedYUpMeters,
+            blocks: vec![DataBlock {
+                role: "geometry".into(),
+                blob: BlobId::for_bytes(&bytes),
+                len: bytes.len() as u64,
+            }],
+            nodes: vec![ModelNode {
+                id: id("node"),
+                name: "Shared proxy".into(),
+                parent: None,
+                transform: Transform::default(),
+                mesh: Some(id("mesh")),
+            }],
+            meshes: vec![ModelMesh {
+                id: id("mesh"),
+                primitives: vec![MeshPrimitive {
+                    id: id("primitive"),
+                    positions,
+                    normals: None,
+                    tangents: None,
+                    texcoords: vec![uv],
+                    colors: None,
+                    indices,
+                    material_slot: None,
+                    joints: None,
+                    weights: None,
+                    bounds: Bounds {
+                        min: [-1., -1., 0.],
+                        max: [1., 1., 0.],
+                    },
+                }],
+            }],
+            material_slots: vec![],
+        };
+        let primitive = Arc::new(
+            model
+                .decode_verified_primitive(&id("primitive"), 1024, |_| Some(bytes.as_slice()))
+                .unwrap(),
+        );
+        let pixels = [[255, 0, 0, 255].repeat(4), vec![0, 255, 0, 255]].concat();
+        let texture = TextureAsset {
+            format: PixelFormat::Rgba8Unorm,
+            origin: PixelOrigin::TopLeft,
+            blocks: vec![DataBlock {
+                role: "pixels".into(),
+                blob: BlobId::for_bytes(&pixels),
+                len: pixels.len() as u64,
+            }],
+            mips: vec![
+                TextureMip {
+                    width: 2,
+                    height: 2,
+                    chunks: vec![BlobSpan {
+                        role: "pixels".into(),
+                        offset: 0,
+                        len: 16,
+                    }],
+                },
+                TextureMip {
+                    width: 1,
+                    height: 1,
+                    chunks: vec![BlobSpan {
+                        role: "pixels".into(),
+                        offset: 16,
+                        len: 4,
+                    }],
+                },
+            ],
+        };
+        let mips = Arc::new(
+            texture
+                .decode_verified_mips(1024, |_| Some(pixels.as_slice()))
+                .unwrap(),
+        );
+        let material = MaterialAsset {
+            model: MaterialModel::Unlit { color: [1.; 4] },
+            alpha: AlphaMode::Opaque,
+            double_sided: false,
+            textures: vec![TextureBinding {
+                id: id("base"),
+                texture: AssetRef {
+                    asset: texture_version.asset,
+                    revision: Some(texture_version.revision),
+                },
+                usage: TextureUsage::BaseColor,
+                color_space: ColorSpace::Srgb,
+                channels: TextureChannels::Rgba,
+                uv_set: 0,
+                transform: TextureTransform {
+                    offset: [0.; 2],
+                    scale: [1.; 2],
+                    rotation: 0.,
+                },
+                sampler: Sampler {
+                    wrap_u: WrapMode::ClampToEdge,
+                    wrap_v: WrapMode::ClampToEdge,
+                    min: FilterMode::Nearest,
+                    mag: FilterMode::Nearest,
+                    mip: None,
+                },
+            }],
+        };
+        Self {
+            model: Versioned {
+                version: model_version,
+                document: model,
+            },
+            material: Versioned {
+                version: material_version,
+                document: material,
+            },
+            texture: Versioned {
+                version: texture_version,
+                document: texture,
+            },
+            primitive,
+            mips,
+        }
+    }
+    fn fx_resources(&self) -> EffectRenderResources {
+        let key = EffectPrimitiveKey {
+            model: id("proxy"),
+            node: id("node"),
+            primitive: id("primitive"),
+        };
+        EffectRenderResources {
+            textures: BTreeMap::from([(id("image"), self.mips[0].clone())]),
+            verified_textures: BTreeMap::from([(id("image"), self.mips.clone())]),
+            primitives: BTreeMap::from([(key.clone(), self.primitive.decoded_arc())]),
+            verified_primitives: BTreeMap::from([(key, self.primitive.clone())]),
+        }
+    }
+}
+impl SceneRenderSource for CanonicalFxFixture {
+    fn resolve(&self, r: &AssetRef) -> Option<ResourceVersion> {
+        [
+            self.model.version,
+            self.material.version,
+            self.texture.version,
+        ]
+        .into_iter()
+        .find(|v| v.asset == r.asset && r.revision.is_none_or(|revision| revision == v.revision))
+    }
+    fn model(&self, v: ResourceVersion) -> Option<&ModelAsset> {
+        (v == self.model.version).then_some(&self.model.document)
+    }
+    fn material(&self, v: ResourceVersion) -> Option<&MaterialAsset> {
+        (v == self.material.version).then_some(&self.material.document)
+    }
+    fn texture(&self, v: ResourceVersion) -> Option<&TextureAsset> {
+        (v == self.texture.version).then_some(&self.texture.document)
+    }
+    fn block(&self, _: &DataBlock) -> Option<&[u8]> {
+        None
+    }
+    fn decoded_primitive(&self, k: &PrimitiveKey) -> Option<Arc<VerifiedPrimitive>> {
+        (k.model == self.model.version && k.primitive == id("primitive"))
+            .then(|| self.primitive.clone())
+    }
+    fn decoded_mips(&self, v: ResourceVersion) -> Option<Arc<VerifiedTextureMips>> {
+        (v == self.texture.version).then(|| self.mips.clone())
+    }
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn managed_fx_shares_static_full_mips_and_verified_proxy_without_proof_bypass() {
+    let domain = managed_context().await;
+    let scope = domain
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    let fixture = CanonicalFxFixture::new();
+    let context = RenderContext::from_device_resources(domain.clone(), None, None);
+    let mut mesh_renderer = StaticSceneRenderer::new(&context, Default::default());
+    let mut projection =
+        project_static_model(&fixture.model, Default::default(), &|| false).unwrap();
+    for draw in &mut projection.draws {
+        draw.material = Some(AssetRef {
+            asset: fixture.material.version.asset,
+            revision: Some(fixture.material.version.revision),
+        });
+    }
+    mesh_renderer.update_model(&projection, &fixture).unwrap();
+    assert_eq!(mesh_renderer.stats().texture_upload_bytes, 20);
+    let mut first = managed_renderer(&domain, 1024 * 1024);
+    let mut second = managed_renderer(&domain, 1024 * 1024);
+    let resources = fixture.fx_resources();
+    let mut tiny = one_particle();
+    tiny.particles[0].size = 0.03;
+    tiny.particles[0].position = [0.03125, -0.03125, 0.2]; // Covers the exact center of pixel (16,16).
+    let prepared = first
+        .prepare_managed(
+            &[EffectRenderInput {
+                instance_id: 1,
+                frame: &tiny,
+                resources: &resources,
+            }],
+            managed_camera(),
+        )
+        .unwrap();
+    assert_eq!(
+        prepared.stats().texture_upload_bytes,
+        0,
+        "same canonical full chain must share Static's allocation"
+    );
+    assert_eq!(
+        prepared.stats().texture_bytes,
+        20,
+        "full chain, not only FX's 16-byte base level, is charged"
+    );
+    assert_eq!(
+        domain.budget().stats().by_class[&ResourceClass::Texture],
+        20
+    );
+    near(
+        managed_pixels(&domain, &first, &prepared).await[16 * WIDTH as usize + 16],
+        [1., 0., 0., 0.7],
+    );
+
+    let mesh = EffectFrame {
+        particles: vec![],
+        surfaces: vec![SurfaceDraw {
+            id: id("proxy"),
+            transform: [
+                [1., 0., 0., 0.],
+                [0., 1., 0., 0.],
+                [0., 0., 1., 0.],
+                [0., 0., 0.2, 1.],
+            ],
+            geometry: SurfaceGeometry::ModelPrimitive {
+                model: id("proxy"),
+                node: id("node"),
+                primitive: id("primitive"),
+            },
+            color: [1.; 4],
+            output: output(BlendMode::Alpha),
+        }],
+    };
+    let proxy = first
+        .prepare_managed(
+            &[EffectRenderInput {
+                instance_id: 1,
+                frame: &mesh,
+                resources: &resources,
+            }],
+            managed_camera(),
+        )
+        .unwrap();
+    assert!(
+        proxy.stats().geometry_upload_bytes > 0,
+        "FX vertex layout is distinct from Static's layout"
+    );
+    let shared_proxy = second
+        .prepare_managed(
+            &[EffectRenderInput {
+                instance_id: 2,
+                frame: &mesh,
+                resources: &resources,
+            }],
+            managed_camera(),
+        )
+        .unwrap();
+    assert_eq!(shared_proxy.stats().geometry_upload_bytes, 0);
+    assert_eq!(shared_proxy.stats().texture_upload_bytes, 0);
+    let before = managed_pixels(&domain, &first, &proxy).await;
+    assert_eq!(
+        before,
+        managed_pixels(&domain, &second, &shared_proxy).await
+    );
+    near(before[16 * WIDTH as usize + 16], [1., 0., 0., 0.7]);
+    let pools = first.shared_pool_stats().unwrap();
+    let mut forged_texture = resources.clone();
+    forged_texture.textures.insert(
+        id("image"),
+        Arc::new(DecodedTextureMip {
+            width: 2,
+            height: 2,
+            rgba8: [0, 255, 0, 255].repeat(4),
+        }),
+    );
+    assert!(
+        first
+            .prepare_managed(
+                &[EffectRenderInput {
+                    instance_id: 1,
+                    frame: &mesh,
+                    resources: &forged_texture
+                }],
+                managed_camera()
+            )
+            .is_err()
+    );
+    let mut forged_geometry = resources.clone();
+    let key = EffectPrimitiveKey {
+        model: id("proxy"),
+        node: id("node"),
+        primitive: id("primitive"),
+    };
+    let mut wrong = (*fixture.primitive.decoded_arc()).clone();
+    wrong.positions[0][0] = -0.2;
+    forged_geometry.primitives.insert(key, Arc::new(wrong));
+    assert!(
+        first
+            .prepare_managed(
+                &[EffectRenderInput {
+                    instance_id: 1,
+                    frame: &mesh,
+                    resources: &forged_geometry
+                }],
+                managed_camera()
+            )
+            .is_err()
+    );
+    assert_eq!(
+        first.shared_pool_stats().unwrap(),
+        pools,
+        "unrelated valid proofs cannot authorize changed pixels or vertices"
+    );
+    assert_eq!(before, managed_pixels(&domain, &first, &proxy).await);
+    assert!(scope.pop().await.is_none());
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn managed_fx_shares_static_full_mips_and_verified_proxy_without_proof_bypass_native() {
+    pollster::block_on(
+        managed_fx_shares_static_full_mips_and_verified_proxy_without_proof_bypass(),
+    );
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn managed_fx_auxiliary_is_lazy_shared_and_admitted_with_the_complete_frame() {
+    let domain = managed_context().await;
+    let scope = domain
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    // First sample needs six ledger entries: image, quad, two frozen buffers,
+    // one five-object support bundle, and its single Alpha pipeline.
+    let consumer = domain
+        .budget()
+        .register_consumer(
+            ConsumerKind::Asset,
+            ConsumerBudgetLimits {
+                max_working_set_bytes: 1024 * 1024,
+                max_resources: 6,
+            },
+        )
+        .unwrap();
+    let mut first =
+        EffectRenderer::with_consumer(domain.clone(), Default::default(), consumer.clone())
+            .unwrap();
+    let mut second = managed_renderer(&domain, 1024 * 1024);
+    assert_eq!(
+        first.shared_auxiliary_stats(),
+        Some(EffectAuxiliaryStats::default())
+    );
+    assert_eq!(
+        domain.budget().stats().physical_resources,
+        0,
+        "construction must not allocate GPU objects"
+    );
+    let white = resources(1, 1, vec![255; 4]);
+    let alpha = one_particle();
+    let too_small = domain
+        .budget()
+        .register_consumer(
+            ConsumerKind::Asset,
+            ConsumerBudgetLimits {
+                max_working_set_bytes: 1024 * 1024,
+                max_resources: 5,
+            },
+        )
+        .unwrap();
+    let mut rejected =
+        EffectRenderer::with_consumer(domain.clone(), Default::default(), too_small.clone())
+            .unwrap();
+    assert!(
+        rejected
+            .prepare_managed(
+                &[EffectRenderInput {
+                    instance_id: 3,
+                    frame: &alpha,
+                    resources: &white
+                }],
+                managed_camera()
+            )
+            .is_err()
+    );
+    assert_eq!(
+        rejected.shared_auxiliary_stats(),
+        Some(EffectAuxiliaryStats::default())
+    );
+    assert_eq!(
+        domain.budget().stats().physical_resources,
+        0,
+        "first batch rejection must create no support, pipeline or source allocations"
+    );
+    assert_eq!(too_small.stats().resources, 0);
+    let old = first
+        .prepare_managed(
+            &[EffectRenderInput {
+                instance_id: 1,
+                frame: &alpha,
+                resources: &white,
+            }],
+            managed_camera(),
+        )
+        .unwrap();
+    let previous = managed_pixels(&domain, &first, &old).await;
+    let first_stats = EffectAuxiliaryStats {
+        pipeline_creations: 1,
+        layout_creations: 3,
+        sampler_creations: 1,
+        shader_creations: 1,
+    };
+    assert_eq!(first.shared_auxiliary_stats(), Some(first_stats));
+    assert_eq!(
+        consumer.stats().resources,
+        6,
+        "support has one record, its real object count is reported separately"
+    );
+
+    let mut additive = alpha.clone();
+    additive.particles[0].output.blend = BlendMode::Additive;
+    let before_pools = first.shared_pool_stats();
+    let error = first
+        .prepare_managed(
+            &[EffectRenderInput {
+                instance_id: 1,
+                frame: &additive,
+                resources: &white,
+            }],
+            managed_camera(),
+        )
+        .err()
+        .unwrap();
+    assert!(
+        matches!(
+            error,
+            EffectRenderError::ResourceBudget(ResourceBudgetError::ConsumerBudgetExceeded)
+        ),
+        "{error}"
+    );
+    assert_eq!(
+        first.shared_auxiliary_stats(),
+        Some(first_stats),
+        "rejected batch must not compile Additive or create a replacement layout"
+    );
+    assert_eq!(first.shared_pool_stats(), before_pools);
+    assert_eq!(consumer.stats().resources, 6);
+    assert_eq!(previous, managed_pixels(&domain, &first, &old).await);
+
+    let reused = second
+        .prepare_managed(
+            &[EffectRenderInput {
+                instance_id: 2,
+                frame: &alpha,
+                resources: &white,
+            }],
+            managed_camera(),
+        )
+        .unwrap();
+    assert_eq!(
+        second.shared_auxiliary_stats(),
+        Some(first_stats),
+        "second view shares all support and Alpha pipeline objects"
+    );
+    assert_eq!(previous, managed_pixels(&domain, &second, &reused).await);
+    let mut pins = domain.new_frame().unwrap();
+    old.pin_frame(&mut pins).unwrap();
+    let receipt = pins.submit().unwrap(); // Explicit completion, independent of callback timing.
+    drop(old);
+    first.clear_unused();
+    assert_eq!(
+        consumer.stats().resources,
+        6,
+        "in-flight frame retains auxiliary consumer responsibilities too"
+    );
+    assert!(receipt.complete());
+    assert_eq!(consumer.stats().resources, 0);
+    drop(first);
+    assert_eq!(previous, managed_pixels(&domain, &second, &reused).await);
+
+    let changed = second
+        .prepare_managed(
+            &[EffectRenderInput {
+                instance_id: 2,
+                frame: &additive,
+                resources: &white,
+            }],
+            managed_camera(),
+        )
+        .unwrap();
+    assert_eq!(
+        second.shared_auxiliary_stats(),
+        Some(EffectAuxiliaryStats {
+            pipeline_creations: 2,
+            ..first_stats
+        })
+    );
+    near(
+        managed_pixels(&domain, &second, &changed).await[16 * WIDTH as usize + 16],
+        [1., 1., 1.25, 0.7],
+    );
+    assert_eq!(
+        previous,
+        managed_pixels(&domain, &second, &reused).await,
+        "new blend must not overwrite old prepared state"
+    );
+    assert!(scope.pop().await.is_none());
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn managed_fx_auxiliary_is_lazy_shared_and_admitted_with_the_complete_frame_native() {
+    pollster::block_on(managed_fx_auxiliary_is_lazy_shared_and_admitted_with_the_complete_frame());
+}
+
+fn stream_budget(domain: &Arc<DeviceResources>, cpu: u64, upload: u64) -> FrameResourceBudget {
+    let mut budget = FrameResourceBudget::new(FrameResourceLimits {
+        cpu_prepare_bytes: cpu,
+        upload_bytes: upload,
+    });
+    if UploadScheduler::shared(domain)
+        .unwrap()
+        .work_status()
+        .queued_jobs
+        > 0
+        && upload >= 4
+    {
+        budget
+            .protect_scheduler_upload((upload / 2).max(4))
+            .unwrap();
+    }
+    budget
+}
+async fn pump_fx_frame(
+    domain: &Arc<DeviceResources>,
+    budget: &mut FrameResourceBudget,
+) -> UploadPumpReport {
+    let scheduler = UploadScheduler::shared(domain).unwrap();
+    let cap = budget.begin_upload_pump().unwrap();
+    let report = scheduler.pump(cap).unwrap();
+    assert!(report.staging_bytes <= cap);
+    assert!(
+        report.blocked.is_none(),
+        "unexpected test admission failure: {:?}",
+        report.blocked
+    );
+    budget
+        .finish_upload_pump(
+            report.staging_bytes,
+            report.payload_bytes,
+            report.blocked.is_some(),
+        )
+        .unwrap();
+    assert_eq!(budget.stats().upload_pump_calls, 1);
+    let (tx, rx) = flume::bounded(1);
+    domain.queue().on_submitted_work_done(move || {
+        let _ = tx.send(());
+    });
+    #[cfg(not(target_arch = "wasm32"))]
+    domain
+        .device()
+        .poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(std::time::Duration::from_secs(10)),
+        })
+        .unwrap();
+    rx.recv_async().await.unwrap();
+    scheduler.collect_completed();
+    scheduler.collect_unused();
+    report
+}
+fn large_canonical_fx(size: u32) -> CanonicalFxFixture {
+    let mut fixture = CanonicalFxFixture::new();
+    let pixels = [255, 0, 0, 255].repeat((size * size) as usize);
+    fixture.texture.document = TextureAsset {
+        format: PixelFormat::Rgba8Unorm,
+        origin: PixelOrigin::TopLeft,
+        blocks: vec![DataBlock {
+            role: "pixels".into(),
+            blob: BlobId::for_bytes(&pixels),
+            len: pixels.len() as u64,
+        }],
+        mips: vec![TextureMip {
+            width: size,
+            height: size,
+            chunks: vec![BlobSpan {
+                role: "pixels".into(),
+                offset: 0,
+                len: pixels.len() as u64,
+            }],
+        }],
+    };
+    fixture.mips = Arc::new(
+        fixture
+            .texture
+            .document
+            .decode_verified_mips(pixels.len() as u64, |_| Some(pixels.as_slice()))
+            .unwrap(),
+    );
+    fixture
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn streamed_fx_large_atlas_respects_host_cap_shares_static_and_defers_warm_buffers() {
+    let domain = managed_context().await;
+    let scope = domain
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    let fixture = large_canonical_fx(64);
+    let data = fixture.fx_resources();
+    let frame = one_particle();
+    let mut first = managed_renderer(&domain, 1024 * 1024);
+    let mut second = managed_renderer(&domain, 1024 * 1024);
+    let mut accepted_a = None;
+    let mut accepted_b = None;
+    let mut packed = 0;
+    let mut payload = 0;
+    let mut frames = 0;
+    for _ in 0..128 {
+        frames += 1;
+        let mut budget = stream_budget(&domain, 64, 1024);
+        let a = first
+            .prepare_managed_with_budget(
+                &[EffectRenderInput {
+                    instance_id: 1,
+                    frame: &frame,
+                    resources: &data,
+                }],
+                managed_camera(),
+                &mut budget,
+            )
+            .unwrap();
+        let b = second
+            .prepare_managed_with_budget(
+                &[EffectRenderInput {
+                    instance_id: 2,
+                    frame: &frame,
+                    resources: &data,
+                }],
+                managed_camera(),
+                &mut budget,
+            )
+            .unwrap();
+        packed += budget.stats().cpu_prepared_bytes;
+        assert!(budget.stats().cpu_prepared_bytes <= 64);
+        let report = pump_fx_frame(&domain, &mut budget).await;
+        payload += report.payload_bytes;
+        if a.is_none() || b.is_none() {
+            assert_eq!(
+                budget.stats().dynamic_upload_reserved_bytes,
+                0,
+                "no frozen GPU buffers before the complete sample is ready"
+            );
+        }
+        if a.is_some() && b.is_some() {
+            accepted_a = a;
+            accepted_b = b;
+            break;
+        }
+    }
+    let old = accepted_a.expect("bounded atlas upload completes");
+    let other = accepted_b.unwrap();
+    assert_eq!(
+        UploadScheduler::shared(&domain).unwrap().cpu_source_bytes(),
+        0,
+        "accepted typed GPU resources no longer retain packed CPU upload buffers"
+    );
+    assert!(frames > 2, "atlas must span multiple host frames");
+    assert_eq!(
+        packed, 104,
+        "both views share the unit quad's incremental pack job"
+    );
+    assert_eq!(
+        payload,
+        64 * 64 * 4 + 104,
+        "one atlas and one packed geometry upload for both consumers"
+    );
+    assert_eq!(old.stats().texture_upload_bytes, 0);
+    assert_eq!(old.stats().geometry_upload_bytes, 0);
+    assert_eq!(
+        domain.budget().stats().by_class[&ResourceClass::Texture],
+        64 * 64 * 4
+    );
+    let pixels = managed_pixels(&domain, &first, &old).await;
+    near(pixels[16 * WIDTH as usize + 16], [1., 0., 0., 0.7]);
+    assert_eq!(pixels, managed_pixels(&domain, &second, &other).await);
+    assert_eq!(first.shared_pool_stats().unwrap().0.adoptions, 1);
+    assert_eq!(first.shared_pool_stats().unwrap().1.adoptions, 1);
+    // Canonical FX completion enters the same typed TexturePool consumed by Static.
+    let context = RenderContext::from_device_resources(domain.clone(), None, None);
+    let mut mesh = StaticSceneRenderer::new(&context, Default::default());
+    let mut projection =
+        project_static_model(&fixture.model, Default::default(), &|| false).unwrap();
+    for draw in &mut projection.draws {
+        draw.material = Some(AssetRef {
+            asset: fixture.material.version.asset,
+            revision: Some(fixture.material.version.revision),
+        });
+    }
+    mesh.update_model(&projection, &fixture).unwrap();
+    assert_eq!(mesh.stats().texture_upload_bytes, 0);
+    assert_eq!(
+        domain.budget().stats().by_class[&ResourceClass::Texture],
+        64 * 64 * 4
+    );
+
+    let before = domain.budget().stats().physical_bytes;
+    let pools = first.shared_pool_stats();
+    let aux = first.shared_auxiliary_stats();
+    let mut exhausted = stream_budget(&domain, 64, 1024);
+    exhausted.reserve_dynamic_upload(900).unwrap();
+    assert!(
+        first
+            .prepare_managed_with_budget(
+                &[EffectRenderInput {
+                    instance_id: 1,
+                    frame: &frame,
+                    resources: &data
+                }],
+                managed_camera(),
+                &mut exhausted
+            )
+            .unwrap()
+            .is_none()
+    );
+    assert!(first.budget_deferred());
+    assert!(!first.cpu_preparation_pending());
+    assert_eq!(exhausted.stats().dynamic_upload_reserved_bytes, 900);
+    assert_eq!(domain.budget().stats().physical_bytes, before);
+    assert_eq!(first.shared_pool_stats(), pools);
+    assert_eq!(first.shared_auxiliary_stats(), aux);
+    assert_eq!(pixels, managed_pixels(&domain, &first, &old).await);
+    let mut retry = stream_budget(&domain, 64, 1024);
+    let restored = first
+        .prepare_managed_with_budget(
+            &[EffectRenderInput {
+                instance_id: 1,
+                frame: &frame,
+                resources: &data,
+            }],
+            managed_camera(),
+            &mut retry,
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        retry.stats().dynamic_upload_reserved_bytes,
+        restored.stats().frame_upload_bytes
+    );
+    assert_eq!(retry.stats().cpu_prepared_bytes, 0);
+    assert_eq!(pump_fx_frame(&domain, &mut retry).await.staging_bytes, 0);
+    // Bad namespaces are isolated; one malformed atlas does not stop the valid input.
+    let invalid = resources(0, 0, vec![]);
+    let mut next = stream_budget(&domain, 64, 1024);
+    let valid = first
+        .prepare_managed_with_budget(
+            &[
+                EffectRenderInput {
+                    instance_id: 1,
+                    frame: &frame,
+                    resources: &data,
+                },
+                EffectRenderInput {
+                    instance_id: 99,
+                    frame: &frame,
+                    resources: &invalid,
+                },
+            ],
+            managed_camera(),
+            &mut next,
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(first.resource_warnings().len(), 1);
+    assert_eq!(first.resource_warnings()[0].instance_id, 99);
+    assert_eq!(valid.stats().particles, 1);
+    near(
+        managed_pixels(&domain, &first, &valid).await[16 * WIDTH as usize + 16],
+        [1., 0., 0., 0.7],
+    );
+    let mut impossible = FrameResourceBudget::new(FrameResourceLimits {
+        cpu_prepare_bytes: 64,
+        upload_bytes: 191,
+    });
+    assert!(
+        first
+            .prepare_managed_with_budget(
+                &[EffectRenderInput {
+                    instance_id: 1,
+                    frame: &frame,
+                    resources: &data
+                }],
+                managed_camera(),
+                &mut impossible
+            )
+            .is_err()
+    );
+    assert!(!first.budget_deferred());
+    assert_eq!(impossible.stats().dynamic_upload_reserved_bytes, 0);
+    assert!(scope.pop().await.is_none());
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn streamed_fx_large_atlas_respects_host_cap_shares_static_and_defers_warm_buffers_native() {
+    pollster::block_on(
+        streamed_fx_large_atlas_respects_host_cap_shares_static_and_defers_warm_buffers(),
+    );
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn streamed_fx_plain_sources_cancel_independently_and_pins_prevent_early_eviction() {
+    let domain = managed_context().await;
+    let scope = domain
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    let data = resources(32, 32, [0, 255, 0, 255].repeat(32 * 32));
+    let frame = one_particle();
+    let mut first = managed_renderer(&domain, 1024 * 1024);
+    let mut second = managed_renderer(&domain, 1024 * 1024);
+    let mut budget = stream_budget(&domain, 64, 1024);
+    assert!(
+        first
+            .prepare_managed_with_budget(
+                &[EffectRenderInput {
+                    instance_id: 1,
+                    frame: &frame,
+                    resources: &data
+                }],
+                managed_camera(),
+                &mut budget
+            )
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        second
+            .prepare_managed_with_budget(
+                &[EffectRenderInput {
+                    instance_id: 2,
+                    frame: &frame,
+                    resources: &data
+                }],
+                managed_camera(),
+                &mut budget
+            )
+            .unwrap()
+            .is_none()
+    );
+    pump_fx_frame(&domain, &mut budget).await;
+    first.cancel_pending_uploads();
+    drop(first);
+    let mut accepted = None;
+    for _ in 0..32 {
+        let mut budget = stream_budget(&domain, 64, 1024);
+        let ready = second
+            .prepare_managed_with_budget(
+                &[EffectRenderInput {
+                    instance_id: 2,
+                    frame: &frame,
+                    resources: &data,
+                }],
+                managed_camera(),
+                &mut budget,
+            )
+            .unwrap();
+        pump_fx_frame(&domain, &mut budget).await;
+        if ready.is_some() {
+            accepted = ready;
+            break;
+        }
+    }
+    let old = accepted.expect("the second consumer survives cancellation of the first");
+    near(
+        managed_pixels(&domain, &second, &old).await[16 * WIDTH as usize + 16],
+        [0., 1., 0., 0.7],
+    );
+    assert_eq!(
+        domain.budget().stats().by_class[&ResourceClass::Texture],
+        32 * 32 * 4
+    );
+    let mut cancelled = managed_renderer(&domain, 1024 * 1024);
+    let blue = resources(32, 32, [0, 0, 255, 255].repeat(32 * 32));
+    let mut budget = stream_budget(&domain, 64, 1024);
+    assert!(
+        cancelled
+            .prepare_managed_with_budget(
+                &[EffectRenderInput {
+                    instance_id: 3,
+                    frame: &frame,
+                    resources: &blue
+                }],
+                managed_camera(),
+                &mut budget
+            )
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        domain.budget().stats().by_class[&ResourceClass::Texture],
+        2 * 32 * 32 * 4
+    );
+    cancelled.cancel_pending_uploads();
+    assert_eq!(
+        domain.budget().stats().by_class[&ResourceClass::Texture],
+        32 * 32 * 4,
+        "unsubmitted blue destination retires without replacing green"
+    );
+    let mut pins = domain.new_frame().unwrap();
+    old.pin_frame(&mut pins).unwrap();
+    let receipt = pins.submit().unwrap(); // Deterministic pending submission, no callback timing assumption.
+    drop(old);
+    drop(second);
+    cancelled.clear_unused();
+    assert_eq!(
+        domain.budget().stats().by_class[&ResourceClass::Texture],
+        32 * 32 * 4
+    );
+    assert!(receipt.complete());
+    cancelled.clear_unused();
+    assert_eq!(
+        domain
+            .budget()
+            .stats()
+            .by_class
+            .get(&ResourceClass::Texture)
+            .copied()
+            .unwrap_or(0),
+        0
+    );
+    assert!(scope.pop().await.is_none());
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn streamed_fx_plain_sources_cancel_independently_and_pins_prevent_early_eviction_native() {
+    pollster::block_on(
+        streamed_fx_plain_sources_cancel_independently_and_pins_prevent_early_eviction(),
+    );
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn streamed_fx_proxy_buffers_match_legacy_quad_cylinder_and_model_pixels() {
+    let domain = managed_context().await;
+    let scope = domain
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    let fixture = CanonicalFxFixture::new();
+    let data = fixture.fx_resources();
+    let mut legacy = EffectRenderer::new(domain.shared_device(), Default::default());
+    let mut streamed = managed_renderer(&domain, 1024 * 1024);
+    for geometry in [
+        SurfaceGeometry::Quad { size: [1.5, 1.5] },
+        SurfaceGeometry::CylinderShell {
+            radius: 0.6,
+            height: 1.3,
+            segments: 12,
+            pivot: cell_3d::effects::CylinderPivot::Center,
+        },
+        SurfaceGeometry::ModelPrimitive {
+            model: id("proxy"),
+            node: id("node"),
+            primitive: id("primitive"),
+        },
+    ] {
+        let frame = EffectFrame {
+            particles: vec![],
+            surfaces: vec![SurfaceDraw {
+                id: id("surface"),
+                transform: [
+                    [1., 0., 0., 0.],
+                    [0., 1., 0., 0.],
+                    [0., 0., 1., 0.],
+                    [0., 0., 0.4, 1.],
+                ],
+                geometry,
+                color: [1.; 4],
+                output: output(BlendMode::Alpha),
+            }],
+        };
+        let original = legacy
+            .prepare(
+                domain.queue(),
+                &[EffectRenderInput {
+                    instance_id: 1,
+                    frame: &frame,
+                    resources: &data,
+                }],
+                managed_camera(),
+            )
+            .unwrap();
+        let expected = pixels(domain.device(), domain.queue(), &legacy, &original, 1.).await;
+        let mut accepted = None;
+        for _ in 0..96 {
+            let mut budget = stream_budget(&domain, 64, 512);
+            let result = streamed
+                .prepare_managed_with_budget(
+                    &[EffectRenderInput {
+                        instance_id: 1,
+                        frame: &frame,
+                        resources: &data,
+                    }],
+                    managed_camera(),
+                    &mut budget,
+                )
+                .unwrap();
+            assert!(budget.stats().cpu_prepared_bytes <= 64);
+            pump_fx_frame(&domain, &mut budget).await;
+            if result.is_some() {
+                accepted = result;
+                break;
+            }
+        }
+        let actual = managed_pixels(
+            &domain,
+            &streamed,
+            &accepted.expect("proxy upload completes"),
+        )
+        .await;
+        assert_eq!(
+            expected, actual,
+            "shared packed ranges preserve the original FX vertex/index ABI"
+        );
+    }
+    assert!(scope.pop().await.is_none());
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn streamed_fx_proxy_buffers_match_legacy_quad_cylinder_and_model_pixels_native() {
+    pollster::block_on(streamed_fx_proxy_buffers_match_legacy_quad_cylinder_and_model_pixels());
 }

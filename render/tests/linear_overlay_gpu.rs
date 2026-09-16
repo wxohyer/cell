@@ -37,7 +37,7 @@ async fn context() -> RenderContext<'static> {
         })
         .await
         .expect("linear-overlay acceptance requires a real GPU device");
-    RenderContext::new(instance, Arc::new(device), Arc::new(queue), None, None)
+    RenderContext::new(instance, device, queue, None, None)
 }
 
 fn local(name: &str) -> LocalId {

@@ -1,0 +1,85 @@
+{
+  "binary_sha256": "e9d86945b5ef6d0b1b9d3afd98ea87b2b5af67c65d349ca6925c59e8094e03ae",
+  "sample_counts_identical": true,
+  "note": "One full then one Fast read-only process; OS cache not purged. These are CPU snapshot loads, not first-visible GPU frame times.",
+  "runs": [
+    {
+      "visual_payload_demand": "legacy_full",
+      "project_path": "/Volumes/App/Cell Projects/Effects_Reference_Flow_Soft_2026-09-15/projects/Petrol_Engine_Effects.cell",
+      "project_revision": 93,
+      "scene_author_revision": 7,
+      "scene_author_dirty": true,
+      "snapshot_bytes": {
+        "descriptors": 668017,
+        "resources": 502837700,
+        "reused": 0,
+        "unique": 502837700
+      },
+      "first_use_ms": {
+        "isolated_effect_compile": 7.820875,
+        "open_read_only_project": 173.128875,
+        "register_query_adapters": 0.665,
+        "scene_first_sample_including_effect_compile_and_texture_decode": 79.59475,
+        "scene_snapshot_load": 3933.7982079999997
+      },
+      "environment": {
+        "arch": "aarch64",
+        "debug_assertions": true,
+        "gpu": "not initialized or measured",
+        "load_cache": "first load within this process; OS/filesystem cache was not purged",
+        "os": "macos",
+        "sample_count": 120,
+        "sampling": "120 uniform phases over the full Cycle_720, with a fractional tick offset; no real-time pacing",
+        "warmup_count": 8
+      },
+      "read_only_author_invariants": "catalog assets and project revision unchanged",
+      "compiled_source_blobs": {
+        "effect_evaluate": "blob:96c7c40dfafe219169e23c910c56ab290b6009ba66eec7f7fb4663fe580d8804",
+        "effect_schema": "blob:be83b09b56d77ac7d0b2b11c48bb7333f967b02ab0c391faa415db3054140bd4",
+        "effect_snapshot": "blob:99b7d7d7855b6042136959681d85be8996ceec546d89edf03389815cbc35e282",
+        "effect_validate": "blob:67c9a4c24acf071b14429c5377e6a804ae602baede05a6789e870c97d288a4fb",
+        "scene_effects": "blob:47f7b8deb8af715a667ea13dd321e9f600038fc1d396676c84eccb7d0cfedb27",
+        "scene_snapshot": "blob:3f284318bcbb3985382efb49037b0860bfb34ca0215ff1ec591ffe84cabf5d26"
+      }
+    },
+    {
+      "visual_payload_demand": "edit_fast",
+      "project_path": "/Volumes/App/Cell Projects/Effects_Reference_Flow_Soft_2026-09-15/projects/Petrol_Engine_Effects.cell",
+      "project_revision": 93,
+      "scene_author_revision": 7,
+      "scene_author_dirty": true,
+      "snapshot_bytes": {
+        "descriptors": 668017,
+        "resources": 28881348,
+        "reused": 0,
+        "unique": 28881348
+      },
+      "first_use_ms": {
+        "isolated_effect_compile": 6.286,
+        "open_read_only_project": 154.766833,
+        "register_query_adapters": 0.19279200000000002,
+        "scene_first_sample_including_effect_compile_and_texture_decode": 60.928958,
+        "scene_snapshot_load": 1409.888333
+      },
+      "environment": {
+        "arch": "aarch64",
+        "debug_assertions": true,
+        "gpu": "not initialized or measured",
+        "load_cache": "first load within this process; OS/filesystem cache was not purged",
+        "os": "macos",
+        "sample_count": 120,
+        "sampling": "120 uniform phases over the full Cycle_720, with a fractional tick offset; no real-time pacing",
+        "warmup_count": 8
+      },
+      "read_only_author_invariants": "catalog assets and project revision unchanged",
+      "compiled_source_blobs": {
+        "effect_evaluate": "blob:96c7c40dfafe219169e23c910c56ab290b6009ba66eec7f7fb4663fe580d8804",
+        "effect_schema": "blob:be83b09b56d77ac7d0b2b11c48bb7333f967b02ab0c391faa415db3054140bd4",
+        "effect_snapshot": "blob:99b7d7d7855b6042136959681d85be8996ceec546d89edf03389815cbc35e282",
+        "effect_validate": "blob:67c9a4c24acf071b14429c5377e6a804ae602baede05a6789e870c97d288a4fb",
+        "scene_effects": "blob:47f7b8deb8af715a667ea13dd321e9f600038fc1d396676c84eccb7d0cfedb27",
+        "scene_snapshot": "blob:3f284318bcbb3985382efb49037b0860bfb34ca0215ff1ec591ffe84cabf5d26"
+      }
+    }
+  ]
+}

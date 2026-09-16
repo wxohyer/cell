@@ -42,6 +42,11 @@ const LEVELS: u32 = 7;
 const DIFFUSE_EDGE: u32 = 16;
 const SAMPLES: u32 = 64;
 pub(super) const IMAGE_BYTES: u64 = 274_416;
+static IMAGES: OnceLock<StudioImages> = OnceLock::new();
+/// CPU convolution is deliberately outside the device allocation and shared-pool mutexes.
+pub(super) fn prepare_images() {
+    IMAGES.get_or_init(StudioImages::generate);
+}
 
 pub(super) struct StudioTextures {
     _radiance: wgpu::Texture,
@@ -53,8 +58,7 @@ pub(super) struct StudioTextures {
 impl StudioTextures {
     pub(super) fn new(device: &wgpu::Device, queue: &wgpu::Queue, enabled: bool) -> Self {
         // The CPU convolution is independent of the GPU, model, camera and project. Retain only
-        // packed half-float texels once per process; each renderer uploads at most one copy.
-        static IMAGES: OnceLock<StudioImages> = OnceLock::new();
+        // packed half-float texels once per process; each device uploads at most one copy through the shared auxiliary pool.
         let black = StudioImages {
             radiance: vec![vec![0; 6 * 4]],
             diffuse: vec![0; 6 * 4],

@@ -37,7 +37,7 @@ async fn capture() -> anyhow::Result<()> {
             ..Default::default()
         })
         .await?;
-    let ctx = RenderContext::new(instance, Arc::new(device), Arc::new(queue), None, None);
+    let ctx = RenderContext::new(instance, device, queue, None, None);
     let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
     let (cloud, label) = host::initial_cloud().map_err(anyhow::Error::msg)?;
     let mut scene = LabScene::new(cloud, label.clone()).map_err(anyhow::Error::msg)?;
@@ -56,11 +56,16 @@ async fn capture() -> anyhow::Result<()> {
         scene.settings.occluder = occluder;
         let start = std::time::Instant::now();
         let mut encoder = ctx.device().create_command_encoder(&Default::default());
+        let mut pins = ctx.device_resources().new_frame()?;
         scene
             .encode(
                 &mut eui_winit::UiGpuFrame {
+                    resources: &mut render::core::frame_resources::FrameResourceBudget::new(
+                        Default::default(),
+                    ),
                     context: &ctx,
                     encoder: &mut encoder,
+                    pins: &mut pins,
                     images: ui.external_images_mut(),
                     logical_size: size,
                     physical_size: (width, height),
@@ -99,7 +104,8 @@ async fn capture() -> anyhow::Result<()> {
                 depth_or_array_layers: 1,
             },
         );
-        ctx.queue().submit([encoder.finish()]);
+        ctx.device_resources()
+            .submit_tracked(encoder.finish(), pins)?;
         let (tx, rx) = std::sync::mpsc::channel();
         buffer.slice(..).map_async(wgpu::MapMode::Read, move |r| {
             let _ = tx.send(r);

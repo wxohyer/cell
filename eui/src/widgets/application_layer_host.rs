@@ -18,6 +18,7 @@ pub struct ApplicationLayerHost {
     id: WidgetId,
     content: WidgetRef,
     overlays: Vec<WidgetRef>,
+    overlays_suspended: bool,
     bounds: Rect,
     dirty: bool,
 }
@@ -28,6 +29,7 @@ impl ApplicationLayerHost {
             id: Uuid::new_v4(),
             content,
             overlays: Vec::new(),
+            overlays_suspended: false,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             dirty: true,
         }
@@ -50,6 +52,17 @@ impl ApplicationLayerHost {
         self.overlays.push(overlay);
         self.dirty = true;
         Ok(id)
+    }
+
+    /// Suspend covered global UI without discarding its state or authoritative update targets.
+    pub fn set_global_overlays_suspended(&mut self, suspended: bool) {
+        if self.overlays_suspended != suspended {
+            self.overlays_suspended = suspended;
+            self.dirty = true;
+        }
+    }
+    pub fn global_overlays_suspended(&self) -> bool {
+        self.overlays_suspended
     }
 
     pub fn global_overlays(&self) -> &[WidgetRef] {
@@ -81,7 +94,7 @@ impl Widget for ApplicationLayerHost {
     fn arrange_in_slot(&mut self, rect: Rect) {
         self.content.arrange_in_slot(rect);
         for overlay in &mut self.overlays {
-            if overlay.visibility().participates_in_layout() {
+            if !self.overlays_suspended && overlay.visibility().participates_in_layout() {
                 overlay.arrange_in_slot(rect);
             }
         }
@@ -95,7 +108,7 @@ impl Widget for ApplicationLayerHost {
         let bounds = Rect::from_min_max(origin, origin + max_size);
         self.content.arrange(bounds);
         for overlay in &mut self.overlays {
-            if overlay.visibility().participates_in_layout() {
+            if !self.overlays_suspended && overlay.visibility().participates_in_layout() {
                 overlay.arrange(bounds);
             }
         }
@@ -114,7 +127,7 @@ impl Widget for ApplicationLayerHost {
             renderer.render_widget(self.content.as_ref());
         }
         for overlay in &self.overlays {
-            if overlay.visibility().is_visible() {
+            if !self.overlays_suspended && overlay.visibility().is_visible() {
                 renderer.render_widget(overlay.as_ref());
             }
         }
@@ -123,7 +136,7 @@ impl Widget for ApplicationLayerHost {
     fn is_dirty(&self) -> bool {
         self.dirty
             || self.content.is_dirty()
-            || self.overlays.iter().any(|overlay| overlay.is_dirty())
+            || (!self.overlays_suspended && self.overlays.iter().any(|overlay| overlay.is_dirty()))
     }
 
     fn invalidation(&self) -> WidgetInvalidation {
@@ -132,8 +145,10 @@ impl Widget for ApplicationLayerHost {
         } else {
             self.content.invalidation()
         };
-        for overlay in &self.overlays {
-            invalidation = invalidation.max(overlay.invalidation());
+        if !self.overlays_suspended {
+            for overlay in &self.overlays {
+                invalidation = invalidation.max(overlay.invalidation());
+            }
         }
         invalidation
     }
@@ -141,15 +156,17 @@ impl Widget for ApplicationLayerHost {
     fn mark_clean(&mut self) {
         self.dirty = false;
         self.content.mark_clean();
-        for overlay in &mut self.overlays {
-            overlay.mark_clean();
+        if !self.overlays_suspended {
+            for overlay in &mut self.overlays {
+                overlay.mark_clean();
+            }
         }
     }
 
     fn visit_children(&self, visitor: &mut dyn FnMut(&dyn Widget)) {
         visitor(self.content.as_ref());
         for overlay in &self.overlays {
-            if overlay.visibility().is_visible() {
+            if !self.overlays_suspended && overlay.visibility().is_visible() {
                 visitor(overlay.as_ref());
             }
         }
@@ -158,7 +175,7 @@ impl Widget for ApplicationLayerHost {
     fn visit_children_mut(&mut self, visitor: &mut dyn FnMut(&mut dyn Widget)) {
         visitor(self.content.as_mut());
         for overlay in &mut self.overlays {
-            if overlay.visibility().is_visible() {
+            if !self.overlays_suspended && overlay.visibility().is_visible() {
                 visitor(overlay.as_mut());
             }
         }
@@ -270,5 +287,29 @@ mod tests {
             host.add_global_overlay(Box::new(Button::new("Wrong")))
                 .is_err()
         );
+    }
+    #[test]
+    fn suspended_global_overlays_keep_identity_and_geometry_but_leave_active_tree() {
+        let mut host = ApplicationLayerHost::new(Box::new(Panel::new()));
+        let mut modal = Modal::new(Box::new(Button::new("inside")));
+        modal.set_visible(true);
+        let id = host.add_global_overlay(Box::new(modal)).unwrap();
+        host.layout(Vec2::ZERO, Vec2::new(1000., 800.));
+        let old = host.global_overlays()[0].bounds();
+        host.set_global_overlays_suspended(true);
+        host.layout(Vec2::ZERO, Vec2::new(1200., 900.));
+        assert_eq!(host.global_overlays()[0].bounds(), old);
+        let mut active = Vec::new();
+        host.visit_children(&mut |w| active.push(w.id()));
+        assert!(!active.contains(&id));
+        let mut all = Vec::new();
+        host.visit_all_children(&mut |w| all.push(w.id()));
+        assert!(all.contains(&id));
+        host.set_global_overlays_suspended(false);
+        host.layout(Vec2::ZERO, Vec2::new(1200., 900.));
+        active.clear();
+        host.visit_children(&mut |w| active.push(w.id()));
+        assert!(active.contains(&id));
+        assert_eq!(host.global_overlays()[0].id(), id);
     }
 }

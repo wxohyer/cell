@@ -1,3 +1,6 @@
+mod read_tasks;
+mod scene_loading;
+use read_tasks::ReadTaskControl;
 mod blueprint_author;
 use blueprint_author::{BlueprintControllerState, BlueprintTaskEvent};
 mod ui_author;
@@ -52,13 +55,15 @@ mod effects;
 mod images;
 mod material_previews;
 mod model_previews;
+mod scene_execution_read;
 pub use crate::image_decode::{ImagePreview, ImageRaster};
 use asset_thumbnails::AssetThumbnailState;
 use images::ImageControllerState;
 pub use material_previews::MaterialPreviewData;
 use material_previews::MaterialPreviewState;
-pub use model_previews::ModelPreviewData;
 use model_previews::ModelPreviewState;
+pub use model_previews::{GaussianPreviewResource, ModelPreviewData};
+pub(crate) use scene_execution_read::{SceneExecutionRead, SceneExecutionReadStep};
 
 #[derive(Clone, Default, Eq, PartialEq)]
 enum BrowserProjection {
@@ -68,6 +73,7 @@ enum BrowserProjection {
 }
 
 pub struct ProjectController {
+    resource_cache: Arc<scene_editor::resource_cache::ResourceCache>,
     model: ProjectExplorerModel,
     session: Option<ProjectSessionHandle>,
     provider: Option<ProjectStoreProviderHandle>,
@@ -100,6 +106,7 @@ pub struct ProjectController {
 /// Transient editor selection and immutable display input. The project port owns all author data.
 #[derive(Default)]
 struct SceneControllerState {
+    display_demand: Option<cell_3d::display::ResourceDemand>,
     asset: Option<AssetId>,
     browser_selection: Option<AssetId>,
     selected_entity: Option<SceneEntityId>,
@@ -112,6 +119,13 @@ struct SceneControllerState {
     refresh_retry_at: Option<Instant>,
     refresh_retries: u8,
     pending: Option<SceneRequestKey>,
+    pending_read: Option<(SceneRequestKey, ReadTaskControl)>,
+    load_plan: Option<scene_editor::SceneLoadPlan>,
+    load_context: Option<OperationContext>,
+    load_batch_bytes: u64,
+    loading_notice: Option<String>,
+    payload_loading_suspended: bool,
+    pending_payload: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -218,6 +232,13 @@ enum ProjectTaskEvent {
     ExternalReloaded {
         changed_paths: usize,
     },
+    SceneLoadAdvanced {
+        key: SceneRequestKey,
+        result: Result<
+            (scene_editor::SceneLoadPlan, scene_editor::SceneLoadProgress),
+            ProjectSessionPortError,
+        >,
+    },
     SceneSnapshotLoaded {
         key: SceneRequestKey,
         result: Result<Arc<SceneResourceSnapshot>, ProjectSessionPortError>,
@@ -247,6 +268,12 @@ impl ProjectController {
         {
             let provider: ProjectStoreProviderHandle = Arc::new(DesktopProjectStoreProvider::new());
             let mut controller = Self {
+                resource_cache: Arc::new(scene_editor::resource_cache::ResourceCache::new(
+                    scene_editor::resource_cache::ResourceCacheLimits {
+                        max_total_bytes: 1536 * 1024 * 1024,
+                        ..Default::default()
+                    },
+                )),
                 model: ProjectExplorerModel::default(),
                 session: None,
                 provider: Some(provider),
@@ -279,6 +306,12 @@ impl ProjectController {
         #[cfg(target_arch = "wasm32")]
         {
             let mut controller = Self {
+                resource_cache: Arc::new(scene_editor::resource_cache::ResourceCache::new(
+                    scene_editor::resource_cache::ResourceCacheLimits {
+                        max_total_bytes: 1536 * 1024 * 1024,
+                        ..Default::default()
+                    },
+                )),
                 model: ProjectExplorerModel::default(),
                 session: None,
                 provider: None,
@@ -394,17 +427,39 @@ impl ProjectController {
     }
 
     pub fn has_pending_operation(&self) -> bool {
-        self.tasks.is_pending() || self.scene.refresh_requested || self.ui_author.refresh_requested
+        self.tasks.is_pending() || self.author_read_requested()
+    }
+
+    /// Only the explicitly tagged Scene residency read is disposable here. Every other root
+    /// task (including unknown command results) still blocks a new execution baseline.
+    pub fn has_pending_author_operation(&self) -> bool {
+        self.author_read_requested() || (self.tasks.is_pending() && !self.scene.pending_payload)
+    }
+
+    /// Runtime has its own task host, but shares the Session's exclusive resource-read gate.
+    /// Let cancelled/previous editor readers drain before starting the next runtime batch.
+    pub(crate) fn scene_execution_read_gate_busy(&self) -> bool {
+        self.has_pending_operation()
+            || self.images.is_pending()
+            || self.asset_thumbnails.read_in_flight()
+            || self.material_previews.is_pending()
+            || self.model_previews.is_pending()
+    }
+
+    pub fn set_scene_payload_loading_suspended(&mut self, suspended: bool) {
+        self.scene.payload_loading_suspended = suspended;
     }
 
     pub fn needs_background_poll(&self) -> bool {
         self.tasks.is_pending()
             || self.images.is_pending()
-            || self.asset_thumbnails.is_pending()
+            || self.asset_thumbnails.needs_background_poll()
             || self.material_previews.is_pending()
             || self.model_previews.is_pending()
             || self.scene.refresh_requested
+            || (self.scene.load_plan.is_some() && !self.scene.payload_loading_suspended)
             || self.ui_author.refresh_requested
+            || self.blueprint_refresh_needed()
             || !self.browser_state_writer.is_idle()
             || !self.browser_state_warnings.is_empty()
             || self.browser_state_poll_pending
@@ -555,6 +610,20 @@ impl ProjectController {
 
     /// Last successful immutable input. If `scene_error` is set this may represent an older
     /// revision or previously opened Scene: retain its picture, but do not edit its properties.
+    pub fn set_scene_resource_demand(&mut self, demand: cell_3d::display::ResourceDemand) -> bool {
+        if self
+            .scene
+            .display_demand
+            .unwrap_or(cell_3d::display::ResourceDemand::UNLIT)
+            == demand
+        {
+            return false;
+        }
+        self.scene.display_demand = Some(demand);
+        self.invalidate_scene_snapshot();
+        true
+    }
+
     pub fn scene_snapshot(&self) -> Option<&SceneResourceSnapshot> {
         self.scene.snapshot.as_deref()
     }
@@ -706,13 +775,17 @@ impl ProjectController {
             .find(|item| item.key == asset.to_string())
             .map_or_else(|| "场景".into(), |item| item.label.clone());
         format!(
-            "{name} · {} 实体 · {}",
+            "{name} · {} 实体 · {}{}",
             snapshot.scene.entities.len(),
             if snapshot.author_dirty {
                 "未保存"
             } else {
                 "已保存"
-            }
+            },
+            self.scene
+                .loading_notice
+                .as_ref()
+                .map_or(String::new(), |notice| format!(" · {notice}"))
         )
     }
 
@@ -1309,6 +1382,7 @@ impl ProjectController {
         self.model_previews.reset();
         self.blueprint_author = BlueprintControllerState::default();
         self.reset_ui_state();
+        self.cancel_scene_load();
         // Keep the old token alive and invalidated for any completion still held by a caller.
         self.scene.generation.fetch_add(1, Ordering::AcqRel);
         self.scene = SceneControllerState {
@@ -1318,6 +1392,10 @@ impl ProjectController {
     }
 
     fn invalidate_scene_snapshot(&mut self) {
+        self.cancel_scene_load();
+        if let Some((_, read)) = &self.scene.pending_read {
+            read.cancel();
+        }
         self.invalidate_ui_snapshot();
         self.scene.generation.fetch_add(1, Ordering::AcqRel);
         self.scene.refresh_retry_at = None;
@@ -1447,13 +1525,19 @@ impl ProjectController {
 
     /// At most one coalesced snapshot request waits behind the shared project task host.
     fn start_scene_refresh(&mut self) -> Option<ProjectControllerOutcome> {
+        if self.background_read_in_flight() {
+            return None;
+        }
         if let Some(result) = self.start_blueprint_refresh() {
             return Some(result);
         }
         if let Some(result) = self.start_ui_refresh() {
             return Some(result);
         }
-        if !self.scene.refresh_requested || self.tasks.is_pending() {
+        if (!self.scene.refresh_requested
+            && (self.scene.load_plan.is_none() || self.scene.payload_loading_suspended))
+            || self.tasks.is_pending()
+        {
             return None;
         }
         if self
@@ -1465,6 +1549,7 @@ impl ProjectController {
         }
         self.scene.refresh_retry_at = None;
         let Some(key) = self.scene_request_key() else {
+            self.cancel_scene_load();
             self.scene.refresh_requested = false;
             return None;
         };
@@ -1514,38 +1599,11 @@ impl ProjectController {
             ));
         }
         let revision = cell_project::ProjectRevision::new(current.generation);
-        let previous = self.scene.snapshot.clone();
-        self.scene.refresh_requested = false;
-        self.scene.pending = Some(key);
-        let result = self.dispatch_task(
-            move || async move {
-                let result = SceneResourceSnapshot::load(
-                    session.as_ref(),
-                    key.project,
-                    key.scene,
-                    revision,
-                    SceneSnapshotLimits {
-                        max_resource_bytes: if cfg!(target_arch = "wasm32") {
-                            512 * 1024 * 1024
-                        } else {
-                            768 * 1024 * 1024
-                        },
-                        ..SceneSnapshotLimits::default()
-                    },
-                    OperationContext::default(),
-                    previous.as_deref(),
-                )
-                .await
-                .map(Arc::new);
-                ProjectTaskEvent::SceneSnapshotLoaded { key, result }
-            },
-            "正在读取场景快照…".into(),
-        );
-        if result.error_code.is_some() {
-            self.scene.pending = None;
-            self.scene.error = Some(result.status.clone());
-        }
-        Some(result)
+        let demand = self
+            .scene
+            .display_demand
+            .unwrap_or(cell_3d::display::ResourceDemand::UNLIT);
+        Some(self.dispatch_scene_load(key, session, revision, demand))
     }
 
     pub fn create_project(&mut self, selection: ProjectSelection) -> ProjectControllerOutcome {
@@ -2519,6 +2577,7 @@ impl ProjectController {
         Factory: FnOnce() -> F + Send + 'static,
         F: std::future::Future<Output = ProjectTaskEvent> + 'static,
     {
+        self.cancel_background_reads();
         match self.tasks.dispatch(factory) {
             Ok(ProjectTaskDispatch::Pending) => outcome(pending_status),
             Ok(ProjectTaskDispatch::Busy) => outcome("项目操作正在进行，请稍候"),
@@ -2536,6 +2595,7 @@ impl ProjectController {
         Factory: FnOnce() -> F + 'static,
         F: std::future::Future<Output = ProjectTaskEvent> + 'static,
     {
+        self.cancel_background_reads();
         match self.tasks.dispatch(factory) {
             Ok(ProjectTaskDispatch::Pending) => outcome(pending_status),
             Ok(ProjectTaskDispatch::Busy) => outcome("项目操作正在进行，请稍候"),
@@ -2736,12 +2796,35 @@ impl ProjectController {
                     }
                 })
             }
+            ProjectTaskEvent::SceneLoadAdvanced { key, result } => {
+                self.apply_scene_load_batch(key, result)
+            }
             ProjectTaskEvent::SceneSnapshotLoaded { key, result } => {
+                let cancelled = if self
+                    .scene
+                    .pending_read
+                    .as_ref()
+                    .is_some_and(|(pending, _)| *pending == key)
+                {
+                    self.scene.pending_read.take().unwrap().1.finish()
+                } else {
+                    false
+                };
                 if self.scene.pending == Some(key) {
                     self.scene.pending = None;
+                    self.scene.pending_payload = false;
                 }
                 if !self.scene_request_is_current(key) {
                     return outcome(self.scene_status());
+                }
+                if cancelled
+                    || result
+                        .as_ref()
+                        .err()
+                        .is_some_and(|e| e.code() == ProjectSessionErrorCode::Cancelled)
+                {
+                    self.scene.refresh_requested = true;
+                    return outcome("场景只读任务已取消，等待重新调度");
                 }
                 match result {
                     Ok(snapshot) => {
@@ -2913,6 +2996,8 @@ impl ProjectController {
     }
 
     pub fn poll_async(&mut self) -> Option<ProjectControllerOutcome> {
+        self.resource_cache.wake_cancelled_waiters();
+        let cancelled_reads_drained = self.schedule_read_priority();
         self.collect_browser_state_completions();
         if let Some(event) = self.tasks.poll() {
             let mut result = match event {
@@ -2920,6 +3005,8 @@ impl ProjectController {
                 Err(error) => {
                     self.ui_task_failed();
                     self.blueprint_task_failed();
+                    self.scene.pending_read = None;
+                    self.scene.pending_payload = false;
                     if self.scene.pending.take().is_some() {
                         self.refresh();
                         self.invalidate_scene_snapshot();
@@ -2927,7 +3014,8 @@ impl ProjectController {
                     self.apply_task_failure(ProjectTaskFailure::Internal(error.to_string()))
                 }
             };
-            if let Some(refresh) = self.start_scene_refresh()
+            if self.author_read_requested()
+                && let Some(refresh) = self.start_scene_refresh()
                 && refresh.error_code.is_some()
             {
                 result.status = format!("{} · {}", result.status, refresh.status);
@@ -2953,7 +3041,9 @@ impl ProjectController {
                 return Some(outcome);
             }
         }
-        self.browser_state_warnings.pop_front()
+        self.browser_state_warnings
+            .pop_front()
+            .or_else(|| cancelled_reads_drained.then(|| outcome("取消的后台读取已退出")))
     }
 
     fn collect_browser_state_completions(&mut self) {
@@ -3718,6 +3808,9 @@ mod tests {
         register_session_adapters(session.as_ref()).unwrap();
         let project = session.manifest().project_id;
         let controller = ProjectController {
+            resource_cache: Arc::new(scene_editor::resource_cache::ResourceCache::new(
+                Default::default(),
+            )),
             model: model_from_session(session.as_ref()).unwrap(),
             session: Some(session),
             provider: Some(provider.clone()),
@@ -4096,7 +4189,7 @@ mod tests {
             .clone()
     }
 
-    fn create_asset_for_test(
+    pub(super) fn create_asset_for_test(
         controller: &mut ProjectController,
         parent: Option<&ProjectBrowserEntryRef>,
         template: ProjectAssetTemplate,
@@ -4120,6 +4213,28 @@ mod tests {
             .clone()
     }
 
+    fn assert_editor_domains(session: &dyn ProjectSessionPort) {
+        let names = session.registered_domain_names().unwrap();
+        let actual: std::collections::BTreeSet<_> = names.iter().map(String::as_str).collect();
+        let expected: std::collections::BTreeSet<_> = [
+            "cell.blueprint",
+            "cell.ui",
+            "cell.scene",
+            "cell.prefab",
+            "cell.resource3d",
+            "cell.import_record",
+            "cell.effect",
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(actual, expected);
+        assert_eq!(
+            names.len(),
+            expected.len(),
+            "registration must stay idempotent"
+        );
+    }
+
     #[test]
     fn managed_readonly_session_registers_query_adapters() {
         let temp = tempfile::tempdir().unwrap();
@@ -4139,12 +4254,7 @@ mod tests {
         .unwrap();
         register_session_adapters(&session).unwrap();
         register_session_adapters(&session).unwrap();
-        assert_eq!(
-            cell_project::ProjectSessionAdapterPort::registered_domain_names(&session)
-                .unwrap()
-                .len(),
-            6
-        );
+        assert_editor_domains(&session);
     }
 
     #[test]
@@ -4162,9 +4272,12 @@ mod tests {
             .unwrap();
         register_session_adapters(session.as_ref()).unwrap();
         register_session_adapters(session.as_ref()).unwrap();
-        assert_eq!(session.registered_domain_adapter_count().unwrap(), 6);
+        assert_editor_domains(session.as_ref());
 
         let mut controller = ProjectController {
+            resource_cache: Arc::new(scene_editor::resource_cache::ResourceCache::new(
+                Default::default(),
+            )),
             model: model_from_session(session.as_ref()).unwrap(),
             session: Some(session),
             provider: Some(provider),
@@ -4597,7 +4710,7 @@ mod tests {
     ) -> Vec<ProjectControllerOutcome> {
         let mut outcomes = vec![initial];
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while controller.has_pending_operation() {
+        while controller.has_pending_operation() || controller.scene.load_plan.is_some() {
             if let Some(outcome) = controller.poll_async() {
                 outcomes.push(outcome);
             }
@@ -4961,6 +5074,72 @@ mod tests {
     }
 
     #[test]
+    fn scene_visual_demand_change_cancels_old_generation_without_author_edit() {
+        use cell_3d::display::ResourceDemand;
+        let (_dir, mut controller, first, _) = scene_fixture("SceneDemandGeneration");
+        open_scene_for_test(&mut controller, first);
+        assert_eq!(
+            controller.scene_snapshot().unwrap().demand,
+            ResourceDemand::UNLIT
+        );
+        let before = controller.image_authority_for_test();
+        let started = controller.scene_refresh();
+        let old_key = controller.scene_request_key().unwrap();
+        let token = controller
+            .scene
+            .pending_read
+            .as_ref()
+            .unwrap()
+            .1
+            .token()
+            .unwrap();
+        assert!(controller.set_scene_resource_demand(ResourceDemand::FULL));
+        assert!(token.is_cancelled());
+        assert!(!controller.scene_request_is_current(old_key));
+        assert!(!controller.set_scene_resource_demand(ResourceDemand::FULL));
+        let results = drain_scene_tasks(&mut controller, started);
+        assert!(
+            results.iter().all(|o| o.error_code.is_none()),
+            "{results:?}"
+        );
+        assert_eq!(
+            controller.scene_snapshot().unwrap().demand,
+            ResourceDemand::FULL
+        );
+        assert_eq!(controller.image_authority_for_test(), before);
+    }
+
+    #[test]
+    fn scene_read_cancellation_keeps_receipt_and_authority() {
+        let (_dir, mut controller, first, _) = scene_fixture("SceneReadCancellation");
+        open_scene_for_test(&mut controller, first);
+        let before = controller.image_authority_for_test();
+        let started = controller.scene_refresh();
+        let token = controller
+            .scene
+            .pending_read
+            .as_ref()
+            .unwrap()
+            .1
+            .token()
+            .unwrap();
+        controller.invalidate_scene_snapshot();
+        assert!(token.is_cancelled());
+        assert!(
+            controller.tasks.is_pending(),
+            "cancel must not release an unconsumed root receipt"
+        );
+        let outcomes = drain_scene_tasks(&mut controller, started);
+        assert!(
+            outcomes.iter().all(|o| o.error_code.is_none()),
+            "{outcomes:?}"
+        );
+        assert_eq!(controller.scene_snapshot().unwrap().scene_asset, first);
+        assert!(controller.scene.pending_read.is_none());
+        assert_eq!(controller.image_authority_for_test(), before);
+    }
+
+    #[test]
     fn stale_snapshot_and_failed_snapshot_cannot_replace_the_last_successful_picture() {
         let (_temporary, mut controller, first, second) = scene_fixture("SceneSnapshotGeneration");
         open_scene_for_test(&mut controller, first);
@@ -5157,6 +5336,121 @@ mod tests {
         assert!(controller.scene_snapshot().is_none());
         assert!(controller.scene_error().is_none());
     }
+    #[test]
+    fn scene_progressive_batches_publish_descriptors_then_residency_without_author_edits() {
+        let (_temporary, mut controller, scene, _) = scene_fixture("ProgressiveSceneController");
+        open_scene_for_test(&mut controller, scene);
+        let import = controller.scene_import_glb(scene_test_glb(), "triangle.glb".into());
+        drain_scene_tasks(&mut controller, import);
+        let place = controller.scene_instantiate_selected_prefab();
+        drain_scene_tasks(&mut controller, place);
+        assert!(!controller.scene_snapshot().unwrap().blocks.is_empty());
+        let authority = controller.image_authority_for_test();
+        controller.invalidate_scene_snapshot();
+        controller.start_scene_refresh().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut saw_descriptors = false;
+        let mut generations = Vec::new();
+        loop {
+            if let Some(result) = controller.poll_async() {
+                assert!(result.error_code.is_none(), "{result:?}");
+                if let Some(snapshot) = controller.scene_snapshot() {
+                    generations.push(snapshot.residency_generation);
+                    if snapshot.residency_generation == 0 && controller.scene.load_plan.is_some() {
+                        saw_descriptors = true;
+                        assert!(!snapshot.projection.draws.is_empty());
+                        assert!(snapshot.ready_projection().draws.is_empty());
+                        assert!(snapshot.blocks.is_empty());
+                        assert!(
+                            !controller.has_pending_operation(),
+                            "payload queue must not own root author admission between batches"
+                        );
+                    }
+                }
+            }
+            if !controller.has_pending_operation() && controller.scene.load_plan.is_none() {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert!(saw_descriptors);
+        assert!(generations.iter().any(|generation| *generation > 0));
+        assert_eq!(
+            controller
+                .scene_snapshot()
+                .unwrap()
+                .ready_projection()
+                .draws
+                .len(),
+            1
+        );
+        assert_eq!(controller.image_authority_for_test(), authority);
+        assert!(controller.scene.pending_read.is_none());
+        assert!(controller.scene.load_context.is_none());
+    }
+
+    #[test]
+    fn progressive_scene_generation_cancels_between_batches_and_author_command_keeps_priority() {
+        let (_temporary, mut controller, scene, _) =
+            scene_fixture("ProgressiveSceneAuthorPriority");
+        open_scene_for_test(&mut controller, scene);
+        let import = controller.scene_import_glb(scene_test_glb(), "triangle.glb".into());
+        drain_scene_tasks(&mut controller, import);
+        let place = controller.scene_instantiate_selected_prefab();
+        drain_scene_tasks(&mut controller, place);
+        controller.invalidate_scene_snapshot();
+        controller.start_scene_refresh().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while controller.scene.load_plan.is_none() {
+            controller.poll_async();
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        let token = controller
+            .scene
+            .load_context
+            .as_ref()
+            .unwrap()
+            .cancellation
+            .clone();
+        let before = controller.scene_snapshot().unwrap().scene.entities.len();
+        controller.set_scene_payload_loading_suspended(true);
+        assert!(controller.poll_async().is_none());
+        assert!(!controller.tasks.is_pending());
+        assert!(controller.scene.load_plan.is_some());
+        assert!(!controller.has_pending_author_operation());
+        controller.set_scene_payload_loading_suspended(false);
+        let command = controller.scene_create_entity();
+        assert!(command.error_code.is_none());
+        assert!(
+            controller.has_pending_author_operation(),
+            "submitted author command must never be classified as disposable payload IO"
+        );
+        let outcomes = drain_scene_tasks(&mut controller, command);
+        assert!(
+            outcomes.iter().all(|outcome| outcome.error_code.is_none()),
+            "{outcomes:?}"
+        );
+        assert!(
+            token.is_cancelled(),
+            "author change must cancel the old residency generation"
+        );
+        assert_eq!(
+            controller.scene_snapshot().unwrap().scene.entities.len(),
+            before + 1
+        );
+        assert_eq!(
+            controller
+                .scene_snapshot()
+                .unwrap()
+                .ready_projection()
+                .draws
+                .len(),
+            1
+        );
+    }
+
     fn scene_test_glb() -> Vec<u8> {
         let mut json = serde_json::to_vec(&serde_json::json!({
             "asset":{"version":"2.0"}, "scene":0, "scenes":[{"nodes":[0]}],

@@ -985,3 +985,477 @@ fn floating_material_and_texture_resolve_current_when_older_pins_coexist() {
         assert_eq!(snapshot.projection.draws.len(), 4);
     });
 }
+
+async fn add_independent_model(f: &mut Fixture) -> AssetId {
+    let mut bytes = Vec::new();
+    for value in [0_f32, 0., 0., 2., 0., 0., 0., 2., 0.] {
+        bytes.extend(value.to_le_bytes());
+    }
+    let source=serde_json::to_vec(&serde_json::json!({
+        "asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],
+        "buffers":[{"byteLength":36,"uri":"triangle.bin"}],"bufferViews":[{"buffer":0,"byteLength":36}],
+        "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[2,2,0]}]
+    })).unwrap();
+    execute(
+        &f.session,
+        ProjectCommand::CreateFolder {
+            parent: ProjectEntryRef::Project {
+                id: f.session.manifest().project_id,
+            },
+            name: "Independent".into(),
+        },
+    );
+    let existing: std::collections::BTreeSet<_> =
+        f.session.current_catalog().assets.keys().copied().collect();
+    let job = StaticGltfImport::begin(
+        &f.session,
+        ImportOptions::new("independent", "second.gltf"),
+        f.session.revision(),
+        OperationContext::default(),
+    )
+    .await
+    .unwrap();
+    let prepared = job
+        .prepare(
+            &f.session,
+            &source,
+            &mut Resolver(bytes.into()),
+            &mut f.ids,
+            ProjectEntryRef::Folder {
+                path: AssetPath::new("Independent").unwrap(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        f.session.apply_prepared(prepared).await.unwrap().status,
+        ProjectCommandStatus::Applied
+    );
+    let model = f
+        .session
+        .current_catalog()
+        .assets
+        .values()
+        .find(|a| a.kind == AssetKind::Model && !existing.contains(&a.id))
+        .unwrap()
+        .id;
+    f.action(
+        scene_root_ref(f.scene),
+        "scene.entity_create",
+        [("scene.name", SemanticValue::Text("Independent".into()))],
+    );
+    let entity = *f.document().roots.last().unwrap();
+    f.action(
+        entity_ref(f.scene, entity),
+        "scene.component_add",
+        [
+            (
+                "scene.component_kind",
+                SemanticValue::Text("mesh_renderer".into()),
+            ),
+            ("scene.model", SemanticValue::Text(model.to_string())),
+            ("scene.materials", SemanticValue::List(vec![])),
+        ],
+    );
+    model
+}
+#[derive(Clone, Copy)]
+enum PayloadFault {
+    None,
+    Corrupt,
+    Missing,
+    Denied,
+    WrongIdentity,
+    Slow,
+}
+struct BatchProbe<'a> {
+    session: &'a DesktopProjectSession,
+    target: AssetId,
+    fault: Cell<PayloadFault>,
+    payload_reads: Cell<usize>,
+    gate: Cell<bool>,
+    waiting: Cell<bool>,
+}
+impl ProjectSessionQueryPort for BatchProbe<'_> {
+    fn manifest(&self) -> &ProjectManifest {
+        self.session.manifest()
+    }
+    fn current_catalog(&self) -> Result<ResourceCatalog, Error> {
+        Ok(self.session.current_catalog())
+    }
+    fn history_state(&self) -> Result<ProjectHistoryState, Error> {
+        Ok(self.session.history_state())
+    }
+    fn current_explorer_snapshot(&self) -> Result<ProjectExplorerSnapshot, Error> {
+        ProjectSessionQueryPort::current_explorer_snapshot(self.session)
+    }
+    fn read_author_document(
+        &self,
+        r: ProjectAuthorDocumentRequest,
+        c: OperationContext,
+    ) -> ProjectSessionFuture<'_, ProjectAuthorDocument> {
+        self.session.read_author_document(r, c)
+    }
+    fn read_resource_blob(
+        &self,
+        r: ProjectResourceBlobRequest,
+        c: OperationContext,
+    ) -> ProjectSessionFuture<'_, ProjectResourceBlob> {
+        Box::pin(async move {
+            if r.role == "content" {
+                return self.session.read_resource_blob(r, c).await;
+            }
+            self.payload_reads.set(self.payload_reads.get() + 1);
+            let fault = if r.asset == self.target {
+                self.fault.get()
+            } else {
+                PayloadFault::None
+            };
+            match fault {
+                PayloadFault::Missing => {
+                    return Err(Error::new(Code::NotFound, "batch test", "payload missing"));
+                }
+                PayloadFault::Denied => {
+                    return Err(Error::new(
+                        Code::PermissionDenied,
+                        "batch test",
+                        "permission revoked",
+                    ));
+                }
+                PayloadFault::Slow => {
+                    std::future::poll_fn(|cx| {
+                        if self.gate.get() {
+                            std::task::Poll::Ready(())
+                        } else {
+                            self.waiting.set(true);
+                            cx.waker().wake_by_ref();
+                            std::task::Poll::Pending
+                        }
+                    })
+                    .await
+                }
+                _ => {}
+            }
+            let mut result = self.session.read_resource_blob(r, c).await?;
+            match fault {
+                PayloadFault::Corrupt => result.bytes[0] ^= 1,
+                PayloadFault::WrongIdentity => {
+                    result.asset = SequenceIdGenerator::new(90_000_000).generate()
+                }
+                _ => {}
+            }
+            Ok(result)
+        })
+    }
+}
+fn batch_probe(f: &Fixture, target: AssetId, fault: PayloadFault) -> BatchProbe<'_> {
+    BatchProbe {
+        session: &f.session,
+        target,
+        fault: Cell::new(fault),
+        payload_reads: Cell::new(0),
+        gate: Cell::new(false),
+        waiting: Cell::new(false),
+    }
+}
+async fn describe_plan(
+    f: &Fixture,
+    port: &dyn ProjectSessionQueryPort,
+    context: OperationContext,
+) -> scene_editor::SceneLoadPlan {
+    scene_editor::SceneLoadPlan::describe(
+        port,
+        f.session.manifest().project_id,
+        f.scene,
+        f.session.revision(),
+        SceneSnapshotLimits::default(),
+        context,
+        cell_3d::display::ResourceDemand::FULL,
+        Some(Arc::new(scene_editor::resource_cache::ResourceCache::new(
+            Default::default(),
+        ))),
+    )
+    .await
+    .unwrap()
+}
+fn one_job() -> scene_editor::SceneLoadStepBudget {
+    scene_editor::SceneLoadStepBudget {
+        max_payload_bytes: 1024 * 1024,
+        max_objects: 1,
+    }
+}
+
+#[test]
+fn progressive_complete_descriptors_then_bounded_jobs_match_full_snapshot_and_preserve_author() {
+    pollster::block_on(async {
+        let f = Fixture::new().await;
+        let probe = batch_probe(&f, f.model, PayloadFault::None);
+        let revision = f.session.revision();
+        let history = f.session.history_state();
+        let author = f.session.working_copy(f.scene).unwrap();
+        let mut plan = describe_plan(&f, &probe, OperationContext::default()).await;
+        assert_eq!(probe.payload_reads.get(), 0);
+        assert_eq!(plan.snapshot().projection.draws.len(), 2);
+        assert!(plan.snapshot().ready_projection().draws.is_empty());
+        assert!(plan.snapshot().blocks.is_empty());
+        let mut previous_generation = 0;
+        let yields = Cell::new(0);
+        for _ in 0..64 {
+            if plan.is_complete() {
+                break;
+            }
+            let result = plan
+                .step_with_yield(&probe, one_job(), None, || {
+                    yields.set(yields.get() + 1);
+                    std::future::ready(())
+                })
+                .await
+                .unwrap();
+            assert!(result.processed_objects <= 1);
+            assert!(result.admitted_payload_bytes <= one_job().max_payload_bytes);
+            assert!(result.payload_bytes_read <= result.admitted_payload_bytes);
+            assert!(result.residency_generation > previous_generation);
+            previous_generation = result.residency_generation;
+        }
+        assert!(plan.is_complete());
+        assert!(yields.get() > 0);
+        let snapshot = plan.into_complete_snapshot().unwrap();
+        let full = f.load(None).await;
+        assert_eq!(snapshot.projection, full.projection);
+        assert_eq!(snapshot.blocks, full.blocks);
+        assert_eq!(snapshot.ready_projection(), snapshot.projection);
+        let mut evaluated = snapshot.projection.clone();
+        evaluated.draws[0].world = snapshot.projection.draws[1].world;
+        let expected = evaluated.clone();
+        snapshot.retain_ready_draws(&mut evaluated);
+        assert_eq!(
+            evaluated, expected,
+            "readiness must preserve evaluated animation transforms"
+        );
+        assert!(snapshot.stats.authorization_bytes_read > 0);
+        assert_eq!(f.session.revision(), revision);
+        assert_eq!(f.session.history_state(), history);
+        assert_eq!(f.session.working_copy(f.scene).unwrap(), author);
+    });
+}
+#[test]
+fn progressive_oversized_blob_reports_backpressure_without_reading_or_advancing() {
+    pollster::block_on(async {
+        let f = Fixture::new().await;
+        let probe = batch_probe(&f, f.model, PayloadFault::None);
+        let mut plan = describe_plan(&f, &probe, OperationContext::default()).await;
+        let result = plan
+            .step(
+                &probe,
+                scene_editor::SceneLoadStepBudget {
+                    max_payload_bytes: 1,
+                    max_objects: 32,
+                },
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(result.processed_objects, 0);
+        assert_eq!(result.admitted_payload_bytes, 0);
+        assert_eq!(probe.payload_reads.get(), 0);
+        assert_eq!(result.residency_generation, 0);
+        assert!(result.minimum_required_payload_bytes.unwrap() > 1);
+        while !plan.is_complete() {
+            plan.step(&probe, one_job(), None).await.unwrap();
+        }
+        assert_eq!(plan.snapshot().ready_projection().draws.len(), 2);
+    });
+}
+#[test]
+fn progressive_corrupt_or_missing_payload_isolated_from_independent_model() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let independent = add_independent_model(&mut f).await;
+        for fault in [PayloadFault::Corrupt, PayloadFault::Missing] {
+            let probe = batch_probe(&f, independent, fault);
+            let mut plan = describe_plan(&f, &probe, OperationContext::default()).await;
+            while !plan.is_complete() {
+                plan.step(&probe, one_job(), None).await.unwrap();
+            }
+            assert_eq!(plan.snapshot().projection.draws.len(), 3);
+            assert_eq!(plan.snapshot().ready_projection().draws.len(), 2);
+            assert!(
+                plan.snapshot()
+                    .readiness
+                    .iter()
+                    .any(|(version, state)| version.asset == independent
+                        && matches!(state, scene_editor::SceneResourceReadiness::Failed(_)))
+            );
+            assert!(plan.into_complete_snapshot().is_err());
+        }
+    });
+}
+#[test]
+fn progressive_slow_later_resource_keeps_previously_published_draws_available() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let independent = add_independent_model(&mut f).await;
+        let probe = batch_probe(&f, independent, PayloadFault::Slow);
+        let mut plan = describe_plan(&f, &probe, OperationContext::default()).await;
+        let fast = plan.snapshot().current_versions[&f.model];
+        plan.prioritize_resources(&[fast]).unwrap();
+        while !plan.snapshot().resource_is_ready(fast) {
+            plan.prioritize_resources(&[fast]).unwrap();
+            plan.step(&probe, one_job(), None).await.unwrap();
+        }
+        let published = plan.snapshot().clone();
+        assert_eq!(published.ready_projection().draws.len(), 2);
+        let mut step = Box::pin(plan.step(&probe, one_job(), None));
+        let waker = std::task::Waker::noop();
+        let mut cx = std::task::Context::from_waker(waker);
+        assert!(std::future::Future::poll(step.as_mut(), &mut cx).is_pending());
+        assert!(probe.waiting.get());
+        assert_eq!(published.ready_projection().draws.len(), 2);
+        probe.gate.set(true);
+        step.await.unwrap();
+        while !plan.is_complete() {
+            plan.step(&probe, one_job(), None).await.unwrap();
+        }
+        assert_eq!(plan.snapshot().ready_projection().draws.len(), 3);
+    });
+}
+#[test]
+fn progressive_permission_identity_cancel_and_changed_author_poison_without_partial_publish() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        for fault in [PayloadFault::Denied, PayloadFault::WrongIdentity] {
+            let probe = batch_probe(&f, f.model, fault);
+            let mut plan = describe_plan(&f, &probe, OperationContext::default()).await;
+            let before = plan.snapshot().clone();
+            assert!(plan.step(&probe, one_job(), None).await.is_err());
+            assert!(plan.fatal_error().is_some());
+            assert_eq!(
+                plan.snapshot().residency_generation,
+                before.residency_generation
+            );
+            assert!(plan.snapshot().blocks.is_empty());
+            probe.fault.set(PayloadFault::None);
+            assert!(plan.step(&probe, one_job(), None).await.is_err());
+        }
+        let context = OperationContext::default();
+        let mut plan = describe_plan(&f, &f.session, context.clone()).await;
+        context.cancellation.cancel();
+        assert_eq!(
+            plan.step(&f.session, one_job(), None)
+                .await
+                .unwrap_err()
+                .code(),
+            Code::Cancelled
+        );
+        let mut plan = describe_plan(&f, &f.session, OperationContext::default()).await;
+        f.translate(2.);
+        assert_eq!(
+            plan.step(&f.session, one_job(), None)
+                .await
+                .unwrap_err()
+                .code(),
+            Code::RevisionConflict
+        );
+        assert_eq!(plan.snapshot().residency_generation, 0);
+    });
+}
+
+#[test]
+fn progressive_metadata_validation_is_lazy_and_once_per_resource_per_batch() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        add_independent_model(&mut f).await;
+        let original = f.load(None).await;
+        let mut model = original.resources.models[&f.model].document.clone();
+        let old_blocks = model.blocks.clone();
+        let mut blocks = Vec::new();
+        let mut payloads: Vec<(String, Vec<u8>)> = Vec::new();
+        for primitive in model.meshes.iter_mut().flat_map(|m| &mut m.primitives) {
+            let streams = std::iter::once(&mut primitive.positions)
+                .chain(std::iter::once(&mut primitive.indices))
+                .chain(primitive.normals.iter_mut())
+                .chain(primitive.tangents.iter_mut())
+                .chain(primitive.texcoords.iter_mut())
+                .chain(primitive.colors.iter_mut())
+                .chain(primitive.joints.iter_mut())
+                .chain(primitive.weights.iter_mut());
+            for stream in streams {
+                for span in &mut stream.chunks {
+                    let original_block = old_blocks.iter().find(|b| b.role == span.role).unwrap();
+                    let source = &original.blocks[&original_block.blob];
+                    let bytes =
+                        source[span.offset as usize..(span.offset + span.len) as usize].to_vec();
+                    let role = format!("split/{}", payloads.len());
+                    blocks.push(DataBlock {
+                        role: role.clone(),
+                        blob: BlobId::for_bytes(&bytes),
+                        len: bytes.len() as u64,
+                    });
+                    span.role = role.clone();
+                    span.offset = 0;
+                    payloads.push((role, bytes));
+                }
+            }
+        }
+        model.blocks = blocks;
+        assert!(
+            model.blocks.len() >= 2,
+            "exercise multiple blocks of one descriptor"
+        );
+        let mut port = VersionHistory {
+            session: &f.session,
+            catalog: f.session.current_catalog(),
+            bytes: Default::default(),
+        };
+        let revision = SequenceIdGenerator::new(910_000_000).generate();
+        port.catalog
+            .assets
+            .get_mut(&f.model)
+            .unwrap()
+            .current_revision = Some(revision);
+        port.insert(
+            f.model,
+            revision,
+            AssetDocument::new(AssetData::Model(model)),
+            payloads
+                .iter()
+                .map(|(role, bytes)| (role.as_str(), bytes.clone()))
+                .collect(),
+        );
+        let mut small = describe_plan(&f, &port, OperationContext::default()).await;
+        let step = small.step(&port, one_job(), None).await.unwrap();
+        assert_eq!(step.processed_objects, 1);
+        assert_eq!(
+            step.payload_metadata_validations, 1,
+            "do not eagerly validate both queued models"
+        );
+        assert!(!step.complete);
+        let mut full = describe_plan(&f, &port, OperationContext::default()).await;
+        let step = full
+            .step(
+                &port,
+                scene_editor::SceneLoadStepBudget {
+                    max_objects: 128,
+                    max_payload_bytes: 1024 * 1024,
+                },
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(step.complete);
+        assert_eq!(
+            step.payload_metadata_validations, 2,
+            "each of two model descriptors is built once, not once per blob"
+        );
+        assert!(
+            full.snapshot().stats.payload_role_validations
+                > step.payload_metadata_validations as u64,
+            "every block keeps its typed role validation"
+        );
+        assert_eq!(
+            full.snapshot().ready_projection().draws.len(),
+            original.projection.draws.len()
+        );
+    });
+}

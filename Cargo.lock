@@ -494,6 +494,7 @@ dependencies = [
  "math",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror 2.0.20",
  "wasm-bindgen-test",
 ]
@@ -611,6 +612,7 @@ dependencies = [
  "input",
  "js-sys",
  "libc",
+ "log",
  "math",
  "pollster",
  "render",
@@ -3539,6 +3541,7 @@ dependencies = [
  "log",
  "math",
  "pollster",
+ "sha2",
  "thiserror 2.0.20",
  "wasm-bindgen-test",
  "web-sys",

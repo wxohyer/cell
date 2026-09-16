@@ -1,0 +1,83 @@
+{
+  "project_revision": 93,
+  "scene_author_revision": 7,
+  "scene_author_dirty": true,
+  "author_source": "current_author",
+  "scene_effect_instances": 1,
+  "model": {
+    "asset": "asset:77b17927-0c8a-5061-8e2b-9c82ffdcdfa3",
+    "draws": 199,
+    "nodes": 267,
+    "revision": "revision:ea81ab94-88ef-53f3-957f-d31812e50af3"
+  },
+  "effect": {
+    "anchors": 2,
+    "asset": "asset:4f9a7424-c48d-5cb4-8c45-f2893e5285ce",
+    "emitters": 1,
+    "model_node_anchors": 0,
+    "name": "EngineCycle",
+    "particle_budget": 3,
+    "path_segments": 32,
+    "profile": "teaching_v1",
+    "resource_refs": 10,
+    "revision": "revision:67372637-9adb-52fd-8517-d55d52055269",
+    "surfaces": 4
+  },
+  "first_use_ms": {
+    "isolated_effect_compile": 4.144416,
+    "open_read_only_project": 208.248083,
+    "register_query_adapters": 0.575792,
+    "scene_first_sample_including_effect_compile_and_texture_decode": 44.019999999999996,
+    "scene_snapshot_load": 3013.261583
+  },
+  "snapshot_bytes": {
+    "descriptors": 668017,
+    "resources": 502837700,
+    "reused": 0,
+    "unique": 502837700
+  },
+  "read_only_author_invariants": "catalog assets and project revision unchanged",
+  "compiled_source_fingerprints_match": {
+    "effect_evaluate": true,
+    "effect_schema": true,
+    "effect_snapshot": true,
+    "effect_validate": true,
+    "scene_effects": true,
+    "scene_snapshot": true
+  },
+  "warm_api_call_us": {
+    "all_model_node_anchor_queries": {
+      "count": 0
+    },
+    "effect_kernel": {
+      "p50": 12.0,
+      "p95": 23.25,
+      "max": 68.75,
+      "count": 120
+    },
+    "mechanical_only_api": {
+      "p50": 6415.5,
+      "p95": 6957.834000000001,
+      "max": 8956.0,
+      "count": 120
+    },
+    "paired_scene_minus_mechanical": {
+      "p50": 211.33399999999983,
+      "p95": 755.5010000000011,
+      "max": 1621.2070000000003,
+      "count": 120
+    },
+    "renderer_resolution": {
+      "p50": 144.458,
+      "p95": 172.5,
+      "max": 215.917,
+      "count": 120
+    },
+    "scene_sample": {
+      "p50": 6693.25,
+      "p95": 7155.917,
+      "max": 8068.291,
+      "count": 120
+    }
+  }
+}

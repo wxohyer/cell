@@ -94,6 +94,23 @@ fn mesh_snapshot(skinned: bool) -> Arc<AssetResourceSnapshot> {
     });
     mesh.model.document.meshes[0].primitives[0].material_slot = Some(local("original-material"));
     mesh.model.document.validate().unwrap();
+    let primitive = mesh.model.document.meshes[0].primitives[0].id.clone();
+    let verified = Arc::new(
+        mesh.model
+            .document
+            .decode_verified_primitive(&primitive, 4 * 1024 * 1024, |_| Some(mesh.bytes.as_ref()))
+            .unwrap(),
+    );
+    let prepared = scene_editor::PreparedResources::from_verified(
+        BTreeMap::from([(
+            PrimitiveKey {
+                model: mesh.model.version,
+                primitive,
+            },
+            verified,
+        )]),
+        Default::default(),
+    );
     Arc::new(AssetResourceSnapshot {
         effects: Default::default(),
         project: SystemIdGenerator.generate(),
@@ -124,6 +141,8 @@ fn mesh_snapshot(skinned: bool) -> Arc<AssetResourceSnapshot> {
             (mesh.model.version.asset, mesh.model.version),
         ]),
         stats: Default::default(),
+        demand: cell_3d::display::ResourceDemand::FULL,
+        prepared,
     })
 }
 fn clip(node: LocalId) -> AnimationClip {

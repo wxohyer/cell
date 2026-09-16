@@ -58,3 +58,12 @@ SkinnedMeshRenderer 也明确拒绝；Camera/Light/Animator/Custom 原数据保�
 验证和迭代提供协作取消；已有文档/typed stream 单次验证不是可抢占 worker。
 Catalog 来自可信宿主完整视图，其复制、JSON 解码的内部开销及旧快照同时驻留不计入上述传输统计；
 块转 Arc 的临时复制受每块 4 MiB 上限约束。本批不提供磁盘/GPU缓存淘汰或跨设备恢复。
+
+## 显示需求与完整资源描述
+
+`load_with_demand` 保留完整descriptor图的授权、manifest和身份校验，再按实际材质用途合并Texture payload需求。
+`ResourceDemand::FULL` 是原`load`兼容入口；`UNLIT`裁PBR附加贴图，`FLAT`仅保留必要base alpha，
+`GEOMETRY_ONLY`用于自定义工作室模型。被裁掉的Texture descriptor仍存在，但其payload不在blocks中，不能视为已就绪。
+Effect引用的纹理有独立用途，不随Mesh的无光照显示消失。已选Blob继续逐typed用途校验，旧缓存不授予权限。
+需求变化不改作者revision，调用方必须同时比较snapshot.demand并隔离迟到的读请求generation。
+具体显示映射见[视图显示策略](../../render/docs/view-policies.md)。

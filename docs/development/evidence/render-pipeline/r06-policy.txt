@@ -1,0 +1,8 @@
+
+running 3 tests
+test three_d::policy::tests::legacy_preview_keeps_direct_lights_and_ibl_independent ... ok
+test three_d::policy::tests::display_resolution_never_advances_or_stops_simulation ... ok
+test three_d::policy::tests::resolved_demand_reports_fallback_and_budget_constraints ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 58 filtered out; finished in 0.00s
+

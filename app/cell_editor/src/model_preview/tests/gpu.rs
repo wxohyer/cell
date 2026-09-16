@@ -1,4 +1,5 @@
 use super::*;
+use cell_3d::gaussian::GaussianCloud;
 use cell_3d::gaussian::{GaussianSplat, SH_DC};
 use render::{
     RenderContext,
@@ -21,14 +22,20 @@ pub(super) fn benchmark_loaded_on_gpu(
     let images = ui.external_images_mut();
     let image = ExternalImageId::new();
     let mut preview = ModelPreview::default();
+    let mut previous_update = 0;
     for frame_index in 0..4 {
         let mut encoder = context.device().create_command_encoder(&Default::default());
+        let mut pins = context.device_resources().new_frame().unwrap();
         let start = std::time::Instant::now();
         preview
             .encode(
                 &mut UiGpuFrame {
+                    resources: &mut render::core::frame_resources::FrameResourceBudget::new(
+                        Default::default(),
+                    ),
                     context: &context,
                     encoder: &mut encoder,
+                    pins: &mut pins,
                     images,
                     logical_size: Vec2::new(800., 600.),
                     physical_size: (800, 600),
@@ -42,7 +49,10 @@ pub(super) fn benchmark_loaded_on_gpu(
             .unwrap();
         let encode_ms = start.elapsed().as_secs_f64() * 1000.;
         let wait = std::time::Instant::now();
-        context.queue().submit([encoder.finish()]);
+        context
+            .device_resources()
+            .submit_tracked(encoder.finish(), pins)
+            .unwrap();
         context
             .device()
             .poll(wgpu::PollType::Wait {
@@ -53,8 +63,14 @@ pub(super) fn benchmark_loaded_on_gpu(
         let stats = preview.gpu.as_ref().unwrap().renderer.stats();
         eprintln!(
             "MODEL_OPEN_TIMING {}",
-            serde_json::json!({"round":round,"frame":frame_index,"cpu_encode_ms":encode_ms,"submit_wait_ms":wait.elapsed().as_secs_f64()*1000.,"texture_bytes":stats.texture_bytes,"geometry_bytes":stats.geometry_bytes})
+            serde_json::json!({"round":round,"frame":frame_index,"stats_scope":"last_successful_resource_update",
+                "resource_update_this_frame":stats.update_generation != previous_update,"cpu_encode_ms":encode_ms,"submit_wait_ms":wait.elapsed().as_secs_f64()*1000.,"texture_bytes":stats.texture_bytes,"geometry_bytes":stats.geometry_bytes,
+                "geometry_decode_bytes":stats.geometry_decode_bytes,"texture_decode_bytes":stats.texture_decode_bytes,
+                "geometry_upload_bytes":stats.geometry_upload_bytes,"texture_upload_bytes":stats.texture_upload_bytes,
+                "geometry_cache_hits":stats.geometry_cache_hits,"texture_cache_hits":stats.texture_cache_hits,
+                "skin_palette_allocations":stats.skin_palette_allocations})
         );
+        previous_update = stats.update_generation;
     }
 }
 
@@ -152,7 +168,7 @@ fn context() -> RenderContext<'static> {
             })
             .await
             .unwrap();
-        RenderContext::new(instance, Arc::new(device), Arc::new(queue), None, None)
+        RenderContext::new(instance, device, queue, None, None)
     })
 }
 fn pixels(
@@ -163,10 +179,28 @@ fn pixels(
     source: ModelPreviewSource<'_>,
     animation: Option<(&AnimationClip, f64)>,
 ) -> (Arc<ExternalImageTarget>, Vec<u8>) {
+    crate::preview_resource_frame::settle(context, images, |frame| {
+        preview.encode(
+            frame,
+            image,
+            Rect::from_min_max(Vec2::ZERO, Vec2::splat(EDGE as f32)),
+            Some(source),
+            animation,
+        )?;
+        Ok(preview.gpu.as_ref().is_some_and(|g| {
+            !g.renderer.streamed_status().pending
+                && g.gaussian
+                    .as_ref()
+                    .is_none_or(|cloud| !cloud.streamed_status().pending)
+        }) && !preview.budget_deferred())
+    });
     let mut encoder = context.device().create_command_encoder(&Default::default());
+    let mut pins = context.device_resources().new_frame().unwrap();
     let mut frame = UiGpuFrame {
+        resources: &mut render::core::frame_resources::FrameResourceBudget::new(Default::default()),
         context,
         encoder: &mut encoder,
+        pins: &mut pins,
         images,
         logical_size: Vec2::splat(EDGE as f32),
         physical_size: (EDGE, EDGE),
@@ -209,7 +243,10 @@ fn pixels(
             depth_or_array_layers: 1,
         },
     );
-    context.queue().submit([encoder.finish()]);
+    context
+        .device_resources()
+        .submit_tracked(encoder.finish(), pins)
+        .unwrap();
     let (sender, receiver) = std::sync::mpsc::channel();
     buffer
         .slice(..)
@@ -404,6 +441,11 @@ fn model_viewer_mesh_skin_gaussian_share_frame_and_clear_failed_images() {
         )
         .unwrap(),
     );
+    let cloud = Arc::new(GaussianPreviewResource {
+        project: snapshot.project,
+        version: snapshot.root,
+        cloud: cloud.clone(),
+    });
     preview.set_ground(true);
     preview.fit_requested = true;
     let (_, gaussian) = pixels(
@@ -454,9 +496,12 @@ fn model_viewer_mesh_skin_gaussian_share_frame_and_clear_failed_images() {
         .unwrap();
     }
     let mut encoder = context.device().create_command_encoder(&Default::default());
+    let mut pins = context.device_resources().new_frame().unwrap();
     let mut frame = UiGpuFrame {
+        resources: &mut render::core::frame_resources::FrameResourceBudget::new(Default::default()),
         context: &context,
         encoder: &mut encoder,
+        pins: &mut pins,
         images,
         logical_size: Vec2::splat(EDGE as f32),
         physical_size: (EDGE, EDGE),

@@ -2,10 +2,21 @@
 use cell_3d::{asset::*, document::*, effects::*, projection::*, runtime::TimeSample};
 use render::effects::{EffectRenderInput, EffectRenderResources};
 use scene_editor::{SceneEffectInstance, SceneResourceSnapshot};
-use std::collections::BTreeMap;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+
+/// Runtime-only choices. These never alter Animator author components.
+#[derive(Default)]
+pub(crate) struct ExecutionAnimationSampling {
+    pub clips: BTreeMap<ProjectedComponentId, ResourceVersion>,
+    pub held: BTreeSet<ProjectedComponentId>,
+}
 
 #[derive(Default)]
 pub(crate) struct SceneEffects {
+    cache_owner: Option<std::sync::Arc<scene_editor::resource_cache::ResourceCache>>,
     pub warning: Option<String>,
     pub warning_changed: bool,
     pub bounds: Option<WorldBounds>,
@@ -17,8 +28,9 @@ pub(crate) struct SceneEffects {
     )>,
     instances: Vec<SceneEffectInstance>,
     programs: BTreeMap<ResourceVersion, EffectProgram>,
-    resources: BTreeMap<ResourceVersion, EffectRenderResources>,
-    frames: Vec<(u64, ResourceVersion, EffectFrame)>,
+    resources: Arc<BTreeMap<ResourceVersion, EffectRenderResources>>,
+    residency: Option<(u64, cell_3d::display::ResourceDemand)>,
+    frames: Arc<Vec<(u64, ResourceVersion, EffectFrame)>>,
 }
 struct AnimatorSample {
     clip: ResourceVersion,
@@ -35,11 +47,10 @@ impl SceneEffects {
             snapshot.author_revision,
         );
         if self.key == Some(key) {
-            return Ok(());
+            return self.refresh_resources(snapshot);
         }
         let instances = snapshot.effect_instances().map_err(|e| e.to_string())?;
         let mut programs = BTreeMap::new();
-        let mut resources = BTreeMap::new();
         for instance in &instances {
             if programs.contains_key(&instance.effect) {
                 continue;
@@ -49,21 +60,31 @@ impl SceneEffects {
                 .get(&instance.effect)
                 .ok_or("Scene特效资源缺失")?;
             let program = asset.compile().map_err(|e| e.to_string())?;
-            let inputs = crate::effect_preview::build_render_resources(
-                asset,
-                |r| crate::effect_preview::resolve(r, &snapshot.current_versions),
-                |v| snapshot.textures.get(&v).map(AsRef::as_ref),
-                |v| snapshot.effect_models.get(&v).map(AsRef::as_ref),
-                |b| snapshot.blocks.get(&b.blob).map(AsRef::as_ref),
-            )?;
             programs.insert(instance.effect, program);
-            resources.insert(instance.effect, inputs);
         }
+        let resources = ready_effect_resources(snapshot, &instances, None)?;
+        self.cache_owner = snapshot.prepared.cache.clone();
         self.instances = instances;
         self.programs = programs;
-        self.resources = resources;
-        self.frames.clear();
+        self.resources = Arc::new(resources);
+        self.residency = Some((snapshot.residency_generation, snapshot.demand));
+        self.frames = Default::default();
         self.key = Some(key);
+        Ok(())
+    }
+    /// Refresh residency for already evaluated FX frames without resampling time or poses.
+    pub(crate) fn refresh_resources(
+        &mut self,
+        snapshot: &SceneResourceSnapshot,
+    ) -> Result<(), String> {
+        let generation = (snapshot.residency_generation, snapshot.demand);
+        if self.residency == Some(generation) {
+            return Ok(());
+        }
+        let resources = ready_effect_resources(snapshot, &self.instances, Some(&self.resources))?;
+        self.resources = Arc::new(resources);
+        self.cache_owner = snapshot.prepared.cache.clone();
+        self.residency = Some(generation);
         Ok(())
     }
     pub fn sample(
@@ -74,6 +95,27 @@ impl SceneEffects {
         looping: bool,
         fit: bool,
         draft: Option<(SceneEntityId, SceneTransform)>,
+    ) -> Result<SceneProjection, String> {
+        self.sample_inner(snapshot, selected, time, looping, fit, draft, None)
+    }
+    pub(crate) fn sample_execution(
+        &mut self,
+        snapshot: &SceneResourceSnapshot,
+        time: TimeSample,
+        fit: bool,
+        animation: &ExecutionAnimationSampling,
+    ) -> Result<SceneProjection, String> {
+        self.sample_inner(snapshot, None, time, true, fit, None, Some(animation))
+    }
+    fn sample_inner(
+        &mut self,
+        snapshot: &SceneResourceSnapshot,
+        selected: Option<ResourceVersion>,
+        time: TimeSample,
+        looping: bool,
+        fit: bool,
+        draft: Option<(SceneEntityId, SceneTransform)>,
+        execution: Option<&ExecutionAnimationSampling>,
     ) -> Result<SceneProjection, String> {
         self.sync(snapshot)?;
         let mut projection = snapshot.projection.clone();
@@ -98,6 +140,14 @@ impl SceneEffects {
         }
         let mut rendered = BTreeMap::new();
         for (id, clips, speed) in configs {
+            let selected = execution
+                .and_then(|a| a.clips.get(&id).copied())
+                .or(selected);
+            let speed = if execution.is_some_and(|a| a.held.contains(&id)) {
+                0.
+            } else {
+                speed
+            };
             let chosen = selected.filter(|v| clips.contains(&v.asset)).or_else(|| {
                 clips.iter().find_map(|asset| {
                     snapshot
@@ -249,12 +299,10 @@ impl SceneEffects {
                 time.request_generation,
             )
             .map_err(|e| e.to_string())?;
-            if fit {
-                if let Some(b) = crate::effect_preview::program_bounds_instance(
-                    program,
-                    &self.resources[&instance.effect],
-                    &evaluated,
-                )? {
+            if fit && let Some(resources) = self.resources.get(&instance.effect) {
+                if let Some(b) =
+                    crate::effect_preview::program_bounds_instance(program, resources, &evaluated)?
+                {
                     if let Some(previous) = &mut bounds {
                         for i in 0..3 {
                             previous.min[i] = previous.min[i].min(b.min[i]);
@@ -285,22 +333,87 @@ impl SceneEffects {
         let warning = (!warnings.is_empty()).then(|| warnings.join("；"));
         self.warning_changed |= self.warning != warning;
         self.warning = warning;
-        self.frames = frames;
+        self.frames = Arc::new(frames);
         if fit {
             self.bounds = bounds;
         }
         Ok(projection)
     }
+    /// Cheap immutable frame for a GPU-accepted mechanical projection. A newer CPU sample can
+    /// prepare in parallel without moving effects relative to the still-displayed old pose.
+    pub(crate) fn freeze_frame(&self) -> SceneEffectsFrame {
+        SceneEffectsFrame {
+            frames: self.frames.clone(),
+            resources: self.resources.clone(),
+            _cache_owner: self.cache_owner.clone(),
+        }
+    }
     pub fn inputs(&self) -> Vec<EffectRenderInput<'_>> {
         self.frames
             .iter()
-            .map(|(id, v, frame)| EffectRenderInput {
-                instance_id: *id,
-                frame,
-                resources: &self.resources[v],
+            .filter_map(|(id, v, frame)| {
+                self.resources.get(v).map(|resources| EffectRenderInput {
+                    instance_id: *id,
+                    frame,
+                    resources,
+                })
             })
             .collect()
     }
+}
+#[derive(Clone, Default)]
+pub(crate) struct SceneEffectsFrame {
+    frames: Arc<Vec<(u64, ResourceVersion, EffectFrame)>>,
+    resources: Arc<BTreeMap<ResourceVersion, EffectRenderResources>>,
+    _cache_owner: Option<Arc<scene_editor::resource_cache::ResourceCache>>,
+}
+impl SceneEffectsFrame {
+    pub(crate) fn inputs(&self) -> Vec<EffectRenderInput<'_>> {
+        self.frames
+            .iter()
+            .filter_map(|(id, version, frame)| {
+                self.resources
+                    .get(version)
+                    .map(|resources| EffectRenderInput {
+                        instance_id: *id,
+                        frame,
+                        resources,
+                    })
+            })
+            .collect()
+    }
+}
+fn ready_effect_resources(
+    snapshot: &SceneResourceSnapshot,
+    instances: &[SceneEffectInstance],
+    previous: Option<&BTreeMap<ResourceVersion, EffectRenderResources>>,
+) -> Result<BTreeMap<ResourceVersion, EffectRenderResources>, String> {
+    let mut result = BTreeMap::new();
+    for instance in instances {
+        if result.contains_key(&instance.effect)
+            || !snapshot.effect_resources_are_ready(instance.effect)
+        {
+            continue;
+        }
+        if let Some(old) = previous.and_then(|old| old.get(&instance.effect)) {
+            result.insert(instance.effect, old.clone());
+            continue;
+        }
+        let asset = snapshot
+            .effects
+            .get(&instance.effect)
+            .ok_or("Scene特效资源缺失")?;
+        let resources = crate::effect_preview::build_render_resources(
+            asset,
+            |r| crate::effect_preview::resolve(r, &snapshot.current_versions),
+            |v| snapshot.textures.get(&v).map(AsRef::as_ref),
+            |v| snapshot.effect_models.get(&v).map(AsRef::as_ref),
+            |b| snapshot.blocks.get(&b.blob).map(AsRef::as_ref),
+            &snapshot.prepared,
+        )?;
+        result.insert(instance.effect, resources);
+    }
+    Ok(result)
 }
 fn matrix(value: math::core::Affine3d) -> [[f64; 4]; 4] {
     let columns = value.columns();

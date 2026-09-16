@@ -193,7 +193,7 @@ fn decode_texture_mip(
     })
 }
 
-fn primitive_streams(primitive: &MeshPrimitive) -> impl Iterator<Item = &TypedStream> {
+pub(super) fn primitive_streams(primitive: &MeshPrimitive) -> impl Iterator<Item = &TypedStream> {
     std::iter::once(&primitive.positions)
         .chain(primitive.normals.iter())
         .chain(primitive.tangents.iter())

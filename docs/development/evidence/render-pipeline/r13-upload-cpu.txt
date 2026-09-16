@@ -1,0 +1,17 @@
+
+running 12 tests
+test core::upload_scheduler::tests::aging_serves_background_under_continuous_critical_work ... ignored, requires a native GPU
+test core::upload_scheduler::tests::bounded_buffer_upload_single_flight_and_fence_publication ... ignored, requires a native GPU
+test core::upload_scheduler::tests::cancellation_close_and_failed_destination_admission_release_exactly ... ignored, requires a native GPU
+test core::upload_scheduler::tests::completion_epoch_survives_another_producer_retiring_the_batch ... ignored, requires a native GPU
+test core::upload_scheduler::tests::shared_initialization_failure_is_retryable_and_service_does_not_own_domain ... ignored, requires a native GPU
+test core::upload_scheduler::tests::staging_admission_denial_does_not_advance_or_publish_destination ... ignored, requires a native GPU
+test core::upload_scheduler::tests::tiled_texture_upload_with_row_larger_than_pump_cap ... ignored, requires a native GPU
+test core::upload_scheduler::tests::shared_cpu_source_permits_charge_once_and_release_after_last_owner ... ok
+test core::upload_scheduler::tests::plain_decoded_base_retains_original_pixels_and_has_independent_dual_view_identity ... ok
+test core::upload_scheduler::tests::prepared_identity_covers_layout_content_and_validates_before_gpu ... ok
+test core::upload_scheduler::tests::chunks_split_wide_rows_and_account_padded_multiline_copies ... ok
+test core::upload_scheduler::tests::verified_mips_retain_canonical_arcs_and_static_fx_physical_key ... ok
+
+test result: ok. 5 passed; 0 failed; 7 ignored; 0 measured; 126 filtered out; finished in 0.01s
+

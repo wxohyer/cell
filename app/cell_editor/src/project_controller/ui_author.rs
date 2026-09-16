@@ -664,6 +664,9 @@ impl ProjectController {
             .unwrap_or_else(|| outcome(self.ui_status()))
     }
     pub(super) fn start_ui_refresh(&mut self) -> Option<ProjectControllerOutcome> {
+        if self.background_read_in_flight() {
+            return None;
+        }
         if !self.ui_author.refresh_requested || self.tasks.is_pending() {
             return None;
         }

@@ -4,17 +4,36 @@
 //! coordinates. Texture bytes are decoded, top-left, straight-alpha sRGB RGBA8. Host snapshots
 //! validate Model node/primitive ownership before supplying the corresponding decoded primitive.
 
+mod auxiliary;
+mod streamed;
+pub use auxiliary::EffectAuxiliaryStats;
+pub use streamed::EffectResourceWarning;
+
+use crate::core::{
+    device_resources::DeviceResources,
+    gpu_texture::{TextureAllocation, TexturePool, upload_texture},
+    resource_budget::{
+        ConsumerLease, DeviceBudget, FramePins, PhysicalKey, Reservation, ResourceBudgetError,
+        ResourceClass, ResourceInfo, ResourceLease,
+    },
+    shared_gpu_pool::{SharedGpuPool, SharedGpuPoolStats, SharedGpuResource},
+    upload_scheduler::{PreparedUpload, UploadError},
+};
 use crate::three_d::StaticCamera;
 use cell_3d::{
-    asset::{DecodedPrimitive, DecodedTextureMip, LocalId},
+    asset::{DecodedPrimitive, DecodedTextureMip, LocalId, VerifiedPrimitive, VerifiedTextureMips},
     effects::{
         AtlasFrame, BlendMode, CylinderPivot, EffectFrame, EvaluatedOutput, ParticleId,
         SurfaceGeometry, UvAddress,
     },
 };
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 use wgpu::util::DeviceExt;
 
@@ -29,6 +48,9 @@ pub struct EffectPrimitiveKey {
 pub struct EffectRenderResources {
     pub textures: BTreeMap<LocalId, Arc<DecodedTextureMip>>,
     pub primitives: BTreeMap<EffectPrimitiveKey, Arc<DecodedPrimitive>>,
+    /// Optional canonical proofs. Each plain Arc must be the corresponding verified child Arc.
+    pub verified_textures: BTreeMap<LocalId, Arc<VerifiedTextureMips>>,
+    pub verified_primitives: BTreeMap<EffectPrimitiveKey, Arc<VerifiedPrimitive>>,
 }
 #[derive(Clone, Copy)]
 pub struct EffectRenderInput<'a> {
@@ -85,6 +107,12 @@ pub struct EffectRenderStats {
 }
 #[derive(Debug, thiserror::Error)]
 pub enum EffectRenderError {
+    #[error(transparent)]
+    Upload(#[from] UploadError),
+    #[error(transparent)]
+    FrameBudget(#[from] crate::core::frame_resources::FrameResourceError),
+    #[error("effect resource admission failed: {0}")]
+    ResourceBudget(#[from] ResourceBudgetError),
     #[error("effect rendering budget exceeded: {0}")]
     Budget(&'static str),
     #[error("missing effect snapshot resource: {0}")]
@@ -123,7 +151,9 @@ enum GeometryKey {
 struct Geometry {
     _source: Option<Arc<DecodedPrimitive>>,
     vertices: wgpu::Buffer,
+    vertex_range: std::ops::Range<u64>,
     indices: wgpu::Buffer,
+    index_range: std::ops::Range<u64>,
     count: u32,
     center: [f64; 3],
     bytes: u64,
@@ -142,96 +172,136 @@ pub struct PreparedEffects {
     instances: wgpu::Buffer,
     draws: Vec<Draw>,
     stats: EffectRenderStats,
+    managed: Option<ManagedFrame>,
 }
 impl PreparedEffects {
     pub fn stats(&self) -> EffectRenderStats {
         self.stats
     }
+    pub fn pin_frame(&self, pins: &mut FramePins) -> Result<(), EffectRenderError> {
+        let managed = self.managed.as_ref().ok_or(EffectRenderError::Invalid(
+            "legacy effect frames are not device-budget tracked",
+        ))?;
+        if !pins.belongs_to(&managed.budget) {
+            return Err(ResourceBudgetError::WrongDomain.into());
+        }
+        for lease in &managed.leases {
+            pins.retain_resource(lease)?;
+        }
+        Ok(())
+    }
+}
+
+struct LegacyPipelines {
+    alpha: wgpu::RenderPipeline,
+    additive: wgpu::RenderPipeline,
+    support: auxiliary::Support,
 }
 
 pub struct EffectRenderer {
     device: Arc<wgpu::Device>,
     limits: EffectRenderLimits,
-    camera_layout: wgpu::BindGroupLayout,
-    texture_layout: wgpu::BindGroupLayout,
-    sampler: wgpu::Sampler,
-    alpha: wgpu::RenderPipeline,
-    additive: wgpu::RenderPipeline,
+    legacy: Option<LegacyPipelines>,
     textures: BTreeMap<usize, Arc<Texture>>,
     geometries: BTreeMap<GeometryKey, Arc<Geometry>>,
+    managed: Option<ManagedRenderer>,
 }
 impl EffectRenderer {
     pub fn new(device: Arc<wgpu::Device>, limits: EffectRenderLimits) -> Self {
-        let camera_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("effects.camera.layout"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
-        });
-        let texture_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("effects.texture.layout"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-            ],
-        });
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("effects.linear.base-level"),
-            min_filter: wgpu::FilterMode::Linear,
-            mag_filter: wgpu::FilterMode::Linear,
-            ..Default::default()
-        });
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("effects.billboard-and-proxy"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("effects.wgsl").into()),
-        });
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("effects.pipeline.layout"),
-            bind_group_layouts: &[Some(&camera_layout), Some(&texture_layout)],
-            immediate_size: 0,
-        });
-        let pipeline = |blend| pipeline(&device, &layout, &shader, blend);
-        let alpha = pipeline(BlendMode::Alpha);
-        let additive = pipeline(BlendMode::Additive);
+        let support = auxiliary::Support::new(&device);
+        let alpha = pipeline(&device, &support.layout, &support.shader, BlendMode::Alpha);
+        let additive = pipeline(
+            &device,
+            &support.layout,
+            &support.shader,
+            BlendMode::Additive,
+        );
         Self {
             device,
             limits,
-            camera_layout,
-            texture_layout,
-            sampler,
-            alpha,
-            additive,
+            legacy: Some(LegacyPipelines {
+                alpha,
+                additive,
+                support,
+            }),
             textures: BTreeMap::new(),
             geometries: BTreeMap::new(),
+            managed: None,
         }
+    }
+    /// Managed production entry: constructor creates no GPU objects. Preparation lazily creates
+    /// only used blend variants after whole-candidate admission and uses the domain's own queue.
+    /// The device-only constructor is eager compatibility and does not share/charge a domain.
+    pub fn with_consumer(
+        resources: Arc<DeviceResources>,
+        limits: EffectRenderLimits,
+        consumer: ConsumerLease,
+    ) -> Result<Self, EffectRenderError> {
+        if !resources.budget().owns_consumer(&consumer) {
+            return Err(ResourceBudgetError::WrongDomain.into());
+        }
+        if !consumer.is_valid() {
+            return Err(ResourceBudgetError::DeviceLost.into());
+        }
+        let textures = resources.shared(|| TexturePool::new(resources.budget().clone()));
+        let geometries =
+            resources.shared(|| SharedGpuPool::<Geometry>::new(resources.budget().clone()));
+        let auxiliary = resources.shared(|| auxiliary::Auxiliary::new(resources.budget().clone()));
+        let streamed = streamed::StreamedEffects::new(&resources)?;
+        Ok(Self {
+            device: resources.shared_device(),
+            limits,
+            legacy: None,
+            textures: BTreeMap::new(),
+            geometries: BTreeMap::new(),
+            managed: Some(ManagedRenderer {
+                resources,
+                consumer,
+                textures,
+                geometries,
+                auxiliary,
+                streamed,
+                bindings: BTreeMap::new(),
+            }),
+        })
+    }
+    pub fn shared_auxiliary_stats(&self) -> Option<EffectAuxiliaryStats> {
+        self.managed.as_ref().map(|managed| {
+            let support = managed.auxiliary.support.stats().allocations;
+            EffectAuxiliaryStats {
+                pipeline_creations: managed.auxiliary.pipelines.stats().allocations,
+                layout_creations: support * 3,
+                sampler_creations: support,
+                shader_creations: support,
+            }
+        })
+    }
+    pub fn shared_pool_stats(&self) -> Option<(SharedGpuPoolStats, SharedGpuPoolStats)> {
+        self.managed
+            .as_ref()
+            .map(|m| (m.geometries.stats(), m.textures.stats()))
     }
     /// Releases only cache entries no prepared frame still uses. Live older frames remain counted.
     pub fn clear_unused(&mut self) {
+        if let Some(managed) = &mut self.managed {
+            managed.bindings.retain(|_, v| Arc::strong_count(v) > 1);
+            managed.textures.clear_unused();
+            managed.geometries.clear_unused();
+            managed.auxiliary.clear_unused();
+        }
         self.textures.retain(|_, v| Arc::strong_count(v) > 1);
         self.geometries.retain(|_, v| Arc::strong_count(v) > 1);
     }
+    /// Texture/proxy pool residency. For managed renderers this is device-wide shared residency
+    /// (including compatible Static textures), not this consumer's working set or private buffers.
+    /// Use PreparedEffects::stats for this sample and ConsumerLease::stats for consumer admission.
     pub fn resident_bytes(&self) -> (u64, u64) {
+        if let Some(managed) = &self.managed {
+            return (
+                managed.textures.stats().bytes,
+                managed.geometries.stats().bytes,
+            );
+        }
         (
             self.textures.values().map(|v| v.bytes).sum(),
             self.geometries.values().map(|v| v.bytes).sum(),
@@ -244,6 +314,9 @@ impl EffectRenderer {
         inputs: &[EffectRenderInput<'_>],
         camera: EffectCamera,
     ) -> Result<PreparedEffects, EffectRenderError> {
+        if self.managed.is_some() {
+            return self.prepare_managed(inputs, camera);
+        }
         validate_camera(camera)?;
         if inputs.len() > self.limits.max_instances {
             return Err(EffectRenderError::Budget("instances"));
@@ -457,7 +530,7 @@ impl EffectRenderer {
             });
         let camera = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("effects.frozen.camera.binding"),
-            layout: &self.camera_layout,
+            layout: &self.legacy.as_ref().unwrap().support.camera_layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
                 resource: camera_buffer.as_entire_binding(),
@@ -471,6 +544,7 @@ impl EffectRenderer {
             instances,
             draws,
             stats,
+            managed: None,
         })
     }
     /// Encodes exactly the prepared sample; never uploads, allocates, advances or submits.
@@ -478,14 +552,44 @@ impl EffectRenderer {
     pub fn encode(&self, prepared: &PreparedEffects, pass: &mut wgpu::RenderPass<'_>) {
         pass.set_bind_group(0, &prepared.camera, &[]);
         pass.set_vertex_buffer(1, prepared.instances.slice(..));
+        if let Some(managed) = &prepared.managed {
+            for draw in &managed.draws {
+                pass.set_pipeline(&managed.pipelines[&auxiliary::variant(draw.blend)].pipeline);
+                pass.set_bind_group(1, &draw.texture.binding, &[]);
+                pass.set_vertex_buffer(
+                    0,
+                    draw.geometry
+                        .vertices
+                        .slice(draw.geometry.vertex_range.clone()),
+                );
+                pass.set_index_buffer(
+                    draw.geometry
+                        .indices
+                        .slice(draw.geometry.index_range.clone()),
+                    wgpu::IndexFormat::Uint32,
+                );
+                pass.draw_indexed(0..draw.geometry.count, 0, draw.range.clone());
+            }
+            return;
+        }
         for draw in &prepared.draws {
             pass.set_pipeline(match draw.blend {
-                BlendMode::Alpha => &self.alpha,
-                BlendMode::Additive => &self.additive,
+                BlendMode::Alpha => &self.legacy.as_ref().unwrap().alpha,
+                BlendMode::Additive => &self.legacy.as_ref().unwrap().additive,
             });
             pass.set_bind_group(1, &draw.texture.binding, &[]);
-            pass.set_vertex_buffer(0, draw.geometry.vertices.slice(..));
-            pass.set_index_buffer(draw.geometry.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.set_vertex_buffer(
+                0,
+                draw.geometry
+                    .vertices
+                    .slice(draw.geometry.vertex_range.clone()),
+            );
+            pass.set_index_buffer(
+                draw.geometry
+                    .indices
+                    .slice(draw.geometry.index_range.clone()),
+                wgpu::IndexFormat::Uint32,
+            );
             pass.draw_indexed(0..draw.geometry.count, 0, draw.range.clone());
         }
     }
@@ -562,7 +666,7 @@ impl EffectRenderer {
         let view = texture.create_view(&Default::default());
         let binding = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("effects.texture.binding"),
-            layout: &self.texture_layout,
+            layout: &self.legacy.as_ref().unwrap().support.texture_layout,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
@@ -570,7 +674,9 @@ impl EffectRenderer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    resource: wgpu::BindingResource::Sampler(
+                        &self.legacy.as_ref().unwrap().support.sampler,
+                    ),
                 },
             ],
         });
@@ -698,6 +804,8 @@ impl EffectRenderer {
                     contents: bytemuck::cast_slice(&indices),
                     usage: wgpu::BufferUsages::INDEX,
                 }),
+            vertex_range: 0..vertices.len() as u64 * std::mem::size_of::<Vertex>() as u64,
+            index_range: 0..indices.len() as u64 * 4,
             count: indices.len() as u32,
             center,
             bytes,
@@ -707,6 +815,899 @@ impl EffectRenderer {
         Ok(value)
     }
 }
+struct ManagedRenderer {
+    resources: Arc<DeviceResources>,
+    consumer: ConsumerLease,
+    textures: Arc<TexturePool>,
+    geometries: Arc<SharedGpuPool<Geometry>>,
+    auxiliary: Arc<auxiliary::Auxiliary>,
+    streamed: streamed::StreamedEffects,
+    bindings: BTreeMap<PhysicalKey, Arc<ManagedTexture>>,
+}
+struct ManagedTexture {
+    // Bindings retain the texture internally, so destroy them before its final physical lease.
+    binding: wgpu::BindGroup,
+    _source: Arc<DecodedTextureMip>,
+    _verified: Option<Arc<VerifiedTextureMips>>,
+    _allocation: Arc<SharedGpuResource<TextureAllocation>>,
+    _support: Arc<SharedGpuResource<auxiliary::Support>>,
+}
+struct ManagedDraw {
+    texture: Arc<ManagedTexture>,
+    geometry: Arc<SharedGpuResource<Geometry>>,
+    blend: BlendMode,
+    range: std::ops::Range<u32>,
+}
+struct ManagedFrame {
+    budget: DeviceBudget,
+    draws: Vec<ManagedDraw>,
+    pipelines: BTreeMap<u8, Arc<SharedGpuResource<auxiliary::Pipeline>>>,
+    _support: Arc<SharedGpuResource<auxiliary::Support>>,
+    leases: Vec<ResourceLease>,
+}
+struct TexturePlan {
+    upload: Arc<PreparedUpload>,
+    base: Arc<DecodedTextureMip>,
+    verified: Option<Arc<VerifiedTextureMips>>,
+    bytes: u64,
+}
+struct GeometryPlan {
+    shape: SurfaceGeometry,
+    source: Option<Arc<DecodedPrimitive>>,
+    // Keeps a cached allocation alive through full-candidate validation/admission.
+    cached: Option<Arc<SharedGpuResource<Geometry>>>,
+    data: Option<(Vec<Vertex>, Vec<u32>)>,
+    center: [f64; 3],
+    bytes: u64,
+}
+struct CpuDraw {
+    texture: PhysicalKey,
+    geometry: PhysicalKey,
+    instance: Instance,
+    depth: f64,
+    id: (u64, SortId),
+    blend: BlendMode,
+}
+struct CpuFrame {
+    defer_geometry: bool,
+    textures: BTreeMap<PhysicalKey, TexturePlan>,
+    geometries: BTreeMap<PhysicalKey, GeometryPlan>,
+    texture_memo: BTreeMap<(usize, Option<[u8; 32]>), PhysicalKey>,
+    geometry_memo: BTreeMap<(GeometryKey, Option<[u8; 32]>), PhysicalKey>,
+    draws: Vec<CpuDraw>,
+    texture_bytes: u64,
+    geometry_bytes: u64,
+}
+fn physical_key(tag: &[u8], digest: [u8; 32]) -> PhysicalKey {
+    let mut representation = [0; 32];
+    representation[..tag.len()].copy_from_slice(tag);
+    PhysicalKey {
+        digest,
+        representation,
+    }
+}
+fn private_frame_key(tag: &[u8]) -> Result<PhysicalKey, EffectRenderError> {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let serial = NEXT
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+        .map_err(|_| EffectRenderError::Budget("frame identity"))?;
+    let mut digest = [0; 32];
+    digest[..8].copy_from_slice(&serial.to_le_bytes());
+    Ok(physical_key(tag, digest))
+}
+impl CpuFrame {
+    fn new(defer_geometry: bool) -> Self {
+        Self {
+            defer_geometry,
+            textures: BTreeMap::new(),
+            geometries: BTreeMap::new(),
+            texture_memo: BTreeMap::new(),
+            geometry_memo: BTreeMap::new(),
+            draws: Vec::new(),
+            texture_bytes: 0,
+            geometry_bytes: 0,
+        }
+    }
+    fn texture(
+        &mut self,
+        resources: &EffectRenderResources,
+        output: &EvaluatedOutput,
+        limits: EffectRenderLimits,
+        device: &wgpu::Device,
+    ) -> Result<PhysicalKey, EffectRenderError> {
+        let source = resources
+            .textures
+            .get(&output.texture)
+            .ok_or_else(|| EffectRenderError::Missing(format!("texture {:?}", output.texture)))?;
+        let verified = resources.verified_textures.get(&output.texture);
+        if verified.is_some_and(|v| v.first().is_none_or(|base| !Arc::ptr_eq(base, source))) {
+            return Err(EffectRenderError::Invalid(
+                "verified texture must retain its canonical base mip Arc",
+            ));
+        }
+        let identity = (
+            Arc::as_ptr(source) as usize,
+            verified.map(|v| *v.fingerprint().as_bytes()),
+        );
+        if let Some(key) = self.texture_memo.get(&identity) {
+            return Ok(*key);
+        }
+        let base_bytes = u64::from(source.width)
+            .checked_mul(u64::from(source.height))
+            .and_then(|n| n.checked_mul(4))
+            .ok_or(EffectRenderError::Budget("texture dimensions"))?;
+        if source.width == 0 || source.height == 0 || base_bytes != source.rgba8.len() as u64 {
+            return Err(EffectRenderError::Invalid("RGBA8 dimensions"));
+        }
+        if source.width.max(source.height)
+            > limits
+                .max_texture_dimension
+                .min(device.limits().max_texture_dimension_2d)
+        {
+            return Err(EffectRenderError::Budget("texture dimensions"));
+        }
+        let upload = if let Some(verified) = verified {
+            PreparedUpload::verified_rgba8_mips(verified.clone())?
+        } else {
+            PreparedUpload::decoded_rgba8_base(source.clone())?
+        };
+        let key = upload.physical_key();
+        let bytes = upload.info().bytes;
+        if !self.textures.contains_key(&key) {
+            self.texture_bytes = self
+                .texture_bytes
+                .checked_add(bytes)
+                .ok_or(EffectRenderError::Budget("textures"))?;
+            if self.texture_bytes > limits.max_texture_bytes
+                || self.textures.len() >= limits.max_textures
+            {
+                return Err(EffectRenderError::Budget("texture working set"));
+            }
+            self.textures.insert(
+                key,
+                TexturePlan {
+                    upload,
+                    base: source.clone(),
+                    verified: verified.cloned(),
+                    bytes,
+                },
+            );
+        }
+        self.texture_memo.insert(identity, key);
+        Ok(key)
+    }
+    fn geometry(
+        &mut self,
+        shape: &SurfaceGeometry,
+        resources: &EffectRenderResources,
+        limits: EffectRenderLimits,
+        managed: &ManagedRenderer,
+    ) -> Result<PhysicalKey, EffectRenderError> {
+        let mut hash = Sha256::new();
+        let (identity, source, verified) = match shape {
+            SurfaceGeometry::Quad { size } => {
+                if !size.iter().all(|v| v.is_finite() && *v > 0. && *v <= 10.) {
+                    return Err(EffectRenderError::Invalid("quad size"));
+                }
+                hash.update(b"cell.fx.unit-quad.v1");
+                (GeometryKey::Quad, None, None)
+            }
+            SurfaceGeometry::CylinderShell {
+                radius,
+                height,
+                segments,
+                pivot,
+            } => {
+                if ![radius, height]
+                    .iter()
+                    .all(|v| v.is_finite() && **v > 0. && **v <= 10.)
+                    || !(8..=64).contains(segments)
+                {
+                    return Err(EffectRenderError::Invalid("cylinder dimensions"));
+                }
+                let pivot = match pivot {
+                    CylinderPivot::Center => 0,
+                    CylinderPivot::Top => 1,
+                    CylinderPivot::Bottom => 2,
+                };
+                hash.update(b"cell.fx.cylinder.v1");
+                hash.update(radius.to_le_bytes());
+                hash.update(height.to_le_bytes());
+                hash.update(segments.to_le_bytes());
+                hash.update([pivot]);
+                (
+                    GeometryKey::Cylinder(radius.to_bits(), height.to_bits(), *segments, pivot),
+                    None,
+                    None,
+                )
+            }
+            SurfaceGeometry::ModelPrimitive {
+                model,
+                node,
+                primitive,
+            } => {
+                let id = EffectPrimitiveKey {
+                    model: model.clone(),
+                    node: node.clone(),
+                    primitive: primitive.clone(),
+                };
+                let source = resources
+                    .primitives
+                    .get(&id)
+                    .ok_or_else(|| EffectRenderError::Missing(format!("primitive {id:?}")))?;
+                let verified = resources.verified_primitives.get(&id);
+                if verified.is_some_and(|v| !Arc::ptr_eq(&v.decoded_arc(), source)) {
+                    return Err(EffectRenderError::Invalid(
+                        "verified primitive must retain its canonical decoded Arc",
+                    ));
+                }
+                (
+                    GeometryKey::Model(Arc::as_ptr(source) as usize),
+                    Some(source.clone()),
+                    verified.cloned(),
+                )
+            }
+        };
+        let memo = (
+            identity.clone(),
+            verified.as_ref().map(|v| *v.fingerprint().as_bytes()),
+        );
+        if let Some(key) = self.geometry_memo.get(&memo) {
+            return Ok(*key);
+        }
+        if let Some(source) = &source {
+            let uv = validated_model_uv(source)?;
+            if let Some(verified) = &verified {
+                hash.update(verified.fingerprint().as_bytes());
+            } else {
+                hash.update(b"cell.fx.position-uv-index.v1");
+                hash.update((source.positions.len() as u64).to_le_bytes());
+                for value in source.positions.iter().flatten().chain(uv.iter().flatten()) {
+                    hash.update(value.to_le_bytes());
+                }
+                hash.update((source.indices.len() as u64).to_le_bytes());
+                for value in &source.indices {
+                    hash.update(value.to_le_bytes());
+                }
+            }
+        }
+        let key = physical_key(
+            if verified.is_some() {
+                b"cell.fx.verified-proxy.v1"
+            } else {
+                b"cell.fx.proxy.v1"
+            },
+            hash.finalize().into(),
+        );
+        if !self.geometries.contains_key(&key) {
+            let cached = managed.geometries.peek(key);
+            let (bytes, data, center) = if let Some(cached) = &cached {
+                (cached.bytes, None, cached.center)
+            } else {
+                let expected = match &identity {
+                    GeometryKey::Quad => 4 * std::mem::size_of::<Vertex>() as u64 + 6 * 4,
+                    GeometryKey::Cylinder(_, _, segments, _) => {
+                        (u64::from(*segments) + 1) * 2 * std::mem::size_of::<Vertex>() as u64
+                            + u64::from(*segments) * 6 * 4
+                    }
+                    GeometryKey::Model(_) => {
+                        let s = source.as_ref().unwrap();
+                        s.positions.len() as u64 * std::mem::size_of::<Vertex>() as u64
+                            + s.indices.len() as u64 * 4
+                    }
+                };
+                if expected
+                    > limits
+                        .max_geometry_bytes
+                        .saturating_sub(self.geometry_bytes)
+                    || expected > managed.resources.device().limits().max_buffer_size
+                {
+                    return Err(EffectRenderError::Budget("proxy geometry working set"));
+                }
+                if self.defer_geometry {
+                    (
+                        expected,
+                        None,
+                        streamed::geometry_center(shape, source.as_deref()),
+                    )
+                } else {
+                    let (vertices, indices) = geometry_data(shape, source.as_deref())?;
+                    let center = geometry_center(&vertices);
+                    (expected, Some((vertices, indices)), center)
+                }
+            };
+            self.geometry_bytes = self
+                .geometry_bytes
+                .checked_add(bytes)
+                .ok_or(EffectRenderError::Budget("proxy geometry"))?;
+            if self.geometry_bytes > limits.max_geometry_bytes {
+                return Err(EffectRenderError::Budget("proxy geometry working set"));
+            }
+            self.geometries.insert(
+                key,
+                GeometryPlan {
+                    shape: shape.clone(),
+                    source,
+                    cached,
+                    data,
+                    center,
+                    bytes,
+                },
+            );
+        }
+        self.geometry_memo.insert(memo, key);
+        Ok(key)
+    }
+    fn push(
+        &mut self,
+        shape: &SurfaceGeometry,
+        resources: &EffectRenderResources,
+        output: &EvaluatedOutput,
+        mut matrix: [[f64; 4]; 4],
+        color: [f32; 4],
+        id: (u64, SortId),
+        camera: EffectCamera,
+        limits: EffectRenderLimits,
+        managed: &ManagedRenderer,
+    ) -> Result<PhysicalKey, EffectRenderError> {
+        let texture = self.texture(resources, output, limits, managed.resources.device())?;
+        let geometry = self.geometry(shape, resources, limits, managed)?;
+        if let SurfaceGeometry::Quad { size } = shape {
+            for axis in 0..3 {
+                matrix[0][axis] *= size[0];
+                matrix[1][axis] *= size[1];
+            }
+        }
+        let instance = gpu_instance(
+            matrix,
+            color,
+            output,
+            &self.textures[&texture].base,
+            camera.scene.origin,
+        )?;
+        self.draws.push(CpuDraw {
+            texture,
+            geometry,
+            instance,
+            depth: geometry_depth(matrix, self.geometries[&geometry].center, camera.scene),
+            id,
+            blend: output.blend,
+        });
+        Ok(texture)
+    }
+}
+fn geometry_center(vertices: &[Vertex]) -> [f64; 3] {
+    std::array::from_fn(|axis| {
+        let lo = vertices
+            .iter()
+            .map(|v| v.position[axis])
+            .fold(f32::INFINITY, f32::min);
+        let hi = vertices
+            .iter()
+            .map(|v| v.position[axis])
+            .fold(f32::NEG_INFINITY, f32::max);
+        (lo as f64 + hi as f64) * 0.5
+    })
+}
+
+impl EffectRenderer {
+    /// Synchronous compatibility preparation; source uploads are immediate and do not consume
+    /// a host frame allowance. Formal hosts use prepare_managed_with_budget instead.
+    /// Camera/order/instances remain frozen and private; immutable texture/proxy data share.
+    pub fn prepare_managed(
+        &mut self,
+        inputs: &[EffectRenderInput<'_>],
+        camera: EffectCamera,
+    ) -> Result<PreparedEffects, EffectRenderError> {
+        let (cpu, particles, surfaces) = self.collect_cpu_frame(inputs, camera, false)?;
+        self.prepare_cpu_frame(cpu, particles, surfaces, camera)
+    }
+    fn collect_cpu_frame(
+        &self,
+        inputs: &[EffectRenderInput<'_>],
+        camera: EffectCamera,
+        defer_geometry: bool,
+    ) -> Result<(CpuFrame, usize, usize), EffectRenderError> {
+        validate_camera(camera)?;
+        let managed = self.managed.as_ref().ok_or(EffectRenderError::Invalid(
+            "managed prepare requires a device resource domain",
+        ))?;
+        if !managed.consumer.is_valid() {
+            return Err(ResourceBudgetError::DeviceLost.into());
+        }
+        if inputs.len() > self.limits.max_instances {
+            return Err(EffectRenderError::Budget("instances"));
+        }
+        let mut instance_ids = BTreeSet::new();
+        let mut particles = 0usize;
+        let mut surfaces = 0usize;
+        for input in inputs {
+            if !instance_ids.insert(input.instance_id) {
+                return Err(EffectRenderError::Invalid("duplicate instance identity"));
+            }
+            if input.frame.particles.len() > 4096 || input.frame.surfaces.len() > 4 {
+                return Err(EffectRenderError::Budget(
+                    "per-effect particles or surfaces",
+                ));
+            }
+            particles = particles
+                .checked_add(input.frame.particles.len())
+                .ok_or(EffectRenderError::Budget("particles"))?;
+            surfaces = surfaces
+                .checked_add(input.frame.surfaces.len())
+                .ok_or(EffectRenderError::Budget("surfaces"))?;
+        }
+        if particles > self.limits.max_particles || surfaces > self.limits.max_surfaces {
+            return Err(EffectRenderError::Budget("scene particles or surfaces"));
+        }
+        let instance_bytes =
+            (particles + surfaces).max(1) as u64 * std::mem::size_of::<Instance>() as u64;
+        let frame_bytes = instance_bytes
+            .checked_add(64)
+            .ok_or(EffectRenderError::Budget("frame upload"))?;
+        if frame_bytes > self.limits.max_frame_bytes
+            || instance_bytes > self.device.limits().max_buffer_size
+        {
+            return Err(EffectRenderError::Budget("frame upload"));
+        }
+        let mut cpu = CpuFrame::new(defer_geometry);
+        for input in inputs {
+            let mut texture_keys = BTreeSet::new();
+            let mut particle_ids = BTreeSet::new();
+            let mut surface_ids = BTreeSet::new();
+            for particle in &input.frame.particles {
+                if !particle_ids.insert(&particle.id) {
+                    return Err(EffectRenderError::Invalid("duplicate particle identity"));
+                }
+                if !particle.size.is_finite() || particle.size < 0. {
+                    return Err(EffectRenderError::Invalid("particle size"));
+                }
+                let mut matrix = identity();
+                for axis in 0..3 {
+                    matrix[0][axis] = camera.right[axis] * particle.size;
+                    matrix[1][axis] = camera.up[axis] * particle.size;
+                    matrix[2][axis] = -camera.scene.forward[axis] * particle.size;
+                    matrix[3][axis] = particle.position[axis];
+                }
+                texture_keys.insert(cpu.push(
+                    &SurfaceGeometry::Quad { size: [1., 1.] },
+                    input.resources,
+                    &particle.output,
+                    matrix,
+                    particle.color,
+                    (input.instance_id, SortId::Particle(particle.id.clone())),
+                    camera,
+                    self.limits,
+                    managed,
+                )?);
+            }
+            for surface in &input.frame.surfaces {
+                if !surface_ids.insert(&surface.id) {
+                    return Err(EffectRenderError::Invalid("duplicate surface identity"));
+                }
+                texture_keys.insert(cpu.push(
+                    &surface.geometry,
+                    input.resources,
+                    &surface.output,
+                    surface.transform,
+                    surface.color,
+                    (input.instance_id, SortId::Surface(surface.id.clone())),
+                    camera,
+                    self.limits,
+                    managed,
+                )?);
+            }
+            let bytes = texture_keys
+                .iter()
+                .map(|key| cpu.textures[key].bytes)
+                .sum::<u64>();
+            if texture_keys.len() > 32 || bytes > 64 * 1024 * 1024 {
+                return Err(EffectRenderError::Budget("per-effect full mip textures"));
+            }
+        }
+        cpu.draws
+            .sort_unstable_by(|a, b| b.depth.total_cmp(&a.depth).then(a.id.cmp(&b.id)));
+        Ok((cpu, particles, surfaces))
+    }
+    fn prepare_cpu_frame(
+        &mut self,
+        cpu: CpuFrame,
+        particles: usize,
+        surfaces: usize,
+        camera: EffectCamera,
+    ) -> Result<PreparedEffects, EffectRenderError> {
+        let managed = self
+            .managed
+            .as_ref()
+            .ok_or(EffectRenderError::Invalid("managed resource domain"))?;
+        let instance_bytes =
+            (particles + surfaces).max(1) as u64 * std::mem::size_of::<Instance>() as u64;
+        let frame_bytes = instance_bytes + 64;
+        let mut instances: Vec<_> = cpu.draws.iter().map(|draw| draw.instance).collect();
+        if instances.is_empty() {
+            instances.push(bytemuck::Zeroable::zeroed());
+        }
+        let resources = managed.resources.clone();
+        let consumer = managed.consumer.clone();
+        let texture_pool = managed.textures.clone();
+        let geometry_pool = managed.geometries.clone();
+        let auxiliary = managed.auxiliary.clone();
+        let variants: BTreeSet<_> = cpu
+            .draws
+            .iter()
+            .map(|draw| auxiliary::variant(draw.blend))
+            .collect();
+        // Protect existing dependencies through validation and any admission-pressure cleanup.
+        let cached_support = auxiliary.support.peek(auxiliary::key(None));
+        let cached_pipelines: Vec<_> = variants
+            .iter()
+            .filter_map(|v| {
+                auxiliary
+                    .pipelines
+                    .peek(auxiliary::key(Some(auxiliary::blend(*v))))
+            })
+            .collect();
+        // This may release only unused view-local bindings. Older PreparedEffects retain theirs;
+        // physical pools additionally honor lease-only pins from submitted frames.
+        self.managed
+            .as_mut()
+            .unwrap()
+            .bindings
+            .retain(|key, value| cpu.textures.contains_key(key) || Arc::strong_count(value) > 1);
+        let transaction = resources.allocation_transaction();
+        let mut upload_pins = transaction.new_upload_frame()?;
+        if cpu.textures.len() > resources.budget().limits().max_frame_pins {
+            return Err(ResourceBudgetError::LimitExceeded("FX upload pin count").into());
+        }
+        let camera_key = private_frame_key(b"cell.fx.camera.v1")?;
+        let instances_key = private_frame_key(b"cell.fx.instances.v1")?;
+        let mut requests = BTreeMap::new();
+        for (&key, value) in &cpu.textures {
+            requests.insert(
+                key,
+                ResourceInfo {
+                    class: ResourceClass::Texture,
+                    bytes: value.bytes,
+                },
+            );
+        }
+        for (&key, value) in &cpu.geometries {
+            requests.insert(
+                key,
+                ResourceInfo {
+                    class: ResourceClass::Geometry,
+                    bytes: value.bytes,
+                },
+            );
+        }
+        requests.insert(
+            camera_key,
+            ResourceInfo {
+                class: ResourceClass::Instance,
+                bytes: 64,
+            },
+        );
+        requests.insert(
+            instances_key,
+            ResourceInfo {
+                class: ResourceClass::Instance,
+                bytes: instance_bytes,
+            },
+        );
+        requests.insert(auxiliary::key(None), auxiliary::info());
+        for variant in &variants {
+            requests.insert(
+                auxiliary::key(Some(auxiliary::blend(*variant))),
+                auxiliary::info(),
+            );
+        }
+        if requests.len() > resources.budget().limits().max_frame_pins {
+            return Err(ResourceBudgetError::LimitExceeded("FX prepared pin count").into());
+        }
+        let mut reservations = reserve_managed_frame(
+            resources.budget(),
+            &consumer,
+            &texture_pool,
+            &geometry_pool,
+            &auxiliary,
+            &requests,
+        )?;
+        let mut leases = Vec::new();
+        let support = auxiliary
+            .support
+            .acquire_reserved(reservations.remove(&auxiliary::key(None)).unwrap(), || {
+                Ok::<_, EffectRenderError>(auxiliary::Support::new(&self.device))
+            })?;
+        leases.push(support.lease);
+        let support = support.resource;
+        let mut pipelines = BTreeMap::new();
+        for variant in variants {
+            let blend = auxiliary::blend(variant);
+            let acquired = auxiliary.pipelines.acquire_reserved(
+                reservations.remove(&auxiliary::key(Some(blend))).unwrap(),
+                || auxiliary::Pipeline::new(&self.device, support.clone(), blend),
+            )?;
+            leases.push(acquired.lease);
+            pipelines.insert(variant, acquired.resource);
+        }
+        drop(cached_pipelines);
+        drop(cached_support);
+        let mut textures = BTreeMap::new();
+        let mut geometries = BTreeMap::new();
+        let mut stats = EffectRenderStats {
+            particles,
+            surfaces,
+            texture_bytes: cpu.texture_bytes,
+            geometry_bytes: cpu.geometry_bytes,
+            frame_upload_bytes: frame_bytes,
+            ..Default::default()
+        };
+        // All geometry and private buffers are allocated before queue writes. Any failure before
+        // the texture loop therefore has no unsubmitted upload to retire.
+        for (key, mut value) in cpu.geometries {
+            let acquired = geometry_pool.acquire_reserved(
+                reservations.remove(&key).unwrap(),
+                || -> Result<Geometry, EffectRenderError> {
+                    let (vertices, indices) = value
+                        .data
+                        .take()
+                        .ok_or(EffectRenderError::Invalid("missing prepared proxy"))?;
+                    Ok(Geometry {
+                        _source: value.source.clone(),
+                        vertices: self.device.create_buffer_init(
+                            &wgpu::util::BufferInitDescriptor {
+                                label: Some("effects.shared.proxy.vertices"),
+                                contents: bytemuck::cast_slice(&vertices),
+                                usage: wgpu::BufferUsages::VERTEX,
+                            },
+                        ),
+                        indices: self.device.create_buffer_init(
+                            &wgpu::util::BufferInitDescriptor {
+                                label: Some("effects.shared.proxy.indices"),
+                                contents: bytemuck::cast_slice(&indices),
+                                usage: wgpu::BufferUsages::INDEX,
+                            },
+                        ),
+                        vertex_range: 0..vertices.len() as u64
+                            * std::mem::size_of::<Vertex>() as u64,
+                        index_range: 0..indices.len() as u64 * 4,
+                        count: indices.len() as u32,
+                        center: value.center,
+                        bytes: value.bytes,
+                    })
+                },
+            )?;
+            if acquired.created {
+                stats.geometry_upload_bytes += acquired.resource.bytes;
+            }
+            leases.push(acquired.lease);
+            geometries.insert(key, acquired.resource);
+            drop(value.cached);
+        }
+        let mut instance_reservation = reservations.remove(&instances_key).unwrap();
+        let mut camera_reservation = reservations.remove(&camera_key).unwrap();
+        let instances = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("effects.frozen.instances"),
+                contents: bytemuck::cast_slice(&instances),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+        let camera_buffer = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("effects.frozen.camera"),
+                contents: bytemuck::cast_slice(&camera.scene.view_projection),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+        let camera_binding = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("effects.frozen.camera.binding"),
+            layout: &support.camera_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: camera_buffer.as_entire_binding(),
+            }],
+        });
+        leases.push(instance_reservation.try_commit()?);
+        leases.push(camera_reservation.try_commit()?);
+        let mut uploaded = false;
+        for (key, source) in cpu.textures {
+            let acquired = texture_pool.acquire_reserved(
+                reservations.remove(&key).unwrap(),
+                || -> Result<TextureAllocation, EffectRenderError> {
+                    Ok(if let Some(mips) = &source.verified {
+                        upload_texture(
+                            &self.device,
+                            resources.queue(),
+                            mips.iter().map(AsRef::as_ref),
+                        )
+                    } else {
+                        upload_texture(
+                            &self.device,
+                            resources.queue(),
+                            std::iter::once(source.base.as_ref()),
+                        )
+                    })
+                },
+            )?;
+            if acquired.created {
+                stats.texture_upload_bytes += acquired.resource.bytes;
+                upload_pins.retain_resource(&acquired.lease)?;
+                uploaded = true;
+            }
+            let binding = if let Some(binding) = self.managed.as_ref().unwrap().bindings.get(&key) {
+                binding.clone()
+            } else {
+                let binding = Arc::new(ManagedTexture {
+                    binding: self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("effects.shared.texture.binding"),
+                        layout: &support.texture_layout,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: wgpu::BindingResource::TextureView(
+                                    &acquired.resource.view,
+                                ),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::Sampler(&support.sampler),
+                            },
+                        ],
+                    }),
+                    _source: source.base,
+                    _verified: source.verified,
+                    _allocation: acquired.resource,
+                    _support: support.clone(),
+                });
+                self.managed
+                    .as_mut()
+                    .unwrap()
+                    .bindings
+                    .insert(key, binding.clone());
+                binding
+            };
+            leases.push(acquired.lease);
+            textures.insert(key, binding);
+        }
+        if uploaded {
+            transaction.submit_tracked(
+                self.device
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("effects.resource.upload"),
+                    })
+                    .finish(),
+                upload_pins,
+            )?;
+        }
+        let mut draws: Vec<ManagedDraw> = Vec::new();
+        for (index, draw) in cpu.draws.into_iter().enumerate() {
+            let texture = textures[&draw.texture].clone();
+            let geometry = geometries[&draw.geometry].clone();
+            if let Some(previous) = draws.last_mut().filter(|last| {
+                last.blend == draw.blend
+                    && Arc::ptr_eq(&last.texture, &texture)
+                    && Arc::ptr_eq(&last.geometry, &geometry)
+            }) {
+                previous.range.end = index as u32 + 1;
+            } else {
+                draws.push(ManagedDraw {
+                    texture,
+                    geometry,
+                    blend: draw.blend,
+                    range: index as u32..index as u32 + 1,
+                });
+            }
+        }
+        stats.draw_calls = draws.len();
+        Ok(PreparedEffects {
+            camera: camera_binding,
+            _camera_buffer: camera_buffer,
+            instances,
+            draws: Vec::new(),
+            stats,
+            managed: Some(ManagedFrame {
+                budget: resources.budget().clone(),
+                draws,
+                pipelines,
+                _support: support,
+                leases,
+            }),
+        })
+    }
+}
+
+fn reserve_managed_frame(
+    budget: &DeviceBudget,
+    consumer: &ConsumerLease,
+    textures: &TexturePool,
+    geometry: &SharedGpuPool<Geometry>,
+    auxiliary: &auxiliary::Auxiliary,
+    requests: &BTreeMap<PhysicalKey, ResourceInfo>,
+) -> Result<BTreeMap<PhysicalKey, Reservation>, EffectRenderError> {
+    let attempt = || -> Result<BTreeMap<PhysicalKey, Reservation>, ResourceBudgetError> {
+        let mut result = BTreeMap::new();
+        for (&key, &info) in requests {
+            let reservation = budget.reserve(consumer, key, info)?;
+            if reservation.allocation_state()?
+                == crate::core::resource_budget::AllocationState::Waiting
+            {
+                return Err(ResourceBudgetError::Busy);
+            }
+            result.insert(key, reservation);
+        }
+        Ok(result)
+    };
+    match attempt() {
+        Ok(result) => return Ok(result),
+        Err(error) => {
+            if !matches!(
+                error,
+                ResourceBudgetError::DeviceBudgetExceeded | ResourceBudgetError::LimitExceeded(_)
+            ) {
+                return Err(error.into());
+            }
+            let logical = consumer.stats();
+            let extra_logical = requests
+                .iter()
+                .filter(|(key, _)| !consumer.contains_resource(**key))
+                .try_fold(0u64, |n, (_, info)| {
+                    n.checked_add(info.bytes)
+                        .ok_or(ResourceBudgetError::Overflow)
+                })?;
+            let extra_count = requests
+                .keys()
+                .filter(|key| !consumer.contains_resource(**key))
+                .count();
+            if logical
+                .working_set_bytes
+                .checked_add(extra_logical)
+                .is_none_or(|n| n > consumer.limits().max_working_set_bytes)
+                || logical.resources.saturating_add(extra_count) > consumer.limits().max_resources
+            {
+                return Err(ResourceBudgetError::ConsumerBudgetExceeded.into());
+            }
+            let state = budget.stats();
+            let extra = requests
+                .iter()
+                .filter(|(key, _)| budget.resource_info(**key).is_none())
+                .try_fold(0u64, |n, (_, info)| {
+                    n.checked_add(info.bytes)
+                        .ok_or(ResourceBudgetError::Overflow)
+                })?;
+            let count = requests
+                .keys()
+                .filter(|key| budget.resource_info(**key).is_none())
+                .count();
+            let reclaim = textures
+                .reclaimable_bytes()
+                .saturating_add(geometry.reclaimable_bytes());
+            let reclaim_count = textures
+                .reclaimable_entries()
+                .saturating_add(geometry.reclaimable_entries())
+                .saturating_add(auxiliary.reclaimable_entries());
+            if state
+                .physical_bytes
+                .saturating_sub(reclaim)
+                .checked_add(extra)
+                .is_none_or(|n| n > budget.limits().max_physical_bytes)
+                || state
+                    .physical_resources
+                    .saturating_sub(reclaim_count)
+                    .saturating_add(count)
+                    > budget.limits().max_resources
+                || reclaim_count == 0
+            {
+                return Err(error.into());
+            }
+            textures.clear_unused();
+            geometry.clear_unused();
+            auxiliary.clear_unused();
+        }
+    }
+    attempt().map_err(Into::into)
+}
+
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum SortId {
     Particle(ParticleId),
@@ -952,31 +1953,7 @@ fn geometry_data(
         }
         SurfaceGeometry::ModelPrimitive { .. } => {
             let source = source.ok_or(EffectRenderError::Invalid("primitive source"))?;
-            let uv = source
-                .texcoords
-                .first()
-                .ok_or(EffectRenderError::Invalid("primitive requires UV0"))?;
-            if source.positions.is_empty()
-                || source.positions.len() > 60_000
-                || source.indices.is_empty()
-                || source.indices.len() > 60_000
-                || !source.indices.len().is_multiple_of(3)
-                || source.joints.is_some()
-                || source.weights.is_some()
-                || uv.len() != source.positions.len()
-                || source
-                    .indices
-                    .iter()
-                    .any(|i| *i as usize >= source.positions.len())
-                || !source
-                    .positions
-                    .iter()
-                    .flatten()
-                    .chain(uv.iter().flatten())
-                    .all(|v| v.is_finite() && v.abs() <= 1e10)
-            {
-                return Err(EffectRenderError::Invalid("static UV primitive geometry"));
-            }
+            let uv = validated_model_uv(source)?;
             Ok((
                 source
                     .positions
@@ -991,6 +1968,34 @@ fn geometry_data(
             ))
         }
     }
+}
+fn validated_model_uv(source: &DecodedPrimitive) -> Result<&Vec<[f32; 2]>, EffectRenderError> {
+    let uv = source
+        .texcoords
+        .first()
+        .ok_or(EffectRenderError::Invalid("primitive requires UV0"))?;
+    if source.positions.is_empty()
+        || source.positions.len() > 60_000
+        || source.indices.is_empty()
+        || source.indices.len() > 60_000
+        || !source.indices.len().is_multiple_of(3)
+        || source.joints.is_some()
+        || source.weights.is_some()
+        || uv.len() != source.positions.len()
+        || source
+            .indices
+            .iter()
+            .any(|i| *i as usize >= source.positions.len())
+        || !source
+            .positions
+            .iter()
+            .flatten()
+            .chain(uv.iter().flatten())
+            .all(|v| v.is_finite() && v.abs() <= 1e10)
+    {
+        return Err(EffectRenderError::Invalid("static UV primitive geometry"));
+    }
+    Ok(uv)
 }
 fn pipeline(
     device: &wgpu::Device,

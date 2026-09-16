@@ -26,6 +26,7 @@ pub(crate) struct EffectPreview {
     guide_resources: EffectRenderResources,
     bounds: Option<WorldBounds>,
     gpu: Option<PreviewGpu>,
+    deferred: bool,
 }
 struct PreviewGpu {
     device: Arc<wgpu::Device>,
@@ -49,6 +50,7 @@ impl Default for EffectPreview {
             guide_resources: Default::default(),
             bounds: None,
             gpu: None,
+            deferred: false,
         }
     }
 }
@@ -115,6 +117,7 @@ impl EffectPreview {
             |v| snapshot.textures.get(&v).map(AsRef::as_ref),
             |v| snapshot.models.get(&v).map(AsRef::as_ref),
             |b| snapshot.blocks.get(&b.blob).map(AsRef::as_ref),
+            &snapshot.prepared,
         )?;
         let bounds = program_bounds(&program, &resources)?;
         let (guide_frame, guide_resources) = path_guides(asset, bounds);
@@ -142,12 +145,33 @@ impl EffectPreview {
         self.frame = frame;
         Ok(count)
     }
+    pub(crate) fn suspend_gpu_preparation(&mut self) {
+        if let Some(gpu) = self.gpu.as_mut() {
+            gpu.effects.cancel_pending_uploads();
+        }
+        self.deferred = false;
+    }
+    pub(crate) fn gpu_frame_demand(&self) -> eui_winit::FrameDemand {
+        eui_winit::FrameDemand {
+            cpu_preparation_pending: self
+                .gpu
+                .as_ref()
+                .is_some_and(|gpu| gpu.effects.cpu_preparation_pending()),
+            budget_deferred: self.deferred
+                || self
+                    .gpu
+                    .as_ref()
+                    .is_some_and(|gpu| gpu.effects.budget_deferred()),
+            ..Default::default()
+        }
+    }
     pub fn encode(
         &mut self,
         frame: &mut UiGpuFrame<'_>,
         image: ExternalImageId,
         bounds: Rect,
     ) -> Result<(), String> {
+        self.deferred = false;
         let size = bounds.size();
         if size.x <= 0. || size.y <= 0. {
             return Ok(());
@@ -164,12 +188,34 @@ impl EffectPreview {
             .as_ref()
             .is_none_or(|g| !Arc::ptr_eq(&g.device, &device))
         {
-            let mut scene = StaticSceneRenderer::new(frame.context, StaticSceneLimits::default());
-            scene
-                .update(&Default::default(), &EmptySource)
+            let consumer = frame
+                .context
+                .device_resources()
+                .budget()
+                .register_consumer(
+                    render::core::resource_budget::ConsumerKind::Asset,
+                    Default::default(),
+                )
                 .map_err(|e| e.to_string())?;
-            let view = StaticSceneView::new(&scene, StaticViewLimits::default());
-            let effects = EffectRenderer::new(device.clone(), EffectRenderLimits::default());
+            let Some(scene) = StaticSceneRenderer::with_consumer_and_frame_budget(
+                frame.context,
+                StaticSceneLimits::default(),
+                consumer,
+                frame.resources,
+            )
+            .map_err(|e| e.to_string())?
+            else {
+                self.deferred = true;
+                return Ok(());
+            };
+            let view = StaticSceneView::try_new(&scene, StaticViewLimits::default())
+                .map_err(|e| e.to_string())?;
+            let effects = EffectRenderer::with_consumer(
+                frame.context.device_resources().clone(),
+                EffectRenderLimits::default(),
+                scene.consumer().clone(),
+            )
+            .map_err(|e| e.to_string())?;
             self.gpu = Some(PreviewGpu {
                 device,
                 scene,
@@ -182,13 +228,6 @@ impl EffectPreview {
         let down = (2048. / raw.x.max(raw.y).max(1.)).min(1.);
         let width = (raw.x * down).ceil().clamp(1., 2048.) as u32;
         let height = (raw.y * down).ceil().clamp(1., 2048.) as u32;
-        let target = match frame.images.get(image) {
-            Some(t) if t.size() == (width, height) => t.clone(),
-            _ => frame
-                .images
-                .create_target(image, width, height, wgpu::TextureFormat::Rgba8UnormSrgb)
-                .map_err(|e| e.to_string())?,
-        };
         let camera = self
             .orbit
             .camera(Vec2::new(width as f32, height as f32))
@@ -206,29 +245,51 @@ impl EffectPreview {
                 resources: &self.guide_resources,
             });
         }
-        let prepared = gpu
+        let environment = self.ground.then(|| {
+            let mut e = StaticEnvironment::editor(size, self.orbit.distance());
+            e.sky = false;
+            e
+        });
+        let dynamic = gpu
+            .scene
+            .estimated_dynamic_upload_bytes(&gpu.view, environment.as_ref(), None)
+            .map_err(|e| e.to_string())?;
+        if !crate::preview_resource_frame::reserve_draw(frame, dynamic)? {
+            self.deferred = true;
+            return Ok(());
+        }
+        let Some(prepared) = gpu
             .effects
-            .prepare(
-                frame.context.queue(),
+            .prepare_managed_with_budget(
                 &inputs,
                 EffectCamera {
                     scene: camera,
                     right: basis.right,
                     up: basis.up,
                 },
+                frame.resources,
             )
-            .map_err(|e| e.to_string())?;
-        let environment = self.ground.then(|| {
-            let mut e = StaticEnvironment::editor(size, self.orbit.distance());
-            e.sky = false;
-            e
-        });
+            .map_err(|e| e.to_string())?
+        else {
+            return Ok(());
+        };
+        let target = match frame.images.get(image) {
+            Some(t) if t.size() == (width, height) => t.clone(),
+            _ => frame
+                .images
+                .create_target(image, width, height, wgpu::TextureFormat::Rgba8UnormSrgb)
+                .map_err(|e| e.to_string())?,
+        };
+
         let clear = if self.white_background {
             [0.9, 0.9, 0.9, 1.]
         } else {
             [0.018, 0.021, 0.028, 1.]
         };
-        gpu.scene
+        prepared.pin_frame(frame.pins).map_err(|e| e.to_string())?;
+        gpu.scene.pin_frame(frame.pins).map_err(|e| e.to_string())?;
+        let result = gpu
+            .scene
             .encode_with_linear_overlay(
                 &mut gpu.view,
                 frame.encoder,
@@ -238,7 +299,10 @@ impl EffectPreview {
                 environment.as_ref(),
                 |pass| gpu.effects.encode(&prepared, pass),
             )
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string());
+        gpu.scene.pin_frame(frame.pins).map_err(|e| e.to_string())?;
+        gpu.view.pin_frame(frame.pins).map_err(|e| e.to_string())?;
+        result
     }
 }
 pub(crate) fn resolve(
@@ -260,6 +324,7 @@ pub(crate) fn build_render_resources<'a>(
     texture: impl Fn(ResourceVersion) -> Option<&'a TextureAsset>,
     model: impl Fn(ResourceVersion) -> Option<&'a ModelAsset>,
     block: impl Fn(&DataBlock) -> Option<&'a [u8]>,
+    prepared: &scene_editor::PreparedResources,
 ) -> Result<EffectRenderResources, String> {
     let mut result = EffectRenderResources::default();
     let mut decoded = BTreeMap::<ResourceVersion, Arc<DecodedTextureMip>>::new();
@@ -278,15 +343,27 @@ pub(crate) fn build_render_resources<'a>(
                 if base.width > 2048 || base.height > 2048 {
                     return Err("特效贴图边长超过2048".into());
                 }
-                let value = Arc::new(
-                    source
-                        .decode_mip(0, 64 * 1024 * 1024 - texture_bytes, &block)
-                        .map_err(|e| e.to_string())?,
-                );
+                let value = if let Some(shared) = prepared.mips(v, source) {
+                    shared.first().ok_or("共享贴图没有mip")?.clone()
+                } else {
+                    Arc::new(
+                        source
+                            .decode_mip(0, 64 * 1024 * 1024 - texture_bytes, &block)
+                            .map_err(|e| e.to_string())?,
+                    )
+                };
+                if value.rgba8.len() as u64 > 64 * 1024 * 1024 - texture_bytes {
+                    return Err("特效贴图超过CPU工作集预算".into());
+                }
                 texture_bytes += value.rgba8.len() as u64;
                 decoded.insert(v, value.clone());
                 value
             };
+            if let Some(shared) = texture(v).and_then(|source| prepared.mips(v, source)) {
+                result
+                    .verified_textures
+                    .insert(resource.id.clone(), shared.clone());
+            }
             result.textures.insert(resource.id.clone(), value);
         }
     }
@@ -315,8 +392,8 @@ pub(crate) fn build_render_resources<'a>(
             let EffectResourceSource::Asset(reference) = &resource.source else {
                 return Err("代理模型别名未解析".into());
             };
-            let source =
-                model(version(reference).ok_or("代理模型版本未解析")?).ok_or("代理模型缺失")?;
+            let version = version(reference).ok_or("代理模型版本未解析")?;
+            let source = model(version).ok_or("代理模型缺失")?;
             let owner = source
                 .nodes
                 .iter()
@@ -330,9 +407,31 @@ pub(crate) fn build_render_resources<'a>(
             if !mesh.primitives.iter().any(|p| p.id == *primitive) {
                 return Err("代理Primitive不属于该节点".into());
             }
-            let value = source
-                .decode_primitive(primitive, 8 * 1024 * 1024 - geometry_bytes, &block)
-                .map_err(|e| e.to_string())?;
+            let value = if let Some(shared) = prepared.primitive(
+                &cell_3d::projection::PrimitiveKey {
+                    model: version,
+                    primitive: primitive.clone(),
+                },
+                source,
+            ) {
+                if source
+                    .primitive_output_bytes(primitive)
+                    .map_err(|e| e.to_string())?
+                    > 8 * 1024 * 1024 - geometry_bytes
+                {
+                    return Err("特效几何超过CPU工作集预算".into());
+                }
+                result
+                    .verified_primitives
+                    .insert(key.clone(), shared.clone());
+                shared.decoded_arc()
+            } else {
+                Arc::new(
+                    source
+                        .decode_primitive(primitive, 8 * 1024 * 1024 - geometry_bytes, &block)
+                        .map_err(|e| e.to_string())?,
+                )
+            };
             if value.joints.is_some() || value.weights.is_some() || value.texcoords.is_empty() {
                 return Err("特效代理仅支持有UV0的静态几何".into());
             }
@@ -344,7 +443,7 @@ pub(crate) fn build_render_resources<'a>(
             if geometry_bytes > 8 * 1024 * 1024 {
                 return Err("特效代理超过8MiB".into());
             }
-            result.primitives.insert(key, Arc::new(value));
+            result.primitives.insert(key, value);
         }
     }
     Ok(result)
@@ -508,25 +607,6 @@ fn path_guides(
     }
     (frame, resources)
 }
-struct EmptySource;
-impl SceneRenderSource for EmptySource {
-    fn resolve(&self, _: &AssetRef) -> Option<ResourceVersion> {
-        None
-    }
-    fn model(&self, _: ResourceVersion) -> Option<&ModelAsset> {
-        None
-    }
-    fn material(&self, _: ResourceVersion) -> Option<&MaterialAsset> {
-        None
-    }
-    fn texture(&self, _: ResourceVersion) -> Option<&TextureAsset> {
-        None
-    }
-    fn block(&self, _: &DataBlock) -> Option<&[u8]> {
-        None
-    }
-}
-
 #[cfg(test)]
 #[path = "effect_preview_tests.rs"]
 mod tests;

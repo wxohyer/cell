@@ -1,11 +1,8 @@
 //! Per-view, depth-tested geometry masks and separable screen-space outline composition.
-use super::{SceneHighlight, view};
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
 
 pub(super) struct OutlineRenderer {
-    pub selected: Vec<wgpu::RenderPipeline>,
-    pub hovered: Vec<wgpu::RenderPipeline>,
     layout: wgpu::BindGroupLayout,
     horizontal: wgpu::RenderPipeline,
     composite: wgpu::RenderPipeline,
@@ -19,12 +16,7 @@ pub(super) struct OutlineTargets {
     pub size: (u32, u32),
 }
 impl OutlineRenderer {
-    pub fn new(
-        device: &Arc<wgpu::Device>,
-        camera: &wgpu::BindGroupLayout,
-        material: &wgpu::BindGroupLayout,
-        skin: &wgpu::BindGroupLayout,
-    ) -> Self {
+    pub fn new(device: &Arc<wgpu::Device>) -> Self {
         let texture_entry = |binding| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -89,20 +81,6 @@ impl OutlineRenderer {
             })
         };
         Self {
-            selected: view::pipelines_for(
-                device,
-                camera,
-                material,
-                skin,
-                Some(SceneHighlight::Selected),
-            ),
-            hovered: view::pipelines_for(
-                device,
-                camera,
-                material,
-                skin,
-                Some(SceneHighlight::Hovered),
-            ),
             horizontal: pipeline("fs_horizontal", wgpu::TextureFormat::Rgba8Unorm, None),
             composite: pipeline(
                 "fs_composite",

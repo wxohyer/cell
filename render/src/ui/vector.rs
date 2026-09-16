@@ -11,7 +11,11 @@ use bytemuck::{Pod, Zeroable};
 use cell_graphics::svg::VectorGeometry;
 use wgpu::util::DeviceExt;
 
+use super::resources::UiResourceScope;
 use crate::core::context::RenderContext;
+use crate::core::resource_budget::{
+    ConsumerLease, FramePins, ResourceBudgetError, ResourceClass, ResourceLease,
+};
 
 const VECTOR_LIMIT: u64 = 8 * 1024 * 1024;
 const RASTER_LIMIT: u64 = 128 * 1024 * 1024;
@@ -26,6 +30,8 @@ const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum VectorGpuError {
+    #[error("UI device budget: {0}")]
+    Resources(#[from] ResourceBudgetError),
     #[error("{resource} entry limit {limit} reached; retained frames pin all candidates")]
     EntriesPinned {
         resource: &'static str,
@@ -58,6 +64,15 @@ pub struct PreparedVector {
     pub width: u32,
     pub height: u32,
     texture: wgpu::Texture,
+    allocation: Option<ResourceLease>,
+}
+impl PreparedVector {
+    pub fn pin_frame(&self, pins: &mut FramePins) -> Result<(), ResourceBudgetError> {
+        if let Some(allocation) = &self.allocation {
+            pins.retain_resource(allocation)?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -152,6 +167,7 @@ struct GeometryEntry {
     paint_group: Option<wgpu::BindGroup>,
     bytes: u64,
     used: u64,
+    allocation: Option<ResourceLease>,
 }
 enum Source {
     Vector(Arc<VectorGeometry>),
@@ -179,6 +195,7 @@ struct MsaaTarget {
     view: wgpu::TextureView,
     width: u32,
     height: u32,
+    allocation: Option<ResourceLease>,
 }
 
 pub struct VectorRenderer {
@@ -194,9 +211,26 @@ pub struct VectorRenderer {
     msaa: Option<MsaaTarget>,
     tick: u64,
     stats: VectorGpuStats,
+    scope: Option<UiResourceScope>,
+    base_allocation: Option<ResourceLease>,
 }
 
 impl VectorRenderer {
+    pub fn with_consumer(
+        ctx: &RenderContext<'_>,
+        image_layout: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+        consumer: ConsumerLease,
+    ) -> Result<Self, VectorGpuError> {
+        let scope = UiResourceScope::new(ctx.device_resources().clone(), consumer)?;
+        // Shared empty paint bindings (80 + 32) and the 16-byte transform uniform.
+        let allocation = scope.allocate(ResourceClass::PipelineAuxiliary, 128)?;
+        let mut renderer = Self::new(ctx, image_layout, sampler);
+        renderer.scope = Some(scope);
+        renderer.base_allocation = Some(allocation);
+        Ok(renderer)
+    }
+
     pub fn new(
         ctx: &RenderContext<'_>,
         image_layout: &wgpu::BindGroupLayout,
@@ -298,6 +332,8 @@ impl VectorRenderer {
             msaa: None,
             tick: 0,
             stats: VectorGpuStats::default(),
+            scope: None,
+            base_allocation: None,
         }
     }
 
@@ -343,6 +379,13 @@ impl VectorRenderer {
         width: u32,
         height: u32,
     ) -> Result<Arc<PreparedVector>, VectorGpuError> {
+        if self
+            .scope
+            .as_ref()
+            .is_some_and(|scope| !Arc::ptr_eq(ctx.device_resources(), &scope.domain))
+        {
+            return Err(ResourceBudgetError::WrongDomain.into());
+        }
         let bytes = dimensions(ctx, width, height, 1024, "vector")?;
         self.tick = self.tick.wrapping_add(1);
         let source = Source::Vector(geometry.clone());
@@ -350,10 +393,54 @@ impl VectorRenderer {
             return Ok(prepared);
         }
         validate_geometry(&geometry)?;
+        let domain = self.scope.as_ref().map(|scope| scope.domain.clone());
+        let transaction = domain
+            .as_ref()
+            .map(|domain| domain.allocation_transaction());
+        let mut pins = transaction
+            .as_ref()
+            .map(|transaction| transaction.new_upload_frame())
+            .transpose()?;
+        // Full missing candidate is admitted before allocation, writes, or replacing scratch.
+        let texture_allocation = self.allocate(ResourceClass::Texture, bytes)?;
+        let geometry_allocation = if self
+            .geometries
+            .iter()
+            .any(|entry| Arc::ptr_eq(&entry.source, &geometry))
+        {
+            None
+        } else {
+            self.allocate(
+                ResourceClass::Geometry,
+                geometry_allocation_bytes(&geometry),
+            )?
+        };
+        let msaa_allocation = if self
+            .msaa
+            .as_ref()
+            .is_some_and(|target| target.width == width && target.height == height)
+        {
+            None
+        } else {
+            self.allocate(ResourceClass::ViewTarget, bytes * 4)?
+        };
         self.reserve_texture(false, bytes)?;
-        let geometry_index = self.prepare_geometry(ctx, geometry.clone())?;
-        self.ensure_msaa(ctx, width, height);
-        let prepared = Arc::new(self.create_texture(ctx, width, height));
+        let geometry_index = self.prepare_geometry(ctx, geometry.clone(), geometry_allocation)?;
+        self.ensure_msaa(ctx, width, height, msaa_allocation);
+        let prepared = Arc::new(self.create_texture(ctx, width, height, texture_allocation));
+        if let Some(pins) = &mut pins {
+            prepared.pin_frame(pins)?;
+            for allocation in [
+                &self.base_allocation,
+                &self.geometries[geometry_index].allocation,
+                &self.msaa.as_ref().unwrap().allocation,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                pins.retain_resource(allocation)?;
+            }
+        }
         let view = prepared.texture.create_view(&Default::default());
         ctx.queue().write_buffer(
             &self.uniform,
@@ -402,7 +489,11 @@ impl VectorRenderer {
                 }
             }
         }
-        ctx.queue().submit([encoder.finish()]);
+        if let (Some(transaction), Some(pins)) = (transaction.as_ref(), pins) {
+            transaction.submit_tracked(encoder.finish(), pins)?;
+        } else {
+            ctx.queue().submit([encoder.finish()]);
+        }
         self.stats.vector_preparations += 1;
         self.stats.vector_bytes += bytes;
         self.textures.push(TextureEntry {
@@ -425,6 +516,13 @@ impl VectorRenderer {
         width: u32,
         height: u32,
     ) -> Result<Arc<PreparedVector>, VectorGpuError> {
+        if self
+            .scope
+            .as_ref()
+            .is_some_and(|scope| !Arc::ptr_eq(ctx.device_resources(), &scope.domain))
+        {
+            return Err(ResourceBudgetError::WrongDomain.into());
+        }
         let bytes = dimensions(ctx, width, height, MAX_RASTER_EDGE, "raster")?;
         if pixels.len() != bytes as usize {
             return Err(VectorGpuError::RasterLength {
@@ -437,8 +535,20 @@ impl VectorRenderer {
         if let Some(prepared) = self.find(&source, width, height) {
             return Ok(prepared);
         }
+        let domain = self.scope.as_ref().map(|scope| scope.domain.clone());
+        let transaction = domain
+            .as_ref()
+            .map(|domain| domain.allocation_transaction());
+        let mut pins = transaction
+            .as_ref()
+            .map(|transaction| transaction.new_upload_frame())
+            .transpose()?;
+        let allocation = self.allocate(ResourceClass::Texture, bytes)?;
         self.reserve_texture(true, bytes)?;
-        let prepared = Arc::new(self.create_texture(ctx, width, height));
+        let prepared = Arc::new(self.create_texture(ctx, width, height, allocation));
+        if let Some(pins) = &mut pins {
+            prepared.pin_frame(pins)?;
+        }
         ctx.queue().write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &prepared.texture,
@@ -458,6 +568,14 @@ impl VectorRenderer {
                 depth_or_array_layers: 1,
             },
         );
+        if let (Some(transaction), Some(pins)) = (transaction.as_ref(), pins) {
+            let encoder = ctx
+                .device()
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("ui.raster.upload"),
+                });
+            transaction.submit_tracked(encoder.finish(), pins)?;
+        }
         self.stats.raster_uploads += 1;
         self.stats.raster_upload_bytes += bytes;
         self.stats.raster_bytes += bytes;
@@ -569,6 +687,7 @@ impl VectorRenderer {
         &mut self,
         ctx: &RenderContext<'_>,
         source: Arc<VectorGeometry>,
+        allocation: Option<ResourceLease>,
     ) -> Result<usize, VectorGpuError> {
         if let Some(index) = self
             .geometries
@@ -642,11 +761,28 @@ impl VectorRenderer {
             index_buffer,
             bytes,
             used: self.tick,
+            allocation,
         });
         Ok(self.geometries.len() - 1)
     }
 
-    fn create_texture(&self, ctx: &RenderContext<'_>, width: u32, height: u32) -> PreparedVector {
+    fn allocate(
+        &self,
+        class: ResourceClass,
+        bytes: u64,
+    ) -> Result<Option<ResourceLease>, ResourceBudgetError> {
+        self.scope
+            .as_ref()
+            .map(|scope| scope.allocate(class, bytes))
+            .transpose()
+    }
+    fn create_texture(
+        &self,
+        ctx: &RenderContext<'_>,
+        width: u32,
+        height: u32,
+        allocation: Option<ResourceLease>,
+    ) -> PreparedVector {
         let texture = ctx.device().create_texture(&texture_descriptor(
             "vector.prepared",
             width,
@@ -677,10 +813,17 @@ impl VectorRenderer {
             width,
             height,
             texture,
+            allocation,
         }
     }
 
-    fn ensure_msaa(&mut self, ctx: &RenderContext<'_>, width: u32, height: u32) {
+    fn ensure_msaa(
+        &mut self,
+        ctx: &RenderContext<'_>,
+        width: u32,
+        height: u32,
+        allocation: Option<ResourceLease>,
+    ) {
         if self
             .msaa
             .as_ref()
@@ -701,6 +844,7 @@ impl VectorRenderer {
             view,
             width,
             height,
+            allocation,
         });
         self.stats.msaa_allocations += 1;
         self.stats.msaa_bytes = u64::from(width) * u64::from(height) * 16;
@@ -723,6 +867,21 @@ impl VectorRenderer {
         self.stats.msaa_bytes = 0;
         self.refresh_source_stats();
     }
+}
+
+fn geometry_allocation_bytes(source: &VectorGeometry) -> u64 {
+    (source.vertices.len() * 12).max(4) as u64
+        + (source.indices.len() * 4).max(4) as u64
+        + if source.gradients.is_empty() {
+            0
+        } else {
+            (source.gradients.len() * 80
+                + source
+                    .gradients
+                    .iter()
+                    .map(|g| g.stops.len() * 32)
+                    .sum::<usize>()) as u64
+        }
 }
 
 fn dimensions(
@@ -864,6 +1023,63 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires a native GPU"]
+    fn managed_vector_raster_allocations_remain_charged_through_retirement() {
+        use crate::core::resource_budget::{ConsumerBudgetLimits, ConsumerKind};
+        let ctx = offscreen_context();
+        let legacy = backend(&ctx);
+        let consumer = ctx
+            .device_resources()
+            .budget()
+            .register_consumer(ConsumerKind::Workbench, ConsumerBudgetLimits::default())
+            .unwrap();
+        let mut renderer = VectorRenderer::with_consumer(
+            &ctx,
+            &legacy.image_layout,
+            &legacy.sampler,
+            consumer.clone(),
+        )
+        .unwrap();
+        drop(legacy);
+        assert_eq!(consumer.stats().working_set_bytes, 128);
+        let geometry = triangle();
+        let output = renderer.prepare(&ctx, geometry.clone(), 16, 16).unwrap();
+        let raster = renderer
+            .upload_raster(&ctx, vec![255; 16].into(), 2, 2)
+            .unwrap();
+        let expected = 128 + geometry_allocation_bytes(&geometry) + 16 * 16 * 4 + 16 * 16 * 16 + 16;
+        assert_eq!(
+            ctx.device_resources().budget().stats().physical_bytes,
+            expected
+        );
+        assert_eq!(consumer.stats().working_set_bytes, expected);
+        assert!(Arc::ptr_eq(
+            &output,
+            &renderer.prepare(&ctx, geometry, 16, 16).unwrap()
+        ));
+        let mut pins = ctx.device_resources().new_frame().unwrap();
+        output.pin_frame(&mut pins).unwrap();
+        raster.pin_frame(&mut pins).unwrap();
+        let receipt = pins.submit().unwrap();
+        drop(renderer);
+        drop(output);
+        drop(raster);
+        ctx.device()
+            .poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(std::time::Duration::from_secs(10)),
+            })
+            .unwrap();
+        assert_eq!(
+            ctx.device_resources().budget().stats().physical_bytes,
+            16 * 16 * 4 + 16
+        );
+        assert_eq!(consumer.stats().working_set_bytes, 16 * 16 * 4 + 16);
+        receipt.complete();
+        assert_eq!(ctx.device_resources().budget().stats().physical_bytes, 0);
+    }
+
+    #[test]
     fn compact_layout_and_geometry_validation_bound_uploads() {
         assert_eq!(std::mem::size_of::<CompactVertex>(), 12);
         let mut geometry = Arc::try_unwrap(triangle()).ok().unwrap();
@@ -895,7 +1111,7 @@ mod tests {
                 })
                 .await
                 .unwrap();
-            RenderContext::new(instance, Arc::new(device), Arc::new(queue), None, None)
+            RenderContext::new(instance, device, queue, None, None)
         })
     }
 

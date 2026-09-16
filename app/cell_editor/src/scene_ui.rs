@@ -775,6 +775,15 @@ impl SceneUi {
         Some(controller.scene_set_material_binding(target, value))
     }
 
+    pub(crate) fn cancel_for_execution(&mut self) {
+        self.transform_draft = None;
+        self.frame_transform = None;
+        self.frame_material = None;
+        self.transform_gesture_blocked = true;
+        self.material_gesture_blocked = true;
+        self.cancelled = true;
+    }
+
     pub fn begin_input(&mut self, input: crate::editor_input::SceneFrameInput) {
         // Capture what the user actually saw before asynchronous completion or another action
         // in this frame can change selection. A blur action must not acquire a new owner.

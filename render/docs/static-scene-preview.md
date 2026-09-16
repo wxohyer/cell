@@ -22,8 +22,9 @@ PBR 灯光路径计算金属度/粗糙度 BRDF、法线贴图、环境项 AO 与
 MR/normal/AO 按线性数据采样。同一底层纹理创建兼容的 sRGB/linear 视图，不重复像素上传。
 normal scale 作用于切线空间 XY；AO 按 `mix(1, sample, strength)` 调整环境项，无图为1。
 
-Unlit 保留自身颜色。已有 MatCap 有独立 shader 分支；本次五贴图回归不扩展其能力。
-默认不启用 IBL；可选工作室环境见下文。当前没有投影阴影或完整多层材质。`diagnostics_for_shading(mode)` 只在 BaseColor 模式
+Unlit 保留自身颜色。MatCap 按视空间法线生成 top-left UV，再应用绑定变换，只采样一次捕获贴图；
+不读取网格 UV、不重复叠加场景灯光。无 UV 几何与相机绕转由非均匀贴图像素回归覆盖。
+默认不启用 IBL；可选工作室环境见下文。可选[单主方向光阴影](directional-shadows.md)共享相同骨骼与 alpha 裁剪；尚无完整多层材质。`diagnostics_for_shading(mode)` 只在 BaseColor 模式
 对 PBR 材质返回 `PbrBaseColorOnly`；兼容入口 `diagnostics()` 表示默认 BaseColor 视图，
 不能用它宣称 MaterialPreview 也没有灯光。具体实现以
 [`lighting.rs`](../src/three_d/lighting.rs) 和
@@ -245,3 +246,21 @@ Mesh/环境完成后、曝光与色调映射前，render 开启一个读取已�
 以及恢复旧入口后的资源复用。原生运行入口：
 `cargo test --locked -p render --test linear_overlay_gpu -- --nocapture`；同一异步测试体也提供
 浏览器 WebGPU 入口，实际运行结果须按后端单独记录。
+
+
+### 资源准备计数
+
+`StaticSceneStats` 的 `update_generation` 标识本 renderer 的成功资源更新序号。
+`geometry_decode_bytes` / `texture_decode_bytes`、cache hits、upload bytes 和
+`skin_palette_allocations` 都属于最近一次成功 `update`，不属于每次 encode；没有资源更新的帧不能重复累计它们。
+解码字节不是来源读取量，upload计数不是硬件GPU耗时，palette计数暂不包含初始化的identity palette。
+同设备双renderer与热更新的实际像素/计数入口为 `resource_preparation_metrics_native`。
+
+
+### 动态蒙皮准入
+
+`max_skin_palette_bytes` 限制当前接受的不同 Model/node/矩阵内容对应的动态 palette，每份按实际16KiB uniform计费。
+同一姿态跨update复用；哈希只加速查找，仍比较完整矩阵。新成功快照只保留当前需要的pose，不积累所有动画帧。
+`skin_palette_bytes` / `skin_palette_upload_bytes` 记录动态驻留与本次上传；固定identity palette另为16KiB。
+此局部限额尚不包括旧新快照短暂并存、驱动in-flight退休或其它renderer，设备总账将在后续阶段接入。
+预算拒绝发生在新GPU资源分配前，保留之前已接受的画面与统计。

@@ -14,6 +14,8 @@ Revision、事务与恢复边界执行；本 crate 不提供第二个项目写�
 直接 Cell 依赖为 `cell_id`、`db`（复用现有 AssetId）与 `math`（f64 仿射变换）。
 本 crate 不依赖 ProjectSession、编辑器、UI、窗口、GPU 或具体来源格式 SDK。
 
+`display` 提供 GPU 无关的临时显示请求与视觉资源需求，不含运行时钟或作品写入。
+
 `gaussian` 提供静态各向异性高斯与球谐颜色的纯数据、有限值/预算校验和包围盒；
 来源与渲染合同见[模型预览器](../docs/development/model-previewer.md)。它不读取 PLY 或创建作者 Scene。
 
@@ -23,6 +25,7 @@ Revision、事务与恢复边界执行；本 crate 不提供第二个项目写�
 `decode_mip` 在读取前验证指定级别及其完整 RGBA8 输出预算，只请求该 mip 引用的块；
 `decode_mips` 的预算覆盖所有级别。块仍由调用方提供，本 crate 不读取来源文件或 Project，
 也不直接将任意字节转成 GPU 顶点。
+`VerifiedPrimitive` / `VerifiedTextureMips` 由规范decoder构造不可变结果并携带内容/布局指纹，供宿主共享和renderer核对；不能从任意数组直接构造。
 批量读取可使用 `AssetDocument::validated()` / `ModelAsset::validated()` 返回的不可变借用：
 完整元数据在借用建立时验证一次，后续逐块校验与逐 Primitive 解码仍检查预算、长度、摘要和所有
 typed 内容约束。借用期间不能修改描述符，不持久化或跨作者修改复用“已验证”标记。

@@ -409,6 +409,16 @@ impl EffectDocument {
             }
         }
     }
+    pub(crate) fn suspend_gpu_preparation(&mut self) {
+        self.preview.suspend_gpu_preparation();
+    }
+    pub(crate) fn gpu_frame_demand(&self) -> eui_winit::FrameDemand {
+        if self.active && self.error.is_none() {
+            self.preview.gpu_frame_demand()
+        } else {
+            Default::default()
+        }
+    }
     pub fn image(&self) -> ExternalImageId {
         self.image
     }

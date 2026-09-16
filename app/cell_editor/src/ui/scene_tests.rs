@@ -1744,3 +1744,197 @@ fn scene_outline_selection_is_read_only_and_hover_respects_tool_regions() {
     );
     assert_eq!(revision(&f.app), before);
 }
+
+#[test]
+fn visual_payload_revision_installs_through_both_scene_document_sync_paths() {
+    use cell_3d::display::ResourceDemand;
+    let mut f = Fixture::new("SceneDisplayPayloadUpgrade");
+    let before = revision(&f.app);
+    let before_author = f
+        .app
+        .project_controller
+        .scene_snapshot()
+        .unwrap()
+        .author_revision;
+    assert_eq!(
+        f.app.editor_documents.scene_demand_for_test(),
+        Some(ResourceDemand::UNLIT)
+    );
+    assert!(
+        f.app
+            .project_controller
+            .set_scene_resource_demand(ResourceDemand::FULL)
+    );
+    settle(&mut f.app, None);
+    f.app.refresh_scene_ui();
+    assert_eq!(
+        f.app.editor_documents.scene_demand_for_test(),
+        Some(ResourceDemand::FULL)
+    );
+    assert!(
+        f.app
+            .project_controller
+            .set_scene_resource_demand(ResourceDemand::UNLIT)
+    );
+    // Consume controller work without UI sync. Input validation must install the new visual base.
+    for _ in 0..8 {
+        if !f.app.project_controller.has_pending_operation() {
+            break;
+        }
+        let outcome = f
+            .app
+            .project_controller
+            .complete_pending_for_test(ProjectControllerOutcome::default());
+        assert!(outcome.error_code.is_none(), "{outcome:?}");
+    }
+    assert_eq!(
+        f.app.project_controller.scene_snapshot().unwrap().demand,
+        ResourceDemand::UNLIT
+    );
+    assert_eq!(
+        f.app.editor_documents.scene_demand_for_test(),
+        Some(ResourceDemand::FULL)
+    );
+    f.app.editor_documents.validate_scene_gestures(
+        &f.app.declarative,
+        &f.app.project_controller,
+        false,
+    );
+    assert_eq!(
+        f.app.editor_documents.scene_demand_for_test(),
+        Some(ResourceDemand::UNLIT)
+    );
+    assert_eq!(revision(&f.app), before);
+    assert_eq!(
+        f.app
+            .project_controller
+            .scene_snapshot()
+            .unwrap()
+            .author_revision,
+        before_author
+    );
+}
+
+#[test]
+fn scene_read_only_display_controls_stay_enabled_and_do_not_mutate_author_state() {
+    let name = "SceneReadOnlyDisplay";
+    let mut f = Fixture::new(name);
+    let scene = f.app.project_controller.active_scene_asset().unwrap();
+    let saved = f.app.project_controller.scene_save();
+    settle(&mut f.app, Some(saved));
+    let closed = f.app.project_controller.close_project();
+    settle(&mut f.app, Some(closed));
+    let opened = f.app.project_controller.open_project_path_with_access(
+        &f._temporary.path().join(format!("{name}.cell")),
+        "只读显示设置",
+        cell_project::ProjectAccessMode::ReadOnly,
+    );
+    settle(&mut f.app, Some(opened));
+    let opened = f.app.project_controller.handle(
+        "project",
+        ProjectExplorerAction::OpenPinned {
+            key: scene.to_string(),
+        },
+    );
+    settle(&mut f.app, Some(opened));
+    queue_frame(&mut f.app, &Default::default(), vec![]);
+    assert!(!f.app.project_controller.has_project_write_access());
+    let before = f.app.project_controller.scene_snapshot().unwrap().clone();
+    let widgets = f.app.editor_documents.scene_display_ids_for_test().unwrap();
+    let ids = f.app.editor_documents.active_scene_ids().unwrap();
+    for (id, label) in
+        ids.write_buttons
+            .into_iter()
+            .zip(["创建实体", "放置 Prefab", "删除选中", "保存场景"])
+    {
+        f.app
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(id, |w| {
+                let button = w.as_any().downcast_ref::<eui::Button>().unwrap();
+                assert_eq!(button.label(), label);
+                assert!(!button.is_enabled(), "{label}");
+            })
+            .unwrap();
+    }
+    for key in ["preset", "shading", "quality"] {
+        assert_eq!(
+            f.app
+                .declarative
+                .runtime()
+                .scene()
+                .with_widget(widgets[key], |w| w.is_enabled()),
+            Some(true),
+            "{key}"
+        );
+    }
+    f.app
+        .declarative
+        .runtime_mut()
+        .scene_mut()
+        .with_widget_mut_preserving_structure(widgets["panel"], |w| {
+            w.as_any_mut()
+                .downcast_mut::<eui::Collapse>()
+                .unwrap()
+                .set_expanded("display", true)
+        });
+    let preset = UiAction::new(widgets["preset"], UiActionKind::SelectionChanged).with_value(
+        UiActionValue::Selection {
+            index: 2,
+            key: Some(UiSelectionKey::Text("studio".into())),
+        },
+    );
+    queue_frame(&mut f.app, &Default::default(), vec![preset]);
+    settle(&mut f.app, None);
+    for key in [
+        "lighting",
+        "exposure",
+        "studio_intensity",
+        "environment",
+        "environment_intensity",
+        "rotation",
+        "background",
+        "shadows",
+    ] {
+        assert_eq!(
+            f.app
+                .declarative
+                .runtime()
+                .scene()
+                .with_widget(widgets[key], |w| w.is_enabled()),
+            Some(true),
+            "{key}"
+        );
+    }
+    let exposure = UiAction::new(widgets["exposure"], UiActionKind::ValueChanged)
+        .with_value(UiActionValue::Number(1.5));
+    queue_frame(&mut f.app, &Default::default(), vec![exposure]);
+    settle(&mut f.app, None);
+    let request = f
+        .app
+        .editor_documents
+        .scene_display_request_for_test()
+        .unwrap();
+    assert_eq!(
+        request.lighting,
+        cell_3d::display::LightingSource::StudioLights
+    );
+    assert!(request.studio_ibl);
+    assert!((request.exposure - 2f32.powf(1.5)).abs() < 1e-5);
+    let after = f.app.project_controller.scene_snapshot().unwrap();
+    assert_eq!(after.scene, before.scene);
+    assert_eq!(after.project_revision, before.project_revision);
+    assert_eq!(after.author_revision, before.author_revision);
+    assert_eq!(after.author_dirty, before.author_dirty);
+    for id in ids.write_buttons {
+        assert_eq!(
+            f.app
+                .declarative
+                .runtime()
+                .scene()
+                .with_widget(id, |w| w.is_enabled()),
+            Some(false)
+        );
+    }
+}

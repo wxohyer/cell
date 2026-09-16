@@ -10,12 +10,25 @@ use cell_project::{
 use cell_storage::OperationContext;
 use db::{AssetId, AssetKind, BlobId, ProjectId, ResourceCatalog};
 
+#[path = "scene_load_plan.rs"]
+mod load_plan;
+pub use load_plan::{
+    SceneLoadPlan, SceneLoadProgress, SceneLoadStepBudget, SceneResourceReadiness,
+};
+
 const OP: &str = "load 3D resource snapshot";
 fn error(code: Code, message: impl Into<String>) -> Error {
     Error::new(code, OP, message)
 }
 fn invalid(message: impl std::fmt::Display) -> Error {
     error(Code::InvalidRequest, message.to_string())
+}
+fn payload_invalid(message: impl std::fmt::Display) -> Error {
+    Error::new(
+        Code::InvalidRequest,
+        "verify 3D payload",
+        message.to_string(),
+    )
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -45,6 +58,13 @@ pub struct SceneSnapshotStats {
     pub resource_bytes_read: u64,
     pub reused_resource_bytes: u64,
     pub unique_resource_bytes: u64,
+    /// Re-authorization reads between progressive batches, separate from the descriptor graph.
+    pub authorization_bytes_read: u64,
+    /// Payload identity scans performed by this loader (descriptor hashes and decoder work excluded).
+    pub payload_content_hashes: u64,
+    pub payload_content_hash_bytes: u64,
+    /// This loader's descriptor/role checks, including Model typed streams; decoder work excluded.
+    pub payload_role_validations: u64,
 }
 #[derive(Clone, Debug)]
 pub struct SceneResourceSnapshot {
@@ -65,6 +85,11 @@ pub struct SceneResourceSnapshot {
     pub current_versions: BTreeMap<AssetId, ResourceVersion>,
     pub projection: SceneProjection,
     pub stats: SceneSnapshotStats,
+    pub demand: cell_3d::display::ResourceDemand,
+    pub prepared: crate::PreparedResources,
+    /// View residency only; never an author revision or animation time input.
+    pub residency_generation: u64,
+    pub readiness: BTreeMap<ResourceVersion, SceneResourceReadiness>,
 }
 impl SceneResourceSnapshot {
     /// Scene/Prefab v1 references float to the Catalog version frozen for this load. Explicit
@@ -79,6 +104,91 @@ impl SceneResourceSnapshot {
         context: OperationContext,
         previous: Option<&Self>,
     ) -> Result<Self, Error> {
+        Self::load_with_demand(
+            port,
+            project,
+            scene_asset,
+            revision,
+            limits,
+            context,
+            previous,
+            cell_3d::display::ResourceDemand::FULL,
+        )
+        .await
+    }
+
+    pub async fn load_with_demand(
+        port: &dyn ProjectSessionQueryPort,
+        project: ProjectId,
+        scene_asset: AssetId,
+        revision: ProjectRevision,
+        limits: SceneSnapshotLimits,
+        context: OperationContext,
+        previous: Option<&Self>,
+        demand: cell_3d::display::ResourceDemand,
+    ) -> Result<Self, Error> {
+        Self::load_with_cache(
+            port,
+            project,
+            scene_asset,
+            revision,
+            limits,
+            context,
+            previous,
+            demand,
+            None,
+        )
+        .await
+    }
+
+    pub async fn load_with_cache(
+        port: &dyn ProjectSessionQueryPort,
+        project: ProjectId,
+        scene_asset: AssetId,
+        revision: ProjectRevision,
+        limits: SceneSnapshotLimits,
+        context: OperationContext,
+        previous: Option<&Self>,
+        demand: cell_3d::display::ResourceDemand,
+        cache: Option<Arc<crate::resource_cache::ResourceCache>>,
+    ) -> Result<Self, Error> {
+        let mut plan = SceneLoadPlan::describe(
+            port,
+            project,
+            scene_asset,
+            revision,
+            limits,
+            context,
+            demand,
+            cache,
+        )
+        .await?;
+        while !plan.is_complete() {
+            plan.step(
+                port,
+                SceneLoadStepBudget {
+                    max_payload_bytes: limits.max_resource_bytes,
+                    max_objects: limits
+                        .max_blocks
+                        .saturating_add(limits.max_resources)
+                        .max(1),
+                },
+                previous,
+            )
+            .await?;
+        }
+        plan.into_complete_snapshot()
+    }
+    async fn describe_plan(
+        port: &dyn ProjectSessionQueryPort,
+        project: ProjectId,
+        scene_asset: AssetId,
+        revision: ProjectRevision,
+        limits: SceneSnapshotLimits,
+        context: OperationContext,
+        demand: cell_3d::display::ResourceDemand,
+        cache: Option<Arc<crate::resource_cache::ResourceCache>>,
+    ) -> Result<SceneLoadPlan, Error> {
         context
             .check(0)
             .map_err(|e| error(Code::Cancelled, e.to_string()))?;
@@ -90,6 +200,7 @@ impl SceneResourceSnapshot {
             limits,
             context,
             stats: SceneSnapshotStats::default(),
+            cache: cache.clone(),
         };
         let author = loader.author(scene_asset).await?;
         if author.document.domain != "cell.scene" {
@@ -122,9 +233,14 @@ impl SceneResourceSnapshot {
             current_versions: BTreeMap::new(),
             projection: SceneProjection::default(),
             stats: SceneSnapshotStats::default(),
+            demand,
+            prepared: Default::default(),
+            residency_generation: 0,
+            readiness: BTreeMap::new(),
         };
         let mut pending = Pending::new(&catalog, limits.max_resources);
         pending.scene(&snapshot.scene)?;
+        let mut payload_documents = Vec::new();
         while let Some((version, kind)) = pending.queue.pop_front() {
             loader.check()?;
             let max_bytes = match kind {
@@ -149,18 +265,8 @@ impl SceneResourceSnapshot {
                 );
                 continue;
             }
-            let document = loader
-                .asset_document(
-                    version,
-                    &kind,
-                    &catalog,
-                    &bytes,
-                    &mut snapshot.blocks,
-                    previous
-                        .filter(|prior| prior.project == project)
-                        .map(|prior| &prior.blocks),
-                )
-                .await?;
+            let document = loader.asset_descriptor(version, &kind, &catalog, &bytes)?;
+            payload_documents.push((version, document.clone()));
             for (reference, kind) in document.references() {
                 pending.push(reference, kind)?;
             }
@@ -221,6 +327,27 @@ impl SceneResourceSnapshot {
             &|| loader.context.check(0).is_err(),
         )
         .map_err(projection_error)?;
+        let active_materials: std::collections::BTreeSet<_> = snapshot
+            .projection
+            .draws
+            .iter()
+            .filter_map(|draw| draw.material.and_then(|r| snapshot.material_version(r)))
+            .collect();
+        let textures = demanded_textures(
+            demand,
+            snapshot
+                .materials
+                .iter()
+                .filter(|(v, _)| active_materials.contains(v))
+                .map(|(_, m)| m.as_ref()),
+            snapshot.effects.values().map(AsRef::as_ref),
+            |r| snapshot.resolve_version(r),
+        );
+        let requested_textures = if demand == cell_3d::display::ResourceDemand::FULL {
+            snapshot.textures.keys().copied().collect()
+        } else {
+            textures
+        };
         // Recheck persistent Head as well as in-memory revision after all reads and cache reuse.
         // This also covers an empty scene and a provider which changes its draft without advancing.
         let final_author = loader.author(scene_asset).await?;
@@ -232,7 +359,16 @@ impl SceneResourceSnapshot {
         }
         check_generation(port, project, revision)?;
         snapshot.stats = loader.stats;
-        Ok(snapshot)
+        SceneLoadPlan::new(
+            snapshot,
+            payload_documents,
+            requested_textures,
+            catalog,
+            author,
+            limits,
+            loader.context,
+            cache,
+        )
     }
     pub fn material_version(&self, reference: AssetRef) -> Option<ResourceVersion> {
         let version = self.resolve_version(reference)?;
@@ -426,6 +562,7 @@ fn checked_bytes(current: u64, extra: u64, max: u64) -> Result<u64, Error> {
         .ok_or_else(|| error(Code::BudgetExceeded, "resource snapshot bytes"))
 }
 pub(crate) struct Loader<'a> {
+    pub(crate) cache: Option<Arc<crate::resource_cache::ResourceCache>>,
     port: &'a dyn ProjectSessionQueryPort,
     project: ProjectId,
     revision: ProjectRevision,
@@ -442,6 +579,7 @@ impl<'a> Loader<'a> {
         context: OperationContext,
     ) -> Self {
         Self {
+            cache: None,
             port,
             project,
             revision,
@@ -457,6 +595,7 @@ impl<'a> Loader<'a> {
         self.stats
             .descriptor_bytes_read
             .checked_add(self.stats.resource_bytes_read)
+            .and_then(|bytes| bytes.checked_add(self.stats.authorization_bytes_read))
             .ok_or_else(|| error(Code::BudgetExceeded, "resource snapshot bytes"))
     }
     pub(crate) fn check(&self) -> Result<(), Error> {
@@ -545,14 +684,12 @@ impl<'a> Loader<'a> {
 
     /// Shared Scene and single-resource graph decoder. Callers first authorize this resource's
     /// header, then may reuse verified immutable blocks from the same project.
-    pub(crate) async fn asset_document(
+    pub(crate) fn asset_descriptor(
         &mut self,
         version: ResourceVersion,
         kind: &AssetKind,
         catalog: &ResourceCatalog,
         bytes: &[u8],
-        blocks: &mut BTreeMap<BlobId, Arc<[u8]>>,
-        previous: Option<&BTreeMap<BlobId, Arc<[u8]>>>,
     ) -> Result<AssetDocument, Error> {
         self.check()?;
         let document = AssetDocument::decode(bytes).map_err(invalid)?;
@@ -576,46 +713,165 @@ impl<'a> Loader<'a> {
         validated
             .validate_blob_manifest(&payload)
             .map_err(invalid)?;
+        Ok(document)
+    }
+
+    pub(crate) async fn asset_payloads(
+        &mut self,
+        version: ResourceVersion,
+        document: &AssetDocument,
+        blocks: &mut BTreeMap<BlobId, Arc<[u8]>>,
+        previous: Option<&BTreeMap<BlobId, Arc<[u8]>>>,
+    ) -> Result<(), Error> {
+        let validated = document.validated().map_err(invalid)?;
         for block in document.blobs() {
-            self.check()?;
-            if !blocks.contains_key(&block.blob) {
-                if blocks.len() >= self.limits.max_blocks {
-                    return Err(error(Code::BudgetExceeded, "resource blocks"));
-                }
-                self.stats.unique_resource_bytes = checked_bytes(
-                    self.stats.unique_resource_bytes,
-                    block.len,
-                    self.limits.max_resource_bytes,
-                )?;
-                let bytes = if let Some(bytes) = previous.and_then(|prior| prior.get(&block.blob)) {
+            self.asset_payload_block(version, &validated, block, blocks, previous)
+                .await?;
+        }
+        self.check()?;
+        Ok(())
+    }
+    fn prove_payload(
+        &mut self,
+        block: &DataBlock,
+        bytes: &Arc<[u8]>,
+    ) -> Result<VerifiedBlob, Error> {
+        if bytes.len() as u64 != block.len {
+            return Err(payload_invalid("blob length"));
+        }
+        let proof = self
+            .cache
+            .as_ref()
+            .and_then(|cache| cache.raw_proof(block.blob, bytes));
+        let proof = if let Some(proof) = proof {
+            proof
+        } else {
+            self.stats.payload_content_hashes += 1;
+            self.stats.payload_content_hash_bytes += bytes.len() as u64;
+            VerifiedBlob::verify(bytes, block.blob).map_err(payload_invalid)?
+        };
+        Ok(proof)
+    }
+    fn validate_payload_use(
+        &mut self,
+        validated: &ValidatedAssetDocument<'_>,
+        block: &DataBlock,
+        proof: &VerifiedBlob,
+    ) -> Result<(), Error> {
+        self.stats.payload_role_validations += 1;
+        validated
+            .validate_proven_blob(&block.role, proof)
+            .map_err(payload_invalid)
+    }
+    fn record_payload_hash_work(&mut self, work: &std::cell::Cell<(u64, u64)>) {
+        let (count, bytes) = work.replace((0, 0));
+        self.stats.payload_content_hashes += count;
+        self.stats.payload_content_hash_bytes += bytes;
+    }
+    async fn asset_payload_block(
+        &mut self,
+        version: ResourceVersion,
+        validated: &ValidatedAssetDocument<'_>,
+        block: &DataBlock,
+        blocks: &mut BTreeMap<BlobId, Arc<[u8]>>,
+        previous: Option<&BTreeMap<BlobId, Arc<[u8]>>>,
+    ) -> Result<(), Error> {
+        self.check()?;
+        if !blocks.contains_key(&block.blob) {
+            if blocks.len() >= self.limits.max_blocks {
+                return Err(error(Code::BudgetExceeded, "resource blocks"));
+            }
+            self.stats.unique_resource_bytes = checked_bytes(
+                self.stats.unique_resource_bytes,
+                block.len,
+                self.limits.max_resource_bytes,
+            )?;
+            // An explicitly supplied previous allocation is an input even when a different
+            // allocation is resident in the cache. Only an exact live proof can skip hashing it.
+            let prior = previous.and_then(|p| p.get(&block.blob));
+            let prior_proof = if let Some(bytes) = prior {
+                let proof = self.prove_payload(block, bytes)?;
+                self.validate_payload_use(validated, block, &proof)?;
+                Some(proof)
+            } else {
+                None
+            };
+            let hash_work = std::cell::Cell::new((0, 0));
+            let (bytes, proof) = if let Some(cache) = self.cache.clone() {
+                let did_read = std::cell::Cell::new(false);
+                let bounded = self.bounded(block.len)?;
+                let result = cache
+                    .get_or_prepare_raw(
+                        block.blob,
+                        crate::resource_cache::ResourcePrepareBudget {
+                            value_bytes: block.len,
+                            scratch_bytes: block.len,
+                        },
+                        self.context.clone(),
+                        |shared| async {
+                            if let Some(bytes) = prior {
+                                Ok((bytes.clone(), prior_proof.as_ref().unwrap().clone()))
+                            } else {
+                                did_read.set(true);
+                                let context = OperationContext {
+                                    cancellation: shared.cancellation,
+                                    ..bounded
+                                };
+                                self.read_proven_payload(version, block, context, &hash_work)
+                                    .await
+                            }
+                        },
+                    )
+                    .await;
+                self.record_payload_hash_work(&hash_work);
+                let result = result?;
+                if did_read.get() {
+                    self.stats.resource_bytes_read = checked_bytes(
+                        self.stats.resource_bytes_read,
+                        block.len,
+                        self.limits.max_resource_bytes,
+                    )?;
+                } else {
                     self.stats.reused_resource_bytes = checked_bytes(
                         self.stats.reused_resource_bytes,
                         block.len,
                         self.limits.max_resource_bytes,
                     )?;
-                    Arc::clone(bytes)
-                } else {
-                    let read = self.read(version, &block.role, block.len).await?;
-                    self.stats.resource_bytes_read = checked_bytes(
-                        self.stats.resource_bytes_read,
-                        read.len() as u64,
-                        self.limits.max_resource_bytes,
-                    )?;
-                    Arc::<[u8]>::from(read)
-                };
-                validated
-                    .validate_blob(&block.role, &bytes)
-                    .map_err(invalid)?;
-                blocks.insert(block.blob, bytes);
+                }
+                result
+            } else if let Some(bytes) = prior {
+                self.stats.reused_resource_bytes = checked_bytes(
+                    self.stats.reused_resource_bytes,
+                    block.len,
+                    self.limits.max_resource_bytes,
+                )?;
+                (bytes.clone(), prior_proof.as_ref().unwrap().clone())
             } else {
-                // The same digest may occur in different typed streams; validate every use.
-                validated
-                    .validate_blob(&block.role, &blocks[&block.blob])
-                    .map_err(invalid)?;
+                let result = self
+                    .read_proven_payload(version, block, self.bounded(block.len)?, &hash_work)
+                    .await;
+                self.record_payload_hash_work(&hash_work);
+                let result = result?;
+                self.stats.resource_bytes_read = checked_bytes(
+                    self.stats.resource_bytes_read,
+                    block.len,
+                    self.limits.max_resource_bytes,
+                )?;
+                result
+            };
+            // Same allocation + same borrowed descriptor + same role was checked above.
+            // A cache value backed by another allocation still receives its own typed validation.
+            if !prior.is_some_and(|p| Arc::ptr_eq(p, &bytes)) {
+                self.validate_payload_use(validated, block, &proof)?;
             }
+            blocks.insert(block.blob, bytes);
+        } else {
+            // Shared content identity does not imply shared typed interpretation.
+            let proof = self.prove_payload(block, &blocks[&block.blob])?;
+            self.validate_payload_use(validated, block, &proof)?;
         }
         self.check()?;
-        Ok(document)
+        Ok(())
     }
 
     async fn header(&mut self, version: ResourceVersion, max_bytes: u64) -> Result<Vec<u8>, Error> {
@@ -640,6 +896,56 @@ impl<'a> Loader<'a> {
         max_bytes: u64,
     ) -> Result<Vec<u8>, Error> {
         let context = self.bounded(max_bytes)?;
+        self.read_in_context(version, role, max_bytes, context)
+            .await
+    }
+    async fn read_in_context(
+        &self,
+        version: ResourceVersion,
+        role: &str,
+        max_bytes: u64,
+        context: OperationContext,
+    ) -> Result<Vec<u8>, Error> {
+        let result = self
+            .read_response_in_context(version, role, max_bytes, context)
+            .await?;
+        if BlobId::for_bytes(&result.bytes) != result.blob {
+            return Err(if role == "content" {
+                invalid("resource header integrity mismatch")
+            } else {
+                payload_invalid("resource payload integrity mismatch")
+            });
+        }
+        Ok(result.bytes)
+    }
+    async fn read_proven_payload(
+        &self,
+        version: ResourceVersion,
+        block: &DataBlock,
+        context: OperationContext,
+        hash_work: &std::cell::Cell<(u64, u64)>,
+    ) -> Result<(Arc<[u8]>, VerifiedBlob), Error> {
+        let result = self
+            .read_response_in_context(version, &block.role, block.len, context)
+            .await?;
+        if result.blob != block.blob || result.bytes.len() as u64 != block.len {
+            return Err(payload_invalid(
+                "payload response disagrees with descriptor",
+            ));
+        }
+        let bytes: Arc<[u8]> = Arc::from(result.bytes);
+        let (count, bytes_hashed) = hash_work.get();
+        hash_work.set((count + 1, bytes_hashed + bytes.len() as u64));
+        let proof = VerifiedBlob::verify(&bytes, block.blob).map_err(payload_invalid)?;
+        Ok((bytes, proof))
+    }
+    async fn read_response_in_context(
+        &self,
+        version: ResourceVersion,
+        role: &str,
+        max_bytes: u64,
+        context: OperationContext,
+    ) -> Result<cell_project::ProjectResourceBlob, Error> {
         let result = self
             .port
             .read_resource_blob(
@@ -660,12 +966,39 @@ impl<'a> Loader<'a> {
             || result.revision != version.revision
             || result.role != role
             || result.bytes.len() as u64 > max_bytes
-            || BlobId::for_bytes(&result.bytes) != result.blob
         {
             return Err(invalid(
                 "resource port response identity or integrity mismatch",
             ));
         }
-        Ok(result.bytes)
+        Ok(result)
     }
+}
+
+/// Merge usages only after the complete descriptor graph is authorized; queue order cannot hide
+/// a Texture needed by another material. Effect images retain their independent rendering role.
+pub(crate) fn demanded_textures<'a>(
+    demand: cell_3d::display::ResourceDemand,
+    materials: impl Iterator<Item = &'a MaterialAsset>,
+    effects: impl Iterator<Item = &'a cell_3d::effects::EffectAsset>,
+    resolve: impl Fn(AssetRef) -> Option<ResourceVersion>,
+) -> std::collections::BTreeSet<ResourceVersion> {
+    let mut result = std::collections::BTreeSet::new();
+    for material in materials {
+        for binding in &material.textures {
+            if demand.needs_texture(material, binding.usage) {
+                result.extend(resolve(binding.texture));
+            }
+        }
+    }
+    for effect in effects {
+        for resource in &effect.resources {
+            if resource.kind == cell_3d::effects::ResourceKind::Texture {
+                if let cell_3d::effects::EffectResourceSource::Asset(reference) = resource.source {
+                    result.extend(resolve(reference));
+                }
+            }
+        }
+    }
+    result
 }

@@ -31,6 +31,8 @@ fn material() -> Arc<AssetResourceSnapshot> {
         blocks: BTreeMap::new(),
         current_versions: BTreeMap::from([(root.asset, root)]),
         stats: Default::default(),
+        demand: cell_3d::display::ResourceDemand::FULL,
+        prepared: Default::default(),
     })
 }
 #[test]
@@ -180,7 +182,7 @@ fn gpu_studio_renders_shapes_floor_reuses_target_and_clears_failed_image() {
             })
             .await
             .unwrap();
-        render::RenderContext::new(instance, Arc::new(device), Arc::new(queue), None, None)
+        render::RenderContext::new(instance, device, queue, None, None)
     });
     let mut ui =
         render::UiMeshRenderer::new_with_format(&context, wgpu::TextureFormat::Rgba8UnormSrgb);
@@ -191,10 +193,29 @@ fn gpu_studio_renders_shapes_floor_reuses_target_and_clears_failed_image() {
     let render = |preview: &mut MaterialPreview,
                   images: &mut render::ui::external_image::ExternalImageRegistry| {
         const EDGE: u32 = 192;
+        crate::preview_resource_frame::settle(&context, images, |frame| {
+            preview.encode(
+                frame,
+                image_id,
+                Rect::from_min_max(Vec2::ZERO, Vec2::splat(EDGE as f32)),
+                Some(&material),
+                None,
+            )?;
+            Ok(preview
+                .gpu
+                .as_ref()
+                .is_some_and(|g| !g.renderer.streamed_status().pending)
+                && !preview.budget_deferred())
+        });
         let mut encoder = context.device().create_command_encoder(&Default::default());
+        let mut pins = context.device_resources().new_frame().unwrap();
         let mut frame = UiGpuFrame {
+            resources: &mut render::core::frame_resources::FrameResourceBudget::new(
+                Default::default(),
+            ),
             context: &context,
             encoder: &mut encoder,
+            pins: &mut pins,
             images,
             logical_size: Vec2::splat(EDGE as f32),
             physical_size: (EDGE, EDGE),
@@ -237,7 +258,10 @@ fn gpu_studio_renders_shapes_floor_reuses_target_and_clears_failed_image() {
                 depth_or_array_layers: 1,
             },
         );
-        context.queue().submit([encoder.finish()]);
+        context
+            .device_resources()
+            .submit_tracked(encoder.finish(), pins)
+            .unwrap();
         let (sender, receiver) = std::sync::mpsc::channel();
         buffer
             .slice(..)
@@ -301,9 +325,12 @@ fn gpu_studio_renders_shapes_floor_reuses_target_and_clears_failed_image() {
         .unwrap();
     }
     let mut encoder = context.device().create_command_encoder(&Default::default());
+    let mut pins = context.device_resources().new_frame().unwrap();
     let mut frame = UiGpuFrame {
+        resources: &mut render::core::frame_resources::FrameResourceBudget::new(Default::default()),
         context: &context,
         encoder: &mut encoder,
+        pins: &mut pins,
         images,
         logical_size: Vec2::splat(192.),
         physical_size: (192, 192),

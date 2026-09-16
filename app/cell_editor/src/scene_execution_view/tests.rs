@@ -1,0 +1,1277 @@
+//! Session regressions use a tiny authorized-style snapshot with animated attachment and FX.
+use super::*;
+use crate::scene_execution::{SceneExecutionControl, SceneExecutionOptions, SceneExecutionStart};
+use cell_3d::animation::{
+    AnimationAsset, AnimationChannel, AnimationClip, Interpolation, NodeAnimationTrack,
+};
+use cell_3d::{asset::*, document::*, effects::*, projection::*};
+use cell_id::{IdGeneratorExt, SystemIdGenerator};
+use scene_editor::SceneResourceSnapshot;
+use serde_json::json;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+struct Fixture {
+    snapshot: SceneResourceSnapshot,
+    entity: SceneEntityId,
+    clip: Option<ResourceVersion>,
+    animator: Option<SceneComponentId>,
+}
+fn id(s: &str) -> LocalId {
+    LocalId::new(s).unwrap()
+}
+fn version() -> ResourceVersion {
+    ResourceVersion {
+        asset: SystemIdGenerator.generate(),
+        revision: SystemIdGenerator.generate(),
+    }
+}
+fn tiny_model() -> (ModelAsset, Vec<u8>) {
+    let mut bytes: Vec<_> = [0_f32, 0., 0., 1., 0., 0., 0., 1., 0.]
+        .into_iter()
+        .flat_map(f32::to_le_bytes)
+        .collect();
+    bytes.extend([0_u32, 1, 2].into_iter().flat_map(u32::to_le_bytes));
+    let positions = TypedStream {
+        format: ElementFormat::F32x3,
+        count: 3,
+        stride: 12,
+        chunks: vec![BlobSpan {
+            role: "geometry".into(),
+            offset: 0,
+            len: 36,
+        }],
+    };
+    let indices = TypedStream {
+        format: ElementFormat::U32,
+        count: 3,
+        stride: 4,
+        chunks: vec![BlobSpan {
+            role: "geometry".into(),
+            offset: 36,
+            len: 12,
+        }],
+    };
+    let model = ModelAsset {
+        coordinates: CoordinateSystem::RightHandedYUpMeters,
+        blocks: vec![DataBlock {
+            role: "geometry".into(),
+            blob: db::BlobId::for_bytes(&bytes),
+            len: bytes.len() as u64,
+        }],
+        nodes: vec![
+            ModelNode {
+                id: id("basis"),
+                name: "Import root scale".into(),
+                parent: None,
+                transform: Transform {
+                    scale: [0.03; 3],
+                    ..Default::default()
+                },
+                mesh: None,
+            },
+            ModelNode {
+                id: id("plug"),
+                name: "Animated attachment".into(),
+                parent: Some(id("basis")),
+                transform: Transform {
+                    translation: [2., 0., 0.],
+                    ..Default::default()
+                },
+                mesh: Some(id("mesh")),
+            },
+        ],
+        meshes: vec![ModelMesh {
+            id: id("mesh"),
+            primitives: vec![MeshPrimitive {
+                id: id("triangle"),
+                positions,
+                indices,
+                normals: None,
+                tangents: None,
+                texcoords: vec![],
+                colors: None,
+                joints: None,
+                weights: None,
+                material_slot: None,
+                bounds: Bounds {
+                    min: [0.; 3],
+                    max: [1., 1., 0.],
+                },
+            }],
+        }],
+        material_slots: vec![],
+        lighting: None,
+        skinning: None,
+    };
+    model.validate().unwrap();
+    AssetDocument::new(AssetData::Model(model.clone()))
+        .validate_blob("geometry", &bytes)
+        .unwrap();
+    (model, bytes)
+}
+fn fixture(with_model: bool, model_anchor: bool) -> Fixture {
+    let mut ids = SystemIdGenerator;
+    let scene_asset = ids.generate();
+    let effect_version = version();
+    let texture_version = version();
+    let mut scene = SceneDocument::new("Small FX frame fixture");
+    scene.schema_version = 4;
+    let entity = scene.create_entity(&mut ids, None, "Engine").unwrap();
+    scene
+        .set_transform(
+            entity,
+            SceneTransform {
+                translation: [10., 0., 0.],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let transform = scene.entities[&entity].components[0];
+    let pixel: Arc<[u8]> = Arc::from([255_u8; 4]);
+    let block = DataBlock {
+        role: "pixels".into(),
+        blob: db::BlobId::for_bytes(&pixel),
+        len: 4,
+    };
+    let texture = TextureAsset {
+        format: PixelFormat::Rgba8Unorm,
+        origin: PixelOrigin::TopLeft,
+        blocks: vec![block.clone()],
+        mips: vec![TextureMip {
+            width: 1,
+            height: 1,
+            chunks: vec![BlobSpan {
+                role: "pixels".into(),
+                offset: 0,
+                len: 4,
+            }],
+        }],
+    };
+    texture.validate().unwrap();
+    let effect:EffectAsset = serde_json::from_value(json!({
+        "name":"Pinned particle","profile":"teaching_v1","tick_rate":120,"duration_ticks":960,
+        "play_mode":"periodic","seed":3,
+        "resources":[{"id":"white","kind":"texture","source":{"asset":texture_version.asset,"revision":texture_version.revision}}],
+        "anchors":[{"id":"origin","preview_transform":{"translation":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]}}],
+        "paths":[],"surfaces":[],"emitters":[{
+            "id":"stationary","anchor":"origin","space":"anchor_local",
+            "transform":{"translation":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1]},
+            "window":[0,1],"rate_per_second":0,"bursts":[{"tick":0,"count":1}],"lifetime_ticks":[960,960],
+            "motion":{"kind":"ballistic","speed":[0,0],"cone_degrees":0,"acceleration":[0,0,0]},
+            "output":{"texture":"white","blend":"alpha","intensity":1},
+            "size_over_life":[{"u":0,"value":0.04},{"u":1,"value":0.04}],
+            "color_over_life":[{"u":0,"value":[1,1,1,1]},{"u":1,"value":[1,1,1,1]}]
+        }]
+    })).unwrap();
+    effect.compile().unwrap();
+    let mut resources = SceneProjectionResources::default();
+    let mut blocks = BTreeMap::from([(block.blob, pixel)]);
+    let mut current_versions = BTreeMap::from([
+        (texture_version.asset, texture_version),
+        (effect_version.asset, effect_version),
+    ]);
+    let mut animations = BTreeMap::new();
+    let (clip, animator, anchor_component, node) = if with_model {
+        let model_version = version();
+        let clip_version = version();
+        let (model, geometry) = tiny_model();
+        blocks.insert(model.blocks[0].blob, Arc::from(geometry));
+        resources.models.insert(
+            model_version.asset,
+            Arc::new(Versioned {
+                version: model_version,
+                document: model,
+            }),
+        );
+        current_versions.insert(model_version.asset, model_version);
+        current_versions.insert(clip_version.asset, clip_version);
+        let renderer = scene
+            .add_component(
+                &mut ids,
+                entity,
+                SceneComponentKind::MeshRenderer {
+                    model: model_version.asset,
+                    materials: vec![],
+                    material_bindings: vec![],
+                    cast_shadows: false,
+                    receive_shadows: false,
+                },
+            )
+            .unwrap();
+        let animator = scene
+            .add_component(
+                &mut ids,
+                entity,
+                SceneComponentKind::Animator {
+                    controller: None,
+                    clips: vec![clip_version.asset],
+                    autoplay: true,
+                    speed: 1.,
+                },
+            )
+            .unwrap();
+        let clip = AnimationClip {
+            name: "Cycle_720".into(),
+            duration: 8.,
+            tracks: vec![NodeAnimationTrack {
+                node: id("plug"),
+                translation: Some(AnimationChannel {
+                    interpolation: Interpolation::Linear,
+                    components: 3,
+                    times: vec![0., 8.],
+                    values: vec![2., 0., 0., 10., 0., 0.],
+                    in_tangents: None,
+                    out_tangents: None,
+                }),
+                rotation: None,
+                scale: None,
+            }],
+        };
+        clip.validate().unwrap();
+        animations.insert(clip_version, Arc::new(AnimationAsset { clip }));
+        (
+            Some(clip_version),
+            Some(animator),
+            if model_anchor { renderer } else { transform },
+            model_anchor.then(|| EffectModelNode {
+                model: AssetRef {
+                    asset: model_version.asset,
+                    revision: Some(model_version.revision),
+                },
+                node: id("plug"),
+            }),
+        )
+    } else {
+        (None, None, transform, None)
+    };
+    let target = |component, model_node| EffectTarget::Scene {
+        scene: scene_asset,
+        entity,
+        component,
+        instance_path: vec![],
+        model_node,
+    };
+    let clock_target = animator.map(|a| target(a, None));
+    let binding = EffectComponent {
+        effect: AssetRef {
+            asset: effect_version.asset,
+            revision: Some(effect_version.revision),
+        },
+        enabled: true,
+        seed_override: None,
+        tint: [1.; 4],
+        intensity: 1.,
+        anchors: BTreeMap::from([(
+            id("origin"),
+            EffectAnchorBinding {
+                target: target(anchor_component, node),
+                offset: SceneTransform::default(),
+            },
+        )]),
+        clock: clock_target
+            .clone()
+            .map_or(EffectClockBinding::Scene { group: id("fx") }, |target| {
+                EffectClockBinding::Animator { target }
+            }),
+        clip_phase_maps: clip
+            .zip(clock_target)
+            .map(|(clip, target)| {
+                vec![EffectClipPhaseMap {
+                    clip: AssetRef {
+                        asset: clip.asset,
+                        revision: Some(clip.revision),
+                    },
+                    target,
+                    phase_start_tick: 0,
+                    phase_end_tick: 960,
+                }]
+            })
+            .unwrap_or_default(),
+        phase_offset_ticks: 0,
+    };
+    scene
+        .add_component(&mut ids, entity, SceneComponentKind::Effect(binding))
+        .unwrap();
+    scene.validate().unwrap();
+    let projection =
+        project_static_scene(&scene, &resources, Default::default(), &|| false).unwrap();
+    let mut snapshot = SceneResourceSnapshot {
+        residency_generation: 0,
+        readiness: Default::default(),
+        project: ids.generate(),
+        project_revision: cell_project::ProjectRevision::new(7),
+        scene_asset,
+        author_revision: 3,
+        author_dirty: false,
+        scene,
+        resources,
+        effects: BTreeMap::from([(effect_version, Arc::new(effect))]),
+        effect_models: Default::default(),
+        materials: Default::default(),
+        textures: BTreeMap::from([(texture_version, Arc::new(texture))]),
+        animations,
+        blocks,
+        current_versions,
+        projection,
+        stats: Default::default(),
+        demand: cell_3d::display::ResourceDemand::FULL,
+        prepared: Default::default(),
+    };
+    // This fixture's CPU setup uses the same sealed decoders as the loader. Runtime rendering
+    // receives only verified inputs and never falls back to decoding on the UI thread.
+    let mut primitives = BTreeMap::new();
+    for model in snapshot.resources.models.values() {
+        for primitive in model.document.meshes.iter().flat_map(|m| &m.primitives) {
+            let decoded = model
+                .document
+                .decode_verified_primitive(&primitive.id, 1024 * 1024, |block| {
+                    snapshot.blocks.get(&block.blob).map(AsRef::as_ref)
+                })
+                .unwrap();
+            primitives.insert(
+                PrimitiveKey {
+                    model: model.version,
+                    primitive: primitive.id.clone(),
+                },
+                Arc::new(decoded),
+            );
+        }
+    }
+    let mips = snapshot
+        .textures
+        .iter()
+        .map(|(version, texture)| {
+            let decoded = texture
+                .decode_verified_mips(1024 * 1024, |block| {
+                    snapshot.blocks.get(&block.blob).map(AsRef::as_ref)
+                })
+                .unwrap();
+            (*version, Arc::new(decoded))
+        })
+        .collect();
+    snapshot.prepared = scene_editor::PreparedResources::from_verified(primitives, mips);
+    assert_eq!(snapshot.effect_instances().unwrap().len(), 1);
+    Fixture {
+        snapshot,
+        entity,
+        clip,
+        animator,
+    }
+}
+
+#[test]
+fn retina_targets_respect_hdr_depth_and_dimension_budgets() {
+    for (size, scale) in [
+        (Vec2::splat(8192.), 2.),
+        (Vec2::new(3000., 1700.), 2.),
+        (Vec2::new(10000., 1000.), 1.),
+    ] {
+        let limits = StaticViewLimits::default();
+        let (w, h) = target_size(size, scale, 8192, limits).unwrap();
+        assert!(w <= 8192 && h <= 8192);
+        assert!(u64::from(w) * u64::from(h) * 8 <= limits.max_hdr_bytes);
+        assert!(u64::from(w) * u64::from(h) * 4 <= limits.max_depth_bytes);
+        assert!((w as f32 / h as f32 - size.x / size.y).abs() < 0.02);
+    }
+    assert!(target_size(Vec2::splat(f32::NAN), 1., 8192, Default::default()).is_err());
+    assert!(target_size(Vec2::splat(256.), 0., 8192, Default::default()).is_err());
+}
+
+#[test]
+#[ignore = "requires actual GPU; isolated runtime view, pause/camera/resize and submission pins"]
+fn runtime_view_pauses_simulation_but_redraws_camera_and_resets_on_new_run() {
+    let ctx = pollster::block_on(async {
+        let instance = Arc::new(wgpu::Instance::new(
+            wgpu::InstanceDescriptor::new_without_display_handle(),
+        ));
+        let adapter = instance.request_adapter(&Default::default()).await.unwrap();
+        eprintln!("Runtime session GPU {:?}", adapter.get_info());
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                required_limits: wgpu::Limits::downlevel_defaults()
+                    .using_resolution(adapter.limits()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        render::RenderContext::new(instance, device, queue, None, None)
+    });
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut f = fixture(true, true);
+    f.snapshot.author_dirty = true;
+    for component in f.snapshot.scene.components.values_mut() {
+        if let SceneComponentKind::MeshRenderer {
+            cast_shadows,
+            receive_shadows,
+            ..
+        } = &mut component.kind
+        {
+            *cast_shadows = true;
+            *receive_shadows = true;
+        }
+    }
+    f.snapshot.projection = project_static_scene(
+        &f.snapshot.scene,
+        &f.snapshot.resources,
+        Default::default(),
+        &|| false,
+    )
+    .unwrap();
+    let source = Arc::new(f.snapshot);
+    let authored = source.scene.clone();
+    let mut session = SceneExecutionSession::default();
+    let start = |session: &mut SceneExecutionSession| {
+        let ticket = session
+            .start(SceneExecutionStart {
+                source: source.clone(),
+                observer: Default::default(),
+                options: SceneExecutionOptions::default(),
+            })
+            .unwrap();
+        session
+            .complete_preparation(ticket.run_id, Ok(source.clone()))
+            .unwrap();
+        session.advance(0.5).unwrap();
+        let fit_bounds = session.projection().unwrap().bounds;
+        session.observer.fit(fit_bounds, Vec2::splat(256.)).unwrap();
+        session.control(SceneExecutionControl::Pause).unwrap();
+        ticket.run_id
+    };
+    let first_run = start(&mut session);
+    let mut runtime = SceneExecutionView::default();
+    let mut ui = render::UiMeshRenderer::new_with_format(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let images = ui.external_images_mut();
+    let image = ExternalImageId::new();
+    use render::core::frame_resources::FrameResourceLimits;
+    let low_limits = FrameResourceLimits {
+        cpu_prepare_bytes: 88,
+        upload_bytes: 4096,
+    };
+    // The configured 4 KiB limit cannot silently pay the cold renderer's 16,484-byte defaults.
+    assert!(
+        host_frame(&ctx, images, &mut runtime, &session, image, 256, low_limits)
+            .unwrap_err()
+            .contains("initialization")
+    );
+    // Declare ordinary 16 MiB initialization frames, including studio IBL. The following
+    // 4 KiB experiment then measures streaming/dynamic work, not hidden initialization credit.
+    let mut init_source = (*source).clone();
+    init_source.scene = SceneDocument::new("Explicit runtime initialization");
+    init_source.projection = Default::default();
+    init_source.animations.clear();
+    init_source.effects.clear();
+    let init_source = Arc::new(init_source);
+    let mut init_session = SceneExecutionSession::default();
+    let init_ticket = init_session
+        .start(SceneExecutionStart {
+            source: init_source.clone(),
+            observer: Default::default(),
+            options: Default::default(),
+        })
+        .unwrap();
+    init_session
+        .complete_preparation(init_ticket.run_id, Ok(init_source))
+        .unwrap();
+    let mut initialized = false;
+    let mut initialization_bytes = 0;
+    for _ in 0..16 {
+        let (pixels, work) = host_frame(
+            &ctx,
+            images,
+            &mut runtime,
+            &init_session,
+            image,
+            256,
+            Default::default(),
+        )
+        .unwrap();
+        initialization_bytes += work.dynamic_upload_reserved_bytes + work.scheduled_upload_bytes;
+        if pixels.is_some() {
+            initialized = true;
+            break;
+        }
+    }
+    assert!(initialized);
+    assert!(initialization_bytes >= 16_484 + 274_416);
+    init_session.stop();
+    host_frame(
+        &ctx,
+        images,
+        &mut runtime,
+        &init_session,
+        image,
+        256,
+        Default::default(),
+    )
+    .unwrap();
+    assert!(runtime.gpu.is_none());
+    let (initial_pixels, initial_work) =
+        host_frame(&ctx, images, &mut runtime, &session, image, 256, low_limits).unwrap();
+    assert!(initial_pixels.is_none());
+    assert_eq!(initial_work.cpu_prepared_bytes, 88);
+    assert!(runtime.cpu_preparation_pending());
+    let packed_capacity = runtime
+        .gpu
+        .as_ref()
+        .unwrap()
+        .renderer
+        .streamed_status()
+        .cpu_packed_source_bytes;
+    session.control(SceneExecutionControl::Resume).unwrap();
+    for _ in 0..2 {
+        session.advance(0.1).unwrap();
+        let (pixels, work) =
+            host_frame(&ctx, images, &mut runtime, &session, image, 256, low_limits).unwrap();
+        assert!(pixels.is_none());
+        assert_eq!(
+            work.cpu_prepared_bytes, 88,
+            "animation must continue the same CPU packing job"
+        );
+        assert_eq!(
+            runtime
+                .gpu
+                .as_ref()
+                .unwrap()
+                .renderer
+                .streamed_status()
+                .cpu_packed_source_bytes,
+            packed_capacity
+        );
+    }
+    session.control(SceneExecutionControl::Pause).unwrap();
+    let fit_bounds = session.projection().unwrap().bounds;
+    session.observer.fit(fit_bounds, Vec2::splat(256.)).unwrap();
+    let frame_limits = std::cell::Cell::new(low_limits);
+    let last_work = std::cell::Cell::new(None);
+    let replace_target = std::cell::Cell::new(false);
+    let mut frame = |runtime: &mut SceneExecutionView,
+                     session: &SceneExecutionSession,
+                     edge: u32|
+     -> Result<Vec<u8>, String> {
+        for _ in 0..128 {
+            if replace_target.replace(false) {
+                images
+                    .create_target(image, edge, edge, wgpu::TextureFormat::Rgba8UnormSrgb)
+                    .unwrap();
+            }
+            let (pixels, work) = host_frame(
+                &ctx,
+                images,
+                runtime,
+                session,
+                image,
+                edge,
+                frame_limits.get(),
+            )?;
+            last_work.set(Some(work));
+            if let Some(pixels) = pixels {
+                return Ok(pixels);
+            }
+        }
+        Err("runtime streamed resources did not become drawable within 128 host frames".into())
+    };
+    let first = frame(&mut runtime, &session, 256).unwrap();
+    frame_limits.set(FrameResourceLimits::default());
+    assert_eq!(
+        runtime.resolved_plan().unwrap().actual.lighting,
+        cell_3d::display::LightingSource::StudioLights
+    );
+    assert!(runtime.resolved_plan().unwrap().actual.studio_ibl);
+    assert!(runtime.resolved_plan().unwrap().requested.shadows);
+    assert!(runtime.lighting_diagnostic().unwrap().contains("预览灯光"));
+    assert!(source.projection.lights.is_empty());
+    assert!(matches!(
+        runtime.shadow_status(),
+        Some(DirectionalShadowStatus::Active { resolution: 2048 })
+    ));
+    assert!(runtime.gpu.as_ref().unwrap().view.stats().shadow_draw_calls > 0);
+    let initial = runtime
+        .gpu
+        .as_ref()
+        .unwrap()
+        .renderer
+        .stats()
+        .update_generation;
+    assert_eq!(initial, 1);
+    assert!(
+        first.chunks_exact(4).any(|pixel| pixel != &first[..4]),
+        "mesh/FX must render beyond clear background"
+    );
+    // An unrelated UI redraw of an unchanged paused view reuses the image, with no producer
+    // uploads; camera changes still redraw. Replacing the backing target invalidates that cache.
+    let same = frame(&mut runtime, &session, 256).unwrap();
+    assert_eq!(same, first);
+    let idle = last_work.get().unwrap();
+    assert_eq!(idle.cpu_prepared_bytes, 0);
+    assert_eq!(idle.dynamic_upload_reserved_bytes, 0);
+    assert_eq!(idle.scheduled_upload_bytes, 0);
+    replace_target.set(true);
+    let recreated = frame(&mut runtime, &session, 256).unwrap();
+    assert_eq!(
+        recreated, first,
+        "same-sized replacement target must be repainted"
+    );
+    assert!(last_work.get().unwrap().dynamic_upload_reserved_bytes > 0);
+    let frozen = session.sample();
+    let projection = session.projection().cloned();
+    let particles = session.effect_inputs()[0].frame.clone();
+    let graph = runtime.gpu.as_ref().unwrap().view.graph_signature();
+    assert!(graph.is_some());
+    for _ in 0..3 {
+        session.observer.rotate(Vec2::new(20., 8.)).unwrap();
+        assert!(!session.advance(2.).unwrap());
+        let redraw = frame(&mut runtime, &session, 256).unwrap();
+        assert_ne!(redraw, first);
+        assert!(last_work.get().unwrap().dynamic_upload_reserved_bytes > 0);
+        let repeated = frame(&mut runtime, &session, 256).unwrap();
+        assert_eq!(repeated, redraw);
+        assert_eq!(last_work.get().unwrap().dynamic_upload_reserved_bytes, 0);
+        let gpu = runtime.gpu.as_ref().unwrap();
+        assert_eq!(gpu.renderer.stats().update_generation, initial);
+        assert_eq!(gpu.view.graph_signature(), graph);
+        assert_eq!(gpu.view.stats().gizmo_draw_calls, 0);
+        assert_eq!(gpu.view.stats().highlight_draw_calls, 0);
+        assert_eq!(gpu.view.stats().environment_draw_calls, 0);
+        assert_eq!(session.sample(), frozen);
+        assert_eq!(session.projection(), projection.as_ref());
+        assert_eq!(session.effect_inputs()[0].frame, &particles);
+    }
+    frame(&mut runtime, &session, 512).unwrap();
+    assert_eq!(
+        runtime
+            .gpu
+            .as_ref()
+            .unwrap()
+            .renderer
+            .stats()
+            .update_generation,
+        initial
+    );
+    assert_ne!(runtime.gpu.as_ref().unwrap().view.graph_signature(), graph);
+    session.control(SceneExecutionControl::Resume).unwrap();
+    session.advance(0.1).unwrap();
+    frame(&mut runtime, &session, 256).unwrap();
+    assert_eq!(
+        runtime
+            .gpu
+            .as_ref()
+            .unwrap()
+            .renderer
+            .stats()
+            .update_generation,
+        initial + 1
+    );
+    let stats = runtime.gpu.as_ref().unwrap().view.stats();
+    assert!(stats.hdr_bytes > 0 && stats.display_draw_calls > 0);
+    eprintln!(
+        "RUNTIME_VIEW graph={:?} stats={stats:?}",
+        runtime.gpu.as_ref().unwrap().view.graph_pass_names()
+    );
+    let old_run = runtime.gpu.as_ref().unwrap().run;
+    session.stop();
+    let second_run = start(&mut session);
+    assert_ne!(first_run, second_run);
+    frame(&mut runtime, &session, 256).unwrap();
+    assert_ne!(runtime.gpu.as_ref().unwrap().run, old_run);
+    assert_eq!(
+        runtime
+            .gpu
+            .as_ref()
+            .unwrap()
+            .renderer
+            .stats()
+            .update_generation,
+        1
+    );
+    assert_eq!(source.scene, authored);
+    assert!(source.author_dirty);
+    assert!(!runtime.resolved_plan().unwrap().actual.editor_overlay);
+    session.stop();
+
+    // An authored Point rig must not be silently replaced by studio lights or acquire fake shadows.
+    let mut point_scene = (*source).clone();
+    let mut ids = SystemIdGenerator;
+    let lamp = point_scene
+        .scene
+        .create_entity(&mut ids, None, "Authored Point light")
+        .unwrap();
+    point_scene
+        .scene
+        .add_component(
+            &mut ids,
+            lamp,
+            SceneComponentKind::PunctualLight {
+                light: cell_3d::light::PunctualLight::Point {
+                    color_linear: [0.8, 0.5, 0.2],
+                    intensity_candela: 1.,
+                    range_meters: None,
+                },
+            },
+        )
+        .unwrap();
+    point_scene.projection = project_static_scene(
+        &point_scene.scene,
+        &point_scene.resources,
+        Default::default(),
+        &|| false,
+    )
+    .unwrap();
+    let point_scene = Arc::new(point_scene);
+    let point_author = point_scene.scene.clone();
+    let ticket = session
+        .start(SceneExecutionStart {
+            source: point_scene.clone(),
+            observer: Default::default(),
+            options: Default::default(),
+        })
+        .unwrap();
+    session
+        .complete_preparation(ticket.run_id, Ok(point_scene.clone()))
+        .unwrap();
+    session.advance(0.5).unwrap();
+    session.control(SceneExecutionControl::Pause).unwrap();
+    let fit_bounds = session.projection().unwrap().bounds;
+    session.observer.fit(fit_bounds, Vec2::splat(256.)).unwrap();
+    frame(&mut runtime, &session, 256).unwrap();
+    assert_eq!(
+        runtime.resolved_plan().unwrap().actual.lighting,
+        cell_3d::display::LightingSource::Scene
+    );
+    assert!(!runtime.resolved_plan().unwrap().actual.studio_ibl);
+    assert!(runtime.lighting_diagnostic().is_none());
+    assert_eq!(
+        runtime.shadow_status(),
+        Some(DirectionalShadowStatus::NoDirectionalLight)
+    );
+    assert_eq!(
+        runtime.gpu.as_ref().unwrap().view.stats().shadow_draw_calls,
+        0
+    );
+    assert_eq!(point_scene.scene, point_author);
+    session.stop();
+
+    // Even when the device cache is warm, descriptor-only input must not draw missing payloads.
+    // A new ready batch reveals geometry/FX at the existing paused logical sample.
+    use scene_editor::SceneResourceReadiness::{Pending, Ready};
+    let mut partial = (*source).clone();
+    partial.readiness = partial
+        .current_versions
+        .values()
+        .copied()
+        .map(|v| (v, Pending))
+        .collect();
+    partial.residency_generation = 0;
+    partial.blocks.clear();
+    partial.prepared = Default::default();
+    let partial = Arc::new(partial);
+    let ticket = session
+        .start(SceneExecutionStart {
+            source: partial.clone(),
+            observer: Default::default(),
+            options: Default::default(),
+        })
+        .unwrap();
+    session
+        .complete_preparation(ticket.run_id, Ok(partial))
+        .unwrap();
+    session.advance(0.5).unwrap();
+    session.control(SceneExecutionControl::Pause).unwrap();
+    let fit_bounds = session.projection().unwrap().bounds;
+    session.observer.fit(fit_bounds, Vec2::splat(256.)).unwrap();
+    let pending_pixels = frame(&mut runtime, &session, 256).unwrap();
+    assert_eq!(runtime.gpu.as_ref().unwrap().renderer.stats().draws, 0);
+    assert!(session.effect_inputs().is_empty());
+    let frozen_sample = session.sample();
+    let frozen_pose = session.projection().cloned();
+    let frozen_observer = session.observer;
+    let mut ready = (*source).clone();
+    ready.readiness = ready
+        .current_versions
+        .values()
+        .copied()
+        .map(|v| (v, Ready))
+        .collect();
+    ready.residency_generation = 1;
+    assert!(session.update_resources(Arc::new(ready)).unwrap());
+    let ready_pixels = frame(&mut runtime, &session, 256).unwrap();
+    assert_ne!(ready_pixels, pending_pixels);
+    assert_eq!(runtime.gpu.as_ref().unwrap().renderer.stats().draws, 1);
+    assert_eq!(
+        runtime
+            .gpu
+            .as_ref()
+            .unwrap()
+            .renderer
+            .stats()
+            .update_generation,
+        2
+    );
+    assert_eq!(session.effect_inputs().len(), 1);
+    assert_eq!(session.sample(), frozen_sample);
+    assert_eq!(session.projection(), frozen_pose.as_ref());
+    assert_eq!(session.observer, frozen_observer);
+    assert_eq!(runtime.gpu.as_ref().unwrap().residency, Some(1));
+    session.observer.rotate(Vec2::new(7., 3.)).unwrap();
+    frame(&mut runtime, &session, 256).unwrap();
+    assert_eq!(
+        runtime
+            .gpu
+            .as_ref()
+            .unwrap()
+            .renderer
+            .stats()
+            .update_generation,
+        2
+    );
+    session.stop();
+    assert!(frame(&mut runtime, &session, 256).unwrap().is_empty());
+    drop(frame);
+    assert!(runtime.gpu.is_none());
+    assert!(images.get(image).is_none());
+    assert_eq!(ctx.device_resources().budget().stats().submitted_frames, 0);
+
+    // Close the runtime and unregister its UI output before submitting the encoded frame.
+    // Only tracked pins may keep those allocations charged until actual GPU completion.
+    start(&mut session);
+    let mut encoder = ctx.device().create_command_encoder(&Default::default());
+    let mut pins = ctx.device_resources().new_frame().unwrap();
+    let mut frame_resources = render::core::frame_resources::FrameResourceBudget::default();
+    runtime
+        .encode(
+            &mut UiGpuFrame {
+                resources: &mut frame_resources,
+                context: &ctx,
+                encoder: &mut encoder,
+                pins: &mut pins,
+                images,
+                logical_size: Vec2::splat(256.),
+                physical_size: (256, 256),
+                scale_factor: 1.,
+            },
+            image,
+            Rect::from_min_max(Vec2::ZERO, Vec2::splat(256.)),
+            &session,
+        )
+        .unwrap();
+    let targets = || {
+        ctx.device_resources()
+            .budget()
+            .stats()
+            .by_class
+            .get(&render::core::resource_budget::ResourceClass::ViewTarget)
+            .copied()
+            .unwrap_or(0)
+    };
+    let allocated_targets = targets();
+    assert!(allocated_targets > 0);
+    runtime.clear();
+    images.unregister(image);
+    session.stop();
+    assert_eq!(
+        targets(),
+        allocated_targets,
+        "closing a view cannot release an unsubmitted frame's physical charge"
+    );
+    let cap = frame_resources.begin_upload_pump().unwrap();
+    let uploads =
+        render::core::upload_scheduler::UploadScheduler::shared(ctx.device_resources()).unwrap();
+    let upload = uploads.pump(cap).unwrap();
+    frame_resources
+        .finish_upload_pump(
+            upload.staging_bytes,
+            upload.payload_bytes,
+            upload.blocked.is_some(),
+        )
+        .unwrap();
+    ctx.device_resources()
+        .submit_tracked(encoder.finish(), pins)
+        .unwrap();
+    ctx.device()
+        .poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(std::time::Duration::from_secs(20)),
+        })
+        .unwrap();
+    assert_eq!(
+        targets(),
+        0,
+        "completed frame releases retired runtime targets"
+    );
+    assert_eq!(ctx.device_resources().budget().stats().submitted_frames, 0);
+
+    // A rejected whole-frame commit must not mark its candidate accepted. Raising the allowance
+    // on a later explicit redraw retries the same paused source, with no seek/restart required.
+    start(&mut session);
+    let frozen = session.sample();
+    let error = host_frame(
+        &ctx,
+        images,
+        &mut runtime,
+        &session,
+        image,
+        256,
+        FrameResourceLimits {
+            cpu_prepare_bytes: 16 * 1024 * 1024,
+            upload_bytes: 4,
+        },
+    )
+    .unwrap_err();
+    assert!(error.contains("whole frame allowance"));
+    assert!(runtime.gpu.as_ref().unwrap().sample.is_none());
+    let mut accepted = false;
+    for _ in 0..16 {
+        let (pixels, _) = host_frame(
+            &ctx,
+            images,
+            &mut runtime,
+            &session,
+            image,
+            256,
+            Default::default(),
+        )
+        .unwrap();
+        if pixels.is_some() {
+            accepted = true;
+            break;
+        }
+    }
+    assert!(accepted);
+    assert_eq!(runtime.gpu.as_ref().unwrap().renderer.stats().draws, 1);
+    assert_eq!(session.sample(), frozen);
+    session.stop();
+    host_frame(
+        &ctx,
+        images,
+        &mut runtime,
+        &session,
+        image,
+        256,
+        Default::default(),
+    )
+    .unwrap();
+    assert!(images.get(image).is_none());
+
+    // An earlier producer consuming this frame's allowance is a transient admission delay,
+    // never a simulation error or an automatic Pause. Keep the candidate and use the next frame.
+    start(&mut session);
+    session.control(SceneExecutionControl::Resume).unwrap();
+    session.advance(0.25).unwrap();
+    let before_busy = session.sample();
+    let normal_limits = FrameResourceLimits::default();
+    let (busy_pixels, _) = host_frame_with_reserved(
+        &ctx,
+        images,
+        &mut runtime,
+        &session,
+        image,
+        256,
+        normal_limits,
+        normal_limits.upload_bytes,
+    )
+    .unwrap();
+    assert!(busy_pixels.is_none());
+    assert_eq!(
+        session.state(),
+        crate::scene_execution::SceneExecutionState::Running
+    );
+    assert_eq!(session.sample(), before_busy);
+    assert!(
+        runtime
+            .gpu
+            .as_ref()
+            .unwrap()
+            .renderer
+            .streamed_status()
+            .pending
+    );
+    assert!(runtime.budget_deferred());
+    session.advance(0.1).unwrap();
+    assert!(session.sample().unwrap().seconds() > before_busy.unwrap().seconds());
+    let advanced = session.sample();
+    let mut resumed = false;
+    for _ in 0..16 {
+        let (pixels, _) = host_frame(
+            &ctx,
+            images,
+            &mut runtime,
+            &session,
+            image,
+            256,
+            normal_limits,
+        )
+        .unwrap();
+        if pixels.is_some() {
+            resumed = true;
+            break;
+        }
+    }
+    assert!(resumed);
+    assert_eq!(
+        session.state(),
+        crate::scene_execution::SceneExecutionState::Running
+    );
+    assert_eq!(session.sample(), advanced);
+    assert!(!runtime.budget_deferred());
+    session.stop();
+    host_frame(
+        &ctx,
+        images,
+        &mut runtime,
+        &session,
+        image,
+        256,
+        normal_limits,
+    )
+    .unwrap();
+
+    // Twenty real GPU lifecycles share only bounded device caches. Completed frame targets,
+    // private instance buffers and scoped consumers must not accumulate after Stop.
+    let uploads =
+        render::core::upload_scheduler::UploadScheduler::shared(ctx.device_resources()).unwrap();
+    uploads.collect_completed();
+    uploads.collect_unused();
+    let baseline = ctx.device_resources().budget().stats();
+    for cycle in 0..20 {
+        start(&mut session);
+        let frozen = session.sample();
+        let mut displayed = false;
+        for _ in 0..128 {
+            let (pixels, _) = host_frame(
+                &ctx,
+                images,
+                &mut runtime,
+                &session,
+                image,
+                256,
+                Default::default(),
+            )
+            .unwrap();
+            if pixels.is_some() {
+                displayed = true;
+                break;
+            }
+        }
+        assert!(
+            displayed,
+            "cycle {cycle} must publish a complete runtime image"
+        );
+        assert_eq!(session.sample(), frozen);
+        session.stop();
+        host_frame(
+            &ctx,
+            images,
+            &mut runtime,
+            &session,
+            image,
+            256,
+            Default::default(),
+        )
+        .unwrap();
+        uploads.collect_completed();
+        uploads.collect_unused();
+        let retired = ctx.device_resources().budget().stats();
+        assert_eq!(retired.submitted_frames, 0, "cycle {cycle}");
+        assert_eq!(retired.reserved_bytes, 0, "cycle {cycle}");
+        assert_eq!(
+            retired.physical_bytes, baseline.physical_bytes,
+            "cycle {cycle}"
+        );
+        assert_eq!(
+            retired.physical_resources, baseline.physical_resources,
+            "cycle {cycle}"
+        );
+        assert_eq!(retired.consumers, baseline.consumers, "cycle {cycle}");
+        assert_eq!(source.scene, authored);
+        assert!(source.author_dirty);
+    }
+    eprintln!(
+        "RUNTIME_STOP_CYCLES count=20 physical_bytes={} physical_resources={} consumers={} no_growth=true",
+        baseline.physical_bytes, baseline.physical_resources, baseline.consumers
+    );
+    assert!(pollster::block_on(scope.pop()).is_none());
+}
+
+#[test]
+fn missing_lights_get_explicit_preview_defaults_but_authored_lights_are_preserved() {
+    use cell_3d::{display::LightingSource, light::PunctualLight};
+    let empty = SceneProjection::default();
+    let fallback = runtime_plan(&empty).unwrap();
+    assert_eq!(fallback.actual.lighting, LightingSource::StudioLights);
+    assert!(fallback.actual.studio_ibl);
+    assert!(fallback.requested.shadows);
+    assert!(empty.lights.is_empty());
+    let f = fixture(true, true);
+    for light in [
+        PunctualLight::Point {
+            color_linear: [0.2, 0.4, 0.8],
+            intensity_candela: 3.,
+            range_meters: Some(10.),
+        },
+        PunctualLight::Directional {
+            color_linear: [1., 0.5, 0.2],
+            illuminance_lux: 2.,
+        },
+    ] {
+        let mut projection = f.snapshot.projection.clone();
+        projection.lights.push(ProjectedLight {
+            id: ProjectedLightId::Author(ProjectedComponentId::Author(f.animator.unwrap())),
+            light,
+            world: math::core::Affine3d::IDENTITY,
+        });
+        let before = projection.clone();
+        let plan = runtime_plan(&projection).unwrap();
+        assert_eq!(plan.actual.lighting, LightingSource::Scene);
+        assert!(!plan.actual.studio_ibl);
+        assert_eq!(projection, before);
+    }
+}
+
+/// Simulate the Host boundary: every producer sees one allowance, then exactly one device pump.
+/// GPU readiness is consumed by the next frame, including paused runtimes with no simulation tick.
+fn host_frame(
+    ctx: &render::RenderContext,
+    images: &mut render::ui::external_image::ExternalImageRegistry,
+    runtime: &mut SceneExecutionView,
+    session: &SceneExecutionSession,
+    image: ExternalImageId,
+    edge: u32,
+    limits: render::core::frame_resources::FrameResourceLimits,
+) -> Result<
+    (
+        Option<Vec<u8>>,
+        render::core::frame_resources::FrameResourceStats,
+    ),
+    String,
+> {
+    host_frame_with_reserved(ctx, images, runtime, session, image, edge, limits, 0)
+}
+fn host_frame_with_reserved(
+    ctx: &render::RenderContext,
+    images: &mut render::ui::external_image::ExternalImageRegistry,
+    runtime: &mut SceneExecutionView,
+    session: &SceneExecutionSession,
+    image: ExternalImageId,
+    edge: u32,
+    limits: render::core::frame_resources::FrameResourceLimits,
+    already_reserved: u64,
+) -> Result<
+    (
+        Option<Vec<u8>>,
+        render::core::frame_resources::FrameResourceStats,
+    ),
+    String,
+> {
+    use render::core::{frame_resources::FrameResourceBudget, upload_scheduler::UploadScheduler};
+    let mut encoder = ctx.device().create_command_encoder(&Default::default());
+    let mut pins = ctx.device_resources().new_frame().unwrap();
+    let mut resources = FrameResourceBudget::new(limits);
+    resources.reserve_dynamic_upload(already_reserved).unwrap();
+    let scheduler = UploadScheduler::shared(ctx.device_resources()).unwrap();
+    scheduler.collect_completed();
+    if scheduler.work_status().queued_jobs > 0 && limits.upload_bytes >= 4 {
+        resources
+            .protect_scheduler_upload(
+                (limits.upload_bytes / 2)
+                    .max(4)
+                    .min(resources.upload_remaining()),
+            )
+            .unwrap();
+    }
+    let size = Vec2::splat(edge as f32);
+    runtime.encode(
+        &mut UiGpuFrame {
+            context: ctx,
+            encoder: &mut encoder,
+            pins: &mut pins,
+            resources: &mut resources,
+            images,
+            logical_size: size,
+            physical_size: (edge, edge),
+            scale_factor: 1.,
+        },
+        image,
+        Rect::from_min_max(Vec2::ZERO, size),
+        session,
+    )?;
+    let complete = runtime.gpu.as_ref().is_none_or(|gpu| !gpu.deferred_frame);
+    let buffer = if complete {
+        images.get(image).map(|target| {
+            assert_eq!(target.size(), (edge, edge));
+            let buffer = ctx.device().create_buffer(&wgpu::BufferDescriptor {
+                label: Some("runtime-streamed-readback"),
+                size: u64::from(edge) * u64::from(edge) * 4,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            encoder.copy_texture_to_buffer(
+                wgpu::TexelCopyTextureInfo {
+                    texture: target.texture(),
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &buffer,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(edge * 4),
+                        rows_per_image: Some(edge),
+                    },
+                },
+                wgpu::Extent3d {
+                    width: edge,
+                    height: edge,
+                    depth_or_array_layers: 1,
+                },
+            );
+            buffer
+        })
+    } else {
+        None
+    };
+    let cap = resources.begin_upload_pump().unwrap();
+    let report = scheduler.pump(cap).unwrap();
+    resources
+        .finish_upload_pump(
+            report.staging_bytes,
+            report.payload_bytes,
+            report.blocked.is_some(),
+        )
+        .unwrap();
+    let stats = resources.stats();
+    assert_eq!(stats.upload_pump_calls, 1);
+    assert!(stats.cpu_prepared_bytes <= limits.cpu_prepare_bytes);
+    assert!(
+        stats.dynamic_upload_reserved_bytes + stats.scheduled_upload_bytes <= limits.upload_bytes
+    );
+    ctx.device_resources()
+        .submit_tracked(encoder.finish(), pins)
+        .map_err(|e| e.to_string())?;
+    let receiver = buffer.as_ref().map(|buffer| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        buffer.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        rx
+    });
+    ctx.device()
+        .poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(std::time::Duration::from_secs(20)),
+        })
+        .unwrap();
+    let pixels = if let Some(buffer) = buffer {
+        receiver
+            .unwrap()
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .unwrap()
+            .unwrap();
+        let pixels = buffer.slice(..).get_mapped_range().to_vec();
+        buffer.unmap();
+        Some(pixels)
+    } else {
+        complete.then(Vec::new)
+    };
+    Ok((pixels, stats))
+}

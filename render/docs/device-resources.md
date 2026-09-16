@@ -32,3 +32,7 @@ R09证明账本、域身份与真实GPU完成回调桥梁，尚未把原有所�
 后续R10迁Mesh/Texture/FX/Gaussian分配，R11迁共享pipeline/studio与UI，R13迁动态/上传，R16迁view/Graph目标。
 在最终覆盖审计前，DeviceBudgetStats仅表示已经纳管的分配，不能将其零值或上限称为整应用GPU内存已受控。
 见[实施计划](../../docs/development/render-pipeline-integration-plan.md)与[进度](../../docs/development/render-pipeline-integration-progress.md)。
+
+
+R13的队列上传、CPU准备许可、每帧额度与Host完成通知见[分帧资源上传](frame-resource-uploads.md)。
+分帧速率与设备/消费者驻留预算是两层约束；只有已迁入服务的路径包含在对应计数中。

@@ -58,6 +58,8 @@ pub struct SharedGpuPoolStats {
     pub hits: u64,
     /// Successful committed creations, not backend calls made inside a failed factory.
     pub allocations: u64,
+    /// Already created/accounted allocations adopted from the upload scheduler; no new GPU object.
+    pub adoptions: u64,
     pub evictions: u64,
     pub resources: usize,
     pub bytes: u64,
@@ -96,6 +98,49 @@ impl<T> SharedGpuPool<T> {
                 stats: SharedGpuPoolStats::default(),
             }),
         }
+    }
+    /// Internal producer transfer: value must clone the exact allocation represented by physical.
+    /// No factory runs and no physical bytes are charged a second time. Only sealed completed
+    /// uploads may use this entrypoint; ordinary cache misses still go through acquire/reserve.
+    pub(crate) fn adopt_existing(
+        &self,
+        value: T,
+        physical: PhysicalLease,
+    ) -> Result<Arc<SharedGpuResource<T>>, ResourceBudgetError> {
+        if !self.budget.owns_physical(&physical) {
+            return Err(ResourceBudgetError::WrongDomain);
+        }
+        if !physical.is_valid() {
+            return Err(ResourceBudgetError::DeviceLost);
+        }
+        let mut state = lock(&self.state);
+        let key = physical.key();
+        if let Some(existing) = state.entries.get(&key) {
+            let resource = existing.resource.clone();
+            if resource.info() != physical.info() {
+                return Err(ResourceBudgetError::KeyConflict);
+            }
+            drop(state);
+            return Ok(resource);
+        }
+        let bytes = state
+            .stats
+            .bytes
+            .checked_add(physical.info().bytes)
+            .ok_or(ResourceBudgetError::LimitExceeded("pool byte overflow"))?;
+        let resource = Arc::new(SharedGpuResource { value, physical });
+        state.tick = state.tick.wrapping_add(1);
+        let used = state.tick;
+        state.entries.insert(
+            key,
+            Entry {
+                resource: resource.clone(),
+                used,
+            },
+        );
+        state.stats.bytes = bytes;
+        state.stats.adoptions = state.stats.adoptions.wrapping_add(1);
+        Ok(resource)
     }
     pub fn stats(&self) -> SharedGpuPoolStats {
         let state = lock(&self.state);
@@ -844,5 +889,58 @@ mod tests {
         drop(values);
         assert_eq!(pool.clear_unused(), 1);
         assert_eq!(drops.load(Ordering::SeqCst), 1);
+    }
+    #[test]
+    fn adopts_existing_allocation_without_recharging_or_creating_and_rejects_foreign_domain() {
+        let budget = budget(16);
+        let owner = consumer(&budget, 16);
+        let info = ResourceInfo {
+            class: ResourceClass::Texture,
+            bytes: 16,
+        };
+        let lease = budget
+            .reserve(&owner, key(1), info)
+            .unwrap()
+            .commit()
+            .unwrap();
+        let pool = SharedGpuPool::new(budget.clone());
+        let adopted = pool.adopt_existing(42u32, lease.physical()).unwrap();
+        assert_eq!(budget.stats().physical_bytes, 16);
+        let other = consumer(&budget, 16);
+        let hit: SharedGpuAcquire<u32> = pool
+            .acquire(
+                &other,
+                key(1),
+                info,
+                || -> Result<u32, ResourceBudgetError> { panic!("adoption must not create") },
+            )
+            .unwrap();
+        assert!(Arc::ptr_eq(&adopted, &hit.resource));
+        assert_eq!(other.stats().working_set_bytes, 16);
+        assert_eq!(pool.stats().allocations, 0);
+        assert_eq!(pool.stats().adoptions, 1);
+        let foreign = SharedGpuPool::new(DeviceBudget::new(
+            5,
+            DeviceBudgetLimits {
+                max_physical_bytes: 16,
+                ..Default::default()
+            },
+        ));
+        assert!(matches!(
+            foreign.adopt_existing(43u32, lease.physical()),
+            Err(ResourceBudgetError::WrongDomain)
+        ));
+        let mut frame = FramePins::new(&budget).unwrap();
+        frame.retain_resource(&lease).unwrap();
+        let fence = frame.submit().unwrap();
+        drop(adopted);
+        drop(hit);
+        drop(lease);
+        drop(owner);
+        drop(other);
+        assert_eq!(pool.clear_unused(), 0);
+        fence.complete();
+        assert_eq!(pool.clear_unused(), 1);
+        assert_eq!(budget.stats().physical_bytes, 0);
     }
 }

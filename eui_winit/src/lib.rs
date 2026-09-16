@@ -20,12 +20,18 @@ use std::{collections::HashMap, time::Instant};
 use eui::{CursorIcon, SharedUiMesh, UiFrame, UiRuntime};
 use input::{InputConfig, InputFrame, InputManager, UiInputFrame};
 use math::Vec2;
+pub use render::core::frame_resources::{
+    FrameDemand, FrameResourceBudget, FrameResourceLimits, FrameResourceStats, GpuReadbackSignal,
+};
+use render::core::upload_scheduler::UploadScheduler;
 use render::{
     ActivityTransition, FrameScheduler, SurfaceErrorAction, UiMeshRenderer, UiRenderStats,
     core::bootstrap::{RenderBootstrap, initialize, resize_surface},
     frame_time_seconds, surface_error_action,
 };
 pub use render::{FramePolicy, UiDebugMode};
+#[cfg(target_arch = "wasm32")]
+use std::sync::atomic::{AtomicBool, Ordering};
 use wgpu::{Color, CurrentSurfaceTexture};
 #[cfg(all(not(target_arch = "wasm32"), target_os = "macos"))]
 use winit::platform::macos::WindowAttributesExtMacOS;
@@ -221,6 +227,8 @@ pub struct HostFrameStats {
     pub frame_interval_ms: f64,
     pub cpu_frame_ms: f64,
     pub ui: UiRenderStats,
+    /// Shared cooperating 3D producers; UI upload counters above remain independent.
+    pub resources: FrameResourceStats,
 }
 
 /// Application-owned hit testing for platform window chrome behavior.
@@ -255,6 +263,9 @@ pub struct UiGpuFrame<'a> {
     /// Resources referenced by this encoder remain pinned until its tracked submission completes.
     pub pins: &'a mut render::core::resource_budget::FramePins,
     pub images: &'a mut render::ui::external_image::ExternalImageRegistry,
+    /// All view producers share this frame's CPU packing and dynamic/upload allowance.
+    /// Reserve dynamic bytes before writing; only the host pumps queued uploads after this callback.
+    pub resources: &'a mut FrameResourceBudget,
     pub logical_size: Vec2,
     pub physical_size: (u32, u32),
     pub scale_factor: f32,
@@ -289,6 +300,16 @@ pub trait EuiApplication: 'static {
     /// Encodes application-owned GPU images before the UI pass. Called only
     /// after successfully acquiring a drawable surface texture.
     fn encode_gpu_frame(&mut self, _frame: &mut UiGpuFrame<'_>) {}
+
+    fn gpu_frame_resource_limits(&self) -> FrameResourceLimits {
+        FrameResourceLimits::default()
+    }
+
+    /// Independent of logic/animation. A pending request alone does not drive repeated redraws;
+    /// the host also requires progress or a GPU completion notification.
+    fn gpu_frame_demand(&self) -> FrameDemand {
+        FrameDemand::default()
+    }
 
     /// Observes the most recently presented host frame.
     fn observe_host_frame(&mut self, _stats: HostFrameStats) {}
@@ -987,6 +1008,12 @@ impl<U: MultiWindowEuiApplication> EuiApplication for WebMultiWindowApplication<
         self.app.encode_gpu_frame(frame);
     }
 
+    fn gpu_frame_resource_limits(&self) -> FrameResourceLimits {
+        self.app.gpu_frame_resource_limits()
+    }
+    fn gpu_frame_demand(&self) -> FrameDemand {
+        self.app.gpu_frame_demand()
+    }
     fn observe_host_frame(&mut self, stats: HostFrameStats) {
         self.app.observe_host_frame(stats);
     }
@@ -1089,6 +1116,7 @@ mod web {
     use std::{cell::RefCell, rc::Rc};
 
     use super::*;
+
     use winit::{
         application::ApplicationHandler,
         event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
@@ -1321,8 +1349,9 @@ mod web {
 
         fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
             if let Some(state) = self.state.borrow_mut().as_mut() {
-                // WebGPU delivers completion callbacks through the browser event loop. Do not
-                // request frames merely to pump them; only retry a previously rejected frame.
+                // Callback wakes allow host-thread retirement of !Send staging handles even
+                // while runtime playback is paused. Readiness gets one redraw, not a busy loop.
+                state.collect_resource_completions(self.scheduler.is_active());
                 state.retry_deferred_gpu_frame(self.scheduler.is_active());
                 self.scheduler.request_redraw_if_due(&state.window);
             }
@@ -1401,6 +1430,22 @@ mod web {
             ("data-eui-draw-calls", stats.ui.draw_calls.to_string()),
             ("data-eui-vertices", stats.ui.vertices.to_string()),
             ("data-eui-indices", stats.ui.indices.to_string()),
+            (
+                "data-eui-resource-cpu-prepared",
+                stats.resources.cpu_prepared_bytes.to_string(),
+            ),
+            (
+                "data-eui-resource-dynamic-upload-reserved",
+                stats.resources.dynamic_upload_reserved_bytes.to_string(),
+            ),
+            (
+                "data-eui-resource-upload-staging",
+                stats.resources.scheduled_upload_bytes.to_string(),
+            ),
+            (
+                "data-eui-resource-upload-payload",
+                stats.resources.scheduled_payload_bytes.to_string(),
+            ),
             (
                 "data-eui-logical-size",
                 format!("{}x{}", state.logical_size.x, state.logical_size.y),
@@ -1644,6 +1689,15 @@ struct HostState<'a, U: EuiApplication> {
     has_uploaded_mesh: bool,
     animations_active: bool,
     gpu_submission_deferred: bool,
+    uploads: Arc<UploadScheduler>,
+    resource_ready_pending: bool,
+    resource_upload_waiting_for_slot: bool,
+    upload_completion_generation: u64,
+    readback_generation: Option<u64>,
+    readback_was_pending: bool,
+    submitted_readbacks: Vec<std::sync::Weak<GpuReadbackSignal>>,
+    #[cfg(target_arch = "wasm32")]
+    resource_completion_wake_armed: Arc<AtomicBool>,
     #[cfg(not(target_arch = "wasm32"))]
     overlay_title_bar: OverlayTitleBarInteraction,
     clipboard: clipboard::HostClipboard,
@@ -1673,6 +1727,21 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             Ok(bootstrap) => bootstrap,
             Err(error) => return Err((error.into(), app)),
         };
+        if bootstrap
+            .context
+            .device_resources()
+            .budget()
+            .limits()
+            .max_inflight_frames
+            < 2
+        {
+            return Err((
+                anyhow::anyhow!(
+                    "EUI host requires at least two in-flight GPU frame slots (upload and presentation)"
+                ),
+                app,
+            ));
+        }
         #[cfg(not(target_arch = "wasm32"))]
         let gpu_completion = GpuCompletionGuard(bootstrap.context.device_resources().clone());
         let scale = window.scale_factor() as f32;
@@ -1744,6 +1813,10 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         app.runtime_mut().scene_mut().reset_clipboard_session();
         let clipboard = clipboard::HostClipboard::new(&window);
         let accessibility = accessibility::HostAccessibility::new(&window);
+        let uploads = match UploadScheduler::shared(bootstrap.context.device_resources()) {
+            Ok(uploads) => uploads,
+            Err(error) => return Err((error.into(), app)),
+        };
         let mut state = Self {
             #[cfg(not(target_arch = "wasm32"))]
             _gpu_completion: gpu_completion,
@@ -1761,6 +1834,15 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             has_uploaded_mesh: false,
             animations_active: false,
             gpu_submission_deferred: false,
+            upload_completion_generation: uploads.completion_generation(),
+            readback_generation: None,
+            readback_was_pending: false,
+            submitted_readbacks: Vec::new(),
+            uploads,
+            resource_ready_pending: false,
+            resource_upload_waiting_for_slot: false,
+            #[cfg(target_arch = "wasm32")]
+            resource_completion_wake_armed: Arc::new(AtomicBool::new(false)),
             #[cfg(not(target_arch = "wasm32"))]
             overlay_title_bar: OverlayTitleBarInteraction::new(title_bar_style),
             clipboard,
@@ -1988,16 +2070,117 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
     #[cfg(not(target_arch = "wasm32"))]
     fn poll_gpu_completions(&mut self, drawing_allowed: bool) -> bool {
         let resources = self.bootstrap.context.device_resources();
-        if resources.has_pending_frames() {
+        if resources.has_pending_frames() || self.submitted_readback_pending() {
             if let Err(error) = resources.device().poll(wgpu::PollType::Poll) {
                 log::error!("GPU completion poll failed: {error}");
             }
         }
+        self.collect_resource_completions(drawing_allowed);
         self.retry_deferred_gpu_frame(drawing_allowed);
         self.bootstrap
             .context
             .device_resources()
             .has_pending_frames()
+            || self.submitted_readback_pending()
+    }
+
+    fn submitted_readback_pending(&self) -> bool {
+        if !self
+            .bootstrap
+            .context
+            .device_resources()
+            .budget()
+            .is_valid()
+        {
+            return false;
+        }
+        let demand = self.app.gpu_frame_demand();
+        self.submitted_readbacks
+            .iter()
+            .filter_map(std::sync::Weak::upgrade)
+            .any(|signal| !signal.is_complete())
+            || (demand.gpu_readback_pending
+                && Some(demand.gpu_readback_generation) == self.readback_generation)
+    }
+
+    fn collect_resource_completions(&mut self, drawing_allowed: bool) {
+        let completed = self
+            .uploads
+            .collect_completed()
+            .saturating_add(self.uploads.collect_unused());
+        let readback_pending = self.submitted_readback_pending();
+        let readback_finished = self.readback_was_pending && !readback_pending;
+        self.readback_was_pending = readback_pending;
+        self.submitted_readbacks
+            .retain(|signal| signal.upgrade().is_some_and(|signal| !signal.is_complete()));
+        let generation = self.uploads.completion_generation();
+        let completion_changed = generation != self.upload_completion_generation;
+        self.upload_completion_generation = generation;
+        let domain = self.bootstrap.context.device_resources();
+        let queued = self.uploads.work_status().queued_jobs > 0;
+        let admission_ready = self.resource_upload_waiting_for_slot
+            && queued
+            && host_has_upload_and_present_slots(
+                domain.budget().stats().submitted_frames,
+                domain.budget().limits().max_inflight_frames,
+            )
+            && self
+                .uploads
+                .can_pump(self.app.gpu_frame_resource_limits().upload_bytes);
+        if !queued || !domain.budget().is_valid() || (admission_ready && drawing_allowed) {
+            self.resource_upload_waiting_for_slot = false;
+        }
+        if resource_completion_redraw(
+            drawing_allowed,
+            completed > 0 || completion_changed || admission_ready || readback_finished,
+            &mut self.resource_ready_pending,
+        ) {
+            self.window.request_redraw();
+        }
+        // A second batch may have been submitted while the first callback was armed. Keep
+        // retirement waking even when an occluded window does not encode another frame.
+        #[cfg(target_arch = "wasm32")]
+        self.arm_resource_completion_wake();
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn arm_resource_completion_wake(&self) {
+        if !self
+            .bootstrap
+            .context
+            .device_resources()
+            .budget()
+            .is_valid()
+        {
+            return;
+        }
+        let needs_completion = self.uploads.work_status().inflight_batches > 0
+            || (self.resource_upload_waiting_for_slot
+                && self
+                    .bootstrap
+                    .context
+                    .device_resources()
+                    .has_pending_frames());
+        if !needs_completion
+            || self
+                .resource_completion_wake_armed
+                .swap(true, Ordering::AcqRel)
+        {
+            return;
+        }
+        let armed = self.resource_completion_wake_armed.clone();
+        let window = Arc::downgrade(&self.window);
+        // Only portable tokens and a weak window cross the callback. UploadScheduler retains
+        // local WebGPU objects until collect_completed runs again on the host thread.
+        self.bootstrap
+            .context
+            .queue()
+            .on_submitted_work_done(move || {
+                armed.store(false, Ordering::Release);
+                if let Some(window) = window.upgrade() {
+                    window.request_redraw();
+                }
+            });
     }
 
     fn retry_deferred_gpu_frame(&mut self, drawing_allowed: bool) {
@@ -2014,6 +2197,15 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
 
     fn render(&mut self) -> Result<HostFrameStats, HostRenderError> {
         self.gpu_submission_deferred = false;
+        self.resource_ready_pending = false;
+        let producer_completion_generation = self.uploads.completion_generation();
+        let mut resource_budget = FrameResourceBudget::new(self.app.gpu_frame_resource_limits());
+        let queued_at_frame_start = self.uploads.work_status().queued_jobs > 0;
+        if queued_at_frame_start && resource_budget.limits().upload_bytes >= 4 {
+            resource_budget
+                .protect_scheduler_upload((resource_budget.limits().upload_bytes / 2).max(4))
+                .expect("host scheduler share never exceeds the configured allowance");
+        }
         let context = &self.bootstrap.context;
         let surface = context.surface().expect("EUI host requires a surface");
         let output = match surface.get_current_texture() {
@@ -2042,10 +2234,93 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             encoder: &mut encoder,
             pins: &mut pins,
             images: self.renderer.external_images_mut(),
+            resources: &mut resource_budget,
             logical_size: self.logical_size,
             physical_size: (output.texture.width(), output.texture.height()),
             scale_factor: self.window.scale_factor() as f32,
         });
+        // Exactly one device scheduler pump after all visible producers consumed their shared
+        // CPU allowance and reserved private uploads. Ready resources publish on a later encode.
+        // Preserve readiness even if the subsequent pump itself is refused admission.
+        let completed_before_pump = self.uploads.collect_completed();
+        let available_cap = resource_budget.begin_upload_pump().map_err(|_| {
+            HostRenderError::Resources(
+                render::core::resource_budget::ResourceBudgetError::LimitExceeded(
+                    "host upload pump already consumed",
+                ),
+            )
+        })?;
+        let queued_before_pump = self.uploads.work_status().queued_jobs > 0;
+        self.resource_upload_waiting_for_slot = queued_before_pump
+            && available_cap >= 4
+            && !host_has_upload_and_present_slots(
+                context.device_resources().budget().stats().submitted_frames,
+                context
+                    .device_resources()
+                    .budget()
+                    .limits()
+                    .max_inflight_frames,
+            );
+        let cap = if self.resource_upload_waiting_for_slot {
+            0
+        } else {
+            available_cap
+        };
+        let report = match self.uploads.pump(cap) {
+            Ok(report) => report,
+            Err(error) => {
+                log::warn!("shared GPU uploads deferred: {error}");
+                render::core::upload_scheduler::UploadPumpReport {
+                    blocked: Some(error),
+                    ..Default::default()
+                }
+            }
+        };
+        resource_budget
+            .finish_upload_pump(
+                report.staging_bytes,
+                report.payload_bytes,
+                report.blocked.is_some() || (queued_before_pump && cap == 0),
+            )
+            .map_err(|_| {
+                HostRenderError::Resources(
+                    render::core::resource_budget::ResourceBudgetError::LimitExceeded(
+                        "invalid shared upload accounting",
+                    ),
+                )
+            })?;
+        let queued_after_pump = self.uploads.work_status().queued_jobs > 0;
+        let queued_can_advance = queued_after_pump
+            && host_has_upload_and_present_slots(
+                context.device_resources().budget().stats().submitted_frames,
+                context
+                    .device_resources()
+                    .budget()
+                    .limits()
+                    .max_inflight_frames,
+            )
+            && self.uploads.can_pump(resource_budget.limits().upload_bytes);
+        let demand = self.app.gpu_frame_demand();
+        let fairness_retry = host_resource_fairness_retry(
+            queued_at_frame_start,
+            queued_after_pump,
+            resource_budget.limits().upload_bytes,
+            available_cap,
+            resource_budget.protected_scheduler_upload(),
+            demand.budget_deferred,
+        );
+        log::debug!(target:"cell_host_trace", "window={:?} resources={:?} upload_pending={}", self.window.id(), resource_budget.stats(), report.pending_jobs);
+        let completed_generation = self.uploads.completion_generation();
+        self.animations_active |= resource_completion_epoch_progress(
+            self.upload_completion_generation,
+            producer_completion_generation,
+            completed_generation,
+        ) || completed_before_pump > 0
+            || report.completed_batches > 0
+            || fairness_retry
+            || resource_budget.should_continue(demand, queued_can_advance);
+        #[cfg(target_arch = "wasm32")]
+        self.arm_resource_completion_wake();
         // A producer can discover a new error/status while encoding. Schedule its UI update
         // even when the pre-encode UI frame had no animation or pending host work.
         self.animations_active |= self.app.needs_continuous_redraw();
@@ -2076,15 +2351,84 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             }
             return Err(HostRenderError::Resources(error));
         }
+        // Bind notifications only to maps belonging to this successfully submitted encoder.
+        // A completed-before-subscribe map still wakes once. Callbacks own no GPU handles.
+        for signal in resource_budget.take_readback_signals() {
+            let window = Arc::downgrade(&self.window);
+            signal.on_complete(move || {
+                if let Some(window) = window.upgrade() {
+                    window.request_redraw();
+                }
+            });
+            self.submitted_readbacks.push(Arc::downgrade(&signal));
+        }
+        if arm_readback_generation(&mut self.readback_generation, demand) {
+            let window = Arc::downgrade(&self.window);
+            context.queue().on_submitted_work_done(move || {
+                if let Some(window) = window.upgrade() {
+                    window.request_redraw();
+                }
+            });
+        }
+        self.readback_was_pending |= self.submitted_readback_pending();
         output.present();
+        self.upload_completion_generation = completed_generation;
         log::debug!(target: "cell_host_trace", "window={:?} present result=Ok", self.window.id());
         let stats = HostFrameStats {
             frame_interval_ms: self.current_frame_interval_ms,
             cpu_frame_ms: (frame_time_seconds() - self.last_frame_seconds).max(0.0) * 1_000.0,
             ui: self.renderer.current_frame_stats(false),
+            resources: resource_budget.stats(),
         };
         self.app.observe_host_frame(stats);
         Ok(stats)
+    }
+}
+
+fn host_has_upload_and_present_slots(submitted: usize, limit: usize) -> bool {
+    limit >= 2 && submitted <= limit - 2
+}
+fn host_resource_fairness_retry(
+    queued_at_start: bool,
+    queued_now: bool,
+    total_cap: u64,
+    remaining_cap: u64,
+    protected: u64,
+    budget_deferred: bool,
+) -> bool {
+    // A newly queued source can appear after dynamic work consumed this frame. Retry once:
+    // the next frame sees it at the start and protects a scheduler share before any producer.
+    (!queued_at_start && queued_now && total_cap >= 4 && remaining_cap < 4)
+        // A cancelled/completed queue relinquishes its protected share on the next frame.
+        || (queued_at_start && !queued_now && protected > 0 && budget_deferred)
+}
+
+fn arm_readback_generation(last: &mut Option<u64>, demand: FrameDemand) -> bool {
+    if !demand.gpu_readback_pending
+        || demand.gpu_readback_generation == 0
+        || *last == Some(demand.gpu_readback_generation)
+    {
+        return false;
+    }
+    *last = Some(demand.gpu_readback_generation);
+    true
+}
+
+fn resource_completion_epoch_progress(
+    last_seen: u64,
+    before_producers: u64,
+    after_producers: u64,
+) -> bool {
+    before_producers != last_seen || after_producers != before_producers
+}
+
+fn resource_completion_redraw(drawing_allowed: bool, completed: bool, pending: &mut bool) -> bool {
+    *pending |= completed;
+    if drawing_allowed && *pending {
+        *pending = false;
+        true
+    } else {
+        false
     }
 }
 
@@ -2119,6 +2463,88 @@ fn map_cursor(icon: CursorIcon) -> WinitCursorIcon {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
+    #[test]
+    fn readback_generations_arm_once_without_swallowing_an_adjacent_ticket() {
+        let mut last = None;
+        let first = FrameDemand {
+            gpu_readback_pending: true,
+            gpu_readback_generation: 17,
+            ..Default::default()
+        };
+        assert!(arm_readback_generation(&mut last, first));
+        assert!(!arm_readback_generation(&mut last, first));
+        assert!(arm_readback_generation(
+            &mut last,
+            FrameDemand {
+                gpu_readback_generation: 18,
+                ..first
+            }
+        ));
+        assert!(!arm_readback_generation(
+            &mut last,
+            FrameDemand {
+                gpu_readback_pending: false,
+                ..first
+            }
+        ));
+        assert!(!arm_readback_generation(
+            &mut last,
+            FrameDemand {
+                gpu_readback_generation: 0,
+                ..first
+            }
+        ));
+    }
+    #[test]
+    fn another_producer_cannot_consume_the_only_completion_wake() {
+        // The host's own collector count is zero: view B already retired view A's batch.
+        let mut pending = false;
+        assert!(resource_completion_redraw(
+            true,
+            resource_completion_epoch_progress(4, 4, 5),
+            &mut pending
+        ));
+        assert!(!resource_completion_redraw(
+            true,
+            resource_completion_epoch_progress(5, 5, 5),
+            &mut pending
+        ));
+        // Retirement between frames remains visible even if it precedes the producer snapshot.
+        assert!(resource_completion_epoch_progress(5, 6, 6));
+        assert!(!resource_completion_redraw(
+            false,
+            resource_completion_epoch_progress(5, 6, 6),
+            &mut pending
+        ));
+        assert!(resource_completion_redraw(true, false, &mut pending));
+        assert!(!resource_completion_redraw(true, false, &mut pending));
+    }
+
+    #[test]
+    fn upload_admission_preserves_a_present_slot_and_refuses_single_slot_domains() {
+        assert!(!host_has_upload_and_present_slots(0, 0));
+        assert!(!host_has_upload_and_present_slots(0, 1));
+        assert!(host_has_upload_and_present_slots(0, 2));
+        assert!(!host_has_upload_and_present_slots(1, 2));
+        assert!(host_has_upload_and_present_slots(6, 8));
+        assert!(!host_has_upload_and_present_slots(7, 8));
+        assert!(!host_has_upload_and_present_slots(usize::MAX, usize::MAX));
+    }
+    #[test]
+    fn newly_queued_or_released_share_gets_one_fairness_retry_without_an_idle_loop() {
+        assert!(host_resource_fairness_retry(false, true, 1000, 0, 0, false));
+        assert!(!host_resource_fairness_retry(
+            true, true, 1000, 0, 500, false
+        ));
+        assert!(!host_resource_fairness_retry(false, true, 0, 0, 0, false));
+        assert!(!host_resource_fairness_retry(false, true, 3, 3, 0, false));
+        assert!(host_resource_fairness_retry(
+            true, false, 1000, 500, 500, true
+        ));
+        assert!(!host_resource_fairness_retry(
+            false, false, 1000, 1000, 0, true
+        ));
+    }
     #[test]
     fn default_clipboard_hooks_preserve_outer_scene_session_and_completion() {
         use eui::Widget;
@@ -2176,6 +2602,44 @@ mod tests {
         );
     }
     use super::*;
+
+    #[test]
+    fn resource_completion_coalesces_into_one_redraw_and_waits_through_pause() {
+        let mut pending = false;
+        assert!(!resource_completion_redraw(false, true, &mut pending));
+        assert!(!resource_completion_redraw(false, true, &mut pending));
+        assert!(pending);
+        assert!(resource_completion_redraw(true, false, &mut pending));
+        assert!(!pending);
+        assert!(!resource_completion_redraw(true, false, &mut pending));
+        assert!(resource_completion_redraw(true, true, &mut pending));
+        assert!(!resource_completion_redraw(true, false, &mut pending));
+    }
+
+    #[test]
+    fn idle_pending_resources_do_not_create_an_animation_or_budget_retry_loop() {
+        let mut scheduler = FrameScheduler::default();
+        scheduler.set_frame_policy(FramePolicy::Dirty);
+        scheduler.set_continuous_redraw(false);
+        let mut budget = FrameResourceBudget::default();
+        let demand = FrameDemand {
+            cpu_preparation_pending: true,
+            ..Default::default()
+        };
+        budget.begin_upload_pump().unwrap();
+        budget.finish_upload_pump(0, 0, true).unwrap();
+        scheduler.set_continuous_redraw(budget.should_continue(demand, true));
+        assert_eq!(scheduler.control_flow(), ControlFlow::Wait);
+        // A fresh completion is a one-shot readiness wake even though execution stays paused.
+        let mut pending = false;
+        assert!(resource_completion_redraw(true, true, &mut pending));
+        assert_eq!(scheduler.control_flow(), ControlFlow::Wait);
+        // Another CPU pack chunk is useful frame work without inventing a runtime animation.
+        let mut next = FrameResourceBudget::default();
+        next.report_cpu_prepared(88).unwrap();
+        scheduler.set_continuous_redraw(next.should_continue(demand, false));
+        assert_ne!(scheduler.control_flow(), ControlFlow::Wait);
+    }
 
     #[test]
     fn web_dpr_changes_recompute_backing_from_css_without_resizing_logical_viewport() {

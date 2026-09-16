@@ -10,3 +10,7 @@ pub mod resource_budget;
 pub mod shared_gpu_pool;
 
 pub(crate) mod gpu_texture;
+
+pub mod upload_scheduler;
+
+pub mod frame_resources;

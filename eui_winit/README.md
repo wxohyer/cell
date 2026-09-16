@@ -146,7 +146,7 @@ cargo run -p widgets
 
 应用可实现 `EuiApplication::encode_gpu_frame(&mut UiGpuFrame)`，在实际取得 surface
 纹理后、UI pass 前执行离屏渲染。`UiGpuFrame` 提供本窗口的 `RenderContext`、同帧
-encoder、该encoder的资源pins、外部图像注册表、逻辑/物理尺寸与 DPI。生产者须将已纳管资源的租约保留在pins中，
+encoder、该encoder的资源pins、外部图像注册表、共享`FrameResourceBudget`、逻辑/物理尺寸与 DPI。生产者须将已纳管资源的租约保留在pins中，
 Host通过同设备域的tracked submit绑定到本次队列提交，GPU完成后再退休。Host 在生产者和 UI 都完成编码后
 提交并呈现；surface 获取失败与仅更新无障碍状态时不会调用生产者。
 桌面、Web 及 Web 多窗口兼容包装使用同一回调契约。应用的持续画面更新仍通过
@@ -157,6 +157,29 @@ Host通过同设备域的tracked submit绑定到本次队列提交，GPU完成�
 Native在AboutToWait以最多16ms的poll-only唤醒退休在途工作，不把pending当作持续重绘；
 关闭/交回app前最多Wait 5秒，超时记录错误并保持保守账本，不假定GPU完成或销毁共享设备。
 Web沿用浏览器队列完成回调；仅明确拒绝的提交在完成后重试，不以普通pending制造无限新帧。
+
+## 资源准备、上传与回读
+
+所有生产者在`encode_gpu_frame`内共享`frame.resources`，依次消费 CPU packing 额度，
+并在动态 GPU buffer 创建或写入之前调用`reserve_dynamic_upload`。默认每帧 CPU 准备与
+3D 上传各16 MiB，可由`gpu_frame_resource_limits`配置。Host在生产者之后仅调用一次
+设备共享上传 scheduler；其 staging 字节包含行对齐填充，UI mesh/atlas 上传仍单独统计。
+具体合同见[分帧资源上传](../render/docs/frame-resource-uploads.md)。
+
+已知有排队上传时，Host先保护一半额度；`upload_remaining()`是扣除该份额后的动态有效余额，
+`limits().upload_bytes`仍是整帧上限。余额不足可延期，单次工作超过整个上限应报告错误。
+Host至少需要两个在途槽，并在pump前保留呈现槽，不能让上传持续抢占每次绘制。
+
+`FrameDemand`将CPU准备待办、临时预算延期与执行动画分开。只有实际资源进展、有限公平重试
+或完成通知才续帧；纯pending不启用continuous redraw。`completion_generation`让Host发现被其它
+生产者收割的完成批次。Native在暂停/遮挡期间继续非阻塞poll和句柄退休，Web通过完成回调唤醒。
+
+GPU回读生产者用进程唯一ticket填`gpu_readback_generation`，仅在已编码/已提交且映射尚未完成时
+设置`gpu_readback_pending`。每个新map向`frame.resources.register_readback`登记
+`GpuReadbackSignal`；callback或abandon guard先发布结果、释放自身锁，再调用`complete()`。
+Host成功提交后才订阅弱窗口通知，早于订阅的完成也只通知一次。queue-done按ticket仅登记一次，
+实际map完成信号补足queue-done早于映射的情况。回调仅持CPU token，不持GPU句柄。
+未提交command buffer的guard须标记abandoned，生产者才能重排；等待已提交回读不授权新建隐藏缩略图。
 
 EUI 的 `CursorIcon::Hidden` 允许视图在保留绘制层提供自定义光标；Host 隐藏系统光标，
 切回任何普通光标时恢复可见性。自定义光标的命中和动作仍由原有 Input / EUI 路由负责。

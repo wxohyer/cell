@@ -1,0 +1,13 @@
+
+running 8 tests
+test core::frame_resources::tests::continuation_requires_progress_and_blocked_upload_waits_for_completion ... ok
+test core::frame_resources::tests::pump_is_once_and_refused_operations_leave_all_counters_intact ... ok
+test core::frame_resources::tests::views_share_cpu_and_dynamic_plus_padded_upload_allowances ... ok
+test core::frame_resources::tests::protected_upload_share_prevents_dynamic_producers_from_starving_the_queue ... ok
+test core::frame_resources::tests::commit_deferral_retries_only_after_real_frame_work_and_not_a_blocked_queue ... ok
+test core::frame_resources::tests::zero_small_and_maximum_limits_do_not_wrap_or_make_disabled_work_spin ... ok
+test core::frame_resources::tests::readbacks_are_per_frame_and_unsubmitted_signals_have_no_host_wake ... ok
+test core::frame_resources::tests::readback_signal_wakes_once_before_or_after_subscription ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 130 filtered out; finished in 0.00s
+

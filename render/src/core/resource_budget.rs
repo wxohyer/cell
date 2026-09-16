@@ -600,6 +600,9 @@ impl ResourceLease {
 }
 
 impl Reservation {
+    pub(crate) fn consumer_id(&self) -> ConsumerId {
+        self.binding.consumer.id
+    }
     pub fn belongs_to(&self, budget: &DeviceBudget) -> bool {
         Arc::ptr_eq(&self.binding.allocation.inner, &budget.inner)
     }

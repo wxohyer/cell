@@ -72,3 +72,39 @@ pub(crate) fn upload_texture<'a>(
         mips: mips.len() as u32,
     }
 }
+
+/// Transfer a sealed completed sRGB upload into the typed pool without reallocating or rewriting
+/// its key. Canonical and plain source namespaces remain distinct. Both require real dual views.
+pub(crate) fn adopt_uploaded_texture(
+    pool: &TexturePool,
+    upload: &super::upload_scheduler::ReadyUpload,
+) -> Result<
+    std::sync::Arc<super::shared_gpu_pool::SharedGpuResource<TextureAllocation>>,
+    super::resource_budget::ResourceBudgetError,
+> {
+    let uploaded = upload
+        .resource
+        .texture_allocation()
+        .ok_or(super::resource_budget::ResourceBudgetError::KeyConflict)?;
+    if uploaded.texture.format() != wgpu::TextureFormat::Rgba8UnormSrgb
+        || !uploaded
+            .texture
+            .usage()
+            .contains(wgpu::TextureUsages::TEXTURE_BINDING)
+        || uploaded.physical.info().class != super::resource_budget::ResourceClass::Texture
+    {
+        return Err(super::resource_budget::ResourceBudgetError::KeyConflict);
+    }
+    let info = uploaded.physical.info();
+    let mips = uploaded.texture.mip_level_count();
+    pool.adopt_existing(
+        TextureAllocation {
+            _texture: uploaded.texture,
+            view: uploaded.view,
+            linear_view: uploaded.linear_view,
+            bytes: info.bytes,
+            mips,
+        },
+        uploaded.physical,
+    )
+}

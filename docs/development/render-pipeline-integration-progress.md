@@ -326,3 +326,16 @@ pending模型仍进入selection mask的问题，高亮同样基于可绘制集�
 Controller95项、FX9项、暂停/渐进Metal1项、最终暂停加载/作者优先级1项通过；Web CellEditor库通过，
 随后纯bool门控修改Native已验证，最终整合Web仍需覆盖。此时GPU整份上传的正式替换继续R13。
 合同见[渐进显示](../../app/cell_editor/docs/progressive-scene-display.md)，证据r14-*。
+
+## R13 · Host 帧配额与 FX 流式资源（已验证，分项整合中）
+
+`5de42e8` 接入设备上传服务、整帧 CPU/上传配额、GPU 完成与 readback 唤醒；
+`d3f78f2` 将 FX 不可变源和动态数据接入相同准入。证据与准确验证范围见
+[Host 及上传合同](../../render/docs/frame-resource-uploads.md)。
+Static/Gaussian、正式 App 调用方与小额初始化仍按后续提交闭合，不能将这两项提交称为全应用整合完成。
+
+## R20b · 全局浮层挂起（已验证）
+
+ApplicationLayerHost 可挂起全局编辑浮层的活动遍历、布局、绘制与脏状态传播，保留完整对象树供必要回执更新。
+独立回归验证挂起期间不参加活动树、几何不变、完整树仍可找到同一身份、恢复后对象复用；1项通过。
+[原始测试结果](evidence/render-pipeline/r20-global-overlays.txt)。独占工作区主体沿用 R20a；运行状态接线与实际界面验收另行记录。

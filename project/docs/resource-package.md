@@ -14,6 +14,9 @@
   导入协议发布。全部资源及生成目录是一笔事务，可一次 Undo/Redo。
 - Host 负责本机文件选择、保存和浏览器下载。GUI、CLI、Agent 传相同 bytes、目的目录和
   expected revision，不能直接写项目目录。包导入失败不回退到普通文件复制。
+- Cell Editor 在改变项目之前先完整校验包；随后通过正式 `MigrateDomains` Command 将旧项目
+  升级到已注册领域要求的持久化 epoch（含迁移备份），再以迁移后的 revision 提交资源图。
+  迁移与导入的回执分别消费；损坏包不会触发项目升级。
 
 每次导入在目的位置生成 `Imported Package` 目录，重名时使用编号，目录内保留源资源相对
 Content 路径；已有资源不覆盖。Session 为所有候选分配新资产和版本身份，领域 Adapter 的

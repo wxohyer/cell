@@ -1965,3 +1965,41 @@ fn create_sampler(
         ..Default::default()
     }))
 }
+
+#[cfg(test)]
+mod sampler_tests {
+    use super::*;
+
+    fn sampler(wrap_u: WrapMode, wrap_v: WrapMode) -> Sampler {
+        Sampler {
+            wrap_u,
+            wrap_v,
+            min: FilterMode::Linear,
+            mag: FilterMode::Linear,
+            mip: Some(FilterMode::Linear),
+        }
+    }
+
+    #[test]
+    fn standard_gltf_address_modes_reach_distinct_gpu_sampler_keys() {
+        assert_eq!(wrap(WrapMode::Repeat), wgpu::AddressMode::Repeat);
+        assert_eq!(wrap(WrapMode::ClampToEdge), wgpu::AddressMode::ClampToEdge);
+        assert_eq!(
+            wrap(WrapMode::MirroredRepeat),
+            wgpu::AddressMode::MirrorRepeat
+        );
+
+        let repeat = sampler_signature(Some(sampler(WrapMode::Repeat, WrapMode::Repeat)), 4);
+        let clamp = sampler_signature(
+            Some(sampler(WrapMode::ClampToEdge, WrapMode::ClampToEdge)),
+            4,
+        );
+        let mirrored = sampler_signature(
+            Some(sampler(WrapMode::MirroredRepeat, WrapMode::MirroredRepeat)),
+            4,
+        );
+        assert_ne!(repeat.0, clamp.0);
+        assert_ne!(repeat.0, mirrored.0);
+        assert_ne!(clamp.0, mirrored.0);
+    }
+}

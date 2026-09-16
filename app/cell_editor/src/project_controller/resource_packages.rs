@@ -77,27 +77,56 @@ impl ProjectController {
             return error;
         }
         let session = self.session.as_ref().unwrap().clone();
-        let revision = selected.revision;
         self.dispatch_task(
             move || async move {
-                match cell_project::import_resource_package(
-                    session.as_ref(),
-                    &selected.bytes,
-                    selected.destination,
-                    revision,
-                    OperationContext::default(),
-                )
-                .await
-                {
-                    Ok(result) => ProjectTaskEvent::CommandCompleted {
-                        result,
-                        label: "导入资源包".into(),
-                        effects: CommandCompletionEffects::default(),
-                    },
-                    Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Session(error)),
+                if let Err(error) = cell_project::validate_resource_package(&selected.bytes) {
+                    return ProjectTaskEvent::Failed(ProjectTaskFailure::Session(error));
                 }
+                if session
+                    .current_explorer_snapshot()
+                    .map(|snapshot| snapshot.generation)
+                    != Ok(selected.revision.value())
+                {
+                    return ProjectTaskEvent::Failed(ProjectTaskFailure::Session(
+                        ProjectSessionPortError::new(
+                            ProjectSessionErrorCode::RevisionConflict,
+                            "import resource package",
+                            "project changed while selecting the resource package",
+                        ),
+                    ));
+                }
+                let migration = match session
+                    .execute_command(
+                        ProjectCommand::MigrateDomains { assets: Vec::new() },
+                        "升级项目资源格式以导入资源包（保留迁移备份）".into(),
+                    )
+                    .await
+                {
+                    Ok(result) => result,
+                    Err(error) => {
+                        return ProjectTaskEvent::Failed(ProjectTaskFailure::Session(error));
+                    }
+                };
+                let result = if matches!(
+                    migration.status,
+                    ProjectCommandStatus::Applied | ProjectCommandStatus::Validated
+                ) {
+                    Some(
+                        cell_project::import_resource_package(
+                            session.as_ref(),
+                            &selected.bytes,
+                            selected.destination,
+                            migration.revision,
+                            OperationContext::default(),
+                        )
+                        .await,
+                    )
+                } else {
+                    None
+                };
+                ProjectTaskEvent::PackageImportCompleted { migration, result }
             },
-            "正在校验并导入资源包…".into(),
+            "正在校验资源包并准备项目格式…".into(),
         )
     }
 }
@@ -170,6 +199,27 @@ mod tests {
                 .unwrap()
                 .generation,
         );
+        let mut corrupt = bytes.clone();
+        *corrupt.last_mut().unwrap() ^= 0x80;
+        let initial =
+            controller.import_resource_package(crate::resource_package_picker::SelectedPackage {
+                project,
+                destination: destination.clone(),
+                bytes: corrupt,
+                revision: selected_revision,
+            });
+        assert!(settle(&mut controller, initial).error_code.is_some());
+        assert_eq!(
+            controller
+                .session
+                .as_ref()
+                .unwrap()
+                .current_explorer_snapshot()
+                .unwrap()
+                .generation,
+            selected_revision.value(),
+            "damaged packages must fail before project-format migration"
+        );
         let initial =
             controller.import_resource_package(crate::resource_package_picker::SelectedPackage {
                 project,
@@ -199,5 +249,91 @@ mod tests {
             });
         assert!(settle(&mut controller, initial).error_code.is_some());
         assert_eq!(controller.current_catalog().unwrap(), current);
+    }
+
+    #[test]
+    #[ignore = "requires CELL_RESOURCE_PACKAGE_PATH pointing to an external .cellpack"]
+    fn external_resource_package_imports_through_registered_editor_adapters() {
+        let path = std::path::PathBuf::from(
+            std::env::var_os("CELL_RESOURCE_PACKAGE_PATH").expect("set CELL_RESOURCE_PACKAGE_PATH"),
+        );
+        let bytes = std::fs::read(&path).expect("read external package");
+        let (_directory, mut controller) =
+            super::super::tests::controller_fixture("ExternalPackageImport");
+        let project = controller.current_project_id().unwrap();
+        let revision = cell_project::ProjectRevision::new(
+            controller
+                .session
+                .as_ref()
+                .unwrap()
+                .current_explorer_snapshot()
+                .unwrap()
+                .generation,
+        );
+        let initial =
+            controller.import_resource_package(crate::resource_package_picker::SelectedPackage {
+                project,
+                destination: ProjectEntryRef::Project { id: project },
+                revision,
+                bytes,
+            });
+        let outcome = settle(&mut controller, initial);
+        assert!(outcome.error_code.is_none(), "{outcome:?}");
+        let catalog = controller.current_catalog().unwrap();
+        assert!(!catalog.assets.is_empty());
+        eprintln!(
+            "imported {} resources from {}",
+            catalog.assets.len(),
+            path.display()
+        );
+    }
+
+    #[test]
+    #[ignore = "writes the explicit CELL_RESOURCE_PACKAGE_TARGET project"]
+    fn external_resource_package_imports_into_explicit_project() {
+        let package = std::path::PathBuf::from(
+            std::env::var_os("CELL_RESOURCE_PACKAGE_PATH").expect("set CELL_RESOURCE_PACKAGE_PATH"),
+        );
+        let target = std::path::PathBuf::from(
+            std::env::var_os("CELL_RESOURCE_PACKAGE_TARGET")
+                .expect("set CELL_RESOURCE_PACKAGE_TARGET"),
+        );
+        let bytes = std::fs::read(&package).expect("read external package");
+        let mut controller = ProjectController::new();
+        let initial = controller
+            .apply_startup(cell_project::DesktopProjectStartup::parse(
+                Some(target.as_os_str()),
+                None,
+            ))
+            .expect("startup opens target");
+        let opened = settle(&mut controller, initial);
+        assert!(opened.error_code.is_none(), "{opened:?}");
+        let project = controller.current_project_id().expect("opened project");
+        let before = controller.current_catalog().unwrap().assets.len();
+        let revision = cell_project::ProjectRevision::new(
+            controller
+                .session
+                .as_ref()
+                .unwrap()
+                .current_explorer_snapshot()
+                .unwrap()
+                .generation,
+        );
+        let initial =
+            controller.import_resource_package(crate::resource_package_picker::SelectedPackage {
+                project,
+                destination: ProjectEntryRef::Project { id: project },
+                revision,
+                bytes,
+            });
+        let imported = settle(&mut controller, initial);
+        assert!(imported.error_code.is_none(), "{imported:?}");
+        let after = controller.current_catalog().unwrap().assets.len();
+        assert_eq!(after, before + 16);
+        eprintln!(
+            "imported {} resources into {}",
+            after - before,
+            target.display()
+        );
     }
 }

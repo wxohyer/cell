@@ -212,6 +212,10 @@ struct WebProjectRuntime {
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 enum ProjectTaskEvent {
     PackageExported(Result<cell_project::ResourcePackageExport, ProjectSessionPortError>),
+    PackageImportCompleted {
+        migration: cell_project::ProjectCommandResult,
+        result: Option<Result<cell_project::ProjectCommandResult, ProjectSessionPortError>>,
+    },
     Blueprint(BlueprintTaskEvent),
     Ui(UiTaskEvent),
     #[cfg(feature = "scene-demo")]
@@ -2732,6 +2736,29 @@ impl ProjectController {
                 }
                 Err(error) => scene_port_outcome(error),
             },
+            ProjectTaskEvent::PackageImportCompleted { migration, result } => {
+                let migration_applied = matches!(
+                    migration.status,
+                    ProjectCommandStatus::Applied | ProjectCommandStatus::Validated
+                );
+                let migrated = self.apply_task_event(ProjectTaskEvent::CommandCompleted {
+                    result: migration,
+                    label: "准备资源包项目格式".into(),
+                    effects: CommandCompletionEffects::default(),
+                });
+                if !migration_applied {
+                    return migrated;
+                }
+                match result {
+                    Some(Ok(result)) => self.apply_task_event(ProjectTaskEvent::CommandCompleted {
+                        result,
+                        label: "导入资源包".into(),
+                        effects: CommandCompletionEffects::default(),
+                    }),
+                    Some(Err(error)) => self.apply_task_failure(ProjectTaskFailure::Session(error)),
+                    None => migrated,
+                }
+            }
             ProjectTaskEvent::Blueprint(event) => self.apply_blueprint_event(event),
             ProjectTaskEvent::Ui(event) => self.apply_ui_event(event),
             #[cfg(feature = "scene-demo")]

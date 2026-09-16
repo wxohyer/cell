@@ -190,6 +190,16 @@ fn pbr_texture_semantics_precision_sampler_uv_and_pixels_survive() {
     assert_eq!(normal.uv_set, 1);
     assert_eq!(normal.transform.offset, [0.25, 0.5]);
     assert_eq!(normal.channels, TextureChannels::NormalRgbPositiveY);
+    assert_eq!(
+        normal.sampler,
+        Sampler {
+            wrap_u: WrapMode::Repeat,
+            wrap_v: WrapMode::Repeat,
+            min: FilterMode::Linear,
+            mag: FilterMode::Linear,
+            mip: None,
+        }
+    );
     let texture = draft
         .assets
         .iter()

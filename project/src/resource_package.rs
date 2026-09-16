@@ -20,6 +20,11 @@ pub struct ResourcePackageExport {
     pub asset_count: usize,
 }
 
+/// Validate a package before a host performs any project-format migration.
+pub fn validate_resource_package(bytes: &[u8]) -> Result<(), ProjectSessionPortError> {
+    decode(bytes).map(|_| ())
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Package {

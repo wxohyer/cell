@@ -42,7 +42,7 @@ mod resource_package;
 mod resource_read;
 pub use resource_package::{
     RESOURCE_PACKAGE_MAX_BYTES, ResourcePackageExport, export_resource_package,
-    import_resource_package,
+    import_resource_package, validate_resource_package,
 };
 pub mod retention;
 mod revision;

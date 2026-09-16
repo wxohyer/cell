@@ -294,6 +294,8 @@ fn fixture(with_model: bool, model_anchor: bool) -> Fixture {
     let projection =
         project_static_scene(&scene, &resources, Default::default(), &|| false).unwrap();
     let snapshot = SceneResourceSnapshot {
+        residency_generation: 0,
+        readiness: Default::default(),
         project: ids.generate(),
         project_revision: cell_project::ProjectRevision::new(7),
         scene_asset,

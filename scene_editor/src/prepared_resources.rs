@@ -32,6 +32,13 @@ fn invalid(e: impl std::fmt::Display) -> ProjectSessionPortError {
     )
 }
 impl PreparedResources {
+    pub(crate) fn extend(&mut self, other: Self) {
+        if self.cache.is_none() {
+            self.cache = other.cache;
+        }
+        self.primitives.extend(other.primitives);
+        self.mips.extend(other.mips);
+    }
     pub fn primitive(
         &self,
         key: &PrimitiveKey,

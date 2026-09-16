@@ -1,0 +1,550 @@
+//! Complete authorized descriptor graph followed by bounded, disposable payload batches.
+//! A step never changes author data. Native hosts may run each step on their existing read worker;
+//! Web hosts should supply a real event-loop yield to `step_with_yield`.
+use super::*;
+use std::collections::BTreeSet;
+use std::future::Future;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SceneResourceReadiness {
+    Pending,
+    Ready,
+    NotRequested,
+    /// Only missing/corrupt payloads or canonical CPU decode failures are isolated here.
+    Failed(Error),
+}
+#[derive(Clone, Copy, Debug)]
+pub struct SceneLoadStepBudget {
+    /// Sum of admitted blob lengths this step. Already accepted snapshot blobs cost zero;
+    /// external cache hits conservatively reserve their descriptor length. Never exceeded.
+    /// The query port reads whole blobs; an oversized blob is reported, never silently admitted.
+    pub max_payload_bytes: u64,
+    /// Each blob validation/read and each resource CPU preparation consumes one object slot.
+    pub max_objects: usize,
+}
+impl Default for SceneLoadStepBudget {
+    fn default() -> Self {
+        Self {
+            max_payload_bytes: 16 * 1024 * 1024,
+            max_objects: 8,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SceneLoadProgress {
+    pub processed_objects: usize,
+    pub admitted_payload_bytes: u64,
+    pub payload_bytes_read: u64,
+    pub residency_generation: u64,
+    pub pending_resources: usize,
+    pub failed_resources: usize,
+    /// Present when all remaining work needs a larger whole-blob IO budget. The host can
+    /// explicitly admit a larger background batch; this is not a GPU frame-upload allowance.
+    pub minimum_required_payload_bytes: Option<u64>,
+    pub complete: bool,
+}
+struct ResidencyCandidate {
+    project: ProjectId,
+    project_revision: ProjectRevision,
+    blocks: BTreeMap<BlobId, Arc<[u8]>>,
+    prepared: crate::PreparedResources,
+    readiness: BTreeMap<ResourceVersion, SceneResourceReadiness>,
+    stats: SceneSnapshotStats,
+    residency_generation: u64,
+}
+#[derive(Clone)]
+struct PayloadTask {
+    version: ResourceVersion,
+    document: Arc<AssetDocument>,
+    next_block: usize,
+}
+/// An owned plan returned only after the entire descriptor/reference graph is authorized and
+/// validated. Public snapshots are immutable borrows; callers cannot mutate the internal proof.
+pub struct SceneLoadPlan {
+    snapshot: SceneResourceSnapshot,
+    tasks: VecDeque<PayloadTask>,
+    requested_textures: BTreeSet<ResourceVersion>,
+    catalog: ResourceCatalog,
+    author: cell_project::ProjectAuthorDocument,
+    limits: SceneSnapshotLimits,
+    context: OperationContext,
+    cache: Option<Arc<crate::resource_cache::ResourceCache>>,
+    fatal: Option<Error>,
+}
+impl std::fmt::Debug for SceneLoadPlan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SceneLoadPlan")
+            .field("project", &self.snapshot.project)
+            .field("scene", &self.snapshot.scene_asset)
+            .field("pending_resources", &self.tasks.len())
+            .field("residency_generation", &self.snapshot.residency_generation)
+            .field("fatal", &self.fatal)
+            .finish()
+    }
+}
+impl SceneLoadPlan {
+    pub async fn describe(
+        port: &dyn ProjectSessionQueryPort,
+        project: ProjectId,
+        scene_asset: AssetId,
+        revision: ProjectRevision,
+        limits: SceneSnapshotLimits,
+        context: OperationContext,
+        demand: cell_3d::display::ResourceDemand,
+        cache: Option<Arc<crate::resource_cache::ResourceCache>>,
+    ) -> Result<Self, Error> {
+        SceneResourceSnapshot::describe_plan(
+            port,
+            project,
+            scene_asset,
+            revision,
+            limits,
+            context,
+            demand,
+            cache,
+        )
+        .await
+    }
+    pub(super) fn new(
+        mut snapshot: SceneResourceSnapshot,
+        documents: Vec<(ResourceVersion, AssetDocument)>,
+        requested_textures: BTreeSet<ResourceVersion>,
+        catalog: ResourceCatalog,
+        author: cell_project::ProjectAuthorDocument,
+        limits: SceneSnapshotLimits,
+        context: OperationContext,
+        cache: Option<Arc<crate::resource_cache::ResourceCache>>,
+    ) -> Result<Self, Error> {
+        snapshot.prepared.cache = cache.clone();
+        let mut tasks = VecDeque::new();
+        let mut unique = BTreeMap::new();
+        let mut unique_bytes = 0;
+
+        for (version, document) in documents {
+            let requested = !matches!(document.data, AssetData::Texture(_))
+                || requested_textures.contains(&version);
+            if requested {
+                for block in document.blobs() {
+                    if let Some(len) = unique.insert(block.blob, block.len) {
+                        if len != block.len {
+                            return Err(invalid("same blob has inconsistent descriptor lengths"));
+                        }
+                    } else {
+                        unique_bytes =
+                            checked_bytes(unique_bytes, block.len, limits.max_resource_bytes)?;
+                        if unique.len() > limits.max_blocks {
+                            return Err(error(Code::BudgetExceeded, "resource blocks"));
+                        }
+                    }
+                }
+            }
+            let needs_work = !document.blobs().is_empty()
+                || matches!(document.data, AssetData::Model(_) | AssetData::Texture(_));
+            let readiness = if !requested {
+                SceneResourceReadiness::NotRequested
+            } else if needs_work {
+                tasks.push_back(PayloadTask {
+                    version,
+                    document: Arc::new(document),
+                    next_block: 0,
+                });
+                SceneResourceReadiness::Pending
+            } else {
+                SceneResourceReadiness::Ready
+            };
+            snapshot.readiness.insert(version, readiness);
+        }
+        Ok(Self {
+            snapshot,
+            tasks,
+            requested_textures,
+            catalog,
+            author,
+            limits,
+            context,
+            cache,
+            fatal: None,
+        })
+    }
+    /// View priority only, not an author edit. Ready/unknown versions are ignored.
+    pub fn prioritize_resources(&mut self, versions: &[ResourceVersion]) -> Result<(), Error> {
+        if versions.len() > self.limits.max_resources {
+            return Err(error(Code::BudgetExceeded, "resource priority entries"));
+        }
+        let priorities: BTreeMap<_, _> = versions
+            .iter()
+            .enumerate()
+            .map(|(rank, version)| (*version, rank))
+            .collect();
+        self.tasks
+            .make_contiguous()
+            .sort_by_key(|task| priorities.get(&task.version).copied().unwrap_or(usize::MAX));
+        Ok(())
+    }
+    pub fn snapshot(&self) -> &SceneResourceSnapshot {
+        &self.snapshot
+    }
+    pub fn is_complete(&self) -> bool {
+        self.tasks.is_empty() && self.fatal.is_none()
+    }
+    pub fn fatal_error(&self) -> Option<&Error> {
+        self.fatal.as_ref()
+    }
+    /// Strict compatibility completion: a failed payload still makes the old all-at-once API fail.
+    pub fn into_complete_snapshot(self) -> Result<SceneResourceSnapshot, Error> {
+        if let Some(error) = self.fatal {
+            return Err(error);
+        }
+        if !self.tasks.is_empty() {
+            return Err(error(Code::Busy, "scene payload plan is incomplete"));
+        }
+        if let Some(error) = self
+            .snapshot
+            .readiness
+            .values()
+            .find_map(|state| match state {
+                SceneResourceReadiness::Failed(error) => Some(error.clone()),
+                _ => None,
+            })
+        {
+            return Err(error);
+        }
+        Ok(self.snapshot)
+    }
+    pub async fn step(
+        &mut self,
+        port: &dyn ProjectSessionQueryPort,
+        budget: SceneLoadStepBudget,
+        previous: Option<&SceneResourceSnapshot>,
+    ) -> Result<SceneLoadProgress, Error> {
+        self.step_with_yield(port, budget, previous, || std::future::ready(()))
+            .await
+    }
+    /// The callback is awaited before every admitted blob/preparation job and after preparation.
+    /// It must yield to a browser macrotask/frame when used on Web. A ready Future does not yield.
+    /// One canonical resource preparation is still synchronous in this first migration phase.
+    pub async fn step_with_yield<Y, F>(
+        &mut self,
+        port: &dyn ProjectSessionQueryPort,
+        budget: SceneLoadStepBudget,
+        previous: Option<&SceneResourceSnapshot>,
+        mut yield_to_host: Y,
+    ) -> Result<SceneLoadProgress, Error>
+    where
+        Y: FnMut() -> F,
+        F: Future<Output = ()>,
+    {
+        if let Some(error) = &self.fatal {
+            return Err(error.clone());
+        }
+        if budget.max_objects == 0 || budget.max_payload_bytes == 0 {
+            return Err(error(
+                Code::InvalidRequest,
+                "scene load step budgets must be positive",
+            ));
+        }
+        let result = self
+            .step_inner(port, budget, previous, &mut yield_to_host)
+            .await;
+        if let Err(error) = &result {
+            self.fatal = Some(error.clone());
+        }
+        result
+    }
+    async fn step_inner<Y, F>(
+        &mut self,
+        port: &dyn ProjectSessionQueryPort,
+        budget: SceneLoadStepBudget,
+        previous: Option<&SceneResourceSnapshot>,
+        yield_to_host: &mut Y,
+    ) -> Result<SceneLoadProgress, Error>
+    where
+        Y: FnMut() -> F,
+        F: Future<Output = ()>,
+    {
+        // Copy only Arc-backed residency maps; do not clone Scene author text/projection per job.
+        let mut candidate = ResidencyCandidate {
+            project: self.snapshot.project,
+            project_revision: self.snapshot.project_revision,
+            blocks: self.snapshot.blocks.clone(),
+            prepared: self.snapshot.prepared.clone(),
+            readiness: self.snapshot.readiness.clone(),
+            stats: self.snapshot.stats,
+            residency_generation: self.snapshot.residency_generation,
+        };
+        let mut tasks = self.tasks.clone();
+        let mut loader = Loader {
+            port,
+            project: candidate.project,
+            revision: candidate.project_revision,
+            limits: self.limits,
+            context: self.context.clone(),
+            stats: candidate.stats,
+            cache: self.cache.clone(),
+        };
+        self.authorize(&mut loader).await?;
+        let before_read = loader.stats.resource_bytes_read;
+        let mut progress = SceneLoadProgress::default();
+        let mut authorized = BTreeSet::new();
+        let mut skipped = 0;
+        while progress.processed_objects < budget.max_objects && !tasks.is_empty() {
+            let task = tasks.pop_front().unwrap();
+            let block = task.document.blobs().get(task.next_block).cloned();
+            let cost = block
+                .as_ref()
+                .filter(|block| !candidate.blocks.contains_key(&block.blob))
+                .map_or(0, |block| block.len);
+            if cost > budget.max_payload_bytes - progress.admitted_payload_bytes {
+                tasks.push_back(task);
+                skipped += 1;
+                if skipped >= tasks.len() {
+                    break;
+                }
+                continue;
+            }
+            skipped = 0;
+            yield_to_host().await;
+            loader.check()?;
+            if authorized.insert(task.version) {
+                self.authorize_resource(&mut loader, task.version).await?;
+            }
+            progress.processed_objects += 1;
+            progress.admitted_payload_bytes += cost;
+            if let Some(block) = block.as_ref() {
+                let validated = task.document.validated().map_err(invalid)?;
+                let unique_before = loader.stats.unique_resource_bytes;
+                let result = loader
+                    .asset_payload_block(
+                        task.version,
+                        &validated,
+                        block,
+                        &mut candidate.blocks,
+                        previous
+                            .filter(|p| p.project == candidate.project)
+                            .map(|p| &p.blocks),
+                    )
+                    .await;
+                match result {
+                    Ok(()) => {
+                        let mut task = task;
+                        task.next_block += 1;
+                        // Publish a resource whose final block arrived before starting another IO.
+                        if task.next_block == task.document.blobs().len() {
+                            tasks.push_front(task);
+                        } else {
+                            tasks.push_back(task);
+                        }
+                    }
+                    Err(error) if local_payload_failure(&error) => {
+                        loader.stats.unique_resource_bytes = unique_before;
+                        candidate
+                            .readiness
+                            .insert(task.version, SceneResourceReadiness::Failed(error));
+                    }
+                    Err(error) => return Err(error),
+                }
+            } else {
+                let result = self
+                    .prepare_resource(&candidate, task.version, &task.document, &loader.context)
+                    .await;
+                match result {
+                    Ok(prepared) => {
+                        candidate.prepared.extend(prepared);
+                        candidate
+                            .readiness
+                            .insert(task.version, SceneResourceReadiness::Ready);
+                    }
+                    Err(error)
+                        if error.code() == Code::InvalidRequest
+                            && error.operation() == "prepare shared CPU resources" =>
+                    {
+                        candidate
+                            .readiness
+                            .insert(task.version, SceneResourceReadiness::Failed(error));
+                    }
+                    Err(error) => return Err(error),
+                }
+                yield_to_host().await;
+            }
+        }
+        self.authorize(&mut loader).await?;
+        candidate.stats = loader.stats;
+        if progress.processed_objects > 0 {
+            candidate.residency_generation = candidate
+                .residency_generation
+                .checked_add(1)
+                .ok_or_else(|| error(Code::BudgetExceeded, "residency generation exhausted"))?;
+        }
+        progress.payload_bytes_read = loader.stats.resource_bytes_read - before_read;
+        progress.pending_resources = tasks.len();
+        progress.failed_resources = candidate
+            .readiness
+            .values()
+            .filter(|r| matches!(r, SceneResourceReadiness::Failed(_)))
+            .count();
+        progress.complete = tasks.is_empty();
+        progress.residency_generation = candidate.residency_generation;
+        if progress.processed_objects == 0 && !tasks.is_empty() {
+            progress.minimum_required_payload_bytes = tasks
+                .iter()
+                .filter_map(|task| task.document.blobs().get(task.next_block).map(|b| b.len))
+                .min();
+        }
+        self.snapshot.blocks = candidate.blocks;
+        self.snapshot.prepared = candidate.prepared;
+        self.snapshot.readiness = candidate.readiness;
+        self.snapshot.stats = candidate.stats;
+        self.snapshot.residency_generation = candidate.residency_generation;
+        self.tasks = tasks;
+        Ok(progress)
+    }
+    async fn prepare_resource(
+        &self,
+        snapshot: &ResidencyCandidate,
+        version: ResourceVersion,
+        document: &AssetDocument,
+        context: &OperationContext,
+    ) -> Result<crate::PreparedResources, Error> {
+        let mut models = BTreeMap::new();
+        let mut textures = BTreeMap::new();
+        match &document.data {
+            AssetData::Model(_) => {
+                models.insert(version, self.snapshot.effect_models[&version].clone());
+            }
+            AssetData::Texture(_) => {
+                textures.insert(version, self.snapshot.textures[&version].clone());
+            }
+            _ => return Ok(Default::default()),
+        }
+        crate::PreparedResources::prepare(
+            self.cache.clone(),
+            &models,
+            &textures,
+            &self.requested_textures,
+            &snapshot.blocks,
+            context,
+        )
+        .await
+    }
+    async fn authorize(&self, loader: &mut Loader<'_>) -> Result<(), Error> {
+        loader.check()?;
+        check_generation(
+            loader.port,
+            self.snapshot.project,
+            self.snapshot.project_revision,
+        )?;
+        let before = loader.stats.descriptor_bytes_read;
+        let old_limit = loader.limits.max_descriptor_bytes;
+        loader.limits.max_descriptor_bytes = u64::MAX;
+        let result = loader.author(self.snapshot.scene_asset).await;
+        loader.limits.max_descriptor_bytes = old_limit;
+        account_checkpoint(loader, before)?;
+        if result? != self.author {
+            return Err(error(
+                Code::RevisionConflict,
+                "author input changed during progressive scene load",
+            ));
+        }
+        check_generation(
+            loader.port,
+            self.snapshot.project,
+            self.snapshot.project_revision,
+        )
+    }
+    async fn authorize_resource(
+        &self,
+        loader: &mut Loader<'_>,
+        version: ResourceVersion,
+    ) -> Result<(), Error> {
+        let before = loader.stats.descriptor_bytes_read;
+        let old_limit = loader.limits.max_descriptor_bytes;
+        loader.limits.max_descriptor_bytes = u64::MAX;
+        let result = loader
+            .header_from_catalog(version, MAX_DESCRIPTOR_BYTES as u64, &self.catalog)
+            .await;
+        loader.limits.max_descriptor_bytes = old_limit;
+        account_checkpoint(loader, before)?;
+        result.map(|_| ())
+    }
+}
+fn account_checkpoint(loader: &mut Loader<'_>, before: u64) -> Result<(), Error> {
+    let bytes = loader.stats.descriptor_bytes_read - before;
+    loader.stats.descriptor_bytes_read = before;
+    loader.stats.authorization_bytes_read = loader
+        .stats
+        .authorization_bytes_read
+        .checked_add(bytes)
+        .ok_or_else(|| error(Code::BudgetExceeded, "authorization read counter"))?;
+    loader.check()
+}
+fn local_payload_failure(error: &Error) -> bool {
+    error.code() == Code::NotFound
+        || (error.code() == Code::InvalidRequest && error.operation() == "verify 3D payload")
+}
+impl SceneResourceSnapshot {
+    /// Empty readiness is the compatibility representation for manually constructed complete
+    /// snapshots. Plans always populate entries for every payload-bearing descriptor.
+    pub fn resource_is_ready(&self, version: ResourceVersion) -> bool {
+        self.readiness
+            .get(&version)
+            .map_or(self.readiness.is_empty(), |state| {
+                matches!(state, SceneResourceReadiness::Ready)
+            })
+    }
+    pub fn effect_resources_are_ready(&self, version: ResourceVersion) -> bool {
+        let Some(effect) = self.effects.get(&version) else {
+            return false;
+        };
+        self.resource_is_ready(version)
+            && effect
+                .resources
+                .iter()
+                .all(|resource| match &resource.source {
+                    cell_3d::effects::EffectResourceSource::Asset(reference) => self
+                        .resolve_version(*reference)
+                        .is_some_and(|v| self.resource_is_ready(v)),
+                    cell_3d::effects::EffectResourceSource::Alias { .. } => true,
+                })
+    }
+    pub fn draw_resources_are_ready(&self, draw: &StaticDraw) -> bool {
+        if !self.resource_is_ready(draw.geometry.model) {
+            return false;
+        }
+        let Some(reference) = draw.material else {
+            return true;
+        };
+        let Some(version) = self.material_version(reference) else {
+            return false;
+        };
+        if !self.resource_is_ready(version) {
+            return false;
+        }
+        let material = &self.materials[&version];
+        material
+            .textures
+            .iter()
+            .filter(|binding| self.demand.needs_texture(material, binding.usage))
+            .all(|binding| {
+                self.texture_version(binding.texture)
+                    .is_some_and(|version| self.resource_is_ready(version))
+            })
+    }
+    /// Filter an already evaluated projection without changing its animation transforms/time.
+    pub fn retain_ready_draws(&self, projection: &mut SceneProjection) {
+        projection
+            .draws
+            .retain(|draw| self.draw_resources_are_ready(draw));
+        projection.unique_primitives = projection
+            .draws
+            .iter()
+            .map(|draw| &draw.geometry)
+            .collect::<BTreeSet<_>>()
+            .len();
+    }
+    /// View projection only: the complete author projection and Scene document remain intact.
+    pub fn ready_projection(&self) -> SceneProjection {
+        let mut projection = self.projection.clone();
+        self.retain_ready_draws(&mut projection);
+        projection
+    }
+}

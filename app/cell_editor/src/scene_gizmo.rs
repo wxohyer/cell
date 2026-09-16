@@ -1427,6 +1427,8 @@ mod tests {
         }
         (
             SceneResourceSnapshot {
+                residency_generation: 0,
+                readiness: Default::default(),
                 effects: Default::default(),
                 effect_models: Default::default(),
                 project: ids.generate(),

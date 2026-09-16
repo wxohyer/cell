@@ -292,3 +292,16 @@ bind_consumer共享物理账。resize预算拒绝保留原目标/图/统计；�
 实际Metal旧静态30/30、新图目标2/2、图模板CPU3/3通过；3个旧预算夹具改为纳入真实view成本，
 保留原先拒绝阈值目的。Web整合检查曾被并行R13 callback的非Send staging捕获阻断，已交其修复，不标作通过。
 证据：[原有像素](evidence/render-pipeline/r16-static-metal.txt)、[目标](evidence/render-pipeline/r16-target-metal.txt)。
+
+## R13a · 完整描述图与分批驻留准备（库已验证，应用接线继续）
+
+SceneLoadPlan.describe先完成全部descriptor/引用/权限/作者校验，再发布只读计划；step逐批读取/
+准备，保留同一generation取消token。readiness/residency_generation独立于作者版本与动画时间。
+失效权限/身份/作者变化终止整个generation；坏/缺payload隔离相应资源，其余ready draw保留。
+retain_ready_draws过滤已求值draw而不替换动画变换。完整load_with_cache兼容入口循环消费计划。
+每批payload字节/对象数严格有界；QueryPort仍整blob读取，超大blob报告所需预算，由host显式
+扩大后台IO批次，不把它冒充GPU每帧预算。单canonical解码尚非子块游标，仍待后续CPU细分。
+Scene快照11/11、Asset17/17及scene_editor Web库检查通过；step_with_yield允许Host提供真实
+浏览器timer让步，Ready Future不算让步。应用渐进显示后续R14接入。
+证据：[Scene](evidence/render-pipeline/r13-plan.txt)、[Asset](evidence/render-pipeline/r13-asset.txt)，
+合同见[分批加载](../../scene_editor/docs/progressive-scene-loading.md)。

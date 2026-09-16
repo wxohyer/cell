@@ -1649,6 +1649,7 @@ mod material_bindings_gpu {
                             document: definition,
                         }),
                     )]),
+                    gaussians: BTreeMap::new(),
                 },
             }
         }

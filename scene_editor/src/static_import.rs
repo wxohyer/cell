@@ -320,6 +320,36 @@ fn candidate_graph(
             "Prefab binding does not reference a generated Model",
         ));
     }
+    if draft.prefab.document.animation_count as usize != draft.prefab.animation_keys.len()
+        || draft
+            .prefab
+            .animation_keys
+            .iter()
+            .collect::<BTreeSet<_>>()
+            .len()
+            != draft.prefab.animation_keys.len()
+        || draft.prefab.animation_keys.iter().any(|key| {
+            !draft.assets.iter().any(|asset| {
+                asset.key == *key && matches!(asset.document.data, ResourceDraftData::Animation(_))
+            })
+        })
+    {
+        return Err(invalid(
+            "Prefab animation binding does not reference a generated Animation",
+        ));
+    }
+    let mut prefab_bindings = BTreeMap::from([(
+        cell_3d::document::PREFAB_MODEL_BINDING.into(),
+        ImportAssetTarget::candidate(
+            CandidateAssetKey::new(&draft.prefab.model_key).map_err(sink_error)?,
+        ),
+    )]);
+    for (index, key) in draft.prefab.animation_keys.iter().enumerate() {
+        prefab_bindings.insert(
+            cell_3d::document::PrefabImportDraft::animation_binding(index),
+            ImportAssetTarget::candidate(CandidateAssetKey::new(key).map_err(sink_error)?),
+        );
+    }
     assets.push(ImportCandidateAsset {
         key: CandidateAssetKey::new(&draft.prefab.key).map_err(sink_error)?,
         kind: AssetKind::Prefab,
@@ -328,12 +358,7 @@ fn candidate_graph(
         tags: BTreeSet::new(),
         document: draft.prefab.document.encode()?,
         blobs: Vec::new(),
-        bindings: BTreeMap::from([(
-            cell_3d::document::PREFAB_MODEL_BINDING.into(),
-            ImportAssetTarget::candidate(
-                CandidateAssetKey::new(&draft.prefab.model_key).map_err(sink_error)?,
-            ),
-        )]),
+        bindings: prefab_bindings,
     });
     let mut source_blocks = BTreeMap::<BlobId, DataBlock>::new();
     let mut sources = Vec::new();

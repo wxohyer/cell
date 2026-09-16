@@ -2,7 +2,8 @@
 use super::*;
 use crate::command::ProjectSelection;
 use crate::project_controller::ProjectAssetTemplate;
-use cell_3d::document::SceneEntityId;
+use cell_3d::document::{SceneComponentKind, SceneEntityId};
+use cell_project::ProjectEntryRef;
 use eui::UiAction;
 use eui_winit::PlatformKind;
 use input::{UiInputCollector, UiInputKey};
@@ -83,6 +84,112 @@ fn create_entity(app: &mut CellEditor, position: [f64; 3]) -> SceneEntityId {
     let moved = app.project_controller.scene_set_translation(position);
     settle(app, Some(moved));
     entity
+}
+
+fn gaussian_splat_bytes() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for value in [0_f32, 0., 0., 0.2, 0.1, 0.05] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes.extend_from_slice(&[255, 128, 64, 220]);
+    bytes.extend_from_slice(&[255, 128, 128, 128]);
+    bytes
+}
+
+#[test]
+fn gaussian_resource_drop_is_one_scene_transaction_and_loads_projection() {
+    let mut fixture = Fixture::new("GaussianSceneDrop");
+    let project = fixture.app.project_controller.current_project_id().unwrap();
+    let destination = ProjectEntryRef::Project { id: project };
+    let imported = fixture.app.project_controller.import_gaussian_file(
+        project,
+        destination,
+        "drop.splat".into(),
+        gaussian_splat_bytes(),
+    );
+    settle(&mut fixture.app, Some(imported));
+    let gaussian = fixture
+        .app
+        .project_controller
+        .current_catalog_for_test()
+        .unwrap()
+        .assets
+        .values()
+        .find(|asset| asset.kind == db::AssetKind::Custom("gaussian-splat".into()))
+        .unwrap()
+        .id;
+    let target = fixture
+        .app
+        .project_controller
+        .scene_drop_target_id()
+        .unwrap();
+    let dropped = fixture.app.project_controller.scene_drop_resource(
+        &target,
+        ProjectBrowserEntryRef {
+            source_id: "project".into(),
+            entry_key: gaussian.to_string(),
+        },
+    );
+    settle(&mut fixture.app, Some(dropped));
+    let snapshot = fixture.app.project_controller.scene_snapshot().unwrap();
+    assert!(snapshot.scene.components.values().any(|component| {
+        matches!(component.kind, SceneComponentKind::GaussianRenderer { source } if source == gaussian)
+    }));
+    assert_eq!(snapshot.gaussians.len(), 1);
+    assert_eq!(snapshot.projection.gaussians.len(), 1);
+    assert_eq!(
+        fixture
+            .app
+            .project_controller
+            .history_state_for_test()
+            .undo_len,
+        1,
+        "format migration archives old history; Gaussian placement remains one undo step"
+    );
+    let undo = fixture
+        .app
+        .project_controller
+        .handle("project", ProjectExplorerAction::Undo);
+    settle(&mut fixture.app, Some(undo));
+    assert!(
+        !fixture
+            .app
+            .project_controller
+            .scene_snapshot()
+            .unwrap()
+            .scene
+            .components
+            .values()
+            .any(|component| matches!(component.kind, SceneComponentKind::GaussianRenderer { .. }))
+    );
+    let redo = fixture
+        .app
+        .project_controller
+        .handle("project", ProjectExplorerAction::Redo);
+    settle(&mut fixture.app, Some(redo));
+    let saved = fixture.app.project_controller.scene_save();
+    settle(&mut fixture.app, Some(saved));
+    let scene = fixture.app.project_controller.active_scene_asset().unwrap();
+    let path = fixture._temporary.path().join("GaussianSceneDrop.cell");
+    let closed = fixture.app.project_controller.close_project();
+    settle(&mut fixture.app, Some(closed));
+    let opened = fixture
+        .app
+        .project_controller
+        .open_project(ProjectSelection::NativePath(
+            path.to_string_lossy().into_owned(),
+        ));
+    settle(&mut fixture.app, Some(opened));
+    let opened = fixture.app.project_controller.handle(
+        "project",
+        ProjectExplorerAction::OpenPinned {
+            key: scene.to_string(),
+        },
+    );
+    settle(&mut fixture.app, Some(opened));
+    let snapshot = fixture.app.project_controller.scene_snapshot().unwrap();
+    assert_eq!(snapshot.gaussians.len(), 1);
+    assert_eq!(snapshot.projection.gaussians.len(), 1);
 }
 
 fn settle(app: &mut CellEditor, initial: Option<ProjectControllerOutcome>) {

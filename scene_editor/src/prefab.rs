@@ -13,24 +13,35 @@ use std::collections::BTreeMap;
 pub struct PrefabProjectAdapter {
     runtime: bool,
     effects: bool,
+    gaussian: bool,
 }
 impl PrefabProjectAdapter {
     pub fn new() -> Self {
         Self {
             runtime: false,
             effects: false,
+            gaussian: false,
         }
     }
     pub fn new_effects() -> Self {
         Self {
             runtime: true,
             effects: true,
+            gaussian: false,
         }
     }
     pub fn new_runtime() -> Self {
         Self {
             runtime: true,
             effects: false,
+            gaussian: false,
+        }
+    }
+    pub fn new_gaussian() -> Self {
+        Self {
+            runtime: true,
+            effects: true,
+            gaussian: true,
         }
     }
     pub fn encode(&self, prefab: &PrefabDocument) -> Result<Vec<u8>, ProjectCommandError> {
@@ -107,7 +118,9 @@ impl PrefabProjectAdapter {
 }
 impl ProjectDomainAdapter for PrefabProjectAdapter {
     fn minimum_project_epoch(&self) -> u32 {
-        if self.effects {
+        if self.gaussian {
+            7
+        } else if self.effects {
             7
         } else if self.runtime {
             6
@@ -146,6 +159,7 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
             2 => 5,
             3 => 6,
             4 => 7,
+            5 => 7,
             _ => unreachable!("validated schema"),
         })
     }
@@ -155,7 +169,9 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
         bytes: &[u8],
     ) -> Result<Option<cell_project::ProjectDomainMigration>, ProjectCommandError> {
         let before = self.decode(bytes)?;
-        let Some(after) = (if self.effects {
+        let Some(after) = (if self.gaussian {
+            before.migrate_gaussian()
+        } else if self.effects {
             before.migrate_effects()
         } else if self.runtime {
             before.migrate_runtime()

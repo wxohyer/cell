@@ -187,6 +187,16 @@ fn animated_glb_publishes_a_node_trs_animation_asset() {
         .expect("animation candidate");
     assert_eq!(animation.clip.name, "Move");
     assert_eq!(animation.clip.tracks.len(), 1);
+    let animation_key = draft
+        .assets
+        .iter()
+        .find(|asset| matches!(asset.document.data, ResourceDraftData::Animation(_)))
+        .unwrap()
+        .key
+        .clone();
+    assert_eq!(draft.prefab.document.schema_version, 2);
+    assert_eq!(draft.prefab.document.animation_count, 1);
+    assert_eq!(draft.prefab.animation_keys, [animation_key]);
     assert_eq!(draft.importer.profile, "cell.gltf-animated-v1");
 }
 

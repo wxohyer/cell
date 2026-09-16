@@ -1266,6 +1266,10 @@ impl CellEditor {
                     item.kind == eui_components::ProjectExplorerItemKind::Prefab
                         || item.kind
                             == eui_components::ProjectExplorerItemKind::Custom("cell.effect".into())
+                        || item.kind
+                            == eui_components::ProjectExplorerItemKind::Custom(
+                                "gaussian-splat".into(),
+                            )
                 })
                 .map(|item| ProjectBrowserEntryRef {
                     source_id: "project".into(),
@@ -1321,7 +1325,7 @@ impl CellEditor {
                 .canvas_point_available(&self.declarative, position)
         {
             self.apply_project_outcome(crate::scene_ui::status(
-                "请将单个 Prefab 或特效拖入当前可编辑的场景视口",
+                "请将单个 Prefab、特效或高斯模型拖入当前可编辑的场景视口",
             ));
             return;
         }

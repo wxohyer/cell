@@ -1,5 +1,5 @@
 //! Window-owned preview composition. Author state and resource IO stay in ProjectSession.
-use cell_3d::{asset::*, projection::ResourceVersion};
+use cell_3d::{asset::*, gaussian::GaussianCloud, projection::ResourceVersion};
 use cell_3d::{
     document::SceneEntityId,
     projection::{DrawIdentity, ProjectedEntityId, SceneProjection},
@@ -8,6 +8,7 @@ use cell_graphics::paint_image::ExternalImageId;
 use eui_winit::UiGpuFrame;
 use math::Rect;
 use math::Vec2;
+use render::gaussian::{GaussianCamera, GaussianRenderer};
 use render::three_d::{
     OrbitCamera, SceneRenderSource, SourceModelOwner, StaticEnvironment, StaticSceneLimits,
     StaticSceneRenderer, StaticSceneView, StaticViewLimits,
@@ -91,6 +92,8 @@ struct PreviewGpu {
     device: Arc<wgpu::Device>,
     renderer: StaticSceneRenderer,
     effects_renderer: render::effects::EffectRenderer,
+    gaussian_renderer: GaussianRenderer,
+    gaussian_source: Option<(cell_project::ProjectRevision, u64, Arc<GaussianCloud>)>,
     view: StaticSceneView,
     projection: SceneProjection,
     ready_projection: SceneProjection,
@@ -119,6 +122,7 @@ impl ScenePreview {
         if let Some(gpu) = &mut self.gpu {
             gpu.renderer.cancel_streamed_update();
             gpu.effects_renderer.cancel_pending_uploads();
+            gpu.gaussian_renderer.cancel_streamed();
             gpu.pending_scene = None;
             gpu.requested_gpu_key = None;
             gpu.commit_rejection = None;
@@ -131,12 +135,12 @@ impl ScenePreview {
             cpu_preparation_pending: self.gpu.as_ref().is_some_and(|g| {
                 g.renderer.streamed_cpu_preparation_pending()
                     || g.effects_renderer.cpu_preparation_pending()
+                    || g.gaussian_renderer.cpu_preparation_pending()
             }),
             budget_deferred: self.gpu_budget_deferred
-                || self
-                    .gpu
-                    .as_ref()
-                    .is_some_and(|g| g.effects_renderer.budget_deferred()),
+                || self.gpu.as_ref().is_some_and(|g| {
+                    g.effects_renderer.budget_deferred() || g.gaussian_renderer.budget_deferred()
+                }),
             ..Default::default()
         }
     }
@@ -566,10 +570,19 @@ impl ScenePreview {
                 renderer.consumer().clone(),
             )
             .map_err(|e| e.to_string())?;
+            let gaussian_renderer = GaussianRenderer::with_consumer(
+                frame.context.device_resources().clone(),
+                wgpu::TextureFormat::Rgba16Float,
+                Some(wgpu::TextureFormat::Depth32Float),
+                renderer.consumer().clone(),
+            )
+            .map_err(|e| e.to_string())?;
             self.gpu = Some(PreviewGpu {
                 scope,
                 device,
                 effects_renderer,
+                gaussian_renderer,
+                gaussian_source: None,
                 renderer,
                 view,
                 projection: Default::default(),
@@ -903,6 +916,40 @@ impl ScenePreview {
             Err(error) => return Err(error.to_string()),
         }
         let basis = self.orbit.basis();
+        let gaussian_key = gpu
+            .accepted_source
+            .as_ref()
+            .map(|source| (source.project_revision, source.author_revision));
+        if gpu.gaussian_source.as_ref().map(|value| (value.0, value.1)) != gaussian_key {
+            gpu.gaussian_source = match gpu.accepted_source.as_ref() {
+                Some(source) => merged_gaussian_cloud(source, &gpu.ready_projection)?
+                    .map(|cloud| (source.project_revision, source.author_revision, cloud)),
+                None => None,
+            };
+            gpu.gaussian_renderer.cancel_streamed();
+        }
+        let gaussian_prepared = if let Some((_, _, cloud)) = &gpu.gaussian_source {
+            let focus = self.orbit.focus();
+            let back = self.orbit.basis().back;
+            let eye = std::array::from_fn(|axis| {
+                (focus[axis] + back[axis] * self.orbit.distance() - camera.origin[axis]) as f32
+            });
+            gpu.gaussian_renderer
+                .prepare_managed_with_budget(
+                    cloud.clone(),
+                    GaussianCamera {
+                        view_projection: camera.view_projection,
+                        origin: camera.origin,
+                        eye,
+                        forward: camera.forward.map(|value| value as f32),
+                        viewport: [width, height],
+                    },
+                    frame.resources,
+                )
+                .map_err(|error| error.to_string())?
+        } else {
+            None
+        };
         let prepared = gpu
             .effects_renderer
             .prepare_managed_with_budget(
@@ -919,6 +966,9 @@ impl ScenePreview {
             return Ok(());
         };
         prepared.pin_frame(frame.pins).map_err(|e| e.to_string())?;
+        if let Some(gaussian) = &gaussian_prepared {
+            gaussian.pin_frame(frame.pins).map_err(|e| e.to_string())?;
+        }
         gpu.renderer
             .pin_frame(frame.pins)
             .map_err(|e| e.to_string())?;
@@ -932,7 +982,12 @@ impl ScenePreview {
                 [0.018, 0.021, 0.028, 1.],
                 &environment,
                 &overlay,
-                |pass| gpu.effects_renderer.encode(&prepared, pass),
+                |pass| {
+                    if gaussian_prepared.is_some() {
+                        gpu.gaussian_renderer.encode_in_linear_pass(pass);
+                    }
+                    gpu.effects_renderer.encode(&prepared, pass);
+                },
             )
             .map_err(|e| e.to_string());
         gpu.renderer
@@ -946,6 +1001,45 @@ impl ScenePreview {
         }
         result
     }
+}
+
+pub(crate) fn merged_gaussian_cloud(
+    snapshot: &SceneResourceSnapshot,
+    projection: &SceneProjection,
+) -> Result<Option<Arc<GaussianCloud>>, String> {
+    if projection.gaussians.is_empty() {
+        return Ok(None);
+    }
+    let total = projection
+        .gaussians
+        .iter()
+        .try_fold(0usize, |total, instance| {
+            snapshot
+                .gaussians
+                .get(&instance.source)
+                .and_then(|cloud| total.checked_add(cloud.len()))
+        })
+        .ok_or("场景高斯资源缺失或数量溢出")?;
+    if total > cell_3d::gaussian::MAX_GAUSSIANS {
+        return Err("场景高斯总数超过 500000 点预算".into());
+    }
+    let mut degree = 0;
+    let mut splats = Vec::with_capacity(total);
+    for instance in &projection.gaussians {
+        let source = snapshot
+            .gaussians
+            .get(&instance.source)
+            .ok_or("场景高斯资源未加载")?;
+        degree = degree.max(source.sh_degree());
+        let transformed = source
+            .transformed(instance.world)
+            .map_err(|error| error.to_string())?;
+        splats.extend_from_slice(transformed.splats());
+    }
+    GaussianCloud::new(splats, degree)
+        .map(Arc::new)
+        .map(Some)
+        .map_err(|error| error.to_string())
 }
 
 fn available_animation_clips(snapshot: &SceneResourceSnapshot) -> Vec<(ResourceVersion, String)> {

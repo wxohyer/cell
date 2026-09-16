@@ -262,6 +262,7 @@ enum ProjectTaskEvent {
         key: SceneRequestKey,
         label: String,
         select_created: bool,
+        migration: Option<cell_project::ProjectCommandResult>,
         result: Result<Option<cell_project::ProjectCommandResult>, ProjectSessionPortError>,
     },
     Failed(ProjectTaskFailure),
@@ -1145,10 +1146,20 @@ impl ProjectController {
                 effect: id,
                 name: name.clone(),
             },
+            (
+                ProjectEntryRef::Asset { id },
+                ProjectEntryKind::Asset {
+                    asset_kind: AssetKind::Custom(kind),
+                },
+            ) if kind == "gaussian-splat" => SceneEditRequest::InstantiateGaussian {
+                parent: None,
+                source: id,
+                name: name.clone(),
+            },
             _ => {
                 return scene_controller_error(
                     ProjectSessionErrorCode::InvalidTarget,
-                    "场景拖入只接受当前项目的单个 Prefab 或特效",
+                    "场景拖入只接受当前项目的单个 Prefab、特效或高斯模型",
                 );
             }
         };
@@ -1545,6 +1556,12 @@ impl ProjectController {
             Ok(snapshot) => snapshot.project_revision,
             Err(error) => return self.reject_stale_scene_input(error),
         };
+        let migrate_gaussian = matches!(&request, SceneEditRequest::InstantiateGaussian { .. })
+            && self
+                .scene
+                .snapshot
+                .as_ref()
+                .is_some_and(|snapshot| snapshot.scene.schema_version < 5);
         let key = self.scene_request_key().expect("validated Scene identity");
         let session = self.session.as_ref().unwrap().clone();
         let generation = self.scene.generation.clone();
@@ -1554,6 +1571,47 @@ impl ProjectController {
         self.scene.error = Some(format!("{pending_label}…"));
         let result = self.dispatch_task(
             move || async move {
+                let migration = if migrate_gaussian {
+                    match session
+                        .execute_command(
+                            ProjectCommand::MigrateDomains {
+                                assets: vec![key.scene],
+                            },
+                            "升级场景格式以放置高斯模型（保留迁移备份）".into(),
+                        )
+                        .await
+                    {
+                        Ok(result) => Some(result),
+                        Err(error) => {
+                            return ProjectTaskEvent::SceneEditCompleted {
+                                key,
+                                label,
+                                select_created,
+                                migration: None,
+                                result: Err(error),
+                            };
+                        }
+                    }
+                } else {
+                    None
+                };
+                if migration.as_ref().is_some_and(|result| {
+                    !matches!(
+                        result.status,
+                        ProjectCommandStatus::Applied | ProjectCommandStatus::Validated
+                    )
+                }) {
+                    return ProjectTaskEvent::SceneEditCompleted {
+                        key,
+                        label,
+                        select_created,
+                        migration,
+                        result: Ok(None),
+                    };
+                }
+                let revision = migration
+                    .as_ref()
+                    .map_or(revision, |result| result.revision);
                 let result = async {
                     let cancelled = || {
                         ProjectSessionPortError::new(
@@ -1591,6 +1649,7 @@ impl ProjectController {
                     key,
                     label,
                     select_created,
+                    migration,
                     result,
                 }
             },
@@ -3047,6 +3106,7 @@ impl ProjectController {
                 key,
                 label,
                 select_created,
+                migration,
                 result,
             } => {
                 if self.scene.pending == Some(key) {
@@ -3057,6 +3117,25 @@ impl ProjectController {
                     .as_ref()
                     .is_some_and(|session| session.manifest().project_id == key.project);
                 let current = self.scene_request_is_current(key);
+                let migration_outcome = migration.map(|migration| {
+                    let applied = matches!(
+                        migration.status,
+                        ProjectCommandStatus::Applied | ProjectCommandStatus::Validated
+                    );
+                    let outcome = self.apply_task_event(ProjectTaskEvent::CommandCompleted {
+                        result: migration,
+                        label: "升级场景格式以放置高斯模型".into(),
+                        effects: CommandCompletionEffects::default(),
+                    });
+                    (applied, outcome)
+                });
+                if migration_outcome
+                    .as_ref()
+                    .is_some_and(|(applied, _)| !*applied)
+                {
+                    return migration_outcome.unwrap().1;
+                }
+                let mut migration_outcome = migration_outcome.map(|(_, outcome)| outcome);
                 match result {
                     Ok(Some(result)) if same_project => {
                         // A published edit must always update the one Browser/history projection,
@@ -3076,6 +3155,9 @@ impl ProjectController {
                     }
                     Ok(Some(_)) => outcome("原项目操作已完成，当前项目保持不变"),
                     Ok(None) => {
+                        if let Some(outcome) = migration_outcome.take() {
+                            return outcome;
+                        }
                         if current {
                             self.invalidate_scene_snapshot();
                         }
@@ -3495,8 +3577,8 @@ fn register_session_adapters(session: &dyn ProjectSessionPort) -> Result<(), Str
     let adapters: Vec<Arc<dyn cell_project::ProjectDomainAdapter>> = vec![
         Arc::new(editor::BlueprintProjectAdapter::new()),
         Arc::new(ui_editor::UiProjectAdapter::layout_authoring()),
-        Arc::new(scene_editor::SceneProjectAdapter::new_effects()),
-        Arc::new(scene_editor::PrefabProjectAdapter::new_effects()),
+        Arc::new(scene_editor::SceneProjectAdapter::new_gaussian()),
+        Arc::new(scene_editor::PrefabProjectAdapter::new_gaussian()),
         Arc::new(scene_editor::ThreeDResourceAdapter::new()),
         Arc::new(scene_editor::ImportRecordAdapter::new()),
         Arc::new(scene_editor::EffectAdapter::new()),
@@ -5621,6 +5703,7 @@ mod tests {
             key,
             label: "Published test".into(),
             select_created: true,
+            migration: None,
             result: Ok(Some(result)),
         });
         assert!(

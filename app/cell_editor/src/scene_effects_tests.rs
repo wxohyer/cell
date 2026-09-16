@@ -307,6 +307,7 @@ fn fixture(with_model: bool, model_anchor: bool) -> Fixture {
         materials: Default::default(),
         textures: BTreeMap::from([(texture_version, Arc::new(texture))]),
         animations,
+        gaussians: Default::default(),
         blocks,
         current_versions,
         projection,

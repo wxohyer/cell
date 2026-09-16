@@ -153,6 +153,7 @@ impl PrefabFixture {
                     document: triangle(),
                 }),
             )]),
+            gaussians: BTreeMap::new(),
         };
         Self {
             scene,

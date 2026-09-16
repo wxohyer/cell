@@ -20,6 +20,7 @@ use cell_3d::document::{
 pub struct SceneProjectAdapter {
     runtime: bool,
     effects: bool,
+    gaussian: bool,
 }
 
 impl SceneProjectAdapter {
@@ -160,6 +161,7 @@ impl SceneProjectAdapter {
                         asset_id(id);
                     }
                 }
+                SceneComponentKind::GaussianRenderer { source } => asset_id(source),
                 SceneComponentKind::PrefabInstance {
                     prefab,
                     instance,
@@ -199,18 +201,28 @@ impl SceneProjectAdapter {
         Self {
             runtime: false,
             effects: false,
+            gaussian: false,
         }
     }
     pub fn new_effects() -> Self {
         Self {
             runtime: true,
             effects: true,
+            gaussian: false,
         }
     }
     pub fn new_runtime() -> Self {
         Self {
             runtime: true,
             effects: false,
+            gaussian: false,
+        }
+    }
+    pub fn new_gaussian() -> Self {
+        Self {
+            runtime: true,
+            effects: true,
+            gaussian: true,
         }
     }
 
@@ -304,7 +316,9 @@ impl SceneProjectAdapter {
 
 impl ProjectDomainAdapter for SceneProjectAdapter {
     fn minimum_project_epoch(&self) -> u32 {
-        if self.effects {
+        if self.gaussian {
+            7
+        } else if self.effects {
             7
         } else if self.runtime {
             6
@@ -343,6 +357,7 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
             2 => 5,
             3 => 6,
             4 => 7,
+            5 => 7,
             _ => unreachable!("validated schema"),
         })
     }
@@ -352,7 +367,9 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
         bytes: &[u8],
     ) -> Result<Option<cell_project::ProjectDomainMigration>, ProjectCommandError> {
         let before = self.decode(bytes)?;
-        let Some(after) = (if self.effects {
+        let Some(after) = (if self.gaussian {
+            before.migrate_gaussian()
+        } else if self.effects {
             before.migrate_effects()
         } else if self.runtime {
             before.migrate_runtime()
@@ -398,6 +415,7 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
                             "scene.effect_instantiate" | "scene.effect_add" => {
                                 scene.schema_version >= 4
                             }
+                            "scene.gaussian_instantiate" => scene.schema_version >= 5,
                             "scene.effect_set" => {
                                 scene.schema_version >= 4
                                     && node.kind.as_str() == "scene.component.effect"
@@ -426,6 +444,7 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
                                 "scene.component.mesh_renderer"
                                     | "scene.component.skinned_mesh_renderer"
                                     | "scene.component.animator"
+                                    | "scene.component.gaussian_renderer"
                             ),
                             "scene.material_binding_set" => {
                                 scene.schema_version >= 2
@@ -595,6 +614,24 @@ fn apply_request(
             binding.validate().map_err(adapter_error)?;
             scene
                 .add_component(&mut ids, entity, SceneComponentKind::Effect(binding))
+                .map_err(adapter_error)?;
+        }
+        "scene.gaussian_instantiate" => {
+            if scene.schema_version < 5 {
+                return Err(invalid(
+                    "enable Scene v5 through explicit project migration first",
+                ));
+            }
+            let parent = target_parent(&request.target)?;
+            let source = argument_asset(request, "scene.gaussian")?;
+            let instance_name = request
+                .arguments
+                .get(&name("scene.name"))
+                .map(text)
+                .transpose()?
+                .unwrap_or("Gaussian Instance");
+            scene
+                .instantiate_gaussian(&mut ids, parent, source, instance_name)
                 .map_err(adapter_error)?;
         }
         "scene.effect_add" | "scene.effect_set" => {
@@ -796,9 +833,24 @@ fn apply_request(
                 .map(text)
                 .transpose()?
                 .unwrap_or("Prefab Instance");
-            scene
+            let entity = scene
                 .instantiate_prefab(&mut ids, parent, prefab, instance_name)
                 .map_err(adapter_error)?;
+            let clips = argument_assets(request, "scene.clips")?;
+            if !clips.is_empty() {
+                scene
+                    .add_component(
+                        &mut ids,
+                        entity,
+                        SceneComponentKind::Animator {
+                            controller: None,
+                            clips,
+                            autoplay: true,
+                            speed: 1.0,
+                        },
+                    )
+                    .map_err(adapter_error)?;
+            }
         }
         "scene.material_binding_set" => {
             crate::material_editing::apply_request(
@@ -1005,6 +1057,10 @@ fn set_asset_reference(
                 clips.push(asset);
             }
             _ => return Err(invalid(format!("unsupported Animator asset slot {slot}"))),
+        },
+        SceneComponentKind::GaussianRenderer { source } => match slot {
+            "gaussian" => *source = asset,
+            _ => return Err(invalid(format!("unsupported Gaussian asset slot {slot}"))),
         },
         _ => return Err(invalid("component has no editable AssetId slot")),
     }
@@ -1222,6 +1278,13 @@ fn component_properties(
             BTreeMap::from([property(
                 "scene.model",
                 SemanticValue::Text(model.to_string()),
+            )]),
+        ),
+        SceneComponentKind::GaussianRenderer { source } => (
+            name("scene.component.gaussian_renderer"),
+            BTreeMap::from([property(
+                "scene.gaussian",
+                SemanticValue::Text(source.to_string()),
             )]),
         ),
         SceneComponentKind::Animator {
@@ -1530,6 +1593,7 @@ fn component_label(kind: &SceneComponentKind) -> &'static str {
         SceneComponentKind::Transform(_) => "Transform",
         SceneComponentKind::MeshRenderer { .. } => "Mesh Renderer",
         SceneComponentKind::SkinnedMeshRenderer { .. } => "Skinned Mesh Renderer",
+        SceneComponentKind::GaussianRenderer { .. } => "Gaussian Renderer",
         SceneComponentKind::Animator { .. } => "Animator",
         SceneComponentKind::Camera { .. } => "Camera",
         SceneComponentKind::Light { .. } => "Legacy Light",
@@ -1684,6 +1748,127 @@ mod contract_tests {
                     if owner == entity.id
             )
         }));
+        assert!(!applied.diff.changes.is_empty());
+        assert!(!applied.reverse_diff.changes.is_empty());
+    }
+    #[test]
+    fn gaussian_instantiate_is_one_reversible_semantic_change_and_roundtrips() {
+        let mut ids = SequenceIdGenerator::new(500);
+        let scene_asset = ids.generate();
+        let gaussian = ids.generate::<AssetId>();
+        let adapter = SceneProjectAdapter::new_gaussian();
+        let scene = SceneDocument::new("test")
+            .migrate_gaussian()
+            .unwrap()
+            .unwrap();
+        let bytes = adapter.encode(&scene).unwrap();
+        let action = request(
+            &mut ids,
+            scene_root_ref(scene_asset),
+            "scene.gaussian_instantiate",
+            vec![
+                ("scene.gaussian", SemanticValue::Text(gaussian.to_string())),
+                ("scene.name", SemanticValue::Text("Campus Scan".into())),
+            ],
+        );
+        let applied = adapter
+            .apply_action(scene_asset, &bytes, 0, &action)
+            .unwrap();
+        assert!(!applied.diff.changes.is_empty());
+        assert!(!applied.reverse_diff.changes.is_empty());
+        let reopened = adapter.decode(&applied.bytes).unwrap();
+        assert_eq!(reopened.entities.len(), 1);
+        let entity = reopened.entities.values().next().unwrap();
+        assert_eq!(entity.name, "Campus Scan");
+        assert_eq!(entity.components.len(), 2);
+        assert!(entity.components.iter().any(|id| matches!(
+            reopened.components[id].kind,
+            SceneComponentKind::GaussianRenderer { source } if source == gaussian
+        )));
+        assert_eq!(
+            adapter.decode(&adapter.encode(&reopened).unwrap()).unwrap(),
+            reopened
+        );
+        let references = adapter.referenced_assets(&applied.bytes).unwrap();
+        assert!(references.iter().any(|reference| {
+            reference.asset == gaussian
+                && reference.expected_kind == Some(AssetKind::Custom("gaussian-splat".into()))
+                && reference.pinned_revision.is_none()
+        }));
+    }
+    #[test]
+    fn gaussian_reference_remaps_during_scene_duplicate() {
+        let mut ids = SequenceIdGenerator::new(800);
+        let source_scene = ids.generate::<AssetId>();
+        let destination_scene = ids.generate::<AssetId>();
+        let old_gaussian = ids.generate::<AssetId>();
+        let new_gaussian = ids.generate::<AssetId>();
+        let adapter = SceneProjectAdapter::new_gaussian();
+        let mut scene = SceneDocument::new("scan")
+            .migrate_gaussian()
+            .unwrap()
+            .unwrap();
+        scene
+            .instantiate_gaussian(&mut ids, None, old_gaussian, "Scan")
+            .unwrap();
+        let copied = adapter
+            .duplicate_with_revisions(
+                source_scene,
+                destination_scene,
+                &adapter.encode(&scene).unwrap(),
+                &BTreeMap::from([(old_gaussian, new_gaussian)]),
+                None,
+            )
+            .unwrap();
+        let copied = adapter.decode(&copied).unwrap();
+        assert!(copied.components.values().any(|component| matches!(
+            component.kind,
+            SceneComponentKind::GaussianRenderer { source } if source == new_gaussian
+        )));
+    }
+    #[test]
+    fn legacy_prefab_placement_adds_imported_animator_in_the_same_transaction() {
+        let mut ids = SequenceIdGenerator::new(900);
+        let scene_asset = ids.generate::<AssetId>();
+        let prefab = ids.generate::<AssetId>();
+        let first = ids.generate::<AssetId>();
+        let second = ids.generate::<AssetId>();
+        let adapter = SceneProjectAdapter::new();
+        let bytes = adapter
+            .encode(&SceneDocument::new("legacy placement"))
+            .unwrap();
+        let action = request(
+            &mut ids,
+            scene_root_ref(scene_asset),
+            "scene.prefab_instantiate",
+            vec![
+                ("scene.prefab", SemanticValue::Text(prefab.to_string())),
+                ("scene.name", SemanticValue::Text("Engine".into())),
+                (
+                    "scene.clips",
+                    SemanticValue::List(vec![
+                        SemanticValue::Text(first.to_string()),
+                        SemanticValue::Text(second.to_string()),
+                    ]),
+                ),
+            ],
+        );
+        let applied = adapter
+            .apply_action(scene_asset, &bytes, 0, &action)
+            .unwrap();
+        let placed = adapter.decode(&applied.bytes).unwrap();
+        assert_eq!(placed.entities.len(), 1);
+        let entity = placed.entities.values().next().unwrap();
+        assert_eq!(entity.components.len(), 3);
+        assert!(entity.components.iter().any(|id| matches!(
+            &placed.components[id].kind,
+            SceneComponentKind::Animator {
+                controller: None,
+                clips,
+                autoplay: true,
+                speed,
+            } if clips == &vec![first, second] && *speed == 1.0
+        )));
         assert!(!applied.diff.changes.is_empty());
         assert!(!applied.reverse_diff.changes.is_empty());
     }

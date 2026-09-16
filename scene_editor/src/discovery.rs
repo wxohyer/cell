@@ -33,6 +33,20 @@ pub(crate) fn schema() -> ProjectDomainSchema {
         domain: "cell.scene".parse().unwrap(),
         operations: vec![
             op(
+                "scene.gaussian_instantiate",
+                parent,
+                "Create an entity with a Transform and typed Gaussian renderer in Scene v5.",
+                vec![
+                    p(
+                        "scene.gaussian",
+                        Some(Text),
+                        true,
+                        "Gaussian source AssetId string",
+                    ),
+                    p("scene.name", Some(Text), false, "Instance name"),
+                ],
+            ),
+            op(
                 "scene.effect_instantiate",
                 parent,
                 "Create an entity and bind every declared Effect anchor to its Transform.",
@@ -238,6 +252,12 @@ pub(crate) fn schema() -> ProjectDomainSchema {
                 vec![
                     p("scene.prefab", Some(Text), true, "Prefab AssetId string"),
                     p("scene.name", Some(Text), false, "Instance name"),
+                    p(
+                        "scene.clips",
+                        Some(List),
+                        false,
+                        "Exactly associated imported Animation AssetId strings",
+                    ),
                 ],
             ),
             op(
@@ -371,6 +391,10 @@ pub(crate) fn referenced_assets(
                     add(*id, Some(db::AssetKind::Animation));
                 }
             }
+            C::GaussianRenderer { source } => add(
+                *source,
+                Some(db::AssetKind::Custom("gaussian-splat".into())),
+            ),
             C::PrefabInstance {
                 prefab, overrides, ..
             } => {

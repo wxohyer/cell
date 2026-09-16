@@ -4,9 +4,12 @@
 //! revision, candidate change and allocated identities; callers submit it with `apply_prepared`.
 //! Keeping the revision in the plan also prevents an earlier Save from saving later edits.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use cell_3d::document::{SceneDocument, SceneEntityId, SceneTransform};
+use cell_3d::{
+    document::{PrefabDocument, SceneComponentKind, SceneDocument, SceneEntityId, SceneTransform},
+    import_record::{IMPORT_RECORD_KIND, ImportRecord},
+};
 use cell_id::{IdGenerator, IdGeneratorExt};
 use cell_project::{
     ProjectAuthorDocument, ProjectAuthorDocumentRequest, ProjectChange, ProjectCommand,
@@ -42,6 +45,11 @@ pub enum SceneEditRequest {
     InstantiateEffect {
         parent: Option<SceneEntityId>,
         effect: AssetId,
+        name: String,
+    },
+    InstantiateGaussian {
+        parent: Option<SceneEntityId>,
+        source: AssetId,
         name: String,
     },
     AddEffect {
@@ -235,6 +243,21 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
                 ]),
             )
         }
+        SceneEditRequest::InstantiateGaussian {
+            parent,
+            source,
+            name,
+        } => (
+            parent_reference(target.scene, &scene, parent)?,
+            "scene.gaussian_instantiate",
+            BTreeMap::from([
+                (
+                    semantic_name("scene.gaussian"),
+                    SemanticValue::Text(source.to_string()),
+                ),
+                (semantic_name("scene.name"), SemanticValue::Text(name)),
+            ]),
+        ),
         SceneEditRequest::AddEffect { entity, effect } => (
             crate::entity_ref(target.scene, entity),
             "scene.effect_add",
@@ -576,20 +599,31 @@ pub async fn prepare_scene_edit<G: IdGenerator>(
                 &mut read_bytes,
             )
             .await?;
-            PrefabProjectAdapter::new()
+            let definition: PrefabDocument = PrefabProjectAdapter::new()
                 .decode(&definition.document.bytes)
                 .map_err(adapter_error)?;
-            (
-                reference,
-                "scene.prefab_instantiate",
-                BTreeMap::from([
-                    (
-                        semantic_name("scene.prefab"),
-                        SemanticValue::Text(prefab.to_string()),
+            let clips =
+                imported_animation_clips(port, target, &definition, &context, &mut read_bytes)
+                    .await?;
+            let mut arguments = BTreeMap::from([
+                (
+                    semantic_name("scene.prefab"),
+                    SemanticValue::Text(prefab.to_string()),
+                ),
+                (semantic_name("scene.name"), SemanticValue::Text(name)),
+            ]);
+            if !clips.is_empty() {
+                arguments.insert(
+                    semantic_name("scene.clips"),
+                    SemanticValue::List(
+                        clips
+                            .into_iter()
+                            .map(|clip| SemanticValue::Text(clip.to_string()))
+                            .collect(),
                     ),
-                    (semantic_name("scene.name"), SemanticValue::Text(name)),
-                ]),
-            )
+                );
+            }
+            (reference, "scene.prefab_instantiate", arguments)
         }
         SceneEditRequest::SetMaterialBinding {
             target: binding,
@@ -738,6 +772,143 @@ async fn prepare_command(
         .await?;
     check_context(context, read_bytes)?;
     Ok(prepared)
+}
+
+/// Recover only the exact animation family retained by the import baseline for this Prefab's
+/// single Model. Names and paths are deliberately ignored. Edited clips cannot silently inherit
+/// the baseline because Scene v5 Animator references still float by AssetId.
+async fn imported_animation_clips(
+    port: &dyn ProjectSessionQueryPort,
+    target: SceneEditTarget,
+    prefab: &PrefabDocument,
+    context: &OperationContext,
+    read_bytes: &mut u64,
+) -> Result<Vec<AssetId>, Error> {
+    if prefab
+        .scene
+        .components
+        .values()
+        .any(|component| matches!(component.kind, SceneComponentKind::Animator { .. }))
+    {
+        // New imports author their exact Animator inside the Prefab definition. The fallback
+        // below exists only for v1 Prefabs and must not create a second driver.
+        return Ok(Vec::new());
+    }
+    let models: BTreeSet<_> = prefab
+        .scene
+        .components
+        .values()
+        .filter_map(|component| match component.kind {
+            SceneComponentKind::MeshRenderer { model, .. }
+            | SceneComponentKind::SkinnedMeshRenderer { model, .. } => Some(model),
+            _ => None,
+        })
+        .collect();
+    if models.len() != 1 {
+        // A general Prefab may be empty or contain several render resources. Without one exact
+        // imported Model there is no safe animation association to infer.
+        return Ok(Vec::new());
+    }
+    let model = *models.iter().next().unwrap();
+    let catalog = port.current_catalog()?;
+    if catalog.project_id != target.project {
+        return Err(error(
+            Code::InvalidTarget,
+            "animation catalog belongs to another project",
+        ));
+    }
+    let model_revision = catalog
+        .assets
+        .get(&model)
+        .filter(|asset| asset.kind == db::AssetKind::Model)
+        .and_then(|asset| asset.current_revision)
+        .ok_or_else(|| error(Code::InvalidTarget, "Prefab Model has no current revision"))?;
+    let records: BTreeSet<_> = catalog
+        .dependencies
+        .iter()
+        .filter(|edge| edge.target == model && edge.pinned_revision == Some(model_revision))
+        .filter_map(|edge| {
+            catalog
+                .assets
+                .get(&edge.source)
+                .is_some_and(|asset| asset.kind == db::AssetKind::Custom(IMPORT_RECORD_KIND.into()))
+                .then_some(edge.source)
+        })
+        .collect();
+    let record = match records.len() {
+        0 => return Ok(Vec::new()),
+        1 => *records.iter().next().unwrap(),
+        _ => {
+            return Err(error(
+                Code::InvalidTarget,
+                "Prefab Model has multiple exact import baselines",
+            ));
+        }
+    };
+    let author = read_author(
+        port,
+        target,
+        record,
+        "cell.import_record",
+        context,
+        read_bytes,
+    )
+    .await?;
+    let record = ImportRecord::decode(&author.document.bytes).map_err(|failure| {
+        error(
+            Code::InvalidRequest,
+            format!("invalid import baseline: {failure}"),
+        )
+    })?;
+    let model_targets: Vec<_> = record
+        .source_map
+        .mappings
+        .iter()
+        .filter(|mapping| mapping.target.asset == model)
+        .collect();
+    if model_targets.is_empty()
+        || model_targets
+            .iter()
+            .any(|mapping| mapping.target.baseline_revision != Some(model_revision))
+    {
+        return Err(error(
+            Code::InvalidTarget,
+            "import baseline does not exactly identify the Prefab Model revision",
+        ));
+    }
+    let mut clips = BTreeSet::new();
+    for mapping in &record.source_map.mappings {
+        let Some(asset) = catalog.assets.get(&mapping.target.asset) else {
+            continue;
+        };
+        if asset.kind != db::AssetKind::Animation {
+            continue;
+        }
+        let baseline = mapping.target.baseline_revision.ok_or_else(|| {
+            error(
+                Code::InvalidTarget,
+                "imported Animation baseline revision is absent",
+            )
+        })?;
+        if asset.current_revision != Some(baseline) {
+            return Err(error(
+                Code::RevisionConflict,
+                "imported Animation changed after the retained baseline",
+            ));
+        }
+        if catalog
+            .revisions
+            .get(&baseline)
+            .is_none_or(|revision| revision.asset_id != asset.id)
+        {
+            return Err(error(
+                Code::InvalidTarget,
+                "imported Animation baseline has the wrong owner",
+            ));
+        }
+        clips.insert(asset.id);
+    }
+    Ok(clips.into_iter().collect())
 }
 
 async fn read_author(

@@ -197,13 +197,15 @@ pub struct ImportedAsset {
     pub document: ResourceImportDraft,
     pub bindings: BTreeMap<String, String>,
 }
-/// One selected-scene Prefab; its model binding remains import-local until project preparation.
+/// One selected-scene Prefab; model and ordered clip bindings remain import-local until project
+/// preparation.
 #[derive(Clone, Debug)]
 pub struct ImportedPrefab {
     pub key: String,
     pub name: String,
     pub document: PrefabImportDraft,
     pub model_key: String,
+    pub animation_keys: Vec<String>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

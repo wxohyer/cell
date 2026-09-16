@@ -45,6 +45,7 @@ fn scene_document_clock_uses_elapsed_time_and_stops_for_inactive_or_paused_views
             }),
         )]
         .into(),
+        gaussians: Default::default(),
         blocks: Default::default(),
         current_versions: Default::default(),
         projection: Default::default(),
@@ -167,6 +168,7 @@ fn playback_fixture() -> scene_editor::SceneResourceSnapshot {
         materials: Default::default(),
         textures: Default::default(),
         animations,
+        gaussians: Default::default(),
         blocks: Default::default(),
         current_versions,
         projection: Default::default(),

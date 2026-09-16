@@ -292,6 +292,54 @@ fn legacy_prefab_overrides_remap_internal_entity_values_without_losing_other_fie
 }
 
 #[test]
+fn gaussian_component_survives_duplicate_and_cross_scene_fragment_paste() {
+    let mut f = Fixture::new(false);
+    f.document = f.document.migrate_gaussian().unwrap().unwrap();
+    let source = f.ids.generate::<AssetId>();
+    f.document
+        .add_component(
+            &mut f.ids,
+            f.child,
+            SceneComponentKind::GaussianRenderer { source },
+        )
+        .unwrap();
+    let duplicated = duplicate_scene_entities(&mut f.document, &[f.child], &mut f.ids).unwrap()[0];
+    assert!(
+        f.document.entities[&duplicated]
+            .components
+            .iter()
+            .any(|id| matches!(
+                f.document.components[id].kind,
+                SceneComponentKind::GaussianRenderer { source: value } if value == source
+            ))
+    );
+
+    let payload = copy_scene_fragment(f.project, f.asset, &f.document, &[f.child]).unwrap();
+    let destination_asset = f.ids.generate();
+    let mut destination = SceneDocument::new("Destination")
+        .migrate_gaussian()
+        .unwrap()
+        .unwrap();
+    let pasted = paste_scene_fragment(
+        &mut destination,
+        destination_asset,
+        &payload,
+        None,
+        &mut f.ids,
+    )
+    .unwrap()[0];
+    assert!(
+        destination.entities[&pasted]
+            .components
+            .iter()
+            .any(|id| matches!(
+                destination.components[id].kind,
+                SceneComponentKind::GaussianRenderer { source: value } if value == source
+            ))
+    );
+}
+
+#[test]
 fn immutable_copy_survives_source_deletion_and_cross_scene_paste_has_fresh_roots() {
     let mut f = Fixture::new(false);
     let original = f.document.clone();

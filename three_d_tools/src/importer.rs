@@ -111,13 +111,13 @@ async fn import_gltf<R: SourceResolver, S: BlobSink, G: IdGenerator>(
     let scene = parsed.document.scenes().nth(selected.scene).unwrap();
     let prefab_name = crate::transform::name(scene.name(), "Imported Prefab");
     let prefab_locator = format!("generated/prefab/scene/{}", selected.scene);
-    let prefab = ImportedPrefab {
+    let mut prefab = ImportedPrefab {
         key: table.key(&prefab_locator)?,
         name: prefab_name.clone(),
-        document: PrefabImportDraft::new(prefab_name),
+        document: PrefabImportDraft::new(prefab_name.clone()),
         model_key: model_key.clone(),
+        animation_keys: Vec::new(),
     };
-    let prefab_descriptor_bytes = prefab.document.encode()?.len() as u64;
     let mut mappings = Vec::new();
     let mut outcomes = Vec::new();
     let mut warnings = Vec::new();
@@ -365,12 +365,15 @@ async fn import_gltf<R: SourceResolver, S: BlobSink, G: IdGenerator>(
                 .encode()
                 .map_err(|error| invalid(format!("Animation {index} descriptor: {error}")))?;
             assets.push(ImportedAsset {
-                key,
+                key: key.clone(),
                 name: format!("Animation {index}"),
                 document,
                 bindings: BTreeMap::new(),
             });
+            prefab.animation_keys.push(key);
         }
+        prefab.document =
+            PrefabImportDraft::new_animated(prefab_name, prefab.animation_keys.len())?;
     }
     // Sources outside the selected scene are retained and explicitly distinguished from converted assets.
     let selected_nodes: BTreeSet<_> = selected.nodes.iter().map(|(index, _)| *index).collect();
@@ -504,6 +507,7 @@ async fn import_gltf<R: SourceResolver, S: BlobSink, G: IdGenerator>(
     {
         return Err(ImportError::Budget("provenance objects"));
     }
+    let prefab_descriptor_bytes = prefab.document.encode()?.len() as u64;
     let descriptor_bytes = assets
         .iter()
         .try_fold(prefab_descriptor_bytes, |total, asset| {

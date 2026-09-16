@@ -12,6 +12,7 @@ cell_id::define_id!(pub struct PrefabInstanceId("prefabinstance"));
 pub const SCENE_DOCUMENT_SCHEMA_VERSION: u32 = 1;
 pub const SCENE_MATERIAL_BINDINGS_SCHEMA_VERSION: u32 = 2;
 pub const SCENE_RUNTIME_SCHEMA_VERSION: u32 = 3;
+pub const SCENE_GAUSSIAN_SCHEMA_VERSION: u32 = 5;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SceneDocument {
@@ -43,6 +44,19 @@ impl SceneDocument {
             .migrate_material_bindings()?
             .unwrap_or_else(|| self.clone());
         upgraded.schema_version = SCENE_RUNTIME_SCHEMA_VERSION;
+        upgraded.validate()?;
+        Ok(Some(upgraded))
+    }
+
+    /// Explicitly enable typed Gaussian scene instances after applying every earlier lossless
+    /// Scene migration. Existing v1-v4 documents remain valid until this migration is published.
+    pub fn migrate_gaussian(&self) -> Result<Option<Self>, SceneDocumentError> {
+        self.validate()?;
+        if self.schema_version >= SCENE_GAUSSIAN_SCHEMA_VERSION {
+            return Ok(None);
+        }
+        let mut upgraded = self.migrate_effects()?.unwrap_or_else(|| self.clone());
+        upgraded.schema_version = SCENE_GAUSSIAN_SCHEMA_VERSION;
         upgraded.validate()?;
         Ok(Some(upgraded))
     }
@@ -129,6 +143,21 @@ impl SceneDocument {
                 },
             },
         );
+        Ok(entity)
+    }
+
+    pub fn instantiate_gaussian<G: IdGenerator>(
+        &mut self,
+        ids: &mut G,
+        parent: Option<SceneEntityId>,
+        source: AssetId,
+        name: impl Into<String>,
+    ) -> Result<SceneEntityId, SceneDocumentError> {
+        if self.schema_version < SCENE_GAUSSIAN_SCHEMA_VERSION {
+            return Err(SceneDocumentError::InvalidGaussian);
+        }
+        let entity = self.create_entity(ids, parent, name)?;
+        self.add_component(ids, entity, SceneComponentKind::GaussianRenderer { source })?;
         Ok(entity)
     }
 
@@ -313,7 +342,7 @@ impl SceneDocument {
     }
 
     pub fn validate(&self) -> Result<(), SceneDocumentError> {
-        if !matches!(self.schema_version, 1..=4) {
+        if !matches!(self.schema_version, 1..=5) {
             return Err(SceneDocumentError::UnsupportedSchema(self.schema_version));
         }
         self.validate_material_bindings()?;
@@ -351,6 +380,11 @@ impl SceneDocument {
                     {
                         return Err(SceneDocumentError::InvalidLight);
                     }
+                }
+                if matches!(component.kind, SceneComponentKind::GaussianRenderer { .. })
+                    && self.schema_version < SCENE_GAUSSIAN_SCHEMA_VERSION
+                {
+                    return Err(SceneDocumentError::InvalidGaussian);
                 }
                 if matches!(component.kind, SceneComponentKind::Transform(_)) {
                     transforms += 1;
@@ -442,6 +476,9 @@ pub enum SceneComponentKind {
         model: AssetId,
         materials: Vec<AssetId>,
         skin: Option<String>,
+    },
+    GaussianRenderer {
+        source: AssetId,
     },
     Animator {
         controller: Option<AssetId>,
@@ -559,6 +596,8 @@ pub enum SceneValue {
 
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum SceneDocumentError {
+    #[error("Gaussian renderer requires Scene v5")]
+    InvalidGaussian,
     #[error("invalid effect binding or unsupported Scene effect schema")]
     InvalidEffect,
     #[error("physical light requires Scene v3 and valid finite parameters")]
@@ -634,5 +673,37 @@ mod tests {
             ),
             Err(SceneDocumentError::InvalidTransform)
         );
+    }
+
+    #[test]
+    fn gaussian_instances_require_v5_and_migrate_without_changing_existing_identity() {
+        let mut ids = SequenceIdGenerator::default();
+        let source = ids.generate::<AssetId>();
+        let legacy = SceneDocument::new("Legacy");
+        let mut migrated = legacy.migrate_gaussian().unwrap().unwrap();
+        assert_eq!(migrated.schema_version, SCENE_GAUSSIAN_SCHEMA_VERSION);
+        let entity = migrated
+            .instantiate_gaussian(&mut ids, None, source, "Scan")
+            .unwrap();
+        let gaussian = migrated.entities[&entity]
+            .components
+            .iter()
+            .filter_map(|id| match migrated.components[id].kind {
+                SceneComponentKind::GaussianRenderer { source } => Some(source),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(gaussian, [source]);
+        assert_eq!(migrated.entities[&entity].components.len(), 2);
+        let bytes = serde_json::to_vec(&migrated).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<SceneDocument>(&bytes).unwrap(),
+            migrated
+        );
+        assert!(migrated.migrate_gaussian().unwrap().is_none());
+
+        let mut invalid = migrated;
+        invalid.schema_version = 4;
+        assert_eq!(invalid.validate(), Err(SceneDocumentError::InvalidGaussian));
     }
 }

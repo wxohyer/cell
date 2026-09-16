@@ -81,6 +81,7 @@ pub struct SceneResourceSnapshot {
     pub materials: BTreeMap<ResourceVersion, Arc<MaterialAsset>>,
     pub textures: BTreeMap<ResourceVersion, Arc<TextureAsset>>,
     pub animations: BTreeMap<ResourceVersion, Arc<cell_3d::animation::AnimationAsset>>,
+    pub gaussians: BTreeMap<ResourceVersion, Arc<cell_3d::gaussian::GaussianCloud>>,
     pub blocks: BTreeMap<BlobId, Arc<[u8]>>,
     pub current_versions: BTreeMap<AssetId, ResourceVersion>,
     pub projection: SceneProjection,
@@ -229,6 +230,7 @@ impl SceneResourceSnapshot {
             materials: BTreeMap::new(),
             textures: BTreeMap::new(),
             animations: BTreeMap::new(),
+            gaussians: BTreeMap::new(),
             blocks: BTreeMap::new(),
             current_versions: BTreeMap::new(),
             projection: SceneProjection::default(),
@@ -243,6 +245,29 @@ impl SceneResourceSnapshot {
         let mut payload_documents = Vec::new();
         while let Some((version, kind)) = pending.queue.pop_front() {
             loader.check()?;
+            if matches!(&kind, AssetKind::Custom(value) if value == "gaussian-splat") {
+                let bytes = loader
+                    .raw_content_from_catalog(version, limits.max_resource_bytes, &catalog)
+                    .await?;
+                let path = &catalog.assets[&version.asset].path;
+                let extension = path
+                    .as_str()
+                    .rsplit_once('.')
+                    .map(|(_, extension)| extension)
+                    .ok_or_else(|| invalid("Gaussian source has no extension"))?;
+                let format = cell_3d_tools::gaussian::GaussianFormat::from_extension(extension)
+                    .ok_or_else(|| invalid("Gaussian source format"))?;
+                let cloud = cell_3d_tools::gaussian::decode_gaussian(
+                    &bytes,
+                    format,
+                    cell_3d_tools::gaussian::GaussianDecodeLimits::default(),
+                )
+                .map(Arc::new)
+                .map_err(invalid)?;
+                snapshot.resources.gaussians.insert(version.asset, version);
+                snapshot.gaussians.insert(version, cloud);
+                continue;
+            }
             let max_bytes = match kind {
                 AssetKind::Prefab => limits.max_author_bytes,
                 AssetKind::Animation => MAX_ANIMATION_DESCRIPTOR_BYTES as u64,
@@ -327,6 +352,7 @@ impl SceneResourceSnapshot {
             &|| loader.context.check(0).is_err(),
         )
         .map_err(projection_error)?;
+        extend_gaussian_bounds(&mut snapshot.projection, &snapshot.gaussians)?;
         let active_materials: std::collections::BTreeSet<_> = snapshot
             .projection
             .draws
@@ -405,6 +431,44 @@ fn projection_error(e: ProjectionError) -> Error {
     };
     error(code, e.to_string())
 }
+fn extend_gaussian_bounds(
+    projection: &mut SceneProjection,
+    clouds: &BTreeMap<ResourceVersion, Arc<cell_3d::gaussian::GaussianCloud>>,
+) -> Result<(), Error> {
+    for instance in &projection.gaussians {
+        let bounds = clouds
+            .get(&instance.source)
+            .ok_or_else(|| invalid("projected Gaussian source is absent"))?
+            .bounds;
+        for mask in 0..8 {
+            let point = instance.world.transform_point(std::array::from_fn(|axis| {
+                if mask & (1 << axis) == 0 {
+                    bounds.min[axis]
+                } else {
+                    bounds.max[axis]
+                }
+            }));
+            if !point.iter().all(|value| value.is_finite()) {
+                return Err(invalid("Gaussian world bounds overflow"));
+            }
+            match &mut projection.bounds {
+                Some(output) => {
+                    for axis in 0..3 {
+                        output.min[axis] = output.min[axis].min(point[axis]);
+                        output.max[axis] = output.max[axis].max(point[axis]);
+                    }
+                }
+                None => {
+                    projection.bounds = Some(WorldBounds {
+                        min: point,
+                        max: point,
+                    });
+                }
+            }
+        }
+    }
+    Ok(())
+}
 pub(crate) struct Pending<'a> {
     catalog: &'a ResourceCatalog,
     max: usize,
@@ -474,6 +538,9 @@ impl<'a> Pending<'a> {
                         )?;
                     }
                     continue;
+                }
+                SceneComponentKind::GaussianRenderer { source } => {
+                    (*source, AssetKind::Custom("gaussian-splat".into()))
                 }
                 _ => continue,
             };
@@ -679,6 +746,44 @@ impl<'a> Loader<'a> {
         if content.len != bytes.len() as u64 || content.blob != BlobId::for_bytes(&bytes) {
             return Err(invalid("resource header disagrees with frozen Catalog"));
         }
+        Ok(bytes)
+    }
+
+    async fn raw_content_from_catalog(
+        &mut self,
+        version: ResourceVersion,
+        max_bytes: u64,
+        catalog: &ResourceCatalog,
+    ) -> Result<Vec<u8>, Error> {
+        let record = catalog
+            .revisions
+            .get(&version.revision)
+            .filter(|record| record.asset_id == version.asset)
+            .ok_or_else(|| invalid("raw resource revision owner mismatch"))?;
+        let mut contents = record.blobs.iter().filter(|blob| blob.role == "content");
+        let content = contents
+            .next()
+            .ok_or_else(|| invalid("raw resource has no content role"))?;
+        if contents.next().is_some() || content.len > max_bytes {
+            return Err(error(Code::BudgetExceeded, "raw resource content"));
+        }
+        let bytes = self.read(version, "content", max_bytes).await?;
+        if content.len != bytes.len() as u64 || content.blob != BlobId::for_bytes(&bytes) {
+            return Err(invalid(
+                "raw resource content disagrees with frozen Catalog",
+            ));
+        }
+        self.stats.resource_bytes_read = checked_bytes(
+            self.stats.resource_bytes_read,
+            bytes.len() as u64,
+            self.limits.max_resource_bytes,
+        )?;
+        self.stats.unique_resource_bytes = checked_bytes(
+            self.stats.unique_resource_bytes,
+            bytes.len() as u64,
+            self.limits.max_resource_bytes,
+        )?;
+        self.check()?;
         Ok(bytes)
     }
 

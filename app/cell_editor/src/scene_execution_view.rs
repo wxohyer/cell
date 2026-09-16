@@ -1,13 +1,14 @@
 //! Disposable runtime rendering, independent of authoring widgets and execution time advancement.
 use crate::{
     scene_execution::{SceneExecutionSession, SceneRunId},
-    scene_preview::SnapshotSource,
+    scene_preview::{SnapshotSource, merged_gaussian_cloud},
 };
 use cell_graphics::paint_image::ExternalImageId;
 use eui_winit::UiGpuFrame;
 use math::{Rect, Vec2};
 use render::{
     effects::{EffectCamera, EffectRenderer},
+    gaussian::{GaussianCamera, GaussianRenderer},
     three_d::*,
 };
 use std::sync::Arc;
@@ -23,6 +24,8 @@ struct RuntimeGpu {
     renderer: StaticSceneRenderer,
     view: StaticSceneView,
     effects: EffectRenderer,
+    gaussian: GaussianRenderer,
+    gaussian_source: Option<Arc<cell_3d::gaussian::GaussianCloud>>,
     sample: Option<cell_3d::runtime::TimeSample>,
     residency: Option<u64>,
     deferred_frame: bool,
@@ -44,7 +47,9 @@ impl SceneExecutionView {
     /// CPU preparation only; GPU waits are woken by Host completion polling.
     pub fn cpu_preparation_pending(&self) -> bool {
         self.gpu.as_ref().is_some_and(|gpu| {
-            gpu.renderer.streamed_cpu_preparation_pending() || gpu.effects.cpu_preparation_pending()
+            gpu.renderer.streamed_cpu_preparation_pending()
+                || gpu.effects.cpu_preparation_pending()
+                || gpu.gaussian.cpu_preparation_pending()
         })
     }
     /// A ready candidate or redraw needs a fresh frame allowance. The Host resumes it only
@@ -54,6 +59,7 @@ impl SceneExecutionView {
             || self.gpu.as_ref().is_some_and(|gpu| {
                 let status = gpu.renderer.streamed_status();
                 gpu.effects.budget_deferred()
+                    || gpu.gaussian.budget_deferred()
                     || (gpu.deferred_frame
                         && (!status.pending || status.ready_resources == status.total_resources))
             })
@@ -139,14 +145,24 @@ impl SceneExecutionView {
             let view = StaticSceneView::try_new(&renderer, StaticViewLimits::default())
                 .map_err(|error| error.to_string())?;
             let effects =
-                EffectRenderer::with_consumer(domain.clone(), Default::default(), consumer)
+                EffectRenderer::with_consumer(domain.clone(), Default::default(), consumer.clone())
                     .map_err(|e| e.to_string())?;
+            let gaussian = GaussianRenderer::with_consumer(
+                domain.clone(),
+                wgpu::TextureFormat::Rgba16Float,
+                Some(wgpu::TextureFormat::Depth32Float),
+                consumer,
+            )
+            .map_err(|e| e.to_string())?;
+            let gaussian_source = merged_gaussian_cloud(source, projection)?;
             self.gpu = Some(RuntimeGpu {
                 domain: domain.clone(),
                 run,
                 renderer,
                 view,
                 effects,
+                gaussian,
+                gaussian_source,
                 sample: None,
                 residency: None,
                 deferred_frame: true,
@@ -167,6 +183,10 @@ impl SceneExecutionView {
                 return Err(error.clone());
             }
             gpu.commit_rejection = None;
+        }
+        if gpu.residency != Some(source.residency_generation) {
+            gpu.gaussian_source = merged_gaussian_cloud(source, projection)?;
+            gpu.gaussian.cancel_streamed();
         }
         if gpu.sample != session.sample() || gpu.residency != Some(source.residency_generation) {
             let mut ready_projection = projection.clone();
@@ -247,6 +267,7 @@ impl SceneExecutionView {
         );
         if gpu.rendered == Some(render_key)
             && gpu.effects.pending_resources() == 0
+            && !gpu.gaussian.cpu_preparation_pending()
             && frame.images.get(image).is_some_and(|target| {
                 gpu.rendered_target
                     .upgrade()
@@ -278,6 +299,29 @@ impl SceneExecutionView {
             return Ok(());
         }
         let basis = session.observer.basis();
+        let gaussian_prepared = if let Some(cloud) = &gpu.gaussian_source {
+            let focus = session.observer.focus();
+            let back = basis.back;
+            let eye = std::array::from_fn(|axis| {
+                (focus[axis] + back[axis] * session.observer.distance() - camera.origin[axis])
+                    as f32
+            });
+            gpu.gaussian
+                .prepare_managed_with_budget(
+                    cloud.clone(),
+                    GaussianCamera {
+                        view_projection: camera.view_projection,
+                        origin: camera.origin,
+                        eye,
+                        forward: camera.forward.map(|value| value as f32),
+                        viewport: [width, height],
+                    },
+                    frame.resources,
+                )
+                .map_err(|error| error.to_string())?
+        } else {
+            None
+        };
         let Some(effects) = gpu
             .effects
             .prepare_managed_with_budget(
@@ -308,6 +352,9 @@ impl SceneExecutionView {
         };
 
         effects.pin_frame(frame.pins).map_err(|e| e.to_string())?;
+        if let Some(gaussian) = &gaussian_prepared {
+            gaussian.pin_frame(frame.pins).map_err(|e| e.to_string())?;
+        }
         gpu.renderer
             .pin_frame(frame.pins)
             .map_err(|e| e.to_string())?;
@@ -320,7 +367,12 @@ impl SceneExecutionView {
                 camera,
                 [0.018, 0.021, 0.028, 1.],
                 None,
-                |pass| gpu.effects.encode(&effects, pass),
+                |pass| {
+                    if gaussian_prepared.is_some() {
+                        gpu.gaussian.encode_in_linear_pass(pass);
+                    }
+                    gpu.effects.encode(&effects, pass);
+                },
             )
             .map_err(|e| e.to_string());
         gpu.renderer

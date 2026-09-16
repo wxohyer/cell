@@ -154,6 +154,34 @@ fn package_roundtrip_animated_pbr_dependencies_preview_undo_save_reopen() {
             .find(|asset| asset.kind == AssetKind::Prefab)
             .unwrap()
             .id;
+        let source_animation = before
+            .assets
+            .values()
+            .find(|asset| asset.kind == AssetKind::Animation)
+            .unwrap()
+            .id;
+        let imported_contents = read_all(&source).await;
+        let imported_prefab: PrefabDocument =
+            serde_json::from_slice(&imported_contents[&source_prefab]).unwrap();
+        let imported_animators: Vec<_> = imported_prefab
+            .scene
+            .components
+            .values()
+            .filter_map(|component| match &component.kind {
+                SceneComponentKind::Animator {
+                    controller,
+                    clips,
+                    autoplay,
+                    speed,
+                } => Some((controller, clips, autoplay, speed)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(imported_animators.len(), 1);
+        assert_eq!(imported_animators[0].0, &None);
+        assert_eq!(imported_animators[0].1, &vec![source_animation]);
+        assert!(*imported_animators[0].2);
+        assert_eq!(*imported_animators[0].3, 1.0);
         // A consuming Scene is not a package companion: only the retained import
         // record opts in to reverse ownership. Merely using the model/prefab does not.
         source
@@ -610,6 +638,7 @@ fn assert_two_instances_project_published_resources(
                 document: model,
             }),
         )]),
+        gaussians: BTreeMap::new(),
     };
     let mut scene = SceneDocument::new("Two imported instances");
     let mut ids = SequenceIdGenerator::new(90_000_000);

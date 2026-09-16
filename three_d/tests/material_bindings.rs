@@ -314,8 +314,8 @@ fn prefab_versions_must_match_and_migration_preserves_all_definition_ids() {
         (1, 2),
         (2, 1),
         (
-            SCENE_EFFECTS_SCHEMA_VERSION + 1,
-            SCENE_EFFECTS_SCHEMA_VERSION + 1,
+            SCENE_GAUSSIAN_SCHEMA_VERSION + 1,
+            SCENE_GAUSSIAN_SCHEMA_VERSION + 1,
         ),
     ] {
         let mut invalid = prefab.clone();

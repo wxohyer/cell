@@ -14,6 +14,8 @@ use db::AssetId;
 
 const PREFAB_ASSET: &str = "asset:00000000-0000-0000-0000-000000000001";
 const MODEL_ASSET: &str = "asset:00000000-0000-0000-0000-000000000002";
+const FIRST_CLIP: &str = "asset:00000000-0000-0000-0000-000000000003";
+const SECOND_CLIP: &str = "asset:00000000-0000-0000-0000-000000000004";
 const ROOT: &str = "sceneentity:5908a4a6-b115-5f72-983c-1300e6e2d93b";
 const TRANSFORM: &str = "scenecomponent:020c2952-c49c-5fb4-a531-c5436481236c";
 const RENDERER: &str = "scenecomponent:23483a0c-98ba-5ec8-bb63-c641ba4ac4a1";
@@ -97,6 +99,102 @@ fn draft_roundtrip_resolves_to_fixed_formal_prefab_v1_bytes() {
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
+fn animated_v2_resolves_ordered_clip_bindings_to_root_animator() {
+    let draft = PrefabImportDraft::new_animated("Animated Prefab", 2).unwrap();
+    assert_eq!(draft.schema_version, 2);
+    assert_eq!(draft.animation_count, 2);
+    let bytes = draft.encode().unwrap();
+    assert_eq!(PrefabImportDraft::decode(&bytes).unwrap(), draft);
+    assert!(
+        String::from_utf8(bytes)
+            .unwrap()
+            .contains("\"animation_count\":2")
+    );
+
+    let mut bound = bindings(asset(MODEL_ASSET));
+    bound.insert(
+        PrefabImportDraft::animation_binding(0),
+        AssetRef {
+            asset: asset(FIRST_CLIP),
+            revision: None,
+        },
+    );
+    bound.insert(
+        PrefabImportDraft::animation_binding(1),
+        AssetRef {
+            asset: asset(SECOND_CLIP),
+            revision: None,
+        },
+    );
+    let prefab = draft.resolve(asset(PREFAB_ASSET), &bound).unwrap();
+    prefab.validate().unwrap();
+    assert_eq!(prefab.scene.entities.len(), 1);
+    assert_eq!(prefab.scene.components.len(), 3);
+    let animators: Vec<_> = prefab
+        .scene
+        .components
+        .values()
+        .filter_map(|component| match &component.kind {
+            SceneComponentKind::Animator {
+                controller,
+                clips,
+                autoplay,
+                speed,
+            } => Some((controller, clips, autoplay, speed)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(animators.len(), 1);
+    assert_eq!(animators[0].0, &None);
+    assert_eq!(animators[0].1, &vec![asset(FIRST_CLIP), asset(SECOND_CLIP)]);
+    assert!(*animators[0].2);
+    assert_eq!(*animators[0].3, 1.0);
+
+    let repeated = draft.resolve(asset(PREFAB_ASSET), &bound).unwrap();
+    assert_eq!(
+        repeated, prefab,
+        "generated Animator identity must be stable"
+    );
+
+    let mut missing_slot = bound.clone();
+    let second = missing_slot
+        .remove(&PrefabImportDraft::animation_binding(1))
+        .unwrap();
+    missing_slot.insert("animation/0002".into(), second);
+    assert!(matches!(
+        draft.resolve(asset(PREFAB_ASSET), &missing_slot),
+        Err(AssetError::Invalid("Prefab draft Animation binding"))
+    ));
+
+    let mut pinned = bound.clone();
+    pinned
+        .get_mut(&PrefabImportDraft::animation_binding(0))
+        .unwrap()
+        .revision = Some(
+        "revision:00000000-0000-0000-0000-000000000009"
+            .parse()
+            .unwrap(),
+    );
+    assert!(matches!(
+        draft.resolve(asset(PREFAB_ASSET), &pinned),
+        Err(AssetError::Invalid("Prefab cannot encode pinned bindings"))
+    ));
+
+    let mut duplicate = bound;
+    duplicate
+        .get_mut(&PrefabImportDraft::animation_binding(1))
+        .unwrap()
+        .asset = asset(FIRST_CLIP);
+    assert!(matches!(
+        draft.resolve(asset(PREFAB_ASSET), &duplicate),
+        Err(AssetError::Invalid(
+            "Prefab draft bindings must reference distinct external assets"
+        ))
+    ));
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
 fn model_binding_requires_exactly_one_unpinned_nonself_target() {
     let draft = PrefabImportDraft::new("Prefab");
     let reference = AssetRef {
@@ -161,7 +259,7 @@ fn codec_rejects_malformed_unknown_and_oversized_input_with_distinct_errors() {
     }
     for (schema_id, schema_version) in [
         ("cell.prefab_import", 0),
-        ("cell.prefab_import", 2),
+        ("cell.prefab_import", 3),
         ("cell.prefab", 1),
     ] {
         let mut draft = PrefabImportDraft::new("Prefab");
@@ -177,6 +275,20 @@ fn codec_rejects_malformed_unknown_and_oversized_input_with_distinct_errors() {
             Err(AssetError::Unsupported)
         ));
     }
+    let mut v1_with_animations = PrefabImportDraft::new("Prefab");
+    v1_with_animations.animation_count = 1;
+    let mut empty_v2 = PrefabImportDraft::new("Prefab");
+    empty_v2.schema_version = 2;
+    for draft in [v1_with_animations, empty_v2] {
+        assert!(matches!(
+            PrefabImportDraft::decode(&serde_json::to_vec(&draft).unwrap()),
+            Err(AssetError::Invalid("Prefab draft animation bindings"))
+        ));
+    }
+    assert!(matches!(
+        PrefabImportDraft::new_animated("Prefab", 257),
+        Err(AssetError::Invalid("Prefab draft animation bindings"))
+    ));
 
     let draft = PrefabImportDraft::new("Prefab");
     let mut padded = draft.encode().unwrap();

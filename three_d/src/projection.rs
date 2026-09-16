@@ -24,6 +24,7 @@ pub struct SceneProjectionResources {
     /// References without a persisted pin are resolved once by the authorized host snapshot.
     pub prefabs: BTreeMap<AssetId, Arc<Versioned<PrefabDocument>>>,
     pub models: BTreeMap<AssetId, Arc<Versioned<ModelAsset>>>,
+    pub gaussians: BTreeMap<AssetId, ResourceVersion>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ProjectedEntityId {
@@ -93,6 +94,13 @@ pub struct StaticDraw {
     /// transient projection data; the author document remains the source of truth.
     pub skin_palette: Option<Vec<[[f32; 4]; 4]>>,
 }
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProjectedGaussian {
+    pub component: ProjectedComponentId,
+    pub entity: ProjectedEntityId,
+    pub source: ResourceVersion,
+    pub world: Affine3d,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MaterialBindingSource {
     Model,
@@ -158,6 +166,7 @@ impl Default for ProjectionLimits {
 pub struct SceneProjection {
     pub entities: Vec<ProjectedEntity>,
     pub draws: Vec<StaticDraw>,
+    pub gaussians: Vec<ProjectedGaussian>,
     pub bounds: Option<WorldBounds>,
     pub unique_primitives: usize,
     pub model_nodes: usize,
@@ -736,6 +745,20 @@ fn project_static_scene_internal(
                 })
                 .unwrap_or(ProjectedComponentId::Author(component.id));
             match &component.kind {
+                SceneComponentKind::GaussianRenderer { source } if active => {
+                    let version = resources
+                        .gaussians
+                        .get(source)
+                        .filter(|version| version.asset == *source)
+                        .copied()
+                        .ok_or(ProjectionError::Resource(*source))?;
+                    output.gaussians.push(ProjectedGaussian {
+                        component: component_key,
+                        entity: key,
+                        source: version,
+                        world,
+                    });
+                }
                 SceneComponentKind::PunctualLight { light } if active => {
                     if output.lights.len() >= crate::light::MAX_PUNCTUAL_LIGHTS {
                         return Err(ProjectionError::Budget("scene lights"));

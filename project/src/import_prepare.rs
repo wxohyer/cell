@@ -80,12 +80,22 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         let mut input_bytes = 0usize;
         let mut references = 0usize;
         let mut metadata_bytes = 0usize;
+        let mut raw_bytes = 0usize;
         for node in &graph.assets {
-            if node.document.len() > IMPORT_DESCRIPTOR_BYTES {
+            let raw = graph.package_sources.contains_key(&node.key)
+                && crate::resource_package::is_opaque_package_kind(&node.kind);
+            if raw {
+                raw_bytes = raw_bytes
+                    .checked_add(node.document.len())
+                    .ok_or_else(|| budget("raw package byte budget overflow"))?;
+                if raw_bytes as u64 > crate::RESOURCE_PACKAGE_MAX_BYTES {
+                    return Err(budget("raw package exceeds 512 MiB"));
+                }
+            } else if node.document.len() > IMPORT_DESCRIPTOR_BYTES {
                 return Err(budget("candidate descriptor exceeds 2 MiB"));
             }
             input_bytes = input_bytes
-                .checked_add(node.document.len())
+                .checked_add(if raw { 0 } else { node.document.len() })
                 .ok_or_else(|| budget("descriptor budget overflow"))?;
             references = references
                 .checked_add(node.blobs.len())
@@ -150,6 +160,22 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 return Err(invalid(
                     "candidate key or persistent import identity was already used",
                 ));
+            }
+        }
+        let mut package_identities = BTreeMap::new();
+        if !graph.package_sources.is_empty() {
+            if graph.package_sources.len() != graph.assets.len() {
+                return Err(invalid(
+                    "package source identities must cover the whole graph",
+                ));
+            }
+            for (key, source) in &graph.package_sources {
+                let identity = identities
+                    .get(key)
+                    .ok_or_else(|| invalid("unknown package source key"))?;
+                if package_identities.insert(source.asset, *identity).is_some() {
+                    return Err(invalid("duplicate package source asset"));
+                }
             }
         }
         let mut after = self.state.clone();
@@ -220,6 +246,35 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         let mut canonical_reference_count = 0usize;
         for node in &graph.assets {
             context.check(0).map_err(storage_error)?;
+            if graph.package_sources.contains_key(&node.key)
+                && crate::resource_package::is_opaque_package_kind(&node.kind)
+            {
+                if !node.blobs.is_empty() || !node.bindings.is_empty() {
+                    return Err(invalid(
+                        "byte-only package resource cannot have domain bindings or auxiliary roles",
+                    ));
+                }
+                let identity = identities[&node.key];
+                let content = BlobId::for_bytes(&node.document);
+                after.catalog.revisions.insert(
+                    identity.revision.unwrap(),
+                    db::AssetRevision {
+                        id: identity.revision.unwrap(),
+                        asset_id: identity.asset,
+                        parent: None,
+                        author: request.principal.principal(),
+                        created_at: now,
+                        message: request.label.clone(),
+                        blobs: vec![BlobReference {
+                            role: "content".into(),
+                            blob: content,
+                            len: node.document.len() as u64,
+                        }],
+                    },
+                );
+                new_objects.insert(content, node.document.clone());
+                continue;
+            }
             let mut adapters = self
                 .domain_adapters
                 .iter()
@@ -304,7 +359,16 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 blobs: &blobs,
                 bindings: &bindings,
             };
-            let bytes = adapter.prepare_import_document(&node.document, &import_context)?;
+            let bytes = if let Some(source) = graph.package_sources.get(&node.key) {
+                adapter.prepare_package_document(
+                    source.asset,
+                    &node.document,
+                    &import_context,
+                    &package_identities,
+                )?
+            } else {
+                adapter.prepare_import_document(&node.document, &import_context)?
+            };
             output_bytes = output_bytes
                 .checked_add(bytes.len())
                 .ok_or_else(|| budget("canonical descriptor budget overflow"))?;
@@ -383,6 +447,11 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         let mut final_reference_count = 0usize;
         for node in &graph.assets {
             let asset = identities[&node.key].asset;
+            if graph.package_sources.contains_key(&node.key)
+                && crate::resource_package::is_opaque_package_kind(&node.kind)
+            {
+                continue;
+            }
             let adapter = self
                 .domain_adapters
                 .iter()

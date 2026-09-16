@@ -1,4 +1,5 @@
 mod read_tasks;
+mod resource_packages;
 mod scene_loading;
 use read_tasks::ReadTaskControl;
 mod blueprint_author;
@@ -73,6 +74,7 @@ enum BrowserProjection {
 }
 
 pub struct ProjectController {
+    package_export: Option<Vec<u8>>,
     resource_cache: Arc<scene_editor::resource_cache::ResourceCache>,
     model: ProjectExplorerModel,
     session: Option<ProjectSessionHandle>,
@@ -209,6 +211,7 @@ struct WebProjectRuntime {
 
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 enum ProjectTaskEvent {
+    PackageExported(Result<cell_project::ResourcePackageExport, ProjectSessionPortError>),
     Blueprint(BlueprintTaskEvent),
     Ui(UiTaskEvent),
     #[cfg(feature = "scene-demo")]
@@ -272,6 +275,7 @@ impl ProjectController {
         {
             let provider: ProjectStoreProviderHandle = Arc::new(DesktopProjectStoreProvider::new());
             let mut controller = Self {
+                package_export: None,
                 resource_cache: Arc::new(scene_editor::resource_cache::ResourceCache::new(
                     scene_editor::resource_cache::ResourceCacheLimits {
                         max_total_bytes: 1536 * 1024 * 1024,
@@ -310,6 +314,7 @@ impl ProjectController {
         #[cfg(target_arch = "wasm32")]
         {
             let mut controller = Self {
+                package_export: None,
                 resource_cache: Arc::new(scene_editor::resource_cache::ResourceCache::new(
                     scene_editor::resource_cache::ResourceCacheLimits {
                         max_total_bytes: 1536 * 1024 * 1024,
@@ -1266,7 +1271,8 @@ impl ProjectController {
             match self.resolve_destination(Some(&target)) {
                 Ok(current)
                     if current == destination
-                        && matches!(current, ProjectEntryRef::Folder { .. }) =>
+                        && (matches!(current, ProjectEntryRef::Folder { .. })
+                            || current == (ProjectEntryRef::Project { id: project })) =>
                 {
                     current
                 }
@@ -2716,6 +2722,16 @@ impl ProjectController {
 
     fn apply_task_event(&mut self, event: ProjectTaskEvent) -> ProjectControllerOutcome {
         match event {
+            ProjectTaskEvent::PackageExported(result) => match result {
+                Ok(export) => {
+                    self.package_export = Some(export.bytes);
+                    outcome(format!(
+                        "已打包 {} 项资源及依赖，请选择项目外的保存位置",
+                        export.asset_count
+                    ))
+                }
+                Err(error) => scene_port_outcome(error),
+            },
             ProjectTaskEvent::Blueprint(event) => self.apply_blueprint_event(event),
             ProjectTaskEvent::Ui(event) => self.apply_ui_event(event),
             #[cfg(feature = "scene-demo")]
@@ -3212,6 +3228,56 @@ impl ProjectController {
             };
             event
         });
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn import_local_project(
+        &mut self,
+        request: cell_project::ProjectImportRequest,
+    ) -> ProjectControllerOutcome {
+        if self.has_pending_operation() {
+            return outcome("项目操作正在进行，请稍后导入");
+        }
+        let Some(provider) = self.provider.clone() else {
+            return outcome("Web 项目服务仍在初始化");
+        };
+        let mut known_projects = self.web.projects.clone();
+        self.dispatch_task(
+            move || async move {
+                match cell_project::ProjectLifecycleCommands::trusted_local(provider.as_ref())
+                    .execute(cell_project::ProjectLifecycleRequest::import(request))
+                    .await
+                    .into_session()
+                {
+                    Ok(session) => {
+                        let manifest = session.manifest();
+                        let label = format!("导入项目 · {}", manifest.name);
+                        let projects = match provider.list_projects().await {
+                            Ok(projects) => projects,
+                            Err(_) => {
+                                known_projects.retain(|p| p.project_id != manifest.project_id);
+                                known_projects.push(ProjectStoreRecord {
+                                    project_id: manifest.project_id,
+                                    name: manifest.name.clone(),
+                                    locator: ProjectLocator::BrowserProject(manifest.project_id),
+                                });
+                                known_projects
+                            }
+                        };
+                        ProjectTaskEvent::ProjectOpened {
+                            session,
+                            projects,
+                            label,
+                            browser_state: None,
+                            scene_tool_state: None,
+                            scene_tool_warning: None,
+                        }
+                    }
+                    Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Store(error)),
+                }
+            },
+            "正在校验并导入项目到浏览器…".into(),
+        )
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -3922,6 +3988,7 @@ mod tests {
         register_session_adapters(session.as_ref()).unwrap();
         let project = session.manifest().project_id;
         let controller = ProjectController {
+            package_export: None,
             resource_cache: Arc::new(scene_editor::resource_cache::ResourceCache::new(
                 Default::default(),
             )),
@@ -4389,6 +4456,7 @@ mod tests {
         assert_editor_domains(session.as_ref());
 
         let mut controller = ProjectController {
+            package_export: None,
             resource_cache: Arc::new(scene_editor::resource_cache::ResourceCache::new(
                 Default::default(),
             )),
@@ -4846,6 +4914,23 @@ mod tests {
             .parse()
             .unwrap();
         (temporary, controller, first, second)
+    }
+
+    #[test]
+    fn glb_file_menu_accepts_explicit_project_root_without_open_scene() {
+        let (_dir, mut controller) = controller_fixture("FileMenuGlbRoot");
+        let project = controller.current_project_id().unwrap();
+        let initial = controller.scene_import_source_into(
+            crate::gltf_source::GltfSource::self_contained(scene_test_glb(), "menu.glb".into()),
+            Some(ProjectEntryRef::Project { id: project }),
+        );
+        let results = drain_scene_tasks(&mut controller, initial);
+        assert!(
+            results.iter().all(|r| r.error_code.is_none()),
+            "{results:?}"
+        );
+        assert!(controller.scene_selected_prefab().is_some());
+        assert!(controller.active_scene_asset().is_none());
     }
 
     fn open_scene_for_test(controller: &mut ProjectController, asset: AssetId) {

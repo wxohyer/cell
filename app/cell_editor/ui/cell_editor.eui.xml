@@ -8,7 +8,9 @@
             <SubMenu key="menu.file" label="文件">
               <MenuItem key="file.new-project" icon-ref="cell/actions/file-new" label="创建项目" extra="Ctrl+Shift+N"/>
               <MenuItem key="file.open-project" icon-ref="cell/navigation/folder-open" label="打开项目" extra="Ctrl+O"/>
+              <MenuItem key="file.import-project" icon-ref="cell/navigation/folder-open" label="导入项目…"/>
               <MenuItem key="file.save-project" icon-ref="cell/actions/save" label="保存项目" extra="Ctrl+S"/>
+              <MenuItem key="file.import-glb" icon-ref="cell/actions/add" label="导入 GLB…"/>
               <MenuDivider/>
               <MenuItem key="file.new-blueprint" icon-ref="cell/resources/blueprint-scene" label="创建蓝图" extra="Ctrl+Alt+B"/>
               <MenuItem key="file.new-ui" icon-ref="cell/resources/ui-scene" label="创建 UI" extra="Ctrl+Alt+U"/>

@@ -256,7 +256,7 @@ impl ProjectController {
         if crate::editor_registry::gaussian_extension(&name).is_none()
             || bytes.len() as u64 > SOURCE_BYTES
         {
-            return outcome("请选择不超过 128 MiB 的 .ply 或 .splat 文件");
+            return outcome("请选择不超过 128 MiB 的 .ply、.splat 或 .ksplat 文件");
         }
         let target = browser_entry(PROJECT_BROWSER_SOURCE_ID, entry_key(&destination));
         let current = match self.resolve_destination(Some(&target)) {
@@ -1037,17 +1037,25 @@ mod tests {
         bytes
     }
     fn import_splat(controller: &mut ProjectController, name: &str, gui: bool) -> AssetId {
+        import_gaussian(controller, name, splat(), gui)
+    }
+    fn import_gaussian(
+        controller: &mut ProjectController,
+        name: &str,
+        bytes: Vec<u8>,
+        gui: bool,
+    ) -> AssetId {
         let project = controller.current_project_id().unwrap();
         let destination = ProjectEntryRef::Project { id: project };
         let initial = if gui {
-            controller.import_gaussian_file(project, destination, name.into(), splat())
+            controller.import_gaussian_file(project, destination, name.into(), bytes)
         } else {
             controller.execute(
                 ProjectCommand::ImportFiles {
                     destination,
                     files: vec![ProjectImportFile {
                         name: name.into(),
-                        bytes: splat(),
+                        bytes,
                     }],
                 },
                 "headless Gaussian import",
@@ -1147,6 +1155,84 @@ mod tests {
             assert_eq!(cloud.len(), 1);
         }
         assert_eq!(controller.image_authority_for_test(), before);
+    }
+    #[test]
+    fn model_preview_ksplat_import_command_preview_undo_redo_and_reopen() {
+        let (directory, mut controller) = controller_fixture("ModelPreviewKsplat");
+        let mut bytes = vec![0_u8; 1024 + 44];
+        bytes[4..8].copy_from_slice(&1_u32.to_le_bytes());
+        for (axis, value) in [0.1_f32, 0.2, 0.3].into_iter().enumerate() {
+            bytes[1036 + axis * 4..1040 + axis * 4].copy_from_slice(&value.to_le_bytes());
+        }
+        bytes[1048..1052].copy_from_slice(&[220, 100, 40, 128]);
+        bytes[1052..1056].copy_from_slice(&1_f32.to_le_bytes());
+        let gui = import_gaussian(&mut controller, "Gui.KSPLAT", bytes.clone(), true);
+        let headless = import_gaussian(&mut controller, "Headless.ksplat", bytes, false);
+        let initial = controller.execute(
+            ProjectCommand::Undo,
+            "Undo KSplat",
+            CommandCompletionEffects::default(),
+        );
+        assert!(
+            drain_scene_tasks(&mut controller, initial)
+                .iter()
+                .all(|value| value.error_code.is_none())
+        );
+        assert!(
+            !controller
+                .current_catalog()
+                .unwrap()
+                .assets
+                .contains_key(&headless)
+        );
+        let initial = controller.execute(
+            ProjectCommand::Redo,
+            "Redo KSplat",
+            CommandCompletionEffects::default(),
+        );
+        assert!(
+            drain_scene_tasks(&mut controller, initial)
+                .iter()
+                .all(|value| value.error_code.is_none())
+        );
+        let before = controller.image_authority_for_test();
+        let mut fingerprints = Vec::new();
+        for asset in [gui, headless] {
+            controller.select_browser_asset(&browser_entry("project", asset.to_string()));
+            assert_eq!(
+                controller.active_document(),
+                Some((asset, EditorKind::Model))
+            );
+            controller.request_model_preview(asset);
+            let data = wait_preview(&mut controller, asset);
+            let ModelPreviewData::Gaussian(cloud) = data.as_ref() else {
+                panic!("Gaussian expected")
+            };
+            assert_eq!(cloud.len(), 1);
+            assert_eq!(cloud.splats()[0].opacity, 128. / 255.);
+            fingerprints.push(cloud.fingerprint());
+        }
+        assert_eq!(fingerprints[0], fingerprints[1]);
+        assert_eq!(controller.image_authority_for_test(), before);
+        drop(controller);
+        let mut reopened = ProjectController::new();
+        let initial = reopened
+            .apply_startup(DesktopProjectStartup::parse(
+                Some(directory.path().join("ModelPreviewKsplat.cell").as_os_str()),
+                Some(std::ffi::OsStr::new("read-only")),
+            ))
+            .unwrap();
+        assert!(
+            drain_scene_tasks(&mut reopened, initial)
+                .iter()
+                .all(|value| value.error_code.is_none())
+        );
+        reopened.request_model_preview(gui);
+        let data = wait_preview(&mut reopened, gui);
+        let ModelPreviewData::Gaussian(cloud) = data.as_ref() else {
+            panic!("Gaussian expected")
+        };
+        assert_eq!(cloud.fingerprint(), fingerprints[0]);
     }
     #[test]
     fn model_preview_loads_exact_imported_node_and_skin_animation_baselines() {

@@ -1,11 +1,15 @@
-//! Bounded Graphdeco PLY and 32-byte `.splat` conversion. No file or project I/O.
+//! Bounded Graphdeco PLY, 32-byte SPLAT and KSplat 0.0 / 0.1 conversion.
+//! No file or project I/O.
 use cell_3d::gaussian::{GaussianCloud, GaussianError, GaussianSplat, MAX_GAUSSIANS, SH_DC};
 use std::collections::BTreeSet;
+
+mod ksplat_v1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GaussianFormat {
     Splat,
     Ply,
+    Ksplat,
 }
 impl GaussianFormat {
     pub fn from_extension(extension: &str) -> Option<Self> {
@@ -16,6 +20,7 @@ impl GaussianFormat {
         {
             "splat" => Some(Self::Splat),
             "ply" => Some(Self::Ply),
+            "ksplat" => Some(Self::Ksplat),
             _ => None,
         }
     }
@@ -59,6 +64,7 @@ pub fn decode_gaussian(
     match format {
         GaussianFormat::Splat => decode_splat(bytes, limits),
         GaussianFormat::Ply => decode_ply(bytes, limits),
+        GaussianFormat::Ksplat => decode_ksplat(bytes, limits),
     }
 }
 fn check_count(count: usize, limits: GaussianDecodeLimits) -> Result<()> {
@@ -99,6 +105,131 @@ fn decode_splat(bytes: &[u8], limits: GaussianDecodeLimits) -> Result<GaussianCl
         splats.push(point);
     }
     Ok(GaussianCloud::new(splats, 0)?)
+}
+
+const KSPLAT_HEADER_BYTES: usize = 1024;
+
+/// Legacy SplatBuffer 0.0 stores separate position, scale, RGBA and wxyz arrays.
+/// Compression 1 uses bucket-relative u16 positions and IEEE binary16 scales/rotations.
+/// Version 0.1 uses the separate, section-based decoder.
+fn decode_ksplat(bytes: &[u8], limits: GaussianDecodeLimits) -> Result<GaussianCloud> {
+    if bytes.starts_with(&[0, 1]) {
+        return ksplat_v1::decode(bytes, limits);
+    }
+    if bytes.len() < KSPLAT_HEADER_BYTES {
+        return Err(bad("KSplat requires a 1024-byte header"));
+    }
+    if bytes[..3] != [0, 0, 0] || bytes[3] > 1 {
+        return Err(bad(
+            "supported KSplat versions: 0.0 (compression 0/1), 0.1 (compression 0/1/2)",
+        ));
+    }
+    let compressed = bytes[3] == 1;
+    let count = u32_le(bytes, 4) as usize;
+    // Validate declared allocation/iteration budgets even when every record is padding.
+    check_count(count, limits)?;
+    let bucket_size = u32_le(bytes, 8) as usize;
+    let bucket_count = u32_le(bytes, 12) as usize;
+    let block_size = f32_le(bytes, 16);
+    let range = u32_le(bytes, 24);
+    if compressed {
+        if bucket_size == 0 || bucket_count == 0 || u32_le(bytes, 20) != 12 {
+            return Err(bad("KSplat requires nonempty 12-byte position buckets"));
+        }
+        if !block_size.is_finite() || block_size <= 0. || !(1..=32767).contains(&range) {
+            return Err(bad("invalid KSplat block size or quantization range"));
+        }
+        if bucket_size
+            .checked_mul(bucket_count)
+            .is_none_or(|n| n < count)
+        {
+            return Err(bad("KSplat bucket capacity is invalid"));
+        }
+    }
+    let point_bytes = if compressed { 24 } else { 44 };
+    let bucket_offset = count
+        .checked_mul(point_bytes)
+        .and_then(|n| n.checked_add(KSPLAT_HEADER_BYTES))
+        .ok_or_else(|| bad("KSplat point byte count overflows"))?;
+    let bucket_bytes = if compressed {
+        bucket_count
+            .checked_mul(12)
+            .ok_or_else(|| bad("KSplat bucket byte count overflows"))?
+    } else {
+        0
+    };
+    if bucket_offset.checked_add(bucket_bytes) != Some(bytes.len()) {
+        return Err(bad("KSplat length does not match its declared layout"));
+    }
+    if compressed {
+        for bucket in bytes[bucket_offset..].chunks_exact(12) {
+            if (0..3).any(|axis| !f32_le(bucket, axis * 4).is_finite()) {
+                return Err(bad("KSplat bucket center must be finite"));
+            }
+        }
+    }
+    let scalar_bytes = if compressed { 2 } else { 4 };
+    let scale_offset = KSPLAT_HEADER_BYTES + count * scalar_bytes * 3;
+    let color_offset = scale_offset + count * scalar_bytes * 3;
+    let rotation_offset = color_offset + count * 4;
+    let scalar = |offset| {
+        if compressed {
+            half_to_f32(u16_le(bytes, offset))
+        } else {
+            f32_le(bytes, offset)
+        }
+    };
+    let mut splats = Vec::with_capacity(count);
+    for index in 0..count {
+        let rgba = &bytes[color_offset + index * 4..color_offset + index * 4 + 4];
+        // Partial legacy buckets include alpha-zero padding with zero scale/quaternion.
+        if rgba[3] == 0 {
+            continue;
+        }
+        let mut point = empty_splat();
+        for axis in 0..3 {
+            let offset = KSPLAT_HEADER_BYTES + (index * 3 + axis) * scalar_bytes;
+            point.position[axis] = if compressed {
+                let center = f32_le(bytes, bucket_offset + (index / bucket_size) * 12 + axis * 4);
+                ((f64::from(u16_le(bytes, offset)) - f64::from(range))
+                    * (f64::from(block_size) / 2. / f64::from(range))
+                    + f64::from(center)) as f32
+            } else {
+                f32_le(bytes, offset)
+            };
+            point.scale[axis] = scalar(scale_offset + (index * 3 + axis) * scalar_bytes);
+            point.sh[0][axis] = (f32::from(rgba[axis]) / 255. - 0.5) / SH_DC;
+        }
+        point.rotation_wxyz =
+            std::array::from_fn(|axis| scalar(rotation_offset + (index * 4 + axis) * scalar_bytes));
+        point.opacity = f32::from(rgba[3]) / 255.;
+        splats.push(point);
+    }
+    Ok(GaussianCloud::new(splats, 0)?)
+}
+
+fn u16_le(bytes: &[u8], offset: usize) -> u16 {
+    u16::from_le_bytes(bytes[offset..offset + 2].try_into().unwrap())
+}
+fn u32_le(bytes: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+}
+fn f32_le(bytes: &[u8], offset: usize) -> f32 {
+    f32::from_bits(u32_le(bytes, offset))
+}
+fn half_to_f32(bits: u16) -> f32 {
+    let sign = u32::from(bits & 0x8000) << 16;
+    let exponent = (bits >> 10) & 0x1f;
+    let mantissa = u32::from(bits & 0x03ff);
+    match exponent {
+        0 if mantissa == 0 => f32::from_bits(sign),
+        0 => {
+            let value = mantissa as f32 * 2.0_f32.powi(-24);
+            if sign == 0 { value } else { -value }
+        }
+        31 => f32::from_bits(sign | 0x7f80_0000 | (mantissa << 13)),
+        _ => f32::from_bits(sign | ((u32::from(exponent) + 112) << 23) | (mantissa << 13)),
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -343,6 +474,175 @@ fn decode_ply(bytes: &[u8], limits: GaussianDecodeLimits) -> Result<GaussianClou
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn put_u32(bytes: &mut [u8], offset: usize, value: u32) {
+        bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    fn put_f32(bytes: &mut [u8], offset: usize, value: f32) {
+        put_u32(bytes, offset, value.to_bits());
+    }
+    fn legacy_ksplat(compressed: bool) -> Vec<u8> {
+        let count = 4;
+        let scalar_bytes = if compressed { 2 } else { 4 };
+        let mut bytes = vec![
+            0;
+            KSPLAT_HEADER_BYTES
+                + count * (scalar_bytes * 10 + 4)
+                + if compressed { 24 } else { 0 }
+        ];
+        bytes[3] = u8::from(compressed);
+        put_u32(&mut bytes, 4, count as u32);
+        if compressed {
+            put_u32(&mut bytes, 8, 2);
+            put_u32(&mut bytes, 12, 2);
+            put_f32(&mut bytes, 16, 2.);
+            put_u32(&mut bytes, 20, 12);
+            put_u32(&mut bytes, 24, 32767);
+        }
+        let scale = KSPLAT_HEADER_BYTES + count * 3 * scalar_bytes;
+        let color = scale + count * 3 * scalar_bytes;
+        let rotation = color + count * 4;
+        for point in 0..3 {
+            for axis in 0..3 {
+                let p = KSPLAT_HEADER_BYTES + (point * 3 + axis) * scalar_bytes;
+                let s = scale + (point * 3 + axis) * scalar_bytes;
+                if compressed {
+                    let quantized: u16 = if point == 2 && axis == 0 {
+                        65534
+                    } else {
+                        32767
+                    };
+                    bytes[p..p + 2].copy_from_slice(&quantized.to_le_bytes());
+                    bytes[s..s + 2].copy_from_slice(&0x3c00_u16.to_le_bytes());
+                } else {
+                    put_f32(&mut bytes, p, (point * 3 + axis) as f32);
+                    put_f32(&mut bytes, s, 1.);
+                }
+            }
+            let r = rotation + point * 4 * scalar_bytes;
+            if compressed {
+                bytes[r..r + 2].copy_from_slice(&0x3c00_u16.to_le_bytes());
+            } else {
+                put_f32(&mut bytes, r, 2.);
+            }
+            bytes[color + point * 4..color + point * 4 + 4].copy_from_slice(&[255, 128, 0, 128]);
+        }
+        if compressed {
+            let bucket_base = KSPLAT_HEADER_BYTES + count * 24;
+            put_f32(&mut bytes, bucket_base, 10.);
+            put_f32(&mut bytes, bucket_base + 12, -10.);
+        }
+        bytes
+    }
+
+    #[test]
+    fn ksplat_legacy_decodes_compression_buckets_padding_opacity_and_rotation() {
+        assert_eq!(
+            GaussianFormat::from_extension(".KSPLAT"),
+            Some(GaussianFormat::Ksplat)
+        );
+        for compressed in [false, true] {
+            let bytes = legacy_ksplat(compressed);
+            let cloud =
+                decode_gaussian(&bytes, GaussianFormat::Ksplat, Default::default()).unwrap();
+            assert_eq!(cloud.len(), 3);
+            assert_eq!(cloud.sh_degree(), 0);
+            let points = cloud.splats();
+            assert_eq!(points[0].scale, [1.; 3]);
+            assert_eq!(points[0].rotation_wxyz, [1., 0., 0., 0.]);
+            assert_eq!(points[0].opacity, 128. / 255.);
+            assert!((points[0].color(0, [0.; 3])[0] - 1.).abs() < 1e-6);
+            assert_eq!(
+                points[0].position,
+                if compressed {
+                    [10., 0., 0.]
+                } else {
+                    [0., 1., 2.]
+                }
+            );
+            assert_eq!(
+                points[2].position,
+                if compressed {
+                    [-9., 0., 0.]
+                } else {
+                    [6., 7., 8.]
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn ksplat_legacy_rejects_malformed_layout_before_allocation() {
+        let original = legacy_ksplat(true);
+        for (offset, value) in [
+            (4, u32::MAX),
+            (8, 0),
+            (12, 1),
+            (16, f32::NAN.to_bits()),
+            (20, 4),
+            (24, 0),
+            (24, 32768),
+            (KSPLAT_HEADER_BYTES + 4 * 24, f32::INFINITY.to_bits()),
+        ] {
+            let mut bytes = original.clone();
+            put_u32(&mut bytes, offset, value);
+            assert!(decode_gaussian(&bytes, GaussianFormat::Ksplat, Default::default()).is_err());
+        }
+        for index in [0, 1, 2, 3] {
+            let mut bytes = original.clone();
+            bytes[index] = 9;
+            assert!(decode_gaussian(&bytes, GaussianFormat::Ksplat, Default::default()).is_err());
+        }
+        for length in [0, 1023, original.len() - 1] {
+            assert!(
+                decode_gaussian(
+                    &original[..length],
+                    GaussianFormat::Ksplat,
+                    Default::default()
+                )
+                .is_err()
+            );
+        }
+        let mut extra = original;
+        extra.push(0);
+        assert!(decode_gaussian(&extra, GaussianFormat::Ksplat, Default::default()).is_err());
+    }
+
+    #[test]
+    fn ksplat_half_values_preserve_subnormals_sign_and_nonfinite_validation() {
+        assert_eq!(half_to_f32(0x8000).to_bits(), (-0_f32).to_bits());
+        assert_eq!(half_to_f32(1), 2_f32.powi(-24));
+        assert_eq!(half_to_f32(0xbc00), -1.);
+        assert_eq!(half_to_f32(0x7bff), 65504.);
+        assert!(half_to_f32(0x7e00).is_nan());
+        let mut bytes = legacy_ksplat(true);
+        let scale = KSPLAT_HEADER_BYTES + 4 * 6;
+        bytes[scale..scale + 2].copy_from_slice(&0x7c00_u16.to_le_bytes());
+        assert!(decode_gaussian(&bytes, GaussianFormat::Ksplat, Default::default()).is_err());
+    }
+
+    /// Optional local reference data is not redistributed with Cell.
+    #[test]
+    #[ignore = "requires Gaussian Arena reference models downloaded by fetch_models.py"]
+    fn ksplat_downloaded_materials_and_ficus_decode_with_expected_counts() {
+        for (name, expected) in [("materials", 223_716), ("ficus", 176_624)] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+                "../arena/gaussian_splatting/assets/downloaded/{name}.ksplat"
+            ));
+            let bytes = std::fs::read(path).unwrap();
+            let cloud =
+                decode_gaussian(&bytes, GaussianFormat::Ksplat, Default::default()).unwrap();
+            assert_eq!(cloud.len(), expected);
+            assert!(
+                cloud
+                    .bounds
+                    .min
+                    .iter()
+                    .chain(&cloud.bounds.max)
+                    .all(|value| value.is_finite())
+            );
+        }
+    }
     fn ply(binary: bool, rest: usize) -> Vec<u8> {
         let mut names = vec![
             "x".into(),

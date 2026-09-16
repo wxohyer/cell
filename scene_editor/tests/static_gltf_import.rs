@@ -53,6 +53,372 @@ fn triangle() -> (Vec<u8>, Resolver) {
         },
     )
 }
+
+fn animated_textured_triangle() -> (Vec<u8>, Resolver) {
+    let (root, resolver) = triangle();
+    let mut document: serde_json::Value = serde_json::from_slice(&root).unwrap();
+    let mut bytes = resolver.bytes.to_vec();
+    for value in [0_f32, 0., 1., 0., 0., 1., 0., 1., 0., 0., 0., 1., 0., 0.] {
+        bytes.extend(value.to_le_bytes());
+    }
+    let png = [
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6,
+        0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 11, 73, 68, 65, 84, 120, 156, 99, 248, 15, 4, 0, 9,
+        251, 3, 253, 251, 94, 107, 43, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+    ];
+    bytes.extend(png);
+    document["buffers"][0]["byteLength"] = bytes.len().into();
+    for view in [
+        serde_json::json!({"buffer":0,"byteOffset":36,"byteLength":24}),
+        serde_json::json!({"buffer":0,"byteOffset":60,"byteLength":8}),
+        serde_json::json!({"buffer":0,"byteOffset":68,"byteLength":24}),
+        serde_json::json!({"buffer":0,"byteOffset":92,"byteLength":png.len()}),
+    ] {
+        document["bufferViews"].as_array_mut().unwrap().push(view);
+    }
+    for accessor in [
+        serde_json::json!({"bufferView":1,"componentType":5126,"count":3,"type":"VEC2"}),
+        serde_json::json!({"bufferView":2,"componentType":5126,"count":2,"type":"SCALAR","min":[0],"max":[1]}),
+        serde_json::json!({"bufferView":3,"componentType":5126,"count":2,"type":"VEC3"}),
+    ] {
+        document["accessors"].as_array_mut().unwrap().push(accessor);
+    }
+    document["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_0"] = 1.into();
+    document["images"] = serde_json::json!([{"bufferView":4,"mimeType":"image/png"}]);
+    document["textures"] = serde_json::json!([{"source":0}]);
+    document["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"] =
+        serde_json::json!({"index":0});
+    document["animations"] = serde_json::json!([{"name":"Slide","samplers":[{"input":2,"output":3,"interpolation":"LINEAR"}],"channels":[{"sampler":0,"target":{"node":0,"path":"translation"}}]}]);
+    (
+        serde_json::to_vec(&document).unwrap(),
+        Resolver {
+            bytes: bytes.into(),
+            calls: 0,
+        },
+    )
+}
+
+#[test]
+fn package_roundtrip_animated_pbr_dependencies_preview_undo_save_reopen() {
+    use cell_project::{ProjectDomainAdapter, export_resource_package, import_resource_package};
+    use db::AssetKind;
+    pollster::block_on(async {
+        let (_source_temp, source) = fixture().await;
+        let (root, mut resolver) = animated_textured_triangle();
+        let job = StaticGltfImport::begin_animated(
+            &source,
+            ImportOptions::new("package-regression", "triangle.gltf"),
+            source.revision(),
+            OperationContext::default(),
+        )
+        .await
+        .unwrap();
+        let prepared = job
+            .prepare(
+                &source,
+                &root,
+                &mut resolver,
+                &mut SequenceIdGenerator::new(99500),
+                ProjectEntryRef::Project {
+                    id: source.manifest().project_id,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            source.apply_prepared(prepared).await.unwrap().status,
+            ProjectCommandStatus::Applied
+        );
+        let before = source.current_catalog();
+        for kind in [
+            AssetKind::Model,
+            AssetKind::Material,
+            AssetKind::Texture,
+            AssetKind::Animation,
+            AssetKind::Prefab,
+        ] {
+            assert!(
+                before.assets.values().any(|asset| asset.kind == kind),
+                "missing {kind:?}"
+            );
+        }
+        let source_model = before
+            .assets
+            .values()
+            .find(|asset| asset.kind == AssetKind::Model)
+            .unwrap()
+            .id;
+        let source_prefab = before
+            .assets
+            .values()
+            .find(|asset| asset.kind == AssetKind::Prefab)
+            .unwrap()
+            .id;
+        // A consuming Scene is not a package companion: only the retained import
+        // record opts in to reverse ownership. Merely using the model/prefab does not.
+        source
+            .register_domain_adapter(Arc::new(scene_editor::SceneProjectAdapter::new_runtime()))
+            .unwrap();
+        assert_eq!(
+            source
+                .execute_command(
+                    ProjectCommand::CreateAsset {
+                        parent: ProjectEntryRef::Project {
+                            id: source.manifest().project_id
+                        },
+                        name: "Unrelated.scene".into(),
+                        kind: AssetKind::Scene,
+                    },
+                    "Create unrelated scene"
+                )
+                .unwrap()
+                .status,
+            ProjectCommandStatus::Applied
+        );
+        let unrelated_scene = source
+            .current_catalog()
+            .assets
+            .values()
+            .find(|asset| asset.kind == AssetKind::Scene)
+            .unwrap()
+            .id;
+        let placement = scene_editor::prepare_scene_edit(
+            &source,
+            scene_editor::SceneEditTarget {
+                project: source.manifest().project_id,
+                scene: unrelated_scene,
+                expected_project_revision: source.revision(),
+            },
+            scene_editor::SceneEditRequest::InstantiatePrefab {
+                parent: None,
+                prefab: source_prefab,
+                name: "Unrelated placement".into(),
+            },
+            "Place unrelated model",
+            &mut SequenceIdGenerator::new(99800),
+            OperationContext::default(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            source.apply_prepared(placement).await.unwrap().status,
+            ProjectCommandStatus::Applied
+        );
+        let package = export_resource_package(
+            &source,
+            &[ProjectEntryRef::Asset { id: source_model }],
+            OperationContext::default(),
+        )
+        .await
+        .unwrap();
+        if let Some(path) = std::env::var_os("CELL_PACKAGE_TEST_OUTPUT") {
+            std::fs::write(path, &package.bytes).unwrap();
+        }
+        let texture = source
+            .current_catalog()
+            .assets
+            .values()
+            .find(|asset| asset.kind == AssetKind::Texture)
+            .unwrap()
+            .id;
+        let texture_only = export_resource_package(
+            &source,
+            &[ProjectEntryRef::Asset { id: texture }],
+            OperationContext::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            texture_only.asset_count, 1,
+            "a texture must not pull in its importing model"
+        );
+        let (_target_temp, target) = fixture().await;
+        let result = import_resource_package(
+            &target,
+            &package.bytes,
+            ProjectEntryRef::Project {
+                id: target.manifest().project_id,
+            },
+            target.revision(),
+            OperationContext::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
+        let catalog = target.current_catalog();
+        assert_eq!(catalog.assets.len(), before.assets.len());
+        assert!(
+            !catalog
+                .assets
+                .values()
+                .any(|asset| asset.kind == AssetKind::Scene)
+        );
+        assert_eq!(
+            catalog
+                .assets
+                .values()
+                .filter(|asset| asset.kind == AssetKind::Animation)
+                .count(),
+            1
+        );
+        assert_eq!(
+            catalog
+                .assets
+                .values()
+                .filter(|asset| asset.kind
+                    == AssetKind::Custom(cell_3d::import_record::IMPORT_RECORD_KIND.into()))
+                .count(),
+            1
+        );
+        assert!(
+            catalog
+                .assets
+                .keys()
+                .all(|id| !before.assets.contains_key(id))
+        );
+        let contents = read_all(&target).await;
+        for asset in catalog.assets.values() {
+            let adapter: Box<dyn ProjectDomainAdapter> = match asset.kind {
+                AssetKind::Prefab => Box::new(PrefabProjectAdapter::new()),
+                AssetKind::Custom(_) => Box::new(ImportRecordAdapter::new()),
+                _ => Box::new(ThreeDResourceAdapter::new()),
+            };
+            for reference in adapter.referenced_assets(&contents[&asset.id]).unwrap() {
+                assert!(catalog.assets.contains_key(&reference.asset));
+                assert!(!before.assets.contains_key(&reference.asset));
+                if let Some(revision) = reference.pinned_revision {
+                    assert_eq!(
+                        catalog.assets[&reference.asset].current_revision,
+                        Some(revision)
+                    );
+                }
+            }
+        }
+        let model = catalog
+            .assets
+            .values()
+            .find(|asset| asset.kind == AssetKind::Model)
+            .unwrap();
+        let version = ResourceVersion {
+            asset: model.id,
+            revision: model.current_revision.unwrap(),
+        };
+        // Match the application preview reader's exact-baseline association, then
+        // decode its clip. Keeping a clip with a stale source baseline is insufficient.
+        let record_asset = catalog
+            .assets
+            .values()
+            .find(|asset| {
+                asset.kind == AssetKind::Custom(cell_3d::import_record::IMPORT_RECORD_KIND.into())
+            })
+            .unwrap();
+        let record = ImportRecord::decode(&contents[&record_asset.id]).unwrap();
+        assert!(
+            record
+                .source_map
+                .mappings
+                .iter()
+                .any(|mapping| mapping.target.asset == version.asset
+                    && mapping.target.baseline_revision == Some(version.revision))
+        );
+        let associated_clips: Vec<_> = record
+            .source_map
+            .mappings
+            .iter()
+            .filter(|mapping| catalog.assets[&mapping.target.asset].kind == AssetKind::Animation)
+            .collect();
+        assert_eq!(associated_clips.len(), 1);
+        let clip_target = &associated_clips[0].target;
+        assert_eq!(
+            catalog.assets[&clip_target.asset].current_revision,
+            clip_target.baseline_revision
+        );
+        let AssetData::Animation(clip) = AssetDocument::decode(&contents[&clip_target.asset])
+            .unwrap()
+            .data
+        else {
+            panic!("associated output is not an Animation");
+        };
+        assert_eq!(clip.clip.name, "Slide");
+        let preview = scene_editor::AssetResourceSnapshot::load(
+            &target,
+            catalog.project_id,
+            version,
+            AssetKind::Model,
+            target.revision(),
+            Default::default(),
+            OperationContext::default(),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(preview.models.len(), 1);
+        assert_eq!(preview.materials.len(), 1);
+        assert_eq!(preview.textures.len(), 1);
+        assert!(!preview.blocks.is_empty());
+        assert_eq!(
+            target
+                .execute_command(ProjectCommand::Undo, "Undo package")
+                .unwrap()
+                .status,
+            ProjectCommandStatus::Applied
+        );
+        assert!(target.current_catalog().assets.is_empty());
+        assert_eq!(
+            target
+                .execute_command(ProjectCommand::Redo, "Redo package")
+                .unwrap()
+                .status,
+            ProjectCommandStatus::Applied
+        );
+        assert_eq!(read_all(&target).await, contents);
+        let save = ProjectSessionCommandPort::execute_command(
+            &target,
+            ProjectCommand::CreateCheckpoint {
+                message: "Save package".into(),
+            },
+            "Save package".into(),
+        )
+        .await
+        .unwrap();
+        assert!(
+            matches!(
+                save.status,
+                ProjectCommandStatus::Applied | ProjectCommandStatus::Validated
+            ),
+            "{save:?}"
+        );
+        let path = target.root().to_owned();
+        drop(target);
+        let reopened = DesktopProjectSession::open(&path, ProjectAccessMode::ReadOnly)
+            .await
+            .unwrap();
+        reopened
+            .register_domain_adapter(Arc::new(ThreeDResourceAdapter::new()))
+            .unwrap();
+        reopened
+            .register_domain_adapter(Arc::new(PrefabProjectAdapter::new()))
+            .unwrap();
+        reopened
+            .register_domain_adapter(Arc::new(ImportRecordAdapter::new()))
+            .unwrap();
+        assert_eq!(read_all(&reopened).await, contents);
+        let preview = scene_editor::AssetResourceSnapshot::load(
+            &reopened,
+            catalog.project_id,
+            version,
+            AssetKind::Model,
+            reopened.revision(),
+            Default::default(),
+            OperationContext::default(),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(preview.textures.len(), 1);
+    });
+}
 async fn fixture() -> (tempfile::TempDir, DesktopProjectSession) {
     fixture_with_prefab(true).await
 }
@@ -330,6 +696,64 @@ fn conversion_publishes_atomic_resources_and_pinned_sources_undo_redo_reopen() {
             .1
             .asset;
         let record = ImportRecord::decode(&contents[&record_id]).unwrap();
+        // Portable packages retain the source blocks but move every baseline pin to
+        // its newly allocated asset/revision pair in both provenance projections.
+        {
+            use cell_project::{ImportAssetIdentity, ImportDocumentContext, ProjectDomainAdapter};
+            let mut ids = SequenceIdGenerator::new(99100);
+            let identities: BTreeMap<_, _> = record
+                .references()
+                .iter()
+                .map(|reference| {
+                    (
+                        reference.asset,
+                        ImportAssetIdentity {
+                            asset: ids.generate(),
+                            revision: Some(ids.generate()),
+                        },
+                    )
+                })
+                .collect();
+            let blocks: Vec<_> = record
+                .blocks
+                .iter()
+                .map(|block| db::BlobReference {
+                    role: block.role.clone(),
+                    blob: block.blob,
+                    len: block.len,
+                })
+                .collect();
+            let kind = db::AssetKind::Custom(cell_3d::import_record::IMPORT_RECORD_KIND.into());
+            let bindings = BTreeMap::new();
+            let context = ImportDocumentContext {
+                identity: ImportAssetIdentity {
+                    asset: ids.generate(),
+                    revision: Some(ids.generate()),
+                },
+                kind: &kind,
+                blobs: &blocks,
+                bindings: &bindings,
+            };
+            let copied = ImportRecordAdapter::new()
+                .prepare_package_document(record_id, &contents[&record_id], &context, &identities)
+                .unwrap();
+            let copied = ImportRecord::decode(&copied).unwrap();
+            assert_eq!(copied.sources, record.sources);
+            assert_eq!(copied.blocks, record.blocks);
+            for (before, after) in record
+                .source_map
+                .mappings
+                .iter()
+                .zip(&copied.source_map.mappings)
+            {
+                assert_eq!(after.target.asset, identities[&before.target.asset].asset);
+                assert_eq!(
+                    after.target.baseline_revision,
+                    identities[&before.target.asset].revision
+                );
+                assert_eq!(after.target.local_id, before.target.local_id);
+            }
+        }
         assert_eq!(record.recipe.format, "gltf.static.v2");
         assert_eq!(record.report.importer.profile, "cell.static-gltf-v2");
         assert_eq!(record.report.statistics.output_assets, 3);

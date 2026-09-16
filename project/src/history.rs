@@ -1019,7 +1019,7 @@ where
         }
     }
 
-    fn adapter_for(
+    pub(crate) fn adapter_for(
         &self,
         asset: db::AssetId,
     ) -> Result<Arc<dyn ProjectDomainAdapter>, ProjectCommandError> {

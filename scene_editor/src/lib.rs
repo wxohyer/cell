@@ -3,6 +3,7 @@
 mod discovery;
 mod material_bindings;
 mod material_editing;
+mod package_remap;
 pub use material_editing::{SceneMaterialTarget, SceneMaterialValue};
 mod material_slots;
 pub use material_slots::SceneMaterialSlot;

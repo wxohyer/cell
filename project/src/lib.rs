@@ -28,12 +28,22 @@ mod managed;
 #[cfg(not(target_arch = "wasm32"))]
 mod open;
 mod prepared;
+mod project_import;
+pub use project_import::{
+    PROJECT_IMPORT_MAX_BYTES, PROJECT_IMPORT_MAX_FILE_BYTES, PROJECT_IMPORT_MAX_FILES,
+    ProjectImportFileEntry, ProjectImportRequest, project_import_includes_path,
+};
 pub mod publication;
 #[cfg(not(target_arch = "wasm32"))]
 mod registry;
 mod remote_http;
 mod resource_operation;
+mod resource_package;
 mod resource_read;
+pub use resource_package::{
+    RESOURCE_PACKAGE_MAX_BYTES, ResourcePackageExport, export_resource_package,
+    import_resource_package,
+};
 pub mod retention;
 mod revision;
 mod session;

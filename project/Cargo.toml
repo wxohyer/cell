@@ -12,6 +12,7 @@ cell_semantics = { workspace = true }
 cell_storage = { workspace = true }
 chrono = { workspace = true }
 db = { path = "../db" }
+flate2 = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

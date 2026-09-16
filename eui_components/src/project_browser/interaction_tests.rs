@@ -66,6 +66,59 @@ struct Harness {
     size: Vec2,
 }
 
+#[test]
+fn secondary_click_preserves_package_export_multiselection_in_tiles_and_list() {
+    for mode in [ProjectBrowserViewMode::Tiles, ProjectBrowserViewMode::List] {
+        let mut h = Harness::new(mode);
+        h.edit(|browser| {
+            let mut compact = model();
+            compact.items.retain(|item| !item.key.starts_with("entry-"));
+            browser.set_model(compact).unwrap();
+        });
+        h.tick();
+        let entries = vec![entry("folder"), entry("asset")];
+        h.edit(|browser| {
+            browser.state.selected_entry = Some(entry("asset"));
+            browser.state.selected_entries = entries.clone();
+            browser
+                .asset_view_mut()
+                .set_selected_keys(vec!["folder".into(), "asset".into()], Some("asset"));
+        });
+        let bounds = h.browser(|browser| browser.entry_bounds(&entry("asset")).unwrap());
+        let frame = h.runtime.scene_mut().update(
+            h.size,
+            UiInput {
+                secondary_pointer_pressed: true,
+                pointer: Some(PointerState {
+                    position: (bounds.min + bounds.max) * 0.5,
+                    pressed: false,
+                    released: false,
+                }),
+                ..Default::default()
+            },
+        );
+        h.mapped(&frame);
+        h.edit(|browser| {
+            assert_eq!(browser.state.selected_entries.len(), 2);
+            assert!(browser.context_menu.is_visible());
+            let export = UiAction::new(browser.context_menu.id(), UiActionKind::SelectionChanged)
+                .with_value(UiActionValue::Selection {
+                    index: 0,
+                    key: Some(UiSelectionKey::StableId(browser.context_export_package)),
+                });
+            let actions = browser.actions_from_ui(&export);
+            let [ProjectBrowserAction::ExportPackage { entries: actual }] = actions.as_slice()
+            else {
+                panic!("expected a package export action, got {actions:?}");
+            };
+            assert_eq!(
+                actual.iter().collect::<BTreeSet<_>>(),
+                entries.iter().collect::<BTreeSet<_>>()
+            );
+        });
+    }
+}
+
 impl Harness {
     fn new(mode: ProjectBrowserViewMode) -> Self {
         let mut browser = ProjectBrowser::new();

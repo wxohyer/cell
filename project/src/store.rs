@@ -115,6 +115,17 @@ pub trait ProjectStoreProvider {
         request: ProjectCreateRequest,
     ) -> ProjectStoreFuture<'_, ProjectSessionHandle>;
 
+    fn import_project(
+        &self,
+        _request: crate::ProjectImportRequest,
+    ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
+        Box::pin(async {
+            Err(ProjectStoreError::Unsupported {
+                operation: "import project",
+            })
+        })
+    }
+
     fn open_project(
         &self,
         locator: ProjectLocator,
@@ -896,6 +907,16 @@ mod web {
                             .collect()
                     })
                     .map_err(|error| web_store_error("list projects", error))
+            })
+        }
+
+        fn import_project(
+            &self,
+            request: crate::ProjectImportRequest,
+        ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
+            Box::pin(async move {
+                let session: ProjectSessionHandle = self.registry.import_project(request).await?;
+                Ok(session)
             })
         }
 

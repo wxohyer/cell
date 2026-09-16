@@ -774,6 +774,7 @@ fn graph_budgets_cover_expanded_metadata_actual_references_and_history() {
             let (_, seal, _) = f.sealed(None).await;
             let mut graph = ImportCandidateGraph {
                 assets: vec![candidate("plain", AssetKind::Material)],
+                ..Default::default()
             };
             let mut request = f.import_request();
             match scenario {
@@ -1028,6 +1029,7 @@ fn historical_pin_counts_logical_blob_roles_before_deduplication_or_reads() {
                 seal,
                 ImportCandidateGraph {
                     assets: vec![source],
+                    ..Default::default()
                 },
                 &OperationContext::default(),
             )
@@ -1069,6 +1071,7 @@ fn existing_historical_pin_checks_old_blocks_at_prepare_and_apply() {
                     .insert("model".into(), ImportAssetTarget::Existing(pinned));
                 let graph = ImportCandidateGraph {
                     assets: vec![source],
+                    ..Default::default()
                 };
                 let old_head = f.session.storage().head();
                 let old_state = f.session.state().clone();

@@ -19,6 +19,13 @@ Host 在首帧前统一校验并加载该 RON；编辑器逻辑只读取 `InputF
 同一 pending/queue/poll 契约返回，实现在 `cell_project::task_host`；Controller 不再直接选择执行器。失败通过
 `ProjectControllerErrorCode` 向 UI 暴露稳定类型。
 
+Project Browser 节点右键的“导出资源包…”会将选中资源或文件夹以及递归依赖保存为
+`.cellpack` 压缩文件；支持多选，导出不会修改工程。Desktop 选择项目外的保存位置，Web
+使用浏览器下载。目标项目的文件夹或资源节点右键选择“导入资源包…”并选取该文件，可将
+资源一次性导入独立的 `Imported Package` 文件夹；重名时自动添加序号。导入生成新身份并
+重建引用，可一次撤销。文件选择取消不改变工程。协议与预算见
+[资源包](../../project/docs/resource-package.md)。
+
 Explorer 投影复用 [`eui_project`](../../eui_project/README.md)。Adapter 按领域名补齐注册，
 支持部分注册后的幂等重试；受管只读会话也注册查询 Adapter。旧格式只读 Inspector 不伪装为
 可查询的领域会话。
@@ -153,7 +160,7 @@ GPU 等待不触发持续重绘，CPU 读取回执和空闲候选仍正常调度
 [模型预览器](../../docs/development/model-previewer.md)使用独立工作室视图，Mesh 保留导入的 PBR
 材质和贴图，通过 HDR 环境贴图提供漫反射与粗糙度相关镜面反射；支持地面、灯光、环境旋转、
 曝光和观察相机。有节点或骨骼动画时提供片段选择、播放/暂停、循环、倍速及时间定位。
-“文件 → 导入高斯模型”导入 `.splat` / Gaussian `.ply`；其透明高斯与球谐颜色使用独立渲染路径，
+“文件 → 导入高斯模型”导入 `.splat` / Gaussian `.ply` / `.ksplat`（0.0、0.1）；其透明高斯与球谐颜色使用独立渲染路径，
 不套用 PBR 重照明。上述观察和播放状态均不产生作品修改。
 
 可选 `image-browser-acceptance` feature 提供可重现验收生成器；两个输出位置必须不存在且彼此独立：
@@ -364,7 +371,8 @@ Inspector 草稿，松开经完整 TRS prepared 请求提交一次。Esc、失�
 ### Sites 静态发布
 
 保留正常 Trunk 开发流程；公开站点使用 `trunk build --release --locked --features scene-demo`
-生成完整应用，再以 `python3 scripts/prepare_cell_editor_sites.py <dist绝对路径>` 适配生成物。
+生成完整应用，再以 `python3 scripts/prepare_cell_editor_sites.py <dist绝对路径>`
+`python3 scripts/build_cell_editor_site.py --site-id appgprj_6aa19c7f9e7c8191bbbe29417163d7dc`适配生成物。
 该脚本对 wasm 做无损 gzip 传输，并让浏览器以 `DecompressionStream` 还原后初始化；下载带
 SHA-384 完整性校验，文件均小于静态托管的单文件限制。脚本只处理可重新构建的 Trunk 输出，
 不改变项目格式、渲染代码或权限。Site 自身的 Git 根与 `.openai/hosting.json` 位于独立发布目录，
@@ -432,6 +440,14 @@ Scene 工具栏提供“升级特效格式”“导入特效”“特效绑定�
 [施工记录](../../docs/development/courseware-effects-implementation.md)。
 
 Web 启动排障、本地运行与发布命令见[Web 启动与 Sites 发布](../../docs/development/web-startup-and-sites.md)。
+
+Web 文件菜单提供“导入项目…”：先显示“导入本机项目”对话框，点击“选择项目目录…”打开系统目录选择窗口。
+选择完整的 `.cell` 文件夹（包含 `project.json`、`Content` 和隐藏的
+`.cell` 目录），校验后保存到当前浏览器并自动打开，刷新后仍可从“打开项目”进入。先在桌面端保存
+项目；导入保留项目及资源身份，同一身份已存在时拒绝覆盖。上限为 20000 个文件、合计 512 MiB、
+单文件 256 MiB；桌面会话锁与心跳在读取前忽略。协议见[项目文件夹导入](../../project/docs/project-folder-import.md)。
+各平台文件菜单均提供“导入 GLB…”，要求已打开可写项目；复用场景工具栏与目录右键的正式导入
+流程，将模型、材质、贴图、动画和 Prefab 导入当前选中目录，不要求预先打开场景。
 
 
 参考图驱动的内燃机资源样板另提供 `cell_3d_acceptance effects-reference <output> <animated-glb>`，

@@ -155,6 +155,12 @@ pub enum ProjectBrowserAction {
     Import3d {
         destination: ProjectBrowserEntryRef,
     },
+    ImportPackage {
+        destination: ProjectBrowserEntryRef,
+    },
+    ExportPackage {
+        entries: Vec<ProjectBrowserEntryRef>,
+    },
     MaximizeRequested {
         maximized: bool,
     },

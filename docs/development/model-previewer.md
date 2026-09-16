@@ -11,10 +11,10 @@
 | 类型 | 显示合同 | 本轮来源 |
 | --- | --- | --- |
 | Mesh | 保留节点变换、默认材质槽、PBR 因子、基础色/法线/金属粗糙度/AO/自发光贴图、透明与双面设置 | 正式 glTF/GLB 导入后的 Cell Model |
-| Gaussian | 各向异性椭圆高斯、尺度与四元数、透明合成、相机深度排序、0–3 阶球谐颜色 | 标准 32-byte `.splat`、Graphdeco `.ply`（ASCII / binary little endian） |
+| Gaussian | 各向异性椭圆高斯、尺度与四元数、透明合成、相机深度排序、0–3 阶球谐颜色 | 标准 32-byte `.splat`、Graphdeco `.ply`（ASCII / binary little endian）、`.ksplat` 0.0 / 0.1 |
 
-普通点云或三角网格 PLY 不冒充高斯数据；缺少必需属性、压缩或不支持的格式显示原因。
-高斯颜色通常已包含采集光照，不套用 Mesh 的 PBR 材质或重新打灯。静态 `.ply` / `.splat`
+普通点云或三角网格 PLY 不冒充高斯数据；缺少必需属性或不支持的格式显示原因。
+高斯颜色通常已包含采集光照，不套用 Mesh 的 PBR 材质或重新打灯。静态 `.ply` / `.splat` / `.ksplat`
 没有时间维度；本轮不声称支持动态 4D Gaussian 格式。
 
 ## 界面与交互
@@ -144,7 +144,13 @@ CELL_MODEL_PREVIEW_PROJECT_PATH='/path/to/Petrol_Engine.cell' CELL_MODEL_PREVIEW
 - `.splat` 对照 [antimatter15 的 32 字节来源格式](https://github.com/antimatter15/splat)：
   小端 float32 位置 12 字节、已激活尺度 12 字节、RGBA 各 1 字节、wxyz 各 1 字节；
   四元数分量为 `(byte - 128) / 128` 后归一化。RGBA 颜色等价转成 degree 0 SH。
-- 头部最多 64 KiB；非有限值、零/负尺度、零范数四元数、截断及多余 payload 均拒绝。
+- `.ksplat` 对照 [GaussianSplats3D SplatBuffer 格式](https://github.com/mkkellogg/GaussianSplats3D/blob/main/src/loaders/SplatBuffer.js)：
+  旧版 0.0 支持压缩 0/1、1024 字节头、分离数组及定长桶；0.1 支持压缩 0/1/2、4096 字节头、
+  最多 1024 个分节、满桶/部分桶及 SH degree 0–2。压缩位置按桶中心还原；尺度/四元数采用 binary16，
+  压缩 2 的 SH 使用文件指定范围反量化。RGBA alpha 保留，透明填充记录不计入渲染点。
+  声明的点数（包括填充）受 500,000 预算约束，来源仍限制 128 MiB；未知版本、非法桶及未完成的流式文件拒绝。
+  所有来源保留原始字节，经统一 ImportFiles Command 导入；大小写扩展名、旧 Binary 资源均可路由到预览器。
+- PLY 头部最多 64 KiB；非有限值、零/负尺度、零范数四元数、截断及多余 payload 均拒绝。
   领域尺度和位置绝对值上限 1e12、SH 系数绝对值上限 1e6，防止进入 GPU 的无界计算。
   解码最多约 118 MB（500,000 × 236 字节，不含容器）；GPU 实例每点 64 字节，最多 32 MB。
   排序和上传的临时 CPU 空间另计，来源/相机变化时 O(N log N) 排序，无变化不重复准备。
@@ -167,13 +173,13 @@ CELL_MODEL_PREVIEW_PROJECT_PATH='/path/to/Petrol_Engine.cell' CELL_MODEL_PREVIEW
 
 | 能力 | Arena 实验 | 本次正式模型预览 |
 | --- | --- | --- |
-| 来源 | SPLAT、PLY、legacy KSplat 0.0 | 有界 SPLAT、Graphdeco PLY，经 Project 授权读取 |
+| 来源 | SPLAT、PLY、legacy KSplat 0.0 | 有界 SPLAT、Graphdeco PLY、KSplat 0.0 / 0.1，经 Project 授权读取 |
 | 颜色 | 静态 RGB / SH DC | degree 0–3 视角相关 SH |
 | 过滤 | 可选 2D Mip 能量补偿 / 传统膨胀对照 | 传统 0.3 pixel² 低通，不执行 `filter_3D` 融合 |
 | 准备 | 65,536 桶排序、不可变多视图准备资源 | 精确中心深度比较排序，单活动视图准备后绘制 |
 | 坐标 | 展示副本可做 Z-up 转换、居中和归一化 | 保留来源坐标；宿主相机采用 Y-up，来源无轴向元数据时不猜测转换 |
 
-本次实现不表示实验能力已完整迁移，尤其不把 KSplat、Mip-Splatting 和多个视图连续编码
+本次实现不表示实验能力已完整迁移，尤其不把 Mip-Splatting 和多个视图连续编码
 列入当前正式支持。若后续提升这些能力，应迁移至 `cell_3d_tools` / `render` 并补齐相应
 回归，再让 Arena 使用正式接口；不增加从正式模块到实验 crate 的反向依赖。
 Arena 的历史性能与截图不能代替本预览器当前的测试、运行和视觉证据。

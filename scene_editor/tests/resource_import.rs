@@ -163,6 +163,71 @@ fn material(reference: Option<AssetRef>) -> AssetDocument {
     }))
 }
 
+#[test]
+fn package_material_preserves_binding_slots_and_maps_exact_texture_version() {
+    use cell_project::{ImportAssetIdentity, ImportDocumentContext};
+    let mut ids = SequenceIdGenerator::new(99200);
+    let source: AssetId = ids.generate();
+    let texture: AssetId = ids.generate();
+    let old_revision = ids.generate();
+    let destination = ImportAssetIdentity {
+        asset: ids.generate(),
+        revision: Some(ids.generate()),
+    };
+    let texture_copy = ImportAssetIdentity {
+        asset: ids.generate(),
+        revision: Some(ids.generate()),
+    };
+    let identities = BTreeMap::from([(texture, texture_copy)]);
+    let bindings = BTreeMap::new();
+    let context = ImportDocumentContext {
+        identity: destination,
+        kind: &AssetKind::Material,
+        blobs: &[],
+        bindings: &bindings,
+    };
+    let document = material(Some(AssetRef {
+        asset: texture,
+        revision: Some(old_revision),
+    }));
+    let copied = ThreeDResourceAdapter::new()
+        .prepare_package_document(source, &document.encode().unwrap(), &context, &identities)
+        .unwrap();
+    let mut expected = document;
+    expected
+        .bind(
+            "base-color",
+            AssetRef {
+                asset: texture_copy.asset,
+                revision: texture_copy.revision,
+            },
+        )
+        .unwrap();
+    assert_eq!(AssetDocument::decode(&copied).unwrap(), expected);
+    let missing_revision = BTreeMap::from([(
+        texture,
+        ImportAssetIdentity {
+            asset: texture_copy.asset,
+            revision: None,
+        },
+    )]);
+    assert!(
+        ThreeDResourceAdapter::new()
+            .prepare_package_document(
+                source,
+                &material(Some(AssetRef {
+                    asset: texture,
+                    revision: Some(old_revision)
+                }))
+                .encode()
+                .unwrap(),
+                &context,
+                &missing_revision
+            )
+            .is_err()
+    );
+}
+
 fn candidate(name: &str, document: AssetDocument) -> ImportCandidateAsset {
     ImportCandidateAsset {
         key: key(name),
@@ -327,6 +392,7 @@ impl Fixture {
             seal,
             ImportCandidateGraph {
                 assets: vec![model, material, texture],
+                ..Default::default()
             },
         )
     }
@@ -727,6 +793,7 @@ fn plain_material_import_records_a_typed_pinned_texture_dependency() {
                 seal,
                 ImportCandidateGraph {
                     assets: vec![texture],
+                    ..Default::default()
                 },
             )
             .await

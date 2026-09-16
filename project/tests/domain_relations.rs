@@ -640,6 +640,7 @@ fn candidate_graph_validates_members_in_new_objects_independent_of_order() {
             let descriptor = candidate("new-descriptor", Document::descriptor(&["fresh"]));
             let mut graph = ImportCandidateGraph {
                 assets: vec![owner, descriptor],
+                ..Default::default()
             };
             if reverse {
                 graph.assets.reverse();

@@ -33,9 +33,9 @@ const IMAGES: SourcePolicy = SourcePolicy {
 };
 
 const GAUSSIAN: SourcePolicy = SourcePolicy {
-    title: "导入高斯模型 · 选择一个 PLY 或 SPLAT 文件",
+    title: "导入高斯模型 · 选择一个 PLY、SPLAT 或 KSPLAT 文件",
     label: "高斯模型来源",
-    extensions: &["ply", "splat"],
+    extensions: &["ply", "splat", "ksplat"],
     max_files: 1,
     max_file_bytes: 128 * 1024 * 1024,
     max_batch_bytes: 128 * 1024 * 1024,
@@ -266,13 +266,23 @@ async fn pick_web(
     destination: ProjectEntryRef,
     policy: SourcePolicy,
 ) -> Result<Option<SelectedImages>, String> {
-    let dialog = rfd::AsyncFileDialog::new()
-        .set_title(policy.title)
-        .add_filter(policy.label, policy.extensions);
     let Some(selected) = (if policy.max_files == 1 {
-        dialog.pick_file().await.map(|file| vec![file])
+        let accept = policy
+            .extensions
+            .iter()
+            .map(|extension| format!(".{extension}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        crate::web_resource_file_dialog::select_file(policy.title, &accept)
+            .await?
+            .map(|file| vec![file])
     } else {
-        dialog.pick_files().await
+        rfd::AsyncFileDialog::new()
+            .set_title(policy.title)
+            .add_filter(policy.label, policy.extensions)
+            .pick_files()
+            .await
+            .map(|files| files.into_iter().map(|file| file.inner().clone()).collect())
     }) else {
         return Ok(None);
     };
@@ -287,8 +297,8 @@ async fn pick_web(
     }
     let mut entries = Vec::with_capacity(selected.len());
     for file in selected {
-        let name = file.file_name();
-        let size = file.inner().size();
+        let name = file.name();
+        let size = file.size();
         if !size.is_finite()
             || size < 0.0
             || size.fract() != 0.0
@@ -308,11 +318,11 @@ async fn pick_web(
     )?;
     let mut files = Vec::with_capacity(entries.len());
     for (name, size, file) in entries {
-        let value = wasm_bindgen_futures::JsFuture::from(file.inner().array_buffer())
+        let value = wasm_bindgen_futures::JsFuture::from(file.array_buffer())
             .await
             .map_err(|error| format!("读取文件“{name}”失败：{error:?}"))?;
         let array = js_sys::Uint8Array::new(&value);
-        if u64::from(array.length()) != size || file.inner().size() != size as f64 {
+        if u64::from(array.length()) != size || file.size() != size as f64 {
             return Err(format!("文件“{name}”的长度与已选择文件不一致"));
         }
         files.push(ProjectImportFile {
@@ -399,19 +409,20 @@ mod tests {
     #[test]
     fn gaussian_selection_preserves_source_and_enforces_single_file_budget() {
         assert!(validate_sources([("capture.PLY", GAUSSIAN.max_file_bytes)], GAUSSIAN).is_ok());
+        assert!(validate_sources([("capture.KSPLAT", GAUSSIAN.max_file_bytes)], GAUSSIAN).is_ok());
         assert!(
             validate_sources([("capture.splat", GAUSSIAN.max_file_bytes + 1)], GAUSSIAN).is_err()
         );
         assert!(validate_sources([("one.ply", 1), ("two.splat", 1)], GAUSSIAN).is_err());
         assert!(validate_sources([("mesh.glb", 1)], GAUSSIAN).is_err());
         let directory = tempfile::tempdir().unwrap();
-        let source = directory.path().join("capture.splat");
+        let source = directory.path().join("capture.ksplat");
         std::fs::write(&source, b"opaque source bytes").unwrap();
         let files = read_native_sources(&[source.clone()], GAUSSIAN).unwrap();
         assert_eq!(
             files,
             vec![ProjectImportFile {
-                name: "capture.splat".into(),
+                name: "capture.ksplat".into(),
                 bytes: b"opaque source bytes".to_vec(),
             }]
         );

@@ -1047,6 +1047,119 @@ fn folder_context_import_captures_exact_target_and_rejects_other_entries() {
 }
 
 #[test]
+fn package_menu_import_resolves_parent_and_read_only_export_remains_available() {
+    let mut browser = ProjectBrowser::new();
+    browser.set_model(model()).unwrap();
+    let entry = |key: &str| ProjectBrowserEntryRef {
+        source_id: DEFAULT_SOURCE_ID.into(),
+        entry_key: key.into(),
+    };
+    let menu_action = |browser: &ProjectBrowser, id| {
+        UiAction::new(browser.context_menu.id(), UiActionKind::SelectionChanged).with_value(
+            UiActionValue::Selection {
+                index: 0,
+                key: Some(UiSelectionKey::StableId(id)),
+            },
+        )
+    };
+    for (key, destination) in [
+        ("robot", "assets"),
+        ("materials", "materials"),
+        ("root", "root"),
+    ] {
+        browser.open_context_menu(entry(key), Vec2::ZERO);
+        let import = menu_action(&browser, browser.context_import_package);
+        assert_eq!(
+            browser.actions_from_ui(&import),
+            vec![ProjectBrowserAction::ImportPackage {
+                destination: entry(destination),
+            }]
+        );
+    }
+    let mut read_only = model();
+    read_only.state = ProjectExplorerState::ReadOnly;
+    browser.set_model(read_only).unwrap();
+    browser.open_context_menu(entry("robot"), Vec2::ZERO);
+    assert!(
+        !browser
+            .context_menu
+            .items()
+            .iter()
+            .find(|item| item.id == browser.context_import_package)
+            .unwrap()
+            .enabled
+    );
+    assert!(
+        browser
+            .context_menu
+            .items()
+            .iter()
+            .find(|item| item.id == browser.context_export_package)
+            .unwrap()
+            .enabled
+    );
+    let import = menu_action(&browser, browser.context_import_package);
+    assert!(browser.actions_from_ui(&import).is_empty());
+    browser.open_context_menu(entry("robot"), Vec2::ZERO);
+    let export = menu_action(&browser, browser.context_export_package);
+    assert_eq!(
+        browser.actions_from_ui(&export),
+        vec![ProjectBrowserAction::ExportPackage {
+            entries: vec![entry("robot")]
+        }]
+    );
+    assert!(
+        browser.actions_from_ui(&export).is_empty(),
+        "consumed menu cannot export twice"
+    );
+}
+
+#[test]
+fn package_export_freezes_selection_and_rejects_stale_or_mixed_sources() {
+    let mut browser = ProjectBrowser::new();
+    browser.set_model(model()).unwrap();
+    let entry = |key: &str| ProjectBrowserEntryRef {
+        source_id: DEFAULT_SOURCE_ID.into(),
+        entry_key: key.into(),
+    };
+    let export = UiAction::new(browser.context_menu.id(), UiActionKind::SelectionChanged)
+        .with_value(UiActionValue::Selection {
+            index: 0,
+            key: Some(UiSelectionKey::StableId(browser.context_export_package)),
+        });
+    let entries = vec![entry("robot"), entry("materials")];
+    browser.state.selected_entries = entries.clone();
+    browser.open_context_menu(entry("robot"), Vec2::ZERO);
+    browser.state.selected_entries = vec![entry("stone")];
+    assert_eq!(
+        browser.actions_from_ui(&export),
+        vec![ProjectBrowserAction::ExportPackage {
+            entries: entries.clone()
+        }]
+    );
+
+    browser.state.selected_entries = entries;
+    browser.open_context_menu(entry("robot"), Vec2::ZERO);
+    browser
+        .sources
+        .get_mut(DEFAULT_SOURCE_ID)
+        .unwrap()
+        .items
+        .remove("materials");
+    assert!(browser.actions_from_ui(&export).is_empty());
+
+    browser.state.selected_entries = vec![
+        entry("robot"),
+        ProjectBrowserEntryRef {
+            source_id: "library".into(),
+            entry_key: "robot".into(),
+        },
+    ];
+    browser.open_context_menu(entry("robot"), Vec2::ZERO);
+    assert!(browser.actions_from_ui(&export).is_empty());
+}
+
+#[test]
 fn maximize_action_preserves_widget_and_browser_state() {
     let mut browser = ProjectBrowser::new();
     browser.set_model(model()).unwrap();

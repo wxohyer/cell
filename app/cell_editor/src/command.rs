@@ -22,6 +22,8 @@ pub enum ProjectSelection {
 pub enum CellEditorCommand {
     NewProject,
     OpenProject,
+    ImportProject,
+    ImportGlb,
     SaveProject,
     NewBlueprint,
     NewUi,
@@ -49,6 +51,8 @@ impl CellEditorCommand {
         match self {
             Self::NewProject => "file.new-project",
             Self::OpenProject => "file.open-project",
+            Self::ImportProject => "file.import-project",
+            Self::ImportGlb => "file.import-glb",
             Self::SaveProject => "file.save-project",
             Self::NewBlueprint => "file.new-blueprint",
             Self::NewUi => "file.new-ui",
@@ -76,6 +80,8 @@ impl CellEditorCommand {
         match self {
             Self::NewProject => "创建项目",
             Self::OpenProject => "打开项目",
+            Self::ImportProject => "导入项目…",
+            Self::ImportGlb => "导入 GLB…",
             Self::SaveProject => "保存项目",
             Self::NewBlueprint => "创建蓝图",
             Self::NewUi => "创建 UI",
@@ -115,6 +121,8 @@ impl CellEditorCommand {
             Self::Duplicate => Some("CmdOrCtrl+D"),
             Self::SelectAll => Some("CmdOrCtrl+A"),
             Self::Delete
+            | Self::ImportProject
+            | Self::ImportGlb
             | Self::Rename
             | Self::ImportImages
             | Self::ImportGaussian
@@ -144,6 +152,8 @@ impl CellEditorCommand {
             Self::Rename => Some("F2"),
             Self::SelectAll => Some("Ctrl+A"),
             Self::ImportImages
+            | Self::ImportProject
+            | Self::ImportGlb
             | Self::ImportGaussian
             | Self::SceneHierarchy
             | Self::UiHierarchy
@@ -157,6 +167,8 @@ impl CellEditorCommand {
 pub const FILE_COMMANDS: &[CellEditorCommand] = &[
     CellEditorCommand::NewProject,
     CellEditorCommand::OpenProject,
+    CellEditorCommand::ImportProject,
+    CellEditorCommand::ImportGlb,
     CellEditorCommand::SaveProject,
     CellEditorCommand::NewBlueprint,
     CellEditorCommand::NewUi,
@@ -231,6 +243,8 @@ pub enum CellEditorCommandExecution {
     NeedsProjectSelection(ProjectSelectionPurpose),
     NeedsImageSelection,
     NeedsGaussianSelection,
+    NeedsProjectImport,
+    NeedsGlbSelection,
     OpenHierarchy(EditorKind),
 }
 
@@ -302,6 +316,12 @@ impl CellEditorCommandRegistry {
         match command {
             CellEditorCommand::NewProject => project.can_select_project(),
             CellEditorCommand::OpenProject => project.can_open_project(),
+            CellEditorCommand::ImportProject => {
+                project.project_service_ready() && project.can_select_project()
+            }
+            CellEditorCommand::ImportGlb => {
+                project.can_modify_project() && !project.has_pending_operation()
+            }
             CellEditorCommand::SceneHierarchy
             | CellEditorCommand::UiHierarchy
             | CellEditorCommand::BlueprintHierarchy
@@ -352,6 +372,10 @@ impl CellEditorCommandRegistry {
                 project.open_project(selection)
             }
             CellEditorCommand::SaveProject => project.save_project(),
+            CellEditorCommand::ImportProject => {
+                return CellEditorCommandExecution::NeedsProjectImport;
+            }
+            CellEditorCommand::ImportGlb => return CellEditorCommandExecution::NeedsGlbSelection,
             CellEditorCommand::ImportImages => {
                 return CellEditorCommandExecution::NeedsImageSelection;
             }
@@ -565,6 +589,19 @@ mod tests {
         assert_eq!(
             registry.execute(command, CellEditorCommandContext::default(), &mut project),
             CellEditorCommandExecution::NeedsGaussianSelection
+        );
+    }
+
+    #[test]
+    fn glb_import_requires_a_project_and_routes_to_the_shared_picker() {
+        let registry = CellEditorCommandRegistry::new();
+        let mut project = ProjectController::new();
+        let command = registry.resolve("file.import-glb").unwrap();
+        assert_eq!(command, CellEditorCommand::ImportGlb);
+        assert!(!registry.is_enabled(command, &Default::default(), &project));
+        assert_eq!(
+            registry.execute(command, Default::default(), &mut project),
+            CellEditorCommandExecution::NeedsGlbSelection
         );
     }
 

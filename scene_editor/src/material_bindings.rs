@@ -234,17 +234,10 @@ pub(crate) fn validate(
 fn remap_material(
     value: &mut Option<AssetRef>,
     assets: &BTreeMap<AssetId, AssetId>,
+    identities: Option<&BTreeMap<AssetId, cell_project::ImportAssetIdentity>>,
 ) -> Result<(), ProjectCommandError> {
     if let Some(value) = value {
-        if let Some(&destination) = assets.get(&value.asset) {
-            if value.revision.is_some() {
-                return Err(ProjectCommandError::new(
-                    ProjectErrorCode::Unsupported,
-                    "copying a pinned binding Material requires an explicit revision mapping",
-                ));
-            }
-            value.asset = destination;
-        }
+        crate::package_remap::reference(value, assets, identities)?;
     }
     Ok(())
 }
@@ -252,6 +245,7 @@ fn remap_material(
 pub(crate) fn remap(
     scene: &mut SceneDocument,
     assets: &BTreeMap<AssetId, AssetId>,
+    identities: Option<&BTreeMap<AssetId, cell_project::ImportAssetIdentity>>,
 ) -> Result<(), ProjectCommandError> {
     for component in scene.components.values_mut() {
         match &mut component.kind {
@@ -260,7 +254,7 @@ pub(crate) fn remap(
             } => {
                 for binding in material_bindings {
                     binding.model = assets.get(&binding.model).copied().unwrap_or(binding.model);
-                    remap_material(&mut binding.material, assets)?;
+                    remap_material(&mut binding.material, assets, identities)?;
                 }
             }
             C::PrefabInstance {
@@ -278,7 +272,7 @@ pub(crate) fn remap(
                         binding.model =
                             assets.get(&binding.model).copied().unwrap_or(binding.model);
                     }
-                    remap_material(&mut binding.material, assets)?;
+                    remap_material(&mut binding.material, assets, identities)?;
                 }
             }
             _ => {}

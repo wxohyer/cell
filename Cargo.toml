@@ -71,6 +71,7 @@ bytemuck = { version = "1.25.2", features = ["derive"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std", "wasmbind"] }
 criterion = { version = "0.7.0", features = ["html_reports"] }
 env_logger = "0.11.11"
+flate2 = { version = "=1.1.10", default-features = false, features = ["rust_backend"] }
 fontdue = "0.8.0"
 unicode-segmentation = "1.13.3"
 lru = { version = "0.18.4", default-features = false }

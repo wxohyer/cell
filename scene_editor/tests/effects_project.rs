@@ -116,6 +116,7 @@ async fn import_fx(s: &DesktopProjectSession) -> AssetId {
             seal,
             ImportCandidateGraph {
                 assets: vec![texture, fx],
+                ..Default::default()
             },
             ProjectEntryRef::Project {
                 id: s.manifest().project_id,
@@ -631,4 +632,144 @@ fn effect_replacement_has_complete_diff_and_rejects_foreign_target_and_aliases()
             )
             .is_err()
     );
+}
+
+#[test]
+fn package_effect_remaps_pinned_revision_and_preserves_floating_reference() {
+    let mut ids = SequenceIdGenerator::new(9920);
+    let source: AssetId = ids.generate();
+    let texture: AssetId = ids.generate();
+    let destination = ImportAssetIdentity {
+        asset: ids.generate(),
+        revision: Some(ids.generate()),
+    };
+    let texture_copy = ImportAssetIdentity {
+        asset: ids.generate(),
+        revision: Some(ids.generate()),
+    };
+    let identities = BTreeMap::from([(source, destination), (texture, texture_copy)]);
+    let kind = effect_asset_kind();
+    let bindings = BTreeMap::new();
+    let context = ImportDocumentContext {
+        identity: destination,
+        kind: &kind,
+        blobs: &[],
+        bindings: &bindings,
+    };
+    for revision in [None, Some(ids.generate())] {
+        let mut document = AssetDocument::decode(&fx_json()).unwrap();
+        document
+            .bind(
+                "smoke",
+                AssetRef {
+                    asset: texture,
+                    revision,
+                },
+            )
+            .unwrap();
+        let bytes = document.encode().unwrap();
+        let copied = EffectAdapter::new()
+            .prepare_package_document(source, &bytes, &context, &identities)
+            .unwrap();
+        let refs = EffectAdapter::new().referenced_assets(&copied).unwrap();
+        assert_eq!(refs[0].asset, texture_copy.asset);
+        assert_eq!(refs[0].pinned_revision, revision.and(texture_copy.revision));
+        assert!(
+            EffectAdapter::new()
+                .prepare_package_document(source, &bytes, &context, &BTreeMap::new())
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn package_prefab_remaps_pinned_effect_and_local_anchor_together() {
+    let mut ids = SequenceIdGenerator::new(9940);
+    let source: AssetId = ids.generate();
+    let effect: AssetId = ids.generate();
+    let destination = ImportAssetIdentity {
+        asset: ids.generate(),
+        revision: Some(ids.generate()),
+    };
+    let effect_copy = ImportAssetIdentity {
+        asset: ids.generate(),
+        revision: Some(ids.generate()),
+    };
+    let mut prefab = PrefabDocument::new(source, "Pinned FX")
+        .migrate_effects()
+        .unwrap()
+        .unwrap();
+    let root = prefab.root;
+    let transform = prefab.scene.entities[&root].components[0];
+    let effect_revision = ids.generate();
+    prefab
+        .scene
+        .add_component(
+            &mut ids,
+            root,
+            SceneComponentKind::Effect(EffectComponent {
+                effect: AssetRef {
+                    asset: effect,
+                    revision: Some(effect_revision),
+                },
+                enabled: true,
+                seed_override: None,
+                tint: [1.; 4],
+                intensity: 1.,
+                anchors: BTreeMap::from([(
+                    LocalId::new("root").unwrap(),
+                    EffectAnchorBinding {
+                        target: EffectTarget::PrefabLocal {
+                            entity: root,
+                            component: transform,
+                            model_node: None,
+                        },
+                        offset: SceneTransform::default(),
+                    },
+                )]),
+                clock: EffectClockBinding::Scene {
+                    group: LocalId::new("lesson").unwrap(),
+                },
+                clip_phase_maps: vec![],
+                phase_offset_ticks: 0,
+            }),
+        )
+        .unwrap();
+    let adapter = PrefabProjectAdapter::new_effects();
+    let bindings = BTreeMap::new();
+    let context = ImportDocumentContext {
+        identity: destination,
+        kind: &AssetKind::Prefab,
+        blobs: &[],
+        bindings: &bindings,
+    };
+    let copy = adapter
+        .prepare_package_document(
+            source,
+            &adapter.encode(&prefab).unwrap(),
+            &context,
+            &BTreeMap::from([(source, destination), (effect, effect_copy)]),
+        )
+        .unwrap();
+    let copy = adapter.decode(&copy).unwrap();
+    assert_ne!(copy.root, root);
+    let fx = copy
+        .scene
+        .components
+        .values()
+        .find_map(|c| match &c.kind {
+            SceneComponentKind::Effect(fx) => Some(fx),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(
+        fx.effect,
+        AssetRef {
+            asset: effect_copy.asset,
+            revision: effect_copy.revision
+        }
+    );
+    let anchor = &fx.anchors.values().next().unwrap().target;
+    assert_eq!(anchor.entity(), copy.root);
+    assert_eq!(copy.scene.components[&anchor.component()].entity, copy.root);
 }

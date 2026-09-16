@@ -29,6 +29,12 @@ Remote 在可信上传协议接通前明确返回 Unsupported。
 
 ## 当前入口
 
+- [资源包导入与导出](docs/resource-package.md)：选中资源和传递依赖打包为 `.cellpack`；
+  导入按领域重映射新身份，复用正式候选图并一次事务发布，Desktop/Web 共用协议。
+
+- [本机项目文件夹导入浏览器](docs/project-folder-import.md)：完整 `.cell` 文件列表经生命周期
+  Import 命令验证并暂存，保留资产身份，最后登记浏览器项目索引；重复身份不覆盖。
+
 - [领域发现与准备命令](../docs/architecture/project-domain-discovery.md)：三个领域返回当前草稿、
   参数 schema、Affordance 与绑定版本的分页；Desktop/Web/Remote 共用 query/prepare/apply 端口。
   本地可信编辑器还可通过 `DesktopProjectSession::read_domain_document` 读取当前作者正文，

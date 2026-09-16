@@ -453,5 +453,8 @@ fn candidate_graph(
         blobs: staged_blocks(&record.blocks, staged)?,
         bindings,
     });
-    Ok(ImportCandidateGraph { assets })
+    Ok(ImportCandidateGraph {
+        assets,
+        ..Default::default()
+    })
 }

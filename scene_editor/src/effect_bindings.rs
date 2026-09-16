@@ -260,29 +260,17 @@ pub(crate) fn validate(
 pub(crate) fn remap_resources(
     fx: &mut EffectComponent,
     assets: &std::collections::BTreeMap<AssetId, AssetId>,
+    identities: Option<&std::collections::BTreeMap<AssetId, cell_project::ImportAssetIdentity>>,
 ) -> Result<(), ProjectCommandError> {
-    fn remap(
-        r: &mut AssetRef,
-        assets: &std::collections::BTreeMap<AssetId, AssetId>,
-    ) -> Result<(), ProjectCommandError> {
-        if let Some(a) = assets.get(&r.asset) {
-            if r.revision.is_some() {
-                return Err(invalid(
-                    "copying pinned Effect references requires an explicit revision mapping",
-                ));
-            }
-            r.asset = *a;
-        }
-        Ok(())
-    }
-    remap(&mut fx.effect, assets)?;
+    let remap = |r: &mut AssetRef| crate::package_remap::reference(r, assets, identities);
+    remap(&mut fx.effect)?;
     for m in &mut fx.clip_phase_maps {
-        remap(&mut m.clip, assets)?;
+        remap(&mut m.clip)?;
     }
     let mut result = Ok(());
     fx.visit_targets_mut(|t| {
         if let Some(n) = t.model_node_mut() {
-            if let Err(e) = remap(&mut n.model, assets) {
+            if let Err(e) = remap(&mut n.model) {
                 result = Err(e);
             }
         }

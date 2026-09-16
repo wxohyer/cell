@@ -171,6 +171,51 @@ impl ProjectDomainAdapter for ThreeDResourceAdapter {
         document.encode().map_err(asset_error)
     }
 
+    fn prepare_package_document(
+        &self,
+        _: AssetId,
+        bytes: &[u8],
+        context: &ImportDocumentContext<'_>,
+        identities: &BTreeMap<AssetId, cell_project::ImportAssetIdentity>,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        let mut document = Self::decode_kind(bytes, context.kind)?;
+        let assets = identities
+            .iter()
+            .map(|(old, new)| (*old, new.asset))
+            .collect();
+        let remap = |reference: &mut AssetRef| {
+            crate::package_remap::reference(reference, &assets, Some(identities))
+        };
+        match &mut document.data {
+            cell_3d::asset::AssetData::Model(model) => {
+                for slot in &mut model.material_slots {
+                    if let Some(reference) = &mut slot.material {
+                        remap(reference)?;
+                    }
+                }
+            }
+            cell_3d::asset::AssetData::Material(material) => {
+                for binding in &mut material.textures {
+                    remap(&mut binding.texture)?;
+                }
+            }
+            cell_3d::asset::AssetData::Effect(effect) => {
+                for resource in &mut effect.resources {
+                    if let cell_3d::effects::EffectResourceSource::Asset(reference) =
+                        &mut resource.source
+                    {
+                        remap(reference)?;
+                    }
+                }
+            }
+            cell_3d::asset::AssetData::Texture(_) | cell_3d::asset::AssetData::Animation(_) => {}
+        }
+        document
+            .validate_blob_manifest(context.blobs)
+            .map_err(asset_error)?;
+        document.encode().map_err(asset_error)
+    }
+
     fn validate_document(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
         AssetDocument::decode(bytes)
             .map(|_| ())

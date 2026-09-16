@@ -155,7 +155,7 @@ impl ProjectController {
             let run=match session.begin_import(ImportBudget{chunk_bytes:1,total_bytes:1,chunks:1},revision,context.clone()).await {Ok(run)=>run,Err(error)=>return ProjectTaskEvent::Failed(ProjectTaskFailure::Session(error))};
             let prepare=async {
                 let seal=session.seal_import(&run,context.clone()).await?;
-                let prepared=session.prepare_import_graph(seal,ImportCandidateGraph{assets:vec![candidate]},destination,label.clone(),revision,context.clone()).await?;
+                let prepared=session.prepare_import_graph(seal,ImportCandidateGraph{assets:vec![candidate], ..Default::default()},destination,label.clone(),revision,context.clone()).await?;
                 context.check(0).map_err(|e|ProjectSessionPortError::new(ProjectSessionErrorCode::Cancelled,OP,e.to_string()))?;
                 Ok::<_,ProjectSessionPortError>(prepared)
             }.await;

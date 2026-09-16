@@ -834,7 +834,7 @@ async fn import_fixtures(
         )
         .await?;
     let result: Result<_> = async {
-        let mut graph = ImportCandidateGraph { assets: vec![] };
+        let mut graph = ImportCandidateGraph::default();
         let mut aliases = BTreeMap::new();
         for fixture in textures {
             let blob = port

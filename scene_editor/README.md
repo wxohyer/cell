@@ -68,4 +68,12 @@ Scene/Prefab v4 的 typed `EffectComponent` 通过 `SceneEditRequest::AddEffect/
 保留身份和历史备份后才能保存特效绑定。复制重新映射实体、组件与 Prefab 实例路径，无法保持
 精确 revision 的资源复制明确拒绝。格式和预算见[特效规格](../docs/architecture/courseware-effect-format-v1.md)。
 
+可移植资源包通过 `ProjectDomainAdapter::prepare_package_document` 接入上述领域：
+Scene/Prefab 重新分配作者实体、组件和实例身份，3D 描述保留资源内部的模型节点、材质槽与
+动画目标 ID；资源引用统一改为导入事务分配的新资源身份，精确引用同时绑定新 revision，
+浮动引用仍保持浮动。ImportRecord 的来源块保持原样，来源映射与报告中的 baseline 一同重映射。
+此入口校验各领域描述和附属块清单，普通复制仍不会猜测精确 revision 的对应关系。
+ImportRecord 通过领域伴随资源声明参与打包闭包，因此单独导出 Model 也保留同来源动画和
+精确 baseline 关联；普通 Scene 不声明此关系，使用该模型的场景不会被反向拉入资源包。
+
 [共享 CPU 资源](docs/shared-cpu-resources.md)说明有界共享读取、验证后的解码结果、single-flight取消与保活计费。

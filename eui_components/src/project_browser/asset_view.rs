@@ -653,8 +653,10 @@ impl Widget for ProjectAssetView {
             {
                 let key = self.items[index].key.clone();
                 self.selected_key = Some(key.clone());
-                self.selected_keys.clear();
-                self.selected_keys.insert(key);
+                if !self.selected_keys.contains(&key) {
+                    self.selected_keys.clear();
+                    self.selected_keys.insert(key);
+                }
                 self.focused_index = Some(index);
                 ctx.request_focus();
                 ctx.emit_action_value(UiActionKind::SelectionChanged, self.selection_value(index));

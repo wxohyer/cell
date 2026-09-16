@@ -59,6 +59,7 @@ fn invalid(message: impl ToString) -> ProjectCommandError {
 #[derive(Default)]
 pub struct TestAdapter {
     pub validated_roles: Mutex<Vec<(AssetId, String, BlobId)>>,
+    pub package_owner: bool,
 }
 
 pub fn adapter() -> Arc<TestAdapter> {
@@ -83,6 +84,35 @@ fn valid_role(kind: &AssetKind, role: &str) -> bool {
 }
 
 impl ProjectDomainAdapter for TestAdapter {
+    fn packages_with_referenced_assets(&self, kind: &AssetKind) -> bool {
+        self.package_owner && *kind == AssetKind::Model
+    }
+    fn prepare_package_document(
+        &self,
+        _: AssetId,
+        bytes: &[u8],
+        context: &ImportDocumentContext<'_>,
+        assets: &BTreeMap<AssetId, ImportAssetIdentity>,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        let mut document: TestDocument = serde_json::from_slice(bytes).map_err(invalid)?;
+        document.asset = Some(context.identity.asset);
+        for reference in document.bindings.values_mut() {
+            let pinned = reference.revision.is_some();
+            *reference = *assets
+                .get(&reference.asset)
+                .ok_or_else(|| invalid("missing package mapping"))?;
+            if !pinned {
+                reference.revision = None;
+            }
+        }
+        for reference in &mut document.direct_assets {
+            *reference = assets
+                .get(reference)
+                .ok_or_else(|| invalid("missing package mapping"))?
+                .asset;
+        }
+        Ok(document.bytes())
+    }
     fn domain(&self) -> SemanticName {
         DOMAIN.parse().unwrap()
     }
@@ -256,5 +286,6 @@ pub fn graph(blob: StagedBlob) -> ImportCandidateGraph {
     });
     ImportCandidateGraph {
         assets: vec![source, model, material, texture],
+        ..Default::default()
     }
 }

@@ -25,6 +25,8 @@ impl EntryGesture {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ContextCommand {
     Import3d,
+    ImportPackage,
+    ExportPackage,
     Rename,
     Delete,
 }
@@ -38,6 +40,7 @@ pub(super) enum BrowserIntent {
     },
     ContextCommand {
         target: Option<ProjectBrowserEntryRef>,
+        entries: Vec<ProjectBrowserEntryRef>,
         command: Option<ContextCommand>,
     },
     TreeEntry {
@@ -94,6 +97,10 @@ impl ProjectBrowser {
             };
             let command = if selected == Some(self.context_import_3d) {
                 Some(ContextCommand::Import3d)
+            } else if selected == Some(self.context_import_package) {
+                Some(ContextCommand::ImportPackage)
+            } else if selected == Some(self.context_export_package) {
+                Some(ContextCommand::ExportPackage)
             } else if selected == Some(self.context_rename) {
                 Some(ContextCommand::Rename)
             } else if selected == Some(self.context_delete) {
@@ -103,6 +110,7 @@ impl ProjectBrowser {
             };
             return Some(BrowserIntent::ContextCommand {
                 target: self.context_target.clone(),
+                entries: self.context_entries.clone(),
                 command,
             });
         }

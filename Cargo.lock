@@ -712,6 +712,7 @@ dependencies = [
  "cell_storage",
  "chrono",
  "db",
+ "flate2",
  "js-sys",
  "libc",
  "pollster",

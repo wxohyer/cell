@@ -15,6 +15,14 @@ pub struct WebProjectWriteLease {
 
 impl WebProjectWriteLease {
     pub async fn acquire(project: ProjectId) -> Result<Self, WebProjectLeaseError> {
+        Self::acquire_named(project, &format!("cell-project-write:{project}")).await
+    }
+
+    pub(crate) async fn acquire_index(project: ProjectId) -> Result<Self, WebProjectLeaseError> {
+        Self::acquire_named(project, "cell-project-index-write").await
+    }
+
+    async fn acquire_named(project: ProjectId, name: &str) -> Result<Self, WebProjectLeaseError> {
         let navigator = web_sys::window()
             .ok_or(WebProjectLeaseError::WindowUnavailable)?
             .navigator();
@@ -63,7 +71,7 @@ impl WebProjectWriteLease {
         let request_promise = request
             .call3(
                 &locks,
-                &JsValue::from_str(&format!("cell-project-write:{project}")),
+                &JsValue::from_str(name),
                 options.as_ref(),
                 callback.as_ref().unchecked_ref(),
             )

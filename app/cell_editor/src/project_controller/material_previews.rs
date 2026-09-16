@@ -498,6 +498,7 @@ mod tests {
                         bindings: Default::default(),
                     })
                     .collect(),
+                ..Default::default()
             };
             let seal = session
                 .seal_import(&run, OperationContext::default())

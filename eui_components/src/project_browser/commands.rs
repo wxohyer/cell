@@ -255,7 +255,69 @@ impl ProjectBrowser {
             .unwrap_or_default()
     }
 
+    pub(super) fn package_import_destination(
+        &self,
+        target: &ProjectBrowserEntryRef,
+    ) -> Option<ProjectBrowserEntryRef> {
+        let source = self.sources.get(&target.source_id)?;
+        if !source.source.capabilities.browse
+            || !source.source.capabilities.mutate
+            || !source.source.capabilities.import
+        {
+            return None;
+        }
+        let item = source.items.get(&target.entry_key)?;
+        if !item.capabilities.select || !item.capabilities.context_menu {
+            return None;
+        }
+        let key = match item.kind {
+            ProjectExplorerItemKind::ProjectRoot | ProjectExplorerItemKind::Folder => &item.key,
+            ProjectExplorerItemKind::Loading | ProjectExplorerItemKind::Error => return None,
+            _ => item.parent_key.as_ref()?,
+        };
+        let destination = source.items.get(key)?;
+        matches!(
+            destination.kind,
+            ProjectExplorerItemKind::ProjectRoot | ProjectExplorerItemKind::Folder
+        )
+        .then(|| ProjectBrowserEntryRef {
+            source_id: target.source_id.clone(),
+            entry_key: key.clone(),
+        })
+    }
+
+    pub(super) fn package_export_allowed(&self, entries: &[ProjectBrowserEntryRef]) -> bool {
+        let Some(first) = entries.first() else {
+            return false;
+        };
+        if entries.len() > crate::project_drag::MAX_DRAG_ENTRIES {
+            return false;
+        }
+        let Some(source) = self.sources.get(&first.source_id) else {
+            return false;
+        };
+        source.source.capabilities.browse
+            && entries.iter().all(|entry| {
+                entry.source_id == first.source_id
+                    && source.items.get(&entry.entry_key).is_some_and(|item| {
+                        item.capabilities.select
+                            && item.capabilities.context_menu
+                            && !matches!(
+                                item.kind,
+                                ProjectExplorerItemKind::Loading | ProjectExplorerItemKind::Error
+                            )
+                    })
+            })
+    }
+
     pub(super) fn open_context_menu(&mut self, target: ProjectBrowserEntryRef, position: Vec2) {
+        self.context_entries = if self.state.selected_entries.contains(&target) {
+            self.state.selected_entries.clone()
+        } else {
+            vec![target.clone()]
+        };
+        let package_import_enabled = self.package_import_destination(&target).is_some();
+        let package_export_enabled = self.package_export_allowed(&self.context_entries);
         let (import_enabled, rename_enabled, delete_enabled) = self
             .sources
             .get(&target.source_id)
@@ -276,6 +338,12 @@ impl ProjectBrowser {
         // action cannot be mistaken for another entry when the menu is rebuilt.
         let mut import_item = ContextMenuItem::new("导入 3D 资源…");
         import_item.id = self.context_import_3d;
+        let mut package_import_item = ContextMenuItem::new("导入资源包…");
+        package_import_item.id = self.context_import_package;
+        package_import_item.enabled = package_import_enabled;
+        let mut package_export_item = ContextMenuItem::new("导出资源包…");
+        package_export_item.id = self.context_export_package;
+        package_export_item.enabled = package_export_enabled;
         let mut rename_item = ContextMenuItem::new("重命名");
         rename_item.id = self.context_rename;
         let mut delete_item = ContextMenuItem::new("删除");
@@ -284,6 +352,8 @@ impl ProjectBrowser {
         if import_enabled {
             self.context_menu.add_item(import_item);
         }
+        self.context_menu.add_item(package_import_item);
+        self.context_menu.add_item(package_export_item);
         self.context_menu.add_item(rename_item);
         self.context_menu.add_item(delete_item);
         for item in self.context_menu.items_mut() {

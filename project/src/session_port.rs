@@ -99,6 +99,18 @@ impl ProjectSessionPortError {
 
 /// Read-only project session queries.
 pub trait ProjectSessionQueryPort {
+    /// Domain-declared ownership companions of a bounded resource selection at one revision.
+    fn resource_package_companions(
+        &self,
+        _assets: &[db::AssetId],
+        _expected_revision: crate::ProjectRevision,
+    ) -> Result<Vec<db::AssetId>, ProjectSessionPortError> {
+        Err(ProjectSessionPortError::new(
+            ProjectSessionErrorCode::Unsupported,
+            "resource package companions",
+            "provider does not support domain ownership queries for portable packages",
+        ))
+    }
     /// Complete bounded author bytes, including a working copy, at one exact project revision.
     fn read_author_document(
         &self,

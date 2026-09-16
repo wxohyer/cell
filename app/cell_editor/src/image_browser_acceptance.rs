@@ -603,6 +603,7 @@ async fn import_canonical_resources(
                 }],
                 bindings: BTreeMap::new(),
             }],
+            ..Default::default()
         };
         for (name, color, metallic, roughness) in [
             (RED_MATERIAL, RED_COLOR, 0.0, 0.85),

@@ -19,7 +19,7 @@ pub struct ProjectDomainMigration {
     pub identity_map: std::collections::BTreeMap<String, String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ProjectDomainAssetReference {
     pub asset: AssetId,
     /// None means any active asset; typed built-in slots declare their required kind.
@@ -29,6 +29,36 @@ pub struct ProjectDomainAssetReference {
 }
 
 pub trait ProjectDomainAdapter: Send + Sync {
+    /// A document owned by this domain accompanies any referenced resource during packaging.
+    /// Used for typed ownership records that preserve a resource's associated outputs.
+    fn packages_with_referenced_assets(&self, _target_kind: &AssetKind) -> bool {
+        false
+    }
+    /// Copy a portable author document using identities allocated for the entire package.
+    /// Domains with pinned versions or auxiliary blocks must override this method.
+    fn prepare_package_document(
+        &self,
+        source: AssetId,
+        bytes: &[u8],
+        context: &crate::ImportDocumentContext<'_>,
+        assets: &std::collections::BTreeMap<AssetId, crate::ImportAssetIdentity>,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        if !context.blobs.is_empty() {
+            return Err(ProjectCommandError::new(
+                crate::ProjectErrorCode::Unsupported,
+                "domain does not support packaged auxiliary blocks",
+            ));
+        }
+        self.duplicate_document(
+            source,
+            context.identity.asset,
+            bytes,
+            &assets
+                .iter()
+                .map(|(source, target)| (*source, target.asset))
+                .collect(),
+        )
+    }
     /// Resolve import-local binding slots into author-format references. No storage writes.
     fn prepare_import_document(
         &self,

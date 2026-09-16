@@ -101,8 +101,7 @@ impl EditorRegistry {
 
 pub(crate) fn gaussian_extension(path: &str) -> Option<&str> {
     let extension = path.rsplit_once('.')?.1;
-    (extension.eq_ignore_ascii_case("ply") || extension.eq_ignore_ascii_case("splat"))
-        .then_some(extension)
+    cell_3d_tools::gaussian::GaussianFormat::from_extension(extension).map(|_| extension)
 }
 
 #[cfg(test)]
@@ -136,6 +135,12 @@ mod tests {
         assert_eq!(
             registry
                 .route_asset(&AssetKind::Binary, "old/cloud.PLY")
+                .kind,
+            EditorKind::Model
+        );
+        assert_eq!(
+            registry
+                .route_asset(&AssetKind::Binary, "old/cloud.KSPLAT")
                 .kind,
             EditorKind::Model
         );

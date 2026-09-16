@@ -182,6 +182,19 @@ impl ProjectDomainAdapter for EffectAdapter {
         self.validate_document(bytes)?;
         crate::ThreeDResourceAdapter::new().duplicate_document(source, destination, bytes, assets)
     }
+    fn prepare_package_document(
+        &self,
+        source: AssetId,
+        bytes: &[u8],
+        context: &ImportDocumentContext<'_>,
+        assets: &BTreeMap<AssetId, cell_project::ImportAssetIdentity>,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        self.validate_document(bytes)?;
+        let bytes = crate::ThreeDResourceAdapter::new()
+            .prepare_package_document(source, bytes, context, assets)?;
+        self.validate_document(&bytes)?;
+        Ok(bytes)
+    }
     fn query_snapshot(
         &self,
         asset: AssetId,

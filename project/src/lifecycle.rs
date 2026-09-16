@@ -13,10 +13,12 @@ use cell_permission::{
 use serde::{Deserialize, Serialize};
 
 const CREATE: &str = "project.lifecycle.create";
+const IMPORT: &str = "project.lifecycle.import";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum ProjectLifecycleCommand {
     Create(ProjectCreateRequest),
+    Import(crate::ProjectImportRequest),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -26,6 +28,12 @@ pub struct ProjectLifecycleRequest {
     pub command: ProjectLifecycleCommand,
 }
 impl ProjectLifecycleRequest {
+    pub fn import(request: crate::ProjectImportRequest) -> Self {
+        Self {
+            command_id: SystemIdGenerator.generate(),
+            command: ProjectLifecycleCommand::Import(request),
+        }
+    }
     pub fn create(request: ProjectCreateRequest) -> Self {
         Self {
             command_id: SystemIdGenerator.generate(),
@@ -98,28 +106,34 @@ impl<'a> ProjectLifecycleCommands<'a> {
         let principal = PrincipalContext::new(ids.generate());
         let scope: ScopePath = "project-store/local".parse().expect("static scope");
         let mut policies = PolicySet::new();
-        policies
-            .insert(PolicyRule::new(
-                ids.generate(),
-                SubjectSelector::Principal(principal.principal()),
-                CREATE.parse().expect("static capability"),
-                scope.clone(),
-                Effect::Allow,
-            ))
-            .expect("unique policy");
+        for operation in [CREATE, IMPORT] {
+            policies
+                .insert(PolicyRule::new(
+                    ids.generate(),
+                    SubjectSelector::Principal(principal.principal()),
+                    operation.parse().expect("static capability"),
+                    scope.clone(),
+                    Effect::Allow,
+                ))
+                .expect("unique policy");
+        }
         Self::new(provider, principal, policies, scope)
     }
 
     pub async fn execute(&self, request: ProjectLifecycleRequest) -> ProjectLifecycleResult {
-        let ProjectLifecycleCommand::Create(create) = request.command;
         let reject = |code, message| {
             ProjectLifecycleOutcome::Rejected(ProjectStoreError::provider_with_code(
                 code,
-                "create project command",
+                "project lifecycle command",
                 message,
             ))
         };
-        let capability = CREATE.parse().expect("static capability");
+        let capability = match &request.command {
+            ProjectLifecycleCommand::Create(_) => CREATE,
+            ProjectLifecycleCommand::Import(_) => IMPORT,
+        }
+        .parse()
+        .expect("static capability");
         let outcome = if !self
             .policies
             .authorize(AuthorizationRequest::new(
@@ -131,23 +145,32 @@ impl<'a> ProjectLifecycleCommands<'a> {
         {
             reject(
                 ProjectStoreErrorCode::PermissionDenied,
-                "project creation is not authorized",
+                "project lifecycle operation is not authorized",
             )
         } else if !self.provider.capabilities().create {
             reject(
                 ProjectStoreErrorCode::Unsupported,
                 "provider cannot create projects",
             )
-        } else if create.name.trim().is_empty()
+        } else if matches!(&request.command, ProjectLifecycleCommand::Create(create) if
+            create.name.trim().is_empty()
             || create.name.len() > 255
-            || create.name.chars().any(char::is_control)
+            || create.name.chars().any(char::is_control))
         {
             reject(
                 ProjectStoreErrorCode::InvalidRequest,
                 "project name is empty, invalid or too long",
             )
         } else {
-            match self.provider.create_project(create).await {
+            let result = match request.command {
+                ProjectLifecycleCommand::Create(create) => {
+                    self.provider.create_project(create).await
+                }
+                ProjectLifecycleCommand::Import(import) => {
+                    self.provider.import_project(import).await
+                }
+            };
+            match result {
                 Ok(session) => ProjectLifecycleOutcome::Created(session),
                 Err(ProjectStoreError::PublishedNeedsOpen { record, error }) => {
                     ProjectLifecycleOutcome::CreatedNeedsOpen {
@@ -245,6 +268,11 @@ mod tests {
         assert!(matches!(
             pollster::block_on(denied.execute(request())).outcome,
             ProjectLifecycleOutcome::Rejected(_)
+        ));
+        assert_eq!(provider.0.get(), 0);
+        assert!(matches!(
+            pollster::block_on(denied.execute(ProjectLifecycleRequest::import(crate::ProjectImportRequest { files: Vec::new() }))).outcome,
+            ProjectLifecycleOutcome::Rejected(error) if error.code() == ProjectStoreErrorCode::PermissionDenied
         ));
         assert_eq!(provider.0.get(), 0);
         let allowed = ProjectLifecycleCommands::trusted_local(&provider);

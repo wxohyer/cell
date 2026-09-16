@@ -80,6 +80,9 @@ pub struct ImportCandidateAsset {
 #[derive(Clone, Debug, Default)]
 pub struct ImportCandidateGraph {
     pub assets: Vec<ImportCandidateAsset>,
+    /// Present only for portable author-resource packages. Source identities never become
+    /// destination identities; registered domain adapters perform the remapping.
+    pub package_sources: BTreeMap<CandidateAssetKey, ImportAssetIdentity>,
 }
 
 /// Fully resolved identities, bounded blob metadata and slots for one candidate document.

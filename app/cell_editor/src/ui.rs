@@ -120,9 +120,14 @@ pub struct CellEditor {
     preview_error: Option<String>,
     pending_preview_status: Option<String>,
     scene_gltf_picker: crate::scene_file_picker::GltfPicker,
+    package_picker: crate::resource_package_picker::ResourcePackagePicker,
     effect_picker: crate::effect_file_picker::EffectPicker,
     scene_import_feedback_pending: bool,
     image_picker: crate::image_file_picker::ImagePicker,
+    #[cfg(target_arch = "wasm32")]
+    project_import_picker: crate::project_import_picker::ProjectImportPicker,
+    #[cfg(target_arch = "wasm32")]
+    project_import_running: bool,
     gaussian_picker: crate::image_file_picker::ImagePicker,
     asset_thumbnail_host: crate::asset_thumbnail::AssetThumbnailHost,
     completed_asset_thumbnail: Option<crate::asset_thumbnail::ThumbnailResult>,
@@ -192,8 +197,17 @@ impl CellEditor {
         let theme = ThemeDefinition::dark()
             .resolve()
             .expect("Cell Editor theme must remain valid");
+        let layout = if platform.kind == eui_winit::PlatformKind::Web {
+            LAYOUT_XML.to_owned()
+        } else {
+            LAYOUT_XML
+                .lines()
+                .filter(|line| !line.contains("key=\"file.import-project\""))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
         let mut declarative = DeclarativeUi::new_with_theme(
-            LAYOUT_XML,
+            &layout,
             LAYOUT_CSS,
             &factories,
             BTreeMap::from([
@@ -294,9 +308,14 @@ impl CellEditor {
             preview_error: None,
             pending_preview_status: None,
             scene_gltf_picker: crate::scene_file_picker::GltfPicker::default(),
+            package_picker: Default::default(),
             effect_picker: Default::default(),
             scene_import_feedback_pending: false,
             image_picker: crate::image_file_picker::ImagePicker::default(),
+            #[cfg(target_arch = "wasm32")]
+            project_import_picker: Default::default(),
+            #[cfg(target_arch = "wasm32")]
+            project_import_running: false,
             gaussian_picker: crate::image_file_picker::ImagePicker::gaussian(),
             asset_thumbnail_host: crate::asset_thumbnail::AssetThumbnailHost::default(),
             completed_asset_thumbnail: None,
@@ -438,6 +457,24 @@ impl CellEditor {
 
     fn handle_browser_action(&mut self, action: ProjectBrowserAction) {
         match action {
+            ProjectBrowserAction::ImportPackage { destination } => {
+                if self.package_picker.is_pending() {
+                    return;
+                }
+                match self.project_controller.package_import_target(&destination) {
+                    Ok((project, destination, revision)) => {
+                        self.package_picker.pick(project, destination, revision)
+                    }
+                    Err(error) => self.apply_project_outcome(error),
+                }
+            }
+            ProjectBrowserAction::ExportPackage { entries } => {
+                if self.package_picker.is_pending() {
+                    return;
+                }
+                let outcome = self.project_controller.export_resource_package(&entries);
+                self.apply_project_outcome(outcome);
+            }
             ProjectBrowserAction::Explorer { source_id, action } => {
                 if let ProjectExplorerAction::DropOnTarget {
                     keys,
@@ -557,6 +594,16 @@ impl CellEditor {
     }
 
     fn apply_project_outcome(&mut self, outcome: ProjectControllerOutcome) {
+        #[cfg(target_arch = "wasm32")]
+        if self.project_import_running && !self.project_controller.has_pending_operation() {
+            self.project_import_running = false;
+            let kind = if outcome.error_code.is_some() {
+                eui::MessageKind::Error
+            } else {
+                eui::MessageKind::Success
+            };
+            self.show_scene_import_message(&outcome.status, kind, outcome.error_code.is_some());
+        }
         if self.scene_run.active() {
             let invalid = self.scene_run.session.source().and_then(|source| {
                 self.project_controller
@@ -1817,17 +1864,38 @@ impl CellEditor {
         let mut execution =
             self.commands
                 .execute(command, context.clone(), &mut self.project_controller);
+        if execution == CellEditorCommandExecution::NeedsProjectImport {
+            #[cfg(target_arch = "wasm32")]
+            match self.project_import_picker.pick() {
+                Ok(()) => self.show_scene_import_message(
+                    "请在导入对话框中选择项目目录",
+                    eui::MessageKind::Info,
+                    true,
+                ),
+                Err(error) => self.show_scene_import_message(error, eui::MessageKind::Error, true),
+            }
+            return true;
+        }
         if matches!(
             execution,
             CellEditorCommandExecution::NeedsImageSelection
                 | CellEditorCommandExecution::NeedsGaussianSelection
+                | CellEditorCommandExecution::NeedsGlbSelection
         ) {
             match self
                 .project_controller
                 .image_import_target(context.destination.as_ref())
             {
                 Ok((project, destination)) => {
-                    if matches!(
+                    if matches!(execution, CellEditorCommandExecution::NeedsGlbSelection) {
+                        if self.scene_gltf_picker.pick_into(project, Some(destination)) {
+                            self.show_scene_import_message(
+                                "正在选择 GLB 模型…",
+                                eui::MessageKind::Info,
+                                true,
+                            );
+                        }
+                    } else if matches!(
                         execution,
                         CellEditorCommandExecution::NeedsGaussianSelection
                     ) {
@@ -1895,16 +1963,26 @@ impl CellEditor {
         command: CellEditorCommand,
         context: &CellEditorCommandContext,
     ) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        if self.project_import_picker.is_pending() {
+            return false;
+        }
         if self.scene_run.active() {
             return false;
         }
         if basic_edit::is_basic(command) && self.basic_command_enabled(command) {
             return true;
         }
+        if command == CellEditorCommand::ImportProject
+            && self.platform.kind != eui_winit::PlatformKind::Web
+        {
+            return false;
+        }
         self.commands
             .is_enabled(command, context, &self.project_controller)
             && !(command == CellEditorCommand::ImportImages && self.image_picker.is_pending())
             && !(command == CellEditorCommand::ImportGaussian && self.gaussian_picker.is_pending())
+            && !(command == CellEditorCommand::ImportGlb && self.scene_gltf_picker.is_pending())
             && !(self.text_editor_focused()
                 && matches!(
                     command,
@@ -2382,6 +2460,13 @@ impl EuiApplication for CellEditor {
     }
 
     fn needs_continuous_redraw(&self) -> bool {
+        if self.package_picker.is_pending() {
+            return true;
+        }
+        #[cfg(target_arch = "wasm32")]
+        if self.project_import_picker.is_pending() {
+            return true;
+        }
         if self.scene_run.active() {
             return self.scene_run.needs_frame() || self.project_controller.needs_background_poll();
         }
@@ -2410,14 +2495,18 @@ impl EuiApplication for CellEditor {
                     let context = self.command_context();
                     NativeMenuGroup::new(
                         group.title,
-                        group.commands.iter().map(|command| {
-                            let mut item = NativeMenuItem::new(command.id(), command.title())
-                                .with_enabled(self.command_enabled(*command, &context));
-                            if let Some(accelerator) = command.accelerator() {
-                                item = item.with_accelerator(accelerator);
-                            }
-                            item
-                        }),
+                        group
+                            .commands
+                            .iter()
+                            .filter(|command| **command != CellEditorCommand::ImportProject)
+                            .map(|command| {
+                                let mut item = NativeMenuItem::new(command.id(), command.title())
+                                    .with_enabled(self.command_enabled(*command, &context));
+                                if let Some(accelerator) = command.accelerator() {
+                                    item = item.with_accelerator(accelerator);
+                                }
+                                item
+                            }),
                     )
                 })
                 .collect()
@@ -2461,6 +2550,35 @@ impl EuiApplication for CellEditor {
     }
 
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
+        #[cfg(target_arch = "wasm32")]
+        {
+            if let Some(progress) = self.project_import_picker.take_progress() {
+                self.with_workbench_mut(|w| w.chrome_mut().status_left = progress);
+            }
+            if let Some(result) = self.project_import_picker.poll() {
+                match result {
+                    Ok(Some(request)) => {
+                        let outcome = self.project_controller.import_local_project(request);
+                        self.project_import_running =
+                            self.project_controller.has_pending_operation();
+                        self.show_scene_import_message(
+                            &outcome.status,
+                            eui::MessageKind::Info,
+                            true,
+                        );
+                        self.apply_project_outcome(outcome);
+                    }
+                    Ok(None) => self.show_scene_import_message(
+                        "已取消项目导入",
+                        eui::MessageKind::Info,
+                        false,
+                    ),
+                    Err(error) => {
+                        self.show_scene_import_message(error, eui::MessageKind::Error, true)
+                    }
+                }
+            }
+        }
         self.update_scene_run(input.delta_seconds());
         if self.scene_run.active() {
             if let Some(outcome) = self.project_controller.poll_async() {
@@ -2597,6 +2715,30 @@ impl EuiApplication for CellEditor {
             let outcome = match result {
                 Ok(Some(selected)) => self.project_controller.import_selected_images(selected),
                 Ok(None) => crate::scene_ui::status("已取消导入图片"),
+                Err(error) => crate::scene_ui::status(error),
+            };
+            self.apply_project_outcome(outcome);
+        }
+        if !self.package_picker.is_pending() {
+            if let Some(bytes) = self.project_controller.take_package_export() {
+                self.package_picker.save(bytes);
+            }
+        }
+        if let Some(result) = self.package_picker.poll() {
+            use crate::resource_package_picker::PackageFileResult;
+            let outcome = match result {
+                Ok(PackageFileResult::Import(Some(selected))) => {
+                    self.project_controller.import_resource_package(selected)
+                }
+                Ok(PackageFileResult::Import(None)) => crate::scene_ui::status("已取消导入资源包"),
+                Ok(PackageFileResult::Saved(true)) => {
+                    crate::scene_ui::status(if cfg!(target_arch = "wasm32") {
+                        "已请求浏览器下载资源包"
+                    } else {
+                        "资源包已保存到项目外"
+                    })
+                }
+                Ok(PackageFileResult::Saved(false)) => crate::scene_ui::status("已取消导出资源包"),
                 Err(error) => crate::scene_ui::status(error),
             };
             self.apply_project_outcome(outcome);
@@ -3930,7 +4072,19 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["文件", "编辑", "视图", "帮助"]
         );
-        assert_eq!(groups[0].items.len(), 8);
+        assert_eq!(groups[0].items.len(), 9);
+        assert!(
+            groups[0]
+                .items
+                .iter()
+                .any(|item| item.command == "file.import-glb")
+        );
+        assert!(
+            !groups[0]
+                .items
+                .iter()
+                .any(|item| item.command == "file.import-project")
+        );
         assert_eq!(groups[1].items.len(), 9);
         assert_eq!(groups[2].items.len(), 3);
         assert_eq!(groups[3].items.len(), 2);
@@ -3989,6 +4143,11 @@ mod tests {
                     assert_eq!(menu.item_enabled("edit.undo"), Some(false));
                     assert_eq!(menu.item_enabled("edit.redo"), Some(false));
                     assert_eq!(menu.item_extra("file.open-project"), Some("Ctrl+O"));
+                    assert_eq!(
+                        menu.item_enabled("file.import-project").is_some(),
+                        platform == PlatformKind::Web
+                    );
+                    assert_eq!(menu.item_enabled("file.import-glb"), Some(false));
                     widget.bounds()
                 })
                 .unwrap();

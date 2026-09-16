@@ -83,9 +83,12 @@ pub struct ProjectBrowser {
     pending_delete: Option<ProjectBrowserEntryRef>,
     context_menu: ContextMenu,
     context_import_3d: MenuItemId,
+    context_import_package: MenuItemId,
+    context_export_package: MenuItemId,
     context_rename: MenuItemId,
     context_delete: MenuItemId,
     context_target: Option<ProjectBrowserEntryRef>,
+    context_entries: Vec<ProjectBrowserEntryRef>,
     context_pointer: Option<Vec2>,
     drag: crate::project_drag::ProjectDrag<ProjectBrowserEntryRef, ProjectBrowserAction>,
     drop_targets: Vec<ProjectBrowserDropTarget>,
@@ -117,6 +120,8 @@ impl ProjectBrowser {
         configure_scroll_style(&mut asset_scroll, &Theme::default());
         let mut context_menu = ContextMenu::themed();
         let context_import_3d = context_menu.add_item(ContextMenuItem::new("导入 3D 资源…"));
+        let context_import_package = context_menu.add_item(ContextMenuItem::new("导入资源包…"));
+        let context_export_package = context_menu.add_item(ContextMenuItem::new("导出资源包…"));
         let context_rename = context_menu.add_item(ContextMenuItem::new("重命名"));
         let context_delete = context_menu.add_item(ContextMenuItem::new("删除"));
         Self {
@@ -148,9 +153,12 @@ impl ProjectBrowser {
             pending_delete: None,
             context_menu,
             context_import_3d,
+            context_import_package,
+            context_export_package,
             context_rename,
             context_delete,
             context_target: None,
+            context_entries: Vec::new(),
             context_pointer: None,
             drag: crate::project_drag::ProjectDrag::default(),
             drop_targets: Vec::new(),

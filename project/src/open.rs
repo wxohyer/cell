@@ -35,6 +35,35 @@ pub struct DesktopProjectSession {
 }
 
 impl ProjectSessionQueryPort for DesktopProjectSession {
+    fn resource_package_companions(
+        &self,
+        assets: &[db::AssetId],
+        expected_revision: ProjectRevision,
+    ) -> Result<Vec<db::AssetId>, ProjectSessionPortError> {
+        let resource = self
+            .resource
+            .as_ref()
+            .ok_or_else(|| {
+                ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Unsupported,
+                    "resource package companions",
+                    "unmanaged project has no ownership registry",
+                )
+            })?
+            .try_lock()
+            .map_err(|error| match error {
+                std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Busy,
+                    "resource package companions",
+                    "another operation owns the resource session",
+                ),
+                std::sync::TryLockError::Poisoned(_) => desktop_port_error(
+                    "resource package companions",
+                    DesktopProjectCommandError::Poisoned,
+                ),
+            })?;
+        resource.resource_package_companions(&self.principal, assets, expected_revision)
+    }
     fn read_author_document(
         &self,
         request: crate::ProjectAuthorDocumentRequest,

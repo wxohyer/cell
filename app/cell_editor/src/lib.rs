@@ -37,8 +37,11 @@ mod model_preview;
 mod model_preview_fixtures;
 mod preview_resource_frame;
 mod project_controller;
+#[cfg(target_arch = "wasm32")]
+mod project_import_picker;
 #[cfg(not(target_arch = "wasm32"))]
 mod project_picker;
+mod resource_package_picker;
 #[cfg(feature = "scene-demo")]
 mod scene_demo;
 mod scene_effects;
@@ -56,6 +59,8 @@ mod thumbnail_activity;
 mod ui;
 mod ui_author_preview;
 mod ui_author_view;
+#[cfg(target_arch = "wasm32")]
+mod web_resource_file_dialog;
 
 use eui_winit::{PlatformCapabilities, WindowSpec, run_app};
 pub use ui::CellEditor;

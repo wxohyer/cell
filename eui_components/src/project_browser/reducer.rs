@@ -28,15 +28,32 @@ impl ProjectBrowser {
                     ProjectBrowserAction::StateChanged,
                 ]
             }
-            BrowserIntent::ContextCommand { target, command } => {
+            BrowserIntent::ContextCommand {
+                target,
+                entries,
+                command,
+            } => {
                 self.context_target = None;
+                self.context_entries.clear();
                 self.context_menu.set_visible(false);
                 let Some(target) = target.filter(|entry| self.valid_entry(entry)) else {
                     return Vec::new();
                 };
+                if command == Some(ContextCommand::ExportPackage) {
+                    return if entries.contains(&target) && self.package_export_allowed(&entries) {
+                        vec![ProjectBrowserAction::ExportPackage { entries }]
+                    } else {
+                        Vec::new()
+                    };
+                }
                 self.state.selected_entry = Some(target.clone());
                 self.state.selected_entries = vec![target.clone()];
                 match command {
+                    Some(ContextCommand::ImportPackage) => self
+                        .package_import_destination(&target)
+                        .map(|destination| ProjectBrowserAction::ImportPackage { destination })
+                        .into_iter()
+                        .collect(),
                     Some(ContextCommand::Import3d)
                         if self.entry_can_mutate(&target, |item| {
                             matches!(item.kind, ProjectExplorerItemKind::Folder)

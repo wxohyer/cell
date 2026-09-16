@@ -69,7 +69,7 @@ pollster = { workspace = true }
 console_error_panic_hook = "0.1"
 wasm-bindgen = { workspace = true }
 wasm-bindgen-futures = "0.4"
-web-sys = { workspace = true, features = ["UrlSearchParams"] }
+web-sys = { workspace = true, features = ["UrlSearchParams", "HtmlInputElement", "HtmlDialogElement", "FileList"] }
 js-sys = { workspace = true }
 
 [dev-dependencies]

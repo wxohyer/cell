@@ -22,6 +22,8 @@ pub struct ProjectAuthorDocument {
     pub saved_revision: Option<AssetRevisionId>,
     /// Working copy first, otherwise saved or initial document; reads never create a copy.
     pub document: crate::ProjectWorkingCopy,
+    /// Domain-validated references from the exact author bytes returned above.
+    pub references: Vec<crate::ProjectDomainAssetReference>,
 }
 fn error(
     code: crate::ProjectSessionErrorCode,
@@ -95,12 +97,27 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             .check(document.bytes.len() as u64)
             .map_err(|e| crate::session_port::storage_port_error(OPERATION, &e))?;
         let asset = &self.state.catalog.assets[&request.asset];
+        let adapter = self
+            .domain_adapters
+            .iter()
+            .find(|adapter| adapter.supports(&asset.kind))
+            .ok_or_else(|| error(Code::Unsupported, "asset has no domain adapter"))?;
+        let references = adapter.referenced_assets(&document.bytes).map_err(|e| {
+            crate::ProjectSessionPortError::from_command(OPERATION, e.code, e.message)
+        })?;
+        if references.len() > crate::IMPORT_GRAPH_REFERENCES {
+            return Err(error(
+                Code::BudgetExceeded,
+                "author references exceed budget",
+            ));
+        }
         Ok(ProjectAuthorDocument {
             project: request.project,
             project_revision: self.revision,
             asset: request.asset,
             saved_revision: asset.current_revision,
             document,
+            references,
         })
     }
 }

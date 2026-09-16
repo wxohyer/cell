@@ -316,6 +316,32 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
         prefab.root = prefab.scene.roots[0];
         self.encode(&prefab)
     }
+    fn prepare_package_document(
+        &self,
+        source: AssetId,
+        bytes: &[u8],
+        context: &cell_project::ImportDocumentContext<'_>,
+        identities: &BTreeMap<AssetId, cell_project::ImportAssetIdentity>,
+    ) -> Result<Vec<u8>, ProjectCommandError> {
+        if !context.blobs.is_empty() {
+            return Err(invalid("Prefab packages do not contain opaque data blocks"));
+        }
+        let mut prefab = self.decode(bytes)?;
+        let adapter = SceneProjectAdapter::new();
+        let assets = identities
+            .iter()
+            .map(|(old, new)| (*old, new.asset))
+            .collect();
+        prefab.scene = adapter.decode(&adapter.duplicate_with_revisions(
+            source,
+            context.identity.asset,
+            &adapter.encode(&prefab.scene)?,
+            &assets,
+            Some(identities),
+        )?)?;
+        prefab.root = prefab.scene.roots[0];
+        self.encode(&prefab)
+    }
 }
 fn translate_name(name: &SemanticName, from: &str, to: &str) -> SemanticName {
     name.as_str()

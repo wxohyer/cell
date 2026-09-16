@@ -33,6 +33,8 @@ impl Default for SceneLoadStepBudget {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SceneLoadProgress {
     pub processed_objects: usize,
+    /// Full immutable descriptor/use-index proofs built lazily for visited payload resources.
+    pub payload_metadata_validations: usize,
     pub admitted_payload_bytes: u64,
     pub payload_bytes_read: u64,
     pub residency_generation: u64,
@@ -273,6 +275,16 @@ impl SceneLoadPlan {
             residency_generation: self.snapshot.residency_generation,
         };
         let mut tasks = self.tasks.clone();
+        // Stable immutable owners for this batch: popping/requeueing the candidate tasks cannot
+        // invalidate these borrows. Do not validate untouched resources in a small batch.
+        let document_borrows: BTreeMap<_, _> = self
+            .tasks
+            .iter()
+            .map(|task| (task.version, task.document.as_ref()))
+            .collect();
+        let mut validated_documents =
+            BTreeMap::<ResourceVersion, ValidatedAssetDocument<'_>>::new();
+
         let mut loader = Loader {
             port,
             project: candidate.project,
@@ -311,12 +323,22 @@ impl SceneLoadPlan {
             progress.processed_objects += 1;
             progress.admitted_payload_bytes += cost;
             if let Some(block) = block.as_ref() {
-                let validated = task.document.validated().map_err(invalid)?;
+                let validated = match validated_documents.entry(task.version) {
+                    std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                    std::collections::btree_map::Entry::Vacant(entry) => {
+                        let document = *document_borrows
+                            .get(&task.version)
+                            .ok_or_else(|| invalid("missing immutable payload descriptor"))?;
+                        let proof = document.validated().map_err(invalid)?;
+                        progress.payload_metadata_validations += 1;
+                        entry.insert(proof)
+                    }
+                };
                 let unique_before = loader.stats.unique_resource_bytes;
                 let result = loader
                     .asset_payload_block(
                         task.version,
-                        &validated,
+                        validated,
                         block,
                         &mut candidate.blocks,
                         previous
@@ -390,6 +412,8 @@ impl SceneLoadPlan {
                 .filter_map(|task| task.document.blobs().get(task.next_block).map(|b| b.len))
                 .min();
         }
+        drop(validated_documents);
+        drop(document_borrows);
         self.snapshot.blocks = candidate.blocks;
         self.snapshot.prepared = candidate.prepared;
         self.snapshot.readiness = candidate.readiness;

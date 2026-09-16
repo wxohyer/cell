@@ -18,7 +18,7 @@ use std::{
     task::{Poll, Waker},
 };
 
-use cell_3d::asset::{VerifiedPrimitive, VerifiedTextureMips};
+use cell_3d::asset::{VerifiedBlob, VerifiedPrimitive, VerifiedTextureMips};
 use cell_project::{ProjectSessionErrorCode as Code, ProjectSessionPortError as Error};
 use cell_storage::{CancellationToken, OperationContext};
 use db::BlobId;
@@ -140,6 +140,9 @@ pub struct ResourceCacheStats {
     pub shared_waits: u64,
     pub evictions: u64,
     pub abandoned_flights: u64,
+    /// Raw producer outputs without a sealed proof require one cache-owned identity scan.
+    pub raw_content_hashes: u64,
+    pub raw_content_hash_bytes: u64,
 }
 
 pub struct ResourceCache {
@@ -167,8 +170,27 @@ struct CacheState {
 
 struct ReadyEntry {
     value: ResourceCacheValue,
+    raw_proof: Option<VerifiedBlob>,
     bytes: u64,
     used: u64,
+}
+
+impl ReadyEntry {
+    fn unreferenced(&self) -> bool {
+        match &self.value {
+            // One data Arc in the value and one in this entry's sealed proof. Any external
+            // value/proof/finished-flight clone adds a reference and must keep the bytes charged.
+            ResourceCacheValue::Raw(bytes) => {
+                Arc::strong_count(bytes) == 1 + usize::from(self.raw_proof.is_some())
+            }
+            _ => self.value.unreferenced(),
+        }
+    }
+}
+
+struct PreparedCacheValue {
+    value: ResourceCacheValue,
+    raw_proof: Option<VerifiedBlob>,
 }
 
 struct Flight {
@@ -257,7 +279,7 @@ impl ResourceCache {
         let keys: Vec<_> = state
             .ready
             .iter()
-            .filter(|(_, entry)| entry.value.unreferenced())
+            .filter(|(_, entry)| entry.unreferenced())
             .map(|(key, _)| *key)
             .collect();
         for key in keys {
@@ -306,6 +328,71 @@ impl ResourceCache {
     where
         P: FnOnce(OperationContext) -> F,
         F: Future<Output = Result<ResourceCacheValue, Error>>,
+    {
+        self.get_or_prepare_internal(key, budget, caller, |context| async move {
+            prepare(context).await.map(|value| PreparedCacheValue {
+                value,
+                raw_proof: None,
+            })
+        })
+        .await
+    }
+    /// Only the canonical hasher can construct the proof carried across this crate's loader.
+    pub(crate) async fn get_or_prepare_raw<P, F>(
+        &self,
+        digest: BlobId,
+        budget: ResourcePrepareBudget,
+        caller: OperationContext,
+        prepare: P,
+    ) -> Result<(Arc<[u8]>, VerifiedBlob), Error>
+    where
+        P: FnOnce(OperationContext) -> F,
+        F: Future<Output = Result<(Arc<[u8]>, VerifiedBlob), Error>>,
+    {
+        let key = ResourceCacheKey {
+            class: ResourceCacheClass::Raw,
+            digest,
+        };
+        let value = self
+            .get_or_prepare_internal(key, budget, caller, |context| async move {
+                prepare(context)
+                    .await
+                    .map(|(bytes, proof)| PreparedCacheValue {
+                        value: ResourceCacheValue::Raw(bytes),
+                        raw_proof: Some(proof),
+                    })
+            })
+            .await?;
+        let ResourceCacheValue::Raw(bytes) = value else {
+            return Err(error(Code::InvalidRequest, "shared raw resource type"));
+        };
+        // The returned strong Arc prevents eviction while this matching retained proof is obtained.
+        let proof = self
+            .raw_proof(digest, &bytes)
+            .ok_or_else(|| error(Code::InvalidRequest, "missing raw identity proof"))?;
+        Ok((bytes, proof))
+    }
+    pub(crate) fn raw_proof(&self, digest: BlobId, bytes: &Arc<[u8]>) -> Option<VerifiedBlob> {
+        lock(&self.state)
+            .ready
+            .get(&ResourceCacheKey {
+                class: ResourceCacheClass::Raw,
+                digest,
+            })
+            .and_then(|entry| entry.raw_proof.as_ref())
+            .filter(|proof| proof.matches(bytes))
+            .cloned()
+    }
+    async fn get_or_prepare_internal<P, F>(
+        &self,
+        key: ResourceCacheKey,
+        budget: ResourcePrepareBudget,
+        caller: OperationContext,
+        prepare: P,
+    ) -> Result<ResourceCacheValue, Error>
+    where
+        P: FnOnce(OperationContext) -> F,
+        F: Future<Output = Result<PreparedCacheValue, Error>>,
     {
         let mut prepare = Some(prepare);
         loop {
@@ -386,16 +473,47 @@ impl ResourceCache {
                             result
                         }
                     };
-                    let result = result.and_then(|value| {
-                        if value.class() != key.class || value.fingerprint() != key.digest {
+                    let mut raw_proof = None;
+                    let result = result.and_then(|prepared| {
+                        let value = prepared.value;
+                        if value.class() != key.class {
                             return Err(error(
                                 Code::InvalidRequest,
                                 "prepared cache identity mismatch",
                             ));
                         }
-                        checked_value_budget(value, budget)
+                        // Reject an oversized producer result before scanning any untrusted bytes.
+                        let value = checked_value_budget(value, budget)?;
+                        if let ResourceCacheValue::Raw(bytes) = &value {
+                            let proof = if let Some(proof) = prepared.raw_proof {
+                                if proof.digest() != key.digest || !proof.matches(bytes) {
+                                    return Err(error(
+                                        Code::InvalidRequest,
+                                        "prepared cache identity mismatch",
+                                    ));
+                                }
+                                proof
+                            } else {
+                                {
+                                    let mut state = lock(&self.state);
+                                    state.stats.raw_content_hashes += 1;
+                                    state.stats.raw_content_hash_bytes += bytes.len() as u64;
+                                }
+                                VerifiedBlob::verify(bytes, key.digest).map_err(|_| {
+                                    error(Code::InvalidRequest, "prepared cache identity mismatch")
+                                })?
+                            };
+                            raw_proof = Some(proof);
+                        } else if prepared.raw_proof.is_some() || value.fingerprint() != key.digest
+                        {
+                            return Err(error(
+                                Code::InvalidRequest,
+                                "prepared cache identity mismatch",
+                            ));
+                        }
+                        Ok(value)
                     });
-                    let result = self.complete(&guard, result);
+                    let result = self.complete(&guard, result, raw_proof);
                     drop(guard);
                     return if caller.cancellation.is_cancelled() {
                         Err(cancelled())
@@ -493,7 +611,7 @@ impl ResourceCache {
         let mut candidates: Vec<_> = state
             .ready
             .iter()
-            .filter(|(_, entry)| entry.value.unreferenced())
+            .filter(|(_, entry)| entry.unreferenced())
             .map(|(key, entry)| (*key, entry.used, entry.bytes))
             .collect();
         candidates.sort_by_key(|(_, used, _)| *used);
@@ -533,6 +651,7 @@ impl ResourceCache {
         &self,
         guard: &ReadGuard<'_>,
         mut result: Result<ResourceCacheValue, Error>,
+        raw_proof: Option<VerifiedBlob>,
     ) -> Result<ResourceCacheValue, Error> {
         let wake = {
             let mut state = lock(&self.state);
@@ -565,6 +684,7 @@ impl ResourceCache {
                     guard.key,
                     ReadyEntry {
                         value: value.clone(),
+                        raw_proof,
                         bytes,
                         used,
                     },
@@ -1355,5 +1475,82 @@ mod tests {
         drop(escaped);
         cache.clear_unused();
         assert_eq!(cache.stats().total_bytes, 0);
+    }
+    #[test]
+    fn sealed_raw_proof_keeps_cache_bytes_charged_without_a_raw_consumer() {
+        pollster::block_on(async {
+            let cache = ResourceCache::default();
+            let bytes: Arc<[u8]> = Arc::from(b"proof".as_slice());
+            let digest = BlobId::for_bytes(&bytes);
+            let proof = VerifiedBlob::verify(&bytes, digest).unwrap();
+            let (returned, proof) = cache
+                .get_or_prepare_raw(
+                    digest,
+                    ResourcePrepareBudget {
+                        value_bytes: 5,
+                        scratch_bytes: 5,
+                    },
+                    OperationContext::default(),
+                    |_| async move { Ok((bytes, proof)) },
+                )
+                .await
+                .unwrap();
+            assert_eq!(cache.stats().raw_content_hashes, 0);
+            drop(returned);
+            cache.clear_unused();
+            assert_eq!(cache.stats().raw_bytes, 5);
+            drop(proof);
+            cache.clear_unused();
+            assert_eq!(cache.stats().raw_bytes, 0);
+            assert_eq!(cache.stats().entries, 0);
+        });
+    }
+    #[test]
+    fn producer_cannot_attach_a_proof_from_another_allocation() {
+        pollster::block_on(async {
+            let cache = ResourceCache::default();
+            let original: Arc<[u8]> = Arc::from(b"good".as_slice());
+            let digest = BlobId::for_bytes(&original);
+            let proof = VerifiedBlob::verify(&original, digest).unwrap();
+            let replacement: Arc<[u8]> = Arc::from(b"evil".as_slice());
+            let result = cache
+                .get_or_prepare_raw(
+                    digest,
+                    ResourcePrepareBudget {
+                        value_bytes: 4,
+                        scratch_bytes: 4,
+                    },
+                    OperationContext::default(),
+                    |_| async move { Ok((replacement, proof)) },
+                )
+                .await;
+            assert!(matches!(result,Err(e) if e.code()==Code::InvalidRequest));
+            assert_eq!(cache.stats().raw_bytes, 0);
+            assert_eq!(cache.stats().entries, 0);
+        });
+    }
+    #[test]
+    fn oversized_raw_result_is_rejected_before_hashing() {
+        pollster::block_on(async {
+            let cache = ResourceCache::default();
+            let bytes: Arc<[u8]> = Arc::from(b"too large".as_slice());
+            let digest = BlobId::for_bytes(&bytes);
+            let result = cache
+                .get_or_prepare(
+                    ResourceCacheKey {
+                        class: ResourceCacheClass::Raw,
+                        digest,
+                    },
+                    ResourcePrepareBudget {
+                        value_bytes: 1,
+                        scratch_bytes: 1,
+                    },
+                    OperationContext::default(),
+                    |_| async { Ok(ResourceCacheValue::Raw(bytes)) },
+                )
+                .await;
+            assert!(matches!(result,Err(e) if e.code()==Code::BudgetExceeded));
+            assert_eq!(cache.stats().raw_content_hashes, 0);
+        });
     }
 }

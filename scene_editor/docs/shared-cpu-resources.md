@@ -25,3 +25,50 @@ Snapshot的PreparedResources与SceneEffects保活服务，避免服务先消失�
 Picker的独立BVH/转换缓存仍按其已有预算计费。GPU上传、GPU共享、GPU在途峰值由后续设备资源服务管理，不属于本服务。
 
 见[显示需求](static-scene-snapshot.md)、[实施计划](../../docs/development/render-pipeline-integration-plan.md)。
+
+`PreparedResources::from_verified` 只聚合已由规范 decoder 密封的 primitive/mip 对象，供离线或
+procedural 来源使用；不执行 IO、解码或授权。查询仍对 descriptor fingerprint，不能伪造 seal。
+若输入来自 ResourceCache，宿主必须同时通过 `cache` 字段保留计费 owner；普通离线值没有共享缓存账。
+
+## Raw 内容证明与重复校验
+
+`VerifiedBlob::verify` 必须实际执行内容 hash 才能构造证明；内部保留原始不可变 Arc，
+没有公开的“已验证”布尔捷径。相同指针只在原分配仍由证明持有时才可匹配；
+`Arc::make_mut` 会产生新分配，不能继承旧证明。缓存仍返回原有 `ResourceCacheValue::Raw`。
+
+Raw entry 内部持有数据 Arc 和证明 Arc；淘汰只忽略这两个内部引用。外部只保留证明、
+没有保留普通 bytes Arc 时，原分配仍保持计费，直到最后消费者释放。证明不复制 payload。
+缓存 key 只证明内容身份，不授予 Project 权限或保证某种 typed 解释合法。
+
+读取器先核对端口返回的 Project、Revision、Asset、role、长度以及 descriptor 的 blob ID，
+再执行一次内容 hash，并将同一证明传给 cache 和 descriptor/role 校验。缓存命中复用其强 Arc
+内容证明，避免重新扫描大贴图；Model 的 bounds、indices、joints 等 typed 用途仍逐 descriptor/role 检查。
+同一次调用中 previous 已按当前 descriptor/role 检查且缓存返回同一 Arc 时，不再重复 typed 扫描。
+previous 是调用方输入：只要它换成另一个分配，即使缓存已有正确数据，也必须先验证它，不能隐藏污染。
+无 cache 的跨 batch 旧块仍重新检查，不宣称获得跨 batch 的证明复用。
+
+`SceneSnapshotStats.payload_content_hashes/payload_content_hash_bytes` 记录读取器执行的 payload hash，
+`payload_role_validations` 记录读取器的 typed/role 校验调用；`ResourceCacheStats.raw_content_hashes`
+另记普通 raw producer 未提供证明时缓存自身的校验。错误内容的 hash 工作也计入读取器计数。
+这些计数不包含 header hash、Project 端口自身的完整性检查和独立 canonical decoder 校验。
+本优化把读取器/producer/cache/outer 链的首次 payload hash 从四次降为一次，warm 命中为零；
+并未宣称整个系统首次加载只做一次 hash，也没有跨 load 缓存 Model typed 校验结论。
+
+内容身份正确但某个 Model typed 用途非法时，该调用者仍失败；已验证的 Raw 可保留给另一个合法用途。
+缓存 producer 自身失败、身份错误或超预算仍回滚。现有每次 header 授权、最终根/版本复核不变。
+
+Model typed 校验不能用 `VerifiedPrimitive` 的缓存命中代替：现有 primitive fingerprint
+包含 primitive 和引用 blocks，而 typed 校验还依赖当前 skeleton joint count 等上下文。
+本次保持每个当前 descriptor/role 的 typed 检查；未来缓存 typed 结论必须把完整验证上下文
+纳入 key。Renderer/procedural 对 sealed 几何聚合的使用仍须核对当前 Model 上下文，
+内容 hash、decoded fingerprint 都不是授权凭据。
+
+渐进 `SceneLoadPlan::step` 在每个 batch 中，从原任务队列持有的不可变 Arc 文档建立借用表，
+只为实际处理到的 resource 懒建一次 `ValidatedAssetDocument`，随后各 blob 复用该 metadata/
+ModelBlobUses 证明。替换任务队列前释放所有借用，不使用裸地址或跨释放后的对象身份。
+`SceneLoadProgress.payload_metadata_validations` 记录本 batch 实际构建次数；小 batch 不会预校验整队列。
+每 batch 的 header 重授权和每个 blob 当前 descriptor/role 的 typed 内容检查仍保留。
+
+本次只读 Engine 测量与完整验证口径见[性能证据](../../docs/development/evidence/render-pipeline/payload-proof-performance.md)：
+最终同二进制首次 CPU 快照 7.237 秒、第二次 1.944 秒，后者零 payload IO/零新增 decode；
+这不是 GPU 首帧，尚未达到 0.1 秒。

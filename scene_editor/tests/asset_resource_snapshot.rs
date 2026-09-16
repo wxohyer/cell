@@ -1633,3 +1633,91 @@ fn real_project_model_and_material_preview_preserve_history_head_and_read_only_r
         );
     });
 }
+
+#[test]
+fn payload_identity_is_hashed_once_cold_and_not_rescanned_on_authorized_warm_arcs() {
+    pollster::block_on(async {
+        let port = Port::new();
+        let cache = Arc::new(ResourceCache::default());
+        let cold = load_shared_asset(&port, port.root, AssetKind::Model, &cache, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            (
+                cold.stats.payload_content_hashes,
+                cold.stats.payload_content_hash_bytes,
+                cold.stats.payload_role_validations
+            ),
+            (1, 4, 1)
+        );
+        assert_eq!(
+            cache.stats().raw_content_hashes,
+            0,
+            "the producer proof must prevent a second cache hash"
+        );
+        port.reads.borrow_mut().clear();
+        let warm = load_shared_asset(&port, port.root, AssetKind::Model, &cache, None)
+            .await
+            .unwrap();
+        assert!(payload_reads(&port).is_empty());
+        assert_eq!(
+            (
+                warm.stats.payload_content_hashes,
+                warm.stats.payload_content_hash_bytes,
+                warm.stats.payload_role_validations
+            ),
+            (0, 0, 1)
+        );
+        assert_demand_headers_authorized(&port, &[port.texture]);
+        port.reads.borrow_mut().clear();
+        let prior = load_shared_asset(&port, port.root, AssetKind::Model, &cache, Some(&cold))
+            .await
+            .unwrap();
+        assert!(payload_reads(&port).is_empty());
+        assert_eq!(
+            (
+                prior.stats.payload_content_hashes,
+                prior.stats.payload_role_validations
+            ),
+            (0, 1),
+            "same Arc, descriptor and role is validated only once"
+        );
+        // Equal bytes in a caller-created allocation are not implicitly trusted by a warm cache.
+        let mut replaced = cold.clone();
+        let (blob, bytes) = replaced.blocks.iter().next().unwrap();
+        let blob = *blob;
+        let bytes = Arc::<[u8]>::from(bytes.to_vec());
+        replaced.blocks.insert(blob, bytes);
+        let checked =
+            load_shared_asset(&port, port.root, AssetKind::Model, &cache, Some(&replaced))
+                .await
+                .unwrap();
+        assert_eq!(
+            (
+                checked.stats.payload_content_hashes,
+                checked.stats.payload_content_hash_bytes
+            ),
+            (1, 4)
+        );
+        assert_eq!(cache.stats().raw_content_hashes, 0);
+    });
+}
+
+#[test]
+fn previous_without_shared_cache_is_still_rehashed_on_the_next_load() {
+    pollster::block_on(async {
+        let port = Port::new();
+        let first = port.model(None).await.unwrap();
+        port.reads.borrow_mut().clear();
+        let second = port.model(Some(&first)).await.unwrap();
+        assert!(payload_reads(&port).is_empty());
+        assert_eq!(
+            (
+                second.stats.payload_content_hashes,
+                second.stats.payload_content_hash_bytes,
+                second.stats.payload_role_validations
+            ),
+            (1, 4, 1)
+        );
+    });
+}

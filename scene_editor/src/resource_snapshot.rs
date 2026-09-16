@@ -60,6 +60,11 @@ pub struct SceneSnapshotStats {
     pub unique_resource_bytes: u64,
     /// Re-authorization reads between progressive batches, separate from the descriptor graph.
     pub authorization_bytes_read: u64,
+    /// Payload identity scans performed by this loader (descriptor hashes and decoder work excluded).
+    pub payload_content_hashes: u64,
+    pub payload_content_hash_bytes: u64,
+    /// This loader's descriptor/role checks, including Model typed streams; decoder work excluded.
+    pub payload_role_validations: u64,
 }
 #[derive(Clone, Debug)]
 pub struct SceneResourceSnapshot {
@@ -726,6 +731,43 @@ impl<'a> Loader<'a> {
         self.check()?;
         Ok(())
     }
+    fn prove_payload(
+        &mut self,
+        block: &DataBlock,
+        bytes: &Arc<[u8]>,
+    ) -> Result<VerifiedBlob, Error> {
+        if bytes.len() as u64 != block.len {
+            return Err(payload_invalid("blob length"));
+        }
+        let proof = self
+            .cache
+            .as_ref()
+            .and_then(|cache| cache.raw_proof(block.blob, bytes));
+        let proof = if let Some(proof) = proof {
+            proof
+        } else {
+            self.stats.payload_content_hashes += 1;
+            self.stats.payload_content_hash_bytes += bytes.len() as u64;
+            VerifiedBlob::verify(bytes, block.blob).map_err(payload_invalid)?
+        };
+        Ok(proof)
+    }
+    fn validate_payload_use(
+        &mut self,
+        validated: &ValidatedAssetDocument<'_>,
+        block: &DataBlock,
+        proof: &VerifiedBlob,
+    ) -> Result<(), Error> {
+        self.stats.payload_role_validations += 1;
+        validated
+            .validate_proven_blob(&block.role, proof)
+            .map_err(payload_invalid)
+    }
+    fn record_payload_hash_work(&mut self, work: &std::cell::Cell<(u64, u64)>) {
+        let (count, bytes) = work.replace((0, 0));
+        self.stats.payload_content_hashes += count;
+        self.stats.payload_content_hash_bytes += bytes;
+    }
     async fn asset_payload_block(
         &mut self,
         version: ResourceVersion,
@@ -744,54 +786,45 @@ impl<'a> Loader<'a> {
                 block.len,
                 self.limits.max_resource_bytes,
             )?;
-            let bytes = if let Some(cache) = self.cache.clone() {
-                use crate::resource_cache::*;
-                // A caller-supplied previous snapshot is still an input. A warm service hit
-                // must not conceal corrupted bytes in that explicitly supplied input.
-                if let Some(prior) = previous.and_then(|p| p.get(&block.blob)) {
-                    validated
-                        .validate_blob(&block.role, prior)
-                        .map_err(payload_invalid)?;
-                }
+            // An explicitly supplied previous allocation is an input even when a different
+            // allocation is resident in the cache. Only an exact live proof can skip hashing it.
+            let prior = previous.and_then(|p| p.get(&block.blob));
+            let prior_proof = if let Some(bytes) = prior {
+                let proof = self.prove_payload(block, bytes)?;
+                self.validate_payload_use(validated, block, &proof)?;
+                Some(proof)
+            } else {
+                None
+            };
+            let hash_work = std::cell::Cell::new((0, 0));
+            let (bytes, proof) = if let Some(cache) = self.cache.clone() {
                 let did_read = std::cell::Cell::new(false);
                 let bounded = self.bounded(block.len)?;
-                let value = cache
-                    .get_or_prepare(
-                        ResourceCacheKey {
-                            class: ResourceCacheClass::Raw,
-                            digest: block.blob,
-                        },
-                        ResourcePrepareBudget {
+                let result = cache
+                    .get_or_prepare_raw(
+                        block.blob,
+                        crate::resource_cache::ResourcePrepareBudget {
                             value_bytes: block.len,
                             scratch_bytes: block.len,
                         },
                         self.context.clone(),
                         |shared| async {
-                            let bytes = if let Some(bytes) =
-                                previous.and_then(|p| p.get(&block.blob))
-                            {
-                                bytes.clone()
+                            if let Some(bytes) = prior {
+                                Ok((bytes.clone(), prior_proof.as_ref().unwrap().clone()))
                             } else {
                                 did_read.set(true);
                                 let context = OperationContext {
                                     cancellation: shared.cancellation,
                                     ..bounded
                                 };
-                                Arc::<[u8]>::from(
-                                    self.read_in_context(version, &block.role, block.len, context)
-                                        .await?,
-                                )
-                            };
-                            validated
-                                .validate_blob(&block.role, &bytes)
-                                .map_err(payload_invalid)?;
-                            Ok(ResourceCacheValue::Raw(bytes))
+                                self.read_proven_payload(version, block, context, &hash_work)
+                                    .await
+                            }
                         },
                     )
-                    .await?;
-                let ResourceCacheValue::Raw(bytes) = value else {
-                    return Err(invalid("shared raw resource type"));
-                };
+                    .await;
+                self.record_payload_hash_work(&hash_work);
+                let result = result?;
                 if did_read.get() {
                     self.stats.resource_bytes_read = checked_bytes(
                         self.stats.resource_bytes_read,
@@ -805,32 +838,37 @@ impl<'a> Loader<'a> {
                         self.limits.max_resource_bytes,
                     )?;
                 }
-                bytes
-            } else if let Some(bytes) = previous.and_then(|prior| prior.get(&block.blob)) {
+                result
+            } else if let Some(bytes) = prior {
                 self.stats.reused_resource_bytes = checked_bytes(
                     self.stats.reused_resource_bytes,
                     block.len,
                     self.limits.max_resource_bytes,
                 )?;
-                Arc::clone(bytes)
+                (bytes.clone(), prior_proof.as_ref().unwrap().clone())
             } else {
-                let read = self.read(version, &block.role, block.len).await?;
+                let result = self
+                    .read_proven_payload(version, block, self.bounded(block.len)?, &hash_work)
+                    .await;
+                self.record_payload_hash_work(&hash_work);
+                let result = result?;
                 self.stats.resource_bytes_read = checked_bytes(
                     self.stats.resource_bytes_read,
-                    read.len() as u64,
+                    block.len,
                     self.limits.max_resource_bytes,
                 )?;
-                Arc::<[u8]>::from(read)
+                result
             };
-            validated
-                .validate_blob(&block.role, &bytes)
-                .map_err(payload_invalid)?;
+            // Same allocation + same borrowed descriptor + same role was checked above.
+            // A cache value backed by another allocation still receives its own typed validation.
+            if !prior.is_some_and(|p| Arc::ptr_eq(p, &bytes)) {
+                self.validate_payload_use(validated, block, &proof)?;
+            }
             blocks.insert(block.blob, bytes);
         } else {
-            // The same digest may occur in different typed streams; validate every use.
-            validated
-                .validate_blob(&block.role, &blocks[&block.blob])
-                .map_err(payload_invalid)?;
+            // Shared content identity does not imply shared typed interpretation.
+            let proof = self.prove_payload(block, &blocks[&block.blob])?;
+            self.validate_payload_use(validated, block, &proof)?;
         }
         self.check()?;
         Ok(())
@@ -869,6 +907,46 @@ impl<'a> Loader<'a> {
         context: OperationContext,
     ) -> Result<Vec<u8>, Error> {
         let result = self
+            .read_response_in_context(version, role, max_bytes, context)
+            .await?;
+        if BlobId::for_bytes(&result.bytes) != result.blob {
+            return Err(if role == "content" {
+                invalid("resource header integrity mismatch")
+            } else {
+                payload_invalid("resource payload integrity mismatch")
+            });
+        }
+        Ok(result.bytes)
+    }
+    async fn read_proven_payload(
+        &self,
+        version: ResourceVersion,
+        block: &DataBlock,
+        context: OperationContext,
+        hash_work: &std::cell::Cell<(u64, u64)>,
+    ) -> Result<(Arc<[u8]>, VerifiedBlob), Error> {
+        let result = self
+            .read_response_in_context(version, &block.role, block.len, context)
+            .await?;
+        if result.blob != block.blob || result.bytes.len() as u64 != block.len {
+            return Err(payload_invalid(
+                "payload response disagrees with descriptor",
+            ));
+        }
+        let bytes: Arc<[u8]> = Arc::from(result.bytes);
+        let (count, bytes_hashed) = hash_work.get();
+        hash_work.set((count + 1, bytes_hashed + bytes.len() as u64));
+        let proof = VerifiedBlob::verify(&bytes, block.blob).map_err(payload_invalid)?;
+        Ok((bytes, proof))
+    }
+    async fn read_response_in_context(
+        &self,
+        version: ResourceVersion,
+        role: &str,
+        max_bytes: u64,
+        context: OperationContext,
+    ) -> Result<cell_project::ProjectResourceBlob, Error> {
+        let result = self
             .port
             .read_resource_blob(
                 ProjectResourceBlobRequest {
@@ -893,14 +971,7 @@ impl<'a> Loader<'a> {
                 "resource port response identity or integrity mismatch",
             ));
         }
-        if BlobId::for_bytes(&result.bytes) != result.blob {
-            return Err(if role == "content" {
-                invalid("resource header integrity mismatch")
-            } else {
-                payload_invalid("resource payload integrity mismatch")
-            });
-        }
-        Ok(result.bytes)
+        Ok(result)
     }
 }
 

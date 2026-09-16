@@ -1360,3 +1360,102 @@ fn progressive_permission_identity_cancel_and_changed_author_poison_without_part
         assert_eq!(plan.snapshot().residency_generation, 0);
     });
 }
+
+#[test]
+fn progressive_metadata_validation_is_lazy_and_once_per_resource_per_batch() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        add_independent_model(&mut f).await;
+        let original = f.load(None).await;
+        let mut model = original.resources.models[&f.model].document.clone();
+        let old_blocks = model.blocks.clone();
+        let mut blocks = Vec::new();
+        let mut payloads: Vec<(String, Vec<u8>)> = Vec::new();
+        for primitive in model.meshes.iter_mut().flat_map(|m| &mut m.primitives) {
+            let streams = std::iter::once(&mut primitive.positions)
+                .chain(std::iter::once(&mut primitive.indices))
+                .chain(primitive.normals.iter_mut())
+                .chain(primitive.tangents.iter_mut())
+                .chain(primitive.texcoords.iter_mut())
+                .chain(primitive.colors.iter_mut())
+                .chain(primitive.joints.iter_mut())
+                .chain(primitive.weights.iter_mut());
+            for stream in streams {
+                for span in &mut stream.chunks {
+                    let original_block = old_blocks.iter().find(|b| b.role == span.role).unwrap();
+                    let source = &original.blocks[&original_block.blob];
+                    let bytes =
+                        source[span.offset as usize..(span.offset + span.len) as usize].to_vec();
+                    let role = format!("split/{}", payloads.len());
+                    blocks.push(DataBlock {
+                        role: role.clone(),
+                        blob: BlobId::for_bytes(&bytes),
+                        len: bytes.len() as u64,
+                    });
+                    span.role = role.clone();
+                    span.offset = 0;
+                    payloads.push((role, bytes));
+                }
+            }
+        }
+        model.blocks = blocks;
+        assert!(
+            model.blocks.len() >= 2,
+            "exercise multiple blocks of one descriptor"
+        );
+        let mut port = VersionHistory {
+            session: &f.session,
+            catalog: f.session.current_catalog(),
+            bytes: Default::default(),
+        };
+        let revision = SequenceIdGenerator::new(910_000_000).generate();
+        port.catalog
+            .assets
+            .get_mut(&f.model)
+            .unwrap()
+            .current_revision = Some(revision);
+        port.insert(
+            f.model,
+            revision,
+            AssetDocument::new(AssetData::Model(model)),
+            payloads
+                .iter()
+                .map(|(role, bytes)| (role.as_str(), bytes.clone()))
+                .collect(),
+        );
+        let mut small = describe_plan(&f, &port, OperationContext::default()).await;
+        let step = small.step(&port, one_job(), None).await.unwrap();
+        assert_eq!(step.processed_objects, 1);
+        assert_eq!(
+            step.payload_metadata_validations, 1,
+            "do not eagerly validate both queued models"
+        );
+        assert!(!step.complete);
+        let mut full = describe_plan(&f, &port, OperationContext::default()).await;
+        let step = full
+            .step(
+                &port,
+                scene_editor::SceneLoadStepBudget {
+                    max_objects: 128,
+                    max_payload_bytes: 1024 * 1024,
+                },
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(step.complete);
+        assert_eq!(
+            step.payload_metadata_validations, 2,
+            "each of two model descriptors is built once, not once per blob"
+        );
+        assert!(
+            full.snapshot().stats.payload_role_validations
+                > step.payload_metadata_validations as u64,
+            "every block keeps its typed role validation"
+        );
+        assert_eq!(
+            full.snapshot().ready_projection().draws.len(),
+            original.projection.draws.len()
+        );
+    });
+}

@@ -1,0 +1,195 @@
+//! Disposable scene residency batches. Author commands and descriptor refreshes keep root priority.
+use super::*;
+use scene_editor::{SceneLoadPlan, SceneLoadProgress, SceneLoadStepBudget, SceneResourceReadiness};
+const DEFAULT_BATCH_BYTES: u64 = 16 * 1024 * 1024;
+fn scene_payload_limit() -> u64 {
+    if cfg!(target_arch = "wasm32") {
+        512 * 1024 * 1024
+    } else {
+        768 * 1024 * 1024
+    }
+}
+impl ProjectController {
+    pub(super) fn cancel_scene_load(&mut self) {
+        if let Some(context) = self.scene.load_context.take() {
+            context.cancellation.cancel();
+        }
+        self.scene.load_plan = None;
+        self.scene.load_batch_bytes = 0;
+        self.scene.loading_notice = None;
+    }
+    pub(super) fn dispatch_scene_load(
+        &mut self,
+        key: SceneRequestKey,
+        session: ProjectSessionHandle,
+        revision: cell_project::ProjectRevision,
+        demand: cell_3d::display::ResourceDemand,
+    ) -> ProjectControllerOutcome {
+        let plan = self.scene.load_plan.take();
+        self.scene.pending_payload = plan.is_some();
+        let previous = self.scene.snapshot.clone();
+        let cache = self.resource_cache.clone();
+        let mut read = ReadTaskControl::default();
+        let context = if plan.is_some() {
+            read.attach(
+                self.scene
+                    .load_context
+                    .clone()
+                    .expect("progressive plan has generation context"),
+            )
+        } else {
+            let context = read.begin(cell_storage::OperationPriority::High);
+            self.scene.load_context = Some(context.clone());
+            self.scene.load_batch_bytes = DEFAULT_BATCH_BYTES;
+            context
+        };
+        let budget = SceneLoadStepBudget {
+            max_payload_bytes: self
+                .scene
+                .load_batch_bytes
+                .max(DEFAULT_BATCH_BYTES)
+                .min(scene_payload_limit()),
+            max_objects: 4,
+        };
+        self.scene.refresh_requested = false;
+        self.scene.pending = Some(key);
+        self.scene.pending_read = Some((key, read));
+        let result = self.dispatch_task(
+            move || async move {
+                let result = match plan {
+                    Some(mut plan) => plan
+                        .step_with_yield(
+                            session.as_ref(),
+                            budget,
+                            previous.as_deref(),
+                            yield_scene_batch,
+                        )
+                        .await
+                        .map(|progress| (plan, progress)),
+                    None => SceneLoadPlan::describe(
+                        session.as_ref(),
+                        key.project,
+                        key.scene,
+                        revision,
+                        SceneSnapshotLimits {
+                            max_resource_bytes: scene_payload_limit(),
+                            ..Default::default()
+                        },
+                        context,
+                        demand,
+                        Some(cache),
+                    )
+                    .await
+                    .map(|plan| {
+                        let pending = plan
+                            .snapshot()
+                            .readiness
+                            .values()
+                            .filter(|v| matches!(v, SceneResourceReadiness::Pending))
+                            .count();
+                        let progress = SceneLoadProgress {
+                            pending_resources: pending,
+                            complete: plan.is_complete(),
+                            ..Default::default()
+                        };
+                        (plan, progress)
+                    }),
+                };
+                ProjectTaskEvent::SceneLoadAdvanced { key, result }
+            },
+            "正在读取场景资源…".into(),
+        );
+        if result.error_code.is_some() {
+            self.scene.pending_read = None;
+            self.scene.pending = None;
+            self.scene.pending_payload = false;
+            self.cancel_scene_load();
+            self.scene.error = Some(result.status.clone());
+        }
+        result
+    }
+    pub(super) fn apply_scene_load_batch(
+        &mut self,
+        key: SceneRequestKey,
+        result: Result<(SceneLoadPlan, SceneLoadProgress), ProjectSessionPortError>,
+    ) -> ProjectControllerOutcome {
+        match result {
+            Err(error) => {
+                let current = self.scene_request_is_current(key);
+                let result = self.apply_task_event(ProjectTaskEvent::SceneSnapshotLoaded {
+                    key,
+                    result: Err(error),
+                });
+                // Drain the original receipt before cancelling its shared generation token;
+                // otherwise a permission/identity failure would masquerade as cancellation.
+                if current {
+                    self.cancel_scene_load();
+                }
+                result
+            }
+            Ok((plan, progress)) => {
+                // Reuse the existing receipt drain and authority/identity installation checks.
+                let mut result = self.apply_task_event(ProjectTaskEvent::SceneSnapshotLoaded {
+                    key,
+                    result: Ok(Arc::new(plan.snapshot().clone())),
+                });
+                if !self.scene_request_is_current(key) || result.error_code.is_some() {
+                    return result;
+                }
+                if self.scene.snapshot.as_ref().is_none_or(|snapshot| {
+                    snapshot.project != plan.snapshot().project
+                        || snapshot.project_revision != plan.snapshot().project_revision
+                        || snapshot.author_revision != plan.snapshot().author_revision
+                        || snapshot.residency_generation != plan.snapshot().residency_generation
+                }) {
+                    return result;
+                }
+                self.scene.loading_notice = if progress.failed_resources > 0 {
+                    Some(format!("{} 项资源未能加载", progress.failed_resources))
+                } else if !progress.complete {
+                    Some(format!("正在加载 {} 项资源", progress.pending_resources))
+                } else {
+                    None
+                };
+                if !progress.complete {
+                    // No implicit oversize-first-task exception: the worker reported no progress.
+                    // Explicitly admit the required whole-blob background IO batch within Scene cap.
+                    self.scene.load_batch_bytes = progress
+                        .minimum_required_payload_bytes
+                        .unwrap_or(DEFAULT_BATCH_BYTES)
+                        .min(scene_payload_limit());
+                    self.scene.load_plan = Some(plan);
+                } else {
+                    self.scene.load_context = None;
+                    self.scene.load_batch_bytes = 0;
+                }
+                result.status = self.scene_status();
+                result
+            }
+        }
+    }
+}
+pub(super) async fn yield_scene_batch() {
+    #[cfg(not(target_arch = "wasm32"))]
+    std::thread::yield_now();
+    #[cfg(target_arch = "wasm32")]
+    {
+        // A timer task returns control to browser input/paint. Promise.resolve alone would only
+        // enqueue another microtask and could starve rendering for a warm-cache decode batch.
+        let promise = js_sys::Promise::new(&mut |resolve, reject| {
+            if let Some(window) = web_sys::window() {
+                if let Err(error) =
+                    window.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, 0)
+                {
+                    let _ = reject.call1(&wasm_bindgen::JsValue::UNDEFINED, &error);
+                }
+            } else {
+                let _ = reject.call1(
+                    &wasm_bindgen::JsValue::UNDEFINED,
+                    &wasm_bindgen::JsValue::from_str("scene batch requires a browser window"),
+                );
+            }
+        });
+        let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
+    }
+}

@@ -1,0 +1,108 @@
+
+running 97 tests
+test project_controller::asset_thumbnails::tests::cancelled_thumbnail_remains_retryable_without_failure_or_busy_attempt ... ok
+test project_controller::asset_thumbnails::tests::cpu_cache_is_bounded_and_keeps_visible_pixels_ahead_of_hidden_lru ... ok
+test project_controller::asset_thumbnails::tests::gpu_completion_requires_all_identity_fields_and_current_visibility ... ok
+test project_controller::asset_thumbnails::tests::identical_visible_frames_skip_metadata_but_parent_revision_and_reset_invalidate_memo ... ok
+test project_controller::asset_thumbnails::tests::invalid_gpu_dimensions_and_failure_keep_default_icon ... ok
+test project_controller::asset_thumbnails::tests::project_reset_retains_inflight_receipts_but_drops_authorized_pixels ... ok
+test project_controller::asset_thumbnails::tests::transient_errors_are_bounded_and_cannot_starve_following_resources ... ok
+test project_controller::asset_thumbnails::tests::unrelated_gpu_receipt_cannot_release_current_job ... ok
+test project_controller::asset_thumbnails::tests::visible_interest_is_deduplicated_and_bounded_without_background_catalog_scan ... ok
+test project_controller::blueprint_author::edit_tests::author_connect_save_and_reopen_keeps_persistent_pin_identity ... ok
+test project_controller::blueprint_author::edit_tests::author_create_move_property_delete_and_shared_undo_redo ... ok
+test project_controller::blueprint_author::edit_tests::disconnect_and_special_properties_use_domain_transactions ... ok
+test project_controller::blueprint_author::edit_tests::identity_bound_actions_reject_old_revision_and_other_asset ... ok
+test project_controller::blueprint_author::edit_tests::multiple_selection_copy_delete_paste_and_duplicate_share_one_project_history ... ok
+test project_controller::blueprint_author::edit_tests::multiple_selection_rejects_unknown_nodes_and_copy_retains_original_snapshot ... ok
+test project_controller::blueprint_author::edit_tests::readonly_project_rejects_blueprint_write_before_dispatch ... ok
+test project_controller::blueprint_author::edit_tests::switched_document_cancels_unpublished_command_and_busy_does_not_queue ... ok
+test project_controller::blueprint_author::tests::completion_after_document_close_does_not_install_old_snapshot ... ok
+test project_controller::blueprint_author::tests::unknown_node_cannot_become_active_selection_without_loaded_document ... ok
+test project_controller::images::tests::a_late_read_from_an_older_project_revision_is_not_cached_and_retries_current_revision ... ok
+test project_controller::images::tests::active_unpinned_image_keeps_its_read_when_browser_interest_changes ... ok
+test project_controller::images::tests::author_views_preempt_background_images_and_drain_cancelled_receipts ... ok
+test project_controller::images::tests::blocked_image_retry_keeps_cache_and_does_not_query_during_model_read ... ok
+test project_controller::images::tests::completion_from_an_old_project_is_consumed_and_the_new_queue_resumes ... ok
+test project_controller::images::tests::hidden_image_cancels_at_read_gate_without_poisoning_retry ... ok
+test project_controller::images::tests::only_visible_or_active_images_are_read_and_navigation_does_not_change_authority ... ok
+test project_controller::images::tests::over_budget_image_has_a_failure_state_and_does_not_starve_the_next_visible_image ... ok
+test project_controller::images::tests::queued_material_obtains_its_key_after_cancelling_a_lower_read ... ok
+test project_controller::material_previews::tests::material_graph_read_stops_at_cancellation_checkpoint ... ok
+test project_controller::material_previews::tests::material_preview_closed_request_cannot_publish_old_receipt ... ok
+test project_controller::material_previews::tests::material_preview_model_switch_and_project_revision_discard_in_flight_inputs ... ok
+test project_controller::material_previews::tests::material_preview_opens_from_browser_and_reads_optional_model_without_author_changes ... ok
+test project_controller::material_previews::tests::material_preview_read_only_reopen_supports_saved_resources ... ok
+test project_controller::material_previews::tests::material_preview_wrong_model_kind_is_rejected_without_read_or_author_change ... ok
+test project_controller::model_previews::tests::model_and_animation_read_share_cancellation_after_first_blob ... ok
+test project_controller::model_previews::tests::model_open_stage_timings ... ignored, explicit read-only real-project timing; requires a GPU
+test project_controller::model_previews::tests::model_preview_busy_before_key_is_available_remains_pollable ... ok
+test project_controller::model_previews::tests::model_preview_busy_read_retries_but_budget_failure_is_terminal ... ok
+test project_controller::model_previews::tests::model_preview_close_and_model_switch_discard_old_receipt ... ok
+test project_controller::model_previews::tests::model_preview_continuous_busy_is_bounded_and_retry_resets_admission ... ok
+test project_controller::model_previews::tests::model_preview_existing_project_read_only ... ignored, reads an explicit local project; optional real GPU validation
+test project_controller::model_previews::tests::model_preview_gaussian_gui_and_headless_import_use_same_source_and_no_view_writes ... ok
+test project_controller::model_previews::tests::model_preview_invalid_source_has_local_error_and_no_author_changes ... ok
+test project_controller::model_previews::tests::model_preview_loads_exact_imported_node_and_skin_animation_baselines ... ok
+test project_controller::model_previews::tests::model_preview_metadata_refresh_does_not_query_during_its_own_read ... ok
+test project_controller::model_previews::tests::model_preview_saved_gaussian_is_available_read_only_without_import_permission ... ok
+test project_controller::model_previews::tests::model_preview_single_click_pinned_open_and_pbr_snapshot_are_view_only ... ok
+test project_controller::model_previews::tests::model_preview_waits_for_in_flight_thumbnail_then_takes_read_priority ... ok
+test project_controller::read_tasks::tests::cancelled_read_keeps_control_until_receipt_and_next_read_gets_a_fresh_token ... ok
+test project_controller::read_tasks::tests::dropping_read_owner_cancels_the_disposable_worker ... ok
+test project_controller::tests::already_published_edit_is_consumed_after_switch_without_selecting_in_the_wrong_scene ... ok
+test project_controller::tests::asset_destination_is_rejected_before_dispatch ... ok
+test project_controller::tests::browser_state_failure_is_visible_without_project_conflict ... user-state write failed: project=project:01a0a78c-ea87-7df2-a86c-f2cbee0cc32d key=project-browser-view-v2 generation=1 error=project store write browser state failed: injected user-state failure
+ok
+test project_controller::tests::browser_state_latest_generation_is_flushed_on_drop ... ok
+test project_controller::tests::busy_scene_snapshot_read_retries_without_discarding_the_last_picture ... ok
+test project_controller::tests::closing_and_switching_projects_clear_all_scene_identities_and_old_completions ... ok
+test project_controller::tests::copy_paste_preserves_clipboard_after_success ... ok
+test project_controller::tests::cut_paste_clears_clipboard_after_async_success ... ok
+test project_controller::tests::cut_paste_preserves_clipboard_after_failure ... ok
+test project_controller::tests::directory_projection_tracks_navigation_and_full_tree_mode ... ok
+test project_controller::tests::duplicate_with_stale_model_parent_does_not_fallback_to_root ... ok
+test project_controller::tests::folder_3d_import_publishes_assets_in_captured_folder_and_rejects_stale_target ... ok
+test project_controller::tests::foreign_source_does_not_resolve_as_project_entry ... ok
+test project_controller::tests::image_preview_decode_builds_rgba_thumbnail_and_preview ... ok
+test project_controller::tests::imported_image_is_read_as_a_revisioned_preview_and_opens_a_document_tab ... ok
+test project_controller::tests::invalid_destination_does_not_fallback_to_project_root ... ok
+test project_controller::tests::managed_readonly_session_registers_query_adapters ... ok
+test project_controller::tests::none_destination_uses_project_root ... ok
+test project_controller::tests::obsolete_scene_edit_is_cancelled_before_publication_and_busy_calls_do_not_queue ... ok
+test project_controller::tests::only_conflict_command_status_changes_project_health ... ok
+test project_controller::tests::panicking_task_reaches_ui_and_releases_busy_gate ... 
+thread 'cell-project-worker' panicked at app/cell_editor/src/project_controller.rs:4647:17:
+injected controller task panic
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+ok
+test project_controller::tests::progressive_scene_generation_cancels_between_batches_and_author_command_keeps_priority ... ok
+test project_controller::tests::provider_failures_reach_ui_with_stable_codes ... ok
+test project_controller::tests::scene_axis_edits_share_project_undo_and_saved_scene_reopens ... ok
+test project_controller::tests::scene_identity_requires_open_and_wrong_editor_or_entity_never_mutates ... ok
+test project_controller::tests::scene_import_selects_only_its_new_prefab_and_never_implicitly_places_it ... ok
+test project_controller::tests::scene_multi_selection_and_immutable_copy_are_view_only_and_do_not_cross_documents ... ok
+test project_controller::tests::scene_progressive_batches_publish_descriptors_then_residency_without_author_edits ... ok
+test project_controller::tests::scene_read_cancellation_keeps_receipt_and_authority ... ok
+test project_controller::tests::scene_tool_invalid_preferences_fall_back_and_write_failures_are_visible ... user-state write failed: project=project:01a0a78d-175c-7dd3-a279-4721a549d997 key=scene-viewport-tools-v1 generation=1 error=project store write browser state failed: injected user-state failure
+ok
+test project_controller::tests::scene_tool_old_project_action_cannot_write_new_project_and_browser_stream_survives ... ok
+test project_controller::tests::scene_tool_preferences_restore_on_read_only_open_and_do_not_change_history ... ok
+test project_controller::tests::scene_visual_demand_change_cancels_old_generation_without_author_edit ... ok
+test project_controller::tests::snapshot_completed_at_an_older_project_revision_is_reloaded_before_editing ... ok
+test project_controller::tests::stale_cut_paste_completion_does_not_clear_new_clipboard ... ok
+test project_controller::tests::stale_snapshot_and_failed_snapshot_cannot_replace_the_last_successful_picture ... ok
+test project_controller::tests::startup_invalid_access_reports_error_without_opening_project ... ok
+test project_controller::tests::startup_read_only_session_opens_without_writable_adapter_registration ... ok
+test project_controller::tests::task_spawn_failure_reaches_ui_and_releases_busy_gate ... ok
+test project_controller::tests::ui_author_clone_allocates_grid_cells_and_dock_regions_atomically ... ok
+test project_controller::tests::ui_author_layout_uses_project_history_and_saved_asset_identity ... ok
+test project_controller::tests::ui_author_structure_commands_preserve_identity_history_and_saved_tree ... ok
+test project_controller::tests::ui_author_structure_rejects_invalid_targets_stale_readonly_and_busy_atomically ... ok
+test project_controller::tests::ui_author_switch_cancels_unpublished_edit_and_rejects_busy_input ... ok
+test project_controller::tests::unified_controller_fills_partial_registry_idempotently_on_one_session ... ok
+test project_controller::ui_author::clipboard_tests::ui_clipboard_cross_document_deleted_source_batch_history_and_saved_reopen ... ok
+test project_controller::ui_author::clipboard_tests::ui_clipboard_rejected_paste_and_late_applied_do_not_steal_selection ... ok
+
+test result: ok. 95 passed; 0 failed; 2 ignored; 0 measured; 397 filtered out; finished in 45.22s
+

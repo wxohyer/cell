@@ -791,6 +791,67 @@ fn paused_scene_camera_redraw_reuses_evaluation_and_preserves_drafts() {
         "display demand must not resample animation or FX"
     );
     assert_eq!(preview.animation_time_for_test(), frozen);
+    let mut pending = (*snapshot).clone();
+    pending.residency_generation = 1;
+    pending.readiness = pending
+        .current_versions
+        .values()
+        .map(|v| (*v, scene_editor::SceneResourceReadiness::Ready))
+        .collect();
+    let model = *pending.resources.models.keys().next().unwrap();
+    pending.readiness.insert(
+        pending.current_versions[&model],
+        scene_editor::SceneResourceReadiness::Pending,
+    );
+    frame(&mut preview, Some(&Arc::new(pending))).unwrap();
+    let mut ready = (*snapshot).clone();
+    ready.residency_generation = 2;
+    frame(&mut preview, Some(&Arc::new(ready))).unwrap();
+    assert_eq!(
+        preview.scene_evaluations, evaluations,
+        "residency must not resample animation or FX"
+    );
+    assert_eq!(preview.animation_time_for_test(), frozen);
     assert_eq!(snapshot.scene, authored);
     assert!(pollster::block_on(scope.pop()).is_none());
+}
+
+#[test]
+fn residency_refresh_binds_new_fx_resources_without_resampling_frozen_frames() {
+    let f = fixture(true, true);
+    let mut effects = SceneEffects::default();
+    let sample = TimeSample::from_ticks(480., 8).unwrap();
+    let original = effects
+        .sample(&f.snapshot, f.clip, sample, true, true, None)
+        .unwrap();
+    let frames = effects.frames.clone();
+    assert!(!effects.inputs().is_empty());
+    let texture = *f.snapshot.textures.keys().next().unwrap();
+    let mut pending = f.snapshot.clone();
+    pending.readiness = pending
+        .current_versions
+        .values()
+        .map(|version| (*version, scene_editor::SceneResourceReadiness::Ready))
+        .collect();
+    pending
+        .readiness
+        .insert(texture, scene_editor::SceneResourceReadiness::Pending);
+    pending.residency_generation = 1;
+    for block in &pending.textures[&texture].blocks {
+        pending.blocks.remove(&block.blob);
+    }
+    effects.refresh_resources(&pending).unwrap();
+    assert!(effects.inputs().is_empty());
+    assert_eq!(effects.frames, frames);
+    let mut ready = f.snapshot.clone();
+    ready.residency_generation = 2;
+    effects.refresh_resources(&ready).unwrap();
+    assert!(!effects.inputs().is_empty());
+    assert_eq!(effects.frames, frames);
+    assert_eq!(
+        effects
+            .sample(&ready, f.clip, sample, true, false, None)
+            .unwrap(),
+        original
+    );
 }

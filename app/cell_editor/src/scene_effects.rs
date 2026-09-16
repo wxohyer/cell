@@ -26,6 +26,7 @@ pub(crate) struct SceneEffects {
     instances: Vec<SceneEffectInstance>,
     programs: BTreeMap<ResourceVersion, EffectProgram>,
     resources: BTreeMap<ResourceVersion, EffectRenderResources>,
+    residency: Option<(u64, cell_3d::display::ResourceDemand)>,
     frames: Vec<(u64, ResourceVersion, EffectFrame)>,
 }
 struct AnimatorSample {
@@ -43,11 +44,10 @@ impl SceneEffects {
             snapshot.author_revision,
         );
         if self.key == Some(key) {
-            return Ok(());
+            return self.refresh_resources(snapshot);
         }
         let instances = snapshot.effect_instances().map_err(|e| e.to_string())?;
         let mut programs = BTreeMap::new();
-        let mut resources = BTreeMap::new();
         for instance in &instances {
             if programs.contains_key(&instance.effect) {
                 continue;
@@ -57,23 +57,31 @@ impl SceneEffects {
                 .get(&instance.effect)
                 .ok_or("Scene特效资源缺失")?;
             let program = asset.compile().map_err(|e| e.to_string())?;
-            let inputs = crate::effect_preview::build_render_resources(
-                asset,
-                |r| crate::effect_preview::resolve(r, &snapshot.current_versions),
-                |v| snapshot.textures.get(&v).map(AsRef::as_ref),
-                |v| snapshot.effect_models.get(&v).map(AsRef::as_ref),
-                |b| snapshot.blocks.get(&b.blob).map(AsRef::as_ref),
-                &snapshot.prepared,
-            )?;
             programs.insert(instance.effect, program);
-            resources.insert(instance.effect, inputs);
         }
+        let resources = ready_effect_resources(snapshot, &instances, None)?;
         self.cache_owner = snapshot.prepared.cache.clone();
         self.instances = instances;
         self.programs = programs;
         self.resources = resources;
+        self.residency = Some((snapshot.residency_generation, snapshot.demand));
         self.frames.clear();
         self.key = Some(key);
+        Ok(())
+    }
+    /// Refresh residency for already evaluated FX frames without resampling time or poses.
+    pub(crate) fn refresh_resources(
+        &mut self,
+        snapshot: &SceneResourceSnapshot,
+    ) -> Result<(), String> {
+        let generation = (snapshot.residency_generation, snapshot.demand);
+        if self.residency == Some(generation) {
+            return Ok(());
+        }
+        let resources = ready_effect_resources(snapshot, &self.instances, Some(&self.resources))?;
+        self.resources = resources;
+        self.cache_owner = snapshot.prepared.cache.clone();
+        self.residency = Some(generation);
         Ok(())
     }
     pub fn sample(
@@ -288,12 +296,10 @@ impl SceneEffects {
                 time.request_generation,
             )
             .map_err(|e| e.to_string())?;
-            if fit {
-                if let Some(b) = crate::effect_preview::program_bounds_instance(
-                    program,
-                    &self.resources[&instance.effect],
-                    &evaluated,
-                )? {
+            if fit && let Some(resources) = self.resources.get(&instance.effect) {
+                if let Some(b) =
+                    crate::effect_preview::program_bounds_instance(program, resources, &evaluated)?
+                {
                     if let Some(previous) = &mut bounds {
                         for i in 0..3 {
                             previous.min[i] = previous.min[i].min(b.min[i]);
@@ -333,13 +339,47 @@ impl SceneEffects {
     pub fn inputs(&self) -> Vec<EffectRenderInput<'_>> {
         self.frames
             .iter()
-            .map(|(id, v, frame)| EffectRenderInput {
-                instance_id: *id,
-                frame,
-                resources: &self.resources[v],
+            .filter_map(|(id, v, frame)| {
+                self.resources.get(v).map(|resources| EffectRenderInput {
+                    instance_id: *id,
+                    frame,
+                    resources,
+                })
             })
             .collect()
     }
+}
+fn ready_effect_resources(
+    snapshot: &SceneResourceSnapshot,
+    instances: &[SceneEffectInstance],
+    previous: Option<&BTreeMap<ResourceVersion, EffectRenderResources>>,
+) -> Result<BTreeMap<ResourceVersion, EffectRenderResources>, String> {
+    let mut result = BTreeMap::new();
+    for instance in instances {
+        if result.contains_key(&instance.effect)
+            || !snapshot.effect_resources_are_ready(instance.effect)
+        {
+            continue;
+        }
+        if let Some(old) = previous.and_then(|old| old.get(&instance.effect)) {
+            result.insert(instance.effect, old.clone());
+            continue;
+        }
+        let asset = snapshot
+            .effects
+            .get(&instance.effect)
+            .ok_or("Scene特效资源缺失")?;
+        let resources = crate::effect_preview::build_render_resources(
+            asset,
+            |r| crate::effect_preview::resolve(r, &snapshot.current_versions),
+            |v| snapshot.textures.get(&v).map(AsRef::as_ref),
+            |v| snapshot.effect_models.get(&v).map(AsRef::as_ref),
+            |b| snapshot.blocks.get(&b.blob).map(AsRef::as_ref),
+            &snapshot.prepared,
+        )?;
+        result.insert(instance.effect, resources);
+    }
+    Ok(result)
 }
 fn matrix(value: math::core::Affine3d) -> [[f64; 4]; 4] {
     let columns = value.columns();

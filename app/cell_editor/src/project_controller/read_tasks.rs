@@ -16,6 +16,15 @@ impl ReadTaskControl {
         self.token = Some(context.cancellation.clone());
         context
     }
+    /// Reattach a progressive generation token after the previous batch receipt was drained.
+    pub fn attach(&mut self, context: OperationContext) -> OperationContext {
+        assert!(
+            self.token.is_none(),
+            "read receipt must be consumed before reattaching"
+        );
+        self.token = Some(context.cancellation.clone());
+        context
+    }
     pub fn cancel(&self) {
         if let Some(token) = &self.token {
             token.cancel();

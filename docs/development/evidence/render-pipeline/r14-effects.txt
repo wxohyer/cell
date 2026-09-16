@@ -1,0 +1,15 @@
+
+running 10 tests
+test scene_effects::tests::accepting_a_new_scene_releases_picker_without_hover_or_encode ... ok
+test scene_effects::tests::authored_animator_speed_sets_shared_group_duration ... ok
+test scene_effects::tests::draft_moves_mechanical_draws_and_effects_together_without_author_write ... ok
+test scene_effects::tests::effects_only_scene_has_fit_bounds_and_a_current_frame ... ok
+test scene_effects::tests::inactive_animator_without_renderer_cannot_break_active_scene ... ok
+test scene_effects::tests::model_node_anchor_applies_import_scale_exactly_once ... ok
+test scene_effects::tests::paused_scene_camera_redraw_reuses_evaluation_and_preserves_drafts ... ignored, requires actual GPU; paused ScenePreview evaluation and view redraw regression
+test scene_effects::tests::repeated_frame_assembly_and_render_inputs_do_not_advance_time ... ok
+test scene_effects::tests::residency_refresh_binds_new_fx_resources_without_resampling_frozen_frames ... ok
+test scene_effects::tests::unmapped_clip_skips_only_effect_and_keeps_mechanics_running ... ok
+
+test result: ok. 9 passed; 0 failed; 1 ignored; 0 measured; 484 filtered out; finished in 0.07s
+

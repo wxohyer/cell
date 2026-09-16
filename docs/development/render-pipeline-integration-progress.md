@@ -314,3 +314,15 @@ AssetThumbnailHost从窗口UiGpuFrame安装DeviceResources，删除私建adapter
 实际Metal与CPU共5项通过，证实host和生成器同一设备Arc、前台fence退役后恢复背景资格、
 不同材质/模型输出及过期来源释放；异步worker故障回执不遗留pending门禁。Web待整合验证。
 证据：[缩略图](evidence/render-pipeline/r12-thumbnails.txt)。
+
+## R14 · 编辑场景逐批显现（原生与Web库已验证）
+
+Controller先安装完整descriptor，再以同一generation token逐批推进4项/16MiB，批次之间作者命令优先。
+Web通过timer真正让步；ready generation进入两处文档安装条件，不混进动画/FX采样时间键。
+新资源只改变渲染/拾取集合；FX保持冻结帧并按实例绑定ready资源。实际GPU发现并修复了
+pending模型仍进入selection mask的问题，高亮同样基于可绘制集合。
+隐藏运行覆盖层可暂停编辑Scene的新payload批次，已发回执/descriptor权威刷新照常；
+运行基线只等待作者/未知任务，明确的可取消payload读取不误阻塞Run。
+Controller95项、FX9项、暂停/渐进Metal1项、最终暂停加载/作者优先级1项通过；Web CellEditor库通过，
+随后纯bool门控修改Native已验证，最终整合Web仍需覆盖。此时GPU整份上传的正式替换继续R13。
+合同见[渐进显示](../../app/cell_editor/docs/progressive-scene-display.md)，证据r14-*。

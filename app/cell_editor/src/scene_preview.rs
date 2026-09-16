@@ -69,6 +69,8 @@ struct PreviewGpu {
     effects_renderer: render::effects::EffectRenderer,
     view: StaticSceneView,
     projection: SceneProjection,
+    ready_projection: SceneProjection,
+    prepared_residency: Option<u64>,
     evaluation: Option<SceneEvaluationKey>,
     prepared_demand: Option<cell_3d::display::ResourceDemand>,
     version: Option<(
@@ -160,7 +162,7 @@ impl ScenePreview {
         };
         self.picker
             .pick(
-                &snapshot.projection,
+                &snapshot.ready_projection(),
                 &request,
                 &SnapshotPickGeometry::new(snapshot),
             )
@@ -420,6 +422,8 @@ impl ScenePreview {
                 renderer,
                 view,
                 projection: Default::default(),
+                ready_projection: Default::default(),
+                prepared_residency: None,
                 evaluation: None,
                 prepared_demand: None,
                 version: None,
@@ -469,14 +473,20 @@ impl ScenePreview {
                     self.fit_requested || gpu.version != version,
                     draft,
                 )?;
+                let mut ready_projection = projection.clone();
+                snapshot.retain_ready_draws(&mut ready_projection);
                 gpu.renderer
-                    .update(&projection, &SnapshotSource(snapshot))
+                    .update(&ready_projection, &SnapshotSource(snapshot))
                     .map_err(|e| e.to_string())?;
                 gpu.prepared_demand = Some(snapshot.demand);
+                gpu.prepared_residency = Some(snapshot.residency_generation);
+                gpu.ready_projection = ready_projection;
                 gpu.projection = projection;
             } else {
                 self.effects = Default::default();
                 gpu.projection = Default::default();
+                gpu.ready_projection = Default::default();
+                gpu.prepared_residency = None;
                 gpu.renderer
                     .update(&Default::default(), &EmptySource)
                     .map_err(|e| e.to_string())?;
@@ -492,11 +502,23 @@ impl ScenePreview {
         // A visual payload upgrade does not change animation or FX time. Prepare resources
         // from the new authorized snapshot without evaluating the frozen projection again.
         if let Some(snapshot) = snapshot {
-            if gpu.prepared_demand != Some(snapshot.demand) {
-                gpu.renderer
-                    .update(&gpu.projection, &SnapshotSource(snapshot))
-                    .map_err(|e| e.to_string())?;
+            if gpu.prepared_demand != Some(snapshot.demand)
+                || gpu.prepared_residency != Some(snapshot.residency_generation)
+            {
+                self.effects.refresh_resources(snapshot)?;
+                let mut ready_projection = gpu.projection.clone();
+                snapshot.retain_ready_draws(&mut ready_projection);
+                if gpu.prepared_demand != Some(snapshot.demand)
+                    || ready_projection != gpu.ready_projection
+                {
+                    gpu.renderer
+                        .update(&ready_projection, &SnapshotSource(snapshot))
+                        .map_err(|e| e.to_string())?;
+                }
                 gpu.prepared_demand = Some(snapshot.demand);
+                gpu.prepared_residency = Some(snapshot.residency_generation);
+                gpu.ready_projection = ready_projection;
+                self.hover_key = None;
             }
         }
         if self.fit_requested {
@@ -554,7 +576,7 @@ impl ScenePreview {
                     };
                     self.picker
                         .pick(
-                            &gpu.projection,
+                            &gpu.ready_projection,
                             &request,
                             &SnapshotPickGeometry::new(snapshot),
                         )
@@ -569,7 +591,7 @@ impl ScenePreview {
             self.hovered = None;
             self.hover_key = None;
         }
-        let highlights = highlight_draws(&gpu.projection, self.selected, self.hovered);
+        let highlights = highlight_draws(&gpu.ready_projection, self.selected, self.hovered);
         let no_overrides = Default::default();
         let overlay = render::three_d::StaticEditorOverlay {
             highlights: Some(&highlights),
@@ -636,7 +658,7 @@ fn available_animation_clips(snapshot: &SceneResourceSnapshot) -> Vec<(ResourceV
     clips
 }
 
-struct SnapshotSource<'a>(&'a SceneResourceSnapshot);
+pub(crate) struct SnapshotSource<'a>(pub(crate) &'a SceneResourceSnapshot);
 impl SceneRenderSource for SnapshotSource<'_> {
     fn decoded_primitive(
         &self,

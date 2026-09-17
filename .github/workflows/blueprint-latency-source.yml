@@ -1,0 +1,31 @@
+name: Blueprint latency source inspection
+on:
+  push:
+    branches: [fix/scene-loading-inspector-stability]
+    paths: [.github/workflows/blueprint-latency-source.yml]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+          persist-credentials: false
+      - name: Package tracked implementation and contracts only
+        run: |
+          python3 - <<'PY'
+          import pathlib, subprocess, zipfile
+          paths = subprocess.check_output(['git', 'ls-files', '-z']).decode().split('\0')
+          with zipfile.ZipFile('/tmp/blueprint-latency-source.zip', 'w', zipfile.ZIP_DEFLATED) as z:
+              for name in paths:
+                  p = pathlib.Path(name)
+                  if p.is_file() and (p.suffix in {'.rs', '.md', '.toml', '.lock', '.py', '.xml', '.css', '.ron'} or name == '.gitattributes'):
+                      z.write(p, name)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: blueprint-latency-source
+          path: /tmp/blueprint-latency-source.zip
+          retention-days: 1

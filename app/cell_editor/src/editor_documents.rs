@@ -635,6 +635,8 @@ impl EditorDocuments {
                     ..
                 } => {
                     let active = Some(key) == active_key.as_ref();
+                    let busy = controller.has_pending_author_operation();
+                    let writable = controller.scene_write_access();
                     if let Some(current) = controller
                         .scene_snapshot()
                         .filter(|s| active && s.project == project && s.scene_asset == record.asset)
@@ -781,6 +783,55 @@ impl EditorDocuments {
         }
         self.sync_scene_playback_widgets(ui);
         self.sync_scene_display_widgets(ui);
+    }
+
+    pub(crate) fn preview_inspector_submission(
+        &mut self,
+        lease: crate::scene_interaction::Lease,
+        value: cell_3d::document::SceneTransform,
+    ) {
+        if self.project != Some(lease.project) {
+            return;
+        }
+        for record in self.records.values_mut() {
+            if record.asset == lease.asset
+                && let Surface::Scene {
+                    preview,
+                    snapshot: Some(snapshot),
+                    ..
+                } = &mut record.surface
+                && crate::scene_interaction::Lease::new(snapshot, lease.entity) == lease
+                && snapshot.scene.entities.contains_key(&lease.entity)
+            {
+                preview.interaction.submit_inspector_transform(lease, value);
+            }
+        }
+    }
+
+    /// Payload completion updates render input only, not widget identities or capabilities.
+    pub(crate) fn sync_scene_residency(&mut self, controller: &ProjectController) {
+        let Some(current) = controller.scene_snapshot() else {
+            return;
+        };
+        if self.project != Some(current.project) {
+            return;
+        }
+        for record in self.records.values_mut() {
+            if record.asset == current.scene_asset
+                && let Surface::Scene {
+                    preview, snapshot, ..
+                } = &mut record.surface
+                && snapshot.as_ref().is_some_and(|old| {
+                    old.project_revision == current.project_revision
+                        && old.author_revision == current.author_revision
+                        && (old.residency_generation != current.residency_generation
+                            || old.demand != current.demand)
+                })
+            {
+                preview.accept_snapshot(current);
+                *snapshot = Some(Arc::new(current.clone()));
+            }
+        }
     }
 
     pub fn sync_blueprint_toolbar(
@@ -1400,7 +1451,7 @@ impl EditorDocuments {
         controller: &ProjectController,
         blocked: bool,
     ) {
-        let busy = controller.has_pending_operation();
+        let busy = controller.has_pending_author_operation();
         for record in self.records.values_mut() {
             if let Surface::Scene {
                 preview,

@@ -1,5 +1,6 @@
 mod read_tasks;
 mod resource_packages;
+mod scene_edit_queue;
 mod scene_loading;
 use read_tasks::ReadTaskControl;
 mod blueprint_author;
@@ -132,6 +133,8 @@ struct SceneControllerState {
     loading_notice: Option<String>,
     payload_loading_suspended: bool,
     pending_payload: bool,
+    payload_write_access: bool,
+    queued_edit: Option<scene_edit_queue::QueuedSceneEdit>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -180,6 +183,8 @@ impl CommandCompletionEffects {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ProjectControllerOutcome {
     pub status: String,
+    /// Resource-only progress does not invalidate the editor input or toolbar.
+    pub scene_residency_only: bool,
     /// The asynchronous 3D import reached a terminal ProjectSession result.
     pub scene_import_completed: bool,
     pub model_changed: bool,
@@ -441,13 +446,15 @@ impl ProjectController {
     }
 
     pub fn has_pending_operation(&self) -> bool {
-        self.tasks.is_pending() || self.author_read_requested()
+        self.tasks.is_pending() || self.author_read_requested() || self.scene.queued_edit.is_some()
     }
 
     /// Only the explicitly tagged Scene residency read is disposable here. Every other root
     /// task (including unknown command results) still blocks a new execution baseline.
     pub fn has_pending_author_operation(&self) -> bool {
-        self.author_read_requested() || (self.tasks.is_pending() && !self.scene.pending_payload)
+        self.author_read_requested()
+            || self.scene.queued_edit.is_some()
+            || (self.tasks.is_pending() && !self.scene.pending_payload)
     }
 
     /// Runtime has its own task host, but shares the Session's exclusive resource-read gate.
@@ -466,6 +473,7 @@ impl ProjectController {
 
     pub fn needs_background_poll(&self) -> bool {
         self.tasks.is_pending()
+            || self.scene.queued_edit.is_some()
             || self.images.is_pending()
             || self.asset_thumbnails.needs_background_poll()
             || self.material_previews.is_pending()
@@ -1536,13 +1544,21 @@ impl ProjectController {
     }
 
     /// Every edit is a separately prepared project transaction and one independent Undo step.
-    /// Busy requests are explicitly rejected; there is no deferred queue of author edits.
+    /// A single revision-bound intent may wait for a disposable payload read to drain.
+    /// Other busy requests are explicitly rejected; published writes are never replayed.
     fn execute_scene_edit(
         &mut self,
         request: SceneEditRequest,
         label: &str,
         select_created: bool,
     ) -> ProjectControllerOutcome {
+        if self.scene.pending_payload
+            && self.tasks.is_pending()
+            && !self.author_read_requested()
+            && self.scene.queued_edit.is_none()
+        {
+            return self.queue_scene_edit(request, label, select_created);
+        }
         if self.has_pending_operation() {
             return scene_controller_error(
                 ProjectSessionErrorCode::Busy,
@@ -1664,6 +1680,9 @@ impl ProjectController {
 
     /// At most one coalesced snapshot request waits behind the shared project task host.
     fn start_scene_refresh(&mut self) -> Option<ProjectControllerOutcome> {
+        if self.scene.queued_edit.is_some() {
+            return None;
+        }
         if self.background_read_in_flight() {
             return None;
         }
@@ -3253,6 +3272,9 @@ impl ProjectController {
                     self.apply_task_failure(ProjectTaskFailure::Internal(error.to_string()))
                 }
             };
+            if let Some(queued) = self.start_queued_scene_edit(&result) {
+                result = queued;
+            }
             if self.author_read_requested()
                 && let Some(refresh) = self.start_scene_refresh()
                 && refresh.error_code.is_some()
@@ -3261,6 +3283,9 @@ impl ProjectController {
                 result.error_code = refresh.error_code;
                 result.discard_submitted_edit = true;
             }
+            return Some(result);
+        }
+        if let Some(result) = self.start_queued_scene_edit(&ProjectControllerOutcome::default()) {
             return Some(result);
         }
         if let Some(result) = self.start_scene_refresh() {

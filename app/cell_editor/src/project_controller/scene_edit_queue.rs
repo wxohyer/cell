@@ -45,10 +45,16 @@ impl ProjectController {
         let Some(key) = self.scene_request_key() else {
             return scene_controller_error(ProjectSessionErrorCode::InvalidTarget, "场景已改变");
         };
-        let Some(snapshot) = self.scene.snapshot.as_ref().filter(|s| {
-            s.project == key.project && s.scene_asset == key.scene
-        }) else {
-            return scene_controller_error(ProjectSessionErrorCode::InvalidTarget, "场景快照尚未就绪");
+        let Some(snapshot) = self
+            .scene
+            .snapshot
+            .as_ref()
+            .filter(|s| s.project == key.project && s.scene_asset == key.scene)
+        else {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "场景快照尚未就绪",
+            );
         };
         let Some((pending, read)) = self.scene.pending_read.as_ref() else {
             return scene_controller_error(ProjectSessionErrorCode::Busy, "等待项目操作完成");
@@ -108,11 +114,8 @@ impl ProjectController {
         // The cancelled payload receipt requested a descriptor refresh. It did not mutate
         // author data; the unchanged generation above proves this is our disposable read.
         self.scene.refresh_requested = false;
-        let mut result = self.execute_scene_edit(
-            queued.request,
-            &queued.label,
-            queued.select_created,
-        );
+        let mut result =
+            self.execute_scene_edit(queued.request, &queued.label, queued.select_created);
         // execute_scene_edit checks the live Session revision against the retained snapshot;
         // it cannot replace the queued baseline with an unrelated newer version.
         if result.error_code.is_some() {
@@ -136,7 +139,10 @@ impl ProjectController {
         assert!(matches!(
             self.tasks.dispatch(move || async move {
                 let _ = receiver.recv();
-                ProjectTaskEvent::SceneSnapshotLoaded { key, result: Ok(snapshot) }
+                ProjectTaskEvent::SceneSnapshotLoaded {
+                    key,
+                    result: Ok(snapshot),
+                }
             }),
             Ok(ProjectTaskDispatch::Pending)
         ));

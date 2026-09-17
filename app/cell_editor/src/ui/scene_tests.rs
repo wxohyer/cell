@@ -10,6 +10,9 @@ use input::{UiInputCollector, UiInputKey};
 
 const SIZE: Vec2 = Vec2::new(1200., 800.);
 
+#[path = "scene_stability_tests.rs"]
+mod scene_stability;
+
 #[path = "effect_binding_tests.rs"]
 mod effect_bindings;
 #[path = "scene_material_tests.rs"]

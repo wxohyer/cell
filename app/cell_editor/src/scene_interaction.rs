@@ -97,6 +97,14 @@ impl SceneInteraction {
             self.cancel();
         }
     }
+    /// Inspector and Gizmo share the same disposable, unconfirmed visual overlay.
+    pub fn submit_inspector_transform(&mut self, lease: Lease, value: SceneTransform) {
+        self.configure(Some(lease));
+        self.cancel_active();
+        self.submitted = Some((lease, value));
+        self.busy = true;
+    }
+
     pub fn has_submission(&self) -> bool {
         self.submitted.is_some()
     }

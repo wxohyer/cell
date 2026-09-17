@@ -202,6 +202,15 @@ impl InputNumber {
         self.dirty = true;
     }
 
+    /// Cancel a stale owner/basis gesture without changing availability or stealing focus.
+    /// This is not a commit and never emits a ValueChanged action.
+    pub fn cancel_edit(&mut self) {
+        self.active = None;
+        self.dragging = false;
+        self.drag_delta = 0.0;
+        self.sync_buffer_with_value();
+    }
+
     pub fn is_read_only(&self) -> bool {
         self.read_only
     }
@@ -1469,5 +1478,27 @@ mod tests {
             mesh.vertices.iter().any(|vertex| vertex.color.a() == 0),
             "spinner triangles and rounded surfaces should carry AA feather vertices"
         );
+    }
+}
+
+#[cfg(test)]
+mod owner_reset_tests {
+    use super::*;
+
+    #[test]
+    fn cancel_edit_preserves_focus_and_availability_without_committing() {
+        let mut input = InputNumber::new();
+        input.set_value(1.0);
+        input.focused = true;
+        input.edit_buffer = "25".into();
+        input.active = Some(InputRegion::Field);
+        input.dragging = true;
+        input.cancel_edit();
+        assert!(input.is_focused());
+        assert!(input.is_enabled());
+        assert_eq!(input.value(), 1.0);
+        assert_eq!(input.edit_buffer, "1");
+        assert!(input.active.is_none());
+        assert!(!input.dragging);
     }
 }

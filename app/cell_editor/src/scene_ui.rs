@@ -16,6 +16,7 @@ use scene_editor::{SceneMaterialTarget, SceneMaterialValue, SceneResourceSnapsho
 use crate::project_controller::{ProjectController, ProjectControllerOutcome};
 
 type Version = (db::ProjectId, db::AssetId, ProjectRevision, u64);
+type TransformOwner = (db::ProjectId, db::AssetId, SceneEntityId);
 const MAX_MATERIAL_SLOTS: usize = 1024;
 type MaterialOption = (db::AssetId, String, db::AssetRevisionId);
 
@@ -129,6 +130,9 @@ struct TransformDraft {
     original_rotation_degrees: [f64; 3],
 }
 impl TransformDraft {
+    fn owner(self) -> TransformOwner {
+        (self.version.0, self.version.1, self.entity)
+    }
     fn new(version: Version, entity: SceneEntityId, transform: SceneTransform) -> Self {
         let rotation_degrees = math::core::quaternion_to_euler_xyz_f64(transform.rotation)
             .unwrap_or([0.; 3])
@@ -192,6 +196,8 @@ pub struct SceneUi {
     material_generation: u64,
     material_gesture_blocked: bool,
     transform_draft: Option<TransformDraft>,
+    submitted_transform: Option<TransformDraft>,
+    displayed_transform: Option<TransformDraft>,
     presented_transform: Option<TransformDraft>,
     frame_transform: Option<TransformDraft>,
     pointer_down: bool,
@@ -243,6 +249,8 @@ impl SceneUi {
             material_generation: 0,
             material_gesture_blocked: false,
             transform_draft: None,
+            submitted_transform: None,
+            displayed_transform: None,
             presented_transform: None,
             frame_transform: None,
             pointer_down: false,
@@ -267,9 +275,8 @@ impl SceneUi {
     ) {
         self.preview_blocked = preview_error.is_some();
         if self.preview_blocked {
-            // GPU completion can arrive after begin_input captured this frame's owner.
-            // None of the old input state may survive a failed preview or its recovery.
             self.transform_draft = None;
+            self.submitted_transform = None;
             self.presented_transform = None;
             self.frame_transform = None;
             self.transform_gesture_blocked |= self.pointer_down;
@@ -278,12 +285,14 @@ impl SceneUi {
             self.material_gesture_blocked |= self.pointer_down;
         }
         let active = controller.active_scene_asset().is_some();
-        let current = controller.scene_snapshot().filter(|snapshot| {
-            active
-                && controller.scene_error().is_none()
-                && Some(snapshot.scene_asset) == controller.active_scene_asset()
+        // A pending write does not make the last accepted values disappear. Display and
+        // edit authority are separate: the retained snapshot is not a write credential.
+        let snapshot = controller.scene_snapshot().filter(|s| {
+            Some(s.project) == controller.current_project_id()
+                && Some(s.scene_asset) == controller.active_scene_asset()
         });
-        let version = current.map(|s| {
+        let current = snapshot.filter(|_| controller.scene_error().is_none());
+        let version = snapshot.map(|s| {
             (
                 s.project,
                 s.scene_asset,
@@ -292,99 +301,119 @@ impl SceneUi {
             )
         });
         let selected = controller.scene_selected_entity();
+        let accepted = snapshot.and_then(|s| {
+            let entity = selected?;
+            Some(TransformDraft::new(
+                version?,
+                entity,
+                *s.scene.transform(entity)?,
+            ))
+        });
+        let owner = accepted.map(TransformDraft::owner);
+        let owner_changed = self.displayed_transform.map(TransformDraft::owner) != owner;
+        let basis_changed = self.displayed_transform.map(|d| d.version) != version;
         if self
             .transform_draft
-            .as_ref()
-            .is_some_and(|draft| Some(draft.version) != version || Some(draft.entity) != selected)
+            .is_some_and(|d| Some(d.version) != version || Some(d.owner()) != owner)
         {
             self.transform_draft = None;
         }
-        for (id, scene) in [(self.properties_tabs, active && inspector_is_editor)] {
-            ui.runtime_mut().scene_mut().with_widget_mut(id, |widget| {
+        if owner_changed || !inspector_is_editor {
+            self.transform_draft = None;
+            self.submitted_transform = None;
+        }
+        // Root author work is serial. Keep the submitted display through BOTH apply and
+        // the follow-up authoritative read; unrelated payload progress cannot acknowledge it.
+        if self.submitted_transform.is_some()
+            && current.is_some()
+            && !controller.has_pending_author_operation()
+        {
+            self.submitted_transform = None;
+        }
+        if (owner_changed || basis_changed) && self.pointer_down {
+            self.transform_gesture_blocked = true;
+        }
+        let ready = current.is_some() && controller.scene_edit_ready() && !self.preview_blocked;
+        self.presented_transform =
+            (ready && inspector_is_editor && self.submitted_transform.is_none())
+                .then_some(accepted)
+                .flatten();
+        let visible = self
+            .transform_draft
+            .or(self.submitted_transform)
+            .or(accepted);
+        self.displayed_transform = visible;
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut(self.properties_tabs, |widget| {
                 widget
                     .as_any_mut()
                     .downcast_mut::<eui::TabView>()
                     .unwrap()
-                    .set_active_key(if scene { "scene" } else { "other" });
+                    .set_active_key(if active && inspector_is_editor {
+                        "scene"
+                    } else {
+                        "other"
+                    });
             });
-        }
-        let transform = current.and_then(|s| selected.and_then(|id| s.scene.transform(id)));
-        let ready = current.is_some()
-            && controller.can_modify_project()
-            && !controller.has_pending_operation()
+        let enabled = inspector_is_editor
+            && accepted.is_some()
+            && controller.scene_write_access()
             && !self.preview_blocked;
-        let presented = if ready && inspector_is_editor {
-            version
-                .zip(selected)
-                .zip(transform)
-                .map(|((version, entity), transform)| {
-                    TransformDraft::new(version, entity, *transform)
-                })
-        } else {
-            None
-        };
-        let identity_changed = self.presented_transform.map(|p| (p.version, p.entity))
-            != presented.map(|p| (p.version, p.entity));
-        if identity_changed && self.pointer_down {
-            self.transform_gesture_blocked = true;
-        }
-        self.presented_transform = presented;
         for (axis, id) in self.transform_inputs.into_iter().enumerate() {
-            let value =
-                self.transform_draft
-                    .or_else(|| {
-                        version.zip(selected).zip(transform).map(
-                            |((version, entity), transform)| {
-                                TransformDraft::new(version, entity, *transform)
-                            },
-                        )
-                    })
-                    .map(|d| d.value(axis))
-                    .unwrap_or(if axis >= 6 { 1. } else { 0. });
-            ui.runtime_mut().scene_mut().with_widget_mut(id, |widget| {
-                let input = widget
-                    .as_any_mut()
-                    .downcast_mut::<eui::InputNumber>()
-                    .unwrap();
-                // A new owner must require a new pointer press, even when both owners happen
-                // to show the same number. Toggling here clears InputNumber's private gesture.
-                if identity_changed {
-                    input.set_enabled(false);
-                }
-                input.set_enabled(ready && transform.is_some());
-                input.set_value(value);
-            });
+            let value = visible
+                .map(|d| d.value(axis))
+                .unwrap_or(if axis >= 6 { 1. } else { 0. });
+            ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(id, |widget| {
+                    let input = widget
+                        .as_any_mut()
+                        .downcast_mut::<eui::InputNumber>()
+                        .unwrap();
+                    if owner_changed || basis_changed {
+                        input.cancel_edit();
+                    }
+                    input.set_enabled(enabled);
+                    input.set_value(value);
+                    // Read-only preserves focus. Disabled is reserved for genuinely unavailable
+                    // targets, permission loss or a failed preview, never a pending submission.
+                    input.set_read_only(!ready || self.submitted_transform.is_some());
+                });
         }
         for (index, id) in self.write_buttons.into_iter().enumerate() {
             let enabled = ready
                 && match index {
                     1 => controller.scene_selected_prefab().is_some(),
                     2 => selected.is_some(),
-                    3 => current.is_some_and(|snapshot| snapshot.author_dirty),
+                    3 => current.is_some_and(|s| s.author_dirty),
                     _ => true,
                 };
-            ui.runtime_mut().scene_mut().with_widget_mut(id, |widget| {
-                widget
-                    .as_any_mut()
-                    .downcast_mut::<eui::Button>()
-                    .unwrap()
-                    .set_enabled(enabled);
-            });
+            ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(id, |widget| {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<eui::Button>()
+                        .unwrap()
+                        .set_enabled(enabled);
+                });
         }
         ui.runtime_mut()
             .scene_mut()
-            .with_widget_mut(self.import_button, |widget| {
+            .with_widget_mut_preserving_structure(self.import_button, |widget| {
                 widget
                     .as_any_mut()
                     .downcast_mut::<eui::Button>()
                     .unwrap()
                     .set_enabled(
                         active
-                            && controller.can_modify_project()
-                            && !controller.has_pending_operation(),
+                            && controller.scene_write_access()
+                            && !controller.has_pending_author_operation()
+                            && !controller.scene_residency_loading(),
                     );
             });
-        let name = current
+        let name = snapshot
             .and_then(|s| selected.and_then(|id| s.scene.entities.get(&id)))
             .map(|entity| entity.name.clone())
             .unwrap_or_else(|| "请选择场景对象".into());
@@ -392,13 +421,18 @@ impl SceneUi {
             .insert("scene.selected-name".into(), UiValue::Text(name));
         ui.view_model_mut().insert(
             "scene.status".into(),
-            UiValue::Text(if active {
-                preview_error.map_or_else(|| controller.scene_status(), preview_failure_status)
-            } else {
-                controller.scene_status()
-            }),
+            UiValue::Text(
+                preview_error.map_or_else(|| controller.scene_status(), preview_failure_status),
+            ),
         );
-        self.sync_materials(ui, controller, current, version, inspector_is_editor, ready);
+        self.sync_materials(
+            ui,
+            controller,
+            snapshot,
+            version,
+            inspector_is_editor,
+            ready,
+        );
     }
 
     /// Display a viewport-owned unpublished draft; input widgets are read-only for this gesture.
@@ -407,15 +441,15 @@ impl SceneUi {
         ui: &mut DeclarativeUi,
         transform: cell_3d::document::SceneTransform,
     ) {
-        let Some(presented) = self.presented_transform else {
+        let Some(presented) = self.displayed_transform else {
             return;
         };
         let draft = TransformDraft::new(presented.version, presented.entity, transform);
         for (axis, id) in self.transform_inputs.into_iter().enumerate() {
             ui.runtime_mut().scene_mut().with_widget_mut(id, |w| {
                 let input = w.as_any_mut().downcast_mut::<eui::InputNumber>().unwrap();
-                input.set_enabled(false);
                 input.set_value(draft.value(axis));
+                input.set_read_only(true);
             });
         }
     }
@@ -500,13 +534,21 @@ impl SceneUi {
                     enabled: ready,
                 })
             });
-        let changed = self.presented_material.as_ref().map(|p| &p.context) != context.as_ref();
-        if changed {
-            self.material_gesture_blocked |= self.pointer_down;
-            self.material_generation = self
-                .material_generation
-                .checked_add(1)
-                .expect("material presentation generation exhausted");
+        let mut previous = self.presented_material.as_ref().map(|p| p.context.clone());
+        let availability_changed =
+            previous.as_ref().map(|p| p.enabled) != context.as_ref().map(|p| p.enabled);
+        if let Some(previous) = &mut previous {
+            previous.enabled = context.as_ref().is_some_and(|p| p.enabled);
+        }
+        let changed = previous.as_ref() != context.as_ref();
+        if changed || availability_changed {
+            if changed {
+                self.material_gesture_blocked |= self.pointer_down;
+                self.material_generation = self
+                    .material_generation
+                    .checked_add(1)
+                    .expect("material presentation generation exhausted");
+            }
             self.presented_material = context.map(|context| {
                 Arc::new(MaterialPresentation {
                     generation: self.material_generation,
@@ -609,13 +651,13 @@ impl SceneUi {
                 if changed {
                     button.set_enabled(false);
                 }
-                button.set_enabled(enabled && legacy);
+                button.set_enabled(enabled && legacy && !controller.scene_residency_loading());
             });
         let state = if self.preview_blocked {
             "预览未更新 · 材质暂不可修改".into()
-        } else if controller.has_pending_operation() {
+        } else if controller.has_pending_author_operation() {
             "正在处理 · 请稍候".into()
-        } else if snapshot.is_some() && !controller.can_modify_project() {
+        } else if snapshot.is_some() && !controller.scene_write_access() {
             "只读 · 材质不可修改".into()
         } else {
             slot.map_or_else(String::new, |slot| {
@@ -723,8 +765,7 @@ impl SceneUi {
             || controller.active_scene_asset() != Some(frame.context.version.1)
             || !controller.scene_editor_active()
             || controller.scene_error().is_some()
-            || !controller.can_modify_project()
-            || controller.has_pending_operation()
+            || !controller.scene_edit_ready()
         {
             return Some(rejected());
         }
@@ -775,7 +816,29 @@ impl SceneUi {
         Some(controller.scene_set_material_binding(target, value))
     }
 
+    pub(crate) fn submitted_transform(
+        &self,
+    ) -> Option<(crate::scene_interaction::Lease, SceneTransform)> {
+        self.submitted_transform.map(|draft| {
+            (
+                crate::scene_interaction::Lease {
+                    project: draft.version.0,
+                    asset: draft.version.1,
+                    revision: draft.version.2,
+                    author: draft.version.3,
+                    entity: draft.entity,
+                },
+                draft.transform,
+            )
+        })
+    }
+
+    pub(crate) fn reject_submitted_transform(&mut self) {
+        self.submitted_transform = None;
+    }
+
     pub(crate) fn cancel_for_execution(&mut self) {
+        self.submitted_transform = None;
         self.transform_draft = None;
         self.frame_transform = None;
         self.frame_material = None;
@@ -878,7 +941,15 @@ impl SceneUi {
         {
             return Some(status("场景或选择已改变，请重新输入变换"));
         }
-        Some(controller.scene_set_transform(draft.transform))
+        if draft.transform == draft.original {
+            return None;
+        }
+        self.submitted_transform = Some(draft);
+        let result = controller.scene_set_transform(draft.transform);
+        if result.error_code.is_some() || !controller.has_pending_author_operation() {
+            self.submitted_transform = None;
+        }
+        Some(result)
     }
 
     pub fn hierarchy_action(&self, action: &UiAction) -> Option<SceneEntityId> {

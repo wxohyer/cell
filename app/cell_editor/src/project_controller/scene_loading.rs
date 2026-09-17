@@ -29,6 +29,8 @@ impl ProjectController {
         demand: cell_3d::display::ResourceDemand,
     ) -> ProjectControllerOutcome {
         let plan = self.scene.load_plan.take();
+        let residency_only = plan.is_some();
+        self.scene.payload_write_access = self.has_project_write_access();
         self.scene.pending_payload = plan.is_some();
         let previous = self.scene.snapshot.clone();
         let retained = plan
@@ -56,7 +58,7 @@ impl ProjectController {
         self.scene.refresh_requested = false;
         self.scene.pending = Some(key);
         self.scene.pending_read = Some((key, read));
-        let result = self.dispatch_task(
+        let mut result = self.dispatch_task(
             move || async move {
                 let result = match plan {
                     Some(mut plan) => {
@@ -112,6 +114,7 @@ impl ProjectController {
             },
             "正在读取场景资源…".into(),
         );
+        result.scene_residency_only = residency_only && result.error_code.is_none();
         if result.error_code.is_some() {
             self.scene.pending_read = None;
             self.scene.pending = None;
@@ -126,6 +129,7 @@ impl ProjectController {
         key: SceneRequestKey,
         result: Result<(SceneLoadPlan, SceneLoadProgress), ProjectSessionPortError>,
     ) -> ProjectControllerOutcome {
+        let residency_only = self.scene.pending_payload;
         match result {
             Err(error) => {
                 let current = self.scene_request_is_current(key);
@@ -196,6 +200,8 @@ impl ProjectController {
                     self.scene.load_batch_bytes = 0;
                 }
                 result.status = self.scene_status();
+                // The terminal transition refreshes capabilities once (for example Import).
+                result.scene_residency_only = residency_only && !progress.complete;
                 result
             }
         }

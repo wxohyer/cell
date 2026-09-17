@@ -460,3 +460,11 @@ Web 文件菜单提供“导入项目…”：先显示“导入本机项目”�
 取消后仍保留任务槽直到消费回执，不把Cancelled缓存为资源损坏；已发出的Project Command不由此机制取消。
 同步解码在预算内执行并于前后检查取消，尚不支持任意指令抢占。调度与渲染整合进度见
 [施工记录](../../docs/development/render-pipeline-integration-progress.md)。
+
+## 场景加载与属性提交
+
+资源驻留批次只更新渲染输入与 BottomBar，不重绑 Inspector 或反复切换工具栏。
+Inspector 提交保留未确认的显示值，并复用 Gizmo 的临时视觉覆盖；ProjectSession 仍是
+唯一作者权威。写入期间输入保持焦点但暂时只读，最终快照到达后交接，失败明确回退。
+变换未改变时不启动事务。详情与回归入口见
+[场景加载与属性稳定性](docs/scene-inspector-stability.md)。

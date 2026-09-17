@@ -6,10 +6,14 @@ fn input_id(app: &CellEditor, name: &str) -> eui::WidgetId {
 }
 
 fn field(app: &CellEditor, name: &str) -> (f64, bool, bool) {
-    app.declarative.runtime().scene().with_widget(input_id(app, name), |w| {
-        let input = w.as_any().downcast_ref::<eui::InputNumber>().unwrap();
-        (input.value(), input.is_enabled(), input.is_read_only())
-    }).unwrap()
+    app.declarative
+        .runtime()
+        .scene()
+        .with_widget(input_id(app, name), |w| {
+            let input = w.as_any().downcast_ref::<eui::InputNumber>().unwrap();
+            (input.value(), input.is_enabled(), input.is_read_only())
+        })
+        .unwrap()
 }
 
 fn focus_position(app: &mut CellEditor) -> eui::WidgetId {
@@ -30,7 +34,10 @@ fn payload_batches_do_not_toggle_transform_or_create_controls() {
             f.app.refresh_scene_ui();
             assert_eq!(field(&f.app, "scene-position-x"), (1., true, false));
             assert!(button_enabled(&f.app, "scene-create-button"));
-            assert_eq!(f.app.declarative.runtime().scene().focused_widget(), Some(focus));
+            assert_eq!(
+                f.app.declarative.runtime().scene().focused_widget(),
+                Some(focus)
+            );
         }
         release.send(()).unwrap();
         settle(&mut f.app, None);
@@ -52,9 +59,16 @@ fn submitted_number_and_viewport_do_not_revert_while_payload_drains() {
         assert_eq!(field(&f.app, "scene-position-x"), (25., true, true));
         assert_eq!(translation(&f.app, f.first), [1., 0., 0.]);
         assert_eq!(revision(&f.app), before);
-        assert_eq!(f.app.declarative.runtime().scene().focused_widget(), Some(focus));
         assert_eq!(
-            f.app.editor_documents.scene_visual_transform().unwrap().translation,
+            f.app.declarative.runtime().scene().focused_widget(),
+            Some(focus)
+        );
+        assert_eq!(
+            f.app
+                .editor_documents
+                .scene_visual_transform()
+                .unwrap()
+                .translation,
             [25., 0., 0.]
         );
     }
@@ -63,7 +77,10 @@ fn submitted_number_and_viewport_do_not_revert_while_payload_drains() {
     assert_eq!(translation(&f.app, f.first), [25., 0., 0.]);
     assert_eq!(field(&f.app, "scene-position-x"), (25., true, false));
     assert_eq!(revision(&f.app), before + 1);
-    assert_eq!(f.app.declarative.runtime().scene().focused_widget(), Some(focus));
+    assert_eq!(
+        f.app.declarative.runtime().scene().focused_widget(),
+        Some(focus)
+    );
     assert!(f.app.scene_ui.submitted_transform().is_none());
     undo(&mut f.app);
     assert_eq!(translation(&f.app, f.first), [1., 0., 0.]);
@@ -79,11 +96,19 @@ fn ordinary_submission_keeps_number_through_apply_and_snapshot_read() {
     for _ in 0..4 {
         f.app.refresh_scene_ui();
         assert_eq!(field(&f.app, "scene-position-x"), (25., true, true));
-        assert_eq!(f.app.declarative.runtime().scene().focused_widget(), Some(focus));
+        assert_eq!(
+            f.app.declarative.runtime().scene().focused_widget(),
+            Some(focus)
+        );
     }
     for _ in 0..32 {
-        if !f.app.project_controller.has_pending_operation() { break; }
-        let result = f.app.project_controller.complete_pending_for_test(Default::default());
+        if !f.app.project_controller.has_pending_operation() {
+            break;
+        }
+        let result = f
+            .app
+            .project_controller
+            .complete_pending_for_test(Default::default());
         assert!(result.error_code.is_none(), "{result:?}");
         f.app.apply_project_outcome(result);
         assert_eq!(field(&f.app, "scene-position-x").0, 25.);
@@ -97,18 +122,27 @@ fn selection_change_rejects_queued_edit_without_retargeting() {
     let mut f = Fixture::new("QueuedSelectionChanged");
     let before = revision(&f.app);
     let release = f.app.project_controller.hold_scene_payload_for_test();
-    let queued = f.app.project_controller.scene_set_translation([25., 0., 0.]);
+    let queued = f
+        .app
+        .project_controller
+        .scene_set_translation([25., 0., 0.]);
     assert!(queued.error_code.is_none());
     let selected = f.app.project_controller.select_scene_entity(f.second);
     assert!(selected.error_code.is_none());
     f.app.apply_project_outcome(selected);
     release.send(()).unwrap();
-    let result = f.app.project_controller.complete_pending_for_test(Default::default());
-    assert_eq!(result.error_code, Some(
-        crate::project_controller::ProjectControllerErrorCode::Session(
-            cell_project::ProjectSessionErrorCode::RevisionConflict
+    let result = f
+        .app
+        .project_controller
+        .complete_pending_for_test(Default::default());
+    assert_eq!(
+        result.error_code,
+        Some(
+            crate::project_controller::ProjectControllerErrorCode::Session(
+                cell_project::ProjectSessionErrorCode::RevisionConflict
+            )
         )
-    ));
+    );
     assert!(result.discard_submitted_edit);
     f.app.apply_project_outcome(result);
     settle(&mut f.app, None);
@@ -122,14 +156,23 @@ fn second_edit_cannot_replace_the_queued_confirmed_request() {
     let mut f = Fixture::new("SingleQueuedSceneEdit");
     let before = revision(&f.app);
     let release = f.app.project_controller.hold_scene_payload_for_test();
-    let first = f.app.project_controller.scene_set_translation([25., 0., 0.]);
+    let first = f
+        .app
+        .project_controller
+        .scene_set_translation([25., 0., 0.]);
     assert!(first.error_code.is_none());
-    let second = f.app.project_controller.scene_set_translation([90., 0., 0.]);
-    assert_eq!(second.error_code, Some(
-        crate::project_controller::ProjectControllerErrorCode::Session(
-            cell_project::ProjectSessionErrorCode::Busy
+    let second = f
+        .app
+        .project_controller
+        .scene_set_translation([90., 0., 0.]);
+    assert_eq!(
+        second.error_code,
+        Some(
+            crate::project_controller::ProjectControllerErrorCode::Session(
+                cell_project::ProjectSessionErrorCode::Busy
+            )
         )
-    ));
+    );
     release.send(()).unwrap();
     settle(&mut f.app, None);
     assert_eq!(translation(&f.app, f.first), [25., 0., 0.]);
@@ -146,15 +189,21 @@ fn unchanged_transform_does_not_dispatch_or_drop_focus() {
     assert!(!f.app.project_controller.has_pending_operation());
     assert_eq!(revision(&f.app), before);
     assert_eq!(field(&f.app, "scene-position-x"), (1., true, false));
-    assert_eq!(f.app.declarative.runtime().scene().focused_widget(), Some(focus));
+    assert_eq!(
+        f.app.declarative.runtime().scene().focused_widget(),
+        Some(focus)
+    );
 }
 
 #[test]
 fn invalid_transform_is_rejected_without_a_submitted_ghost() {
     let mut f = Fixture::new("InspectorInvalidTransform");
     let before = revision(&f.app);
-    let action = UiAction::new(input_id(&f.app, "scene-scale-x"), UiActionKind::ValueChanged)
-        .with_value(UiActionValue::Number(0.));
+    let action = UiAction::new(
+        input_id(&f.app, "scene-scale-x"),
+        UiActionKind::ValueChanged,
+    )
+    .with_value(UiActionValue::Number(0.));
     queue_frame(&mut f.app, &eui::UiInputFrame::default(), vec![action]);
     assert!(!f.app.project_controller.has_pending_operation());
     assert!(f.app.scene_ui.submitted_transform().is_none());

@@ -594,6 +594,17 @@ impl CellEditor {
     }
 
     fn apply_project_outcome(&mut self, outcome: ProjectControllerOutcome) {
+        if outcome.scene_residency_only
+            && outcome.error_code.is_none()
+            && !outcome.discard_submitted_edit
+        {
+            self.editor_documents
+                .sync_scene_residency(&self.project_controller);
+            self.with_workbench_mut(|workbench| {
+                workbench.chrome_mut().status_left = outcome.status;
+            });
+            return;
+        }
         #[cfg(target_arch = "wasm32")]
         if self.project_import_running && !self.project_controller.has_pending_operation() {
             self.project_import_running = false;
@@ -635,6 +646,7 @@ impl CellEditor {
                 None
             };
         if outcome.discard_submitted_edit {
+            self.scene_ui.reject_submitted_transform();
             self.editor_documents.discard_submitted_edits();
             self.blueprint_views.reject_submitted_move();
         }
@@ -1045,6 +1057,10 @@ impl CellEditor {
     }
 
     fn refresh_scene_ui(&mut self) {
+        if let Some((lease, value)) = self.scene_ui.submitted_transform() {
+            self.editor_documents
+                .preview_inspector_submission(lease, value);
+        }
         self.editor_documents.sync(
             &mut self.declarative,
             &mut self.project_controller,
@@ -2894,7 +2910,7 @@ impl EuiApplication for CellEditor {
             self.editor_area_visible()
                 && self.preview_error.is_none()
                 && self.project_controller.scene_error().is_none()
-                && !self.project_controller.has_pending_operation()
+                && !self.project_controller.has_pending_author_operation()
         });
         self.editor_documents
             .update_scene_hover(&self.declarative, hover);

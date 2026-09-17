@@ -25,6 +25,7 @@ jobs:
       - name: Apply and verify reviewed changes
         run: |
           python3 .github/blueprint-latency-apply.py
+          python3 .github/blueprint-latency-followup.py
           git diff --check
           mkdir -p /tmp/latency-logs
       - uses: actions/cache/restore@v4
@@ -66,7 +67,8 @@ jobs:
           set -o pipefail
           cargo test --locked -p cell_project --lib external -- --nocapture --test-threads=1 2>&1 | tee /tmp/latency-logs/external.log
           cargo test --locked -p cell_project --test external_changes -- --test-threads=1 2>&1 | tee /tmp/latency-logs/external-integration.log
-          cargo test --locked -p cell_project --lib prepared -- --test-threads=1 2>&1 | tee /tmp/latency-logs/prepared.log
+          cargo test --locked -p cell_project --test desktop_open -- --test-threads=1 2>&1 | tee /tmp/latency-logs/desktop.log
+          cargo test --locked -p cell_project --test domain_relations prepared -- --test-threads=1 2>&1 | tee /tmp/latency-logs/prepared.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -93,7 +95,7 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           xargs -d '\n' git add -- < /tmp/blueprint-latency-files.txt
-          git rm .github/blueprint-latency-external.py .github/blueprint-latency-backend.py .github/blueprint-latency-fields.py .github/blueprint-latency-apply.py .github/workflows/blueprint-latency-source.yml .github/workflows/blueprint-latency-validate.yml
+          git rm .github/blueprint-latency-external.py .github/blueprint-latency-backend.py .github/blueprint-latency-fields.py .github/blueprint-latency-apply.py .github/blueprint-latency-followup.py .github/workflows/blueprint-latency-source.yml .github/workflows/blueprint-latency-validate.yml
           git diff --cached --check
           git commit -m 'fix(editor): remove redundant property-edit IO and preserve blueprint input feedback'
           git push origin HEAD:refs/heads/fix/scene-loading-inspector-stability

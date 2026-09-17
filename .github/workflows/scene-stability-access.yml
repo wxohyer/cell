@@ -1,0 +1,93 @@
+name: Scene stability final validation
+
+on:
+  push:
+    branches: [fix/scene-loading-inspector-stability]
+    paths: [.github/scene-stability-access.py]
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  validate:
+    if: github.ref == 'refs/heads/fix/scene-loading-inspector-stability'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_BUILD_JOBS: 2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+          fetch-depth: 0
+      - name: Apply baseline-checked follow-up
+        run: |
+          python3 .github/scene-stability-access.py
+          git diff --check
+          rustup toolchain install 1.90.0 --profile minimal --component rustfmt
+          rustfmt +1.90.0 --edition 2024 --config skip_children=true app/cell_editor/src/project_controller.rs app/cell_editor/src/project_controller/scene_loading.rs app/cell_editor/src/project_controller/scene_edit_queue.rs app/cell_editor/src/editor_documents.rs
+          git diff --check
+      - name: Publish fix only to the test branch and remove temporary helpers
+        run: |
+          test "$GITHUB_REF" = refs/heads/fix/scene-loading-inspector-stability
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add app/cell_editor
+          git rm .github/scene-stability-access.py .github/workflows/scene-stability-access.yml
+          git commit -m 'fix(editor): preserve inspector access during Web resource borrowing'
+          git push origin HEAD:refs/heads/fix/scene-loading-inspector-stability
+          git rev-parse HEAD > /tmp/validation-commit.txt
+      - name: Prepare test environment
+        run: |
+          git lfs install --local
+          git lfs pull
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libudev-dev pkg-config mesa-vulkan-drivers
+          rustup show active-toolchain
+          python3 scripts/check_environment.py
+          python3 scripts/check_docs.py
+      - name: New interaction and access regressions
+        run: |
+          set -o pipefail
+          cargo test --locked -p cell_editor --lib scene_stability -- --nocapture 2>&1 | tee /tmp/scene-stability.log
+          cargo test --locked -p cell_editor --lib scene_edit_queue -- --nocapture 2>&1 | tee /tmp/scene-access.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: new-stability-tests
+          path: |
+            /tmp/validation-commit.txt
+            /tmp/scene-stability.log
+            /tmp/scene-access.log
+      - name: Existing scene regressions (serial)
+        if: success() || failure()
+        run: |
+          set -o pipefail
+          cargo test --locked -p cell_editor --lib ui::scene_tests -- --test-threads=1 2>&1 | tee /tmp/scene-existing.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: existing-scene-tests
+          path: /tmp/scene-existing.log
+      - name: InputNumber regressions
+        if: success() || failure()
+        run: |
+          set -o pipefail
+          cargo test --locked -p eui --lib widgets::input_number 2>&1 | tee /tmp/input-number.log
+      - name: WebAssembly compatibility
+        if: success() || failure()
+        run: |
+          set -o pipefail
+          cargo check --locked -p cell_editor --target wasm32-unknown-unknown 2>&1 | tee /tmp/scene-wasm.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: number-and-wasm-validation
+          path: |
+            /tmp/input-number.log
+            /tmp/scene-wasm.log

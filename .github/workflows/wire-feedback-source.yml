@@ -1,0 +1,23 @@
+name: Wire feedback source inspection
+on:
+  push:
+    branches: [fix/scene-loading-inspector-stability]
+    paths: [.github/workflows/wire-feedback-source.yml]
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+          persist-credentials: false
+      - name: Archive tracked text sources only
+        run: |
+          git archive --format=zip HEAD AGENTS.md README.md app/cell_editor editor docs/architecture/editor-interaction-command-contract.md docs/development/blueprint-node-editing-ux.md rust-toolchain.toml Cargo.toml Cargo.lock .github/workflows/ci.yml > wire-feedback-source.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wire-feedback-source
+          path: wire-feedback-source.zip
+          retention-days: 1

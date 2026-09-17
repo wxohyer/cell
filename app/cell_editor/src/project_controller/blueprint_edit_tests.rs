@@ -645,3 +645,6 @@ fn disconnect_and_special_properties_use_domain_transactions() {
         assert!(node.pin_index(pin).is_some());
     }
 }
+
+#[path = "blueprint_latency_tests.rs"]
+mod latency;

@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ProjectExternalChangeState {
@@ -14,20 +15,31 @@ pub enum ProjectExternalChangeState {
 pub struct DesktopProjectWatcher {
     root: PathBuf,
     baseline: BTreeMap<String, FileStamp>,
+    // Observed hashes are a disposable IO cache, never the accepted author baseline.
+    observed: Mutex<ScanCache>,
 }
 
 impl DesktopProjectWatcher {
     pub fn new(root: impl Into<PathBuf>) -> Result<Self, ProjectExternalChangeError> {
         let root = root.into();
-        let baseline = scan(&root)?;
-        Ok(Self { root, baseline })
+        let mut observed = ScanCache::default();
+        let baseline = scan(&root, &mut observed)?;
+        Ok(Self {
+            root,
+            baseline,
+            observed: Mutex::new(observed),
+        })
     }
 
     pub fn poll(
         &self,
         dirty: bool,
     ) -> Result<ProjectExternalChangeState, ProjectExternalChangeError> {
-        let current = scan(&self.root)?;
+        let mut observed = self
+            .observed
+            .lock()
+            .map_err(|_| std::io::Error::other("project observation cache poisoned"))?;
+        let current = scan(&self.root, &mut observed)?;
         let paths = changed_paths(&self.baseline, &current);
         if paths.is_empty() {
             Ok(ProjectExternalChangeState::Unchanged)
@@ -72,7 +84,11 @@ impl DesktopProjectWatcher {
 
     #[cfg(test)]
     pub fn refresh(&mut self) -> Result<(), ProjectExternalChangeError> {
-        self.baseline = scan(&self.root)?;
+        let observed = self
+            .observed
+            .get_mut()
+            .map_err(|_| std::io::Error::other("project observation cache poisoned"))?;
+        self.baseline = scan(&self.root, observed)?;
         Ok(())
     }
 }
@@ -82,7 +98,15 @@ struct FileStamp {
     hash: [u8; 32],
 }
 
-fn scan(root: &Path) -> Result<BTreeMap<String, FileStamp>, ProjectExternalChangeError> {
+#[path = "external_hash_cache.rs"]
+mod hash_cache;
+use hash_cache::{FileIdentity, ScanCache};
+
+fn scan(
+    root: &Path,
+    cache: &mut ScanCache,
+) -> Result<BTreeMap<String, FileStamp>, ProjectExternalChangeError> {
+    cache.begin_scan();
     let mut files = BTreeMap::new();
     for relative in [
         "project.json",
@@ -90,9 +114,10 @@ fn scan(root: &Path) -> Result<BTreeMap<String, FileStamp>, ProjectExternalChang
         ".cell/catalog.json",
         ".cell/session/resource-state.json",
     ] {
-        insert_file(root, &root.join(relative), &mut files)?;
+        insert_file(root, &root.join(relative), &mut files, cache)?;
     }
-    scan_directory(root, &root.join("Content"), &mut files)?;
+    scan_directory(root, &root.join("Content"), &mut files, cache)?;
+    cache.retain(&files);
     Ok(files)
 }
 
@@ -100,6 +125,7 @@ fn scan_directory(
     root: &Path,
     directory: &Path,
     files: &mut BTreeMap<String, FileStamp>,
+    cache: &mut ScanCache,
 ) -> Result<(), ProjectExternalChangeError> {
     let mut pending = vec![(directory.to_owned(), 0usize)];
     let mut count = 0;
@@ -124,7 +150,7 @@ fn scan_directory(
             if entry.file_type()?.is_dir() {
                 pending.push((entry.path(), depth + 1));
             } else {
-                insert_file(root, &entry.path(), files)?;
+                insert_file(root, &entry.path(), files, cache)?;
             }
         }
     }
@@ -135,6 +161,7 @@ fn insert_file(
     root: &Path,
     path: &Path,
     files: &mut BTreeMap<String, FileStamp>,
+    cache: &mut ScanCache,
 ) -> Result<(), ProjectExternalChangeError> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
@@ -149,7 +176,15 @@ fn insert_file(
         .map_err(|_| ProjectExternalChangeError::PathEscape(path.to_owned()))?
         .to_string_lossy()
         .replace('\\', "/");
+    let identity = FileIdentity::of(&metadata);
+    if let Some(stamp) = cache.get(&relative, identity.as_ref()) {
+        files.insert(relative, stamp);
+        return Ok(());
+    }
     let mut file = fs::File::open(path)?;
+    if identity.is_some() && FileIdentity::of(&file.metadata()?) != identity {
+        return Err(std::io::Error::other("file replaced during external scan").into());
+    }
     let mut hash = Sha256::new();
     let mut buffer = [0u8; 65536];
     loop {
@@ -157,14 +192,24 @@ fn insert_file(
         if len == 0 {
             break;
         }
+        cache.record_read(len);
         hash.update(&buffer[..len]);
     }
-    files.insert(
-        relative,
-        FileStamp {
-            hash: hash.finalize().into(),
-        },
-    );
+    // Never cache an observation spanning a concurrent write or path replacement.
+    let after = fs::symlink_metadata(path)?;
+    if !after.is_file() || after.file_type().is_symlink() {
+        return Err(ProjectExternalChangeError::PathEscape(path.to_owned()));
+    }
+    if identity.is_some()
+        && (FileIdentity::of(&file.metadata()?) != identity || FileIdentity::of(&after) != identity)
+    {
+        return Err(std::io::Error::other("file changed during external scan").into());
+    }
+    let stamp = FileStamp {
+        hash: hash.finalize().into(),
+    };
+    cache.insert(relative.clone(), identity, stamp);
+    files.insert(relative, stamp);
     Ok(())
 }
 

@@ -19,7 +19,7 @@ pub struct BlueprintEditAction {
     pub kind: BlueprintEditKind,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum BlueprintEditKind {
     Create {
         template: NodeTemplate,

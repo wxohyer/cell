@@ -2485,38 +2485,7 @@ impl ProjectController {
                 if let Ok(snapshot) = session.current_explorer_snapshot() {
                     self.document_revision =
                         Some(cell_project::ProjectRevision::new(snapshot.generation));
-                    self.document_metadata = snapshot
-                        .entries
-                        .iter()
-                        .filter_map(|entry| {
-                            let ProjectEntryRef::Asset { id } = entry.key else {
-                                return None;
-                            };
-                            let ProjectEntryKind::Asset { asset_kind } = &entry.kind else {
-                                return None;
-                            };
-                            let kind = self
-                                .editor_registry
-                                .route_asset(
-                                    asset_kind,
-                                    entry
-                                        .relative_path
-                                        .as_ref()
-                                        .map_or("", |path| path.as_str()),
-                                )
-                                .kind;
-                            (matches!(
-                                kind,
-                                EditorKind::Scene
-                                    | EditorKind::Ui
-                                    | EditorKind::Blueprint
-                                    | EditorKind::Material
-                                    | EditorKind::Model
-                                    | EditorKind::Effect
-                            ) || is_raster_asset(asset_kind))
-                            .then(|| (id, entry.display_name.clone(), kind))
-                        })
-                        .collect();
+                    self.document_metadata = document_metadata_from_snapshot(&snapshot);
                 }
             }
             self.refresh_image_cache();
@@ -3644,6 +3613,42 @@ fn model_from_session_projection(
     let snapshot =
         snapshot_from_session_projection(session, projection).map_err(|error| error.to_string())?;
     model_from_project_snapshot(session, &snapshot)
+}
+
+fn document_metadata_from_snapshot(
+    snapshot: &ProjectExplorerSnapshot,
+) -> Vec<(AssetId, String, EditorKind)> {
+    snapshot
+        .entries
+        .iter()
+        .filter_map(|entry| {
+            let ProjectEntryRef::Asset { id } = entry.key else {
+                return None;
+            };
+            let ProjectEntryKind::Asset { asset_kind } = &entry.kind else {
+                return None;
+            };
+            let kind = EditorRegistry::new()
+                .route_asset(
+                    asset_kind,
+                    entry
+                        .relative_path
+                        .as_ref()
+                        .map_or("", |path| path.as_str()),
+                )
+                .kind;
+            (matches!(
+                kind,
+                EditorKind::Scene
+                    | EditorKind::Ui
+                    | EditorKind::Blueprint
+                    | EditorKind::Material
+                    | EditorKind::Model
+                    | EditorKind::Effect
+            ) || is_raster_asset(asset_kind))
+            .then(|| (id, entry.display_name.clone(), kind))
+        })
+        .collect()
 }
 
 fn snapshot_from_session_projection(

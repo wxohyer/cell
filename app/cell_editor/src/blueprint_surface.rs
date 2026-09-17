@@ -18,6 +18,10 @@ use std::{
     time::Instant,
 };
 
+#[path = "blueprint_field_feedback.rs"]
+mod field_feedback;
+use field_feedback::PendingField;
+
 const WIRE_SNAP_RADIUS: f32 = crate::blueprint_paint::WireFusion::RANGE;
 
 #[derive(Default)]
@@ -44,6 +48,7 @@ struct State {
     input_actions: BlueprintInputActions,
     disconnect_cursor: Option<Vec2>,
     pending_move: Option<PendingMove>,
+    pending_field: Option<PendingField>,
     field_select: Option<(WidgetId, FieldLease)>,
     field_checkbox: Option<(WidgetId, FieldLease)>,
 }
@@ -114,6 +119,7 @@ impl State {
             .filter(|id| nodes.contains(id))
             .or_else(|| nodes.last().copied());
         if self.selected != primary || self.selected_nodes != nodes {
+            self.pending_field = None;
             self.pending_move = None;
             self.field_select = None;
             self.selected = primary;
@@ -130,6 +136,10 @@ impl State {
     }
     fn clear_queued_edits(&mut self) {
         self.edits.clear();
+        if self.pending_field.as_ref().is_some_and(|p| !p.accepted) {
+            self.pending_field = None;
+            self.epoch = self.epoch.wrapping_add(1);
+        }
         if self.pending_move.is_some_and(|pending| !pending.accepted) {
             self.pending_move = None;
             self.epoch = self.epoch.wrapping_add(1);
@@ -267,6 +277,7 @@ impl BlueprintViews {
             return;
         }
         if document.is_none() || selected != s.selected {
+            s.pending_field = None;
             s.pending_move = None;
             s.field_select = None;
         }
@@ -306,6 +317,7 @@ impl BlueprintViews {
             .filter(|id| nodes.contains(id))
             .or_else(|| nodes.last().copied());
         if s.selected_nodes != nodes || s.selected != primary {
+            s.pending_field = None;
             s.selected_wire = None;
             s.selected_nodes = nodes;
             s.selected = primary;
@@ -353,7 +365,7 @@ impl BlueprintViews {
     pub fn begin_rename(&self, scene: &mut eui::UiScene) -> bool {
         let (ids, lease, title) = {
             let s = self.state.borrow();
-            if s.read_only || s.busy || s.pending_move.is_some() {
+            if s.read_only || s.busy || (s.pending_move.is_some() || s.pending_field.is_some()) {
                 return false;
             }
             let (Some(context), Some(node)) = (s.context, s.selected) else {
@@ -428,6 +440,13 @@ impl BlueprintViews {
     ) {
         self.sync(Some(document), selected, status);
         let mut s = self.state.borrow_mut();
+        if s.pending_field
+            .as_ref()
+            .is_some_and(|p| p.lease.context != context)
+        {
+            s.pending_field = None;
+            s.epoch = s.epoch.wrapping_add(1);
+        }
         if s.pending_move
             .is_some_and(|pending| pending.context != context)
         {
@@ -439,6 +458,9 @@ impl BlueprintViews {
     /// Successful completion is retired by sync_author_snapshot when its graph arrives.
     pub fn reject_submitted_move(&self) {
         let mut s = self.state.borrow_mut();
+        if s.pending_field.take().is_some() {
+            s.epoch = s.epoch.wrapping_add(1);
+        }
         if s.pending_move.take().is_some() {
             s.epoch = s.epoch.wrapping_add(1);
         }
@@ -453,6 +475,17 @@ impl BlueprintViews {
     /// Submission acknowledgement is separate from both busy state and graph delivery.
     pub fn move_submission_result(&self, action: &BlueprintEditAction, accepted: bool) {
         let mut s = self.state.borrow_mut();
+        if s.pending_field
+            .as_ref()
+            .is_some_and(|p| p.lease.context == action.context && p.kind == action.kind)
+        {
+            if accepted {
+                s.pending_field.as_mut().unwrap().accepted = true;
+            } else {
+                s.pending_field = None;
+                s.epoch = s.epoch.wrapping_add(1);
+            }
+        }
         if s.pending_move.is_some_and(|pending| {
             pending.context == action.context
                 && matches!(action.kind, BlueprintEditKind::Move { node, position }
@@ -487,6 +520,16 @@ impl BlueprintViews {
             if s.pending_move.take().is_some() {
                 s.epoch = s.epoch.wrapping_add(1);
             }
+        }
+        if s.pending_field.as_ref().is_some_and(|p| {
+            read_only
+                || s.selected != Some(p.lease.node)
+                || context.is_some_and(|c| {
+                    c.project != p.lease.context.project || c.asset != p.lease.context.asset
+                })
+        }) {
+            s.pending_field = None;
+            s.epoch = s.epoch.wrapping_add(1);
         }
         if s.context != context || s.read_only != read_only || s.busy != busy {
             s.clear_queued_edits();
@@ -847,7 +890,12 @@ impl BlueprintViews {
             }
             _ => return false,
         };
-        if source != action.source || s.context != Some(lease.context) || s.read_only || s.busy {
+        if source != action.source
+            || s.context != Some(lease.context)
+            || s.read_only
+            || s.busy
+            || s.pending_field.is_some()
+        {
             return false;
         }
         let Some(node) = s
@@ -864,10 +912,9 @@ impl BlueprintViews {
         };
         match parse_field(node, lease.field, &value) {
             Ok(kind) => {
-                s.edits.push(BlueprintEditAction {
-                    context: lease.context,
-                    kind,
-                });
+                if !field_feedback::unchanged(node, lease.field, &kind) {
+                    s.queue_field(lease, value, kind);
+                }
                 if action.kind == UiActionKind::SelectionChanged {
                     s.field_select = None;
                 } else {
@@ -1314,6 +1361,7 @@ struct View {
     field_select: eui::Select,
     field_checkbox: eui::Checkbox,
     field: Option<FieldLease>,
+    field_submitted: bool,
     field_inline: Option<Rect>,
     field_selection: Vec<NodeId>,
     field_error: Option<String>,
@@ -1363,6 +1411,7 @@ impl View {
             field_select,
             field_checkbox,
             field: None,
+            field_submitted: false,
             field_inline: None,
             field_selection: Vec::new(),
             field_error: None,
@@ -1446,7 +1495,11 @@ impl View {
     }
     fn editable(&self, context: BlueprintEditContext) -> bool {
         let s = self.state.borrow();
-        s.context == Some(context) && !s.read_only && !s.busy && s.pending_move.is_none()
+        s.context == Some(context)
+            && !s.read_only
+            && !s.busy
+            && s.pending_move.is_none()
+            && s.pending_field.is_none()
     }
     fn cancel_field(&mut self) {
         if self
@@ -1466,6 +1519,8 @@ impl View {
             self.state.borrow_mut().field_checkbox = None;
         }
         self.field = None;
+        self.field_submitted = false;
+        self.field_input.set_read_only(false);
         self.field_inline = None;
         self.field_input
             .update_interaction(eui::EventState::default());
@@ -1523,27 +1578,30 @@ impl View {
                 .is_some_and(|geometry| geometry.bounds == self.bounds)
     }
     fn cancel_stale(&mut self) {
+        let keep_submitted_field = self.reconcile_submitted_field();
         if self.gesture.is_some() && !self.gesture_valid() {
             self.gesture = None;
             self.dirty = true;
         }
-        if self.field.is_some_and(|f| {
-            !self.editable(f.context)
-                || self.state.borrow().selected != Some(f.node)
-                || self.state.borrow().selected_nodes != self.field_selection
-                || (self.field_uses_select(f)
-                    && !self
-                        .state
-                        .borrow()
-                        .field_select
-                        .is_some_and(|(source, _)| source == self.field_select.id()))
-                || (self.field_uses_checkbox(f)
-                    && !self
-                        .state
-                        .borrow()
-                        .field_checkbox
-                        .is_some_and(|(source, _)| source == self.field_checkbox.id()))
-        }) {
+        if !keep_submitted_field
+            && self.field.is_some_and(|f| {
+                !self.editable(f.context)
+                    || self.state.borrow().selected != Some(f.node)
+                    || self.state.borrow().selected_nodes != self.field_selection
+                    || (self.field_uses_select(f)
+                        && !self
+                            .state
+                            .borrow()
+                            .field_select
+                            .is_some_and(|(source, _)| source == self.field_select.id()))
+                    || (self.field_uses_checkbox(f)
+                        && !self
+                            .state
+                            .borrow()
+                            .field_checkbox
+                            .is_some_and(|(source, _)| source == self.field_checkbox.id()))
+            })
+        {
             self.cancel_field();
         }
     }
@@ -1611,7 +1669,9 @@ impl View {
         let data = {
             let s = self.state.borrow();
             s.context
-                .filter(|_| !s.read_only && !s.busy && s.pending_move.is_none())
+                .filter(|_| {
+                    !s.read_only && !s.busy && s.pending_move.is_none() && s.pending_field.is_none()
+                })
                 .and_then(|context| {
                     let node = s.selected?;
                     let (field, _, value) =
@@ -1693,6 +1753,10 @@ impl View {
         let Some(field) = self.field else {
             return true;
         };
+        // Enter repeats and blur cannot resubmit an in-flight command.
+        if self.field_submitted {
+            return true;
+        }
         if !self.editable(field.context) {
             self.cancel_field();
             return false;
@@ -1703,17 +1767,32 @@ impl View {
                 .as_ref()
                 .and_then(|d| d.node(field.node))
                 .ok_or_else(|| "节点已变化".to_owned())
-                .and_then(|node| parse_field(node, field.field, self.field_input.text()))
+                .and_then(|node| {
+                    parse_field(node, field.field, self.field_input.text()).map(|kind| {
+                        let unchanged = field_feedback::unchanged(node, field.field, &kind);
+                        (kind, unchanged)
+                    })
+                })
         };
         match result {
-            Ok(kind) => {
-                self.state.borrow_mut().edits.push(BlueprintEditAction {
-                    context: field.context,
-                    kind,
-                });
-                self.cancel_field();
+            Ok((kind, unchanged)) => {
+                if !unchanged {
+                    self.state.borrow_mut().queue_field(
+                        field,
+                        self.field_input.text().to_owned(),
+                        kind,
+                    );
+                }
+                if matches!(self.kind, Kind::Inspector) {
+                    self.field_submitted = !unchanged;
+                    self.field_input.set_read_only(!unchanged);
+                } else {
+                    // Canvas editors remain popovers; the shared feedback survives closing them.
+                    self.cancel_field();
+                }
                 self.field_error = None;
                 self.field_input.clear_error();
+                self.dirty = true;
                 true
             }
             Err(error) => {
@@ -2301,6 +2380,19 @@ impl View {
                 origin,
                 scale,
             );
+            let state = self.state.borrow();
+            if let Some(pending) = state.pending_field.as_ref().filter(|p| {
+                p.lease.node == node.id && matches!(p.lease.field, Field::Value | Field::PrintText)
+            }) {
+                BlueprintPaint::draw_value_label(
+                    renderer,
+                    node,
+                    self.node_position(node),
+                    origin,
+                    scale,
+                    &pending.value,
+                );
+            }
         }
     }
 
@@ -2692,7 +2784,9 @@ impl Widget for View {
                             }
                             text(r, p + Vec2::new(12., y + 6.), label, 12.);
                             if self.field.is_some_and(|f| {
-                                f.node == n.id && f.field == *field && s.context == Some(f.context)
+                                f.node == n.id
+                                    && f.field == *field
+                                    && (s.context == Some(f.context) || self.field_submitted)
                             }) {
                                 if self.field_uses_select(self.field.unwrap()) {
                                     r.render_widget(&self.field_select);
@@ -2713,6 +2807,11 @@ impl Widget for View {
                                     Some(stroke(Color32::from_rgb(60, 70, 86), 1.)),
                                 );
                                 r.push_clip(rect);
+                                let value = s
+                                    .pending_field
+                                    .as_ref()
+                                    .filter(|p| p.lease.node == n.id && p.lease.field == *field)
+                                    .map_or(value.as_str(), |p| p.value.as_str());
                                 text(r, rect.min + Vec2::new(4., 6.), value, 12.);
                                 r.pop_clip();
                             }
@@ -2735,6 +2834,7 @@ impl Widget for View {
                     if let Some(moving) = cacheable_move {
                         self.draw_cached_node_move(r, d, &s, origin, scale, moving);
                     } else if self.gesture.is_none()
+                        && s.pending_field.is_none()
                         && release.is_none()
                         && self.field.is_none()
                         && self.pan_cache.borrow_mut().prepare_selection(
@@ -2944,12 +3044,16 @@ impl Widget for View {
             {
                 if !self.commit_field() {
                     ctx.request_focus_for(self.field_input.id());
+                } else {
+                    self.cancel_field();
                 }
                 ctx.request_layout();
                 return;
             }
             if ctx.phase() == UiEventPhase::Bubble {
-                self.validate_field_draft();
+                if !self.field_submitted {
+                    self.validate_field_draft();
+                }
                 ctx.request_paint();
                 return;
             }
@@ -3031,7 +3135,8 @@ impl Widget for View {
                 && key_action(&self.state.borrow(), event, BlueprintKeyAction::Delete)
             {
                 let mut s = self.state.borrow_mut();
-                if !s.read_only && !s.busy && s.pending_move.is_none() {
+                if !s.read_only && !s.busy && s.pending_move.is_none() && s.pending_field.is_none()
+                {
                     if let (Some(context), Some(_)) = (s.context, s.selected) {
                         let nodes = s.selected_nodes.clone();
                         s.edits.push(BlueprintEditAction {
@@ -3415,7 +3520,12 @@ impl Widget for View {
                     let field = {
                         let s = self.state.borrow();
                         s.context
-                            .filter(|_| !s.read_only && !s.busy && s.pending_move.is_none())
+                            .filter(|_| {
+                                !s.read_only
+                                    && !s.busy
+                                    && s.pending_move.is_none()
+                                    && s.pending_field.is_none()
+                            })
                             .and_then(|context| {
                                 document.node(node).and_then(|node| {
                                     fields(node)
@@ -3484,8 +3594,12 @@ impl Widget for View {
                 });
                 let context = {
                     let s = self.state.borrow();
-                    s.context
-                        .filter(|_| !s.read_only && !s.busy && s.pending_move.is_none())
+                    s.context.filter(|_| {
+                        !s.read_only
+                            && !s.busy
+                            && s.pending_move.is_none()
+                            && s.pending_field.is_none()
+                    })
                 };
                 if let Some(context) = context {
                     if let Some((node, pin)) = hit_pin {
@@ -3746,6 +3860,24 @@ mod tests {
             if *node == first && name == "blueprint.title" && value == "Renamed node")
         );
         assert_eq!(graph.node(first).unwrap().title, "浮点常量");
+        // A dispatched field is not a fresh author baseline. Acknowledge the first
+        // rename before starting a second, just as the real document host does.
+        assert!(!views.begin_rename(&mut scene));
+        views.move_submission_result(&edits[0], true);
+        let mut context = edits[0].context;
+        context.project_revision =
+            cell_project::ProjectRevision::new(context.project_revision.value() + 1);
+        context.document_revision += 1;
+        let mut confirmed = (*graph).clone();
+        confirmed.node_mut(first).unwrap().title = "Renamed node".into();
+        views.set_edit_context(Some(context), false, false);
+        views.sync_author_snapshot(
+            Arc::new(confirmed),
+            context,
+            Some(first),
+            "confirmed".into(),
+        );
+        views.invalidate_changed_views(&mut scene);
         assert!(views.begin_rename(&mut scene));
         scene.update(Vec2::new(800., 600.), Default::default());
         views.set_selections(&[first, second], Some(first));

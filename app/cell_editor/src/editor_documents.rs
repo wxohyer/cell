@@ -726,6 +726,7 @@ impl EditorDocuments {
                     views.invalidate_changed_views(ui.runtime_mut().scene_mut());
                 }
                 Surface::Blueprint { views, .. } => {
+                    let writable = controller.scene_write_access();
                     let active = Some(key) == active_key.as_ref();
                     views.set_edit_context(
                         if active {

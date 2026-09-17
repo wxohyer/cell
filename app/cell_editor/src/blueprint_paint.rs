@@ -61,6 +61,33 @@ impl BlueprintPaint {
     /// The on-node property presentation and its hit target share this geometry.
     /// Keeping it here prevents the canvas from accepting edits outside the value
     /// that it actually draws.
+    pub(super) fn draw_value_label(
+        renderer: &mut Renderer,
+        node: &BlueprintNode,
+        position: Vec2,
+        origin: Vec2,
+        scale: f32,
+        label: &str,
+    ) {
+        if let Some(pill) = Self::value_rect(node, position, origin, scale) {
+            renderer.draw_rounded_rect(
+                pill,
+                4.0 * scale,
+                Some(Color32::from_rgb(17, 19, 24)),
+                Some(StrokeStyle::new(Color32::from_rgb(53, 58, 67), scale)),
+            );
+            draw_zoomed_text(
+                renderer,
+                Vec2::new(pill.min.x + 8.0 * scale, pill.min.y + 4.0 * scale),
+                label,
+                Color32::from_rgb(190, 198, 210),
+                12.0,
+                scale,
+                Some(pill.width() - 16.0 * scale),
+            );
+        }
+    }
+
     pub fn value_rect(
         node: &BlueprintNode,
         position: Vec2,
@@ -420,23 +447,14 @@ impl BlueprintPaint {
             Some((rect.width() - 26.0 * scale - icon_slot).max(0.0)),
         );
 
-        if let Some(pill) = Self::value_rect(node, position, origin, scale) {
-            renderer.draw_rounded_rect(
-                pill,
-                4.0 * scale,
-                Some(Color32::from_rgb(17, 19, 24)),
-                Some(StrokeStyle::new(Color32::from_rgb(53, 58, 67), scale)),
-            );
-            draw_zoomed_text(
-                renderer,
-                Vec2::new(pill.min.x + 8.0 * scale, pill.min.y + 4.0 * scale),
-                &node.property.display_value(),
-                Color32::from_rgb(190, 198, 210),
-                12.0,
-                scale,
-                Some(pill.width() - 16.0 * scale),
-            );
-        }
+        Self::draw_value_label(
+            renderer,
+            node,
+            position,
+            origin,
+            scale,
+            &node.property.display_value(),
+        );
 
         Self::draw_pins_with_connectivity(
             renderer,

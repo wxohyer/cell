@@ -38,6 +38,7 @@ pub(super) enum BlueprintTaskEvent {
         generation: u64,
         label: String,
         result: Result<cell_project::ProjectCommandResult, ProjectSessionPortError>,
+        delivery: Option<Result<BlueprintEditDelivery, ProjectSessionPortError>>,
     },
 }
 impl ProjectController {
@@ -143,48 +144,7 @@ impl ProjectController {
         }
         let result = self.dispatch_task(
             move || async move {
-                let result = async {
-                    let author = session
-                        .read_author_document(
-                            ProjectAuthorDocumentRequest {
-                                project: key.0,
-                                asset: key.1,
-                                expected_project_revision: ProjectRevision::new(key.2),
-                                max_bytes: 8 * 1024 * 1024,
-                            },
-                            OperationContext::default(),
-                        )
-                        .await?;
-                    let fail = |message: String| {
-                        ProjectSessionPortError::new(
-                            ProjectSessionErrorCode::InvalidRequest,
-                            "Blueprint display",
-                            message,
-                        )
-                    };
-                    if author.project != key.0
-                        || author.asset != key.1
-                        || author.project_revision.value() != key.2
-                        || author.document.domain != "cell.blueprint"
-                    {
-                        return Err(fail("Blueprint 作者文档身份不一致".into()));
-                    }
-                    let document = BlueprintProjectAdapter::new()
-                        .decode(&author.document.bytes)
-                        .map_err(|e| fail(e.to_string()))?;
-                    if document.nodes.len() > 4096 || document.connections.len() > 16384 {
-                        return Err(fail("Blueprint 超出当前显示预算".into()));
-                    }
-                    Ok(Arc::new(BlueprintAuthorSnapshot {
-                        project: key.0,
-                        asset: key.1,
-                        project_revision: author.project_revision,
-                        document_revision: author.document.revision,
-                        document: Arc::new(document),
-                        dirty: author.document.dirty,
-                    }))
-                }
-                .await;
+                let result = read_blueprint_snapshot(session.as_ref(), key).await;
                 ProjectTaskEvent::Blueprint(BlueprintTaskEvent::Loaded { key, result })
             },
             "正在读取 Blueprint…".into(),
@@ -205,11 +165,38 @@ impl ProjectController {
                 generation,
                 label,
                 result,
+                delivery,
             } => {
                 let current = self.blueprint_key() == Some(key)
                     && self.blueprint_author.generation.load(Ordering::Acquire) == generation;
                 self.blueprint_author.pending_edit = false;
                 self.blueprint_author.attempted = None;
+                if current
+                    && result
+                        .as_ref()
+                        .is_ok_and(|r| r.status == ProjectCommandStatus::Applied)
+                    && let Some(Ok(delivery)) = delivery
+                    && delivery.projection == self.browser_projection
+                {
+                    let revision = delivery.snapshot.project_revision;
+                    self.document_revision = Some(revision);
+                    self.document_metadata = delivery.metadata;
+                    self.model = delivery.model;
+                    self.invalidate_scene_snapshot();
+                    let new_key = (key.0, key.1, revision.value());
+                    self.apply_blueprint_event(BlueprintTaskEvent::Loaded {
+                        key: new_key,
+                        result: Ok(delivery.snapshot),
+                    });
+                    self.blueprint_author.attempted = Some(new_key);
+                    return ProjectControllerOutcome {
+                        status: format!("{label} · Revision {}", revision.value()),
+                        model_changed: true,
+                        ..ProjectControllerOutcome::default()
+                    };
+                }
+                // A failed/obsolete read must never erase an already Applied write. Fall
+                // back to the ordinary completion and refresh/recovery path, without retrying it.
                 return match result {
                     Ok(result) if self.current_project_id() == Some(key.0) => self
                         .apply_task_event(ProjectTaskEvent::CommandCompleted {
@@ -280,6 +267,93 @@ impl ProjectController {
             ..outcome(self.blueprint_status())
         }
     }
+}
+
+// A single worker receipt delivers both the accepted author graph and its UI projection.
+// These are query results, not another author state or GUI-only write path.
+pub(super) struct BlueprintEditDelivery {
+    snapshot: Arc<BlueprintAuthorSnapshot>,
+    model: ProjectExplorerModel,
+    metadata: Vec<(AssetId, String, EditorKind)>,
+    projection: BrowserProjection,
+}
+async fn read_blueprint_snapshot(
+    session: &dyn ProjectSessionPort,
+    key: (ProjectId, AssetId, u64),
+) -> Result<Arc<BlueprintAuthorSnapshot>, ProjectSessionPortError> {
+    let author = session
+        .read_author_document(
+            ProjectAuthorDocumentRequest {
+                project: key.0,
+                asset: key.1,
+                expected_project_revision: ProjectRevision::new(key.2),
+                max_bytes: 8 * 1024 * 1024,
+            },
+            OperationContext::default(),
+        )
+        .await?;
+    let fail = |message: String| {
+        ProjectSessionPortError::new(
+            ProjectSessionErrorCode::InvalidRequest,
+            "Blueprint display",
+            message,
+        )
+    };
+    if author.project != key.0
+        || author.asset != key.1
+        || author.project_revision.value() != key.2
+        || author.document.domain != "cell.blueprint"
+    {
+        return Err(fail("Blueprint 作者文档身份不一致".into()));
+    }
+    let document = BlueprintProjectAdapter::new()
+        .decode(&author.document.bytes)
+        .map_err(|e| fail(e.to_string()))?;
+    if document.nodes.len() > 4096 || document.connections.len() > 16384 {
+        return Err(fail("Blueprint 超出当前显示预算".into()));
+    }
+    Ok(Arc::new(BlueprintAuthorSnapshot {
+        project: key.0,
+        asset: key.1,
+        project_revision: author.project_revision,
+        document_revision: author.document.revision,
+        document: Arc::new(document),
+        dirty: author.document.dirty,
+    }))
+}
+async fn read_blueprint_delivery(
+    session: &dyn ProjectSessionPort,
+    key: (ProjectId, AssetId, u64),
+    projection: BrowserProjection,
+) -> Result<BlueprintEditDelivery, ProjectSessionPortError> {
+    let snapshot = read_blueprint_snapshot(session, key).await?;
+    let explorer = session.current_explorer_snapshot()?;
+    if explorer.project_id != key.0 || explorer.generation != key.2 {
+        return Err(blueprint_failure(
+            ProjectSessionErrorCode::RevisionConflict,
+            "project changed before Blueprint presentation delivery",
+        ));
+    }
+    let metadata = document_metadata_from_snapshot(&explorer);
+    let browser = if projection == BrowserProjection::Full {
+        explorer
+    } else {
+        snapshot_from_session_projection(session, &projection)?
+    };
+    if browser.project_id != key.0 || browser.generation != key.2 {
+        return Err(blueprint_failure(
+            ProjectSessionErrorCode::RevisionConflict,
+            "project changed during Blueprint presentation delivery",
+        ));
+    }
+    let model = model_from_project_snapshot(session, &browser)
+        .map_err(|e| blueprint_failure(ProjectSessionErrorCode::Internal, e))?;
+    Ok(BlueprintEditDelivery {
+        snapshot,
+        model,
+        metadata,
+        projection,
+    })
 }
 
 fn blueprint_name(value: &str) -> SemanticName {
@@ -584,20 +658,8 @@ impl ProjectController {
                 "蓝图作者文档尚未加载",
             )
         })?;
-        let current = self
-            .session
-            .as_ref()
-            .ok_or_else(|| {
-                scene_controller_error(ProjectSessionErrorCode::InvalidTarget, "未打开项目")
-            })?
-            .current_explorer_snapshot()
-            .map_err(scene_port_outcome)?;
-        if current.project_id != s.project || current.generation != s.project_revision.value() {
-            return Err(scene_controller_error(
-                ProjectSessionErrorCode::RevisionConflict,
-                "蓝图快照已过期，请刷新",
-            ));
-        }
+        // The immutable view supplies the baseline. Live revision/permission/Head checks
+        // belong to prepare_command on the worker, not two synchronous full-tree UI reads.
         Ok(s)
     }
     fn execute_blueprint_command(
@@ -619,6 +681,7 @@ impl ProjectController {
         let guard = self.blueprint_author.generation.clone();
         let session = self.session.as_ref().unwrap().clone();
         let label = label.to_owned();
+        let projection = self.browser_projection.clone();
         self.blueprint_author.pending_edit = true;
         let outcome = self.dispatch_task(
             move || async move {
@@ -634,18 +697,40 @@ impl ProjectController {
                         }
                     };
                     check()?;
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let started = Instant::now();
                     let prepared = session
                         .prepare_command(command, label.clone(), revision)
                         .await?;
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let prepared_at = Instant::now();
                     check()?;
-                    session.apply_prepared(prepared).await
+                    let result = session.apply_prepared(prepared).await;
+                    #[cfg(not(target_arch = "wasm32"))]
+                    log::debug!(target: "cell_editor::blueprint_latency",
+                        "prepare_ms={:.3} apply_ms={:.3}",
+                        prepared_at.duration_since(started).as_secs_f64() * 1000.,
+                        prepared_at.elapsed().as_secs_f64() * 1000.);
+                    result
                 }
                 .await;
+                let delivery = match &result {
+                    Ok(result) if result.status == ProjectCommandStatus::Applied => Some(
+                        read_blueprint_delivery(
+                            session.as_ref(),
+                            (key.0, key.1, result.revision.value()),
+                            projection,
+                        )
+                        .await,
+                    ),
+                    _ => None,
+                };
                 ProjectTaskEvent::Blueprint(BlueprintTaskEvent::Edited {
                     key,
                     generation,
                     label,
                     result,
+                    delivery,
                 })
             },
             "正在更新 Blueprint…".into(),

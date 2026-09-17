@@ -468,3 +468,6 @@ Inspector 提交保留未确认的显示值，并复用 Gizmo 的临时视觉覆
 唯一作者权威。写入期间输入保持焦点但暂时只读，最终快照到达后交接，失败明确回退。
 变换未改变时不启动事务。详情与回归入口见
 [场景加载与属性稳定性](docs/scene-inspector-stability.md)。
+
+蓝图属性提交的即时反馈、后台快照交接和 Desktop 外改检测缓存见
+[属性提交响应](docs/blueprint-property-latency.md)。

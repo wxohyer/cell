@@ -4,6 +4,9 @@
 use super::FileStamp;
 use std::collections::BTreeMap;
 
+// Match the scan entry limit plus the four root metadata files, even after failed scans.
+const MAX_OBSERVATIONS: usize = 100_004;
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct FileIdentity {
     device: u64,
@@ -44,21 +47,30 @@ pub(super) struct ScanCache {
 impl ScanCache {
     pub(super) fn begin_scan(&mut self) {
         #[cfg(test)]
-        { self.bytes_read = 0; }
+        {
+            self.bytes_read = 0;
+        }
     }
     pub(super) fn record_read(&mut self, bytes: usize) {
         #[cfg(test)]
-        { self.bytes_read += bytes as u64; }
+        {
+            self.bytes_read += bytes as u64;
+        }
         #[cfg(not(test))]
         let _ = bytes;
     }
     pub(super) fn get(&self, path: &str, identity: Option<&FileIdentity>) -> Option<FileStamp> {
         let identity = identity?;
-        self.entries.get(path).filter(|(old, _)| old == identity).map(|(_, hash)| *hash)
+        self.entries
+            .get(path)
+            .filter(|(old, _)| old == identity)
+            .map(|(_, hash)| *hash)
     }
     pub(super) fn insert(&mut self, path: String, identity: Option<FileIdentity>, hash: FileStamp) {
         if let Some(identity) = identity {
-            self.entries.insert(path, (identity, hash));
+            if self.entries.len() < MAX_OBSERVATIONS || self.entries.contains_key(&path) {
+                self.entries.insert(path, (identity, hash));
+            }
         } else {
             self.entries.remove(&path);
         }
@@ -85,23 +97,64 @@ mod tests {
         let cold = start.elapsed();
         let stamp = fs::metadata(&path).unwrap();
         let start = std::time::Instant::now();
-        assert_eq!(watcher.poll(false).unwrap(), ProjectExternalChangeState::Unchanged);
+        assert_eq!(
+            watcher.poll(false).unwrap(),
+            ProjectExternalChangeState::Unchanged
+        );
         let warm = start.elapsed();
         let bytes = watcher.observed.lock().unwrap().bytes_read;
-        if FileIdentity::of(&stamp).is_some() { assert_eq!(bytes, 0); }
+        if FileIdentity::of(&stamp).is_some() {
+            assert_eq!(bytes, 0);
+        }
         eprintln!("external scan 16MiB: cold={cold:?}, warm={warm:?}, warm_bytes={bytes}");
         // mtime and length alone are not sufficient: preserve both deliberately.
         std::thread::sleep(std::time::Duration::from_millis(2));
         let mut file = fs::OpenOptions::new().write(true).open(&path).unwrap();
         std::io::Write::write_all(&mut file, &[8]).unwrap();
-        file.set_times(fs::FileTimes::new().set_modified(stamp.modified().unwrap())).unwrap();
-        assert!(matches!(watcher.poll(true).unwrap(), ProjectExternalChangeState::Conflict { .. }));
-        assert_eq!(watcher.observed.lock().unwrap().bytes_read, 16 * 1024 * 1024);
+        file.set_times(fs::FileTimes::new().set_modified(stamp.modified().unwrap()))
+            .unwrap();
+        assert!(matches!(
+            watcher.poll(true).unwrap(),
+            ProjectExternalChangeState::Conflict { .. }
+        ));
+        assert_eq!(
+            watcher.observed.lock().unwrap().bytes_read,
+            16 * 1024 * 1024
+        );
         // A cached external image is not acknowledged merely because it was observed.
-        assert!(matches!(watcher.poll(false).unwrap(), ProjectExternalChangeState::ReloadAvailable { .. }));
+        assert!(matches!(
+            watcher.poll(false).unwrap(),
+            ProjectExternalChangeState::ReloadAvailable { .. }
+        ));
         fs::remove_file(path).unwrap();
-        assert!(matches!(watcher.poll(false).unwrap(), ProjectExternalChangeState::ReloadAvailable { .. }));
+        assert!(matches!(
+            watcher.poll(false).unwrap(),
+            ProjectExternalChangeState::ReloadAvailable { .. }
+        ));
         assert!(watcher.observed.lock().unwrap().entries.is_empty());
+    }
+
+    #[test]
+    fn interrupted_scans_cannot_grow_the_observation_cache_without_bound() {
+        let mut cache = ScanCache::default();
+        let identity = FileIdentity {
+            device: 1,
+            inode: 2,
+            size: 3,
+            modified: (4, 5),
+            changed: (6, 7),
+        };
+        for index in 0..MAX_OBSERVATIONS + 4 {
+            cache.insert(
+                index.to_string(),
+                Some(identity.clone()),
+                FileStamp { hash: [0; 32] },
+            );
+        }
+        assert_eq!(cache.entries.len(), MAX_OBSERVATIONS);
+        let updated = FileStamp { hash: [1; 32] };
+        cache.insert("0".into(), Some(identity.clone()), updated);
+        assert_eq!(cache.get("0", Some(&identity)), Some(updated));
     }
 
     #[test]

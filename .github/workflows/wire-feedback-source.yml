@@ -13,9 +13,9 @@ jobs:
         with:
           lfs: false
           persist-credentials: false
-      - name: Archive tracked text sources only
+      - name: Archive tracked source files without binary assets
         run: |
-          git archive --format=zip HEAD AGENTS.md README.md app/cell_editor editor docs/architecture/editor-interaction-command-contract.md docs/development/blueprint-node-editing-ux.md rust-toolchain.toml Cargo.toml Cargo.lock > wire-feedback-source.zip
+          GIT_LFS_SKIP_SMUDGE=1 git archive --format=zip HEAD AGENTS.md README.md app/cell_editor/src app/cell_editor/docs app/cell_editor/README.md editor/src editor/README.md docs/architecture/editor-interaction-command-contract.md docs/development/blueprint-node-editing-ux.md rust-toolchain.toml Cargo.toml Cargo.lock > wire-feedback-source.zip
       - uses: actions/upload-artifact@v4
         with:
           name: wire-feedback-source

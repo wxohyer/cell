@@ -1,5 +1,6 @@
 //! Rebuildable view-local paint projection. Camera translation is never an author edit.
 use crate::blueprint_paint::BlueprintPaint;
+use crate::blueprint_surface::wire_feedback::{WirePreview, presented_edges};
 use cell_graphics::UiMesh;
 use editor::{BlueprintEditor, NodeId};
 use eui::Renderer;
@@ -12,6 +13,7 @@ use std::{
 pub(crate) struct PanCache {
     document: Option<Arc<BlueprintEditor>>,
     epoch: u64,
+    wire_preview: Option<WirePreview>,
     selected: Vec<NodeId>,
     scale: f32,
     icons: Option<eui::IconPaintStamp>,
@@ -27,6 +29,7 @@ impl Default for PanCache {
         Self {
             document: None,
             epoch: 0,
+            wire_preview: None,
             selected: Vec::new(),
             scale: 0.,
             icons: None,
@@ -74,6 +77,7 @@ impl PanCache {
 
     /// Build once at the current zoom; CPU replay and the retained GPU layer
     /// consume the same immutable geometry, complete selection, and atlas provenance.
+    #[cfg(test)]
     pub fn prepare_selection(
         &mut self,
         r: &mut Renderer,
@@ -81,6 +85,18 @@ impl PanCache {
         epoch: u64,
         selected: &[NodeId],
         scale: f32,
+    ) -> bool {
+        self.prepare_selection_with_wires(r, document, epoch, selected, scale, None)
+    }
+
+    pub(crate) fn prepare_selection_with_wires(
+        &mut self,
+        r: &mut Renderer,
+        document: &Arc<BlueprintEditor>,
+        epoch: u64,
+        selected: &[NodeId],
+        scale: f32,
+        wire_preview: Option<WirePreview>,
     ) -> bool {
         // Larger documents retain their existing visible-only path instead of allocating an unbounded cache.
         if document.nodes.len() > 1024 || document.connections.len() > 4096 {
@@ -91,6 +107,7 @@ impl PanCache {
             .as_ref()
             .is_some_and(|old| Arc::ptr_eq(old, document))
             && self.epoch == epoch
+            && self.wire_preview == wire_preview
             && self.selected == selected
             && self.scale == scale
             && self.icons == r.icon_paint_stamp()
@@ -100,13 +117,11 @@ impl PanCache {
         }
         if !valid {
             let nodes: BTreeMap<_, _> = document.nodes.iter().map(|n| (n.id, n)).collect();
-            let connected: BTreeSet<_> = document
-                .connections
-                .iter()
+            let connected: BTreeSet<_> = presented_edges(document, wire_preview)
                 .flat_map(|e| [(e.from_node, e.from_pin), (e.to_node, e.to_pin)])
                 .collect();
             let mesh = r.capture_unclipped(|r| {
-                for edge in &document.connections {
+                for edge in presented_edges(document, wire_preview) {
                     let (Some(from), Some(to)) =
                         (nodes.get(&edge.from_node), nodes.get(&edge.to_node))
                     else {
@@ -152,6 +167,7 @@ impl PanCache {
                 + mesh.glyphs.len() * std::mem::size_of::<cell_graphics::GlyphQuad>();
             self.document = Some(document.clone());
             self.epoch = epoch;
+            self.wire_preview = wire_preview;
             self.selected = selected.to_vec();
             self.scale = scale;
             self.icons = r.icon_paint_stamp();

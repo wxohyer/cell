@@ -471,3 +471,6 @@ Inspector 提交保留未确认的显示值，并复用 Gizmo 的临时视觉覆
 
 蓝图属性提交的即时反馈、后台快照交接和 Desktop 外改检测缓存见
 [属性提交响应](docs/blueprint-property-latency.md)。
+
+Blueprint 连接线的吸附动画、待确认线身与删除反馈边界见
+[连线反馈与提交交接](docs/blueprint-wire-feedback.md)。

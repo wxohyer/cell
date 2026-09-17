@@ -21,6 +21,11 @@ use std::{
 #[path = "blueprint_field_feedback.rs"]
 mod field_feedback;
 use field_feedback::PendingField;
+#[path = "blueprint_wire_feedback.rs"]
+pub(crate) mod wire_feedback;
+use wire_feedback::{PendingWire, WirePreview, presented_edges};
+#[path = "blueprint_wire_hit_cache.rs"]
+mod wire_hit_cache;
 
 const WIRE_SNAP_RADIUS: f32 = crate::blueprint_paint::WireFusion::RANGE;
 
@@ -49,6 +54,7 @@ struct State {
     disconnect_cursor: Option<Vec2>,
     pending_move: Option<PendingMove>,
     pending_field: Option<PendingField>,
+    pending_wire: Option<PendingWire>,
     field_select: Option<(WidgetId, FieldLease)>,
     field_checkbox: Option<(WidgetId, FieldLease)>,
 }
@@ -136,6 +142,10 @@ impl State {
     }
     fn clear_queued_edits(&mut self) {
         self.edits.clear();
+        if self.pending_wire.as_ref().is_some_and(|p| !p.accepted) {
+            self.pending_wire = None;
+            self.epoch = self.epoch.wrapping_add(1);
+        }
         if self.pending_field.as_ref().is_some_and(|p| !p.accepted) {
             self.pending_field = None;
             self.epoch = self.epoch.wrapping_add(1);
@@ -276,6 +286,9 @@ impl BlueprintViews {
         if same && selected == s.selected && status == s.status {
             return;
         }
+        if document.is_none() {
+            s.pending_wire = None;
+        }
         if document.is_none() || selected != s.selected {
             s.pending_field = None;
             s.pending_move = None;
@@ -339,7 +352,9 @@ impl BlueprintViews {
 
     pub fn selected_wire_delete_action(&self) -> Option<BlueprintEditAction> {
         let state = self.state.borrow();
-        let context = state.context.filter(|_| !state.read_only && !state.busy)?;
+        let context = state
+            .context
+            .filter(|_| !state.read_only && !state.busy && state.pending_wire.is_none())?;
         let (node, pin) = state.selected_wire?;
         state.document.as_ref()?.node(node)?.pin_index(pin)?;
         Some(BlueprintEditAction {
@@ -365,7 +380,12 @@ impl BlueprintViews {
     pub fn begin_rename(&self, scene: &mut eui::UiScene) -> bool {
         let (ids, lease, title) = {
             let s = self.state.borrow();
-            if s.read_only || s.busy || (s.pending_move.is_some() || s.pending_field.is_some()) {
+            if s.read_only
+                || s.busy
+                || (s.pending_move.is_some()
+                    || s.pending_field.is_some()
+                    || s.pending_wire.is_some())
+            {
                 return false;
             }
             let (Some(context), Some(node)) = (s.context, s.selected) else {
@@ -440,6 +460,15 @@ impl BlueprintViews {
     ) {
         self.sync(Some(document), selected, status);
         let mut s = self.state.borrow_mut();
+        // A new authoritative graph replaces the preview atomically. Busy/context-only
+        // changes cannot retire it; only graph delivery or a correlated rejection can.
+        if s.pending_wire
+            .as_ref()
+            .is_some_and(|p| p.context != context)
+        {
+            s.pending_wire = None;
+            s.epoch = s.epoch.wrapping_add(1);
+        }
         if s.pending_field
             .as_ref()
             .is_some_and(|p| p.lease.context != context)
@@ -458,6 +487,9 @@ impl BlueprintViews {
     /// Successful completion is retired by sync_author_snapshot when its graph arrives.
     pub fn reject_submitted_move(&self) {
         let mut s = self.state.borrow_mut();
+        if s.pending_wire.take().is_some() {
+            s.epoch = s.epoch.wrapping_add(1);
+        }
         if s.pending_field.take().is_some() {
             s.epoch = s.epoch.wrapping_add(1);
         }
@@ -475,6 +507,7 @@ impl BlueprintViews {
     /// Submission acknowledgement is separate from both busy state and graph delivery.
     pub fn move_submission_result(&self, action: &BlueprintEditAction, accepted: bool) {
         let mut s = self.state.borrow_mut();
+        s.wire_submission_result(action, accepted);
         if s.pending_field
             .as_ref()
             .is_some_and(|p| p.lease.context == action.context && p.kind == action.kind)
@@ -529,6 +562,14 @@ impl BlueprintViews {
                 })
         }) {
             s.pending_field = None;
+            s.epoch = s.epoch.wrapping_add(1);
+        }
+        if s.pending_wire.as_ref().is_some_and(|p| {
+            read_only
+                || context
+                    .is_some_and(|c| c.project != p.context.project || c.asset != p.context.asset)
+        }) {
+            s.pending_wire = None;
             s.epoch = s.epoch.wrapping_add(1);
         }
         if s.context != context || s.read_only != read_only || s.busy != busy {
@@ -895,6 +936,7 @@ impl BlueprintViews {
             || s.read_only
             || s.busy
             || s.pending_field.is_some()
+            || s.pending_wire.is_some()
         {
             return false;
         }
@@ -1372,6 +1414,7 @@ struct View {
     hovered_wire: Option<(NodeId, usize)>,
     canvas_cache: RefCell<CanvasPaintCache>,
     pan_cache: RefCell<crate::blueprint_pan_cache::PanCache>,
+    wire_hit_cache: RefCell<wire_hit_cache::WireHitCache>,
     pan_gpu: RefCell<crate::blueprint_pan_gpu::PanGpu>,
     cache_presented: Cell<bool>,
     gpu_presented: Cell<bool>,
@@ -1422,6 +1465,7 @@ impl View {
             hovered_wire: None,
             canvas_cache: RefCell::new(CanvasPaintCache::default()),
             pan_cache: Default::default(),
+            wire_hit_cache: Default::default(),
             pan_gpu: Default::default(),
             cache_presented: Cell::new(false),
             gpu_presented: Cell::new(false),
@@ -1449,6 +1493,7 @@ impl View {
         }
         self.released_fusion = None;
         *self.pan_cache.get_mut() = Default::default();
+        *self.wire_hit_cache.get_mut() = Default::default();
         *self.pan_gpu.get_mut() = Default::default();
         self.cache_presented.set(false);
         self.gpu_presented.set(false);
@@ -1466,7 +1511,16 @@ impl View {
             .context
             .map(|c| c.project == effect.context.project && c.asset == effect.context.asset)
             .unwrap_or(s.busy && !s.read_only);
+        let backed = s.pending_wire.as_ref().is_some_and(|pending| {
+            pending.context == effect.context
+                && matches!(&pending.kind, BlueprintEditKind::Connect { from_node, from_pin, to_node, to_pin }
+                    if (*from_node, *from_pin, *to_node, *to_pin) == effect.edge)
+        }) || s.document.as_ref().is_some_and(|d| {
+            d.connections.iter().any(|edge| effect.matches_edge(d, edge))
+        });
         same_document
+            && !s.read_only
+            && backed
             && self.bounds == effect.bounds
             && s.document.as_ref().is_some_and(|d| {
                 d.node(effect.node).is_some_and(|n| {
@@ -1500,6 +1554,7 @@ impl View {
             && !s.busy
             && s.pending_move.is_none()
             && s.pending_field.is_none()
+            && s.pending_wire.is_none()
     }
     fn cancel_field(&mut self) {
         if self
@@ -1670,7 +1725,11 @@ impl View {
             let s = self.state.borrow();
             s.context
                 .filter(|_| {
-                    !s.read_only && !s.busy && s.pending_move.is_none() && s.pending_field.is_none()
+                    !s.read_only
+                        && !s.busy
+                        && s.pending_move.is_none()
+                        && s.pending_field.is_none()
+                        && s.pending_wire.is_none()
                 })
                 .and_then(|context| {
                     let node = s.selected?;
@@ -1934,6 +1993,13 @@ impl View {
             )));
         }
         let (origin, scale) = self.transform(&document);
+        // Do not rebuild all hit curves on every node-drag frame. Active gestures
+        // retain their own target; warm the stationary author projection only.
+        if self.gesture.is_none() && self.state.borrow().pending_move.is_none() {
+            self.wire_hit_cache
+                .borrow_mut()
+                .prepare(&document, scale, None);
+        }
         let mut s = self.state.borrow_mut();
         s.painted_canvas = Some(PaintedCanvas {
             widget: self.id,
@@ -1990,16 +2056,16 @@ impl View {
 
     fn clear_hover(&mut self) -> bool {
         let changed = self.hovered_node.take().is_some()
-            || self.hovered_value.take().is_some()
-            || self.hovered_pin.take().is_some()
-            || self.hovered_wire.take().is_some();
+            | self.hovered_value.take().is_some()
+            | self.hovered_pin.take().is_some()
+            | self.hovered_wire.take().is_some();
         self.dirty |= changed;
         changed
     }
 
     fn update_hover(
         &mut self,
-        document: &BlueprintEditor,
+        document: &Arc<BlueprintEditor>,
         point: Vec2,
         origin: Vec2,
         scale: f32,
@@ -2047,10 +2113,11 @@ impl View {
     ) {
         if let Some((node, pin)) = state.selected_wire
             && let Some(pin_index) = document.node(node).and_then(|node| node.pin_index(pin))
-            && let Some(edge) = document
-                .connections
-                .iter()
-                .find(|edge| edge.to_node == node && edge.to_pin == pin_index)
+            && let Some(edge) = document.connections.iter().find(|edge| {
+                edge.to_node == node
+                    && edge.to_pin == pin_index
+                    && !self.wire_preview(document).is_some_and(|p| p.hides(edge))
+            })
             && let (Some(from), Some(to)) =
                 (document.node(edge.from_node), document.node(edge.to_node))
         {
@@ -2062,10 +2129,11 @@ impl View {
             );
         }
         if let Some((node, pin)) = self.hovered_wire
-            && let Some(edge) = document
-                .connections
-                .iter()
-                .find(|edge| edge.to_node == node && edge.to_pin == pin)
+            && let Some(edge) = document.connections.iter().find(|edge| {
+                edge.to_node == node
+                    && edge.to_pin == pin
+                    && !self.wire_preview(document).is_some_and(|p| p.hides(edge))
+            })
             && let (Some(from), Some(to)) =
                 (document.node(edge.from_node), document.node(edge.to_node))
         {
@@ -2116,9 +2184,7 @@ impl View {
         origin: Vec2,
         scale: f32,
     ) {
-        let connected: BTreeSet<_> = document
-            .connections
-            .iter()
+        let connected: BTreeSet<_> = presented_edges(document, self.wire_preview(document))
             .flat_map(|edge| [(edge.from_node, edge.from_pin), (edge.to_node, edge.to_pin)])
             .collect();
         for (index, node) in document.nodes.iter().enumerate() {
@@ -2207,42 +2273,32 @@ impl View {
     }
     fn hit_wire(
         &self,
-        d: &BlueprintEditor,
+        document: &Arc<BlueprintEditor>,
         point: Vec2,
         origin: Vec2,
         scale: f32,
     ) -> Option<(NodeId, usize)> {
-        if !contains(self.bounds, point)
-            || d.nodes
-                .iter()
-                .any(|n| contains(self.node_rect(n, origin, scale), point))
-        {
+        if !contains(self.bounds, point) {
             return None;
         }
-        d.connections
-            .iter()
-            .rev()
-            .filter_map(|edge| {
-                let from = d.node(edge.from_node)?;
-                let to = d.node(edge.to_node)?;
-                let points = BlueprintPaint::wire_points(
-                    self.pin_position(from, edge.from_pin, origin, scale),
-                    self.pin_position(to, edge.to_pin, origin, scale),
-                );
-                let distance = points
-                    .windows(2)
-                    .map(|segment| {
-                        let delta = segment[1] - segment[0];
-                        let t = ((point - segment[0]).dot(delta)
-                            / delta.length_squared().max(0.0001))
-                        .clamp(0., 1.);
-                        point.distance(segment[0] + delta * t)
-                    })
-                    .fold(f32::INFINITY, f32::min);
-                (distance <= 6.).then_some((distance, edge.to_node, edge.to_pin))
-            })
-            .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|(_, n, p)| (n, p))
+        let moving = {
+            let state = self.state.borrow();
+            self.transient_node(&state)
+                .and_then(|id| document.node(id).map(|node| (id, self.node_position(node))))
+        };
+        let mut cache = self.wire_hit_cache.borrow_mut();
+        if !cache.prepare(document, scale, moving) {
+            return None;
+        }
+        // The captured disconnect still needs its original target for release validation.
+        // Submitted deletions, unlike press drafts, must no longer be clickable.
+        let preview = self
+            .state
+            .borrow()
+            .pending_wire
+            .as_ref()
+            .and_then(|p| WirePreview::resolve(document, &p.kind));
+        cache.hit(point - origin, preview)
     }
 
     fn wire_candidate(
@@ -2337,8 +2393,10 @@ impl View {
         include_moving: bool,
         skip: Option<ReleasedFusion>,
     ) {
-        for connection in &document.connections {
-            if skip.is_some_and(|effect| effect.matches_edge(document, connection)) {
+        let nodes: std::collections::BTreeMap<_, _> =
+            document.nodes.iter().map(|n| (n.id, n)).collect();
+        for connection in presented_edges(document, self.wire_preview(document)) {
+            if skip.is_some_and(|effect| effect.matches_edge(document, &connection)) {
                 continue;
             }
             let incident = moving
@@ -2347,8 +2405,8 @@ impl View {
                 continue;
             }
             let (Some(from), Some(to)) = (
-                document.node(connection.from_node),
-                document.node(connection.to_node),
+                nodes.get(&connection.from_node).copied(),
+                nodes.get(&connection.to_node).copied(),
             ) else {
                 continue;
             };
@@ -2369,10 +2427,14 @@ impl View {
         scale: f32,
         range: std::ops::Range<usize>,
     ) {
+        // Compute incidence once, not once per node in this dynamic pass.
+        let connected: BTreeSet<_> = presented_edges(document, self.wire_preview(document))
+            .flat_map(|e| [(e.from_node, e.from_pin), (e.to_node, e.to_pin)])
+            .collect();
         for node in &document.nodes[range] {
-            BlueprintPaint::draw_node(
+            BlueprintPaint::draw_node_with_pin_state(
                 renderer,
-                document,
+                &connected,
                 self.bounds,
                 node,
                 selected.contains(&node.id),
@@ -2833,16 +2895,23 @@ impl Widget for View {
                         release.is_none().then(|| self.transient_node(&s)).flatten();
                     if let Some(moving) = cacheable_move {
                         self.draw_cached_node_move(r, d, &s, origin, scale, moving);
-                    } else if self.gesture.is_none()
+                    } else if (self.gesture.is_none()
+                        || matches!(
+                            self.gesture,
+                            Some(Gesture::Disconnect { .. } | Gesture::DisconnectWire { .. })
+                        ))
                         && s.pending_field.is_none()
                         && release.is_none()
                         && self.field.is_none()
-                        && self.pan_cache.borrow_mut().prepare_selection(
+                        && self.pan_cache.borrow_mut().prepare_selection_with_wires(
                             r,
                             d,
-                            s.epoch,
+                            // Epoch requests repaint; immutable geometry depends on the
+                            // author Arc, selection, zoom, atlas and wire projection only.
+                            0,
                             &s.selected_nodes,
                             scale,
+                            self.wire_preview(d),
                         )
                     {
                         self.cache_presented.set(true);
@@ -3135,7 +3204,11 @@ impl Widget for View {
                 && key_action(&self.state.borrow(), event, BlueprintKeyAction::Delete)
             {
                 let mut s = self.state.borrow_mut();
-                if !s.read_only && !s.busy && s.pending_move.is_none() && s.pending_field.is_none()
+                if !s.read_only
+                    && !s.busy
+                    && s.pending_move.is_none()
+                    && s.pending_field.is_none()
+                    && s.pending_wire.is_none()
                 {
                     if let (Some(context), Some(_)) = (s.context, s.selected) {
                         let nodes = s.selected_nodes.clone();
@@ -3418,6 +3491,7 @@ impl Widget for View {
                                         accepted: false,
                                     });
                                 }
+                                s.stage_wire(context, &kind);
                                 s.edits.push(BlueprintEditAction { context, kind });
                             }
                         }
@@ -3461,6 +3535,8 @@ impl Widget for View {
                     self.gesture_geometry = self.state.borrow().geometry;
                     let s = self.state.borrow();
                     self.gesture_selection = Some((s.selected, s.selected_nodes.clone()));
+                    self.dirty = true;
+                    ctx.request_paint();
                     ctx.capture_pointer();
                     ctx.request_focus();
                     ctx.stop_propagation();
@@ -3525,6 +3601,7 @@ impl Widget for View {
                                     && !s.busy
                                     && s.pending_move.is_none()
                                     && s.pending_field.is_none()
+                                    && s.pending_wire.is_none()
                             })
                             .and_then(|context| {
                                 document.node(node).and_then(|node| {
@@ -3599,6 +3676,7 @@ impl Widget for View {
                             && !s.busy
                             && s.pending_move.is_none()
                             && s.pending_field.is_none()
+                            && s.pending_wire.is_none()
                     })
                 };
                 if let Some(context) = context {
@@ -4039,6 +4117,30 @@ mod tests {
         result.disconnect_pin(second, 0).unwrap();
         assert_eq!(result.connections.len(), 1);
         assert_eq!(result.connections[0].to_pin, 1);
+        // Complete the first command before beginning another captured edit. Its
+        // submitted tombstone now deliberately blocks a second unconfirmed command.
+        views.move_submission_result(&actions[0], true);
+        let confirmed = BlueprintEditContext {
+            project_revision: cell_project::ProjectRevision::new(
+                actions[0].context.project_revision.value() + 1,
+            ),
+            document_revision: actions[0].context.document_revision + 1,
+            ..actions[0].context
+        };
+        views.set_edit_context(Some(confirmed), false, false);
+        views.sync_author_snapshot(
+            Arc::new(result),
+            confirmed,
+            Some(first),
+            "confirmed cut".into(),
+        );
+        scene.update(Vec2::new(800., 600.), Default::default());
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .publish_geometry();
         // An output Pin click still means break all connections attached to that Pin.
         pointer_event(&mut scene, start, PointerEventKind::Down, false);
         pointer_event(&mut scene, start, PointerEventKind::Up, false);
@@ -5312,11 +5414,41 @@ mod tests {
             matches!(actions[0].kind, BlueprintEditKind::Connect { from_node,from_pin,to_node,to_pin } if from_node==first && to_node==second && from_pin==graph.node(first).unwrap().pin_id(0).unwrap() && to_pin==graph.node(second).unwrap().pin_id(0).unwrap())
         );
         assert!(graph.connections.is_empty());
+        // A second write cannot overtake the connection that is not yet acknowledged.
+        pointer_event(&mut scene, a, PointerEventKind::Down, true);
+        pointer_event(&mut scene, a, PointerEventKind::Up, true);
+        assert!(views.take_edit_actions().is_empty());
+        views.move_submission_result(&actions[0], true);
+        let mut connected = (*graph).clone();
+        connected.connect(first, 0, second, 0).unwrap();
+        let confirmed = BlueprintEditContext {
+            project_revision: cell_project::ProjectRevision::new(
+                actions[0].context.project_revision.value() + 1,
+            ),
+            document_revision: actions[0].context.document_revision + 1,
+            ..actions[0].context
+        };
+        views.set_edit_context(Some(confirmed), false, false);
+        views.sync_author_snapshot(
+            Arc::new(connected),
+            confirmed,
+            Some(first),
+            "confirmed connection".into(),
+        );
+        scene.update(Vec2::new(800., 600.), Default::default());
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .publish_geometry();
         pointer_event(&mut scene, a, PointerEventKind::Down, true);
         assert!(views.take_edit_actions().is_empty());
         pointer_event(&mut scene, a, PointerEventKind::Up, true);
+        let actions = views.take_edit_actions();
+        assert_eq!(actions.len(), 1);
         assert!(
-            matches!(views.take_edit_actions()[0].kind, BlueprintEditKind::Disconnect { node,pin } if node==first && pin==graph.node(first).unwrap().pin_id(0).unwrap())
+            matches!(actions[0].kind, BlueprintEditKind::Disconnect { node,pin } if node==first && pin==graph.node(first).unwrap().pin_id(0).unwrap())
         );
     }
     #[test]

@@ -15,7 +15,7 @@ jobs:
           persist-credentials: false
       - name: Archive tracked text sources only
         run: |
-          git archive --format=zip HEAD AGENTS.md README.md app/cell_editor editor docs/architecture/editor-interaction-command-contract.md docs/development/blueprint-node-editing-ux.md rust-toolchain.toml Cargo.toml Cargo.lock .github/workflows/ci.yml > wire-feedback-source.zip
+          git archive --format=zip HEAD AGENTS.md README.md app/cell_editor editor docs/architecture/editor-interaction-command-contract.md docs/development/blueprint-node-editing-ux.md rust-toolchain.toml Cargo.toml Cargo.lock > wire-feedback-source.zip
       - uses: actions/upload-artifact@v4
         with:
           name: wire-feedback-source

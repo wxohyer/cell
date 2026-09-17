@@ -25,7 +25,7 @@ jobs:
           lscpu >> /tmp/tx-profile/environment.txt
           df -T /tmp >> /tmp/tx-profile/environment.txt
           python3 .github/transaction-profile.py
-          sed -i 's/\.pins\.iter()/\.pins().iter()/g' editor/examples/transaction_profile.rs
+          sed -i 's/\.pins\.iter()/\.pins().iter()/g; s/cell-tx-profile-{}-{label}/cell-tx-profile-{}-{label}.cell/g' editor/examples/transaction_profile.rs
           rustup toolchain install 1.90.0 --profile minimal
       - name: Debug backend repeated measurements
         run: |

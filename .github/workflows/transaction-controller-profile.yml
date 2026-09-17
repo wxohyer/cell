@@ -1,0 +1,39 @@
+name: Transaction Controller profiling
+on:
+  push:
+    branches: [perf/transaction-stage-profile]
+    paths: [.github/workflows/transaction-controller-profile.yml]
+permissions:
+  contents: read
+env:
+  CARGO_BUILD_JOBS: 2
+  CARGO_TERM_COLOR: never
+jobs:
+  controller:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+          persist-credentials: false
+      - name: Pinned toolchain and native requirements
+        run: |
+          rustup toolchain install 1.90.0 --profile minimal --component rust-analyzer --target wasm32-unknown-unknown
+          sudo apt-get update -qq
+          sudo apt-get install -y libasound2-dev libudev-dev pkg-config mesa-vulkan-drivers
+      - name: Instrument and verify environment
+        run: |
+          mkdir -p /tmp/tx-profile-ui
+          python3 .github/transaction-profile.py
+          python3 scripts/check_environment.py > /tmp/tx-profile-ui/environment.log
+      - name: Measure repeated Controller submissions
+        run: |
+          set -o pipefail
+          cargo test --locked -p cell_editor --lib transaction_stage_profile_ui -- --ignored --nocapture --test-threads=1 2>&1 | tee /tmp/tx-profile-ui/controller.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: transaction-controller-final
+          path: /tmp/tx-profile-ui
+          retention-days: 7

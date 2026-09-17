@@ -89,8 +89,14 @@ fn colliding_short_labels_keep_full_accessible_names_and_navigation_keys() {
     ]);
     breadcrumb.layout(Vec2::ZERO, Vec2::new(2000.0, 26.0));
     let accessible = breadcrumb.semantics_children();
-    assert_eq!(accessible[0].semantics.label.as_deref(), Some(first.as_str()));
-    assert_eq!(accessible[1].semantics.label.as_deref(), Some(second.as_str()));
+    assert_eq!(
+        accessible[0].semantics.label.as_deref(),
+        Some(first.as_str())
+    );
+    assert_eq!(
+        accessible[1].semantics.label.as_deref(),
+        Some(second.as_str())
+    );
     for (index, key) in ["first", "second"].into_iter().enumerate() {
         assert!(matches!(breadcrumb.action(index).value,
             UiActionValue::Selection { key: Some(UiSelectionKey::Text(value)), .. }

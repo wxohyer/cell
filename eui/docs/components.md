@@ -59,6 +59,12 @@ fallback 链回退，不通过重复描边伪造粗体。
 使用 Rust `set_items`；当前不提供列表 ViewModel 绑定，也不把路径字符串解析成项目语义。
 空列表呈现空导航区；父控件及条目均可禁用。控件无浮层。
 
+每级名称不超过 **18 个字符**时完整显示，超过时保留前 18 个字符并追加 `...`。
+按 Unicode 字素簇计数，中英文使用同一阈值，组合字符和 Emoji 不从中间截开。
+字号、缩放和可用宽度不改变省略位置；原始 label、导航 key 与无障碍名称保持完整。
+布局必须容纳显示文字，`max-item-width` 仅作为首选宽度上限，不得缩短显示名称。
+路径整体超出控件范围时沿用裁剪和键盘焦点滚动，不换行、不对短名称追加省略号。
+
 默认样式跟随 Theme；声明式支持 `font-size`、`height`、`spacing`、`padding`、
 `min-item-width`、`max-item-width`、`corner-radius`，以及 `text-color`、`muted-color`、
 `hover-color`、`pressed-color`、`focus-color`。局部覆盖在主题切换时保持，其余字段继续继承主题。

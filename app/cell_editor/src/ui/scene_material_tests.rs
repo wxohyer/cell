@@ -118,7 +118,7 @@ fn enable(app: &mut CellEditor) {
             .unwrap()
             .scene
             .schema_version,
-        cell_3d::document::SCENE_EFFECTS_SCHEMA_VERSION
+        cell_3d::document::SCENE_GAUSSIAN_SCHEMA_VERSION
     );
 }
 

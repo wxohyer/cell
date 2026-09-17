@@ -46,3 +46,15 @@ cargo check --locked -p cell_editor --target wasm32-unknown-unknown
 连续观察创建实体/放置 Prefab 与属性区。将位置从 1 改成 25 并确认，检查数值和模型
 不先跳回旧值或零。再测试撤销、保存重开、等待期间切换场景以及只读会话。
 自动状态测试不能替代真实窗口和大工程的视觉验收。
+
+## Web 临时借用与权限显示
+
+WebResourceCell 在作者读写期间可能使 access_mode 暂时返回 Busy。这不等于权限撤销：
+仅在本控制器持有运行中任务且错误为 Busy 时，显示层沿用派发前的可写状态；
+明确只读、PermissionDenied、故障及空闲时的 Busy 均不使用该回退。
+Inspector 与 Gizmo 使用同一呈现规则，作品提交仍经过 Session 的实时权限校验。
+相关纯状态回归位于 `project_controller::scene_edit_queue::access_tests`。
+
+材质 Inspector 的共享测试夹具仍断言迁移到旧 Effects v4，而应用已经注册 Gaussian v5
+适配器。本分支将夹具的精确版本断言更新为 `SCENE_GAUSSIAN_SCHEMA_VERSION`，
+保留其余迁移、权限、输入归属、撤销和保存重开断言，不跳过材质交互测试。

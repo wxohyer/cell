@@ -133,7 +133,7 @@ struct SceneControllerState {
     loading_notice: Option<String>,
     payload_loading_suspended: bool,
     pending_payload: bool,
-    payload_write_access: bool,
+    presentation_write_access: bool,
     queued_edit: Option<scene_edit_queue::QueuedSceneEdit>,
 }
 
@@ -2776,6 +2776,11 @@ impl ProjectController {
         Factory: FnOnce() -> F + Send + 'static,
         F: std::future::Future<Output = ProjectTaskEvent> + 'static,
     {
+        if !self.tasks.is_pending() {
+            // Web temporarily lends its resource cell to reads and writes. Preserve the
+            // last known access only for presentation while our own task owns that cell.
+            self.scene.presentation_write_access = self.has_project_write_access();
+        }
         self.cancel_background_reads();
         match self.tasks.dispatch(factory) {
             Ok(ProjectTaskDispatch::Pending) => outcome(pending_status),
@@ -2794,6 +2799,11 @@ impl ProjectController {
         Factory: FnOnce() -> F + 'static,
         F: std::future::Future<Output = ProjectTaskEvent> + 'static,
     {
+        if !self.tasks.is_pending() {
+            // Web temporarily lends its resource cell to reads and writes. Preserve the
+            // last known access only for presentation while our own task owns that cell.
+            self.scene.presentation_write_access = self.has_project_write_access();
+        }
         self.cancel_background_reads();
         match self.tasks.dispatch(factory) {
             Ok(ProjectTaskDispatch::Pending) => outcome(pending_status),

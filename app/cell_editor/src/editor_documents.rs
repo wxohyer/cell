@@ -1479,7 +1479,7 @@ impl EditorDocuments {
                     }
                 }
                 let owner = if !blocked
-                    && controller.has_project_write_access()
+                    && controller.scene_write_access()
                     && ((!busy && controller.scene_error().is_none())
                         || (busy && preview.interaction.has_submission()))
                 {

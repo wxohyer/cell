@@ -15,11 +15,13 @@ pub(super) struct QueuedSceneEdit {
 impl ProjectController {
     /// Presentation capability, not authorization. Preparation rechecks live permissions.
     pub(crate) fn scene_write_access(&self) -> bool {
-        if self.scene.pending_payload && self.tasks.is_pending() {
-            self.scene.payload_write_access
-        } else {
-            self.has_project_write_access()
-        }
+        self.session.as_ref().is_some_and(|session| {
+            presentation_write_access(
+                session.access_mode(),
+                self.tasks.is_pending(),
+                self.scene.presentation_write_access,
+            )
+        })
     }
 
     pub(crate) fn scene_edit_ready(&self) -> bool {
@@ -129,7 +131,7 @@ impl ProjectController {
         assert!(!self.has_pending_operation());
         let key = self.scene_request_key().unwrap();
         let snapshot = self.scene.snapshot.clone().unwrap();
-        self.scene.payload_write_access = self.has_project_write_access();
+        self.scene.presentation_write_access = self.has_project_write_access();
         let mut read = ReadTaskControl::default();
         read.begin(cell_storage::OperationPriority::High);
         self.scene.pending_read = Some((key, read));
@@ -147,5 +149,82 @@ impl ProjectController {
             Ok(ProjectTaskDispatch::Pending)
         ));
         sender
+    }
+}
+
+// This fallback is deliberately narrower than caching permissions in general. A live
+// read-only answer or any real failure wins; Busy without an owned task also fails closed.
+fn presentation_write_access(
+    access: Result<ProjectAccessMode, ProjectSessionPortError>,
+    task_pending: bool,
+    previous: bool,
+) -> bool {
+    match access {
+        Ok(mode) => mode == ProjectAccessMode::Writable,
+        Err(error) if error.code() == ProjectSessionErrorCode::Busy && task_pending => previous,
+        Err(_) => false,
+    }
+}
+
+#[cfg(test)]
+mod access_tests {
+    use super::*;
+
+    fn failure(
+        code: ProjectSessionErrorCode,
+    ) -> Result<ProjectAccessMode, ProjectSessionPortError> {
+        Err(ProjectSessionPortError::new(
+            code,
+            "access test",
+            "injected",
+        ))
+    }
+
+    #[test]
+    fn web_resource_busy_preserves_only_the_owned_task_presentation() {
+        assert!(presentation_write_access(
+            failure(ProjectSessionErrorCode::Busy),
+            true,
+            true
+        ));
+        assert!(!presentation_write_access(
+            failure(ProjectSessionErrorCode::Busy),
+            true,
+            false
+        ));
+        assert!(!presentation_write_access(
+            failure(ProjectSessionErrorCode::Busy),
+            false,
+            true
+        ));
+    }
+
+    #[test]
+    fn real_readonly_and_permission_failures_override_cached_access() {
+        assert!(!presentation_write_access(
+            Ok(ProjectAccessMode::ReadOnly),
+            true,
+            true
+        ));
+        for code in [
+            ProjectSessionErrorCode::PermissionDenied,
+            ProjectSessionErrorCode::FaultedSession,
+        ] {
+            assert!(!presentation_write_access(failure(code), true, true));
+        }
+    }
+
+    #[test]
+    fn a_live_writable_answer_does_not_inherit_stale_readonly_presentation() {
+        assert!(presentation_write_access(
+            Ok(ProjectAccessMode::Writable),
+            false,
+            false
+        ));
+        assert!(presentation_write_access(
+            Ok(ProjectAccessMode::Writable),
+            true,
+            false
+        ));
     }
 }

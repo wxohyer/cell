@@ -30,7 +30,6 @@ impl ProjectController {
     ) -> ProjectControllerOutcome {
         let plan = self.scene.load_plan.take();
         let residency_only = plan.is_some();
-        self.scene.payload_write_access = self.has_project_write_access();
         self.scene.pending_payload = plan.is_some();
         let previous = self.scene.snapshot.clone();
         let retained = plan

@@ -1,0 +1,88 @@
+name: Transaction stage profiling
+on:
+  push:
+    branches: [perf/transaction-stage-profile]
+    paths: [.github/transaction-profile.py, .github/workflows/transaction-profile.yml]
+permissions:
+  contents: read
+env:
+  CARGO_BUILD_JOBS: 2
+  CARGO_TERM_COLOR: never
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+          persist-credentials: false
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: tx-profile-backend-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: blueprint-latency-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-
+      - name: Instrument reviewed baseline only in runner working tree
+        run: |
+          mkdir -p /tmp/tx-profile
+          git rev-parse HEAD | tee /tmp/tx-profile/commit.txt
+          uname -a > /tmp/tx-profile/environment.txt
+          lscpu >> /tmp/tx-profile/environment.txt
+          df -T /tmp >> /tmp/tx-profile/environment.txt
+          python3 .github/transaction-profile.py
+      - name: Debug backend repeated measurements
+        run: |
+          set -o pipefail
+          PROFILE_MODE=debug cargo run --locked -p editor --example transaction_profile 2>&1 | tee /tmp/tx-profile/backend-debug.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: transaction-debug
+          path: /tmp/tx-profile
+          retention-days: 7
+      - name: Release backend repeated measurements
+        run: |
+          set -o pipefail
+          PROFILE_MODE=release cargo run --release --locked -p editor --example transaction_profile 2>&1 | tee /tmp/tx-profile/backend-release.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: transaction-backend-final
+          path: /tmp/tx-profile
+          retention-days: 7
+  controller:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+          persist-credentials: false
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: tx-profile-ui-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: blueprint-latency-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-
+      - name: Instrument existing Controller fixture
+        run: |
+          mkdir -p /tmp/tx-profile-ui
+          python3 .github/transaction-profile.py
+          sudo apt-get update -qq
+          sudo apt-get install -y libasound2-dev libudev-dev pkg-config mesa-vulkan-drivers
+          python3 scripts/check_environment.py > /tmp/tx-profile-ui/environment.log
+      - name: Foreground and completion measurements
+        run: |
+          set -o pipefail
+          cargo test --locked -p cell_editor --lib transaction_stage_profile_ui -- --ignored --nocapture --test-threads=1 2>&1 | tee /tmp/tx-profile-ui/controller.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: transaction-controller
+          path: /tmp/tx-profile-ui
+          retention-days: 7

@@ -162,6 +162,7 @@ struct ProjectClipboard {
 struct CommandCompletionEffects {
     finish_rename: bool,
     clear_clipboard_generation: Option<u64>,
+    preserve_ui_snapshot: bool,
 }
 
 impl CommandCompletionEffects {
@@ -169,6 +170,7 @@ impl CommandCompletionEffects {
         Self {
             finish_rename: true,
             clear_clipboard_generation: None,
+            preserve_ui_snapshot: false,
         }
     }
 
@@ -176,6 +178,15 @@ impl CommandCompletionEffects {
         Self {
             finish_rename: false,
             clear_clipboard_generation: Some(generation),
+            preserve_ui_snapshot: false,
+        }
+    }
+
+    const fn preserve_ui_snapshot() -> Self {
+        Self {
+            finish_rename: false,
+            clear_clipboard_generation: None,
+            preserve_ui_snapshot: true,
         }
     }
 }
@@ -2911,7 +2922,9 @@ impl ProjectController {
                 effects,
             } => {
                 self.scene_import_cancel = None;
-                self.invalidate_scene_snapshot();
+                if !effects.preserve_ui_snapshot {
+                    self.invalidate_scene_snapshot();
+                }
                 if result.status == ProjectCommandStatus::Applied {
                     if let Some(generation) = effects.clear_clipboard_generation {
                         self.clear_clipboard_if_generation(generation);

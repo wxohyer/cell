@@ -903,11 +903,19 @@ impl ProjectController {
                             .as_ref()
                             .is_some_and(|s| s.manifest().project_id == key.project) =>
                     {
-                        self.apply_task_event(ProjectTaskEvent::CommandCompleted {
-                            result,
-                            label,
-                            effects: CommandCompletionEffects::default(),
-                        })
+                        if self.try_apply_ui_local_result(key, &result) {
+                            self.apply_task_event(ProjectTaskEvent::CommandCompleted {
+                                result,
+                                label,
+                                effects: CommandCompletionEffects::preserve_ui_snapshot(),
+                            })
+                        } else {
+                            self.apply_task_event(ProjectTaskEvent::CommandCompleted {
+                                result,
+                                label,
+                                effects: CommandCompletionEffects::default(),
+                            })
+                        }
                     }
                     Ok(_) => outcome("原项目 UI 操作已完成"),
                     Err(e) if current => {
@@ -921,6 +929,64 @@ impl ProjectController {
             }
         }
     }
+
+    fn try_apply_ui_local_result(
+        &mut self,
+        key: UiRequestKey,
+        result: &cell_project::ProjectCommandResult,
+    ) -> bool {
+        if result.status != cell_project::ProjectCommandStatus::Applied
+            || self.ui_request_key() != Some(key)
+        {
+            return false;
+        }
+        let Some(snapshot) = self.ui_author.snapshot.as_deref().cloned() else {
+            return false;
+        };
+        let Some(document) = snapshot.document.clone() else {
+            return false;
+        };
+        let changes = result
+            .diff
+            .changes
+            .iter()
+            .filter_map(|change| match change {
+                cell_project::ProjectChange::Semantic { asset, diff } if *asset == key.asset => {
+                    Some(diff.changes.clone())
+                }
+                _ => None,
+            })
+            .flatten()
+            .collect::<Vec<_>>();
+        if changes.is_empty() {
+            return false;
+        }
+        let mut document = document;
+        if ui_editor::UiProjectAdapter::apply_semantic_diff(
+            &mut document,
+            &cell_semantics::SemanticDiff { changes },
+        )
+        .is_err()
+        {
+            return false;
+        }
+        let Some(next_document_revision) = snapshot.document_revision.checked_add(1) else {
+            return false;
+        };
+        self.ui_author.snapshot = Some(Arc::new(UiAuthorSnapshot {
+            project: snapshot.project,
+            asset: snapshot.asset,
+            project_revision: result.revision,
+            document_revision: next_document_revision,
+            document: Some(document),
+            dirty: true,
+            migration_required: snapshot.migration_required,
+        }));
+        self.ui_author.error = None;
+        self.ui_author.refresh_requested = false;
+        true
+    }
+
     pub(super) fn ui_task_failed(&mut self) {
         self.ui_author.select_created = None;
         if self.ui_author.pending.take().is_some() {

@@ -47,6 +47,128 @@ impl UiProjectAdapter {
             .encode(&registry, LayoutBudget::default())
             .map_err(adapter_error)
     }
+
+    /// Applies the small semantic patch subset that can be installed in an already decoded
+    /// author document. Structural changes intentionally return an error so callers fall back
+    /// to a complete snapshot/build instead of silently dropping topology changes.
+    pub fn apply_semantic_diff(
+        document: &mut LayoutDocument,
+        diff: &cell_semantics::SemanticDiff,
+    ) -> Result<(), ProjectCommandError> {
+        for change in &diff.changes {
+            let SemanticChange::PropertyChanged {
+                target,
+                property,
+                after,
+                ..
+            } = change
+            else {
+                return Err(invalid("semantic patch contains structural changes"));
+            };
+            let target = reference_widget(target)?;
+            match property.as_str() {
+                "ui.name" => {
+                    let Some(SemanticValue::Text(value)) = after else {
+                        return Err(invalid("ui.name patch requires text"));
+                    };
+                    LayoutPropertyDelta::prepare(
+                        document,
+                        target,
+                        LayoutProperty::Name,
+                        LayoutPropertyValue::Name(value.clone()),
+                    )
+                    .map_err(adapter_error)?
+                    .apply(document)
+                    .map_err(adapter_error)?;
+                }
+                "ui.text" => {
+                    let Some(SemanticValue::Text(value)) = after else {
+                        return Err(invalid("ui.text patch requires text"));
+                    };
+                    LayoutPropertyDelta::prepare(
+                        document,
+                        target,
+                        LayoutProperty::Text,
+                        LayoutPropertyValue::Text(value.clone()),
+                    )
+                    .map_err(adapter_error)?
+                    .apply(document)
+                    .map_err(adapter_error)?;
+                }
+                "ui.visible" => {
+                    let Some(SemanticValue::Bool(value)) = after else {
+                        return Err(invalid("ui.visible patch requires bool"));
+                    };
+                    LayoutPropertyDelta::prepare(
+                        document,
+                        target,
+                        LayoutProperty::Visible,
+                        LayoutPropertyValue::Visible(*value),
+                    )
+                    .map_err(adapter_error)?
+                    .apply(document)
+                    .map_err(adapter_error)?;
+                }
+                "ui.attributes" => {
+                    let Some(after) = after else {
+                        return Err(invalid("ui.attributes patch requires a value"));
+                    };
+                    let attributes = semantic_attributes(after)?;
+                    let node = document
+                        .nodes
+                        .get_mut(&target)
+                        .ok_or_else(|| invalid("UI patch target does not exist"))?;
+                    node.attributes = attributes;
+                }
+                "ui.slot" => {
+                    let Some(after) = after else {
+                        return Err(invalid("ui.slot patch requires a value"));
+                    };
+                    let slot =
+                        serde_json::from_value(semantic_json(after)?).map_err(adapter_error)?;
+                    let parent = document
+                        .parent_of(target)
+                        .ok_or_else(|| invalid("root cannot receive a Slot patch"))?;
+                    document
+                        .nodes
+                        .get_mut(&parent)
+                        .and_then(|node| node.children.iter_mut().find(|link| link.child == target))
+                        .ok_or_else(|| invalid("UI patch target Slot does not exist"))?
+                        .slot = slot;
+                }
+                _ => {
+                    return Err(invalid(format!(
+                        "semantic patch property {} requires a full rebuild",
+                        property.as_str()
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn semantic_attributes(
+    value: &SemanticValue,
+) -> Result<BTreeMap<String, String>, ProjectCommandError> {
+    let SemanticValue::List(entries) = value else {
+        return Err(invalid("ui.attributes patch must be an object list"));
+    };
+    let mut attributes = BTreeMap::new();
+    for entry in entries {
+        let SemanticValue::List(pair) = entry else {
+            return Err(invalid(
+                "ui.attributes patch entry must be a key/value pair",
+            ));
+        };
+        let [SemanticValue::Text(key), SemanticValue::Text(value)] = pair.as_slice() else {
+            return Err(invalid("ui.attributes patch entry must contain two texts"));
+        };
+        if attributes.insert(key.clone(), value.clone()).is_some() {
+            return Err(invalid("ui.attributes patch contains duplicate keys"));
+        }
+    }
+    Ok(attributes)
 }
 
 fn validate_build(
@@ -721,6 +843,23 @@ mod tests {
         )
         .unwrap();
         (adapter, asset, doc, child)
+    }
+
+    #[test]
+    fn semantic_property_patch_updates_existing_document_without_rebuilding_structure() {
+        let (_adapter, asset, mut document, child) = fixture();
+        let diff = cell_semantics::SemanticDiff {
+            changes: vec![cell_semantics::SemanticChange::PropertyChanged {
+                target: widget_ref(asset, child),
+                property: name("ui.text"),
+                before: Some(SemanticValue::Text(String::new())),
+                after: Some(SemanticValue::Text("局部更新".into())),
+            }],
+        };
+        let original_children = document.nodes[&document.root].children.clone();
+        UiProjectAdapter::apply_semantic_diff(&mut document, &diff).unwrap();
+        assert_eq!(document.nodes[&child].text, "局部更新");
+        assert_eq!(document.nodes[&document.root].children, original_children);
     }
     #[test]
     fn new_layout_documents_use_overlay_root_and_overlay_slots() {

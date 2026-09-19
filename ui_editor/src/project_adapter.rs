@@ -4,9 +4,9 @@ use cell_project::{
     ProjectCommandError, ProjectDomainAdapter, ProjectDomainApplyResult, ProjectErrorCode,
 };
 use cell_semantics::{
-    SemanticActionRequest, SemanticIdentity, SemanticName, SemanticNode, SemanticOrigin,
-    SemanticPath, SemanticProperty, SemanticRef, SemanticRelation, SemanticSnapshot, SemanticState,
-    SemanticValue,
+    SemanticActionRequest, SemanticChange, SemanticIdentity, SemanticName, SemanticNode,
+    SemanticOrigin, SemanticPath, SemanticProperty, SemanticRef, SemanticRelation,
+    SemanticSnapshot, SemanticState, SemanticValue,
 };
 use db::{AssetId, AssetKind};
 use math::Vec2;

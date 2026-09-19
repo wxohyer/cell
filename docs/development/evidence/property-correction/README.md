@@ -1,4 +1,13 @@
-# 旧测量证据与校正统计
+# 属性纠正的测量证据
+
+## 新匹配诊断
+
+`matched-before` / `matched-after` 是 038bfcc2 → 879676e3；`matched-after-repeat` /
+`matched-before-repeat` 反向复测。每份 execution.json 记录源提交/探针/二进制摘要、进程退出码，
+summary.json 严格排除 detailed。所有原始 stdout/stderr 与构建日志一并保存。
+机器、顺序、主机环境检查与源码身份的区别见[完整结果](../../property-font-correction-results-2026-09-19.md)。
+
+## 旧测量
 
 来源：审查时保留的 `/private/tmp/cell-audit-before`（`b451a483`）和
 `/private/tmp/cell-audit-after`（`49ee1ca6`）。日志原样复制，没有重新运行旧二进制。

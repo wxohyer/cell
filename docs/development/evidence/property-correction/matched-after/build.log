@@ -1,0 +1,96 @@
+   Compiling cell_id v0.1.0 (/private/tmp/cell-property-font-bench/id)
+   Compiling cell_storage v0.1.0 (/private/tmp/cell-property-font-bench/storage)
+   Compiling blueprint v0.1.0 (/private/tmp/cell-property-font-bench/blueprint)
+   Compiling math v0.1.0 (/private/tmp/cell-property-font-bench/math)
+   Compiling cell_permission v0.1.0 (/private/tmp/cell-property-font-bench/permission)
+   Compiling cell_semantics v0.1.0 (/private/tmp/cell-property-font-bench/semantics)
+   Compiling cell_core v0.1.0 (/private/tmp/cell-property-font-bench/core)
+   Compiling db v0.1.0 (/private/tmp/cell-property-font-bench/db)
+   Compiling cell_project v0.1.0 (/private/tmp/cell-property-font-bench/project)
+   Compiling editor v0.1.0 (/private/tmp/cell-property-font-bench/editor)
+warning: unused import: `collections::BTreeMap`
+ --> editor/examples/transaction_audit.rs:2:11
+  |
+2 | use std::{collections::BTreeMap, sync::Arc, time::Instant};
+  |           ^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` on by default
+
+warning: unused variable: `asset`
+ --> editor/examples/transaction_audit.rs:9:8
+  |
+9 | fn req(asset:AssetId, target:SemanticRef, op:&str, args:Vec<(&str,SemanticValue)>, rev:u64)->SemanticActionRequest {
+  |        ^^^^^ help: if this is intentional, prefix it with an underscore: `_asset`
+  |
+  = note: `#[warn(unused_variables)]` on by default
+
+warning: `editor` (example "transaction_audit") generated 2 warnings (run `cargo fix --example "transaction_audit"` to apply 1 suggestion)
+    Finished `release` profile [optimized] target(s) in 24.40s
+   Compiling cell_id v0.1.0 (/private/tmp/cell-property-font-bench/id)
+   Compiling cell_graphics v0.1.0 (/private/tmp/cell-property-font-bench/graphics)
+   Compiling cell_storage v0.1.0 (/private/tmp/cell-property-font-bench/storage)
+   Compiling eui v0.1.0 (/private/tmp/cell-property-font-bench/eui)
+   Compiling input v0.1.0 (/private/tmp/cell-property-font-bench/input)
+   Compiling animation v0.1.0 (/private/tmp/cell-property-font-bench/animation)
+   Compiling cell_permission v0.1.0 (/private/tmp/cell-property-font-bench/permission)
+   Compiling cell_semantics v0.1.0 (/private/tmp/cell-property-font-bench/semantics)
+   Compiling cell_core v0.1.0 (/private/tmp/cell-property-font-bench/core)
+   Compiling cell_icons v0.1.0 (/private/tmp/cell-property-font-bench/icons)
+   Compiling db v0.1.0 (/private/tmp/cell-property-font-bench/db)
+   Compiling cell_project v0.1.0 (/private/tmp/cell-property-font-bench/project)
+   Compiling ui_editor v0.1.0 (/private/tmp/cell-property-font-bench/ui_editor)
+warning: unused import: `collections::BTreeMap`
+ --> ui_editor/examples/transaction_audit.rs:2:11
+  |
+2 | use std::{collections::BTreeMap, sync::Arc, time::Instant};
+  |           ^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` on by default
+
+warning: unused variable: `asset`
+ --> ui_editor/examples/transaction_audit.rs:9:8
+  |
+9 | fn req(asset:AssetId, target:SemanticRef, op:&str, args:Vec<(&str,SemanticValue)>, rev:u64)->SemanticActionRequest {
+  |        ^^^^^ help: if this is intentional, prefix it with an underscore: `_asset`
+  |
+  = note: `#[warn(unused_variables)]` on by default
+
+warning: `ui_editor` (example "transaction_audit") generated 2 warnings (run `cargo fix --example "transaction_audit"` to apply 1 suggestion)
+    Finished `release` profile [optimized] target(s) in 30.85s
+   Compiling db v0.1.0 (/private/tmp/cell-property-font-bench/db)
+   Compiling cell_3d v0.1.0 (/private/tmp/cell-property-font-bench/three_d)
+   Compiling cell_project v0.1.0 (/private/tmp/cell-property-font-bench/project)
+   Compiling cell_3d_tools v0.1.0 (/private/tmp/cell-property-font-bench/three_d_tools)
+   Compiling scene_editor v0.1.0 (/private/tmp/cell-property-font-bench/scene_editor)
+warning: unused import: `collections::BTreeMap`
+ --> scene_editor/examples/transaction_audit.rs:2:11
+  |
+2 | use std::{collections::BTreeMap, sync::Arc, time::Instant};
+  |           ^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` on by default
+
+warning: unused variable: `asset`
+ --> scene_editor/examples/transaction_audit.rs:9:8
+  |
+9 | fn req(asset:AssetId, target:SemanticRef, op:&str, args:Vec<(&str,SemanticValue)>, rev:u64)->SemanticActionRequest {
+  |        ^^^^^ help: if this is intentional, prefix it with an underscore: `_asset`
+  |
+  = note: `#[warn(unused_variables)]` on by default
+
+warning: unused variable: `a`
+   --> scene_editor/examples/transaction_audit.rs:101:40
+    |
+101 | fn after_open(s:&DesktopProjectSession,a:AssetId){let r=pollster::block_on(ProjectSessionCommandPort::execute_command(s,ProjectCommand::M...
+    |                                        ^ help: if this is intentional, prefix it with an underscore: `_a`
+
+warning: function `rf` is never used
+  --> scene_editor/examples/transaction_audit.rs:12:4
+   |
+12 | fn rf(asset:AssetId,kind:&str,path:String)->SemanticRef {SemanticRef::document_path(name(kind),asset.into_raw(),SemanticPath::new(path).u...
+   |    ^^
+   |
+   = note: `#[warn(dead_code)]` on by default
+
+warning: `scene_editor` (example "transaction_audit") generated 4 warnings (run `cargo fix --example "transaction_audit"` to apply 1 suggestion)
+    Finished `release` profile [optimized] target(s) in 31.50s

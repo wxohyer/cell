@@ -1,0 +1,31 @@
+from pathlib import Path
+import re
+# Only invoked in the disposable, instrumented CI checkout.
+def instrument(path, names, prefix):
+    p=Path(path);t=p.read_text()
+    for name in names:
+        found=list(re.finditer(r'\bfn\s+'+re.escape(name)+r'\s*(?:<[^{}]*?>)?\s*\(',t));assert found,(path,name)
+        at=t.index('{',found[0].start())+1
+        t=t[:at]+f'\n let _audit_span=cell_storage::tx_probe::span("{prefix}.{name}");'+t[at:]
+    p.write_text(t)
+instrument('project/src/relation_validation.rs',['complete_domain_relations','validate_candidate_relations'],'relations')
+instrument('project/src/domain_relations.rs',['validate_candidate','validate_document','verify_stored_objects','validate_root'],'relations.resolver')
+# Scene already depends on cell_storage; no new dependency edges are introduced.
+instrument('scene_editor/src/project_adapter.rs',['validate_relations','minimum_document_epoch'],'scene.relations')
+p=Path('scene_editor/examples/transaction_audit.rs'); t=p.read_text()
+t=t.replace('fn main(){','fn audit(background:usize){\n let domain=if background==0 {DOMAIN.to_owned()} else {format!("scene-bg{background}")};')
+t=t.replace('{DOMAIN}', '{domain}')
+t=t.replace('for count in [1usize,100,1000] {','for count in if background==0 {vec![1usize,100,1000]} else {vec![1usize]} {')
+old='"audit initial document",&OperationContext::default())).unwrap();drop(repo);'
+new='''"audit initial document",&OperationContext::default())).unwrap();
+        if background>0 {
+            let other=pollster::block_on(repo.create_asset(AssetKind::Scene,AssetPath::new("Unrelated.scene").unwrap(),"Unrelated")).unwrap();
+            let bytes=fixture(other,background);
+            pollster::block_on(repo.commit_revision(other,&bytes,cell_id::SystemIdGenerator.generate(),"unrelated scene baseline",&OperationContext::default())).unwrap();
+        }
+        drop(repo);'''
+assert old in t;t=t.replace(old,new)
+t=t.replace('ProjectCommand::MigrateDomains{assets:vec![a]}','ProjectCommand::MigrateDomains{assets:s.current_catalog().assets.keys().copied().collect()}')
+t+='\nfn main(){audit(0);audit(1000);}\n'
+p.write_text(t)
+print('Additional probes and active-one-entity plus unrelated-1000-entity scene fixture installed')

@@ -55,6 +55,7 @@ pub struct ProjectResourceSession<S, G = SystemIdGenerator> {
     access_mode: ProjectAccessMode,
     recovery_required: bool,
     domain_adapters: Vec<Arc<dyn ProjectDomainAdapter>>,
+    relation_certificate: Option<relation_validation::RelationCertificate>,
     last_publication: Option<crate::ProjectPublicationReceipt>,
     imports: import_staging::ImportRegistry,
 }
@@ -123,6 +124,7 @@ where
             access_mode,
             recovery_required: false,
             domain_adapters: Vec::new(),
+            relation_certificate: None,
             last_publication: None,
             imports: import_staging::ImportRegistry::default(),
         };
@@ -154,6 +156,7 @@ where
             access_mode,
             recovery_required: false,
             domain_adapters: Vec::new(),
+            relation_certificate: None,
             last_publication: None,
             imports: import_staging::ImportRegistry::default(),
         };
@@ -274,6 +277,7 @@ where
             ));
         }
         self.domain_adapters.push(adapter);
+        self.relation_certificate = None;
         Ok(())
     }
 
@@ -316,6 +320,7 @@ where
         self.persist_candidate(next_revision, &candidate).await?;
         self.state = candidate;
         self.revision = next_revision;
+        self.relation_certificate = None;
         Ok(())
     }
 
@@ -351,6 +356,7 @@ where
         self.last_publication = Some(receipt);
         self.history.clear();
         self.recovery_required = false;
+        self.relation_certificate = None;
         Ok(())
     }
 
@@ -522,6 +528,7 @@ where
         self.state = loaded.state;
         self.revision = loaded.revision;
         self.history.clear();
+        self.relation_certificate = None;
         self.last_publication = match self.authoritative_receipt().await {
             Ok(receipt) => Some(receipt),
             Err(error) => {
@@ -1162,6 +1169,7 @@ where
                 &self.state,
                 &Default::default(),
                 &cell_storage::OperationContext::default(),
+                None,
             )
             .await
         {
@@ -1234,6 +1242,9 @@ where
         let external = change_set.external_inputs.clone();
         let reviewed_evidence = change_set.relation_evidence.clone();
         let next_revision = self.next_revision()?;
+        let relation_roots = self
+            .relation_certificate_matches(principal)
+            .then(|| self.relation_roots_for_change(&change_set, &self.state));
         let mut candidate_state = self.state.clone();
         let prepared_history = self
             .history
@@ -1250,6 +1261,7 @@ where
                 &candidate_state,
                 &new_objects,
                 &cell_storage::OperationContext::default(),
+                relation_roots.as_ref(),
             )
             .await?;
         if evidence.objects != reviewed_evidence.objects
@@ -1276,6 +1288,7 @@ where
             .commit_prepared::<ProjectResourceState>(prepared_history);
         self.ids = next_ids;
         self.revision = next_revision;
+        self.refresh_relation_certificate(principal, &evidence);
         Ok((next_revision, changes, self.history_state()))
     }
 
@@ -1315,6 +1328,7 @@ where
                 &candidate_state,
                 &Default::default(),
                 &cell_storage::OperationContext::default(),
+                None,
             )
             .await?;
         if request.dry_run {
@@ -1337,6 +1351,7 @@ where
             self.history.commit_redo::<ProjectResourceState>();
         }
         self.revision = next_revision;
+        self.refresh_relation_certificate(&request.principal, &evidence);
         Ok((next_revision, changes, self.history_state()))
     }
 

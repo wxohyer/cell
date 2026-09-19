@@ -11,8 +11,6 @@ def instrument(path, names, prefix):
 instrument('project/src/relation_validation.rs',['complete_domain_relations','validate_candidate_relations'],'relations')
 instrument('project/src/domain_relations.rs',['validate_candidate','validate_document','verify_stored_objects','validate_root'],'relations.resolver')
 instrument('scene_editor/src/project_adapter.rs',['validate_relations','minimum_document_epoch'],'scene.relations')
-# All initialization precedes managed Session ownership. Timed writes always go
-# through the real async command port, with external-change checks untouched.
 for crate in ['editor','ui_editor','scene_editor']:
     p=Path(crate)/'examples/transaction_audit.rs';t=p.read_text()
     t=t.replace('session.execute_command(', 'ProjectSessionCommandPort::execute_command(&session,')
@@ -20,6 +18,16 @@ for crate in ['editor','ui_editor','scene_editor']:
     t=t.replace('decode(&author.document.bytes);let t4=Instant::now();','let display=decode(&author.document.bytes);let t4=Instant::now();')
     t=t.replace('display_build(&author.document.bytes);let t5=Instant::now();','display_build(&display);let t5=Instant::now();')
     t=t.replace('let bytes=fixture(asset,count);', 'let bytes=fixture(asset,count);\n std::fs::create_dir_all(root.join("Content")).unwrap();\n std::fs::write(root.join("Content").join(FILENAME),&bytes).unwrap();')
+    original='let session=pollster::block_on(DesktopProjectSession::open(&root,ProjectAccessMode::Writable)).unwrap();'
+    setup='''let initialization=pollster::block_on(DesktopProjectSession::open(&root,ProjectAccessMode::Writable)).unwrap();
+        println!("INIT,{DOMAIN},{count},content_unchanged={},first_open_external={:?}",std::fs::read(root.join("Content").join(FILENAME)).unwrap()==bytes,initialization.poll_external_changes().unwrap());
+        drop(initialization);
+        // Reopen after durable local-policy bootstrap; do not accept any external
+        // edits or disable the guard. This is the steady-state session under test.
+        let session=pollster::block_on(DesktopProjectSession::open(&root,ProjectAccessMode::Writable)).unwrap();
+        assert_eq!(session.poll_external_changes().unwrap(),cell_project::ProjectExternalChangeState::Unchanged);
+        println!("INIT,{DOMAIN},{count},reopened_external=Unchanged");'''
+    assert original in t;t=t.replace(original,setup)
     if crate=='ui_editor':
         t=t.replace('fn decode(b:&[u8]){std::hint::black_box(adapter().decode_layout(b).unwrap());}', 'fn decode(b:&[u8])->LayoutDocument {adapter().decode_layout(b).unwrap()}')
         t=t.replace('fn display_build(b:&[u8]){let registry=eui::WidgetFactoryRegistry::default();let d=LayoutDocument::decode(b,&registry,LayoutBudget::default()).unwrap();', 'fn display_build(d:&LayoutDocument){let registry=eui::WidgetFactoryRegistry::default();')
@@ -43,4 +51,4 @@ assert old in t;t=t.replace(old,new)
 t=t.replace('ProjectCommand::MigrateDomains{assets:vec![a]}','ProjectCommand::MigrateDomains{assets:s.current_catalog().assets.keys().copied().collect()}')
 t+='\nfn main(){audit(0);audit(1000);}\n'
 p.write_text(t)
-print('Coherent saved author fixtures, nested probes and unrelated scene comparison installed')
+print('Steady-state saved author fixtures, initialization observations and unrelated scene comparison installed')

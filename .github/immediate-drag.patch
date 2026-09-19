@@ -27,8 +27,11 @@
                                      s.pending_move = Some(PendingMove {
                                          context,
                                          node: *node,
-@@ -3597,11 +3603,12 @@
+@@ -3595,13 +3601,16 @@
+             ctx.stop_propagation();
+             return;
          }
++        let mut pressed_value_node = None;
          if matches!(self.kind, Kind::Canvas) {
              let (origin, scale) = self.transform(&document);
 -            if let Some((node, value_rect)) = document.nodes.iter().rev().find_map(|node| {
@@ -39,10 +42,11 @@
 -            }) {
 +            });
 +            if let Some((node, value_rect)) = value_hit {
++                pressed_value_node = Some(node);
                  let now = Instant::now();
                  let already_selected = self.state.borrow().selected == Some(node);
                  let double_click = already_selected
-@@ -3646,16 +3653,14 @@
+@@ -3646,16 +3655,14 @@
                      ctx.stop_propagation();
                      return;
                  }
@@ -67,3 +71,50 @@
                  && let Some(pin) = document.node(node).and_then(|node| node.pin_id(pin_index))
              {
                  let mut state = self.state.borrow_mut();
+@@ -3677,8 +3684,13 @@
+         let selected = match self.kind {
+             Kind::Canvas => {
+                 let (origin, scale) = self.transform(&document);
+-                let hit_pin = self.hit_pin(&document, pointer.position, origin, scale);
+-                let selected = hit_pin.map(|(node, _)| node).or_else(|| {
++                // A value press is a node press, even when zoom makes the Pin hit
++                // radius overlap it. Do not turn a value drag into a wire gesture.
++                let hit_pin = pressed_value_node
++                    .is_none()
++                    .then(|| self.hit_pin(&document, pointer.position, origin, scale))
++                    .flatten();
++                let selected = pressed_value_node.or_else(|| hit_pin.map(|(node, _)| node)).or_else(|| {
+                     document
+                         .nodes
+                         .iter()
+--- a/app/cell_editor/src/blueprint_immediate_drag_tests.rs
++++ b/app/cell_editor/src/blueprint_immediate_drag_tests.rs
+@@ -99,3 +99,28 @@
+         assert_eq!(document.node(node).unwrap().position,Vec2::new(40.,40.));
+     }
+ }
++
++#[test]
++fn value_drag_at_small_zoom_does_not_turn_into_wire_drag() {
++    for zoom in [0.1, 0.5, 1.] {
++        let (views, mut runtime, document, node) = fixture();
++        assert!(views.navigate_canvas(runtime.scene_mut(), SIZE * 0.5, Vec2::ZERO, zoom, false));
++        let mut input = UiInputCollector::default();
++        frame(&mut runtime, &mut input);
++        let geometry = views.canvas_geometry().unwrap();
++        let start = point(&views, &document, node);
++        input.pointer_moved(start);
++        input.primary_pressed();
++        frame(&mut runtime, &mut input);
++        let view = runtime.scene().root().as_any().downcast_ref::<View>().unwrap();
++        assert!(matches!(view.gesture, Some(Gesture::Node { node: id, .. }) if id == node),
++            "value region must retain node-drag priority over expanded pin hit targets: zoom={zoom}");
++        let end = start + Vec2::new(30., 20.);
++        input.pointer_moved(end);
++        input.primary_released();
++        frame(&mut runtime, &mut input);
++        let edits = views.take_edit_actions();
++        assert!(matches!(edits.as_slice(), [BlueprintEditAction { kind: BlueprintEditKind::Move { node: id, position }, .. }]
++            if *id == node && (*position - (document.node(node).unwrap().position + (end-start)/geometry.scale)).length() < 0.01));
++    }
++}

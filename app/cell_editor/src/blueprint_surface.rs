@@ -151,6 +151,9 @@ impl State {
         if intent == editor_input::SelectionIntent::Replace {
             // A later replacement supersedes earlier modifier clicks in this input batch.
             self.selection_actions.clear();
+            // Only the final replacement belongs to this frame's presentation. Replaying
+            // an earlier selection would invalidate a newer, already captured drag.
+            self.actions.clear();
             self.actions.push(primary);
         } else {
             self.selection_actions.push((nodes, primary));
@@ -3373,6 +3376,7 @@ impl Widget for View {
                             } => {
                                 if (pointer.position - *down).length_squared() >= 16. {
                                     *position = *start + (pointer.position - *down) / *scale;
+                                    self.last_value_click = None;
                                 }
                             }
                             Gesture::Wire { pointer: end, .. } => *end = pointer.position,
@@ -3503,6 +3507,8 @@ impl Widget for View {
                             if let Some(kind) = kind {
                                 let mut s = self.state.borrow_mut();
                                 if let BlueprintEditKind::Move { node, position } = &kind {
+                                    // End can carry the whole displacement without an Update.
+                                    self.last_value_click = None;
                                     s.pending_move = Some(PendingMove {
                                         context,
                                         node: *node,
@@ -3595,13 +3601,16 @@ impl Widget for View {
             ctx.stop_propagation();
             return;
         }
+        let mut pressed_value_node = None;
         if matches!(self.kind, Kind::Canvas) {
             let (origin, scale) = self.transform(&document);
-            if let Some((node, value_rect)) = document.nodes.iter().rev().find_map(|node| {
+            let value_hit = document.nodes.iter().rev().find_map(|node| {
                 BlueprintPaint::value_rect(node, self.node_position(node), origin, scale)
                     .filter(|rect| contains(*rect, pointer.position))
                     .map(|rect| (node.id, rect))
-            }) {
+            });
+            if let Some((node, value_rect)) = value_hit {
+                pressed_value_node = Some(node);
                 let now = Instant::now();
                 let already_selected = self.state.borrow().selected == Some(node);
                 let double_click = already_selected
@@ -3646,16 +3655,14 @@ impl Widget for View {
                     ctx.stop_propagation();
                     return;
                 }
-                self.state
-                    .borrow_mut()
-                    .select_target(Some(node), editor_input::SelectionIntent::Replace);
-                ctx.request_focus();
-                ctx.request_paint();
-                ctx.stop_propagation();
-                return;
+                // A first value press selects AND arms the ordinary node drag below.
+                // Only a real double-click is consumed by the field editor.
+            } else {
+                self.last_value_click = None;
             }
-            if let Some((node, pin_index)) =
-                self.hit_wire(&document, pointer.position, origin, scale)
+            if value_hit.is_none()
+                && let Some((node, pin_index)) =
+                    self.hit_wire(&document, pointer.position, origin, scale)
                 && let Some(pin) = document.node(node).and_then(|node| node.pin_id(pin_index))
             {
                 let mut state = self.state.borrow_mut();
@@ -3677,17 +3684,24 @@ impl Widget for View {
         let selected = match self.kind {
             Kind::Canvas => {
                 let (origin, scale) = self.transform(&document);
-                let hit_pin = self.hit_pin(&document, pointer.position, origin, scale);
-                let selected = hit_pin.map(|(node, _)| node).or_else(|| {
-                    document
-                        .nodes
-                        .iter()
-                        .rev()
-                        .find(|node| {
-                            contains(self.node_rect(node, origin, scale), pointer.position)
-                        })
-                        .map(|node| node.id)
-                });
+                // A value press is a node press, even when zoom makes the Pin hit
+                // radius overlap it. Do not turn a value drag into a wire gesture.
+                let hit_pin = pressed_value_node
+                    .is_none()
+                    .then(|| self.hit_pin(&document, pointer.position, origin, scale))
+                    .flatten();
+                let selected = pressed_value_node
+                    .or_else(|| hit_pin.map(|(node, _)| node))
+                    .or_else(|| {
+                        document
+                            .nodes
+                            .iter()
+                            .rev()
+                            .find(|node| {
+                                contains(self.node_rect(node, origin, scale), pointer.position)
+                            })
+                            .map(|node| node.id)
+                    });
                 let context = {
                     let s = self.state.borrow();
                     s.context.filter(|_| {
@@ -5786,3 +5800,7 @@ mod tests {
 #[cfg(test)]
 #[path = "blueprint_pending_move_selection_tests.rs"]
 mod pending_move_selection_tests;
+
+#[cfg(test)]
+#[path = "blueprint_immediate_drag_tests.rs"]
+mod immediate_drag_tests;

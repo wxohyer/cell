@@ -5,7 +5,7 @@ use cell_project::{
     ProjectCommandStatus, ProjectEntryRef, ProjectErrorCode, ProjectResourceSession,
     ProjectResourceState, ProjectRevision,
 };
-use cell_storage::{MemoryStorage, Storage};
+use cell_storage::{DesktopFsStorage, MemoryStorage, Storage, StorageScheme};
 use db::{AssetKind, AssetPath, DependencyEdge, HistoryLimits, ProjectId, ResourceCatalog};
 
 const CAPABILITIES: &[&str] = &[
@@ -423,6 +423,80 @@ fn delta_journal_requires_a_backend_durable_flush_capability() {
                 if error.code == ProjectErrorCode::Unsupported
         ));
         assert!(!fixture.session.delta_journal_enabled());
+    });
+}
+
+#[test]
+fn desktop_delta_journal_survives_session_reopen_after_applied_command() {
+    pollster::block_on(async {
+        let directory = tempfile::tempdir().unwrap();
+        let mut ids = SequenceIdGenerator::new(410_000);
+        let project = ids.generate::<ProjectId>();
+        let principal = PrincipalContext::new(ids.generate());
+        let mut catalog = ResourceCatalog::new(project, "Desktop Journal");
+        catalog
+            .policies
+            .insert(PolicyRule::new(
+                ids.generate(),
+                SubjectSelector::Principal(principal.principal()),
+                "project.resource.create".parse().unwrap(),
+                project_scope(project),
+                Effect::Allow,
+            ))
+            .unwrap();
+        let state = ProjectResourceState::new(catalog, Default::default()).unwrap();
+        let storage = DesktopFsStorage::builder()
+            .mount(StorageScheme::Project, directory.path())
+            .build()
+            .unwrap();
+        let mut session = ProjectResourceSession::create(
+            storage,
+            state,
+            ProjectAccessMode::Writable,
+            SequenceIdGenerator::new(411_000),
+            HistoryLimits::default(),
+        )
+        .await
+        .unwrap();
+        session.enable_delta_journal().await.unwrap();
+        let request = ProjectCommandRequest {
+            command_id: ids.generate(),
+            expected_revision: session.revision(),
+            principal: principal.clone(),
+            label: "journal folder".into(),
+            merge_key: None,
+            dry_run: false,
+            command: ProjectCommand::CreateFolder {
+                parent: ProjectEntryRef::Project { id: project },
+                name: "Journalled".into(),
+            },
+        };
+        assert_eq!(
+            session.execute(&request).await.status,
+            ProjectCommandStatus::Applied
+        );
+        drop(session);
+
+        let reopened_storage = DesktopFsStorage::builder()
+            .mount(StorageScheme::Project, directory.path())
+            .build()
+            .unwrap();
+        let mut reopened = ProjectResourceSession::open(
+            reopened_storage,
+            ProjectAccessMode::Writable,
+            SequenceIdGenerator::new(412_000),
+            HistoryLimits::default(),
+        )
+        .await
+        .unwrap();
+        assert!(reopened.enable_delta_journal().await.unwrap().is_empty());
+        assert!(reopened.delta_journal_enabled());
+        assert!(
+            reopened
+                .state()
+                .folders
+                .contains(&AssetPath::new("Journalled").unwrap())
+        );
     });
 }
 

@@ -60,6 +60,10 @@ R7c 将启用 Session 的 ChangeSet/Undo/Redo 提交包在 Prepared → legacy p
 边界中；Journal 写入或提交失败时进入 RecoveryRequired，不允许盲目重试。由于默认会话不启用
 Journal，旧项目和旧写入者保持兼容；完整 R7 仍需真实断电/关闭重开与旧写入者屏障验收。
 
+R7d 新增 DesktopFsStorage 临时项目回归：启用 Journal、完成一个真实 Project Command、
+关闭并重开 Session 后，Journal 保持 Committed，作者状态和目录修改保持一致。MemoryStorage
+能力拒绝测试也保留，防止把非耐久后端误标作可用。
+
 ## 2. 里程碑及依赖
 
 以下按验收结果放行，不给未经实现验证的日历工期。UI 是收益最大的首个贯通试点；领域迁移

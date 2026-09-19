@@ -518,7 +518,13 @@ fn desktop_port_error(
                 }
                 ProjectResourceSessionError::Commit(_)
                 | ProjectResourceSessionError::Json(_)
-                | ProjectResourceSessionError::Operation(_) => ProjectSessionErrorCode::Internal,
+                | ProjectResourceSessionError::Operation(_)
+                | ProjectResourceSessionError::DeltaJournalProtocol(_) => {
+                    ProjectSessionErrorCode::Internal
+                }
+                ProjectResourceSessionError::DeltaJournal(_) => {
+                    ProjectSessionErrorCode::StorageUnavailable
+                }
             };
             ProjectSessionPortError::new(code, operation, error.to_string())
         }

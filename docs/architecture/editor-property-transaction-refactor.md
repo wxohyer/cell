@@ -49,6 +49,11 @@ R7a 增加了通过 `AsyncStorage` 写入 `.cell/session/delta-journal.json` 的
 MemoryStorage 上验证写入、读取、校验和恢复。该助手显式要求调用者传入上下文并执行 flush，
 不会被 ProjectResourceSession 默认调用；启用前仍需旧写入者屏障、格式 epoch 和断电恢复证明。
 
+R7b 增加 `ProjectResourceSession::enable_delta_journal` 作为显式恢复门：它只在可写、支持原子
+替换和 durable flush 的后端上加载 Journal，校验并裁剪 Prepared 尾部，然后持久化裁剪结果。
+该门禁不把 Journal 变成第二权威，也不自动改变命令提交顺序；正式双写和恢复重放仍需独立
+迁移 ADR。
+
 ## 1. 结论和目标边界
 
 采用一条正式命令链：**会话托管的类型化文档 → 局部可逆 Delta → 局部项目候选和关系证明

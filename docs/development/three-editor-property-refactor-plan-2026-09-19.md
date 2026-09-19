@@ -52,6 +52,10 @@ R6 基础提交了跨平台能力矩阵，约束 Native/Web/Remote 对局部 Del
 R7a 增加独立 Journal 存储助手和 MemoryStorage 往返测试。它仍是显式 opt-in 的协议组件；
 ProjectResourceSession 默认继续走旧 `.cell` 发布器，避免在迁移屏障前出现双写权威。
 
+R7b 增加 Session 级 Journal 恢复门：显式启用时检查原子替换和 durable flush 能力，加载并
+裁剪未提交尾部，再保存清理后的 Journal。它仍不接管正式命令发布，完整 R7 生产启用需另行
+批准格式 epoch、旧写入者屏障和重放恢复证明。
+
 ## 2. 里程碑及依赖
 
 以下按验收结果放行，不给未经实现验证的日历工期。UI 是收益最大的首个贯通试点；领域迁移

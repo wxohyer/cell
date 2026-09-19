@@ -234,6 +234,19 @@ impl DeltaJournal {
         &self.records
     }
 
+    /// Removes only a trailing Prepared suffix after recovery proves that all prior
+    /// records are committed. A Prepared record in the middle is still an error.
+    pub fn discard_prepared_tail(&mut self) -> Result<Vec<u64>, DeltaJournalError> {
+        let recovery = self.recover()?;
+        if recovery.discard_prepared_tail.is_empty() {
+            return Ok(Vec::new());
+        }
+        let committed_len = recovery.committed.len();
+        let discarded = recovery.discard_prepared_tail;
+        self.records.truncate(committed_len);
+        Ok(discarded)
+    }
+
     pub fn recover(&self) -> Result<DeltaJournalRecovery, DeltaJournalError> {
         let mut committed = Vec::new();
         let mut prepared_tail = Vec::new();
@@ -301,6 +314,8 @@ mod tests {
                 discard_prepared_tail: vec![1],
             }
         );
+        assert_eq!(journal.discard_prepared_tail().unwrap(), vec![1]);
+        assert_eq!(journal.records().len(), 1);
     }
 
     #[test]

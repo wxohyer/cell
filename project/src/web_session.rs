@@ -399,7 +399,13 @@ fn web_port_error(operation: &'static str, error: WebProjectError) -> ProjectSes
             }
             ProjectResourceSessionError::Json(_)
             | ProjectResourceSessionError::Operation(_)
-            | ProjectResourceSessionError::Commit(_) => ProjectSessionErrorCode::Internal,
+            | ProjectResourceSessionError::Commit(_)
+            | ProjectResourceSessionError::DeltaJournalProtocol(_) => {
+                ProjectSessionErrorCode::Internal
+            }
+            ProjectResourceSessionError::DeltaJournal(_) => {
+                ProjectSessionErrorCode::StorageUnavailable
+            }
         },
         WebProjectError::Lease(WebProjectLeaseError::Busy(_)) => ProjectSessionErrorCode::LeaseBusy,
         WebProjectError::Lease(WebProjectLeaseError::Unsupported) => {

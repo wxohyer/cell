@@ -56,6 +56,7 @@ pub struct ProjectResourceSession<S, G = SystemIdGenerator> {
     recovery_required: bool,
     domain_adapters: Vec<Arc<dyn ProjectDomainAdapter>>,
     relation_certificate: Option<relation_validation::RelationCertificate>,
+    delta_journal: Option<crate::delta_journal::DeltaJournal>,
     last_publication: Option<crate::ProjectPublicationReceipt>,
     imports: import_staging::ImportRegistry,
 }
@@ -125,6 +126,7 @@ where
             recovery_required: false,
             domain_adapters: Vec::new(),
             relation_certificate: None,
+            delta_journal: None,
             last_publication: None,
             imports: import_staging::ImportRegistry::default(),
         };
@@ -157,6 +159,7 @@ where
             recovery_required: false,
             domain_adapters: Vec::new(),
             relation_certificate: None,
+            delta_journal: None,
             last_publication: None,
             imports: import_staging::ImportRegistry::default(),
         };
@@ -293,6 +296,52 @@ where
 
     pub fn domain_adapter_count(&self) -> usize {
         self.domain_adapters.len()
+    }
+
+    /// Opts this session into the standalone Delta Journal recovery gate. The journal is
+    /// intentionally not used as a second write authority yet; enabling it only proves that
+    /// the backend can persist, reload, verify, and truncate an unfinished journal tail.
+    pub async fn enable_delta_journal(&mut self) -> Result<Vec<u64>, ProjectResourceSessionError> {
+        if self.access_mode != ProjectAccessMode::Writable {
+            return Err(ProjectResourceSessionError::Command(
+                ProjectCommandError::new(
+                    ProjectErrorCode::PermissionDenied,
+                    "Delta Journal requires writable access",
+                ),
+            ));
+        }
+        let capabilities = self
+            .storage
+            .capabilities_async(StorageScheme::Project)
+            .await?;
+        if !capabilities.atomic_replace || !capabilities.durable_flush {
+            return Err(ProjectResourceSessionError::Command(
+                ProjectCommandError::new(
+                    ProjectErrorCode::Unsupported,
+                    "backend cannot provide the Delta Journal replacement and durable flush barrier",
+                ),
+            ));
+        }
+        let mut journal = crate::delta_journal::load_delta_journal(
+            &self.storage,
+            &cell_storage::OperationContext::default(),
+        )
+        .await?;
+        let discarded = journal.discard_prepared_tail()?;
+        if !discarded.is_empty() {
+            crate::delta_journal::persist_delta_journal(
+                &self.storage,
+                &journal,
+                &cell_storage::OperationContext::default(),
+            )
+            .await?;
+        }
+        self.delta_journal = Some(journal);
+        Ok(discarded)
+    }
+
+    pub fn delta_journal_enabled(&self) -> bool {
+        self.delta_journal.is_some()
     }
 
     pub async fn replace_policies_from_trusted_host(
@@ -1926,6 +1975,10 @@ pub enum ProjectResourceSessionError {
     Operation(#[from] crate::ProjectResourceOperationError),
     #[error(transparent)]
     Commit(#[from] crate::ProjectCommitError),
+    #[error(transparent)]
+    DeltaJournal(#[from] crate::delta_journal::DeltaJournalStorageError),
+    #[error(transparent)]
+    DeltaJournalProtocol(#[from] crate::delta_journal::DeltaJournalError),
     #[error("resource transaction state schema {actual} is unsupported; expected {expected}")]
     UnsupportedSchema { expected: u32, actual: u32 },
     #[error("resource transaction storage must provide writable atomic replacement")]

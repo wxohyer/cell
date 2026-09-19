@@ -22,12 +22,21 @@ for crate in ['editor','ui_editor','scene_editor']:
     setup='''let initialization=pollster::block_on(DesktopProjectSession::open(&root,ProjectAccessMode::Writable)).unwrap();
         println!("INIT,{DOMAIN},{count},content_unchanged={},first_open_external={:?}",std::fs::read(root.join("Content").join(FILENAME)).unwrap()==bytes,initialization.poll_external_changes().unwrap());
         drop(initialization);
-        // Reopen after durable local-policy bootstrap; do not accept any external
+        // Reopen after durable local-policy bootstrap. Do not accept external
         // edits or disable the guard. This is the steady-state session under test.
         let session=pollster::block_on(DesktopProjectSession::open(&root,ProjectAccessMode::Writable)).unwrap();
         assert_eq!(session.poll_external_changes().unwrap(),cell_project::ProjectExternalChangeState::Unchanged);
         println!("INIT,{DOMAIN},{count},reopened_external=Unchanged");'''
     assert original in t;t=t.replace(original,setup)
+    if crate=='editor':
+        # Scalar-only graphs are editable but intentionally not saveable by the
+        # compiler without an execution entry. Add one fixed BeginPlay node;
+        # the reported business count still denotes Float nodes (actual N+1).
+        old='i as f32*200.,0.));}adapter().encode(&d).unwrap()'
+        new='i as f32*200.,0.));}d.add_node(editor::NodeTemplate::BeginPlay,math::Vec2::new(-200.,0.));d.compile_runtime_graph().unwrap();adapter().encode(&d).unwrap()'
+        assert old in t;t=t.replace(old,new)
+        t=t.replace('let id=d.nodes[0].id;', 'let id=d.nodes.iter().find(|n| n.template==editor::NodeTemplate::Float).unwrap().id;')
+        t=t.replace('adapter().decode(b).unwrap().nodes[0].property', 'adapter().decode(b).unwrap().nodes.iter().find(|n| n.template==editor::NodeTemplate::Float).unwrap().property')
     if crate=='ui_editor':
         t=t.replace('fn decode(b:&[u8]){std::hint::black_box(adapter().decode_layout(b).unwrap());}', 'fn decode(b:&[u8])->LayoutDocument {adapter().decode_layout(b).unwrap()}')
         t=t.replace('fn display_build(b:&[u8]){let registry=eui::WidgetFactoryRegistry::default();let d=LayoutDocument::decode(b,&registry,LayoutBudget::default()).unwrap();', 'fn display_build(d:&LayoutDocument){let registry=eui::WidgetFactoryRegistry::default();')
@@ -51,4 +60,4 @@ assert old in t;t=t.replace(old,new)
 t=t.replace('ProjectCommand::MigrateDomains{assets:vec![a]}','ProjectCommand::MigrateDomains{assets:s.current_catalog().assets.keys().copied().collect()}')
 t+='\nfn main(){audit(0);audit(1000);}\n'
 p.write_text(t)
-print('Steady-state saved author fixtures, initialization observations and unrelated scene comparison installed')
+print('Saveable steady-state author fixtures, initialization observations and unrelated scene comparison installed')

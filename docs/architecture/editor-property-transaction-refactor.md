@@ -45,6 +45,10 @@ RecoveryRequired。R7 协议模型 `cell_project::delta_journal` 已提供带校
 记录、连续序列、恢复时的 prepared 尾部裁剪和状态转换测试，但尚未替换旧 `.cell` 发布器；
 格式 epoch、真实存储栅栏和迁移 ADR 仍是启用前置条件。
 
+R7a 增加了通过 `AsyncStorage` 写入 `.cell/session/delta-journal.json` 的独立存储助手，并在
+MemoryStorage 上验证写入、读取、校验和恢复。该助手显式要求调用者传入上下文并执行 flush，
+不会被 ProjectResourceSession 默认调用；启用前仍需旧写入者屏障、格式 epoch 和断电恢复证明。
+
 ## 1. 结论和目标边界
 
 采用一条正式命令链：**会话托管的类型化文档 → 局部可逆 Delta → 局部项目候选和关系证明

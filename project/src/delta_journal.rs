@@ -5,6 +5,7 @@
 //! the legacy writer remains the authority until a format epoch and migration barrier
 //! are approved.
 
+use cell_storage::{AsyncStorage, OperationContext, StorageError, StorageScheme, VirtualPath};
 use db::BlobId;
 use serde::{Deserialize, Serialize};
 
@@ -137,9 +138,66 @@ impl std::fmt::Display for DeltaJournalError {
 
 impl std::error::Error for DeltaJournalError {}
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct DeltaJournal {
     records: Vec<DeltaJournalRecord>,
+}
+
+pub const DELTA_JOURNAL_PATH: &str = ".cell/session/delta-journal.json";
+
+#[derive(Debug, thiserror::Error)]
+pub enum DeltaJournalStorageError {
+    #[error("delta journal storage error: {0}")]
+    Storage(#[from] StorageError),
+    #[error("delta journal encoding error: {0}")]
+    Encoding(String),
+    #[error("delta journal protocol error: {0}")]
+    Protocol(DeltaJournalError),
+}
+
+impl From<DeltaJournalError> for DeltaJournalStorageError {
+    fn from(error: DeltaJournalError) -> Self {
+        Self::Protocol(error)
+    }
+}
+
+fn journal_path() -> Result<VirtualPath, DeltaJournalStorageError> {
+    VirtualPath::new(StorageScheme::Project, DELTA_JOURNAL_PATH).map_err(Into::into)
+}
+
+/// Writes the journal image through the platform storage port and flushes it. This helper is
+/// deliberately separate from ProjectResourceSession so callers must explicitly opt into the
+/// new protocol and its migration/format barrier.
+pub async fn persist_delta_journal<S: AsyncStorage>(
+    storage: &S,
+    journal: &DeltaJournal,
+    context: &OperationContext,
+) -> Result<(), DeltaJournalStorageError> {
+    let bytes = serde_json::to_vec(journal)
+        .map_err(|error| DeltaJournalStorageError::Encoding(error.to_string()))?;
+    let path = journal_path()?;
+    storage.write_atomic_async(&path, &bytes, context).await?;
+    storage.flush_async(StorageScheme::Project).await?;
+    Ok(())
+}
+
+pub async fn load_delta_journal<S: AsyncStorage>(
+    storage: &S,
+    context: &OperationContext,
+) -> Result<DeltaJournal, DeltaJournalStorageError> {
+    let path = journal_path()?;
+    match storage.read_async(&path, context).await {
+        Ok(bytes) => {
+            let journal: DeltaJournal = serde_json::from_slice(&bytes)
+                .map_err(|error| DeltaJournalStorageError::Encoding(error.to_string()))?;
+            for record in journal.records() {
+                record.verify()?;
+            }
+            Ok(journal)
+        }
+        Err(StorageError::NotFound(_)) => Ok(DeltaJournal::default()),
+        Err(error) => Err(error.into()),
+    }
 }
 
 impl DeltaJournal {
@@ -261,5 +319,23 @@ mod tests {
                 actual: 1
             })
         ));
+    }
+
+    #[test]
+    fn journal_storage_roundtrip_uses_the_shared_project_port() {
+        pollster::block_on(async {
+            let storage = cell_storage::MemoryStorage::default();
+            let mut journal = DeltaJournal::default();
+            journal.append_prepared(record(0)).unwrap();
+            journal.commit(0).unwrap();
+            persist_delta_journal(&storage, &journal, &OperationContext::default())
+                .await
+                .unwrap();
+            let loaded = load_delta_journal(&storage, &OperationContext::default())
+                .await
+                .unwrap();
+            assert_eq!(loaded.records(), journal.records());
+            assert_eq!(loaded.recover().unwrap().committed, vec![0]);
+        });
     }
 }

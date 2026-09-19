@@ -882,3 +882,6 @@ fn cutting_a_wire_uses_project_history_and_preserves_other_branch() {
     let frame = app.update(&collector.next_frame_with_delta(None, 0.), SIZE);
     assert_eq!(frame.cursor_icon, Some(eui::CursorIcon::Default));
 }
+
+#[path = "blueprint_press_drag_host_tests.rs"]
+mod press_drag_host_tests;

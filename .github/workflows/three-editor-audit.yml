@@ -2,7 +2,7 @@ name: Three editor transaction audit
 on:
   push:
     branches: [perf/three-editor-transaction-audit]
-    paths: [.github/three-editor-audit.py, .github/three-editor-audit-followup.py, .github/workflows/three-editor-audit.yml]
+    paths: [.github/three-editor-audit.py, .github/three-editor-audit-followup.py, .github/three-editor-audit-ready.py, .github/workflows/three-editor-audit.yml]
 permissions:
   contents: read
 env:
@@ -28,7 +28,8 @@ jobs:
           df -T /tmp >> /tmp/three-editor-audit/environment.txt
           sed -i "s/, 'validate_identities'//g" .github/three-editor-audit.py
           python3 .github/three-editor-audit.py
-          if test -f .github/three-editor-audit-followup.py; then python3 .github/three-editor-audit-followup.py; fi
+          python3 .github/three-editor-audit-followup.py
+          python3 .github/three-editor-audit-ready.py
           rustup toolchain install 1.90.0 --profile minimal
           rustc --version >> /tmp/three-editor-audit/environment.txt
           cp editor/examples/transaction_audit.rs /tmp/three-editor-audit/blueprint-fixture.rs
@@ -45,6 +46,7 @@ jobs:
           restore-keys: |
             three-editor-audit-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-
       - name: Compile all three profiling executables
+        id: compile
         run: |
           set -o pipefail
           for package in editor ui_editor scene_editor; do
@@ -53,10 +55,15 @@ jobs:
           done
       - name: Release transaction and adapter-only distributions
         run: |
-          set -o pipefail
+          set +e
+          failed=0
           for package in editor ui_editor scene_editor; do
             PROFILE_MODE=release "/tmp/three-editor-audit/$package-profile-bin" 2>&1 | tee "/tmp/three-editor-audit/$package-release.log"
+            status=${PIPESTATUS[0]}
+            echo "$package release exit=$status" >> /tmp/three-editor-audit/outcomes.txt
+            if test "$status" != 0; then failed=1; fi
           done
+          exit "$failed"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -67,11 +74,17 @@ jobs:
             /tmp/three-editor-audit/*.rs
           retention-days: 7
       - name: Debug transaction distributions on the same machine
+        if: always() && steps.compile.outcome == 'success'
         run: |
-          set -o pipefail
+          set +e
+          failed=0
           for package in editor ui_editor scene_editor; do
             PROFILE_MODE=debug cargo run --locked -p "$package" --example transaction_audit 2>&1 | tee "/tmp/three-editor-audit/$package-debug.log"
+            status=${PIPESTATUS[0]}
+            echo "$package debug exit=$status" >> /tmp/three-editor-audit/outcomes.txt
+            if test "$status" != 0; then failed=1; fi
           done
+          exit "$failed"
       - uses: actions/cache/save@v4
         if: always() && steps.cache.outputs.cache-hit != 'true'
         with:

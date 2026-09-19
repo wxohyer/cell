@@ -1,6 +1,9 @@
 import importlib.util
 from pathlib import Path
 import unittest
+import json
+import tempfile
+from unittest import mock
 
 spec = importlib.util.spec_from_file_location("audit", Path(__file__).with_name("three_editor_audit.py"))
 audit = importlib.util.module_from_spec(spec)
@@ -30,6 +33,20 @@ def fixture():
 
 
 class AuditTests(unittest.TestCase):
+    def test_runner_preserves_failed_exit_without_success_summary(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / audit.MANIFEST).write_text(json.dumps({"state": "complete",
+                "identity": {"source_sha": "base", "generators": {}}, "outputs": {}}))
+            (root / "blueprint").write_bytes(b"test binary")
+            with mock.patch.object(audit, "git", return_value="base"), \
+                 mock.patch.object(audit.subprocess, "run", return_value=mock.Mock(returncode=3)):
+                with self.assertRaisesRegex(ValueError, "blueprint failed"):
+                    audit.run(root, root, root / "out")
+            record = json.loads((root / "out/execution.json").read_text())
+            self.assertEqual(record["processes"]["blueprint"]["exit_code"], 3)
+            self.assertFalse((root / "out/summary.json").exists())
+
     def test_detailed_excluded_and_transaction_summed_per_command(self):
         groups = audit.parse_log(fixture())
         self.assertEqual(len(groups), 17)

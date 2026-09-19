@@ -7,6 +7,7 @@ import math
 import os
 from pathlib import Path
 import subprocess
+import time
 
 GENERATORS = [
     ".github/transaction-profile.py", ".github/three-editor-audit.py",
@@ -151,6 +152,41 @@ def summarize(paths):
             "groups": parse_log("\n".join(p.read_text() for p in paths))}
 
 
+def run(worktree, binaries, output):
+    """Run three already-built executables sequentially; retain failures as evidence."""
+    manifest = json.loads((worktree / MANIFEST).read_text())
+    if manifest.get("state") != "complete" or manifest["identity"]["source_sha"] != git(worktree, "rev-parse", "HEAD"):
+        raise ValueError("source does not match completed generation")
+    for name, sha in {**manifest["identity"]["generators"], **manifest["outputs"]}.items():
+        if digest(worktree / name) != sha:
+            raise ValueError(f"generated input changed before execution: {name}")
+    output.mkdir(parents=True, exist_ok=False)
+    record = {"generation": manifest, "processes": {},
+              "runner_sha256": digest(Path(__file__)),
+              "platform": os.uname().sysname + " " + os.uname().machine,
+              "started_unix": time.time()}
+    logs = []
+    for domain in ["blueprint", "ui", "scene"]:
+        binary = (binaries / domain).resolve()
+        log = output / f"{domain}.log"
+        error_log = output / f"{domain}.stderr.log"
+        started = time.monotonic()
+        with log.open("w") as stdout, error_log.open("w") as stderr:
+            result = subprocess.run([str(binary)], cwd=worktree,
+                env={**os.environ, "PROFILE_MODE": "release"}, stdout=stdout, stderr=stderr)
+        record["processes"][domain] = {"binary_sha256": digest(binary),
+            "exit_code": result.returncode, "wall_seconds": time.monotonic() - started,
+            "stdout_sha256": digest(log), "stderr_sha256": digest(error_log)}
+        (output / "execution.json").write_text(json.dumps(record, indent=2) + "\n")
+        if result.returncode:
+            raise ValueError(f"{domain} failed ({result.returncode}); see {error_log}")
+        logs.append(log)
+    report = summarize(logs)
+    report["completion_evidence"] = "zero_process_exit_codes_and_complete_trials_and_checks"
+    report["execution"] = "execution.json"
+    (output / "summary.json").write_text(json.dumps(report, indent=2) + "\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -159,9 +195,15 @@ def main():
     p = sub.add_parser("summarize")
     p.add_argument("logs", nargs=3, type=Path)
     p.add_argument("--output", required=True, type=Path)
+    p = sub.add_parser("run")
+    p.add_argument("worktree", type=Path)
+    p.add_argument("--binaries", required=True, type=Path)
+    p.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     if args.command == "prepare":
         prepare(args.worktree)
+    elif args.command == "run":
+        run(args.worktree, args.binaries, args.output)
     else:
         report = summarize(args.logs)
         args.output.parent.mkdir(parents=True, exist_ok=True)

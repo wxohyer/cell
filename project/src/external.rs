@@ -77,8 +77,13 @@ impl DesktopProjectWatcher {
         &mut self,
         receipt: &crate::ProjectPublicationReceipt,
     ) {
-        self.baseline
-            .retain(|path, _| !path.starts_with("Content/"));
+        // `new` already captured the complete on-disk image.  A publication receipt
+        // may legitimately contain only the paths written by the last transaction;
+        // dropping every other Content entry would turn a partial receipt into a
+        // false ReloadAvailable report on the first poll.  Reconcile only the exact
+        // images present in the receipt, leaving unlisted paths at their scanned
+        // baseline.  A listed path that changed after publication remains detectable
+        // because acknowledge replaces its baseline with the published image.
         self.acknowledge(receipt);
     }
 
@@ -316,6 +321,36 @@ mod tests {
         assert_eq!(
             watcher.poll(false).unwrap(),
             ProjectExternalChangeState::Unchanged
+        );
+    }
+
+    #[test]
+    fn partial_publication_receipt_preserves_unlisted_content_baseline() {
+        let temporary = tempfile::tempdir().unwrap();
+        let content = temporary.path().join("Content");
+        fs::create_dir(&content).unwrap();
+        fs::write(content.join("kept.cell"), b"kept").unwrap();
+        fs::write(content.join("written.cell"), b"written").unwrap();
+
+        let mut watcher = DesktopProjectWatcher::new(temporary.path()).unwrap();
+        watcher.initialize_from_publication(&crate::ProjectPublicationReceipt {
+            paths: BTreeMap::from([(
+                "Content/written.cell".into(),
+                Some(db::BlobId::for_bytes(b"written")),
+            )]),
+        });
+
+        assert_eq!(
+            watcher.poll(false).unwrap(),
+            ProjectExternalChangeState::Unchanged
+        );
+
+        fs::write(content.join("written.cell"), b"external").unwrap();
+        assert_eq!(
+            watcher.poll(false).unwrap(),
+            ProjectExternalChangeState::ReloadAvailable {
+                paths: vec!["Content/written.cell".into()],
+            }
         );
     }
 }

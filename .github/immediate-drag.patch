@@ -89,7 +89,24 @@
                          .iter()
 --- a/app/cell_editor/src/blueprint_immediate_drag_tests.rs
 +++ b/app/cell_editor/src/blueprint_immediate_drag_tests.rs
-@@ -99,3 +99,28 @@
+@@ -63,10 +63,12 @@
+             input.pointer_moved(start+Vec2::new(40.,20.)); frame(&mut runtime,&mut input);
+         } else {
+             // End can carry a displacement even without intermediate Move events.
+-            runtime.scene_mut().update_with_event(SIZE, Default::default(), UiEventKind::Pointer(eui::PointerEvent {
+-                kind:eui::PointerEventKind::Up, button:eui::PointerButton::Primary,
+-                position:start+Vec2::new(40.,20.), pressed:false, modifiers:Default::default(),
+-            }));
++            runtime.scene_mut().update(SIZE, eui::UiInput {
++                pointer: Some(eui::PointerState {
++                    position: start+Vec2::new(40.,20.), pressed: false, released: true,
++                }),
++                ..Default::default()
++            });
+         }
+         let view=runtime.scene().root().as_any().downcast_ref::<View>().unwrap();
+         assert!(view.last_value_click.is_none(), "a drag must not prime double-click field activation");
+@@ -99,3 +101,28 @@
          assert_eq!(document.node(node).unwrap().position,Vec2::new(40.,40.));
      }
  }

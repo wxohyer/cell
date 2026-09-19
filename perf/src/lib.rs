@@ -24,6 +24,145 @@ pub struct Distribution {
     pub mean: f64,
 }
 
+pub const COMMAND_REPORT_SCHEMA_VERSION: u32 = 1;
+
+/// Microsecond fields for one formal Project Command. The fields are deliberately
+/// separate so durable storage and UI queueing cannot disappear into a single number.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct CommandTimings {
+    pub request_build_us: f64,
+    pub queue_us: f64,
+    pub local_prepare_compute_us: f64,
+    pub apply_recheck_compute_us: f64,
+    pub legacy_publication_compute_us: f64,
+    pub storage_wait_us: f64,
+    pub durable_fence_us: f64,
+    pub authority_install_us: f64,
+    pub receipt_view_us: f64,
+    pub receipt_queue_us: f64,
+    pub confirm_to_view_wall_us: f64,
+    pub other_local_compute_us: f64,
+    pub legacy_transaction_wall_us: f64,
+    pub command_wall_us: f64,
+}
+
+impl CommandTimings {
+    pub fn local_edit_compute_us(&self) -> f64 {
+        self.request_build_us
+            + self.local_prepare_compute_us
+            + self.apply_recheck_compute_us
+            + self.authority_install_us
+            + self.receipt_view_us
+            + self.other_local_compute_us
+    }
+
+    pub fn local_edit_compute_ms(&self) -> f64 {
+        self.local_edit_compute_us() / 1_000.0
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct CommandSample {
+    pub command_id: String,
+    pub project_id: String,
+    pub document_id: String,
+    pub operation: String,
+    pub batch: usize,
+    pub status: String,
+    pub completed: bool,
+    pub fallback_reason: Option<String>,
+    pub timings: CommandTimings,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct CommandReportSummary {
+    pub requested: usize,
+    pub completed: usize,
+    pub incomplete: usize,
+    pub local_edit_compute_ms: Option<Distribution>,
+    pub command_wall_ms: Option<Distribution>,
+    pub confirm_to_view_wall_ms: Option<Distribution>,
+    pub legacy_transaction_wall_ms: Option<Distribution>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct CommandPerformanceReport {
+    pub schema: u32,
+    pub scenario: String,
+    pub profile: String,
+    pub metadata: BTreeMap<String, String>,
+    pub samples: Vec<CommandSample>,
+    pub summary: CommandReportSummary,
+}
+
+impl CommandPerformanceReport {
+    pub fn new(
+        scenario: impl Into<String>,
+        profile: impl Into<String>,
+        metadata: BTreeMap<String, String>,
+        requested: usize,
+        samples: Vec<CommandSample>,
+    ) -> Self {
+        let completed = samples.iter().filter(|sample| sample.completed).count();
+        let local_edit_compute_ms = Distribution::from_values(
+            samples
+                .iter()
+                .filter(|sample| sample.completed)
+                .map(|sample| sample.timings.local_edit_compute_ms()),
+        );
+        let command_wall_ms = Distribution::from_values(
+            samples
+                .iter()
+                .filter(|sample| sample.completed)
+                .map(|sample| sample.timings.command_wall_us / 1_000.0),
+        );
+        let confirm_to_view_wall_ms = Distribution::from_values(
+            samples
+                .iter()
+                .filter(|sample| sample.completed)
+                .map(|sample| sample.timings.confirm_to_view_wall_us / 1_000.0),
+        );
+        let legacy_transaction_wall_ms = Distribution::from_values(
+            samples
+                .iter()
+                .filter(|sample| sample.completed)
+                .map(|sample| sample.timings.legacy_transaction_wall_us / 1_000.0),
+        );
+        Self {
+            schema: COMMAND_REPORT_SCHEMA_VERSION,
+            scenario: scenario.into(),
+            profile: profile.into(),
+            metadata,
+            samples,
+            summary: CommandReportSummary {
+                requested,
+                completed,
+                incomplete: requested.saturating_sub(completed),
+                local_edit_compute_ms,
+                command_wall_ms,
+                confirm_to_view_wall_ms,
+                legacy_transaction_wall_ms,
+            },
+        }
+    }
+
+    pub fn is_complete(&self) -> bool {
+        self.summary.requested == self.summary.completed
+            && self.samples.len() == self.summary.requested
+    }
+
+    pub fn write_json(&self, path: impl AsRef<Path>) -> io::Result<()> {
+        let path = path.as_ref();
+        if let Some(parent) = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+        serde_json::to_writer_pretty(File::create(path)?, self).map_err(io::Error::other)
+    }
+}
+
 impl Distribution {
     pub fn from_values(values: impl IntoIterator<Item = f64>) -> Option<Self> {
         let mut values = values
@@ -383,5 +522,75 @@ mod tests {
         assert_eq!(report.summary.stages_ms["ui.update"].max, 10.0);
         assert_eq!(report.summary.action_samples, 1);
         assert_eq!(report.summary.action_frame_ms.unwrap().p95, 20.0);
+    }
+
+    #[test]
+    fn command_report_keeps_durable_and_view_boundaries_separate() {
+        let timings = CommandTimings {
+            request_build_us: 50.0,
+            local_prepare_compute_us: 100.0,
+            apply_recheck_compute_us: 25.0,
+            authority_install_us: 40.0,
+            receipt_view_us: 60.0,
+            command_wall_us: 2_500.0,
+            confirm_to_view_wall_us: 3_000.0,
+            legacy_transaction_wall_us: 2_000.0,
+            ..CommandTimings::default()
+        };
+        let sample = CommandSample {
+            command_id: "command-1".into(),
+            project_id: "project-1".into(),
+            document_id: "document-1".into(),
+            operation: "ui.property_set".into(),
+            batch: 0,
+            status: "applied".into(),
+            completed: true,
+            fallback_reason: None,
+            timings,
+        };
+        let report = CommandPerformanceReport::new(
+            "ui-property",
+            "release",
+            BTreeMap::new(),
+            2,
+            vec![sample],
+        );
+
+        assert!(!report.is_complete());
+        assert_eq!(report.summary.completed, 1);
+        assert_eq!(report.summary.incomplete, 1);
+        assert_eq!(
+            report.summary.local_edit_compute_ms.as_ref().unwrap().p50,
+            0.275
+        );
+        assert_eq!(
+            report.summary.confirm_to_view_wall_ms.as_ref().unwrap().p50,
+            3.0
+        );
+    }
+
+    #[test]
+    fn command_report_marks_failed_or_missing_samples_incomplete() {
+        let sample = CommandSample {
+            command_id: "command-1".into(),
+            project_id: "project-1".into(),
+            document_id: "document-1".into(),
+            operation: "scene.transform".into(),
+            batch: 1,
+            status: "conflict".into(),
+            completed: false,
+            fallback_reason: Some("revision_conflict".into()),
+            timings: CommandTimings::default(),
+        };
+        let report = CommandPerformanceReport::new(
+            "scene-property",
+            "debug",
+            BTreeMap::new(),
+            1,
+            vec![sample],
+        );
+        assert!(!report.is_complete());
+        assert_eq!(report.summary.completed, 0);
+        assert!(report.summary.local_edit_compute_ms.is_none());
     }
 }

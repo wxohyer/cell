@@ -24,3 +24,8 @@ cargo run --profile perf -p cell_ui_editor
 cargo run -p cell_perf --bin perf_compare -- \
   before.json after.json --fail-above 10
 ```
+
+事务型基准使用 `CommandPerformanceReport`，每条样本保留命令、项目/文档身份、操作、批次、
+完成状态和 fallback 原因。`CommandTimings` 将局部计算、兼容发布 CPU、存储等待、耐久栅栏、
+回执排队和 `confirm_to_view_wall` 分开；报告只有在 `requested == completed` 且每条样本完成时
+才可作为完整门禁输入。该报告模型目前只提供采集和序列化，实际命令入口由各阶段接入。

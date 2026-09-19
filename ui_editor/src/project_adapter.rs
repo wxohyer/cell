@@ -16,14 +16,19 @@ use crate::{EditorDocument, NodeId, UiNode, WidgetKind};
 
 #[path = "layout_adapter.rs"]
 mod layout_adapter;
+pub use layout_adapter::LabelFontPatch;
+#[path = "font_edit_cache.rs"]
+mod font_edit_cache;
 #[path = "layout_migration.rs"]
 mod layout_migration;
+pub use font_edit_cache::FontEditStats;
 
 const UI_DOCUMENT_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Default)]
 pub struct UiProjectAdapter {
     create_layout: bool,
+    font_cache: font_edit_cache::FontEditCache,
 }
 
 impl UiProjectAdapter {
@@ -35,6 +40,7 @@ impl UiProjectAdapter {
     pub fn layout_authoring() -> Self {
         Self {
             create_layout: true,
+            ..Self::default()
         }
     }
 
@@ -208,6 +214,9 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         request: &SemanticActionRequest,
     ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
         cell_project::validate_domain_request(&crate::discovery::schema(), request)?;
+        if let Some(result) = self.try_font_edit(asset, bytes, revision, request)? {
+            return Ok(result);
+        }
         if layout_adapter::is_layout(bytes)? {
             return layout_adapter::apply(self, asset, bytes, revision, request);
         }
@@ -371,6 +380,9 @@ impl ProjectDomainAdapter for UiProjectAdapter {
     }
 
     fn validate_document(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
+        if self.font_cache.validated(bytes) {
+            return Ok(());
+        }
         if layout_adapter::is_layout(bytes)? {
             return self.decode_layout(bytes).map(|_| ());
         }

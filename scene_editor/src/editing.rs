@@ -698,7 +698,9 @@ pub fn created_scene_entities(result: &ProjectCommandResult, scene: AssetId) -> 
         .changes
         .iter()
         .filter_map(|change| match change {
-            ProjectChange::Semantic { asset, diff } if *asset == scene => Some(diff.changes.iter()),
+            ProjectChange::Semantic { asset, diff, .. } if *asset == scene => {
+                Some(diff.changes.iter())
+            }
             _ => None,
         })
         .flatten()

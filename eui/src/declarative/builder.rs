@@ -162,6 +162,63 @@ pub struct BuildOutput {
 }
 
 impl BuildOutput {
+    /// Update one style source through its registered adapter, preserving widget identity,
+    /// declarative ownership, input state, and subsequent theme rebinding.
+    /// The caller owns author identity/version checks; unsupported fields fail before mutation.
+    pub fn update_style_field(
+        &mut self,
+        scene: &mut UiScene,
+        widget: WidgetId,
+        field: &str,
+        source: StyleSource,
+    ) -> Result<(), DeclarativeError> {
+        let binding = self
+            .style_bindings
+            .get(&widget)
+            .ok_or_else(|| DeclarativeError::Build {
+                tag: "style".into(),
+                message: "missing style target".into(),
+            })?;
+        if !styles::supported_fields(&binding.tag).contains(&field) {
+            return Err(DeclarativeError::Build {
+                tag: binding.tag.clone(),
+                message: format!("unsupported style field {field}"),
+            });
+        }
+        let adapter = binding
+            .adapter
+            .as_ref()
+            .ok_or_else(|| DeclarativeError::Build {
+                tag: binding.tag.clone(),
+                message: "missing style adapter".into(),
+            })?;
+        let mut sources = binding.sources.clone();
+        if source == StyleSource::Inherited {
+            sources.remove(field);
+        } else {
+            sources.insert(field.into(), source);
+        }
+        let theme = scene.theme();
+        let style = ResolvedStyle::from_sources(sources.clone(), &theme)?;
+        let patch = scene
+            .with_widget(widget, |w| {
+                adapter.prepare(w, &style, &theme, binding.state.as_deref())
+            })
+            .ok_or_else(|| DeclarativeError::Build {
+                tag: binding.tag.clone(),
+                message: "style widget removed".into(),
+            })??;
+        let state = scene
+            .with_widget_mut_preserving_structure(widget, |w| patch.apply(w))
+            .expect("validated live widget without intervening mutation");
+        let binding = self
+            .style_bindings
+            .get_mut(&widget)
+            .expect("validated binding");
+        binding.sources = sources;
+        binding.state = state;
+        Ok(())
+    }
     /// Authored built-in CSS fields with no implementation. They are never
     /// retained as dynamic bindings or silently treated as theme constants.
     pub fn style_diagnostics(&self) -> &[String] {
@@ -201,7 +258,7 @@ impl BuildOutput {
     ) -> Result<PreparedThemeStyles, DeclarativeError> {
         let mut prepared = Vec::new();
         for (id, binding) in &self.style_bindings {
-            if binding.sources.is_empty() {
+            if binding.sources.is_empty() && binding.state.is_none() {
                 continue;
             }
             let Some(adapter) = binding.adapter.as_ref() else {

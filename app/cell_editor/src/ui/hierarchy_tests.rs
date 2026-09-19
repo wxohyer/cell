@@ -84,6 +84,86 @@ fn open(app: &mut CellEditor, asset: db::AssetId) {
     });
     settle(app, None);
 }
+
+#[test]
+fn label_font_command_reuses_the_real_workbench_preview() {
+    let (_temp, mut app, _asset) = fixture(ProjectAssetTemplate::Ui);
+    let outcome = app.project_controller.ui_create_widget("Label", None);
+    settle(&mut app, Some(outcome));
+    let target = app
+        .project_controller
+        .ui_snapshot()
+        .unwrap()
+        .document
+        .as_ref()
+        .unwrap()
+        .nodes
+        .values()
+        .find(|node| node.tag == "Label")
+        .unwrap()
+        .id;
+    let outcome = app.project_controller.ui_select_node(target);
+    settle(&mut app, Some(outcome));
+    let generation = app.author_views.geometry_generation().unwrap();
+    let before = app
+        .project_controller
+        .ui_snapshot()
+        .unwrap()
+        .document_revision;
+    let outcome = app.project_controller.ui_set_property(
+        "attribute.font-size",
+        cell_semantics::SemanticValue::Text("29".into()),
+    );
+    settle(&mut app, Some(outcome));
+    let snapshot = app.project_controller.ui_snapshot().unwrap();
+    assert!(
+        app.project_controller.ui_font_receipt().is_some(),
+        "controller must produce the checked font receipt"
+    );
+    assert_eq!(snapshot.document_revision, before + 1);
+    assert_eq!(
+        snapshot.document.as_ref().unwrap().nodes[&target].attributes["font-size"],
+        "29"
+    );
+    assert!(
+        app.author_views
+            .geometry_generation()
+            .unwrap()
+            .same_instance(generation),
+        "confirmed font edit must not recreate the Workbench preview"
+    );
+    assert_eq!(app.project_controller.ui_selected_node(), Some(target));
+    app.handle_browser_action(ProjectBrowserAction::Explorer {
+        source_id: "project".into(),
+        action: ProjectExplorerAction::Undo,
+    });
+    settle(&mut app, None);
+    assert!(app.project_controller.ui_font_receipt().is_none());
+    assert_eq!(
+        app.project_controller
+            .ui_snapshot()
+            .unwrap()
+            .document_revision,
+        before
+    );
+    let outcome = app.project_controller.ui_set_property(
+        "text",
+        cell_semantics::SemanticValue::Text("text after undo".into()),
+    );
+    settle(&mut app, Some(outcome));
+    assert!(app.project_controller.ui_font_receipt().is_none());
+    assert_eq!(
+        app.project_controller
+            .ui_snapshot()
+            .unwrap()
+            .document_revision,
+        before + 1
+    );
+    assert_eq!(
+        app.author_views.preview_label_text(target).as_deref(),
+        Some("text after undo")
+    );
+}
 fn tree<R>(app: &CellEditor, kind: HierarchyKind, f: impl FnOnce(&TreeView) -> R) -> R {
     let id = app
         .hierarchy_views

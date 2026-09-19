@@ -18,6 +18,116 @@ fn scene_from(output: &mut BuildOutput) -> UiScene {
 }
 
 #[test]
+fn one_style_field_preserves_widget_input_and_theme_ownership() {
+    let mut output = build(
+        r#"<VBox><Label id="label" text="hello"/><TextInput id="input" text="draft"/></VBox>"#,
+    );
+    let label = output.id("label").unwrap();
+    let input = output.id("input").unwrap();
+    let mut scene = scene_from(&mut output);
+    scene.request_focus(input);
+    scene.update(Vec2::new(800., 600.), Default::default());
+    assert_eq!(scene.focused_widget(), Some(input));
+    let focus_generation = scene.focus_generation();
+    let root = scene.root().id();
+    output
+        .update_style_field(
+            &mut scene,
+            label,
+            "font-size",
+            StyleSource::Literal("31".into()),
+        )
+        .unwrap();
+    assert_eq!(
+        scene.with_widget(label, |w| w
+            .as_any()
+            .downcast_ref::<Label>()
+            .unwrap()
+            .style()
+            .font_size),
+        Some(31.)
+    );
+    assert_eq!(scene.root().id(), root);
+    assert_eq!(scene.focused_widget(), Some(input));
+    assert_eq!(scene.focus_generation(), focus_generation);
+    assert_eq!(
+        scene.with_widget(input, |w| w
+            .as_any()
+            .downcast_ref::<TextInput>()
+            .unwrap()
+            .text()
+            .to_string()),
+        Some("draft".into())
+    );
+    output
+        .update_style_field(
+            &mut scene,
+            label,
+            "font-size",
+            StyleSource::ThemeToken("typography.title-3-size".into()),
+        )
+        .unwrap();
+    let theme = Theme::default();
+    let patches = output.prepare_theme_styles(&scene, &theme).unwrap();
+    output.apply_theme_styles(&mut scene, patches);
+    assert_eq!(
+        output.style_source(label, "font-size"),
+        StyleSource::ThemeToken("typography.title-3-size".into())
+    );
+    assert_eq!(
+        scene.with_widget(label, |w| w
+            .as_any()
+            .downcast_ref::<Label>()
+            .unwrap()
+            .style()
+            .font_size),
+        Some(24.)
+    );
+    assert!(
+        output
+            .update_style_field(
+                &mut scene,
+                label,
+                "font-size",
+                StyleSource::Literal("invalid".into())
+            )
+            .is_err()
+    );
+    assert_eq!(
+        scene.with_widget(label, |w| w
+            .as_any()
+            .downcast_ref::<Label>()
+            .unwrap()
+            .style()
+            .font_size),
+        Some(24.)
+    );
+    output
+        .update_style_field(&mut scene, label, "font-size", StyleSource::Inherited)
+        .unwrap();
+    assert_eq!(
+        scene.with_widget(label, |w| w
+            .as_any()
+            .downcast_ref::<Label>()
+            .unwrap()
+            .style()
+            .font_size),
+        Some(LabelStyle::from_theme(&theme).font_size)
+    );
+    let mut next_theme = Theme::light();
+    next_theme.typography.text.font_size = 37.;
+    let patches = output.prepare_theme_styles(&scene, &next_theme).unwrap();
+    output.apply_theme_styles(&mut scene, patches);
+    assert_eq!(
+        scene.with_widget(label, |w| {
+            let style = w.as_any().downcast_ref::<Label>().unwrap().style();
+            (style.font_size, style.text_color)
+        }),
+        Some((37., next_theme.palette.text))
+    );
+}
+
+#[test]
 fn registry_owns_builtin_and_custom_widget_descriptors() {
     let mut registry = WidgetFactoryRegistry::new();
     assert!(registry.contains("Panel"));

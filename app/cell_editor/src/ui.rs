@@ -780,13 +780,25 @@ impl CellEditor {
             self.project_controller.ui_snapshot();
         let key = snapshot.map(|s| (s.project, s.asset, s.document_revision));
         if key.is_some() && key != self.author_view_key {
+            let patched = self
+                .project_controller
+                .ui_font_receipt()
+                .is_some_and(|receipt| {
+                    self.author_view_key
+                        == Some((receipt.project, receipt.asset, receipt.before_revision))
+                        && key == Some((receipt.project, receipt.asset, receipt.after_revision))
+                        && snapshot.is_some_and(|s| s.project_revision == receipt.project_revision)
+                        && self.author_views.apply_font_receipt(receipt)
+                });
             self.author_view_key = key;
-            self.author_views.set_document(
-                snapshot
-                    .and_then(|s| s.document.clone())
-                    .map(std::sync::Arc::new),
-                snapshot.map_or(0, |s| s.document_revision),
-            );
+            if !patched {
+                self.author_views.set_document(
+                    snapshot
+                        .and_then(|s| s.document.clone())
+                        .map(std::sync::Arc::new),
+                    snapshot.map_or(0, |s| s.document_revision),
+                );
+            }
         }
         let writable = self.project_controller.can_modify_project()
             && !self.project_controller.has_pending_operation();

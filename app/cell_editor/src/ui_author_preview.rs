@@ -16,6 +16,12 @@ pub struct PreviewGeneration {
     epoch: UiNodeId,
     sequence: u64,
 }
+#[cfg(test)]
+impl PreviewGeneration {
+    pub(crate) fn same_instance(self, other: Self) -> bool {
+        self.epoch == other.epoch
+    }
+}
 #[derive(Clone, Debug)]
 pub struct PreviewNodeGeometry {
     #[allow(dead_code)]
@@ -53,6 +59,8 @@ struct DisplayContext {
     translation: Vec2,
     clip: Rect,
     visible: bool,
+    allocated: bool,
+    content: Option<Rect>,
 }
 
 fn translated(rect: Rect, delta: Vec2) -> Rect {
@@ -73,6 +81,8 @@ fn display_contexts(
         translation,
         clip,
         visible,
+        allocated: widget.layout_support() == LayoutSupport::Slot,
+        content: content_rect(widget),
     });
     let child_clip = widget.hit_test_children_clip().map_or(clip, |local_clip| {
         let own_clip = translated(local_clip, translation);
@@ -91,6 +101,37 @@ fn display_contexts(
         display_contexts(child, child_translation, child_clip, visible, output);
     });
 }
+
+fn content_rect(widget: &dyn eui::Widget) -> Option<Rect> {
+    widget
+        .as_any()
+        .downcast_ref::<AnchorPanel>()
+        .map(|p| p.content_rect())
+        .or_else(|| {
+            widget
+                .as_any()
+                .downcast_ref::<OverlayPanel>()
+                .map(|p| p.content_rect())
+        })
+        .or_else(|| {
+            widget
+                .as_any()
+                .downcast_ref::<eui::HBox>()
+                .and_then(|p| p.padding_insets().inset_rect(widget.bounds()).ok())
+        })
+        .or_else(|| {
+            widget
+                .as_any()
+                .downcast_ref::<eui::VBox>()
+                .and_then(|p| p.padding_insets().inset_rect(widget.bounds()).ok())
+        })
+        .or_else(|| {
+            widget
+                .as_any()
+                .downcast_ref::<eui::layout::WrapBox>()
+                .and_then(|p| p.content_rect())
+        })
+}
 #[derive(Clone, Debug)]
 pub struct PreviewGeometry {
     pub document_revision: u64,
@@ -104,6 +145,7 @@ pub struct LayoutPreview {
     scene: UiScene,
     #[allow(dead_code)]
     output: BuildOutput,
+    stylesheet: StyleSheet,
     widgets: BTreeMap<UiNodeId, WidgetId>,
     parents: BTreeMap<UiNodeId, UiNodeId>,
     slots: BTreeMap<UiNodeId, StoredSlot>,
@@ -203,6 +245,7 @@ impl LayoutPreview {
         Ok(Self {
             scene,
             output,
+            stylesheet: styles,
             widgets,
             parents,
             slots,
@@ -217,6 +260,47 @@ impl LayoutPreview {
             scratch_display_contexts: Vec::new(),
         })
     }
+    /// Failed builds preserve the previously accepted scene and geometry.
+    pub fn apply_label_font_patch(
+        &mut self,
+        document: &LayoutDocument,
+        patch: &ui_editor::LabelFontPatch,
+        before_revision: u64,
+        after_revision: u64,
+    ) -> Result<(), LayoutError> {
+        if self.revision != before_revision || before_revision == after_revision {
+            return Err(LayoutError::new("revision", "stale font patch"));
+        }
+        let element = patch
+            .element(document)
+            .map_err(|e| LayoutError::new("patch", e.to_string()))?;
+        let widget = self
+            .widgets
+            .get(&patch.target)
+            .copied()
+            .ok_or_else(|| LayoutError::new("target", "Label widget missing"))?;
+        let theme = self.scene.theme();
+        let resolved = self
+            .stylesheet
+            .resolve_with_theme(&element, &theme)
+            .map_err(|e| LayoutError::new("style", e.to_string()))?;
+        let source = element
+            .attributes
+            .get("font-size")
+            .map(|raw| eui::declarative::StyleSource::parse(raw))
+            .unwrap_or_else(|| resolved.source("font-size"));
+        self.output
+            .update_style_field(&mut self.scene, widget, "font-size", source)
+            .map_err(|e| LayoutError::new("style", e.to_string()))?;
+        let viewport = self.geometry.as_ref().map(|geometry| geometry.viewport);
+        self.revision = after_revision;
+        self.geometry = None;
+        if let Some(viewport) = viewport {
+            self.arrange(viewport)?;
+        }
+        Ok(())
+    }
+
     /// Failed builds preserve the previously accepted scene and geometry.
     #[allow(dead_code)]
     pub fn rebuild(
@@ -420,82 +504,77 @@ impl LayoutPreview {
             .iter()
             .map(|context| (context.widget, *context))
             .collect();
+        // Bounds/support/common content rects were collected in one runtime traversal.
+        // Avoid N widget-path walks through the same wide sibling lists.
         let nodes = self
             .widgets
             .iter()
             .filter_map(|(node, widget)| {
-                self.scene.with_widget(*widget, |runtime| {
-                    let context = display[widget];
-                    let parent_content_rect = self
-                        .parents
-                        .get(node)
-                        .and_then(|parent| self.widgets.get(parent))
-                        .and_then(|parent| {
-                            self.scene
+                let context = display.get(widget)?;
+                let parent_content_rect = self
+                    .parents
+                    .get(node)
+                    .and_then(|parent| self.widgets.get(parent))
+                    .and_then(|parent| {
+                        let owner = display.get(parent)?;
+                        let rect = match self.slots.get(node) {
+                            Some(StoredSlot::Grid { row, column, .. }) => self
+                                .scene
                                 .with_widget(*parent, |p| {
-                                    match self.slots.get(node) {
-                                        Some(StoredSlot::Grid { row, column, .. }) => {
-                                            return p.as_any().downcast_ref::<eui::layout::GridPanel>()
-                                                .and_then(|p| p.cell_rect(*row as usize, *column as usize))
-                                                .or_else(|| p.as_any().downcast_ref::<eui::layout::UniformGridPanel>()
-                                                    .and_then(|p| p.cell_rect(*row as usize, *column as usize)));
-                                        }
-                                        Some(StoredSlot::Dock { region, .. }) => {
-                                            return p.as_any().downcast_ref::<eui::layout::DockPanel>()
-                                                .and_then(|p| p.region_rect(match region {
-                                                    StoredDockRegion::Top => eui::layout::DockRegion::Top,
-                                                    StoredDockRegion::Bottom => eui::layout::DockRegion::Bottom,
-                                                    StoredDockRegion::Left => eui::layout::DockRegion::Left,
-                                                    StoredDockRegion::Right => eui::layout::DockRegion::Right,
-                                                    StoredDockRegion::Center => eui::layout::DockRegion::Center,
-                                                }));
-                                        }
-                                        Some(StoredSlot::Wrap { .. }) => {
-                                            return p.as_any().downcast_ref::<eui::layout::WrapBox>()
-                                                .and_then(|p| p.content_rect());
-                                        }
-                                        _ => {}
-                                    }
                                     p.as_any()
-                                        .downcast_ref::<AnchorPanel>()
-                                        .map(|p| p.content_rect())
+                                        .downcast_ref::<eui::layout::GridPanel>()
+                                        .and_then(|p| p.cell_rect(*row as usize, *column as usize))
                                         .or_else(|| {
                                             p.as_any()
-                                                .downcast_ref::<OverlayPanel>()
-                                                .map(|p| p.content_rect())
+                                                .downcast_ref::<eui::layout::UniformGridPanel>()
+                                                .and_then(|p| {
+                                                    p.cell_rect(*row as usize, *column as usize)
+                                                })
                                         })
-                                        .or_else(|| {
-                                            p.as_any().downcast_ref::<eui::HBox>().and_then(|p| {
-                                                p.padding_insets()
-                                                    .inset_rect(eui::Widget::bounds(p))
-                                                    .ok()
-                                            })
-                                        })
-                                        .or_else(|| {
-                                            p.as_any().downcast_ref::<eui::VBox>().and_then(|p| {
-                                                p.padding_insets()
-                                                    .inset_rect(eui::Widget::bounds(p))
-                                                    .ok()
+                                })
+                                .flatten(),
+                            Some(StoredSlot::Dock { region, .. }) => self
+                                .scene
+                                .with_widget(*parent, |p| {
+                                    p.as_any()
+                                        .downcast_ref::<eui::layout::DockPanel>()
+                                        .and_then(|p| {
+                                            p.region_rect(match region {
+                                                StoredDockRegion::Top => {
+                                                    eui::layout::DockRegion::Top
+                                                }
+                                                StoredDockRegion::Bottom => {
+                                                    eui::layout::DockRegion::Bottom
+                                                }
+                                                StoredDockRegion::Left => {
+                                                    eui::layout::DockRegion::Left
+                                                }
+                                                StoredDockRegion::Right => {
+                                                    eui::layout::DockRegion::Right
+                                                }
+                                                StoredDockRegion::Center => {
+                                                    eui::layout::DockRegion::Center
+                                                }
                                             })
                                         })
                                 })
-                                .flatten()
-                                .map(|rect| translated(rect, display[parent].translation))
-                        });
-                    (
-                        *node,
-                        PreviewNodeGeometry {
-                            node: *node,
-                            widget: *widget,
-                            actual_bounds: context.bounds,
-                            clip_rect: context.clip,
-                            parent_content_rect,
-                            allocated_rect: (runtime.layout_support() == LayoutSupport::Slot)
-                                .then_some(context.bounds),
-                            visible: context.visible,
-                        },
-                    )
-                })
+                                .flatten(),
+                            _ => owner.content,
+                        };
+                        rect.map(|rect| translated(rect, owner.translation))
+                    });
+                Some((
+                    *node,
+                    PreviewNodeGeometry {
+                        node: *node,
+                        widget: *widget,
+                        actual_bounds: context.bounds,
+                        clip_rect: context.clip,
+                        parent_content_rect,
+                        allocated_rect: context.allocated.then_some(context.bounds),
+                        visible: context.visible,
+                    },
+                ))
             })
             .collect();
         self.geometry = Some(PreviewGeometry {
@@ -686,6 +765,87 @@ mod tests {
     use super::*;
     use eui::layout::{AnchorSlot, ItemLayout, LayoutLength, LayoutSize};
     use ui_editor::layout_document::UiLayoutNode;
+    #[test]
+    fn label_font_receipt_preserves_preview_identity_and_css_fallback() {
+        use cell_project::ProjectDomainAdapter;
+        use cell_semantics::{SemanticActionRequest, SemanticRef, SemanticValue};
+        let mut ids = cell_id::SequenceIdGenerator::new(700_100);
+        let asset: db::AssetId = ids.generate();
+        let adapter = ui_editor::UiProjectAdapter::layout_authoring();
+        let registry = WidgetFactoryRegistry::default();
+        let budget = LayoutBudget::default();
+        let mut doc = LayoutDocument::new("Font preview", UiLayoutNode::new("OverlayPanel"));
+        doc.stylesheet = "Label { font-size: 19; }".into();
+        let target = doc
+            .add_node(
+                doc.root,
+                0,
+                UiLayoutNode::new("Label"),
+                eui::OverlaySlot::default().into(),
+                &registry,
+                budget,
+            )
+            .unwrap();
+        let mut preview = LayoutPreview::build(&doc, 0, &registry, budget).unwrap();
+        preview.arrange(Vec2::new(600., 400.)).unwrap();
+        let epoch = preview.generation.epoch;
+        let widget = preview.widgets[&target];
+        let mut bytes = adapter.encode_layout(&doc).unwrap();
+        for (revision, value, expected) in [
+            (0, SemanticValue::Text("31".into()), 31.),
+            (
+                1,
+                SemanticValue::Text("token(typography.title-3-size)".into()),
+                24.,
+            ),
+            (2, SemanticValue::Null, 19.),
+        ] {
+            let action = SemanticActionRequest {
+                request_id: ids.generate(),
+                target: SemanticRef::document_path(
+                    "ui.widget".parse().unwrap(),
+                    asset.into_raw(),
+                    cell_semantics::SemanticPath::new(format!("ui/widget/{target}")).unwrap(),
+                ),
+                operation: "ui.property_set".parse().unwrap(),
+                arguments: BTreeMap::from([
+                    (
+                        "ui.property_name".parse().unwrap(),
+                        SemanticValue::Text("attribute.font-size".into()),
+                    ),
+                    ("ui.property_value".parse().unwrap(), value),
+                ]),
+                expected_revision: Some(revision),
+                dry_run: false,
+            };
+            let result = adapter
+                .apply_action(asset, &bytes, revision, &action)
+                .unwrap();
+            let patch = ui_editor::LabelFontPatch::prepare(asset, &doc, &result.diff).unwrap();
+            preview
+                .apply_label_font_patch(&doc, &patch, revision, revision + 1)
+                .unwrap();
+            patch.apply(&mut doc).unwrap();
+            preview.arrange(Vec2::new(600., 400.)).unwrap();
+            assert_eq!(preview.generation.epoch, epoch);
+            assert_eq!(preview.widgets[&target], widget);
+            assert_eq!(
+                preview.scene.with_widget(widget, |w| w
+                    .as_any()
+                    .downcast_ref::<eui::Label>()
+                    .unwrap()
+                    .style()
+                    .font_size),
+                Some(expected)
+            );
+            assert!(
+                preview
+                    .apply_label_font_patch(&doc, &patch, revision, revision + 1)
+                    .is_err()
+            );
+            bytes = result.bytes;
+        }
+    }
     #[test]
     fn real_scene_geometry_preserves_sources_hidden_slots_and_rejects_old_leases() {
         let registry = WidgetFactoryRegistry::new();

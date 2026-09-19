@@ -36,10 +36,20 @@ pub(super) struct UiControllerState {
     pub(super) refresh_requested: bool,
     pending: Option<UiRequestKey>,
     select_created: Option<UiCreatedSelection>,
+    font_receipt: Option<UiFontReceipt>,
 }
 struct UiCreatedSelection {
     key: UiRequestKey,
     applied: Option<(ProjectRevision, std::collections::BTreeSet<UiNodeId>)>,
+}
+#[derive(Clone, Debug)]
+pub(crate) struct UiFontReceipt {
+    pub project: ProjectId,
+    pub asset: AssetId,
+    pub project_revision: ProjectRevision,
+    pub before_revision: u64,
+    pub after_revision: u64,
+    pub patch: ui_editor::LabelFontPatch,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct UiRequestKey {
@@ -84,6 +94,9 @@ impl ProjectController {
             .snapshot
             .as_deref()
             .filter(|s| Some(s.asset) == self.active_ui_asset())
+    }
+    pub(crate) fn ui_font_receipt(&self) -> Option<&UiFontReceipt> {
+        self.ui_author.font_receipt.as_ref()
     }
     pub fn ui_selected_node(&self) -> Option<UiNodeId> {
         self.active_ui_asset().and(self.ui_author.selected)
@@ -650,6 +663,7 @@ impl ProjectController {
         };
     }
     pub(super) fn invalidate_ui_snapshot(&mut self) {
+        self.ui_author.font_receipt = None;
         self.ui_author.generation.fetch_add(1, Ordering::AcqRel);
         self.ui_author.refresh_requested =
             self.active_ui_asset().is_some() && self.session.is_some();
@@ -829,6 +843,7 @@ impl ProjectController {
                                 self.ui_author.selected_nodes = roots;
                             }
                         }
+                        self.ui_author.font_receipt = None;
                         self.ui_author.snapshot = Some(s);
                         self.ui_author.error = None;
                         outcome(self.ui_status())
@@ -857,7 +872,8 @@ impl ProjectController {
                         {
                             let mut added = std::collections::BTreeSet::new();
                             for change in &result.diff.changes {
-                                let cell_project::ProjectChange::Semantic { asset, diff } = change
+                                let cell_project::ProjectChange::Semantic { asset, diff, .. } =
+                                    change
                                 else {
                                     continue;
                                 };
@@ -935,53 +951,65 @@ impl ProjectController {
         key: UiRequestKey,
         result: &cell_project::ProjectCommandResult,
     ) -> bool {
+        self.ui_author.font_receipt = None;
         if result.status != cell_project::ProjectCommandStatus::Applied
             || self.ui_request_key() != Some(key)
         {
             return false;
         }
-        let Some(snapshot) = self.ui_author.snapshot.as_deref().cloned() else {
+        let Some(snapshot) = self.ui_author.snapshot.as_ref() else {
             return false;
         };
-        let Some(document) = snapshot.document.clone() else {
-            return false;
-        };
-        let changes = result
-            .diff
-            .changes
-            .iter()
-            .filter_map(|change| match change {
-                cell_project::ProjectChange::Semantic { asset, diff } if *asset == key.asset => {
-                    Some(diff.changes.clone())
-                }
-                _ => None,
-            })
-            .flatten()
-            .collect::<Vec<_>>();
-        if changes.is_empty() {
-            return false;
-        }
-        let mut document = document;
-        if ui_editor::UiProjectAdapter::apply_semantic_diff(
-            &mut document,
-            &cell_semantics::SemanticDiff { changes },
-        )
-        .is_err()
+        if snapshot.project != key.project
+            || snapshot.asset != key.asset
+            || result.diff.from_revision != snapshot.project_revision
+            || result.diff.to_revision != result.revision
         {
             return false;
         }
-        let Some(next_document_revision) = snapshot.document_revision.checked_add(1) else {
+        let Some(document) = snapshot.document.as_ref() else {
             return false;
         };
-        self.ui_author.snapshot = Some(Arc::new(UiAuthorSnapshot {
-            project: snapshot.project,
-            asset: snapshot.asset,
+        let [
+            cell_project::ProjectChange::Semantic {
+                asset,
+                diff,
+                before_author_revision: Some(before),
+                after_author_revision: Some(after),
+            },
+            cell_project::ProjectChange::WorkingCopyChanged {
+                asset: dirty_asset,
+                dirty,
+            },
+        ] = result.diff.changes.as_slice()
+        else {
+            return false;
+        };
+        if *asset != key.asset
+            || *dirty_asset != key.asset
+            || *before != snapshot.document_revision
+            || before.checked_add(1) != Some(*after)
+        {
+            return false;
+        }
+        let Ok(patch) = ui_editor::LabelFontPatch::prepare(key.asset, document, diff) else {
+            return false;
+        };
+        let snapshot = Arc::make_mut(self.ui_author.snapshot.as_mut().expect("checked snapshot"));
+        patch
+            .apply(snapshot.document.as_mut().expect("checked document"))
+            .expect("validated patch");
+        snapshot.project_revision = result.revision;
+        snapshot.document_revision = *after;
+        snapshot.dirty = *dirty;
+        self.ui_author.font_receipt = Some(UiFontReceipt {
+            project: key.project,
+            asset: key.asset,
             project_revision: result.revision,
-            document_revision: next_document_revision,
-            document: Some(document),
-            dirty: true,
-            migration_required: snapshot.migration_required,
-        }));
+            before_revision: *before,
+            after_revision: *after,
+            patch,
+        });
         self.ui_author.error = None;
         self.ui_author.refresh_requested = false;
         true

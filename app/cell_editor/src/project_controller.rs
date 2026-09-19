@@ -7,6 +7,7 @@ mod blueprint_author;
 use blueprint_author::{BlueprintControllerState, BlueprintTaskEvent};
 mod ui_author;
 pub use ui_author::UiAuthorSnapshot;
+pub(crate) use ui_author::UiFontReceipt;
 use ui_author::{UiControllerState, UiTaskEvent};
 
 use eui_components::{

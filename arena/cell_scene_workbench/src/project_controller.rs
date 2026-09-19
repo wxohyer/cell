@@ -639,6 +639,7 @@ fn created_entity(result: &ProjectCommandResult, asset: AssetId) -> Option<Scene
             ProjectChange::Semantic {
                 asset: changed,
                 diff,
+                ..
             } if *changed == asset => Some(diff.changes.iter()),
             _ => None,
         })

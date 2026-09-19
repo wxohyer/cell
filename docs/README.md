@@ -73,6 +73,7 @@
 - [三编辑器事务 Release 实测（2026-09-19）](development/three-editor-release-audit-2026-09-19.md)
 - [三编辑器单属性亚毫秒重构实施计划（待评审）](development/three-editor-property-refactor-plan-2026-09-19.md)
 - [三编辑器跨平台能力矩阵（R6）](development/three-editor-platform-capability-matrix-2026-09-19.md)
+- [三编辑器单属性重构性能对比（2026-09-19）](development/three-editor-property-refactor-performance-2026-09-19.md)
 - [系统改进计划与实施方案（提案）](development/system-improvement-plan.md)
 - [EUI 通用布局能力实施方案（提案）](development/eui-layout-implementation-plan.md)
 - [项目会话与 Explorer 实施计划](development/project-session-explorer-implementation-plan.md)

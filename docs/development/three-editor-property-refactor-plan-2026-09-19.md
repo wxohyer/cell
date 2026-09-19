@@ -24,8 +24,9 @@ Scene Helper 168.678 ms。活跃一个实体但存在无关 1,000 实体 Scene �
 因此不能被计作亚毫秒优化结果。
 
 随后提交的 R1a 是局部原型：`ui_editor::LayoutIndex` 将 Schema-3 快照中的重复 `parent_of`/
-`layout` 全树查找收敛为一次瞬时索引构建。R1a 仍保留完整校验与旧 bytes Adapter，未达到 R1
-放行条件，也不计作完整单属性性能通过。
+`layout` 全树查找收敛为一次瞬时索引构建；R1b 再以 `LayoutPropertyDelta` 固化属性写入的
+旧值、新值和逆操作。R1a/R1b 仍保留完整校验与旧 bytes Adapter，未达到 R1 放行条件，也不
+计作完整单属性性能通过。
 
 ## 2. 里程碑及依赖
 

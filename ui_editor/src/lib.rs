@@ -1,4 +1,5 @@
 mod discovery;
+pub mod layout_delta;
 pub mod layout_document;
 use std::{collections::BTreeMap, fmt::Write as _, fs, path::Path};
 
@@ -7,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 mod project_adapter;
 
+pub use layout_delta::{LayoutProperty, LayoutPropertyDelta, LayoutPropertyValue};
 pub use project_adapter::UiProjectAdapter;
 
 cell_id::define_id!(pub struct UiNodeId("uinode"));

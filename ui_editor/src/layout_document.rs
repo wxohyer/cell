@@ -1281,14 +1281,18 @@ mod tests {
 
         let error = document.build_index().unwrap_err();
         assert!(error.to_string().contains("multiple incoming edges"));
-        assert!(document.nodes[&document.root]
-            .children
-            .iter()
-            .any(|link| link.child == leaf));
-        assert!(document.nodes[&group]
-            .children
-            .iter()
-            .any(|link| link.child == leaf));
+        assert!(
+            document.nodes[&document.root]
+                .children
+                .iter()
+                .any(|link| link.child == leaf)
+        );
+        assert!(
+            document.nodes[&group]
+                .children
+                .iter()
+                .any(|link| link.child == leaf)
+        );
     }
     #[test]
     fn decode_rejects_duplicate_identity_unknown_fields_and_duplicate_attributes() {

@@ -1,5 +1,6 @@
 //! Schema-3 project integration. The legacy public codec remains schema-2 only.
 use super::*;
+use crate::layout_delta::{LayoutProperty, LayoutPropertyDelta, LayoutPropertyValue};
 use crate::layout_document::{
     LayoutBudget, LayoutDocument, LayoutFragment, ReparentLayout, StoredSlot, UiLayoutNode,
 };
@@ -461,21 +462,52 @@ pub(super) fn apply(
                 .map_err(adapter_error)?;
         }
         "ui.property_set" => {
-            let node = document.nodes.get_mut(&target).expect("validated target");
             let key = argument_text(request, "ui.property_name")?;
             let value = argument(request, "ui.property_value")?;
             match key {
-                "name" => node.name = text(value)?.into(),
-                "text" => node.text = text(value)?.into(),
-                "visible" => node.visible = boolean(value)?,
+                "name" => LayoutPropertyDelta::prepare(
+                    &document,
+                    target,
+                    LayoutProperty::Name,
+                    LayoutPropertyValue::Name(text(value)?.into()),
+                )
+                .map_err(adapter_error)?
+                .apply(&mut document)
+                .map_err(adapter_error)?,
+                "text" => LayoutPropertyDelta::prepare(
+                    &document,
+                    target,
+                    LayoutProperty::Text,
+                    LayoutPropertyValue::Text(text(value)?.into()),
+                )
+                .map_err(adapter_error)?
+                .apply(&mut document)
+                .map_err(adapter_error)?,
+                "visible" => LayoutPropertyDelta::prepare(
+                    &document,
+                    target,
+                    LayoutProperty::Visible,
+                    LayoutPropertyValue::Visible(boolean(value)?),
+                )
+                .map_err(adapter_error)?
+                .apply(&mut document)
+                .map_err(adapter_error)?,
                 key if key.starts_with("attribute.") => {
                     let attribute = key.strip_prefix("attribute.").expect("checked prefix");
-                    if value == &SemanticValue::Null {
-                        node.attributes.remove(attribute);
+                    let value = if value == &SemanticValue::Null {
+                        None
                     } else {
-                        node.attributes
-                            .insert(attribute.into(), text(value)?.into());
-                    }
+                        Some(text(value)?.into())
+                    };
+                    LayoutPropertyDelta::prepare(
+                        &document,
+                        target,
+                        LayoutProperty::Attribute(attribute.into()),
+                        LayoutPropertyValue::Attribute(value),
+                    )
+                    .map_err(adapter_error)?
+                    .apply(&mut document)
+                    .map_err(adapter_error)?;
                 }
                 _ => {
                     return Err(invalid(

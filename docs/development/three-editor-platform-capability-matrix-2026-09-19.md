@@ -1,5 +1,8 @@
 # 三编辑器跨平台能力矩阵（R6）
 
+> 此表为目标设计，不能作为已实现能力。当前所有后端的实验 Journal Session 入口均禁用，
+> 返回 Unsupported；实施状态见[纠正记录](property-refactor-correction.md)。
+
 日期：2026-09-19。状态：R6 基础门禁已落地，真实 Web/Windows/macOS 窗口证据仍需在对应环境采集。
 
 R6 不增加 GUI 专用写路径。Native、Web 和 Remote 继续共享 Project Command、作者 revision、

@@ -1,5 +1,8 @@
 # 三编辑器单属性事务局部化设计
 
+> 当前实施状态以[纠正记录](../development/property-refactor-correction.md)为准。
+> 下列 R1a–R7g 叙述为早期过程记录，未通过完整验收；其中关系证书和 Journal 会话接入已撤下。
+
 日期：2026-09-19。状态：**R0 外部变更基线修复已实施；R1 尚未开始，未取得优化后性能数据**。
 
 依据：[三编辑器 Release 实测](../development/three-editor-release-audit-2026-09-19.md)。

@@ -49,27 +49,26 @@ impl DeltaReplayPayload {
     }
 
     pub fn apply_to(&self, state: &mut crate::ProjectResourceState) -> Result<(), String> {
-        let mut applied = 0usize;
+        // This experimental, non-authoritative helper prioritizes atomic failure.
+        // Session publication does not call it until a complete protocol is reviewed.
+        let mut candidate = state.clone();
         let reverse = self.direction == DeltaReplayDirection::Reverse;
-        for index in 0..self.operations.len() {
-            let result = if reverse {
-                self.operations[index].clone().revert(state)
+        for offset in 0..self.operations.len() {
+            let index = if reverse {
+                self.operations.len() - 1 - offset
             } else {
-                self.operations[index].clone().apply(state)
+                offset
             };
-            if let Err(error) = result {
-                for rollback in (0..applied).rev() {
-                    let _ = if reverse {
-                        self.operations[rollback].clone().apply(state)
-                    } else {
-                        self.operations[rollback].clone().revert(state)
-                    };
-                }
-                return Err(error.to_string());
-            }
-            applied += 1;
+            let result = if reverse {
+                self.operations[index].clone().revert(&mut candidate)
+            } else {
+                self.operations[index].clone().apply(&mut candidate)
+            };
+            result.map_err(|error| error.to_string())?;
         }
-        state.validate().map_err(|error| error.to_string())
+        candidate.validate().map_err(|error| error.to_string())?;
+        *state = candidate;
+        Ok(())
     }
 }
 
@@ -455,5 +454,45 @@ mod tests {
         let decoded = record.replay_payload().unwrap();
         decoded.apply_to(&mut state).unwrap();
         assert!(state.folders.contains(&path));
+    }
+
+    #[test]
+    fn reverse_replay_reverses_operation_order_and_failures_preserve_state() {
+        use crate::ProjectResourceOperation::SetFolder;
+        let mut ids = cell_id::SequenceIdGenerator::new(710_000);
+        let mut state = crate::ProjectResourceState::new(
+            db::ResourceCatalog::new(ids.generate(), "Replay"),
+            Default::default(),
+        )
+        .unwrap();
+        let original = state.clone();
+        let path = db::AssetPath::new("Temporary").unwrap();
+        let operations = vec![
+            SetFolder {
+                path: path.clone(),
+                before: false,
+                after: true,
+            },
+            SetFolder {
+                path,
+                before: true,
+                after: false,
+            },
+        ];
+        DeltaReplayPayload::forward(operations.clone())
+            .apply_to(&mut state)
+            .unwrap();
+        DeltaReplayPayload::reverse(operations)
+            .apply_to(&mut state)
+            .unwrap();
+        assert_eq!(state, original);
+        // Individual operation succeeds, final tree validation fails (missing parent).
+        let invalid = DeltaReplayPayload::forward(vec![SetFolder {
+            path: db::AssetPath::new("Missing/Child").unwrap(),
+            before: false,
+            after: true,
+        }]);
+        assert!(invalid.apply_to(&mut state).is_err());
+        assert_eq!(state, original);
     }
 }

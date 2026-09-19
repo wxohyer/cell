@@ -55,8 +55,6 @@ pub struct ProjectResourceSession<S, G = SystemIdGenerator> {
     access_mode: ProjectAccessMode,
     recovery_required: bool,
     domain_adapters: Vec<Arc<dyn ProjectDomainAdapter>>,
-    relation_certificate: Option<relation_validation::RelationCertificate>,
-    delta_journal: Option<crate::delta_journal::DeltaJournal>,
     last_publication: Option<crate::ProjectPublicationReceipt>,
     imports: import_staging::ImportRegistry,
 }
@@ -125,8 +123,6 @@ where
             access_mode,
             recovery_required: false,
             domain_adapters: Vec::new(),
-            relation_certificate: None,
-            delta_journal: None,
             last_publication: None,
             imports: import_staging::ImportRegistry::default(),
         };
@@ -158,8 +154,6 @@ where
             access_mode,
             recovery_required: false,
             domain_adapters: Vec::new(),
-            relation_certificate: None,
-            delta_journal: None,
             last_publication: None,
             imports: import_staging::ImportRegistry::default(),
         };
@@ -280,7 +274,6 @@ where
             ));
         }
         self.domain_adapters.push(adapter);
-        self.relation_certificate = None;
         Ok(())
     }
 
@@ -298,135 +291,30 @@ where
         self.domain_adapters.len()
     }
 
-    /// Opts this session into the standalone Delta Journal recovery gate. The journal is
-    /// intentionally not used as a second write authority yet; enabling it only proves that
-    /// the backend can persist, reload, verify, and truncate an unfinished journal tail.
+    /// The experimental Journal cannot currently establish authorized, exact replay.
+    /// Keep this compatibility entry point non-mutating until a reviewed protocol replaces it.
     pub async fn enable_delta_journal(&mut self) -> Result<Vec<u64>, ProjectResourceSessionError> {
-        if self.access_mode != ProjectAccessMode::Writable {
-            return Err(ProjectResourceSessionError::Command(
-                ProjectCommandError::new(
-                    ProjectErrorCode::PermissionDenied,
-                    "Delta Journal requires writable access",
-                ),
-            ));
-        }
-        let capabilities = self
-            .storage
-            .capabilities_async(StorageScheme::Project)
-            .await?;
-        if !capabilities.atomic_replace || !capabilities.durable_flush {
-            return Err(ProjectResourceSessionError::Command(
-                ProjectCommandError::new(
-                    ProjectErrorCode::Unsupported,
-                    "backend cannot provide the Delta Journal replacement and durable flush barrier",
-                ),
-            ));
-        }
-        let mut journal = crate::delta_journal::load_delta_journal(
-            &self.storage,
-            &cell_storage::OperationContext::default(),
+        Err(ProjectCommandError::new(
+            ProjectErrorCode::Unsupported,
+            "experimental Delta Journal is disabled pending recovery and format review",
         )
-        .await?;
-        let discarded = journal.discard_prepared_tail()?;
-        if !discarded.is_empty() {
-            crate::delta_journal::persist_delta_journal(
-                &self.storage,
-                &journal,
-                &cell_storage::OperationContext::default(),
-            )
-            .await?;
-        }
-        self.delta_journal = Some(journal);
-        Ok(discarded)
+        .into())
     }
 
     pub fn delta_journal_enabled(&self) -> bool {
-        self.delta_journal.is_some()
+        false
     }
 
-    /// Replays committed Journal Deltas only when the in-memory author root is exactly the
-    /// record's precondition. A gap, mismatch, unsupported payload, or relation failure is
-    /// surfaced as RecoveryRequired; recovery never guesses a newer base or silently rebases.
+    /// Never replay an experimental journal into an authoritative project.
     pub async fn recover_delta_journal(
         &mut self,
-        principal: &PrincipalContext,
+        _principal: &PrincipalContext,
     ) -> Result<usize, ProjectResourceSessionError> {
-        let Some(journal) = self.delta_journal.as_ref() else {
-            return Err(ProjectResourceSessionError::Command(
-                ProjectCommandError::new(
-                    ProjectErrorCode::Unsupported,
-                    "Delta Journal is not enabled for this session",
-                ),
-            ));
-        };
-        let records = journal.records().to_vec();
-        let mut recovered = 0usize;
-        for record in records {
-            if record.state != crate::delta_journal::DeltaJournalState::Committed
-                || record.after_revision <= self.revision.value()
-            {
-                continue;
-            }
-            if record.before_revision != self.revision.value() {
-                self.recovery_required = true;
-                return Err(ProjectResourceSessionError::Command(
-                    ProjectCommandError::new(
-                        ProjectErrorCode::RecoveryRequired,
-                        "Delta Journal revision gap requires explicit recovery",
-                    ),
-                ));
-            }
-            let current_hash = db::BlobId::for_bytes(&serde_json::to_vec(&self.state)?);
-            if current_hash != record.precondition {
-                self.recovery_required = true;
-                return Err(ProjectResourceSessionError::Command(
-                    ProjectCommandError::new(
-                        ProjectErrorCode::RecoveryRequired,
-                        "Delta Journal precondition does not match the current author root",
-                    ),
-                ));
-            }
-            let payload = record.replay_payload().map_err(|error| {
-                self.recovery_required = true;
-                ProjectResourceSessionError::DeltaJournalProtocol(error)
-            })?;
-            let mut candidate = self.state.clone();
-            payload.apply_to(&mut candidate).map_err(|message| {
-                self.recovery_required = true;
-                ProjectResourceSessionError::Command(ProjectCommandError::new(
-                    ProjectErrorCode::RecoveryRequired,
-                    format!("Delta Journal replay failed: {message}"),
-                ))
-            })?;
-            let evidence = self
-                .validate_candidate_relations(
-                    principal,
-                    &candidate,
-                    &Default::default(),
-                    &cell_storage::OperationContext::default(),
-                    None,
-                )
-                .await
-                .map_err(|error| {
-                    self.recovery_required = true;
-                    ProjectResourceSessionError::Command(error)
-                })?;
-            self.persist_candidate_objects(
-                ProjectRevision::new(record.after_revision),
-                &candidate,
-                &Default::default(),
-                &Default::default(),
-                None,
-                &evidence.objects,
-            )
-            .await?;
-            self.state = candidate;
-            self.revision = ProjectRevision::new(record.after_revision);
-            self.history.clear();
-            self.refresh_relation_certificate(principal, &evidence);
-            recovered += 1;
-        }
-        Ok(recovered)
+        Err(ProjectCommandError::new(
+            ProjectErrorCode::Unsupported,
+            "experimental Delta Journal recovery is disabled; use the managed publisher recovery",
+        )
+        .into())
     }
 
     pub async fn replace_policies_from_trusted_host(
@@ -454,7 +342,6 @@ where
         self.persist_candidate(next_revision, &candidate).await?;
         self.state = candidate;
         self.revision = next_revision;
-        self.relation_certificate = None;
         Ok(())
     }
 
@@ -490,7 +377,6 @@ where
         self.last_publication = Some(receipt);
         self.history.clear();
         self.recovery_required = false;
-        self.relation_certificate = None;
         Ok(())
     }
 
@@ -662,7 +548,6 @@ where
         self.state = loaded.state;
         self.revision = loaded.revision;
         self.history.clear();
-        self.relation_certificate = None;
         self.last_publication = match self.authoritative_receipt().await {
             Ok(receipt) => Some(receipt),
             Err(error) => {
@@ -1303,7 +1188,6 @@ where
                 &self.state,
                 &Default::default(),
                 &cell_storage::OperationContext::default(),
-                None,
             )
             .await
         {
@@ -1376,19 +1260,6 @@ where
         let external = change_set.external_inputs.clone();
         let reviewed_evidence = change_set.relation_evidence.clone();
         let next_revision = self.next_revision()?;
-        let journal_payload = self.delta_journal.is_some().then(|| {
-            serde_json::to_vec(&crate::delta_journal::DeltaReplayPayload::forward(
-                change_set.operations().to_vec(),
-            ))
-            .map_err(|error| {
-                ProjectCommandError::new(ProjectErrorCode::InvalidRequest, error.to_string())
-            })
-        });
-        let journal_payload = journal_payload.transpose()?;
-        let journal_operation = format!("changeset:{}", change_set.id);
-        let relation_roots = self
-            .relation_certificate_matches(principal)
-            .then(|| self.relation_roots_for_change(&change_set, &self.state));
         let mut candidate_state = self.state.clone();
         let prepared_history = self
             .history
@@ -1405,7 +1276,6 @@ where
                 &candidate_state,
                 &new_objects,
                 &cell_storage::OperationContext::default(),
-                relation_roots.as_ref(),
             )
             .await?;
         if evidence.objects != reviewed_evidence.objects
@@ -1417,9 +1287,6 @@ where
                 "domain relation reads changed after preparation",
             ));
         }
-        let journal_sequence = self
-            .prepare_delta_journal(next_revision, journal_operation, journal_payload)
-            .await?;
         self.persist_candidate_objects(
             next_revision,
             &candidate_state,
@@ -1430,13 +1297,11 @@ where
         )
         .await
         .map_err(persistence_error)?;
-        self.commit_delta_journal(journal_sequence).await?;
         self.state = candidate_state;
         self.history
             .commit_prepared::<ProjectResourceState>(prepared_history);
         self.ids = next_ids;
         self.revision = next_revision;
-        self.refresh_relation_certificate(principal, &evidence);
         Ok((next_revision, changes, self.history_state()))
     }
 
@@ -1448,28 +1313,6 @@ where
     ) -> Result<(ProjectRevision, Vec<ProjectChange>, ProjectHistoryState), ProjectCommandError>
     {
         let next_revision = self.next_revision()?;
-        let replay_operations = self.delta_journal.as_ref().and_then(|_| {
-            if undo {
-                self.history
-                    .next_undo()
-                    .map(|change| change.operations().to_vec())
-            } else {
-                self.history
-                    .next_redo()
-                    .map(|change| change.operations().to_vec())
-            }
-        });
-        let journal_payload = replay_operations.map(|operations| {
-            let payload = if undo {
-                crate::delta_journal::DeltaReplayPayload::reverse(operations)
-            } else {
-                crate::delta_journal::DeltaReplayPayload::forward(operations)
-            };
-            serde_json::to_vec(&payload).map_err(|error| {
-                ProjectCommandError::new(ProjectErrorCode::InvalidRequest, error.to_string())
-            })
-        });
-        let journal_payload = journal_payload.transpose()?;
         let mut candidate_state = self.state.clone();
         let changed = if undo {
             self.history.prepare_undo(&mut candidate_state)
@@ -1498,19 +1341,11 @@ where
                 &candidate_state,
                 &Default::default(),
                 &cell_storage::OperationContext::default(),
-                None,
             )
             .await?;
         if request.dry_run {
             return Ok((self.revision, changes, self.history_state()));
         }
-        let journal_sequence = self
-            .prepare_delta_journal(
-                next_revision,
-                if undo { "history.undo" } else { "history.redo" }.into(),
-                journal_payload,
-            )
-            .await?;
         self.persist_candidate_objects(
             next_revision,
             &candidate_state,
@@ -1521,7 +1356,6 @@ where
         )
         .await
         .map_err(persistence_error)?;
-        self.commit_delta_journal(journal_sequence).await?;
         self.state = candidate_state;
         if undo {
             self.history.commit_undo::<ProjectResourceState>();
@@ -1529,86 +1363,7 @@ where
             self.history.commit_redo::<ProjectResourceState>();
         }
         self.revision = next_revision;
-        self.refresh_relation_certificate(&request.principal, &evidence);
         Ok((next_revision, changes, self.history_state()))
-    }
-
-    async fn prepare_delta_journal(
-        &mut self,
-        next_revision: ProjectRevision,
-        operation: String,
-        payload: Option<Vec<u8>>,
-    ) -> Result<Option<u64>, ProjectCommandError> {
-        let Some(payload) = payload else {
-            return Ok(None);
-        };
-        let before = serde_json::to_vec(&self.state).map_err(|error| {
-            ProjectCommandError::new(ProjectErrorCode::RecoveryRequired, error.to_string())
-        })?;
-        let precondition = db::BlobId::for_bytes(&before);
-        let Some(journal) = self.delta_journal.as_mut() else {
-            return Ok(None);
-        };
-        let sequence = journal.records().len() as u64;
-        let record = crate::delta_journal::DeltaJournalRecord::prepared(
-            sequence,
-            self.state.catalog.project_id.to_string(),
-            operation.clone(),
-            self.revision.value(),
-            next_revision.value(),
-            operation,
-            1,
-            payload,
-            precondition,
-        )
-        .map_err(|error| {
-            ProjectCommandError::new(ProjectErrorCode::RecoveryRequired, error.to_string())
-        })?;
-        journal.append_prepared(record).map_err(|error| {
-            ProjectCommandError::new(ProjectErrorCode::RecoveryRequired, error.to_string())
-        })?;
-        let image = journal.clone();
-        crate::delta_journal::persist_delta_journal(
-            &self.storage,
-            &image,
-            &cell_storage::OperationContext::default(),
-        )
-        .await
-        .map_err(|error| {
-            self.recovery_required = true;
-            ProjectCommandError::new(ProjectErrorCode::RecoveryRequired, error.to_string())
-        })?;
-        Ok(Some(sequence))
-    }
-
-    async fn commit_delta_journal(
-        &mut self,
-        sequence: Option<u64>,
-    ) -> Result<(), ProjectCommandError> {
-        let Some(sequence) = sequence else {
-            return Ok(());
-        };
-        let Some(journal) = self.delta_journal.as_mut() else {
-            self.recovery_required = true;
-            return Err(ProjectCommandError::new(
-                ProjectErrorCode::RecoveryRequired,
-                "Delta Journal disappeared before its commit boundary",
-            ));
-        };
-        journal.commit(sequence).map_err(|error| {
-            ProjectCommandError::new(ProjectErrorCode::RecoveryRequired, error.to_string())
-        })?;
-        let image = journal.clone();
-        crate::delta_journal::persist_delta_journal(
-            &self.storage,
-            &image,
-            &cell_storage::OperationContext::default(),
-        )
-        .await
-        .map_err(|error| {
-            self.recovery_required = true;
-            ProjectCommandError::new(ProjectErrorCode::RecoveryRequired, error.to_string())
-        })
     }
 
     async fn persist_candidate(

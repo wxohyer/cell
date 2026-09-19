@@ -1,0 +1,69 @@
+--- a/app/cell_editor/src/blueprint_surface.rs
++++ b/app/cell_editor/src/blueprint_surface.rs
+@@ -151,6 +151,9 @@
+         if intent == editor_input::SelectionIntent::Replace {
+             // A later replacement supersedes earlier modifier clicks in this input batch.
+             self.selection_actions.clear();
++            // Only the final replacement belongs to this frame's presentation. Replaying
++            // an earlier selection would invalidate a newer, already captured drag.
++            self.actions.clear();
+             self.actions.push(primary);
+         } else {
+             self.selection_actions.push((nodes, primary));
+@@ -3373,6 +3376,7 @@
+                             } => {
+                                 if (pointer.position - *down).length_squared() >= 16. {
+                                     *position = *start + (pointer.position - *down) / *scale;
++                                    self.last_value_click = None;
+                                 }
+                             }
+                             Gesture::Wire { pointer: end, .. } => *end = pointer.position,
+@@ -3503,6 +3507,8 @@
+                             if let Some(kind) = kind {
+                                 let mut s = self.state.borrow_mut();
+                                 if let BlueprintEditKind::Move { node, position } = &kind {
++                                    // End can carry the whole displacement without an Update.
++                                    self.last_value_click = None;
+                                     s.pending_move = Some(PendingMove {
+                                         context,
+                                         node: *node,
+@@ -3597,11 +3603,12 @@
+         }
+         if matches!(self.kind, Kind::Canvas) {
+             let (origin, scale) = self.transform(&document);
+-            if let Some((node, value_rect)) = document.nodes.iter().rev().find_map(|node| {
++            let value_hit = document.nodes.iter().rev().find_map(|node| {
+                 BlueprintPaint::value_rect(node, self.node_position(node), origin, scale)
+                     .filter(|rect| contains(*rect, pointer.position))
+                     .map(|rect| (node.id, rect))
+-            }) {
++            });
++            if let Some((node, value_rect)) = value_hit {
+                 let now = Instant::now();
+                 let already_selected = self.state.borrow().selected == Some(node);
+                 let double_click = already_selected
+@@ -3646,16 +3653,14 @@
+                     ctx.stop_propagation();
+                     return;
+                 }
+-                self.state
+-                    .borrow_mut()
+-                    .select_target(Some(node), editor_input::SelectionIntent::Replace);
+-                ctx.request_focus();
+-                ctx.request_paint();
+-                ctx.stop_propagation();
+-                return;
+-            }
+-            if let Some((node, pin_index)) =
+-                self.hit_wire(&document, pointer.position, origin, scale)
++                // A first value press selects AND arms the ordinary node drag below.
++                // Only a real double-click is consumed by the field editor.
++            } else {
++                self.last_value_click = None;
++            }
++            if value_hit.is_none()
++                && let Some((node, pin_index)) =
++                    self.hit_wire(&document, pointer.position, origin, scale)
+                 && let Some(pin) = document.node(node).and_then(|node| node.pin_id(pin_index))
+             {
+                 let mut state = self.state.borrow_mut();

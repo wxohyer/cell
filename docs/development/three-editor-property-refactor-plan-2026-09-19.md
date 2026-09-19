@@ -56,6 +56,10 @@ R7b 增加 Session 级 Journal 恢复门：显式启用时检查原子替换和 
 裁剪未提交尾部，再保存清理后的 Journal。它仍不接管正式命令发布，完整 R7 生产启用需另行
 批准格式 epoch、旧写入者屏障和重放恢复证明。
 
+R7c 将启用 Session 的 ChangeSet/Undo/Redo 提交包在 Prepared → legacy publication → Committed
+边界中；Journal 写入或提交失败时进入 RecoveryRequired，不允许盲目重试。由于默认会话不启用
+Journal，旧项目和旧写入者保持兼容；完整 R7 仍需真实断电/关闭重开与旧写入者屏障验收。
+
 ## 2. 里程碑及依赖
 
 以下按验收结果放行，不给未经实现验证的日历工期。UI 是收益最大的首个贯通试点；领域迁移

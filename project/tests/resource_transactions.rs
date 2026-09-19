@@ -413,6 +413,20 @@ fn operation_and_atomic_write_failures_preserve_old_state_after_reopen() {
 }
 
 #[test]
+fn delta_journal_requires_a_backend_durable_flush_capability() {
+    pollster::block_on(async {
+        let mut fixture = Fixture::new(HistoryLimits::default()).await;
+        let error = fixture.session.enable_delta_journal().await.unwrap_err();
+        assert!(matches!(
+            error,
+            cell_project::ProjectResourceSessionError::Command(error)
+                if error.code == ProjectErrorCode::Unsupported
+        ));
+        assert!(!fixture.session.delta_journal_enabled());
+    });
+}
+
+#[test]
 fn history_limits_trim_old_entries_and_new_edits_clear_redo() {
     pollster::block_on(async {
         let limits = HistoryLimits::new(2, 1024 * 1024).unwrap();

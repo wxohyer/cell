@@ -54,6 +54,11 @@ R7b 增加 `ProjectResourceSession::enable_delta_journal` 作为显式恢复门�
 该门禁不把 Journal 变成第二权威，也不自动改变命令提交顺序；正式双写和恢复重放仍需独立
 迁移 ADR。
 
+R7c 将启用会话的普通 ChangeSet 和 Undo/Redo 接到 Journal 边界：先写 Prepared 并 flush，
+再执行旧 `.cell` 发布，成功后写 Committed 并再次 flush。任一 Journal 边界失败都会把会话标为
+RecoveryRequired；默认未启用的会话路径完全不变。Journal payload 是可审计的操作备份，不被
+当作独立作者权威；真正恢复仍先经过旧发布器状态和迁移屏障确认。
+
 ## 1. 结论和目标边界
 
 采用一条正式命令链：**会话托管的类型化文档 → 局部可逆 Delta → 局部项目候选和关系证明

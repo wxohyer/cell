@@ -1291,6 +1291,13 @@ where
         let external = change_set.external_inputs.clone();
         let reviewed_evidence = change_set.relation_evidence.clone();
         let next_revision = self.next_revision()?;
+        let journal_payload = self.delta_journal.is_some().then(|| {
+            serde_json::to_vec(&change_set.backup_record()).map_err(|error| {
+                ProjectCommandError::new(ProjectErrorCode::InvalidRequest, error.to_string())
+            })
+        });
+        let journal_payload = journal_payload.transpose()?;
+        let journal_operation = format!("changeset:{}", change_set.id);
         let relation_roots = self
             .relation_certificate_matches(principal)
             .then(|| self.relation_roots_for_change(&change_set, &self.state));
@@ -1322,6 +1329,9 @@ where
                 "domain relation reads changed after preparation",
             ));
         }
+        let journal_sequence = self
+            .prepare_delta_journal(next_revision, journal_operation, journal_payload)
+            .await?;
         self.persist_candidate_objects(
             next_revision,
             &candidate_state,
@@ -1332,6 +1342,7 @@ where
         )
         .await
         .map_err(persistence_error)?;
+        self.commit_delta_journal(journal_sequence).await?;
         self.state = candidate_state;
         self.history
             .commit_prepared::<ProjectResourceState>(prepared_history);
@@ -1349,6 +1360,12 @@ where
     ) -> Result<(ProjectRevision, Vec<ProjectChange>, ProjectHistoryState), ProjectCommandError>
     {
         let next_revision = self.next_revision()?;
+        let journal_payload = self.delta_journal.is_some().then(|| {
+            serde_json::to_vec(&changes).map_err(|error| {
+                ProjectCommandError::new(ProjectErrorCode::InvalidRequest, error.to_string())
+            })
+        });
+        let journal_payload = journal_payload.transpose()?;
         let mut candidate_state = self.state.clone();
         let changed = if undo {
             self.history.prepare_undo(&mut candidate_state)
@@ -1383,6 +1400,13 @@ where
         if request.dry_run {
             return Ok((self.revision, changes, self.history_state()));
         }
+        let journal_sequence = self
+            .prepare_delta_journal(
+                next_revision,
+                if undo { "history.undo" } else { "history.redo" }.into(),
+                journal_payload,
+            )
+            .await?;
         self.persist_candidate_objects(
             next_revision,
             &candidate_state,
@@ -1393,6 +1417,7 @@ where
         )
         .await
         .map_err(persistence_error)?;
+        self.commit_delta_journal(journal_sequence).await?;
         self.state = candidate_state;
         if undo {
             self.history.commit_undo::<ProjectResourceState>();
@@ -1402,6 +1427,84 @@ where
         self.revision = next_revision;
         self.refresh_relation_certificate(&request.principal, &evidence);
         Ok((next_revision, changes, self.history_state()))
+    }
+
+    async fn prepare_delta_journal(
+        &mut self,
+        next_revision: ProjectRevision,
+        operation: String,
+        payload: Option<Vec<u8>>,
+    ) -> Result<Option<u64>, ProjectCommandError> {
+        let Some(payload) = payload else {
+            return Ok(None);
+        };
+        let before = serde_json::to_vec(&self.state).map_err(|error| {
+            ProjectCommandError::new(ProjectErrorCode::RecoveryRequired, error.to_string())
+        })?;
+        let precondition = db::BlobId::for_bytes(&before);
+        let Some(journal) = self.delta_journal.as_mut() else {
+            return Ok(None);
+        };
+        let sequence = journal.records().len() as u64;
+        let record = crate::delta_journal::DeltaJournalRecord::prepared(
+            sequence,
+            self.state.catalog.project_id.to_string(),
+            operation.clone(),
+            self.revision.value(),
+            next_revision.value(),
+            operation,
+            1,
+            payload,
+            precondition,
+        )
+        .map_err(|error| {
+            ProjectCommandError::new(ProjectErrorCode::RecoveryRequired, error.to_string())
+        })?;
+        journal.append_prepared(record).map_err(|error| {
+            ProjectCommandError::new(ProjectErrorCode::RecoveryRequired, error.to_string())
+        })?;
+        let image = journal.clone();
+        crate::delta_journal::persist_delta_journal(
+            &self.storage,
+            &image,
+            &cell_storage::OperationContext::default(),
+        )
+        .await
+        .map_err(|error| {
+            self.recovery_required = true;
+            ProjectCommandError::new(ProjectErrorCode::RecoveryRequired, error.to_string())
+        })?;
+        Ok(Some(sequence))
+    }
+
+    async fn commit_delta_journal(
+        &mut self,
+        sequence: Option<u64>,
+    ) -> Result<(), ProjectCommandError> {
+        let Some(sequence) = sequence else {
+            return Ok(());
+        };
+        let Some(journal) = self.delta_journal.as_mut() else {
+            self.recovery_required = true;
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RecoveryRequired,
+                "Delta Journal disappeared before its commit boundary",
+            ));
+        };
+        journal.commit(sequence).map_err(|error| {
+            ProjectCommandError::new(ProjectErrorCode::RecoveryRequired, error.to_string())
+        })?;
+        let image = journal.clone();
+        crate::delta_journal::persist_delta_journal(
+            &self.storage,
+            &image,
+            &cell_storage::OperationContext::default(),
+        )
+        .await
+        .map_err(|error| {
+            self.recovery_required = true;
+            ProjectCommandError::new(ProjectErrorCode::RecoveryRequired, error.to_string())
+        })
     }
 
     async fn persist_candidate(

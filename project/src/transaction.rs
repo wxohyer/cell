@@ -71,30 +71,28 @@ pub(crate) fn prepare_domain_change_set<G: IdGenerator>(
         .revision
         .checked_add(1)
         .ok_or_else(|| invalid("working copy revision overflow"))?;
-    let mut after = state.clone();
-    let role = format!("domain:{}", adapter.domain());
-    after
-        .catalog
-        .dependencies
-        .retain(|edge| !(edge.source == asset && edge.role == role));
-    after
-        .catalog
-        .dependencies
-        .extend(source_reads.iter().map(|target| db::DependencyEdge {
+    let dependency_change = if source_reads.is_empty() {
+        None
+    } else {
+        let role = format!("domain:{}", adapter.domain());
+        let before = state.catalog.dependencies.clone();
+        let mut after = before.clone();
+        after.retain(|edge| !(edge.source == asset && edge.role == role));
+        after.extend(source_reads.iter().map(|target| db::DependencyEdge {
             source: asset,
             target: *target,
             pinned_revision: None,
             role: role.clone(),
         }));
-    after.working_copies.insert(
-        asset,
-        ProjectWorkingCopy {
-            domain: before_copy.domain.clone(),
-            revision: next_revision,
-            bytes: applied.bytes,
-            dirty: true,
-        },
-    );
+        Some((before, after))
+    };
+    let after_copy = ProjectWorkingCopy {
+        domain: before_copy.domain.clone(),
+        revision: next_revision,
+        bytes: applied.bytes,
+        dirty: true,
+    };
+    let before_working_copy = state.working_copies.get(&asset).cloned();
     let forward = vec![
         ProjectChange::Semantic {
             asset,
@@ -112,12 +110,15 @@ pub(crate) fn prepare_domain_change_set<G: IdGenerator>(
             dirty: before_copy.dirty,
         },
     ];
-    Ok(ProjectChangeSet::from_states(
+    Ok(ProjectChangeSet::from_domain_edit(
         ids.generate::<ChangeSetId>(),
         label,
         merge_key,
-        state,
-        &after,
+        &state.catalog,
+        asset,
+        before_working_copy,
+        after_copy,
+        dependency_change,
         forward,
         reverse,
         "project.domain.edit",

@@ -5,6 +5,7 @@ use db::{AssetId, ChangeSet, ChangeSetError, ChangeSetId, ReversibleOperation};
 
 use crate::{
     ProjectChange, ProjectResourceOperation, ProjectResourceOperationError, ProjectResourceState,
+    ProjectWorkingCopy,
 };
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -33,6 +34,68 @@ pub struct ProjectChangeSet {
 }
 
 impl ProjectChangeSet {
+    /// Builds the common single-domain-edit operation set without cloning the complete
+    /// ProjectResourceState or scanning every catalog collection. Dependency replacement is
+    /// optional because a scalar edit with no domain reads leaves the catalog topology intact.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn from_domain_edit(
+        id: ChangeSetId,
+        label: impl Into<String>,
+        merge_key: Option<String>,
+        catalog: &db::ResourceCatalog,
+        asset: AssetId,
+        before_copy: Option<ProjectWorkingCopy>,
+        after_copy: ProjectWorkingCopy,
+        dependencies: Option<(Vec<db::DependencyEdge>, Vec<db::DependencyEdge>)>,
+        forward_changes: Vec<ProjectChange>,
+        reverse_changes: Vec<ProjectChange>,
+        capability: impl Into<String>,
+        dependency_impact: ProjectDependencyImpact,
+    ) -> Self {
+        let label = label.into();
+        let mut operations = ChangeSet::new(id, label.clone());
+        if let Some(merge_key) = &merge_key {
+            operations = operations.with_merge_key(merge_key.clone());
+        }
+        operations.push(ProjectResourceOperation::SetWorkingCopy {
+            asset,
+            before: before_copy.map(Box::new),
+            after: Some(Box::new(after_copy)),
+        });
+        if let Some((before, after)) = dependencies
+            && before != after
+        {
+            operations.push(ProjectResourceOperation::SetDependencies { before, after });
+        }
+        let capability = capability.into();
+        let forward_requirements = crate::authorization::requirements(
+            catalog,
+            operations.operations(),
+            &capability,
+            false,
+        );
+        let reverse_requirements =
+            crate::authorization::requirements(catalog, operations.operations(), &capability, true);
+        let affected_assets = dependency_impact.affected_assets.clone();
+        Self {
+            id,
+            label,
+            merge_key,
+            affected_assets,
+            dependency_impact,
+            operations,
+            forward_changes,
+            reverse_changes,
+            capability,
+            forward_requirements,
+            reverse_requirements,
+            new_objects: Arc::new(BTreeMap::new()),
+            staged_objects: Arc::new(BTreeMap::new()),
+            external_inputs: None,
+            relation_evidence: Default::default(),
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn from_states(
         id: ChangeSetId,

@@ -27,6 +27,10 @@ R2a 已将 `db::OperationHistory` 接入准备/提交计划：普通执行、Und
 先应用，耐久发布成功后才安装历史条目或移动游标。R2a 消除了项目会话对整条历史的候选复制，
 但候选 `ProjectResourceState` 和完整 ChangeSet 仍可能复制，状态根局部化仍待后续 R2。
 
+R2b 为普通领域属性修改增加了直接的 `ProjectChangeSet` 构造：只记录目标 working copy 和
+确实变化的依赖集合，不再先复制完整 `ProjectResourceState` 再逐集合比较。没有新增领域依赖
+的标量修改不会复制完整 dependencies；带依赖的修改仍显式携带前后集合并承担相应成本。
+
 ## 1. 结论和目标边界
 
 采用一条正式命令链：**会话托管的类型化文档 → 局部可逆 Delta → 局部项目候选和关系证明

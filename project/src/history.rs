@@ -1292,7 +1292,10 @@ where
         let reviewed_evidence = change_set.relation_evidence.clone();
         let next_revision = self.next_revision()?;
         let journal_payload = self.delta_journal.is_some().then(|| {
-            serde_json::to_vec(&change_set.backup_record()).map_err(|error| {
+            serde_json::to_vec(&crate::delta_journal::DeltaReplayPayload::forward(
+                change_set.operations().to_vec(),
+            ))
+            .map_err(|error| {
                 ProjectCommandError::new(ProjectErrorCode::InvalidRequest, error.to_string())
             })
         });
@@ -1360,8 +1363,24 @@ where
     ) -> Result<(ProjectRevision, Vec<ProjectChange>, ProjectHistoryState), ProjectCommandError>
     {
         let next_revision = self.next_revision()?;
-        let journal_payload = self.delta_journal.is_some().then(|| {
-            serde_json::to_vec(&changes).map_err(|error| {
+        let replay_operations = self.delta_journal.as_ref().and_then(|_| {
+            if undo {
+                self.history
+                    .next_undo()
+                    .map(|change| change.operations().to_vec())
+            } else {
+                self.history
+                    .next_redo()
+                    .map(|change| change.operations().to_vec())
+            }
+        });
+        let journal_payload = replay_operations.map(|operations| {
+            let payload = if undo {
+                crate::delta_journal::DeltaReplayPayload::reverse(operations)
+            } else {
+                crate::delta_journal::DeltaReplayPayload::forward(operations)
+            };
+            serde_json::to_vec(&payload).map_err(|error| {
                 ProjectCommandError::new(ProjectErrorCode::InvalidRequest, error.to_string())
             })
         });

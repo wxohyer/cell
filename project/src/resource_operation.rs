@@ -238,7 +238,7 @@ impl ProjectResourceState {
     }
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum ProjectResourceOperation {
     SetFolder {
         path: AssetPath,

@@ -7,6 +7,7 @@
 
 use cell_storage::{AsyncStorage, OperationContext, StorageError, StorageScheme, VirtualPath};
 use db::BlobId;
+use db::ReversibleOperation;
 use serde::{Deserialize, Serialize};
 
 pub const DELTA_JOURNAL_SCHEMA_VERSION: u32 = 1;
@@ -17,6 +18,59 @@ pub const DELTA_JOURNAL_MAX_PAYLOAD_BYTES: usize = 8 * 1024 * 1024;
 pub enum DeltaJournalState {
     Prepared,
     Committed,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeltaReplayDirection {
+    Forward,
+    Reverse,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DeltaReplayPayload {
+    pub direction: DeltaReplayDirection,
+    pub operations: Vec<crate::resource_operation::ProjectResourceOperation>,
+}
+
+impl DeltaReplayPayload {
+    pub fn forward(operations: Vec<crate::resource_operation::ProjectResourceOperation>) -> Self {
+        Self {
+            direction: DeltaReplayDirection::Forward,
+            operations,
+        }
+    }
+
+    pub fn reverse(operations: Vec<crate::resource_operation::ProjectResourceOperation>) -> Self {
+        Self {
+            direction: DeltaReplayDirection::Reverse,
+            operations,
+        }
+    }
+
+    pub fn apply_to(&self, state: &mut crate::ProjectResourceState) -> Result<(), String> {
+        let mut applied = 0usize;
+        let reverse = self.direction == DeltaReplayDirection::Reverse;
+        for index in 0..self.operations.len() {
+            let result = if reverse {
+                self.operations[index].clone().revert(state)
+            } else {
+                self.operations[index].clone().apply(state)
+            };
+            if let Err(error) = result {
+                for rollback in (0..applied).rev() {
+                    let _ = if reverse {
+                        self.operations[rollback].clone().apply(state)
+                    } else {
+                        self.operations[rollback].clone().revert(state)
+                    };
+                }
+                return Err(error.to_string());
+            }
+            applied += 1;
+        }
+        state.validate().map_err(|error| error.to_string())
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -115,6 +169,12 @@ impl DeltaJournalRecord {
             return Err(DeltaJournalError::ChecksumMismatch(self.sequence));
         }
         Ok(())
+    }
+
+    pub fn replay_payload(&self) -> Result<DeltaReplayPayload, DeltaJournalError> {
+        self.verify()?;
+        serde_json::from_slice(&self.payload)
+            .map_err(|error| DeltaJournalError::Encoding(error.to_string()))
     }
 }
 
@@ -234,6 +294,16 @@ impl DeltaJournal {
         &self.records
     }
 
+    pub fn committed_replay_payloads(
+        &self,
+    ) -> Result<Vec<(u64, DeltaReplayPayload)>, DeltaJournalError> {
+        self.records
+            .iter()
+            .filter(|record| record.state == DeltaJournalState::Committed)
+            .map(|record| Ok((record.sequence, record.replay_payload()?)))
+            .collect()
+    }
+
     /// Removes only a trailing Prepared suffix after recovery proves that all prior
     /// records are committed. A Prepared record in the middle is still an error.
     pub fn discard_prepared_tail(&mut self) -> Result<Vec<u64>, DeltaJournalError> {
@@ -284,6 +354,7 @@ pub struct DeltaJournalRecovery {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cell_id::IdGeneratorExt;
 
     fn record(sequence: u64) -> DeltaJournalRecord {
         DeltaJournalRecord::prepared(
@@ -352,5 +423,37 @@ mod tests {
             assert_eq!(loaded.records(), journal.records());
             assert_eq!(loaded.recover().unwrap().committed, vec![0]);
         });
+    }
+
+    #[test]
+    fn replay_payload_roundtrips_typed_operations_and_applies_atomically() {
+        let mut ids = cell_id::SequenceIdGenerator::new(700_000);
+        let project = ids.generate::<db::ProjectId>();
+        let catalog = db::ResourceCatalog::new(project, "Replay");
+        let mut state = crate::ProjectResourceState::new(catalog, Default::default()).unwrap();
+        let path = db::AssetPath::new("ReplayFolder").unwrap();
+        let payload = DeltaReplayPayload::forward(vec![
+            crate::resource_operation::ProjectResourceOperation::SetFolder {
+                path: path.clone(),
+                before: false,
+                after: true,
+            },
+        ]);
+        let bytes = serde_json::to_vec(&payload).unwrap();
+        let record = DeltaJournalRecord::prepared(
+            0,
+            project.to_string(),
+            "replay",
+            0,
+            1,
+            "project.change_set",
+            1,
+            bytes,
+            BlobId::for_bytes(b"before"),
+        )
+        .unwrap();
+        let decoded = record.replay_payload().unwrap();
+        decoded.apply_to(&mut state).unwrap();
+        assert!(state.folders.contains(&path));
     }
 }

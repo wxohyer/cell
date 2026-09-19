@@ -64,6 +64,10 @@ R7d 新增 DesktopFsStorage 临时项目回归：启用 Journal、完成一个�
 关闭并重开 Session 后，Journal 保持 Committed，作者状态和目录修改保持一致。MemoryStorage
 能力拒绝测试也保留，防止把非耐久后端误标作可用。
 
+R7e 将记录 payload 升级为可反序列化的 typed Delta，增加正向/逆向方向和应用失败回滚测试。
+当前恢复只产出经过 checksum/precondition 验证的 replay payload，尚未自动替换当前作者状态；
+正式自动重放仍需 Head 比对、旧发布恢复结果和迁移 epoch 共同通过。
+
 ## 2. 里程碑及依赖
 
 以下按验收结果放行，不给未经实现验证的日历工期。UI 是收益最大的首个贯通试点；领域迁移

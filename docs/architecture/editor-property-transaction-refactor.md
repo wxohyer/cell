@@ -63,6 +63,10 @@ R7d 在真实 DesktopFsStorage 临时项目上验证了启用、Applied、关闭
 记录的持久读取；MemoryStorage 因 durable flush=false 会被明确拒绝。该证据覆盖实际文件后端，
 仍不等同于断电测试或 Web 浏览器关闭重开测试。
 
+R7e 将 Journal payload 改为可反序列化的 `ProjectResourceOperation` Delta，并提供方向和原子
+应用/回滚校验；普通 ChangeSet、Undo/Redo 都写入该形态。恢复 API 只返回经过校验的 replay
+payload，是否应用仍需比较当前 Head、precondition 和旧发布器状态，不会在打开时盲目覆盖作者状态。
+
 ## 1. 结论和目标边界
 
 采用一条正式命令链：**会话托管的类型化文档 → 局部可逆 Delta → 局部项目候选和关系证明

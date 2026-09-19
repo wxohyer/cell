@@ -1,0 +1,32 @@
+name: Blueprint immediate drag source
+on:
+  push:
+    branches: [fix/blueprint-immediate-drag]
+    paths: [.github/workflows/immediate-drag-source.yml]
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+          persist-credentials: false
+      - name: Archive tracked text only
+        run: |
+          python3 - <<'PY'
+          import pathlib, subprocess, zipfile
+          allowed = {'.rs', '.md', '.toml', '.lock', '.ron', '.xml', '.css', '.py', '.yml', '.yaml'}
+          paths = subprocess.check_output(['git', 'ls-files', '-z']).decode().split('\0')
+          with zipfile.ZipFile('/tmp/immediate-drag-source.zip', 'w', zipfile.ZIP_DEFLATED) as archive:
+              for name in paths:
+                  p = pathlib.Path(name)
+                  if p.suffix in allowed and p.is_file():
+                      archive.write(p, name)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: immediate-drag-source
+          path: /tmp/immediate-drag-source.zip
+          retention-days: 1

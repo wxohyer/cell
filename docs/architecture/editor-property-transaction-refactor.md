@@ -23,6 +23,10 @@ R1b 增加 `LayoutPropertyDelta`，覆盖 name/text/visible/attribute 的旧值�
 陈旧候选拒绝，并让 Schema-3 属性写入通过该类型安装。它仍在完整领域校验和发布前运行，
 因此当前提交验证的是可逆性与身份安全，不是完整事务延迟。
 
+R2a 已将 `db::OperationHistory` 接入准备/提交计划：普通执行、Undo、Redo 在隔离候选状态上
+先应用，耐久发布成功后才安装历史条目或移动游标。R2a 消除了项目会话对整条历史的候选复制，
+但候选 `ProjectResourceState` 和完整 ChangeSet 仍可能复制，状态根局部化仍待后续 R2。
+
 ## 1. 结论和目标边界
 
 采用一条正式命令链：**会话托管的类型化文档 → 局部可逆 Delta → 局部项目候选和关系证明
@@ -180,6 +184,10 @@ UI 字号/宽度仍可能使祖先和兄弟重新布局：< 1 ms 覆盖属性安
 `OperationHistory` 增加准备/提交计划的能力，而非替换该内核：
 
 - 准备 execute/undo/redo 时检查预算、游标和合并规则，预留全部可能失败的容量。
+- `prepare_execute`、`prepare_undo`、`prepare_redo` 只改变隔离候选；`commit_prepared`、
+  `commit_undo`、`commit_redo` 在耐久发布后安装历史。这样失败不会提前清理 redo 或移动游标。
+- 计划保存必要的合并结果，不复制整条 undo/redo 向量；单写者会话保证准备到提交之间历史不被
+  另一条命令插入。若未来允许并行准备，必须增加历史代次 CAS，而不能复用当前计划。
 - 持久化使用候选 state 与候选游标，成功前不修改当前权威栈。
 - 发布成功后通过受单写者保护的根切换安装状态、History 和 revision；该步骤不得再次执行
   可失败的解析、分配或领域验证。

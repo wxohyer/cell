@@ -1235,9 +1235,9 @@ where
         let reviewed_evidence = change_set.relation_evidence.clone();
         let next_revision = self.next_revision()?;
         let mut candidate_state = self.state.clone();
-        let mut candidate_history = self.history.clone();
-        candidate_history
-            .execute(&mut candidate_state, change_set)
+        let prepared_history = self
+            .history
+            .prepare_execute(&mut candidate_state, change_set)
             .map_err(history_error)?;
         candidate_state
             .retain_published_history(&self.state)
@@ -1272,7 +1272,8 @@ where
         .await
         .map_err(persistence_error)?;
         self.state = candidate_state;
-        self.history = candidate_history;
+        self.history
+            .commit_prepared::<ProjectResourceState>(prepared_history);
         self.ids = next_ids;
         self.revision = next_revision;
         Ok((next_revision, changes, self.history_state()))
@@ -1287,11 +1288,10 @@ where
     {
         let next_revision = self.next_revision()?;
         let mut candidate_state = self.state.clone();
-        let mut candidate_history = self.history.clone();
         let changed = if undo {
-            candidate_history.undo(&mut candidate_state)
+            self.history.prepare_undo(&mut candidate_state)
         } else {
-            candidate_history.redo(&mut candidate_state)
+            self.history.prepare_redo(&mut candidate_state)
         }
         .map_err(history_error)?;
         if !changed {
@@ -1331,7 +1331,11 @@ where
         .await
         .map_err(persistence_error)?;
         self.state = candidate_state;
-        self.history = candidate_history;
+        if undo {
+            self.history.commit_undo::<ProjectResourceState>();
+        } else {
+            self.history.commit_redo::<ProjectResourceState>();
+        }
         self.revision = next_revision;
         Ok((next_revision, changes, self.history_state()))
     }

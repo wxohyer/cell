@@ -81,6 +81,14 @@ pub struct OperationHistory<O> {
     undo_bytes: usize,
 }
 
+/// An operation already applied to an isolated candidate target. The history itself is
+/// unchanged until `OperationHistory::commit_prepared` is called after persistence succeeds.
+pub struct PreparedHistoryExecution<O> {
+    operation: Option<O>,
+    merged: Option<O>,
+    estimated_bytes: usize,
+}
+
 impl<O> Default for OperationHistory<O> {
     fn default() -> Self {
         Self::new(HistoryLimits::default())
@@ -132,6 +140,124 @@ impl<O> OperationHistory<O> {
     /// Read-only export in stored order; restore requires an explicit versioned domain migration.
     pub fn entries_for_backup(&self) -> (&[O], &[O]) {
         (&self.undo, &self.redo)
+    }
+
+    /// Applies an operation to an isolated candidate and records the history mutation as a
+    /// plan. This avoids cloning the complete undo/redo vectors during project preparation.
+    pub fn prepare_execute<T>(
+        &self,
+        target: &mut T,
+        mut operation: O,
+    ) -> Result<PreparedHistoryExecution<O>, OperationHistoryError<O::Error>>
+    where
+        O: Clone + ReversibleOperation<T>,
+    {
+        let estimated_bytes = operation.estimated_bytes();
+        if estimated_bytes > self.limits.max_bytes {
+            return Err(OperationHistoryError::OperationTooLarge {
+                estimated: estimated_bytes,
+                limit: self.limits.max_bytes,
+            });
+        }
+        operation
+            .apply(target)
+            .map_err(OperationHistoryError::Operation)?;
+
+        let merged = self.undo.last().and_then(|previous| {
+            if previous.merge_key().is_none() || previous.merge_key() != operation.merge_key() {
+                return None;
+            }
+            let mut merged = previous.clone();
+            if merged.try_merge(&operation) && merged.estimated_bytes() <= self.limits.max_bytes {
+                Some(merged)
+            } else {
+                None
+            }
+        });
+        Ok(PreparedHistoryExecution {
+            operation: merged.is_none().then_some(operation),
+            merged,
+            estimated_bytes,
+        })
+    }
+
+    /// Installs a previously prepared history mutation. The caller must invoke this only
+    /// after the corresponding candidate has crossed its persistence barrier.
+    pub fn commit_prepared<T>(&mut self, prepared: PreparedHistoryExecution<O>)
+    where
+        O: ReversibleOperation<T>,
+    {
+        self.redo.clear();
+        if let Some(merged) = prepared.merged {
+            if let Some(previous) = self.undo.last_mut() {
+                self.undo_bytes = self
+                    .undo_bytes
+                    .saturating_sub(previous.estimated_bytes())
+                    .saturating_add(merged.estimated_bytes());
+                *previous = merged;
+                return;
+            }
+        }
+        if let Some(operation) = prepared.operation {
+            self.undo_bytes = self.undo_bytes.saturating_add(prepared.estimated_bytes);
+            self.undo.push(operation);
+            self.trim_to_limits::<T>();
+        }
+    }
+
+    /// Reverts the next undo operation on an isolated candidate. The history cursor is
+    /// unchanged until `commit_undo` is called after persistence succeeds.
+    pub fn prepare_undo<T>(&self, target: &mut T) -> Result<bool, OperationHistoryError<O::Error>>
+    where
+        O: Clone + ReversibleOperation<T>,
+    {
+        let Some(mut operation) = self.undo.last().cloned() else {
+            return Ok(false);
+        };
+        operation
+            .revert(target)
+            .map_err(OperationHistoryError::Operation)?;
+        Ok(true)
+    }
+
+    pub fn commit_undo<T>(&mut self) -> bool
+    where
+        O: ReversibleOperation<T>,
+    {
+        let Some(operation) = self.undo.pop() else {
+            return false;
+        };
+        self.undo_bytes = self.undo_bytes.saturating_sub(operation.estimated_bytes());
+        self.redo.push(operation);
+        true
+    }
+
+    /// Applies the next redo operation on an isolated candidate. The history cursor is
+    /// unchanged until `commit_redo` is called after persistence succeeds.
+    pub fn prepare_redo<T>(&self, target: &mut T) -> Result<bool, OperationHistoryError<O::Error>>
+    where
+        O: Clone + ReversibleOperation<T>,
+    {
+        let Some(mut operation) = self.redo.last().cloned() else {
+            return Ok(false);
+        };
+        operation
+            .apply(target)
+            .map_err(OperationHistoryError::Operation)?;
+        Ok(true)
+    }
+
+    pub fn commit_redo<T>(&mut self) -> bool
+    where
+        O: ReversibleOperation<T>,
+    {
+        let Some(operation) = self.redo.pop() else {
+            return false;
+        };
+        self.undo_bytes = self.undo_bytes.saturating_add(operation.estimated_bytes());
+        self.undo.push(operation);
+        self.trim_to_limits::<T>();
+        true
     }
 
     pub fn clear(&mut self) {
@@ -494,5 +620,42 @@ mod tests {
             Err(OperationHistoryError::OperationTooLarge { .. })
         ));
         assert_eq!(target, 1);
+    }
+
+    #[test]
+    fn prepared_execution_changes_candidate_before_history_commit() {
+        let mut target = 1;
+        let mut history = OperationHistory::default();
+        let prepared = history
+            .prepare_execute(&mut target, SetValue::new(1, 2))
+            .unwrap();
+
+        assert_eq!(target, 2);
+        assert_eq!(history.undo_len(), 0);
+        history.commit_prepared::<i32>(prepared);
+        assert_eq!(history.undo_len(), 1);
+        assert!(history.can_undo());
+    }
+
+    #[test]
+    fn prepared_undo_and_redo_leave_cursor_unchanged_until_commit() {
+        let mut target = 1;
+        let mut history = OperationHistory::default();
+        history.execute(&mut target, SetValue::new(1, 2)).unwrap();
+
+        assert!(history.prepare_undo(&mut target).unwrap());
+        assert_eq!(target, 1);
+        assert_eq!(history.undo_len(), 1);
+        assert_eq!(history.redo_len(), 0);
+        assert!(history.commit_undo::<i32>());
+        assert_eq!(history.undo_len(), 0);
+        assert_eq!(history.redo_len(), 1);
+
+        assert!(history.prepare_redo(&mut target).unwrap());
+        assert_eq!(target, 2);
+        assert_eq!(history.redo_len(), 1);
+        assert!(history.commit_redo::<i32>());
+        assert_eq!(history.undo_len(), 1);
+        assert_eq!(history.redo_len(), 0);
     }
 }

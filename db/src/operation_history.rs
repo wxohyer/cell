@@ -195,6 +195,7 @@ impl<O> OperationHistory<O> {
                     .saturating_sub(previous.estimated_bytes())
                     .saturating_add(merged.estimated_bytes());
                 *previous = merged;
+                self.trim_to_limits::<T>();
                 return;
             }
         }
@@ -635,6 +636,70 @@ mod tests {
         history.commit_prepared::<i32>(prepared);
         assert_eq!(history.undo_len(), 1);
         assert!(history.can_undo());
+    }
+
+    #[test]
+    fn prepared_merge_trims_total_budget_like_immediate_execution() {
+        #[derive(Clone)]
+        struct SizedEdit {
+            value: SetValue,
+            bytes: usize,
+        }
+        impl ReversibleOperation<i32> for SizedEdit {
+            type Error = ValueError;
+            fn apply(&mut self, target: &mut i32) -> Result<(), ValueError> {
+                self.value.apply(target)
+            }
+            fn revert(&mut self, target: &mut i32) -> Result<(), ValueError> {
+                self.value.revert(target)
+            }
+            fn estimated_bytes(&self) -> usize {
+                self.bytes
+            }
+            fn merge_key(&self) -> Option<&str> {
+                self.value.merge_key()
+            }
+            fn try_merge(&mut self, newer: &Self) -> bool {
+                if self.value.try_merge(&newer.value) {
+                    self.bytes = newer.bytes;
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+        let limits = HistoryLimits::new(10, 100).unwrap();
+        for prepared in [false, true] {
+            let mut history = OperationHistory::new(limits);
+            let mut target = 0;
+            let mut first = SetValue::new(0, 1);
+            first.merge_key = None;
+            for operation in [
+                SizedEdit {
+                    value: first,
+                    bytes: 60,
+                },
+                SizedEdit {
+                    value: SetValue::new(1, 2),
+                    bytes: 20,
+                },
+                SizedEdit {
+                    value: SetValue::new(2, 3),
+                    bytes: 60,
+                },
+            ] {
+                if prepared {
+                    let plan = history.prepare_execute(&mut target, operation).unwrap();
+                    history.commit_prepared::<i32>(plan);
+                } else {
+                    history.execute(&mut target, operation).unwrap();
+                }
+            }
+            assert_eq!(history.estimated_undo_bytes(), 60);
+            assert_eq!(history.undo_len(), 1);
+            assert!(history.undo(&mut target).unwrap());
+            assert_eq!(target, 1);
+        }
     }
 
     #[test]

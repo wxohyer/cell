@@ -97,6 +97,8 @@ pub(crate) fn prepare_domain_change_set<G: IdGenerator>(
         ProjectChange::Semantic {
             asset,
             diff: applied.diff.clone(),
+            before_author_revision: Some(before_copy.revision),
+            after_author_revision: Some(next_revision),
         },
         ProjectChange::WorkingCopyChanged { asset, dirty: true },
     ];
@@ -104,6 +106,8 @@ pub(crate) fn prepare_domain_change_set<G: IdGenerator>(
         ProjectChange::Semantic {
             asset,
             diff: applied.reverse_diff,
+            before_author_revision: Some(next_revision),
+            after_author_revision: Some(before_copy.revision),
         },
         ProjectChange::WorkingCopyChanged {
             asset,

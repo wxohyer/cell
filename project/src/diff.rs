@@ -39,6 +39,11 @@ pub enum ProjectChange {
     Semantic {
         asset: AssetId,
         diff: SemanticDiff,
+        /// Exact author versions. Missing on legacy/remote receipts requires a snapshot refresh.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before_author_revision: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after_author_revision: Option<u64>,
     },
     WorkingCopyChanged {
         asset: AssetId,

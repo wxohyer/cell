@@ -710,10 +710,20 @@ impl EditorDocuments {
                             .filter(|s| s.project == project && s.asset == record.asset)
                         {
                             if *revision != Some(snapshot.document_revision) {
-                                views.set_document(
-                                    snapshot.document.clone().map(Arc::new),
-                                    snapshot.document_revision,
-                                );
+                                let patched = controller.ui_font_receipt().is_some_and(|receipt| {
+                                    receipt.project == project
+                                        && receipt.asset == record.asset
+                                        && *revision == Some(receipt.before_revision)
+                                        && snapshot.document_revision == receipt.after_revision
+                                        && snapshot.project_revision == receipt.project_revision
+                                        && views.apply_font_receipt(receipt)
+                                });
+                                if !patched {
+                                    views.set_document(
+                                        snapshot.document.clone().map(Arc::new),
+                                        snapshot.document_revision,
+                                    );
+                                }
                                 *revision = Some(snapshot.document_revision);
                             }
                             views.set_selections(

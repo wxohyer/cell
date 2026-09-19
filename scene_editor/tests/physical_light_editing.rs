@@ -315,7 +315,7 @@ fn semantic_changes(result: &ProjectCommandResult, scene: AssetId) -> Vec<Semant
         .changes
         .iter()
         .filter_map(|change| match change {
-            ProjectChange::Semantic { asset, diff } if *asset == scene => {
+            ProjectChange::Semantic { asset, diff, .. } if *asset == scene => {
                 Some(diff.changes.clone())
             }
             _ => None,

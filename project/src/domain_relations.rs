@@ -403,51 +403,6 @@ pub(crate) async fn validate_candidate<S: AsyncStorage>(
     new_objects: &BTreeMap<BlobId, Vec<u8>>,
     context: &OperationContext,
 ) -> Result<ProjectRelationEvidence, ProjectCommandError> {
-    validate_candidate_with_roots(
-        storage,
-        state,
-        principal,
-        adapters,
-        new_objects,
-        context,
-        None,
-    )
-    .await
-}
-
-/// Validates only the supplied relation roots. The caller must have a certificate proving
-/// that all other roots were validated against the same principal, policy, and adapter set;
-/// this function does not make that trust decision itself.
-pub(crate) async fn validate_candidate_roots<S: AsyncStorage>(
-    storage: &S,
-    state: &ProjectResourceState,
-    principal: &PrincipalContext,
-    adapters: &[Arc<dyn ProjectDomainAdapter>],
-    new_objects: &BTreeMap<BlobId, Vec<u8>>,
-    context: &OperationContext,
-    roots: &BTreeSet<AssetId>,
-) -> Result<ProjectRelationEvidence, ProjectCommandError> {
-    validate_candidate_with_roots(
-        storage,
-        state,
-        principal,
-        adapters,
-        new_objects,
-        context,
-        Some(roots),
-    )
-    .await
-}
-
-async fn validate_candidate_with_roots<S: AsyncStorage>(
-    storage: &S,
-    state: &ProjectResourceState,
-    principal: &PrincipalContext,
-    adapters: &[Arc<dyn ProjectDomainAdapter>],
-    new_objects: &BTreeMap<BlobId, Vec<u8>>,
-    context: &OperationContext,
-    roots: Option<&BTreeSet<AssetId>>,
-) -> Result<ProjectRelationEvidence, ProjectCommandError> {
     let mut resolver = Resolver::new(storage, state, principal, adapters, new_objects, context);
     resolver.budget.check()?;
     if !adapters.iter().any(|adapter| adapter.validates_relations()) {
@@ -455,9 +410,6 @@ async fn validate_candidate_with_roots<S: AsyncStorage>(
     }
     for asset in state.catalog.assets.values() {
         resolver.budget.check()?;
-        if roots.is_some_and(|roots| !roots.contains(&asset.id)) {
-            continue;
-        }
         let Some(adapter) = relation_adapter(adapters, &asset.kind)? else {
             continue;
         };
@@ -825,40 +777,6 @@ mod tests {
                     .objects
                     .contains_key(&BlobId::for_bytes(b"unsaved first"))
             );
-        });
-    }
-
-    #[test]
-    fn root_filtered_validation_does_not_visit_unaffected_relation_roots() {
-        pollster::block_on(async {
-            let mut fixture = Fixture::new();
-            let (selected, _) = fixture.root(b"selected");
-            let (unaffected, _) = fixture.root(b"unaffected");
-            let visited = Arc::new(Mutex::new(Vec::new()));
-            let observed = visited.clone();
-            let validator = adapter(move |asset, _, _| {
-                observed.lock().unwrap().push(asset);
-                if asset != selected {
-                    return Err(invalid("unaffected root was visited"));
-                }
-                Ok(ProjectDomainRelationCheck::Complete)
-            });
-            let roots = BTreeSet::from([selected]);
-            let evidence = validate_candidate_roots(
-                &fixture.storage,
-                &fixture.state,
-                &fixture.principal,
-                &[validator],
-                &fixture.objects,
-                &OperationContext::default(),
-                &roots,
-            )
-            .await
-            .unwrap();
-
-            assert_eq!(*visited.lock().unwrap(), vec![selected]);
-            assert_eq!(evidence.assets, BTreeSet::from([selected]));
-            assert_ne!(selected, unaffected);
         });
     }
 

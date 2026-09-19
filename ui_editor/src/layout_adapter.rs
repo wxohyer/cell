@@ -10,6 +10,103 @@ use eui::WidgetFactoryRegistry;
 #[path = "layout_fragment_action_tests.rs"]
 mod fragment_action_tests;
 
+/// A complete, identity-checked change of only a Label's authored font-size override.
+/// The preview must resolve CSS and theme sources after applying this author projection.
+#[derive(Clone, Debug)]
+pub struct LabelFontPatch {
+    pub target: NodeId,
+    before: BTreeMap<String, String>,
+    after: BTreeMap<String, String>,
+}
+
+impl LabelFontPatch {
+    pub fn is_applied_to(&self, document: &LayoutDocument) -> bool {
+        document
+            .nodes
+            .get(&self.target)
+            .is_some_and(|node| node.tag == "Label" && node.attributes == self.after)
+    }
+    pub fn prepare(
+        asset: AssetId,
+        document: &LayoutDocument,
+        diff: &cell_semantics::SemanticDiff,
+    ) -> Result<Self, ProjectCommandError> {
+        let [
+            SemanticChange::PropertyChanged {
+                target,
+                property,
+                before: Some(before),
+                after: Some(after),
+            },
+        ] = diff.changes.as_slice()
+        else {
+            return Err(invalid("not a single Label font patch"));
+        };
+        validate_ref(asset, document, target)?;
+        let id = reference_widget(target)?;
+        let node = &document.nodes[&id];
+        if node.tag != "Label" || property.as_str() != "ui.attributes" {
+            return Err(invalid("not a Label attribute patch"));
+        }
+        let before = semantic_attributes(before)?;
+        let after = semantic_attributes(after)?;
+        if node.attributes != before || before == after {
+            return Err(invalid("Label patch baseline mismatch or no change"));
+        }
+        if before
+            .iter()
+            .chain(after.iter())
+            .any(|(key, _)| key != "font-size" && before.get(key) != after.get(key))
+        {
+            return Err(invalid("Label patch changes fields other than font-size"));
+        }
+        Ok(Self {
+            target: id,
+            before,
+            after,
+        })
+    }
+
+    pub fn validate(&self, document: &LayoutDocument) -> Result<(), ProjectCommandError> {
+        if document
+            .nodes
+            .get(&self.target)
+            .is_none_or(|node| node.tag != "Label" || node.attributes != self.before)
+        {
+            return Err(invalid("Label patch target or baseline changed"));
+        }
+        Ok(())
+    }
+
+    pub fn element(
+        &self,
+        document: &LayoutDocument,
+    ) -> Result<eui::UiElement, ProjectCommandError> {
+        self.validate(document)?;
+        let node = &document.nodes[&self.target];
+        let mut attributes = self.after.clone();
+        attributes.insert("id".into(), node.name.clone());
+        Ok(eui::UiElement {
+            source_key: None,
+            tag: node.tag.clone(),
+            attributes,
+            text: node.text.clone(),
+            children: Vec::new(),
+        })
+    }
+
+    pub fn apply(&self, document: &mut LayoutDocument) -> Result<(), ProjectCommandError> {
+        self.validate(document)?;
+        document
+            .nodes
+            .get_mut(&self.target)
+            .expect("validated Label")
+            .attributes
+            .clone_from(&self.after);
+        Ok(())
+    }
+}
+
 pub(super) fn is_layout(bytes: &[u8]) -> Result<bool, ProjectCommandError> {
     if bytes.len() > LayoutBudget::default().max_bytes {
         return Err(adapter_failure("UI document byte budget exceeded"));
@@ -46,105 +143,6 @@ impl UiProjectAdapter {
         document
             .encode(&registry, LayoutBudget::default())
             .map_err(adapter_error)
-    }
-
-    /// Applies the small semantic patch subset that can be installed in an already decoded
-    /// author document. Structural changes intentionally return an error so callers fall back
-    /// to a complete snapshot/build instead of silently dropping topology changes.
-    pub fn apply_semantic_diff(
-        document: &mut LayoutDocument,
-        diff: &cell_semantics::SemanticDiff,
-    ) -> Result<(), ProjectCommandError> {
-        for change in &diff.changes {
-            let SemanticChange::PropertyChanged {
-                target,
-                property,
-                after,
-                ..
-            } = change
-            else {
-                return Err(invalid("semantic patch contains structural changes"));
-            };
-            let target = reference_widget(target)?;
-            match property.as_str() {
-                "ui.name" => {
-                    let Some(SemanticValue::Text(value)) = after else {
-                        return Err(invalid("ui.name patch requires text"));
-                    };
-                    LayoutPropertyDelta::prepare(
-                        document,
-                        target,
-                        LayoutProperty::Name,
-                        LayoutPropertyValue::Name(value.clone()),
-                    )
-                    .map_err(adapter_error)?
-                    .apply(document)
-                    .map_err(adapter_error)?;
-                }
-                "ui.text" => {
-                    let Some(SemanticValue::Text(value)) = after else {
-                        return Err(invalid("ui.text patch requires text"));
-                    };
-                    LayoutPropertyDelta::prepare(
-                        document,
-                        target,
-                        LayoutProperty::Text,
-                        LayoutPropertyValue::Text(value.clone()),
-                    )
-                    .map_err(adapter_error)?
-                    .apply(document)
-                    .map_err(adapter_error)?;
-                }
-                "ui.visible" => {
-                    let Some(SemanticValue::Bool(value)) = after else {
-                        return Err(invalid("ui.visible patch requires bool"));
-                    };
-                    LayoutPropertyDelta::prepare(
-                        document,
-                        target,
-                        LayoutProperty::Visible,
-                        LayoutPropertyValue::Visible(*value),
-                    )
-                    .map_err(adapter_error)?
-                    .apply(document)
-                    .map_err(adapter_error)?;
-                }
-                "ui.attributes" => {
-                    let Some(after) = after else {
-                        return Err(invalid("ui.attributes patch requires a value"));
-                    };
-                    let attributes = semantic_attributes(after)?;
-                    let node = document
-                        .nodes
-                        .get_mut(&target)
-                        .ok_or_else(|| invalid("UI patch target does not exist"))?;
-                    node.attributes = attributes;
-                }
-                "ui.slot" => {
-                    let Some(after) = after else {
-                        return Err(invalid("ui.slot patch requires a value"));
-                    };
-                    let slot =
-                        serde_json::from_value(semantic_json(after)?).map_err(adapter_error)?;
-                    let parent = document
-                        .parent_of(target)
-                        .ok_or_else(|| invalid("root cannot receive a Slot patch"))?;
-                    document
-                        .nodes
-                        .get_mut(&parent)
-                        .and_then(|node| node.children.iter_mut().find(|link| link.child == target))
-                        .ok_or_else(|| invalid("UI patch target Slot does not exist"))?
-                        .slot = slot;
-                }
-                _ => {
-                    return Err(invalid(format!(
-                        "semantic patch property {} requires a full rebuild",
-                        property.as_str()
-                    )));
-                }
-            }
-        }
-        Ok(())
     }
 }
 
@@ -719,7 +717,9 @@ pub(super) fn duplicate(
 
 // JSON field names are encoded as list pairs when they are arbitrary user keys.
 // Typed Slot fields themselves use valid semantic identifiers and retain their shape.
-fn json_semantic(value: serde_json::Value) -> Result<SemanticValue, ProjectCommandError> {
+pub(super) fn json_semantic(
+    value: serde_json::Value,
+) -> Result<SemanticValue, ProjectCommandError> {
     use serde_json::Value;
     Ok(match value {
         Value::Null => SemanticValue::Null,
@@ -845,22 +845,6 @@ mod tests {
         (adapter, asset, doc, child)
     }
 
-    #[test]
-    fn semantic_property_patch_updates_existing_document_without_rebuilding_structure() {
-        let (_adapter, asset, mut document, child) = fixture();
-        let diff = cell_semantics::SemanticDiff {
-            changes: vec![cell_semantics::SemanticChange::PropertyChanged {
-                target: widget_ref(asset, child),
-                property: name("ui.text"),
-                before: Some(SemanticValue::Text(String::new())),
-                after: Some(SemanticValue::Text("局部更新".into())),
-            }],
-        };
-        let original_children = document.nodes[&document.root].children.clone();
-        UiProjectAdapter::apply_semantic_diff(&mut document, &diff).unwrap();
-        assert_eq!(document.nodes[&child].text, "局部更新");
-        assert_eq!(document.nodes[&document.root].children, original_children);
-    }
     #[test]
     fn new_layout_documents_use_overlay_root_and_overlay_slots() {
         let adapter = UiProjectAdapter::layout_authoring();

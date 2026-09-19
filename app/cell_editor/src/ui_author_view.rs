@@ -208,6 +208,20 @@ impl Default for UiAuthorViews {
     }
 }
 impl UiAuthorViews {
+    #[cfg(test)]
+    pub(crate) fn preview_label_text(&self, target: UiNodeId) -> Option<String> {
+        let state = self.state.borrow();
+        let node = state.document.as_ref()?.nodes.get(&target)?;
+        let preview = state.preview.as_ref()?;
+        let widget = preview.build_output().id(&node.name)?;
+        preview.scene().with_widget(widget, |w| {
+            w.as_any()
+                .downcast_ref::<eui::Label>()
+                .unwrap()
+                .text()
+                .to_string()
+        })
+    }
     pub fn new() -> Self {
         let registry = WidgetFactoryRegistry::new();
         let palette = ui_editor::layout_document::author_widget_tags(&registry);
@@ -457,6 +471,57 @@ impl UiAuthorViews {
         }
         Ok(())
     }
+    pub(crate) fn apply_font_receipt(
+        &self,
+        receipt: &crate::project_controller::UiFontReceipt,
+    ) -> bool {
+        let mut s = self.state.borrow_mut();
+        if s.revision == receipt.after_revision
+            && s.document
+                .as_ref()
+                .is_some_and(|doc| receipt.patch.is_applied_to(doc))
+        {
+            return true;
+        }
+        if s.revision != receipt.before_revision {
+            return false;
+        }
+        let Some(document) = s.document.take() else {
+            return false;
+        };
+        if receipt.patch.validate(&document).is_err() {
+            s.document = Some(document);
+            return false;
+        }
+        let result = s
+            .preview
+            .as_mut()
+            .ok_or_else(|| "missing preview".to_owned())
+            .and_then(|preview| {
+                preview
+                    .apply_label_font_patch(
+                        &document,
+                        &receipt.patch,
+                        receipt.before_revision,
+                        receipt.after_revision,
+                    )
+                    .map_err(|e| e.to_string())
+            });
+        if result.is_err() {
+            s.document = Some(document);
+            return false;
+        }
+        let mut document = document;
+        receipt
+            .patch
+            .apply(Arc::make_mut(&mut document))
+            .expect("validated font patch");
+        s.document = Some(document);
+        s.revision = receipt.after_revision;
+        s.epoch = s.epoch.wrapping_add(1);
+        true
+    }
+
     pub fn set_document(&self, document: Option<Arc<LayoutDocument>>, revision: u64) {
         let mut s = self.state.borrow_mut();
         if s.revision == revision

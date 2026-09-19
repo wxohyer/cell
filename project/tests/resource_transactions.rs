@@ -413,7 +413,7 @@ fn operation_and_atomic_write_failures_preserve_old_state_after_reopen() {
 }
 
 #[test]
-fn delta_journal_requires_a_backend_durable_flush_capability() {
+fn experimental_delta_journal_is_disabled_on_memory_storage() {
     pollster::block_on(async {
         let mut fixture = Fixture::new(HistoryLimits::default()).await;
         let error = fixture.session.enable_delta_journal().await.unwrap_err();
@@ -427,7 +427,7 @@ fn delta_journal_requires_a_backend_durable_flush_capability() {
 }
 
 #[test]
-fn desktop_delta_journal_survives_session_reopen_after_applied_command() {
+fn disabled_journal_keeps_managed_desktop_commands_and_reopen_working() {
     pollster::block_on(async {
         let directory = tempfile::tempdir().unwrap();
         let mut ids = SequenceIdGenerator::new(410_000);
@@ -458,7 +458,9 @@ fn desktop_delta_journal_survives_session_reopen_after_applied_command() {
         )
         .await
         .unwrap();
-        session.enable_delta_journal().await.unwrap();
+        assert!(matches!(session.enable_delta_journal().await,
+            Err(cell_project::ProjectResourceSessionError::Command(error))
+            if error.code == ProjectErrorCode::Unsupported));
         let request = ProjectCommandRequest {
             command_id: ids.generate(),
             expected_revision: session.revision(),
@@ -489,8 +491,14 @@ fn desktop_delta_journal_survives_session_reopen_after_applied_command() {
         )
         .await
         .unwrap();
-        assert!(reopened.enable_delta_journal().await.unwrap().is_empty());
-        assert!(reopened.delta_journal_enabled());
+        assert!(!reopened.delta_journal_enabled());
+        assert!(reopened.enable_delta_journal().await.is_err());
+        assert!(
+            !directory
+                .path()
+                .join(cell_project::delta_journal::DELTA_JOURNAL_PATH)
+                .exists()
+        );
         assert!(
             reopened
                 .state()
@@ -501,7 +509,7 @@ fn desktop_delta_journal_survives_session_reopen_after_applied_command() {
 }
 
 #[test]
-fn desktop_delta_journal_replays_a_committed_delta_when_author_state_is_behind() {
+fn untrusted_journal_cannot_publish_and_is_preserved_for_diagnosis() {
     pollster::block_on(async {
         let directory = tempfile::tempdir().unwrap();
         let mut ids = SequenceIdGenerator::new(420_000);
@@ -573,10 +581,22 @@ fn desktop_delta_journal_replays_a_committed_delta_when_author_state_is_behind()
         )
         .await
         .unwrap();
-        reopened.enable_delta_journal().await.unwrap();
-        assert_eq!(reopened.recover_delta_journal(&principal).await.unwrap(), 1);
-        assert_eq!(reopened.revision().value(), 1);
-        assert!(reopened.state().folders.contains(&path));
+        let journal_path = directory
+            .path()
+            .join(cell_project::delta_journal::DELTA_JOURNAL_PATH);
+        let head_path = directory
+            .path()
+            .join(cell_project::publication::PROJECT_HEAD_PATH);
+        let journal_before = std::fs::read(&journal_path).unwrap();
+        let head_before = std::fs::read(&head_path).unwrap();
+        assert!(reopened.enable_delta_journal().await.is_err());
+        assert!(matches!(reopened.recover_delta_journal(&principal).await,
+            Err(cell_project::ProjectResourceSessionError::Command(error))
+            if error.code == ProjectErrorCode::Unsupported));
+        assert_eq!(reopened.revision().value(), 0);
+        assert!(!reopened.state().folders.contains(&path));
+        assert_eq!(std::fs::read(&journal_path).unwrap(), journal_before);
+        assert_eq!(std::fs::read(&head_path).unwrap(), head_before);
     });
 }
 

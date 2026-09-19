@@ -68,6 +68,14 @@ R7e 将记录 payload 升级为可反序列化的 typed Delta，增加正向/逆
 当前恢复只产出经过 checksum/precondition 验证的 replay payload，尚未自动替换当前作者状态；
 正式自动重放仍需 Head 比对、旧发布恢复结果和迁移 epoch 共同通过。
 
+R7f 已实现显式 Principal 驱动的自动恢复门：revision gap、root hash 不符、Delta 应用失败、
+关系校验失败或旧发布失败都会阻止安装并保持 RecoveryRequired。成功恢复会重新持久化候选、
+清空瞬态历史并更新关系证书；仍需真实故障注入覆盖断电和跨进程抢占。
+
+R7g 新增 DesktopFsStorage 跨 Session replay 回归：预先写入 Committed typed Delta，重开后
+由 Principal 驱动恢复并经过旧发布器安装 revision。当前证据覆盖文件重开和状态落地，断电级
+中断仍需专用设备验证。
+
 ## 2. 里程碑及依赖
 
 以下按验收结果放行，不给未经实现验证的日历工期。UI 是收益最大的首个贯通试点；领域迁移

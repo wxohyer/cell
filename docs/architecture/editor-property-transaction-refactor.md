@@ -67,6 +67,15 @@ R7e 将 Journal payload 改为可反序列化的 `ProjectResourceOperation` Delt
 应用/回滚校验；普通 ChangeSet、Undo/Redo 都写入该形态。恢复 API 只返回经过校验的 replay
 payload，是否应用仍需比较当前 Head、precondition 和旧发布器状态，不会在打开时盲目覆盖作者状态。
 
+R7f 增加可信 Principal 驱动的 `recover_delta_journal`：只有当前 root hash、revision 连续性、
+typed Delta、关系验证和旧发布器持久化全部通过才安装恢复结果；恢复成功后清空瞬态历史并刷新
+关系证书。任何 gap、precondition mismatch、payload/关系/持久化失败都会保留 RecoveryRequired。
+
+R7g 在 DesktopFsStorage 临时项目中验证了 committed typed Delta 领先作者状态时的真实重放：
+Session 重开后校验 precondition，应用 SetFolder Delta，经旧发布器发布到 revision 1，并在内存
+状态中观察到恢复结果。该测试不覆盖断电，但证明了跨进程文件 Journal → typed Delta → legacy
+publication 的完整路径。
+
 ## 1. 结论和目标边界
 
 采用一条正式命令链：**会话托管的类型化文档 → 局部可逆 Delta → 局部项目候选和关系证明

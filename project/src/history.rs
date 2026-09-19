@@ -344,6 +344,91 @@ where
         self.delta_journal.is_some()
     }
 
+    /// Replays committed Journal Deltas only when the in-memory author root is exactly the
+    /// record's precondition. A gap, mismatch, unsupported payload, or relation failure is
+    /// surfaced as RecoveryRequired; recovery never guesses a newer base or silently rebases.
+    pub async fn recover_delta_journal(
+        &mut self,
+        principal: &PrincipalContext,
+    ) -> Result<usize, ProjectResourceSessionError> {
+        let Some(journal) = self.delta_journal.as_ref() else {
+            return Err(ProjectResourceSessionError::Command(
+                ProjectCommandError::new(
+                    ProjectErrorCode::Unsupported,
+                    "Delta Journal is not enabled for this session",
+                ),
+            ));
+        };
+        let records = journal.records().to_vec();
+        let mut recovered = 0usize;
+        for record in records {
+            if record.state != crate::delta_journal::DeltaJournalState::Committed
+                || record.after_revision <= self.revision.value()
+            {
+                continue;
+            }
+            if record.before_revision != self.revision.value() {
+                self.recovery_required = true;
+                return Err(ProjectResourceSessionError::Command(
+                    ProjectCommandError::new(
+                        ProjectErrorCode::RecoveryRequired,
+                        "Delta Journal revision gap requires explicit recovery",
+                    ),
+                ));
+            }
+            let current_hash = db::BlobId::for_bytes(&serde_json::to_vec(&self.state)?);
+            if current_hash != record.precondition {
+                self.recovery_required = true;
+                return Err(ProjectResourceSessionError::Command(
+                    ProjectCommandError::new(
+                        ProjectErrorCode::RecoveryRequired,
+                        "Delta Journal precondition does not match the current author root",
+                    ),
+                ));
+            }
+            let payload = record.replay_payload().map_err(|error| {
+                self.recovery_required = true;
+                ProjectResourceSessionError::DeltaJournalProtocol(error)
+            })?;
+            let mut candidate = self.state.clone();
+            payload.apply_to(&mut candidate).map_err(|message| {
+                self.recovery_required = true;
+                ProjectResourceSessionError::Command(ProjectCommandError::new(
+                    ProjectErrorCode::RecoveryRequired,
+                    format!("Delta Journal replay failed: {message}"),
+                ))
+            })?;
+            let evidence = self
+                .validate_candidate_relations(
+                    principal,
+                    &candidate,
+                    &Default::default(),
+                    &cell_storage::OperationContext::default(),
+                    None,
+                )
+                .await
+                .map_err(|error| {
+                    self.recovery_required = true;
+                    ProjectResourceSessionError::Command(error)
+                })?;
+            self.persist_candidate_objects(
+                ProjectRevision::new(record.after_revision),
+                &candidate,
+                &Default::default(),
+                &Default::default(),
+                None,
+                &evidence.objects,
+            )
+            .await?;
+            self.state = candidate;
+            self.revision = ProjectRevision::new(record.after_revision);
+            self.history.clear();
+            self.refresh_relation_certificate(principal, &evidence);
+            recovered += 1;
+        }
+        Ok(recovered)
+    }
+
     pub async fn replace_policies_from_trusted_host(
         &mut self,
         policies: cell_permission::PolicySet,

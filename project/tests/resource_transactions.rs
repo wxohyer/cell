@@ -6,7 +6,7 @@ use cell_project::{
     ProjectResourceState, ProjectRevision,
 };
 use cell_storage::{DesktopFsStorage, MemoryStorage, Storage, StorageScheme};
-use db::{AssetKind, AssetPath, DependencyEdge, HistoryLimits, ProjectId, ResourceCatalog};
+use db::{AssetKind, AssetPath, BlobId, DependencyEdge, HistoryLimits, ProjectId, ResourceCatalog};
 
 const CAPABILITIES: &[&str] = &[
     "asset.view",
@@ -497,6 +497,86 @@ fn desktop_delta_journal_survives_session_reopen_after_applied_command() {
                 .folders
                 .contains(&AssetPath::new("Journalled").unwrap())
         );
+    });
+}
+
+#[test]
+fn desktop_delta_journal_replays_a_committed_delta_when_author_state_is_behind() {
+    pollster::block_on(async {
+        let directory = tempfile::tempdir().unwrap();
+        let mut ids = SequenceIdGenerator::new(420_000);
+        let project = ids.generate::<ProjectId>();
+        let principal = PrincipalContext::new(ids.generate());
+        let catalog = ResourceCatalog::new(project, "Replay Journal");
+        let state = ProjectResourceState::new(catalog, Default::default()).unwrap();
+        let precondition = BlobId::for_bytes(&serde_json::to_vec(&state).unwrap());
+        let storage = DesktopFsStorage::builder()
+            .mount(StorageScheme::Project, directory.path())
+            .build()
+            .unwrap();
+        let session = ProjectResourceSession::create(
+            storage,
+            state,
+            ProjectAccessMode::Writable,
+            SequenceIdGenerator::new(421_000),
+            HistoryLimits::default(),
+        )
+        .await
+        .unwrap();
+        drop(session);
+
+        let storage = DesktopFsStorage::builder()
+            .mount(StorageScheme::Project, directory.path())
+            .build()
+            .unwrap();
+        let path = AssetPath::new("Recovered").unwrap();
+        let payload = cell_project::delta_journal::DeltaReplayPayload::forward(vec![
+            cell_project::ProjectResourceOperation::SetFolder {
+                path: path.clone(),
+                before: false,
+                after: true,
+            },
+        ]);
+        let mut journal = cell_project::delta_journal::DeltaJournal::default();
+        let record = cell_project::delta_journal::DeltaJournalRecord::prepared(
+            0,
+            project.to_string(),
+            "replay",
+            0,
+            1,
+            "project.change_set",
+            1,
+            serde_json::to_vec(&payload).unwrap(),
+            precondition,
+        )
+        .unwrap();
+        journal.append_prepared(record).unwrap();
+        journal.commit(0).unwrap();
+        cell_project::delta_journal::persist_delta_journal(
+            &storage,
+            &journal,
+            &cell_storage::OperationContext::default(),
+        )
+        .await
+        .unwrap();
+        drop(storage);
+
+        let storage = DesktopFsStorage::builder()
+            .mount(StorageScheme::Project, directory.path())
+            .build()
+            .unwrap();
+        let mut reopened = ProjectResourceSession::open(
+            storage,
+            ProjectAccessMode::Writable,
+            SequenceIdGenerator::new(422_000),
+            HistoryLimits::default(),
+        )
+        .await
+        .unwrap();
+        reopened.enable_delta_journal().await.unwrap();
+        assert_eq!(reopened.recover_delta_journal(&principal).await.unwrap(), 1);
+        assert_eq!(reopened.revision().value(), 1);
+        assert!(reopened.state().folders.contains(&path));
     });
 }
 

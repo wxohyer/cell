@@ -5,6 +5,7 @@
 mod adapter;
 mod change_set;
 mod command;
+pub mod delta_journal;
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop_startup;
 mod diff;

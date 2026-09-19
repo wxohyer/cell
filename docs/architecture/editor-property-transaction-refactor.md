@@ -40,6 +40,11 @@ R4a 为 UI Schema-3 的简单属性回执增加原位语义补丁：name/text/vi
 结构、NodeAdded/Removed、连线或未知属性自动回退完整刷新。项目权威回执、revision、dirty 和
 失败语义不变，补丁只在 Applied 已确认后安装。
 
+R6 基础门禁补充了 Native/Web/Remote 能力矩阵，明确未知耐久能力返回 Unsupported 或
+RecoveryRequired。R7 协议模型 `cell_project::delta_journal` 已提供带校验和的 Prepared/Committed
+记录、连续序列、恢复时的 prepared 尾部裁剪和状态转换测试，但尚未替换旧 `.cell` 发布器；
+格式 epoch、真实存储栅栏和迁移 ADR 仍是启用前置条件。
+
 ## 1. 结论和目标边界
 
 采用一条正式命令链：**会话托管的类型化文档 → 局部可逆 Delta → 局部项目候选和关系证明

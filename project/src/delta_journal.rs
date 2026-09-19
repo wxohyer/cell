@@ -1,0 +1,265 @@
+//! Opt-in Delta Journal protocol model.
+//!
+//! This module defines the record and recovery invariants for the future durable
+//! journal path. It is intentionally not wired into the existing `.cell` publisher:
+//! the legacy writer remains the authority until a format epoch and migration barrier
+//! are approved.
+
+use db::BlobId;
+use serde::{Deserialize, Serialize};
+
+pub const DELTA_JOURNAL_SCHEMA_VERSION: u32 = 1;
+pub const DELTA_JOURNAL_MAX_PAYLOAD_BYTES: usize = 8 * 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeltaJournalState {
+    Prepared,
+    Committed,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeltaJournalRecord {
+    pub schema_version: u32,
+    pub sequence: u64,
+    pub project: String,
+    pub document: String,
+    pub before_revision: u64,
+    pub after_revision: u64,
+    pub operation: String,
+    pub operation_version: u32,
+    pub payload: Vec<u8>,
+    pub precondition: BlobId,
+    pub checksum: BlobId,
+    pub state: DeltaJournalState,
+}
+
+impl DeltaJournalRecord {
+    pub fn prepared(
+        sequence: u64,
+        project: impl Into<String>,
+        document: impl Into<String>,
+        before_revision: u64,
+        after_revision: u64,
+        operation: impl Into<String>,
+        operation_version: u32,
+        payload: Vec<u8>,
+        precondition: BlobId,
+    ) -> Result<Self, DeltaJournalError> {
+        if payload.len() > DELTA_JOURNAL_MAX_PAYLOAD_BYTES {
+            return Err(DeltaJournalError::PayloadTooLarge {
+                actual: payload.len(),
+                limit: DELTA_JOURNAL_MAX_PAYLOAD_BYTES,
+            });
+        }
+        if after_revision != before_revision.saturating_add(1) {
+            return Err(DeltaJournalError::NonAdjacentRevision {
+                before: before_revision,
+                after: after_revision,
+            });
+        }
+        let mut record = Self {
+            schema_version: DELTA_JOURNAL_SCHEMA_VERSION,
+            sequence,
+            project: project.into(),
+            document: document.into(),
+            before_revision,
+            after_revision,
+            operation: operation.into(),
+            operation_version,
+            payload,
+            precondition,
+            checksum: BlobId::for_bytes(&[]),
+            state: DeltaJournalState::Prepared,
+        };
+        record.checksum = record.compute_checksum()?;
+        Ok(record)
+    }
+
+    fn compute_checksum(&self) -> Result<BlobId, DeltaJournalError> {
+        let bytes = serde_json::to_vec(&(
+            self.schema_version,
+            self.sequence,
+            &self.project,
+            &self.document,
+            self.before_revision,
+            self.after_revision,
+            &self.operation,
+            self.operation_version,
+            &self.payload,
+            self.precondition,
+            self.state,
+        ))
+        .map_err(|error| DeltaJournalError::Encoding(error.to_string()))?;
+        Ok(BlobId::for_bytes(&bytes))
+    }
+
+    pub fn verify(&self) -> Result<(), DeltaJournalError> {
+        if self.schema_version != DELTA_JOURNAL_SCHEMA_VERSION {
+            return Err(DeltaJournalError::UnsupportedSchema(self.schema_version));
+        }
+        if self.payload.len() > DELTA_JOURNAL_MAX_PAYLOAD_BYTES {
+            return Err(DeltaJournalError::PayloadTooLarge {
+                actual: self.payload.len(),
+                limit: DELTA_JOURNAL_MAX_PAYLOAD_BYTES,
+            });
+        }
+        if self.after_revision != self.before_revision.saturating_add(1) {
+            return Err(DeltaJournalError::NonAdjacentRevision {
+                before: self.before_revision,
+                after: self.after_revision,
+            });
+        }
+        if self.checksum != self.compute_checksum()? {
+            return Err(DeltaJournalError::ChecksumMismatch(self.sequence));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum DeltaJournalError {
+    SequenceGap { expected: u64, actual: u64 },
+    UnknownSequence(u64),
+    InvalidTransition(u64),
+    ChecksumMismatch(u64),
+    UnsupportedSchema(u32),
+    NonAdjacentRevision { before: u64, after: u64 },
+    PayloadTooLarge { actual: usize, limit: usize },
+    Encoding(String),
+}
+
+impl std::fmt::Display for DeltaJournalError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "delta journal error: {self:?}")
+    }
+}
+
+impl std::error::Error for DeltaJournalError {}
+
+#[derive(Clone, Debug, Default)]
+pub struct DeltaJournal {
+    records: Vec<DeltaJournalRecord>,
+}
+
+impl DeltaJournal {
+    pub fn append_prepared(
+        &mut self,
+        record: DeltaJournalRecord,
+    ) -> Result<u64, DeltaJournalError> {
+        record.verify()?;
+        let expected = self.records.len() as u64;
+        if record.sequence != expected {
+            return Err(DeltaJournalError::SequenceGap {
+                expected,
+                actual: record.sequence,
+            });
+        }
+        self.records.push(record);
+        Ok(expected)
+    }
+
+    pub fn commit(&mut self, sequence: u64) -> Result<(), DeltaJournalError> {
+        let record = self
+            .records
+            .get_mut(sequence as usize)
+            .ok_or(DeltaJournalError::UnknownSequence(sequence))?;
+        if record.sequence != sequence || record.state != DeltaJournalState::Prepared {
+            return Err(DeltaJournalError::InvalidTransition(sequence));
+        }
+        record.state = DeltaJournalState::Committed;
+        record.checksum = record.compute_checksum()?;
+        Ok(())
+    }
+
+    pub fn records(&self) -> &[DeltaJournalRecord] {
+        &self.records
+    }
+
+    pub fn recover(&self) -> Result<DeltaJournalRecovery, DeltaJournalError> {
+        let mut committed = Vec::new();
+        let mut prepared_tail = Vec::new();
+        for (index, record) in self.records.iter().enumerate() {
+            record.verify()?;
+            if record.sequence != index as u64 {
+                return Err(DeltaJournalError::SequenceGap {
+                    expected: index as u64,
+                    actual: record.sequence,
+                });
+            }
+            match record.state {
+                DeltaJournalState::Committed if prepared_tail.is_empty() => {
+                    committed.push(record.sequence)
+                }
+                DeltaJournalState::Prepared => prepared_tail.push(record.sequence),
+                DeltaJournalState::Committed => {
+                    return Err(DeltaJournalError::InvalidTransition(record.sequence));
+                }
+            }
+        }
+        Ok(DeltaJournalRecovery {
+            committed,
+            discard_prepared_tail: prepared_tail,
+        })
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DeltaJournalRecovery {
+    pub committed: Vec<u64>,
+    pub discard_prepared_tail: Vec<u64>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(sequence: u64) -> DeltaJournalRecord {
+        DeltaJournalRecord::prepared(
+            sequence,
+            "project",
+            "document",
+            sequence,
+            sequence + 1,
+            "ui.property_set",
+            1,
+            vec![sequence as u8],
+            BlobId::for_bytes(b"precondition"),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn journal_commits_and_recovers_only_a_prepared_tail() {
+        let mut journal = DeltaJournal::default();
+        journal.append_prepared(record(0)).unwrap();
+        journal.commit(0).unwrap();
+        journal.append_prepared(record(1)).unwrap();
+
+        assert_eq!(
+            journal.recover().unwrap(),
+            DeltaJournalRecovery {
+                committed: vec![0],
+                discard_prepared_tail: vec![1],
+            }
+        );
+    }
+
+    #[test]
+    fn journal_rejects_checksum_tampering_and_sequence_gaps() {
+        let mut journal = DeltaJournal::default();
+        let mut tampered = record(0);
+        tampered.payload.push(9);
+        assert!(matches!(
+            journal.append_prepared(tampered),
+            Err(DeltaJournalError::ChecksumMismatch(0))
+        ));
+        assert!(matches!(
+            journal.append_prepared(record(1)),
+            Err(DeltaJournalError::SequenceGap {
+                expected: 0,
+                actual: 1
+            })
+        ));
+    }
+}

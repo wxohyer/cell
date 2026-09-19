@@ -91,6 +91,41 @@ pub struct LayoutDocument {
     pub stylesheet: String,
 }
 
+/// Derived lookup tables for a validated layout document.
+///
+/// The authoring schema keeps ordered child links as the only persisted topology. This
+/// index is deliberately transient: it is rebuilt from an accepted root and never becomes
+/// a second source of truth. Callers that need several parent/slot lookups should build it
+/// once instead of scanning every node for each lookup.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LayoutIndex {
+    parents: BTreeMap<UiNodeId, UiNodeId>,
+    slots: BTreeMap<UiNodeId, StoredSlot>,
+    positions: BTreeMap<UiNodeId, usize>,
+}
+
+impl LayoutIndex {
+    pub fn parent_of(&self, child: UiNodeId) -> Option<UiNodeId> {
+        self.parents.get(&child).copied()
+    }
+
+    pub fn layout(&self, child: UiNodeId) -> Option<&StoredSlot> {
+        self.slots.get(&child)
+    }
+
+    pub fn position(&self, child: UiNodeId) -> Option<usize> {
+        self.positions.get(&child).copied()
+    }
+
+    pub fn len(&self) -> usize {
+        self.parents.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.parents.is_empty()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ReparentLayout {
     /// Preserve the typed value only when accepted by the destination parent.
@@ -126,6 +161,29 @@ impl LayoutDocument {
     pub fn node(&self, id: UiNodeId) -> Option<&UiLayoutNode> {
         self.nodes.get(&id)
     }
+
+    /// Builds transient parent, Slot, and ordered-child indexes from the document.
+    ///
+    /// This performs only topology indexing. Full schema, widget, and layout validation
+    /// remains the responsibility of `validate_tree`; callers should build this index only
+    /// after that validation succeeds (or handle the explicit malformed-topology errors).
+    pub fn build_index(&self) -> Result<LayoutIndex, LayoutError> {
+        let mut index = LayoutIndex::default();
+        for (parent, node) in &self.nodes {
+            for (position, link) in node.children.iter().enumerate() {
+                if !self.nodes.contains_key(&link.child) {
+                    return Err(error("children", "child identity does not exist"));
+                }
+                if index.parents.insert(link.child, *parent).is_some() {
+                    return Err(error("children", "child has multiple incoming edges"));
+                }
+                index.slots.insert(link.child, link.slot);
+                index.positions.insert(link.child, position);
+            }
+        }
+        Ok(index)
+    }
+
     pub fn parent_of(&self, child: UiNodeId) -> Option<UiNodeId> {
         self.nodes
             .values()
@@ -1192,6 +1250,45 @@ mod tests {
                 .is_err()
             );
         }
+    }
+
+    #[test]
+    fn transient_layout_index_resolves_parent_slot_and_order_once() {
+        let (document, _, group, leaf) = fixture();
+        let index = document.build_index().unwrap();
+
+        assert_eq!(index.len(), document.nodes.len() - 1);
+        assert_eq!(index.parent_of(group), Some(document.root));
+        assert_eq!(index.parent_of(leaf), Some(group));
+        assert_eq!(index.position(group), Some(0));
+        assert_eq!(index.position(leaf), Some(0));
+        assert_eq!(index.layout(leaf), document.layout(leaf));
+        assert!(index.parent_of(document.root).is_none());
+    }
+
+    #[test]
+    fn transient_layout_index_rejects_duplicate_incoming_edges() {
+        let (mut document, _, group, leaf) = fixture();
+        document
+            .nodes
+            .get_mut(&document.root)
+            .unwrap()
+            .children
+            .push(ChildLink {
+                child: leaf,
+                slot: LinearSlot::default().into(),
+            });
+
+        let error = document.build_index().unwrap_err();
+        assert!(error.to_string().contains("multiple incoming edges"));
+        assert!(document.nodes[&document.root]
+            .children
+            .iter()
+            .any(|link| link.child == leaf));
+        assert!(document.nodes[&group]
+            .children
+            .iter()
+            .any(|link| link.child == leaf));
     }
     #[test]
     fn decode_rejects_duplicate_identity_unknown_fields_and_duplicate_attributes() {

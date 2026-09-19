@@ -88,6 +88,7 @@ pub(super) fn snapshot(
     document: &LayoutDocument,
 ) -> Result<SemanticSnapshot, ProjectCommandError> {
     let registry = WidgetFactoryRegistry::default();
+    let index = document.build_index().map_err(adapter_error)?;
     let mut snapshot = SemanticSnapshot::new(name("cell.ui"), revision);
     for node in document.nodes.values() {
         let reference = widget_ref(asset, node.id);
@@ -130,13 +131,13 @@ pub(super) fn snapshot(
                 property("ui.schema_version", SemanticValue::Integer(3)),
             ]);
         }
-        if let Some(slot) = document.layout(node.id) {
+        if let Some(slot) = index.layout(node.id) {
             properties.insert(
                 name("ui.slot"),
                 property("ui.slot", UiProjectAdapter::slot_value(slot)?).1,
             );
         }
-        let relations = document
+        let relations = index
             .parent_of(node.id)
             .map(|parent| SemanticRelation {
                 kind: name("semantic.contained_by"),

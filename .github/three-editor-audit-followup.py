@@ -10,8 +10,21 @@ def instrument(path, names, prefix):
     p.write_text(t)
 instrument('project/src/relation_validation.rs',['complete_domain_relations','validate_candidate_relations'],'relations')
 instrument('project/src/domain_relations.rs',['validate_candidate','validate_document','verify_stored_objects','validate_root'],'relations.resolver')
-# Scene already depends on cell_storage; no new dependency edges are introduced.
 instrument('scene_editor/src/project_adapter.rs',['validate_relations','minimum_document_epoch'],'scene.relations')
+# The inherent desktop execute_command is synchronous; explicitly measure the
+# async public command port used by the real application.
+for crate in ['editor','ui_editor','scene_editor']:
+    p=Path(crate)/'examples/transaction_audit.rs';t=p.read_text()
+    t=t.replace('session.execute_command(', 'ProjectSessionCommandPort::execute_command(&session,')
+    t=t.replace('s.execute_command(', 'ProjectSessionCommandPort::execute_command(s,')
+    t=t.replace('decode(&author.document.bytes);let t4=Instant::now();','let display=decode(&author.document.bytes);let t4=Instant::now();')
+    t=t.replace('display_build(&author.document.bytes);let t5=Instant::now();','display_build(&display);let t5=Instant::now();')
+    if crate=='ui_editor':
+        t=t.replace('fn decode(b:&[u8]){std::hint::black_box(adapter().decode_layout(b).unwrap());}', 'fn decode(b:&[u8])->LayoutDocument {adapter().decode_layout(b).unwrap()}')
+        t=t.replace('fn display_build(b:&[u8]){let registry=eui::WidgetFactoryRegistry::default();let d=LayoutDocument::decode(b,&registry,LayoutBudget::default()).unwrap();', 'fn display_build(d:&LayoutDocument){let registry=eui::WidgetFactoryRegistry::default();')
+    else:
+        t=t.replace('fn display_build(_:&[u8]){}','fn display_build(_:&()){}')
+    p.write_text(t)
 p=Path('scene_editor/examples/transaction_audit.rs'); t=p.read_text()
 t=t.replace('fn main(){','fn audit(background:usize){\n let domain=if background==0 {DOMAIN.to_owned()} else {format!("scene-bg{background}")};')
 t=t.replace('{DOMAIN}', '{domain}')

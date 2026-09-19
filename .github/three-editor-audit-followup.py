@@ -11,14 +11,15 @@ def instrument(path, names, prefix):
 instrument('project/src/relation_validation.rs',['complete_domain_relations','validate_candidate_relations'],'relations')
 instrument('project/src/domain_relations.rs',['validate_candidate','validate_document','verify_stored_objects','validate_root'],'relations.resolver')
 instrument('scene_editor/src/project_adapter.rs',['validate_relations','minimum_document_epoch'],'scene.relations')
-# The inherent desktop execute_command is synchronous; explicitly measure the
-# async public command port used by the real application.
+# All initialization precedes managed Session ownership. Timed writes always go
+# through the real async command port, with external-change checks untouched.
 for crate in ['editor','ui_editor','scene_editor']:
     p=Path(crate)/'examples/transaction_audit.rs';t=p.read_text()
     t=t.replace('session.execute_command(', 'ProjectSessionCommandPort::execute_command(&session,')
     t=t.replace('s.execute_command(', 'ProjectSessionCommandPort::execute_command(s,')
     t=t.replace('decode(&author.document.bytes);let t4=Instant::now();','let display=decode(&author.document.bytes);let t4=Instant::now();')
     t=t.replace('display_build(&author.document.bytes);let t5=Instant::now();','display_build(&display);let t5=Instant::now();')
+    t=t.replace('let bytes=fixture(asset,count);', 'let bytes=fixture(asset,count);\n std::fs::create_dir_all(root.join("Content")).unwrap();\n std::fs::write(root.join("Content").join(FILENAME),&bytes).unwrap();')
     if crate=='ui_editor':
         t=t.replace('fn decode(b:&[u8]){std::hint::black_box(adapter().decode_layout(b).unwrap());}', 'fn decode(b:&[u8])->LayoutDocument {adapter().decode_layout(b).unwrap()}')
         t=t.replace('fn display_build(b:&[u8]){let registry=eui::WidgetFactoryRegistry::default();let d=LayoutDocument::decode(b,&registry,LayoutBudget::default()).unwrap();', 'fn display_build(d:&LayoutDocument){let registry=eui::WidgetFactoryRegistry::default();')
@@ -34,6 +35,7 @@ new='''"audit initial document",&OperationContext::default())).unwrap();
         if background>0 {
             let other=pollster::block_on(repo.create_asset(AssetKind::Scene,AssetPath::new("Unrelated.scene").unwrap(),"Unrelated")).unwrap();
             let bytes=fixture(other,background);
+            std::fs::write(root.join("Content/Unrelated.scene"),&bytes).unwrap();
             pollster::block_on(repo.commit_revision(other,&bytes,cell_id::SystemIdGenerator.generate(),"unrelated scene baseline",&OperationContext::default())).unwrap();
         }
         drop(repo);'''
@@ -41,4 +43,4 @@ assert old in t;t=t.replace(old,new)
 t=t.replace('ProjectCommand::MigrateDomains{assets:vec![a]}','ProjectCommand::MigrateDomains{assets:s.current_catalog().assets.keys().copied().collect()}')
 t+='\nfn main(){audit(0);audit(1000);}\n'
 p.write_text(t)
-print('Additional probes and active-one-entity plus unrelated-1000-entity scene fixture installed')
+print('Coherent saved author fixtures, nested probes and unrelated scene comparison installed')

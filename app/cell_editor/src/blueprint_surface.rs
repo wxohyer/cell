@@ -101,6 +101,22 @@ struct WireCandidate {
     compatible: bool,
 }
 impl State {
+    /// Selection owns an unsubmitted gesture, not an already accepted command.
+    /// Keep accepted presentation until author delivery or terminal rejection.
+    fn cancel_unsubmitted_move(&mut self) {
+        let Some(pending) = self.pending_move.filter(|pending| !pending.accepted) else {
+            return;
+        };
+        // A cancelled preview must not leave its action queued for later dispatch.
+        // Other action kinds and other identities are not cancelled here.
+        self.edits.retain(|action| {
+            action.context != pending.context
+                || !matches!(&action.kind, BlueprintEditKind::Move { node, position }
+                    if *node == pending.node && *position == pending.position)
+        });
+        self.pending_move = None;
+    }
+
     fn select_target(&mut self, target: Option<NodeId>, intent: editor_input::SelectionIntent) {
         self.selected_wire = None;
         let mut nodes = self.selected_nodes.clone();
@@ -126,7 +142,7 @@ impl State {
             .or_else(|| nodes.last().copied());
         if self.selected != primary || self.selected_nodes != nodes {
             self.pending_field = None;
-            self.pending_move = None;
+            self.cancel_unsubmitted_move();
             self.field_select = None;
             self.selected = primary;
             self.selected_nodes = nodes.clone();
@@ -288,10 +304,11 @@ impl BlueprintViews {
         }
         if document.is_none() {
             s.pending_wire = None;
+            s.pending_move = None;
         }
         if document.is_none() || selected != s.selected {
             s.pending_field = None;
-            s.pending_move = None;
+            s.cancel_unsubmitted_move();
             s.field_select = None;
         }
         if !same {
@@ -334,7 +351,7 @@ impl BlueprintViews {
             s.selected_wire = None;
             s.selected_nodes = nodes;
             s.selected = primary;
-            s.pending_move = None;
+            s.cancel_unsubmitted_move();
             s.field_select = None;
             s.epoch = s.epoch.wrapping_add(1);
         }
@@ -822,8 +839,8 @@ impl BlueprintViews {
         }
         if focused {
             let mut s = self.state.borrow_mut();
-            if s.selected != Some(node) {
-                s.pending_move = None;
+            if s.selected != Some(node) || s.selected_nodes.as_slice() != [node] {
+                s.cancel_unsubmitted_move();
             }
             s.selected = Some(node);
             s.selected_nodes = vec![node];
@@ -3247,8 +3264,10 @@ impl Widget for View {
                 } else {
                     return;
                 };
-                if s.selected != Some(document.nodes[index].id) {
-                    s.pending_move = None;
+                if s.selected != Some(document.nodes[index].id)
+                    || s.selected_nodes.as_slice() != [document.nodes[index].id]
+                {
+                    s.cancel_unsubmitted_move();
                 }
                 s.selected = Some(document.nodes[index].id);
                 s.selected_nodes = vec![document.nodes[index].id];
@@ -5763,3 +5782,7 @@ mod tests {
         assert_eq!(sidebar.scroll, 28.);
     }
 }
+
+#[cfg(test)]
+#[path = "blueprint_pending_move_selection_tests.rs"]
+mod pending_move_selection_tests;

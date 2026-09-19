@@ -431,6 +431,89 @@ fn node_release_keeps_its_pose_through_real_host_busy_and_snapshot_delivery() {
 }
 
 #[test]
+fn accepted_move_keeps_pose_when_real_host_selects_another_node() {
+    let (_temporary, mut app, _) = fixture();
+    let other = create_node(&mut app, NodeTemplate::Float);
+    edit(
+        &mut app,
+        BlueprintEditKind::Move {
+            node: other,
+            position: Vec2::new(500., 300.),
+        },
+    );
+    let node = create_node(&mut app, NodeTemplate::PrintString);
+    let selected = app.project_controller.blueprint_select_node(Some(node));
+    settle(&mut app, Some(selected));
+    let snapshot = app.project_controller.blueprint_snapshot().unwrap();
+    let original = snapshot.document.node(node).unwrap().position;
+    let before = snapshot.document_revision;
+    let geometry = app.blueprint_views.canvas_geometry().unwrap();
+    let start = geometry.origin + (original + Vec2::new(30., 14.)) * geometry.scale;
+    let mut collector = UiInputCollector::default();
+    collector.pointer_moved(start);
+    collector.primary_pressed();
+    input(&mut app, &mut collector);
+    collector.pointer_moved(start + Vec2::new(60., 30.));
+    input(&mut app, &mut collector);
+    collector.primary_released();
+    input(&mut app, &mut collector);
+    let (_, displayed) = app
+        .blueprint_views
+        .submitted_move_for_test()
+        .expect("released node pose");
+    assert_ne!(displayed, original);
+    assert!(app.project_controller.has_pending_operation());
+    assert!(app.project_controller.has_project_write_access());
+    assert!(!app.project_controller.can_modify_project());
+    let selected = app.project_controller.blueprint_select_node(Some(other));
+    assert!(selected.error_code.is_none());
+    app.apply_project_outcome(selected);
+    for _ in 0..4 {
+        app.refresh_scene_ui();
+        assert_eq!(
+            app.project_controller.blueprint_selected_node(),
+            Some(other)
+        );
+        assert_eq!(
+            app.blueprint_views.submitted_move_for_test(),
+            Some((node, displayed))
+        );
+        assert_eq!(
+            app.project_controller
+                .blueprint_snapshot()
+                .unwrap()
+                .document
+                .node(node)
+                .unwrap()
+                .position,
+            original
+        );
+    }
+    settle(&mut app, None);
+    assert_eq!(
+        app.project_controller.blueprint_selected_node(),
+        Some(other)
+    );
+    let snapshot = app.project_controller.blueprint_snapshot().unwrap();
+    assert_eq!(snapshot.document.node(node).unwrap().position, displayed);
+    assert_eq!(snapshot.document_revision, before + 1);
+    assert!(app.blueprint_views.submitted_move_for_test().is_none());
+    app.handle_blueprint_command("blueprint-undo");
+    settle(&mut app, None);
+    assert_eq!(
+        app.project_controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .node(node)
+            .unwrap()
+            .position,
+        original
+    );
+    assert!(app.blueprint_views.submitted_move_for_test().is_none());
+}
+
+#[test]
 fn palette_drag_toolbar_history_run_and_save_reopen_use_the_same_author_graph() {
     let (temporary, mut editor, asset) = fixture();
     assert!(nodes(&editor).is_empty());

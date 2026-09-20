@@ -1,0 +1,66 @@
+diff --git a/app/cell_editor/src/blueprint_pending_move_selection_tests.rs b/app/cell_editor/src/blueprint_pending_move_selection_tests.rs
+index 71c825a..effaf12 100644
+--- a/app/cell_editor/src/blueprint_pending_move_selection_tests.rs
++++ b/app/cell_editor/src/blueprint_pending_move_selection_tests.rs
+@@ -327,7 +327,7 @@ fn accepted_move_still_retires_when_document_or_permission_is_lost() {
+ }
+ 
+ #[test]
+-fn accepted_move_keeps_author_input_gate_after_selecting_another_node() {
++fn accepted_move_keeps_writer_gate_but_allows_next_pointer_preview() {
+     let (views, mut scene, graph, first, second) = fixture();
+     let action = release_move(&views, &mut scene, &graph, first);
+     let BlueprintEditKind::Move { position, .. } = action.kind else {
+@@ -361,5 +361,11 @@ fn accepted_move_keeps_author_input_gate_after_selecting_another_node() {
+             .gesture
+             .is_none()
+     );
+-    assert_pose(&scene, &graph, first, second, position);
++    let view = scene.root().as_any().downcast_ref::<View>().unwrap();
++    assert_eq!(view.node_position(graph.node(first).unwrap()), position);
++    assert_eq!(view.node_position(graph.node(second).unwrap()),
++        graph.node(second).unwrap().position + Vec2::new(40., 20.) / scale);
++    assert_eq!(views.state.borrow().pending_move.unwrap().node, first);
++    assert!(views.state.borrow().pending_move.unwrap().accepted);
++    assert_eq!(graph.node(first).unwrap().position, Vec2::new(40., 40.));
+ }
+diff --git a/app/cell_editor/src/blueprint_pointer_intents.rs b/app/cell_editor/src/blueprint_pointer_intents.rs
+index c18fc28..1a7754c 100644
+--- a/app/cell_editor/src/blueprint_pointer_intents.rs
++++ b/app/cell_editor/src/blueprint_pointer_intents.rs
+@@ -28,7 +28,8 @@ impl DeferredNodeDrag {
+         } else { Vec2::ZERO }
+     }
+     fn update(&mut self, point: Vec2) {
+-        if point.x.is_finite() && point.y.is_finite() {
++        let position = self.expected.position + (point - self.down) / self.scale;
++        if point.x.is_finite() && point.y.is_finite() && position.x.is_finite() && position.y.is_finite() {
+             self.current = point;
+             self.dragging |= (point - self.down).length_squared() >= 16.;
+         }
+@@ -138,7 +139,8 @@ impl View {
+                 && s.painted_canvas.is_some_and(|p| p.widget == g.widget && p.bounds == g.bounds
+                     && p.origin == g.origin && p.scale == g.scale));
+             let selection_ok = self.gesture_selection.as_ref().is_none_or(|(p,n)| s.selected == *p && s.selected_nodes == *n);
+-            if s.busy && !s.read_only && s.context == Some(context) && camera_ok && selection_ok
++            let writer_blocked = s.busy || s.pending_move.is_some() || s.pending_field.is_some() || s.pending_wire.is_some();
++            if writer_blocked && !s.read_only && s.context == Some(context) && camera_ok && selection_ok
+                 && let Some(mut expected) = s.document.as_ref().and_then(|d| d.node(node)).cloned()
+             {
+                 expected.position = start;
+diff --git a/app/cell_editor/src/blueprint_surface.rs b/app/cell_editor/src/blueprint_surface.rs
+index 9c50b5f..69f8ad9 100644
+--- a/app/cell_editor/src/blueprint_surface.rs
++++ b/app/cell_editor/src/blueprint_surface.rs
+@@ -4662,7 +4662,10 @@ mod tests {
+         );
+         key_event(&mut scene, eui::UiKey::Delete);
+         assert!(views.take_edit_actions().is_empty());
+-        assert_presented_position(&scene, &graph, first, position);
++        // The next pointer preview is allowed; its author write still waits for the receipt.
++        assert_presented_position(&scene, &graph, first, position + Vec2::new(40., 20.) / geometry.scale);
++        assert_eq!(views.state.borrow().pending_move.unwrap().position, position);
++        assert_eq!(graph.node(first).unwrap().position, Vec2::new(40., 40.));
+ 
+         let mut inspector = eui::UiScene::new(View::new(Kind::Inspector, views.state.clone()));
+         inspector.update(Vec2::new(800., 600.), Default::default());

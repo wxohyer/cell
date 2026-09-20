@@ -882,3 +882,215 @@ fn cutting_a_wire_uses_project_history_and_preserves_other_branch() {
     let frame = app.update(&collector.next_frame_with_delta(None, 0.), SIZE);
     assert_eq!(frame.cursor_icon, Some(eui::CursorIcon::Default));
 }
+
+// Selection and drag must consume ordered input without requiring an idle frame.
+#[test]
+fn immediate_drag_starts_from_body_and_value_across_frame_batches() {
+    for mode in 0..4 {
+        for preselected in [false, true] {
+            for pill in [false, true] {
+                let (_temporary, mut app, _) = fixture();
+                let other = create_node(&mut app, NodeTemplate::Add);
+                let target = create_node(&mut app, NodeTemplate::Float);
+                edit(
+                    &mut app,
+                    BlueprintEditKind::Move {
+                        node: target,
+                        position: Vec2::new(420., 180.),
+                    },
+                );
+                let outcome = app
+                    .project_controller
+                    .blueprint_select_node(Some(if preselected { target } else { other }));
+                settle(&mut app, Some(outcome));
+                app.blueprint_views
+                    .fit_canvas(app.declarative.runtime_mut().scene_mut());
+                let mut collector = UiInputCollector::default();
+                input(&mut app, &mut collector);
+                let geometry = app.blueprint_views.canvas_geometry().unwrap();
+                let snapshot = app.project_controller.blueprint_snapshot().unwrap();
+                let node = snapshot.document.node(target).unwrap();
+                let original = node.position;
+                let revision = snapshot.document_revision;
+                let start = if pill {
+                    let rect = crate::blueprint_paint::BlueprintPaint::value_rect(
+                        node,
+                        original,
+                        geometry.origin,
+                        geometry.scale,
+                    )
+                    .unwrap();
+                    (rect.min + rect.max) * 0.5
+                } else {
+                    geometry.origin + (original + Vec2::new(60., 14.)) * geometry.scale
+                };
+                let end = start + Vec2::new(64., 32.);
+                collector.pointer_moved(start);
+                collector.primary_pressed();
+                if mode == 0 || mode == 3 {
+                    input(&mut app, &mut collector);
+                    assert_eq!(
+                        app.project_controller.blueprint_selected_node(),
+                        Some(target)
+                    );
+                    assert!(
+                        app.blueprint_views
+                            .has_active_interaction(app.declarative.runtime().scene()),
+                        "press must arm the drag immediately: mode={mode} selected={preselected} pill={pill}"
+                    );
+                }
+                if mode == 3 {
+                    for _ in 0..4 {
+                        input(&mut app, &mut collector);
+                    }
+                }
+                collector.pointer_moved(end);
+                if mode != 2 {
+                    input(&mut app, &mut collector);
+                    assert!(
+                        app.blueprint_views
+                            .has_active_interaction(app.declarative.runtime().scene()),
+                        "drag lost before release: mode={mode} selected={preselected} pill={pill}"
+                    );
+                    assert_eq!(
+                        app.project_controller
+                            .blueprint_snapshot()
+                            .unwrap()
+                            .document_revision,
+                        revision
+                    );
+                    assert_eq!(
+                        app.project_controller
+                            .blueprint_snapshot()
+                            .unwrap()
+                            .document
+                            .node(target)
+                            .unwrap()
+                            .position,
+                        original
+                    );
+                    assert!(
+                        !app.project_controller.has_pending_operation(),
+                        "Draft must not submit a transaction"
+                    );
+                }
+                collector.primary_released();
+                input(&mut app, &mut collector);
+                let expected = original + (end - start) / geometry.scale;
+                settle(&mut app, None);
+                let snapshot = app.project_controller.blueprint_snapshot().unwrap();
+                assert_eq!(snapshot.document_revision, revision + 1, "exactly one move");
+                assert!(
+                    (snapshot.document.node(target).unwrap().position - expected).length() < 0.01,
+                    "wrong final pose: mode={mode} selected={preselected} pill={pill}"
+                );
+                assert_eq!(
+                    app.project_controller.blueprint_selected_node(),
+                    Some(target)
+                );
+                assert!(app.blueprint_views.submitted_move_for_test().is_none());
+                collector.primary_released();
+                input(&mut app, &mut collector);
+                settle(&mut app, None);
+                assert_eq!(
+                    app.project_controller
+                        .blueprint_snapshot()
+                        .unwrap()
+                        .document_revision,
+                    revision + 1
+                );
+                app.handle_blueprint_command("blueprint-undo");
+                settle(&mut app, None);
+                assert_eq!(
+                    app.project_controller
+                        .blueprint_snapshot()
+                        .unwrap()
+                        .document
+                        .node(target)
+                        .unwrap()
+                        .position,
+                    original
+                );
+                eprintln!("DRAG_MATRIX_PASS mode={mode} selected={preselected} pill={pill}");
+            }
+        }
+    }
+}
+
+#[test]
+fn immediate_drag_survives_multiple_selection_changes_in_one_input_batch() {
+    for batched in [true, false] {
+        let (_temporary, mut app, _) = fixture();
+        let other = create_node(&mut app, NodeTemplate::Add);
+        let target = create_node(&mut app, NodeTemplate::Float);
+        edit(
+            &mut app,
+            BlueprintEditKind::Move {
+                node: target,
+                position: Vec2::new(420., 180.),
+            },
+        );
+        app.blueprint_views
+            .fit_canvas(app.declarative.runtime_mut().scene_mut());
+        let mut collector = UiInputCollector::default();
+        input(&mut app, &mut collector);
+        let geometry = app.blueprint_views.canvas_geometry().unwrap();
+        let snapshot = app.project_controller.blueprint_snapshot().unwrap();
+        let original = snapshot.document.node(target).unwrap().position;
+        let revision = snapshot.document_revision;
+        let previous = geometry.origin
+            + (snapshot.document.node(other).unwrap().position + Vec2::new(60., 14.))
+                * geometry.scale;
+        let start = geometry.origin + (original + Vec2::new(60., 14.)) * geometry.scale;
+        let end = start + Vec2::new(64., 32.);
+        // A click followed by the next drag before the host drains frame actions.
+        collector.pointer_moved(previous);
+        collector.primary_pressed();
+        collector.primary_released();
+        if !batched {
+            input(&mut app, &mut collector);
+        }
+        collector.pointer_moved(start);
+        collector.primary_pressed();
+        collector.pointer_moved(end);
+        input(&mut app, &mut collector);
+        assert_eq!(
+            app.project_controller.blueprint_selected_node(),
+            Some(target)
+        );
+        assert!(
+            app.blueprint_views
+                .has_active_interaction(app.declarative.runtime().scene()),
+            "earlier replacement selection must not cancel the current drag: batched={batched}"
+        );
+        assert_eq!(
+            app.project_controller
+                .blueprint_snapshot()
+                .unwrap()
+                .document_revision,
+            revision
+        );
+        assert_eq!(
+            app.project_controller
+                .blueprint_snapshot()
+                .unwrap()
+                .document
+                .node(target)
+                .unwrap()
+                .position,
+            original
+        );
+        collector.primary_released();
+        input(&mut app, &mut collector);
+        settle(&mut app, None);
+        let snapshot = app.project_controller.blueprint_snapshot().unwrap();
+        assert_eq!(snapshot.document_revision, revision + 1);
+        assert!(
+            (snapshot.document.node(target).unwrap().position
+                - (original + (end - start) / geometry.scale))
+                .length()
+                < 0.01
+        );
+        eprintln!("BATCHED_SELECTION_PASS batched={batched}");
+    }
+}

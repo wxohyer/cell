@@ -1,0 +1,125 @@
+name: Blueprint drag admission validation
+on:
+  push:
+    branches: [fix/blueprint-drag-admission-cursor]
+    paths:
+      - .github/drag-admission.patch
+      - .github/workflows/drag-admission-validate.yml
+      - app/cell_editor/src/blueprint_drag_admission_tests.rs
+      - app/cell_editor/src/ui/blueprint_drag_admission_host_tests.rs
+permissions:
+  contents: write
+concurrency:
+  group: blueprint-drag-admission-validation
+  cancel-in-progress: false
+env:
+  CARGO_BUILD_JOBS: 2
+  CARGO_TERM_COLOR: never
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+          fetch-depth: 0
+      - uses: actions/cache/restore@v4
+        id: cache
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: drag-admission-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: drag-admission-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-
+      - name: Pinned compiler and source environment
+        run: |
+          mkdir -p /tmp/drag-admission-validation
+          git rev-parse HEAD > /tmp/drag-admission-validation/staging-commit.txt
+          git merge-base --is-ancestor b8f2ae41056b6c822615216d8bda51b2e8c49d85 HEAD
+          sudo apt-get update -qq
+          sudo apt-get install -y libasound2-dev libudev-dev pkg-config mesa-vulkan-drivers
+          rustup show active-toolchain
+          rustup component add rustfmt --toolchain 1.90.0
+          python3 scripts/check_environment.py > /tmp/drag-admission-validation/environment.log
+      - name: Prove failures without changing production code
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          for name in ['app/cell_editor/src/blueprint_drag_admission_tests.rs', 'app/cell_editor/src/ui/blueprint_drag_admission_host_tests.rs']:
+              p=Path(name); p.write_text(p.read_text().split('// CURSOR_TESTS')[0])
+          p=Path('app/cell_editor/src/blueprint_surface.rs')
+          p.write_text(p.read_text()+'\n#[cfg(test)]\n#[path = "blueprint_drag_admission_tests.rs"]\nmod drag_admission_tests;\n')
+          p=Path('app/cell_editor/src/ui/blueprint_tests.rs')
+          p.write_text(p.read_text()+'\n#[path = "blueprint_drag_admission_host_tests.rs"]\nmod drag_admission_host_tests;\n')
+          PY
+          set +e
+          cargo test --locked -p cell_editor --lib drag_admission_ -- --nocapture --test-threads=1 > /tmp/drag-admission-validation/before.log 2>&1
+          code=$?
+          set -e
+          cat /tmp/drag-admission-validation/before.log
+          test "$code" -ne 0
+          ! grep -q 'error\[E' /tmp/drag-admission-validation/before.log
+          grep -q 'receipt-before-down lost the captured node drag' /tmp/drag-admission-validation/before.log
+          grep -q 'host receipt-before-input lost the new drag' /tmp/drag-admission-validation/before.log
+          git restore --source="$GITHUB_SHA" -- app/cell_editor/src/blueprint_surface.rs app/cell_editor/src/ui/blueprint_tests.rs app/cell_editor/src/blueprint_drag_admission_tests.rs app/cell_editor/src/ui/blueprint_drag_admission_host_tests.rs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: drag-admission-before
+          path: /tmp/drag-admission-validation
+          retention-days: 7
+      - name: Apply scoped fix and verify formatting and architecture
+        run: |
+          git apply --check .github/drag-admission.patch
+          git apply .github/drag-admission.patch
+          rustfmt +1.90.0 --edition 2024 --config skip_children=true app/cell_editor/src/blueprint_surface.rs app/cell_editor/src/ui.rs app/cell_editor/src/ui/blueprint_tests.rs app/cell_editor/src/blueprint_drag_admission_tests.rs app/cell_editor/src/ui/blueprint_drag_admission_host_tests.rs eui/src/widgets/cursor.rs eui_winit/src/lib.rs
+          git diff --check
+          cargo fmt --all -- --check
+          python3 scripts/check_docs.py
+          python3 scripts/workspace_dependencies.py --check
+      - name: Blueprint regressions and real host cursor and transactions
+        run: |
+          set -o pipefail
+          cargo test --locked -p cell_editor --lib blueprint -- --nocapture --test-threads=1 2>&1 | tee /tmp/drag-admission-validation/blueprint.log
+          cargo test --locked -p eui_winit --lib -- --test-threads=1 2>&1 | tee /tmp/drag-admission-validation/host.log
+          cargo test --locked -p eui --lib pointer_ -- --test-threads=1 2>&1 | tee /tmp/drag-admission-validation/eui-pointer.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: drag-admission-native
+          path: /tmp/drag-admission-validation
+          retention-days: 7
+      - name: WebAssembly compatibility
+        run: |
+          set -o pipefail
+          cargo check --locked -p cell_editor --target wasm32-unknown-unknown 2>&1 | tee /tmp/drag-admission-validation/wasm.log
+      - name: Publish only the tested scoped source
+        run: |
+          test "$GITHUB_REF" = refs/heads/fix/blueprint-drag-admission-cursor
+          test "$(git ls-remote origin "$GITHUB_REF" | cut -f1)" = "$GITHUB_SHA"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add app/cell_editor/src/blueprint_surface.rs app/cell_editor/src/ui.rs app/cell_editor/src/ui/blueprint_tests.rs app/cell_editor/src/blueprint_drag_admission_tests.rs app/cell_editor/src/ui/blueprint_drag_admission_host_tests.rs eui/src/widgets/cursor.rs eui_winit/src/lib.rs docs/development/blueprint-node-editing-ux.md
+          git rm .github/drag-admission.patch .github/drag-admission-probe.py .github/workflows/drag-admission-source.yml .github/workflows/drag-admission-probe.yml .github/workflows/drag-admission-validate.yml
+          git diff --cached --check
+          git commit -m 'fix(editor): preserve drag admission across author delivery and show native grabbing cursor'
+          git push origin HEAD:refs/heads/fix/blueprint-drag-admission-cursor
+          git rev-parse HEAD > /tmp/drag-admission-validation/tested-commit.txt
+          git diff b8f2ae41056b6c822615216d8bda51b2e8c49d85 HEAD --stat > /tmp/drag-admission-validation/scope.txt
+          git diff b8f2ae41056b6c822615216d8bda51b2e8c49d85 HEAD > /tmp/drag-admission-validation/tested.patch
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: drag-admission-final-evidence
+          path: /tmp/drag-admission-validation
+          retention-days: 7
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}

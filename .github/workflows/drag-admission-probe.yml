@@ -1,0 +1,58 @@
+name: Blueprint drag admission probe
+on:
+  push:
+    branches: [fix/blueprint-drag-admission-cursor]
+    paths: [.github/drag-admission-probe.py, .github/workflows/drag-admission-probe.yml]
+permissions:
+  contents: read
+env:
+  CARGO_BUILD_JOBS: 2
+  CARGO_TERM_COLOR: never
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+          persist-credentials: false
+      - uses: actions/cache/restore@v4
+        id: cache
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: drag-admission-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            drag-admission-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-
+            immediate-drag-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-
+      - name: Pinned compiler and environment
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libasound2-dev libudev-dev pkg-config mesa-vulkan-drivers
+          rustup show active-toolchain
+          rustup component add rustfmt --toolchain 1.90.0
+          mkdir -p /tmp/drag-admission-probe
+          git rev-parse HEAD > /tmp/drag-admission-probe/source.txt
+          python3 scripts/check_environment.py > /tmp/drag-admission-probe/environment.log
+      - name: Record real input and delivery ordering
+        run: |
+          set -o pipefail
+          python3 .github/drag-admission-probe.py
+          cargo test --locked -p cell_editor --lib drag_admission_ -- --nocapture --test-threads=1 2>&1 | tee /tmp/drag-admission-probe/probe.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: drag-admission-probe
+          path: /tmp/drag-admission-probe
+          retention-days: 7
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}

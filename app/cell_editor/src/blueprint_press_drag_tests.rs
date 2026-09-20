@@ -1,0 +1,264 @@
+//! Ordered press/drag arbitration: no wait frame and no value-area drag dead zone.
+use super::*;
+use cell_id::IdGeneratorExt;
+use input::UiInputCollector;
+
+const SIZE: Vec2 = Vec2::new(800., 600.);
+
+fn fixture(
+    selected: bool,
+    zoom: f32,
+) -> (BlueprintViews, eui::UiRuntime, Arc<BlueprintEditor>, NodeId) {
+    let mut graph = BlueprintEditor::new();
+    let node = graph.add_node(editor::NodeTemplate::Float, Vec2::new(40., 40.));
+    graph.add_node(editor::NodeTemplate::Add, Vec2::new(400., 80.));
+    let graph = Arc::new(graph);
+    let views = BlueprintViews::new();
+    views.sync(
+        Some(graph.clone()),
+        selected.then_some(node),
+        "drag test".into(),
+    );
+    views.set_edit_context(
+        Some(BlueprintEditContext {
+            project: cell_id::SystemIdGenerator.generate(),
+            asset: cell_id::SystemIdGenerator.generate(),
+            project_revision: cell_project::ProjectRevision::new(1),
+            document_revision: 1,
+        }),
+        false,
+        false,
+    );
+    let mut canvas = View::new(Kind::Canvas, views.state.clone());
+    canvas.zoom = zoom;
+    let mut runtime = eui::UiRuntime::new(eui::UiScene::new(canvas));
+    runtime.update(SIZE);
+    (views, runtime, graph, node)
+}
+fn frame(runtime: &mut eui::UiRuntime, input: &mut UiInputCollector) {
+    runtime.update_with_input(SIZE, &input.next_frame_with_delta(None, 0.));
+}
+fn view(runtime: &eui::UiRuntime) -> &View {
+    runtime
+        .scene()
+        .root()
+        .as_any()
+        .downcast_ref::<View>()
+        .unwrap()
+}
+fn value_point(views: &BlueprintViews, graph: &BlueprintEditor, node: NodeId) -> Vec2 {
+    let g = views.canvas_geometry().unwrap();
+    let node = graph.node(node).unwrap();
+    let r = BlueprintPaint::value_rect(node, node.position, g.origin, g.scale).unwrap();
+    (r.min + r.max) * 0.5
+}
+fn click(runtime: &mut eui::UiRuntime, input: &mut UiInputCollector, point: Vec2) {
+    input.pointer_moved(point);
+    input.primary_pressed();
+    input.primary_released();
+    frame(runtime, input);
+}
+fn fresh_first_click(runtime: &mut eui::UiRuntime, node: NodeId, point: Vec2) {
+    let id = view(runtime).id;
+    runtime
+        .scene_mut()
+        .with_widget_mut_preserving_structure(id, |w| {
+            w.as_any_mut()
+                .downcast_mut::<View>()
+                .unwrap()
+                .last_value_click = Some((node, Instant::now(), point));
+        });
+}
+
+#[test]
+fn immediate_press_drag_event_batch_matrix() {
+    let mut failures = Vec::new();
+    let mut cases = 0;
+    for area in ["title", "body", "value"] {
+        for selected in [false, true] {
+            for zoom in [0.6, 1.] {
+                for batch in 0..4 {
+                    let (views, mut runtime, graph, node) = fixture(selected, zoom);
+                    let g = views.canvas_geometry().unwrap();
+                    let original = graph.node(node).unwrap().position;
+                    let point = match area {
+                        "value" => value_point(&views, &graph, node),
+                        "body" => g.origin + (original + Vec2::new(60., 38.)) * g.scale,
+                        _ => g.origin + (original + Vec2::new(60., 14.)) * g.scale,
+                    };
+                    let delta = Vec2::new(64., 32.);
+                    let mut input = UiInputCollector::default();
+                    input.pointer_moved(point);
+                    input.primary_pressed();
+                    if batch >= 2 {
+                        frame(&mut runtime, &mut input);
+                        assert_eq!(views.state.borrow().selected, Some(node));
+                    }
+                    if batch == 3 {
+                        for _ in 0..4 {
+                            frame(&mut runtime, &mut input);
+                        }
+                    }
+                    input.pointer_moved(point + delta);
+                    if batch != 0 {
+                        frame(&mut runtime, &mut input);
+                    }
+                    assert!(
+                        views.take_edit_actions().is_empty(),
+                        "updates must not commit"
+                    );
+                    input.primary_released();
+                    frame(&mut runtime, &mut input);
+                    let edits = views.take_edit_actions();
+                    let expected = original + delta / g.scale;
+                    let correct = matches!(edits.as_slice(), [BlueprintEditAction {
+                        kind: BlueprintEditKind::Move { node: id, position }, ..
+                    }] if *id == node && (*position - expected).length() < 0.01);
+                    if !correct {
+                        failures.push(format!(
+                            "{area} selected={selected} zoom={zoom} batch={batch}"
+                        ));
+                    }
+                    assert_eq!(
+                        graph.node(node).unwrap().position,
+                        original,
+                        "draft cannot mutate author"
+                    );
+                    assert!(view(&runtime).gesture.is_none());
+                    assert!(
+                        view(&runtime).field.is_none(),
+                        "drag must not activate value editor"
+                    );
+                    input.primary_released();
+                    frame(&mut runtime, &mut input);
+                    assert!(
+                        views.take_edit_actions().is_empty(),
+                        "duplicate release cannot commit"
+                    );
+                    cases += 1;
+                }
+            }
+        }
+    }
+    println!("PRESS_DRAG_MATRIX cases={cases} failures={failures:?}");
+    assert!(failures.is_empty(), "press-drag paths failed: {failures:?}");
+}
+
+#[test]
+fn value_single_click_selects_without_command_or_editor() {
+    let (views, mut runtime, graph, node) = fixture(false, 1.);
+    let point = value_point(&views, &graph, node);
+    click(&mut runtime, &mut UiInputCollector::default(), point);
+    assert_eq!(views.state.borrow().selected, Some(node));
+    assert!(views.take_edit_actions().is_empty());
+    assert!(view(&runtime).field.is_none());
+    assert!(view(&runtime).gesture.is_none());
+}
+
+#[test]
+fn quick_second_value_press_can_drag_instead_of_opening_editor() {
+    let (views, mut runtime, graph, node) = fixture(false, 1.);
+    let g = views.canvas_geometry().unwrap();
+    let point = value_point(&views, &graph, node);
+    let mut input = UiInputCollector::default();
+    click(&mut runtime, &mut input, point);
+    fresh_first_click(&mut runtime, node, point);
+    input.primary_pressed();
+    frame(&mut runtime, &mut input);
+    assert!(
+        view(&runtime).field.is_none(),
+        "second Down must not preempt a potential drag"
+    );
+    assert!(view(&runtime).gesture.is_some());
+    input.pointer_moved(point + Vec2::new(50., 20.));
+    input.primary_released();
+    frame(&mut runtime, &mut input);
+    assert!(
+        matches!(views.take_edit_actions().as_slice(), [BlueprintEditAction {
+        kind: BlueprintEditKind::Move { node: id, position }, ..
+    }] if *id == node && (*position - graph.node(node).unwrap().position - Vec2::new(50.,20.) / g.scale).length() < 0.01)
+    );
+    assert!(view(&runtime).field.is_none());
+    assert!(
+        view(&runtime).last_value_click.is_none(),
+        "drags cannot prime double-click"
+    );
+}
+
+#[test]
+fn double_value_release_opens_editor_without_a_timer_or_extra_frame() {
+    let (views, mut runtime, graph, node) = fixture(false, 0.6);
+    let point = value_point(&views, &graph, node);
+    let mut input = UiInputCollector::default();
+    click(&mut runtime, &mut input, point);
+    fresh_first_click(&mut runtime, node, point);
+    input.primary_pressed();
+    input.primary_released();
+    frame(&mut runtime, &mut input);
+    let view = view(&runtime);
+    assert!(view.field.is_some());
+    assert_eq!(
+        runtime.scene().focused_widget(),
+        Some(view.field_input.id())
+    );
+    assert!(views.take_edit_actions().is_empty());
+}
+
+#[test]
+fn value_drag_out_and_back_is_not_a_click_or_a_noop_command() {
+    let (views, mut runtime, graph, node) = fixture(true, 1.);
+    let point = value_point(&views, &graph, node);
+    let mut input = UiInputCollector::default();
+    click(&mut runtime, &mut input, point);
+    fresh_first_click(&mut runtime, node, point);
+    input.primary_pressed();
+    input.pointer_moved(point + Vec2::new(50., 20.));
+    frame(&mut runtime, &mut input);
+    input.pointer_moved(point);
+    input.primary_released();
+    frame(&mut runtime, &mut input);
+    assert!(
+        views.take_edit_actions().is_empty(),
+        "same final position is not a modification"
+    );
+    assert!(view(&runtime).field.is_none());
+    assert!(view(&runtime).last_value_click.is_none());
+}
+
+#[test]
+fn value_drag_cancel_and_stale_lease_never_commit() {
+    for invalidation in 0..4 {
+        let (views, mut runtime, graph, node) = fixture(true, 1.);
+        let point = value_point(&views, &graph, node);
+        let context = views.state.borrow().context.unwrap();
+        let mut input = UiInputCollector::default();
+        input.pointer_moved(point);
+        input.primary_pressed();
+        frame(&mut runtime, &mut input);
+        input.pointer_moved(point + Vec2::new(50., 20.));
+        frame(&mut runtime, &mut input);
+        assert!(view(&runtime).gesture.is_some());
+        match invalidation {
+            0 => {
+                input.focus_lost();
+                frame(&mut runtime, &mut input);
+            }
+            1 => views.set_edit_context(Some(context), true, false),
+            2 => views.set_edit_context(
+                Some(BlueprintEditContext {
+                    document_revision: context.document_revision + 1,
+                    ..context
+                }),
+                false,
+                false,
+            ),
+            _ => views.set_selections(&[], None),
+        }
+        input.primary_released();
+        frame(&mut runtime, &mut input);
+        assert!(views.take_edit_actions().is_empty());
+        assert!(views.state.borrow().pending_move.is_none());
+        assert!(view(&runtime).field.is_none());
+        assert!(view(&runtime).gesture.is_none());
+    }
+}

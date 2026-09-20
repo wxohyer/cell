@@ -1094,3 +1094,5 @@ fn immediate_drag_survives_multiple_selection_changes_in_one_input_batch() {
         eprintln!("BATCHED_SELECTION_PASS batched={batched}");
     }
 }
+#[path = "blueprint_press_drag_host_tests.rs"]
+mod press_drag_host_tests;

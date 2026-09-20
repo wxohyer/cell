@@ -1086,6 +1086,13 @@ impl ReleasedFusion {
     }
 }
 
+/// A value click is decided on release so a quick second press can still become a drag.
+#[derive(Clone, Copy, Debug)]
+struct NodeValueClick {
+    anchor: Rect,
+    double_click: bool,
+}
+
 #[derive(Clone, Debug)]
 enum Gesture {
     Node {
@@ -1096,6 +1103,8 @@ enum Gesture {
         pointer: Vec2,
         origin: Vec2,
         scale: f32,
+        dragging: bool,
+        value_click: Option<NodeValueClick>,
     },
     Wire {
         context: BlueprintEditContext,
@@ -3372,11 +3381,16 @@ impl Widget for View {
                                 position,
                                 pointer: down,
                                 scale,
+                                dragging,
+                                value_click,
                                 ..
                             } => {
-                                if (pointer.position - *down).length_squared() >= 16. {
-                                    *position = *start + (pointer.position - *down) / *scale;
+                                *dragging |= (pointer.position - *down).length_squared() >= 16.;
+                                if *dragging {
+                                    // Movement wins over click/edit, even if the pointer returns.
+                                    *value_click = None;
                                     self.last_value_click = None;
+                                    *position = *start + (pointer.position - *down) / *scale;
                                 }
                             }
                             Gesture::Wire { pointer: end, .. } => *end = pointer.position,
@@ -3409,13 +3423,45 @@ impl Widget for View {
                                     start,
                                     pointer: down,
                                     scale,
+                                    dragging,
+                                    value_click,
                                     ..
                                 } => {
-                                    let position = start + (pointer.position - down) / scale;
-                                    ((pointer.position - down).length_squared() >= 16.
-                                        && position.x.is_finite()
-                                        && position.y.is_finite())
-                                    .then_some(BlueprintEditKind::Move { node, position })
+                                    let delta = pointer.position - down;
+                                    let position = start + delta / scale;
+                                    if dragging || delta.length_squared() >= 16. {
+                                        self.last_value_click = None;
+                                        (position != start
+                                            && position.x.is_finite()
+                                            && position.y.is_finite())
+                                        .then_some(BlueprintEditKind::Move { node, position })
+                                    } else {
+                                        if let Some(click) = value_click {
+                                            if click.double_click {
+                                                let field = document.node(node).and_then(|node| {
+                                                    fields(node).into_iter().find(
+                                                        |(field, _, _)| *field == Field::Value,
+                                                    )
+                                                });
+                                                if let Some((field, _, value)) = field {
+                                                    self.begin_field_at(
+                                                        FieldLease {
+                                                            context,
+                                                            node,
+                                                            field,
+                                                        },
+                                                        value,
+                                                        Some(click.anchor),
+                                                        ctx,
+                                                    );
+                                                }
+                                            } else {
+                                                self.last_value_click =
+                                                    Some((node, Instant::now(), down));
+                                            }
+                                        }
+                                        None
+                                    }
                                 }
                                 Gesture::Wire {
                                     node,
@@ -3601,66 +3647,36 @@ impl Widget for View {
             ctx.stop_propagation();
             return;
         }
-        let mut pressed_value_node = None;
+        let mut value_target = None;
+        let mut value_click = None;
+        let previous_value_click = self.last_value_click.take();
         if matches!(self.kind, Kind::Canvas) {
             let (origin, scale) = self.transform(&document);
-            let value_hit = document.nodes.iter().rev().find_map(|node| {
-                BlueprintPaint::value_rect(node, self.node_position(node), origin, scale)
-                    .filter(|rect| contains(*rect, pointer.position))
-                    .map(|rect| (node.id, rect))
-            });
-            if let Some((node, value_rect)) = value_hit {
-                pressed_value_node = Some(node);
-                let now = Instant::now();
-                let already_selected = self.state.borrow().selected == Some(node);
-                let double_click = already_selected
-                    && self.last_value_click.is_some_and(|(last, at, point)| {
-                        last == node
-                            && now.duration_since(at).as_millis() <= 450
-                            && point.distance(pointer.position) <= 8.
-                    });
-                self.last_value_click = Some((node, now, pointer.position));
-                if double_click {
-                    let field = {
-                        let s = self.state.borrow();
-                        s.context
-                            .filter(|_| {
-                                !s.read_only
-                                    && !s.busy
-                                    && s.pending_move.is_none()
-                                    && s.pending_field.is_none()
-                                    && s.pending_wire.is_none()
-                            })
-                            .and_then(|context| {
-                                document.node(node).and_then(|node| {
-                                    fields(node)
-                                        .into_iter()
-                                        .find(|(field, _, _)| *field == Field::Value)
-                                        .map(|(field, _, value)| {
-                                            (
-                                                FieldLease {
-                                                    context,
-                                                    node: node.id,
-                                                    field,
-                                                },
-                                                value,
-                                            )
-                                        })
-                                })
-                            })
-                    };
-                    if let Some((lease, value)) = field {
-                        self.begin_field_at(lease, value, Some(value_rect), ctx);
-                    }
-                    ctx.stop_propagation();
-                    return;
-                }
-                // A first value press selects AND arms the ordinary node drag below.
-                // Only a real double-click is consumed by the field editor.
-            } else {
-                self.last_value_click = None;
+            if let Some((node, value_rect)) = document
+                .nodes
+                .iter()
+                .rev()
+                .find(|node| contains(self.node_rect(node, origin, scale), pointer.position))
+                .and_then(|node| {
+                    BlueprintPaint::value_rect(node, self.node_position(node), origin, scale)
+                        .filter(|rect| contains(*rect, pointer.position))
+                        .map(|rect| (node.id, rect))
+                })
+            {
+                value_target = Some(node);
+                value_click = Some(NodeValueClick {
+                    anchor: value_rect,
+                    double_click: self.state.borrow().selected == Some(node)
+                        && previous_value_click.is_some_and(|(last, at, point)| {
+                            last == node
+                                && Instant::now().duration_since(at).as_millis() <= 450
+                                && point.distance(pointer.position) <= 8.
+                        }),
+                });
+                // Do not return after selection: the shared node path captures this
+                // press immediately. Only a non-dragging double release activates input.
             }
-            if value_hit.is_none()
+            if value_target.is_none()
                 && let Some((node, pin_index)) =
                     self.hit_wire(&document, pointer.position, origin, scale)
                 && let Some(pin) = document.node(node).and_then(|node| node.pin_id(pin_index))
@@ -3686,11 +3702,11 @@ impl Widget for View {
                 let (origin, scale) = self.transform(&document);
                 // A value press is a node press, even when zoom makes the Pin hit
                 // radius overlap it. Do not turn a value drag into a wire gesture.
-                let hit_pin = pressed_value_node
+                let hit_pin = value_target
                     .is_none()
                     .then(|| self.hit_pin(&document, pointer.position, origin, scale))
                     .flatten();
-                let selected = pressed_value_node
+                let selected = value_target
                     .or_else(|| hit_pin.map(|(node, _)| node))
                     .or_else(|| {
                         document
@@ -3731,6 +3747,8 @@ impl Widget for View {
                             pointer: pointer.position,
                             origin,
                             scale,
+                            dragging: false,
+                            value_click,
                         });
                     }
                 }
@@ -4607,6 +4625,8 @@ mod tests {
                 pointer: start,
                 origin: geometry.origin,
                 scale: geometry.scale,
+                dragging: false,
+                value_click: None,
             });
             view.gesture_geometry = Some(geometry);
             view.dirty = true;
@@ -5560,6 +5580,7 @@ mod tests {
                 .last_value_click = Some((first, Instant::now(), point));
         });
         pointer_event(&mut scene, point, PointerEventKind::Down, false);
+        pointer_event(&mut scene, point, PointerEventKind::Up, false);
         assert!(
             scene
                 .root()
@@ -5622,6 +5643,7 @@ mod tests {
         pointer_event(&mut scene, point, PointerEventKind::Down, false);
         pointer_event(&mut scene, point, PointerEventKind::Up, false);
         pointer_event(&mut scene, point, PointerEventKind::Down, false);
+        pointer_event(&mut scene, point, PointerEventKind::Up, false);
         scene.update(Vec2::new(800., 600.), Default::default());
         let checkbox = scene
             .root()
@@ -5804,3 +5826,7 @@ mod pending_move_selection_tests;
 #[cfg(test)]
 #[path = "blueprint_immediate_drag_tests.rs"]
 mod immediate_drag_tests;
+
+#[cfg(test)]
+#[path = "blueprint_press_drag_tests.rs"]
+mod press_drag_tests;

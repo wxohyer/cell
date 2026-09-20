@@ -78,6 +78,16 @@ fn value_press_click_and_double_click_keep_field_semantics() {
         .as_any()
         .downcast_ref::<View>()
         .unwrap();
+    assert!(matches!(view.gesture, Some(Gesture::Node { node: id, .. }) if id==node));
+    assert!(view.field.is_none());
+    input.primary_released();
+    frame(&mut runtime, &mut input);
+    let view = runtime
+        .scene()
+        .root()
+        .as_any()
+        .downcast_ref::<View>()
+        .unwrap();
     assert!(
         view.field
             .is_some_and(|f| f.node == node && f.field == Field::Value)

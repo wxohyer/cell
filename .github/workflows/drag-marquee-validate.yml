@@ -1,0 +1,137 @@
+name: Blueprint drag marquee and warnings validation
+on:
+  push:
+    branches: [fix/blueprint-drag-marquee-warnings]
+    paths:
+      - .github/drag-marquee-*
+      - .github/workflows/drag-marquee-validate.yml
+permissions:
+  contents: write
+concurrency:
+  group: drag-marquee-validation
+  cancel-in-progress: false
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: 0
+      XDG_RUNTIME_DIR: /tmp
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+          fetch-depth: 0
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: drag-marquee-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            drag-marquee-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-
+            drag-admission-${{ runner.os }}-
+            press-drag-${{ runner.os }}-
+      - name: Pinned compiler and LFS environment
+        run: |
+          mkdir -p /tmp/drag-evidence
+          git rev-parse HEAD > /tmp/drag-evidence/ci-head.txt
+          rustup toolchain install 1.90.0 --profile minimal --component rustfmt --target wasm32-unknown-unknown
+          sudo apt-get update -qq
+          sudo apt-get install -y libasound2-dev libudev-dev pkg-config mesa-vulkan-drivers
+          python3 scripts/check_environment.py > /tmp/drag-evidence/environment.log
+      - name: Prove busy drag and marquee regressions on unchanged production
+        run: |
+          python3 .github/drag-marquee-apply.py red
+          set +e
+          cargo test --locked -p cell_editor --lib blueprint_surface::pointer_intent_tests -- --nocapture --test-threads=1 > /tmp/drag-evidence/before.log 2>&1
+          status=$?
+          set -e
+          cat /tmp/drag-evidence/before.log
+          test "$status" -ne 0
+          grep -q 'test result: FAILED. 0 passed; 2 failed;' /tmp/drag-evidence/before.log
+          ! grep -q 'error\[E' /tmp/drag-evidence/before.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: drag-marquee-before
+          path: /tmp/drag-evidence
+          retention-days: 7
+      - name: Apply reviewed patch and verify scope
+        run: |
+          python3 .github/drag-marquee-apply.py apply
+          cargo fmt --all
+          python3 .github/drag-marquee-apply.py scope
+          git diff --check
+          python3 scripts/check_docs.py | tee /tmp/drag-evidence/docs.log
+          python3 scripts/workspace_dependencies.py --check | tee /tmp/drag-evidence/dependencies.log
+      - name: Native workspace all targets must have no compiler warnings
+        run: |
+          cargo check --locked --workspace --all-targets --message-format=json > /tmp/drag-evidence/native.jsonl 2> /tmp/drag-evidence/native.log
+          python3 .github/drag-marquee-apply.py warnings /tmp/drag-evidence/native.jsonl | tee /tmp/drag-evidence/native-warnings.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: drag-marquee-compile
+          path: /tmp/drag-evidence
+          retention-days: 7
+      - name: Blueprint input and actual host transaction regressions
+        run: |
+          set -o pipefail
+          cargo test --locked -p cell_editor --lib blueprint -- --nocapture --test-threads=1 2>&1 | tee /tmp/drag-evidence/blueprint.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: drag-marquee-blueprint-tests
+          path: /tmp/drag-evidence
+          retention-days: 7
+      - name: Scene control and shared cursor regressions
+        run: |
+          set -o pipefail
+          cargo test --locked -p cell_editor --lib scene_execution -- --test-threads=1 2>&1 | tee /tmp/drag-evidence/scene-execution.log
+          cargo test --locked -p cell_editor --lib ui::scene_run -- --test-threads=1 2>&1 | tee /tmp/drag-evidence/scene-run.log
+          cargo test --locked -p eui_winit --lib blueprint_drag_cursor_maps_to_native_grabbing -- --test-threads=1 2>&1 | tee /tmp/drag-evidence/cursor.log
+      - name: Native workspace all features must have no compiler warnings
+        run: |
+          cargo check --locked --workspace --all-targets --all-features --message-format=json > /tmp/drag-evidence/all-features.jsonl 2> /tmp/drag-evidence/all-features.log
+          python3 .github/drag-marquee-apply.py warnings /tmp/drag-evidence/all-features.jsonl | tee /tmp/drag-evidence/all-feature-warnings.json
+      - name: Web editor must have no compiler warnings
+        run: |
+          cargo check --locked -p cell_editor --lib --target wasm32-unknown-unknown --message-format=json > /tmp/drag-evidence/web.jsonl 2> /tmp/drag-evidence/web.log
+          python3 .github/drag-marquee-apply.py warnings /tmp/drag-evidence/web.jsonl | tee /tmp/drag-evidence/web-warnings.json
+      - name: Publish tested code only to the isolated branch
+        run: |
+          python3 .github/drag-marquee-apply.py scope
+          python3 - <<'PY'
+          import json,pathlib,subprocess
+          paths=json.loads(pathlib.Path('/tmp/drag-evidence/allowed.json').read_text())
+          subprocess.run(['git','add','--',*paths],check=True)
+          for p in pathlib.Path('.github').glob('drag-marquee-*'):p.unlink()
+          pathlib.Path('.github/workflows/drag-marquee-audit.yml').unlink()
+          pathlib.Path('.github/workflows/drag-marquee-validate.yml').unlink()
+          subprocess.run(['git','add','-u','.github'],check=True)
+          PY
+          git diff --cached --check
+          git diff --cached > /tmp/drag-evidence/tested.patch
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'fix(editor): retain busy node drags, add marquee selection and resolve compiler warnings'
+          git push origin HEAD:refs/heads/fix/blueprint-drag-marquee-warnings
+          git rev-parse HEAD > /tmp/drag-evidence/published-commit.txt
+          git diff --stat e904af85b95c1a52a59b808a36e79358d0829881 HEAD > /tmp/drag-evidence/changes.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: drag-marquee-final-evidence
+          path: /tmp/drag-evidence
+          retention-days: 7
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: drag-marquee-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}

@@ -462,6 +462,38 @@ pub(crate) fn apply_semantic_request(
                 clone.title.push_str(" Copy");
             }
         }
+        "blueprint.nodes_move" => {
+            let nodes = argument_nodes(editor, request)?;
+            let SemanticValue::List(positions) = argument(request, "blueprint.positions")? else {
+                return Err(invalid_request("Blueprint positions must be a list"));
+            };
+            if positions.len() != nodes.len() {
+                return Err(invalid_request(
+                    "Each Blueprint node needs exactly one position",
+                ));
+            }
+            // Validate every target before touching even the first node. The same
+            // operation is available to GUI, Agent and headless ProjectSession callers.
+            let mut updates = std::collections::BTreeMap::new();
+            for (id, value) in nodes.into_iter().zip(positions) {
+                let SemanticValue::List(point) = value else {
+                    return Err(invalid_request("Blueprint position must be [x,y]"));
+                };
+                let [SemanticValue::Number(x), SemanticValue::Number(y)] = point.as_slice() else {
+                    return Err(invalid_request(
+                        "Blueprint position must contain two numbers",
+                    ));
+                };
+                crate::fragment::validate_coordinate(*x)?;
+                crate::fragment::validate_coordinate(*y)?;
+                updates.insert(id, Vec2::new(*x as f32, *y as f32));
+            }
+            for node in &mut editor.nodes {
+                if let Some(position) = updates.get(&node.id) {
+                    node.position = *position;
+                }
+            }
+        }
         "blueprint.nodes_delete" => {
             let nodes = argument_nodes(editor, request)?;
             let selected = nodes.into_iter().collect::<std::collections::BTreeSet<_>>();

@@ -410,3 +410,111 @@ fn invalid_fragment_payloads_are_rejected_without_partial_insertion() {
         .insert(name("blueprint.offset_x"), SemanticValue::Number(1e7));
     assert!(adapter.apply_action(asset, &before, 0, &action).is_err());
 }
+
+fn move_arguments(
+    asset: AssetId,
+    positions: &[(NodeId, Vec2)],
+) -> BTreeMap<SemanticName, SemanticValue> {
+    let mut args = node_arguments(
+        asset,
+        &positions.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+    );
+    args.insert(
+        name("blueprint.positions"),
+        SemanticValue::List(
+            positions
+                .iter()
+                .map(|(_, p)| {
+                    SemanticValue::List(vec![
+                        SemanticValue::Number(p.x as f64),
+                        SemanticValue::Number(p.y as f64),
+                    ])
+                })
+                .collect(),
+        ),
+    );
+    args
+}
+#[test]
+fn group_move_validates_all_targets_and_changes_only_the_requested_positions() {
+    let adapter = BlueprintProjectAdapter::new();
+    let asset = SequenceIdGenerator::new(700).generate();
+    let mut graph = BlueprintEditor::new();
+    let a = graph.add_node(NodeTemplate::Float, Vec2::new(10., 20.));
+    let b = graph.add_node(NodeTemplate::Add, Vec2::new(200., 20.));
+    let c = graph.add_node(NodeTemplate::Add, Vec2::new(400., 40.));
+    graph.connect(a, 0, b, 0).unwrap();
+    graph.connect(a, 0, c, 0).unwrap();
+    let before = adapter.encode(&graph).unwrap();
+    let positions = [(a, Vec2::new(30., 50.)), (b, Vec2::new(220., 50.))];
+    let result = adapter
+        .apply_action(
+            asset,
+            &before,
+            0,
+            &request(
+                asset,
+                "blueprint.nodes_move",
+                move_arguments(asset, &positions),
+            ),
+        )
+        .unwrap();
+    let changed = adapter.decode(&result.bytes).unwrap();
+    for (id, p) in positions {
+        assert_eq!(changed.node(id).unwrap().position, p);
+    }
+    assert_eq!(
+        changed.node(c).unwrap().position,
+        graph.node(c).unwrap().position
+    );
+    assert_eq!(changed.connections, graph.connections);
+    assert_eq!(result.diff.changes.len(), 4);
+    assert_eq!(result.reverse_diff.changes.len(), 4);
+    for bad in 0..5 {
+        let mut args = move_arguments(asset, &positions);
+        match bad {
+            0 => {
+                args = move_arguments(asset, &[(a, positions[0].1), (a, positions[1].1)]);
+            }
+            1 => {
+                args = move_arguments(
+                    asset,
+                    &[
+                        (a, positions[0].1),
+                        (SequenceIdGenerator::new(9999).generate(), positions[1].1),
+                    ],
+                );
+            }
+            2 => {
+                args.insert(
+                    name("blueprint.positions"),
+                    SemanticValue::List(vec![SemanticValue::List(vec![
+                        SemanticValue::Number(30.),
+                        SemanticValue::Number(50.),
+                    ])]),
+                );
+            }
+            3 => {
+                args = move_arguments(
+                    asset,
+                    &[(a, positions[0].1), (b, Vec2::new(f32::INFINITY, 0.))],
+                );
+            }
+            _ => {
+                args = move_arguments(asset, &[(a, positions[0].1), (b, Vec2::new(1e8, 0.))]);
+            }
+        }
+        assert!(
+            adapter
+                .apply_action(
+                    asset,
+                    &before,
+                    0,
+                    &request(asset, "blueprint.nodes_move", args)
+                )
+                .is_err(),
+            "case {bad}"
+        );
+        assert_eq!(adapter.encode(&graph).unwrap(), before);
+    }
+}

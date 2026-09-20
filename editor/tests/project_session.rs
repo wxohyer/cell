@@ -762,8 +762,9 @@ fn blueprint_discovery_exposes_only_dispatchable_actions_and_current_preview() {
         let mut f = Fixture::new().await;
         let query = ProjectDomainQuery::new(f.asset);
         let before = f.session.query_domain(&f.principal, &query).await.unwrap();
-        assert_eq!(before.schema.operations.len(), 10);
+        assert_eq!(before.schema.operations.len(), 11);
         for operation in [
+            "blueprint.nodes_move",
             "blueprint.node_clone",
             "blueprint.nodes_delete",
             "blueprint.nodes_duplicate",
@@ -1031,5 +1032,110 @@ fn advanced_properties_and_pin_disconnect_share_project_history_and_save() {
         assert_eq!(settings.key, "message-slot");
         assert_eq!(settings.text, "persist me");
         assert_eq!(graph.connections.len(), 1);
+    });
+}
+
+#[test]
+fn blueprint_group_move_one_history_step_conflict_undo_and_save_reopen() {
+    pollster::block_on(async {
+        let mut f = Fixture::new().await;
+        let adapter = BlueprintProjectAdapter::new();
+        let source = editor::BlueprintEditor::default();
+        let payload = editor::copy_blueprint_fragment(
+            &source,
+            &source.nodes.iter().map(|n| n.id).collect::<Vec<_>>(),
+        )
+        .unwrap();
+        let graph_ref = reference(f.asset, "blueprint.graph", "graph/main");
+        let create = f.semantic_request(
+            graph_ref.clone(),
+            "blueprint.fragment_paste",
+            BTreeMap::from([
+                (name("blueprint.payload"), SemanticValue::Text(payload)),
+                (name("blueprint.offset_x"), SemanticValue::Number(0.)),
+                (name("blueprint.offset_y"), SemanticValue::Number(0.)),
+            ]),
+            0,
+        );
+        f.execute(create).await;
+        let before = f.session.state().working_copies[&f.asset].bytes.clone();
+        let graph = adapter.decode(&before).unwrap();
+        assert!(graph.nodes.len() > 1);
+        let history = f.session.history_state().undo_len;
+        let args = BTreeMap::from([
+            (
+                name("blueprint.nodes"),
+                SemanticValue::List(
+                    graph
+                        .nodes
+                        .iter()
+                        .map(|n| {
+                            SemanticValue::Reference(Box::new(reference(
+                                f.asset,
+                                "blueprint.node",
+                                &format!("graph/main/node/{}", n.id),
+                            )))
+                        })
+                        .collect(),
+                ),
+            ),
+            (
+                name("blueprint.positions"),
+                SemanticValue::List(
+                    graph
+                        .nodes
+                        .iter()
+                        .map(|n| {
+                            SemanticValue::List(vec![
+                                SemanticValue::Number(n.position.x as f64 + 32.),
+                                SemanticValue::Number(n.position.y as f64 + 48.),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
+        ]);
+        let command = f.semantic_request(graph_ref, "blueprint.nodes_move", args, 1);
+        let stale = f.project_request(command.clone());
+        f.execute(command).await;
+        assert_eq!(f.session.history_state().undo_len, history + 1);
+        let after = f.session.state().working_copies[&f.asset].bytes.clone();
+        let changed = adapter.decode(&after).unwrap();
+        for n in &graph.nodes {
+            assert_eq!(
+                changed.node(n.id).unwrap().position,
+                n.position + math::Vec2::new(32., 48.)
+            );
+        }
+        assert_eq!(changed.connections, graph.connections);
+        let revision = f.session.revision();
+        assert_ne!(
+            f.session.execute(&stale).await.status,
+            ProjectCommandStatus::Applied
+        );
+        assert_eq!(f.session.revision(), revision);
+        assert_eq!(f.session.state().working_copies[&f.asset].bytes, after);
+        f.execute(ProjectCommand::Undo).await;
+        assert_eq!(f.session.state().working_copies[&f.asset].bytes, before);
+        f.execute(ProjectCommand::Redo).await;
+        assert_eq!(f.session.state().working_copies[&f.asset].bytes, after);
+        f.execute(ProjectCommand::CommitWorkingCopy {
+            asset: f.asset,
+            message: "group".into(),
+        })
+        .await;
+        let storage = f.session.into_storage();
+        let mut reopened = ProjectResourceSession::open(
+            storage,
+            ProjectAccessMode::Writable,
+            SequenceIdGenerator::new(30000),
+            Default::default(),
+        )
+        .await
+        .unwrap();
+        reopened
+            .register_domain_adapter(Arc::new(BlueprintProjectAdapter::new()))
+            .unwrap();
+        assert_eq!(reopened.state().working_copies[&f.asset].bytes, after);
     });
 }

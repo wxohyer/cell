@@ -9,6 +9,7 @@ use editor_input::{PointerIntent, PointerPhase, SelectionIntent};
 #[derive(Clone)]
 pub(super) struct DeferredNodeDrag {
     pub expected: BlueprintNode,
+    pub others: std::collections::BTreeMap<NodeId, BlueprintNode>,
     source: BlueprintEditContext,
     validated: BlueprintEditContext,
     dispatched: Option<BlueprintEditContext>,
@@ -29,6 +30,29 @@ impl DeferredNodeDrag {
             } else {
                 Vec2::ZERO
             }
+    }
+    pub(super) fn position_for(&self, id: NodeId) -> Option<Vec2> {
+        if id == self.expected.id {
+            Some(self.position())
+        } else {
+            self.others
+                .get(&id)
+                .map(|n| n.position + (self.position() - self.expected.position))
+        }
+    }
+    fn kind(&self) -> BlueprintEditKind {
+        let delta = self.position() - self.expected.position;
+        node_move_kind(
+            self.expected.id,
+            self.position(),
+            self.others
+                .iter()
+                .map(|(id, n)| (*id, n.position + delta))
+                .collect(),
+        )
+    }
+    fn matches_action(&self, action: &BlueprintEditAction) -> bool {
+        action.kind == self.kind()
     }
     fn update(&mut self, point: Vec2) {
         let position = self.expected.position + (point - self.down) / self.scale;
@@ -152,8 +176,14 @@ impl View {
         let mut expected = node.clone();
         // Include already released local intentions, without changing the author graph.
         expected.position = self.node_position(node);
+        let others = state
+            .document
+            .as_ref()
+            .map(|d| self.drag_others(node.id, d))
+            .unwrap_or_default();
         self.deferred_drag = Some(DeferredNodeDrag {
             expected,
+            others,
             source,
             validated: source,
             dispatched: None,
@@ -179,12 +209,14 @@ impl View {
             let mut s = self.state.borrow_mut();
             // Promotion into the UI dispatch queue is not acceptance by ProjectSession.
             // Cancel only our matching unaccepted action; an accepted write still finishes.
-            if s.pending_move.is_some_and(|pending| {
+            if s.pending_move.as_ref().is_some_and(|pending| {
                 !pending.accepted
                     && self.queued_drags.iter().any(|d| {
                         d.dispatched == Some(pending.context)
-                            && d.expected.id == pending.node
-                            && d.position() == pending.position
+                            && pending.matches(&BlueprintEditAction {
+                                context: pending.context,
+                                kind: d.kind(),
+                            })
                     })
             }) {
                 s.cancel_unsubmitted_move();
@@ -212,6 +244,7 @@ impl View {
                 node,
                 start,
                 position,
+                others,
                 pointer,
                 origin,
                 scale,
@@ -245,8 +278,17 @@ impl View {
                 && let Some(mut expected) = s.document.as_ref().and_then(|d| d.node(node)).cloned()
             {
                 expected.position = start;
+                let others = others
+                    .into_iter()
+                    .filter_map(|(id, start)| {
+                        let mut node = s.document.as_ref()?.node(id)?.clone();
+                        node.position = start;
+                        Some((id, node))
+                    })
+                    .collect();
                 self.deferred_drag = Some(DeferredNodeDrag {
                     expected,
+                    others,
                     source: context,
                     validated: context,
                     dispatched: None,
@@ -281,11 +323,13 @@ impl View {
         // may start between promotion and process_frame and clear unaccepted UI edits.
         let acknowledgement = self.queued_drags.front().and_then(|d| {
             let context = d.dispatched?;
-            self.state.borrow().pointer_submission_ack.as_ref().and_then(|(action, accepted)| {
-                (action.context == context && matches!(action.kind,
-                    BlueprintEditKind::Move {node, position} if node == d.expected.id && position == d.position()))
-                    .then_some(*accepted)
-            })
+            self.state
+                .borrow()
+                .pointer_submission_ack
+                .as_ref()
+                .and_then(|(action, accepted)| {
+                    (action.context == context && d.matches_action(action)).then_some(*accepted)
+                })
         });
         if let Some(accepted) = acknowledgement {
             if !accepted {
@@ -308,10 +352,10 @@ impl View {
             .chain(self.queued_drags.iter())
             .any(|d| {
                 s.read_only
-                    || !s
-                        .document
-                        .as_ref()
-                        .is_some_and(|graph| graph.node(d.expected.id).is_some())
+                    || !s.document.as_ref().is_some_and(|graph| {
+                        graph.node(d.expected.id).is_some()
+                            && d.others.keys().all(|id| graph.node(*id).is_some())
+                    })
                     || s.context.is_some_and(|c| !same_owner(c, d.source))
                     || !owner.is_some_and(|c| same_owner(c, d.source))
                     || s.rejected_generation != d.rejected_generation
@@ -323,6 +367,11 @@ impl View {
         }
         let cancel_held = self.deferred_drag.as_ref().is_some_and(|d| {
             s.selected != Some(d.expected.id)
+                || s.selected_nodes.len() != d.others.len() + 1
+                || !s
+                    .selected_nodes
+                    .iter()
+                    .all(|id| *id == d.expected.id || d.others.contains_key(id))
                 || self.bounds != d.bounds
                 || !s
                     .document
@@ -368,11 +417,12 @@ impl View {
         }
         if let Some(front) = self.queued_drags.front_mut() {
             if let Some(context) = front.dispatched {
-                let queued = self.state.borrow().edits.iter().any(|action| {
-                    action.context == context
-                        && matches!(action.kind, BlueprintEditKind::Move{node,position}
-                        if node == front.expected.id && position == front.position())
-                });
+                let queued = self
+                    .state
+                    .borrow()
+                    .edits
+                    .iter()
+                    .any(|action| action.context == context && front.matches_action(action));
                 if queued {
                     return;
                 }
@@ -384,13 +434,14 @@ impl View {
         let Some(waiting) = self.queued_drags.front().or(self.deferred_drag.as_ref()) else {
             return;
         };
-        let matched = self
-            .state
-            .borrow()
-            .document
-            .as_ref()
-            .and_then(|d| d.node(waiting.expected.id))
-            .is_some_and(|node| same_node(node, &waiting.expected));
+        let matched = self.state.borrow().document.as_ref().is_some_and(|d| {
+            d.node(waiting.expected.id)
+                .is_some_and(|n| same_node(n, &waiting.expected))
+                && waiting
+                    .others
+                    .iter()
+                    .all(|(id, expected)| d.node(*id).is_some_and(|n| same_node(n, expected)))
+        });
         if !matched {
             self.reject_pointer_queue("目标节点在等待期间发生了变化");
             return;
@@ -416,16 +467,9 @@ impl View {
         if waiting.released {
             if position != waiting.expected.position {
                 let mut s = self.state.borrow_mut();
-                s.pending_move = Some(PendingMove {
-                    context,
-                    node,
-                    position,
-                    accepted: false,
-                });
-                s.edits.push(BlueprintEditAction {
-                    context,
-                    kind: BlueprintEditKind::Move { node, position },
-                });
+                let kind = waiting.kind();
+                s.pending_move = PendingMove::from_kind(context, &kind);
+                s.edits.push(BlueprintEditAction { context, kind });
                 s.epoch = s.epoch.wrapping_add(1);
             }
         } else {
@@ -434,6 +478,11 @@ impl View {
                 node,
                 start: waiting.expected.position,
                 position,
+                others: waiting
+                    .others
+                    .into_iter()
+                    .map(|(id, n)| (id, n.position))
+                    .collect(),
                 pointer: waiting.down,
                 origin: waiting.origin,
                 scale: waiting.scale,

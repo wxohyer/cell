@@ -1102,3 +1102,6 @@ mod drag_admission_host_tests;
 
 #[path = "blueprint_queued_drag_host_tests.rs"]
 mod queued_drag_host_tests;
+
+#[path = "blueprint_group_edit_host_tests.rs"]
+mod group_edit_host_tests;

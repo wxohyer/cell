@@ -25,13 +25,8 @@ impl State {
     ) {
         // At most one submitted edit, correlated by original identity + typed parameters.
         // There is no implicit rebase, retry, parallel write or private author copy here.
-        if let BlueprintEditKind::Move { node, position } = &kind {
-            self.pending_move = Some(PendingMove {
-                context: lease.context,
-                node: *node,
-                position: *position,
-                accepted: false,
-            });
+        if let Some(pending) = PendingMove::from_kind(lease.context, &kind) {
+            self.pending_move = Some(pending);
         }
         self.pending_field = Some(PendingField {
             lease,

@@ -66,12 +66,71 @@ struct State {
     field_checkbox: Option<(WidgetId, FieldLease)>,
 }
 /// Frozen presentation only. The gesture/capture and author graph are independent.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct PendingMove {
     context: BlueprintEditContext,
     node: NodeId,
     position: Vec2,
+    others: std::collections::BTreeMap<NodeId, Vec2>,
     accepted: bool,
+}
+
+impl PendingMove {
+    fn from_kind(context: BlueprintEditContext, kind: &BlueprintEditKind) -> Option<Self> {
+        let (node, position, others) = match kind {
+            BlueprintEditKind::Move { node, position } => (*node, *position, Default::default()),
+            BlueprintEditKind::MoveMany { positions } => {
+                let &(node, position) = positions.first()?;
+                (node, position, positions.iter().skip(1).copied().collect())
+            }
+            _ => return None,
+        };
+        Some(Self {
+            context,
+            node,
+            position,
+            others,
+            accepted: false,
+        })
+    }
+    fn matches(&self, action: &BlueprintEditAction) -> bool {
+        self.context == action.context
+            && match &action.kind {
+                BlueprintEditKind::Move { node, position } => {
+                    self.others.is_empty() && self.node == *node && self.position == *position
+                }
+                BlueprintEditKind::MoveMany { positions } => {
+                    positions.len() == self.others.len() + 1
+                        && positions.first() == Some(&(self.node, self.position))
+                        && positions
+                            .iter()
+                            .skip(1)
+                            .all(|(id, p)| self.others.get(id) == Some(p))
+                }
+                _ => false,
+            }
+    }
+    fn position_for(&self, id: NodeId) -> Option<Vec2> {
+        if id == self.node {
+            Some(self.position)
+        } else {
+            self.others.get(&id).copied()
+        }
+    }
+}
+
+fn node_move_kind(
+    node: NodeId,
+    position: Vec2,
+    others: std::collections::BTreeMap<NodeId, Vec2>,
+) -> BlueprintEditKind {
+    if others.is_empty() {
+        BlueprintEditKind::Move { node, position }
+    } else {
+        BlueprintEditKind::MoveMany {
+            positions: std::iter::once((node, position)).chain(others).collect(),
+        }
+    }
 }
 
 /// A static canvas slice captured while one node is represented by a Draft.
@@ -111,16 +170,16 @@ impl State {
     /// Selection owns an unsubmitted gesture, not an already accepted command.
     /// Keep accepted presentation until author delivery or terminal rejection.
     fn cancel_unsubmitted_move(&mut self) {
-        let Some(pending) = self.pending_move.filter(|pending| !pending.accepted) else {
+        let Some(pending) = self
+            .pending_move
+            .as_ref()
+            .filter(|pending| !pending.accepted)
+        else {
             return;
         };
         // A cancelled preview must not leave its action queued for later dispatch.
         // Other action kinds and other identities are not cancelled here.
-        self.edits.retain(|action| {
-            action.context != pending.context
-                || !matches!(&action.kind, BlueprintEditKind::Move { node, position }
-                    if *node == pending.node && *position == pending.position)
-        });
+        self.edits.retain(|action| !pending.matches(action));
         self.pending_move = None;
     }
 
@@ -176,7 +235,11 @@ impl State {
             self.pending_field = None;
             self.epoch = self.epoch.wrapping_add(1);
         }
-        if self.pending_move.is_some_and(|pending| !pending.accepted) {
+        if self
+            .pending_move
+            .as_ref()
+            .is_some_and(|pending| !pending.accepted)
+        {
             self.pending_move = None;
             self.epoch = self.epoch.wrapping_add(1);
         }
@@ -541,6 +604,7 @@ impl BlueprintViews {
             s.epoch = s.epoch.wrapping_add(1);
         }
         if s.pending_move
+            .as_ref()
             .is_some_and(|pending| pending.context != context)
         {
             s.pending_move = None;
@@ -568,6 +632,7 @@ impl BlueprintViews {
         self.state
             .borrow()
             .pending_move
+            .as_ref()
             .map(|pending| (pending.node, pending.position))
     }
     /// Submission acknowledgement is separate from both busy state and graph delivery.
@@ -587,11 +652,10 @@ impl BlueprintViews {
                 s.epoch = s.epoch.wrapping_add(1);
             }
         }
-        if s.pending_move.is_some_and(|pending| {
-            pending.context == action.context
-                && matches!(action.kind, BlueprintEditKind::Move { node, position }
-                    if node == pending.node && position == pending.position)
-        }) {
+        if s.pending_move
+            .as_ref()
+            .is_some_and(|pending| pending.matches(action))
+        {
             if accepted {
                 s.pending_move.as_mut().unwrap().accepted = true;
             } else {
@@ -611,7 +675,7 @@ impl BlueprintViews {
         // not the presentation of our already submitted edit. Inactive document hosts
         // explicitly pass read_only; a different identity always retires the overlay.
         if read_only
-            || s.pending_move.is_some_and(|pending| {
+            || s.pending_move.as_ref().is_some_and(|pending| {
                 context.is_some_and(|current| {
                     current.project != pending.context.project
                         || current.asset != pending.context.asset
@@ -1152,6 +1216,7 @@ enum Gesture {
         node: NodeId,
         start: Vec2,
         position: Vec2,
+        others: std::collections::BTreeMap<NodeId, Vec2>,
         pointer: Vec2,
         origin: Vec2,
         scale: f32,
@@ -2190,39 +2255,75 @@ impl View {
         }
     }
     fn node_position(&self, node: &BlueprintNode) -> Vec2 {
-        if let Some(drag) = self
+        if let Some(p) = self
             .deferred_drag
             .as_ref()
-            .filter(|d| d.expected.id == node.id)
+            .and_then(|d| d.position_for(node.id))
         {
-            return drag.position();
+            return p;
         }
-        if let Some(drag) = self
+        if let Some(p) = self
             .queued_drags
             .iter()
             .rev()
-            .find(|d| d.expected.id == node.id)
+            .find_map(|d| d.position_for(node.id))
         {
-            return drag.position();
+            return p;
         }
         if let Some(Gesture::Node {
             context,
             node: id,
+            start,
             position,
+            others,
             ..
         }) = &self.gesture
         {
-            if *id == node.id && self.editable(*context) && self.gesture_at_presented_bounds() {
-                return *position;
+            if self.editable(*context) && self.gesture_at_presented_bounds() {
+                if *id == node.id {
+                    return *position;
+                }
+                if let Some(original) = others.get(&node.id) {
+                    return *original + (*position - *start);
+                }
             }
         }
-        if let Some(pending) = self.state.borrow().pending_move {
-            if pending.node == node.id {
-                return pending.position;
-            }
-        }
-        node.position
+        self.state
+            .borrow()
+            .pending_move
+            .as_ref()
+            .and_then(|p| p.position_for(node.id))
+            .unwrap_or(node.position)
     }
+
+    /// Freeze only the current selection; never consult a later selection to move nodes.
+    fn drag_others(
+        &self,
+        node: NodeId,
+        document: &BlueprintEditor,
+    ) -> std::collections::BTreeMap<NodeId, BlueprintNode> {
+        let s = self.state.borrow();
+        if !s.selected_nodes.contains(&node) {
+            return Default::default();
+        }
+        let ids: BTreeSet<_> = s
+            .selected_nodes
+            .iter()
+            .copied()
+            .filter(|id| *id != node)
+            .collect();
+        document
+            .nodes
+            .iter()
+            .filter(|n| ids.contains(&n.id))
+            .map(|n| {
+                let mut n = n.clone();
+                n.position = self.node_position(&n);
+                (n.id, n)
+            })
+            .collect()
+    }
+
     fn pin_position(&self, node: &BlueprintNode, pin: usize, origin: Vec2, scale: f32) -> Vec2 {
         BlueprintPaint::pin_screen_position(node, self.node_position(node), pin, origin, scale)
             .unwrap_or(origin)
@@ -2457,10 +2558,7 @@ impl View {
         }
         let moving = {
             let state = self.state.borrow();
-            let mut ids = BTreeSet::new();
-            ids.extend(self.transient_node(&state));
-            ids.extend(state.pending_move.map(|p| p.node));
-            ids.extend(self.queued_drags.iter().map(|d| d.expected.id));
+            let ids = self.transient_nodes(&state);
             ids.into_iter()
                 .filter_map(|id| document.node(id).map(|node| (id, self.node_position(node))))
                 .collect::<Vec<_>>()
@@ -2535,20 +2633,33 @@ impl View {
         self.dirty = true;
     }
 
-    fn transient_node(&self, state: &State) -> Option<NodeId> {
-        if let Some(drag) = &self.deferred_drag {
-            return Some(drag.expected.id);
+    fn transient_nodes(&self, state: &State) -> BTreeSet<NodeId> {
+        let mut ids = BTreeSet::new();
+        for drag in self.deferred_drag.iter().chain(self.queued_drags.iter()) {
+            ids.insert(drag.expected.id);
+            ids.extend(drag.others.keys().copied());
         }
-        if let Some(drag) = self.queued_drags.back() {
-            return Some(drag.expected.id);
-        }
-        if let Some(Gesture::Node { context, node, .. }) = self.gesture.as_ref()
+        if let Some(Gesture::Node {
+            context,
+            node,
+            others,
+            ..
+        }) = self.gesture.as_ref()
             && self.editable(*context)
             && self.gesture_at_presented_bounds()
         {
-            return Some(*node);
+            ids.insert(*node);
+            ids.extend(others.keys().copied());
         }
-        state.pending_move.map(|pending| pending.node)
+        if let Some(pending) = &state.pending_move {
+            ids.insert(pending.node);
+            ids.extend(pending.others.keys().copied());
+        }
+        ids
+    }
+    fn transient_node(&self, state: &State) -> Option<NodeId> {
+        let ids = self.transient_nodes(state);
+        (ids.len() == 1).then(|| *ids.first().unwrap())
     }
 
     fn wire_visible(&self, start: Vec2, end: Vec2) -> bool {
@@ -3596,6 +3707,7 @@ impl Widget for View {
                                 Gesture::Node {
                                     node,
                                     start,
+                                    others,
                                     pointer: down,
                                     scale,
                                     dragging,
@@ -3609,7 +3721,16 @@ impl Widget for View {
                                         (position != start
                                             && position.x.is_finite()
                                             && position.y.is_finite())
-                                        .then_some(BlueprintEditKind::Move { node, position })
+                                        .then(|| {
+                                            node_move_kind(
+                                                node,
+                                                position,
+                                                others
+                                                    .into_iter()
+                                                    .map(|(id, p)| (id, p + delta / scale))
+                                                    .collect(),
+                                            )
+                                        })
                                     } else {
                                         if let Some(click) = value_click {
                                             if click.double_click {
@@ -3727,15 +3848,10 @@ impl Widget for View {
                             };
                             if let Some(kind) = kind {
                                 let mut s = self.state.borrow_mut();
-                                if let BlueprintEditKind::Move { node, position } = &kind {
+                                if let Some(pending) = PendingMove::from_kind(context, &kind) {
                                     // End can carry the whole displacement without an Update.
                                     self.last_value_click = None;
-                                    s.pending_move = Some(PendingMove {
-                                        context,
-                                        node: *node,
-                                        position: *position,
-                                        accepted: false,
-                                    });
+                                    s.pending_move = Some(pending);
                                 }
                                 s.stage_wire(context, &kind);
                                 s.edits.push(BlueprintEditAction { context, kind });
@@ -3943,6 +4059,11 @@ impl Widget for View {
                             node: node.id,
                             start: node.position,
                             position: node.position,
+                            others: self
+                                .drag_others(node.id, &document)
+                                .into_iter()
+                                .map(|(id, n)| (id, n.position))
+                                .collect(),
                             pointer: pointer.position,
                             origin,
                             scale,
@@ -3981,9 +4102,19 @@ impl Widget for View {
             }
             Kind::Inspector => return,
         };
-        self.state
-            .borrow_mut()
-            .select_target(selected, editor_input::SelectionIntent::Replace);
+        {
+            let mut s = self.state.borrow_mut();
+            if matches!(self.kind, Kind::Canvas)
+                && selected
+                    .is_some_and(|id| s.selected_nodes.len() > 1 && s.selected_nodes.contains(&id))
+            {
+                s.actions.clear();
+                s.selection_actions.clear();
+                s.select_target(selected, editor_input::SelectionIntent::Add);
+            } else {
+                s.select_target(selected, editor_input::SelectionIntent::Replace);
+            }
+        }
         if self.gesture.is_some() {
             let s = self.state.borrow();
             self.gesture_selection = Some((s.selected, s.selected_nodes.clone()));
@@ -4636,7 +4767,7 @@ mod tests {
             let action = {
                 let s = views.state.borrow();
                 assert_eq!(s.edits.len(), 1);
-                assert!(!s.pending_move.unwrap().accepted);
+                assert!(!s.pending_move.as_ref().unwrap().accepted);
                 s.edits[0].clone()
             };
             let mut next = action.context;
@@ -4660,7 +4791,7 @@ mod tests {
         views.move_submission_result(&action, true);
         views.set_edit_context(None, false, true);
         views.set_edit_context(Some(action.context), false, false);
-        assert!(views.state.borrow().pending_move.unwrap().accepted);
+        assert!(views.state.borrow().pending_move.as_ref().unwrap().accepted);
         let BlueprintEditKind::Move { position, .. } = action.kind else {
             panic!()
         };
@@ -4694,7 +4825,7 @@ mod tests {
             position + Vec2::new(40., 20.) / geometry.scale,
         );
         assert_eq!(
-            views.state.borrow().pending_move.unwrap().position,
+            views.state.borrow().pending_move.as_ref().unwrap().position,
             position
         );
         assert_eq!(graph.node(first).unwrap().position, Vec2::new(40., 40.));
@@ -4717,7 +4848,7 @@ mod tests {
                 .is_none()
         );
         assert!(views.take_edit_actions().is_empty());
-        assert!(views.state.borrow().pending_move.unwrap().accepted);
+        assert!(views.state.borrow().pending_move.as_ref().unwrap().accepted);
     }
 
     #[test]
@@ -4848,6 +4979,7 @@ mod tests {
                 node: first,
                 start: graph.node(first).unwrap().position,
                 position: graph.node(first).unwrap().position + Vec2::new(24., 12.),
+                others: Default::default(),
                 pointer: start,
                 origin: geometry.origin,
                 scale: geometry.scale,
@@ -6064,3 +6196,7 @@ mod drag_admission_tests;
 #[cfg(test)]
 #[path = "blueprint_pointer_intent_tests.rs"]
 mod pointer_intent_tests;
+
+#[cfg(test)]
+#[path = "blueprint_group_edit_tests.rs"]
+mod group_edit_tests;

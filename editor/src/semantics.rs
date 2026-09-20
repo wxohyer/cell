@@ -368,6 +368,7 @@ impl<'a> BlueprintSemanticAdapter<'a> {
             relations: Vec::new(),
             affordances: vec![
                 create_node_action(),
+                move_nodes_action(),
                 delete_nodes_action(),
                 duplicate_nodes_action(),
                 paste_fragment_action(),
@@ -808,6 +809,27 @@ fn delete_node_action() -> SemanticActionDescriptor {
     )
 }
 
+fn move_nodes_action() -> SemanticActionDescriptor {
+    let mut positions = parameter("blueprint.positions", "目标坐标", SemanticValueKind::List);
+    let mut point = SemanticValueSchema::of_kind(SemanticValueKind::List);
+    let mut number = SemanticValueSchema::of_kind(SemanticValueKind::Number);
+    number.minimum = Some(-1e7);
+    number.maximum = Some(1e7);
+    point.item = Some(Box::new(number));
+    positions.schema.item = Some(Box::new(point));
+    positions.description = Some(
+        "One [x,y] author position for each node reference; all targets validated before mutation"
+            .into(),
+    );
+    action(
+        "blueprint.nodes_move",
+        "移动选中节点",
+        ActionRisk::Reversible,
+        true,
+        vec![nodes_parameter(), positions],
+    )
+}
+
 fn delete_nodes_action() -> SemanticActionDescriptor {
     action(
         "blueprint.nodes_delete",
@@ -1138,7 +1160,7 @@ impl IntoSemanticValue for &str {
 }
 
 pub(crate) fn project_operation_schema() -> cell_project::ProjectDomainSchema {
-    let operations = [(create_node_action(), "blueprint.graph"), (delete_nodes_action(), "blueprint.graph"), (duplicate_nodes_action(), "blueprint.graph"), (paste_fragment_action(), "blueprint.graph"), (move_node_action(), "blueprint.node"), (clone_node_action(), "blueprint.node"),
+    let operations = [(create_node_action(), "blueprint.graph"), (move_nodes_action(), "blueprint.graph"), (delete_nodes_action(), "blueprint.graph"), (duplicate_nodes_action(), "blueprint.graph"), (paste_fragment_action(), "blueprint.graph"), (move_node_action(), "blueprint.node"), (clone_node_action(), "blueprint.node"),
         (set_property_action(), "blueprint.node"), (delete_node_action(), "blueprint.node"), (connect_port_action(), "blueprint.pin"), (disconnect_port_action(), "blueprint.pin")]
         .into_iter().map(|(mut action, kind)| {
             for parameter in &mut action.parameters {

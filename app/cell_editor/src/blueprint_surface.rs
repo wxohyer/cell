@@ -40,6 +40,7 @@ struct State {
     status: String,
     epoch: u64,
     context: Option<BlueprintEditContext>,
+    author_context: Option<BlueprintEditContext>,
     read_only: bool,
     busy: bool,
     edits: Vec<BlueprintEditAction>,
@@ -315,6 +316,7 @@ impl BlueprintViews {
             s.field_select = None;
         }
         if !same {
+            s.author_context = None;
             s.actions.clear();
             s.selection_actions.clear();
             s.clear_queued_edits();
@@ -384,6 +386,20 @@ impl BlueprintViews {
     }
     pub fn take_selection_actions(&self) -> Vec<(Vec<NodeId>, Option<NodeId>)> {
         std::mem::take(&mut self.state.borrow_mut().selection_actions)
+    }
+    pub fn node_drag_cursor(&self, scene: &eui::UiScene) -> Option<eui::CursorIcon> {
+        let ids = self.state.borrow().view_ids.clone();
+        ids.into_iter().find_map(|id| {
+            scene
+                .with_widget(id, |widget| {
+                    let view = widget.as_any().downcast_ref::<View>()?;
+                    (matches!(view.kind, Kind::Canvas)
+                        && matches!(view.gesture, Some(Gesture::Node { .. }))
+                        && view.gesture_at_presented_bounds())
+                    .then_some(eui::CursorIcon::Grabbing)
+                })
+                .flatten()
+        })
     }
     pub fn has_active_interaction(&self, scene: &eui::UiScene) -> bool {
         self.state.borrow().view_ids.iter().any(|id| {
@@ -480,6 +496,7 @@ impl BlueprintViews {
     ) {
         self.sync(Some(document), selected, status);
         let mut s = self.state.borrow_mut();
+        s.author_context = Some(context);
         // A new authoritative graph replaces the preview atomically. Busy/context-only
         // changes cannot retire it; only graph delivery or a correlated rejection can.
         if s.pending_wire
@@ -1002,6 +1019,7 @@ impl BlueprintViews {
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct PaintedCanvas {
+    context: Option<BlueprintEditContext>,
     widget: WidgetId,
     bounds: Rect,
     origin: Vec2,
@@ -1652,8 +1670,63 @@ impl View {
         {
             return false;
         }
-        self.gesture_geometry
-            .is_some_and(|frozen| state.geometry.is_some_and(|current| current == frozen))
+        // A publication retires the author's geometry lease before the next paint.
+        // The screen-space camera is still valid: do not confuse that lease handoff
+        // with an actual pan/resize. The original author context is checked above.
+        self.gesture_geometry.is_some_and(|frozen| {
+            state.painted_canvas.is_some_and(|painted| {
+                painted.widget == frozen.widget
+                    && painted.bounds == frozen.bounds
+                    && painted.origin == frozen.origin
+                    && painted.scale == frozen.scale
+                    && painted.context.is_some_and(|context| {
+                        context.project == frozen.context.project
+                            && context.asset == frozen.context.asset
+                    })
+            })
+        })
+    }
+    /// Bind a new gesture to the delivered author and the camera actually on screen.
+    /// A same-document receipt can arrive immediately before Down, with no paint in
+    /// between. Never fabricate a camera from provisional layout or an unseen owner.
+    fn capture_gesture_geometry(&self, context: BlueprintEditContext) -> Option<CanvasGeometry> {
+        if !self.editable(context) {
+            return None;
+        }
+        let state = self.state.borrow();
+        let painted = state.painted_canvas?;
+        let owner = painted.context?;
+        if painted.widget != self.id
+            || painted.bounds != self.bounds
+            || owner.project != context.project
+            || owner.asset != context.asset
+            || !painted.scale.is_finite()
+            || painted.scale <= 0.
+        {
+            return None;
+        }
+        // A command context alone is not evidence that its author graph arrived.
+        let delivered = match state.author_context {
+            Some(author) => author == context,
+            None => state
+                .geometry
+                .is_some_and(|geometry| geometry.context == context),
+        };
+        if !delivered {
+            return None;
+        }
+        let document = state.document.as_ref()?;
+        if self.transform(document) != (painted.origin, painted.scale) {
+            return None;
+        }
+        Some(CanvasGeometry {
+            widget: self.id,
+            bounds: painted.bounds,
+            origin: painted.origin,
+            scale: painted.scale,
+            context,
+            lease: state.geometry_lease,
+        })
     }
     fn gesture_at_presented_bounds(&self) -> bool {
         self.gesture_valid()
@@ -1664,6 +1737,12 @@ impl View {
     fn cancel_stale(&mut self) {
         let keep_submitted_field = self.reconcile_submitted_field();
         if self.gesture.is_some() && !self.gesture_valid() {
+            let state = self.state.borrow();
+            log::debug!(target: "cell_editor::blueprint_drag",
+                "cancel captured gesture: author_context={:?} busy={} readonly={} selection={:?} frozen_camera={:?} painted_camera={:?}",
+                state.context, state.busy, state.read_only, state.selected,
+                self.gesture_geometry, state.painted_canvas);
+            drop(state);
             self.gesture = None;
             self.dirty = true;
         }
@@ -2030,7 +2109,12 @@ impl View {
                 .prepare(&document, scale, None);
         }
         let mut s = self.state.borrow_mut();
+        let painted_context = s
+            .author_context
+            .or(context)
+            .or_else(|| s.painted_canvas.and_then(|painted| painted.context));
         s.painted_canvas = Some(PaintedCanvas {
+            context: painted_context,
             widget: self.id,
             bounds: self.bounds,
             origin,
@@ -3133,6 +3217,7 @@ impl Widget for View {
             self.dirty = true;
         }
         if was_gesture && self.gesture.is_none() {
+            ctx.set_cursor_icon(eui::CursorIcon::Default);
             ctx.release_pointer();
             ctx.request_paint();
         }
@@ -3207,6 +3292,7 @@ impl Widget for View {
             if self.field.is_some() {
                 return;
             }
+            ctx.set_cursor_icon(eui::CursorIcon::Default);
             self.gesture = None;
             self.drag = None;
             self.cancel_field();
@@ -3220,6 +3306,7 @@ impl Widget for View {
         };
         if editor_input::is_key_event(event) {
             if key_action(&self.state.borrow(), event, BlueprintKeyAction::Cancel) {
+                ctx.set_cursor_icon(eui::CursorIcon::Default);
                 self.gesture = None;
                 self.drag = None;
                 self.cancel_field();
@@ -3354,6 +3441,7 @@ impl Widget for View {
         if matches!(self.kind, Kind::Canvas) {
             match pointer.phase {
                 editor_input::PointerPhase::Cancel | editor_input::PointerPhase::Leave => {
+                    ctx.set_cursor_icon(eui::CursorIcon::Default);
                     self.gesture = None;
                     self.drag = None;
                     self.clear_hover();
@@ -3374,6 +3462,9 @@ impl Widget for View {
                         return;
                     }
                     self.drag = None;
+                    if matches!(self.gesture, Some(Gesture::Node { .. })) {
+                        ctx.set_cursor_icon(eui::CursorIcon::Grabbing);
+                    }
                     if let Some(gesture) = &mut self.gesture {
                         match gesture {
                             Gesture::Node {
@@ -3414,6 +3505,7 @@ impl Widget for View {
                         return;
                     }
                     if let Some(gesture) = self.gesture.take() {
+                        ctx.set_cursor_icon(eui::CursorIcon::Default);
                         self.gesture_geometry = None;
                         let context = gesture.context();
                         if self.editable(context) {
@@ -3593,7 +3685,9 @@ impl Widget for View {
         {
             let (origin, scale) = self.transform(&document);
             let context = self.state.borrow().context.filter(|c| self.editable(*c));
-            if let Some(context) = context {
+            if let Some(context) = context
+                && let Some(geometry) = self.capture_gesture_geometry(context)
+            {
                 self.gesture = self
                     .hit_pin(&document, pointer.position, origin, scale)
                     .map(|(node, pin)| Gesture::Disconnect { context, node, pin })
@@ -3603,7 +3697,7 @@ impl Widget for View {
                     });
                 if self.gesture.is_some() {
                     self.clear_hover();
-                    self.gesture_geometry = self.state.borrow().geometry;
+                    self.gesture_geometry = Some(geometry);
                     let s = self.state.borrow();
                     self.gesture_selection = Some((s.selected, s.selected_nodes.clone()));
                     self.dirty = true;
@@ -3728,7 +3822,10 @@ impl Widget for View {
                             && s.pending_wire.is_none()
                     })
                 };
-                if let Some(context) = context {
+                if let Some(context) = context
+                    && let Some(geometry) = self.capture_gesture_geometry(context)
+                {
+                    self.gesture_geometry = Some(geometry);
                     if let Some((node, pin)) = hit_pin {
                         self.gesture = Some(Gesture::Wire {
                             context,
@@ -3754,8 +3851,15 @@ impl Widget for View {
                 }
                 if self.gesture.is_some() {
                     self.clear_hover();
-                    self.gesture_geometry = self.state.borrow().geometry;
                     ctx.capture_pointer();
+                    log::debug!(target: "cell_editor::blueprint_drag", "begin captured gesture: node={:?} context={:?}", selected, context);
+                } else if selected.is_some() {
+                    let state = self.state.borrow();
+                    log::debug!(target: "cell_editor::blueprint_drag",
+                        "press not armed: node={:?} busy={} readonly={} pending_move={} pending_field={} pending_wire={} command_context={:?} author_context={:?} painted_camera={:?}",
+                        selected, state.busy, state.read_only, state.pending_move.is_some(),
+                        state.pending_field.is_some(), state.pending_wire.is_some(), state.context,
+                        state.author_context, state.painted_canvas);
                 } else if selected.is_none() {
                     self.drag = Some(pointer.position);
                     ctx.capture_pointer();
@@ -3777,6 +3881,9 @@ impl Widget for View {
         if self.gesture.is_some() {
             let s = self.state.borrow();
             self.gesture_selection = Some((s.selected, s.selected_nodes.clone()));
+        }
+        if matches!(self.gesture, Some(Gesture::Node { .. })) {
+            ctx.set_cursor_icon(eui::CursorIcon::Grabbing);
         }
         ctx.request_focus();
         ctx.request_paint();
@@ -5830,3 +5937,7 @@ mod immediate_drag_tests;
 #[cfg(test)]
 #[path = "blueprint_press_drag_tests.rs"]
 mod press_drag_tests;
+
+#[cfg(test)]
+#[path = "blueprint_drag_admission_tests.rs"]
+mod drag_admission_tests;

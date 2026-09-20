@@ -1974,7 +1974,11 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
                 );
             }
         }
-        let cursor = frame.cursor_icon;
+        // Cursor feedback must not wait for author-command processing or mesh uploads.
+        // None means this frame did not evaluate a cursor; preserve the previous one.
+        if let Some(cursor) = frame.cursor_icon {
+            self.apply_cursor(cursor);
+        }
         let ime = frame.ime_position;
         let requests = frame.clipboard_requests.clone();
         let animations_active = frame.animations_active;
@@ -2015,12 +2019,6 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             }
         }
         log::debug!(target: "cell_host_trace", "window={:?} uploaded mesh_bytes={} atlas_bytes={}", self.window.id(), self.renderer.current_frame_stats(false).mesh_upload_bytes, self.renderer.current_frame_stats(false).atlas_upload_bytes);
-        // `None` means that this frame did not evaluate a pointer cursor (for
-        // example an animation-only frame). Keep the last platform cursor in
-        // that case instead of resetting it every redraw.
-        if let Some(cursor) = cursor {
-            self.apply_cursor(cursor);
-        }
         self.apply_ime(ime);
     }
 
@@ -2454,6 +2452,7 @@ fn window_event_needs_ui_frame(event: &WindowEvent) -> bool {
 fn map_cursor(icon: CursorIcon) -> WinitCursorIcon {
     match icon {
         CursorIcon::Default | CursorIcon::Hidden => WinitCursorIcon::Default,
+        CursorIcon::Grabbing => WinitCursorIcon::Grabbing,
         CursorIcon::EwResize => WinitCursorIcon::EwResize,
         CursorIcon::NsResize => WinitCursorIcon::NsResize,
         CursorIcon::NeswResize => WinitCursorIcon::NeswResize,
@@ -2463,6 +2462,17 @@ fn map_cursor(icon: CursorIcon) -> WinitCursorIcon {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
+    #[test]
+    fn blueprint_drag_cursor_maps_to_native_grabbing() {
+        assert_eq!(
+            super::map_cursor(eui::CursorIcon::Grabbing),
+            super::WinitCursorIcon::Grabbing
+        );
+        assert_eq!(
+            super::map_cursor(eui::CursorIcon::Default),
+            super::WinitCursorIcon::Default
+        );
+    }
     #[test]
     fn readback_generations_arm_once_without_swallowing_an_adjacent_ticket() {
         let mut last = None;

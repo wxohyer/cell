@@ -2,6 +2,8 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CursorIcon {
     Default,
+    /// A captured drag, as opposed to a merely selected or hovered item.
+    Grabbing,
     /// A retained UI surface renders a custom cursor at its pointer position.
     Hidden,
     EwResize,

@@ -141,6 +141,7 @@ pub struct CellEditor {
     basic_edits: basic_edit::BasicEditState,
     input_state: EditorInputState,
     disconnect_cursor_visible: bool,
+    node_drag_cursor_visible: bool,
     #[cfg(not(target_arch = "wasm32"))]
     project_picker: Box<dyn ProjectPicker>,
     #[cfg(target_arch = "wasm32")]
@@ -329,6 +330,7 @@ impl CellEditor {
             basic_edits: basic_edit::BasicEditState::default(),
             input_state: EditorInputState::default(),
             disconnect_cursor_visible: false,
+            node_drag_cursor_visible: false,
             #[cfg(not(target_arch = "wasm32"))]
             project_picker,
             #[cfg(target_arch = "wasm32")]
@@ -2909,6 +2911,20 @@ impl EuiApplication for CellEditor {
             });
         }
         self.disconnect_cursor_visible = cursor_visible;
+        let node_cursor = self
+            .blueprint_views
+            .node_drag_cursor(self.declarative.runtime().scene());
+        if let Some(cursor) = node_cursor {
+            frame.cursor_icon = Some(cursor);
+        } else if self.node_drag_cursor_visible
+            && frame
+                .cursor_icon
+                .is_none_or(|cursor| cursor == eui::CursorIcon::Grabbing)
+        {
+            // A receipt, owner switch or focus loss can cancel without a pointer Move.
+            frame.cursor_icon = Some(eui::CursorIcon::Default);
+        }
+        self.node_drag_cursor_visible = node_cursor.is_some();
         self.editor_documents.validate_scene_gestures(
             &self.declarative,
             &self.project_controller,

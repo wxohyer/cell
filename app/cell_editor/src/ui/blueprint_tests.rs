@@ -1096,3 +1096,6 @@ fn immediate_drag_survives_multiple_selection_changes_in_one_input_batch() {
 }
 #[path = "blueprint_press_drag_host_tests.rs"]
 mod press_drag_host_tests;
+
+#[path = "blueprint_drag_admission_host_tests.rs"]
+mod drag_admission_host_tests;

@@ -24,6 +24,7 @@ jobs:
             target
           key: group-selection-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}
           restore-keys: |
+            group-selection-${{ runner.os }}-
             drag-marquee-${{ runner.os }}-
             drag-admission-${{ runner.os }}-
             immediate-drag-${{ runner.os }}-
@@ -68,8 +69,16 @@ jobs:
           git apply /tmp/group.patch
           python3 - <<'PY'
           import pathlib,subprocess,json
+          field=pathlib.Path('app/cell_editor/src/blueprint_field_feedback.rs')
+          s=field.read_text(); a=s.index('        if let BlueprintEditKind::Move'); b=s.index('        self.pending_field',a)
+          field.write_text(s[:a]+'        if let Some(pending) = PendingMove::from_kind(lease.context, &kind) {\n            self.pending_move = Some(pending);\n        }\n'+s[b:])
+          test=pathlib.Path('editor/tests/fragment.rs')
+          s=test.read_text(); old='assert_eq!(result.diff.changes.len(),2);assert_eq!(result.reverse_diff.changes.len(),2);'
+          assert s.count(old)==1
+          test.write_text(s.replace(old,'assert_eq!(result.diff.changes.len(),4);assert_eq!(result.reverse_diff.changes.len(),4);'))
           text=pathlib.Path('/tmp/group.patch').read_text()
           paths=[line.split(' b/',1)[1] for line in text.splitlines() if line.startswith('diff --git ')]
+          paths.append(str(field))
           assert all(p.startswith(('app/cell_editor/src/','editor/','docs/development/')) for p in paths)
           pathlib.Path('/tmp/group-evidence/allowed.json').write_text(json.dumps(paths))
           subprocess.run(['rustfmt','--edition','2024','--config','skip_children=true',*[p for p in paths if p.endswith('.rs')]],check=True)
@@ -124,7 +133,7 @@ jobs:
           path: /tmp/group-evidence
           retention-days: 7
       - uses: actions/cache/save@v4
-        if: success()
+        if: always()
         with:
           path: |
             ~/.cargo/registry

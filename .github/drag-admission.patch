@@ -1,5 +1,5 @@
 diff --git a/app/cell_editor/src/blueprint_surface.rs b/app/cell_editor/src/blueprint_surface.rs
-index 63a3aa9..244f9be 100644
+index 63a3aa9..6afedfa 100644
 --- a/app/cell_editor/src/blueprint_surface.rs
 +++ b/app/cell_editor/src/blueprint_surface.rs
 @@ -40,6 +40,7 @@ struct State {
@@ -53,7 +53,7 @@ index 63a3aa9..244f9be 100644
      widget: WidgetId,
      bounds: Rect,
      origin: Vec2,
-@@ -1652,8 +1668,59 @@ impl View {
+@@ -1652,8 +1668,61 @@ impl View {
          {
              return false;
          }
@@ -95,9 +95,11 @@ index 63a3aa9..244f9be 100644
 +            return None;
 +        }
 +        // A command context alone is not evidence that its author graph arrived.
-+        if state.author_context != Some(context)
-+            && !state.geometry.is_some_and(|geometry| geometry.context == context)
-+        {
++        let delivered = match state.author_context {
++            Some(author) => author == context,
++            None => state.geometry.is_some_and(|geometry| geometry.context == context),
++        };
++        if !delivered {
 +            return None;
 +        }
 +        let document = state.document.as_ref()?;
@@ -115,7 +117,7 @@ index 63a3aa9..244f9be 100644
      }
      fn gesture_at_presented_bounds(&self) -> bool {
          self.gesture_valid()
-@@ -1664,6 +1731,12 @@ impl View {
+@@ -1664,6 +1733,12 @@ impl View {
      fn cancel_stale(&mut self) {
          let keep_submitted_field = self.reconcile_submitted_field();
          if self.gesture.is_some() && !self.gesture_valid() {
@@ -128,15 +130,19 @@ index 63a3aa9..244f9be 100644
              self.gesture = None;
              self.dirty = true;
          }
-@@ -2031,6 +2104,7 @@ impl View {
+@@ -2030,7 +2105,11 @@ impl View {
+                 .prepare(&document, scale, None);
          }
          let mut s = self.state.borrow_mut();
++        let painted_context = s.author_context.or(context).or_else(|| {
++            s.painted_canvas.and_then(|painted| painted.context)
++        });
          s.painted_canvas = Some(PaintedCanvas {
-+            context,
++            context: painted_context,
              widget: self.id,
              bounds: self.bounds,
              origin,
-@@ -3133,6 +3207,7 @@ impl Widget for View {
+@@ -3133,6 +3212,7 @@ impl Widget for View {
              self.dirty = true;
          }
          if was_gesture && self.gesture.is_none() {
@@ -144,7 +150,7 @@ index 63a3aa9..244f9be 100644
              ctx.release_pointer();
              ctx.request_paint();
          }
-@@ -3207,6 +3282,7 @@ impl Widget for View {
+@@ -3207,6 +3287,7 @@ impl Widget for View {
              if self.field.is_some() {
                  return;
              }
@@ -152,7 +158,7 @@ index 63a3aa9..244f9be 100644
              self.gesture = None;
              self.drag = None;
              self.cancel_field();
-@@ -3220,6 +3296,7 @@ impl Widget for View {
+@@ -3220,6 +3301,7 @@ impl Widget for View {
          };
          if editor_input::is_key_event(event) {
              if key_action(&self.state.borrow(), event, BlueprintKeyAction::Cancel) {
@@ -160,7 +166,7 @@ index 63a3aa9..244f9be 100644
                  self.gesture = None;
                  self.drag = None;
                  self.cancel_field();
-@@ -3354,6 +3431,7 @@ impl Widget for View {
+@@ -3354,6 +3436,7 @@ impl Widget for View {
          if matches!(self.kind, Kind::Canvas) {
              match pointer.phase {
                  editor_input::PointerPhase::Cancel | editor_input::PointerPhase::Leave => {
@@ -168,7 +174,7 @@ index 63a3aa9..244f9be 100644
                      self.gesture = None;
                      self.drag = None;
                      self.clear_hover();
-@@ -3374,6 +3452,9 @@ impl Widget for View {
+@@ -3374,6 +3457,9 @@ impl Widget for View {
                          return;
                      }
                      self.drag = None;
@@ -178,7 +184,7 @@ index 63a3aa9..244f9be 100644
                      if let Some(gesture) = &mut self.gesture {
                          match gesture {
                              Gesture::Node {
-@@ -3414,6 +3495,7 @@ impl Widget for View {
+@@ -3414,6 +3500,7 @@ impl Widget for View {
                          return;
                      }
                      if let Some(gesture) = self.gesture.take() {
@@ -186,7 +192,7 @@ index 63a3aa9..244f9be 100644
                          self.gesture_geometry = None;
                          let context = gesture.context();
                          if self.editable(context) {
-@@ -3593,7 +3675,9 @@ impl Widget for View {
+@@ -3593,7 +3680,9 @@ impl Widget for View {
          {
              let (origin, scale) = self.transform(&document);
              let context = self.state.borrow().context.filter(|c| self.editable(*c));
@@ -197,7 +203,7 @@ index 63a3aa9..244f9be 100644
                  self.gesture = self
                      .hit_pin(&document, pointer.position, origin, scale)
                      .map(|(node, pin)| Gesture::Disconnect { context, node, pin })
-@@ -3603,7 +3687,7 @@ impl Widget for View {
+@@ -3603,7 +3692,7 @@ impl Widget for View {
                      });
                  if self.gesture.is_some() {
                      self.clear_hover();
@@ -206,7 +212,7 @@ index 63a3aa9..244f9be 100644
                      let s = self.state.borrow();
                      self.gesture_selection = Some((s.selected, s.selected_nodes.clone()));
                      self.dirty = true;
-@@ -3728,7 +3812,10 @@ impl Widget for View {
+@@ -3728,7 +3817,10 @@ impl Widget for View {
                              && s.pending_wire.is_none()
                      })
                  };
@@ -218,7 +224,7 @@ index 63a3aa9..244f9be 100644
                      if let Some((node, pin)) = hit_pin {
                          self.gesture = Some(Gesture::Wire {
                              context,
-@@ -3754,8 +3841,15 @@ impl Widget for View {
+@@ -3754,8 +3846,15 @@ impl Widget for View {
                  }
                  if self.gesture.is_some() {
                      self.clear_hover();
@@ -235,7 +241,7 @@ index 63a3aa9..244f9be 100644
                  } else if selected.is_none() {
                      self.drag = Some(pointer.position);
                      ctx.capture_pointer();
-@@ -3778,6 +3872,9 @@ impl Widget for View {
+@@ -3778,6 +3877,9 @@ impl Widget for View {
              let s = self.state.borrow();
              self.gesture_selection = Some((s.selected, s.selected_nodes.clone()));
          }
@@ -245,7 +251,7 @@ index 63a3aa9..244f9be 100644
          ctx.request_focus();
          ctx.request_paint();
          ctx.stop_propagation();
-@@ -5830,3 +5927,7 @@ mod immediate_drag_tests;
+@@ -5830,3 +5932,7 @@ mod immediate_drag_tests;
  #[cfg(test)]
  #[path = "blueprint_press_drag_tests.rs"]
  mod press_drag_tests;

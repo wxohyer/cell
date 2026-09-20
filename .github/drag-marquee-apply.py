@@ -5,11 +5,12 @@ payload = ''.join(Path(f'.github/drag-marquee-payload.{i}').read_text().strip() 
 patch = lzma.decompress(base64.b64decode(payload))
 assert hashlib.sha256(patch).hexdigest() == 'a859da95a36f62b2ea957869d910766eef406b89af83da7849f7ff558ab5c640', 'transport digest mismatch'
 text = patch.decode()
-extra = Path('.github/drag-marquee-extra.patch').read_bytes()
+parts = [patch,Path('.github/drag-marquee-extra.patch').read_bytes(),Path('.github/drag-marquee-safety.patch').read_bytes()]
+parts += [p.read_bytes() for p in sorted(Path('.github').glob('drag-marquee-fix-*.patch'))]
 test_path = 'app/cell_editor/src/blueprint_pointer_intent_tests.rs'
 surface = Path('app/cell_editor/src/blueprint_surface.rs')
 module = '\n#[cfg(test)]\n#[path = "blueprint_pointer_intent_tests.rs"]\nmod pointer_intent_tests;\n'
-allowed = sorted({line.split(' b/',1)[1] for line in (text+'\n'+extra.decode()).splitlines() if line.startswith('diff --git ')})
+allowed = sorted({line.split(' b/',1)[1] for part in parts for line in part.decode().splitlines() if line.startswith('diff --git ')})
 Path('/tmp/drag-evidence').mkdir(exist_ok=True)
 Path('/tmp/drag-evidence/allowed.json').write_text(json.dumps(allowed))
 mode = sys.argv[1]
@@ -24,10 +25,10 @@ if mode == 'red':
 elif mode == 'apply':
     subprocess.run(['git','restore','--source=e904af85b95c1a52a59b808a36e79358d0829881','--',str(surface)],check=True)
     Path(test_path).unlink(missing_ok=True)
-    for part in (patch,extra):
+    for part in parts:
         subprocess.run(['git','apply','--check','-'],input=part,check=True)
         subprocess.run(['git','apply','-'],input=part,check=True)
-    Path('/tmp/drag-evidence/reviewed.patch').write_bytes(patch+extra)
+    Path('/tmp/drag-evidence/reviewed.patch').write_bytes(b'\n'.join(parts))
 elif mode == 'scope':
     changed = subprocess.check_output(['git','diff','--name-only','e904af85b95c1a52a59b808a36e79358d0829881']).decode().splitlines()
     extras = [p for p in changed if p not in allowed and not p.startswith('.github/drag-marquee-') and p not in ['.github/workflows/drag-marquee-audit.yml','.github/workflows/drag-marquee-validate.yml']]

@@ -2227,7 +2227,7 @@ mod material_bindings_gpu {
 async fn six_orthographic_views_render_matching_grid_planes() {
     let ctx = context().await;
     let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
-    let mut renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
+    let renderer = StaticSceneRenderer::new(&ctx, StaticSceneLimits::default());
     let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
     let a = target(&ctx);
     let b = target(&ctx);

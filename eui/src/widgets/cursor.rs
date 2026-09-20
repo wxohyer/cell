@@ -4,6 +4,8 @@ pub enum CursorIcon {
     Default,
     /// A captured drag, as opposed to a merely selected or hovered item.
     Grabbing,
+    /// View-local rectangle selection.
+    Crosshair,
     /// A retained UI surface renders a custom cursor at its pointer position.
     Hidden,
     EwResize,

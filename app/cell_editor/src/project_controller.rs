@@ -2740,6 +2740,26 @@ impl ProjectController {
         self.current_catalog()
     }
 
+    /// A deterministic first-writer barrier for real host interaction regressions.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn pause_writer_for_test(&mut self) -> std::sync::mpsc::Sender<()> {
+        assert!(!self.tasks.is_pending());
+        let (send, receive) = std::sync::mpsc::channel();
+        let receive = Arc::new(std::sync::Mutex::new(Some(receive)));
+        self.tasks = ProjectTaskHost::with_spawner(Arc::new(move |name, task| {
+            let receive = receive.lock().unwrap().take();
+            std::thread::Builder::new()
+                .name(name.into())
+                .spawn(move || {
+                    if receive.is_none_or(|gate| gate.recv().is_ok()) {
+                        task();
+                    }
+                })
+                .map(|_| ())
+        }));
+        send
+    }
+
     #[cfg(all(test, not(target_arch = "wasm32")))]
     pub(crate) fn set_user_state_root_for_test(&mut self, root: std::path::PathBuf) {
         self.provider = Some(Arc::new(DesktopProjectStoreProvider::with_user_state_root(

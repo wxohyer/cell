@@ -13,6 +13,15 @@ pub struct BlueprintEditContext {
     pub document_revision: u64,
 }
 
+/// Exact predecessor receipt, issued only after an Applied write and its author delivery.
+/// A queued pointer intent may use this to establish a new, revalidated Draft;
+/// it is never a replacement revision for an already constructed Command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlueprintAppliedReceipt {
+    pub before: BlueprintEditContext,
+    pub after: BlueprintEditContext,
+}
+
 #[derive(Clone, Debug)]
 pub struct BlueprintEditAction {
     pub context: BlueprintEditContext,

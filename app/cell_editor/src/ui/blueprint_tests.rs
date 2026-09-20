@@ -1099,3 +1099,6 @@ mod press_drag_host_tests;
 
 #[path = "blueprint_drag_admission_host_tests.rs"]
 mod drag_admission_host_tests;
+
+#[path = "blueprint_queued_drag_host_tests.rs"]
+mod queued_drag_host_tests;

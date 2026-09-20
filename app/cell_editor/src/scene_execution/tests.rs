@@ -10,7 +10,6 @@ use std::sync::Arc;
 
 struct Fixture {
     snapshot: SceneResourceSnapshot,
-    entity: SceneEntityId,
     clip: Option<ResourceVersion>,
     animator: Option<SceneComponentId>,
 }
@@ -319,7 +318,6 @@ fn fixture(with_model: bool, model_anchor: bool) -> Fixture {
     assert_eq!(snapshot.effect_instances().unwrap().len(), 1);
     Fixture {
         snapshot,
-        entity,
         clip,
         animator,
     }

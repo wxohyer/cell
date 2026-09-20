@@ -433,8 +433,4 @@ impl EffectDocument {
             self.update_widgets(ui);
         }
     }
-    #[cfg(test)]
-    pub fn is_ready(&self) -> bool {
-        self.preview.is_ready() && self.error.is_none()
-    }
 }

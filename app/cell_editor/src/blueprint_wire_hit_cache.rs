@@ -11,7 +11,7 @@ struct HitWire {
 pub(super) struct WireHitCache {
     document: Option<Arc<BlueprintEditor>>,
     scale: f32,
-    moving: Option<(NodeId, Vec2)>,
+    moving: Vec<(NodeId, Vec2)>,
     nodes: Vec<Rect>,
     wires: Vec<HitWire>,
     last_query: Option<(Vec2, Option<WirePreview>, Option<(NodeId, usize)>)>,
@@ -26,6 +26,14 @@ impl WireHitCache {
         document: &Arc<BlueprintEditor>,
         scale: f32,
         moving: Option<(NodeId, Vec2)>,
+    ) -> bool {
+        self.prepare_many(document, scale, moving.as_slice())
+    }
+    pub(super) fn prepare_many(
+        &mut self,
+        document: &Arc<BlueprintEditor>,
+        scale: f32,
+        moving: &[(NodeId, Vec2)],
     ) -> bool {
         // Same bounded author-display budget as BlueprintController. No unbounded hit allocation.
         if !scale.is_finite()
@@ -46,8 +54,9 @@ impl WireHitCache {
         }
         let position = |n: &BlueprintNode| {
             moving
-                .filter(|(id, _)| *id == n.id)
-                .map_or(n.position, |(_, p)| p)
+                .iter()
+                .find(|(id, _)| *id == n.id)
+                .map_or(n.position, |(_, p)| *p)
         };
         let nodes: BTreeMap<_, _> = document.nodes.iter().map(|n| (n.id, n)).collect();
         self.nodes = document
@@ -97,7 +106,7 @@ impl WireHitCache {
         }
         self.document = Some(document.clone());
         self.scale = scale;
-        self.moving = moving;
+        self.moving = moving.to_vec();
         #[cfg(test)]
         {
             self.builds += 1;

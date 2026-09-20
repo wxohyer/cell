@@ -26,6 +26,7 @@ static NEXT_RUN: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SceneRunId(u64);
 impl SceneRunId {
+    #[cfg(test)]
     pub fn value(self) -> u64 {
         self.0
     }
@@ -110,16 +111,9 @@ impl SceneExecutionSession {
     pub fn run_id(&self) -> Option<SceneRunId> {
         self.run_id
     }
+    #[cfg(test)]
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
-    }
-    pub fn diagnostics(&self) -> &[String] {
-        &self.diagnostics
-    }
-    pub fn frame_warning(&self) -> Option<&str> {
-        self.running
-            .as_ref()
-            .and_then(|r| r.effects.warning.as_deref())
     }
     pub fn source(&self) -> Option<&Arc<SceneResourceSnapshot>> {
         self.running.as_ref().map(|r| &r.source)
@@ -311,6 +305,7 @@ impl SceneExecutionSession {
     }
     /// Caller supplies a freshly authorized source after ProjectRevision changes. An unrelated
     /// project edit may continue; source/closure changes always terminate, never silently hot reload.
+    #[cfg(test)]
     pub fn reauthorize(&mut self, source: &SceneResourceSnapshot) -> bool {
         if !matches!(
             self.state,

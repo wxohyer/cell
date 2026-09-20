@@ -27,6 +27,7 @@ pub(super) struct BlueprintControllerState {
     error: Option<String>,
     generation: Arc<AtomicU64>,
     pending_edit: bool,
+    applied_receipt: Option<crate::blueprint_actions::BlueprintAppliedReceipt>,
 }
 pub(super) enum BlueprintTaskEvent {
     Loaded {
@@ -59,6 +60,14 @@ impl ProjectController {
             .snapshot
             .as_deref()
             .filter(|s| (s.project, s.asset, s.project_revision.value()) == key)
+    }
+    pub fn blueprint_applied_receipt(
+        &self,
+    ) -> Option<crate::blueprint_actions::BlueprintAppliedReceipt> {
+        let receipt = self.blueprint_author.applied_receipt?;
+        self.blueprint_edit_context()
+            .filter(|current| *current == receipt.after)
+            .map(|_| receipt)
     }
     pub fn blueprint_selected_node(&self) -> Option<NodeId> {
         self.blueprint_snapshot()
@@ -178,6 +187,18 @@ impl ProjectController {
                     && let Some(Ok(delivery)) = delivery
                     && delivery.projection == self.browser_projection
                 {
+                    self.blueprint_author.applied_receipt =
+                        self.blueprint_edit_context().map(|before| {
+                            crate::blueprint_actions::BlueprintAppliedReceipt {
+                                before,
+                                after: BlueprintEditContext {
+                                    project: delivery.snapshot.project,
+                                    asset: delivery.snapshot.asset,
+                                    project_revision: delivery.snapshot.project_revision,
+                                    document_revision: delivery.snapshot.document_revision,
+                                },
+                            }
+                        });
                     let revision = delivery.snapshot.project_revision;
                     self.document_revision = Some(revision);
                     self.document_metadata = delivery.metadata;
@@ -625,6 +646,7 @@ impl ProjectController {
         result
     }
     pub(super) fn invalidate_blueprint_work(&mut self) {
+        self.blueprint_author.applied_receipt = None;
         self.blueprint_author
             .generation
             .fetch_add(1, Ordering::AcqRel);

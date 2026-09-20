@@ -2453,6 +2453,7 @@ fn map_cursor(icon: CursorIcon) -> WinitCursorIcon {
     match icon {
         CursorIcon::Default | CursorIcon::Hidden => WinitCursorIcon::Default,
         CursorIcon::Grabbing => WinitCursorIcon::Grabbing,
+        CursorIcon::Crosshair => WinitCursorIcon::Crosshair,
         CursorIcon::EwResize => WinitCursorIcon::EwResize,
         CursorIcon::NsResize => WinitCursorIcon::NsResize,
         CursorIcon::NeswResize => WinitCursorIcon::NeswResize,
@@ -2467,6 +2468,10 @@ mod tests {
         assert_eq!(
             super::map_cursor(eui::CursorIcon::Grabbing),
             super::WinitCursorIcon::Grabbing
+        );
+        assert_eq!(
+            super::map_cursor(eui::CursorIcon::Crosshair),
+            super::WinitCursorIcon::Crosshair
         );
         assert_eq!(
             super::map_cursor(eui::CursorIcon::Default),

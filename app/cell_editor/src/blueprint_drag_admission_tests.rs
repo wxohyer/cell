@@ -234,8 +234,8 @@ fn drag_admission_cursor_is_grabbing_on_down_and_move_then_resets_on_up() {
 }
 
 #[test]
-fn drag_admission_cursor_does_not_claim_a_busy_or_readonly_selection_is_dragging() {
-    for (readonly, busy) in [(true, false), (false, true)] {
+fn drag_admission_cursor_does_not_claim_a_readonly_selection_is_dragging() {
+    for (readonly, busy) in [(true, false), (true, true)] {
         let (views, mut runtime, graph, node, context) = fixture();
         let g = views.canvas_geometry().unwrap();
         let start = g.origin + (graph.node(node).unwrap().position + Vec2::new(60., 14.)) * g.scale;

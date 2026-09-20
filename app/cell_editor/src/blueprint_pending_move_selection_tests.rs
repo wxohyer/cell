@@ -327,7 +327,7 @@ fn accepted_move_still_retires_when_document_or_permission_is_lost() {
 }
 
 #[test]
-fn accepted_move_keeps_author_input_gate_after_selecting_another_node() {
+fn accepted_move_keeps_writer_gate_but_allows_next_pointer_preview() {
     let (views, mut scene, graph, first, second) = fixture();
     let action = release_move(&views, &mut scene, &graph, first);
     let BlueprintEditKind::Move { position, .. } = action.kind else {
@@ -361,5 +361,13 @@ fn accepted_move_keeps_author_input_gate_after_selecting_another_node() {
             .gesture
             .is_none()
     );
-    assert_pose(&scene, &graph, first, second, position);
+    let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+    assert_eq!(view.node_position(graph.node(first).unwrap()), position);
+    assert_eq!(
+        view.node_position(graph.node(second).unwrap()),
+        graph.node(second).unwrap().position + Vec2::new(40., 20.) / scale
+    );
+    assert_eq!(views.state.borrow().pending_move.unwrap().node, first);
+    assert!(views.state.borrow().pending_move.unwrap().accepted);
+    assert_eq!(graph.node(first).unwrap().position, Vec2::new(40., 40.));
 }

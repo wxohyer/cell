@@ -142,6 +142,7 @@ impl AssetThumbnailState {
         true
     }
 
+    #[cfg(test)]
     pub(super) fn is_pending(&self) -> bool {
         self.tasks.is_pending()
             || self.pending.is_some()

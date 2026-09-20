@@ -357,6 +357,7 @@ impl ProjectController {
     }
 }
 
+#[cfg(test)]
 async fn load_preview_with_context(
     session: ProjectSessionHandle,
     key: PreviewKey,

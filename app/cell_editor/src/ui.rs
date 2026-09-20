@@ -2917,9 +2917,12 @@ impl EuiApplication for CellEditor {
         if let Some(cursor) = node_cursor {
             frame.cursor_icon = Some(cursor);
         } else if self.node_drag_cursor_visible
-            && frame
-                .cursor_icon
-                .is_none_or(|cursor| cursor == eui::CursorIcon::Grabbing)
+            && frame.cursor_icon.is_none_or(|cursor| {
+                matches!(
+                    cursor,
+                    eui::CursorIcon::Grabbing | eui::CursorIcon::Crosshair
+                )
+            })
         {
             // A receipt, owner switch or focus loss can cancel without a pointer Move.
             frame.cursor_icon = Some(eui::CursorIcon::Default);

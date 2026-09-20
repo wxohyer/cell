@@ -24,8 +24,11 @@ use field_feedback::PendingField;
 #[path = "blueprint_wire_feedback.rs"]
 pub(crate) mod wire_feedback;
 use wire_feedback::{PendingWire, WirePreview, presented_edges};
+#[path = "blueprint_pointer_intents.rs"]
+mod pointer_intents;
 #[path = "blueprint_wire_hit_cache.rs"]
 mod wire_hit_cache;
+use pointer_intents::{DeferredNodeDrag, Marquee};
 
 const WIRE_SNAP_RADIUS: f32 = crate::blueprint_paint::WireFusion::RANGE;
 
@@ -41,6 +44,9 @@ struct State {
     epoch: u64,
     context: Option<BlueprintEditContext>,
     author_context: Option<BlueprintEditContext>,
+    applied_receipt: Option<crate::blueprint_actions::BlueprintAppliedReceipt>,
+    rejected_generation: u64,
+    pointer_submission_ack: Option<(BlueprintEditAction, bool)>,
     read_only: bool,
     busy: bool,
     edits: Vec<BlueprintEditAction>,
@@ -387,15 +393,31 @@ impl BlueprintViews {
     pub fn take_selection_actions(&self) -> Vec<(Vec<NodeId>, Option<NodeId>)> {
         std::mem::take(&mut self.state.borrow_mut().selection_actions)
     }
+    pub fn set_applied_receipt(
+        &self,
+        receipt: Option<crate::blueprint_actions::BlueprintAppliedReceipt>,
+    ) {
+        let mut state = self.state.borrow_mut();
+        if state.applied_receipt != receipt {
+            state.applied_receipt = receipt;
+            state.epoch = state.epoch.wrapping_add(1);
+        }
+    }
     pub fn node_drag_cursor(&self, scene: &eui::UiScene) -> Option<eui::CursorIcon> {
         let ids = self.state.borrow().view_ids.clone();
         ids.into_iter().find_map(|id| {
             scene
                 .with_widget(id, |widget| {
                     let view = widget.as_any().downcast_ref::<View>()?;
-                    (matches!(view.kind, Kind::Canvas)
-                        && matches!(view.gesture, Some(Gesture::Node { .. }))
+                    if !matches!(view.kind, Kind::Canvas) {
+                        return None;
+                    }
+                    if view.marquee.is_some() {
+                        return Some(eui::CursorIcon::Crosshair);
+                    }
+                    ((matches!(view.gesture, Some(Gesture::Node { .. }))
                         && view.gesture_at_presented_bounds())
+                        || view.deferred_drag.as_ref().is_some_and(|d| !d.released))
                     .then_some(eui::CursorIcon::Grabbing)
                 })
                 .flatten()
@@ -406,7 +428,12 @@ impl BlueprintViews {
             scene
                 .with_widget(*id, |widget| {
                     widget.as_any().downcast_ref::<View>().is_some_and(|view| {
-                        view.gesture.is_some() || view.drag.is_some() || view.field.is_some()
+                        view.gesture.is_some()
+                            || view.drag.is_some()
+                            || view.field.is_some()
+                            || view.marquee.is_some()
+                            || !view.queued_drags.is_empty()
+                            || view.deferred_drag.as_ref().is_some_and(|d| !d.released)
                     })
                 })
                 .unwrap_or(false)
@@ -524,6 +551,8 @@ impl BlueprintViews {
     /// Successful completion is retired by sync_author_snapshot when its graph arrives.
     pub fn reject_submitted_move(&self) {
         let mut s = self.state.borrow_mut();
+        s.rejected_generation = s.rejected_generation.wrapping_add(1);
+        s.epoch = s.epoch.wrapping_add(1);
         if s.pending_wire.take().is_some() {
             s.epoch = s.epoch.wrapping_add(1);
         }
@@ -544,6 +573,8 @@ impl BlueprintViews {
     /// Submission acknowledgement is separate from both busy state and graph delivery.
     pub fn move_submission_result(&self, action: &BlueprintEditAction, accepted: bool) {
         let mut s = self.state.borrow_mut();
+        s.pointer_submission_ack = Some((action.clone(), accepted));
+        s.epoch = s.epoch.wrapping_add(1);
         s.wire_submission_result(action, accepted);
         if s.pending_field
             .as_ref()
@@ -766,6 +797,7 @@ impl BlueprintViews {
                 let Some(document) = view.state.borrow().document.clone() else {
                     return false;
                 };
+                view.cancel_pointer_intents(false);
                 view.release_pointer_pending |= view.gesture.is_some() || view.drag.is_some();
                 view.gesture = None;
                 view.drag = None;
@@ -808,6 +840,7 @@ impl BlueprintViews {
             scene.with_widget_mut_preserving_structure(id, |widget| {
                 if let Some(view) = widget.as_any_mut().downcast_mut::<View>() {
                     if matches!(view.kind, Kind::Canvas) {
+                        view.cancel_pointer_intents(false);
                         view.pan = Vec2::ZERO;
                         view.zoom = 1.;
                         view.fitted.set(None);
@@ -847,6 +880,7 @@ impl BlueprintViews {
                 {
                     return;
                 }
+                view.cancel_pointer_intents(false);
                 view.release_pointer_pending |= view.gesture.is_some() || view.drag.is_some();
                 view.gesture = None;
                 view.drag = None;
@@ -1442,6 +1476,9 @@ struct View {
     fitted: std::cell::Cell<Option<(Vec2, f32, Vec2)>>,
     drag: Option<Vec2>,
     gesture: Option<Gesture>,
+    deferred_drag: Option<DeferredNodeDrag>,
+    queued_drags: std::collections::VecDeque<DeferredNodeDrag>,
+    marquee: Option<Marquee>,
     released_fusion: Option<ReleasedFusion>,
     gesture_geometry: Option<CanvasGeometry>,
     gesture_selection: Option<(Option<NodeId>, Vec<NodeId>)>,
@@ -1493,6 +1530,9 @@ impl View {
             fitted: std::cell::Cell::new(None),
             drag: None,
             gesture: None,
+            deferred_drag: None,
+            queued_drags: Default::default(),
+            marquee: None,
             released_fusion: None,
             gesture_geometry: None,
             gesture_selection: None,
@@ -1544,6 +1584,7 @@ impl View {
         *self.pan_gpu.get_mut() = Default::default();
         self.cache_presented.set(false);
         self.gpu_presented.set(false);
+        self.cancel_pointer_intents(true);
         self.state = state;
         self.scroll = 0.;
         self.drag = None;
@@ -1735,6 +1776,7 @@ impl View {
                 .is_some_and(|geometry| geometry.bounds == self.bounds)
     }
     fn cancel_stale(&mut self) {
+        self.reconcile_pointer_intents();
         let keep_submitted_field = self.reconcile_submitted_field();
         if self.gesture.is_some() && !self.gesture_valid() {
             let state = self.state.borrow();
@@ -2103,7 +2145,11 @@ impl View {
         let (origin, scale) = self.transform(&document);
         // Do not rebuild all hit curves on every node-drag frame. Active gestures
         // retain their own target; warm the stationary author projection only.
-        if self.gesture.is_none() && self.state.borrow().pending_move.is_none() {
+        if self.gesture.is_none()
+            && self.state.borrow().pending_move.is_none()
+            && self.deferred_drag.is_none()
+            && self.queued_drags.is_empty()
+        {
             self.wire_hit_cache
                 .borrow_mut()
                 .prepare(&document, scale, None);
@@ -2144,6 +2190,21 @@ impl View {
         }
     }
     fn node_position(&self, node: &BlueprintNode) -> Vec2 {
+        if let Some(drag) = self
+            .deferred_drag
+            .as_ref()
+            .filter(|d| d.expected.id == node.id)
+        {
+            return drag.position();
+        }
+        if let Some(drag) = self
+            .queued_drags
+            .iter()
+            .rev()
+            .find(|d| d.expected.id == node.id)
+        {
+            return drag.position();
+        }
         if let Some(Gesture::Node {
             context,
             node: id,
@@ -2396,11 +2457,16 @@ impl View {
         }
         let moving = {
             let state = self.state.borrow();
-            self.transient_node(&state)
-                .and_then(|id| document.node(id).map(|node| (id, self.node_position(node))))
+            let mut ids = BTreeSet::new();
+            ids.extend(self.transient_node(&state));
+            ids.extend(state.pending_move.map(|p| p.node));
+            ids.extend(self.queued_drags.iter().map(|d| d.expected.id));
+            ids.into_iter()
+                .filter_map(|id| document.node(id).map(|node| (id, self.node_position(node))))
+                .collect::<Vec<_>>()
         };
         let mut cache = self.wire_hit_cache.borrow_mut();
-        if !cache.prepare(document, scale, moving) {
+        if !cache.prepare_many(document, scale, &moving) {
             return None;
         }
         // The captured disconnect still needs its original target for release validation.
@@ -2470,6 +2536,12 @@ impl View {
     }
 
     fn transient_node(&self, state: &State) -> Option<NodeId> {
+        if let Some(drag) = &self.deferred_drag {
+            return Some(drag.expected.id);
+        }
+        if let Some(drag) = self.queued_drags.back() {
+            return Some(drag.expected.id);
+        }
         if let Some(Gesture::Node { context, node, .. }) = self.gesture.as_ref()
             && self.editable(*context)
             && self.gesture_at_presented_bounds()
@@ -3000,12 +3072,15 @@ impl Widget for View {
                 }
                 Kind::Canvas => {
                     let (origin, scale) = self.transform(d);
+                    let marquee_selection = self.marquee.as_ref().map(|m| m.selection(self, d));
+                    let selection = marquee_selection.as_deref().unwrap_or(&s.selected_nodes);
                     let mut wire_overlay = None;
                     let release = self
                         .released_fusion
                         .filter(|effect| self.released_fusion_valid(*effect));
-                    let cacheable_move =
-                        release.is_none().then(|| self.transient_node(&s)).flatten();
+                    let cacheable_move = (release.is_none() && self.marquee.is_none())
+                        .then(|| self.transient_node(&s))
+                        .flatten();
                     if let Some(moving) = cacheable_move {
                         self.draw_cached_node_move(r, d, &s, origin, scale, moving);
                     } else if (self.gesture.is_none()
@@ -3014,6 +3089,9 @@ impl Widget for View {
                             Some(Gesture::Disconnect { .. } | Gesture::DisconnectWire { .. })
                         ))
                         && s.pending_field.is_none()
+                        && s.pending_move.is_none()
+                        && self.deferred_drag.is_none()
+                        && self.queued_drags.is_empty()
                         && release.is_none()
                         && self.field.is_none()
                         && self.pan_cache.borrow_mut().prepare_selection_with_wires(
@@ -3022,7 +3100,7 @@ impl Widget for View {
                             // Epoch requests repaint; immutable geometry depends on the
                             // author Arc, selection, zoom, atlas and wire projection only.
                             0,
-                            &s.selected_nodes,
+                            selection,
                             scale,
                             self.wire_preview(d),
                         )
@@ -3043,14 +3121,7 @@ impl Widget for View {
                             {
                                 self.cache_presented.set(false);
                                 self.draw_connections(r, d, origin, scale, None, true, None);
-                                self.draw_nodes(
-                                    r,
-                                    d,
-                                    &s.selected_nodes,
-                                    origin,
-                                    scale,
-                                    0..d.nodes.len(),
-                                );
+                                self.draw_nodes(r, d, selection, origin, scale, 0..d.nodes.len());
                             }
                         }
                     } else {
@@ -3059,7 +3130,7 @@ impl Widget for View {
                             let (from, to) = effect.wire_ends();
                             BlueprintPaint::draw_wire(r, from, to, effect.data_type, 1.);
                         }
-                        self.draw_nodes(r, d, &s.selected_nodes, origin, scale, 0..d.nodes.len());
+                        self.draw_nodes(r, d, selection, origin, scale, 0..d.nodes.len());
                     }
                     if let Some(Gesture::Wire {
                         node, pin, pointer, ..
@@ -3132,6 +3203,13 @@ impl Widget for View {
                         self.draw_pin_overlay(r, d, origin, scale);
                     }
                     self.draw_hovered_pin(r, d, origin, scale);
+                    if let Some(marquee) = &self.marquee {
+                        r.draw_rect(
+                            marquee.rect(),
+                            Some(Color32::from_rgba_unmultiplied(65, 142, 220, 36)),
+                            Some(stroke(Color32::from_rgb(80, 167, 240), 1.)),
+                        );
+                    }
                 }
             }
         }
@@ -3293,6 +3371,7 @@ impl Widget for View {
                 return;
             }
             ctx.set_cursor_icon(eui::CursorIcon::Default);
+            self.cancel_pointer_intents(false);
             self.gesture = None;
             self.drag = None;
             self.cancel_field();
@@ -3307,6 +3386,7 @@ impl Widget for View {
         if editor_input::is_key_event(event) {
             if key_action(&self.state.borrow(), event, BlueprintKeyAction::Cancel) {
                 ctx.set_cursor_icon(eui::CursorIcon::Default);
+                self.cancel_pointer_intents(true);
                 self.gesture = None;
                 self.drag = None;
                 self.cancel_field();
@@ -3439,6 +3519,9 @@ impl Widget for View {
             return;
         }
         if matches!(self.kind, Kind::Canvas) {
+            if self.handle_pointer_intents(ctx, &pointer) {
+                return;
+            }
             match pointer.phase {
                 editor_input::PointerPhase::Cancel | editor_input::PointerPhase::Leave => {
                     ctx.set_cursor_icon(eui::CursorIcon::Default);
@@ -3721,6 +3804,24 @@ impl Widget for View {
             return;
         }
         let selection_intent = editor_input::selection_intent(&pointer);
+        if matches!(self.kind, Kind::Canvas) {
+            let (origin, scale) = self.transform(&document);
+            let on_node = document
+                .nodes
+                .iter()
+                .any(|node| contains(self.node_rect(node, origin, scale), pointer.position));
+            if !on_node
+                && self
+                    .hit_pin(&document, pointer.position, origin, scale)
+                    .is_none()
+                && self
+                    .hit_wire(&document, pointer.position, origin, scale)
+                    .is_none()
+            {
+                self.begin_marquee(ctx, pointer.position, selection_intent, origin, scale);
+                return;
+            }
+        }
         if matches!(self.kind, Kind::Canvas)
             && selection_intent != editor_input::SelectionIntent::Replace
         {
@@ -3823,6 +3924,7 @@ impl Widget for View {
                     })
                 };
                 if let Some(context) = context
+                    && self.queued_drags.is_empty()
                     && let Some(geometry) = self.capture_gesture_geometry(context)
                 {
                     self.gesture_geometry = Some(geometry);
@@ -3849,7 +3951,14 @@ impl Widget for View {
                         });
                     }
                 }
-                if self.gesture.is_some() {
+                if self.gesture.is_none() && hit_pin.is_none() {
+                    if let Some(node) = selected.and_then(|id| document.node(id)) {
+                        self.begin_deferred_drag(node, pointer.position, origin, scale);
+                    }
+                }
+                if self.gesture.is_some()
+                    || self.deferred_drag.as_ref().is_some_and(|d| !d.released)
+                {
                     self.clear_hover();
                     ctx.capture_pointer();
                     log::debug!(target: "cell_editor::blueprint_drag", "begin captured gesture: node={:?} context={:?}", selected, context);
@@ -3860,9 +3969,6 @@ impl Widget for View {
                         selected, state.busy, state.read_only, state.pending_move.is_some(),
                         state.pending_field.is_some(), state.pending_wire.is_some(), state.context,
                         state.author_context, state.painted_canvas);
-                } else if selected.is_none() {
-                    self.drag = Some(pointer.position);
-                    ctx.capture_pointer();
                 }
                 selected
             }
@@ -3882,7 +3988,9 @@ impl Widget for View {
             let s = self.state.borrow();
             self.gesture_selection = Some((s.selected, s.selected_nodes.clone()));
         }
-        if matches!(self.gesture, Some(Gesture::Node { .. })) {
+        if matches!(self.gesture, Some(Gesture::Node { .. }))
+            || self.deferred_drag.as_ref().is_some_and(|d| !d.released)
+        {
             ctx.set_cursor_icon(eui::CursorIcon::Grabbing);
         }
         ctx.request_focus();
@@ -4578,7 +4686,18 @@ mod tests {
         );
         key_event(&mut scene, eui::UiKey::Delete);
         assert!(views.take_edit_actions().is_empty());
-        assert_presented_position(&scene, &graph, first, position);
+        // The next pointer preview is allowed; its author write still waits for the receipt.
+        assert_presented_position(
+            &scene,
+            &graph,
+            first,
+            position + Vec2::new(40., 20.) / geometry.scale,
+        );
+        assert_eq!(
+            views.state.borrow().pending_move.unwrap().position,
+            position
+        );
+        assert_eq!(graph.node(first).unwrap().position, Vec2::new(40., 40.));
 
         let mut inspector = eui::UiScene::new(View::new(Kind::Inspector, views.state.clone()));
         inspector.update(Vec2::new(800., 600.), Default::default());
@@ -5941,3 +6060,7 @@ mod press_drag_tests;
 #[cfg(test)]
 #[path = "blueprint_drag_admission_tests.rs"]
 mod drag_admission_tests;
+
+#[cfg(test)]
+#[path = "blueprint_pointer_intent_tests.rs"]
+mod pointer_intent_tests;

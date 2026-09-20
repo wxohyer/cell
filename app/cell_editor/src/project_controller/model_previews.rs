@@ -512,6 +512,7 @@ async fn load_preview(
 ) -> Result<Arc<ModelPreviewData>, PreviewReadError> {
     load_preview_with_context(session, key, OperationContext::default()).await
 }
+#[cfg(test)]
 async fn load_preview_with_context(
     session: ProjectSessionHandle,
     key: PreviewKey,

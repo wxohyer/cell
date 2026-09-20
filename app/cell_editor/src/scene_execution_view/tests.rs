@@ -13,8 +13,6 @@ use std::sync::Arc;
 
 struct Fixture {
     snapshot: SceneResourceSnapshot,
-    entity: SceneEntityId,
-    clip: Option<ResourceVersion>,
     animator: Option<SceneComponentId>,
 }
 fn id(s: &str) -> LocalId {
@@ -353,12 +351,7 @@ fn fixture(with_model: bool, model_anchor: bool) -> Fixture {
         .collect();
     snapshot.prepared = scene_editor::PreparedResources::from_verified(primitives, mips);
     assert_eq!(snapshot.effect_instances().unwrap().len(), 1);
-    Fixture {
-        snapshot,
-        entity,
-        clip,
-        animator,
-    }
+    Fixture { snapshot, animator }
 }
 
 #[test]

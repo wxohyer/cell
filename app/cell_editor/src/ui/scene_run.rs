@@ -245,15 +245,19 @@ impl CellEditor {
         self.project_controller.clear_material_preview();
         self.project_controller.set_visible_images(&[]);
         self.project_controller.set_visible_asset_thumbnails(&[]);
-        let ticket = self.scene_run.session.start(SceneExecutionStart {
-            source,
-            observer,
-            options: Default::default(),
-        })?;
+        let ticket = self
+            .scene_run
+            .session
+            .control(SceneExecutionControl::Start(SceneExecutionStart {
+                source,
+                observer,
+                options: Default::default(),
+            }))?
+            .ok_or("场景启动未返回资源准备任务")?;
         let read = match self.project_controller.scene_execution_read(ticket.clone()) {
             Ok(read) => read,
             Err(error) => {
-                self.scene_run.session.stop();
+                let _ = self.scene_run.session.control(SceneExecutionControl::Stop);
                 return Err(error);
             }
         };
@@ -288,7 +292,7 @@ impl CellEditor {
         if let Some(token) = self.scene_run.cancellation.take() {
             token.cancel();
         }
-        self.scene_run.session.stop();
+        let _ = self.scene_run.session.control(SceneExecutionControl::Stop);
         self.scene_run.next_read = None;
         self.scene_run.view.clear();
         self.project_controller
@@ -348,7 +352,10 @@ impl CellEditor {
                                             token.cancel();
                                         }
                                         self.scene_run.next_read = None;
-                                        self.scene_run.session.stop();
+                                        let _ = self
+                                            .scene_run
+                                            .session
+                                            .control(SceneExecutionControl::Stop);
                                         self.scene_run.view.clear();
                                         self.set_scene_run_message(error);
                                     }
@@ -362,7 +369,8 @@ impl CellEditor {
                                         .session
                                         .complete_preparation(id, Err(error.clone()));
                                 } else {
-                                    self.scene_run.session.stop();
+                                    let _ =
+                                        self.scene_run.session.control(SceneExecutionControl::Stop);
                                     self.scene_run.view.clear();
                                 }
                                 if let Some(token) = self.scene_run.cancellation.take() {
@@ -375,7 +383,7 @@ impl CellEditor {
                     }
                 }
                 Err(error) => {
-                    self.scene_run.session.stop();
+                    let _ = self.scene_run.session.control(SceneExecutionControl::Stop);
                     self.set_scene_run_message(format!("场景准备失败：{error}"));
                 }
             }

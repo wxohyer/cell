@@ -1,0 +1,133 @@
+name: Blueprint selection group operations
+on:
+  push:
+    branches: [fix/blueprint-selection-group-operations]
+    paths: [.github/workflows/group-selection-validate.yml]
+permissions:
+  contents: write
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: group-selection-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            drag-marquee-${{ runner.os }}-
+            drag-admission-${{ runner.os }}-
+            immediate-drag-${{ runner.os }}-
+      - name: Pinned compiler and native prerequisites
+        run: |
+          mkdir -p /tmp/group-evidence
+          git rev-parse HEAD > /tmp/group-evidence/ci-head.txt
+          rustup toolchain install 1.90.0 --profile minimal --component rustfmt --target wasm32-unknown-unknown
+          sudo apt-get update -qq
+          sudo apt-get install -y libasound2-dev libudev-dev pkg-config mesa-vulkan-drivers
+          python3 scripts/check_environment.py | tee /tmp/group-evidence/environment.log
+      - name: Load reviewed patch and install only the baseline reproduction
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import subprocess,json,base64,lzma,hashlib,pathlib
+          blob=json.loads(subprocess.check_output(['gh','api','repos/wxohyer/cell/git/blobs/cdee093a6117ba67d4c9923e6c3428b5329e9d1e']))
+          patch=lzma.decompress(base64.b64decode(blob['content']))
+          assert hashlib.sha256(patch).hexdigest()=='4b8d21044a07e79681bf9ba185046d5a2e28ee5154ec9ca91ecb4ad55f03c5c3'
+          pathlib.Path('/tmp/group.patch').write_bytes(patch)
+          path='app/cell_editor/src/blueprint_group_edit_tests.rs'
+          section=next(s for s in patch.decode().split('diff --git ') if s.startswith('a/'+path+' b/'+path+'\n'))
+          content='\n'.join(line[1:] for line in section.splitlines() if line.startswith('+') and not line.startswith('+++'))+'\n'
+          pathlib.Path(path).write_text(content.split('// GREEN_ONLY:')[0])
+          surface=pathlib.Path('app/cell_editor/src/blueprint_surface.rs')
+          surface.write_text(surface.read_text()+'\n#[cfg(test)]\n#[path = "blueprint_group_edit_tests.rs"]\nmod group_edit_tests;\n')
+          PY
+      - name: Prove member Down loses the old marquee selection
+        run: |
+          set +e
+          cargo test --locked -p cell_editor --lib marquee_pair_moves_every_member_without_collapsing_selection -- --nocapture --test-threads=1 > /tmp/group-evidence/before.log 2>&1
+          code=$?
+          set -e
+          test "$code" = 101
+          grep -q 'member Down collapsed marquee selection' /tmp/group-evidence/before.log
+          git restore -- app/cell_editor/src/blueprint_surface.rs
+          rm app/cell_editor/src/blueprint_group_edit_tests.rs
+      - name: Apply scoped patch and format changed sources
+        run: |
+          git apply --check /tmp/group.patch
+          git apply /tmp/group.patch
+          python3 - <<'PY'
+          import pathlib,subprocess,json
+          text=pathlib.Path('/tmp/group.patch').read_text()
+          paths=[line.split(' b/',1)[1] for line in text.splitlines() if line.startswith('diff --git ')]
+          assert all(p.startswith(('app/cell_editor/src/','editor/','docs/development/')) for p in paths)
+          pathlib.Path('/tmp/group-evidence/allowed.json').write_text(json.dumps(paths))
+          subprocess.run(['rustfmt','--edition','2024','--config','skip_children=true',*[p for p in paths if p.endswith('.rs')]],check=True)
+          PY
+          git diff --check
+          python3 scripts/check_docs.py > /tmp/group-evidence/docs.log 2>&1
+          python3 scripts/workspace_dependencies.py > /tmp/group-evidence/dependencies.log 2>&1
+      - name: Domain adapter and atomic ProjectSession history regressions
+        run: |
+          set -o pipefail
+          cargo test --locked -p editor 2>&1 | tee /tmp/group-evidence/editor-tests.log
+      - name: Blueprint input pending feedback and actual host group regressions
+        run: |
+          set -o pipefail
+          cargo test --locked -p cell_editor --lib blueprint -- --test-threads=1 2>&1 | tee /tmp/group-evidence/blueprint-tests.log
+      - name: Native workspace all targets and Web compile without warnings
+        run: |
+          cargo check --locked --workspace --all-targets --message-format=json > /tmp/group-evidence/native.jsonl 2> /tmp/group-evidence/native.log
+          cargo check --locked -p cell_editor --lib --target wasm32-unknown-unknown --message-format=json > /tmp/group-evidence/web.jsonl 2> /tmp/group-evidence/web.log
+          python3 - <<'PY'
+          import pathlib,json
+          for name in ['native','web']:
+              diagnostics=[]
+              for line in pathlib.Path('/tmp/group-evidence/'+name+'.jsonl').read_text().splitlines():
+                  try: item=json.loads(line)
+                  except ValueError: continue
+                  if item.get('reason')=='compiler-message' and item['message']['level'] in ('warning','error'):
+                      diagnostics.append(item)
+              pathlib.Path('/tmp/group-evidence/'+name+'-diagnostics.json').write_text(json.dumps(diagnostics,ensure_ascii=False,indent=2))
+              assert not diagnostics,(name,diagnostics)
+          PY
+      - name: Publish tested source only to the isolated branch
+        run: |
+          python3 - <<'PY'
+          import json,pathlib,subprocess
+          paths=json.loads(pathlib.Path('/tmp/group-evidence/allowed.json').read_text())
+          subprocess.run(['git','add','--',*paths],check=True)
+          PY
+          git rm .github/workflows/group-selection-validate.yml
+          git diff --cached --check
+          git diff --cached --stat > /tmp/group-evidence/changes.txt
+          git diff --cached --binary > /tmp/group-evidence/tested.patch
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'feat(blueprint): move marquee selections atomically and preserve group edit targets'
+          git push origin HEAD:refs/heads/fix/blueprint-selection-group-operations
+          git rev-parse HEAD > /tmp/group-evidence/published-commit.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: blueprint-selection-group-evidence
+          path: /tmp/group-evidence
+          retention-days: 7
+      - uses: actions/cache/save@v4
+        if: success()
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: group-selection-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}

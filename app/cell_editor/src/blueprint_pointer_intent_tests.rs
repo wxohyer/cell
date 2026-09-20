@@ -172,6 +172,7 @@ fn local_receipt_revalidates_held_drag_without_requiring_another_down() {
             node: a,
             position: Vec2::new(100., 70.),
             accepted: true,
+            others: Default::default(),
         });
         views.set_edit_context(Some(context), false, true);
         let target = if same_node { a } else { b };

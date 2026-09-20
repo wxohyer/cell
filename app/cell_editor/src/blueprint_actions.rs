@@ -38,6 +38,10 @@ pub enum BlueprintEditKind {
         node: NodeId,
         position: Vec2,
     },
+    /// Absolute author positions, committed atomically for the frozen selection.
+    MoveMany {
+        positions: Vec<(NodeId, Vec2)>,
+    },
     #[allow(dead_code)]
     Clone {
         node: NodeId,

@@ -499,6 +499,47 @@ impl ProjectController {
                 );
                 (node_ref(node), "blueprint.node_move", "移动蓝图节点")
             }
+            BlueprintEditKind::MoveMany { positions } => {
+                if positions.is_empty()
+                    || positions.len() > 4096
+                    || positions
+                        .iter()
+                        .any(|(_, position)| !position_valid(*position))
+                {
+                    return scene_controller_error(
+                        ProjectSessionErrorCode::InvalidRequest,
+                        "批量节点位置无效或超过节点预算",
+                    );
+                }
+                arguments.insert(
+                    blueprint_name("blueprint.nodes"),
+                    SemanticValue::List(
+                        positions
+                            .iter()
+                            .map(|(node, _)| SemanticValue::Reference(Box::new(node_ref(*node))))
+                            .collect(),
+                    ),
+                );
+                arguments.insert(
+                    blueprint_name("blueprint.positions"),
+                    SemanticValue::List(
+                        positions
+                            .iter()
+                            .map(|(_, p)| {
+                                SemanticValue::List(vec![
+                                    SemanticValue::Number(p.x as f64),
+                                    SemanticValue::Number(p.y as f64),
+                                ])
+                            })
+                            .collect(),
+                    ),
+                );
+                (
+                    blueprint_ref(asset, "blueprint.graph", "graph/main".into()),
+                    "blueprint.nodes_move",
+                    "移动蓝图选择",
+                )
+            }
             BlueprintEditKind::Clone { node, position } => {
                 if !position_valid(position) || snapshot.document.nodes.len() >= 4096 {
                     return scene_controller_error(

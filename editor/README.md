@@ -82,6 +82,7 @@ Format Text 参数数改变保留存续输入与输出 Pin 身份；减少参数
 
 | 操作 | 参数 |
 | --- | --- |
+| `blueprint.nodes_move` | `blueprint.nodes`：完整节点引用 List；`blueprint.positions`：按同一顺序的 `[x,y]` List。先验证整个集合及坐标，再原子更新；一次 Undo |
 | `blueprint.nodes_delete` | `blueprint.nodes`：List，元素为当前文档的完整节点 SemanticRef |
 | `blueprint.nodes_duplicate` | 同上，另有 `blueprint.offset_x` / `blueprint.offset_y`：Number |
 | `blueprint.fragment_paste` | `blueprint.payload`：Text；另有同上两个坐标偏移 |

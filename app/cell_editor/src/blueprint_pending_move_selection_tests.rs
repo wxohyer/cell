@@ -73,7 +73,7 @@ fn release_move(
     pointer(scene, start + Vec2::new(60., 30.), PointerEventKind::Up);
     let state = views.state.borrow();
     assert_eq!(state.edits.len(), 1);
-    assert!(!state.pending_move.unwrap().accepted);
+    assert!(!state.pending_move.as_ref().unwrap().accepted);
     state.edits[0].clone()
 }
 
@@ -190,6 +190,7 @@ fn accepted_move_survives_all_selection_routes() {
                 .state
                 .borrow()
                 .pending_move
+                .as_ref()
                 .is_some_and(|p| p.accepted),
             "accepted move lost after {route} selection"
         );
@@ -367,7 +368,10 @@ fn accepted_move_keeps_writer_gate_but_allows_next_pointer_preview() {
         view.node_position(graph.node(second).unwrap()),
         graph.node(second).unwrap().position + Vec2::new(40., 20.) / scale
     );
-    assert_eq!(views.state.borrow().pending_move.unwrap().node, first);
-    assert!(views.state.borrow().pending_move.unwrap().accepted);
+    assert_eq!(
+        views.state.borrow().pending_move.as_ref().unwrap().node,
+        first
+    );
+    assert!(views.state.borrow().pending_move.as_ref().unwrap().accepted);
     assert_eq!(graph.node(first).unwrap().position, Vec2::new(40., 40.));
 }

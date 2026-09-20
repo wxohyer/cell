@@ -1,0 +1,144 @@
+diff --git a/app/cell_editor/src/blueprint_pointer_intent_tests.rs b/app/cell_editor/src/blueprint_pointer_intent_tests.rs
+index 30a83ef..5821f12 100644
+--- a/app/cell_editor/src/blueprint_pointer_intent_tests.rs
++++ b/app/cell_editor/src/blueprint_pointer_intent_tests.rs
+@@ -191,3 +191,34 @@ fn background_busy_starting_after_down_does_not_cancel_the_capture() {
+     views.set_edit_context(Some(context),false,false);views.invalidate_changed_views(runtime.scene_mut());
+     assert_eq!(views.take_edit_actions().len(),1);
+ }
++
++
++#[test]
++fn escape_after_promotion_cancels_only_the_unaccepted_dispatch() {
++    let (views,mut runtime,graph,a,_,context)=fixture();
++    views.set_edit_context(Some(context),false,true);
++    drag(&views,&mut runtime,&graph,a,true);
++    views.set_edit_context(Some(context),false,false);
++    views.invalidate_changed_views(runtime.scene_mut());
++    assert_eq!(views.state.borrow().edits.len(),1);
++    runtime.scene_mut().update_with_event(SIZE,Default::default(),UiEventKind::Key(eui::UiKeyEvent{
++        key:eui::UiKey::Escape,repeat_count:1,modifiers:Default::default()}));
++    assert!(views.take_edit_actions().is_empty());
++    assert!(views.state.borrow().pending_move.is_none());
++    assert!(view(&runtime).queued_drags.is_empty());
++    assert_eq!(view(&runtime).node_position(graph.node(a).unwrap()),graph.node(a).unwrap().position);
++}
++
++#[test]
++fn queued_wire_hits_follow_both_displaced_endpoints() {
++    let (views,mut runtime,graph,a,b,context)=fixture();
++    views.set_edit_context(Some(context),false,true);
++    drag(&views,&mut runtime,&graph,a,true);
++    drag(&views,&mut runtime,&graph,b,true);
++    let v=view(&runtime);let (origin,scale)=v.transform(&graph);
++    let from=graph.node(a).unwrap();let to=graph.node(b).unwrap();
++    let points=BlueprintPaint::wire_points(v.pin_position(from,0,origin,scale),v.pin_position(to,0,origin,scale));
++    let middle=points[points.len()/2];
++    assert_eq!(v.hit_wire(&graph,middle,origin,scale),Some((b,0)));
++    assert!(views.take_edit_actions().is_empty());
++}
+diff --git a/app/cell_editor/src/blueprint_pointer_intents.rs b/app/cell_editor/src/blueprint_pointer_intents.rs
+index cc5d7a9..c18fc28 100644
+--- a/app/cell_editor/src/blueprint_pointer_intents.rs
++++ b/app/cell_editor/src/blueprint_pointer_intents.rs
+@@ -110,9 +110,16 @@ impl View {
+     pub(super) fn cancel_pointer_intents(&mut self, include_released: bool) {
+         if self.marquee.take().is_some() { self.release_pointer_pending = true; self.dirty = true; }
+         if include_released && !self.queued_drags.is_empty() {
++            let mut s = self.state.borrow_mut();
++            // Promotion into the UI dispatch queue is not acceptance by ProjectSession.
++            // Cancel only our matching unaccepted action; an accepted write still finishes.
++            if s.pending_move.is_some_and(|pending| !pending.accepted
++                && self.queued_drags.iter().any(|d| d.dispatched == Some(pending.context)
++                    && d.expected.id == pending.node && d.position() == pending.position)) {
++                s.cancel_unsubmitted_move();
++            }
+             self.queued_drags.clear();
+             self.dirty = true;
+-            let mut s = self.state.borrow_mut();
+             s.epoch = s.epoch.wrapping_add(1);
+         }
+         if self.deferred_drag.as_ref().is_some_and(|d| include_released || !d.released) {
+diff --git a/app/cell_editor/src/blueprint_surface.rs b/app/cell_editor/src/blueprint_surface.rs
+index 601cfde..9c50b5f 100644
+--- a/app/cell_editor/src/blueprint_surface.rs
++++ b/app/cell_editor/src/blueprint_surface.rs
+@@ -2139,7 +2139,8 @@ impl View {
+         let (origin, scale) = self.transform(&document);
+         // Do not rebuild all hit curves on every node-drag frame. Active gestures
+         // retain their own target; warm the stationary author projection only.
+-        if self.gesture.is_none() && self.state.borrow().pending_move.is_none() {
++        if self.gesture.is_none() && self.state.borrow().pending_move.is_none()
++            && self.deferred_drag.is_none() && self.queued_drags.is_empty() {
+             self.wire_hit_cache
+                 .borrow_mut()
+                 .prepare(&document, scale, None);
+@@ -2438,11 +2439,15 @@ impl View {
+         }
+         let moving = {
+             let state = self.state.borrow();
+-            self.transient_node(&state)
+-                .and_then(|id| document.node(id).map(|node| (id, self.node_position(node))))
++            let mut ids = BTreeSet::new();
++            ids.extend(self.transient_node(&state));
++            ids.extend(state.pending_move.map(|p| p.node));
++            ids.extend(self.queued_drags.iter().map(|d| d.expected.id));
++            ids.into_iter().filter_map(|id| document.node(id)
++                .map(|node| (id, self.node_position(node)))).collect::<Vec<_>>()
+         };
+         let mut cache = self.wire_hit_cache.borrow_mut();
+-        if !cache.prepare(document, scale, moving) {
++        if !cache.prepare_many(document, scale, &moving) {
+             return None;
+         }
+         // The captured disconnect still needs its original target for release validation.
+diff --git a/app/cell_editor/src/blueprint_wire_hit_cache.rs b/app/cell_editor/src/blueprint_wire_hit_cache.rs
+index 13e0aab..26a054d 100644
+--- a/app/cell_editor/src/blueprint_wire_hit_cache.rs
++++ b/app/cell_editor/src/blueprint_wire_hit_cache.rs
+@@ -11,7 +11,7 @@ struct HitWire {
+ pub(super) struct WireHitCache {
+     document: Option<Arc<BlueprintEditor>>,
+     scale: f32,
+-    moving: Option<(NodeId, Vec2)>,
++    moving: Vec<(NodeId, Vec2)>,
+     nodes: Vec<Rect>,
+     wires: Vec<HitWire>,
+     last_query: Option<(Vec2, Option<WirePreview>, Option<(NodeId, usize)>)>,
+@@ -26,6 +26,14 @@ impl WireHitCache {
+         document: &Arc<BlueprintEditor>,
+         scale: f32,
+         moving: Option<(NodeId, Vec2)>,
++    ) -> bool {
++        self.prepare_many(document, scale, moving.as_slice())
++    }
++    pub(super) fn prepare_many(
++        &mut self,
++        document: &Arc<BlueprintEditor>,
++        scale: f32,
++        moving: &[(NodeId, Vec2)],
+     ) -> bool {
+         // Same bounded author-display budget as BlueprintController. No unbounded hit allocation.
+         if !scale.is_finite()
+@@ -45,9 +53,9 @@ impl WireHitCache {
+             return true;
+         }
+         let position = |n: &BlueprintNode| {
+-            moving
+-                .filter(|(id, _)| *id == n.id)
+-                .map_or(n.position, |(_, p)| p)
++            moving.iter()
++                .find(|(id, _)| *id == n.id)
++                .map_or(n.position, |(_, p)| *p)
+         };
+         let nodes: BTreeMap<_, _> = document.nodes.iter().map(|n| (n.id, n)).collect();
+         self.nodes = document
+@@ -97,7 +105,7 @@ impl WireHitCache {
+         }
+         self.document = Some(document.clone());
+         self.scale = scale;
+-        self.moving = moving;
++        self.moving = moving.to_vec();
+         #[cfg(test)]
+         {
+             self.builds += 1;

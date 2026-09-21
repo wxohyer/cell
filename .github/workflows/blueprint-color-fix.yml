@@ -1,0 +1,135 @@
+name: Blueprint Web color regression
+on:
+  push:
+    branches: [fix/blueprint-web-color-composition]
+    paths:
+      - .github/blueprint-color-fix.py
+      - .github/workflows/blueprint-color-fix.yml
+permissions:
+  contents: write
+concurrency:
+  group: blueprint-web-color-fix
+  cancel-in-progress: false
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+      XDG_RUNTIME_DIR: /tmp/cell-color-xdg
+      RUST_BACKTRACE: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          lfs: true
+      - name: Prepare pinned build and software GPU
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y libasound2-dev libudev-dev pkg-config mesa-vulkan-drivers
+          mkdir -p "$XDG_RUNTIME_DIR" /tmp/blueprint-color-evidence
+          chmod 700 "$XDG_RUNTIME_DIR"
+          rustup show active-toolchain
+          rustup component add rustfmt
+          python3 scripts/check_environment.py
+          {
+            git rev-parse HEAD
+            rustc -Vv
+            uname -a
+            lscpu
+            df -h .
+          } > /tmp/blueprint-color-evidence/environment.txt
+          echo "VK_ICD_FILENAMES=$(find /usr/share/vulkan/icd.d -name '*lvp*json' -print -quit)" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: cell-color-pinned-native-wasm
+          cache-all-crates: true
+      - name: Reproduce both non-sRGB color failures before the fix
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/blueprint-color-fix.py tests
+          cargo fmt --all
+          set +e
+          cargo test --locked -p cell_editor --lib ui::blueprint_pan_visual::blueprint_pan_layer_non_srgb -- --ignored --nocapture --test-threads=1 2>&1 | tee /tmp/blueprint-color-evidence/before.log
+          result=${PIPESTATUS[0]}
+          set -e
+          test "$result" -ne 0
+          grep -q '0 passed; 2 failed' /tmp/blueprint-color-evidence/before.log
+          grep -q 'viewport pixels differ' /tmp/blueprint-color-evidence/before.log
+          mkdir -p /tmp/blueprint-color-evidence/before-pixels
+          cp /tmp/blueprint-layer-*.png /tmp/blueprint-color-evidence/before-pixels/
+      - name: Apply scoped producer-format fix
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .github/blueprint-color-fix.py fix
+          cargo fmt --all
+          cargo fmt --all -- --check
+          python3 scripts/check_docs.py
+          python3 scripts/workspace_dependencies.py --check
+          git diff --check
+          git diff > /tmp/blueprint-color-evidence/tested.patch
+      - name: Check GPU pixels in all four output formats
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p cell_editor --lib ui::blueprint_pan_visual -- --ignored --nocapture --test-threads=1 2>&1 | tee /tmp/blueprint-color-evidence/after-color.log
+          grep -q '4 passed; 0 failed' /tmp/blueprint-color-evidence/after-color.log
+      - name: Blueprint and renderer caller regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p cell_editor --lib blueprint 2>&1 | tee /tmp/blueprint-color-evidence/blueprint.log
+          cargo test --locked -p render --lib ui::grid 2>&1 | tee /tmp/blueprint-color-evidence/grid.log
+          cargo test --locked -p render --test external_image_composition -- --nocapture 2>&1 | tee /tmp/blueprint-color-evidence/external-image.log
+      - name: Compile Web target
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo check --locked -p cell_editor --lib --target wasm32-unknown-unknown 2>&1 | tee /tmp/blueprint-color-evidence/wasm.log
+      - name: Publish only verified source and tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE=49a1477c70f497cde3b17c7a8af9823d17473bc9
+          START=$(git rev-parse HEAD)
+          python3 - <<'PY'
+          import subprocess, zipfile
+          expected = {
+            'app/cell_editor/src/blueprint_pan_gpu.rs',
+            'app/cell_editor/src/blueprint_paint.rs',
+            'app/cell_editor/src/ui/blueprint_pan_visual.rs',
+            'render/src/ui/grid.rs',
+            'app/cell_editor/README.md',
+            'render/README.md',
+            'app/cell_editor/docs/blueprint-color-composition.md',
+          }
+          actual = set(subprocess.check_output(['git','diff','--name-only'],text=True).splitlines())
+          actual |= set(subprocess.check_output(['git','ls-files','--others','--exclude-standard'],text=True).splitlines())
+          assert actual == expected, (actual - expected, expected - actual)
+          with zipfile.ZipFile('/tmp/blueprint-color-evidence/tested-source.zip', 'w', zipfile.ZIP_DEFLATED) as z:
+              for p in sorted(expected): z.write(p,p)
+          subprocess.run(['git','add',*sorted(expected)],check=True)
+          PY
+          git rm .github/blueprint-color-fix.py .github/workflows/blueprint-color-fix.yml
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'fix(render): preserve Blueprint colors across cached and dynamic Web paths'
+          git diff "$BASE" --stat > /tmp/blueprint-color-evidence/final-scope.txt
+          test "$(git ls-remote origin refs/heads/fix/blueprint-web-color-composition | cut -f1)" = "$START"
+          git push origin HEAD:refs/heads/fix/blueprint-web-color-composition
+          git rev-parse HEAD > /tmp/blueprint-color-evidence/published-commit.txt
+      - name: Preserve diagnostics and pixels
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: blueprint-web-color-validation
+          path: /tmp/blueprint-color-evidence
+          retention-days: 14

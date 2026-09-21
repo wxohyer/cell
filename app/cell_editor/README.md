@@ -474,3 +474,6 @@ Inspector 提交保留未确认的显示值，并复用 Gizmo 的临时视觉覆
 
 Blueprint 连接线的吸附动画、待确认线身与删除反馈边界见
 [连线反馈与提交交接](docs/blueprint-wire-feedback.md)。
+
+Blueprint 缓存/动态绘制的颜色契约与跨格式像素回归见
+[蓝图颜色合成](docs/blueprint-color-composition.md)。

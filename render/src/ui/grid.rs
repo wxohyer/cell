@@ -248,6 +248,12 @@ impl UiGridRenderer {
         pins.retain_resource(&self.allocation)
     }
 
+    /// Encode only for an explicitly tagged opaque display-encoded intermediate.
+    /// Default false preserves all existing linear/sRGB-attachment grid producers.
+    pub fn set_srgb_encoded_output(&mut self, enabled: bool) {
+        self.uniform._padding0[0] = if enabled { 1.0 } else { 0.0 };
+    }
+
     /// Update the grid parameters based on the current canvas transform.
     pub fn update_state(&mut self, ctx: &RenderContext, state: UiGridState) {
         let viewport = state.viewport;

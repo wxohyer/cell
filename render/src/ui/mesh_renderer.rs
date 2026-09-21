@@ -237,6 +237,7 @@ pub struct UiMeshRenderer {
     external_images: ExternalImageRegistry,
     vector_errors: Vec<String>,
     pipeline_main: wgpu::RenderPipeline,
+    pipeline_external_srgb: wgpu::RenderPipeline,
     pipeline_wireframe: wgpu::RenderPipeline,
     pipeline_wireframe_overlay: wgpu::RenderPipeline,
     uniform_buffer: Buffer,
@@ -429,6 +430,33 @@ impl UiMeshRenderer {
             multiview_mask: None,
             cache: None,
         });
+
+        let pipeline_external_srgb =
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("render.ui.pipeline.external-srgb"),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_main"),
+                    buffers: &[GpuVertex::desc()],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_external_srgb"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: Default::default(),
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            });
 
         let wireframe_supported = ctx
             .caps()
@@ -724,6 +752,7 @@ impl UiMeshRenderer {
             draw_images: Vec::new(),
             vector_errors: Vec::new(),
             pipeline_main,
+            pipeline_external_srgb,
             pipeline_wireframe,
             pipeline_wireframe_overlay,
             uniform_buffer,
@@ -1716,6 +1745,16 @@ impl UiMeshRenderer {
                         binding
                     }
                 };
+                // The ID can be registered/replaced after mesh upload. Representation
+                // belongs to the live target, never to stale vertex data or a global flag.
+                let encoded = matches!(image, DrawImage::External(id)
+                    if self.external_images.get(*id).is_some_and(|target|
+                        target.encoding() == super::external_image::ExternalImageEncoding::SrgbEncodedOpaque));
+                pass.set_pipeline(if encoded {
+                    &self.pipeline_external_srgb
+                } else {
+                    &self.pipeline_main
+                });
                 pass.set_bind_group(2, binding, &[]);
                 pass.draw_indexed(range.clone(), 0, 0..1);
             }

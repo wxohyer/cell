@@ -6,7 +6,6 @@ use std::{sync::Arc, time::Duration};
 const WIDTH: u32 = 1600;
 const HEIGHT: u32 = 1000;
 const SIZE: Vec2 = Vec2::new(WIDTH as f32, HEIGHT as f32);
-const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
 struct Capture {
     pixels: Vec<u8>,
@@ -38,7 +37,7 @@ async fn capture(
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: FORMAT,
+        format: ctx.surface_config().unwrap().format,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     });
@@ -102,13 +101,21 @@ async fn capture(
         })
         .unwrap();
     rx.recv_timeout(Duration::from_secs(20)).unwrap().unwrap();
-    let pixels = readback
+    let mut pixels: Vec<u8> = readback
         .slice(..)
         .get_mapped_range()
         .chunks_exact(row_bytes as usize)
         .flat_map(|row| row[..(WIDTH * 4) as usize].iter().copied())
         .collect();
     readback.unmap();
+    if matches!(
+        ctx.surface_config().unwrap().format,
+        wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
+    ) {
+        for pixel in pixels.chunks_exact_mut(4) {
+            pixel.swap(0, 2);
+        }
+    }
     assert!(validation.pop().await.is_none(), "GPU validation failed");
     Capture {
         pixels,
@@ -156,6 +163,21 @@ fn compare(cpu: &Capture, gpu: &Capture, bounds: Rect, name: &str) {
             }
         }
     }
+    eprintln!("BLUEPRINT_COLOR_COMPARE name={name} inside={inner} outside={outer} area={area}");
+    if let Some(directory) = std::env::var_os("CELL_BLUEPRINT_COLOR_PIXELS") {
+        let directory = std::path::PathBuf::from(directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        for (label, capture) in [("cpu", cpu), ("gpu", gpu)] {
+            image::save_buffer(
+                directory.join(format!("{name}-{label}.png")),
+                &capture.pixels,
+                WIDTH,
+                HEIGHT,
+                image::ColorType::Rgba8,
+            )
+            .unwrap();
+        }
+    }
     // Render-target quantization can move a few antialiased edge pixels; whole
     // missing nodes, duplicate alpha or a shifted layer must fail this comparison.
     if inner > (area / 1000).max(100) || outer > 20 {
@@ -195,17 +217,40 @@ async fn compare_transition(
         gpu.vertices < cpu.vertices,
         "{name}: GPU layer must remove graph vertices from the Workbench mesh"
     );
+    let label = format!("{:?}-{name}", ctx.surface_config().unwrap().format);
     compare(
         &cpu,
         &gpu,
         app.blueprint_views.canvas_geometry().unwrap().bounds,
-        name,
+        &label,
     );
 }
 
 #[test]
 #[ignore = "requires GPU: whole-editor CPU/GPU layer transitions and dynamic fallback"]
 fn blueprint_pan_layer_transitions_match_cpu_pixels() {
+    check_layer_format(wgpu::TextureFormat::Rgba8UnormSrgb);
+}
+
+#[test]
+#[ignore = "requires GPU: Web-style non-sRGB presentation and sRGB offscreen composition"]
+fn blueprint_pan_layer_non_srgb_rgba_matches_cpu_pixels() {
+    check_layer_format(wgpu::TextureFormat::Rgba8Unorm);
+}
+
+#[test]
+#[ignore = "requires GPU: Web-style non-sRGB presentation and sRGB offscreen composition"]
+fn blueprint_pan_layer_non_srgb_bgra_matches_cpu_pixels() {
+    check_layer_format(wgpu::TextureFormat::Bgra8Unorm);
+}
+
+#[test]
+#[ignore = "requires GPU: BGRA sRGB presentation and explicit offscreen format"]
+fn blueprint_pan_layer_srgb_bgra_matches_cpu_pixels() {
+    check_layer_format(wgpu::TextureFormat::Bgra8UnormSrgb);
+}
+
+fn check_layer_format(format: wgpu::TextureFormat) {
     let (_temporary, mut app) = super::blueprint_pan_perf::fixture();
     pollster::block_on(async {
         let instance = Arc::new(wgpu::Instance::new(
@@ -230,7 +275,7 @@ fn blueprint_pan_layer_transitions_match_cpu_pixels() {
             None,
             Some(wgpu::SurfaceConfiguration {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                format: FORMAT,
+                format,
                 width: WIDTH,
                 height: HEIGHT,
                 present_mode: wgpu::PresentMode::Fifo,
@@ -239,7 +284,11 @@ fn blueprint_pan_layer_transitions_match_cpu_pixels() {
                 view_formats: vec![],
             }),
         );
-        let mut renderer = render::UiMeshRenderer::new_with_format(&ctx, FORMAT);
+        eprintln!(
+            "BLUEPRINT_COLOR_BACKEND {:?} format={format:?}",
+            adapter.get_info()
+        );
+        let mut renderer = render::UiMeshRenderer::new_with_format(&ctx, format);
         compare_transition(&mut app, &ctx, &mut renderer, "initial").await;
         let images = renderer.external_images().stats().images;
         for (name, pan, zoom) in [
@@ -269,10 +318,62 @@ fn blueprint_pan_layer_transitions_match_cpu_pixels() {
                     .then_some((node.id, node.position, point))
             })
             .expect("fixture must expose a node header away from toolbar overlays");
+        let outcome = app.project_controller.blueprint_select_node(Some(node));
+        app.apply_project_outcome(outcome);
         let mut input = input::UiInputCollector::default();
         input.pointer_moved(point);
+        capture(
+            &mut app,
+            &ctx,
+            &mut renderer,
+            &input.next_frame_with_delta(None, 0.),
+        )
+        .await;
+        let idle = capture(
+            &mut app,
+            &ctx,
+            &mut renderer,
+            &input.next_frame_with_delta(None, 0.),
+        )
+        .await;
         input.primary_pressed();
         let pressed = capture(
+            &mut app,
+            &ctx,
+            &mut renderer,
+            &input.next_frame_with_delta(None, 0.),
+        )
+        .await;
+        assert!(
+            pressed.vertices > idle.vertices,
+            "held node must use the dynamic UI path"
+        );
+        let bounds = app.blueprint_views.canvas_geometry().unwrap().bounds;
+        compare(&idle, &pressed, bounds, &format!("{format:?}-idle-to-held"));
+        input.primary_released();
+        let released = capture(
+            &mut app,
+            &ctx,
+            &mut renderer,
+            &input.next_frame_with_delta(None, 0.),
+        )
+        .await;
+        compare(
+            &idle,
+            &released,
+            bounds,
+            &format!("{format:?}-released-to-cache"),
+        );
+        assert_eq!(
+            app.project_controller
+                .blueprint_snapshot()
+                .unwrap()
+                .document_revision,
+            revision,
+            "press/release without movement cannot modify the author"
+        );
+        input.primary_pressed();
+        capture(
             &mut app,
             &ctx,
             &mut renderer,

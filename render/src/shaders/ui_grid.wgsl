@@ -111,5 +111,10 @@ fn fs_main(@builtin(position) frag_coord: vec4<f32>) -> @location(0) vec4<f32> {
     final_color = mix(final_color, grid.major_color.rgb, major_weight);
     final_color = mix(final_color, grid.axis_x_color.rgb, axis_x_weight);
     final_color = mix(final_color, grid.axis_y_color.rgb, axis_y_weight);
-    return vec4<f32>(final_color, grid.params1.w);
+    // Same output transfer as the nodes drawn into a tagged opaque Unorm layer.
+    // Other grid consumers retain linear output (padding flag defaults to zero).
+    let low = final_color * 12.92;
+    let high = 1.055 * pow(max(final_color, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.4)) - 0.055;
+    let encoded = select(high, low, final_color <= vec3<f32>(0.0031308));
+    return vec4<f32>(mix(final_color, encoded, grid._padding0.x), grid.params1.w);
 }

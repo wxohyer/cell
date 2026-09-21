@@ -1037,16 +1037,30 @@ impl BlueprintGrid {
         }
         let width = (size.x * frame.scale_factor).ceil().max(1.) as u32;
         let height = (size.y * frame.scale_factor).ceil().max(1.) as u32;
+        use render::ui::external_image::ExternalImageEncoding;
+        // Match the final host's blend space in both cached and dynamic paths.
+        // Opaque Unorm layers contain display-encoded pixels and must be tagged;
+        // an sRGB attachment already decodes automatically when sampled.
+        let encoding = if format.is_srgb() {
+            ExternalImageEncoding::LinearPremultiplied
+        } else {
+            ExternalImageEncoding::SrgbEncodedOpaque
+        };
         let target = match frame.images.get(self.image) {
-            Some(target) if target.size() == (width, height) && target.format() == format => {
+            Some(target)
+                if target.size() == (width, height)
+                    && target.format() == format
+                    && target.encoding() == encoding =>
+            {
                 target.clone()
             }
             _ => frame
                 .images
-                .create_target(self.image, width, height, format)
+                .create_target_with_encoding(self.image, width, height, format, encoding)
                 .map_err(|e| e.to_string())?,
         };
         let grid = self.renderer.as_mut().unwrap();
+        grid.set_srgb_encoded_output(encoding == ExternalImageEncoding::SrgbEncodedOpaque);
         grid.update_state(
             frame.context,
             render::UiGridState::new(

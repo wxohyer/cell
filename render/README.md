@@ -122,3 +122,8 @@ calls 不包括准备阶段的离屏 pass。GPU颜色与顺序回归见 `render/
 
 sRGB 输出的预乘混色由真实 GPU 回读验收；非 sRGB 输出沿用现有 UI 的显式编码后混色策略，
 本批不据 sRGB 结果外推其线性混色正确性，后续统一显示路径需要单独验证。
+
+非 sRGB 最终输出下的不透明 UI 中间层可显式使用 `ExternalImageEncoding::SrgbEncodedOpaque`；
+其 RGB 由消费者解码后才应用 tint/输出。只允许 RGBA/BGRA Unorm 且每像素 alpha=1，
+不得用于透明生产者，也不得根据格式自动猜测。默认 ExternalImage 和 sRGB 纹理仍保持
+线性预乘采样契约。实时目标替换无需重新上传 mesh；见 external_image_composition 像素回归。

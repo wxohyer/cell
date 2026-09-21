@@ -4,6 +4,7 @@ on:
     branches: [fix/blueprint-web-color-composition]
     paths:
       - .github/blueprint-color-fix.py
+      - .github/blueprint-color-transfer.py
       - .github/workflows/blueprint-color-fix.yml
 permissions:
   contents: write
@@ -25,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 5
           lfs: true
       - name: Prepare pinned build and software GPU
         shell: bash
@@ -50,6 +51,7 @@ jobs:
         with:
           shared-key: cell-color-pinned-native-wasm
           cache-all-crates: true
+          cache-on-failure: true
       - name: Reproduce both non-sRGB color failures before the fix
         shell: bash
         run: |
@@ -69,7 +71,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 .github/blueprint-color-fix.py fix
+          python3 .github/blueprint-color-transfer.py
           cargo fmt --all
           cargo fmt --all -- --check
           python3 scripts/check_docs.py
@@ -77,6 +79,8 @@ jobs:
           git diff --check
           git diff > /tmp/blueprint-color-evidence/tested.patch
       - name: Check GPU pixels in all four output formats
+        env:
+          CELL_BLUEPRINT_COLOR_PIXELS: /tmp/blueprint-color-evidence/after-pixels
         shell: bash
         run: |
           set -euo pipefail
@@ -87,7 +91,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo test --locked -p cell_editor --lib blueprint 2>&1 | tee /tmp/blueprint-color-evidence/blueprint.log
-          cargo test --locked -p render --lib ui::grid 2>&1 | tee /tmp/blueprint-color-evidence/grid.log
+          cargo test --locked -p render --lib 2>&1 | tee /tmp/blueprint-color-evidence/grid.log
           cargo test --locked -p render --test external_image_composition -- --nocapture 2>&1 | tee /tmp/blueprint-color-evidence/external-image.log
       - name: Compile Web target
         shell: bash
@@ -107,6 +111,11 @@ jobs:
             'app/cell_editor/src/blueprint_paint.rs',
             'app/cell_editor/src/ui/blueprint_pan_visual.rs',
             'render/src/ui/grid.rs',
+            'render/src/ui/mesh_renderer.rs',
+            'render/src/ui/external_image.rs',
+            'render/src/shaders/ui.wgsl',
+            'render/src/shaders/ui_grid.wgsl',
+            'render/tests/external_image_composition.rs',
             'app/cell_editor/README.md',
             'render/README.md',
             'app/cell_editor/docs/blueprint-color-composition.md',
@@ -118,7 +127,7 @@ jobs:
               for p in sorted(expected): z.write(p,p)
           subprocess.run(['git','add',*sorted(expected)],check=True)
           PY
-          git rm .github/blueprint-color-fix.py .github/workflows/blueprint-color-fix.yml
+          git rm .github/blueprint-color-fix.py .github/blueprint-color-transfer.py .github/workflows/blueprint-color-fix.yml
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git commit -m 'fix(render): preserve Blueprint colors across cached and dynamic Web paths'

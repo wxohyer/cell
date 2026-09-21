@@ -31,6 +31,9 @@ impl PanGpu {
         size: math::Vec2,
         translation: math::Vec2,
     ) -> Result<(), String> {
+        // Keep the host blend space. BlueprintGrid tags an opaque Unorm target
+        // as sRGB-encoded so the outer consumer decodes it exactly once; changing
+        // only this attachment to sRGB would change shadow/glyph alpha blending.
         let format = frame
             .context
             .surface_config()

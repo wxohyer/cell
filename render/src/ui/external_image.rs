@@ -2,7 +2,9 @@
 //!
 //! Producers must supply display-transformed, linear, premultiplied RGB with linear alpha when
 //! sampled. An sRGB target performs its normal storage encoding/decoding; it does not change this
-//! sampling contract. HDR lighting must be tone-mapped by the producer before UI composition.
+//! sampling contract. An explicitly tagged opaque sRGB-encoded Unorm producer is
+//! decoded by the consumer before tint/output; it is never inferred from format alone.
+//! HDR lighting must be tone-mapped by the producer before UI composition.
 
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -14,6 +16,18 @@ use crate::core::{
     },
 };
 use cell_graphics::paint_image::ExternalImageId;
+
+/// Color representation returned by the underlying texture fetch. Most producers
+/// use linear premultiplied values (including hardware-decoded sRGB textures).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ExternalImageEncoding {
+    #[default]
+    LinearPremultiplied,
+    /// Display-encoded RGB in an RGBA/BGRA Unorm texture with alpha=1 everywhere.
+    /// This narrow path preserves an opaque UI layer's gamma-space blending when
+    /// the final target uses shader sRGB encoding. Not for transparent producers.
+    SrgbEncodedOpaque,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ExternalImageLimits {
@@ -83,6 +97,7 @@ pub struct ExternalImageTarget {
     view: wgpu::TextureView,
     size: (u32, u32),
     format: wgpu::TextureFormat,
+    encoding: ExternalImageEncoding,
     estimated_bytes: u64,
     allocation: Option<ResourceLease>,
 }
@@ -134,6 +149,10 @@ impl ExternalImageTarget {
 
     pub fn format(&self) -> wgpu::TextureFormat {
         self.format
+    }
+
+    pub fn encoding(&self) -> ExternalImageEncoding {
+        self.encoding
     }
 
     pub fn estimated_bytes(&self) -> u64 {
@@ -244,6 +263,33 @@ impl ExternalImageRegistry {
         height: u32,
         format: wgpu::TextureFormat,
     ) -> Result<Arc<ExternalImageTarget>, ExternalImageError> {
+        self.create_target_with_encoding(
+            id,
+            width,
+            height,
+            format,
+            ExternalImageEncoding::LinearPremultiplied,
+        )
+    }
+
+    /// Explicit producer representation. Legacy create/register calls remain linear;
+    /// tagged opaque UI targets are decoded at draw time, including late replacements.
+    pub fn create_target_with_encoding(
+        &mut self,
+        id: ExternalImageId,
+        width: u32,
+        height: u32,
+        format: wgpu::TextureFormat,
+        encoding: ExternalImageEncoding,
+    ) -> Result<Arc<ExternalImageTarget>, ExternalImageError> {
+        if encoding == ExternalImageEncoding::SrgbEncodedOpaque
+            && !matches!(
+                format,
+                wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm
+            )
+        {
+            return Err(ExternalImageError::UnsupportedFormat(format));
+        }
         let estimated_bytes = checked_size(width, height, format, self.limits.max_dimension)?;
         let stats = self.preflight(id, estimated_bytes)?;
         let allocation = self
@@ -275,6 +321,7 @@ impl ExternalImageRegistry {
             view,
             size: (width, height),
             format,
+            encoding,
             estimated_bytes,
             allocation,
         });

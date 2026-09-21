@@ -108,8 +108,23 @@ fn raster_sample(uv: vec2<f32>) -> vec4<f32> {
     return mix(mix(vec4<f32>(a.rgb*a.a,a.a),vec4<f32>(b.rgb*b.a,b.a),f.x),mix(vec4<f32>(c.rgb*c.a,c.a),vec4<f32>(d.rgb*d.a,d.a),f.x),f.y);
 }
 
+fn srgb_to_linear(encoded: vec3<f32>) -> vec3<f32> {
+    let low = encoded / 12.92;
+    let high = pow(max((encoded + 0.055) / 1.055, vec3<f32>(0.0)), vec3<f32>(2.4));
+    return select(high, low, encoded <= vec3<f32>(0.04045));
+}
+
 @fragment
 fn fs_main(input: VSOut) -> @location(0) vec4<f32> {
+    return shade_ui(input, false);
+}
+
+@fragment
+fn fs_external_srgb(input: VSOut) -> @location(0) vec4<f32> {
+    return shade_ui(input, true);
+}
+
+fn shade_ui(input: VSOut, decode_external_srgb: bool) -> vec4<f32> {
     // Derivatives must execute in uniform control flow on WebGPU. Analytic
     // quads are axis-aligned, so their local-coordinate footprint is a stable
     // one-pixel antialiasing width. Non-analytic modes ignore the result and
@@ -172,6 +187,11 @@ fn fs_main(input: VSOut) -> @location(0) vec4<f32> {
     if (input.mode > 8.5) {
         var sampled = textureSampleLevel(image_texture, image_sampler, input.uv, 0.0);
         if (input.mode > 9.5 && input.mode < 10.5) { sampled = raster_sample(input.uv); }
+        if (decode_external_srgb) {
+            // The tagged producer is opaque, so decoding precedes the normal
+            // linear tint/output path without any ambiguous alpha unpremultiply.
+            sampled = vec4<f32>(srgb_to_linear(sampled.rgb), sampled.a);
+        }
         let rgb = sampled.rgb / max(sampled.a, 0.000001);
         return encode_output(vec4<f32>(rgb * input.color.rgb, sampled.a * input.color.a));
     }

@@ -688,3 +688,86 @@ async fn aggregate_ui_budget_failure_keeps_previous_atlas_and_painter_plan() {
 fn aggregate_ui_budget_failure_keeps_previous_atlas_and_painter_plan_native() {
     pollster::block_on(aggregate_ui_budget_failure_keeps_previous_atlas_and_painter_plan());
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn tagged_opaque_unorm_targets_decode_once_and_follow_live_replacement() {
+    pollster::block_on(async {
+        use render::ui::external_image::ExternalImageEncoding;
+        let ctx = context().await;
+        let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut gpu = renderer(&ctx);
+        let encoded = ExternalImageId::new();
+        let linear = ExternalImageId::new();
+        let font = FontAtlas::default_shared();
+        let mesh = {
+            let mut font = font.borrow_mut();
+            let mut paint = Renderer::new(&mut font, None);
+            paint.draw_external_image(encoded, rect([0., 0.], [64., 64.]), Color32::white());
+            paint.draw_external_image(linear, rect([64., 0.], [128., 64.]), Color32::white());
+            paint.into_mesh()
+        };
+        gpu.upload_mesh(&ctx, &mesh);
+        let tagged = gpu
+            .external_images_mut()
+            .create_target_with_encoding(
+                encoded,
+                4,
+                4,
+                wgpu::TextureFormat::Rgba8Unorm,
+                ExternalImageEncoding::SrgbEncodedOpaque,
+            )
+            .unwrap();
+        let ordinary = gpu
+            .external_images_mut()
+            .create_target(linear, 4, 4, FORMAT)
+            .unwrap();
+        let display = wgpu::Color {
+            r: 25. / 255.,
+            g: 111. / 255.,
+            b: 201. / 255.,
+            a: 1.,
+        };
+        let linear_color = wgpu::Color {
+            r: f64::from(math::linear_f32_from_gamma_u8(25)),
+            g: f64::from(math::linear_f32_from_gamma_u8(111)),
+            b: f64::from(math::linear_f32_from_gamma_u8(201)),
+            a: 1.,
+        };
+        let pixels = compose(
+            &ctx,
+            &gpu,
+            &[(tagged.view(), display), (ordinary.view(), linear_color)],
+        )
+        .await;
+        near(at(&pixels, 24, 24), [25, 111, 201, 255]);
+        near(at(&pixels, 88, 24), [25, 111, 201, 255]);
+        // Invalid tags fail before allocation and cannot discard the live target.
+        assert!(
+            gpu.external_images_mut()
+                .create_target_with_encoding(
+                    encoded,
+                    4,
+                    4,
+                    FORMAT,
+                    ExternalImageEncoding::SrgbEncodedOpaque
+                )
+                .is_err()
+        );
+        assert!(Arc::ptr_eq(
+            gpu.external_images().get(encoded).unwrap(),
+            &tagged
+        ));
+        gpu.begin_frame();
+        let replacement = gpu
+            .external_images_mut()
+            .create_target(encoded, 4, 4, FORMAT)
+            .unwrap();
+        let pixels = compose(&ctx, &gpu, &[(replacement.view(), linear_color)]).await;
+        near(at(&pixels, 24, 24), [25, 111, 201, 255]);
+        near(at(&pixels, 88, 24), [25, 111, 201, 255]);
+        assert_eq!(gpu.current_frame_stats(false).mesh_upload_bytes, 0);
+        assert_eq!(gpu.external_images().stats().images, 2);
+        no_validation_errors(scope).await;
+    });
+}

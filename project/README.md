@@ -108,6 +108,7 @@ Web 使用浏览器 Web Locks API 持有 `ProjectId` 级非抢占写租约；另
 架构见[项目会话、单一 Explorer 与统一事务系统](../docs/architecture/project-session-explorer.md)，
 远程协议见[远程项目 Gateway 与会话协议](../docs/architecture/remote-project-gateway.md)，
 执行顺序见[实施计划](../docs/development/project-session-explorer-implementation-plan.md)。
+crate 内部分层、运行时对象所有权与源码索引见[内部架构](docs/architecture.md)。
 
 ## 验证
 

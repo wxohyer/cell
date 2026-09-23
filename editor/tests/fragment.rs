@@ -470,6 +470,16 @@ fn group_move_validates_all_targets_and_changes_only_the_requested_positions() {
     assert_eq!(changed.connections, graph.connections);
     assert_eq!(result.diff.changes.len(), 4);
     assert_eq!(result.reverse_diff.changes.len(), 4);
+    let before_snapshot = adapter.query_snapshot(asset, &before, 0).unwrap();
+    let after_snapshot = adapter.query_snapshot(asset, &result.bytes, 1).unwrap();
+    assert_eq!(
+        result.diff,
+        cell_semantics::diff_complete_snapshots(&before_snapshot, &after_snapshot).unwrap()
+    );
+    assert_eq!(
+        result.reverse_diff,
+        cell_semantics::diff_complete_snapshots(&after_snapshot, &before_snapshot).unwrap()
+    );
     for bad in 0..5 {
         let mut args = move_arguments(asset, &positions);
         match bad {

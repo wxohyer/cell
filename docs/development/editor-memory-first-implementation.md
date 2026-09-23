@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | D0 决策/契约 | 已提交 | 明确内存接受与耐久 Applied 不同；现行路径仍生效。 |
 | D1 ProjectSession 内存事务首切片 | 已实现核心试验入口，未接 GUI | 仅 `ApplySemanticAction`、Undo/Redo；会话 EditSeq 与独立回执，零正式写入、同会话读取、旧耐久入口拒绝混用。尚无保存、恢复或性能达标证据。 |
-| D2 保存/恢复 | Save All 核心已实现（feature 门控），恢复与后台调度未开始 | 多次内存编辑经一次完整校验与 Head 发布；保存后重开可读新 AssetRevision。当前保存仍独占 Session，不能称已满足保存期间持续编辑。 |
+| D2 保存/恢复 | Save All 核心和有界恢复帧协议已实现（feature 门控），后台调度/启动重放未开始 | 多次内存编辑经一次完整校验与 Head 发布；保存后重开可读新 AssetRevision。恢复帧覆盖字节补丁、连续序号、CRC、截断尾部与显式批量写；尚未从命令热路径接线，当前保存仍独占 Session。 |
 | D3 三领域接入 | 未开始 | Blueprint、UI、Scene 当前仍走原有逐命令持久路径。 |
 | D4 Native/Web/Remote 验收 | 未开始 | Web Worker、真实浏览器、异常退出与大工程基准待实施。 |
 
@@ -32,3 +32,9 @@ dirty 领域文档，将它们的正式 AssetRevision 合为一个候选，用�
 此切片同时修正了新建资产首次保存的 Content 前置条件：只有已有 AssetRevision 才有可作为
 磁盘前像的 Content；无正式版本的干净初始 WorkingCopy 仍是虚拟正文。对应回归在
 `project/tests/session_edit.rs`，比较保存前后 Head、同会话读取、Undo、零正式写入及保存重开。
+
+`session_recovery.rs` 定义独立的恢复侧车格式，采用有预算的工作副本字节补丁，避免在日志中
+重复存整份未变文档；帧使用长度、CRC32、SessionId、基线 Head 与连续 EditSeq。解码返回
+已验证前缀和未提交/损坏尾部；损坏中段明确报错，原字节由调用者保留。它只在显式
+`persist` 时经 Storage Port 原子写与 flush，不挂在每次编辑上。下一阶段必须把捕获、异步
+合并刷盘、恢复重放及保存后的裁剪接到 ProjectSession，才能称为崩溃恢复功能。

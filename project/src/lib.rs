@@ -41,6 +41,8 @@ mod remote_http;
 mod resource_operation;
 mod resource_package;
 mod resource_read;
+#[cfg(feature = "memory-first-authoring")]
+pub mod session_recovery;
 pub use resource_package::{
     RESOURCE_PACKAGE_MAX_BYTES, ResourcePackageExport, export_resource_package,
     import_resource_package, validate_resource_package,

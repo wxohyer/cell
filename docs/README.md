@@ -75,6 +75,7 @@
 - [三编辑器跨平台能力矩阵（R6）](development/three-editor-platform-capability-matrix-2026-09-19.md)
 - [三编辑器单属性重构性能对比（2026-09-19）](development/three-editor-property-refactor-performance-2026-09-19.md)
 - [单属性重构纠正记录](development/property-refactor-correction.md)
+- [macOS 蓝图属性回弹与 Head 基线修复](development/mac-blueprint-property-head-conflict-2026-09-23.md)
 - [Web 蓝图局部编辑与提交响应方案（待评审）](architecture/web-blueprint-incremental-editing.md)
 - [系统改进计划与实施方案（提案）](development/system-improvement-plan.md)
 - [EUI 通用布局能力实施方案（提案）](development/eui-layout-implementation-plan.md)

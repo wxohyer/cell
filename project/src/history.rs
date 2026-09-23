@@ -51,6 +51,7 @@ pub struct ProjectResourceSession<S, G = SystemIdGenerator> {
     ids: G,
     state: ProjectResourceState,
     revision: ProjectRevision,
+    state_epoch: u64,
     history: OperationHistory<ProjectChangeSet>,
     access_mode: ProjectAccessMode,
     recovery_required: bool,
@@ -119,6 +120,7 @@ where
             ids,
             state,
             revision: ProjectRevision::INITIAL,
+            state_epoch: 0,
             history: OperationHistory::new(limits),
             access_mode,
             recovery_required: false,
@@ -150,6 +152,7 @@ where
             ids,
             state: stored.state,
             revision: stored.revision,
+            state_epoch: 0,
             history: OperationHistory::new(limits),
             access_mode,
             recovery_required: false,
@@ -167,8 +170,8 @@ where
         let publisher = crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(
             &self.storage,
         ));
-        let (head, catalog, session) = publisher
-            .load_state()
+        let (head, head_bytes, catalog, session) = publisher
+            .load_state_with_head_image()
             .await?
             .ok_or_else(|| crate::ProjectCommitError::InvalidPlan("managed Head missing".into()))?;
         if head.generation != self.revision.value()
@@ -181,7 +184,12 @@ where
             }
             .into());
         }
+        // The Head is a parsed record, but the desktop watcher compares actual
+        // file bytes. Older valid projects can retain a pretty-printed Head;
+        // hashing its canonical re-serialization would reject every edit as
+        // an external modification immediately after opening.
         let mut receipt = crate::ProjectPublicationReceipt::default();
+        receipt.head_storage_image = Some(db::BlobId::for_bytes(&head_bytes));
         receipt.paths.insert(
             crate::publication::PROJECT_HEAD_PATH.into(),
             Some(db::BlobId::for_bytes(
@@ -222,6 +230,15 @@ where
 
     pub const fn revision(&self) -> ProjectRevision {
         self.revision
+    }
+
+    fn install_state(&mut self, state: ProjectResourceState, revision: ProjectRevision) {
+        self.state = state;
+        self.revision = revision;
+        self.state_epoch = self
+            .state_epoch
+            .checked_add(1)
+            .expect("state epoch exhausted");
     }
 
     pub const fn access_mode(&self) -> ProjectAccessMode {
@@ -340,8 +357,7 @@ where
         candidate.catalog.policies = policies;
         let next_revision = self.next_revision()?;
         self.persist_candidate(next_revision, &candidate).await?;
-        self.state = candidate;
-        self.revision = next_revision;
+        self.install_state(candidate, next_revision);
         Ok(())
     }
 
@@ -356,8 +372,7 @@ where
         stored.state.validate()?;
         let before_state = self.state.clone();
         let before_revision = self.revision;
-        self.state = stored.state;
-        self.revision = stored.revision;
+        self.install_state(stored.state, stored.revision);
         let receipt = match self.authoritative_receipt().await {
             Ok(mut receipt) => {
                 for asset in before_state.catalog.assets.values() {
@@ -369,8 +384,7 @@ where
                 receipt
             }
             Err(error) => {
-                self.state = before_state;
-                self.revision = before_revision;
+                self.install_state(before_state, before_revision);
                 return Err(error);
             }
         };
@@ -545,8 +559,7 @@ where
                 return self.failure(&request, persistence_error(error.into()));
             }
         };
-        self.state = loaded.state;
-        self.revision = loaded.revision;
+        self.install_state(loaded.state, loaded.revision);
         self.history.clear();
         self.last_publication = match self.authoritative_receipt().await {
             Ok(receipt) => Some(receipt),
@@ -739,16 +752,12 @@ where
                 "Head changed while preparing command",
             ));
         }
-        let state_hash =
-            db::BlobId::for_bytes(&serde_json::to_vec(&self.state).map_err(|error| {
-                ProjectCommandError::new(ProjectErrorCode::InvalidRequest, error.to_string())
-            })?);
         Ok(crate::PreparedProjectCommand {
             request: request.clone(),
             change,
             next_ids,
             head,
-            state_hash,
+            state_epoch: self.state_epoch,
             adapter_count: self.domain_adapters.len(),
             import: None,
         })
@@ -762,19 +771,10 @@ where
         if let Err(error) = self.validate_request(request) {
             return self.failure(request, error);
         }
-        let current_hash = match serde_json::to_vec(&self.state) {
-            Ok(bytes) => db::BlobId::for_bytes(&bytes),
-            Err(error) => {
-                return self.failure(
-                    request,
-                    ProjectCommandError::new(ProjectErrorCode::InvalidRequest, error.to_string()),
-                );
-            }
-        };
         let publisher = crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(
             &self.storage,
         ));
-        if current_hash != prepared.state_hash
+        if self.state_epoch != prepared.state_epoch
             || self.domain_adapters.len() != prepared.adapter_count
             || !matches!(publisher.head().await, Ok(Some(head)) if head == prepared.head)
         {
@@ -1235,9 +1235,8 @@ where
         {
             return self.failure(request, persistence_error(error));
         }
-        self.state = candidate;
+        self.install_state(candidate, next_revision);
         self.ids = ids;
-        self.revision = next_revision;
         self.applied(
             request,
             next_revision,
@@ -1297,11 +1296,10 @@ where
         )
         .await
         .map_err(persistence_error)?;
-        self.state = candidate_state;
+        self.install_state(candidate_state, next_revision);
         self.history
             .commit_prepared::<ProjectResourceState>(prepared_history);
         self.ids = next_ids;
-        self.revision = next_revision;
         Ok((next_revision, changes, self.history_state()))
     }
 
@@ -1356,13 +1354,12 @@ where
         )
         .await
         .map_err(persistence_error)?;
-        self.state = candidate_state;
+        self.install_state(candidate_state, next_revision);
         if undo {
             self.history.commit_undo::<ProjectResourceState>();
         } else {
             self.history.commit_redo::<ProjectResourceState>();
         }
-        self.revision = next_revision;
         Ok((next_revision, changes, self.history_state()))
     }
 

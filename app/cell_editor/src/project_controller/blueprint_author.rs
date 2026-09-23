@@ -8,6 +8,41 @@ use cell_semantics::{
 };
 use editor::{BlueprintEditor, BlueprintProjectAdapter, NodeId};
 use std::collections::BTreeMap;
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen::JsCast;
+
+#[cfg(target_arch = "wasm32")]
+async fn yield_blueprint_feedback_frame() {
+    // spawn_local begins in a microtask, before the browser can present the
+    // Inspector/drag draft. Start heavy Project work in the task following a
+    // rendered frame so the first feedback frame is independent of storage IO.
+    let promise = js_sys::Promise::new(&mut |resolve, reject| {
+        let Some(window) = web_sys::window() else {
+            let _ = reject.call1(&wasm_bindgen::JsValue::UNDEFINED, &"missing window".into());
+            return;
+        };
+        // Background tabs may throttle animation frames indefinitely; the
+        // timeout keeps a confirmed edit from waiting for tab visibility.
+        let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, 100);
+        let callback_window = window.clone();
+        let fallback_resolve = resolve.clone();
+        let callback = wasm_bindgen::closure::Closure::once_into_js(move |_: f64| {
+            if callback_window
+                .set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, 0)
+                .is_err()
+            {
+                let _ = fallback_resolve.call0(&wasm_bindgen::JsValue::UNDEFINED);
+            }
+        });
+        if window
+            .request_animation_frame(callback.unchecked_ref())
+            .is_err()
+        {
+            let _ = reject.call1(&wasm_bindgen::JsValue::UNDEFINED, &"frame failed".into());
+        }
+    });
+    let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
+}
 
 pub struct BlueprintAuthorSnapshot {
     pub project: ProjectId,
@@ -545,6 +580,53 @@ fn project_moved_blueprint(
         dirty: true,
     }))
 }
+
+fn project_property_blueprint(
+    baseline: &BlueprintAuthorSnapshot,
+    request: &SemanticActionRequest,
+    result: &cell_project::ProjectCommandResult,
+) -> Option<Arc<BlueprintAuthorSnapshot>> {
+    let [
+        cell_project::ProjectChange::Semantic {
+            asset,
+            diff,
+            before_author_revision: Some(before_author),
+            after_author_revision: Some(after_author),
+        },
+        cell_project::ProjectChange::WorkingCopyChanged {
+            asset: dirty_asset,
+            dirty: true,
+        },
+    ] = result.diff.changes.as_slice()
+    else {
+        return None;
+    };
+    if result.status != ProjectCommandStatus::Applied
+        || *asset != baseline.asset
+        || *dirty_asset != baseline.asset
+        || result.diff.from_revision != baseline.project_revision
+        || result.diff.to_revision != result.revision
+        || *before_author != baseline.document_revision
+        || before_author.checked_add(1) != Some(*after_author)
+    {
+        return None;
+    }
+    let document = BlueprintProjectAdapter::new().replay_confirmed_property(
+        *asset,
+        *before_author,
+        &baseline.document,
+        request,
+        diff,
+    )?;
+    Some(Arc::new(BlueprintAuthorSnapshot {
+        project: baseline.project,
+        asset: baseline.asset,
+        project_revision: result.revision,
+        document_revision: *after_author,
+        document: Arc::new(document),
+        dirty: true,
+    }))
+}
 impl ProjectController {
     pub fn blueprint_edit_context(&self) -> Option<BlueprintEditContext> {
         self.blueprint_snapshot().map(|s| BlueprintEditContext {
@@ -896,11 +978,21 @@ impl ProjectController {
         let generation = self.blueprint_author.generation.load(Ordering::Acquire);
         let guard = self.blueprint_author.generation.clone();
         let session = self.session.as_ref().unwrap().clone();
+        let property_request = match &command {
+            ProjectCommand::ApplySemanticAction { request, .. }
+                if request.operation.as_str() == "blueprint.property_set" =>
+            {
+                Some(request.clone())
+            }
+            _ => None,
+        };
         let label = label.to_owned();
         let projection = self.browser_projection.clone();
         self.blueprint_author.pending_edit = true;
         let outcome = self.dispatch_task(
             move || async move {
+                #[cfg(target_arch = "wasm32")]
+                yield_blueprint_feedback_frame().await;
                 #[cfg(target_arch = "wasm32")]
                 let web_started = js_sys::Date::now();
                 let result = async {
@@ -942,10 +1034,13 @@ impl ProjectController {
                 .await;
                 let delivery = match &result {
                     Ok(result) if result.status == ProjectCommandStatus::Applied => {
-                        if let Some(snapshot) = baseline
-                            .as_deref()
-                            .and_then(|snapshot| project_moved_blueprint(snapshot, result))
-                        {
+                        if let Some(snapshot) = baseline.as_deref().and_then(|snapshot| {
+                            project_moved_blueprint(snapshot, result).or_else(|| {
+                                property_request.as_ref().and_then(|request| {
+                                    project_property_blueprint(snapshot, request, result)
+                                })
+                            })
+                        }) {
                             Some(Ok(BlueprintEditDelivery::Local { snapshot }))
                         } else {
                             Some(

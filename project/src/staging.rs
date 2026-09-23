@@ -139,6 +139,9 @@ pub struct ProjectStaging<S, G = SystemIdGenerator> {
 #[derive(Clone, Debug, Default)]
 pub struct ProjectPublicationReceipt {
     pub paths: std::collections::BTreeMap<String, Option<BlobId>>,
+    /// Exact on-disk Head bytes observed while opening an existing project.
+    /// `paths[HEAD]` remains the canonical semantic Head digest used by reads.
+    pub head_storage_image: Option<BlobId>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -462,7 +465,10 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
         crate::publication::PROJECT_HEAD_PATH.into(),
         Some(BlobId::for_bytes(&serde_json::to_vec(&head)?)),
     );
-    Ok(ProjectPublicationReceipt { paths })
+    Ok(ProjectPublicationReceipt {
+        paths,
+        head_storage_image: None,
+    })
 }
 
 fn content_path(path: &db::AssetPath) -> Result<VirtualPath, StorageError> {

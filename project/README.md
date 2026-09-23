@@ -87,7 +87,11 @@ Remote 在可信上传协议接通前明确返回 Unsupported。
 - `DesktopProjectWatcher` / `WebProjectGenerationChannel`：Desktop 检测外部文件变化并区分 clean
   reload 与 dirty conflict；Web Session 使用 BroadcastChannel 传播最新 ProjectRevision，并在提交前拒绝
   已观察到新 generation 的陈旧写入。
+  Desktop 打开旧工程时将磁盘 `HEAD.json` 的原始字节摘要交给文件观察器，同时保留规范化 Head
+  摘要给授权读取；有效的格式差异不会误报为外改，打开后的真实磁盘变化仍会被检测。
 - Checkpoint、策略更新、普通命令及 Undo/Redo 共享发布失败隔离；有持久日志的未知结果阻止新写入。
+  Prepared 命令绑定会话内状态 epoch，状态安装或同 Revision 重载均使旧计划失效；
+  准备/应用不再为单属性命令重复序列化全部工作副本来计算状态摘要。
   提交候选调用 db 的重开不变量校验。外部 Content 通过[摘要绑定的接收计划](../docs/architecture/project-external-changes.md)
   处理更新、新增、删除与 dirty 冲突；成功只确认本事务发布的路径，其他外改保留告警。
 - 多文件 Import、Explorer 批量 Move/Copy 与 Checkpoint 均保持单一 ChangeSet/独立生命周期。

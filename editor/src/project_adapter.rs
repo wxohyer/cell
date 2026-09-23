@@ -2,8 +2,8 @@ use cell_project::{
     ProjectCommandError, ProjectDomainAdapter, ProjectDomainApplyResult, ProjectErrorCode,
 };
 use cell_semantics::{
-    ActionStatus, SemanticActionRequest, SemanticChange, SemanticIdentity, SemanticName,
-    SemanticProvider, SemanticRef, SemanticSnapshot, SemanticValue,
+    ActionStatus, SemanticActionRequest, SemanticChange, SemanticDiff, SemanticIdentity,
+    SemanticName, SemanticProvider, SemanticRef, SemanticSnapshot, SemanticValue,
 };
 use db::{AssetId, AssetKind};
 use math::Vec2;
@@ -131,6 +131,44 @@ impl BlueprintProjectAdapter {
         .map_err(adapter_error)
     }
 
+    /// Build a display projection from an already Applied property command. The
+    /// authoritative Project diff must match a full semantic replay; otherwise
+    /// the caller reads the author document instead of guessing at the result.
+    pub fn replay_confirmed_property(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        baseline: &BlueprintEditor,
+        request: &SemanticActionRequest,
+        confirmed: &SemanticDiff,
+    ) -> Option<BlueprintEditor> {
+        if request.operation.as_str() != "blueprint.property_set"
+            || request.expected_revision != Some(revision)
+            || argument_text(request, "blueprint.property_name").ok()? == "blueprint.arguments"
+        {
+            return None;
+        }
+        let node = target_node(request).ok()?;
+        if request.target != node_semantic_ref(asset, node) {
+            return None;
+        }
+        let registry = BlueprintNodeRegistry::new();
+        let before = BlueprintSemanticAdapter::new(asset.into_raw(), revision, baseline, &registry)
+            .node_family_snapshot(node)?;
+        let mut projected = baseline.clone();
+        apply_semantic_request(&mut projected, &registry, request).ok()?;
+        projected.selected_node = None;
+        let after = BlueprintSemanticAdapter::new(
+            asset.into_raw(),
+            revision.checked_add(1)?,
+            &projected,
+            &registry,
+        )
+        .node_family_snapshot(node)?;
+        (cell_semantics::diff_complete_snapshots(&before, &after).ok()? == *confirmed)
+            .then_some(projected)
+    }
+
     fn snapshot(
         &self,
         asset: AssetId,
@@ -254,6 +292,53 @@ impl BlueprintProjectAdapter {
             reverse_diff: cell_semantics::SemanticDiff { changes: reverse },
         }))
     }
+
+    /// Property edits that cannot alter the graph topology only need the
+    /// changed node and its pins in the semantic before/after comparison.
+    fn apply_property_change(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+        request: &SemanticActionRequest,
+    ) -> Result<Option<ProjectDomainApplyResult>, ProjectCommandError> {
+        if request.operation.as_str() != "blueprint.property_set"
+            || argument_text(request, "blueprint.property_name")? == "blueprint.arguments"
+        {
+            return Ok(None);
+        }
+        if request.expected_revision != Some(revision) {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RevisionConflict,
+                "Blueprint author revision changed",
+            ));
+        }
+        let next_revision = revision
+            .checked_add(1)
+            .ok_or_else(|| invalid_request("Blueprint author revision exhausted"))?;
+        let node = target_node(request)?;
+        let mut editor = self.decode(bytes)?;
+        if request.target != node_semantic_ref(asset, node) || editor.node(node).is_none() {
+            return Err(invalid_request("Blueprint node target identity is stale"));
+        }
+        let registry = BlueprintNodeRegistry::new();
+        let before = BlueprintSemanticAdapter::new(asset.into_raw(), revision, &editor, &registry)
+            .node_family_snapshot(node)
+            .ok_or_else(|| invalid_request("Blueprint node does not exist"))?;
+        apply_semantic_request(&mut editor, &registry, request)?;
+        editor.selected_node = None;
+        let after =
+            BlueprintSemanticAdapter::new(asset.into_raw(), next_revision, &editor, &registry)
+                .node_family_snapshot(node)
+                .ok_or_else(|| invalid_request("Blueprint node disappeared"))?;
+        Ok(Some(ProjectDomainApplyResult {
+            bytes: self.encode(&editor)?,
+            diff: cell_semantics::diff_complete_snapshots(&before, &after)
+                .map_err(adapter_error)?,
+            reverse_diff: cell_semantics::diff_complete_snapshots(&after, &before)
+                .map_err(adapter_error)?,
+        }))
+    }
 }
 
 fn node_semantic_ref(asset: AssetId, node: NodeId) -> SemanticRef {
@@ -326,6 +411,9 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
             ));
         }
         if let Some(applied) = self.apply_position_change(asset, bytes, revision, request)? {
+            return Ok(applied);
+        }
+        if let Some(applied) = self.apply_property_change(asset, bytes, revision, request)? {
             return Ok(applied);
         }
         let mut editor = self.decode(bytes)?;
@@ -983,6 +1071,117 @@ struct StoredBlueprintConnection {
 mod contract_tests {
     use super::*;
     use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+
+    #[test]
+    fn local_property_diff_matches_complete_graph_diff() {
+        let mut ids = SequenceIdGenerator::new(520);
+        let asset: AssetId = ids.generate();
+        let adapter = BlueprintProjectAdapter::new();
+        let mut source = BlueprintEditor::new();
+        let text = source.add_node(NodeTemplate::Text, Vec2::ZERO);
+        let print = source.add_node(NodeTemplate::PrintString, Vec2::new(100., 0.));
+        let bytes = adapter.encode(&source).unwrap();
+        for (node, name, value) in [
+            (
+                text,
+                "blueprint.value",
+                SemanticValue::Text("Updated".into()),
+            ),
+            (text, "blueprint.title", SemanticValue::Text("Label".into())),
+            (text, "blueprint.enabled", SemanticValue::Bool(false)),
+            (
+                print,
+                "blueprint.text",
+                SemanticValue::Text("Output".into()),
+            ),
+            (
+                print,
+                "blueprint.print_to_screen",
+                SemanticValue::Bool(false),
+            ),
+            (print, "blueprint.print_to_log", SemanticValue::Bool(false)),
+            (print, "blueprint.duration", SemanticValue::Number(4.)),
+            (
+                print,
+                "blueprint.text_color",
+                SemanticValue::Text("red".into()),
+            ),
+            (print, "blueprint.key", SemanticValue::Text("Event".into())),
+        ] {
+            let request = SemanticActionRequest {
+                request_id: ids.generate(),
+                target: node_semantic_ref(asset, node),
+                operation: semantic_name("blueprint.property_set"),
+                arguments: [
+                    (
+                        semantic_name("blueprint.property_name"),
+                        SemanticValue::Text(name.into()),
+                    ),
+                    (semantic_name("blueprint.property_value"), value),
+                ]
+                .into(),
+                expected_revision: Some(0),
+                dry_run: false,
+            };
+            let actual = adapter.apply_action(asset, &bytes, 0, &request).unwrap();
+            let before_editor = adapter.decode(&bytes).unwrap();
+            let before = adapter.snapshot(asset, 0, &before_editor).unwrap();
+            let mut after_editor = before_editor.clone();
+            apply_semantic_request(&mut after_editor, &BlueprintNodeRegistry::new(), &request)
+                .unwrap();
+            after_editor.selected_node = None;
+            let after = adapter.snapshot(asset, 1, &after_editor).unwrap();
+            assert_eq!(
+                actual.diff,
+                cell_semantics::diff_complete_snapshots(&before, &after).unwrap(),
+                "{name}"
+            );
+            assert_eq!(
+                actual.reverse_diff,
+                cell_semantics::diff_complete_snapshots(&after, &before).unwrap(),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn property_display_replay_rejects_incomplete_author_diff() {
+        let mut ids = SequenceIdGenerator::new(430);
+        let asset: AssetId = ids.generate();
+        let mut editor = BlueprintEditor::new();
+        let node = editor.add_node(NodeTemplate::Text, Vec2::ZERO);
+        let request = SemanticActionRequest {
+            request_id: ids.generate(),
+            target: node_semantic_ref(asset, node),
+            operation: semantic_name("blueprint.property_set"),
+            arguments: [
+                (
+                    semantic_name("blueprint.property_name"),
+                    SemanticValue::Text("blueprint.value".into()),
+                ),
+                (
+                    semantic_name("blueprint.property_value"),
+                    SemanticValue::Text("Changed".into()),
+                ),
+            ]
+            .into(),
+            expected_revision: Some(0),
+            dry_run: false,
+        };
+        let adapter = BlueprintProjectAdapter::new();
+        assert!(
+            adapter
+                .replay_confirmed_property(
+                    asset,
+                    0,
+                    &editor,
+                    &request,
+                    &SemanticDiff { changes: vec![] },
+                )
+                .is_none()
+        );
+    }
+
     #[test]
     fn authoritative_diff_is_not_limited_by_public_query_pages() {
         for count in [300, 2200] {

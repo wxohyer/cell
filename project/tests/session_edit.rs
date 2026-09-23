@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_permission::{Effect, PolicyRule, PrincipalContext, SubjectSelector};
+use cell_project::session_recovery::RecoveryLog;
 use cell_project::{
     ProjectAccessMode, ProjectAuthorDocumentRequest, ProjectCommand, ProjectCommandError,
     ProjectCommandRequest, ProjectCommandStatus, ProjectDomainAdapter, ProjectDomainApplyResult,
@@ -216,6 +217,7 @@ fn accepted_session_edits_are_distinct_from_publication_and_reopen() {
                 dirty: false,
             },
         );
+        let initial_state = state.clone();
         let storage = Arc::new(MemoryStorage::default());
         let mut session = ProjectResourceSession::create(
             SharedStorage(storage.clone()),
@@ -246,6 +248,13 @@ fn accepted_session_edits_are_distinct_from_publication_and_reopen() {
         assert_eq!(accepted.to.seq, 1);
         assert_eq!(accepted.published_revision, ProjectRevision::INITIAL);
         assert!(session.has_unpublished_edits());
+        assert_eq!(session.recovery_synced_seq(), 0);
+        assert!(
+            session.flush_recovery().await.is_err(),
+            "accepted edit must leave the injected write failure for explicit recovery flush"
+        );
+        assert_eq!(session.recovery_synced_seq(), 0);
+        assert_eq!(session.flush_recovery().await.unwrap(), 1);
         assert_eq!(session.accept_in_session(&first).await, accepted);
         assert_eq!(session.edit_cursor().seq, 1);
         let mut reused_id = first.clone();
@@ -341,6 +350,119 @@ fn accepted_session_edits_are_distinct_from_publication_and_reopen() {
             .await
             .unwrap();
         assert_eq!(after_undo.document.bytes, b"1");
+        assert_eq!(session.flush_recovery().await.unwrap(), 3);
+        let candidates = session.recovery_candidates().await.unwrap();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].last_seq, 3);
+        assert_eq!(candidates[0].paths.len(), 2);
+        assert!(candidates[0].base_matches_current_head);
+        let mut frames = Vec::new();
+        let mut recovery_paths = Vec::new();
+        for (first, last) in [(1, 1), (2, 3)] {
+            let recovery_path = VirtualPath::new(
+                StorageScheme::Project,
+                format!(
+                    ".cell/recovery/{}/{}-{}.rec",
+                    session.edit_cursor().session.as_raw(),
+                    first,
+                    last,
+                ),
+            )
+            .unwrap();
+            let bytes = storage
+                .read(&recovery_path, &OperationContext::default())
+                .unwrap();
+            recovery_paths.push(recovery_path);
+            let decoded = RecoveryLog::decode(&bytes).unwrap();
+            assert!(decoded.tail.is_empty());
+            frames.extend(decoded.log.frames);
+        }
+        assert_eq!(frames.len(), 3);
+        let mut replay = initial_state;
+        for frame in &frames {
+            frame.apply_to_state(&mut replay).unwrap();
+        }
+        assert_eq!(replay.working_copies[&asset].bytes, b"1");
+        let mut restored = ProjectResourceSession::open(
+            SharedStorage(storage.clone()),
+            ProjectAccessMode::Writable,
+            SequenceIdGenerator::new(760_000),
+            HistoryLimits::default(),
+        )
+        .await
+        .unwrap();
+        restored
+            .register_domain_adapter(Arc::new(CounterAdapter))
+            .unwrap();
+        let first_segment = storage
+            .read(&recovery_paths[0], &OperationContext::default())
+            .unwrap();
+        let mut damaged_segment = first_segment.clone();
+        *damaged_segment.last_mut().unwrap() ^= 1;
+        storage
+            .write_atomic(
+                &recovery_paths[0],
+                &damaged_segment,
+                &OperationContext::default(),
+            )
+            .unwrap();
+        assert!(
+            restored
+                .restore_recovery_segments(&principal, &recovery_paths)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            restored.edit_cursor().seq,
+            0,
+            "failed recovery must not install a candidate"
+        );
+        storage
+            .write_atomic(
+                &recovery_paths[0],
+                &first_segment,
+                &OperationContext::default(),
+            )
+            .unwrap();
+        storage
+            .write_atomic(&head_path, b"{}", &OperationContext::default())
+            .unwrap();
+        assert!(
+            restored
+                .restore_recovery_segments(&principal, &recovery_paths)
+                .await
+                .is_err()
+        );
+        assert_eq!(restored.edit_cursor().seq, 0);
+        storage
+            .write_atomic(&head_path, &original_head, &OperationContext::default())
+            .unwrap();
+        let report = restored
+            .restore_recovery_segments(&principal, &recovery_paths)
+            .await
+            .unwrap();
+        assert_eq!(report.restored_through_seq, 3);
+        assert_eq!(report.frame_count, 3);
+        assert_eq!(
+            restored.edit_cursor().session,
+            session.edit_cursor().session
+        );
+        assert!(restored.has_unpublished_edits());
+        let restored_author = restored
+            .read_author_document(
+                &principal,
+                &ProjectAuthorDocumentRequest {
+                    project,
+                    asset,
+                    expected_project_revision: ProjectRevision::INITIAL,
+                    max_bytes: 32,
+                },
+                &OperationContext::default(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(restored_author.document.bytes, b"1");
+        drop(restored);
 
         let durable = ProjectCommandRequest {
             command_id: ids.generate(),
@@ -391,13 +513,6 @@ fn accepted_session_edits_are_distinct_from_publication_and_reopen() {
         assert_eq!(before_save.document.bytes, b"0");
         drop(observer);
 
-        let probe = VirtualPath::new(StorageScheme::Project, "write-probe").unwrap();
-        assert!(
-            storage
-                .write_atomic(&probe, b"x", &OperationContext::default())
-                .is_err(),
-            "session edits must leave the injected next-write failure untouched"
-        );
         let save = ProjectCommandRequest {
             command_id: ids.generate(),
             expected_revision: ProjectRevision::INITIAL,
@@ -420,6 +535,8 @@ fn accepted_session_edits_are_distinct_from_publication_and_reopen() {
         assert_eq!(saved.saved_through.seq, 3);
         assert!(!session.has_unpublished_edits());
         assert_eq!(session.saved_through_seq(), 3);
+        assert_eq!(session.recovery_synced_seq(), 3);
+        assert!(!session.recovery_candidates().await.unwrap()[0].base_matches_current_head);
         assert_ne!(
             storage
                 .read(&head_path, &OperationContext::default())

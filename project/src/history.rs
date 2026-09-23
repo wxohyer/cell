@@ -36,6 +36,9 @@ mod relation_validation;
 #[path = "session_edit.rs"]
 mod session_edit;
 #[cfg(feature = "memory-first-authoring")]
+#[path = "session_restore.rs"]
+mod session_restore;
+#[cfg(feature = "memory-first-authoring")]
 #[path = "session_save.rs"]
 mod session_save;
 pub use author_read::{ProjectAuthorDocument, ProjectAuthorDocumentRequest};
@@ -76,6 +79,12 @@ pub struct ProjectResourceSession<S, G = SystemIdGenerator> {
     edit_receipt_order: VecDeque<crate::ProjectCommandId>,
     #[cfg(feature = "memory-first-authoring")]
     accepted_edit_ids: BTreeSet<crate::ProjectCommandId>,
+    #[cfg(feature = "memory-first-authoring")]
+    recovery_log: Option<crate::session_recovery::RecoveryLog>,
+    #[cfg(feature = "memory-first-authoring")]
+    recovery_disabled: bool,
+    #[cfg(feature = "memory-first-authoring")]
+    recovery_synced_seq: u64,
     history: OperationHistory<ProjectChangeSet>,
     access_mode: ProjectAccessMode,
     recovery_required: bool,
@@ -155,6 +164,12 @@ where
             edit_receipt_order: VecDeque::new(),
             #[cfg(feature = "memory-first-authoring")]
             accepted_edit_ids: BTreeSet::new(),
+            #[cfg(feature = "memory-first-authoring")]
+            recovery_log: None,
+            #[cfg(feature = "memory-first-authoring")]
+            recovery_disabled: false,
+            #[cfg(feature = "memory-first-authoring")]
+            recovery_synced_seq: 0,
             history: OperationHistory::new(limits),
             access_mode,
             recovery_required: false,
@@ -197,6 +212,12 @@ where
             edit_receipt_order: VecDeque::new(),
             #[cfg(feature = "memory-first-authoring")]
             accepted_edit_ids: BTreeSet::new(),
+            #[cfg(feature = "memory-first-authoring")]
+            recovery_log: None,
+            #[cfg(feature = "memory-first-authoring")]
+            recovery_disabled: false,
+            #[cfg(feature = "memory-first-authoring")]
+            recovery_synced_seq: 0,
             history: OperationHistory::new(limits),
             access_mode,
             recovery_required: false,

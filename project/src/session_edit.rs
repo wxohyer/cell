@@ -2,6 +2,8 @@
 use serde::{Deserialize, Serialize};
 
 use super::*;
+#[cfg(feature = "memory-first-authoring")]
+use crate::session_recovery::{RecoveryFrame, RecoveryHeader, RecoveryLog, RecoveryLogError};
 use crate::{
     ProjectChange, ProjectCommandId, ProjectCommandRequest, ProjectDiagnostic, ProjectHistoryState,
     ProjectRevision,
@@ -61,6 +63,11 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         self.saved_through_seq
     }
 
+    #[cfg(feature = "memory-first-authoring")]
+    pub fn recovery_synced_seq(&self) -> u64 {
+        self.recovery_synced_seq
+    }
+
     /// Accept one author command into the ProjectSession working set without publishing Head.
     /// Existing durable `Applied` commands remain a separate path until Save is wired up.
     #[cfg(feature = "memory-first-authoring")]
@@ -112,6 +119,15 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 ),
             );
         }
+        if command.merge_key.is_some() {
+            return self.edit_failure(
+                command,
+                ProjectCommandError::new(
+                    ProjectErrorCode::Unsupported,
+                    "session recovery requires one unmerged command per confirmed edit",
+                ),
+            );
+        }
         let Some(next_seq) = self.edit_seq.checked_add(1) else {
             return self.edit_failure(
                 command,
@@ -121,7 +137,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 ),
             );
         };
-        let changes = match &command.command {
+        let (changes, recovery_frame) = match &command.command {
             ProjectCommand::ApplySemanticAction { .. } => {
                 let mut next_ids = self.ids.clone();
                 let change = match self.prepare_change_set(command, &mut next_ids).await {
@@ -141,6 +157,13 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     Ok(prepared) => prepared,
                     Err(error) => return self.edit_failure(command, history_error(error)),
                 };
+                let recovery_frame = RecoveryFrame::from_author_transition(
+                    next_seq,
+                    command.command_id,
+                    &self.state,
+                    &candidate,
+                    prepared.operation_for_acceptance().operations(),
+                );
                 if self.published_state.is_none() {
                     self.published_state = Some(self.state.clone());
                 }
@@ -148,7 +171,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 self.history
                     .commit_prepared::<ProjectResourceState>(prepared);
                 self.ids = next_ids;
-                changes
+                (changes, recovery_frame)
             }
             ProjectCommand::Undo | ProjectCommand::Redo => {
                 let undo = matches!(command.command, ProjectCommand::Undo);
@@ -189,6 +212,13 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 if let Err(error) = moved {
                     return self.edit_failure(command, history_error(error));
                 }
+                let recovery_frame = RecoveryFrame::from_author_transition(
+                    next_seq,
+                    command.command_id,
+                    &self.state,
+                    &candidate,
+                    step.operations(),
+                );
                 if self.published_state.is_none() {
                     self.published_state = Some(self.state.clone());
                 }
@@ -198,7 +228,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 } else {
                     self.history.commit_redo::<ProjectResourceState>();
                 }
-                changes
+                (changes, recovery_frame)
             }
             _ => {
                 return self.edit_failure(
@@ -212,7 +242,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         };
         let from = request.expected;
         self.edit_seq = next_seq;
-        let receipt = ProjectSessionEditResult {
+        let mut receipt = ProjectSessionEditResult {
             command_id: command.command_id,
             status: ProjectSessionEditStatus::AcceptedInSession,
             published_revision: self.revision,
@@ -222,6 +252,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             history: self.history_state(),
             diagnostics: Vec::new(),
         };
+        self.record_recovery_frame(recovery_frame, &mut receipt.diagnostics);
         self.edit_receipts
             .insert(command.command_id, (request.clone(), receipt.clone()));
         self.accepted_edit_ids.insert(command.command_id);
@@ -255,5 +286,58 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             history: self.history_state(),
             diagnostics: vec![error.diagnostic()],
         }
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
+    fn record_recovery_frame(
+        &mut self,
+        frame: Result<RecoveryFrame, RecoveryLogError>,
+        diagnostics: &mut Vec<ProjectDiagnostic>,
+    ) {
+        if self.recovery_disabled {
+            return;
+        }
+        let result = frame.and_then(|frame| {
+            if self.recovery_log.is_none() {
+                let base_head = self
+                    .last_publication
+                    .as_ref()
+                    .and_then(|receipt| receipt.paths.get(crate::publication::PROJECT_HEAD_PATH))
+                    .copied()
+                    .flatten()
+                    .ok_or(RecoveryLogError::Precondition)?;
+                self.recovery_log = Some(RecoveryLog::new(RecoveryHeader {
+                    project: self.state.catalog.project_id,
+                    base_head,
+                    session: self.edit_session,
+                    first_seq: frame.seq,
+                }));
+            }
+            self.recovery_log
+                .as_mut()
+                .expect("initialized recovery log")
+                .push(frame)
+        });
+        if let Err(error) = result {
+            self.recovery_disabled = true;
+            diagnostics.push(ProjectDiagnostic::new(
+                ProjectErrorCode::OperationFailed,
+                format!("edit accepted only in memory; recovery capture failed: {error}"),
+            ));
+        }
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
+    pub async fn flush_recovery(&mut self) -> Result<u64, RecoveryLogError> {
+        let Some(log) = self.recovery_log.as_ref() else {
+            return Ok(self.recovery_synced_seq);
+        };
+        if let Some((seq, _)) = log
+            .persist_after(&self.storage, self.recovery_synced_seq)
+            .await?
+        {
+            self.recovery_synced_seq = seq;
+        }
+        Ok(self.recovery_synced_seq)
     }
 }

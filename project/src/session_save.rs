@@ -163,6 +163,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         self.ids = next_ids;
         self.published_state = None;
         self.saved_through_seq = self.edit_seq;
+        self.recovery_log = None;
+        self.recovery_disabled = false;
+        self.recovery_synced_seq = self.edit_seq;
         ProjectSessionSaveResult {
             command: self.applied(request, next_revision, forward, self.history_state()),
             saved_through: self.edit_cursor(),

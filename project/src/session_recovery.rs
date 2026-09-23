@@ -1,9 +1,12 @@
 //! Bounded recovery sidecar frames. Never a Project Head or an Applied receipt.
 use cell_storage::{AsyncStorage, OperationContext, StorageError, VirtualPath};
-use db::{AssetId, BlobId, ProjectId};
+use db::{AssetId, BlobId, ProjectId, ReversibleOperation};
 use serde::{Deserialize, Serialize};
 
-use crate::{ProjectCommandId, ProjectEditSessionId, ProjectWorkingCopy};
+use crate::{
+    ProjectCommandId, ProjectEditSessionId, ProjectResourceOperation, ProjectResourceState,
+    ProjectWorkingCopy,
+};
 
 const MAGIC: &[u8; 8] = b"CELLREC1";
 pub const MAX_RECOVERY_FRAME_BYTES: usize = 16 * 1024 * 1024;
@@ -127,12 +130,86 @@ pub struct RecoveryFrame {
     pub seq: u64,
     pub command_id: ProjectCommandId,
     pub copies: Vec<RecoveryCopyPatch>,
+    #[serde(default)]
+    pub operations: Vec<ProjectResourceOperation>,
+}
+
+impl RecoveryFrame {
+    pub fn from_author_transition(
+        seq: u64,
+        command_id: ProjectCommandId,
+        before: &ProjectResourceState,
+        after: &ProjectResourceState,
+        operations: &[ProjectResourceOperation],
+    ) -> Result<Self, RecoveryLogError> {
+        let mut assets = Vec::new();
+        let mut other = Vec::new();
+        for operation in operations {
+            match operation {
+                ProjectResourceOperation::SetWorkingCopy { asset, .. } => {
+                    if !assets.contains(asset) {
+                        assets.push(*asset);
+                    }
+                }
+                ProjectResourceOperation::SetDependencies { .. } => {
+                    if before.catalog.dependencies != after.catalog.dependencies {
+                        other.push(ProjectResourceOperation::SetDependencies {
+                            before: before.catalog.dependencies.clone(),
+                            after: after.catalog.dependencies.clone(),
+                        });
+                    }
+                }
+                _ => return Err(RecoveryLogError::Unsupported),
+            }
+        }
+        let copies = assets
+            .into_iter()
+            .map(|asset| {
+                RecoveryCopyPatch::between(
+                    asset,
+                    before.working_copies.get(&asset),
+                    after.working_copies.get(&asset),
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self {
+            seq,
+            command_id,
+            copies,
+            operations: other,
+        })
+    }
+
+    pub fn apply_to_state(&self, state: &mut ProjectResourceState) -> Result<(), RecoveryLogError> {
+        let mut candidate = state.clone();
+        for patch in &self.copies {
+            match patch.apply(candidate.working_copies.get(&patch.asset))? {
+                Some(copy) => {
+                    candidate.working_copies.insert(patch.asset, copy);
+                }
+                None => {
+                    candidate.working_copies.remove(&patch.asset);
+                }
+            }
+        }
+        for mut operation in self.operations.clone() {
+            operation
+                .apply(&mut candidate)
+                .map_err(|_| RecoveryLogError::Precondition)?;
+        }
+        candidate
+            .validate()
+            .map_err(|_| RecoveryLogError::Corrupt)?;
+        *state = candidate;
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RecoveryLog {
     pub header: RecoveryHeader,
     pub frames: Vec<RecoveryFrame>,
+    encoded_len: usize,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -140,6 +217,24 @@ pub struct DecodedRecoveryLog {
     pub log: RecoveryLog,
     /// Uncommitted or damaged tail is retained for diagnosis, never silently replayed.
     pub tail: Vec<u8>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RecoveryRestoreReport {
+    pub restored_through_seq: u64,
+    pub frame_count: usize,
+    pub ignored_tail_bytes: usize,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RecoveryCandidate {
+    pub session: ProjectEditSessionId,
+    pub base_head: BlobId,
+    pub paths: Vec<VirtualPath>,
+    pub first_seq: u64,
+    pub last_seq: u64,
+    pub trailing_bytes: usize,
+    pub base_matches_current_head: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
@@ -152,15 +247,23 @@ pub enum RecoveryLogError {
     Corrupt,
     #[error("recovery sequence is not contiguous")]
     Sequence,
+    #[error("recovery operation needs a full snapshot before it can be logged")]
+    Unsupported,
+    #[error("recovery authorization or domain validation failed")]
+    Validation,
     #[error("recovery storage failed: {0}")]
     Storage(#[from] StorageError),
 }
 
 impl RecoveryLog {
     pub fn new(header: RecoveryHeader) -> Self {
+        let header_len = serde_json::to_vec(&header)
+            .expect("typed recovery header is serializable")
+            .len();
         Self {
             header,
             frames: Vec::new(),
+            encoded_len: MAGIC.len() + 8 + header_len,
         }
     }
 
@@ -177,21 +280,25 @@ impl RecoveryLog {
         if bytes.len() > MAX_RECOVERY_FRAME_BYTES {
             return Err(RecoveryLogError::Budget);
         }
+        let next_len = self
+            .encoded_len
+            .checked_add(8)
+            .and_then(|len| len.checked_add(bytes.len()))
+            .filter(|len| *len <= MAX_RECOVERY_LOG_BYTES)
+            .ok_or(RecoveryLogError::Budget)?;
         self.frames.push(frame);
-        if self.encode()?.len() > MAX_RECOVERY_LOG_BYTES {
-            self.frames.pop();
-            return Err(RecoveryLogError::Budget);
-        }
+        self.encoded_len = next_len;
         Ok(())
     }
 
     pub fn encode(&self) -> Result<Vec<u8>, RecoveryLogError> {
-        let mut bytes = MAGIC.to_vec();
+        let mut bytes = Vec::with_capacity(self.encoded_len);
+        bytes.extend_from_slice(MAGIC);
         append_record(&mut bytes, &self.header)?;
         for frame in &self.frames {
             append_record(&mut bytes, frame)?;
         }
-        (bytes.len() <= MAX_RECOVERY_LOG_BYTES)
+        (bytes.len() == self.encoded_len && bytes.len() <= MAX_RECOVERY_LOG_BYTES)
             .then_some(bytes)
             .ok_or(RecoveryLogError::Budget)
     }
@@ -232,6 +339,46 @@ impl RecoveryLog {
             .frames
             .last()
             .map_or(self.header.first_seq.saturating_sub(1), |f| f.seq))
+    }
+
+    /// Publish only frames not yet acknowledged by the recovery writer. A fixed
+    /// sequence range names each immutable segment, so repeated small flushes do
+    /// not rewrite the entire growing log.
+    pub async fn persist_after<S: AsyncStorage>(
+        &self,
+        storage: &S,
+        synced_seq: u64,
+    ) -> Result<Option<(u64, VirtualPath)>, RecoveryLogError> {
+        let Some(first) = self.frames.iter().find(|frame| frame.seq > synced_seq) else {
+            return Ok(None);
+        };
+        let last = self.frames.last().expect("first frame exists").seq;
+        let header = RecoveryHeader {
+            first_seq: first.seq,
+            ..self.header.clone()
+        };
+        let mut bytes = MAGIC.to_vec();
+        append_record(&mut bytes, &header)?;
+        for frame in self.frames.iter().filter(|frame| frame.seq > synced_seq) {
+            append_record(&mut bytes, frame)?;
+        }
+        if bytes.len() > MAX_RECOVERY_LOG_BYTES {
+            return Err(RecoveryLogError::Budget);
+        }
+        let path = VirtualPath::new(
+            cell_storage::StorageScheme::Project,
+            format!(
+                ".cell/recovery/{}/{}-{}.rec",
+                self.header.session.as_raw(),
+                first.seq,
+                last,
+            ),
+        )?;
+        storage
+            .write_atomic_async(&path, &bytes, &OperationContext::default())
+            .await?;
+        storage.flush_async(path.scheme()).await?;
+        Ok(Some((last, path)))
     }
 }
 
@@ -338,13 +485,15 @@ mod tests {
             seq: 5,
             command_id: cell_id::SystemIdGenerator.generate(),
             copies: vec![patch],
+            operations: vec![],
         })
         .unwrap();
         assert_eq!(
             log.push(RecoveryFrame {
                 seq: 7,
                 command_id: cell_id::SystemIdGenerator.generate(),
-                copies: vec![]
+                copies: vec![],
+                operations: vec![],
             }),
             Err(RecoveryLogError::Sequence)
         );
@@ -366,6 +515,7 @@ mod tests {
             seq: 6,
             command_id: cell_id::SystemIdGenerator.generate(),
             copies: vec![],
+            operations: vec![],
         })
         .unwrap();
         let mut damaged_middle = two.encode().unwrap();
@@ -391,6 +541,7 @@ mod tests {
                 seq: 1,
                 command_id: cell_id::SystemIdGenerator.generate(),
                 copies: vec![],
+                operations: vec![],
             })
             .unwrap();
             let storage = MemoryStorage::default();

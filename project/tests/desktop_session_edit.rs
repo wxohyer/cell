@@ -191,4 +191,80 @@ fn desktop_port_keeps_edits_in_session_until_one_explicit_save() {
     .unwrap();
     assert_eq!(author.document.bytes, b"new");
     assert!(!author.document.dirty);
+
+    // A later unsaved session is discovered and explicitly restored after reopening.
+    let saved_document_revision = author.document.revision;
+    drop(reopened);
+    let editing = pollster::block_on(DesktopProjectSession::open(
+        &root,
+        ProjectAccessMode::Writable,
+    ))
+    .unwrap();
+    editing
+        .register_domain_adapter(Arc::new(TextAdapter))
+        .unwrap();
+    let next = pollster::block_on(ProjectSessionCommandPort::accept_session_edit(
+        &editing,
+        ids.generate(),
+        ProjectCommand::ApplySemanticAction {
+            asset,
+            request: SemanticActionRequest {
+                request_id: ids.generate(),
+                target: SemanticRef::document_path(
+                    "test.text".parse().unwrap(),
+                    asset.into_raw(),
+                    SemanticPath::new("value").unwrap(),
+                ),
+                operation: "test.set".parse().unwrap(),
+                arguments: [(
+                    "test.value".parse().unwrap(),
+                    SemanticValue::Text("recovered".into()),
+                )]
+                .into(),
+                expected_revision: Some(saved_document_revision),
+                dry_run: false,
+            },
+        },
+        "Edit before crash".into(),
+        saved.command.revision,
+        editing.edit_cursor().unwrap(),
+    ))
+    .unwrap();
+    assert_eq!(next.status, ProjectSessionEditStatus::AcceptedInSession);
+    assert_eq!(
+        pollster::block_on(editing.flush_session_recovery()).unwrap(),
+        next.to.seq
+    );
+    drop(editing);
+
+    let recovery = pollster::block_on(DesktopProjectSession::open(
+        &root,
+        ProjectAccessMode::Writable,
+    ))
+    .unwrap();
+    recovery
+        .register_domain_adapter(Arc::new(TextAdapter))
+        .unwrap();
+    let candidates = pollster::block_on(recovery.recovery_candidates()).unwrap();
+    let candidate = candidates
+        .iter()
+        .find(|candidate| candidate.base_matches_current_head)
+        .unwrap();
+    assert_eq!(candidate.last_seq, next.to.seq);
+    let restored =
+        pollster::block_on(recovery.restore_session_recovery(candidate.paths.clone())).unwrap();
+    assert_eq!(restored.restored_through_seq, next.to.seq);
+    assert_eq!(recovery.edit_cursor().unwrap(), next.to);
+    let author = pollster::block_on(recovery.read_author_document(
+        ProjectAuthorDocumentRequest {
+            project,
+            asset,
+            expected_project_revision: saved.command.revision,
+            max_bytes: 32,
+        },
+        OperationContext::default(),
+    ))
+    .unwrap();
+    assert_eq!(author.document.bytes, b"recovered");
+    assert!(author.document.dirty);
 }

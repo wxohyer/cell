@@ -26,8 +26,8 @@ D1 新入口 `ProjectResourceSession::accept_in_session` 暂由 `cell_project` �
 `save_all_in_session` 是同一 feature 下的阶段性正式发布入口：它冻结当前 EditSeq，逐个验证
 dirty 领域文档，将它们的正式 AssetRevision 合为一个候选，用现有 Publisher 发布一次 Head；
 成功后才推进 published revision、历史与 `saved_through_seq`。失败保持内存状态，未知写结果
-继续沿用 RecoveryRequired 保护。它尚未进入 Desktop/Web Session Port 或应用菜单，也没有
-恢复日志、自动保存与异步保存期间继续编辑能力，不能在产品中启用。
+继续沿用 RecoveryRequired 保护。它已进入 feature 门控的 Desktop/Web Session Port，但尚未进入
+应用菜单；自动保存与异步保存期间继续编辑能力也尚未接入，不能在产品中启用。
 
 此切片同时修正了新建资产首次保存的 Content 前置条件：只有已有 AssetRevision 才有可作为
 磁盘前像的 Content；无正式版本的干净初始 WorkingCopy 仍是虚拟正文。对应回归在
@@ -48,8 +48,10 @@ dirty 领域文档，将它们的正式 AssetRevision 合为一个候选，用�
 `ProjectSessionCommandPort` 的 feature 门控入口由 Desktop/Web Host 绑定可信 Principal 和
 CommandId；普通编辑返回内存接受结果，不确认文件观察器或广播 Head 代次。Save All 仍使用
 正式外改检查，并在真实 Applied 后才确认 Desktop 发布回执或广播 Web generation。Remote
-保留明确 Unsupported。Native Host 回归使用真实 `.cell` 临时工程验证编辑期间 published
-generation 不变、Save All 后只推进一次并可关闭重开；Web 端目前只有 wasm 编译门禁。
+保留明确 Unsupported。恢复候选发现与显式选段恢复也通过同一 Port 暴露，不由编辑器直读侧车。
+Native Host 回归使用真实 `.cell` 临时工程验证编辑期间 published generation 不变、Save All
+后只推进一次并可关闭重开；再次编辑后 flush、关闭重开、发现并恢复未保存修改。Web 端目前
+只有 wasm 编译门禁。
 Port 编译通过不等于 D3 的 GUI 已接入。
 
 `session_autosave.rs` 只根据宿主提供的单调时间、已确认序号和交互状态返回“应冻结至哪个序号”；

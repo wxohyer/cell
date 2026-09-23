@@ -53,6 +53,20 @@ impl ProjectSessionQueryPort for WebProjectSession {
             })?
             .edit_cursor())
     }
+    #[cfg(feature = "memory-first-authoring")]
+    fn recovery_candidates(
+        &self,
+    ) -> ProjectSessionFuture<'_, Vec<crate::session_recovery::RecoveryCandidate>> {
+        Box::pin(async move {
+            let resource = self
+                .resource
+                .take()
+                .map_err(|error| web_port_error("recovery candidates", error))?;
+            resource.recovery_candidates().await.map_err(|error| {
+                crate::session_port::recovery_port_error("recovery candidates", error)
+            })
+        })
+    }
     fn resource_package_companions(
         &self,
         assets: &[db::AssetId],
@@ -302,6 +316,30 @@ impl ProjectSessionCommandPort for WebProjectSession {
                     error.to_string(),
                 )
             })
+        })
+    }
+    #[cfg(feature = "memory-first-authoring")]
+    fn restore_session_recovery(
+        &self,
+        paths: Vec<cell_storage::VirtualPath>,
+    ) -> ProjectSessionFuture<'_, crate::session_recovery::RecoveryRestoreReport> {
+        Box::pin(async move {
+            let mut resource = self
+                .writable_resource()
+                .map_err(|error| web_port_error("restore session recovery", error))?;
+            if self.generation.has_external_generation(resource.revision()) {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::ExternalConflict,
+                    "restore session recovery",
+                    "external project generation changed",
+                ));
+            }
+            resource
+                .restore_recovery_segments(&self.principal, &paths)
+                .await
+                .map_err(|error| {
+                    crate::session_port::recovery_port_error("restore session recovery", error)
+                })
         })
     }
     fn begin_import(

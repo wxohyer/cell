@@ -107,6 +107,18 @@ pub trait ProjectSessionQueryPort {
             "provider has no memory-first author session",
         ))
     }
+    #[cfg(feature = "memory-first-authoring")]
+    fn recovery_candidates(
+        &self,
+    ) -> ProjectSessionFuture<'_, Vec<crate::session_recovery::RecoveryCandidate>> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "recovery candidates",
+                "provider has no session recovery discovery",
+            ))
+        })
+    }
     /// Domain-declared ownership companions of a bounded resource selection at one revision.
     fn resource_package_companions(
         &self,
@@ -255,6 +267,20 @@ pub trait ProjectSessionCommandPort {
             ))
         })
     }
+
+    #[cfg(feature = "memory-first-authoring")]
+    fn restore_session_recovery(
+        &self,
+        _paths: Vec<cell_storage::VirtualPath>,
+    ) -> ProjectSessionFuture<'_, crate::session_recovery::RecoveryRestoreReport> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "restore session recovery",
+                "provider has no session recovery restoration",
+            ))
+        })
+    }
     fn begin_import(
         &self,
         _budget: crate::ImportBudget,
@@ -338,6 +364,26 @@ fn unsupported_import<T>(operation: &'static str) -> ProjectSessionFuture<'stati
             "provider has no trusted staged import protocol",
         ))
     })
+}
+
+#[cfg(feature = "memory-first-authoring")]
+pub(crate) fn recovery_port_error(
+    operation: &'static str,
+    error: crate::session_recovery::RecoveryLogError,
+) -> ProjectSessionPortError {
+    use crate::session_recovery::RecoveryLogError;
+    let code = match &error {
+        RecoveryLogError::Budget => ProjectSessionErrorCode::BudgetExceeded,
+        RecoveryLogError::Precondition | RecoveryLogError::Sequence => {
+            ProjectSessionErrorCode::RevisionConflict
+        }
+        RecoveryLogError::Unsupported => ProjectSessionErrorCode::Unsupported,
+        RecoveryLogError::Validation | RecoveryLogError::Corrupt => {
+            ProjectSessionErrorCode::RecoveryRequired
+        }
+        RecoveryLogError::Storage(_) => ProjectSessionErrorCode::StorageUnavailable,
+    };
+    ProjectSessionPortError::new(code, operation, error.to_string())
 }
 
 pub(crate) fn storage_port_error(

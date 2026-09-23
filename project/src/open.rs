@@ -60,6 +60,38 @@ impl ProjectSessionQueryPort for DesktopProjectSession {
             })?;
         Ok(resource.edit_cursor())
     }
+    #[cfg(feature = "memory-first-authoring")]
+    fn recovery_candidates(
+        &self,
+    ) -> ProjectSessionFuture<'_, Vec<crate::session_recovery::RecoveryCandidate>> {
+        Box::pin(async move {
+            let resource = self
+                .resource
+                .as_ref()
+                .ok_or_else(|| {
+                    ProjectSessionPortError::new(
+                        ProjectSessionErrorCode::Unsupported,
+                        "recovery candidates",
+                        "unmanaged project has no author session",
+                    )
+                })?
+                .try_lock()
+                .map_err(|error| match error {
+                    std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
+                        ProjectSessionErrorCode::Busy,
+                        "recovery candidates",
+                        "resource session is busy",
+                    ),
+                    std::sync::TryLockError::Poisoned(_) => desktop_port_error(
+                        "recovery candidates",
+                        DesktopProjectCommandError::Poisoned,
+                    ),
+                })?;
+            pollster::block_on(resource.recovery_candidates()).map_err(|error| {
+                crate::session_port::recovery_port_error("recovery candidates", error)
+            })
+        })
+    }
     fn resource_package_companions(
         &self,
         assets: &[db::AssetId],
@@ -339,6 +371,20 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
                     error.to_string(),
                 )
             })
+        })
+    }
+    #[cfg(feature = "memory-first-authoring")]
+    fn restore_session_recovery(
+        &self,
+        paths: Vec<cell_storage::VirtualPath>,
+    ) -> ProjectSessionFuture<'_, crate::session_recovery::RecoveryRestoreReport> {
+        Box::pin(async move {
+            self.ensure_discovery_write_ready()
+                .map_err(|error| desktop_port_error("restore session recovery", error))?;
+            let mut resource = self.import_resource("restore session recovery", false)?;
+            pollster::block_on(resource.restore_recovery_segments(&self.principal, &paths)).map_err(
+                |error| crate::session_port::recovery_port_error("restore session recovery", error),
+            )
         })
     }
     fn begin_import(

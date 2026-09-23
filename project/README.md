@@ -104,6 +104,8 @@ macOS/Linux 使用不覆盖目标的原子 rename；发布前失败清理 stagin
 旧格式迁移保留原始输入备份；超出迁移预算、数据歧义或未知外改时拒绝猜测覆盖。
 Web 使用浏览器 Web Locks API 持有 `ProjectId` 级非抢占写租约；另一个 Tab 默认得到显式 Busy，
 不静默覆盖。Web Locks 不可用时拒绝可写打开，不把 generation 通知冒充写租约。
+命令已 Applied 后若 BroadcastChannel 通知失败，结果仍报告 Applied，并附带通知诊断；
+调用方不得因通知失败重试已经完成的作品修改。
 
 架构见[项目会话、单一 Explorer 与统一事务系统](../docs/architecture/project-session-explorer.md)，
 远程协议见[远程项目 Gateway 与会话协议](../docs/architecture/remote-project-gateway.md)，

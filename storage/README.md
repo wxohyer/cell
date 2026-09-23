@@ -23,6 +23,8 @@
 项目会话使用 `WebHybridStorage`，在 OPFS 镜像通过 stamp 校验时执行真正的 Blob slice 范围读取；
 OPFS 整体读取在 `arrayBuffer` 前检查长度与预算。大资源仍须由上层拆成有界 Blob，
 这些接口不承诺对已有任意大 IndexedDB 单值进行流式读取。
+Web 目录列举使用当前目录的 IndexedDB 键范围，避免发布日志查询枚举整库；直接文件的长度
+仍通过读取对应单值确定，故目录内文件数量仍影响列举耗时。
 
 Desktop 临时文件使用进程随机 nonce 和全局序号，`create_new` 碰撞有限重试，多 Storage 实例
 不会共享临时文件。文件内容在替换前刷盘；Unix 还刷新父目录，Windows 不声称具有同等目录刷盘

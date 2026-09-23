@@ -61,6 +61,45 @@ impl ProjectSessionQueryPort for DesktopProjectSession {
         Ok(resource.edit_cursor())
     }
     #[cfg(feature = "memory-first-authoring")]
+    fn session_author_image(
+        &self,
+        project: db::ProjectId,
+        asset: db::AssetId,
+        expected_published: ProjectRevision,
+        expected_cursor: crate::ProjectEditCursor,
+        max_bytes: u64,
+    ) -> Result<crate::ProjectSessionAuthorImage, ProjectSessionPortError> {
+        let resource = self
+            .resource
+            .as_ref()
+            .ok_or_else(|| {
+                ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Unsupported,
+                    "session author image",
+                    "unmanaged project has no author session",
+                )
+            })?
+            .try_lock()
+            .map_err(|error| match error {
+                std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Busy,
+                    "session author image",
+                    "resource session is busy",
+                ),
+                std::sync::TryLockError::Poisoned(_) => {
+                    desktop_port_error("session author image", DesktopProjectCommandError::Poisoned)
+                }
+            })?;
+        resource.session_author_image(
+            &self.principal,
+            project,
+            asset,
+            expected_published,
+            expected_cursor,
+            max_bytes,
+        )
+    }
+    #[cfg(feature = "memory-first-authoring")]
     fn recovery_candidates(
         &self,
     ) -> ProjectSessionFuture<'_, Vec<crate::session_recovery::RecoveryCandidate>> {

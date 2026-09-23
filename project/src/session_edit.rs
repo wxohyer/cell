@@ -8,7 +8,7 @@ use crate::session_recovery::{
 };
 use crate::{
     ProjectChange, ProjectCommandId, ProjectCommandRequest, ProjectDiagnostic, ProjectHistoryState,
-    ProjectRevision,
+    ProjectRevision, ProjectWorkingCopy,
 };
 
 #[cfg(feature = "memory-first-authoring")]
@@ -49,6 +49,17 @@ pub struct ProjectSessionEditResult {
     pub diagnostics: Vec<ProjectDiagnostic>,
 }
 
+/// A bounded, read-only projection input from the accepted session working set.
+/// It is never evidence of a published or externally verified Head.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProjectSessionAuthorImage {
+    pub project: db::ProjectId,
+    pub asset: db::AssetId,
+    pub published_revision: ProjectRevision,
+    pub cursor: ProjectEditCursor,
+    pub document: ProjectWorkingCopy,
+}
+
 impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
     pub fn edit_cursor(&self) -> ProjectEditCursor {
         ProjectEditCursor {
@@ -63,6 +74,69 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
 
     pub fn saved_through_seq(&self) -> u64 {
         self.saved_through_seq
+    }
+
+    /// Serve local preview/projection from the one ProjectSession author authority.
+    /// Saved-only documents still use the complete author read to materialize a baseline.
+    #[cfg(feature = "memory-first-authoring")]
+    pub fn session_author_image(
+        &self,
+        principal: &cell_permission::PrincipalContext,
+        project: db::ProjectId,
+        asset: db::AssetId,
+        expected_published: ProjectRevision,
+        expected_cursor: ProjectEditCursor,
+        max_bytes: u64,
+    ) -> Result<ProjectSessionAuthorImage, crate::ProjectSessionPortError> {
+        use crate::ProjectSessionErrorCode as Code;
+        let error = |code, message| {
+            crate::ProjectSessionPortError::new(code, "session author image", message)
+        };
+        if self.recovery_required {
+            return Err(error(
+                Code::RecoveryRequired,
+                "project needs publication recovery",
+            ));
+        }
+        if project != self.state.catalog.project_id {
+            return Err(error(
+                Code::InvalidTarget,
+                "author image belongs to another project",
+            ));
+        }
+        if expected_published != self.revision || expected_cursor != self.edit_cursor() {
+            return Err(error(
+                Code::RevisionConflict,
+                "session author cursor changed",
+            ));
+        }
+        crate::external_plan::authorize(&self.state, principal, "asset.view", Some(asset))
+            .map_err(|cause| {
+                crate::ProjectSessionPortError::from_command(
+                    "session author image",
+                    cause.code,
+                    cause.message,
+                )
+            })?;
+        let document = self.state.working_copies.get(&asset).ok_or_else(|| {
+            error(
+                Code::Unsupported,
+                "author body has not been materialized in this session",
+            )
+        })?;
+        if document.bytes.len() as u64 > max_bytes {
+            return Err(error(
+                Code::BudgetExceeded,
+                "session author image exceeds budget",
+            ));
+        }
+        Ok(ProjectSessionAuthorImage {
+            project,
+            asset,
+            published_revision: self.revision,
+            cursor: self.edit_cursor(),
+            document: document.clone(),
+        })
     }
 
     #[cfg(feature = "memory-first-authoring")]

@@ -54,6 +54,27 @@ impl ProjectSessionQueryPort for WebProjectSession {
             .edit_cursor())
     }
     #[cfg(feature = "memory-first-authoring")]
+    fn session_author_image(
+        &self,
+        project: db::ProjectId,
+        asset: db::AssetId,
+        expected_published: ProjectRevision,
+        expected_cursor: crate::ProjectEditCursor,
+        max_bytes: u64,
+    ) -> Result<crate::ProjectSessionAuthorImage, ProjectSessionPortError> {
+        self.resource
+            .try_borrow()
+            .map_err(|_| web_port_error("session author image", WebProjectError::SessionBusy))?
+            .session_author_image(
+                &self.principal,
+                project,
+                asset,
+                expected_published,
+                expected_cursor,
+                max_bytes,
+            )
+    }
+    #[cfg(feature = "memory-first-authoring")]
     fn recovery_candidates(
         &self,
     ) -> ProjectSessionFuture<'_, Vec<crate::session_recovery::RecoveryCandidate>> {

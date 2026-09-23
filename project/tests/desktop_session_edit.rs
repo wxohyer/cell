@@ -140,6 +140,16 @@ fn desktop_port_keeps_edits_in_session_until_one_explicit_save() {
     .unwrap();
     assert_eq!(accepted.status, ProjectSessionEditStatus::AcceptedInSession);
     assert_eq!(accepted.published_revision, published);
+    let live = session
+        .session_author_image(project, asset, published, accepted.to, 32)
+        .unwrap();
+    assert_eq!(live.document.bytes.as_slice(), b"new");
+    assert_eq!(live.cursor, accepted.to);
+    assert!(
+        session
+            .session_author_image(project, asset, published, cursor, 32)
+            .is_err()
+    );
     assert_eq!(
         session.current_explorer_snapshot().generation,
         published.value()

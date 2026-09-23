@@ -46,8 +46,8 @@ pub use import_staging::{
     ImportBudget, ImportRun, ImportRunId, ImportStats, SealedImport, StagedBlob,
 };
 pub use session_edit::{
-    ProjectEditCursor, ProjectEditSessionId, ProjectSessionEditRequest, ProjectSessionEditResult,
-    ProjectSessionEditStatus,
+    ProjectEditCursor, ProjectEditSessionId, ProjectSessionAuthorImage, ProjectSessionEditRequest,
+    ProjectSessionEditResult, ProjectSessionEditStatus,
 };
 #[cfg(feature = "memory-first-authoring")]
 pub use session_save::ProjectSessionSaveResult;

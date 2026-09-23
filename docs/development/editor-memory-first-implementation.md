@@ -19,6 +19,11 @@ D1 新入口 `ProjectResourceSession::accept_in_session` 暂由 `cell_project` �
 `ProjectCommandStatus::Applied`。已接受的 CommandId 在会话中不可复用，近期精确重复请求
 返回原回执，过旧重试明确拒绝。首次内存接受时保留已发布基线，供后续保存构造候选。
 
+同一会话的预览现在可通过 feature 门控的 `session_author_image` 读取已物化工作副本：请求必须
+匹配项目、已发布 generation 和当前 EditCursor，受 `asset.view` 与字节预算约束，返回共享字节
+只读快照；它不检查磁盘 Head，也不声称可用于外部导出。未物化的保存正文仍走完整作者读取。
+Native/Web Port 都暴露该查询，编辑器尚未改接，故当前 UI 回显延迟未因此改变。
+
 现阶段调用它之后，既有耐久命令会明确报冲突，直到通过新 Save All 发布。这是安全门禁，
 不是可供用户使用的完整功能；不得据此宣称编辑器已改为内存优先。当前 Adapter 仍可能全文
 复制/编码，三个真实编辑器的单属性 P99 < 1 ms 尚未验证。

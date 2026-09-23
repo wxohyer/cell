@@ -108,6 +108,21 @@ pub trait ProjectSessionQueryPort {
         ))
     }
     #[cfg(feature = "memory-first-authoring")]
+    fn session_author_image(
+        &self,
+        _project: db::ProjectId,
+        _asset: db::AssetId,
+        _expected_published: crate::ProjectRevision,
+        _expected_cursor: crate::ProjectEditCursor,
+        _max_bytes: u64,
+    ) -> Result<crate::ProjectSessionAuthorImage, ProjectSessionPortError> {
+        Err(ProjectSessionPortError::new(
+            ProjectSessionErrorCode::Unsupported,
+            "session author image",
+            "provider has no local author working set",
+        ))
+    }
+    #[cfg(feature = "memory-first-authoring")]
     fn recovery_candidates(
         &self,
     ) -> ProjectSessionFuture<'_, Vec<crate::session_recovery::RecoveryCandidate>> {

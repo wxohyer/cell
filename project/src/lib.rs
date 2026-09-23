@@ -106,8 +106,8 @@ pub use external::{DesktopProjectWatcher, ProjectExternalChangeError, ProjectExt
 pub use history::ProjectSessionSaveResult;
 pub use history::{
     ProjectAuthorDocument, ProjectAuthorDocumentRequest, ProjectEditCursor, ProjectEditSessionId,
-    ProjectResourceSession, ProjectResourceSessionError, ProjectSessionEditRequest,
-    ProjectSessionEditResult, ProjectSessionEditStatus,
+    ProjectResourceSession, ProjectResourceSessionError, ProjectSessionAuthorImage,
+    ProjectSessionEditRequest, ProjectSessionEditResult, ProjectSessionEditStatus,
 };
 pub use identity::ProjectEntryRef;
 pub use import_graph::{

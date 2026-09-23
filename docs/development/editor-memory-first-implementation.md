@@ -32,7 +32,9 @@ Native/Web Port 都暴露该查询，编辑器尚未改接，故当前 UI 回显
 dirty 领域文档，将它们的正式 AssetRevision 合为一个候选，用现有 Publisher 发布一次 Head；
 成功后才推进 published revision、历史与 `saved_through_seq`。失败保持内存状态，未知写结果
 继续沿用 RecoveryRequired 保护。它已进入 feature 门控的 Desktop/Web Session Port，但尚未进入
-应用菜单；自动保存与异步保存期间继续编辑能力也尚未接入，不能在产品中启用。
+应用菜单；自动保存与异步保存期间继续编辑能力也尚未接入，不能在产品中启用。Head 发布成功后
+按 SessionId 尝试清理已覆盖恢复分段；清理失败保留不匹配当前 Head 的旧分段并在保存回执诊断
+中说明，不把已经成功的保存误报失败。
 
 此切片同时修正了新建资产首次保存的 Content 前置条件：只有已有 AssetRevision 才有可作为
 磁盘前像的 Content；无正式版本的干净初始 WorkingCopy 仍是虚拟正文。对应回归在
@@ -52,7 +54,7 @@ Storage 连接写侧车，最后只确认当时冻结的序号前缀；中途新
 基线变化时不误确认。无窗口测试覆盖刷盘准备中接受后续编辑。Web 仍在同一 JS 主线程做同步
 编码，且宿主尚未按 250 ms/32 条自动调度；后续须接 Dedicated Worker。
 
-仍缺宿主自动合并刷盘、异常打开时的用户恢复选择、保存后侧车清理及恢复后的 Undo 历史，
+仍缺宿主自动合并刷盘、异常打开时的用户恢复选择及恢复后的 Undo 历史，
 不能称为产品级崩溃恢复；Save 仍持有 Session 写锁，需冻结后后台发布和重基后续编辑。
 
 `ProjectSessionCommandPort` 的 feature 门控入口由 Desktop/Web Host 绑定可信 Principal 和

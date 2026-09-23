@@ -167,8 +167,18 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         self.recovery_pending.clear();
         self.recovery_disabled = false;
         self.recovery_synced_seq = self.edit_seq;
+        let mut command = self.applied(request, next_revision, forward, self.history_state());
+        if let Err(error) =
+            crate::session_recovery::discard_published_segments(&self.storage, self.edit_session)
+                .await
+        {
+            command.diagnostics.push(ProjectDiagnostic::new(
+                ProjectErrorCode::OperationFailed,
+                format!("save published; stale recovery segment cleanup failed: {error}"),
+            ));
+        }
         ProjectSessionSaveResult {
-            command: self.applied(request, next_revision, forward, self.history_state()),
+            command,
             saved_through: self.edit_cursor(),
         }
     }

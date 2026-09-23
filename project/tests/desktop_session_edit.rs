@@ -277,4 +277,23 @@ fn desktop_port_keeps_edits_in_session_until_one_explicit_save() {
     .unwrap();
     assert_eq!(author.document.bytes.as_slice(), b"recovered");
     assert!(author.document.dirty);
+    let recovered_save = pollster::block_on(recovery.save_all_session_edits(
+        ids.generate(),
+        "Save recovered edit".into(),
+        saved.command.revision,
+        next.to,
+    ))
+    .unwrap();
+    assert_eq!(recovered_save.command.status, ProjectCommandStatus::Applied);
+    drop(recovery);
+    let final_open = pollster::block_on(DesktopProjectSession::open(
+        &root,
+        ProjectAccessMode::ReadOnly,
+    ))
+    .unwrap();
+    assert!(
+        pollster::block_on(final_open.recovery_candidates())
+            .unwrap()
+            .is_empty()
+    );
 }

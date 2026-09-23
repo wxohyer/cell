@@ -12,6 +12,37 @@ const MAGIC: &[u8; 8] = b"CELLREC1";
 pub const MAX_RECOVERY_FRAME_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_RECOVERY_LOG_BYTES: usize = 64 * 1024 * 1024;
 
+/// Best-effort pruning after a Head publication has already succeeded. A failed
+/// cleanup leaves stale-base sidecars visible for diagnosis, never replayable.
+pub(crate) async fn discard_published_segments<S: AsyncStorage>(
+    storage: &S,
+    session: ProjectEditSessionId,
+) -> Result<(), RecoveryLogError> {
+    let root = VirtualPath::new(
+        cell_storage::StorageScheme::Project,
+        format!(".cell/recovery/{}", session.as_raw()),
+    )?;
+    let entries = match storage.list_async(&root).await {
+        Ok(entries) => entries,
+        Err(StorageError::NotFound(_)) => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    if entries.len() > 2_048 {
+        return Err(RecoveryLogError::Budget);
+    }
+    for entry in entries
+        .into_iter()
+        .filter(|entry| !entry.is_directory && entry.path.path().ends_with(".rec"))
+    {
+        match storage.remove_async(&entry.path).await {
+            Ok(()) | Err(StorageError::NotFound(_)) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    storage.flush_async(root.scheme()).await?;
+    Ok(())
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RecoveryHeader {
     pub project: ProjectId,

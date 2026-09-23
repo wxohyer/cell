@@ -599,7 +599,7 @@ fn accepted_session_edits_are_distinct_from_publication_and_reopen() {
         assert!(!session.has_unpublished_edits());
         assert_eq!(session.saved_through_seq(), 3);
         assert_eq!(session.recovery_synced_seq(), 3);
-        assert!(!session.recovery_candidates().await.unwrap()[0].base_matches_current_head);
+        assert!(session.recovery_candidates().await.unwrap().is_empty());
         assert_ne!(
             storage
                 .read(&head_path, &OperationContext::default())

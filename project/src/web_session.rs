@@ -344,11 +344,9 @@ impl ProjectSessionCommandPort for WebProjectSession {
             let prepared = snapshot.prepare().map_err(|error| {
                 crate::session_port::recovery_port_error("flush session recovery", error)
             })?;
-            let storage = WebStorage::open(&self.database)
-                .await
-                .map_err(|error| {
-                    crate::session_port::recovery_port_error("flush session recovery", error.into())
-                })?;
+            let storage = WebStorage::open(&self.database).await.map_err(|error| {
+                crate::session_port::recovery_port_error("flush session recovery", error.into())
+            })?;
             prepared.persist(&storage).await.map_err(|error| {
                 crate::session_port::recovery_port_error("flush session recovery", error)
             })?;

@@ -48,6 +48,7 @@
 - [Cell Console 系统](architecture/console-system.md)
 - [Editor 输入、Command 与作品权威（强制契约）](architecture/editor-interaction-command-contract.md)
 - [三编辑器单属性事务局部化设计（待评审）](architecture/editor-property-transaction-refactor.md)
+- [三编辑器内存优先编辑与延迟发布（提案待评审）](architecture/editor-memory-first-authoring-proposal-2026-09-23.md)
 - [核心数据流](architecture/data-flow.md)
 - [平台模型](architecture/platform-model.md)
 - [UI 分层与组合控件边界](architecture/ui-layering.md)

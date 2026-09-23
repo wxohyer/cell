@@ -1,0 +1,255 @@
+//! Session-local author edits. These receipts do not claim a durable Head publication.
+use serde::{Deserialize, Serialize};
+
+use super::*;
+use crate::{
+    ProjectChange, ProjectCommandId, ProjectCommandRequest, ProjectDiagnostic, ProjectHistoryState,
+    ProjectRevision,
+};
+
+#[cfg(feature = "memory-first-authoring")]
+const MAX_EDIT_RECEIPTS: usize = 256;
+
+cell_id::define_id!(pub struct ProjectEditSessionId("projectedit"));
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ProjectEditCursor {
+    pub session: ProjectEditSessionId,
+    pub seq: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProjectSessionEditRequest {
+    pub command: ProjectCommandRequest,
+    pub expected: ProjectEditCursor,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectSessionEditStatus {
+    AcceptedInSession,
+    Rejected,
+    Conflict,
+    Unsupported,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProjectSessionEditResult {
+    pub command_id: ProjectCommandId,
+    pub status: ProjectSessionEditStatus,
+    pub published_revision: ProjectRevision,
+    pub from: ProjectEditCursor,
+    pub to: ProjectEditCursor,
+    pub changes: Vec<ProjectChange>,
+    pub history: ProjectHistoryState,
+    pub diagnostics: Vec<ProjectDiagnostic>,
+}
+
+impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
+    pub fn edit_cursor(&self) -> ProjectEditCursor {
+        ProjectEditCursor {
+            session: self.edit_session,
+            seq: self.edit_seq,
+        }
+    }
+
+    pub fn has_unpublished_edits(&self) -> bool {
+        self.published_state.is_some()
+    }
+
+    /// Accept one author command into the ProjectSession working set without publishing Head.
+    /// Existing durable `Applied` commands remain a separate path until Save is wired up.
+    #[cfg(feature = "memory-first-authoring")]
+    pub async fn accept_in_session(
+        &mut self,
+        request: &ProjectSessionEditRequest,
+    ) -> ProjectSessionEditResult {
+        let command = &request.command;
+        if let Some((previous, receipt)) = self.edit_receipts.get(&command.command_id) {
+            return if previous == request {
+                receipt.clone()
+            } else {
+                self.edit_failure(
+                    command,
+                    ProjectCommandError::new(
+                        ProjectErrorCode::InvalidRequest,
+                        "command ID was already used with different input",
+                    ),
+                )
+            };
+        }
+        if self.accepted_edit_ids.contains(&command.command_id) {
+            return self.edit_failure(
+                command,
+                ProjectCommandError::new(
+                    ProjectErrorCode::InvalidRequest,
+                    "command ID belongs to an older accepted edit",
+                ),
+            );
+        }
+        if request.expected != self.edit_cursor() {
+            return self.edit_failure(
+                command,
+                ProjectCommandError::new(
+                    ProjectErrorCode::RevisionConflict,
+                    "session edit cursor changed",
+                ),
+            );
+        }
+        if let Err(error) = self.validate_request(command) {
+            return self.edit_failure(command, error);
+        }
+        if command.dry_run {
+            return self.edit_failure(
+                command,
+                ProjectCommandError::new(
+                    ProjectErrorCode::InvalidRequest,
+                    "session acceptance requires dry_run=false",
+                ),
+            );
+        }
+        let Some(next_seq) = self.edit_seq.checked_add(1) else {
+            return self.edit_failure(
+                command,
+                ProjectCommandError::new(
+                    ProjectErrorCode::RevisionOverflow,
+                    "session edit sequence exhausted",
+                ),
+            );
+        };
+        let changes = match &command.command {
+            ProjectCommand::ApplySemanticAction { .. } => {
+                let mut next_ids = self.ids.clone();
+                let change = match self.prepare_change_set(command, &mut next_ids).await {
+                    Ok(change) => change,
+                    Err(error) => return self.edit_failure(command, error),
+                };
+                let change = match self.complete_domain_dependencies(&command.principal, change) {
+                    Ok(change) => change,
+                    Err(error) => return self.edit_failure(command, error),
+                };
+                if let Err(error) = self.authorize_change_set(&command.principal, &change, false) {
+                    return self.edit_failure(command, error);
+                }
+                let changes = change.forward_changes().to_vec();
+                let mut candidate = self.state.clone();
+                let prepared = match self.history.prepare_execute(&mut candidate, change) {
+                    Ok(prepared) => prepared,
+                    Err(error) => return self.edit_failure(command, history_error(error)),
+                };
+                if self.published_state.is_none() {
+                    self.published_state = Some(self.state.clone());
+                }
+                self.install_state(candidate, self.revision);
+                self.history
+                    .commit_prepared::<ProjectResourceState>(prepared);
+                self.ids = next_ids;
+                changes
+            }
+            ProjectCommand::Undo | ProjectCommand::Redo => {
+                let undo = matches!(command.command, ProjectCommand::Undo);
+                let step = if undo {
+                    self.history.next_undo()
+                } else {
+                    self.history.next_redo()
+                };
+                let Some(step) = step else {
+                    return self.edit_failure(
+                        command,
+                        ProjectCommandError::new(
+                            ProjectErrorCode::InvalidRequest,
+                            if undo {
+                                "nothing to undo"
+                            } else {
+                                "nothing to redo"
+                            },
+                        ),
+                    );
+                };
+                if let Err(error) =
+                    self.authorize_history_change_set(&command.principal, step, undo)
+                {
+                    return self.edit_failure(command, error);
+                }
+                let changes = if undo {
+                    step.reverse_changes().to_vec()
+                } else {
+                    step.forward_changes().to_vec()
+                };
+                let mut candidate = self.state.clone();
+                let moved = if undo {
+                    self.history.prepare_undo(&mut candidate)
+                } else {
+                    self.history.prepare_redo(&mut candidate)
+                };
+                if let Err(error) = moved {
+                    return self.edit_failure(command, history_error(error));
+                }
+                if self.published_state.is_none() {
+                    self.published_state = Some(self.state.clone());
+                }
+                self.install_state(candidate, self.revision);
+                if undo {
+                    self.history.commit_undo::<ProjectResourceState>();
+                } else {
+                    self.history.commit_redo::<ProjectResourceState>();
+                }
+                changes
+            }
+            _ => {
+                return self.edit_failure(
+                    command,
+                    ProjectCommandError::new(
+                        ProjectErrorCode::Unsupported,
+                        "only author actions and Undo/Redo support session acceptance",
+                    ),
+                );
+            }
+        };
+        let from = request.expected;
+        self.edit_seq = next_seq;
+        let receipt = ProjectSessionEditResult {
+            command_id: command.command_id,
+            status: ProjectSessionEditStatus::AcceptedInSession,
+            published_revision: self.revision,
+            from,
+            to: self.edit_cursor(),
+            changes,
+            history: self.history_state(),
+            diagnostics: Vec::new(),
+        };
+        self.edit_receipts
+            .insert(command.command_id, (request.clone(), receipt.clone()));
+        self.accepted_edit_ids.insert(command.command_id);
+        self.edit_receipt_order.push_back(command.command_id);
+        while self.edit_receipt_order.len() > MAX_EDIT_RECEIPTS {
+            if let Some(oldest) = self.edit_receipt_order.pop_front() {
+                self.edit_receipts.remove(&oldest);
+            }
+        }
+        receipt
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
+    fn edit_failure(
+        &self,
+        request: &ProjectCommandRequest,
+        error: ProjectCommandError,
+    ) -> ProjectSessionEditResult {
+        let status = match error.code {
+            ProjectErrorCode::RevisionConflict => ProjectSessionEditStatus::Conflict,
+            ProjectErrorCode::Unsupported => ProjectSessionEditStatus::Unsupported,
+            _ => ProjectSessionEditStatus::Rejected,
+        };
+        ProjectSessionEditResult {
+            command_id: request.command_id,
+            status,
+            published_revision: self.revision,
+            from: self.edit_cursor(),
+            to: self.edit_cursor(),
+            changes: Vec::new(),
+            history: self.history_state(),
+            diagnostics: vec![error.diagnostic()],
+        }
+    }
+}

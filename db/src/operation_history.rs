@@ -182,7 +182,8 @@ impl<O> OperationHistory<O> {
     }
 
     /// Installs a previously prepared history mutation. The caller must invoke this only
-    /// after the corresponding candidate has crossed its persistence barrier.
+    /// after the candidate has crossed its declared acceptance barrier (durable publication
+    /// for published commands, or atomic ProjectSession memory installation for session edits).
     pub fn commit_prepared<T>(&mut self, prepared: PreparedHistoryExecution<O>)
     where
         O: ReversibleOperation<T>,

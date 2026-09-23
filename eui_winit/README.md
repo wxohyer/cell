@@ -13,6 +13,10 @@ cursor、IME、字体/图片 atlas 同步与网格提交。
 输入适配内部消费；Editor 用例只接收解释后的设备无关意图，不能将整个 app 视为宿主豁免。
 参见[统一 Editor 边界契约](../docs/architecture/editor-interaction-command-contract.md)。
 
+Web 画布把浏览器 `Ctrl+Wheel` 捏合事件转成统一的 `TouchpadPinch` 输入，并阻止同一事件
+再次作为像素滚动进入 winit；普通像素滚动继续平移，LineDelta 滚轮继续由应用绑定处理。
+原生 macOS 保留 winit 的 `PinchGesture` 路径。监听器随 Web 宿主释放，缩放数值按帧累加且有界。
+
 `EuiApplication::frame_policy` 提供三种前台绘制策略：`Dirty`、`Fixed { fps }` 和 `Max`。
 Dirty 模式在输入、Widget 失效或动画期间继续绘制，树恢复干净后进入事件等待；固定帧率
 使用单调时钟推进 deadline；Max 只在前台活动窗口使用最大速率，失焦窗口仍按后台帧率

@@ -216,6 +216,7 @@ ProjectSession 的准备/发布入口，一次操作对应一次全局历史；�
 
 工具栏提供保存、撤销、重做、执行、终止和适应视图。触控板像素滚动和双指滑动平移画布，
 捏合按指针锚点缩放，鼠标滚轮缩放；输入经过同一语义映射并抑制重复 Wheel。
+Web 浏览器中的双指捏合由画布宿主识别为 `TouchpadPinch`，不会误入像素滚动平移。
 画布聚焦时 Space 执行、0 适应视图，文本输入和模态框保留自己的输入范围。
 大图节点移动使用短生命周期的静态网格缓存；缓存范围、失效条件和验收见[Blueprint Canvas Node-Move Performance](../../docs/development/blueprint-canvas-performance.md)。
 画布平移的 200 节点根因分析与实现见[Blueprint 平移性能优化](../../docs/development/blueprint-pan-performance.md)，实测分布、基线与验收限制见[测试报告](../../docs/development/blueprint-pan-performance-report.md)。

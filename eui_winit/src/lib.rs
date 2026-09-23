@@ -1111,18 +1111,107 @@ impl WebGpuStartup {
     }
 }
 
+#[cfg(any(test, target_arch = "wasm32"))]
+fn browser_pinch_delta(delta_y: f64, delta_mode: u32) -> Option<f32> {
+    let pixels = match delta_mode {
+        0 => delta_y,
+        1 => delta_y * 16.,
+        2 => delta_y * 300.,
+        _ => return None,
+    };
+    (pixels.is_finite() && pixels.abs() > f64::EPSILON)
+        .then(|| (-pixels * 0.01).clamp(-0.5, 0.5) as f32)
+}
+
+#[cfg(test)]
+mod web_pinch_tests {
+    use super::browser_pinch_delta;
+
+    #[test]
+    fn ctrl_wheel_delta_preserves_pinch_direction_and_bounds() {
+        assert!((browser_pinch_delta(-10., 0).unwrap() - 0.1).abs() < 1e-6);
+        assert!((browser_pinch_delta(10., 0).unwrap() + 0.1).abs() < 1e-6);
+        assert_eq!(browser_pinch_delta(-1000., 0), Some(0.5));
+        assert_eq!(browser_pinch_delta(f64::NAN, 0), None);
+        assert_eq!(browser_pinch_delta(1., 9), None);
+    }
+}
+
 #[cfg(target_arch = "wasm32")]
 mod web {
-    use std::{cell::RefCell, rc::Rc};
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+    };
 
     use super::*;
 
+    use wasm_bindgen::{JsCast, closure::Closure};
     use winit::{
         application::ApplicationHandler,
         event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
         platform::web::{EventLoopExtWebSys, WindowAttributesExtWebSys, WindowExtWebSys},
         window::WindowId,
     };
+
+    struct WebPinchInput {
+        canvas: web_sys::HtmlCanvasElement,
+        callback: Closure<dyn FnMut(web_sys::WheelEvent)>,
+        delta: Rc<Cell<f32>>,
+    }
+
+    impl WebPinchInput {
+        fn install(window: &Arc<Window>) -> anyhow::Result<Self> {
+            let canvas = window
+                .canvas()
+                .ok_or_else(|| anyhow::anyhow!("browser canvas missing"))?;
+            let delta = Rc::new(Cell::new(0.));
+            let queued = Rc::clone(&delta);
+            let redraw = Arc::clone(window);
+            // Chrome/WebKit encode trackpad pinch as Ctrl+Wheel. winit's Web
+            // adapter discards Ctrl and emits only MouseWheel, which Cell treats
+            // as pixel pan. Capture it first and emit one semantic pinch instead.
+            let callback = Closure::<dyn FnMut(web_sys::WheelEvent)>::new(
+                move |event: web_sys::WheelEvent| {
+                    if !event.ctrl_key() {
+                        return;
+                    }
+                    event.prevent_default();
+                    event.stop_immediate_propagation();
+                    if let Some(amount) = browser_pinch_delta(event.delta_y(), event.delta_mode()) {
+                        queued.set((queued.get() + amount).clamp(-0.75, 0.75));
+                        redraw.request_redraw();
+                    }
+                },
+            );
+            canvas
+                .add_event_listener_with_callback_and_bool(
+                    "wheel",
+                    callback.as_ref().unchecked_ref(),
+                    true,
+                )
+                .map_err(|error| anyhow::anyhow!("install browser pinch listener: {error:?}"))?;
+            Ok(Self {
+                canvas,
+                callback,
+                delta,
+            })
+        }
+
+        fn take(&self) -> f32 {
+            self.delta.replace(0.)
+        }
+    }
+
+    impl Drop for WebPinchInput {
+        fn drop(&mut self) {
+            let _ = self.canvas.remove_event_listener_with_callback_and_bool(
+                "wheel",
+                self.callback.as_ref().unchecked_ref(),
+                true,
+            );
+        }
+    }
 
     thread_local! {
         static GPU_STARTUP: RefCell<WebGpuStartup> = RefCell::new(WebGpuStartup::default());
@@ -1139,6 +1228,7 @@ mod web {
         state: Rc<RefCell<Option<HostState<'static, U>>>>,
         scheduler: FrameScheduler,
         initializing: bool,
+        pinch: Option<WebPinchInput>,
     }
 
     impl<U: EuiApplication> ApplicationHandler for WebHost<U> {
@@ -1170,6 +1260,13 @@ mod web {
                     .create_window(attributes)
                     .expect("create EUI browser canvas"),
             );
+            self.pinch = match WebPinchInput::install(&window) {
+                Ok(pinch) => Some(pinch),
+                Err(error) => {
+                    log::warn!("browser pinch input unavailable: {error}");
+                    None
+                }
+            };
             window.set_ime_allowed(true);
             if let Some(size) = browser_canvas_physical_size(&window, window.scale_factor()) {
                 let _ = window.request_inner_size(size);
@@ -1237,6 +1334,14 @@ mod web {
             }
             trace_window_event(&state.window, &event, &self.scheduler);
             state.collect_input(&event);
+            if matches!(event, WindowEvent::RedrawRequested)
+                && let Some(amount) = self.pinch.as_ref().map(WebPinchInput::take)
+                && amount != 0.
+            {
+                state
+                    .input
+                    .handle_input_event(input::InputEvent::TouchpadPinch(amount));
+            }
             if window_event_needs_ui_frame(&event) {
                 state.window.request_redraw();
             }
@@ -1576,6 +1681,7 @@ mod web {
             state: Rc::new(RefCell::new(None)),
             scheduler: FrameScheduler::default(),
             initializing: false,
+            pinch: None,
         });
         Ok(())
     }

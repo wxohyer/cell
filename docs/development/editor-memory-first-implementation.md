@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | D0 决策/契约 | 已提交 | 明确内存接受与耐久 Applied 不同；现行路径仍生效。 |
 | D1 ProjectSession 内存事务首切片 | 已实现核心试验入口，未接 GUI | 仅 `ApplySemanticAction`、Undo/Redo；会话 EditSeq 与独立回执，零正式写入、同会话读取、旧耐久入口拒绝混用。合成领域基准已测，真实编辑器回显尚未测。 |
-| D2 保存/恢复 | Save All、恢复帧、分段 flush、候选发现/隔离恢复、纯调度器及 Native/Web 会话端口已实现（feature 门控），后台任务与 UI 选择未开始 | 多次内存编辑经一次完整校验与 Head 发布。恢复分段按连续序号发现，验证基线 Head、权限与领域正文，在隔离候选上重放；损坏帧和外改均不安装。Native/Web 高层端口共享命令身份与结果语义，Remote 默认 Unsupported。确认时只保留共享作者正文，补丁/CRC 在批量 flush 生成；flush/save 仍独占 Session，尚不能启用产品默认路径。 |
+| D2 保存/恢复 | Save All、恢复帧、分段 flush、候选发现/隔离恢复、纯调度器及 Native/Web 会话端口已实现（feature 门控），自动调度与 UI 选择未开始 | 多次内存编辑经一次完整校验与 Head 发布。恢复分段按连续序号发现，验证基线 Head、权限与领域正文，在隔离候选上重放；损坏帧和外改均不安装。Native/Web 高层端口共享命令身份与结果语义，Remote 默认 Unsupported。确认时只保留共享作者正文；恢复批次可冻结后锁外编码、写入，再确认前缀。Save 仍独占 Session，Web CPU 编码尚无 Worker，不能启用产品默认路径。 |
 | D3 三领域接入 | 未开始 | Blueprint、UI、Scene 当前仍走原有逐命令持久路径。 |
 | D4 Native/Web/Remote 验收 | 未开始 | Web Worker、真实浏览器、异常退出与大工程基准待实施。 |
 
@@ -47,8 +47,13 @@ dirty 领域文档，将它们的正式 AssetRevision 合为一个候选，用�
 可发现当前或旧 Head 的侧车，`restore_recovery_segments` 只在基线 Head 相同、权限和领域
 校验通过时一次安装内存候选。测试覆盖两个分段恢复、损坏首段和 Head 外改拒绝。
 
-仍缺宿主后台合并刷盘、异常打开时的用户恢复选择、保存后侧车清理及恢复后的 Undo 历史，
-不能称为产品级崩溃恢复；批量 flush 仍持有 Session 写锁，需移到可并行冻结快照执行器。
+Native/Web Port 的显式 flush 现在短暂冻结共享快照、释放资源借用，再生成补丁并通过独立的
+Storage 连接写侧车，最后只确认当时冻结的序号前缀；中途新编辑保持待同步，Save/另一刷盘造成
+基线变化时不误确认。无窗口测试覆盖刷盘准备中接受后续编辑。Web 仍在同一 JS 主线程做同步
+编码，且宿主尚未按 250 ms/32 条自动调度；后续须接 Dedicated Worker。
+
+仍缺宿主自动合并刷盘、异常打开时的用户恢复选择、保存后侧车清理及恢复后的 Undo 历史，
+不能称为产品级崩溃恢复；Save 仍持有 Session 写锁，需冻结后后台发布和重基后续编辑。
 
 `ProjectSessionCommandPort` 的 feature 门控入口由 Desktop/Web Host 绑定可信 Principal 和
 CommandId；普通编辑返回内存接受结果，不确认文件观察器或广播 Head 代次。Save All 仍使用
@@ -73,5 +78,5 @@ Port 编译通过不等于 D3 的 GUI 已接入。
 命令：`cargo run --locked -q -p cell_project --example persistence_profile --features
 memory-first-authoring -- 1048576 50 30 session`，对照末参数改为 `durable`。这是一次合成领域
 测量，数字受机器负载、构建模式和领域实现影响；不包含 Blueprint/UI/Scene 的实际全文编码、
-画布回显、Web Worker 或用户输入延迟。恢复 flush 写约 21 KiB，但在当前接口持有 Session 锁，
-不能把编辑接受的 P99 误报成最终用户 P99。
+画布回显、Web Worker 或用户输入延迟。恢复 flush 写约 21 KiB；基准调用核心同步 flush，
+未测 Native/Web 端口的锁外写入及任务调度，不能把编辑接受的 P99 误报成最终用户 P99。

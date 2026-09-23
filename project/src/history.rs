@@ -21,6 +21,9 @@ mod domain_epoch_tests;
 #[cfg(test)]
 #[path = "import_publication_session_tests.rs"]
 mod import_publication_session_tests;
+#[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
+#[path = "recovery_split_tests.rs"]
+mod recovery_split_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "relation_publication_tests.rs"]
 mod relation_publication_tests;

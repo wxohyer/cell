@@ -165,6 +165,58 @@ pub(crate) struct PendingRecoveryFrame {
     operations: Vec<ProjectResourceOperation>,
 }
 
+/// Cheap immutable capture taken while the ProjectSession lock is held.
+/// `prepare` may run on a separate worker while later EditSeq values are accepted.
+#[derive(Clone, Debug)]
+pub(crate) struct RecoveryBatchSnapshot {
+    pub(crate) log: RecoveryLog,
+    pub(crate) pending: Vec<PendingRecoveryFrame>,
+    pub(crate) synced_seq: u64,
+}
+
+pub(crate) struct PreparedRecoveryBatch {
+    pub(crate) log: RecoveryLog,
+    pub(crate) path: VirtualPath,
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) from_synced_seq: u64,
+    pub(crate) through_seq: u64,
+    pub(crate) pending_count: usize,
+}
+
+impl RecoveryBatchSnapshot {
+    pub(crate) fn prepare(self) -> Result<PreparedRecoveryBatch, RecoveryLogError> {
+        let pending_count = self.pending.len();
+        let mut log = self.log;
+        for pending in self.pending {
+            log.push(pending.to_frame()?)?;
+        }
+        let (through_seq, path, bytes) = log
+            .segment_after(self.synced_seq)?
+            .ok_or(RecoveryLogError::Sequence)?;
+        Ok(PreparedRecoveryBatch {
+            log,
+            path,
+            bytes,
+            from_synced_seq: self.synced_seq,
+            through_seq,
+            pending_count,
+        })
+    }
+}
+
+impl PreparedRecoveryBatch {
+    pub(crate) async fn persist<S: AsyncStorage>(
+        &self,
+        storage: &S,
+    ) -> Result<(), RecoveryLogError> {
+        storage
+            .write_atomic_async(&self.path, &self.bytes, &OperationContext::default())
+            .await?;
+        storage.flush_async(self.path.scheme()).await?;
+        Ok(())
+    }
+}
+
 impl PendingRecoveryFrame {
     pub(crate) fn from_author_transition(
         seq: u64,
@@ -411,6 +463,20 @@ impl RecoveryLog {
         storage: &S,
         synced_seq: u64,
     ) -> Result<Option<(u64, VirtualPath)>, RecoveryLogError> {
+        let Some((last, path, bytes)) = self.segment_after(synced_seq)? else {
+            return Ok(None);
+        };
+        storage
+            .write_atomic_async(&path, &bytes, &OperationContext::default())
+            .await?;
+        storage.flush_async(path.scheme()).await?;
+        Ok(Some((last, path)))
+    }
+
+    fn segment_after(
+        &self,
+        synced_seq: u64,
+    ) -> Result<Option<(u64, VirtualPath, Vec<u8>)>, RecoveryLogError> {
         let Some(first) = self.frames.iter().find(|frame| frame.seq > synced_seq) else {
             return Ok(None);
         };
@@ -436,11 +502,7 @@ impl RecoveryLog {
                 last,
             ),
         )?;
-        storage
-            .write_atomic_async(&path, &bytes, &OperationContext::default())
-            .await?;
-        storage.flush_async(path.scheme()).await?;
-        Ok(Some((last, path)))
+        Ok(Some((last, path, bytes)))
     }
 }
 

@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 use super::*;
 #[cfg(feature = "memory-first-authoring")]
 use crate::session_recovery::{
-    PendingRecoveryFrame, RecoveryHeader, RecoveryLog, RecoveryLogError,
+    PendingRecoveryFrame, PreparedRecoveryBatch, RecoveryBatchSnapshot, RecoveryHeader,
+    RecoveryLog, RecoveryLogError,
 };
 use crate::{
     ProjectChange, ProjectCommandId, ProjectCommandRequest, ProjectDiagnostic, ProjectHistoryState,
@@ -406,21 +407,58 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
 
     #[cfg(feature = "memory-first-authoring")]
     pub async fn flush_recovery(&mut self) -> Result<u64, RecoveryLogError> {
-        let Some(log) = self.recovery_log.as_ref() else {
+        let Some(snapshot) = self.freeze_recovery_batch()? else {
             return Ok(self.recovery_synced_seq);
         };
-        let mut candidate = log.clone();
-        for pending in &self.recovery_pending {
-            candidate.push(pending.to_frame()?)?;
+        let prepared = snapshot.prepare()?;
+        prepared.persist(&self.storage).await?;
+        self.ack_recovery_batch(prepared)
+    }
+
+    /// Freeze shared images while holding the Session lock; patching and encoding
+    /// can then run on a separate worker while later EditSeq values are accepted.
+    #[cfg(feature = "memory-first-authoring")]
+    pub(crate) fn freeze_recovery_batch(
+        &self,
+    ) -> Result<Option<RecoveryBatchSnapshot>, RecoveryLogError> {
+        if self.recovery_disabled {
+            return Err(RecoveryLogError::Unsupported);
         }
-        if let Some((seq, _)) = candidate
-            .persist_after(&self.storage, self.recovery_synced_seq)
-            .await?
+        if self.recovery_pending.is_empty() {
+            return Ok(None);
+        }
+        let log = self
+            .recovery_log
+            .as_ref()
+            .ok_or(RecoveryLogError::Precondition)?;
+        Ok(Some(RecoveryBatchSnapshot {
+            log: log.clone(),
+            pending: self.recovery_pending.clone(),
+            synced_seq: self.recovery_synced_seq,
+        }))
+    }
+
+    /// Acknowledge only the frozen prefix; later accepted edits stay pending.
+    #[cfg(feature = "memory-first-authoring")]
+    pub(crate) fn ack_recovery_batch(
+        &mut self,
+        prepared: PreparedRecoveryBatch,
+    ) -> Result<u64, RecoveryLogError> {
+        if self.recovery_disabled
+            || !self.has_unpublished_edits()
+            || self.recovery_synced_seq != prepared.from_synced_seq
+            || self
+                .recovery_log
+                .as_ref()
+                .is_none_or(|log| log.header != prepared.log.header)
+            || self.recovery_pending.len() < prepared.pending_count
+            || self.recovery_pending[prepared.pending_count - 1].seq() != prepared.through_seq
         {
-            self.recovery_synced_seq = seq;
+            return Err(RecoveryLogError::Precondition);
         }
-        self.recovery_log = Some(candidate);
-        self.recovery_pending.clear();
+        self.recovery_pending.drain(..prepared.pending_count);
+        self.recovery_synced_seq = prepared.through_seq;
+        self.recovery_log = Some(prepared.log);
         Ok(self.recovery_synced_seq)
     }
 }

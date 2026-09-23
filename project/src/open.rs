@@ -402,14 +402,35 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
     #[cfg(feature = "memory-first-authoring")]
     fn flush_session_recovery(&self) -> ProjectSessionFuture<'_, u64> {
         Box::pin(async move {
-            let mut resource = self.import_resource("flush session recovery", false)?;
-            pollster::block_on(resource.flush_recovery()).map_err(|error| {
-                ProjectSessionPortError::new(
-                    ProjectSessionErrorCode::StorageUnavailable,
-                    "flush session recovery",
-                    error.to_string(),
+            let (snapshot, already_synced) = {
+                let resource = self.import_resource("flush session recovery", false)?;
+                (
+                    resource.freeze_recovery_batch().map_err(|error| {
+                        crate::session_port::recovery_port_error("flush session recovery", error)
+                    })?,
+                    resource.recovery_synced_seq(),
                 )
-            })
+            };
+            let Some(snapshot) = snapshot else {
+                return Ok(already_synced);
+            };
+            let prepared = snapshot.prepare().map_err(|error| {
+                crate::session_port::recovery_port_error("flush session recovery", error)
+            })?;
+            let storage = DesktopFsStorage::builder()
+                .mount(StorageScheme::Project, &self.root)
+                .build()
+                .map_err(|error| {
+                    crate::session_port::recovery_port_error("flush session recovery", error.into())
+                })?;
+            prepared.persist(&storage).await.map_err(|error| {
+                crate::session_port::recovery_port_error("flush session recovery", error)
+            })?;
+            self.import_resource("flush session recovery", false)?
+                .ack_recovery_batch(prepared)
+                .map_err(|error| {
+                    crate::session_port::recovery_port_error("flush session recovery", error)
+                })
         })
     }
     #[cfg(feature = "memory-first-authoring")]

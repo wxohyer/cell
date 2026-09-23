@@ -327,16 +327,37 @@ impl ProjectSessionCommandPort for WebProjectSession {
     #[cfg(feature = "memory-first-authoring")]
     fn flush_session_recovery(&self) -> ProjectSessionFuture<'_, u64> {
         Box::pin(async move {
-            let mut resource = self
-                .writable_resource()
-                .map_err(|error| web_port_error("flush session recovery", error))?;
-            resource.flush_recovery().await.map_err(|error| {
-                ProjectSessionPortError::new(
-                    ProjectSessionErrorCode::StorageUnavailable,
-                    "flush session recovery",
-                    error.to_string(),
+            let (snapshot, already_synced) = {
+                let resource = self
+                    .writable_resource()
+                    .map_err(|error| web_port_error("flush session recovery", error))?;
+                (
+                    resource.freeze_recovery_batch().map_err(|error| {
+                        crate::session_port::recovery_port_error("flush session recovery", error)
+                    })?,
+                    resource.recovery_synced_seq(),
                 )
-            })
+            };
+            let Some(snapshot) = snapshot else {
+                return Ok(already_synced);
+            };
+            let prepared = snapshot.prepare().map_err(|error| {
+                crate::session_port::recovery_port_error("flush session recovery", error)
+            })?;
+            let storage = WebStorage::open(&self.database)
+                .await
+                .map_err(|error| {
+                    crate::session_port::recovery_port_error("flush session recovery", error.into())
+                })?;
+            prepared.persist(&storage).await.map_err(|error| {
+                crate::session_port::recovery_port_error("flush session recovery", error)
+            })?;
+            self.writable_resource()
+                .map_err(|error| web_port_error("flush session recovery", error))?
+                .ack_recovery_batch(prepared)
+                .map_err(|error| {
+                    crate::session_port::recovery_port_error("flush session recovery", error)
+                })
         })
     }
     #[cfg(feature = "memory-first-authoring")]
@@ -716,6 +737,7 @@ impl WebProjectIndex {
 
 pub struct WebProjectSession {
     manifest: ProjectManifest,
+    database: String,
     principal: PrincipalContext,
     resource: crate::web_resource_cell::WebResourceCell,
     command_ids: RefCell<SystemIdGenerator>,
@@ -784,6 +806,7 @@ impl WebProjectSession {
             .map_err(|error| WebProjectError::Browser(js_message(error)))?;
         Ok(Self {
             manifest,
+            database: project_database_name(project),
             principal,
             resource: crate::web_resource_cell::WebResourceCell::new(resource),
             command_ids: RefCell::new(SystemIdGenerator),
@@ -849,6 +872,7 @@ impl WebProjectSession {
             .map_err(|error| WebProjectError::Browser(js_message(error)))?;
         Ok(Self {
             manifest,
+            database: database.to_owned(),
             principal,
             resource: crate::web_resource_cell::WebResourceCell::new(resource),
             command_ids: RefCell::new(SystemIdGenerator),

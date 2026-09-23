@@ -73,7 +73,7 @@ fn reference_publication_history_and_reopen_preserve_all_roles_without_payload_h
             ProjectWorkingCopy {
                 domain: "test.model".into(),
                 revision: 0,
-                bytes: descriptor.clone(),
+                bytes: descriptor.clone().into(),
                 dirty: false,
             },
         );
@@ -149,7 +149,10 @@ fn reference_publication_history_and_reopen_preserve_all_roles_without_payload_h
             assert_eq!(stored.len() as u64, blob.len);
             assert_eq!(db::BlobId::for_bytes(&stored), blob.blob);
         }
-        assert_eq!(reopened.state.working_copies[&asset].bytes, descriptor);
+        assert_eq!(
+            reopened.state.working_copies[&asset].bytes.as_slice(),
+            descriptor
+        );
         session
             .commit_history_move(&request, vec![], true)
             .await

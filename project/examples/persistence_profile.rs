@@ -193,6 +193,13 @@ mod native {
             .get(3)
             .map(|value| value.parse().unwrap())
             .unwrap_or(120.0);
+        let mode = args.get(4).map(String::as_str).unwrap_or("durable");
+        assert!(mode == "durable" || mode == "session");
+        #[cfg(not(feature = "memory-first-authoring"))]
+        assert_eq!(
+            mode, "durable",
+            "session mode requires memory-first-authoring"
+        );
         assert!(
             (8..=1024 * 1024).contains(&size)
                 && (1..=1000).contains(&edits)
@@ -215,7 +222,7 @@ mod native {
             let principal = PrincipalContext::new(ids.generate());
             let asset = ids.generate();
             let mut catalog = db::ResourceCatalog::new(ids.generate(), "Persistence profile");
-            for capability in ["project.domain.edit", "asset.view"] {
+            for capability in ["project.domain.edit", "project.domain.commit", "asset.view"] {
                 catalog
                     .policies
                     .insert(PolicyRule::new(
@@ -247,7 +254,7 @@ mod native {
                 ProjectWorkingCopy {
                     domain: "profile.bytes".into(),
                     revision: 0,
-                    bytes: vec![b'x'; size],
+                    bytes: vec![b'x'; size].into(),
                     dirty: true,
                 },
             );
@@ -264,10 +271,12 @@ mod native {
             let initial_write_bytes = counters.write_bytes.load(Ordering::Relaxed);
             let start = Instant::now();
             let mut completed = 0;
+            let mut edit_samples_ms = Vec::with_capacity(edits as usize);
             for _ in 0..edits {
                 if start.elapsed().as_secs_f64() > deadline {
                     break;
                 }
+                let edit_start = Instant::now();
                 let request = ProjectCommandRequest {
                     command_id: ids.generate(),
                     expected_revision: session.revision(),
@@ -290,11 +299,79 @@ mod native {
                         },
                     },
                 };
-                let result = session.execute(&request).await;
-                assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
+                if mode == "session" {
+                    #[cfg(feature = "memory-first-authoring")]
+                    {
+                        let expected = session.edit_cursor();
+                        let result = session
+                            .accept_in_session(&ProjectSessionEditRequest {
+                                command: request,
+                                expected,
+                            })
+                            .await;
+                        assert_eq!(
+                            result.status,
+                            ProjectSessionEditStatus::AcceptedInSession,
+                            "{result:?}"
+                        );
+                    }
+                } else {
+                    let result = session.execute(&request).await;
+                    assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
+                }
+                edit_samples_ms.push(edit_start.elapsed().as_secs_f64() * 1000.0);
                 completed += 1;
             }
             let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+            edit_samples_ms.sort_by(f64::total_cmp);
+            let percentile = |fraction: f64| -> f64 {
+                if edit_samples_ms.is_empty() {
+                    0.0
+                } else {
+                    let index = ((edit_samples_ms.len() - 1) as f64 * fraction).ceil() as usize;
+                    edit_samples_ms[index]
+                }
+            };
+            let accept_write_bytes = counters.write_bytes.load(Ordering::Relaxed);
+            let recovery_start = Instant::now();
+            #[cfg(feature = "memory-first-authoring")]
+            if mode == "session" && completed > 0 {
+                assert_eq!(session.flush_recovery().await.unwrap(), completed);
+            }
+            let recovery_flush_ms = if mode == "session" {
+                recovery_start.elapsed().as_secs_f64() * 1000.0
+            } else {
+                0.0
+            };
+            let recovery_write_bytes = counters.write_bytes.load(Ordering::Relaxed);
+            let save_start = Instant::now();
+            #[cfg(feature = "memory-first-authoring")]
+            if mode == "session" && completed > 0 {
+                let saved = session
+                    .save_all_in_session(
+                        &ProjectCommandRequest {
+                            command_id: ids.generate(),
+                            expected_revision: session.revision(),
+                            principal: principal.clone(),
+                            label: "Profile save all".into(),
+                            merge_key: None,
+                            dry_run: false,
+                            command: ProjectCommand::SaveAll,
+                        },
+                        session.edit_cursor(),
+                    )
+                    .await;
+                assert_eq!(
+                    saved.command.status,
+                    ProjectCommandStatus::Applied,
+                    "{saved:?}"
+                );
+            }
+            let save_ms = if mode == "session" {
+                save_start.elapsed().as_secs_f64() * 1000.0
+            } else {
+                0.0
+            };
             let writes = counters.writes.load(Ordering::Relaxed);
             let written = counters.write_bytes.load(Ordering::Relaxed);
             let reads = counters.reads.load(Ordering::Relaxed);
@@ -316,7 +393,7 @@ mod native {
                 disk_metrics(directory.path());
             println!(
                 "{}",
-                serde_json::json!({"schema":1,"os":std::env::consts::OS,"arch":std::env::consts::ARCH,"document_bytes":size,"requested_edits":edits,"completed_edits":completed,"deadline_seconds":deadline,"budget_exhausted":completed<edits,"edit_ms":elapsed_ms,"reopen_ms":reopen_ms,"peak_rss_bytes":peak_rss_bytes(),"initial_write_bytes":initial_write_bytes,"write_bytes":written,"edit_write_bytes":written-initial_write_bytes,"writes":writes,"reads":reads,"read_bytes":read_bytes,"journal_write_bytes":journal_written,"journal_files":journal_files,"journal_disk_bytes":journal_bytes,"archive_files":archive_files,"archive_disk_bytes":archive_bytes,"total_disk_bytes":disk_bytes,"files":files,"retained_undo":retained_history})
+                serde_json::json!({"schema":1,"mode":mode,"os":std::env::consts::OS,"arch":std::env::consts::ARCH,"document_bytes":size,"requested_edits":edits,"completed_edits":completed,"deadline_seconds":deadline,"budget_exhausted":completed<edits,"edit_ms":elapsed_ms,"edit_p50_ms":percentile(0.50),"edit_p95_ms":percentile(0.95),"edit_p99_ms":percentile(0.99),"edit_max_ms":percentile(1.0),"recovery_flush_ms":recovery_flush_ms,"save_ms":save_ms,"reopen_ms":reopen_ms,"peak_rss_bytes":peak_rss_bytes(),"initial_write_bytes":initial_write_bytes,"write_bytes":written,"edit_write_bytes":accept_write_bytes-initial_write_bytes,"recovery_write_bytes":recovery_write_bytes-accept_write_bytes,"save_write_bytes":written-recovery_write_bytes,"writes":writes,"reads":reads,"read_bytes":read_bytes,"journal_write_bytes":journal_written,"journal_files":journal_files,"journal_disk_bytes":journal_bytes,"archive_files":archive_files,"archive_disk_bytes":archive_bytes,"total_disk_bytes":disk_bytes,"files":files,"retained_undo":retained_history})
             );
         });
     }

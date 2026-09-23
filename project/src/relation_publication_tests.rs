@@ -147,7 +147,7 @@ fn unchanged_relation_descriptors_guard_publication_and_incomplete_recovery() {
                 crate::ProjectWorkingCopy {
                     domain: "test.member".into(),
                     revision: 0,
-                    bytes: bytes.to_vec(),
+                    bytes: bytes.to_vec().into(),
                     dirty: false,
                 },
             );
@@ -230,7 +230,8 @@ fn unchanged_relation_descriptors_guard_publication_and_incomplete_recovery() {
                 .read_domain_document(&request.principal, owner)
                 .await
                 .unwrap()
-                .bytes,
+                .bytes
+                .as_slice(),
             b"owner:a"
         );
     });

@@ -82,6 +82,8 @@ pub struct ProjectResourceSession<S, G = SystemIdGenerator> {
     #[cfg(feature = "memory-first-authoring")]
     recovery_log: Option<crate::session_recovery::RecoveryLog>,
     #[cfg(feature = "memory-first-authoring")]
+    recovery_pending: Vec<crate::session_recovery::PendingRecoveryFrame>,
+    #[cfg(feature = "memory-first-authoring")]
     recovery_disabled: bool,
     #[cfg(feature = "memory-first-authoring")]
     recovery_synced_seq: u64,
@@ -167,6 +169,8 @@ where
             #[cfg(feature = "memory-first-authoring")]
             recovery_log: None,
             #[cfg(feature = "memory-first-authoring")]
+            recovery_pending: Vec::new(),
+            #[cfg(feature = "memory-first-authoring")]
             recovery_disabled: false,
             #[cfg(feature = "memory-first-authoring")]
             recovery_synced_seq: 0,
@@ -214,6 +218,8 @@ where
             accepted_edit_ids: BTreeSet::new(),
             #[cfg(feature = "memory-first-authoring")]
             recovery_log: None,
+            #[cfg(feature = "memory-first-authoring")]
+            recovery_pending: Vec::new(),
             #[cfg(feature = "memory-first-authoring")]
             recovery_disabled: false,
             #[cfg(feature = "memory-first-authoring")]
@@ -1638,7 +1644,7 @@ where
                     });
             let cached = changed_copy.unwrap_or_else(|| self.state.working_copies.get(&record.id));
             let bytes = if let Some(copy) = cached {
-                copy.bytes.clone()
+                copy.bytes.as_ref().clone()
             } else if let Some(revision) = record.current_revision {
                 let blob = self.state.catalog.revisions[&revision]
                     .blobs

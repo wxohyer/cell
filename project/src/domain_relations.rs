@@ -697,7 +697,7 @@ mod tests {
                 crate::ProjectWorkingCopy {
                     domain: "test.relations".into(),
                     revision: 1,
-                    bytes: bytes.to_vec(),
+                    bytes: bytes.to_vec().into(),
                     dirty: true,
                 },
             );

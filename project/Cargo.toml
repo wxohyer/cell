@@ -15,6 +15,7 @@ cell_permission = { workspace = true }
 cell_semantics = { workspace = true }
 cell_storage = { workspace = true }
 chrono = { workspace = true }
+crc32fast = { workspace = true }
 db = { path = "../db" }
 flate2 = { workspace = true }
 serde = { workspace = true }

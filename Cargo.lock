@@ -711,6 +711,7 @@ dependencies = [
  "cell_semantics",
  "cell_storage",
  "chrono",
+ "crc32fast",
  "db",
  "flate2",
  "js-sys",

@@ -3,7 +3,9 @@ use serde::{Deserialize, Serialize};
 
 use super::*;
 #[cfg(feature = "memory-first-authoring")]
-use crate::session_recovery::{RecoveryFrame, RecoveryHeader, RecoveryLog, RecoveryLogError};
+use crate::session_recovery::{
+    PendingRecoveryFrame, RecoveryHeader, RecoveryLog, RecoveryLogError,
+};
 use crate::{
     ProjectChange, ProjectCommandId, ProjectCommandRequest, ProjectDiagnostic, ProjectHistoryState,
     ProjectRevision,
@@ -144,12 +146,11 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     Ok(change) => change,
                     Err(error) => return self.edit_failure(command, error),
                 };
-                let change = match self.complete_domain_dependencies(&command.principal, change) {
-                    Ok(change) => change,
-                    Err(error) => return self.edit_failure(command, error),
-                };
-                if let Err(error) = self.authorize_change_set(&command.principal, &change, false) {
-                    return self.edit_failure(command, error);
+                for requirement in change.authorization_requirements(false) {
+                    if let Err(error) = self.authorize_requirement(&command.principal, requirement)
+                    {
+                        return self.edit_failure(command, error);
+                    }
                 }
                 let changes = change.forward_changes().to_vec();
                 let mut candidate = self.state.clone();
@@ -157,7 +158,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     Ok(prepared) => prepared,
                     Err(error) => return self.edit_failure(command, history_error(error)),
                 };
-                let recovery_frame = RecoveryFrame::from_author_transition(
+                let recovery_frame = PendingRecoveryFrame::from_author_transition(
                     next_seq,
                     command.command_id,
                     &self.state,
@@ -212,7 +213,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 if let Err(error) = moved {
                     return self.edit_failure(command, history_error(error));
                 }
-                let recovery_frame = RecoveryFrame::from_author_transition(
+                let recovery_frame = PendingRecoveryFrame::from_author_transition(
                     next_seq,
                     command.command_id,
                     &self.state,
@@ -291,7 +292,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
     #[cfg(feature = "memory-first-authoring")]
     fn record_recovery_frame(
         &mut self,
-        frame: Result<RecoveryFrame, RecoveryLogError>,
+        frame: Result<PendingRecoveryFrame, RecoveryLogError>,
         diagnostics: &mut Vec<ProjectDiagnostic>,
     ) {
         if self.recovery_disabled {
@@ -310,13 +311,15 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     project: self.state.catalog.project_id,
                     base_head,
                     session: self.edit_session,
-                    first_seq: frame.seq,
+                    first_seq: frame.seq(),
                 }));
             }
-            self.recovery_log
-                .as_mut()
-                .expect("initialized recovery log")
-                .push(frame)
+            if self.recovery_pending.len() >= 10_000 {
+                Err(RecoveryLogError::Budget)
+            } else {
+                self.recovery_pending.push(frame);
+                Ok(())
+            }
         });
         if let Err(error) = result {
             self.recovery_disabled = true;
@@ -332,12 +335,18 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         let Some(log) = self.recovery_log.as_ref() else {
             return Ok(self.recovery_synced_seq);
         };
-        if let Some((seq, _)) = log
+        let mut candidate = log.clone();
+        for pending in &self.recovery_pending {
+            candidate.push(pending.to_frame()?)?;
+        }
+        if let Some((seq, _)) = candidate
             .persist_after(&self.storage, self.recovery_synced_seq)
             .await?
         {
             self.recovery_synced_seq = seq;
         }
+        self.recovery_log = Some(candidate);
+        self.recovery_pending.clear();
         Ok(self.recovery_synced_seq)
     }
 }

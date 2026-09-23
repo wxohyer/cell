@@ -164,6 +164,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         self.published_state = None;
         self.saved_through_seq = self.edit_seq;
         self.recovery_log = None;
+        self.recovery_pending.clear();
         self.recovery_disabled = false;
         self.recovery_synced_seq = self.edit_seq;
         ProjectSessionSaveResult {

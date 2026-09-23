@@ -201,7 +201,7 @@ async fn fixture(saved: &[u8], draft: Option<&[u8]>, historical: Option<&[u8]>) 
             ProjectWorkingCopy {
                 domain: "test.epoch".into(),
                 revision: 7,
-                bytes: bytes.to_vec(),
+                bytes: bytes.to_vec().into(),
                 dirty: bytes != saved,
             },
         );
@@ -306,7 +306,7 @@ fn v1_default_head_stays_four_until_explicit_migration() {
             .read_domain_document(&fixture.principal, fixture.asset)
             .await
             .unwrap();
-        assert_eq!(document.bytes, b"v1 draft");
+        assert_eq!(document.bytes.as_slice(), b"v1 draft");
         assert_eq!(head(&fixture.session).await, before);
         assert_eq!(fixture.session.storage().writes.load(Ordering::SeqCst), 0);
         let plan = fixture
@@ -430,7 +430,9 @@ fn every_epoch_five_migration_boundary_recovers_with_the_first_barrier_journal_a
                 "boundary {fail_at}"
             );
             assert_eq!(
-                reopened.state().working_copies[&fixture.asset].bytes,
+                reopened.state().working_copies[&fixture.asset]
+                    .bytes
+                    .as_slice(),
                 b"v2 draft"
             );
             assert!(reopened.state().working_copies[&fixture.asset].dirty);
@@ -669,7 +671,7 @@ fn undo_revalidates_the_restored_v2_candidate_on_epoch_four() {
         let current = fixture.session.state.clone();
         let mut historical = current.clone();
         let copy = historical.working_copies.get_mut(&fixture.asset).unwrap();
-        copy.bytes = b"v2 historical draft".to_vec();
+        copy.bytes = b"v2 historical draft".to_vec().into();
         copy.dirty = true;
         let change = ProjectChangeSet::from_states(
             SystemIdGenerator.generate(),
@@ -771,7 +773,8 @@ fn unchanged_v2_images_still_require_an_explicit_barrier() {
                 .read_domain_document(&fixture.principal, fixture.asset)
                 .await
                 .unwrap()
-                .bytes,
+                .bytes
+                .as_slice(),
             b"v2 draft"
         );
     });

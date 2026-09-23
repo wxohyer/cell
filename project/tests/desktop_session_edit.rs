@@ -87,7 +87,7 @@ fn desktop_port_keeps_edits_in_session_until_one_explicit_save() {
         ProjectWorkingCopy {
             domain: "test.text".into(),
             revision: 0,
-            bytes: b"old".to_vec(),
+            bytes: b"old".to_vec().into(),
             dirty: false,
         },
     );
@@ -154,7 +154,7 @@ fn desktop_port_keeps_edits_in_session_until_one_explicit_save() {
         OperationContext::default(),
     ))
     .unwrap();
-    assert_eq!(author.document.bytes, b"new");
+    assert_eq!(author.document.bytes.as_slice(), b"new");
     let saved = pollster::block_on(ProjectSessionCommandPort::save_all_session_edits(
         &session,
         ids.generate(),
@@ -189,7 +189,7 @@ fn desktop_port_keeps_edits_in_session_until_one_explicit_save() {
         OperationContext::default(),
     ))
     .unwrap();
-    assert_eq!(author.document.bytes, b"new");
+    assert_eq!(author.document.bytes.as_slice(), b"new");
     assert!(!author.document.dirty);
 
     // A later unsaved session is discovered and explicitly restored after reopening.
@@ -265,6 +265,6 @@ fn desktop_port_keeps_edits_in_session_until_one_explicit_save() {
         OperationContext::default(),
     ))
     .unwrap();
-    assert_eq!(author.document.bytes, b"recovered");
+    assert_eq!(author.document.bytes.as_slice(), b"recovered");
     assert!(author.document.dirty);
 }

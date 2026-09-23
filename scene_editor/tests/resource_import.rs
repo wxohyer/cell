@@ -723,7 +723,10 @@ fn plain_file_import_accepts_a_material_without_auxiliary_blocks() {
         assert_eq!(result.history.undo_len, 1);
         let asset = f.session.state().catalog.assets.values().next().unwrap();
         assert_eq!(asset.kind, AssetKind::Material);
-        assert_eq!(f.session.state().working_copies[&asset.id].bytes, bytes);
+        assert_eq!(
+            f.session.state().working_copies[&asset.id].bytes.as_slice(),
+            bytes
+        );
         assert_resource_bytes(&f.session);
     });
 }

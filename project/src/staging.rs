@@ -267,7 +267,7 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
                     } else if let Some(copy) =
                         copy.filter(|copy| BlobId::for_bytes(&copy.bytes) == blob.blob)
                     {
-                        copy.bytes.clone()
+                        copy.bytes.as_ref().clone()
                     } else {
                         storage
                             .read_async(&object_path(blob.blob)?, &OperationContext::default())
@@ -281,7 +281,7 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
                     Some(bytes)
                 } else {
                     copy.filter(|copy| !copy.dirty)
-                        .map(|copy| copy.bytes.clone())
+                        .map(|copy| copy.bytes.as_ref().clone())
                 };
                 if let Some(bytes) = bytes {
                     sources.insert(content_path(&after_asset.path)?, Some(bytes));
@@ -300,7 +300,7 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
             if !staged_objects.contains_key(&blob.blob)
                 && db::BlobId::for_bytes(&copy.bytes) == blob.blob
             {
-                sources.insert(object_path(blob.blob)?, Some(copy.bytes.clone()));
+                sources.insert(object_path(blob.blob)?, Some(copy.bytes.as_ref().clone()));
             }
         }
     }

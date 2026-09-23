@@ -128,7 +128,7 @@ async fn resolve<S: AsyncStorage>(
             ProjectWorkingCopy {
                 domain: r.domain,
                 revision: r.revision,
-                bytes,
+                bytes: bytes.into(),
                 dirty: r.dirty,
             },
         );
@@ -366,7 +366,7 @@ mod tests {
             ProjectWorkingCopy {
                 domain: "test.bytes".into(),
                 revision: 11,
-                bytes: vec![131; 4096],
+                bytes: vec![131; 4096].into(),
                 dirty: true,
             },
         );

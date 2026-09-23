@@ -263,8 +263,9 @@ fn hierarchy_properties_bindings_and_explorer_share_one_history() {
                 .session
                 .storage()
                 .read(&path, &OperationContext::default())
-                .unwrap(),
-            saved.bytes
+                .unwrap()
+                .as_slice(),
+            saved.bytes.as_slice()
         );
 
         let storage = fixture.session.into_storage();
@@ -424,7 +425,7 @@ fn unsaved_legacy_ui_migrates_through_project_barrier_and_old_write_refs_are_rej
             cell_project::ProjectWorkingCopy {
                 domain: "cell.ui".into(),
                 revision: 9,
-                bytes: old.clone(),
+                bytes: old.clone().into(),
                 dirty: true,
             },
         );

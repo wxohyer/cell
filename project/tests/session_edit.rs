@@ -8,8 +8,9 @@ use cell_project::session_recovery::RecoveryLog;
 use cell_project::{
     ProjectAccessMode, ProjectAuthorDocumentRequest, ProjectCommand, ProjectCommandError,
     ProjectCommandRequest, ProjectCommandStatus, ProjectDomainAdapter, ProjectDomainApplyResult,
-    ProjectEditCursor, ProjectErrorCode, ProjectResourceSession, ProjectResourceState,
-    ProjectRevision, ProjectSessionEditRequest, ProjectSessionEditStatus, ProjectWorkingCopy,
+    ProjectDomainAssetReference, ProjectEditCursor, ProjectErrorCode, ProjectResourceSession,
+    ProjectResourceState, ProjectRevision, ProjectSessionEditRequest, ProjectSessionEditStatus,
+    ProjectWorkingCopy,
 };
 use cell_semantics::{
     SemanticActionRequest, SemanticName, SemanticPath, SemanticRef, SemanticValue,
@@ -21,6 +22,67 @@ use cell_storage::{
 use db::{AssetId, AssetKind, AssetPath, AssetRecord, HistoryLimits, ResourceCatalog};
 
 struct CounterAdapter;
+
+struct LinkAdapter {
+    target: AssetId,
+}
+
+impl ProjectDomainAdapter for LinkAdapter {
+    fn domain(&self) -> SemanticName {
+        "test.link".parse().unwrap()
+    }
+    fn supports(&self, kind: &AssetKind) -> bool {
+        *kind == AssetKind::Binary
+    }
+    fn create_document(&self, _: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
+        Ok(b"clear".to_vec())
+    }
+    fn validate_document(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
+        if bytes == b"linked" || bytes == b"clear" {
+            Ok(())
+        } else {
+            Err(ProjectCommandError::new(
+                ProjectErrorCode::InvalidRequest,
+                "bad link",
+            ))
+        }
+    }
+    fn referenced_assets(
+        &self,
+        bytes: &[u8],
+    ) -> Result<Vec<ProjectDomainAssetReference>, ProjectCommandError> {
+        Ok(if bytes == b"linked" {
+            vec![ProjectDomainAssetReference {
+                asset: self.target,
+                expected_kind: Some(AssetKind::Binary),
+                pinned_revision: None,
+            }]
+        } else {
+            Vec::new()
+        })
+    }
+    fn apply_action(
+        &self,
+        _: AssetId,
+        _: &[u8],
+        _: u64,
+        request: &SemanticActionRequest,
+    ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
+        let Some(SemanticValue::Text(value)) =
+            request.arguments.get(&"test.value".parse().unwrap())
+        else {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::InvalidRequest,
+                "missing value",
+            ));
+        };
+        Ok(ProjectDomainApplyResult {
+            bytes: value.as_bytes().to_vec(),
+            diff: Default::default(),
+            reverse_diff: Default::default(),
+        })
+    }
+}
 
 #[derive(Clone)]
 struct SharedStorage(Arc<MemoryStorage>);
@@ -213,7 +275,7 @@ fn accepted_session_edits_are_distinct_from_publication_and_reopen() {
             ProjectWorkingCopy {
                 domain: "test.counter".into(),
                 revision: 0,
-                bytes: b"0".to_vec(),
+                bytes: b"0".to_vec().into(),
                 dirty: false,
             },
         );
@@ -310,13 +372,14 @@ fn accepted_session_edits_are_distinct_from_publication_and_reopen() {
             )
             .await
             .unwrap();
-        assert_eq!(author.document.bytes, b"2");
+        assert_eq!(author.document.bytes.as_slice(), b"2");
         assert_eq!(
             session
                 .read_domain_document(&principal, asset)
                 .await
                 .unwrap()
-                .bytes,
+                .bytes
+                .as_slice(),
             b"2"
         );
 
@@ -349,7 +412,7 @@ fn accepted_session_edits_are_distinct_from_publication_and_reopen() {
             )
             .await
             .unwrap();
-        assert_eq!(after_undo.document.bytes, b"1");
+        assert_eq!(after_undo.document.bytes.as_slice(), b"1");
         assert_eq!(session.flush_recovery().await.unwrap(), 3);
         let candidates = session.recovery_candidates().await.unwrap();
         assert_eq!(candidates.len(), 1);
@@ -382,7 +445,7 @@ fn accepted_session_edits_are_distinct_from_publication_and_reopen() {
         for frame in &frames {
             frame.apply_to_state(&mut replay).unwrap();
         }
-        assert_eq!(replay.working_copies[&asset].bytes, b"1");
+        assert_eq!(replay.working_copies[&asset].bytes.as_slice(), b"1");
         let mut restored = ProjectResourceSession::open(
             SharedStorage(storage.clone()),
             ProjectAccessMode::Writable,
@@ -461,7 +524,7 @@ fn accepted_session_edits_are_distinct_from_publication_and_reopen() {
             )
             .await
             .unwrap();
-        assert_eq!(restored_author.document.bytes, b"1");
+        assert_eq!(restored_author.document.bytes.as_slice(), b"1");
         drop(restored);
 
         let durable = ProjectCommandRequest {
@@ -510,7 +573,7 @@ fn accepted_session_edits_are_distinct_from_publication_and_reopen() {
             )
             .await
             .unwrap();
-        assert_eq!(before_save.document.bytes, b"0");
+        assert_eq!(before_save.document.bytes.as_slice(), b"0");
         drop(observer);
 
         let save = ProjectCommandRequest {
@@ -570,8 +633,118 @@ fn accepted_session_edits_are_distinct_from_publication_and_reopen() {
             )
             .await
             .unwrap();
-        assert_eq!(durable_author.document.bytes, b"1");
+        assert_eq!(durable_author.document.bytes.as_slice(), b"1");
         assert!(!durable_author.document.dirty);
         assert!(durable_author.saved_revision.is_some());
+    });
+}
+
+#[test]
+fn session_edit_updates_domain_dependencies_when_last_reference_is_removed() {
+    pollster::block_on(async {
+        let mut ids = SequenceIdGenerator::new(900_000);
+        let project = ids.generate();
+        let owner: AssetId = ids.generate();
+        let target: AssetId = ids.generate();
+        let principal = PrincipalContext::new(ids.generate());
+        let mut catalog = ResourceCatalog::new(project, "Links");
+        for capability in ["asset.view", "project.domain.edit"] {
+            catalog
+                .policies
+                .insert(PolicyRule::new(
+                    ids.generate(),
+                    SubjectSelector::Principal(principal.principal()),
+                    capability.parse().unwrap(),
+                    db::project_scope(&catalog).unwrap(),
+                    Effect::Allow,
+                ))
+                .unwrap();
+        }
+        let now = chrono::Utc::now();
+        for (asset, path) in [
+            (owner, "Blueprints/owner.bin"),
+            (target, "Blueprints/target.bin"),
+        ] {
+            catalog.assets.insert(
+                asset,
+                AssetRecord {
+                    id: asset,
+                    kind: AssetKind::Binary,
+                    path: AssetPath::new(path).unwrap(),
+                    display_name: path.into(),
+                    tags: Default::default(),
+                    current_revision: None,
+                    created_at: now,
+                    updated_at: now,
+                },
+            );
+        }
+        catalog.dependencies.push(db::DependencyEdge {
+            source: owner,
+            target,
+            pinned_revision: None,
+            role: "domain:test.link".into(),
+        });
+        let mut state = ProjectResourceState::new(catalog, Default::default()).unwrap();
+        state.working_copies.insert(
+            owner,
+            ProjectWorkingCopy {
+                domain: "test.link".into(),
+                revision: 0,
+                bytes: b"linked".to_vec().into(),
+                dirty: false,
+            },
+        );
+        let mut session = ProjectResourceSession::create(
+            MemoryStorage::default(),
+            state,
+            ProjectAccessMode::Writable,
+            SequenceIdGenerator::new(910_000),
+            HistoryLimits::default(),
+        )
+        .await
+        .unwrap();
+        session
+            .register_domain_adapter(Arc::new(LinkAdapter { target }))
+            .unwrap();
+        let result = session
+            .accept_in_session(&ProjectSessionEditRequest {
+                expected: session.edit_cursor(),
+                command: ProjectCommandRequest {
+                    command_id: ids.generate(),
+                    expected_revision: ProjectRevision::INITIAL,
+                    principal,
+                    label: "Clear link".into(),
+                    merge_key: None,
+                    dry_run: false,
+                    command: ProjectCommand::ApplySemanticAction {
+                        asset: owner,
+                        request: SemanticActionRequest {
+                            request_id: ids.generate(),
+                            target: SemanticRef::document_path(
+                                "test.link".parse().unwrap(),
+                                owner.into_raw(),
+                                SemanticPath::new("value").unwrap(),
+                            ),
+                            operation: "test.set".parse().unwrap(),
+                            arguments: [(
+                                "test.value".parse().unwrap(),
+                                SemanticValue::Text("clear".into()),
+                            )]
+                            .into(),
+                            expected_revision: Some(0),
+                            dry_run: false,
+                        },
+                    },
+                },
+            })
+            .await;
+        assert_eq!(result.status, ProjectSessionEditStatus::AcceptedInSession);
+        assert_eq!(
+            session.state().working_copies[&owner].bytes.as_slice(),
+            b"clear"
+        );
+        assert!(session.state().catalog.dependencies.is_empty());
+        assert_eq!(session.revision(), ProjectRevision::INITIAL);
     });
 }

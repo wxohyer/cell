@@ -59,14 +59,7 @@ impl RecoveryCopyPatch {
     ) -> Result<Self, RecoveryLogError> {
         let old = before.map_or(&[][..], |copy| copy.bytes.as_slice());
         let new = after.map_or(&[][..], |copy| copy.bytes.as_slice());
-        let prefix = old.iter().zip(new).take_while(|(a, b)| a == b).count();
-        let mut suffix = 0;
-        while suffix < old.len() - prefix
-            && suffix < new.len() - prefix
-            && old[old.len() - suffix - 1] == new[new.len() - suffix - 1]
-        {
-            suffix += 1;
-        }
+        let (prefix, suffix) = shared_edges(old, new);
         let patch = Self {
             asset,
             before: before.map(RecoveryCopyMeta::from),
@@ -120,9 +113,33 @@ impl RecoveryCopyPatch {
             domain: meta.domain.clone(),
             revision: meta.revision,
             dirty: meta.dirty,
-            bytes,
+            bytes: bytes.into(),
         }))
     }
+}
+
+fn shared_edges(old: &[u8], new: &[u8]) -> (usize, usize) {
+    const CHUNK: usize = 4096;
+    let common = old.len().min(new.len());
+    let mut prefix = 0;
+    while prefix + CHUNK <= common && old[prefix..prefix + CHUNK] == new[prefix..prefix + CHUNK] {
+        prefix += CHUNK;
+    }
+    while prefix < common && old[prefix] == new[prefix] {
+        prefix += 1;
+    }
+    let remaining = (old.len() - prefix).min(new.len() - prefix);
+    let mut suffix = 0;
+    while suffix + CHUNK <= remaining
+        && old[old.len() - suffix - CHUNK..old.len() - suffix]
+            == new[new.len() - suffix - CHUNK..new.len() - suffix]
+    {
+        suffix += CHUNK;
+    }
+    while suffix < remaining && old[old.len() - suffix - 1] == new[new.len() - suffix - 1] {
+        suffix += 1;
+    }
+    (prefix, suffix)
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -134,8 +151,22 @@ pub struct RecoveryFrame {
     pub operations: Vec<ProjectResourceOperation>,
 }
 
-impl RecoveryFrame {
-    pub fn from_author_transition(
+/// Captures immutable, shared author images at acceptance time. The expensive
+/// splice/CRC/JSON work happens when the recovery batch is flushed.
+#[derive(Clone, Debug)]
+pub(crate) struct PendingRecoveryFrame {
+    seq: u64,
+    command_id: ProjectCommandId,
+    copies: Vec<(
+        AssetId,
+        Option<ProjectWorkingCopy>,
+        Option<ProjectWorkingCopy>,
+    )>,
+    operations: Vec<ProjectResourceOperation>,
+}
+
+impl PendingRecoveryFrame {
+    pub(crate) fn from_author_transition(
         seq: u64,
         command_id: ProjectCommandId,
         before: &ProjectResourceState,
@@ -162,22 +193,53 @@ impl RecoveryFrame {
                 _ => return Err(RecoveryLogError::Unsupported),
             }
         }
-        let copies = assets
-            .into_iter()
-            .map(|asset| {
-                RecoveryCopyPatch::between(
-                    asset,
-                    before.working_copies.get(&asset),
-                    after.working_copies.get(&asset),
-                )
-            })
-            .collect::<Result<Vec<_>, _>>()?;
         Ok(Self {
             seq,
             command_id,
-            copies,
+            copies: assets
+                .into_iter()
+                .map(|asset| {
+                    (
+                        asset,
+                        before.working_copies.get(&asset).cloned(),
+                        after.working_copies.get(&asset).cloned(),
+                    )
+                })
+                .collect(),
             operations: other,
         })
+    }
+
+    pub(crate) fn to_frame(&self) -> Result<RecoveryFrame, RecoveryLogError> {
+        Ok(RecoveryFrame {
+            seq: self.seq,
+            command_id: self.command_id,
+            copies: self
+                .copies
+                .iter()
+                .map(|(asset, before, after)| {
+                    RecoveryCopyPatch::between(*asset, before.as_ref(), after.as_ref())
+                })
+                .collect::<Result<_, _>>()?,
+            operations: self.operations.clone(),
+        })
+    }
+
+    pub(crate) fn seq(&self) -> u64 {
+        self.seq
+    }
+}
+
+impl RecoveryFrame {
+    pub fn from_author_transition(
+        seq: u64,
+        command_id: ProjectCommandId,
+        before: &ProjectResourceState,
+        after: &ProjectResourceState,
+        operations: &[ProjectResourceOperation],
+    ) -> Result<Self, RecoveryLogError> {
+        PendingRecoveryFrame::from_author_transition(seq, command_id, before, after, operations)?
+            .to_frame()
     }
 
     pub fn apply_to_state(&self, state: &mut ProjectResourceState) -> Result<(), RecoveryLogError> {
@@ -422,32 +484,8 @@ fn read_record<T: for<'de> Deserialize<'de>>(
     Ok(Some((record, offset + end)))
 }
 
-const CRC32_TABLE: [u32; 256] = {
-    let mut table = [0u32; 256];
-    let mut index = 0;
-    while index < 256 {
-        let mut value = index as u32;
-        let mut bit = 0;
-        while bit < 8 {
-            value = if value & 1 == 1 {
-                0xedb8_8320 ^ (value >> 1)
-            } else {
-                value >> 1
-            };
-            bit += 1;
-        }
-        table[index] = value;
-        index += 1;
-    }
-    table
-};
-
 fn crc32(bytes: &[u8]) -> u32 {
-    let mut value = !0u32;
-    for byte in bytes {
-        value = CRC32_TABLE[((value ^ u32::from(*byte)) & 0xff) as usize] ^ (value >> 8);
-    }
-    !value
+    crc32fast::hash(bytes)
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -457,18 +495,39 @@ mod tests {
     use cell_storage::{MemoryStorage, StorageScheme};
 
     #[test]
+    fn chunked_edge_search_preserves_small_and_large_splices() {
+        for (old, new) in [
+            (b"".as_slice(), b"".as_slice()),
+            (b"same".as_slice(), b"same".as_slice()),
+            (b"abcdef".as_slice(), b"abXYef".as_slice()),
+            (b"abcdef".as_slice(), b"abc".as_slice()),
+            (b"abc".as_slice(), b"abcdef".as_slice()),
+        ] {
+            let (prefix, suffix) = shared_edges(old, new);
+            assert!(prefix + suffix <= old.len());
+            assert!(prefix + suffix <= new.len());
+            assert_eq!(&old[..prefix], &new[..prefix]);
+            assert_eq!(&old[old.len() - suffix..], &new[new.len() - suffix..]);
+        }
+        let old = vec![b'a'; 1024 * 1024];
+        let mut new = old.clone();
+        new[7] = b'b';
+        assert_eq!(shared_edges(&old, &new), (7, old.len() - 8));
+    }
+
+    #[test]
     fn patches_and_bounded_frames_recover_a_torn_tail() {
         let asset = cell_id::SystemIdGenerator.generate();
         let old = ProjectWorkingCopy {
             domain: "test".into(),
             revision: 4,
-            bytes: b"before: long unchanged suffix".to_vec(),
+            bytes: b"before: long unchanged suffix".to_vec().into(),
             dirty: true,
         };
         let new = ProjectWorkingCopy {
             domain: "test".into(),
             revision: 5,
-            bytes: b"after: long unchanged suffix".to_vec(),
+            bytes: b"after: long unchanged suffix".to_vec().into(),
             dirty: true,
         };
         let patch = RecoveryCopyPatch::between(asset, Some(&old), Some(&new)).unwrap();

@@ -160,7 +160,9 @@ fn source_formats_share_one_import_history_and_reopen_without_reclassifying_old_
                     .unwrap();
                 assert_eq!(asset.kind, AssetKind::Image, "{name}");
                 assert_eq!(
-                    fixture.session.state().working_copies[&asset.id].bytes,
+                    fixture.session.state().working_copies[&asset.id]
+                        .bytes
+                        .as_slice(),
                     file(name).bytes
                 );
                 assert!(!fixture.session.state().working_copies[&asset.id].dirty);

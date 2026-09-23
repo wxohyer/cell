@@ -232,6 +232,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         self.saved_through_seq = header.first_seq.saturating_sub(1);
         self.recovery_synced_seq = last;
         self.recovery_log = Some(combined);
+        self.recovery_pending.clear();
         self.recovery_disabled = false;
         self.accepted_edit_ids = seen_commands;
         self.edit_receipts.clear();

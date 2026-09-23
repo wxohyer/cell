@@ -377,7 +377,7 @@ pub(crate) async fn prepare<S: AsyncStorage>(
                     }
                     let before = BlobId::for_bytes(&copy.bytes);
                     let hash = BlobId::for_bytes(&migration.bytes);
-                    backups.insert(before, copy.bytes.clone());
+                    backups.insert(before, copy.bytes.as_ref().clone());
                     backups.insert(hash, migration.bytes.clone());
                     entries.push(DomainMigrationEntry {
                         asset,
@@ -399,7 +399,7 @@ pub(crate) async fn prepare<S: AsyncStorage>(
                                 .revision
                                 .checked_add(1)
                                 .ok_or_else(|| invalid("working copy revision overflow"))?,
-                            bytes: migration.bytes,
+                            bytes: migration.bytes.into(),
                             dirty: copy.dirty,
                         },
                     );
@@ -443,7 +443,7 @@ pub(crate) async fn prepare<S: AsyncStorage>(
                     ProjectWorkingCopy {
                         domain: adapter.domain().to_string(),
                         revision: 0,
-                        bytes: migration.bytes,
+                        bytes: migration.bytes.into(),
                         dirty: true,
                     },
                 );
@@ -917,7 +917,7 @@ mod tests {
             ProjectWorkingCopy {
                 domain: "test.migration".into(),
                 revision: 7,
-                bytes: b"v1 draft".to_vec(),
+                bytes: b"v1 draft".to_vec().into(),
                 dirty: true,
             },
         );
@@ -1054,7 +1054,10 @@ mod tests {
                         "boundary {fail_at}: {result:?}"
                     );
                 }
-                assert_eq!(reopened.state().working_copies[&asset].bytes, b"v2 draft");
+                assert_eq!(
+                    reopened.state().working_copies[&asset].bytes.as_slice(),
+                    b"v2 draft"
+                );
                 assert!(reopened.state().working_copies[&asset].dirty);
                 assert_eq!(
                     reopened

@@ -273,8 +273,9 @@ fn blueprint_and_explorer_edits_share_history_compile_and_reopen() {
                 .session
                 .storage()
                 .read(&source_path, &OperationContext::default())
-                .unwrap(),
-            *saved_bytes
+                .unwrap()
+                .as_slice(),
+            saved_bytes.as_slice()
         );
         let revision = fixture.session.state().catalog.assets[&fixture.asset]
             .current_revision
@@ -289,8 +290,9 @@ fn blueprint_and_explorer_edits_share_history_compile_and_reopen() {
                 .session
                 .storage()
                 .read(&object_path, &OperationContext::default())
-                .unwrap(),
-            *saved_bytes
+                .unwrap()
+                .as_slice(),
+            saved_bytes.as_slice()
         );
         let storage = fixture.session.into_storage();
         let mut reopened = ProjectResourceSession::open(
@@ -495,8 +497,9 @@ fn blueprint_fragment_cut_paste_is_one_history_step_and_survives_save_reopen() {
             f.session
                 .storage()
                 .read(&source_path, &OperationContext::default())
-                .unwrap(),
-            after
+                .unwrap()
+                .as_slice(),
+            after.as_slice()
         );
         let storage = f.session.into_storage();
         let mut reopened = ProjectResourceSession::open(
@@ -514,7 +517,10 @@ fn blueprint_fragment_cut_paste_is_one_history_step_and_survives_save_reopen() {
         let reopened_graph = adapter
             .decode(&reopened.state().working_copies[&f.asset].bytes)
             .unwrap();
-        assert_eq!(adapter.encode(&reopened_graph).unwrap(), after);
+        assert_eq!(
+            adapter.encode(&reopened_graph).unwrap().as_slice(),
+            after.as_slice()
+        );
         assert!(!reopened.history_state().can_undo);
     });
 }

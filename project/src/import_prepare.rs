@@ -429,7 +429,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 ProjectWorkingCopy {
                     domain: adapter.domain().to_string(),
                     revision: 0,
-                    bytes: bytes.clone(),
+                    bytes: bytes.clone().into(),
                     dirty: false,
                 },
             );

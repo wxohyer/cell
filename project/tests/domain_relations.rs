@@ -435,7 +435,7 @@ impl Fixture {
                     ProjectWorkingCopy {
                         domain: DOMAIN.into(),
                         revision: 7,
-                        bytes: document.bytes(),
+                        bytes: document.bytes().into(),
                         dirty: true,
                     },
                 );

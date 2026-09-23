@@ -13,7 +13,8 @@ pub struct BlueprintEditContext {
     pub document_revision: u64,
 }
 
-/// Exact predecessor receipt, issued only after an Applied write and its author delivery.
+/// Exact predecessor receipt, issued only after an Applied write and a
+/// verified local projection or full author delivery.
 /// A queued pointer intent may use this to establish a new, revalidated Draft;
 /// it is never a replacement revision for an already constructed Command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

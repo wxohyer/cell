@@ -105,32 +105,6 @@ impl WebStorage {
             .map_err(|error| js_error("decode IndexedDB bytes", error))
     }
 
-    async fn all_keys(&self) -> Result<Vec<VirtualPath>, StorageError> {
-        let transaction = self
-            .database
-            .transaction_with_str_and_mode(STORE_NAME, IdbTransactionMode::Readonly)
-            .map_err(|error| js_error("start IndexedDB keys transaction", error))?;
-        let completion = TransactionFuture::new(transaction.clone());
-        let store = transaction
-            .object_store(STORE_NAME)
-            .map_err(|error| js_error("open IndexedDB object store", error))?;
-        let request = store
-            .get_all_keys()
-            .map_err(|error| js_error("list IndexedDB keys", error))?;
-        let keys = Array::from(&RequestFuture::new(request).await?);
-        completion.await?;
-        keys.iter()
-            .map(|key| {
-                key.as_string()
-                    .ok_or_else(|| StorageError::Io {
-                        operation: "decode IndexedDB key",
-                        message: "stored key is not a string".to_owned(),
-                    })?
-                    .parse::<VirtualPath>()
-            })
-            .collect()
-    }
-
     async fn write_bytes(
         &self,
         path: &VirtualPath,
@@ -236,9 +210,48 @@ impl WebStorage {
         if !self.metadata_value(directory).await?.is_directory {
             return Err(StorageError::NotDirectory(directory.clone()));
         }
-        let entries = self.all_keys().await?;
+        // All keys share one object store. Bound this scan to the directory's
+        // descendants so publication journal checks do not enumerate the
+        // entire project database after every edit.
+        let prefix = if directory.is_root() {
+            directory.to_string()
+        } else {
+            format!("{directory}/")
+        };
+        let mut upper = prefix.clone();
+        upper.pop(); // The final ASCII '/' is the descendant separator.
+        upper.push('0'); // '0' is the next ASCII character after '/'.
+        let range = IdbKeyRange::bound_with_lower_open_and_upper_open(
+            &JsValue::from_str(&prefix),
+            &JsValue::from_str(&upper),
+            false,
+            true,
+        )
+        .map_err(|error| js_error("create IndexedDB directory range", error))?;
+        let transaction = self
+            .database
+            .transaction_with_str_and_mode(STORE_NAME, IdbTransactionMode::Readonly)
+            .map_err(|error| js_error("start IndexedDB directory list", error))?;
+        let completion = TransactionFuture::new(transaction.clone());
+        let store = transaction
+            .object_store(STORE_NAME)
+            .map_err(|error| js_error("open IndexedDB object store", error))?;
+        let request = store
+            .get_all_keys_with_key(range.as_ref())
+            .map_err(|error| js_error("list IndexedDB directory keys", error))?;
+        let keys = Array::from(&RequestFuture::new(request).await?);
+        completion.await?;
+        let entries = keys.iter().map(|key| {
+            key.as_string()
+                .ok_or_else(|| StorageError::Io {
+                    operation: "decode IndexedDB key",
+                    message: "stored key is not a string".to_owned(),
+                })?
+                .parse::<VirtualPath>()
+        });
         let mut children = BTreeMap::<VirtualPath, StorageMetadata>::new();
         for path in entries {
+            let path = path?;
             if !path.starts_with(directory) || &path == directory {
                 continue;
             }

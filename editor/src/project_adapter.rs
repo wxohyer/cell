@@ -2,8 +2,8 @@ use cell_project::{
     ProjectCommandError, ProjectDomainAdapter, ProjectDomainApplyResult, ProjectErrorCode,
 };
 use cell_semantics::{
-    ActionStatus, SemanticActionRequest, SemanticIdentity, SemanticName, SemanticProvider,
-    SemanticRef, SemanticSnapshot, SemanticValue,
+    ActionStatus, SemanticActionRequest, SemanticChange, SemanticIdentity, SemanticName,
+    SemanticProvider, SemanticRef, SemanticSnapshot, SemanticValue,
 };
 use db::{AssetId, AssetKind};
 use math::Vec2;
@@ -145,6 +145,124 @@ impl BlueprintProjectAdapter {
         )
         .complete_snapshot())
     }
+
+    /// Position changes cannot alter pins, connections, runtime values or asset
+    /// references. Produce the same exact reversible semantic changes without
+    /// projecting every pin and edge into two complete semantic snapshots.
+    fn apply_position_change(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+        request: &SemanticActionRequest,
+    ) -> Result<Option<ProjectDomainApplyResult>, ProjectCommandError> {
+        let single = request.operation.as_str() == "blueprint.node_move";
+        if !single && request.operation.as_str() != "blueprint.nodes_move" {
+            return Ok(None);
+        }
+        if request.expected_revision != Some(revision) {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::RevisionConflict,
+                "Blueprint author revision changed",
+            ));
+        }
+        revision
+            .checked_add(1)
+            .ok_or_else(|| invalid_request("Blueprint author revision exhausted"))?;
+        let mut editor = self.decode(bytes)?;
+        let mut updates = std::collections::BTreeMap::<NodeId, Vec2>::new();
+        if single {
+            let node = target_node(request)?;
+            if request.target != node_semantic_ref(asset, node) || editor.node(node).is_none() {
+                return Err(invalid_request("Blueprint node target identity is stale"));
+            }
+            let position = Vec2::new(
+                argument_number(request, "blueprint.position_x")? as f32,
+                argument_number(request, "blueprint.position_y")? as f32,
+            );
+            if !position.x.is_finite() || !position.y.is_finite() {
+                return Err(invalid_request("Blueprint node position is not finite"));
+            }
+            updates.insert(node, position);
+        } else {
+            if request.target
+                != SemanticRef::document_path(
+                    semantic_name("blueprint.graph"),
+                    asset.into_raw(),
+                    cell_semantics::SemanticPath::new("graph/main").expect("static path"),
+                )
+            {
+                return Err(invalid_request("Blueprint graph target identity is stale"));
+            }
+            let nodes = argument_nodes(&editor, request)?;
+            let SemanticValue::List(positions) = argument(request, "blueprint.positions")? else {
+                return Err(invalid_request("Blueprint positions must be a list"));
+            };
+            if positions.len() != nodes.len() {
+                return Err(invalid_request("Each Blueprint node needs one position"));
+            }
+            for (node, value) in nodes.into_iter().zip(positions) {
+                let SemanticValue::List(point) = value else {
+                    return Err(invalid_request("Blueprint position must be [x,y]"));
+                };
+                let [SemanticValue::Number(x), SemanticValue::Number(y)] = point.as_slice() else {
+                    return Err(invalid_request(
+                        "Blueprint position must contain two numbers",
+                    ));
+                };
+                crate::fragment::validate_coordinate(*x)?;
+                crate::fragment::validate_coordinate(*y)?;
+                updates.insert(node, Vec2::new(*x as f32, *y as f32));
+            }
+        }
+        let mut changes = Vec::with_capacity(updates.len() * 2);
+        let mut reverse = Vec::with_capacity(updates.len() * 2);
+        for (id, position) in &updates {
+            let before = editor.node(*id).expect("validated target").position;
+            for (property, old, new) in [
+                ("blueprint.position_x", before.x, position.x),
+                ("blueprint.position_y", before.y, position.y),
+            ] {
+                if old == new {
+                    continue;
+                }
+                let target = node_semantic_ref(asset, *id);
+                let property = semantic_name(property);
+                let before = SemanticValue::Number(f64::from(old));
+                let after = SemanticValue::Number(f64::from(new));
+                changes.push(SemanticChange::PropertyChanged {
+                    target: target.clone(),
+                    property: property.clone(),
+                    before: Some(before.clone()),
+                    after: Some(after.clone()),
+                });
+                reverse.push(SemanticChange::PropertyChanged {
+                    target,
+                    property,
+                    before: Some(after),
+                    after: Some(before),
+                });
+            }
+        }
+        for (id, position) in updates {
+            editor.node_mut(id).expect("validated target").position = position;
+        }
+        editor.selected_node = None;
+        Ok(Some(ProjectDomainApplyResult {
+            bytes: self.encode(&editor)?,
+            diff: cell_semantics::SemanticDiff { changes },
+            reverse_diff: cell_semantics::SemanticDiff { changes: reverse },
+        }))
+    }
+}
+
+fn node_semantic_ref(asset: AssetId, node: NodeId) -> SemanticRef {
+    SemanticRef::document_path(
+        semantic_name("blueprint.node"),
+        asset.into_raw(),
+        cell_semantics::SemanticPath::new(format!("graph/main/node/{node}"))
+            .expect("persistent node ID path"),
+    )
 }
 
 impl ProjectDomainAdapter for BlueprintProjectAdapter {
@@ -206,6 +324,9 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
             return Err(invalid_request(
                 "semantic dry-run must use ProjectCommandRequest.dry_run",
             ));
+        }
+        if let Some(applied) = self.apply_position_change(asset, bytes, revision, request)? {
+            return Ok(applied);
         }
         let mut editor = self.decode(bytes)?;
         let registry = BlueprintNodeRegistry::new();

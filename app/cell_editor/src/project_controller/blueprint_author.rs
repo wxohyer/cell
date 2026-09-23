@@ -4,7 +4,7 @@ use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditContext, Bluepr
 use cell_id::IdGeneratorExt;
 use cell_project::{ProjectAuthorDocumentRequest, ProjectRevision};
 use cell_semantics::{
-    SemanticActionRequest, SemanticName, SemanticPath, SemanticRef, SemanticValue,
+    SemanticActionRequest, SemanticChange, SemanticName, SemanticPath, SemanticRef, SemanticValue,
 };
 use editor::{BlueprintEditor, BlueprintProjectAdapter, NodeId};
 use std::collections::BTreeMap;
@@ -185,34 +185,65 @@ impl ProjectController {
                         .as_ref()
                         .is_ok_and(|r| r.status == ProjectCommandStatus::Applied)
                     && let Some(Ok(delivery)) = delivery
-                    && delivery.projection == self.browser_projection
                 {
+                    let (snapshot, model_changed) = match delivery {
+                        BlueprintEditDelivery::Full {
+                            snapshot,
+                            model,
+                            metadata,
+                            projection,
+                        } if projection == self.browser_projection => {
+                            self.document_metadata = metadata;
+                            self.model = model;
+                            self.invalidate_scene_snapshot();
+                            (snapshot, true)
+                        }
+                        BlueprintEditDelivery::Local { snapshot } => {
+                            let applied = result.as_ref().expect("checked Applied");
+                            self.model.generation = applied.revision.value();
+                            self.model.can_undo = applied.history.can_undo;
+                            self.model.can_redo = applied.history.can_redo;
+                            if let Some(item) = self
+                                .model
+                                .items
+                                .iter_mut()
+                                .find(|item| item.key == key.1.to_string())
+                            {
+                                item.state = eui_components::ProjectExplorerItemState::Dirty;
+                            }
+                            (snapshot, true)
+                        }
+                        _ => {
+                            return self.apply_task_event(ProjectTaskEvent::CommandCompleted {
+                                result: result.expect("checked Applied"),
+                                label,
+                                effects: CommandCompletionEffects::default(),
+                            });
+                        }
+                    };
                     self.blueprint_author.applied_receipt =
                         self.blueprint_edit_context().map(|before| {
                             crate::blueprint_actions::BlueprintAppliedReceipt {
                                 before,
                                 after: BlueprintEditContext {
-                                    project: delivery.snapshot.project,
-                                    asset: delivery.snapshot.asset,
-                                    project_revision: delivery.snapshot.project_revision,
-                                    document_revision: delivery.snapshot.document_revision,
+                                    project: snapshot.project,
+                                    asset: snapshot.asset,
+                                    project_revision: snapshot.project_revision,
+                                    document_revision: snapshot.document_revision,
                                 },
                             }
                         });
-                    let revision = delivery.snapshot.project_revision;
+                    let revision = snapshot.project_revision;
                     self.document_revision = Some(revision);
-                    self.document_metadata = delivery.metadata;
-                    self.model = delivery.model;
-                    self.invalidate_scene_snapshot();
                     let new_key = (key.0, key.1, revision.value());
                     self.apply_blueprint_event(BlueprintTaskEvent::Loaded {
                         key: new_key,
-                        result: Ok(delivery.snapshot),
+                        result: Ok(snapshot),
                     });
                     self.blueprint_author.attempted = Some(new_key);
                     return ProjectControllerOutcome {
                         status: format!("{label} · Revision {}", revision.value()),
-                        model_changed: true,
+                        model_changed,
                         ..ProjectControllerOutcome::default()
                     };
                 }
@@ -292,11 +323,16 @@ impl ProjectController {
 
 // A single worker receipt delivers both the accepted author graph and its UI projection.
 // These are query results, not another author state or GUI-only write path.
-pub(super) struct BlueprintEditDelivery {
-    snapshot: Arc<BlueprintAuthorSnapshot>,
-    model: ProjectExplorerModel,
-    metadata: Vec<(AssetId, String, EditorKind)>,
-    projection: BrowserProjection,
+pub(super) enum BlueprintEditDelivery {
+    Full {
+        snapshot: Arc<BlueprintAuthorSnapshot>,
+        model: ProjectExplorerModel,
+        metadata: Vec<(AssetId, String, EditorKind)>,
+        projection: BrowserProjection,
+    },
+    Local {
+        snapshot: Arc<BlueprintAuthorSnapshot>,
+    },
 }
 async fn read_blueprint_snapshot(
     session: &dyn ProjectSessionPort,
@@ -369,7 +405,7 @@ async fn read_blueprint_delivery(
     }
     let model = model_from_project_snapshot(session, &browser)
         .map_err(|e| blueprint_failure(ProjectSessionErrorCode::Internal, e))?;
-    Ok(BlueprintEditDelivery {
+    Ok(BlueprintEditDelivery::Full {
         snapshot,
         model,
         metadata,
@@ -392,6 +428,122 @@ fn blueprint_ref(asset: AssetId, kind: &str, path: String) -> SemanticRef {
         asset.into_raw(),
         SemanticPath::new(path).expect("Blueprint identity path"),
     )
+}
+
+/// Reconcile only a confirmed position change. All other project changes still
+/// use the authoritative full read. The Project result, not the GUI action, is
+/// the source of both the values and author/project revisions.
+fn project_moved_blueprint(
+    baseline: &BlueprintAuthorSnapshot,
+    result: &cell_project::ProjectCommandResult,
+) -> Option<Arc<BlueprintAuthorSnapshot>> {
+    let [
+        cell_project::ProjectChange::Semantic {
+            asset,
+            diff,
+            before_author_revision: Some(before_author),
+            after_author_revision: Some(after_author),
+        },
+        cell_project::ProjectChange::WorkingCopyChanged {
+            asset: dirty_asset,
+            dirty: true,
+        },
+    ] = result.diff.changes.as_slice()
+    else {
+        return None;
+    };
+    if result.status != ProjectCommandStatus::Applied
+        || *asset != baseline.asset
+        || *dirty_asset != baseline.asset
+        || result.diff.from_revision != baseline.project_revision
+        || result.diff.to_revision != result.revision
+        || *before_author != baseline.document_revision
+        || before_author.checked_add(1) != Some(*after_author)
+        || diff.changes.is_empty()
+    {
+        return None;
+    }
+    #[derive(Default)]
+    struct Coordinates {
+        x: Option<(f32, f32)>,
+        y: Option<(f32, f32)>,
+    }
+    let mut coordinates = BTreeMap::<NodeId, Coordinates>::new();
+    for change in &diff.changes {
+        let SemanticChange::PropertyChanged {
+            target,
+            property,
+            before: Some(SemanticValue::Number(before)),
+            after: Some(SemanticValue::Number(after)),
+        } = change
+        else {
+            return None;
+        };
+        let path = match &target.identity {
+            cell_semantics::SemanticIdentity::DocumentPath { document, path }
+                if *document == baseline.asset.into_raw()
+                    && target.kind.as_str() == "blueprint.node" =>
+            {
+                path.as_str()
+            }
+            _ => return None,
+        };
+        let id = path
+            .strip_prefix("graph/main/node/")?
+            .parse::<NodeId>()
+            .ok()?;
+        if target
+            != &blueprint_ref(
+                baseline.asset,
+                "blueprint.node",
+                format!("graph/main/node/{id}"),
+            )
+        {
+            return None;
+        }
+        let old = *before as f32;
+        let new = *after as f32;
+        if !before.is_finite()
+            || !after.is_finite()
+            || f64::from(old) != *before
+            || f64::from(new) != *after
+        {
+            return None;
+        }
+        let entry = coordinates.entry(id).or_default();
+        match property.as_str() {
+            "blueprint.position_x" if entry.x.replace((old, new)).is_none() => {}
+            "blueprint.position_y" if entry.y.replace((old, new)).is_none() => {}
+            _ => return None,
+        }
+    }
+    // Check every changed target against the displayed author before cloning.
+    for (id, change) in &coordinates {
+        let node = baseline.document.node(*id)?;
+        if change.x.is_some_and(|(old, _)| node.position.x != old)
+            || change.y.is_some_and(|(old, _)| node.position.y != old)
+        {
+            return None;
+        }
+    }
+    let mut document = (*baseline.document).clone();
+    for (id, change) in coordinates {
+        let node = document.node_mut(id)?;
+        if let Some((_, x)) = change.x {
+            node.position.x = x;
+        }
+        if let Some((_, y)) = change.y {
+            node.position.y = y;
+        }
+    }
+    Some(Arc::new(BlueprintAuthorSnapshot {
+        project: baseline.project,
+        asset: baseline.asset,
+        project_revision: result.revision,
+        document_revision: *after_author,
+        document: Arc::new(document),
+        dirty: true,
+    }))
 }
 impl ProjectController {
     pub fn blueprint_edit_context(&self) -> Option<BlueprintEditContext> {
@@ -734,6 +886,7 @@ impl ProjectController {
             Ok(s) => s,
             Err(e) => return e,
         };
+        let baseline = self.blueprint_author.snapshot.as_ref().cloned();
         let key = (
             snapshot.project,
             snapshot.asset,
@@ -748,6 +901,8 @@ impl ProjectController {
         self.blueprint_author.pending_edit = true;
         let outcome = self.dispatch_task(
             move || async move {
+                #[cfg(target_arch = "wasm32")]
+                let web_started = js_sys::Date::now();
                 let result = async {
                     let check = || {
                         if guard.load(Ordering::Acquire) == generation {
@@ -762,11 +917,15 @@ impl ProjectController {
                     check()?;
                     #[cfg(not(target_arch = "wasm32"))]
                     let started = Instant::now();
+                    #[cfg(target_arch = "wasm32")]
+                    let started = web_started;
                     let prepared = session
                         .prepare_command(command, label.clone(), revision)
                         .await?;
                     #[cfg(not(target_arch = "wasm32"))]
                     let prepared_at = Instant::now();
+                    #[cfg(target_arch = "wasm32")]
+                    let prepared_at = js_sys::Date::now();
                     check()?;
                     let result = session.apply_prepared(prepared).await;
                     #[cfg(not(target_arch = "wasm32"))]
@@ -774,20 +933,39 @@ impl ProjectController {
                         "prepare_ms={:.3} apply_ms={:.3}",
                         prepared_at.duration_since(started).as_secs_f64() * 1000.,
                         prepared_at.elapsed().as_secs_f64() * 1000.);
+                    #[cfg(target_arch = "wasm32")]
+                    log::info!(target: "cell_editor::blueprint_latency",
+                        "project={} asset={} prepare_ms={:.2} apply_ms={:.2}",
+                        key.0, key.1, prepared_at - started, js_sys::Date::now() - prepared_at);
                     result
                 }
                 .await;
                 let delivery = match &result {
-                    Ok(result) if result.status == ProjectCommandStatus::Applied => Some(
-                        read_blueprint_delivery(
-                            session.as_ref(),
-                            (key.0, key.1, result.revision.value()),
-                            projection,
-                        )
-                        .await,
-                    ),
+                    Ok(result) if result.status == ProjectCommandStatus::Applied => {
+                        if let Some(snapshot) = baseline
+                            .as_deref()
+                            .and_then(|snapshot| project_moved_blueprint(snapshot, result))
+                        {
+                            Some(Ok(BlueprintEditDelivery::Local { snapshot }))
+                        } else {
+                            Some(
+                                read_blueprint_delivery(
+                                    session.as_ref(),
+                                    (key.0, key.1, result.revision.value()),
+                                    projection,
+                                )
+                                .await,
+                            )
+                        }
+                    }
                     _ => None,
                 };
+                #[cfg(target_arch = "wasm32")]
+                log::info!(target: "cell_editor::blueprint_latency",
+                    "project={} asset={} local_receipt={} task_to_delivery_ms={:.2}",
+                    key.0, key.1,
+                    matches!(delivery.as_ref(), Some(Ok(BlueprintEditDelivery::Local { .. }))),
+                    js_sys::Date::now() - web_started);
                 ProjectTaskEvent::Blueprint(BlueprintTaskEvent::Edited {
                     key,
                     generation,

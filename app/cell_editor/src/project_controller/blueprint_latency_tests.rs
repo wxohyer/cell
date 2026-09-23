@@ -4,6 +4,7 @@ use cell_project::{
     ProjectSessionAdapterPort, ProjectSessionCommandPort, ProjectSessionExternalPort,
     ProjectSessionFuture, ProjectSessionQueryPort,
 };
+use math::Vec2;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
 
 struct Probe {
@@ -213,5 +214,85 @@ fn post_apply_read_failure_does_not_replay_or_lose_successful_property_write() {
             .unwrap()
             .property,
         editor::NodeProperty::Float(71.)
+    );
+}
+
+#[test]
+fn confirmed_node_move_skips_full_delivery_and_matches_author_read() {
+    let (_tmp, mut controller, asset) = fixture();
+    let node = create(&mut controller, editor::NodeTemplate::Float);
+    let before = controller.blueprint_edit_context().unwrap();
+    let (_, writes, fail_read) = install_probe(&mut controller);
+    fail_read.store(true, Ordering::SeqCst);
+    edit(
+        &mut controller,
+        BlueprintEditKind::Move {
+            node,
+            position: Vec2::new(248., 119.),
+        },
+    );
+    assert_eq!(writes.load(Ordering::SeqCst), 1);
+    assert!(
+        fail_read.load(Ordering::SeqCst),
+        "normal move must not request a full author read"
+    );
+    let projected = controller.blueprint_snapshot().unwrap();
+    assert_eq!(
+        projected.document.node(node).unwrap().position,
+        Vec2::new(248., 119.)
+    );
+    assert_eq!(projected.document_revision, before.document_revision + 1);
+    assert!(controller.can_undo());
+    assert_eq!(
+        controller.model.generation,
+        projected.project_revision.value()
+    );
+    assert_eq!(
+        controller
+            .model
+            .items
+            .iter()
+            .find(|item| item.key == asset.to_string())
+            .unwrap()
+            .state,
+        eui_components::ProjectExplorerItemState::Dirty
+    );
+    // A fresh authorized read remains the oracle for the optimized projection.
+    fail_read.store(false, Ordering::SeqCst);
+    let session = controller.session.as_ref().unwrap().clone();
+    let actual = pollster::block_on(session.read_author_document(
+        ProjectAuthorDocumentRequest {
+            project: before.project,
+            asset,
+            expected_project_revision: projected.project_revision,
+            max_bytes: 8 * 1024 * 1024,
+        },
+        OperationContext::default(),
+    ))
+    .unwrap();
+    let decoded = BlueprintProjectAdapter::new()
+        .decode(&actual.document.bytes)
+        .unwrap();
+    assert_eq!(decoded.node(node).unwrap().position, Vec2::new(248., 119.));
+    // A second, one-axis move starts from the receipt-derived revision and
+    // keeps the same no-read contract for a continuous editing session.
+    fail_read.store(true, Ordering::SeqCst);
+    edit(
+        &mut controller,
+        BlueprintEditKind::Move {
+            node,
+            position: Vec2::new(249., 119.),
+        },
+    );
+    assert!(fail_read.load(Ordering::SeqCst));
+    assert_eq!(
+        controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .node(node)
+            .unwrap()
+            .position,
+        Vec2::new(249., 119.)
     );
 }

@@ -332,15 +332,21 @@ impl ProjectSessionCommandPort for WebProjectSession {
                 ));
             }
             resource.begin_write();
-            let result = resource.apply_prepared(plan).await;
+            let mut result = resource.apply_prepared(plan).await;
             resource.finish();
             if result.status == ProjectCommandStatus::Applied {
-                self.generation.publish(result.revision).map_err(|e| {
-                    web_port_error(
-                        "apply prepared command",
-                        WebProjectError::Browser(js_message(e)),
-                    )
-                })?;
+                if let Err(error) = self.generation.publish(result.revision) {
+                    // The durable project write has already completed. A failed
+                    // cross-tab notification cannot turn Applied into an unknown
+                    // result that callers might retry as a second edit.
+                    result.diagnostics.push(crate::ProjectDiagnostic::new(
+                        crate::ProjectErrorCode::OperationFailed,
+                        format!(
+                            "project generation notification failed: {}",
+                            js_message(error)
+                        ),
+                    ));
+                }
             }
             Ok(result)
         })

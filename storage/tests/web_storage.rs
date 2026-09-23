@@ -75,6 +75,50 @@ fn database_name() -> String {
 }
 
 #[wasm_bindgen_test(async)]
+async fn directory_listing_stays_within_scheme_and_component_prefix() {
+    let storage = WebStorage::open(&database_name()).await.unwrap();
+    let context = OperationContext::default();
+    for value in [
+        "project://Content/first.bin",
+        "project://Content/nested/second.bin",
+        "project://Content2/other.bin",
+        "project://Other/file.bin",
+        "user://Content/user.bin",
+    ] {
+        storage
+            .write_atomic_async(&path(value), value.as_bytes(), &context)
+            .await
+            .unwrap();
+    }
+    let content = storage
+        .list_async(&path("project://Content"))
+        .await
+        .unwrap();
+    assert_eq!(content.len(), 2);
+    assert!(
+        content
+            .iter()
+            .any(|item| item.path == path("project://Content/first.bin") && !item.is_directory)
+    );
+    assert!(
+        content
+            .iter()
+            .any(|item| item.path == path("project://Content/nested") && item.is_directory)
+    );
+    let project = storage.list_async(&path("project://")).await.unwrap();
+    assert_eq!(project.len(), 3);
+    assert!(
+        project
+            .iter()
+            .all(|item| item.path.scheme() == cell_storage::StorageScheme::Project)
+    );
+    assert!(matches!(
+        storage.list_async(&path("project://Missing")).await,
+        Err(StorageError::NotFound(_))
+    ));
+}
+
+#[wasm_bindgen_test(async)]
 async fn indexed_db_backend_persists_and_matches_core_contract() {
     let database = database_name();
     let storage = WebStorage::open(&database).await.unwrap();

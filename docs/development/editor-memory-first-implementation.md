@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | D0 决策/契约 | 已提交 | 明确内存接受与耐久 Applied 不同；现行路径仍生效。 |
 | D1 ProjectSession 内存事务首切片 | 已实现核心试验入口，未接 GUI | 仅 `ApplySemanticAction`、Undo/Redo；会话 EditSeq 与独立回执，零正式写入、同会话读取、旧耐久入口拒绝混用。尚无保存、恢复或性能达标证据。 |
-| D2 保存/恢复 | Save All、恢复帧、分段 flush、候选发现/隔离恢复和纯调度器已实现（feature 门控），后台任务与 UI 选择未开始 | 多次内存编辑经一次完整校验与 Head 发布。恢复分段按连续序号发现，验证基线 Head、权限与领域正文，在隔离候选上重放；损坏帧和外改均不安装。当前补丁捕获仍在编辑调用栈、flush/save 仍独占 Session，均未达响应目标。 |
+| D2 保存/恢复 | Save All、恢复帧、分段 flush、候选发现/隔离恢复、纯调度器及 Native/Web 会话端口已实现（feature 门控），后台任务与 UI 选择未开始 | 多次内存编辑经一次完整校验与 Head 发布。恢复分段按连续序号发现，验证基线 Head、权限与领域正文，在隔离候选上重放；损坏帧和外改均不安装。Native/Web 高层端口共享命令身份与结果语义，Remote 默认 Unsupported。当前补丁捕获仍在编辑调用栈、flush/save 仍独占 Session，均未达响应目标。 |
 | D3 三领域接入 | 未开始 | Blueprint、UI、Scene 当前仍走原有逐命令持久路径。 |
 | D4 Native/Web/Remote 验收 | 未开始 | Web Worker、真实浏览器、异常退出与大工程基准待实施。 |
 
@@ -44,6 +44,13 @@ dirty 领域文档，将它们的正式 AssetRevision 合为一个候选，用�
 
 仍缺宿主后台合并刷盘、异常打开时的用户恢复选择、保存后侧车清理及恢复后的 Undo 历史，
 不能称为产品级崩溃恢复；补丁捕获的全文 CRC 成本也必须移出热路径或由类型化局部 Delta 替代。
+
+`ProjectSessionCommandPort` 的 feature 门控入口由 Desktop/Web Host 绑定可信 Principal 和
+CommandId；普通编辑返回内存接受结果，不确认文件观察器或广播 Head 代次。Save All 仍使用
+正式外改检查，并在真实 Applied 后才确认 Desktop 发布回执或广播 Web generation。Remote
+保留明确 Unsupported。Native Host 回归使用真实 `.cell` 临时工程验证编辑期间 published
+generation 不变、Save All 后只推进一次并可关闭重开；Web 端目前只有 wasm 编译门禁。
+Port 编译通过不等于 D3 的 GUI 已接入。
 
 `session_autosave.rs` 只根据宿主提供的单调时间、已确认序号和交互状态返回“应冻结至哪个序号”；
 它不拥有作者正文、不自行写磁盘，也不会在当前单槽 ProjectTaskHost 中阻塞输入。下一阶段

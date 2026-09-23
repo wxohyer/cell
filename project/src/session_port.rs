@@ -99,6 +99,14 @@ impl ProjectSessionPortError {
 
 /// Read-only project session queries.
 pub trait ProjectSessionQueryPort {
+    #[cfg(feature = "memory-first-authoring")]
+    fn edit_cursor(&self) -> Result<crate::ProjectEditCursor, ProjectSessionPortError> {
+        Err(ProjectSessionPortError::new(
+            ProjectSessionErrorCode::Unsupported,
+            "edit cursor",
+            "provider has no memory-first author session",
+        ))
+    }
     /// Domain-declared ownership companions of a bounded resource selection at one revision.
     fn resource_package_companions(
         &self,
@@ -202,6 +210,51 @@ pub trait ProjectSessionAdapterPort {
 
 /// Revisioned project command execution.
 pub trait ProjectSessionCommandPort {
+    #[cfg(feature = "memory-first-authoring")]
+    fn accept_session_edit(
+        &self,
+        _command_id: crate::ProjectCommandId,
+        _command: ProjectCommand,
+        _label: String,
+        _expected_published_revision: crate::ProjectRevision,
+        _expected_edit: crate::ProjectEditCursor,
+    ) -> ProjectSessionFuture<'_, crate::ProjectSessionEditResult> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "accept session edit",
+                "provider has no memory-first author session",
+            ))
+        })
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
+    fn save_all_session_edits(
+        &self,
+        _command_id: crate::ProjectCommandId,
+        _label: String,
+        _expected_published_revision: crate::ProjectRevision,
+        _expected_edit: crate::ProjectEditCursor,
+    ) -> ProjectSessionFuture<'_, crate::ProjectSessionSaveResult> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "save all session edits",
+                "provider has no memory-first save protocol",
+            ))
+        })
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
+    fn flush_session_recovery(&self) -> ProjectSessionFuture<'_, u64> {
+        Box::pin(async {
+            Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "flush session recovery",
+                "provider has no session recovery protocol",
+            ))
+        })
+    }
     fn begin_import(
         &self,
         _budget: crate::ImportBudget,

@@ -35,6 +35,31 @@ pub struct DesktopProjectSession {
 }
 
 impl ProjectSessionQueryPort for DesktopProjectSession {
+    #[cfg(feature = "memory-first-authoring")]
+    fn edit_cursor(&self) -> Result<crate::ProjectEditCursor, ProjectSessionPortError> {
+        let resource = self
+            .resource
+            .as_ref()
+            .ok_or_else(|| {
+                ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Unsupported,
+                    "edit cursor",
+                    "unmanaged project has no author session",
+                )
+            })?
+            .try_lock()
+            .map_err(|error| match error {
+                std::sync::TryLockError::WouldBlock => ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::Busy,
+                    "edit cursor",
+                    "resource session is busy",
+                ),
+                std::sync::TryLockError::Poisoned(_) => {
+                    desktop_port_error("edit cursor", DesktopProjectCommandError::Poisoned)
+                }
+            })?;
+        Ok(resource.edit_cursor())
+    }
     fn resource_package_companions(
         &self,
         assets: &[db::AssetId],
@@ -239,6 +264,83 @@ impl ProjectSessionAdapterPort for DesktopProjectSession {
 }
 
 impl ProjectSessionCommandPort for DesktopProjectSession {
+    #[cfg(feature = "memory-first-authoring")]
+    fn accept_session_edit(
+        &self,
+        command_id: ProjectCommandId,
+        command: ProjectCommand,
+        label: String,
+        expected_published_revision: ProjectRevision,
+        expected_edit: crate::ProjectEditCursor,
+    ) -> ProjectSessionFuture<'_, crate::ProjectSessionEditResult> {
+        Box::pin(async move {
+            let mut resource = self.import_resource("accept session edit", false)?;
+            let request = crate::ProjectSessionEditRequest {
+                command: ProjectCommandRequest {
+                    command_id,
+                    expected_revision: expected_published_revision,
+                    principal: self.principal.clone(),
+                    label,
+                    merge_key: None,
+                    dry_run: false,
+                    command,
+                },
+                expected: expected_edit,
+            };
+            Ok(pollster::block_on(resource.accept_in_session(&request)))
+        })
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
+    fn save_all_session_edits(
+        &self,
+        command_id: ProjectCommandId,
+        label: String,
+        expected_published_revision: ProjectRevision,
+        expected_edit: crate::ProjectEditCursor,
+    ) -> ProjectSessionFuture<'_, crate::ProjectSessionSaveResult> {
+        Box::pin(async move {
+            self.ensure_discovery_write_ready()
+                .map_err(|error| desktop_port_error("save all session edits", error))?;
+            let mut resource = self.import_resource("save all session edits", false)?;
+            let request = ProjectCommandRequest {
+                command_id,
+                expected_revision: expected_published_revision,
+                principal: self.principal.clone(),
+                label,
+                merge_key: None,
+                dry_run: false,
+                command: ProjectCommand::SaveAll,
+            };
+            let result = pollster::block_on(resource.save_all_in_session(&request, expected_edit));
+            if result.command.status == crate::ProjectCommandStatus::Applied {
+                self.external
+                    .lock()
+                    .map_err(|_| {
+                        desktop_port_error(
+                            "save all session edits",
+                            DesktopProjectCommandError::Poisoned,
+                        )
+                    })?
+                    .acknowledge(resource.last_publication().expect("save published receipt"));
+            }
+            Ok(result)
+        })
+    }
+
+    #[cfg(feature = "memory-first-authoring")]
+    fn flush_session_recovery(&self) -> ProjectSessionFuture<'_, u64> {
+        Box::pin(async move {
+            let mut resource = self.import_resource("flush session recovery", false)?;
+            pollster::block_on(resource.flush_recovery()).map_err(|error| {
+                ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::StorageUnavailable,
+                    "flush session recovery",
+                    error.to_string(),
+                )
+            })
+        })
+    }
     fn begin_import(
         &self,
         budget: crate::ImportBudget,

@@ -180,7 +180,7 @@ fn accepted_session_edits_are_distinct_from_publication_and_reopen() {
         let asset: AssetId = ids.generate();
         let principal = PrincipalContext::new(ids.generate());
         let mut catalog = ResourceCatalog::new(project, "Memory edits");
-        for capability in ["asset.view", "project.domain.edit"] {
+        for capability in ["asset.view", "project.domain.edit", "project.domain.commit"] {
             catalog
                 .policies
                 .insert(PolicyRule::new(
@@ -364,7 +364,33 @@ fn accepted_session_edits_are_distinct_from_publication_and_reopen() {
             original_head
         );
 
-        drop(session);
+        let mut observer = ProjectResourceSession::open(
+            SharedStorage(storage.clone()),
+            ProjectAccessMode::ReadOnly,
+            SequenceIdGenerator::new(750_000),
+            HistoryLimits::default(),
+        )
+        .await
+        .unwrap();
+        observer
+            .register_domain_adapter(Arc::new(CounterAdapter))
+            .unwrap();
+        let before_save = observer
+            .read_author_document(
+                &principal,
+                &ProjectAuthorDocumentRequest {
+                    project,
+                    asset,
+                    expected_project_revision: ProjectRevision::INITIAL,
+                    max_bytes: 32,
+                },
+                &OperationContext::default(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(before_save.document.bytes, b"0");
+        drop(observer);
+
         let probe = VirtualPath::new(StorageScheme::Project, "write-probe").unwrap();
         assert!(
             storage
@@ -372,6 +398,36 @@ fn accepted_session_edits_are_distinct_from_publication_and_reopen() {
                 .is_err(),
             "session edits must leave the injected next-write failure untouched"
         );
+        let save = ProjectCommandRequest {
+            command_id: ids.generate(),
+            expected_revision: ProjectRevision::INITIAL,
+            principal: principal.clone(),
+            label: "Save All".into(),
+            merge_key: None,
+            dry_run: false,
+            command: ProjectCommand::SaveAll,
+        };
+        let saved = session
+            .save_all_in_session(&save, session.edit_cursor())
+            .await;
+        assert_eq!(
+            saved.command.status,
+            ProjectCommandStatus::Applied,
+            "{:?}",
+            saved.command.diagnostics
+        );
+        assert_eq!(saved.command.revision.value(), 1);
+        assert_eq!(saved.saved_through.seq, 3);
+        assert!(!session.has_unpublished_edits());
+        assert_eq!(session.saved_through_seq(), 3);
+        assert_ne!(
+            storage
+                .read(&head_path, &OperationContext::default())
+                .unwrap(),
+            original_head
+        );
+
+        drop(session);
         let mut reopened = ProjectResourceSession::open(
             SharedStorage(storage),
             ProjectAccessMode::ReadOnly,
@@ -390,13 +446,15 @@ fn accepted_session_edits_are_distinct_from_publication_and_reopen() {
                 &ProjectAuthorDocumentRequest {
                     project,
                     asset,
-                    expected_project_revision: ProjectRevision::INITIAL,
+                    expected_project_revision: ProjectRevision::new(1),
                     max_bytes: 32,
                 },
                 &OperationContext::default(),
             )
             .await
             .unwrap();
-        assert_eq!(durable_author.document.bytes, b"0");
+        assert_eq!(durable_author.document.bytes, b"1");
+        assert!(!durable_author.document.dirty);
+        assert!(durable_author.saved_revision.is_some());
     });
 }

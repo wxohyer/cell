@@ -98,6 +98,8 @@ pub use explorer_projection::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use external::{DesktopProjectWatcher, ProjectExternalChangeError, ProjectExternalChangeState};
+#[cfg(feature = "memory-first-authoring")]
+pub use history::ProjectSessionSaveResult;
 pub use history::{
     ProjectAuthorDocument, ProjectAuthorDocumentRequest, ProjectEditCursor, ProjectEditSessionId,
     ProjectResourceSession, ProjectResourceSessionError, ProjectSessionEditRequest,

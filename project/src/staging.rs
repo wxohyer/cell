@@ -382,6 +382,8 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
                 *value
             } else {
                 let relative = &path.path()["Content/".len()..];
+                // An initial clean working copy without an AssetRevision is still
+                // virtual: it has no committed Content image to protect yet.
                 before_state
                     .catalog
                     .assets
@@ -395,13 +397,6 @@ pub(crate) async fn commit_resource_state<S: AsyncStorage>(
                                 revision.blobs.iter().find(|blob| blob.role == "content")
                             })
                             .map(|blob| blob.blob)
-                            .or_else(|| {
-                                before_state
-                                    .working_copies
-                                    .get(&asset.id)
-                                    .filter(|copy| !copy.dirty)
-                                    .map(|copy| BlobId::for_bytes(&copy.bytes))
-                            })
                     })
             };
         expectations.insert(path.clone(), expected);

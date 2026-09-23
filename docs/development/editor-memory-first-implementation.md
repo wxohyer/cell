@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | D0 决策/契约 | 已提交 | 明确内存接受与耐久 Applied 不同；现行路径仍生效。 |
 | D1 ProjectSession 内存事务首切片 | 已实现核心试验入口，未接 GUI | 仅 `ApplySemanticAction`、Undo/Redo；会话 EditSeq 与独立回执，零正式写入、同会话读取、旧耐久入口拒绝混用。尚无保存、恢复或性能达标证据。 |
-| D2 保存/恢复 | 未开始 | 必须完成冻结快照、Save All、恢复日志、失败和未知结果处理。 |
+| D2 保存/恢复 | Save All 核心已实现（feature 门控），恢复与后台调度未开始 | 多次内存编辑经一次完整校验与 Head 发布；保存后重开可读新 AssetRevision。当前保存仍独占 Session，不能称已满足保存期间持续编辑。 |
 | D3 三领域接入 | 未开始 | Blueprint、UI、Scene 当前仍走原有逐命令持久路径。 |
 | D4 Native/Web/Remote 验收 | 未开始 | Web Worker、真实浏览器、异常退出与大工程基准待实施。 |
 
@@ -22,3 +22,13 @@ D1 新入口 `ProjectResourceSession::accept_in_session` 暂由 `cell_project` �
 现阶段调用它之后，既有耐久命令会明确报冲突，直到 D2 有正式发布路径。这是安全门禁，
 不是可供用户使用的完整功能；不得据此宣称编辑器已改为内存优先。当前 Adapter 仍可能全文
 复制/编码，单属性 P99 < 1 ms 尚未验证。
+
+`save_all_in_session` 是同一 feature 下的阶段性正式发布入口：它冻结当前 EditSeq，逐个验证
+dirty 领域文档，将它们的正式 AssetRevision 合为一个候选，用现有 Publisher 发布一次 Head；
+成功后才推进 published revision、历史与 `saved_through_seq`。失败保持内存状态，未知写结果
+继续沿用 RecoveryRequired 保护。它尚未进入 Desktop/Web Session Port 或应用菜单，也没有
+恢复日志、自动保存与异步保存期间继续编辑能力，不能在产品中启用。
+
+此切片同时修正了新建资产首次保存的 Content 前置条件：只有已有 AssetRevision 才有可作为
+磁盘前像的 Content；无正式版本的干净初始 WorkingCopy 仍是虚拟正文。对应回归在
+`project/tests/session_edit.rs`，比较保存前后 Head、同会话读取、Undo、零正式写入及保存重开。

@@ -57,6 +57,10 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         self.published_state.is_some()
     }
 
+    pub fn saved_through_seq(&self) -> u64 {
+        self.saved_through_seq
+    }
+
     /// Accept one author command into the ProjectSession working set without publishing Head.
     /// Existing durable `Applied` commands remain a separate path until Save is wired up.
     #[cfg(feature = "memory-first-authoring")]

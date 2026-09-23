@@ -35,6 +35,9 @@ mod import_staging;
 mod relation_validation;
 #[path = "session_edit.rs"]
 mod session_edit;
+#[cfg(feature = "memory-first-authoring")]
+#[path = "session_save.rs"]
+mod session_save;
 pub use author_read::{ProjectAuthorDocument, ProjectAuthorDocumentRequest};
 pub use import_staging::{
     ImportBudget, ImportRun, ImportRunId, ImportStats, SealedImport, StagedBlob,
@@ -43,6 +46,8 @@ pub use session_edit::{
     ProjectEditCursor, ProjectEditSessionId, ProjectSessionEditRequest, ProjectSessionEditResult,
     ProjectSessionEditStatus,
 };
+#[cfg(feature = "memory-first-authoring")]
+pub use session_save::ProjectSessionSaveResult;
 
 pub(crate) const RESOURCE_STATE_PATH: &str = ".cell/session/resource-state.json";
 pub(crate) const RESOURCE_STATE_SCHEMA_VERSION: u32 = 1;
@@ -62,6 +67,7 @@ pub struct ProjectResourceSession<S, G = SystemIdGenerator> {
     state_epoch: u64,
     edit_session: ProjectEditSessionId,
     edit_seq: u64,
+    saved_through_seq: u64,
     published_state: Option<ProjectResourceState>,
     #[cfg(feature = "memory-first-authoring")]
     edit_receipts:
@@ -141,6 +147,7 @@ where
             state_epoch: 0,
             edit_session: SystemIdGenerator.generate(),
             edit_seq: 0,
+            saved_through_seq: 0,
             published_state: None,
             #[cfg(feature = "memory-first-authoring")]
             edit_receipts: BTreeMap::new(),
@@ -182,6 +189,7 @@ where
             state_epoch: 0,
             edit_session: SystemIdGenerator.generate(),
             edit_seq: 0,
+            saved_through_seq: 0,
             published_state: None,
             #[cfg(feature = "memory-first-authoring")]
             edit_receipts: BTreeMap::new(),

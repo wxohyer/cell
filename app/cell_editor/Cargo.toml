@@ -49,6 +49,7 @@ eui_winit = { workspace = true }
 blueprint_editor = { path = "../../editor/blueprint" }
 blueprint_editor_frontend = { path = "../../frontend/blueprint" }
 editor_ui_shared = { path = "../../frontend/shared" }
+editor_resources = { path = "../../editor/resources" }
 input = { path = "../../input" }
 image = { workspace = true, features = ["png", "jpeg", "bmp", "tga", "webp", "gif", "tiff", "hdr", "exr"] }
 bcdec_rs = { workspace = true }

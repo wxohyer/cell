@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 fn invalid(s: &str) -> ProjectCommandError {
     ProjectCommandError::new(ProjectErrorCode::InvalidTarget, s)
 }
-pub(crate) fn validate<'a>(
+pub fn validate<'a>(
     effect: &EffectAsset,
     textures: impl Fn(AssetRef) -> Option<&'a TextureAsset>,
     models: impl Fn(AssetRef) -> Option<&'a ModelAsset>,

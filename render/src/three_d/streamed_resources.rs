@@ -714,13 +714,12 @@ impl StaticSceneRenderer {
         self.finish_streamed_inner(Some(budget))
     }
     fn estimate_commit_upload(&self, prepared: &PreparedUpdate) -> u64 {
+        let mut unique_materials = std::collections::BTreeSet::new();
         let mut bytes = prepared
-            .new_materials
-            .iter()
-            .filter(|(key, cpu)| {
-                !self.materials.get(key).is_some_and(|old| {
-                    old.texture == cpu.texture && old.maps == cpu.maps && old.demand == cpu.demand
-                })
+            .physical_materials
+            .values()
+            .filter(|key| {
+                unique_materials.insert(**key) && self.material_pool.peek(**key).is_none()
             })
             .count() as u64
             * std::mem::size_of::<MaterialUniform>() as u64;
@@ -833,9 +832,8 @@ impl StaticSceneRenderer {
                 budget.reserve_dynamic_upload(required)?;
             }
             self.commit_update(candidate)?;
-            debug_assert_eq!(
-                required,
-                self.stats.material_upload_bytes + self.stats.skin_palette_upload_bytes
+            debug_assert!(
+                required >= self.stats.material_upload_bytes + self.stats.skin_palette_upload_bytes
             );
             let mut pending = self.streamed.take().unwrap();
             pending.prepared.take();

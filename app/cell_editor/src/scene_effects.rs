@@ -16,7 +16,7 @@ pub(crate) struct ExecutionAnimationSampling {
 
 #[derive(Default)]
 pub(crate) struct SceneEffects {
-    cache_owner: Option<std::sync::Arc<scene_editor::resource_cache::ResourceCache>>,
+    cache_owner: Option<std::sync::Arc<editor_resources::resource_cache::ResourceCache>>,
     pub warning: Option<String>,
     pub warning_changed: bool,
     pub bounds: Option<WorldBounds>,
@@ -365,7 +365,7 @@ impl SceneEffects {
 pub(crate) struct SceneEffectsFrame {
     frames: Arc<Vec<(u64, ResourceVersion, EffectFrame)>>,
     resources: Arc<BTreeMap<ResourceVersion, EffectRenderResources>>,
-    _cache_owner: Option<Arc<scene_editor::resource_cache::ResourceCache>>,
+    _cache_owner: Option<Arc<editor_resources::resource_cache::ResourceCache>>,
 }
 impl SceneEffectsFrame {
     pub(crate) fn inputs(&self) -> Vec<EffectRenderInput<'_>> {

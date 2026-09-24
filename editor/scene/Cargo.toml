@@ -9,6 +9,7 @@ readme = "README.md"
 cell_3d = { workspace = true }
 cell_3d_tools = { workspace = true }
 cell_storage = { workspace = true }
+editor_resources = { path = "../resources" }
 cell_id = { workspace = true }
 cell_project = { workspace = true }
 cell_semantics = { workspace = true }

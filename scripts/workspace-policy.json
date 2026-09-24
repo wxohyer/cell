@@ -109,8 +109,10 @@
       "db",
       "cell_3d",
       "cell_3d_tools",
-      "cell_storage"
+      "cell_storage",
+      "editor_resources"
     ],
+    "editor_resources": ["cell_3d", "cell_project", "cell_storage", "db"],
     "cell_graphics": [
       "math"
     ],

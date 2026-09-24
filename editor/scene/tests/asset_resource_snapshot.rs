@@ -18,7 +18,8 @@ use db::{
     AssetId, AssetKind, AssetPath, AssetRecord, AssetRevision, BlobId, BlobReference, ProjectId,
     ProjectManifest, ResourceCatalog,
 };
-use scene_editor::{AssetResourceSnapshot, SceneSnapshotLimits, resource_cache::ResourceCache};
+use editor_resources::resource_cache::ResourceCache;
+use scene_editor::{AssetResourceSnapshot, SceneSnapshotLimits};
 
 #[derive(Clone, Copy, Default)]
 enum Fault {

@@ -533,7 +533,7 @@ fn prepare_model_snapshot(snapshot: AssetResourceSnapshot) -> Arc<AssetResourceS
             None,
             snapshot.demand,
             Some(Arc::new(
-                scene_editor::resource_cache::ResourceCache::default(),
+                editor_resources::resource_cache::ResourceCache::default(),
             )),
         ))
         .unwrap(),

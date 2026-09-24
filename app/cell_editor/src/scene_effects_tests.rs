@@ -353,7 +353,7 @@ fn fixture(with_model: bool, model_anchor: bool) -> Fixture {
             )
         })
         .collect();
-    snapshot.prepared = scene_editor::PreparedResources::from_verified(primitives, mips);
+    snapshot.prepared = editor_resources::PreparedResources::from_verified(primitives, mips);
     assert_eq!(snapshot.effect_instances().unwrap().len(), 1);
     Fixture {
         snapshot,
@@ -990,7 +990,7 @@ fn paused_scene_camera_redraw_reuses_evaluation_and_preserves_drafts() {
             )
         })
         .collect();
-    changed.prepared = scene_editor::PreparedResources::from_verified(primitives, mips);
+    changed.prepared = editor_resources::PreparedResources::from_verified(primitives, mips);
     let changed = Arc::new(changed);
     frame_limits.set(eui_winit::FrameResourceLimits {
         cpu_prepare_bytes: 1024 * 1024,

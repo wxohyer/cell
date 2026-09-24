@@ -77,7 +77,7 @@ enum BrowserProjection {
 
 pub struct ProjectController {
     package_export: Option<Vec<u8>>,
-    resource_cache: Arc<scene_editor::resource_cache::ResourceCache>,
+    resource_cache: Arc<editor_resources::resource_cache::ResourceCache>,
     model: ProjectExplorerModel,
     session: Option<ProjectSessionHandle>,
     provider: Option<ProjectStoreProviderHandle>,
@@ -298,8 +298,8 @@ impl ProjectController {
             let provider: ProjectStoreProviderHandle = Arc::new(DesktopProjectStoreProvider::new());
             let mut controller = Self {
                 package_export: None,
-                resource_cache: Arc::new(scene_editor::resource_cache::ResourceCache::new(
-                    scene_editor::resource_cache::ResourceCacheLimits {
+                resource_cache: Arc::new(editor_resources::resource_cache::ResourceCache::new(
+                    editor_resources::resource_cache::ResourceCacheLimits {
                         max_total_bytes: 1536 * 1024 * 1024,
                         ..Default::default()
                     },
@@ -337,8 +337,8 @@ impl ProjectController {
         {
             let mut controller = Self {
                 package_export: None,
-                resource_cache: Arc::new(scene_editor::resource_cache::ResourceCache::new(
-                    scene_editor::resource_cache::ResourceCacheLimits {
+                resource_cache: Arc::new(editor_resources::resource_cache::ResourceCache::new(
+                    editor_resources::resource_cache::ResourceCacheLimits {
                         max_total_bytes: 1536 * 1024 * 1024,
                         ..Default::default()
                     },
@@ -4172,7 +4172,7 @@ mod tests {
         let project = session.manifest().project_id;
         let controller = ProjectController {
             package_export: None,
-            resource_cache: Arc::new(scene_editor::resource_cache::ResourceCache::new(
+            resource_cache: Arc::new(editor_resources::resource_cache::ResourceCache::new(
                 Default::default(),
             )),
             model: model_from_session(session.as_ref()).unwrap(),
@@ -4640,7 +4640,7 @@ mod tests {
 
         let mut controller = ProjectController {
             package_export: None,
-            resource_cache: Arc::new(scene_editor::resource_cache::ResourceCache::new(
+            resource_cache: Arc::new(editor_resources::resource_cache::ResourceCache::new(
                 Default::default(),
             )),
             model: model_from_session(session.as_ref()).unwrap(),

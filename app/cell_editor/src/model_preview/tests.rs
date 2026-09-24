@@ -101,7 +101,7 @@ fn mesh_snapshot(skinned: bool) -> Arc<AssetResourceSnapshot> {
             .decode_verified_primitive(&primitive, 4 * 1024 * 1024, |_| Some(mesh.bytes.as_ref()))
             .unwrap(),
     );
-    let prepared = scene_editor::PreparedResources::from_verified(
+    let prepared = editor_resources::PreparedResources::from_verified(
         BTreeMap::from([(
             PrimitiveKey {
                 model: mesh.model.version,

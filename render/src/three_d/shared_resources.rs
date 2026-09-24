@@ -5,13 +5,12 @@ use cell_3d::{
     asset::{LocalId, ModelAsset, TextureAsset},
     projection::{PrimitiveKey, ResourceVersion},
 };
-use std::{
-    collections::BTreeMap,
-    sync::atomic::{AtomicU64, Ordering},
-};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 
 pub(super) type GeometryPool = SharedGpuPool<Geometry>;
 pub(super) type TexturePool = crate::core::gpu_texture::TexturePool;
+pub(super) type MaterialPool = SharedGpuPool<super::scene::MaterialGpu>;
 fn representation(tag: &[u8]) -> [u8; 32] {
     let mut result = [0; 32];
     result[..tag.len()].copy_from_slice(tag);
@@ -35,16 +34,117 @@ pub(super) fn texture_key(texture: &TextureAsset) -> Result<PhysicalKey, StaticR
         *texture.mip_fingerprint()?.as_bytes(),
     ))
 }
-pub(super) fn material_key() -> PhysicalKey {
-    static NEXT: AtomicU64 = AtomicU64::new(1);
-    let serial = NEXT
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
-        .expect("material allocation identity exhausted");
-    let mut digest = [0; 32];
-    digest[..8].copy_from_slice(&serial.to_le_bytes());
+pub(super) fn material_key(
+    uniform: &[u8],
+    textures: [PhysicalKey; 5],
+    samplers: [PhysicalKey; 5],
+    demand: cell_3d::display::ResourceDemand,
+    blend: bool,
+    double_sided: bool,
+) -> PhysicalKey {
+    let mut hasher = Sha256::new();
+    hasher.update(b"cell.material.bind.v2");
+    hasher.update(uniform);
+    for key in textures.into_iter().chain(samplers) {
+        hasher.update(key.digest);
+        hasher.update(key.representation);
+    }
+    hasher.update([
+        demand.alpha_coverage as u8,
+        demand.base_color as u8,
+        demand.pbr_maps as u8,
+        demand.matcap as u8,
+        demand.studio_ibl as u8,
+        blend as u8,
+        double_sided as u8,
+    ]);
     PhysicalKey {
-        digest,
-        representation: representation(b"cell.material.uniform.v1"),
+        digest: hasher.finalize().into(),
+        representation: representation(b"cell.material.bind.v2"),
+    }
+}
+
+#[cfg(test)]
+mod material_key_tests {
+    use super::*;
+
+    #[test]
+    fn immutable_binding_key_includes_uniform_textures_samplers_and_demand() {
+        let texture = PhysicalKey {
+            digest: [1; 32],
+            representation: [2; 32],
+        };
+        let sampler = PhysicalKey {
+            digest: [3; 32],
+            representation: [4; 32],
+        };
+        let base = material_key(
+            &[0; 16],
+            [texture; 5],
+            [sampler; 5],
+            cell_3d::display::ResourceDemand::FULL,
+            false,
+            false,
+        );
+        assert_eq!(
+            base,
+            material_key(
+                &[0; 16],
+                [texture; 5],
+                [sampler; 5],
+                cell_3d::display::ResourceDemand::FULL,
+                false,
+                false,
+            )
+        );
+        assert_ne!(
+            base,
+            material_key(
+                &[1; 16],
+                [texture; 5],
+                [sampler; 5],
+                cell_3d::display::ResourceDemand::FULL,
+                false,
+                false,
+            )
+        );
+        let mut other_textures = [texture; 5];
+        other_textures[2].digest[0] ^= 1;
+        assert_ne!(
+            base,
+            material_key(
+                &[0; 16],
+                other_textures,
+                [sampler; 5],
+                cell_3d::display::ResourceDemand::FULL,
+                false,
+                false,
+            )
+        );
+        let mut other_samplers = [sampler; 5];
+        other_samplers[4].digest[0] ^= 1;
+        assert_ne!(
+            base,
+            material_key(
+                &[0; 16],
+                [texture; 5],
+                other_samplers,
+                cell_3d::display::ResourceDemand::FULL,
+                false,
+                false,
+            )
+        );
+        assert_ne!(
+            base,
+            material_key(
+                &[0; 16],
+                [texture; 5],
+                [sampler; 5],
+                cell_3d::display::ResourceDemand::FULL,
+                true,
+                false,
+            )
+        );
     }
 }
 
@@ -55,6 +155,7 @@ pub(super) fn reserve_candidate(
     consumer: &ConsumerLease,
     geometry_pool: &GeometryPool,
     texture_pool: &TexturePool,
+    material_pool: &MaterialPool,
     requests: &BTreeMap<PhysicalKey, ResourceInfo>,
 ) -> Result<BTreeMap<PhysicalKey, Reservation>, StaticRenderError> {
     let attempt = || -> Result<BTreeMap<PhysicalKey, Reservation>, ResourceBudgetError> {
@@ -108,9 +209,12 @@ pub(super) fn reserve_candidate(
                 .keys()
                 .filter(|key| budget.resource_info(**key).is_none())
                 .count();
-            let reclaim = geometry_pool.reclaimable_bytes() + texture_pool.reclaimable_bytes();
-            let reclaim_count =
-                geometry_pool.reclaimable_entries() + texture_pool.reclaimable_entries();
+            let reclaim = geometry_pool.reclaimable_bytes()
+                + texture_pool.reclaimable_bytes()
+                + material_pool.reclaimable_bytes();
+            let reclaim_count = geometry_pool.reclaimable_entries()
+                + texture_pool.reclaimable_entries()
+                + material_pool.reclaimable_entries();
             if stats
                 .physical_bytes
                 .saturating_sub(reclaim)
@@ -125,6 +229,7 @@ pub(super) fn reserve_candidate(
             {
                 return Err(error.into());
             }
+            material_pool.clear_unused();
             geometry_pool.clear_unused();
             texture_pool.clear_unused();
         }

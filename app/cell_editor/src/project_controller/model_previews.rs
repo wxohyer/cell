@@ -525,7 +525,7 @@ async fn load_preview_with_cache(
     session: ProjectSessionHandle,
     key: PreviewKey,
     context: OperationContext,
-    cache: Option<Arc<scene_editor::resource_cache::ResourceCache>>,
+    cache: Option<Arc<editor_resources::resource_cache::ResourceCache>>,
 ) -> Result<Arc<ModelPreviewData>, PreviewReadError> {
     checkpoint(&context)?;
     let catalog = session.current_catalog().map_err(PreviewReadError::from)?;

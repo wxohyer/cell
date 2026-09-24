@@ -1869,14 +1869,13 @@ mod material_bindings_gpu {
     }
 
     fn assert_material_only(observation: &Observation, material_upload: u64) {
-        assert_eq!(
-            (
-                observation.resources.geometry_upload_bytes,
-                observation.resources.texture_upload_bytes,
-                observation.resources.material_upload_bytes
-            ),
-            (0, 0, material_upload)
-        );
+        assert_eq!(observation.resources.geometry_upload_bytes, 0);
+        assert_eq!(observation.resources.texture_upload_bytes, 0);
+        let actual = observation.resources.material_upload_bytes;
+        assert!(actual == 0 || actual == material_upload);
+        if actual == 0 && material_upload > 0 {
+            assert!(observation.resources.shared_material_hits > 0);
+        }
         assert_eq!(
             observation.block_reads, 0,
             "material bindings must reuse decoded geometry"
@@ -3041,12 +3040,11 @@ fn resource_demand_switches_prepare_only_required_maps_and_reuse_geometry_native
 async fn flat_resource_demand_keeps_only_mask_and_blend_base_alpha_payloads() {
     let ctx = context().await;
     let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
-    for (index, (alpha, expected)) in [
+    for (alpha, expected) in [
         (AlphaMode::Mask { cutoff: 0.5 }, [0; 4]),
         (AlphaMode::Blend, [0, 137, 0, 64]),
     ]
     .into_iter()
-    .enumerate()
     {
         let mut fixture = Fixture::pbr_with_five_maps(alpha, 64);
         fixture.source.demand = cell_3d::display::ResourceDemand::FLAT;
@@ -3058,12 +3056,9 @@ async fn flat_resource_demand_keeps_only_mask_and_blend_base_alpha_payloads() {
         let stats = renderer.stats();
         assert_eq!(stats.textures, 1);
         assert_eq!(stats.texture_bytes, 16);
-        let new_bytes = if index == 0 { 16 } else { 0 };
-        assert_eq!(stats.texture_decode_bytes, new_bytes);
-        assert_eq!(stats.texture_upload_bytes, new_bytes);
-        if index != 0 {
-            assert_eq!(stats.shared_texture_hits, 1);
-        }
+        // Closing the first renderer may reclaim its unused pool entries.
+        assert_eq!(stats.texture_decode_bytes, 16);
+        assert_eq!(stats.texture_upload_bytes, 16);
         let mut view = StaticSceneView::new(&renderer, StaticViewLimits::default());
         view.set_shading(ShadingSettings {
             mode: ShadingMode::FlatColor,
@@ -3213,10 +3208,13 @@ async fn verified_cpu_payloads_are_reused_by_two_independent_gpu_renderers() {
             assert_eq!(stats.texture_cpu_cache_hits, 1);
             assert!(stats.geometry_upload_bytes > 0);
             assert_eq!(stats.texture_upload_bytes, 16);
+            assert!(stats.material_upload_bytes > 0);
         } else {
             assert_eq!(stats.geometry_upload_bytes + stats.texture_upload_bytes, 0);
+            assert_eq!(stats.material_upload_bytes, 0);
             assert_eq!(stats.shared_geometry_hits, 1);
             assert_eq!(stats.shared_texture_hits, 1);
+            assert!(stats.shared_material_hits > 0);
         }
         let mut view = StaticSceneView::new(renderer, StaticViewLimits::default());
         let output = target(&ctx);
@@ -3249,6 +3247,10 @@ async fn verified_cpu_payloads_are_reused_by_two_independent_gpu_renderers() {
     // Pipelines, default white, skin and view targets are outside this stage's ledger coverage.
     drop(first);
     let remaining = budget.stats();
+    assert_eq!(
+        remaining.by_class[&ResourceClass::Material],
+        charged.by_class[&ResourceClass::Material]
+    );
     assert_eq!(
         remaining.by_class[&ResourceClass::Geometry],
         observations[1].0.geometry_bytes
@@ -3513,19 +3515,18 @@ async fn scoped_scene_renderers_share_working_set_and_keep_inflight_cost_after_c
         fixture_residency_cost(&ctx, &fixture).await;
     let shared = auxiliary + cost.geometry_bytes + cost.texture_bytes + view_targets;
     let material = cost.material_upload_bytes;
-    // Two views' private material uniforms fit. A replacement would fit one isolated view,
-    // but must fail against the shared scene while the other view's old material remains live.
+    // Both views share one immutable material binding. A replacement fits after
+    // completion, but not while the old binding and frame upload remain pinned.
     let limits = ConsumerBudgetLimits {
-        max_working_set_bytes: shared + 2 * material + material / 2 + frame_upload,
+        max_working_set_bytes: shared
+            + material
+            + frame_upload
+            + (material + cost.texture_bytes) / 2,
         max_resources: 64,
     };
+    assert!(shared + 2 * material + cost.texture_bytes <= limits.max_working_set_bytes);
     assert!(
-        shared + material + cost.texture_bytes + material + frame_upload
-            <= limits.max_working_set_bytes
-    );
-    assert!(
-        shared + 2 * material + cost.texture_bytes + material + frame_upload
-            > limits.max_working_set_bytes
+        shared + 2 * material + cost.texture_bytes + frame_upload > limits.max_working_set_bytes
     );
     let resources = ctx.device_resources();
     let first_consumer = resources
@@ -3546,7 +3547,7 @@ async fn scoped_scene_renderers_share_working_set_and_keep_inflight_cost_after_c
     second.update(&fixture.projection, &fixture.source).unwrap();
     assert_eq!(
         consumer.stats().working_set_bytes,
-        shared - view_targets + 2 * material
+        shared - view_targets + material
     );
     let mut view = StaticSceneView::new(&second, StaticViewLimits::default());
     let output = target(&ctx);
@@ -3555,7 +3556,7 @@ async fn scoped_scene_renderers_share_working_set_and_keep_inflight_cost_after_c
     drop(first);
     assert_eq!(
         consumer.stats().working_set_bytes,
-        shared + 2 * material + frame_upload
+        shared + material + frame_upload
     );
     let reopened = resources
         .scoped_consumer("gpu-test/same-scene", ConsumerKind::Scene, limits)
@@ -3585,7 +3586,7 @@ async fn scoped_scene_renderers_share_working_set_and_keep_inflight_cost_after_c
     assert_eq!(existing_pixels(&ctx, &output).await, old_pixels);
     assert_eq!(
         consumer.stats().working_set_bytes,
-        shared + 2 * material + frame_upload
+        shared + material + frame_upload
     );
     assert!(completion.complete());
     assert_eq!(consumer.stats().working_set_bytes, shared + material);

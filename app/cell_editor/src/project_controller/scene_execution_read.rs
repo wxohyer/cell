@@ -4,7 +4,7 @@ use crate::scene_execution::ScenePreparationTicket;
 
 pub(crate) struct SceneExecutionRead {
     session: ProjectSessionHandle,
-    cache: Arc<scene_editor::resource_cache::ResourceCache>,
+    cache: Arc<editor_resources::resource_cache::ResourceCache>,
     ticket: ScenePreparationTicket,
     previous: Arc<SceneResourceSnapshot>,
     plan: Option<scene_editor::SceneLoadPlan>,
@@ -338,8 +338,8 @@ fn real_main_runtime_read_steps_complete_without_losing_mechanical_resources() {
         .await
         .unwrap();
         let original = Arc::new(described.snapshot().clone());
-        let cache = Arc::new(scene_editor::resource_cache::ResourceCache::new(
-            scene_editor::resource_cache::ResourceCacheLimits {
+        let cache = Arc::new(editor_resources::resource_cache::ResourceCache::new(
+            editor_resources::resource_cache::ResourceCacheLimits {
                 max_total_bytes: 1536 * 1024 * 1024,
                 ..Default::default()
             },

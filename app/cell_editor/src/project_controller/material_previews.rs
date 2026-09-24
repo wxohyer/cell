@@ -370,7 +370,7 @@ async fn load_preview_with_cache(
     session: ProjectSessionHandle,
     key: PreviewKey,
     context: OperationContext,
-    cache: Option<Arc<scene_editor::resource_cache::ResourceCache>>,
+    cache: Option<Arc<editor_resources::resource_cache::ResourceCache>>,
 ) -> Result<Arc<MaterialPreviewData>, PreviewReadError> {
     super::read_tasks::checkpoint(&context)?;
     let limits = SceneSnapshotLimits {

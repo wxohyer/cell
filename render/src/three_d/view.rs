@@ -1343,7 +1343,7 @@ impl StaticSceneRenderer {
                         pass.set_bind_group(0, &shadow.camera_binding, &[]);
                         pass.set_bind_group(
                             1,
-                            &self.materials[&batch.key.material].bind_group,
+                            &self.materials[&batch.key.material].gpu.bind_group,
                             &[],
                         );
                         pass.set_bind_group(2, &palettes[&batch.key.skin].bind_group, &[]);
@@ -1453,7 +1453,7 @@ impl StaticSceneRenderer {
                                 pass.set_bind_group(0, &view.bind_group, &[]);
                                 pass.set_bind_group(
                                     1,
-                                    &self.materials[&batch.key.material].bind_group,
+                                    &self.materials[&batch.key.material].gpu.bind_group,
                                     &[],
                                 );
                                 pass.set_bind_group(2, &palettes[&batch.key.skin].bind_group, &[]);
@@ -1516,7 +1516,7 @@ impl StaticSceneRenderer {
                         pass.set_bind_group(0, &view.bind_group, &[]);
                         pass.set_bind_group(
                             1,
-                            &self.materials[&batch.key.material].bind_group,
+                            &self.materials[&batch.key.material].gpu.bind_group,
                             &[],
                         );
                         pass.set_bind_group(2, &palettes[&batch.key.skin].bind_group, &[]);

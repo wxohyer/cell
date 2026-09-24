@@ -22,9 +22,7 @@ pub use static_import::StaticGltfImport;
 
 mod asset_resource_snapshot;
 pub use asset_resource_snapshot::AssetResourceSnapshot;
-mod prepared_resources;
-pub mod resource_cache;
-pub use prepared_resources::PreparedResources;
+pub use editor_resources::{PreparedResources, resource_cache};
 mod resource_snapshot;
 pub use resource_snapshot::{
     SceneLoadPlan, SceneLoadProgress, SceneLoadStepBudget, SceneResourceReadiness,
@@ -62,4 +60,4 @@ mod effect_bindings;
 mod effect_snapshot;
 pub use effect_snapshot::{SceneEffectAnchor, SceneEffectInstance};
 
-mod effect_resources;
+use editor_resources::effect_resources;

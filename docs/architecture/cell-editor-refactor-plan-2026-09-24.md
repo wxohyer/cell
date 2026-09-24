@@ -1,6 +1,6 @@
 # Cell Editor 功能模块、声明式界面与共享资源重构方案
 
-> **第三版已获批准；M0 基线已提交，M1 目录与共用 UI 施工中；M2–M7 不是现状。** 修订日期 2026-09-25，源码基线
+> **第三版已获批准；M0–M1 已提交，M2 共享资源施工中；M3–M7 不是现状。** 修订日期 2026-09-25，源码基线
 > `main@df456436`，审查开始时工作区干净。用户基本认同第二版的功能划分；本版纳入目录、
 > 三层编辑界面、专属 Inspector、异步持久缩略图、CPU/GPU 资源复用和性能不得退步的要求，
 > 替代同路径前两版施工顺序。沿用原路径供评审，历史版本保留于 Git。
@@ -39,7 +39,7 @@
 | [EditorToolbar](../../app/cell_editor/src/editor_toolbar.rs) 是 app 私有通用包装；[EditorDocuments](../../app/cell_editor/src/editor_documents.rs) 逐个创建领域工具条 | 通用包装下沉 `eui_components::EditToolbar`，按钮与布局改由各前端声明式模板提供 |
 | [BuildOutput](../../eui/src/declarative/builder.rs) 保留 ID/命令/绑定；根 DeclarativeUi 不自动接收动态子模板命令，主题 prepare/apply 当前为 crate 内部 API | 做一次共用模板实例挂载；EUI 仅补通用最小接入 API，保留焦点和 Widget 身份 |
 | [缩略图控制器](../../app/cell_editor/src/project_controller/asset_thumbnails.rs) 当前只有 16 MiB/128 项内存缓存；[请求键](../../app/cell_editor/src/asset_thumbnail.rs) 含全局 ProjectRevision，默认输出 192×192 | 新增派生文件缓存；分开内容键与授权/请求键，取消无关项目修订造成的整批失效 |
-| [ResourceCache](../../editor/scene/src/resource_cache.rs) 已供 Scene、Model、Material、Effect、缩略图共享，具有内容证明、single-flight、预算与取消；[AssetResourceSnapshot](../../editor/scene/src/asset_resource_snapshot.rs) 已解析精确依赖 | 提升到中立 `editor_resources`；复用一套读取/解码，不在每个前端复制 cache |
+| [ResourceCache](../../editor/resources/src/resource_cache.rs) 已供 Scene、Model、Material、Effect、缩略图共享，具有内容证明、single-flight、预算与取消；[AssetResourceSnapshot](../../editor/scene/src/asset_resource_snapshot.rs) 已解析精确依赖 | 提升到中立 `editor_resources`；复用一套读取/解码，不在每个前端复制 cache |
 | [DeviceResources](../../render/src/core/device_resources.rs)、[静态辅助池](../../render/src/three_d/auxiliary.rs) 已共享几何、纹理、采样器、部分 pipeline/layout/studio；[material_key](../../render/src/three_d/shared_resources.rs) 仍分配 serial | 保留现有 GPU 基础，逐步补不可变材质 uniform/bind group 共池；不笼统宣称 GPU 已全量共享 |
 | Model/Material 文档 inactive 时释放预览资源，Scene 已有按文档缓存 | 统一“隐藏暂停、打开保留租约、关闭退租”的规则，并保留内存压力下明确降级 |
 | Prefab 只读预览没有实际文档分支；已有 Prefab Project Adapter 属于作者能力 | Prefab 预览单独补齐；预览归 `asset_preview`，Definition 编辑归 Scene 前端 |
@@ -534,4 +534,6 @@ AcceptedInSession/RecoverySynced/Published；Save 冻结/重基、自动恢复�
 
 初始源码核对和文档设计不代表目标已完成。实际施工进度及每阶段编译、自动回归、
 真实 Native/Web 交互、视觉和性能证据见
-[M0 基线与后续记录](../development/cell-editor-modularization-m0-baseline-2026-09-25.md)。
+[M0 基线](../development/cell-editor-modularization-m0-baseline-2026-09-25.md)、
+[M1 目录与共用 UI](../development/cell-editor-modularization-m1-2026-09-25.md)和
+[M2 共享资源](../development/cell-editor-modularization-m2-2026-09-25.md)。

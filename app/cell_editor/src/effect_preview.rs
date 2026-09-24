@@ -324,7 +324,7 @@ pub(crate) fn build_render_resources<'a>(
     texture: impl Fn(ResourceVersion) -> Option<&'a TextureAsset>,
     model: impl Fn(ResourceVersion) -> Option<&'a ModelAsset>,
     block: impl Fn(&DataBlock) -> Option<&'a [u8]>,
-    prepared: &scene_editor::PreparedResources,
+    prepared: &editor_resources::PreparedResources,
 ) -> Result<EffectRenderResources, String> {
     let mut result = EffectRenderResources::default();
     let mut decoded = BTreeMap::<ResourceVersion, Arc<DecodedTextureMip>>::new();

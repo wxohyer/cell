@@ -349,7 +349,7 @@ fn fixture(with_model: bool, model_anchor: bool) -> Fixture {
             (*version, Arc::new(decoded))
         })
         .collect();
-    snapshot.prepared = scene_editor::PreparedResources::from_verified(primitives, mips);
+    snapshot.prepared = editor_resources::PreparedResources::from_verified(primitives, mips);
     assert_eq!(snapshot.effect_instances().unwrap().len(), 1);
     Fixture { snapshot, animator }
 }

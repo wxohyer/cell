@@ -34,10 +34,7 @@ fn invalid(e: impl std::fmt::Display) -> ProjectSessionPortError {
 impl PreparedResources {
     /// Only the loader calls this after comparing complete, newly authorized descriptors
     /// with a retained plan. Cloning these sealed values does not decode or allocate payloads.
-    pub(crate) fn retain_versions(
-        &self,
-        versions: &std::collections::BTreeSet<ResourceVersion>,
-    ) -> Self {
+    pub fn retain_versions(&self, versions: &std::collections::BTreeSet<ResourceVersion>) -> Self {
         Self {
             cache: self.cache.clone(),
             primitives: self
@@ -68,7 +65,7 @@ impl PreparedResources {
             mips,
         }
     }
-    pub(crate) fn extend(&mut self, other: Self) {
+    pub fn extend(&mut self, other: Self) {
         if self.cache.is_none() {
             self.cache = other.cache;
         }
@@ -92,7 +89,7 @@ impl PreparedResources {
         let value = self.mips.get(&version)?;
         (texture.mip_fingerprint().ok()? == value.fingerprint()).then(|| value.clone())
     }
-    pub(crate) async fn prepare(
+    pub async fn prepare(
         cache: Option<Arc<ResourceCache>>,
         models: &BTreeMap<ResourceVersion, Arc<ModelAsset>>,
         textures: &BTreeMap<ResourceVersion, Arc<TextureAsset>>,

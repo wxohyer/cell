@@ -580,6 +580,7 @@ dependencies = [
  "cell_storage",
  "console_error_panic_hook",
  "db",
+ "editor_resources",
  "editor_ui_shared",
  "eui",
  "eui_components",
@@ -1277,6 +1278,17 @@ name = "dyn-clone"
 version = "1.0.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
+
+[[package]]
+name = "editor_resources"
+version = "0.1.0"
+dependencies = [
+ "cell_3d",
+ "cell_project",
+ "cell_storage",
+ "db",
+ "pollster",
+]
 
 [[package]]
 name = "editor_ui_shared"
@@ -3653,6 +3665,7 @@ dependencies = [
  "cell_storage",
  "chrono",
  "db",
+ "editor_resources",
  "pollster",
  "serde",
  "serde_json",

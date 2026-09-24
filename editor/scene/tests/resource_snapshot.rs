@@ -866,7 +866,7 @@ fn display_demand_adds_only_missing_texture_and_keeps_verified_geometry() {
             OperationContext::default(),
             ResourceDemand::FLAT,
             Some(Arc::new(
-                scene_editor::resource_cache::ResourceCache::default(),
+                editor_resources::resource_cache::ResourceCache::default(),
             )),
         )
         .await
@@ -1296,9 +1296,9 @@ async fn describe_plan(
         SceneSnapshotLimits::default(),
         context,
         cell_3d::display::ResourceDemand::FULL,
-        Some(Arc::new(scene_editor::resource_cache::ResourceCache::new(
-            Default::default(),
-        ))),
+        Some(Arc::new(
+            editor_resources::resource_cache::ResourceCache::new(Default::default()),
+        )),
     )
     .await
     .unwrap()

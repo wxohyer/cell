@@ -16,6 +16,7 @@ members = [
     "editor/blueprint",
     "editor/ui",
     "editor/scene",
+    "editor/resources",
     "frontend/shared",
     "frontend/blueprint",
     "frontend/ui",

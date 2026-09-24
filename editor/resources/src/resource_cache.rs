@@ -338,7 +338,9 @@ impl ResourceCache {
         .await
     }
     /// Only the canonical hasher can construct the proof carried across this crate's loader.
-    pub(crate) async fn get_or_prepare_raw<P, F>(
+    /// Shares bytes only after the caller has authorized the current descriptor and
+    /// supplied a content proof; a cache hit is not an authorization decision.
+    pub async fn get_or_prepare_raw<P, F>(
         &self,
         digest: BlobId,
         budget: ResourcePrepareBudget,
@@ -372,7 +374,9 @@ impl ResourceCache {
             .ok_or_else(|| error(Code::InvalidRequest, "missing raw identity proof"))?;
         Ok((bytes, proof))
     }
-    pub(crate) fn raw_proof(&self, digest: BlobId, bytes: &Arc<[u8]>) -> Option<VerifiedBlob> {
+    /// Returns a content proof for this exact retained allocation, not permission
+    /// to use it for a particular asset or typed role.
+    pub fn raw_proof(&self, digest: BlobId, bytes: &Arc<[u8]>) -> Option<VerifiedBlob> {
         lock(&self.state)
             .ready
             .get(&ResourceCacheKey {

@@ -476,8 +476,8 @@ fn current_main_scene_shared_cpu_resources() -> Result<()> {
             .asset_by_path(&AssetPath::new("Main.scene")?)
             .ok_or("missing Main.scene")?
             .id;
-        let cache = Arc::new(scene_editor::resource_cache::ResourceCache::new(
-            scene_editor::resource_cache::ResourceCacheLimits {
+        let cache = Arc::new(editor_resources::resource_cache::ResourceCache::new(
+            editor_resources::resource_cache::ResourceCacheLimits {
                 max_total_bytes: 1536 * 1024 * 1024,
                 ..Default::default()
             },
@@ -625,12 +625,14 @@ fn current_main_scene_animation_prepare_cache() -> Result<()> {
             OperationContext::default(),
             None,
             cell_3d::display::ResourceDemand::FULL,
-            Some(Arc::new(scene_editor::resource_cache::ResourceCache::new(
-                scene_editor::resource_cache::ResourceCacheLimits {
-                    max_total_bytes: 1536 * 1024 * 1024,
-                    ..Default::default()
-                },
-            ))),
+            Some(Arc::new(
+                editor_resources::resource_cache::ResourceCache::new(
+                    editor_resources::resource_cache::ResourceCacheLimits {
+                        max_total_bytes: 1536 * 1024 * 1024,
+                        ..Default::default()
+                    },
+                ),
+            )),
         )
         .await?;
         let instance = Arc::new(wgpu::Instance::new(

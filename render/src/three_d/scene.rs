@@ -49,6 +49,7 @@ pub struct StaticSceneStats {
     pub texture_cache_hits: usize,
     pub shared_geometry_hits: usize,
     pub shared_texture_hits: usize,
+    pub shared_material_hits: usize,
     /// Allocations made by this update; excludes the renderer's identity palette.
     pub skin_palette_allocations: usize,
     pub skin_palette_bytes: u64,
@@ -192,14 +193,19 @@ pub(super) struct Geometry {
     pub bytes: u64,
 }
 
-pub(super) struct Material {
-    demand: cell_3d::display::ResourceDemand,
+pub(super) struct MaterialGpu {
     _uniform: wgpu::Buffer,
     pub bind_group: wgpu::BindGroup,
+    // A cached bind group retains its sampled resources until its own eviction.
+    _builtin: Arc<SharedGpuResource<Builtins>>,
+    _textures: Vec<Arc<SharedGpuResource<Texture>>>,
+    _samplers: Vec<Arc<SharedGpuResource<super::auxiliary::StaticSampler>>>,
+}
+
+pub(super) struct Material {
+    pub gpu: Arc<SharedGpuResource<MaterialGpu>>,
     pub blend: bool,
     pub double_sided: bool,
-    texture: Option<ResourceVersion>,
-    maps: [Option<ResourceVersion>; 4],
     allocation: ResourceLease,
 }
 
@@ -259,6 +265,7 @@ pub struct StaticSceneRenderer {
     consumer: ConsumerLease,
     geometry_pool: Arc<GeometryPool>,
     texture_pool: Arc<TexturePool>,
+    material_pool: Arc<MaterialPool>,
     resource_leases: Vec<ResourceLease>,
     pub(super) prepared_demand: cell_3d::display::ResourceDemand,
     pub(super) device: Arc<wgpu::Device>,
@@ -299,6 +306,7 @@ impl Drop for StaticSceneRenderer {
         self.skin_palettes.clear();
         self.resource_leases.clear();
         self.auxiliary_leases.lock().unwrap().clear();
+        self.material_pool.clear_unused();
         self.geometry_pool.clear_unused();
         self.texture_pool.clear_unused();
     }
@@ -315,6 +323,7 @@ struct PreparedUpdate {
     candidate_geometry: BTreeMap<PrimitiveKey, Arc<SharedGpuResource<Geometry>>>,
     new_geometry: BTreeMap<PrimitiveKey, (Arc<VerifiedPrimitive>, [f64; 3], u64)>,
     new_materials: BTreeMap<Option<ResourceVersion>, CpuMaterial>,
+    physical_materials: BTreeMap<Option<ResourceVersion>, PhysicalKey>,
     physical_textures: BTreeMap<ResourceVersion, PhysicalKey>,
     candidate_textures: BTreeMap<ResourceVersion, Arc<SharedGpuResource<Texture>>>,
     new_textures: BTreeMap<ResourceVersion, Arc<VerifiedTextureMips>>,
@@ -370,6 +379,7 @@ impl StaticSceneRenderer {
         }
         let geometry_pool = resources.shared(|| GeometryPool::new(resources.budget().clone()));
         let texture_pool = resources.shared(|| TexturePool::new(resources.budget().clone()));
+        let material_pool = resources.shared(|| MaterialPool::new(resources.budget().clone()));
         let device = context.shared_device();
         let queue = context.queue().clone();
         let auxiliary =
@@ -440,6 +450,7 @@ impl StaticSceneRenderer {
             consumer,
             geometry_pool,
             texture_pool,
+            material_pool,
             resource_leases: Vec::new(),
             prepared_demand: cell_3d::display::ResourceDemand::FULL,
             device,
@@ -473,6 +484,9 @@ impl StaticSceneRenderer {
     }
     pub fn shared_pool_stats(&self) -> (SharedGpuPoolStats, SharedGpuPoolStats) {
         (self.geometry_pool.stats(), self.texture_pool.stats())
+    }
+    pub fn material_pool_stats(&self) -> SharedGpuPoolStats {
+        self.material_pool.stats()
     }
     pub fn pin_frame(&self, pins: &mut FramePins) -> Result<(), StaticRenderError> {
         if !pins.belongs_to(self.resources.budget()) {
@@ -963,6 +977,48 @@ impl StaticSceneRenderer {
                 return Err(StaticRenderError::Missing("material UV set in primitive"));
             }
         }
+        let mut physical_materials = BTreeMap::new();
+        for (key, cpu) in &new_materials {
+            let versions = [
+                cpu.texture,
+                cpu.maps[0],
+                cpu.maps[1],
+                cpu.maps[2],
+                cpu.maps[3],
+            ];
+            let specs = [
+                cpu.sampler,
+                cpu.map_samplers[0],
+                cpu.map_samplers[1],
+                cpu.map_samplers[2],
+                cpu.map_samplers[3],
+            ];
+            let textures = versions.map(|version| {
+                version.map_or_else(
+                    || self.builtins.key(),
+                    |version| physical_textures[&version],
+                )
+            });
+            let samplers = std::array::from_fn(|index| {
+                let mips = versions[index].map_or(1, |version| {
+                    candidate_textures
+                        .get(&version)
+                        .map_or_else(|| new_textures[&version].len() as u32, |value| value.mips)
+                });
+                sampler_signature(specs[index], mips).0
+            });
+            physical_materials.insert(
+                *key,
+                material_key(
+                    bytemuck::bytes_of(&cpu.uniform),
+                    textures,
+                    samplers,
+                    cpu.demand,
+                    cpu.blend,
+                    cpu.double_sided,
+                ),
+            );
+        }
         Ok(PreparedUpdate {
             model_owners,
             stats,
@@ -974,6 +1030,7 @@ impl StaticSceneRenderer {
             candidate_geometry,
             new_geometry,
             new_materials,
+            physical_materials,
             physical_textures,
             candidate_textures,
             new_textures,
@@ -994,6 +1051,7 @@ impl StaticSceneRenderer {
             candidate_geometry,
             mut new_geometry,
             mut new_materials,
+            physical_materials,
             physical_textures,
             candidate_textures,
             mut new_textures,
@@ -1035,17 +1093,8 @@ impl StaticSceneRenderer {
                 },
             );
         }
-        let mut material_allocations = BTreeMap::new();
         for key in &material_keys {
-            let cpu = &new_materials[key];
-            let allocation = self
-                .materials
-                .get(key)
-                .filter(|old| {
-                    old.texture == cpu.texture && old.maps == cpu.maps && old.demand == cpu.demand
-                })
-                .map_or_else(material_key, |old| old.allocation.key());
-            material_allocations.insert(*key, allocation);
+            let allocation = physical_materials[key];
             requests.insert(
                 allocation,
                 ResourceInfo {
@@ -1104,6 +1153,7 @@ impl StaticSceneRenderer {
             &self.consumer,
             &self.geometry_pool,
             &self.texture_pool,
+            &self.material_pool,
             &requests,
         )?;
         let mut resource_leases = Vec::new();
@@ -1181,22 +1231,26 @@ impl StaticSceneRenderer {
             textures.insert(key, acquired.resource);
         }
         let mut materials = BTreeMap::new();
+        let mut material_resources: BTreeMap<
+            PhysicalKey,
+            (Arc<SharedGpuResource<MaterialGpu>>, ResourceLease),
+        > = BTreeMap::new();
         for key in material_keys {
             let cpu = new_materials.remove(&key).unwrap();
-            let physical = material_allocations[&key];
-            let reservation = take_reservation(
-                &mut reservations,
-                resources.budget(),
-                &self.consumer,
-                physical,
-                requests[&physical],
-            )?;
-            let material = if let Some(old) = self.materials.get(&key).filter(|old| {
-                old.texture == cpu.texture && old.maps == cpu.maps && old.demand == cpu.demand
-            }) {
-                drop(reservation.commit()?);
-                old.clone()
+            let physical = physical_materials[&key];
+            let (gpu, allocation) = if let Some((gpu, allocation)) =
+                material_resources.get(&physical)
+            {
+                stats.shared_material_hits += 1;
+                (gpu.clone(), allocation.clone())
             } else {
+                let reservation = take_reservation(
+                    &mut reservations,
+                    resources.budget(),
+                    &self.consumer,
+                    physical,
+                    requests[&physical],
+                )?;
                 let texture = cpu
                     .texture
                     .map(|key| &**textures[&key])
@@ -1206,17 +1260,51 @@ impl StaticSceneRenderer {
                         .map(|key| &**textures[&key])
                         .unwrap_or(&self.builtins.white)
                 });
-                stats.material_upload_bytes += std::mem::size_of::<MaterialUniform>() as u64;
-                Arc::new(cpu.upload(
-                    &self.device,
-                    &self.material_layout,
-                    &samplers,
-                    texture,
-                    maps,
-                    reservation,
-                )?)
+                let retained_textures = std::iter::once(cpu.texture)
+                    .chain(cpu.maps)
+                    .flatten()
+                    .map(|version| textures[&version].clone())
+                    .collect();
+                let retained_samplers = std::iter::once((cpu.sampler, cpu.texture))
+                    .chain(cpu.map_samplers.into_iter().zip(cpu.maps))
+                    .map(|(spec, version)| {
+                        let mips = version.map_or(1, |version| {
+                            textures.get(&version).map_or(1, |texture| texture.mips)
+                        });
+                        samplers[&sampler_signature(spec, mips).0].clone()
+                    })
+                    .collect();
+                let builtin = self.builtins.clone();
+                let acquired = self.material_pool.acquire_reserved(reservation, || {
+                    cpu.upload(
+                        &self.device,
+                        &self.material_layout,
+                        &samplers,
+                        texture,
+                        maps,
+                        builtin,
+                        retained_textures,
+                        retained_samplers,
+                    )
+                })?;
+                if acquired.created {
+                    stats.material_upload_bytes += std::mem::size_of::<MaterialUniform>() as u64;
+                } else {
+                    stats.shared_material_hits += 1;
+                }
+                let pair = (acquired.resource, acquired.lease);
+                material_resources.insert(physical, pair.clone());
+                pair
             };
-            materials.insert(key, material);
+            materials.insert(
+                key,
+                Arc::new(Material {
+                    gpu,
+                    blend: cpu.blend,
+                    double_sided: cpu.double_sided,
+                    allocation,
+                }),
+            );
         }
         if uploaded {
             let commands = self
@@ -1462,14 +1550,16 @@ impl CpuMaterial {
         Ok(result)
     }
     fn upload(
-        self,
+        &self,
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
         samplers: &BTreeMap<PhysicalKey, Arc<SharedGpuResource<super::auxiliary::StaticSampler>>>,
         texture: &Texture,
         maps: [&Texture; 4],
-        mut reservation: Reservation,
-    ) -> Result<Material, StaticRenderError> {
+        builtin: Arc<SharedGpuResource<Builtins>>,
+        retained_textures: Vec<Arc<SharedGpuResource<Texture>>>,
+        retained_samplers: Vec<Arc<SharedGpuResource<super::auxiliary::StaticSampler>>>,
+    ) -> Result<MaterialGpu, StaticRenderError> {
         let sampler = &samplers[&sampler_signature(self.sampler, texture.mips).0];
         let map_samplers: [_; 4] = std::array::from_fn(|index| {
             &samplers[&sampler_signature(self.map_samplers[index], maps[index].mips).0]
@@ -1529,15 +1619,12 @@ impl CpuMaterial {
                 },
             ],
         });
-        Ok(Material {
-            allocation: reservation.try_commit()?,
-            demand: self.demand,
+        Ok(MaterialGpu {
             _uniform: uniform,
             bind_group,
-            blend: self.blend,
-            double_sided: self.double_sided,
-            texture: self.texture,
-            maps: self.maps,
+            _builtin: builtin,
+            _textures: retained_textures,
+            _samplers: retained_samplers,
         })
     }
 }

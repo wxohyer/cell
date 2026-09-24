@@ -24,3 +24,13 @@ M0/M5 同一 Metal/1600×1000 夹具的 Blueprint/UI PNG 字节一致；Scene �
 临时导入资源名两处文本区域共 503 个像素不同，排除后其余 RGB 完全一致，
 GPU validation 通过。`cargo check --locked --target wasm32-unknown-unknown -p cell_editor`
 及格式/文档/依赖检查通过；真实 Native/Web 长尾单列 M7。
+
+### 2026-09-25 追加：Scene Inspector 展示状态归位
+
+在 M7 审查剩余所有权时，将 Scene 三轴输入的本地 `TransformDraft` 与材质槽
+展示身份、选项/pin 投影移至 `scene_editor_frontend::inspector_transform` 和
+`inspector_material`。`SceneUi` 继续作为 app 的授权/平台适配器：它取得当前
+ProjectSession 快照、设置既有 Widget，并把确认动作交给唯一 Project Command；
+前端展示模型不持第二份作品正文或历史。此切片缩小了 app 的领域展示规则，
+但 app 的 `SceneUi`、`EditorDocuments` 与 `ProjectController` 仍较大，
+Host 收薄退出条件尚未全部满足。

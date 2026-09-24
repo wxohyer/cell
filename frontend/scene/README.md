@@ -13,3 +13,8 @@ The Scene Inspector's declarative Transform and material layout lives in
 [`ui/inspector.eui.xml`](ui/inspector.eui.xml) with its
 [`CSS`](ui/inspector.eui.css); the app injects its field values and
 routes input through the existing Scene adapter.
+The Inspector's local XYZ/quaternion Draft lives in `inspector_transform`; it is
+presentation-only and keeps the ProjectSession's author transform as its baseline.
+`inspector_material` owns transient displayed slot keys, inherited/overridden values
+and pin choice projection. The Shell supplies authorized material choices and performs
+the Project Command; these view models never publish author data themselves.

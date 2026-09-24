@@ -4,178 +4,24 @@ use std::sync::Arc;
 use cell_3d::{
     asset::AssetRef,
     document::{SceneEntityId, SceneTransform},
-    projection::{MaterialBindingSource, ResolvedMaterialBinding},
+    projection::MaterialBindingSource,
 };
-use cell_project::ProjectRevision;
 use eui::{
     BuildOutput, DeclarativeError, DeclarativeUi, UiAction, UiActionKind, UiActionValue,
     UiSelectionKey, UiValue, WidgetId,
 };
 use scene_editor::{SceneMaterialTarget, SceneMaterialValue, SceneResourceSnapshot};
+use scene_editor_frontend::{
+    inspector_material::{
+        MaterialCache, MaterialContext, MaterialOption, MaterialPresentation, MaterialSlot,
+    },
+    inspector_transform::{SceneInspectorVersion, TransformDraft},
+};
 
 use crate::project_controller::{ProjectController, ProjectControllerOutcome};
 
-type Version = (db::ProjectId, db::AssetId, ProjectRevision, u64);
-type TransformOwner = (db::ProjectId, db::AssetId, SceneEntityId);
+type Version = SceneInspectorVersion;
 const MAX_MATERIAL_SLOTS: usize = 1024;
-type MaterialOption = (db::AssetId, String, db::AssetRevisionId);
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct MaterialSlot {
-    target: SceneMaterialTarget,
-    label: String,
-    binding: ResolvedMaterialBinding,
-    value: SceneMaterialValue,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct MaterialContext {
-    version: Version,
-    entity: Option<SceneEntityId>,
-    slots: Arc<[MaterialSlot]>,
-    selected: Option<usize>,
-    options: Arc<[MaterialOption]>,
-    legacy: bool,
-    enabled: bool,
-}
-
-struct MaterialCache {
-    version: Version,
-    entity: Option<SceneEntityId>,
-    slots: Arc<[MaterialSlot]>,
-    options: Arc<[MaterialOption]>,
-}
-
-struct MaterialPresentation {
-    generation: u64,
-    context: MaterialContext,
-}
-
-impl MaterialPresentation {
-    fn key(&self, value: &str) -> String {
-        format!("{}:{value}", self.generation)
-    }
-
-    fn slot_key(&self, slot: &MaterialSlot) -> String {
-        self.key(&slot.target.selection_key())
-    }
-
-    fn selected(&self) -> Option<&MaterialSlot> {
-        self.context
-            .selected
-            .and_then(|index| self.context.slots.get(index))
-    }
-
-    fn material_value(&self, key: &str) -> Option<SceneMaterialValue> {
-        if key == self.key("inherit") {
-            return Some(SceneMaterialValue::Inherit);
-        }
-        if key == self.key("none") {
-            return Some(SceneMaterialValue::None);
-        }
-        let pinned = self.selected().is_some_and(|slot| {
-            matches!(slot.value, SceneMaterialValue::Material(reference) if reference.revision.is_some())
-        });
-        self.context
-            .options
-            .iter()
-            .find_map(|(asset, _, revision)| {
-                (key == self.key(&asset.to_string())).then(|| {
-                    if let Some(SceneMaterialValue::Material(reference)) =
-                        self.selected().map(|slot| slot.value)
-                        && reference.asset == *asset
-                    {
-                        return SceneMaterialValue::Material(reference);
-                    }
-                    SceneMaterialValue::Material(AssetRef {
-                        asset: *asset,
-                        revision: pinned.then_some(*revision),
-                    })
-                })
-            })
-    }
-
-    fn pin_value(&self, checked: bool) -> Option<SceneMaterialValue> {
-        let SceneMaterialValue::Material(reference) = self.selected()?.value else {
-            return None;
-        };
-        if reference.revision.is_some() == checked {
-            return Some(SceneMaterialValue::Material(reference));
-        }
-        let revision = if checked {
-            Some(
-                self.context
-                    .options
-                    .iter()
-                    .find(|option| option.0 == reference.asset)?
-                    .2,
-            )
-        } else {
-            None
-        };
-        Some(SceneMaterialValue::Material(AssetRef {
-            revision,
-            ..reference
-        }))
-    }
-}
-
-#[derive(Clone, Copy)]
-struct TransformDraft {
-    version: Version,
-    entity: SceneEntityId,
-    transform: SceneTransform,
-    original: SceneTransform,
-    rotation_degrees: [f64; 3],
-    original_rotation_degrees: [f64; 3],
-}
-impl TransformDraft {
-    fn owner(self) -> TransformOwner {
-        (self.version.0, self.version.1, self.entity)
-    }
-    fn new(version: Version, entity: SceneEntityId, transform: SceneTransform) -> Self {
-        let rotation_degrees = math::core::quaternion_to_euler_xyz_f64(transform.rotation)
-            .unwrap_or([0.; 3])
-            .map(f64::to_degrees);
-        Self {
-            version,
-            entity,
-            transform,
-            original: transform,
-            rotation_degrees,
-            original_rotation_degrees: rotation_degrees,
-        }
-    }
-    fn value(&self, index: usize) -> f64 {
-        match index {
-            0..=2 => self.transform.translation[index],
-            3..=5 => self.rotation_degrees[index - 3],
-            _ => self.transform.scale[index - 6],
-        }
-    }
-    fn set_value(&mut self, index: usize, value: f64) {
-        match index {
-            0..=2 => self.transform.translation[index] = value,
-            3..=5 => {
-                if self.rotation_degrees[index - 3] == value {
-                    return;
-                }
-                self.rotation_degrees[index - 3] = value;
-                self.transform.rotation = if self.rotation_degrees == self.original_rotation_degrees
-                {
-                    self.original.rotation
-                } else {
-                    math::core::quaternion_from_euler_xyz_f64(
-                        self.rotation_degrees.map(|v| (v % 360.).to_radians()),
-                    )
-                    .expect("finite UI angles")
-                };
-            }
-            _ => self.transform.scale[index - 6] = value,
-        }
-    }
-}
-
 pub struct SceneUi {
     pub viewport: WidgetId,
     pub hierarchy: WidgetId,

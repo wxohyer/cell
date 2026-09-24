@@ -6,3 +6,11 @@ description = "UI editor presentation registration"
 
 [dependencies]
 editor_ui_shared = { path = "../shared" }
+cell_id = { workspace = true }
+cell_icons = { workspace = true, features = ["builtin"] }
+cell_project = { workspace = true }
+cell_semantics = { workspace = true }
+db = { path = "../../db" }
+eui = { path = "../../eui" }
+math = { path = "../../math" }
+ui_editor = { path = "../../editor/ui" }

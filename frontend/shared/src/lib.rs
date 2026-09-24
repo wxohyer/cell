@@ -3,6 +3,8 @@
 //! This crate does not own author state, ProjectSession, rendering devices, or
 //! a universal domain controller. Domain frontends contribute their own views.
 
+pub mod input_intent;
+
 use std::collections::BTreeMap;
 
 use eui::{

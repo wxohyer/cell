@@ -1,6 +1,6 @@
 //! UI component library composed from retained TextInput, ScrollView, and Collapse.
 use super::*;
-use crate::editor_input::{self, KeyIntent, PointerPhase};
+use editor_ui_shared::input_intent::{self as editor_input, KeyIntent, PointerPhase};
 use eui::widgets::ScrollView;
 use eui::{Collapse, CollapseItem, CollapseStyle, TextInput};
 

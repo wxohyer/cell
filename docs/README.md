@@ -82,6 +82,7 @@
 - [Cell Editor 模块化 M0 基线与阶段门禁](development/cell-editor-modularization-m0-baseline-2026-09-25.md)
 - [Cell Editor 模块化 M1 目录与共用 UI](development/cell-editor-modularization-m1-2026-09-25.md)
 - [Cell Editor 模块化 M2 共享 CPU/GPU 资源](development/cell-editor-modularization-m2-2026-09-25.md)
+- [Cell Editor 模块化 M3 UI 前端视图](development/cell-editor-modularization-m3-ui-2026-09-25.md)
 - [Web 蓝图局部编辑与提交响应方案（待评审）](architecture/web-blueprint-incremental-editing.md)
 - [系统改进计划与实施方案（提案）](development/system-improvement-plan.md)
 - [EUI 通用布局能力实施方案（提案）](development/eui-layout-implementation-plan.md)

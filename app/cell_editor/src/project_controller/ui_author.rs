@@ -42,15 +42,6 @@ struct UiCreatedSelection {
     key: UiRequestKey,
     applied: Option<(ProjectRevision, std::collections::BTreeSet<UiNodeId>)>,
 }
-#[derive(Clone, Debug)]
-pub(crate) struct UiFontReceipt {
-    pub project: ProjectId,
-    pub asset: AssetId,
-    pub project_revision: ProjectRevision,
-    pub before_revision: u64,
-    pub after_revision: u64,
-    pub patch: ui_editor::LabelFontPatch,
-}
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct UiRequestKey {
     project: ProjectId,

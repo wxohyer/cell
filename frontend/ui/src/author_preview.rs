@@ -16,9 +16,8 @@ pub struct PreviewGeneration {
     epoch: UiNodeId,
     sequence: u64,
 }
-#[cfg(test)]
 impl PreviewGeneration {
-    pub(crate) fn same_instance(self, other: Self) -> bool {
+    pub fn same_instance(self, other: Self) -> bool {
         self.epoch == other.epoch
     }
 }
@@ -1061,5 +1060,5 @@ mod tests {
 }
 
 #[cfg(test)]
-#[path = "ui_author_preview/slot_update_tests.rs"]
+#[path = "author_preview/slot_update_tests.rs"]
 mod slot_update_tests;

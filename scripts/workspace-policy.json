@@ -90,9 +90,9 @@
       "db",
       "math"
     ],
-    "editor_ui_shared": ["eui"],
+    "editor_ui_shared": ["eui", "math"],
     "blueprint_editor_frontend": ["editor_ui_shared"],
-    "ui_editor_frontend": ["editor_ui_shared"],
+    "ui_editor_frontend": ["editor_ui_shared", "cell_id", "cell_icons", "eui", "math", "ui_editor", "cell_project", "cell_semantics", "db"],
     "scene_editor_frontend": ["editor_ui_shared"],
     "ui_editor": [
       "cell_id",

@@ -6,3 +6,4 @@ description = "Common presentation contracts for Cell editor frontends"
 
 [dependencies]
 eui = { path = "../../eui" }
+math = { path = "../../math" }

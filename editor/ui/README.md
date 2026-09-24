@@ -46,7 +46,7 @@ Grid 与 Dock 的新父边使用空单元/区域，内部子树的 Slot 保持�
 外观。平台剪贴板信封负责同项目、同领域的传输限制；取消、写剪贴板失败与文本输入抢占
 由正式应用输入/Host 处理，剪切成功后仍通过原有批量删除 Command。
 来源 key 与 XML id/name 分离，`to_ir` 直接生成声明式树及 NodeId 来源映射。
-实际预览和几何租约由 [正式应用预览宿主](../../app/cell_editor/src/ui_author_preview.rs)持有。
+实际预览和几何租约由 [UI 前端预览宿主](../../frontend/ui/src/author_preview.rs)持有。
 
 迁移复用项目的保存/草稿双镜像、备份和历史屏障。Canvas 增加稳定身份的单一内容容器，
 Panel 转为 AnchorPanel。原 ID、名称、样式来源和小数保留；无法等价的 Panel 装饰、

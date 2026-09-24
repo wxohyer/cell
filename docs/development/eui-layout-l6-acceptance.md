@@ -49,12 +49,12 @@
 | 局部工具覆盖场景 | [定位容器](../../eui/src/layout/positioned.rs)空白穿透/禁用阻断；Desktop 工具拖动与 Web 舞台实跑见[前轮记录](eui-layout-validation.md) |
 | Hidden/Collapsed/disabled | [状态继承](../../eui/tests/state_inheritance.rs)、[语义动作](../../eui/tests/semantics_actions.rs)及作者隐藏来源回归；只读字段不发布动作 |
 | 双层滚动、DPI、画布缩放 | [L6 综合场景](../../eui/tests/layout_l6_acceptance.rs)执行 40+60px 滚动、DPI1/2、zoom1/1.5，检查文字光标、IME、工具命中和裁剪 |
-| 作者滚动选择框与旧坐标 | [作者预览回归](../../app/cell_editor/src/ui_author_preview/slot_update_tests.rs)验证 20+40px 位移、零重排时换租约、裁剪外拒绝命中及 idle/hover 复用 |
+| 作者滚动选择框与旧坐标 | [作者预览回归](../../frontend/ui/src/author_preview/slot_update_tests.rs)验证 20+40px 位移、零重排时换租约、裁剪外拒绝命中及 idle/hover 复用 |
 | 包装控件确定尺寸穿透 | [FrameContainer](../../eui/src/widgets/frame_container.rs)、[SizeBox](../../eui/src/layout/size_box.rs)、[Canvas](../../eui/src/layout/canvas.rs)、[ScrollView](../../eui/src/widgets/scroll_view.rs)既有回归 |
 | min 大于父可用区 | [定位容器](../../eui/src/layout/positioned.rs)、[SizeBox](../../eui/src/layout/size_box.rs)保留子项 min 与父分配/裁剪边界 |
 | Button/Label/TextInput 实际外框 | 三类叶子 Slot 回归及 Desktop/Web 实际背景、文字、命中与输入检查 |
-| 连续拖动及取消 | [作者视图](../../app/cell_editor/src/ui_author_view.rs)两次 Move 保持运行时身份；释放单次提交，失效、Escape、只读取消 |
-| 多选、复制、重排、重设父级、单位和锚点 | [正式控制器](../../app/cell_editor/src/project_controller.rs)真实 Session 与 [作者视图](../../app/cell_editor/src/ui_author_view.rs)回归；Desktop 复制到第二格、下移及 Undo；Web 重设父级实际观察 |
+| 连续拖动及取消 | [作者视图](../../frontend/ui/src/author_view.rs)两次 Move 保持运行时身份；释放单次提交，失效、Escape、只读取消 |
+| 多选、复制、重排、重设父级、单位和锚点 | [正式控制器](../../app/cell_editor/src/project_controller.rs)真实 Session 与 [作者视图](../../frontend/ui/src/author_view.rs)回归；Desktop 复制到第二格、下移及 Undo；Web 重设父级实际观察 |
 | 多子旧 Canvas | [项目会话回归](../../editor/ui/tests/layout_project_session.rs)三个子项、保存/草稿双镜像迁移、正式构建/排列/绘制/逐项命中、保存重开及稳定包装身份 |
 | 样式与来源身份 | [迁移](../../editor/ui/src/layout_migration.rs)、[来源 key](../../eui/src/declarative/builder/source_keys_tests.rs)、作者预览回归保持作者名称与来源身份边界 |
 | 构建与提交一致校验 | [布局 Adapter](../../editor/ui/src/layout_adapter.rs)及纯布局验证拒绝旁路属性、无基准百分比、重复区域和非法批量 |

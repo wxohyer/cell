@@ -3,9 +3,9 @@
 mod widget_palette;
 use widget_palette::UiWidgetPalette;
 
-use crate::editor_input;
-use crate::ui_author_preview::{LayoutPreview, PreviewGeneration};
+use crate::author_preview::{LayoutPreview, PreviewGeneration};
 use cell_icons::{IconRef, builtin};
+use editor_ui_shared::input_intent as editor_input;
 use eui::layout::LayoutSupport;
 use eui::{
     DeclarativeError, EventContext, Renderer, StrokeStyle, UiEvent, UiEventKind, UiEventPhase,
@@ -173,7 +173,7 @@ struct State {
     epoch: u64,
     view_ids: Vec<WidgetId>,
     preview_pointer: Option<eui::PointerState>,
-    preview_modifiers: input::UiModifiers,
+    preview_modifiers: eui::UiModifiers,
     preview_focused: bool,
     platform: eui::UiFrame,
     input_actions: UiAuthorInputActions,
@@ -208,8 +208,7 @@ impl Default for UiAuthorViews {
     }
 }
 impl UiAuthorViews {
-    #[cfg(test)]
-    pub(crate) fn preview_label_text(&self, target: UiNodeId) -> Option<String> {
+    pub fn preview_label_text(&self, target: UiNodeId) -> Option<String> {
         let state = self.state.borrow();
         let node = state.document.as_ref()?.nodes.get(&target)?;
         let preview = state.preview.as_ref()?;
@@ -248,7 +247,7 @@ impl UiAuthorViews {
                 epoch: 1,
                 view_ids: vec![],
                 preview_pointer: None,
-                preview_modifiers: input::UiModifiers::default(),
+                preview_modifiers: eui::UiModifiers::default(),
                 preview_focused: false,
                 platform: eui::UiFrame::default(),
                 input_actions: UiAuthorInputActions::default(),
@@ -471,10 +470,7 @@ impl UiAuthorViews {
         }
         Ok(())
     }
-    pub(crate) fn apply_font_receipt(
-        &self,
-        receipt: &crate::project_controller::UiFontReceipt,
-    ) -> bool {
+    pub fn apply_font_receipt(&self, receipt: &crate::UiFontReceipt) -> bool {
         let mut s = self.state.borrow_mut();
         if s.revision == receipt.after_revision
             && s.document
@@ -538,7 +534,7 @@ impl UiAuthorViews {
         s.pan_inertia.cancel();
         s.preview_focused = false;
         s.preview_pointer = None;
-        s.preview_modifiers = input::UiModifiers::default();
+        s.preview_modifiers = eui::UiModifiers::default();
         s.platform = eui::UiFrame::default();
         s.completions.clear();
         s.error = None;
@@ -908,7 +904,7 @@ impl AuthorView {
     fn clear_preview_interaction(s: &mut State) {
         s.preview_focused = false;
         s.preview_pointer = None;
-        s.preview_modifiers = input::UiModifiers::default();
+        s.preview_modifiers = eui::UiModifiers::default();
         let viewport = s.viewport;
         let frame = s.preview.as_mut().and_then(|preview| {
             preview
@@ -1370,7 +1366,7 @@ impl AuthorView {
         }
         r.pop_clip();
     }
-    fn select(s: &mut State, id: Option<UiNodeId>, modifiers: input::UiModifiers) {
+    fn select(s: &mut State, id: Option<UiNodeId>, modifiers: eui::UiModifiers) {
         let mut nodes = s.selected_nodes.clone();
         if let Some(id) = id {
             if modifiers.control || modifiers.command {
@@ -4782,7 +4778,7 @@ mod tests {
         AuthorView::select(
             &mut s,
             Some(root),
-            input::UiModifiers {
+            eui::UiModifiers {
                 shift: true,
                 ..Default::default()
             },
@@ -4791,7 +4787,7 @@ mod tests {
         AuthorView::select(
             &mut s,
             Some(root),
-            input::UiModifiers {
+            eui::UiModifiers {
                 command: true,
                 ..Default::default()
             },

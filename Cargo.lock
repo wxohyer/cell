@@ -1295,6 +1295,7 @@ name = "editor_ui_shared"
 version = "0.1.0"
 dependencies = [
  "eui",
+ "math",
 ]
 
 [[package]]
@@ -4322,7 +4323,15 @@ dependencies = [
 name = "ui_editor_frontend"
 version = "0.1.0"
 dependencies = [
+ "cell_icons",
+ "cell_id",
+ "cell_project",
+ "cell_semantics",
+ "db",
  "editor_ui_shared",
+ "eui",
+ "math",
+ "ui_editor",
 ]
 
 [[package]]

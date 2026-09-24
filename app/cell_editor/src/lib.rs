@@ -57,8 +57,7 @@ mod scene_ui;
 pub mod three_d_acceptance;
 mod thumbnail_activity;
 mod ui;
-mod ui_author_preview;
-mod ui_author_view;
+use ui_editor_frontend as ui_author_view;
 #[cfg(target_arch = "wasm32")]
 mod web_resource_file_dialog;
 

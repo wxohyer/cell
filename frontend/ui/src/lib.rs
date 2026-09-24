@@ -1,6 +1,13 @@
-//! UI presentation registration. Canvas, palette and Inspector migration is M3.
+//! UI author views, palette, Inspector and retained preview presentation.
 
 use editor_ui_shared::{EditorDescriptor, EditorKind};
+
+pub mod author_preview;
+pub use author_preview::{LayoutPreview, PreviewGeneration, PreviewGeometry, PreviewNodeGeometry};
+pub mod author_view;
+pub use author_view::{UiAuthorAction, UiAuthorInputActions, UiAuthorViews};
+mod font_receipt;
+pub use font_receipt::UiFontReceipt;
 
 pub const DESCRIPTOR: EditorDescriptor = EditorDescriptor {
     kind: EditorKind::Ui,

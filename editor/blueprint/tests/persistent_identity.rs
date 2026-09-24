@@ -4,6 +4,19 @@ use cell_project::ProjectDomainAdapter;
 use math::Vec2;
 
 #[test]
+fn data_only_blueprint_can_be_saved_and_reopened_before_it_can_run() {
+    let adapter = BlueprintProjectAdapter::new();
+    let mut graph = BlueprintEditor::new();
+    let node = graph.add_node(NodeTemplate::Boolean, Vec2::new(30., 40.));
+    let bytes = adapter.encode(&graph).unwrap();
+    adapter.validate_commit(&bytes).unwrap();
+    let reopened = adapter.decode(&bytes).unwrap();
+    assert_eq!(reopened.nodes.len(), 1);
+    assert_eq!(reopened.nodes[0].id, node);
+    assert!(reopened.compile_runtime_graph().is_err());
+}
+
+#[test]
 fn node_and_dynamic_pin_identity_survive_reopen_and_change_on_branching() {
     let adapter = BlueprintProjectAdapter::new();
     let mut editor = BlueprintEditor::new();

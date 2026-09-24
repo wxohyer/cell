@@ -1,0 +1,63 @@
+# M7 总体验记录（进行中）
+
+外观仍以[当前程序 M0 实跑截图](cell-editor-modularization-m0-baseline-2026-09-25.md)
+为基准，不使用旧设计图。M6 对照图和实现见
+[Inspector 阶段记录](cell-editor-modularization-m6-2026-09-25.md)。
+
+## Web 实际操作
+
+在 Apple M4 上以 `trunk build` 的静态产物、`http://127.0.0.1:8080/` 和浏览器
+实际指针操作创建隔离项目 `Cell M7 QA 2026-09-25`：
+
+- UI：创建 Button、将 OverlayPanel Slot 的水平对齐从左改为中；同一帧右栏高亮和
+  画布位置更新，保存、关闭 Tab、重开后仍为中。
+- Scene：创建 Entity，以三轴 `InputNumber` 把位置 X 步进到 0.1；保存、关闭 Tab、
+  重开后仍显示 0.1。
+- Blueprint：创建布尔节点，右栏直接单击把值从 `true` 改为 `false`，节点值同步
+  回显。最初保存失败：`CommitWorkingCopy` 在 prepare 时强制编译不完整图，返回
+  `NoExecutableNode`。修复后工具栏保存清除“未保存”标记；页面重载、重开项目后
+  值仍为 `false`，状态仍为已保存。运行编译仍可单独报告该图不可执行。
+
+启动时浏览器控制台偶有 `submitted frame count exceeded`，画面随后正常显示；
+这是 M0/M1 已存在的 GPU 在途提交压力现象，本轮未将其误报为通过。
+
+## 同机成对性能
+
+使用 M0 提交 `d0deb5a6` 与 M7 当前源码各自编译出的测试二进制，在同一
+Apple M4/Metal、debug smoke、200 节点和 199 条连接、每场景 12 帧预热与 60 帧
+采样下交错执行五对。[十份原始报告](evidence/cell-editor-modularization-m7/)包含
+每帧计时与资源/网格计数。以下是各对相对变化的中位数；负值为缩短：
+
+| 场景 | CPU 帧 P95 | CPU 帧 P99 | 输入至 GPU 完成 P95 | 输入至 GPU 完成 P99 |
+| --- | ---: | ---: | ---: | ---: |
+| 适应视图 | -0.8% | -1.5% | -0.1% | +0.8% |
+| 1:1 局部 | -1.3% | -5.2% | -0.2% | -1.0% |
+| 鼠标拖动 | +0.8% | +1.6% | +2.6% | -1.4% |
+
+几何缓存命中/重建和最大顶点数在十次鼠标拖动报告里相同；五对中有一次当前版
+CPU 帧 P95 9.70 ms、P99 12.24 ms，其余四次 P95 约 5.75–5.82 ms。
+这一组是离屏 GPU 完成时间，包含设备调度波动，不包含窗口合成、真实项目
+属性提交或 UI/Scene 端到端回显，不能据此宣布 M7 响应门禁全部通过。
+
+以只读 Session 打开用户的 `/Volumes/App/Cell Projects/Petrol_Engine.cell`，对
+`Main.scene` 连续两次构建 `Edit Fast` CPU 资源快照，保持同一
+`ResourceCache`：[原始运行日志](evidence/cell-editor-modularization-m7/real-scene-cache.txt)。
+第一次约 1.33 秒，第二次约 0.56 秒；264 个绘制图元保持相同，约 11.08 MB
+payload 第二次读取量为零、缓存累计命中 557 项，保留约 25.48 MB 缓存资源。
+描述符授权两次都重新检查约 3.85 MB，这是授权边界而非资源重新解码。
+该探针不调用 GPU、不模拟 Tab 切换，也没有改动用户项目。
+
+`cargo test --locked -p cell_project --features memory-first-authoring --test session_edit`
+两项通过，证明试验性会话的接受编辑、恢复与发布边界在无窗口核心层可用；
+正式 `cell_editor` 尚未启用该 feature，不能将此结果当成三编辑器的默认保存路径验收。
+
+## Native 与未关闭门禁
+
+`cargo build --locked -p cell_editor --bin cell_editor_desktop` 通过；以只读模式启动
+`/Volumes/App/Cell Projects/Petrol_Engine.cell` 进程，没有启动日志错误。macOS
+当前处于锁定状态，计算机操作接口无法读取原生窗口，因而真实窗口画面、输入、
+动画和保存交互尚未验证。没有对该用户项目写入。
+
+GPU/缩略图资源冷/热压力、异常退出和恢复、保存中继续编辑、外改与多 Tab 冲突、真实窗口
+输入到回显 P95/P99，以及计划中未完成的 Host 收薄/动态 Inspector 声明式字段
+仍需继续；在这些门禁关闭前不把新的会话/持久行为切为默认，也不宣称全阶段完成。

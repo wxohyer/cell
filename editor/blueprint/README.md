@@ -32,7 +32,9 @@
 `BlueprintSemanticAdapter` 负责快照/验证；`BlueprintEditSession` 可执行创建、移动、属性、连接
 、断开 Pin 全部连接和删除 Action 并推进文档 Revision，但故意不保存独立 Undo 历史。应用写入通过
 `BlueprintProjectAdapter` 编码工作副本，再由 `cell_project` 的同一 ChangeSet/History 发布、
-撤销和保存。提交会校验运行图、写 Content 源文件、不可变 Blob 和 AssetRevision。
+撤销和保存。提交校验节点/Pin 身份、属性与连线等可持久化结构；即使运行图尚未
+连通，也允许保存作者工作。`compile_runtime_graph` 只在执行/编译时检查可执行性。
+发布写 Content 源文件、不可变 Blob 和 AssetRevision。
 权威 Diff 使用完整内部快照；公开 Query 的 256 默认页和 4096 上限不影响事务比较。
 
 旧数字身份通过[项目领域迁移](../../docs/architecture/project-domain-migration.md)显式升级；
@@ -68,7 +70,8 @@ cargo test -p blueprint_editor
 
 Format Text 参数数改变保留存续输入与输出 Pin 身份；减少参数会删除对应输入连线，增加时
 分配新 Pin ID，不能复用已删除身份。语义快照包含完整高级属性和参数数量，使权威 Diff
-覆盖实际持久变化。保存仍经原有编码、身份校验和运行图编译；不另建历史或文件格式。
+覆盖实际持久变化。保存仍经原有编码、身份和连线校验；可执行性由运行图编译
+单独报告，不另建历史或文件格式。
 
 ## 选区片段与批量编辑
 

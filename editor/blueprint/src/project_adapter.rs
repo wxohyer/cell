@@ -580,14 +580,10 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
     }
 
     fn validate_commit(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
-        let editor = self.decode(bytes)?;
-        if editor.nodes.is_empty() {
-            return Ok(());
-        }
-        editor
-            .compile_runtime_graph()
-            .map(|_| ())
-            .map_err(|error| adapter_failure(format!("Blueprint compile failed: {error:?}")))
+        // A saved author graph may be incomplete. Decode checks persistent identities,
+        // properties and every connection; executable control flow is checked only
+        // when the user runs/compiles the Blueprint.
+        self.decode(bytes).map(|_| ())
     }
 }
 

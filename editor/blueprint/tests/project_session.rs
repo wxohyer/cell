@@ -1002,14 +1002,14 @@ fn advanced_properties_and_pin_disconnect_share_project_history_and_save() {
                 .connections
                 .is_empty()
         );
-        // A disconnected required execution output is valid draft state but not savable.
+        // An incomplete execution path is savable author work; run-time compilation
+        // still rejects it independently of storage validation.
         use cell_project::ProjectDomainAdapter;
         assert!(
             adapter
                 .validate_commit(&fixture.session.state().working_copies[&fixture.asset].bytes)
-                .is_err()
+                .is_ok()
         );
-        fixture.execute(ProjectCommand::Undo).await;
         fixture
             .execute(ProjectCommand::CommitWorkingCopy {
                 asset: fixture.asset,
@@ -1041,7 +1041,8 @@ fn advanced_properties_and_pin_disconnect_share_project_history_and_save() {
         assert_eq!(settings.color, blueprint_editor::PrintStringColor::Red);
         assert_eq!(settings.key, "message-slot");
         assert_eq!(settings.text, "persist me");
-        assert_eq!(graph.connections.len(), 1);
+        assert!(graph.connections.is_empty());
+        assert!(graph.compile_runtime_graph().is_err());
     });
 }
 

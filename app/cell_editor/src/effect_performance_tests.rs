@@ -28,6 +28,77 @@ const SAMPLE_COUNT: usize = 120;
 const WARMUP_COUNT: usize = 8;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+/// Real project read-only CPU cache probe, independent of the optional FX lesson assets.
+/// `CELL_SCENE_PROJECT=/absolute/path/Petrol_Engine.cell cargo test --locked -p cell_editor
+/// --lib saved_main_scene_cache_probe -- --ignored --nocapture --test-threads=1`
+#[test]
+#[ignore = "requires CELL_SCENE_PROJECT; reads a real Main.scene without modifying the project"]
+fn saved_main_scene_cache_probe() -> Result<()> {
+    pollster::block_on(async {
+        let path =
+            PathBuf::from(std::env::var_os("CELL_SCENE_PROJECT").ok_or("set CELL_SCENE_PROJECT")?);
+        if !path.is_absolute() || !path.exists() {
+            return Err("CELL_SCENE_PROJECT must be an existing absolute project path".into());
+        }
+        let user_state = tempfile::tempdir()?;
+        let provider = DesktopProjectStoreProvider::with_user_state_root(user_state.path());
+        let session = provider
+            .open_project(
+                ProjectLocator::DesktopPath(path),
+                ProjectAccessMode::ReadOnly,
+            )
+            .await?;
+        let port = session.as_ref();
+        register(port)?;
+        let catalog = port.current_catalog()?;
+        let asset = catalog
+            .asset_by_path(&AssetPath::new("Main.scene")?)
+            .filter(|asset| asset.kind == AssetKind::Scene)
+            .ok_or("project has no Scene asset at Main.scene")?;
+        let project = port.manifest().project_id;
+        let revision = ProjectRevision::new(port.current_explorer_snapshot()?.generation);
+        let cache = Arc::new(scene_editor::resource_cache::ResourceCache::new(
+            Default::default(),
+        ));
+        let limits = SceneSnapshotLimits {
+            max_resource_bytes: 768 * 1024 * 1024,
+            ..Default::default()
+        };
+        let mut results = Vec::new();
+        for _ in 0..2 {
+            let start = Instant::now();
+            let snapshot = SceneResourceSnapshot::load_with_cache(
+                port,
+                project,
+                asset.id,
+                revision,
+                limits,
+                OperationContext::default(),
+                None,
+                cell_3d::display::ResourceDemand::FLAT,
+                Some(cache.clone()),
+            )
+            .await?;
+            results.push((
+                start.elapsed().as_secs_f64() * 1000.,
+                snapshot.stats,
+                snapshot.projection.draws.len(),
+                cache.stats(),
+            ));
+        }
+        assert_eq!(results[0].2, results[1].2);
+        if results[0].1.resource_bytes_read > 0 {
+            assert_eq!(results[1].1.resource_bytes_read, 0);
+            assert!(results[1].3.cache_hits > results[0].3.cache_hits);
+        }
+        eprintln!(
+            "Main.scene read-only cold={:?} warm={:?}",
+            results[0], results[1]
+        );
+        Ok(())
+    })
+}
+
 /// Run only when requested, for example:
 /// CELL_FX_PROJECT=/absolute/path/Petrol_Engine_Effects.cell <test-binary>
 /// effect_performance_tests::saved_main_scene_cpu_performance --ignored --nocapture --test-threads=1

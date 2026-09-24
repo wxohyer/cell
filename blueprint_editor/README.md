@@ -1,6 +1,6 @@
-# editor
+# blueprint_editor
 
-`editor` 是平台无关的 Blueprint 可视编辑模型。它管理画布变换、节点模板、Pin、
+`blueprint_editor` 是平台无关的 Blueprint 可视编辑模型。它管理画布变换、节点模板、Pin、
 选择、移动、类型化连接、运行状态，并把当前可视图编译成 `blueprint::Graph`。
 
 ## 职责
@@ -24,8 +24,8 @@
 
 ## 依赖
 
-`editor` 依赖 `blueprint`、`math`、`cell_id`、`cell_semantics`、`cell_project` 等共享契约；
-准确依赖和 feature 以 Cargo.toml 为准。`blueprint` 不得反向依赖 `editor`。
+`blueprint_editor` 依赖 `blueprint`、`math`、`cell_id`、`cell_semantics`、`cell_project` 等共享契约；
+准确依赖和 feature 以 Cargo.toml 为准。`blueprint` 不得反向依赖 `blueprint_editor`。
 
 作者节点和 Pin 使用类型化 UUID，schema 2 的连线保存持久 Pin 引用；
 运行图保留密集索引。语义路径绑定资产、节点与 Pin 完整身份。只读
@@ -41,7 +41,7 @@
 ## 验证
 
 ```bash
-cargo test -p editor
+cargo test -p blueprint_editor
 ```
 
 应用集成见 [`app/cell_blueprint`](../app/cell_blueprint/README.md)。

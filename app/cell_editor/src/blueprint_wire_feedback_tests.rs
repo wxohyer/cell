@@ -12,8 +12,8 @@ struct Fixture {
 fn fixture(connected: bool) -> Fixture {
     use cell_id::IdGeneratorExt;
     let mut graph = BlueprintEditor::new();
-    let from = graph.add_node(editor::NodeTemplate::Float, Vec2::new(40., 40.));
-    let to = graph.add_node(editor::NodeTemplate::Add, Vec2::new(400., 80.));
+    let from = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::new(40., 40.));
+    let to = graph.add_node(blueprint_editor::NodeTemplate::Add, Vec2::new(400., 80.));
     if connected {
         graph.connect(from, 0, to, 0).unwrap();
     }
@@ -108,7 +108,7 @@ fn deliver(f: &mut Fixture, graph: BlueprintEditor) {
         .sync_author_snapshot(f.graph.clone(), c, Some(f.from), "confirmed".into());
     assert!(f.views.state.borrow().pending_wire.is_none());
 }
-fn visible(f: &Fixture) -> Vec<editor::BlueprintConnection> {
+fn visible(f: &Fixture) -> Vec<blueprint_editor::BlueprintConnection> {
     presented_edges(&f.graph, view(f).wire_preview(&f.graph)).collect()
 }
 /// Exercise the actual fallback wire pass, including exclusion of the animated edge.
@@ -338,7 +338,7 @@ fn connect_replacement_and_output_disconnect_preserve_exact_topology() {
     let f = fixture(true);
     let mut graph = (*f.graph).clone();
     graph.connect(f.from, 0, f.to, 1).unwrap();
-    let third = graph.add_node(editor::NodeTemplate::Float, Vec2::new(40., 250.));
+    let third = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::new(40., 250.));
     let kind = BlueprintEditKind::Connect {
         from_node: third,
         from_pin: graph.node(third).unwrap().pin_id(0).unwrap(),
@@ -379,9 +379,12 @@ fn busy_status_repaint_does_not_rebuild_static_geometry() {
 #[test]
 fn warm_wire_hit_uses_retained_samples_and_pan_does_not_rebuild() {
     let mut graph = BlueprintEditor::new();
-    let source = graph.add_node(editor::NodeTemplate::Float, Vec2::ZERO);
+    let source = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::ZERO);
     for n in 0..1000 {
-        let target = graph.add_node(editor::NodeTemplate::Add, Vec2::new(500., n as f32 * 180.));
+        let target = graph.add_node(
+            blueprint_editor::NodeTemplate::Add,
+            Vec2::new(500., n as f32 * 180.),
+        );
         graph.connect(source, 0, target, 0).unwrap();
     }
     let graph = Arc::new(graph);

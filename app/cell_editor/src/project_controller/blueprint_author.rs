@@ -1,12 +1,12 @@
 //! Blueprint authoring uses ProjectSession transactions; the controller owns transient selection only.
 use super::*;
 use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditContext, BlueprintEditKind};
+use blueprint_editor::{BlueprintEditor, BlueprintProjectAdapter, NodeId};
 use cell_id::IdGeneratorExt;
 use cell_project::{ProjectAuthorDocumentRequest, ProjectRevision};
 use cell_semantics::{
     SemanticActionRequest, SemanticChange, SemanticName, SemanticPath, SemanticRef, SemanticValue,
 };
-use editor::{BlueprintEditor, BlueprintProjectAdapter, NodeId};
 use std::collections::BTreeMap;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::JsCast;
@@ -140,7 +140,8 @@ impl ProjectController {
     /// Immutable author fragment; copying also works in an authorized read-only session.
     pub fn blueprint_copy_fragment(&self, nodes: &[NodeId]) -> Result<String, String> {
         let snapshot = self.blueprint_snapshot().ok_or("蓝图作者文档尚未加载")?;
-        editor::copy_blueprint_fragment(&snapshot.document, nodes).map_err(|e| e.to_string())
+        blueprint_editor::copy_blueprint_fragment(&snapshot.document, nodes)
+            .map_err(|e| e.to_string())
     }
     pub fn blueprint_status(&self) -> String {
         if self.blueprint_key().is_none() {
@@ -671,7 +672,7 @@ impl ProjectController {
         let node_ref = |node: NodeId| {
             blueprint_ref(asset, "blueprint.node", format!("graph/main/node/{node}"))
         };
-        let pin_ref = |node: NodeId, pin: editor::BlueprintPinId| {
+        let pin_ref = |node: NodeId, pin: blueprint_editor::BlueprintPinId| {
             blueprint_ref(
                 asset,
                 "blueprint.pin",
@@ -696,7 +697,7 @@ impl ProjectController {
                 arguments.insert(
                     blueprint_name("blueprint.node_kind"),
                     SemanticValue::Text(
-                        editor::BlueprintNodeRegistry::new()
+                        blueprint_editor::BlueprintNodeRegistry::new()
                             .definition(template)
                             .kind
                             .to_string(),

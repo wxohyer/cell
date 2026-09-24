@@ -120,7 +120,7 @@ probe 原程序和原输出保存在[证据文本](icon-and-graphics-audit-2026-
 
 Blueprint 同样存在前置差距：[NodeKind](../../blueprint/src/graph.rs) 10 为固定枚举，
 [ExecutionContext](../../blueprint/src/execution.rs) 152 没有场景端口，
-[BlueprintNodeRegistry](../../editor/src/semantics.rs) 154–181 只是固定模板元数据，
+[BlueprintNodeRegistry](../../blueprint_editor/src/semantics.rs) 154–181 只是固定模板元数据，
 [Value::Object](../../blueprint/src/value.rs) 70 是字符串。
 蓝图驱动场景需新增通用宿主操作、类型化引用与编译桥接，不能只“注册几个图标/节点”便称完成。
 

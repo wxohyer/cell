@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use blueprint_editor::{BlueprintProjectAdapter, NodeTemplate};
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_permission::{Effect, PolicyId, PolicyRule, PrincipalContext, ScopePath, SubjectSelector};
 use cell_project::{
@@ -13,7 +14,6 @@ use cell_semantics::{
 };
 use cell_storage::{MemoryStorage, OperationContext, Storage, VirtualPath};
 use db::{AssetKind, AssetPath, AssetRecord, ProjectId, ResourceCatalog};
-use editor::{BlueprintProjectAdapter, NodeTemplate};
 
 struct Fixture {
     principal: PrincipalContext,
@@ -175,12 +175,12 @@ fn blueprint_and_explorer_edits_share_history_compile_and_reopen() {
         let begin = authored
             .nodes
             .iter()
-            .find(|node| node.template == editor::NodeTemplate::BeginPlay)
+            .find(|node| node.template == blueprint_editor::NodeTemplate::BeginPlay)
             .unwrap();
         let print = authored
             .nodes
             .iter()
-            .find(|node| node.template == editor::NodeTemplate::PrintString)
+            .find(|node| node.template == blueprint_editor::NodeTemplate::PrintString)
             .unwrap();
         let print_id = print.id;
         let begin_pin = format!(
@@ -404,8 +404,8 @@ fn blueprint_fragment_cut_paste_is_one_history_step_and_survives_save_reopen() {
     pollster::block_on(async {
         let mut f = Fixture::new().await;
         let adapter = BlueprintProjectAdapter::new();
-        let source = editor::BlueprintEditor::default();
-        let initial = editor::copy_blueprint_fragment(
+        let source = blueprint_editor::BlueprintEditor::default();
+        let initial = blueprint_editor::copy_blueprint_fragment(
             &source,
             &source.nodes.iter().map(|node| node.id).collect::<Vec<_>>(),
         )
@@ -430,7 +430,7 @@ fn blueprint_fragment_cut_paste_is_one_history_step_and_survives_save_reopen() {
         let history_len = f.session.history_state().undo_len;
         let graph = adapter.decode(&before).unwrap();
         let selected = graph.nodes.iter().map(|node| node.id).collect::<Vec<_>>();
-        let clipboard = editor::copy_blueprint_fragment(&graph, &selected).unwrap();
+        let clipboard = blueprint_editor::copy_blueprint_fragment(&graph, &selected).unwrap();
         assert_eq!(f.session.revision(), revision);
         assert_eq!(f.session.history_state().undo_len, history_len);
         let delete = f.semantic_request(
@@ -530,8 +530,8 @@ fn blueprint_fragment_failed_batch_preserves_project_revision_history_and_author
     pollster::block_on(async {
         let mut f = Fixture::new().await;
         let graph_ref = reference(f.asset, "blueprint.graph", "graph/main");
-        let source = editor::BlueprintEditor::default();
-        let payload = editor::copy_blueprint_fragment(
+        let source = blueprint_editor::BlueprintEditor::default();
+        let payload = blueprint_editor::copy_blueprint_fragment(
             &source,
             &source.nodes.iter().map(|node| node.id).collect::<Vec<_>>(),
         )
@@ -625,12 +625,12 @@ fn dirty_blueprint_copy_remaps_nodes_and_ports_in_both_images_and_history() {
         let begin = graph
             .nodes
             .iter()
-            .find(|node| node.template == editor::NodeTemplate::BeginPlay)
+            .find(|node| node.template == blueprint_editor::NodeTemplate::BeginPlay)
             .unwrap();
         let print = graph
             .nodes
             .iter()
-            .find(|node| node.template == editor::NodeTemplate::PrintString)
+            .find(|node| node.template == blueprint_editor::NodeTemplate::PrintString)
             .unwrap();
         let connect = f.semantic_request(
             reference(
@@ -670,7 +670,7 @@ fn dirty_blueprint_copy_remaps_nodes_and_ports_in_both_images_and_history() {
         let source_node = source
             .nodes
             .iter()
-            .find(|node| node.template == editor::NodeTemplate::Float)
+            .find(|node| node.template == blueprint_editor::NodeTemplate::Float)
             .unwrap();
         let node = source_node.id;
         let action = f.semantic_request(
@@ -730,18 +730,21 @@ fn dirty_blueprint_copy_remaps_nodes_and_ports_in_both_images_and_history() {
         let draft_node = draft
             .nodes
             .iter()
-            .find(|node| node.template == editor::NodeTemplate::Float)
+            .find(|node| node.template == blueprint_editor::NodeTemplate::Float)
             .unwrap();
         let saved_node = saved
             .nodes
             .iter()
-            .find(|node| node.template == editor::NodeTemplate::Float)
+            .find(|node| node.template == blueprint_editor::NodeTemplate::Float)
             .unwrap();
         assert_ne!(draft_node.id, node);
         assert_eq!(draft_node.id, saved_node.id);
         assert_ne!(draft_node.pin_id(0), source_node.pin_id(0));
         assert_eq!(draft_node.pin_id(0), saved_node.pin_id(0));
-        assert_eq!(draft_node.property, editor::NodeProperty::Float(42.0));
+        assert_eq!(
+            draft_node.property,
+            blueprint_editor::NodeProperty::Float(42.0)
+        );
         assert_eq!(saved_node.property, source_node.property);
         f.execute(ProjectCommand::Undo).await;
         f.execute(ProjectCommand::Redo).await;
@@ -752,7 +755,7 @@ fn dirty_blueprint_copy_remaps_nodes_and_ports_in_both_images_and_history() {
             restored
                 .nodes
                 .iter()
-                .find(|node| node.template == editor::NodeTemplate::Float)
+                .find(|node| node.template == blueprint_editor::NodeTemplate::Float)
                 .unwrap()
                 .id,
             draft_node.id
@@ -907,7 +910,7 @@ fn advanced_properties_and_pin_disconnect_share_project_history_and_save() {
         let print = graph
             .nodes
             .iter()
-            .find(|node| node.template == editor::NodeTemplate::PrintString)
+            .find(|node| node.template == blueprint_editor::NodeTemplate::PrintString)
             .unwrap();
         let print_id = print.id;
         let print_ref = reference(
@@ -941,7 +944,7 @@ fn advanced_properties_and_pin_disconnect_share_project_history_and_save() {
         let begin = graph
             .nodes
             .iter()
-            .find(|node| node.template == editor::NodeTemplate::BeginPlay)
+            .find(|node| node.template == blueprint_editor::NodeTemplate::BeginPlay)
             .unwrap();
         let pin = reference(
             fixture.asset,
@@ -1028,13 +1031,14 @@ fn advanced_properties_and_pin_disconnect_share_project_history_and_save() {
         let graph = adapter
             .decode(&reopened.state().working_copies[&fixture.asset].bytes)
             .unwrap();
-        let editor::NodeProperty::PrintString(settings) = &graph.node(print_id).unwrap().property
+        let blueprint_editor::NodeProperty::PrintString(settings) =
+            &graph.node(print_id).unwrap().property
         else {
             panic!("Print String properties missing")
         };
         assert!(!settings.print_to_screen && !settings.print_to_log);
         assert_eq!(settings.duration, 4.5);
-        assert_eq!(settings.color, editor::PrintStringColor::Red);
+        assert_eq!(settings.color, blueprint_editor::PrintStringColor::Red);
         assert_eq!(settings.key, "message-slot");
         assert_eq!(settings.text, "persist me");
         assert_eq!(graph.connections.len(), 1);
@@ -1046,8 +1050,8 @@ fn blueprint_group_move_one_history_step_conflict_undo_and_save_reopen() {
     pollster::block_on(async {
         let mut f = Fixture::new().await;
         let adapter = BlueprintProjectAdapter::new();
-        let source = editor::BlueprintEditor::default();
-        let payload = editor::copy_blueprint_fragment(
+        let source = blueprint_editor::BlueprintEditor::default();
+        let payload = blueprint_editor::copy_blueprint_fragment(
             &source,
             &source.nodes.iter().map(|n| n.id).collect::<Vec<_>>(),
         )

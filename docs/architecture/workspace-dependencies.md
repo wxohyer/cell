@@ -30,7 +30,7 @@ flowchart LR
     p21["cell_ui_workbench"]
     p22["console_demo"]
     p23["db"]
-    p24["editor"]
+    p24["blueprint_editor"]
     p25["eui"]
     p26["eui_components"]
     p27["eui_control"]

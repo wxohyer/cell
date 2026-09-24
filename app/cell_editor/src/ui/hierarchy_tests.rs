@@ -553,7 +553,7 @@ fn blueprint_tree_drop_only_locates_existing_node_without_author_changes() {
     editor.apply_blueprint_action(BlueprintEditAction {
         context,
         kind: BlueprintEditKind::Create {
-            template: editor::NodeTemplate::BeginPlay,
+            template: blueprint_editor::NodeTemplate::BeginPlay,
             position: Vec2::new(1400., 900.),
         },
     });
@@ -687,7 +687,7 @@ fn hierarchy_rename_and_ui_paste_use_project_commands() {
     blueprint_editor.apply_blueprint_action(BlueprintEditAction {
         context,
         kind: BlueprintEditKind::Create {
-            template: editor::NodeTemplate::Boolean,
+            template: blueprint_editor::NodeTemplate::Boolean,
             position: Vec2::new(80., 80.),
         },
     });

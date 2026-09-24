@@ -25,7 +25,7 @@
 
 ## 边界
 
-- `blueprint` 拥有运行语义，`editor` 负责把可视图编译为运行时图。
+- `blueprint` 拥有运行语义，`blueprint_editor` 负责把可视图编译为运行时图。
 - 执行器不读取 Widget、Shape、窗口或 GPU 状态。
 - 宿主负责时间推进、通过 `ctx.budget.cancel()` 发出取消并显示结果；取消在下一求值/循环安全点生效。
 
@@ -35,7 +35,7 @@
 cargo test -p blueprint
 ```
 
-编辑器集成见 [`editor`](../editor/README.md) 和
+编辑器集成见 [`blueprint_editor`](../blueprint_editor/README.md) 和
 [`app/cell_blueprint`](../app/cell_blueprint/README.md)。
 
 执行记录的墙钟时间使用共享 `web-time` 适配：桌面重导出标准库时间，浏览器使用其受支持的实现。

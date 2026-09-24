@@ -3613,7 +3613,7 @@ fn register_session_adapters(session: &dyn ProjectSessionPort) -> Result<(), Str
         Err(error) => return Err(error.to_string()),
     };
     let adapters: Vec<Arc<dyn cell_project::ProjectDomainAdapter>> = vec![
-        Arc::new(editor::BlueprintProjectAdapter::new()),
+        Arc::new(blueprint_editor::BlueprintProjectAdapter::new()),
         Arc::new(ui_editor::UiProjectAdapter::layout_authoring()),
         Arc::new(scene_editor::SceneProjectAdapter::new_gaussian()),
         Arc::new(scene_editor::PrefabProjectAdapter::new_gaussian()),
@@ -4632,7 +4632,7 @@ mod tests {
         }))
         .unwrap();
         session
-            .register_domain_adapter(Arc::new(editor::BlueprintProjectAdapter::new()))
+            .register_domain_adapter(Arc::new(blueprint_editor::BlueprintProjectAdapter::new()))
             .unwrap();
         register_session_adapters(session.as_ref()).unwrap();
         register_session_adapters(session.as_ref()).unwrap();

@@ -45,7 +45,7 @@ flowchart TD
     Apps["app/*\n产品组合根"]
     Arena["arena/* / examples/*\n试炼与验证"]
 
-    BlueprintEditor["editor\nBlueprint 可视编辑"]
+    BlueprintEditor["blueprint_editor\nBlueprint 可视编辑"]
     UiEditor["ui_editor"]
     SceneEditor["scene_editor"]
 
@@ -167,7 +167,7 @@ flowchart TD
 | 领域运行时 | `blueprint`、`animation` | Blueprint 运行图、执行与调试；平台无关的曲线、补间、序列和调度 |
 | 输入与表现框架 | `input`、`eui`、`render` | 平台输入归一化、保留式 UI、布局与事件、wgpu 设备、UI 绘制与图集 |
 | UI 组合与宿主 | `eui_components`、`eui_project`、`eui_control`、`eui_winit` | 可复用工作区组件、项目 UI 投影适配、Control 到宿主策略适配、winit 窗口/Input/GPU 提交与多窗口装配 |
-| 领域编辑器 | `editor`、`ui_editor`、`scene_editor` | Blueprint 可视图与编译、UI 文档与绑定、Scene/Prefab Project Adapter 与语义编辑 |
+| 领域编辑器 | `blueprint_editor`、`ui_editor`、`scene_editor` | Blueprint 可视图与编译、UI 文档与绑定、Scene/Prefab Project Adapter 与语义编辑 |
 | Console | `cell_console` | 平台无关的 Console 会话、脱敏历史、补全、搜索、过滤、输出和展示模型 |
 | 产品组合 | `app/*` | 选择平台后端、注册领域 Adapter、装配窗口、命令、项目会话、UI、渲染和产品工作流 |
 | 试炼与示例 | `arena/*`、`examples/*` | 实验、独立交互验证、性能验证、回归和使用向导；不作为正式依赖来源 |
@@ -380,7 +380,7 @@ flowchart LR
 - `cell_icons` 拥有图标引用、包与准备策略，依赖 graphics；应用选包，EUI 管理图集绑定；
 - `eui_winit` 拥有窗口、IME、剪贴板、帧调度、Surface 和 GPU 提交装配；
 - `render` 拥有 GPU 上下文、场景和绘制资源，不拥有项目持久化和编辑器业务规则；
-- `editor`、`ui_editor` 和 `scene_editor` 保持平台无关，不创建窗口或 wgpu Surface。
+- `blueprint_editor`、`ui_editor` 和 `scene_editor` 保持平台无关，不创建窗口或 wgpu Surface。
 
 共享 SVG 已有受限光栅与矢量输出，矢量支持有界线性/径向渐变；render 在原绘制位置合成局部
 MSAA 结果。小尺寸注册 UI 图标继续使用 EUI 光栅图集；这不意味着任意 SVG 特性或多来源实时
@@ -478,9 +478,9 @@ Transport 或 Host Adapter 内。具体能力矩阵见[平台模型](platform-mo
   graphics 抽取后的约束见 [ADR-0026](../adr/0026-cpu-graphics.md)，不再沿用首期“零 Cell 依赖”描述。
 - `db` 可以持久化权限策略，但不拥有 ProjectSession、活动编辑器、Widget、网络或领域执行。
 - `cell_project` 不依赖 EUI、渲染、应用或 Blueprint/UI/Scene 具体实现；领域能力通过 Adapter 注入。
-- `blueprint` 不依赖 `editor`；运行时图不引用画布表现类型。
+- `blueprint` 不依赖 `blueprint_editor`；运行时图不引用画布表现类型。
 - `eui_components` 不依赖 `eui_winit`、领域服务、`app/*` 或 `arena/*`。
-- `editor`、`ui_editor` 和 `scene_editor` 不拥有窗口、Surface 或平台事件循环。
+- `blueprint_editor`、`ui_editor` 和 `scene_editor` 不拥有窗口、Surface 或平台事件循环。
 - `app/*` 是依赖装配和平台生命周期的唯一组合层。
 - 正式 crate 不依赖 `arena/*` 或 `examples/*`；试验成熟后先提升到正式 crate，再由应用组合。
 - 共享代码默认保持 Desktop 与 `wasm32-unknown-unknown` 兼容；平台专属能力必须使用窄 `cfg` 隔离。

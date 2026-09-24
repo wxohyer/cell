@@ -3,7 +3,7 @@
 //! Node geometry and data-type visuals live here so the editor model remains
 //! renderer-independent and another theme can replace this layer later.
 
-use editor::{
+use blueprint_editor::{
     BlueprintConnection, BlueprintEditor, BlueprintNode, NodeId, NodeTemplate, PinDirection,
     PinType,
 };
@@ -203,7 +203,7 @@ impl BlueprintShapeLayer {
 
         if !matches!(
             node.property,
-            editor::NodeProperty::None | editor::NodeProperty::PrintString(_)
+            blueprint_editor::NodeProperty::None | blueprint_editor::NodeProperty::PrintString(_)
         ) {
             let pill = Rect::from_min_max(
                 Vec2::new(rect.min.x + 16.0 * scale, rect.max.y - 34.0 * scale),

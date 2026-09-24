@@ -17,7 +17,7 @@
 
 验证：`cargo fmt --all`、`cargo check --locked --workspace --all-targets`、
 `cargo check --locked -p cell_editor --target wasm32-unknown-unknown`、
-`cargo test --locked -p editor --tests`、`cargo test --locked -p cell_editor --lib ui::blueprint_tests`
+`cargo test --locked -p blueprint_editor --tests`、`cargo test --locked -p cell_editor --lib ui::blueprint_tests`
 和 `cargo test --locked -p cell_editor --lib blueprint_surface` 均通过。
 WebStorage 的 wasm 浏览器测试已编译；本机缺少匹配的自动浏览器 test runner，未宣称自动执行。
 新回归确认：连续两次位置修改不触发完整作者交付，回执展示与授权回读一致；批量移动

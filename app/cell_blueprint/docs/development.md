@@ -19,7 +19,7 @@ app/cell_blueprint/
 └── Trunk.toml
 ```
 
-平台无关的图状态位于 `editor`，运行语义位于 `blueprint`。
+平台无关的图状态位于 `blueprint_editor`，运行语义位于 `blueprint`。
 
 ## 状态流
 
@@ -73,7 +73,7 @@ winit / browser event
 
 ```bash
 cargo fmt --all -- --check
-cargo test -p editor -p cell_blueprint
+cargo test -p blueprint_editor -p cell_blueprint
 cargo check -p cell_blueprint
 ```
 

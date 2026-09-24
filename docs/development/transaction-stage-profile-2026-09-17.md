@@ -75,8 +75,8 @@ Release改值分阶段中位数：
 
 ### 1. 局部修改反复构造全图语义并求全图Diff
 
-editor/src/semantics.rs的target_exists与target_affordances各调用all_nodes；
-editor/src/project_adapter.rs的apply_action再构造before/after完整语义快照，并计算正向和反向完整Diff。
+blueprint_editor/src/semantics.rs的target_exists与target_affordances各调用all_nodes；
+blueprint_editor/src/project_adapter.rs的apply_action再构造before/after完整语义快照，并计算正向和反向完整Diff。
 一次有效操作至少构造四遍全图语义数据，包含无关节点、引脚、属性、关系、操作描述。
 两份快照12.813ms、两次Diff18.206ms均属于56.629ms适配器总成本。
 port_snapshot还会按引脚遍历连接和查找对端节点。

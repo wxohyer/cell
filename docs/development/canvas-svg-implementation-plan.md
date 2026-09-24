@@ -33,7 +33,7 @@
 | [math/src/uimesh.rs](../../graphics/src/paint.rs) | 各闭合轮廓独立三角扇填充；Vertex 含 shader mode、clip、UV；另有 painter order 与 glyph | 需要健壮填充；UI Mesh 是二维绘制协议，应整体调整所有权 |
 | [eui/src/renderer.rs](../../eui/src/renderer.rs) | 直接 SVG 入口依赖旧 math 实现；已有受检 mesh 绘制 | 新准备结果应接入现有 Renderer，避免控件内解析 |
 | [app/cell_blueprint/src/shape.rs](../../app/cell_blueprint/src/shape.rs) | 已绘制真实节点、Pin、连线 | 选择一个节点标题图形作产品验证 |
-| [editor/src/model.rs](../../editor/src/model.rs) | CanvasView 默认缩放范围 0.25–2.5 | 产品按 25%–250% 验证；更大倍率在实验页验证 |
+| [blueprint_editor/src/model.rs](../../blueprint_editor/src/model.rs) | CanvasView 默认缩放范围 0.25–2.5 | 产品按 25%–250% 验证；更大倍率在实验页验证 |
 | [Arena Blueprint README](../../arena/cell_blueprint_workbench/README.md) | 完整节点画布尚未接入 | 本批不以补齐 Workbench 画布作为前置工作 |
 
 旧解析器还存在默认 fill、单位、继承、Arc 后接平滑曲线的语义核查点；旧 SVG 非等比
@@ -81,7 +81,7 @@ G1 先引入 `graphics → math` 和绘制调用方的依赖，G2 再引入 `ico
 不得从 math 反向 re-export graphics，否则形成依赖环。一次迁移提交更新工作区内全部
 编译调用方，包括测试、bench、Playground、Console、retainer 和导出路径。
 需要兼容时由 EUI 等上层提供有截止条件的 re-export，不保留两份独立 UiMesh 类型。
-`editor` 和 `blueprint` 不新增图标、UI 或 GPU 依赖。
+`blueprint_editor` 和 `blueprint` 不新增图标、UI 或 GPU 依赖。
 
 G1 特别保留 `SharedUiMesh = Arc<UiMesh>` 的旧帧引用、同图集增长时的 UV 重算、
 不同 identity/content_epoch 的拒绝或重建，以及每个 Renderer 独立的上传进度。

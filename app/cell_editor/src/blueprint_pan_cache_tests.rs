@@ -1,5 +1,5 @@
 use super::*;
-use editor::NodeTemplate;
+use blueprint_editor::NodeTemplate;
 use eui::FontAtlas;
 use math::Color32;
 

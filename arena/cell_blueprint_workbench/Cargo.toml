@@ -18,7 +18,7 @@ cell_storage = { workspace = true }
 eui = { path = "../../eui" }
 eui_components = { workspace = true }
 eui_winit = { workspace = true }
-editor = { path = "../../editor" }
+blueprint_editor = { path = "../../blueprint_editor" }
 math = { path = "../../math" }
 serde = { workspace = true }
 serde_json = { workspace = true }

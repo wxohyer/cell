@@ -8,7 +8,7 @@ visible node. Each connection also sampled its Bezier curve again. With a large 
 node therefore repeated work for graph elements whose author data and screen geometry did not
 change.
 
-This document covers the Cell Editor Blueprint Canvas only. It does not alter the `editor`
+This document covers the Cell Editor Blueprint Canvas only. It does not alter the `blueprint_editor`
 model, runtime graph, ProjectSession, or author-document format.
 
 ## Design

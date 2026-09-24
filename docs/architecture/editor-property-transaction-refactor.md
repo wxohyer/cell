@@ -123,7 +123,7 @@ UI 字号/宽度仍可能使祖先和兄弟重新布局：< 1 ms 覆盖属性安
 
 | 基线现象 | 已测事实 | 直接改造点 |
 | --- | --- | --- |
-| 1,000 节点 Blueprint 改值 | 事务 P50 71.224 ms；Adapter P50 55.390 ms | `editor` 中完整反序列化、快照和 Diff；节点/Pin 查找索引 |
+| 1,000 节点 Blueprint 改值 | 事务 P50 71.224 ms；Adapter P50 55.390 ms | `blueprint_editor` 中完整反序列化、快照和 Diff；节点/Pin 查找索引 |
 | 1,000 控件 UI 字号 | 事务 P50 656.881 ms；两次 snapshot 详细样本合计约 408.634 ms | `ui_editor` 的 parent/Slot 全树扫描、完整语义投影和重复 build 校验 |
 | 1,000 控件 UI Slot 宽度 | 事务 P50 779.756 ms；`ui.child_links` 携带全部兄弟数据 | 对稳定父子边做元素 Delta，不以两条 Diff 作为局部性证明 |
 | 1,000 实体 Scene Helper | 事务 P50 168.678 ms；事务及回读中 decode 46 次 | 授权后的同版本类型化读取，Helper 不再往返 JSON |

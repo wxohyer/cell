@@ -1,15 +1,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use blueprint_editor::{
+    BlueprintEditor, BlueprintProjectAdapter, NodeId, NodeProperty, NodeTemplate, PrintStringColor,
+    copy_blueprint_fragment,
+};
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_project::{ProjectDomainAdapter, ProjectErrorCode};
 use cell_semantics::{
     SemanticActionRequest, SemanticChange, SemanticName, SemanticPath, SemanticRef, SemanticValue,
 };
 use db::AssetId;
-use editor::{
-    BlueprintEditor, BlueprintProjectAdapter, NodeId, NodeProperty, NodeTemplate, PrintStringColor,
-    copy_blueprint_fragment,
-};
 use math::Vec2;
 
 fn name(value: &str) -> SemanticName {

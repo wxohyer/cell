@@ -10,8 +10,8 @@ fn fixture(
     zoom: f32,
 ) -> (BlueprintViews, eui::UiRuntime, Arc<BlueprintEditor>, NodeId) {
     let mut graph = BlueprintEditor::new();
-    let node = graph.add_node(editor::NodeTemplate::Float, Vec2::new(40., 40.));
-    graph.add_node(editor::NodeTemplate::Add, Vec2::new(400., 80.));
+    let node = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::new(40., 40.));
+    graph.add_node(blueprint_editor::NodeTemplate::Add, Vec2::new(400., 80.));
     let graph = Arc::new(graph);
     let views = BlueprintViews::new();
     views.sync(

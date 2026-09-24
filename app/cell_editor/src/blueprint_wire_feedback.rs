@@ -1,6 +1,6 @@
 //! One identity-bound, pending wire intent. This is a paint projection, never an author graph.
 use super::*;
-use editor::BlueprintConnection;
+use blueprint_editor::BlueprintConnection;
 
 /// Indices are resolved against the retained author snapshot for this paint only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

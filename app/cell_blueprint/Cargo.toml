@@ -13,7 +13,7 @@ cell_icons = { workspace = true, features = ["builtin"] }
 cell_core = { workspace = true }
 anyhow = { workspace = true }
 blueprint = { path = "../../blueprint" }
-editor = { path = "../../editor" }
+blueprint_editor = { path = "../../blueprint_editor" }
 eui = { path = "../../eui" }
 env_logger = { workspace = true }
 input = { path = "../../input" }

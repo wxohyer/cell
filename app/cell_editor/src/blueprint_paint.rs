@@ -4,7 +4,7 @@
 //! Node geometry and data-type visuals live here so the editor model remains
 //! renderer-independent and another theme can replace this layer later.
 
-use editor::{BlueprintEditor, BlueprintNode, NodeTemplate, PinDirection, PinType};
+use blueprint_editor::{BlueprintEditor, BlueprintNode, NodeTemplate, PinDirection, PinType};
 use eui::{Renderer, Shadow, StrokeStyle};
 use math::{Color32, Rect, Vec2};
 
@@ -94,7 +94,7 @@ impl BlueprintPaint {
         origin: Vec2,
         scale: f32,
     ) -> Option<Rect> {
-        if matches!(node.property, editor::NodeProperty::None) {
+        if matches!(node.property, blueprint_editor::NodeProperty::None) {
             return None;
         }
         let min = origin + position * scale;
@@ -267,7 +267,7 @@ impl BlueprintPaint {
 
     pub fn draw_node_with_pin_state(
         renderer: &mut Renderer<'_>,
-        connected: &std::collections::BTreeSet<(editor::NodeId, usize)>,
+        connected: &std::collections::BTreeSet<(blueprint_editor::NodeId, usize)>,
         viewport: Rect,
         node: &BlueprintNode,
         selected: bool,
@@ -294,7 +294,7 @@ impl BlueprintPaint {
     /// a lower node's endpoints leak through a node drawn above it.
     pub fn draw_pin_with_pin_state(
         renderer: &mut Renderer<'_>,
-        connected: &std::collections::BTreeSet<(editor::NodeId, usize)>,
+        connected: &std::collections::BTreeSet<(blueprint_editor::NodeId, usize)>,
         viewport: Rect,
         node: &BlueprintNode,
         position: Vec2,

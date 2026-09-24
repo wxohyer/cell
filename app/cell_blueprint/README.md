@@ -1,7 +1,7 @@
 # cell_blueprint
 
 `cell_blueprint` 是桌面与 Web 共用核心逻辑的 Blueprint 编辑器应用，也是
-`editor`、`blueprint`、`eui`、`render` 和 `input` 的组合根。
+`blueprint_editor`、`blueprint`、`eui`、`render` 和 `input` 的组合根。
 
 ## 应用图标
 
@@ -29,7 +29,7 @@
 | `src/ui.rs` | 界面组合、命中和应用级交互 |
 | `src/shape.rs` | 节点、Pin 和贝塞尔连线的表现 |
 | `src/layout.rs` | 工具栏、面板、画布和状态栏布局 |
-| `editor` crate | 平台无关的可视图状态和图编译 |
+| `blueprint_editor` crate | 平台无关的可视图状态和图编译 |
 | `blueprint` crate | 运行时图和执行语义 |
 
 Shape 只读取编辑器状态进行绘制；运行时只执行编译后的图。
@@ -53,7 +53,7 @@ trunk serve
 ## 验证
 
 ```bash
-cargo test -p editor -p cell_blueprint
+cargo test -p blueprint_editor -p cell_blueprint
 cargo check -p cell_blueprint
 cargo check -p cell_blueprint --target wasm32-unknown-unknown
 ```

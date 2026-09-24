@@ -389,6 +389,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "blueprint_editor"
+version = "0.1.0"
+dependencies = [
+ "blueprint",
+ "cell_core",
+ "cell_id",
+ "cell_permission",
+ "cell_project",
+ "cell_semantics",
+ "cell_storage",
+ "chrono",
+ "db",
+ "math",
+ "pollster",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "bs58"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -522,12 +541,12 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "blueprint",
+ "blueprint_editor",
  "cell_core",
  "cell_graphics",
  "cell_icons",
  "console_error_panic_hook",
  "console_log",
- "editor",
  "env_logger",
  "eui",
  "getrandom 0.3.4",
@@ -548,6 +567,7 @@ name = "cell_blueprint_workbench"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "blueprint_editor",
  "cell_icons",
  "cell_id",
  "cell_project",
@@ -555,7 +575,6 @@ dependencies = [
  "cell_storage",
  "console_error_panic_hook",
  "db",
- "editor",
  "eui",
  "eui_components",
  "eui_project",
@@ -593,6 +612,7 @@ dependencies = [
  "astc-decode",
  "bcdec_rs",
  "blueprint",
+ "blueprint_editor",
  "cell_3d",
  "cell_3d_tools",
  "cell_graphics",
@@ -603,7 +623,6 @@ dependencies = [
  "cell_storage",
  "console_error_panic_hook",
  "db",
- "editor",
  "eui",
  "eui_components",
  "eui_project",
@@ -1353,25 +1372,6 @@ name = "dyn-clone"
 version = "1.0.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
-
-[[package]]
-name = "editor"
-version = "0.1.0"
-dependencies = [
- "blueprint",
- "cell_core",
- "cell_id",
- "cell_permission",
- "cell_project",
- "cell_semantics",
- "cell_storage",
- "chrono",
- "db",
- "math",
- "pollster",
- "serde",
- "serde_json",
-]
 
 [[package]]
 name = "either"

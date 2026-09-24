@@ -113,7 +113,7 @@ MemoryStorage 的同路径行为则保留文件，跨后端契约不一致。
 [execution.rs](../../blueprint/src/execution.rs) 331、553 行递归求上游值，未检查 active node、
 数据深度或求值预算。执行流的步数限制不能约束这条数据递归路径。
 
-编辑器在 [model.rs](../../editor/src/model.rs) 821 行附近只禁止同节点自连；
+编辑器在 [model.rs](../../blueprint_editor/src/model.rs) 821 行附近只禁止同节点自连；
 1051–1078 行编译数据连接，1136 行只调用控制流校验。
 正式调用路径见 [cell_blueprint/ui.rs](../../app/cell_blueprint/src/ui.rs) 463 行附近。
 
@@ -143,7 +143,7 @@ EUI 声明式入口见 [builder.rs](../../eui/src/declarative/builder.rs) 1268�
 
 [execution.rs](../../blueprint/src/execution.rs) 242–249、507 行附近只检查 finite/non-negative，
 然后调用 `Duration::from_secs_f64`；编辑器编译在
-[model.rs](../../editor/src/model.rs) 970、1000 行附近也只有相同检查。
+[model.rs](../../blueprint_editor/src/model.rs) 970、1000 行附近也只有相同检查。
 
 **复现：** Delay 接收 f64::MAX，转换发生 panic；PrintString 同类路径由源码确认。
 
@@ -180,8 +180,8 @@ catch_unwind 捕获。父环、map key/内部 ID、组件清单双向一致性�
 
 ### C10 · P1 · Blueprint 使用分页快照计算权威 Diff
 
-[project_adapter.rs](../../editor/src/project_adapter.rs) 120–133 行调用默认 SemanticQuery；
-[semantics.rs](../../editor/src/semantics.rs) 579 行默认 limit=256，Adapter 没有消费 next_cursor，
+[project_adapter.rs](../../blueprint_editor/src/project_adapter.rs) 120–133 行调用默认 SemanticQuery；
+[semantics.rs](../../blueprint_editor/src/semantics.rs) 579 行默认 limit=256，Adapter 没有消费 next_cursor，
 随后直接比较两个有限页。
 
 **复现：** 300 个普通节点产生 601 个语义节点，移动第一页以外的普通节点，持久字节改变，
@@ -228,7 +228,7 @@ Scene 相同概念使用 remove/insert，跨领域行为不一致。
 每次 Adapter Action 都 decode/encode，所以无需关闭重开就能发生重用。
 
 **复现：** 删除 Button ID=2，下一次创建 Label 又得到 ID=2，同 asset/path 指向另一个对象。
-Blueprint [model.rs](../../editor/src/model.rs) 730–740、762–767 行存在相同设计，后者仅源码确认。
+Blueprint [model.rs](../../blueprint_editor/src/model.rs) 730–740、762–767 行存在相同设计，后者仅源码确认。
 
 **建议：** 使用类型化持久 ID，或保证分配历史在删除、重载和 Undo 后都不回退。
 不能只加一个会被 Undo 回滚的 next_id 字段。Undo 恢复原对象的同一 ID 属于正确行为，
@@ -353,7 +353,7 @@ db 的 AuthorizedResourceRepository 则按资源 scope 授权。
 ### D03 · 三套语义比较器及手工字段表重复维护
 
 Blueprint/UI/Scene 各自实现 snapshot_diff，见
-[editor](../../editor/src/project_adapter.rs) 273 行、
+[editor](../../blueprint_editor/src/project_adapter.rs) 273 行、
 [ui_editor](../../ui_editor/src/project_adapter.rs) 315 行、
 [scene_editor](../../scene_editor/src/project_adapter.rs) 557 行。
 领域字段、Action 分派与投影重复手工维护，C11 已证实字段投影遗漏。

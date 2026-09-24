@@ -10,7 +10,7 @@
 
 ## 决策
 
-`editor` 拥有可视图状态，并通过编译步骤生成 `blueprint::Graph`。Shape 层只读取编辑
+`blueprint_editor` 拥有可视图状态，并通过编译步骤生成 `blueprint::Graph`。Shape 层只读取编辑
 状态进行绘制；`blueprint` 不依赖编辑器或 UI 类型。
 
 ## 后果

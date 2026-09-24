@@ -166,7 +166,7 @@ mod tests {
         WidgetId,
     ) {
         let mut graph = BlueprintEditor::new();
-        let node = graph.add_node(editor::NodeTemplate::Float, Vec2::ZERO);
+        let node = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::ZERO);
         let graph = Arc::new(graph);
         let context = BlueprintEditContext {
             project: cell_id::SystemIdGenerator.generate(),
@@ -227,11 +227,12 @@ mod tests {
             assert!(views.take_edit_actions().is_empty());
             assert_eq!(
                 graph.node(lease.node).unwrap().property,
-                editor::NodeProperty::Float(1.)
+                blueprint_editor::NodeProperty::Float(1.)
             );
         }
         let mut confirmed = (*graph).clone();
-        confirmed.node_mut(lease.node).unwrap().property = editor::NodeProperty::Float(25.);
+        confirmed.node_mut(lease.node).unwrap().property =
+            blueprint_editor::NodeProperty::Float(25.);
         let context = BlueprintEditContext {
             project_revision: cell_project::ProjectRevision::new(2),
             document_revision: 2,
@@ -284,7 +285,7 @@ mod tests {
         assert!(views.state.borrow().pending_field.is_none());
         assert_eq!(
             graph.node(lease.node).unwrap().property,
-            editor::NodeProperty::Float(1.)
+            blueprint_editor::NodeProperty::Float(1.)
         );
         assert!(views.take_edit_actions().is_empty());
     }

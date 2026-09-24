@@ -429,7 +429,7 @@ D2 必须补受预算的 Prefab resolver：解析定义依赖、验证环和深�
 其依赖 blueprint + cell_3d，二者核心都不反向依赖桥接。
 
 这需要先补通用宿主调用扩展：当前 `blueprint::NodeKind` 是固定枚举，
-`editor::BlueprintNodeRegistry` 只是固定 NodeTemplate 的元数据查询，尚非可插拔执行注册表。
+`blueprint_editor::BlueprintNodeRegistry` 只是固定 NodeTemplate 的元数据查询，尚非可插拔执行注册表。
 拟增加有 schema 的 `HostCall`/宿主操作机制，并同步可视节点定义与图编译；
 blueprint 只定义机制，3D 桥接注册具体操作。命令/有状态查询不能当纯表达式永久缓存，
 场景变更后必须失效，异步操作沿用运行预算/取消/恢复语义。

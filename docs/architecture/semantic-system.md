@@ -74,7 +74,7 @@ query_domain -> schema/affordances -> prepare_command -> review(preview) -> appl
 
 - `cell_semantics`：纯协议和 Provider trait，不执行领域操作；
 - `blueprint`、`eui`、未来 `cell_language`：拥有领域定义和语义适配；
-- `editor`：拥有 Blueprint 可视编辑与结构修改；
+- `blueprint_editor`：拥有 Blueprint 可视编辑与结构修改；
 - `cell_permission`：判定能力，不理解领域节点结构；
 - `db`：保存文档 Revision、事务和历史，不执行领域规则；
 - `cell_core::control`：系统设置和命令，不替代文档语义 Action；

@@ -96,7 +96,7 @@ Agent 面板默认宽 380 px；对话过长时独立滚动，不压缩输入框�
 
 ## 实现边界
 
-- `editor` 继续拥有图、选择、事务和编译输入，不依赖 Agent 服务。
+- `blueprint_editor` 继续拥有图、选择、事务和编译输入，不依赖 Agent 服务。
 - `blueprint` 继续拥有执行语义和调试事件，不读取 UI 对话。
 - `app/cell_blueprint` 组合停靠布局、调试视图和 Agent 适配器。
 - Agent 输出先解析成平台无关的 `GraphChangeSet`，经验证后才能形成编辑器事务。

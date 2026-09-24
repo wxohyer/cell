@@ -58,4 +58,4 @@ cargo check --manifest-path examples/eui/layout/Cargo.toml
 - 本目录不得修改 `examples/` 以外的项目。
 - UI 默认使用声明模式；除非 EUI 声明式构建器尚不支持某类叶子控件，否则不在示例中
   手写 Widget 树。
-- 示例只依赖 `eui`、`math`、`input` 和 `render`，不引入 `blueprint` 或 `editor`。
+- 示例只依赖 `eui`、`math`、`input` 和 `render`，不引入 `blueprint` 或 `blueprint_editor`。

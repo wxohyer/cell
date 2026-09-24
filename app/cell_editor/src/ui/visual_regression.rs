@@ -6,7 +6,7 @@ use crate::{
     command::ProjectSelection,
     project_controller::ProjectAssetTemplate,
 };
-use editor::{NodeId, NodeTemplate};
+use blueprint_editor::{NodeId, NodeTemplate};
 use std::{io::Write, sync::Arc, time::Duration};
 
 const WIDTH: u32 = 1600;

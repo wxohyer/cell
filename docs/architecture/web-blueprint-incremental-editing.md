@@ -50,15 +50,15 @@ Worker 用于隔离主线程，局部算法用于降低总成本，两者都需�
 
 ### 2.1 修改坐标也经过全图语义加工
 
-`editor/src/project_adapter.rs:210–238` 每次完整 decode，构造 before/after 语义快照，
+`blueprint_editor/src/project_adapter.rs:210–238` 每次完整 decode，构造 before/after 语义快照，
 完整 encode，并计算两个方向的 `diff_complete_snapshots`。
-`editor/src/semantics.rs:564–575` 为确认一个目标存在及其操作权限，分别调用一次 `all_nodes()`。
-其中 Pin 投影逐个扫描连接，连接目标又用线性节点查找（`:476–504`、`editor/src/model.rs:832`）。
+`blueprint_editor/src/semantics.rs:564–575` 为确认一个目标存在及其操作权限，分别调用一次 `all_nodes()`。
+其中 Pin 投影逐个扫描连接，连接目标又用线性节点查找（`:476–504`、`blueprint_editor/src/model.rs:832`）。
 因此有边图的部分成本可达到 `P×E + E×N`，并不只是线性的 JSON 长度。
 Project 随后 `validate_document` 又完整 decode（`project/src/transaction.rs:67`）。
 
 应准确区分：运行图 compile 属于 `validate_commit` 保存路径，
-没有证据表明普通拖动每次都会运行编译（`editor/src/project_adapter.rs:373`）。
+没有证据表明普通拖动每次都会运行编译（`blueprint_editor/src/project_adapter.rs:373`）。
 
 ### 2.2 提交成本受到整个项目和历史积累影响
 

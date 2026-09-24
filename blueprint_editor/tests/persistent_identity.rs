@@ -1,6 +1,6 @@
+use blueprint_editor::{BlueprintEditor, BlueprintProjectAdapter, NodeTemplate};
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_project::ProjectDomainAdapter;
-use editor::{BlueprintEditor, BlueprintProjectAdapter, NodeTemplate};
 use math::Vec2;
 
 #[test]

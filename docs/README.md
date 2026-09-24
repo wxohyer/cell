@@ -110,7 +110,7 @@
 - [Cell Core](../core/README.md)
 - [Blueprint](../blueprint/README.md)
 - [Database](../db/README.md)
-- [Blueprint Editor](../editor/README.md)
+- [Blueprint Editor](../blueprint_editor/README.md)
 - [UI Editor 作者模型](../ui_editor/README.md)
 - [Scene / Prefab 作者模型](../scene_editor/README.md)
 - [Input](../input/README.md)

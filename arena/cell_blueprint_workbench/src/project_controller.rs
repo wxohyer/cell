@@ -26,7 +26,7 @@ impl ProjectController {
         Self {
             explorer: ProjectExplorerHarness::new(
                 env!("CARGO_PKG_NAME"),
-                vec![Arc::new(editor::BlueprintProjectAdapter::new())],
+                vec![Arc::new(blueprint_editor::BlueprintProjectAdapter::new())],
             ),
             #[cfg(not(target_arch = "wasm32"))]
             semantic_ids: SystemIdGenerator,
@@ -54,7 +54,7 @@ impl ProjectController {
                 Ok(copy) => copy,
                 Err(error) => return error.to_string(),
             };
-            editor::BlueprintProjectAdapter::new()
+            blueprint_editor::BlueprintProjectAdapter::new()
                 .decode(&copy.bytes)
                 .map(|document| {
                     format!(
@@ -85,7 +85,7 @@ impl ProjectController {
         let Some((session, asset)) = self.blueprint_asset() else {
             return outcome("项目中没有 Blueprint 资源");
         };
-        let adapter = editor::BlueprintProjectAdapter::new();
+        let adapter = blueprint_editor::BlueprintProjectAdapter::new();
         let copy = match session.read_domain_document(asset) {
             Ok(copy) => Some(copy),
             Err(error) => return outcome(error.to_string()),
@@ -115,14 +115,14 @@ impl ProjectController {
                     !value
                         .nodes
                         .iter()
-                        .any(|node| node.template == editor::NodeTemplate::BeginPlay)
+                        .any(|node| node.template == blueprint_editor::NodeTemplate::BeginPlay)
                 }) {
                     "blueprint.event.begin_play"
                 } else if document.as_ref().is_none_or(|value| {
                     !value
                         .nodes
                         .iter()
-                        .any(|node| node.template == editor::NodeTemplate::PrintString)
+                        .any(|node| node.template == blueprint_editor::NodeTemplate::PrintString)
                 }) {
                     "blueprint.output.print_string"
                 } else {
@@ -178,11 +178,11 @@ impl ProjectController {
                 let begin = document
                     .nodes
                     .iter()
-                    .find(|node| node.template == editor::NodeTemplate::BeginPlay);
+                    .find(|node| node.template == blueprint_editor::NodeTemplate::BeginPlay);
                 let print = document
                     .nodes
                     .iter()
-                    .find(|node| node.template == editor::NodeTemplate::PrintString);
+                    .find(|node| node.template == blueprint_editor::NodeTemplate::PrintString);
                 let (Some(begin), Some(print)) = (begin, print) else {
                     return outcome("请先添加 BeginPlay 和 Print String");
                 };
@@ -324,7 +324,7 @@ pub(crate) fn test_controller(saved: Option<&[u8]>) -> (std::path::PathBuf, Proj
         .unwrap(),
     );
     session
-        .register_domain_adapter(Arc::new(editor::BlueprintProjectAdapter::new()))
+        .register_domain_adapter(Arc::new(blueprint_editor::BlueprintProjectAdapter::new()))
         .unwrap();
     (
         root,
@@ -372,7 +372,7 @@ fn saved_only_document_reopens_and_supports_follow_up_edits() {
     let reader = DesktopProjectSession::open(&root, cell_project::ProjectAccessMode::ReadOnly);
     let reader = pollster::block_on(reader).unwrap();
     reader
-        .register_domain_adapter(Arc::new(editor::BlueprintProjectAdapter::new()))
+        .register_domain_adapter(Arc::new(blueprint_editor::BlueprintProjectAdapter::new()))
         .unwrap();
     assert_eq!(reader.read_domain_document(asset).unwrap().bytes, bytes);
     assert!(reader.working_copy(asset).is_none());
@@ -387,7 +387,7 @@ fn saved_only_document_reopens_and_supports_follow_up_edits() {
         .unwrap(),
     );
     session
-        .register_domain_adapter(Arc::new(editor::BlueprintProjectAdapter::new()))
+        .register_domain_adapter(Arc::new(blueprint_editor::BlueprintProjectAdapter::new()))
         .unwrap();
     controller = ProjectController {
         explorer: ProjectExplorerHarness::from_session(session.clone(), None),

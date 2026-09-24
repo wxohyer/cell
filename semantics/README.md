@@ -19,7 +19,7 @@
 ## 边界
 
 - 只依赖 `cell_id` 和序列化基础；
-- 不依赖 `blueprint`、`editor`、`eui`、`db`、权限或应用；
+- 不依赖 `blueprint`、`blueprint_editor`、`eui`、`db`、权限或应用；
 - 不把领域对象转换为一棵权威通用树；
 - 不在协议层绕过领域 API 修改状态；
 - 权限、事务、Undo、审计和多个 Provider 的装配属于更高层。

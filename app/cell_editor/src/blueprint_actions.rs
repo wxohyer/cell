@@ -1,8 +1,8 @@
 //! Identity-bound author intents shared by the Blueprint palette, canvas and project controller.
+use blueprint_editor::{BlueprintPinId, NodeId, NodeTemplate};
 use cell_project::ProjectRevision;
 use cell_semantics::SemanticValue;
 use db::{AssetId, ProjectId};
-use editor::{BlueprintPinId, NodeId, NodeTemplate};
 use math::Vec2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

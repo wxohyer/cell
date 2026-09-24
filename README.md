@@ -57,7 +57,7 @@ cargo test --workspace --all-targets
 | `eui_control/` | Control 命令到 EUI 宿主策略的可复用适配器 |
 | `eui_winit/` | EUI 桌面窗口、输入和 GPU 提交的共享平台集成 |
 | `render/` | wgpu 渲染上下文、UI 绘制、静态三维基础颜色预览和帧调度 |
-| `editor/` | 平台无关的蓝图编辑状态与图编译 |
+| `blueprint_editor/` | 平台无关的蓝图编辑状态与图编译 |
 | `ui_editor/` | 平台无关的 UI 文档、层级、绑定与项目适配 |
 | `three_d/` | 三维作者文档、稳定 ID 与纯校验；Scene/Prefab 与静态 Model/Material/Texture 格式 |
 | `three_d_tools/` | 有预算的三维来源转换、身份 sidecar 与逐块输出 |

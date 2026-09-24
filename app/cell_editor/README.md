@@ -223,7 +223,7 @@ Web 浏览器中的双指捏合由画布宿主识别为 `TouchpadPinch`，不会
 节点数据输入浮层、类型校验及悬停/主选择反馈见[Blueprint 节点编辑体验](../../docs/development/blueprint-node-editing-ux.md)。
 执行只编译当前授权快照；Delay 非阻塞推进，
 PrintString 沿用屏幕消息、日志、颜色、持续时间和 key 更新语义。图修改、目标关闭或切换会取消旧
-执行并清理消息，运行状态不会写回作者文档。所有上层组合都在 Cell Editor 内，模型与语义复用 `editor`/`blueprint`，修改与恢复复用 ProjectSession。
+执行并清理消息，运行状态不会写回作者文档。所有上层组合都在 Cell Editor 内，模型与语义复用 `blueprint_editor`/`blueprint`，修改与恢复复用 ProjectSession。
 
 ## UI 作者与视口工具
 
@@ -275,7 +275,7 @@ Inspector 使用真实 TextInput；Preview 的剪贴板请求和完成按原会�
 ## Arena 能力提升规则
 
 - Arena 可以保留各自独立的 XML/CSS 和快速试错界面；
-- 可复用领域能力先进入 `editor`、`ui_editor`、`scene_editor` 或 `cell_project`；
+- 可复用领域能力先进入 `blueprint_editor`、`ui_editor`、`scene_editor` 或 `cell_project`；
 - 可复用 UI 能力先进入 `eui_components`，但不提升编辑器专属页面布局；
 - `cell_editor` 只组合正式 crate，不依赖 `arena/*`；
 - 能力至少通过领域事务/Undo 回归、Desktop 实际交互和 wasm32 编译后，才进入统一编辑器。

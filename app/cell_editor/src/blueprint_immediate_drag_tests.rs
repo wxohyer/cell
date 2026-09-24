@@ -6,8 +6,8 @@ const SIZE: Vec2 = Vec2::new(800., 600.);
 
 fn fixture() -> (BlueprintViews, eui::UiRuntime, Arc<BlueprintEditor>, NodeId) {
     let mut document = BlueprintEditor::new();
-    let node = document.add_node(editor::NodeTemplate::Float, Vec2::new(40., 40.));
-    let other = document.add_node(editor::NodeTemplate::Add, Vec2::new(400., 80.));
+    let node = document.add_node(blueprint_editor::NodeTemplate::Float, Vec2::new(40., 40.));
+    let other = document.add_node(blueprint_editor::NodeTemplate::Add, Vec2::new(400., 80.));
     document.connect(node, 0, other, 0).unwrap();
     let document = Arc::new(document);
     let views = BlueprintViews::new();

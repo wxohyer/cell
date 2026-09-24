@@ -3,7 +3,7 @@ use super::*;
 use std::collections::BTreeMap;
 
 struct HitWire {
-    edge: editor::BlueprintConnection,
+    edge: blueprint_editor::BlueprintConnection,
     bounds: Rect,
     points: Vec<Vec2>,
 }

@@ -80,7 +80,7 @@ camera origin 再转 f32，保留大世界下的局部精度；不可表示的�
 ### 编辑环境
 
 `encode_with_environment` 可选绘制程序化天空与参考网格；旧 `encode` 保持无环境行为。
-`StaticEnvironment` 不读作者文档，网格支持 XZ/XY/YZ 参考平面；`editor` 按观察距离和逻辑视口
+`StaticEnvironment` 不读作者文档，网格支持 XZ/XY/YZ 参考平面；`blueprint_editor` 按观察距离和逻辑视口
 选择连续层级参考，三档固定世界格距平滑交接。解析像素覆盖、逐方向屏幕密度淡出与独立坐标轴
 的合同见[编辑器网格过滤](editor-grid-filtering.md)。天空不是 IBL，参考网格不是不透明地板。绘制顺序为天空、opaque/mask、深度测试但不写
 深度的网格、原有排序 Blend；相交透明模型仍采用已有近似排序合同。

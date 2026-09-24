@@ -78,7 +78,7 @@ bpnode:0195d8a7-b28e-7441-a94b-f081127825f8
 | `cell_permission` | `PrincipalId`、`RoleId`、`GroupId`、`PolicyId` |
 | `cell_core` | `SettingId`、`CommandId`、`SessionId` |
 | `db` | `ProjectId`、`AssetId`、`DocumentId`、`RevisionId` |
-| `editor` | `BlueprintNodeId`、`BlueprintPinId`；运行图保留节点/Pin 索引 |
+| `blueprint_editor` | `BlueprintNodeId`、`BlueprintPinId`；运行图保留节点/Pin 索引 |
 | 场景文档 | AssetId（Scene Asset）、`SceneEntityId`、`SceneComponentId`、`PrefabInstanceId` |
 | `ui_editor` | AssetId（文档）、`UiNodeId`；绑定仍为文档中的作者字段 |
 

@@ -1,8 +1,8 @@
 //! Rebuildable view-local paint projection. Camera translation is never an author edit.
 use crate::blueprint_paint::BlueprintPaint;
 use crate::blueprint_surface::wire_feedback::{WirePreview, presented_edges};
+use blueprint_editor::{BlueprintEditor, NodeId};
 use cell_graphics::UiMesh;
-use editor::{BlueprintEditor, NodeId};
 use eui::Renderer;
 use math::{Rect, Vec2};
 use std::{

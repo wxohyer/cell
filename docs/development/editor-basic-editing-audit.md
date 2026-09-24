@@ -41,7 +41,7 @@
 2. **复制、剪切含义错误。** [共享层级处理器](../../app/cell_editor/src/ui/hierarchy.rs)把
    Blueprint/Scene Copy 路由到 Clone，Cut 路由到 Delete；UI 只保存当前源节点 ID，删除后
    Paste 检查源存在必然失败。Copy 应不改变作品；Cut 必须先可靠保存不可变片段。
-3. **Clone 内容不完整。** [Blueprint Adapter](../../editor/src/project_adapter.rs)复制 Format
+3. **Clone 内容不完整。** [Blueprint Adapter](../../blueprint_editor/src/project_adapter.rs)复制 Format
    Text 参数数后没有重建相应 Pin inventory；[Scene Adapter](../../scene_editor/src/project_adapter.rs)
    只复制名称和 Transform，忽略子树、组件、禁用状态、Prefab 实例及材质绑定。
 4. **全局编辑命令被限定为资源操作。** [命令注册表](../../app/cell_editor/src/command.rs)只

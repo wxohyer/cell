@@ -91,7 +91,7 @@ R7g 新增 DesktopFsStorage 跨 Session replay 回归：预先写入 Committed t
 | R2 Project/History 局部化 | `project`、`db` | touched-key ChangeSet、结构共享、Prepared 凭据、HistoryPlan、真实字节预算 | 无全状态/历史 clone；失败不安装候选；权限/版本/Undo 故障门禁通过 |
 | R3 关系证明与读取局部化 | `project` + 领域 Adapter | 双根覆盖索引、入边/间接读取依赖、失效策略、授权 typed 读取 | 增加无关文档不增加关系验证根数；丢索引/损坏 CAS 不被隐藏 |
 | R4 完整局部回执与 UI 试点 | `semantics`、`ui_editor`、`eui`、`app` | 集合元素 Diff、作者 revision 信息、Widget/Slot 原位更新、Draft 保留 | UI 字号/Slot 满足 < 1 ms 计算门禁；实际窗口不重建全文、焦点稳定 |
-| R5 Blueprint/Scene 接入 | `editor`、`scene_editor`、`app` | 节点/Pin 索引、标量 Delta、TRS 原位更新、Helper typed 读取 | 三领域同场景/混合会话门禁通过；Scene 单 TRS 零模型/纹理重载 |
+| R5 Blueprint/Scene 接入 | `blueprint_editor`、`scene_editor`、`app` | 节点/Pin 索引、标量 Delta、TRS 原位更新、Helper typed 读取 | 三领域同场景/混合会话门禁通过；Scene 单 TRS 零模型/纹理重载 |
 | R6 跨平台交付与默认启用 | 全调用方；平台适配由 Host/Storage 拥有 | Native/Web 正式证据、schema/capability 兼容矩阵、回退说明 | 正确性、尾延迟、规模增长和真实 UI 全通过后才默认启用 |
 | R7 独立持久协议（另审） | `project`、`db`、`storage`、恢复器 | Delta Journal/Checkpoint ADR、迁移映射、故障模型和耐久栅栏 | 同步下限可行；同语义完整事务实测满足所选门槛；旧写入者拒绝新格式 |
 

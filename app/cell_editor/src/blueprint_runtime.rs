@@ -1,9 +1,9 @@
 //! Application-owned execution of an authorized Blueprint author snapshot.
 //! The host synchronizes the target before ticking and presents emitted messages.
 use blueprint::{ExecutionContext, Executor, FlowExecution, FlowStatus, ScreenMessage};
+use blueprint_editor::{BlueprintEditor, CompiledBlueprint};
 use cell_project::ProjectRevision;
 use db::{AssetId, ProjectId};
-use editor::{BlueprintEditor, CompiledBlueprint};
 use std::time::Duration;
 
 /// Includes both project and document revisions, so Undo and project changes invalidate a run.
@@ -189,8 +189,8 @@ impl BlueprintRunState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use blueprint_editor::{NodeProperty, NodeTemplate, PrintStringColor, PrintStringProperty};
     use cell_id::IdGeneratorExt;
-    use editor::{NodeProperty, NodeTemplate, PrintStringColor, PrintStringProperty};
     use math::Vec2;
 
     fn target() -> BlueprintRunTarget {

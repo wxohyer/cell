@@ -70,7 +70,7 @@ fn semantic(
     assert!(result.error_code.is_none(), "{}", result.status);
     settle(controller);
 }
-fn create(controller: &mut ProjectController, template: editor::NodeTemplate) -> NodeId {
+fn create(controller: &mut ProjectController, template: blueprint_editor::NodeTemplate) -> NodeId {
     let before: Vec<_> = controller
         .blueprint_snapshot()
         .unwrap()
@@ -88,7 +88,7 @@ fn create(controller: &mut ProjectController, template: editor::NodeTemplate) ->
             (
                 "blueprint.node_kind",
                 SemanticValue::Text(
-                    editor::BlueprintNodeRegistry::new()
+                    blueprint_editor::BlueprintNodeRegistry::new()
                         .definition(template)
                         .kind
                         .to_string(),
@@ -111,7 +111,7 @@ fn create(controller: &mut ProjectController, template: editor::NodeTemplate) ->
 #[test]
 fn author_create_move_property_delete_and_shared_undo_redo() {
     let (_temp, mut controller, _asset) = fixture();
-    let node = create(&mut controller, editor::NodeTemplate::Float);
+    let node = create(&mut controller, blueprint_editor::NodeTemplate::Float);
     semantic(
         &mut controller,
         "blueprint.node",
@@ -153,7 +153,7 @@ fn author_create_move_property_delete_and_shared_undo_redo() {
             .node(node)
             .unwrap()
             .property,
-        editor::NodeProperty::Float(42.)
+        blueprint_editor::NodeProperty::Float(42.)
     );
     semantic(
         &mut controller,
@@ -196,8 +196,8 @@ fn author_create_move_property_delete_and_shared_undo_redo() {
 #[test]
 fn author_connect_save_and_reopen_keeps_persistent_pin_identity() {
     let (temp, mut controller, asset) = fixture();
-    let source = create(&mut controller, editor::NodeTemplate::BeginPlay);
-    let target = create(&mut controller, editor::NodeTemplate::PrintString);
+    let source = create(&mut controller, blueprint_editor::NodeTemplate::BeginPlay);
+    let target = create(&mut controller, blueprint_editor::NodeTemplate::PrintString);
     let s = controller.blueprint_snapshot().unwrap();
     let from = s.document.node(source).unwrap().pin_id(0).unwrap();
     let to = s.document.node(target).unwrap().pin_id(0).unwrap();
@@ -252,7 +252,7 @@ fn author_connect_save_and_reopen_keeps_persistent_pin_identity() {
 fn identity_bound_actions_reject_old_revision_and_other_asset() {
     let (_temp, mut controller, _asset) = fixture();
     let context = controller.blueprint_edit_context().unwrap();
-    let node = create(&mut controller, editor::NodeTemplate::Float);
+    let node = create(&mut controller, blueprint_editor::NodeTemplate::Float);
     let rejected = controller.apply_blueprint_edit(BlueprintEditAction {
         context,
         kind: BlueprintEditKind::Delete { node },
@@ -302,7 +302,7 @@ fn switched_document_cancels_unpublished_command_and_busy_does_not_queue() {
     let action = BlueprintEditAction {
         context,
         kind: BlueprintEditKind::Create {
-            template: editor::NodeTemplate::Float,
+            template: blueprint_editor::NodeTemplate::Float,
             position: math::Vec2::ZERO,
         },
     };
@@ -366,7 +366,7 @@ fn readonly_project_rejects_blueprint_write_before_dispatch() {
     let rejected = controller.apply_blueprint_edit(BlueprintEditAction {
         context: controller.blueprint_edit_context().unwrap(),
         kind: BlueprintEditKind::Create {
-            template: editor::NodeTemplate::Float,
+            template: blueprint_editor::NodeTemplate::Float,
             position: math::Vec2::ZERO,
         },
     });
@@ -397,8 +397,8 @@ fn edit(controller: &mut ProjectController, kind: BlueprintEditKind) {
 #[test]
 fn multiple_selection_copy_delete_paste_and_duplicate_share_one_project_history() {
     let (_temp, mut controller, _) = fixture();
-    let a = create(&mut controller, editor::NodeTemplate::Float);
-    let b = create(&mut controller, editor::NodeTemplate::Boolean);
+    let a = create(&mut controller, blueprint_editor::NodeTemplate::Float);
+    let b = create(&mut controller, blueprint_editor::NodeTemplate::Boolean);
     let revision = controller.blueprint_snapshot().unwrap().document_revision;
     controller.blueprint_select_nodes(vec![a, b, a], Some(b));
     let mut selected = vec![a, b];
@@ -510,7 +510,7 @@ fn multiple_selection_copy_delete_paste_and_duplicate_share_one_project_history(
 #[test]
 fn multiple_selection_rejects_unknown_nodes_and_copy_retains_original_snapshot() {
     let (_temp, mut controller, _) = fixture();
-    let a = create(&mut controller, editor::NodeTemplate::Float);
+    let a = create(&mut controller, blueprint_editor::NodeTemplate::Float);
     controller.blueprint_select_nodes(vec![a], Some(a));
     let unknown: NodeId = cell_id::SystemIdGenerator.generate();
     controller.blueprint_select_nodes(vec![a, unknown], Some(unknown));
@@ -535,20 +535,20 @@ fn multiple_selection_rejects_unknown_nodes_and_copy_retains_original_snapshot()
     let snapshot = controller.blueprint_snapshot().unwrap();
     assert_eq!(
         snapshot.document.node(a).unwrap().property,
-        editor::NodeProperty::Float(73.)
+        blueprint_editor::NodeProperty::Float(73.)
     );
     let pasted = controller.blueprint_selected_node().unwrap();
     assert_ne!(pasted, a);
     assert_eq!(
         snapshot.document.node(pasted).unwrap().property,
-        editor::NodeProperty::Float(1.)
+        blueprint_editor::NodeProperty::Float(1.)
     );
 }
 #[test]
 fn disconnect_and_special_properties_use_domain_transactions() {
     let (_temp, mut controller, _asset) = fixture();
-    let source = create(&mut controller, editor::NodeTemplate::BeginPlay);
-    let target = create(&mut controller, editor::NodeTemplate::PrintString);
+    let source = create(&mut controller, blueprint_editor::NodeTemplate::BeginPlay);
+    let target = create(&mut controller, blueprint_editor::NodeTemplate::PrintString);
     let graph = &controller.blueprint_snapshot().unwrap().document;
     let from_pin = graph.node(source).unwrap().pin_id(0).unwrap();
     let to_pin = graph.node(target).unwrap().pin_id(0).unwrap();
@@ -602,12 +602,14 @@ fn disconnect_and_special_properties_use_domain_transactions() {
         },
     );
     let graph = &controller.blueprint_snapshot().unwrap().document;
-    let editor::NodeProperty::PrintString(settings) = &graph.node(target).unwrap().property else {
+    let blueprint_editor::NodeProperty::PrintString(settings) =
+        &graph.node(target).unwrap().property
+    else {
         panic!("Print settings missing")
     };
     assert_eq!(settings.duration, 6.);
     assert_eq!(settings.text, "Hello");
-    let format = create(&mut controller, editor::NodeTemplate::FormatText);
+    let format = create(&mut controller, blueprint_editor::NodeTemplate::FormatText);
     let original_pins: Vec<_> = (0..controller
         .blueprint_snapshot()
         .unwrap()

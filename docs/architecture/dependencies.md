@@ -28,8 +28,8 @@ python3 scripts/workspace_dependencies.py --check
   并显式注册内置包。图标源的文件或网络加载不进入图标注册表。
 - 只有使用 ECS/Control 的模块才依赖 `cell_core`；math/blueprint 不依赖 core，input 通过 ecs feature 可选依赖。
 - 数学及其它基础模块不得让 `cell_core` 反向引用其类型；需要扩展值类型时由上层适配。
-- `blueprint` 不依赖 `editor`；运行时语义不能引用画布表现类型。
-- `editor` 不拥有窗口、surface 或平台主循环。
+- `blueprint` 不依赖 `blueprint_editor`；运行时语义不能引用画布表现类型。
+- `blueprint_editor` 不拥有窗口、surface 或平台主循环。
 - 正式 crate 的 normal/dev/build 和平台条件依赖均不得指向 `app/*`、`arena/*`、`examples/*`。
 - `eui_components` 可以依赖 `eui` 和 `math`，不得依赖 `eui_winit`、领域服务、
   `app/*` 或 `arena/*`；领域数据由应用适配为组件 ViewModel。

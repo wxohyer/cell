@@ -20,7 +20,7 @@
 - **保持文档同步**：每个子目录的 README 聚焦当前原型的目标、运行方式与已知限制；如有重要更新请即时补充。
 - **最小可运行**：原型代码可随时运行验证，必要时在 README 中写明依赖前置条件或资源下载方式。
 - **复用素材**：`altas` 与 `sdf` 生成的资源放在 `assets/` 下，其他原型可直接复用，避免重复生成。
-- **提升成熟能力**：Arena 应用可以快速验证独立布局，但正式领域逻辑先提升到 `editor`、
+- **提升成熟能力**：Arena 应用可以快速验证独立布局，但正式领域逻辑先提升到 `blueprint_editor`、
   `ui_editor`、`scene_editor`、`cell_project` 或 `eui_components`，再由 `app/cell_editor` 组合；
   正式 crate 不直接依赖 `arena/*`。
 

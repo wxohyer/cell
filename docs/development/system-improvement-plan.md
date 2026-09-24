@@ -46,7 +46,7 @@ Diff 能说明真实变化，失败可恢复，已成功保存的数据能够重
 
 推荐并行分工为：主整合者负责 B/A/V 与接口决策；存储负责人负责 S/P1；领域负责人负责 E/P2；
 运行时负责人负责 R/P3。独立阅读、测试、评审可以并行；同一工作包的生产文件只有一个写入负责人。
-`editor/src/model.rs` 的 R1 与 E3、`project/src/history.rs` 的 S2–S5 必须串行整合。
+`blueprint_editor/src/model.rs` 的 R1 与 E3、`project/src/history.rs` 的 S2–S5 必须串行整合。
 跨模块接口先以一个小提交定稿，再分派调用方，禁止各代理各建一套相似接口。
 
 不预设日历工期。先完成首批小包，按真实变更量、回归时间和平台可用性校准后续容量。
@@ -453,7 +453,7 @@ python3 scripts/workspace_dependencies.py --check
 git diff --check
 cargo fmt --all -- --check
 cargo test --locked -p cell_storage -p db -p cell_project
-cargo test --locked -p blueprint -p editor -p ui_editor -p scene_editor -p cell_semantics
+cargo test --locked -p blueprint -p blueprint_editor -p ui_editor -p scene_editor -p cell_semantics
 cargo test --locked -p math -p animation -p cell_core
 # 旧 glTF 骨骼实验已按 ADR-0027 退役，保留通用动画 Web 检查
 cargo check --locked -p animation --target wasm32-unknown-unknown
@@ -461,7 +461,7 @@ cargo check --locked -p input --no-default-features
 cargo check --locked -p input --no-default-features --features ecs
 cargo check --locked -p input --no-default-features --target wasm32-unknown-unknown
 cargo check --locked -p input --no-default-features --features ecs --target wasm32-unknown-unknown
-cargo check --locked --target wasm32-unknown-unknown -p cell_project -p editor -p ui_editor -p scene_editor -p cell_editor
+cargo check --locked --target wasm32-unknown-unknown -p cell_project -p blueprint_editor -p ui_editor -p scene_editor -p cell_editor
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace --all-targets
 ```

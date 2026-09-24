@@ -4,7 +4,9 @@
 //! GPU completion includes driver scheduling/wait overhead; it is not input-to-photon.
 use super::*;
 use crate::command::ProjectSelection;
-use editor::{BlueprintEditor, BlueprintNode, BlueprintProjectAdapter, NodeId, NodeTemplate};
+use blueprint_editor::{
+    BlueprintEditor, BlueprintNode, BlueprintProjectAdapter, NodeId, NodeTemplate,
+};
 use serde_json::{Value, json};
 use std::{
     sync::Arc,

@@ -2,8 +2,8 @@
 use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditContext, BlueprintEditKind};
 use crate::blueprint_paint::{BlueprintGrid, BlueprintPaint};
 use crate::editor_input;
+use blueprint_editor::{BlueprintEditor, BlueprintNode, BlueprintPinId, NodeId, PinDirection};
 use cell_graphics::UiMesh;
-use editor::{BlueprintEditor, BlueprintNode, BlueprintPinId, NodeId, PinDirection};
 use eui::{
     DeclarativeError, EventContext, Renderer, StrokeStyle, UiAction, UiActionKind, UiActionValue,
     UiEvent, UiEventKind, UiEventPhase, UiSelectionKey, Widget, WidgetDescriptor,
@@ -1149,19 +1149,19 @@ impl CanvasGeometry {
 struct ReleasedFusion {
     context: BlueprintEditContext,
     node: NodeId,
-    pin: editor::BlueprintPinId,
+    pin: blueprint_editor::BlueprintPinId,
     pointer: Vec2,
     endpoint: Vec2,
     origin: Vec2,
     scale: f32,
     bounds: Rect,
     elapsed: f32,
-    data_type: editor::PinType,
+    data_type: blueprint_editor::PinType,
     edge: (
         NodeId,
-        editor::BlueprintPinId,
+        blueprint_editor::BlueprintPinId,
         NodeId,
-        editor::BlueprintPinId,
+        blueprint_editor::BlueprintPinId,
     ),
     fixed: Vec2,
     output_drag: bool,
@@ -1173,7 +1173,7 @@ impl ReleasedFusion {
     fn matches_edge(
         self,
         document: &BlueprintEditor,
-        connection: &editor::BlueprintConnection,
+        connection: &blueprint_editor::BlueprintConnection,
     ) -> bool {
         connection.from_node == self.edge.0
             && connection.to_node == self.edge.2
@@ -1285,7 +1285,7 @@ struct FieldLease {
 }
 
 fn field_editor_kind(node: &BlueprintNode, field: Field) -> FieldEditorKind {
-    use editor::NodeProperty as P;
+    use blueprint_editor::NodeProperty as P;
     match field {
         Field::Enabled | Field::PrintScreen | Field::PrintLog => FieldEditorKind::Boolean,
         Field::PrintColor => FieldEditorKind::Choice,
@@ -1370,7 +1370,7 @@ fn fields(node: &BlueprintNode) -> Vec<(Field, &'static str, String)> {
         (Field::X, "位置 X", node.position.x.to_string()),
         (Field::Y, "位置 Y", node.position.y.to_string()),
     ];
-    if node.template == editor::NodeTemplate::FormatText {
+    if node.template == blueprint_editor::NodeTemplate::FormatText {
         result.push((
             Field::Arguments,
             "参数数量",
@@ -1378,8 +1378,8 @@ fn fields(node: &BlueprintNode) -> Vec<(Field, &'static str, String)> {
         ));
     }
     match &node.property {
-        editor::NodeProperty::None => {}
-        editor::NodeProperty::PrintString(p) => result.extend([
+        blueprint_editor::NodeProperty::None => {}
+        blueprint_editor::NodeProperty::PrintString(p) => result.extend([
             (Field::PrintText, "文本", p.text.clone()),
             (
                 Field::PrintScreen,
@@ -1393,20 +1393,22 @@ fn fields(node: &BlueprintNode) -> Vec<(Field, &'static str, String)> {
         ]),
         value => {
             let value = match value {
-                editor::NodeProperty::Color(v) => v
+                blueprint_editor::NodeProperty::Color(v) => v
                     .iter()
                     .map(ToString::to_string)
                     .collect::<Vec<_>>()
                     .join(", "),
-                editor::NodeProperty::Vector(v) => v
+                blueprint_editor::NodeProperty::Vector(v) => v
                     .iter()
                     .map(ToString::to_string)
                     .collect::<Vec<_>>()
                     .join(", "),
-                editor::NodeProperty::Text(v) | editor::NodeProperty::Object(v) => v.clone(),
-                editor::NodeProperty::Boolean(v) => v.to_string(),
-                editor::NodeProperty::Float(v) | editor::NodeProperty::Duration(v) => v.to_string(),
-                editor::NodeProperty::Integer(v) => v.to_string(),
+                blueprint_editor::NodeProperty::Text(v)
+                | blueprint_editor::NodeProperty::Object(v) => v.clone(),
+                blueprint_editor::NodeProperty::Boolean(v) => v.to_string(),
+                blueprint_editor::NodeProperty::Float(v)
+                | blueprint_editor::NodeProperty::Duration(v) => v.to_string(),
+                blueprint_editor::NodeProperty::Integer(v) => v.to_string(),
                 _ => value.display_value(),
             };
             result.push((Field::Value, "值", value));
@@ -1419,8 +1421,8 @@ fn parse_field(
     field: Field,
     value: &str,
 ) -> Result<BlueprintEditKind, String> {
+    use blueprint_editor::NodeProperty as P;
     use cell_semantics::SemanticValue as V;
-    use editor::NodeProperty as P;
     let error = || "字段格式无效，未修改文档".to_owned();
     let number = |text: &str| {
         text.trim()
@@ -2857,7 +2859,7 @@ impl View {
             let (origin, scale) = self.transform(d);
             for (i, n) in d.nodes.iter().enumerate() {
                 if matches!(self.kind, Kind::Canvas)
-                    && n.template != editor::NodeTemplate::BeginPlay
+                    && n.template != blueprint_editor::NodeTemplate::BeginPlay
                 {
                     continue;
                 }
@@ -2964,13 +2966,13 @@ fn contains(r: Rect, p: Vec2) -> bool {
 fn rects_overlap(a: Rect, b: Rect) -> bool {
     a.min.x < b.max.x && a.max.x > b.min.x && a.min.y < b.max.y && a.max.y > b.min.y
 }
-fn node_icon(template: editor::NodeTemplate) -> eui::IconRef {
+fn node_icon(template: blueprint_editor::NodeTemplate) -> eui::IconRef {
     use cell_icons::builtin::editor as icons;
     match template {
-        editor::NodeTemplate::BeginPlay => icons::EVENT,
-        editor::NodeTemplate::Branch => icons::BRANCH,
-        editor::NodeTemplate::Delay => icons::DELAY,
-        editor::NodeTemplate::Boolean => icons::BOOLEAN,
+        blueprint_editor::NodeTemplate::BeginPlay => icons::EVENT,
+        blueprint_editor::NodeTemplate::Branch => icons::BRANCH,
+        blueprint_editor::NodeTemplate::Delay => icons::DELAY,
+        blueprint_editor::NodeTemplate::Boolean => icons::BOOLEAN,
         _ => icons::FUNCTION,
     }
 }
@@ -3072,7 +3074,7 @@ impl Widget for View {
             if let Some(d) = &self.state.borrow().document {
                 if d.nodes
                     .iter()
-                    .any(|n| n.template == editor::NodeTemplate::BeginPlay)
+                    .any(|n| n.template == blueprint_editor::NodeTemplate::BeginPlay)
                 {
                     let (_, scale) = self.transform(d);
                     let size = Vec2::splat(16. * scale);
@@ -4151,13 +4153,13 @@ mod tests {
     #[test]
     fn later_node_body_occludes_lower_pin_in_dynamic_overlay() {
         let mut graph = BlueprintEditor::new();
-        let lower = graph.add_node(editor::NodeTemplate::Float, Vec2::ZERO);
+        let lower = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::ZERO);
         let lower_node = graph.node(lower).unwrap().clone();
         let pin_bounds =
             BlueprintPaint::pin_screen_bounds(&lower_node, lower_node.position, 0, Vec2::ZERO, 1.0)
                 .unwrap();
         let upper = graph.add_node(
-            editor::NodeTemplate::Float,
+            blueprint_editor::NodeTemplate::Float,
             pin_bounds.min - Vec2::splat(4.0),
         );
         let view = View::new(Kind::Canvas, Rc::new(RefCell::new(State::default())));
@@ -4201,8 +4203,8 @@ mod tests {
         NodeId,
     ) {
         let mut graph = BlueprintEditor::new();
-        let first = graph.add_node(editor::NodeTemplate::Float, Vec2::new(40., 40.));
-        let second = graph.add_node(editor::NodeTemplate::Add, Vec2::new(400., 80.));
+        let first = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::new(40., 40.));
+        let second = graph.add_node(blueprint_editor::NodeTemplate::Add, Vec2::new(400., 80.));
         let graph = Arc::new(graph);
         let views = BlueprintViews::new();
         views.sync(Some(graph.clone()), Some(first), "test".into());
@@ -4952,11 +4954,11 @@ mod tests {
             let row = index / 12;
             let column = index % 12;
             let source = graph.add_node(
-                editor::NodeTemplate::Float,
+                blueprint_editor::NodeTemplate::Float,
                 Vec2::new(column as f32 * 280., row as f32 * 180.),
             );
             let target = graph.add_node(
-                editor::NodeTemplate::Add,
+                blueprint_editor::NodeTemplate::Add,
                 Vec2::new(column as f32 * 280. + 150., row as f32 * 180. + 42.),
             );
             graph.connect(source, 0, target, 0).unwrap();
@@ -5253,7 +5255,7 @@ mod tests {
     fn execution_pin_paint_and_hit_use_separate_directional_rows_at_every_zoom() {
         let views = BlueprintViews::new();
         let mut graph = BlueprintEditor::new();
-        let id = graph.add_node(editor::NodeTemplate::Branch, Vec2::new(30., 40.));
+        let id = graph.add_node(blueprint_editor::NodeTemplate::Branch, Vec2::new(30., 40.));
         let node = graph.node(id).unwrap();
         let mut view = View::new(Kind::Canvas, views.state.clone());
         view.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::new(2000., 1600.)));
@@ -5280,8 +5282,11 @@ mod tests {
     fn wire_candidate_reports_type_fit_and_allows_release_snap() {
         let views = BlueprintViews::new();
         let mut graph = BlueprintEditor::new();
-        let text = graph.add_node(editor::NodeTemplate::String, Vec2::new(30., 40.));
-        let print = graph.add_node(editor::NodeTemplate::PrintString, Vec2::new(360., 40.));
+        let text = graph.add_node(blueprint_editor::NodeTemplate::String, Vec2::new(30., 40.));
+        let print = graph.add_node(
+            blueprint_editor::NodeTemplate::PrintString,
+            Vec2::new(360., 40.),
+        );
         let mut view = View::new(Kind::Canvas, views.state.clone());
         view.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::new(1000., 800.)));
         let origin = Vec2::new(80., 80.);
@@ -5634,7 +5639,10 @@ mod tests {
     #[test]
     fn finite_choice_fields_use_select_options_instead_of_free_text() {
         let mut graph = BlueprintEditor::new();
-        let print = graph.add_node(editor::NodeTemplate::PrintString, Vec2::new(40., 40.));
+        let print = graph.add_node(
+            blueprint_editor::NodeTemplate::PrintString,
+            Vec2::new(40., 40.),
+        );
         let graph = Arc::new(graph);
         let views = BlueprintViews::new();
         views.sync(Some(graph), Some(print), "test".into());
@@ -5663,8 +5671,11 @@ mod tests {
     #[test]
     fn boolean_fields_use_a_checkbox_while_enum_fields_keep_select() {
         let mut graph = BlueprintEditor::new();
-        let boolean = graph.add_node(editor::NodeTemplate::Boolean, Vec2::ZERO);
-        let print = graph.add_node(editor::NodeTemplate::PrintString, Vec2::new(40., 40.));
+        let boolean = graph.add_node(blueprint_editor::NodeTemplate::Boolean, Vec2::ZERO);
+        let print = graph.add_node(
+            blueprint_editor::NodeTemplate::PrintString,
+            Vec2::new(40., 40.),
+        );
         let print_node = graph.node(print).unwrap();
         assert_eq!(
             field_editor_kind(graph.node(boolean).unwrap(), Field::Value),
@@ -5685,8 +5696,8 @@ mod tests {
     #[test]
     fn idle_node_pin_and_wire_hover_are_distinct_and_leave_clears_feedback() {
         let mut graph = BlueprintEditor::new();
-        let value = graph.add_node(editor::NodeTemplate::Float, Vec2::new(40., 60.));
-        let add = graph.add_node(editor::NodeTemplate::Add, Vec2::new(420., 60.));
+        let value = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::new(40., 60.));
+        let add = graph.add_node(blueprint_editor::NodeTemplate::Add, Vec2::new(420., 60.));
         graph.connect(value, 0, add, 0).unwrap();
         let graph = Arc::new(graph);
         let views = BlueprintViews::new();
@@ -5907,7 +5918,7 @@ mod tests {
         );
         assert_eq!(
             graph.node(first).unwrap().title,
-            editor::NodeTemplate::Float.title()
+            blueprint_editor::NodeTemplate::Float.title()
         );
         pointer_event(
             &mut scene,
@@ -5976,13 +5987,13 @@ mod tests {
         ));
         assert!(matches!(
             graph.node(first).unwrap().property,
-            editor::NodeProperty::Float(1.0)
+            blueprint_editor::NodeProperty::Float(1.0)
         ));
     }
     #[test]
     fn canvas_boolean_value_uses_checkbox_and_emits_the_same_property_edit() {
         let mut graph = BlueprintEditor::new();
-        let node = graph.add_node(editor::NodeTemplate::Boolean, Vec2::new(40., 40.));
+        let node = graph.add_node(blueprint_editor::NodeTemplate::Boolean, Vec2::new(40., 40.));
         let graph = Arc::new(graph);
         let views = BlueprintViews::new();
         views.sync(Some(graph.clone()), Some(node), "test".into());
@@ -6070,23 +6081,23 @@ mod tests {
     #[test]
     fn field_validation_rejects_nonfinite_numbers_and_maps_advanced_fields() {
         let mut graph = BlueprintEditor::new();
-        let id = graph.add_node(editor::NodeTemplate::Float, Vec2::ZERO);
+        let id = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::ZERO);
         assert!(parse_field(graph.node(id).unwrap(), Field::Value, "NaN").is_err());
         assert!(parse_field(graph.node(id).unwrap(), Field::Value, "2.5").is_ok());
-        let integer = graph.add_node(editor::NodeTemplate::Integer, Vec2::ZERO);
+        let integer = graph.add_node(blueprint_editor::NodeTemplate::Integer, Vec2::ZERO);
         assert!(parse_field(graph.node(integer).unwrap(), Field::Value, "2.5").is_err());
-        let string = graph.add_node(editor::NodeTemplate::String, Vec2::ZERO);
+        let string = graph.add_node(blueprint_editor::NodeTemplate::String, Vec2::ZERO);
         assert!(matches!(
             parse_field(graph.node(string).unwrap(), Field::Title, "玩家名称").unwrap(),
             BlueprintEditKind::SetProperty { name, value: cell_semantics::SemanticValue::Text(value), .. }
                 if name == "blueprint.title" && value == "玩家名称"
         ));
         assert!(parse_field(graph.node(id).unwrap(), Field::X, "1e100").is_err());
-        let print = graph.add_node(editor::NodeTemplate::PrintString, Vec2::ZERO);
+        let print = graph.add_node(blueprint_editor::NodeTemplate::PrintString, Vec2::ZERO);
         assert!(
             matches!(parse_field(graph.node(print).unwrap(), Field::PrintColor, "Yellow").unwrap(), BlueprintEditKind::SetProperty { name, value:cell_semantics::SemanticValue::Text(value), .. } if name=="blueprint.text_color" && value=="yellow")
         );
-        let format = graph.add_node(editor::NodeTemplate::FormatText, Vec2::ZERO);
+        let format = graph.add_node(blueprint_editor::NodeTemplate::FormatText, Vec2::ZERO);
         assert!(parse_field(graph.node(format).unwrap(), Field::Arguments, "9").is_err());
         assert!(parse_field(graph.node(format).unwrap(), Field::Arguments, "2").is_ok());
     }
@@ -6094,7 +6105,7 @@ mod tests {
     fn replacing_document_discards_previous_document_selection_actions() {
         let views = BlueprintViews::new();
         let mut graph = BlueprintEditor::new();
-        let node = graph.add_node(editor::NodeTemplate::Float, Vec2::ZERO);
+        let node = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::ZERO);
         views.sync(Some(Arc::new(graph)), Some(node), "loaded".into());
         views.state.borrow_mut().actions.push(Some(node));
         views.sync(Some(Arc::new(BlueprintEditor::new())), None, "empty".into());
@@ -6114,7 +6125,10 @@ mod tests {
     #[test]
     fn canvas_fits_off_origin_author_nodes_without_mutating_positions() {
         let mut graph = BlueprintEditor::new();
-        let id = graph.add_node(editor::NodeTemplate::Float, Vec2::new(-1400., 800.));
+        let id = graph.add_node(
+            blueprint_editor::NodeTemplate::Float,
+            Vec2::new(-1400., 800.),
+        );
         let mut view = View::new(Kind::Canvas, Rc::new(RefCell::new(State::default())));
         view.arrange_in_slot(Rect::from_min_max(
             Vec2::new(150., 70.),
@@ -6132,7 +6146,7 @@ mod tests {
         let a = BlueprintViews::new();
         let b = BlueprintViews::new();
         let mut graph = BlueprintEditor::new();
-        graph.add_node(editor::NodeTemplate::Float, Vec2::new(300., 200.));
+        graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::new(300., 200.));
         let graph = Arc::new(graph);
         a.sync(Some(graph.clone()), None, String::new());
         b.sync(Some(graph.clone()), None, String::new());
@@ -6160,7 +6174,7 @@ mod tests {
         let a = BlueprintViews::new();
         let b = BlueprintViews::new();
         let mut graph = BlueprintEditor::new();
-        let node = graph.add_node(editor::NodeTemplate::Float, Vec2::ZERO);
+        let node = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::ZERO);
         let graph = Arc::new(graph);
         b.sync(Some(graph.clone()), Some(node), String::new());
         a.state.borrow_mut().actions.push(None);

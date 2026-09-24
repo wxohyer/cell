@@ -12,8 +12,8 @@ fn fixture() -> (
     BlueprintEditContext,
 ) {
     let mut graph = BlueprintEditor::new();
-    let a = graph.add_node(editor::NodeTemplate::Float, Vec2::new(40., 40.));
-    let b = graph.add_node(editor::NodeTemplate::Add, Vec2::new(400., 80.));
+    let a = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::new(40., 40.));
+    let b = graph.add_node(blueprint_editor::NodeTemplate::Add, Vec2::new(400., 80.));
     graph.connect(a, 0, b, 0).unwrap();
     let graph = Arc::new(graph);
     let context = BlueprintEditContext {

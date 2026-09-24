@@ -1,11 +1,11 @@
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use blueprint::{ExecutionContext, Executor, FlowExecution, FlowStatus, ScreenMessage};
-use cell_graphics::UiMesh;
-use editor::{
+use blueprint_editor::{
     BlueprintEditor, BlueprintNode, CompiledBlueprint, NodeCategory, NodeId, NodeProperty,
     NodeTemplate, PinDirection, PinType, PrintStringColor, RunState,
 };
+use cell_graphics::UiMesh;
 use eui::{
     DetailsPanel, EventState, FontAtlas, InspectorCategory, InspectorEvent, InspectorProperty,
     InspectorResponse, InspectorValue, Message, MessageConfig, MessageKind, PointerState, Renderer,

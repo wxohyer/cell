@@ -31,7 +31,7 @@ Cell 采用“一套公共语义协议、多个领域权威模型、统一查询
   细粒度编辑语义。
 
 公共协议放在独立的 `cell_semantics` crate，只依赖 `cell_id` 和序列化基础。领域 crate 可以
-依赖它并提供适配器；它不得反向依赖 `blueprint`、`editor`、`eui`、`db` 或应用。权限过滤、
+依赖它并提供适配器；它不得反向依赖 `blueprint`、`blueprint_editor`、`eui`、`db` 或应用。权限过滤、
 文档事务和不同 Provider 的装配由更高层服务或应用组合根完成。
 
 ## 身份与版本

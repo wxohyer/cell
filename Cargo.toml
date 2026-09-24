@@ -13,7 +13,7 @@ members = [
     "graphics",
     "render",
     "blueprint",
-    "editor",
+    "blueprint_editor",
     "ui_editor",
     "scene_editor",
     "three_d",

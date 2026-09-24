@@ -127,7 +127,7 @@ fn install_probe(
 #[test]
 fn property_submission_has_no_foreground_project_queries_and_one_worker_delivery() {
     let (_tmp, mut controller, _) = fixture();
-    let node = create(&mut controller, editor::NodeTemplate::Float);
+    let node = create(&mut controller, blueprint_editor::NodeTemplate::Float);
     let before = controller.blueprint_edit_context().unwrap();
     let (queries, writes, _) = install_probe(&mut controller);
     let jobs = Arc::new(AtomicUsize::new(0));
@@ -173,7 +173,7 @@ fn property_submission_has_no_foreground_project_queries_and_one_worker_delivery
             .node(node)
             .unwrap()
             .property,
-        editor::NodeProperty::Float(25.)
+        blueprint_editor::NodeProperty::Float(25.)
     );
     assert_eq!(
         controller.blueprint_snapshot().unwrap().document_revision,
@@ -188,7 +188,7 @@ fn property_submission_has_no_foreground_project_queries_and_one_worker_delivery
 #[test]
 fn unavailable_read_does_not_replay_or_lose_locally_confirmed_property() {
     let (_tmp, mut controller, _) = fixture();
-    let node = create(&mut controller, editor::NodeTemplate::Float);
+    let node = create(&mut controller, blueprint_editor::NodeTemplate::Float);
     let before = controller.blueprint_edit_context().unwrap();
     let (_, writes, fail) = install_probe(&mut controller);
     fail.store(true, Ordering::SeqCst);
@@ -214,14 +214,14 @@ fn unavailable_read_does_not_replay_or_lose_locally_confirmed_property() {
             .node(node)
             .unwrap()
             .property,
-        editor::NodeProperty::Float(71.)
+        blueprint_editor::NodeProperty::Float(71.)
     );
 }
 
 #[test]
 fn confirmed_node_move_skips_full_delivery_and_matches_author_read() {
     let (_tmp, mut controller, asset) = fixture();
-    let node = create(&mut controller, editor::NodeTemplate::Float);
+    let node = create(&mut controller, blueprint_editor::NodeTemplate::Float);
     let before = controller.blueprint_edit_context().unwrap();
     let (_, writes, fail_read) = install_probe(&mut controller);
     fail_read.store(true, Ordering::SeqCst);
@@ -301,7 +301,7 @@ fn confirmed_node_move_skips_full_delivery_and_matches_author_read() {
 #[test]
 fn confirmed_property_skips_full_delivery_and_matches_author_read() {
     let (_tmp, mut controller, asset) = fixture();
-    let node = create(&mut controller, editor::NodeTemplate::Text);
+    let node = create(&mut controller, blueprint_editor::NodeTemplate::Text);
     let before = controller.blueprint_edit_context().unwrap();
     let (_, writes, fail_read) = install_probe(&mut controller);
     fail_read.store(true, Ordering::SeqCst);
@@ -338,7 +338,7 @@ fn confirmed_property_skips_full_delivery_and_matches_author_read() {
     assert_eq!(projected.document_revision, before.document_revision + 3);
     assert_eq!(
         projected.document.node(node).unwrap().property,
-        editor::NodeProperty::Text("native and web".into())
+        blueprint_editor::NodeProperty::Text("native and web".into())
     );
     assert_eq!(
         projected.document.node(node).unwrap().title,

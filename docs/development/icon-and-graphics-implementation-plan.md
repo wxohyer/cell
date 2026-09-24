@@ -160,7 +160,7 @@ python3 scripts/check_docs.py
 python3 scripts/workspace_dependencies.py --check
 cargo fmt --all -- --check
 cargo test --locked -p cell_graphics -p cell_icons -p eui -p eui_components -p render
-cargo test --locked -p cell_3d -p cell_3d_tools -p scene_editor -p cell_project -p blueprint -p editor
+cargo test --locked -p cell_3d -p cell_3d_tools -p scene_editor -p cell_project -p blueprint -p blueprint_editor
 cargo check --locked -p cell_graphics -p cell_icons -p cell_3d --target wasm32-unknown-unknown
 git diff --check
 ```

@@ -1168,7 +1168,7 @@ impl Widget for Hierarchy {
     }
 }
 
-pub fn blueprint_roots(document: &editor::BlueprintEditor) -> Vec<TreeNode> {
+pub fn blueprint_roots(document: &blueprint_editor::BlueprintEditor) -> Vec<TreeNode> {
     document
         .nodes
         .iter()
@@ -1177,10 +1177,10 @@ pub fn blueprint_roots(document: &editor::BlueprintEditor) -> Vec<TreeNode> {
                 .with_key(n.id.to_string())
                 .with_secondary(n.template.category().label())
                 .with_icon(eui::TreeNodeIcon::reference(match n.template {
-                    editor::NodeTemplate::BeginPlay => cell_icons::builtin::editor::EVENT,
-                    editor::NodeTemplate::Branch => cell_icons::builtin::editor::BRANCH,
-                    editor::NodeTemplate::Delay => cell_icons::builtin::editor::DELAY,
-                    editor::NodeTemplate::Boolean => cell_icons::builtin::editor::BOOLEAN,
+                    blueprint_editor::NodeTemplate::BeginPlay => cell_icons::builtin::editor::EVENT,
+                    blueprint_editor::NodeTemplate::Branch => cell_icons::builtin::editor::BRANCH,
+                    blueprint_editor::NodeTemplate::Delay => cell_icons::builtin::editor::DELAY,
+                    blueprint_editor::NodeTemplate::Boolean => cell_icons::builtin::editor::BOOLEAN,
                     _ => cell_icons::builtin::editor::FUNCTION,
                 }))
         })

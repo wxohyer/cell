@@ -1,6 +1,16 @@
-//! Blueprint presentation registration. Canvas and Inspector migration is M3.
+//! Blueprint author canvas, palette, intent Draft and runtime presentation.
 
 use editor_ui_shared::{EditorDescriptor, EditorKind};
+
+pub mod blueprint_actions;
+pub mod blueprint_messages;
+pub mod blueprint_paint;
+pub mod blueprint_palette;
+pub mod blueprint_pan_cache;
+pub mod blueprint_pan_gpu;
+pub mod blueprint_runtime;
+pub mod blueprint_surface;
+pub mod input_intent;
 
 pub const DESCRIPTOR: EditorDescriptor = EditorDescriptor {
     kind: EditorKind::Blueprint,

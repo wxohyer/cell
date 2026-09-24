@@ -1,5 +1,5 @@
 //! Blueprint template palette. Search and disclosure use standard EUI controls.
-use crate::editor_input::{self, KeyIntent, PointerPhase};
+use crate::input_intent::{self as editor_input, KeyIntent, PointerPhase};
 use crate::{blueprint_actions::BlueprintEditContext, blueprint_surface::CanvasGeometry};
 use blueprint_editor::{BlueprintNodeRegistry, NodeTemplate};
 use eui::widgets::ScrollView;

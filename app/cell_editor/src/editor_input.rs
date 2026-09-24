@@ -1,7 +1,5 @@
 //! Shell-specific input command routing and Scene frame policy.
 pub use editor_ui_shared::input_intent::*;
-#[cfg(test)]
-use eui::PointerButton;
 use input::{UiInputEventKind, UiPointerButton};
 use math::Vec2;
 
@@ -74,43 +72,6 @@ pub fn scene_frame_input(input: &input::UiInputFrame) -> SceneFrameInput {
         }
     }
     frame
-}
-
-/// Configured destructive navigation intent; raw fixture fallback stays in the input adapter.
-pub fn disconnect_requested(configured: bool, pointer: &PointerIntent) -> bool {
-    #[cfg(test)]
-    {
-        configured || pointer.modifiers.alt || pointer.modifiers.control
-    }
-    #[cfg(not(test))]
-    {
-        let _ = pointer;
-        configured
-    }
-}
-
-#[cfg(test)]
-mod disconnect_tests {
-    use super::*;
-    #[test]
-    fn option_or_control_requests_disconnect_but_command_does_not() {
-        let mut pointer = PointerIntent {
-            phase: PointerPhase::Begin,
-            button: PointerButton::Primary,
-            position: Vec2::ZERO,
-            pressed: true,
-            modifiers: Default::default(),
-        };
-        assert!(!disconnect_requested(false, &pointer));
-        pointer.modifiers.alt = true;
-        assert!(disconnect_requested(false, &pointer));
-        pointer.modifiers.alt = false;
-        pointer.modifiers.control = true;
-        assert!(disconnect_requested(false, &pointer));
-        pointer.modifiers.control = false;
-        pointer.modifiers.command = true;
-        assert!(!disconnect_requested(false, &pointer));
-    }
 }
 
 /// Passive hover is suppressed while navigating/manipulating or outside a focused window.

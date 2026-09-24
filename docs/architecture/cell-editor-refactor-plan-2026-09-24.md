@@ -1,6 +1,6 @@
 # Cell Editor 功能模块、声明式界面与共享资源重构方案
 
-> **第三版已获批准；M0–M2 已提交，M3 UI 前端子阶段施工中；其余子阶段及 M4–M7 不是现状。** 修订日期 2026-09-25，源码基线
+> **第三版已获批准；M0–M2 与 M3 UI 已提交，M3 Blueprint 子阶段施工中；Scene 子阶段及 M4–M7 不是现状。** 修订日期 2026-09-25，源码基线
 > `main@df456436`，审查开始时工作区干净。用户基本认同第二版的功能划分；本版纳入目录、
 > 三层编辑界面、专属 Inspector、异步持久缩略图、CPU/GPU 资源复用和性能不得退步的要求，
 > 替代同路径前两版施工顺序。沿用原路径供评审，历史版本保留于 Git。
@@ -537,4 +537,5 @@ AcceptedInSession/RecoverySynced/Published；Save 冻结/重基、自动恢复�
 [M0 基线](../development/cell-editor-modularization-m0-baseline-2026-09-25.md)、
 [M1 目录与共用 UI](../development/cell-editor-modularization-m1-2026-09-25.md)和
 [M2 共享资源](../development/cell-editor-modularization-m2-2026-09-25.md)，以及
-[M3 UI 前端](../development/cell-editor-modularization-m3-ui-2026-09-25.md)。
+[M3 UI 前端](../development/cell-editor-modularization-m3-ui-2026-09-25.md)与
+[M3 Blueprint 前端](../development/cell-editor-modularization-m3-blueprint-2026-09-25.md)。

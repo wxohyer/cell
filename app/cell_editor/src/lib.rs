@@ -1,14 +1,13 @@
 //! Unified Cell editor composition root with one project session and Explorer.
 
 mod asset_thumbnail;
-mod blueprint_actions;
-mod blueprint_messages;
-mod blueprint_paint;
-mod blueprint_palette;
-mod blueprint_pan_cache;
-mod blueprint_pan_gpu;
-mod blueprint_runtime;
-mod blueprint_surface;
+use blueprint_editor_frontend::blueprint_actions;
+use blueprint_editor_frontend::blueprint_messages;
+#[cfg(test)]
+use blueprint_editor_frontend::blueprint_paint;
+use blueprint_editor_frontend::blueprint_palette;
+use blueprint_editor_frontend::blueprint_runtime;
+use blueprint_editor_frontend::blueprint_surface;
 mod command;
 mod editor_documents;
 mod editor_input;

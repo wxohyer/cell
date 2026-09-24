@@ -411,7 +411,24 @@ dependencies = [
 name = "blueprint_editor_frontend"
 version = "0.1.0"
 dependencies = [
+ "blueprint",
+ "blueprint_editor",
+ "cell_graphics",
+ "cell_icons",
+ "cell_id",
+ "cell_project",
+ "cell_semantics",
+ "db",
  "editor_ui_shared",
+ "eui",
+ "eui_winit",
+ "input",
+ "log",
+ "math",
+ "pollster",
+ "render",
+ "wgpu",
+ "winit",
 ]
 
 [[package]]

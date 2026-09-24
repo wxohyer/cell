@@ -6,3 +6,22 @@ description = "Blueprint editor presentation registration"
 
 [dependencies]
 editor_ui_shared = { path = "../shared" }
+blueprint = { path = "../../blueprint" }
+blueprint_editor = { path = "../../editor/blueprint" }
+cell_graphics = { workspace = true }
+cell_icons = { workspace = true, features = ["builtin"] }
+cell_project = { workspace = true }
+cell_semantics = { workspace = true }
+db = { path = "../../db" }
+eui = { path = "../../eui" }
+eui_winit = { workspace = true }
+math = { path = "../../math" }
+render = { path = "../../render" }
+log = { workspace = true }
+wgpu = { workspace = true }
+
+[dev-dependencies]
+cell_id = { workspace = true }
+input = { path = "../../input" }
+pollster = { workspace = true }
+winit = { workspace = true }

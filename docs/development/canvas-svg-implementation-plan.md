@@ -32,7 +32,7 @@
 | [math/src/io/svg_icon.rs](../../graphics/src/legacy/svg_icon.rs) | 旧解析循环主要识别 svg/path；部分形状、组与变换被跳过 | 不能直接把注册包交给旧接口并宣称矢量支持完成 |
 | [math/src/uimesh.rs](../../graphics/src/paint.rs) | 各闭合轮廓独立三角扇填充；Vertex 含 shader mode、clip、UV；另有 painter order 与 glyph | 需要健壮填充；UI Mesh 是二维绘制协议，应整体调整所有权 |
 | [eui/src/renderer.rs](../../eui/src/renderer.rs) | 直接 SVG 入口依赖旧 math 实现；已有受检 mesh 绘制 | 新准备结果应接入现有 Renderer，避免控件内解析 |
-| [app/cell_editor/src/blueprint_paint.rs](../../app/cell_editor/src/blueprint_paint.rs) | 已绘制真实节点、Pin、连线 | 选择一个节点标题图形作产品验证 |
+| [frontend/blueprint/src/blueprint_paint.rs](../../frontend/blueprint/src/blueprint_paint.rs) | 已绘制真实节点、Pin、连线 | 选择一个节点标题图形作产品验证 |
 | [blueprint_editor/src/model.rs](../../editor/blueprint/src/model.rs) | CanvasView 默认缩放范围 0.25–2.5 | 产品按 25%–250% 验证；更大倍率在实验页验证 |
 | [Cell Editor README](../../app/cell_editor/README.md) | Blueprint 节点画布已集成到正式应用 | SVG 接入在正式 Blueprint 绘制层验证 |
 

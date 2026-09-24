@@ -1,7 +1,7 @@
 //! Blueprint document views emit revision-bound edit intents; ProjectSession owns edits.
 use crate::blueprint_actions::{BlueprintEditAction, BlueprintEditContext, BlueprintEditKind};
 use crate::blueprint_paint::{BlueprintGrid, BlueprintPaint};
-use crate::editor_input;
+use crate::input_intent as editor_input;
 use blueprint_editor::{BlueprintEditor, BlueprintNode, BlueprintPinId, NodeId, PinDirection};
 use cell_graphics::UiMesh;
 use eui::{
@@ -627,8 +627,7 @@ impl BlueprintViews {
             s.epoch = s.epoch.wrapping_add(1);
         }
     }
-    #[cfg(test)]
-    pub(crate) fn submitted_move_for_test(&self) -> Option<(NodeId, Vec2)> {
+    pub fn submitted_move_for_test(&self) -> Option<(NodeId, Vec2)> {
         self.state
             .borrow()
             .pending_move
@@ -750,8 +749,7 @@ impl BlueprintViews {
     pub fn pan_inertia_active(&self) -> bool {
         self.state.borrow().pan_inertia_active
     }
-    #[cfg(test)]
-    pub(crate) fn pan_counters_for_test(&self, scene: &eui::UiScene) -> (u64, u64, u64) {
+    pub fn pan_counters_for_test(&self, scene: &eui::UiScene) -> (u64, u64, u64) {
         let Some(geometry) = self.state.borrow().painted_canvas else {
             return (0, 0, 0);
         };
@@ -763,8 +761,7 @@ impl BlueprintViews {
             })
             .unwrap_or_default()
     }
-    #[cfg(test)]
-    pub(crate) fn reset_pan_gpu_for_test(&self, scene: &mut eui::UiScene) {
+    pub fn reset_pan_gpu_for_test(&self, scene: &mut eui::UiScene) {
         let Some(geometry) = self.state.borrow().painted_canvas else {
             return;
         };
@@ -774,11 +771,7 @@ impl BlueprintViews {
             view.dirty = true;
         });
     }
-    #[cfg(test)]
-    pub(crate) fn pan_gpu_stats_for_test(
-        &self,
-        scene: &eui::UiScene,
-    ) -> Option<render::UiRenderStats> {
+    pub fn pan_gpu_stats_for_test(&self, scene: &eui::UiScene) -> Option<render::UiRenderStats> {
         let geometry = self.state.borrow().painted_canvas?;
         scene
             .with_widget(geometry.widget, |widget| {

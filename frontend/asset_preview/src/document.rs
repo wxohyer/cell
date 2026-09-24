@@ -1,0 +1,196 @@
+//! Registered read-only resource document views. The Shell owns tabs and GPU submission.
+use cell_graphics::paint_image::ExternalImageId;
+use db::AssetId;
+use editor_ui_shared::EditorKind;
+use eui::{DeclarativeUi, UiAction, WidgetId, WidgetRef};
+use eui_components::ImageViewportAction;
+
+use crate::{
+    effect_document::EffectDocument, material_document::MaterialDocument,
+    model_document::ModelDocument, prefab_document::PrefabDocument,
+    project_port::PreviewProjectPort,
+};
+
+pub enum PreviewDocument {
+    Effect(EffectDocument),
+    Material(MaterialDocument),
+    Model(ModelDocument),
+    Prefab(PrefabDocument),
+}
+impl PreviewDocument {
+    pub fn create(kind: EditorKind) -> Option<(WidgetRef, Self)> {
+        Some(match kind {
+            EditorKind::Effect => {
+                let (root, view) = EffectDocument::new();
+                (root, Self::Effect(view))
+            }
+            EditorKind::Material => {
+                let (root, view) = MaterialDocument::new();
+                (root, Self::Material(view))
+            }
+            EditorKind::Model => {
+                let (root, view) = ModelDocument::new();
+                (root, Self::Model(view))
+            }
+            EditorKind::Prefab => {
+                let (root, view) = PrefabDocument::new();
+                (root, Self::Prefab(view))
+            }
+            _ => return None,
+        })
+    }
+    pub fn sync(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        port: &mut impl PreviewProjectPort,
+        asset: AssetId,
+        active: bool,
+    ) {
+        match self {
+            Self::Effect(view) => view.sync(ui, port, asset, active),
+            Self::Material(view) => view.sync(ui, port, asset, active),
+            Self::Model(view) => view.sync(ui, port, asset, active),
+            Self::Prefab(view) => view.sync(ui, port, asset, active),
+        }
+    }
+    pub fn action(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        port: &mut impl PreviewProjectPort,
+        asset: AssetId,
+        action: &UiAction,
+    ) -> bool {
+        let (handled, viewport, resync) = match self {
+            Self::Effect(view) => (view.action(ui, port, asset, action), view.viewport, false),
+            Self::Model(view) => (view.action(ui, port, asset, action), view.viewport, true),
+            Self::Material(view) => (view.action(ui, port, asset, action), view.viewport, true),
+            Self::Prefab(view) => (view.action(ui, port, asset, action), view.viewport, false),
+        };
+        if handled && resync && ImageViewportAction::from_ui(action, viewport).is_none() {
+            self.sync(ui, port, asset, true);
+        }
+        handled
+    }
+    pub fn tick(&mut self, ui: &mut DeclarativeUi, dt: f32) {
+        match self {
+            Self::Effect(view) => view.tick(ui, dt),
+            Self::Model(view) => view.tick(ui, dt),
+            Self::Prefab(view) => view.tick(ui, dt),
+            Self::Material(_) => {}
+        }
+    }
+    pub fn encode(&mut self, ui: &DeclarativeUi, frame: &mut eui_winit::UiGpuFrame<'_>) {
+        match self {
+            Self::Effect(view) => view.encode(ui, frame),
+            Self::Material(view) => view.encode(ui, frame),
+            Self::Model(view) => view.encode(ui, frame),
+            Self::Prefab(view) => view.encode(ui, frame),
+        }
+    }
+    pub fn suspend_gpu_preparation(&mut self) {
+        match self {
+            Self::Effect(view) => view.suspend_gpu_preparation(),
+            Self::Material(view) => view.suspend_gpu_preparation(),
+            Self::Model(view) => view.suspend_gpu_preparation(),
+            Self::Prefab(view) => view.suspend_gpu_preparation(),
+        }
+    }
+    pub fn gpu_frame_demand(&self) -> eui_winit::FrameDemand {
+        match self {
+            Self::Effect(view) => view.gpu_frame_demand(),
+            Self::Material(view) => view.gpu_frame_demand(),
+            Self::Model(view) => view.gpu_frame_demand(),
+            Self::Prefab(view) => view.gpu_frame_demand(),
+        }
+    }
+    pub fn toolbar(&self) -> WidgetId {
+        match self {
+            Self::Effect(v) => v.toolbar,
+            Self::Material(v) => v.toolbar,
+            Self::Model(v) => v.toolbar,
+            Self::Prefab(v) => v.toolbar,
+        }
+    }
+    pub fn image(&self) -> ExternalImageId {
+        match self {
+            Self::Effect(v) => v.image(),
+            Self::Material(v) => v.image(),
+            Self::Model(v) => v.image(),
+            Self::Prefab(v) => v.image(),
+        }
+    }
+    pub fn feedback_pending(&self) -> bool {
+        match self {
+            Self::Effect(v) => v.feedback_pending(),
+            Self::Material(v) => v.feedback_pending(),
+            Self::Model(v) => v.feedback_pending(),
+            Self::Prefab(v) => v.feedback_pending(),
+        }
+    }
+    pub fn is_playing(&self) -> bool {
+        match self {
+            Self::Effect(v) => v.is_playing(),
+            Self::Model(v) => v.is_playing(),
+            Self::Prefab(v) => v.is_playing(),
+            Self::Material(_) => false,
+        }
+    }
+    pub fn is_model_ready(&self) -> bool {
+        matches!(self,Self::Model(v) if v.is_ready())
+    }
+    pub fn is_material_ready(&self) -> bool {
+        matches!(self,Self::Material(v) if v.is_ready())
+    }
+    pub fn is_prefab_ready(&self) -> bool {
+        matches!(self,Self::Prefab(v) if v.is_ready())
+    }
+    pub fn external_command(&self, action: &UiAction) -> Option<&'static str> {
+        match self {
+            Self::Material(v) => v.external_command(action),
+            _ => None,
+        }
+    }
+    pub fn flush_feedback(&mut self, ui: &mut DeclarativeUi) {
+        match self {
+            Self::Effect(v) => v.flush_feedback(ui),
+            Self::Model(v) => v.flush_feedback(ui),
+            Self::Material(v) => v.flush_feedback(ui),
+            Self::Prefab(v) => v.acknowledge_feedback(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registered_previews_build_distinct_local_tool_layers() {
+        for kind in [
+            EditorKind::Model,
+            EditorKind::Material,
+            EditorKind::Effect,
+            EditorKind::Prefab,
+        ] {
+            let (root, view) = PreviewDocument::create(kind).unwrap();
+            let mut content = root
+                .as_any()
+                .downcast_ref::<eui_components::ViewportTools>()
+                .map(|tools| tools.content_id());
+            root.visit_all_children(&mut |widget| {
+                if let Some(tools) = widget
+                    .as_any()
+                    .downcast_ref::<eui_components::ViewportTools>()
+                {
+                    content = Some(tools.content_id());
+                }
+            });
+            assert_ne!(
+                content.expect("registered preview has a local ViewportTools"),
+                view.toolbar()
+            );
+            assert!(!view.is_playing());
+        }
+        assert!(PreviewDocument::create(EditorKind::Scene).is_none());
+    }
+}

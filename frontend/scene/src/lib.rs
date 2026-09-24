@@ -1,6 +1,6 @@
 //! Scene viewport, Gizmo, tools, Effect frames and runtime presentation.
 
-use editor_ui_shared::{EditorDescriptor, EditorKind};
+use editor_ui_shared::{EditorDescriptor, EditorKind, EditorModuleRegistration};
 
 pub mod scene_execution;
 pub mod scene_execution_view;
@@ -11,4 +11,8 @@ pub const DESCRIPTOR: EditorDescriptor = EditorDescriptor {
     kind: EditorKind::Scene,
     title: "Scene Editor",
     summary: "Hierarchy、Component、Prefab 与 Transform",
+};
+pub const REGISTRATION: EditorModuleRegistration = EditorModuleRegistration {
+    descriptor: DESCRIPTOR,
+    accepts: |kind, _| matches!(kind, db::AssetKind::Scene),
 };

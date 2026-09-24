@@ -1,0 +1,53 @@
+//! Read-only preview contributions to the Cell Editor's compile-time registry.
+use db::AssetKind;
+use editor_ui_shared::{EditorDescriptor, EditorKind, EditorModuleRegistration};
+
+pub fn gaussian_extension(path: &str) -> Option<&str> {
+    let extension = path.rsplit_once('.')?.1;
+    cell_3d_tools::gaussian::GaussianFormat::from_extension(extension).map(|_| extension)
+}
+
+pub const PREFAB: EditorModuleRegistration = EditorModuleRegistration {
+    descriptor: EditorDescriptor {
+        kind: EditorKind::Prefab,
+        title: "Prefab Definition",
+        summary: "单根定义、层级与组件；嵌套和 variant 不支持",
+    },
+    accepts: |kind, _| matches!(kind, AssetKind::Prefab),
+};
+pub const MATERIAL: EditorModuleRegistration = EditorModuleRegistration {
+    descriptor: EditorDescriptor {
+        kind: EditorKind::Material,
+        title: "材质预览器",
+        summary: "球体、圆柱与项目模型的灯光材质预览",
+    },
+    accepts: |kind, _| matches!(kind, AssetKind::Material),
+};
+pub const MODEL: EditorModuleRegistration = EditorModuleRegistration {
+    descriptor: EditorDescriptor {
+        kind: EditorKind::Model,
+        title: "模型预览器",
+        summary: "PBR 模型、动画与 3D Gaussian 预览",
+    },
+    accepts: |kind, path| {
+        matches!(kind, AssetKind::Model)
+            || matches!(kind,AssetKind::Custom(value) if value == "gaussian-splat")
+            || (*kind == AssetKind::Binary && gaussian_extension(path).is_some())
+    },
+};
+pub const EFFECT: EditorModuleRegistration = EditorModuleRegistration {
+    descriptor: EditorDescriptor {
+        kind: EditorKind::Effect,
+        title: "特效预览器",
+        summary: "路径粒子、火花、烟雾与 UV 动画 · 可定位与逐帧回放",
+    },
+    accepts: |kind, _| matches!(kind,AssetKind::Custom(value) if value == "cell.effect"),
+};
+pub const ASSET: EditorModuleRegistration = EditorModuleRegistration {
+    descriptor: EditorDescriptor {
+        kind: EditorKind::Asset,
+        title: "Asset Inspector",
+        summary: "通用资源预览与元数据",
+    },
+    accepts: |_, _| true,
+};

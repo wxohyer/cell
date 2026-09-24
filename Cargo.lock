@@ -265,6 +265,7 @@ dependencies = [
  "astc-decode",
  "bcdec_rs",
  "cell_3d",
+ "cell_3d_tools",
  "cell_graphics",
  "cell_id",
  "cell_permission",
@@ -272,6 +273,7 @@ dependencies = [
  "cell_storage",
  "db",
  "editor_resources",
+ "editor_ui_shared",
  "effect_render_shared",
  "eui",
  "eui_components",
@@ -1348,6 +1350,7 @@ dependencies = [
 name = "editor_ui_shared"
 version = "0.1.0"
 dependencies = [
+ "db",
  "eui",
  "input",
  "math",

@@ -16,7 +16,6 @@ mod editor_toolbar;
 #[cfg(all(any(test, feature = "three-d-acceptance"), not(target_arch = "wasm32")))]
 pub mod effect_acceptance;
 mod effect_binding_dialog;
-use asset_preview::effect_document;
 mod effect_file_picker;
 mod gltf_source;
 mod hierarchy_views;
@@ -26,8 +25,6 @@ use asset_preview::image_decode;
 mod image_file_picker;
 use asset_preview::image_preview;
 use asset_preview::image_view_state;
-use asset_preview::material_document;
-use asset_preview::model_document;
 #[cfg(test)]
 use asset_preview::model_preview;
 #[cfg(all(test, not(target_arch = "wasm32")))]

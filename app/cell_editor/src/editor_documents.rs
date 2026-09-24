@@ -46,10 +46,7 @@ pub struct SceneCanvasIds {
 }
 
 enum Surface {
-    Effect(crate::effect_document::EffectDocument),
-    Material(crate::material_document::MaterialDocument),
-    Model(crate::model_document::ModelDocument),
-    Prefab(asset_preview::prefab_document::PrefabDocument),
+    Preview(asset_preview::document::PreviewDocument),
     Scene {
         image: ExternalImageId,
         ids: SceneCanvasIds,
@@ -201,13 +198,8 @@ impl EditorDocuments {
         }
         if self.preview_image.as_ref().is_some_and(|key| {
             self.records.get(key).is_none_or(|record| {
-                !matches!(
-                    record.surface,
-                    Surface::Asset { .. }
-                        | Surface::Model(_)
-                        | Surface::Prefab(_)
-                        | Surface::Effect(_)
-                ) || controller.image_document_is_pinned(record.asset)
+                !matches!(record.surface, Surface::Asset { .. } | Surface::Preview(_))
+                    || controller.image_document_is_pinned(record.asset)
             })
         }) {
             self.preview_image = None;
@@ -224,22 +216,14 @@ impl EditorDocuments {
             let key = active_key.as_ref().unwrap();
             if !self.records.contains_key(key) {
                 let (content, surface): (WidgetRef, Surface) = match kind {
-                    EditorKind::Effect => {
-                        let (content, document) = crate::effect_document::EffectDocument::new();
-                        (content, Surface::Effect(document))
-                    }
-                    EditorKind::Model => {
-                        let (content, document) = crate::model_document::ModelDocument::new();
-                        (content, Surface::Model(document))
-                    }
-                    EditorKind::Prefab => {
+                    EditorKind::Effect
+                    | EditorKind::Model
+                    | EditorKind::Material
+                    | EditorKind::Prefab => {
                         let (content, document) =
-                            asset_preview::prefab_document::PrefabDocument::new();
-                        (content, Surface::Prefab(document))
-                    }
-                    EditorKind::Material => {
-                        let (content, document) = crate::material_document::MaterialDocument::new();
-                        (content, Surface::Material(document))
+                            asset_preview::document::PreviewDocument::create(kind)
+                                .expect("registered resource preview");
+                        (content, Surface::Preview(document))
                     }
                     EditorKind::Scene => {
                         let image = ExternalImageId::new();
@@ -621,32 +605,12 @@ impl EditorDocuments {
         }
         for (key, record) in &mut self.records {
             match &mut record.surface {
-                Surface::Effect(document) => document.sync(
+                Surface::Preview(document) => document.sync(
                     ui,
                     controller,
                     record.asset,
                     Some(key) == active_key.as_ref(),
                 ),
-                Surface::Model(document) => document.sync(
-                    ui,
-                    controller,
-                    record.asset,
-                    Some(key) == active_key.as_ref(),
-                ),
-                Surface::Prefab(document) => document.sync(
-                    ui,
-                    controller,
-                    record.asset,
-                    Some(key) == active_key.as_ref(),
-                ),
-                Surface::Material(document) => {
-                    document.sync(
-                        ui,
-                        controller,
-                        record.asset,
-                        Some(key) == active_key.as_ref(),
-                    );
-                }
                 Surface::Scene {
                     snapshot,
                     preview,
@@ -1058,7 +1022,7 @@ impl EditorDocuments {
                     .iter()
                     .find(|(id, _)| *id == action.source)
                     .map(|(_, command)| (record.asset, *command)),
-                Surface::Material(document) => document
+                Surface::Preview(document) => document
                     .external_command(action)
                     .map(|command| (record.asset, command)),
                 _ => None,
@@ -1067,10 +1031,7 @@ impl EditorDocuments {
 
     pub fn material_feedback_pending(&self) -> bool {
         self.records.values().any(|record| match &record.surface {
-            Surface::Material(document) => document.feedback_pending(),
-            Surface::Model(document) => document.feedback_pending(),
-            Surface::Effect(document) => document.feedback_pending(),
-            Surface::Prefab(document) => document.feedback_pending(),
+            Surface::Preview(document) => document.feedback_pending(),
             Surface::Scene { preview, .. } => preview.feedback_pending(),
             _ => false,
         })
@@ -1078,22 +1039,14 @@ impl EditorDocuments {
 
     pub fn model_animation_active(&self) -> bool {
         self.records.values().any(|record| match &record.surface {
-            Surface::Model(d) => d.is_playing(),
-            Surface::Effect(d) => d.is_playing(),
-            Surface::Prefab(d) => d.is_playing(),
+            Surface::Preview(d) => d.is_playing(),
             _ => false,
         })
     }
 
     pub fn tick_model_animations(&mut self, ui: &mut DeclarativeUi, dt: f32) {
         for record in self.records.values_mut() {
-            if let Surface::Model(document) = &mut record.surface {
-                document.tick(ui, dt);
-            }
-            if let Surface::Effect(document) = &mut record.surface {
-                document.tick(ui, dt);
-            }
-            if let Surface::Prefab(document) = &mut record.surface {
+            if let Surface::Preview(document) = &mut record.surface {
                 document.tick(ui, dt);
             }
         }
@@ -1103,7 +1056,7 @@ impl EditorDocuments {
     pub fn model_preview_ready(&self, asset: AssetId) -> bool {
         self.records.values().any(|record| {
             record.asset == asset
-                && matches!(&record.surface, Surface::Model(document) if document.is_ready())
+                && matches!(&record.surface, Surface::Preview(document) if document.is_model_ready())
         })
     }
 
@@ -1111,7 +1064,7 @@ impl EditorDocuments {
     pub fn material_preview_ready(&self, asset: AssetId) -> bool {
         self.records.values().any(|record| {
             record.asset == asset
-                && matches!(&record.surface, Surface::Material(document) if document.is_ready())
+                && matches!(&record.surface, Surface::Preview(document) if document.is_material_ready())
         })
     }
 
@@ -1120,16 +1073,7 @@ impl EditorDocuments {
             if let Surface::Scene { preview, .. } = &mut record.surface {
                 preview.acknowledge_feedback();
             }
-            if let Surface::Model(document) = &mut record.surface {
-                document.flush_feedback(ui);
-            }
-            if let Surface::Effect(document) = &mut record.surface {
-                document.flush_feedback(ui);
-            }
-            if let Surface::Prefab(document) = &mut record.surface {
-                document.acknowledge_feedback();
-            }
-            if let Surface::Material(document) = &mut record.surface {
+            if let Surface::Preview(document) = &mut record.surface {
                 document.flush_feedback(ui);
             }
         }
@@ -1155,22 +1099,8 @@ impl EditorDocuments {
             return false;
         };
 
-        if let Surface::Effect(document) = &mut record.surface {
+        if let Surface::Preview(document) = &mut record.surface {
             document.action(ui, controller, record.asset, action)
-        } else if let Surface::Prefab(document) = &mut record.surface {
-            document.action(ui, controller, record.asset, action)
-        } else if let Surface::Model(document) = &mut record.surface {
-            let handled = document.action(ui, controller, record.asset, action);
-            if handled && ImageViewportAction::from_ui(action, document.viewport).is_none() {
-                document.sync(ui, controller, record.asset, true);
-            }
-            handled
-        } else if let Surface::Material(document) = &mut record.surface {
-            let handled = document.action(ui, controller, record.asset, action);
-            if handled && ImageViewportAction::from_ui(action, document.viewport).is_none() {
-                document.sync(ui, controller, record.asset, true);
-            }
-            handled
         } else {
             false
         }
@@ -1273,10 +1203,7 @@ impl EditorDocuments {
         for record in self.records.values_mut() {
             match &mut record.surface {
                 Surface::Scene { preview, .. } => preview.suspend_gpu_preparation(),
-                Surface::Model(document) => document.suspend_gpu_preparation(),
-                Surface::Prefab(document) => document.suspend_gpu_preparation(),
-                Surface::Material(document) => document.suspend_gpu_preparation(),
-                Surface::Effect(document) => document.suspend_gpu_preparation(),
+                Surface::Preview(document) => document.suspend_gpu_preparation(),
                 _ => {}
             }
         }
@@ -1303,10 +1230,7 @@ impl EditorDocuments {
                         Default::default()
                     }
                 }
-                Surface::Effect(document) => document.gpu_frame_demand(),
-                Surface::Model(document) => document.gpu_frame_demand(),
-                Surface::Prefab(document) => document.gpu_frame_demand(),
-                Surface::Material(document) => document.gpu_frame_demand(),
+                Surface::Preview(document) => document.gpu_frame_demand(),
                 _ => Default::default(),
             };
             demand.cpu_preparation_pending |= view.cpu_preparation_pending;
@@ -1481,12 +1405,7 @@ impl EditorDocuments {
             match &mut record.surface {
                 Surface::Scene { preview, .. } => preview.interaction.reject_submission(),
                 Surface::Blueprint { views, .. } => views.reject_submitted_move(),
-                Surface::Ui { .. }
-                | Surface::Asset { .. }
-                | Surface::Material(_)
-                | Surface::Model(_)
-                | Surface::Prefab(_)
-                | Surface::Effect(_) => {}
+                Surface::Ui { .. } | Surface::Asset { .. } | Surface::Preview(_) => {}
             }
         }
     }
@@ -2001,10 +1920,7 @@ impl EditorDocuments {
                 Surface::Scene { toolbar, .. }
                 | Surface::Blueprint { toolbar, .. }
                 | Surface::Asset { toolbar, .. } => *toolbar,
-                Surface::Material(document) => document.toolbar,
-                Surface::Model(document) => document.toolbar,
-                Surface::Prefab(document) => document.toolbar,
-                Surface::Effect(document) => document.toolbar,
+                Surface::Preview(document) => document.toolbar(),
                 _ => continue,
             };
             let width = ui
@@ -2076,13 +1992,7 @@ impl EditorDocuments {
             .iter()
             .filter(|(key, _)| Some(*key) == self.active.as_ref())
             .filter_map(|(_, record)| {
-                if let Surface::Material(document) = &record.surface {
-                    Some(document.image())
-                } else if let Surface::Effect(document) = &record.surface {
-                    Some(document.image())
-                } else if let Surface::Model(document) = &record.surface {
-                    Some(document.image())
-                } else if let Surface::Prefab(document) = &record.surface {
+                if let Surface::Preview(document) = &record.surface {
                     Some(document.image())
                 } else {
                     None
@@ -2104,16 +2014,7 @@ impl EditorDocuments {
         let mut encoded = false;
         for key in self.visible_keys(ui) {
             if let Some(record) = self.records.get_mut(&key) {
-                if let Surface::Effect(document) = &mut record.surface {
-                    document.encode(ui, frame);
-                }
-                if let Surface::Model(document) = &mut record.surface {
-                    document.encode(ui, frame);
-                }
-                if let Surface::Prefab(document) = &mut record.surface {
-                    document.encode(ui, frame);
-                }
-                if let Surface::Material(document) = &mut record.surface {
+                if let Surface::Preview(document) = &mut record.surface {
                     document.encode(ui, frame);
                 }
                 if let Surface::Blueprint { views, .. } = &record.surface {

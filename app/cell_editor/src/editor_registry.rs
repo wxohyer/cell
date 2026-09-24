@@ -1,76 +1,46 @@
+//! Compile-time editor contributions; the app only composes and routes them.
+pub(crate) use asset_preview::registration::gaussian_extension;
 use db::AssetKind;
+use editor_ui_shared::EditorModuleRegistration;
 pub use editor_ui_shared::{EditorDescriptor, EditorKind};
+
+const REGISTRATIONS: [EditorModuleRegistration; 8] = [
+    blueprint_editor_frontend::REGISTRATION,
+    ui_editor_frontend::REGISTRATION,
+    scene_editor_frontend::REGISTRATION,
+    asset_preview::registration::PREFAB,
+    asset_preview::registration::MATERIAL,
+    asset_preview::registration::MODEL,
+    asset_preview::registration::EFFECT,
+    asset_preview::registration::ASSET,
+];
 
 #[derive(Default)]
 pub struct EditorRegistry;
-
 impl EditorRegistry {
     pub const fn new() -> Self {
         Self
     }
-
     pub fn descriptor(&self, kind: EditorKind) -> EditorDescriptor {
-        match kind {
-            EditorKind::Blueprint => blueprint_editor_frontend::DESCRIPTOR,
-            EditorKind::Ui => ui_editor_frontend::DESCRIPTOR,
-            EditorKind::Scene => scene_editor_frontend::DESCRIPTOR,
-            EditorKind::Prefab => EditorDescriptor {
-                kind,
-                title: "Prefab Definition",
-                summary: "单根定义、层级与组件；嵌套和 variant 不支持",
-            },
-            EditorKind::Asset => EditorDescriptor {
-                kind,
-                title: "Asset Inspector",
-                summary: "通用资源预览与元数据",
-            },
-            EditorKind::Material => EditorDescriptor {
-                kind,
-                title: "材质预览器",
-                summary: "球体、圆柱与项目模型的灯光材质预览",
-            },
-            EditorKind::Effect => EditorDescriptor {
-                kind,
-                title: "特效预览器",
-                summary: "路径粒子、火花、烟雾与 UV 动画 · 可定位与逐帧回放",
-            },
-            EditorKind::Model => EditorDescriptor {
-                kind,
-                title: "模型预览器",
-                summary: "PBR 模型、动画与 3D Gaussian 预览",
-            },
-        }
+        REGISTRATIONS
+            .iter()
+            .find(|registration| registration.descriptor.kind == kind)
+            .map_or(
+                asset_preview::registration::ASSET.descriptor,
+                |registration| registration.descriptor,
+            )
     }
-
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub fn route(&self, kind: &AssetKind) -> EditorDescriptor {
-        let editor = match kind {
-            AssetKind::Blueprint => EditorKind::Blueprint,
-            AssetKind::Custom(value) if value == "ui" => EditorKind::Ui,
-            AssetKind::Scene => EditorKind::Scene,
-            AssetKind::Prefab => EditorKind::Prefab,
-            AssetKind::Material => EditorKind::Material,
-            AssetKind::Model => EditorKind::Model,
-            AssetKind::Custom(value) if value == "cell.effect" => EditorKind::Effect,
-            AssetKind::Custom(value) if value == "gaussian-splat" => EditorKind::Model,
-            _ => EditorKind::Asset,
-        };
-        self.descriptor(editor)
+        self.route_asset(kind, "")
     }
-
-    /// Older raw Gaussian imports retain their Binary kind; never rewrite the Catalog.
     pub fn route_asset(&self, kind: &AssetKind, path: &str) -> EditorDescriptor {
-        if *kind == AssetKind::Binary && gaussian_extension(path).is_some() {
-            self.descriptor(EditorKind::Model)
-        } else {
-            self.route(kind)
-        }
+        REGISTRATIONS
+            .iter()
+            .find(|registration| (registration.accepts)(kind, path))
+            .expect("Asset fallback registration")
+            .descriptor
     }
-}
-
-pub(crate) fn gaussian_extension(path: &str) -> Option<&str> {
-    let extension = path.rsplit_once('.')?.1;
-    cell_3d_tools::gaussian::GaussianFormat::from_extension(extension).map(|_| extension)
 }
 
 #[cfg(test)]

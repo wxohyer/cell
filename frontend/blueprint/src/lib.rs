@@ -1,6 +1,6 @@
 //! Blueprint author canvas, palette, intent Draft and runtime presentation.
 
-use editor_ui_shared::{EditorDescriptor, EditorKind};
+use editor_ui_shared::{EditorDescriptor, EditorKind, EditorModuleRegistration};
 
 pub mod blueprint_actions;
 pub mod blueprint_messages;
@@ -16,4 +16,8 @@ pub const DESCRIPTOR: EditorDescriptor = EditorDescriptor {
     kind: EditorKind::Blueprint,
     title: "Blueprint Editor",
     summary: "节点、连线、属性与运行图",
+};
+pub const REGISTRATION: EditorModuleRegistration = EditorModuleRegistration {
+    descriptor: DESCRIPTOR,
+    accepts: |kind, _| matches!(kind, db::AssetKind::Blueprint),
 };

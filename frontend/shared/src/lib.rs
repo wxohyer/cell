@@ -76,6 +76,14 @@ pub struct EditorDescriptor {
     pub summary: &'static str,
 }
 
+/// A compile-time frontend contribution. Matching reads Catalog metadata only;
+/// opening an asset still requires the Shell's authorized ProjectSession.
+#[derive(Clone, Copy)]
+pub struct EditorModuleRegistration {
+    pub descriptor: EditorDescriptor,
+    pub accepts: fn(&db::AssetKind, &str) -> bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

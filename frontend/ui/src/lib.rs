@@ -1,6 +1,6 @@
 //! UI author views, palette, Inspector and retained preview presentation.
 
-use editor_ui_shared::{EditorDescriptor, EditorKind};
+use editor_ui_shared::{EditorDescriptor, EditorKind, EditorModuleRegistration};
 
 pub mod author_preview;
 pub use author_preview::{LayoutPreview, PreviewGeneration, PreviewGeometry, PreviewNodeGeometry};
@@ -13,4 +13,8 @@ pub const DESCRIPTOR: EditorDescriptor = EditorDescriptor {
     kind: EditorKind::Ui,
     title: "UI Editor",
     summary: "层级、布局、属性与绑定",
+};
+pub const REGISTRATION: EditorModuleRegistration = EditorModuleRegistration {
+    descriptor: DESCRIPTOR,
+    accepts: |kind, _| matches!(kind, db::AssetKind::Custom(value) if value == "ui"),
 };

@@ -8,3 +8,4 @@ description = "Common presentation contracts for Cell editor frontends"
 eui = { path = "../../eui" }
 math = { path = "../../math" }
 input = { path = "../../input" }
+db = { path = "../../db" }

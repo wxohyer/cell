@@ -4,6 +4,7 @@
 //! remain with the host. All view state is disposable.
 
 pub mod asset_thumbnail;
+pub mod document;
 pub mod effect_document;
 pub mod effect_preview;
 pub mod image_decode;
@@ -19,4 +20,5 @@ pub mod model_preview;
 pub mod prefab_document;
 pub mod preview_resource_frame;
 pub mod project_port;
+pub mod registration;
 pub mod thumbnail_cache;
